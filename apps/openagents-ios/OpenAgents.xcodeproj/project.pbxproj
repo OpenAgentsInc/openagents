@@ -14,17 +14,20 @@
 		2235B2825A9E8635D08276EA /* MobileCloudChat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 618389525D4ABD68D46E4F1A /* MobileCloudChat.swift */; };
 		24501B7CE1DBDEA28A6C69C0 /* LocalSyncCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 636DEAD5A449637D150C3D22 /* LocalSyncCache.swift */; };
 		2DA485D5475D62C7827367D5 /* gallery.c in Sources */ = {isa = PBXBuildFile; fileRef = 550581B2872EB638FBFB4619 /* gallery.c */; settings = {COMPILER_FLAGS = "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math"; }; };
+		3D083C7AAAFD40E5E80158D0 /* MobileBridgeHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 898E9AC2C7D13BDFA3FBD7C9 /* MobileBridgeHost.swift */; };
 		3E1BB32DBE1808DEB0DE0442 /* OpenAgentsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5684048ECE9B6A5A07A1A32 /* OpenAgentsApp.swift */; };
 		43F923AC9E6B0E0FBEB39C71 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 776F82566A59AA4CF6654437 /* Assets.xcassets */; };
 		4F98D1706FADE33ADACD9EF8 /* KitAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6814741495C5632686563D9 /* KitAccess.swift */; };
 		52B07FEA6249CA52F8B1B3AE /* MobileWalletController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7287092EC54ECECF2E2805B9 /* MobileWalletController.swift */; };
 		55C7103AC4F893754D02C347 /* BIP39.swift in Sources */ = {isa = PBXBuildFile; fileRef = D93485E80682BE91725B68FB /* BIP39.swift */; };
+		56C85340359B060D8BA79CE4 /* WebUI in Resources */ = {isa = PBXBuildFile; fileRef = BF5BDD61084835F510043EFF /* WebUI */; };
 		58472AD8DEBC81F28924E13F /* WalletKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8D759EDF65C9ADB23FF318E /* WalletKeychain.swift */; };
 		5C96DB10B6CD92128B9C2742 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5538DB00D5A68418CBB22FB6 /* Theme.swift */; };
 		5EF5B3C074C0073B2BDA8D7C /* BreezSdkSpark in Frameworks */ = {isa = PBXBuildFile; productRef = 6A07344B6842FB168B7EEED5 /* BreezSdkSpark */; };
 		6EBCAD7693B6953906E65EA1 /* AppAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF0AAC9508FA4369A9715A69 /* AppAuth.swift */; };
 		7113DF6985BD789F6BF1BDE7 /* KitEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0368202C3F17310FAA5C61 /* KitEditor.swift */; };
 		7447AE16B5DA3BCC7E281D34 /* ConvexSyncClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79C42C3A48C618C3FAE78655 /* ConvexSyncClient.swift */; };
+		7A6DFC254BAF0FC93B53307F /* MobileWebViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20E50CF39BDE9DC6045C73E /* MobileWebViewController.swift */; };
 		7AD3562212739D9331D9535D /* AppAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5B40FB5A03D1054E56FC0E /* AppAccount.swift */; };
 		860FDD09B1FAC4A337F20EE0 /* gpu-carrier.c in Sources */ = {isa = PBXBuildFile; fileRef = B54FA4F3CD334853AD93403E /* gpu-carrier.c */; settings = {COMPILER_FLAGS = "-IGenerated -I../shared/host/linux -I../shared/host/apple -Wno-unused-function"; }; };
 		8AC17B8699E0E506A46A2B2E /* UsageDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DC268B267684D5B3F9F304A /* UsageDashboardView.swift */; };
@@ -82,6 +85,7 @@
 		776F82566A59AA4CF6654437 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		79C42C3A48C618C3FAE78655 /* ConvexSyncClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConvexSyncClient.swift; sourceTree = "<group>"; };
 		8229C5D27BC40A99010E48D9 /* OpenAgents.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = OpenAgents.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		898E9AC2C7D13BDFA3FBD7C9 /* MobileBridgeHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileBridgeHost.swift; sourceTree = "<group>"; };
 		910026A6E3B72DD866AF23FD /* OpenAgentsUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OpenAgentsUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		9135D4060FA77EEADD9B7EE9 /* WalletView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletView.swift; sourceTree = "<group>"; };
 		9B5B40FB5A03D1054E56FC0E /* AppAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAccount.swift; sourceTree = "<group>"; };
@@ -93,6 +97,8 @@
 		B9A62D01F6742CC09FE1BA96 /* cloud-chat-bridge.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "cloud-chat-bridge.c"; sourceTree = "<group>"; };
 		BB401C7AEDFAADE5726A7289 /* KitPasskey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KitPasskey.swift; sourceTree = "<group>"; };
 		BF0AAC9508FA4369A9715A69 /* AppAuth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAuth.swift; sourceTree = "<group>"; };
+		BF5BDD61084835F510043EFF /* WebUI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = WebUI; path = Generated/WebUI; sourceTree = SOURCE_ROOT; };
+		C20E50CF39BDE9DC6045C73E /* MobileWebViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileWebViewController.swift; sourceTree = "<group>"; };
 		C6F4AFFB9B751E6D6F603036 /* ComponentsHost.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ComponentsHost.m; sourceTree = "<group>"; };
 		D220059D60690578918F03F6 /* OpenAgentsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAgentsUITests.swift; sourceTree = "<group>"; };
 		D79FDEBAC162398B2D4E656F /* bip39-english.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "bip39-english.txt"; sourceTree = "<group>"; };
@@ -212,8 +218,10 @@
 				636DEAD5A449637D150C3D22 /* LocalSyncCache.swift */,
 				E0BF1455EB2A89C3DDD38FDE /* LoginGateView.swift */,
 				72E06FF982F973DDE2F2AA7E /* MobileAccountController.swift */,
+				898E9AC2C7D13BDFA3FBD7C9 /* MobileBridgeHost.swift */,
 				618389525D4ABD68D46E4F1A /* MobileCloudChat.swift */,
 				7287092EC54ECECF2E2805B9 /* MobileWalletController.swift */,
+				C20E50CF39BDE9DC6045C73E /* MobileWebViewController.swift */,
 				F5684048ECE9B6A5A07A1A32 /* OpenAgentsApp.swift */,
 				B2055820A908A3ED4ED7700E /* RootView.swift */,
 				EF75972EB91F08AA7258E690 /* TurnNotifications.swift */,
@@ -239,6 +247,7 @@
 				346439B2CDF1C4DE6F844825 /* Components */,
 				C6F4AFFB9B751E6D6F603036 /* ComponentsHost.m */,
 				B54FA4F3CD334853AD93403E /* gpu-carrier.c */,
+				BF5BDD61084835F510043EFF /* WebUI */,
 				61353A3754B849E19D09A2E0 /* apple */,
 				5B366C12F710C7D176CACD52 /* Generated */,
 				ABD48D4B1B28A57624675E53 /* native */,
@@ -368,6 +377,7 @@
 			files = (
 				43F923AC9E6B0E0FBEB39C71 /* Assets.xcassets in Resources */,
 				C789B2E23521F07A4F8AA6D8 /* Components in Resources */,
+				56C85340359B060D8BA79CE4 /* WebUI in Resources */,
 				BF5EC622EB983A325EF6CE55 /* bip39-english.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -397,8 +407,10 @@
 				24501B7CE1DBDEA28A6C69C0 /* LocalSyncCache.swift in Sources */,
 				9022823ECA491471BD5817E1 /* LoginGateView.swift in Sources */,
 				D2336215C40E814FC1DD3C62 /* MobileAccountController.swift in Sources */,
+				3D083C7AAAFD40E5E80158D0 /* MobileBridgeHost.swift in Sources */,
 				2235B2825A9E8635D08276EA /* MobileCloudChat.swift in Sources */,
 				52B07FEA6249CA52F8B1B3AE /* MobileWalletController.swift in Sources */,
+				7A6DFC254BAF0FC93B53307F /* MobileWebViewController.swift in Sources */,
 				3E1BB32DBE1808DEB0DE0442 /* OpenAgentsApp.swift in Sources */,
 				9ACF93FBF39B83D0E6C83A4E /* RootView.swift in Sources */,
 				D47BA8DAD5AE028953ABC374 /* SparkWallet.swift in Sources */,
@@ -561,7 +573,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1438;
+				CURRENT_PROJECT_VERSION = 1439;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = HQWSG26L43;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -670,7 +682,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1438;
+				CURRENT_PROJECT_VERSION = 1439;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = HQWSG26L43;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;

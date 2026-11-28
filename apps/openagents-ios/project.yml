@@ -13,7 +13,7 @@ settings:
   base:
     DEVELOPMENT_TEAM: HQWSG26L43
     MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "1438"
+    CURRENT_PROJECT_VERSION: "1439"
     OA_IOS_BUNDLE_ID: com.openagents.app
     SWIFT_VERSION: "5.0"
     IPHONEOS_DEPLOYMENT_TARGET: "18.0"
@@ -55,6 +55,9 @@ targets:
       - path: ComponentsHost.m
         compilerFlags: "-I../shared/host/linux -I../shared/host/apple"
       - path: Generated/Components
+        type: folder
+        buildPhase: resources
+      - path: Generated/WebUI
         type: folder
         buildPhase: resources
       - path: Generated/bip39-english.txt

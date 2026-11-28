@@ -31,7 +31,9 @@ struct OpenAgentsApp: App {
                 }
                 account.onAuthChanged = { loggedIn in
                     if loggedIn {
-                        cloudChat.start()
+                        if MobileUIHostMode.useLegacyGpuUI {
+                            cloudChat.start()
+                        }
                     } else {
                         shell.isAccountPresented = false
                         shell.isEnvironmentsPresented = false
@@ -47,7 +49,7 @@ struct OpenAgentsApp: App {
                 if scenePhase != .background {
                     Task {
                         await account.refresh()
-                        if account.isLoggedIn {
+                        if account.isLoggedIn && MobileUIHostMode.useLegacyGpuUI {
                             cloudChat.start()
                         }
                     }
@@ -55,19 +57,20 @@ struct OpenAgentsApp: App {
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
                 TurnNotifications.shared.endBackgroundGracePeriod()
-                if account.isLoggedIn { cloudChat.start() }
+                if account.isLoggedIn && MobileUIHostMode.useLegacyGpuUI { cloudChat.start() }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 TurnNotifications.shared.endBackgroundGracePeriod()
             }
             .onOpenURL { url in
                 cloudChat.handleIncomingURL(url)
+                NotificationCenter.default.post(name: .oaMobileDeepLink, object: url)
             }
             .onChange(of: scenePhase, initial: true) { _, phase in
                 switch phase {
                 case .active:
                     TurnNotifications.shared.endBackgroundGracePeriod()
-                    if account.isLoggedIn { cloudChat.start() }
+                    if account.isLoggedIn && MobileUIHostMode.useLegacyGpuUI { cloudChat.start() }
                 case .background:
                     TurnNotifications.shared.beginBackgroundGracePeriod(activeTurnRunning: cloudChat.isSending)
                 default:

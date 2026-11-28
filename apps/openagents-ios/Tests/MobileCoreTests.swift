@@ -950,6 +950,31 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertTrue(SyncTokenError.unavailable(statusCode: 503).isEndpointUnavailable)
         XCTAssertFalse(SyncTokenError.unauthorized.isEndpointUnavailable)
     }
+
+    func testEffectUIMobileWebViewHostAndBridgeInvariants() throws {
+        // Shared @effect/ui WKWebView is the default primary iOS surface (#14168).
+        XCTAssertFalse(MobileUIHostMode.useLegacyGpuUI)
+
+        // Scheme handler resolves UTF-8 MIME types cleanly for bundled SPA assets.
+        XCTAssertEqual(MobileWebSchemeHandler.mimeType(for: "html"), "text/html; charset=utf-8")
+        XCTAssertEqual(MobileWebSchemeHandler.mimeType(for: "js"), "application/javascript; charset=utf-8")
+        XCTAssertEqual(MobileWebSchemeHandler.mimeType(for: "css"), "text/css; charset=utf-8")
+        XCTAssertEqual(MobileWebSchemeHandler.mimeType(for: "json"), "application/json; charset=utf-8")
+        XCTAssertEqual(MobileWebSchemeHandler.mimeType(for: "svg"), "image/svg+xml")
+
+        // MobileBridgeHost strictly allows relative /api/ paths and blocks arbitrary origins or traversal.
+        let okUrl = try MobileBridgeHost.validatedApiURL(from: "/api/v2/conversations?limit=50")
+        XCTAssertTrue(okUrl.absoluteString.hasSuffix("/api/v2/conversations?limit=50"))
+        XCTAssertThrowsError(try MobileBridgeHost.validatedApiURL(from: "https://evil.example/api/auth/me"))
+        XCTAssertThrowsError(try MobileBridgeHost.validatedApiURL(from: "//evil.example/api/auth/me"))
+        XCTAssertThrowsError(try MobileBridgeHost.validatedApiURL(from: "/etc/passwd"))
+        XCTAssertThrowsError(try MobileBridgeHost.validatedApiURL(from: "/api/auth/me\r\nX-Inject: 1"))
+
+        // Bundled WebUI static SPA exists inside the main iOS app bundle.
+        let webUIRoot = try XCTUnwrap(Bundle.main.resourceURL?.appendingPathComponent("WebUI", isDirectory: true))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: webUIRoot.appendingPathComponent("index.html").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: webUIRoot.appendingPathComponent("manifest.json").path))
+    }
 }
 
 private final class InMemoryTokenStore: TokenStore, @unchecked Sendable {

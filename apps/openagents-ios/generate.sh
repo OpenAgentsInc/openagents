@@ -1,13 +1,26 @@
 #!/usr/bin/env bash
-# Firm reason: 5 (thin wrapper: compiles apps/openagents-ios/ios-app.coax to C, emits Metal shader + atlas assets, enforces 512 KB stack-frame budget).
-# Generates apps/openagents-ios/Generated/gallery.{c,h}, Generated/SparkSDK, and Generated/Components/.
-# Zero JavaScript, zero WebKit, zero WebAssembly.
+# Firm reason: 5 (thin wrapper: compiles apps/openagents-ios/ios-app.coax to C, unpacks pinned @effect/ui WebUI bundle, emits Metal shader + atlas assets, enforces 512 KB stack-frame budget).
+# Generates apps/openagents-ios/Generated/gallery.{c,h}, Generated/SparkSDK, Generated/Components/, and Generated/WebUI/.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 repo="$(pwd -P)"
 gen="$repo/apps/openagents-ios/Generated"
 mkdir -p "$gen/Components/fonts" "$gen/Components/icons"
 rm -f "$gen/client_core.c" "$gen/client_core.h" "$gen/mobile_core.c" "$gen/mobile_core.h"
+
+# Stage pinned @effect/ui mobile SPA bundle (built from OpenAgentsInc/openagents.com dist/mobile -> web-ui.tar.gz, #14168).
+webui_tar="$repo/apps/openagents-ios/web-ui.tar.gz"
+if [[ ! -f "$webui_tar" ]]; then
+  echo "generate.sh: missing $webui_tar (build dist/mobile in OpenAgentsInc/openagents.com)" >&2
+  exit 1
+fi
+rm -rf "$gen/WebUI"
+mkdir -p "$gen/WebUI"
+tar -xzf "$webui_tar" -C "$gen/WebUI"
+if [[ ! -f "$gen/WebUI/index.html" || ! -f "$gen/WebUI/manifest.json" ]]; then
+  echo "generate.sh: unpacked WebUI bundle is missing index.html or manifest.json" >&2
+  exit 1
+fi
 
 # Stage pinned Breez Spark SDK local SwiftPM package (breez_sdk_sparkFFI.xcframework + BigNumber + BreezSdkSpark).
 "$repo/apps/shared/host/apple/spark-sdk.sh" --ios-package "$gen/SparkSDK" > /dev/null

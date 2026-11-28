@@ -1,0 +1,422 @@
+// Firm reason: 6 (iOS WKWebView MobileBridge host implementing oa.mobile.bridge.v1: AppAuth-authorized Cloud REST & SSE proxy, native logout/GitHub/sheets, and haptics).
+import Foundation
+import UIKit
+import WebKit
+
+/// Weak script-message proxy so WKUserContentController never strongly retains MobileBridgeHost.
+private final class WeakMobileScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(target: WKScriptMessageHandler) {
+        self.target = target
+    }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+@MainActor
+final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
+    static let handlerName = "oaMobile"
+
+    private weak var webView: WKWebView?
+    private let account: MobileAccountController
+    private let shell: MobileShellState
+    private var eventSeq: Int = 0
+    private var activeSseTasks: [String: Task<Void, Never>] = [:]
+
+    private let lightHaptic = UIImpactFeedbackGenerator(style: .light)
+    private let mediumHaptic = UIImpactFeedbackGenerator(style: .medium)
+    private let selectionHaptic = UISelectionFeedbackGenerator()
+
+    init(account: MobileAccountController, shell: MobileShellState) {
+        self.account = account
+        self.shell = shell
+        super.init()
+    }
+
+    func attach(to webView: WKWebView) {
+        self.webView = webView
+    }
+
+    func makeWeakHandler() -> WKScriptMessageHandler {
+        WeakMobileScriptMessageHandler(target: self)
+    }
+
+    func cancelAllStreams() {
+        for (_, task) in activeSseTasks {
+            task.cancel()
+        }
+        activeSseTasks.removeAll()
+    }
+
+    func pushEvent(topic: String, payload: [String: Any]) {
+        eventSeq += 1
+        let envelope: [String: Any] = [
+            "v": 1,
+            "events": [[
+                "topic": topic,
+                "seq": eventSeq,
+                "payload": payload,
+            ]],
+        ]
+        sendToWebView(envelope)
+    }
+
+    // MARK: - WKScriptMessageHandler
+
+    nonisolated func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
+        guard message.name == Self.handlerName else { return }
+        // Copy raw dictionary across isolation boundary safely via JSON serialization.
+        guard let body = message.body as? [String: Any],
+              JSONSerialization.isValidJSONObject(body),
+              let data = try? JSONSerialization.data(withJSONObject: body) else {
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self,
+                  let decoded = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                return
+            }
+            self.handleIncoming(decoded)
+        }
+    }
+
+    private func handleIncoming(_ msg: [String: Any]) {
+        guard let id = msg["id"] as? String,
+              let method = msg["method"] as? String else {
+            return
+        }
+        let params = (msg["params"] as? [String: Any]) ?? [:]
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await self.dispatch(method: method, params: params)
+                self.sendResponse(id: id, ok: true, result: result, errorMessage: nil)
+            } catch {
+                self.sendResponse(id: id, ok: false, result: nil, errorMessage: error.localizedDescription)
+            }
+        }
+    }
+
+    private func sendResponse(id: String, ok: Bool, result: Any?, errorMessage: String?) {
+        var envelope: [String: Any] = ["v": 1, "id": id, "ok": ok]
+        if ok {
+            envelope["result"] = result ?? [:]
+        } else {
+            envelope["error"] = ["message": errorMessage ?? "Bridge request failed"]
+        }
+        sendToWebView(envelope)
+    }
+
+    private func sendToWebView(_ envelope: [String: Any]) {
+        guard let webView else { return }
+        guard JSONSerialization.isValidJSONObject(envelope),
+              let data = try? JSONSerialization.data(withJSONObject: envelope),
+              let jsonStr = String(data: data, encoding: .utf8) else {
+            return
+        }
+        let js = "window.__oaMobileRecv && window.__oaMobileRecv(\(jsonStr));"
+        webView.evaluateJavaScript(js) { _, _ in }
+    }
+
+    // MARK: - RPC Dispatch
+
+    private func dispatch(method: String, params: [String: Any]) async throws -> Any {
+        switch method {
+        case "http.request":
+            return try await handleHttpRequest(params)
+        case "http.sseOpen":
+            return try await handleSseOpen(params)
+        case "http.sseClose":
+            if let streamId = params["streamId"] as? String {
+                activeSseTasks[streamId]?.cancel()
+                activeSseTasks.removeValue(forKey: streamId)
+            }
+            return ["ok": true]
+        case "account.getStatus":
+            return [
+                "loggedIn": account.isLoggedIn,
+                "email": account.email,
+                "accountId": account.accountID,
+                "githubConnected": account.githubConnected,
+                "githubLogin": account.githubLogin,
+                "apiOrigin": CloudAPIBase.origin,
+            ]
+        case "account.logout":
+            cancelAllStreams()
+            await account.signOut()
+            return ["ok": true]
+        case "account.connectGitHub":
+            await account.connectGitHub()
+            return ["ok": true]
+        case "account.openSheet":
+            let sheet = (params["sheet"] as? String) ?? "account"
+            switch sheet {
+            case "environments":
+                shell.isEnvironmentsPresented = true
+            case "usage":
+                shell.isUsagePresented = true
+            default:
+                shell.isAccountPresented = true
+            }
+            return ["ok": true]
+        case "mobile.haptic":
+            let style = (params["style"] as? String) ?? "light"
+            switch style {
+            case "medium":
+                mediumHaptic.impactOccurred()
+            case "selection":
+                selectionHaptic.selectionChanged()
+            default:
+                lightHaptic.impactOccurred()
+            }
+            return ["ok": true]
+        case "mobile.openExternal":
+            if let raw = params["url"] as? String,
+               let url = URL(string: raw),
+               let scheme = url.scheme?.lowercased(),
+               scheme == "https" || scheme == "http" {
+                await UIApplication.shared.open(url)
+            }
+            return ["ok": true]
+        case "app.logError":
+            let text = (params["message"] as? String) ?? "Unknown JS error"
+            NSLog("[OpenAgents MobileWebUI] %@", text)
+            return ["ok": true]
+        default:
+            throw NSError(
+                domain: "OpenAgentsMobileBridge",
+                code: 404,
+                userInfo: [NSLocalizedDescriptionKey: "Unknown MobileBridge method: \(method)"]
+            )
+        }
+    }
+
+    // MARK: - Authenticated Cloud HTTP Proxy
+
+    static func validatedApiURL(from rawPath: String) throws -> URL {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasControlLineBreak = trimmed.unicodeScalars.contains { $0 == "\r" || $0 == "\n" }
+        guard trimmed.hasPrefix("/api/"), !trimmed.hasPrefix("//"), !hasControlLineBreak else {
+            throw NSError(
+                domain: "OpenAgentsMobileBridge",
+                code: 400,
+                userInfo: [NSLocalizedDescriptionKey: "Only relative /api/ paths are allowed"]
+            )
+        }
+        guard let url = URL(string: CloudAPIBase.origin + trimmed) else {
+            throw NSError(
+                domain: "OpenAgentsMobileBridge",
+                code: 400,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid API URL: \(trimmed)"]
+            )
+        }
+        return url
+    }
+
+    private func buildAuthorizedRequest(
+        method: String,
+        path: String,
+        headers: [String: String],
+        body: String?,
+        timeout: TimeInterval
+    ) async throws -> URLRequest {
+        let url = try Self.validatedApiURL(from: path)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+        req.httpMethod = method
+        for (k, v) in headers {
+            let lower = k.lowercased()
+            // Never allow WebView JS to spoof Host/Cookie/Authorization headers.
+            if lower == "authorization" || lower == "cookie" || lower == "host" || lower == "origin" {
+                continue
+            }
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        if let body, method != "GET" && method != "HEAD" {
+            req.httpBody = Data(body.utf8)
+        }
+        if account.auth.loggedIn {
+            req = try await account.auth.authorize(req)
+        }
+        return req
+    }
+
+    #if DEBUG
+    private func debugDemoResponseIfApplicable(method: String, path: String) -> [String: Any]? {
+        guard UserDefaults.standard.bool(forKey: "OADemoPreview"), !account.auth.loggedIn else {
+            return nil
+        }
+        let cleanPath = path.split(separator: "?").first.map(String.init) ?? path
+        if method == "GET" && cleanPath == "/api/auth/me" {
+            let obj: [String: Any] = [
+                "authenticated": true,
+                "signedIn": true,
+                "isAdmin": false,
+                "mode": "required",
+                "workosEnabled": true,
+                "principal": [
+                    "accountId": account.accountID.isEmpty ? "acct_demo_preview" : account.accountID,
+                    "kind": "person",
+                    "authMethod": "bearer",
+                    "label": account.email.isEmpty ? "demo@openagents.com" : account.email,
+                    "email": account.email.isEmpty ? "demo@openagents.com" : account.email,
+                    "workosUserId": "user_demo_preview",
+                ],
+                "github": [
+                    "connected": account.githubConnected,
+                    "needsReauth": false,
+                    "scopes": ["repo"],
+                    "login": account.githubLogin,
+                ],
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: obj),
+               let body = String(data: data, encoding: .utf8) {
+                return ["status": 200, "headers": ["content-type": "application/json"], "body": body]
+            }
+        }
+        if method == "GET" && cleanPath == "/api/v2/conversations" {
+            return [
+                "status": 200,
+                "headers": ["content-type": "application/json"],
+                "body": "{\"conversations\":[]}",
+            ]
+        }
+        if method == "GET" && (cleanPath == "/api/projects" || cleanPath == "/api/teams" || cleanPath == "/api/environments") {
+            let key = cleanPath == "/api/projects" ? "projects" : cleanPath == "/api/teams" ? "teams" : "environments"
+            return [
+                "status": 200,
+                "headers": ["content-type": "application/json"],
+                "body": "{\"\(key)\":[],\"pendingInvitations\":[],\"cachedRepos\":[\"OpenAgentsInc/openagents\",\"OpenAgentsInc/openagents.com\"]}",
+            ]
+        }
+        return nil
+    }
+    #endif
+
+    private func handleHttpRequest(_ params: [String: Any]) async throws -> [String: Any] {
+        let method = ((params["method"] as? String) ?? "GET").uppercased()
+        guard let path = params["path"] as? String else {
+            throw NSError(
+                domain: "OpenAgentsMobileBridge",
+                code: 400,
+                userInfo: [NSLocalizedDescriptionKey: "Missing path"]
+            )
+        }
+        #if DEBUG
+        if let mock = debugDemoResponseIfApplicable(method: method, path: path) {
+            return mock
+        }
+        #endif
+        let headers = (params["headers"] as? [String: String]) ?? [:]
+        let body = params["body"] as? String
+
+        let authedReq = try await buildAuthorizedRequest(
+            method: method,
+            path: path,
+            headers: headers,
+            body: body,
+            timeout: 60
+        )
+        let (data, response) = try await URLSession.shared.data(for: authedReq)
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? 502
+        var respHeaders: [String: String] = [:]
+        if let allHeaders = http?.allHeaderFields {
+            for (k, v) in allHeaders {
+                respHeaders[String(describing: k).lowercased()] = String(describing: v)
+            }
+        }
+
+        if let utf8 = String(data: data, encoding: .utf8) {
+            return [
+                "status": status,
+                "headers": respHeaders,
+                "body": utf8,
+            ]
+        }
+        return [
+            "status": status,
+            "headers": respHeaders,
+            "bodyBase64": data.base64EncodedString(),
+        ]
+    }
+
+    private func handleSseOpen(_ params: [String: Any]) async throws -> [String: Any] {
+        guard let streamId = params["streamId"] as? String, !streamId.isEmpty,
+              let path = params["path"] as? String else {
+            throw NSError(
+                domain: "OpenAgentsMobileBridge",
+                code: 400,
+                userInfo: [NSLocalizedDescriptionKey: "Missing streamId or path"]
+            )
+        }
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "OADemoPreview"), !account.auth.loggedIn {
+            let sid = path.replacingOccurrences(of: "/api/sessions/", with: "").replacingOccurrences(of: "/stream", with: "")
+            let snap = "{\"sessionId\":\"\(sid)\",\"seq\":1,\"status\":\"ready\",\"activeTurn\":0,\"title\":\"\",\"cwd\":\"/workspace\",\"model\":\"google/gemini-4-neon\",\"messages\":[],\"pendingPermit\":null,\"todos\":[],\"stats\":null,\"lastError\":null,\"workerPid\":null}"
+            Task { @MainActor [weak self] in
+                self?.pushEvent(topic: "http.sseChunk", payload: ["streamId": streamId, "chunk": "data: \(snap)\n\n"])
+            }
+            return ["status": 200]
+        }
+        #endif
+
+        let headers = (params["headers"] as? [String: String]) ?? [:]
+        let authedReq = try await buildAuthorizedRequest(
+            method: "GET",
+            path: path,
+            headers: headers,
+            body: nil,
+            timeout: 300
+        )
+
+        activeSseTasks[streamId]?.cancel()
+
+        let (bytes, response) = try await URLSession.shared.bytes(for: authedReq)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+        guard (200..<300).contains(status) else {
+            return ["status": status]
+        }
+
+        let task = Task { @MainActor [weak self] in
+            defer {
+                self?.activeSseTasks.removeValue(forKey: streamId)
+            }
+            do {
+                var chunkBuf = Data()
+                var lastFlush = Date()
+                for try await byte in bytes {
+                    if Task.isCancelled { break }
+                    chunkBuf.append(byte)
+                    let isNewline = byte == 0x0A
+                    let overdue = Date().timeIntervalSince(lastFlush) >= 0.05
+                    if (isNewline && chunkBuf.count >= 1) || chunkBuf.count >= 4096 || overdue {
+                        if let text = String(data: chunkBuf, encoding: .utf8), !text.isEmpty {
+                            self?.pushEvent(topic: "http.sseChunk", payload: ["streamId": streamId, "chunk": text])
+                            chunkBuf.removeAll(keepingCapacity: true)
+                            lastFlush = Date()
+                        }
+                    }
+                }
+                if !chunkBuf.isEmpty, let tail = String(data: chunkBuf, encoding: .utf8), !tail.isEmpty {
+                    self?.pushEvent(topic: "http.sseChunk", payload: ["streamId": streamId, "chunk": tail])
+                }
+                if !Task.isCancelled {
+                    self?.pushEvent(topic: "http.sseEnd", payload: ["streamId": streamId])
+                }
+            } catch {
+                if !Task.isCancelled {
+                    self?.pushEvent(topic: "http.sseError", payload: [
+                        "streamId": streamId,
+                        "message": error.localizedDescription,
+                    ])
+                }
+            }
+        }
+        activeSseTasks[streamId] = task
+        return ["status": status]
+    }
+}

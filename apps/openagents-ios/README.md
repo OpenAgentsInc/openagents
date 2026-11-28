@@ -1,6 +1,6 @@
 # OpenAgents iOS
 
-Native iOS & iPadOS app running **100% in OpenAgents Cloud mode**, rendered on the shared **Coax / Metal GPU** engine (`ios-app.coax` → `gpu-page.coax`) with pure-black OLED modal sheets.
+Native iOS & iPadOS app running **100% in OpenAgents Cloud mode**, presenting the shared **`@effect/ui` static SPA** (`WebUI/`, built from `OpenAgentsInc/openagents.com` via `pnpm build:mobile` → `web-ui.tar.gz`) inside a pure-black OLED `WKWebView` (`openagents://app/` + `MobileBridgeHost`, `#14168`), behind the native SwiftUI Login Gate (`LoginGateView`) and pure-black native modal sheets (with legacy Coax/Metal GPU surface fallback via `OA_IOS_LEGACY_GPU_UI=1`).
 
 ## Capabilities
 
