@@ -1,8 +1,8 @@
-// Firm reason: 6 (iOS OpenAgents Cloud Chat engine: /api/chat/v2/* CRUD & dual SSE sync, streaming /api/v1/inference with Tier 1 /api/tools/cloud/v1 loop & thought_signature preservation, durable /api/chat/submit/v2alpha1, /api/chat/placement/v1, /api/chat/environments/v1, /api/projects/v1, and /api/v1/inference/usage).
+// Firm reason: 6 (iOS OpenAgents Cloud Chat engine: ConvexMobile real-time WebSocket sync + LocalSyncCache cold-start persistence, legacy /api/chat/v2/* SSE fallback, streaming /api/v1/inference with Tier 1 /api/tools/cloud/v1 loop & thought_signature preservation, durable /api/chat/submit/v2alpha1, /api/chat/placement/v1, /api/chat/environments/v1, /api/projects/v1, and /api/v1/inference/usage).
 import CryptoKit
 import Foundation
 
-struct MobileCloudConversation: Identifiable, Equatable {
+struct MobileCloudConversation: Identifiable, Codable, Equatable, Sendable {
     let id: String // canonical lowercase UUID (or legacy cnv_<32 hex>)
     var title: String
     var model: String
@@ -18,7 +18,7 @@ struct MobileCloudConversation: Identifiable, Equatable {
     var items: [CloudTranscriptItem]
 }
 
-struct MobileCloudTurn: Equatable {
+struct MobileCloudTurn: Codable, Equatable, Sendable {
     let id: String
     let userText: String
     var output: String
@@ -35,7 +35,12 @@ struct StreamedToolCallAccumulator: Equatable {
 
 @MainActor
 final class MobileCloudChat: ObservableObject {
-    static let shared = MobileCloudChat(auth: MobileAccountController.shared.auth)
+    static let shared = MobileCloudChat(
+        auth: MobileAccountController.shared.auth,
+        accountController: MobileAccountController.shared,
+        syncClient: MobileAccountController.shared.syncClient,
+        cache: .shared
+    )
 
     // Event kind & state constants matching coax/web/api/account-chat-cloud-wire.coax.
     private static let evUserMessage: Int64 = 2
@@ -58,7 +63,12 @@ final class MobileCloudChat: ObservableObject {
     private static let autoAnswerKey = "oa.cloud.autoAnswerQuestions"
 
     let auth: AppAuth
+    let syncClient: ConvexSyncClient
+    private weak var accountController: MobileAccountController?
+    private let cache: LocalSyncCache
     private let session: URLSession
+    private var convexConnectTask: Task<Void, Never>?
+    private var cacheSaveTask: Task<Void, Never>?
     private var accountSSETask: Task<Void, Never>?
     private var convSSETask: Task<Void, Never>?
     private var activeSendTask: Task<Void, Never>?
@@ -66,14 +76,21 @@ final class MobileCloudChat: ObservableObject {
     private var convSSECursor: Int64 = 0
     private var convSSEConversationID: String?
     private var opCounter: Int64 = 0
+    private var cachedConvexEventsByConv: [String: [ConvexTurnEventDoc]] = [:]
+    private var cachedConvexDeltasByTurn: [String: [ConvexStreamDeltaDoc]] = [:]
+    private var lastNotifiedApprovalID: String?
+    private var lastLoadedCacheAccountID: String?
 
     @Published var conversations: [MobileCloudConversation] = []
     @Published var activeConversationID: String?
     @Published var activeItems: [CloudTranscriptItem] = []
     @Published var environments: [CloudEnvironment] = []
+    @Published var sandboxEnvironments: [CloudSandboxEnvironment] = []
     @Published var projects: [CloudProject] = []
+    @Published var pendingApproval: CloudPendingApproval? = nil
     @Published var usageSnapshot = CloudUsageSnapshot()
     @Published var isLoadingUsage: Bool = false
+    @Published var isUsingConvexSync: Bool = false
 
     @Published var selectedModelID: String {
         didSet { UserDefaults.standard.set(selectedModelID, forKey: Self.modelKey) }
@@ -116,9 +133,19 @@ final class MobileCloudChat: ObservableObject {
     var onAssistantStreamUpdate: ((String, String, Bool) -> Void)?
     var onTurnNotificationEvent: ((String, String) -> Void)?
 
-    init(auth: AppAuth? = nil, session: URLSession = .shared) {
-        self.auth = auth ?? MobileAccountController.shared.auth
+    init(
+        auth: AppAuth? = nil,
+        session: URLSession = .shared,
+        accountController: MobileAccountController? = nil,
+        syncClient: ConvexSyncClient? = nil,
+        cache: LocalSyncCache = .shared
+    ) {
+        let resolvedAuth = auth ?? MobileAccountController.shared.auth
+        self.auth = resolvedAuth
         self.session = session
+        self.accountController = accountController
+        self.syncClient = syncClient ?? ConvexSyncClient(auth: resolvedAuth, session: session)
+        self.cache = cache
         // Always default to OpenAgents Auto routing (matches Web & Desktop v1.0.0; no manual model picking).
         self.selectedModelID = CloudModelOption.catalog[0].id
         let savedEff = UserDefaults.standard.string(forKey: Self.effortKey).flatMap(CloudThinkingEffort.init(rawValue:)) ?? .medium
@@ -127,6 +154,13 @@ final class MobileCloudChat: ObservableObject {
         self.selectedProjectID = UserDefaults.standard.string(forKey: Self.projectKey)
         self.fullAutoEnabled = true
         self.autoAnswerQuestions = true
+
+        bindConvexSyncCallbacks()
+
+        // Zero-spinner cold-start restore (<100ms synchronous JSON read) while Convex reconnects in background.
+        if resolvedAuth.loggedIn, let acctID = resolvedAuth.tokens?.account, !acctID.isEmpty {
+            restoreFromCache(accountId: acctID)
+        }
     }
 
     var isSignedIn: Bool { auth.loggedIn }
@@ -222,17 +256,56 @@ final class MobileCloudChat: ObservableObject {
         return "ios:\(prefix):\(now):\(opCounter)"
     }
 
-    // MARK: - Lifecycle
+    // MARK: - Lifecycle & Real-Time Convex Sync (with Legacy SSE Fallback)
 
     func start() {
         guard auth.loggedIn else {
             stop()
             return
         }
-        Task {
-            await refreshConversations()
-            await refreshEnvironmentsAndProjects()
-            await refreshUsage()
+        if let acctID = auth.tokens?.account, !acctID.isEmpty,
+           lastLoadedCacheAccountID != acctID || conversations.isEmpty {
+            restoreFromCache(accountId: acctID)
+        }
+        if convexConnectTask == nil {
+            convexConnectTask = Task { [weak self] in
+                await self?.connectConvexOrFallback()
+            }
+        }
+    }
+
+    private func connectConvexOrFallback() async {
+        defer { convexConnectTask = nil }
+        guard auth.loggedIn else { return }
+
+        let outcome = await syncClient.connect()
+        guard !Task.isCancelled, auth.loggedIn else { return }
+
+        switch outcome {
+        case .connected:
+            isUsingConvexSync = true
+            stopLegacySSELoops()
+            if let cid = activeConversationID {
+                syncClient.subscribeToConversation(cid)
+                let turnToStream = activeTurnID ?? conversations.first(where: { $0.id == cid })?.activeTurnID
+                syncClient.subscribeToStreamDeltas(turnId: turnToStream)
+            }
+            // Refresh historical token/usage metrics once; Paid & Promo balances stream live via accounts:getBalance.
+            Task { [weak self] in
+                await self?.refreshUsage()
+            }
+        case .fallbackToLegacySSE, .failed:
+            isUsingConvexSync = false
+            startLegacySSEFallback()
+        }
+    }
+
+    private func startLegacySSEFallback() {
+        guard auth.loggedIn else { return }
+        Task { [weak self] in
+            await self?.refreshConversations()
+            await self?.refreshEnvironmentsAndProjects()
+            await self?.refreshUsage()
         }
         if accountSSETask == nil {
             accountSSETask = Task { [weak self] in
@@ -244,14 +317,25 @@ final class MobileCloudChat: ObservableObject {
         }
     }
 
-    func stop() {
+    private func stopLegacySSELoops() {
         accountSSETask?.cancel()
         accountSSETask = nil
         convSSETask?.cancel()
         convSSETask = nil
         convSSEConversationID = nil
+    }
+
+    func stop() {
+        convexConnectTask?.cancel()
+        convexConnectTask = nil
+        cacheSaveTask?.cancel()
+        cacheSaveTask = nil
+        stopLegacySSELoops()
         activeSendTask?.cancel()
         activeSendTask = nil
+        Task { [syncClient] in
+            await syncClient.disconnect(clearAuth: false)
+        }
         isStreamConnected = false
         isLoadingConversation = false
         isSending = false
@@ -262,15 +346,299 @@ final class MobileCloudChat: ObservableObject {
     }
 
     func clearOnSignOut() {
-        stop()
+        let prevAccount = auth.tokens?.account ?? lastLoadedCacheAccountID
+        convexConnectTask?.cancel()
+        convexConnectTask = nil
+        cacheSaveTask?.cancel()
+        cacheSaveTask = nil
+        stopLegacySSELoops()
+        activeSendTask?.cancel()
+        activeSendTask = nil
+        Task { [syncClient] in
+            await syncClient.disconnect(clearAuth: true)
+        }
+        // Wipe synced non-secret cache strictly inside OpenAgentsSyncCache; never touch Spark Wallet Keychain.
+        if let prevAccount, !prevAccount.isEmpty {
+            cache.wipe(accountId: prevAccount)
+        }
+        cache.wipeAll()
+        lastLoadedCacheAccountID = nil
+        isUsingConvexSync = false
+        isStreamConnected = false
+        isLoadingConversation = false
+        isSending = false
+        queuedFollowUp = nil
+        activeTurnID = nil
+        activeTurnIsDurable = false
+        activeTurnStartedAt = nil
         conversations = []
         activeConversationID = nil
         activeItems = []
         environments = []
+        sandboxEnvironments = []
         projects = []
+        pendingApproval = nil
+        cachedConvexEventsByConv = [:]
+        cachedConvexDeltasByTurn = [:]
+        lastNotifiedApprovalID = nil
         usageSnapshot = CloudUsageSnapshot()
         lastError = nil
         lastPlacementNote = nil
+        onConversationsUpdated?()
+    }
+
+    // MARK: - Zero-Spinner Local Sync Cache
+
+    @discardableResult
+    func restoreFromCache(accountId: String) -> Bool {
+        let cleanID = accountId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanID.isEmpty, let snapshot = cache.load(accountId: cleanID) else { return false }
+        lastLoadedCacheAccountID = cleanID
+        conversations = snapshot.conversations.sorted {
+            if $0.pinned != $1.pinned { return $0.pinned }
+            return $0.updatedAtMs > $1.updatedAtMs
+        }
+        projects = snapshot.projects
+        environments = snapshot.environments
+        sandboxEnvironments = snapshot.sandboxEnvironments
+        usageSnapshot = snapshot.usageSnapshot
+        if let activeID = snapshot.activeConversationID,
+           conversations.contains(where: { $0.id == activeID }) {
+            activeConversationID = activeID
+            if !snapshot.activeItems.isEmpty {
+                activeItems = snapshot.activeItems
+            } else if let conv = conversations.first(where: { $0.id == activeID }) {
+                activeItems = conv.items.isEmpty ? Self.itemsFromTurns(conv.turns, updatedAtMs: conv.updatedAtMs) : conv.items
+            }
+        }
+        isLoadingConversation = false
+        onConversationsUpdated?()
+        return true
+    }
+
+    func flushCacheNow() {
+        cacheSaveTask?.cancel()
+        cacheSaveTask = nil
+        persistCacheSnapshot()
+    }
+
+    private func scheduleCacheSave(immediate: Bool = false) {
+        if immediate {
+            flushCacheNow()
+            return
+        }
+        cacheSaveTask?.cancel()
+        cacheSaveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+            self?.persistCacheSnapshot()
+        }
+    }
+
+    private func persistCacheSnapshot() {
+        guard auth.loggedIn,
+              let accountId = auth.tokens?.account,
+              !accountId.isEmpty else { return }
+        lastLoadedCacheAccountID = accountId
+        let snapshot = LocalSyncSnapshot(
+            accountId: accountId,
+            savedAtMs: Int64(Date().timeIntervalSince1970 * 1000),
+            activeConversationID: activeConversationID,
+            conversations: conversations,
+            activeItems: activeItems,
+            projects: projects,
+            environments: environments,
+            sandboxEnvironments: sandboxEnvironments,
+            usageSnapshot: usageSnapshot,
+            referralStats: accountController?.referralStats
+        )
+        cache.save(snapshot)
+    }
+
+    // MARK: - Convex Reactive Subscriptions Wiring
+
+    private func bindConvexSyncCallbacks() {
+        syncClient.onWebSocketConnectedChanged = { [weak self] connected in
+            guard let self else { return }
+            if self.isUsingConvexSync {
+                self.isStreamConnected = connected
+                self.accountController?.isConvexSyncConnected = connected
+                self.onConversationsUpdated?()
+            }
+        }
+
+        syncClient.onAccountMe = { [weak self] doc in
+            self?.accountController?.applyConvexAccountMe(doc)
+        }
+
+        syncClient.onBalance = { [weak self] doc in
+            guard let self else { return }
+            self.accountController?.applyConvexBalance(doc)
+            if let doc {
+                let fields = doc.toBalanceFields()
+                self.usageSnapshot.creditMsat = fields.creditMsat
+                self.usageSnapshot.promoMicros = fields.promoMicros
+                self.usageSnapshot.promoExpiresAt = fields.promoExpiresAt
+                self.scheduleCacheSave()
+                self.onConversationsUpdated?()
+            }
+        }
+
+        syncClient.onReferralStats = { [weak self] doc in
+            guard let self else { return }
+            self.accountController?.applyConvexReferralStats(doc)
+            self.scheduleCacheSave()
+        }
+
+        syncClient.onConversations = { [weak self] docs in
+            self?.applyConvexConversations(docs)
+        }
+
+        syncClient.onProjects = { [weak self] docs in
+            self?.applyConvexProjects(docs)
+        }
+
+        syncClient.onEnvironments = { [weak self] docs in
+            self?.applyConvexSandboxEnvironments(docs)
+        }
+
+        syncClient.onDesktopHosts = { [weak self] docs in
+            self?.applyConvexDesktopHosts(docs)
+        }
+
+        syncClient.onConversationEvents = { [weak self] convID, docs in
+            self?.applyConvexEvents(conversationID: convID, events: docs)
+        }
+
+        syncClient.onStreamDeltas = { [weak self] turnID, deltas in
+            self?.applyConvexStreamDeltas(turnID: turnID, deltas: deltas)
+        }
+    }
+
+    func applyConvexConversations(_ docs: [ConvexConversationDoc]) {
+        let existingByID = Dictionary(uniqueKeysWithValues: conversations.map { ($0.id, $0) })
+        let mapped: [MobileCloudConversation] = docs
+            .filter { $0.deleting != true && !$0.externalId.isEmpty }
+            .map { doc in
+                doc.toMobileConversation(preserving: existingByID[doc.externalId], defaultModel: selectedModelID)
+            }
+            .sorted {
+                if $0.pinned != $1.pinned { return $0.pinned }
+                return $0.updatedAtMs > $1.updatedAtMs
+            }
+
+        conversations = mapped
+        if let activeID = activeConversationID,
+           let activeConv = mapped.first(where: { $0.id == activeID }),
+           !(isSending && !activeTurnIsDurable) {
+            if !activeConv.activeTurnID.isEmpty {
+                syncClient.subscribeToStreamDeltas(turnId: activeConv.activeTurnID)
+            } else if activeTurnID == nil {
+                syncClient.subscribeToStreamDeltas(turnId: nil)
+            }
+        }
+        scheduleCacheSave(immediate: true)
+        onConversationsUpdated?()
+    }
+
+    func applyConvexProjects(_ docs: [ConvexProjectDoc]) {
+        let existingByID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
+        projects = docs.map { $0.toCloudProject(preserving: existingByID[$0.projectId]) }
+        if let sel = selectedProjectID, !projects.contains(where: { $0.id == sel }) {
+            selectedProjectID = nil
+        }
+        scheduleCacheSave()
+        onConversationsUpdated?()
+    }
+
+    func applyConvexSandboxEnvironments(_ docs: [ConvexEnvironmentDoc]) {
+        sandboxEnvironments = docs.map { $0.toCloudSandboxEnvironment() }
+        scheduleCacheSave()
+        onConversationsUpdated?()
+    }
+
+    func applyConvexDesktopHosts(_ docs: [ConvexDesktopHostSummaryDoc]) {
+        environments = docs.map { $0.toCloudEnvironment() }
+        scheduleCacheSave()
+        onConversationsUpdated?()
+    }
+
+    func applyConvexEvents(conversationID: String, events: [ConvexTurnEventDoc]) {
+        cachedConvexEventsByConv[conversationID] = events
+        recomputeConvexTranscript(for: conversationID)
+    }
+
+    func applyConvexStreamDeltas(turnID: String, deltas: [ConvexStreamDeltaDoc]) {
+        cachedConvexDeltasByTurn[turnID] = deltas
+        if let activeID = activeConversationID {
+            recomputeConvexTranscript(for: activeID)
+        }
+    }
+
+    private func recomputeConvexTranscript(for convID: String) {
+        let events = cachedConvexEventsByConv[convID] ?? []
+        let convActiveTurn = conversations.first(where: { $0.id == convID })?.activeTurnID
+        var relevantTurnIDs = Set(events.map(\.turnId))
+        if let convActiveTurn, !convActiveTurn.isEmpty { relevantTurnIDs.insert(convActiveTurn) }
+        if activeConversationID == convID, let activeTurnID, !activeTurnID.isEmpty {
+            relevantTurnIDs.insert(activeTurnID)
+        }
+        let deltas = relevantTurnIDs.flatMap { cachedConvexDeltasByTurn[$0] ?? [] }
+        let projection = ConvexTranscriptBuilder.build(events: events, streamDeltas: deltas)
+
+        if let idx = conversations.firstIndex(where: { $0.id == convID }) {
+            conversations[idx].items = projection.items
+            conversations[idx].turns = projection.turns
+            if let runningTurn = projection.activeTurnID {
+                conversations[idx].activeTurnID = runningTurn
+            } else if projection.lastTerminalKind != nil {
+                conversations[idx].activeTurnID = ""
+            }
+        }
+
+        guard activeConversationID == convID else {
+            scheduleCacheSave()
+            return
+        }
+
+        // Avoid overwriting local Tier 1 streaming buffer while this device is actively streaming inference.
+        if isSending && !activeTurnIsDurable {
+            return
+        }
+
+        isLoadingConversation = false
+        activeItems = projection.items
+        pendingApproval = projection.pendingApproval
+
+        if let approval = projection.pendingApproval, approval.id != lastNotifiedApprovalID {
+            lastNotifiedApprovalID = approval.id
+            onTurnNotificationEvent?("approval", activeConversation?.title ?? "Cloud chat")
+        }
+
+        if let lastAssistant = projection.items.last(where: { $0.role == .assistant }) {
+            onAssistantStreamUpdate?(lastAssistant.id, lastAssistant.text, lastAssistant.complete)
+        }
+
+        if let runningTurn = projection.activeTurnID, !runningTurn.isEmpty {
+            activeTurnID = runningTurn
+            activeTurnIsDurable = true
+            isSending = true
+            syncClient.subscribeToStreamDeltas(turnId: runningTurn)
+        } else if activeTurnIsDurable {
+            isSending = false
+            activeTurnID = nil
+            activeTurnIsDurable = false
+            activeTurnStartedAt = nil
+            syncClient.subscribeToStreamDeltas(turnId: nil)
+            if let term = projection.lastTerminalKind {
+                onTurnNotificationEvent?("done", activeConversation?.title ?? "Cloud chat")
+                if term == "completed" {
+                    drainQueuedFollowUpIfReady()
+                }
+            }
+        }
+
+        scheduleCacheSave()
         onConversationsUpdated?()
     }
 
@@ -280,12 +648,16 @@ final class MobileCloudChat: ObservableObject {
         convSSETask?.cancel()
         convSSETask = nil
         convSSEConversationID = nil
+        syncClient.subscribeToConversation(nil)
+        syncClient.subscribeToStreamDeltas(turnId: nil)
         activeConversationID = nil
         activeItems = []
+        pendingApproval = nil
         isLoadingConversation = false
         queuedFollowUp = nil
         lastError = nil
         composerFocusNonce &+= 1
+        scheduleCacheSave(immediate: true)
         onConversationsUpdated?()
     }
 
@@ -293,6 +665,7 @@ final class MobileCloudChat: ObservableObject {
         let cleanID = id.hasPrefix("cloud:") ? String(id.dropFirst("cloud:".count)) : id
         activeConversationID = cleanID
         queuedFollowUp = nil
+        pendingApproval = nil
         if let existing = conversations.first(where: { $0.id == cleanID }) {
             let localItems = existing.items.isEmpty ? Self.itemsFromTurns(existing.turns, updatedAtMs: existing.updatedAtMs) : existing.items
             activeItems = localItems
@@ -301,8 +674,18 @@ final class MobileCloudChat: ObservableObject {
             activeItems = []
             isLoadingConversation = true
         }
-        ensureConversationSSE(for: cleanID)
-        Task { await pullConversation(cleanID) }
+        if isUsingConvexSync {
+            syncClient.subscribeToConversation(cleanID)
+            let existingTurn = conversations.first(where: { $0.id == cleanID })?.activeTurnID
+            syncClient.subscribeToStreamDeltas(turnId: existingTurn)
+            if cachedConvexEventsByConv[cleanID] != nil {
+                recomputeConvexTranscript(for: cleanID)
+            }
+        } else {
+            ensureConversationSSE(for: cleanID)
+            Task { await pullConversation(cleanID) }
+        }
+        scheduleCacheSave(immediate: true)
         onConversationsUpdated?()
     }
 
@@ -475,6 +858,7 @@ final class MobileCloudChat: ObservableObject {
                 if $0.pinned != $1.pinned { return $0.pinned }
                 return $0.updatedAtMs > $1.updatedAtMs
             }
+            scheduleCacheSave()
             onConversationsUpdated?()
         } catch {
             // Keep cached conversations on transient network failures.
@@ -547,6 +931,7 @@ final class MobileCloudChat: ObservableObject {
                     drainQueuedFollowUpIfReady()
                 }
             }
+            scheduleCacheSave()
             onConversationsUpdated?()
             return updated
         } catch {
@@ -564,6 +949,7 @@ final class MobileCloudChat: ObservableObject {
         if activeConversationID == convID {
             startNewChat()
         }
+        scheduleCacheSave(immediate: true)
         onConversationsUpdated?()
     }
 
@@ -574,6 +960,7 @@ final class MobileCloudChat: ObservableObject {
             conversations[idx].title = trimmed
         }
         await updateConversationMeta(convID, title: trimmed, pinned: nil, archived: nil)
+        scheduleCacheSave(immediate: true)
         onConversationsUpdated?()
     }
 
@@ -587,12 +974,26 @@ final class MobileCloudChat: ObservableObject {
         }
         await updateConversationMeta(convID, title: nil, pinned: nextPin, archived: nil)
         showToast(nextPin ? "Pinned chat" : "Unpinned chat")
+        scheduleCacheSave(immediate: true)
         onConversationsUpdated?()
     }
 
     private func updateConversationMeta(_ convID: String, title: String?, pinned: Bool?, archived: Bool?) async {
-        guard auth.loggedIn,
-              let url = URL(string: auth.origin + "/api/chat/v2/conversations/\(convID)/meta"),
+        guard auth.loggedIn else { return }
+        if isUsingConvexSync && syncClient.isConnected {
+            do {
+                try await syncClient.updateConversationMeta(
+                    externalId: convID,
+                    title: title,
+                    pinned: pinned,
+                    archived: archived
+                )
+                return
+            } catch {
+                // Fall back to legacy REST metadata mutation if Convex mutation fails.
+            }
+        }
+        guard let url = URL(string: auth.origin + "/api/chat/v2/conversations/\(convID)/meta"),
               let body = CloudCore.encodeMeta(operation: nextOpID(prefix: "meta"), title: title, pinned: pinned, archived: archived) else {
             return
         }
@@ -608,6 +1009,18 @@ final class MobileCloudChat: ObservableObject {
     // MARK: - Environments, Projects, Usage & Placement
 
     func refreshEnvironmentsAndProjects() async {
+        guard auth.loggedIn else { return }
+        if isUsingConvexSync && syncClient.isConnected {
+            // Convex reactive subscriptions (`projects:list`, `environments:list`, `desktop:listHosts`)
+            // keep environments and projects live continuously over the active WebSocket.
+            return
+        }
+        if !isUsingConvexSync && syncClient.connectionState != .legacyFallback {
+            await connectConvexOrFallback()
+            if isUsingConvexSync && syncClient.isConnected {
+                return
+            }
+        }
         async let envsTask: Void = refreshEnvironments()
         async let projTask: Void = refreshProjects()
         _ = await (envsTask, projTask)
@@ -625,6 +1038,7 @@ final class MobileCloudChat: ObservableObject {
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let list = root["environments"] as? [[String: Any]] else { return }
             environments = Self.parseEnvironments(list)
+            scheduleCacheSave()
             onConversationsUpdated?()
         } catch {
             // Keep prior enrolled computers snapshot on transient error.
@@ -676,6 +1090,7 @@ final class MobileCloudChat: ObservableObject {
             if let sel = selectedProjectID, !projects.contains(where: { $0.id == sel }) {
                 selectedProjectID = nil
             }
+            scheduleCacheSave()
             onConversationsUpdated?()
         } catch {
             // Keep cached projects on transient error.
@@ -716,6 +1131,7 @@ final class MobileCloudChat: ObservableObject {
             guard (resp as? HTTPURLResponse)?.statusCode == 200,
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
             usageSnapshot = Self.parseUsageSnapshot(root)
+            scheduleCacheSave()
             onConversationsUpdated?()
         } catch {
             // Keep prior usage snapshot.
@@ -1533,9 +1949,56 @@ final class MobileCloudChat: ObservableObject {
         existingConversation: Bool
     ) async {
         guard auth.loggedIn else { return }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let opID = nextOpID(prefix: "sync")
+
+        if isUsingConvexSync && syncClient.isConnected {
+            let kindName: String
+            switch eventKind {
+            case Self.evUserMessage: kindName = "user_message"
+            case Self.evCompleted: kindName = "completed"
+            case Self.evFailed: kindName = "failed"
+            case Self.evCancelled: kindName = "cancelled"
+            default: kindName = "unknown"
+            }
+            let evText = eventKind == Self.evUserMessage ? userText : (eventKind == Self.evFailed ? errorText : output)
+            let eventInput = ConvexSyncEventInput(
+                kind: kindName,
+                text: evText,
+                toolId: nil,
+                toolName: nil,
+                toolArgs: nil,
+                diff: nil,
+                failed: eventKind == Self.evFailed,
+                stopReason: stopReason.isEmpty ? nil : stopReason,
+                createdMs: nowMs
+            )
+            do {
+                _ = try await syncClient.applySync(
+                    operation: opID,
+                    conversation: conversationID,
+                    turn: turnID,
+                    title: title.isEmpty ? nil : title,
+                    compute: "cloud",
+                    model: model,
+                    costMsat: 0,
+                    sourceDevice: "ios-mobile",
+                    workspace: selectedProject?.name,
+                    userText: userText.isEmpty ? nil : userText,
+                    output: output.isEmpty ? nil : output,
+                    stopReason: stopReason.isEmpty ? nil : stopReason,
+                    error: errorText.isEmpty ? nil : errorText,
+                    events: [eventInput]
+                )
+                scheduleCacheSave()
+                return
+            } catch {
+                // Fall back to legacy REST sync endpoint if Convex mutation fails.
+            }
+        }
+
         let path = existingConversation ? "/api/chat/v2/conversations/\(conversationID)/events" : "/api/chat/v2/sync"
         guard let url = URL(string: auth.origin + path) else { return }
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         var evBuf = [UInt8](repeating: 0, count: 65536)
         let evText = eventKind == Self.evUserMessage ? userText : output
         let evLen = oa_cc_event_write(
@@ -1547,7 +2010,6 @@ final class MobileCloudChat: ObservableObject {
             &evBuf, Int64(evBuf.count)
         )
         let evJSON = evLen > 0 ? String(decoding: evBuf[0..<Int(evLen)], as: UTF8.self) : ""
-        let opID = nextOpID(prefix: "sync")
         var syncBuf = [UInt8](repeating: 0, count: 131072)
         let syncLen = oa_cc_sync_write(
             opID, conversationID, turnID,
@@ -1567,6 +2029,7 @@ final class MobileCloudChat: ObservableObject {
         if let authed = try? await auth.authorize(req) {
             _ = try? await session.data(for: authed)
         }
+        scheduleCacheSave()
     }
 
     private func syncToolEvent(
@@ -1581,9 +2044,42 @@ final class MobileCloudChat: ObservableObject {
         failed: Bool,
         model: String
     ) async {
-        guard auth.loggedIn,
-              let url = URL(string: auth.origin + "/api/chat/v2/conversations/\(conversationID)/events") else { return }
+        guard auth.loggedIn else { return }
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let opID = nextOpID(prefix: "tev")
+
+        if isUsingConvexSync && syncClient.isConnected {
+            let kindName = (kind == Self.evToolResult) ? "tool_result" : "tool_call"
+            let eventInput = ConvexSyncEventInput(
+                kind: kindName,
+                text: text.isEmpty ? nil : text,
+                toolId: toolID,
+                toolName: toolName,
+                toolArgs: toolArgs.isEmpty ? nil : toolArgs,
+                diff: nil,
+                failed: failed,
+                stopReason: nil,
+                createdMs: nowMs
+            )
+            do {
+                _ = try await syncClient.applySync(
+                    operation: opID,
+                    conversation: conversationID,
+                    turn: turnID,
+                    compute: "cloud",
+                    model: model,
+                    costMsat: 0,
+                    sourceDevice: "ios-mobile",
+                    workspace: selectedProject?.name,
+                    events: [eventInput]
+                )
+                return
+            } catch {
+                // Fall back to legacy REST sync endpoint if Convex mutation fails.
+            }
+        }
+
+        guard let url = URL(string: auth.origin + "/api/chat/v2/conversations/\(conversationID)/events") else { return }
         var evBuf = [UInt8](repeating: 0, count: 65536)
         let evLen = oa_cc_tool_event_write(
             conversationID, turnID, sequence,
@@ -1599,7 +2095,7 @@ final class MobileCloudChat: ObservableObject {
         let evJSON = String(decoding: evBuf[0..<Int(evLen)], as: UTF8.self)
         var syncBuf = [UInt8](repeating: 0, count: 131072)
         let syncLen = oa_cc_sync_write(
-            nextOpID(prefix: "tev"), conversationID, turnID,
+            opID, conversationID, turnID,
             "", false, false, false, false,
             "cloud", model, 0,
             "ios-mobile", selectedProject?.name ?? "",
@@ -1709,6 +2205,16 @@ final class MobileCloudChat: ObservableObject {
 
     private func ensureConversationSSE(for convID: String) {
         guard auth.loggedIn else { return }
+        if isUsingConvexSync {
+            convSSETask?.cancel()
+            convSSETask = nil
+            convSSEConversationID = nil
+            syncClient.subscribeToConversation(convID)
+            let targetTurn = (activeConversationID == convID ? activeTurnID : nil)
+                ?? conversations.first(where: { $0.id == convID })?.activeTurnID
+            syncClient.subscribeToStreamDeltas(turnId: targetTurn)
+            return
+        }
         if convSSEConversationID == convID && convSSETask != nil { return }
         convSSETask?.cancel()
         convSSEConversationID = convID

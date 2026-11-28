@@ -6,6 +6,9 @@ options:
 packages:
   SparkSDK:
     path: Generated/SparkSDK
+  ConvexMobile:
+    url: https://github.com/convex/convex-swift
+    revision: 1c69cdd9723ffb5857f48aa360d079ed09d614fd
 settings:
   base:
     DEVELOPMENT_TEAM: HQWSG26L43
@@ -17,6 +20,8 @@ settings:
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Automatic
     CLANG_ENABLE_MODULES: YES
+    # libconvexmobile-rs.xcframework ships arm64 simulator slice only.
+    "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
 targets:
   OpenAgents:
     type: application
@@ -58,6 +63,8 @@ targets:
     dependencies:
       - package: SparkSDK
         product: BreezSdkSpark
+      - package: ConvexMobile
+        product: ConvexMobile
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(OA_IOS_BUNDLE_ID)"

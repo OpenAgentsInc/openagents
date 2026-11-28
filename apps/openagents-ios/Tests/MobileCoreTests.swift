@@ -378,4 +378,591 @@ final class MobileCoreTests: XCTestCase {
         ]
         XCTAssertEqual(chat.formattedActiveTranscript(), "User:\nHello\n\nOpenAgents:\nHi there!")
     }
+
+    func testLocalSyncCacheSaveLoadAccountIsolationAndWipe() throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oa-sync-cache-tests-\(UUID().uuidString)", isDirectory: true)
+        let cacheDir = rootDir.appendingPathComponent("OpenAgentsSyncCache", isDirectory: true)
+        let siblingWalletDir = rootDir.appendingPathComponent("openagents/wallet/spark-mainnet", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        try FileManager.default.createDirectory(at: siblingWalletDir, withIntermediateDirectories: true)
+        let walletSentinel = siblingWalletDir.appendingPathComponent("sentinel.txt")
+        try Data("isolated-spark-storage".utf8).write(to: walletSentinel)
+
+        let cache = LocalSyncCache(baseDirectory: cacheDir)
+        let convA = MobileCloudConversation(
+            id: "550e8400-e29b-41d4-a716-446655440001",
+            title: "Account A Thread",
+            model: "openagents/auto",
+            workspace: "OpenAgents",
+            revision: 3,
+            updatedAtMs: 1_795_875_000_000,
+            pinned: true,
+            archived: false,
+            activeTurnID: "",
+            compute: "cloud",
+            sourceDevice: "ios-mobile",
+            turns: [MobileCloudTurn(id: "t1", userText: "Hi A", output: "Hello A", complete: true)],
+            items: [
+                CloudTranscriptItem(id: "t1-u", role: .user, text: "Hi A", complete: true, startedAtMs: 1_795_875_000_000),
+                CloudTranscriptItem(id: "t1-a", role: .assistant, text: "Hello A", complete: true, startedAtMs: 1_795_875_000_100),
+            ]
+        )
+        var usageA = CloudUsageSnapshot()
+        usageA.creditMsat = 12_500_000
+        usageA.promoMicros = 5_000_000
+        usageA.promoExpiresAt = "2027-02-25T00:00:00Z"
+
+        let snapA = LocalSyncSnapshot(
+            accountId: "acct_alpha_01",
+            savedAtMs: 1_795_875_000_500,
+            activeConversationID: convA.id,
+            conversations: [convA],
+            activeItems: convA.items,
+            projects: [
+                CloudProject(
+                    id: "prj_alpha",
+                    revision: 2,
+                    name: "Alpha Core",
+                    description: "Core repo",
+                    repoCanonical: "OpenAgentsInc/openagents",
+                    updatedAtMs: 1_795_875_000_000
+                ),
+            ],
+            environments: [
+                CloudEnvironment(
+                    hostPubkey: "mac-studio-01",
+                    displayName: "Studio Mac",
+                    os: "macos",
+                    online: true,
+                    lastSeenMs: 1_795_875_000_000,
+                    workspaces: [
+                        CloudWorkspace(
+                            workspaceID: "root-0",
+                            name: "openagents",
+                            localPath: "/Users/dev/openagents",
+                            repoRemote: "",
+                            repoCanonical: "",
+                            branch: "main"
+                        ),
+                    ]
+                ),
+            ],
+            sandboxEnvironments: [
+                CloudSandboxEnvironment(
+                    id: "env_default_1",
+                    name: "Coax Sandbox",
+                    description: "Debian 13 sandbox",
+                    image: "oa-sandbox:trixie-coax",
+                    repos: [CloudSandboxRepo(slug: "OpenAgentsInc/openagents", ref: "main", dir: "openagents")],
+                    setupCommand: "",
+                    isDefault: true,
+                    updatedAtMs: 1_795_875_000_000
+                ),
+            ],
+            usageSnapshot: usageA,
+            referralStats: CloudReferralStats(
+                code: "ALPHA42",
+                vanityHandle: "alpha",
+                pendingCount: 2,
+                activatedCount: 5,
+                earnedMicros: 1_500_000,
+                kickbackMicros: 250_000,
+                updatedAtMs: 1_795_875_000_000
+            )
+        )
+        let snapB = LocalSyncSnapshot(
+            accountId: "acct_beta_02",
+            savedAtMs: 1_795_875_001_000,
+            conversations: [
+                MobileCloudConversation(
+                    id: "550e8400-e29b-41d4-a716-446655440002",
+                    title: "Account B Thread",
+                    model: "openagents/auto",
+                    workspace: "",
+                    revision: 1,
+                    updatedAtMs: 1_795_875_001_000,
+                    pinned: false,
+                    archived: false,
+                    activeTurnID: "",
+                    compute: "cloud",
+                    sourceDevice: "web",
+                    turns: [],
+                    items: []
+                ),
+            ]
+        )
+
+        XCTAssertTrue(cache.save(snapA))
+        XCTAssertTrue(cache.save(snapB))
+
+        // Account A and Account B remain strictly isolated.
+        let loadedA = try XCTUnwrap(cache.load(accountId: "acct_alpha_01"))
+        let loadedB = try XCTUnwrap(cache.load(accountId: "acct_beta_02"))
+        XCTAssertEqual(loadedA, snapA)
+        XCTAssertEqual(loadedB.conversations.map(\.title), ["Account B Thread"])
+        XCTAssertNil(cache.load(accountId: "acct_unknown_03"))
+
+        // Path-traversal account IDs stay safely confined inside cacheDir.
+        let traversalDir = cache.accountDirectory(for: "../../openagents/wallet")
+        XCTAssertTrue(traversalDir.standardizedFileURL.path.hasPrefix(cacheDir.standardizedFileURL.path + "/"))
+        XCTAssertFalse(traversalDir.lastPathComponent.contains(".."))
+
+        // Synchronous cold-start hydrate into MobileCloudChat renders immediately with zero spinner.
+        let memStore = InMemoryTokenStore(tokens: AppAuth.Tokens(
+            access: "oa_at_test",
+            refresh: "oa_rt_test",
+            accessUntil: Date().addingTimeInterval(3600),
+            account: "acct_alpha_01"
+        ))
+        let testAuth = AppAuth(origin: "https://openagents.com", store: memStore, device: nil)
+        let coldChat = MobileCloudChat(auth: testAuth, cache: cache)
+        XCTAssertFalse(coldChat.isLoadingConversation)
+        XCTAssertEqual(coldChat.conversations.count, 1)
+        XCTAssertEqual(coldChat.activeConversationID, convA.id)
+        XCTAssertEqual(coldChat.activeItems.count, 2)
+        XCTAssertEqual(coldChat.projects.first?.name, "Alpha Core")
+        XCTAssertEqual(coldChat.environments.first?.displayName, "Studio Mac")
+        XCTAssertEqual(coldChat.sandboxEnvironments.first?.name, "Coax Sandbox")
+        XCTAssertEqual(coldChat.usageSnapshot.creditMsat, 12_500_000)
+
+        // Single-account wipe removes only acct_alpha_01 while leaving acct_beta_02 intact.
+        cache.wipe(accountId: "acct_alpha_01")
+        XCTAssertNil(cache.load(accountId: "acct_alpha_01"))
+        XCTAssertNotNil(cache.load(accountId: "acct_beta_02"))
+
+        // Sign-out wipes all synced cache entries while strictly leaving sibling wallet storage untouched.
+        coldChat.clearOnSignOut()
+        XCTAssertTrue(coldChat.conversations.isEmpty)
+        XCTAssertTrue(coldChat.activeItems.isEmpty)
+        XCTAssertNil(cache.load(accountId: "acct_beta_02"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: walletSentinel.path))
+    }
+
+    func testSyncTokenResponseDecodingFreshnessAndAuthProvider() async throws {
+        // 1. Canonical camelCase JSON with float64 expiresAtMs and explicit convexUrl.
+        let json1 = """
+        {
+          "token": "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhY2N0XzAxIn0.sig1",
+          "expiresAtMs": 1795875600000.0,
+          "issuer": "https://openagents.com",
+          "audience": "openagents-sync",
+          "accountId": "acct_01",
+          "sid": "ses_01",
+          "convexUrl": "https://convex-staging.openagents.com/"
+        }
+        """
+        let decoded1 = try JSONDecoder().decode(SyncTokenResponse.self, from: Data(json1.utf8))
+        XCTAssertEqual(decoded1.token, "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhY2N0XzAxIn0.sig1")
+        XCTAssertEqual(decoded1.expiresAtMs, 1_795_875_600_000)
+        XCTAssertEqual(decoded1.accountId, "acct_01")
+        XCTAssertEqual(decoded1.sid, "ses_01")
+        XCTAssertEqual(decoded1.resolvedConvexUrl, "https://convex-staging.openagents.com")
+        XCTAssertTrue(decoded1.isFresh(nowMs: 1_795_875_000_000, leewayMs: 60_000))
+        XCTAssertFalse(decoded1.isFresh(nowMs: 1_795_875_550_000, leewayMs: 60_000))
+        XCTAssertEqual(decoded1.proactiveRefreshDelaySeconds(nowMs: 1_795_875_000_000), 540.0, accuracy: 0.1)
+
+        // 2. Null convexUrl defaults cleanly to https://convex.openagents.com (unless OA_CONVEX_URL overrides).
+        let json2 = """
+        {
+          "token": "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhY2N0XzAyIn0.sig2",
+          "expires_at_ms": 1795875600000,
+          "account_id": "acct_02",
+          "sid": "ses_02",
+          "convexUrl": null
+        }
+        """
+        let decoded2 = try JSONDecoder().decode(SyncTokenResponse.self, from: Data(json2.utf8))
+        XCTAssertEqual(decoded2.accountId, "acct_02")
+        XCTAssertNil(decoded2.convexUrl)
+        XCTAssertEqual(decoded2.resolvedConvexUrl, CloudAPIBase.convexOriginOverride ?? CloudAPIBase.defaultConvexOrigin)
+
+        // 3. OpenAgentsConvexAuthProvider caches fresh tokens and clears on logout.
+        let counter = FetchCounter()
+        var currentNowMs: Int64 = 1_795_875_000_000
+        let provider = OpenAgentsConvexAuthProvider(
+            fetcher: {
+                let n = await counter.next()
+                return SyncTokenResponse(
+                    token: "jwt-token-\(n)",
+                    expiresAtMs: 1_795_875_600_000,
+                    accountId: "acct_01",
+                    sid: "ses_01",
+                    convexUrl: "https://convex.openagents.com"
+                )
+            },
+            freshnessLeewayMs: 60_000,
+            nowMsProvider: { currentNowMs }
+        )
+
+        let initial = try await provider.fetchInitialToken()
+        XCTAssertEqual(provider.extractIdToken(from: initial), "jwt-token-1")
+        let fromCache = try await provider.loginFromCache(onIdToken: { _ in })
+        XCTAssertEqual(fromCache.token, "jwt-token-1")
+        let fetchesWhileFresh = await counter.count()
+        XCTAssertEqual(fetchesWhileFresh, 1)
+
+        // Advance clock inside expiry leeway -> triggers fresh mint.
+        currentNowMs = 1_795_875_560_000
+        let refreshed = try await provider.loginFromCache(onIdToken: { _ in })
+        XCTAssertEqual(refreshed.token, "jwt-token-2")
+        let fetchesAfterExpiry = await counter.count()
+        XCTAssertEqual(fetchesAfterExpiry, 2)
+
+        try await provider.logout()
+        let cachedAfterLogout = await provider.cachedToken()
+        XCTAssertNil(cachedAfterLogout)
+    }
+
+    func testConvexWireDecodingAndTranscriptProjection() throws {
+        // 1. ConvexInt64 handles JSON int, JSON float64, $integer, and $float.
+        let rawInt64: Int64 = 1_795_875_123_456
+        let intB64 = withUnsafeBytes(of: rawInt64.littleEndian) { Data($0).base64EncodedString() }
+        let floatVal: Double = 42000.0
+        let floatB64 = withUnsafeBytes(of: floatVal.bitPattern.littleEndian) { Data($0).base64EncodedString() }
+        let numsJSON = """
+        [123, 1795875000000.0, {"$integer":"\(intB64)"}, {"$float":"\(floatB64)"}]
+        """
+        let nums = try JSONDecoder().decode([ConvexInt64].self, from: Data(numsJSON.utf8))
+        XCTAssertEqual(nums.map(\.value), [123, 1_795_875_000_000, rawInt64, 42_000])
+
+        // 2. Confect accounts:getBalance + accounts:getReferralStats + desktop:listHosts + environments:list + projects:list.
+        let balanceJSON = """
+        {
+          "accountId": "acct_01",
+          "paidMsat": 25000000.0,
+          "promoMicros": 5000000.0,
+          "promoNearestExpiryMs": 1803513600000.0,
+          "updatedMs": 1795875000000.0
+        }
+        """
+        let balanceDoc = try JSONDecoder().decode(ConvexAccountBalanceDoc.self, from: Data(balanceJSON.utf8))
+        let balFields = balanceDoc.toBalanceFields()
+        XCTAssertEqual(balFields.creditMsat, 25_000_000)
+        XCTAssertEqual(balFields.promoMicros, 5_000_000)
+        XCTAssertTrue(balFields.promoExpiresAt.hasPrefix("2027-02-25"))
+
+        let refJSON = """
+        {
+          "accountId": "acct_01",
+          "code": "NEON99",
+          "vanityHandle": "chris",
+          "pendingCount": 1.0,
+          "activatedCount": 4.0,
+          "earnedMicros": 2000000.0,
+          "kickbackMicros": 500000.0,
+          "updatedMs": 1795875000000.0
+        }
+        """
+        let refDoc = try JSONDecoder().decode(ConvexReferralStatsDoc.self, from: Data(refJSON.utf8))
+        let refStats = refDoc.toCloudReferralStats()
+        XCTAssertEqual(refStats.code, "NEON99")
+        XCTAssertEqual(refStats.activatedCount, 4)
+        XCTAssertEqual(refStats.kickbackMicros, 500_000)
+
+        let hostJSON = """
+        [{
+          "host": {
+            "accountId": "acct_01",
+            "hostId": "macbook-pro-m4",
+            "label": "MacBook Pro M4",
+            "hostname": "mbp.local",
+            "platform": "darwin",
+            "arch": "arm64",
+            "generation": 2.0,
+            "epoch": 1.0,
+            "workspaceRoots": ["/Users/dev/work/openagents"],
+            "capabilities": ["terminal"],
+            "lastSeenMs": 1795875000000.0,
+            "updatedMs": 1795875000000.0
+          },
+          "online": true,
+          "activeGrants": []
+        }]
+        """
+        let hosts = try JSONDecoder().decode([ConvexDesktopHostSummaryDoc].self, from: Data(hostJSON.utf8))
+        let cloudEnv = try XCTUnwrap(hosts.first?.toCloudEnvironment())
+        XCTAssertEqual(cloudEnv.hostPubkey, "macbook-pro-m4")
+        XCTAssertEqual(cloudEnv.displayName, "MacBook Pro M4")
+        XCTAssertEqual(cloudEnv.osLabel, "macOS")
+        XCTAssertTrue(cloudEnv.online)
+        XCTAssertEqual(cloudEnv.workspaces.first?.name, "openagents")
+        XCTAssertEqual(
+            CloudExecutionTarget.fromPersisted(
+                CloudExecutionTarget.computer(hostPubkey: cloudEnv.hostPubkey, name: cloudEnv.displayName).persistedString
+            ),
+            .computer(hostPubkey: "macbook-pro-m4", name: "MacBook Pro M4")
+        )
+
+        // 3. Convex events:listEvents + events:listStreamDeltas projection (including MWW_PERMIT approvals).
+        let eventsJSON = """
+        [
+          {
+            "conversationId": "conv_1",
+            "turnId": "turn_1",
+            "sequence": 1.0,
+            "kind": "user_message",
+            "text": "Run tests in repo",
+            "toolId": "",
+            "toolName": "",
+            "toolArgs": "",
+            "diff": "",
+            "failed": false,
+            "approvalStatus": "",
+            "compute": "sandbox",
+            "model": "google/gemini-4-neon",
+            "costMsat": 0.0,
+            "sourceDevice": "web",
+            "workspace": "openagents",
+            "usage": null,
+            "stopReason": "",
+            "createdMs": 1795875000000.0
+          },
+          {
+            "conversationId": "conv_1",
+            "turnId": "turn_1",
+            "sequence": 2.0,
+            "kind": "tool_call",
+            "text": "",
+            "toolId": "tc_1",
+            "toolName": "bash",
+            "toolArgs": "{\\"cmd\\":\\"swift test\\"}",
+            "diff": "",
+            "failed": false,
+            "approvalStatus": "",
+            "compute": "sandbox",
+            "model": "google/gemini-4-neon",
+            "costMsat": 0.0,
+            "sourceDevice": "web",
+            "workspace": "openagents",
+            "usage": null,
+            "stopReason": "",
+            "createdMs": 1795875000100.0
+          },
+          {
+            "conversationId": "conv_1",
+            "turnId": "turn_1",
+            "sequence": 3.0,
+            "kind": "approval",
+            "text": "Allow running swift test?",
+            "toolId": "tc_1",
+            "toolName": "bash",
+            "toolArgs": "",
+            "diff": "",
+            "failed": false,
+            "approvalStatus": "requested",
+            "ticket": 7.0,
+            "question": false,
+            "options": ["allow_once", "allow_session"],
+            "compute": "sandbox",
+            "model": "google/gemini-4-neon",
+            "costMsat": 0.0,
+            "sourceDevice": "web",
+            "workspace": "openagents",
+            "usage": null,
+            "stopReason": "",
+            "createdMs": 1795875000200.0
+          }
+        ]
+        """
+        let deltasJSON = """
+        [
+          {
+            "conversationId": "conv_1",
+            "turnId": "turn_1",
+            "deltaSeq": 1.0,
+            "kind": "thinking_delta",
+            "text": "Planning test command.",
+            "createdMs": 1795875000250.0
+          },
+          {
+            "conversationId": "conv_1",
+            "turnId": "turn_1",
+            "deltaSeq": 2.0,
+            "kind": "text_delta",
+            "text": "Running tests ",
+            "createdMs": 1795875000300.0
+          },
+          {
+            "conversationId": "conv_1",
+            "turnId": "turn_1",
+            "deltaSeq": 3.0,
+            "kind": "text_delta",
+            "text": "now...",
+            "createdMs": 1795875000350.0
+          }
+        ]
+        """
+        let events = try JSONDecoder().decode([ConvexTurnEventDoc].self, from: Data(eventsJSON.utf8))
+        let deltas = try JSONDecoder().decode([ConvexStreamDeltaDoc].self, from: Data(deltasJSON.utf8))
+        let proj = ConvexTranscriptBuilder.build(events: events, streamDeltas: deltas)
+
+        XCTAssertEqual(proj.activeTurnID, "turn_1")
+        XCTAssertEqual(proj.pendingApproval?.ticket, 7)
+        XCTAssertEqual(proj.pendingApproval?.options, ["allow_once", "allow_session"])
+        XCTAssertEqual(proj.items.map(\.role), [.user, .tool, .notice, .thought, .assistant])
+        XCTAssertEqual(proj.items[0].text, "Run tests in repo")
+        XCTAssertEqual(proj.items[1].toolName, "bash")
+        XCTAssertEqual(proj.items[2].complete, false)
+        XCTAssertEqual(proj.items[3].text, "Planning test command.")
+        XCTAssertEqual(proj.items[4].text, "Running tests now...")
+        XCTAssertEqual(proj.items[4].complete, false)
+
+        // When approval resolves and turn completes, pendingApproval clears and stale deltas are ignored.
+        let completionJSON = """
+        [
+          {
+            "conversationId": "conv_1",
+            "turnId": "turn_1",
+            "sequence": 4.0,
+            "kind": "approval",
+            "text": "Allowed once",
+            "toolId": "tc_1",
+            "toolName": "bash",
+            "toolArgs": "",
+            "diff": "",
+            "failed": false,
+            "approvalStatus": "approved",
+            "ticket": 7.0,
+            "compute": "sandbox",
+            "model": "google/gemini-4-neon",
+            "costMsat": 0.0,
+            "sourceDevice": "web",
+            "workspace": "openagents",
+            "usage": null,
+            "stopReason": "",
+            "createdMs": 1795875000400.0
+          },
+          {
+            "conversationId": "conv_1",
+            "turnId": "turn_1",
+            "sequence": 5.0,
+            "kind": "tool_result",
+            "text": "All 12 tests passed",
+            "toolId": "tc_1",
+            "toolName": "bash",
+            "toolArgs": "",
+            "diff": "+pass",
+            "failed": false,
+            "approvalStatus": "",
+            "compute": "sandbox",
+            "model": "google/gemini-4-neon",
+            "costMsat": 0.0,
+            "sourceDevice": "web",
+            "workspace": "openagents",
+            "usage": null,
+            "stopReason": "",
+            "createdMs": 1795875000500.0
+          },
+          {
+            "conversationId": "conv_1",
+            "turnId": "turn_1",
+            "sequence": 6.0,
+            "kind": "completed",
+            "text": "All tests passed!",
+            "toolId": "",
+            "toolName": "",
+            "toolArgs": "",
+            "diff": "",
+            "failed": false,
+            "approvalStatus": "",
+            "compute": "sandbox",
+            "model": "google/gemini-4-neon",
+            "costMsat": 150.0,
+            "sourceDevice": "web",
+            "workspace": "openagents",
+            "usage": null,
+            "stopReason": "end_turn",
+            "createdMs": 1795875000600.0
+          }
+        ]
+        """
+        let moreEvents = try JSONDecoder().decode([ConvexTurnEventDoc].self, from: Data(completionJSON.utf8))
+        let doneProj = ConvexTranscriptBuilder.build(events: events + moreEvents, streamDeltas: deltas)
+        XCTAssertNil(doneProj.pendingApproval)
+        XCTAssertNil(doneProj.activeTurnID)
+        XCTAssertEqual(doneProj.lastTerminalKind, "completed")
+        let toolItem = try XCTUnwrap(doneProj.items.first(where: { $0.role == .tool }))
+        XCTAssertTrue(toolItem.complete)
+        XCTAssertEqual(toolItem.text, "All 12 tests passed")
+        XCTAssertEqual(toolItem.diff, "+pass")
+        let assistantItem = try XCTUnwrap(doneProj.items.last(where: { $0.role == .assistant }))
+        XCTAssertEqual(assistantItem.text, "All tests passed!")
+        XCTAssertTrue(assistantItem.complete)
+
+        // 4. End-to-end MobileCloudChat + MobileAccountController live Convex state hydration & notification hooks.
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oa-convex-live-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let testCache = LocalSyncCache(baseDirectory: tmpDir)
+        let memStore = InMemoryTokenStore(tokens: AppAuth.Tokens(
+            access: "oa_at_live",
+            refresh: "oa_rt_live",
+            accessUntil: Date().addingTimeInterval(3600),
+            account: "acct_01"
+        ))
+        let testAuth = AppAuth(origin: "https://openagents.com", store: memStore, device: nil)
+        let acctCtrl = MobileAccountController(auth: testAuth, syncCache: testCache)
+        let chat = MobileCloudChat(auth: testAuth, accountController: acctCtrl, syncClient: acctCtrl.syncClient, cache: testCache)
+        var notifEvents: [(String, String)] = []
+        chat.onTurnNotificationEvent = { kind, title in notifEvents.append((kind, title)) }
+
+        acctCtrl.applyConvexBalance(balanceDoc)
+        acctCtrl.applyConvexReferralStats(refDoc)
+        XCTAssertEqual(acctCtrl.creditMsat, 25_000_000)
+        XCTAssertEqual(acctCtrl.promoMicros, 5_000_000)
+        XCTAssertEqual(acctCtrl.referralStats?.code, "NEON99")
+
+        let convDocsJSON = """
+        [{
+          "accountId": "acct_01",
+          "externalId": "conv_1",
+          "title": "Build Verification",
+          "pinned": true,
+          "archived": false,
+          "revision": 2.0,
+          "sourceDevice": "web",
+          "workspace": "openagents",
+          "lastEventSeq": 3.0,
+          "activeTurnId": "turn_1",
+          "createdMs": 1795875000000.0,
+          "updatedMs": 1795875000200.0
+        }]
+        """
+        let convDocs = try JSONDecoder().decode([ConvexConversationDoc].self, from: Data(convDocsJSON.utf8))
+        chat.applyConvexConversations(convDocs)
+        chat.applyConvexDesktopHosts(hosts)
+        chat.activeConversationID = "conv_1"
+        chat.applyConvexEvents(conversationID: "conv_1", events: events)
+        chat.applyConvexStreamDeltas(turnID: "turn_1", deltas: deltas)
+        XCTAssertEqual(chat.conversations.first?.title, "Build Verification")
+        XCTAssertEqual(chat.environments.first?.displayName, "MacBook Pro M4")
+        XCTAssertEqual(chat.pendingApproval?.ticket, 7)
+        XCTAssertTrue(chat.isSending)
+        XCTAssertEqual(notifEvents.first?.0, "approval")
+
+        chat.applyConvexEvents(conversationID: "conv_1", events: events + moreEvents)
+        XCTAssertNil(chat.pendingApproval)
+        XCTAssertFalse(chat.isSending)
+        XCTAssertEqual(notifEvents.last?.0, "done")
+        XCTAssertTrue(SyncTokenError.unavailable(statusCode: 404).isEndpointUnavailable)
+        XCTAssertTrue(SyncTokenError.unavailable(statusCode: 503).isEndpointUnavailable)
+        XCTAssertFalse(SyncTokenError.unauthorized.isEndpointUnavailable)
+    }
+}
+
+private final class InMemoryTokenStore: TokenStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: AppAuth.Tokens?
+    init(tokens: AppAuth.Tokens?) { self.stored = tokens }
+    func load() -> AppAuth.Tokens? { lock.lock(); defer { lock.unlock() }; return stored }
+    func save(_ tokens: AppAuth.Tokens) { lock.lock(); defer { lock.unlock() }; stored = tokens }
+    func clear() { lock.lock(); defer { lock.unlock() }; stored = nil }
+}
+
+private actor FetchCounter {
+    private var n = 0
+    func next() -> Int { n += 1; return n }
+    func count() -> Int { n }
 }

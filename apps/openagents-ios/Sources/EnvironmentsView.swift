@@ -1,4 +1,4 @@
-// Firm reason: 6 (iOS pure-black OLED Cloud Environments, Projects, and Execution Target selector backed by /api/chat/environments/v1 and /api/projects/v1).
+// Firm reason: 6 (iOS pure-black OLED Cloud Environments, Projects, and Execution Target selector backed by Convex reactive subscriptions — desktop:listHosts, environments:list, projects:list — with legacy /api/chat/environments/v1 and /api/projects/v1 fallback).
 import SwiftUI
 
 struct EnvironmentsView: View {
@@ -27,6 +27,9 @@ struct EnvironmentsView: View {
                 } else {
                     executionTargetSection
                     enrolledComputersSection
+                    if !cloudChat.sandboxEnvironments.isEmpty {
+                        sandboxEnvironmentsSection
+                    }
                     projectsSection
                 }
             }
@@ -193,6 +196,64 @@ struct EnvironmentsView: View {
             }
         } header: {
             Text("Enrolled Computers")
+        }
+    }
+
+    @ViewBuilder
+    private var sandboxEnvironmentsSection: some View {
+        Section {
+            ForEach(cloudChat.sandboxEnvironments) { env in
+                Button {
+                    cloudChat.selectTarget(.sandbox(size: "small"))
+                    dismiss()
+                } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Text(env.name)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(OATheme.textPrimary)
+                            if env.isDefault {
+                                Text("Default")
+                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(OATheme.statusReady)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(OATheme.elevated, in: Capsule())
+                            }
+                            Spacer()
+                        }
+                        if !env.description.isEmpty {
+                            Text(env.description)
+                                .font(.system(size: 12))
+                                .foregroundStyle(OATheme.textSecondary)
+                                .lineLimit(2)
+                        }
+                        if !env.repos.isEmpty {
+                            VStack(alignment: .leading, spacing: 2) {
+                                ForEach(env.repos.prefix(4)) { repo in
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "shippingbox")
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(OATheme.textMuted)
+                                        Text(repo.slug)
+                                            .font(.system(size: 12, design: .monospaced))
+                                            .foregroundStyle(OATheme.textSecondary)
+                                        if !repo.ref.isEmpty {
+                                            Text(repo.ref)
+                                                .font(.system(size: 11, design: .monospaced))
+                                                .foregroundStyle(OATheme.textMuted)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .listRowBackground(OATheme.surface)
+            }
+        } header: {
+            Text("Cloud Sandbox Environments")
         }
     }
 

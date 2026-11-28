@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 
 enum CloudAPIBase {
     static let defaultProductionOrigin = "https://openagents.com"
+    static let defaultConvexOrigin = "https://convex.openagents.com"
 
     /// Resolves API origin cleanly: OA_API_BASE env -> UserDefaults OA_API_BASE / OAAPIOrigin -> production.
     static var origin: String {
@@ -29,14 +30,29 @@ enum CloudAPIBase {
         return defaultProductionOrigin
     }
 
-    private static func stripTrailingSlash(_ s: String) -> String {
+    /// Optional explicit Convex sync deployment override for staging or local verification.
+    static var convexOriginOverride: String? {
+        if let env = ProcessInfo.processInfo.environment["OA_CONVEX_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !env.isEmpty,
+           URL(string: env) != nil {
+            return stripTrailingSlash(env)
+        }
+        if let ud = UserDefaults.standard.string(forKey: "OA_CONVEX_URL")?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !ud.isEmpty,
+           URL(string: ud) != nil {
+            return stripTrailingSlash(ud)
+        }
+        return nil
+    }
+
+    static func stripTrailingSlash(_ s: String) -> String {
         var out = s
         while out.hasSuffix("/") { out.removeLast() }
         return out
     }
 }
 
-enum CloudTranscriptRole: String, Codable, Equatable {
+enum CloudTranscriptRole: String, Codable, Equatable, Sendable {
     case user
     case assistant
     case thought
@@ -44,7 +60,7 @@ enum CloudTranscriptRole: String, Codable, Equatable {
     case notice
 }
 
-struct CloudTranscriptItem: Identifiable, Equatable {
+struct CloudTranscriptItem: Identifiable, Codable, Equatable, Sendable {
     let id: String
     var role: CloudTranscriptRole
     var text: String
@@ -193,7 +209,7 @@ enum CloudExecutionTarget: Equatable {
             let parts = body.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
             let host = parts.first.map(String.init) ?? ""
             let name = parts.count > 1 ? String(parts[1]) : ""
-            if host.count == 64 {
+            if host.count >= 6 {
                 return .computer(hostPubkey: host, name: name)
             }
         }
@@ -201,7 +217,7 @@ enum CloudExecutionTarget: Equatable {
     }
 }
 
-struct CloudWorkspace: Identifiable, Equatable {
+struct CloudWorkspace: Identifiable, Codable, Equatable, Sendable {
     let workspaceID: String
     let name: String
     let localPath: String
@@ -212,7 +228,7 @@ struct CloudWorkspace: Identifiable, Equatable {
     var id: String { "\(workspaceID):\(localPath)" }
 }
 
-struct CloudEnvironment: Identifiable, Equatable {
+struct CloudEnvironment: Identifiable, Codable, Equatable, Sendable {
     let hostPubkey: String
     let displayName: String
     let os: String
@@ -232,13 +248,54 @@ struct CloudEnvironment: Identifiable, Equatable {
     }
 }
 
-struct CloudProject: Identifiable, Equatable {
+struct CloudSandboxRepo: Identifiable, Codable, Equatable, Sendable {
+    let slug: String
+    let ref: String
+    let dir: String
+
+    var id: String { "\(slug):\(ref):\(dir)" }
+}
+
+struct CloudSandboxEnvironment: Identifiable, Codable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let description: String
+    let image: String
+    let repos: [CloudSandboxRepo]
+    let setupCommand: String
+    let isDefault: Bool
+    let updatedAtMs: Int64
+}
+
+struct CloudProject: Identifiable, Codable, Equatable, Sendable {
     let id: String
     let revision: Int64
     let name: String
     let description: String
     let repoCanonical: String
     let updatedAtMs: Int64
+}
+
+struct CloudReferralStats: Codable, Equatable, Sendable {
+    let code: String
+    let vanityHandle: String?
+    let pendingCount: Int64
+    let activatedCount: Int64
+    let earnedMicros: Int64
+    let kickbackMicros: Int64
+    let updatedAtMs: Int64
+}
+
+struct CloudPendingApproval: Identifiable, Codable, Equatable, Sendable {
+    let id: String
+    let conversationID: String
+    let turnID: String
+    let ticket: Int64?
+    let toolName: String
+    let text: String
+    let isQuestion: Bool
+    let options: [String]
+    let createdAtMs: Int64
 }
 
 struct CloudPlacementDecision: Equatable {
@@ -251,7 +308,7 @@ struct CloudPlacementDecision: Equatable {
     let creditMsat: Int64
 }
 
-struct CloudUsageSnapshot: Equatable {
+struct CloudUsageSnapshot: Codable, Equatable, Sendable {
     var todayUsdMicros: Int64 = 0
     var monthUsdMicros: Int64 = 0
     var totalUsdMicros: Int64 = 0

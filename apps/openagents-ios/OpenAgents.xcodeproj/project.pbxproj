@@ -9,8 +9,10 @@
 /* Begin PBXBuildFile section */
 		0ACE2BBE3D3C6C261E063A77 /* VoiceDictationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA582415B707553CC69B42D0 /* VoiceDictationController.swift */; };
 		1310BBEABAF2BF245999C552 /* TurnNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF75972EB91F08AA7258E690 /* TurnNotifications.swift */; };
+		13A5C6288574CBF8AEC83B88 /* ConvexMobile in Frameworks */ = {isa = PBXBuildFile; productRef = AA9B7DD5FC80A0CC23529C69 /* ConvexMobile */; };
 		1CB465FA16809D46124EE8FB /* MobileCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A57A0784FAE75887DF978AA /* MobileCoreTests.swift */; };
 		2235B2825A9E8635D08276EA /* MobileCloudChat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 618389525D4ABD68D46E4F1A /* MobileCloudChat.swift */; };
+		24501B7CE1DBDEA28A6C69C0 /* LocalSyncCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 636DEAD5A449637D150C3D22 /* LocalSyncCache.swift */; };
 		2DA485D5475D62C7827367D5 /* gallery.c in Sources */ = {isa = PBXBuildFile; fileRef = 550581B2872EB638FBFB4619 /* gallery.c */; settings = {COMPILER_FLAGS = "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math"; }; };
 		3E1BB32DBE1808DEB0DE0442 /* OpenAgentsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5684048ECE9B6A5A07A1A32 /* OpenAgentsApp.swift */; };
 		43F923AC9E6B0E0FBEB39C71 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 776F82566A59AA4CF6654437 /* Assets.xcassets */; };
@@ -22,6 +24,7 @@
 		5EF5B3C074C0073B2BDA8D7C /* BreezSdkSpark in Frameworks */ = {isa = PBXBuildFile; productRef = 6A07344B6842FB168B7EEED5 /* BreezSdkSpark */; };
 		6EBCAD7693B6953906E65EA1 /* AppAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF0AAC9508FA4369A9715A69 /* AppAuth.swift */; };
 		7113DF6985BD789F6BF1BDE7 /* KitEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0368202C3F17310FAA5C61 /* KitEditor.swift */; };
+		7447AE16B5DA3BCC7E281D34 /* ConvexSyncClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79C42C3A48C618C3FAE78655 /* ConvexSyncClient.swift */; };
 		7AD3562212739D9331D9535D /* AppAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B5B40FB5A03D1054E56FC0E /* AppAccount.swift */; };
 		860FDD09B1FAC4A337F20EE0 /* gpu-carrier.c in Sources */ = {isa = PBXBuildFile; fileRef = B54FA4F3CD334853AD93403E /* gpu-carrier.c */; settings = {COMPILER_FLAGS = "-IGenerated -I../shared/host/linux -I../shared/host/apple -Wno-unused-function"; }; };
 		8AC17B8699E0E506A46A2B2E /* UsageDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DC268B267684D5B3F9F304A /* UsageDashboardView.swift */; };
@@ -73,9 +76,11 @@
 		550581B2872EB638FBFB4619 /* gallery.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = gallery.c; sourceTree = "<group>"; };
 		5538DB00D5A68418CBB22FB6 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		618389525D4ABD68D46E4F1A /* MobileCloudChat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileCloudChat.swift; sourceTree = "<group>"; };
+		636DEAD5A449637D150C3D22 /* LocalSyncCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalSyncCache.swift; sourceTree = "<group>"; };
 		7287092EC54ECECF2E2805B9 /* MobileWalletController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileWalletController.swift; sourceTree = "<group>"; };
 		72E06FF982F973DDE2F2AA7E /* MobileAccountController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAccountController.swift; sourceTree = "<group>"; };
 		776F82566A59AA4CF6654437 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		79C42C3A48C618C3FAE78655 /* ConvexSyncClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConvexSyncClient.swift; sourceTree = "<group>"; };
 		8229C5D27BC40A99010E48D9 /* OpenAgents.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = OpenAgents.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		910026A6E3B72DD866AF23FD /* OpenAgentsUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OpenAgentsUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		9135D4060FA77EEADD9B7EE9 /* WalletView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletView.swift; sourceTree = "<group>"; };
@@ -110,6 +115,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				5EF5B3C074C0073B2BDA8D7C /* BreezSdkSpark in Frameworks */,
+				13A5C6288574CBF8AEC83B88 /* ConvexMobile in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -200,8 +206,10 @@
 			children = (
 				DB2FEE5DB88D6342EC654DE0 /* AccountView.swift */,
 				AA438CE337B8EACD86AEBCE9 /* CloudCore.swift */,
+				79C42C3A48C618C3FAE78655 /* ConvexSyncClient.swift */,
 				04ADAC960D11E31717820452 /* EnvironmentsView.swift */,
 				416EC9E05EB2CFA4018DC3FD /* GpuRootViewController.swift */,
+				636DEAD5A449637D150C3D22 /* LocalSyncCache.swift */,
 				E0BF1455EB2A89C3DDD38FDE /* LoginGateView.swift */,
 				72E06FF982F973DDE2F2AA7E /* MobileAccountController.swift */,
 				618389525D4ABD68D46E4F1A /* MobileCloudChat.swift */,
@@ -262,6 +270,7 @@
 			name = OpenAgents;
 			packageProductDependencies = (
 				6A07344B6842FB168B7EEED5 /* BreezSdkSpark */,
+				AA9B7DD5FC80A0CC23529C69 /* ConvexMobile */,
 			);
 			productName = OpenAgents;
 			productReference = 8229C5D27BC40A99010E48D9 /* OpenAgents.app */;
@@ -337,6 +346,7 @@
 			mainGroup = FBEEA9C0EAC50ADFE9507F40;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				0FD2AB87A7A6CBA6B43DB0AE /* XCRemoteSwiftPackageReference "convex-swift" */,
 				AD3390F9D36B728FE1547611 /* XCLocalSwiftPackageReference "Generated/SparkSDK" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -377,12 +387,14 @@
 				E8D14808E8C466711BCB3EB7 /* BreezKey.swift in Sources */,
 				C4DE63BE0EA9ACA9D5C271FD /* CloudCore.swift in Sources */,
 				AD751202F9DD8187E36837E4 /* ComponentsHost.m in Sources */,
+				7447AE16B5DA3BCC7E281D34 /* ConvexSyncClient.swift in Sources */,
 				D3B1BBC9420E21741699D348 /* DeviceKey.swift in Sources */,
 				F4722C39CD35E6009CC79D75 /* EnvironmentsView.swift in Sources */,
 				EB560D35AED796C8CF0E1D62 /* GpuRootViewController.swift in Sources */,
 				4F98D1706FADE33ADACD9EF8 /* KitAccess.swift in Sources */,
 				7113DF6985BD789F6BF1BDE7 /* KitEditor.swift in Sources */,
 				93EB5486574ED467A074D84B /* KitPasskey.swift in Sources */,
+				24501B7CE1DBDEA28A6C69C0 /* LocalSyncCache.swift in Sources */,
 				9022823ECA491471BD5817E1 /* LoginGateView.swift in Sources */,
 				D2336215C40E814FC1DD3C62 /* MobileAccountController.swift in Sources */,
 				2235B2825A9E8635D08276EA /* MobileCloudChat.swift in Sources */,
@@ -554,6 +566,7 @@
 				DEVELOPMENT_TEAM = HQWSG26L43;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
@@ -662,6 +675,7 @@
 				DEVELOPMENT_TEAM = HQWSG26L43;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
@@ -773,10 +787,26 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		0FD2AB87A7A6CBA6B43DB0AE /* XCRemoteSwiftPackageReference "convex-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/convex/convex-swift";
+			requirement = {
+				kind = revision;
+				revision = 1c69cdd9723ffb5857f48aa360d079ed09d614fd;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		6A07344B6842FB168B7EEED5 /* BreezSdkSpark */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = BreezSdkSpark;
+		};
+		AA9B7DD5FC80A0CC23529C69 /* ConvexMobile */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0FD2AB87A7A6CBA6B43DB0AE /* XCRemoteSwiftPackageReference "convex-swift" */;
+			productName = ConvexMobile;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
