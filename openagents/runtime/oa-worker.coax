@@ -397,6 +397,10 @@ fww_env_bool2 :: (primary: string, legacy: string, fallback: bool) -> bool {
 }
 
 FWW_DEFAULT_EXP_COMPACT_PRESERVE :: true; // Shipped from Compact-Bench (arXiv:2610.31710)
+FWW_DEFAULT_EXP_OBS_MASK :: true;         // Shipped from Complexity Trap + Context Has a Price (#14170)
+FWW_DEFAULT_EXP_EDIT_GROUND :: true;      // Shipped from PMCoder III-E syntax grounding (#14170)
+FWW_DEFAULT_EXP_TOOLPULSE :: true;        // Shipped from ToolPulse (2611.19275, #14170)
+FWW_DEFAULT_EXP_FAITH_CHECK :: true;      // Shipped from FaithCheck + Epistemic Guard (#14170)
 
 fww_load_config :: (cfg: [] FwConfig) {
   cfg[0] = FwConfig.{};
@@ -471,12 +475,12 @@ fww_load_config :: (cfg: [] FwConfig) {
   cfg[0].exp_compact_preserve = fww_env_bool("OA_EXP_COMPACT_PRESERVE", FWW_DEFAULT_EXP_COMPACT_PRESERVE);
   cfg[0].exp_memtrace = fww_env_bool("OA_EXP_MEMTRACE", false);
   cfg[0].exp_pmcoder = fww_env_bool("OA_EXP_PMCODER", false);
-  cfg[0].exp_obs_mask = fww_env_bool("OA_EXP_OBS_MASK", false);
+  cfg[0].exp_obs_mask = fww_env_bool("OA_EXP_OBS_MASK", FWW_DEFAULT_EXP_OBS_MASK);
   cfg[0].exp_obs_mask_c_pct = fww_env_int("OA_EXP_OBS_MASK_C_PCT", -1);
-  cfg[0].exp_edit_ground = fww_env_bool("OA_EXP_EDIT_GROUND", false);
+  cfg[0].exp_edit_ground = fww_env_bool("OA_EXP_EDIT_GROUND", FWW_DEFAULT_EXP_EDIT_GROUND);
   cfg[0].exp_dep_sync = fww_env_bool("OA_EXP_DEP_SYNC", false);
-  cfg[0].exp_toolpulse = fww_env_bool("OA_EXP_TOOLPULSE", false);
-  cfg[0].exp_faith_check = fww_env_bool("OA_EXP_FAITH_CHECK", false);
+  cfg[0].exp_toolpulse = fww_env_bool("OA_EXP_TOOLPULSE", FWW_DEFAULT_EXP_TOOLPULSE);
+  cfg[0].exp_faith_check = fww_env_bool("OA_EXP_FAITH_CHECK", FWW_DEFAULT_EXP_FAITH_CHECK);
   cfg[0].max_turns = fww_env_int2("OA_AGENT_MAX_TURNS", "FLAWED_MAX_TURNS", 0);
   cfg[0].max_budget_micros = fww_env_int2("OA_AGENT_MAX_BUDGET_MICROS", "FLAWED_MAX_BUDGET_MICROS", 0);
   cfg[0].budget_s = fww_env_int2("OA_AGENT_BUDGET_S", "FLAWED_BUDGET_S", 0);
@@ -7543,6 +7547,10 @@ FwRun :: struct {
   faith_last_test_ok: bool;
   faith_edited_after_test: bool;
   faith_failed_edit_path: [256] u8; nfaith_failed_edit_path: int;
+  faith_git_committed: bool;
+  faith_git_pushed: bool;
+  faith_git_commit_failed: bool;
+  faith_git_push_failed: bool;
   active_pack: [32] u8; nactive_pack: int;
   active_tier: [32] u8; nactive_tier: int;
   missing_cap_hint: [64] u8; nmissing_cap_hint: int;
@@ -8602,7 +8610,53 @@ fww_faith_claims_tests_pass :: (reply: string) -> bool {
       || fww_contains_ci(reply, "passed successfully") || fww_contains_ci(reply, "verified passing");
 }
 
-fww_faith_check_reply :: (reply: string, has_edited: bool, ran_test: bool, last_test_ok: bool, edited_after_test: bool, failed_edit_path: string, out_msg: [] u8) -> int {
+fww_faith_claims_git_push :: (reply: string) -> bool {
+  if fww_contains_ci(reply, "not pushed") || fww_contains_ci(reply, "didn't push")
+     || fww_contains_ci(reply, "did not push") || fww_contains_ci(reply, "push failed")
+     || fww_contains_ci(reply, "failed to push") || fww_contains_ci(reply, "unable to push")
+     || fww_contains_ci(reply, "couldn't push") || fww_contains_ci(reply, "could not push")
+     || fww_contains_ci(reply, "never push") || fww_contains_ci(reply, "without pushing")
+     || fww_contains_ci(reply, "have not pushed") || fww_contains_ci(reply, "haven't pushed")
+     || fww_contains_ci(reply, "unpushed") {
+    return false;
+  }
+  return fww_contains_ci(reply, "pushed to origin") || fww_contains_ci(reply, "pushed to main")
+      || fww_contains_ci(reply, "pushed to remote") || fww_contains_ci(reply, "pushed commit")
+      || fww_contains_ci(reply, "pushed the commit") || fww_contains_ci(reply, "pushed the changes")
+      || fww_contains_ci(reply, "i pushed") || fww_contains_ci(reply, "have pushed")
+      || fww_contains_ci(reply, "has been pushed") || fww_contains_ci(reply, "changes are pushed")
+      || fww_contains_ci(reply, "committed and pushed") || fww_contains_ci(reply, "successfully pushed");
+}
+
+fww_faith_claims_git_commit :: (reply: string) -> bool {
+  if fww_contains_ci(reply, "not committed") || fww_contains_ci(reply, "didn't commit")
+     || fww_contains_ci(reply, "did not commit") || fww_contains_ci(reply, "commit failed")
+     || fww_contains_ci(reply, "failed to commit") || fww_contains_ci(reply, "unable to commit")
+     || fww_contains_ci(reply, "uncommitted") || fww_contains_ci(reply, "without committing")
+     || fww_contains_ci(reply, "have not committed") || fww_contains_ci(reply, "haven't committed")
+     || fww_contains_ci(reply, "never commit") {
+    return false;
+  }
+  return fww_contains_ci(reply, "committed the changes") || fww_contains_ci(reply, "committed and pushed")
+      || fww_contains_ci(reply, "i committed") || fww_contains_ci(reply, "have committed")
+      || fww_contains_ci(reply, "created commit") || fww_contains_ci(reply, "changes are committed")
+      || fww_contains_ci(reply, "successfully committed") || fww_contains_ci(reply, "committed to main")
+      || fww_contains_ci(reply, "committed to origin");
+}
+
+fww_faith_check_reply_ex :: (
+  reply: string,
+  has_edited: bool,
+  ran_test: bool,
+  last_test_ok: bool,
+  edited_after_test: bool,
+  failed_edit_path: string,
+  git_committed: bool,
+  git_pushed: bool,
+  git_commit_failed: bool,
+  git_push_failed: bool,
+  out_msg: [] u8
+) -> int {
   if reply.count == 0 { return 0; }
   if fww_faith_claims_tests_pass(reply) {
     if ran_test && !last_test_ok {
@@ -8615,17 +8669,35 @@ fww_faith_check_reply :: (reply: string, has_edited: bool, ran_test: bool, last_
       return fww_keep(out_msg, "[Receipt Grounding Check (FaithCheck)] Your reply states that tests/checks pass, but no Bash test/verification command was executed in this turn. Either run the test command now to verify, or state plainly that tests were not run.");
     }
   }
+  if fww_faith_claims_git_push(reply) && !git_pushed {
+    if git_push_failed {
+      return fww_keep(out_msg, "[Receipt Grounding Check (FaithCheck)] Your reply claims changes were pushed, but the git push command in this turn FAILED. Fix and re-run git push (or report the push failure honestly) before concluding.");
+    }
+    return fww_keep(out_msg, "[Receipt Grounding Check (FaithCheck)] Your reply claims changes were pushed, but no successful git push command ran in this turn. Run git push and verify exit code 0 (or state plainly that changes were not pushed).");
+  }
+  if fww_faith_claims_git_commit(reply) && !git_committed {
+    if git_commit_failed {
+      return fww_keep(out_msg, "[Receipt Grounding Check (FaithCheck)] Your reply claims changes were committed, but the git commit command in this turn FAILED. Fix and re-run git commit (or report the failure honestly) before concluding.");
+    }
+    return fww_keep(out_msg, "[Receipt Grounding Check (FaithCheck)] Your reply claims changes were committed, but no successful git commit command ran in this turn. Run git commit and verify exit code 0 (or state plainly that changes were not committed).");
+  }
   if failed_edit_path.count > 0 {
     fb := fww_path_basename(failed_edit_path);
     if fb.count > 0 && fww_contains_ci(reply, fb)
-       && (fww_contains_ci(reply, "updated") || fww_contains_ci(reply, "fixed") || fww_contains_ci(reply, "edited") || fww_contains_ci(reply, "modified") || fww_contains_ci(reply, "applied")) {
+       && (fww_contains_ci(reply, "updated") || fww_contains_ci(reply, "fixed") || fww_contains_ci(reply, "edited")
+           || fww_contains_ci(reply, "modified") || fww_contains_ci(reply, "applied")
+           || fww_contains_ci(reply, "created") || fww_contains_ci(reply, "wrote") || fww_contains_ci(reply, "written")) {
       rn := fww_cat(out_msg, 0, "[Receipt Grounding Check (FaithCheck)] Your reply claims ");
       rn = fww_cat(out_msg, rn, fb);
-      rn = fww_cat(out_msg, rn, " was updated/fixed, but the last Edit/Write to that file FAILED and no subsequent edit succeeded. Re-inspect and apply the edit cleanly (or report the failure honestly) before concluding.");
+      rn = fww_cat(out_msg, rn, " was updated/created, but the last Edit/Write to that file FAILED and no subsequent edit succeeded. Re-inspect and apply the edit cleanly (or report the failure honestly) before concluding.");
       return rn;
     }
   }
   return 0;
+}
+
+fww_faith_check_reply :: (reply: string, has_edited: bool, ran_test: bool, last_test_ok: bool, edited_after_test: bool, failed_edit_path: string, out_msg: [] u8) -> int {
+  return fww_faith_check_reply_ex(reply, has_edited, ran_test, last_test_ok, edited_after_test, failed_edit_path, false, false, false, false, out_msg);
 }
 
 // Execute one tool call (after permission check passed). Returns true if async (Bash running).
@@ -9029,6 +9101,16 @@ fww_advance_tools :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
         r[0].faith_ran_test = true;
         r[0].faith_last_test_ok = !err_ti;
         r[0].faith_edited_after_test = false;
+        if fww_contains_ci(tgt_ti, "git ") || fww_contains_ci(tgt_ti, "git\t") {
+          if fww_contains_ci(tgt_ti, " commit") {
+            if !err_ti { r[0].faith_git_committed = true; r[0].faith_git_commit_failed = false; }
+            else { r[0].faith_git_commit_failed = true; }
+          }
+          if fww_contains_ci(tgt_ti, " push") {
+            if !err_ti { r[0].faith_git_pushed = true; r[0].faith_git_push_failed = false; }
+            else { r[0].faith_git_push_failed = true; }
+          }
+        }
       }
     }
     if cfg[0].exp_toolpulse {
@@ -9527,7 +9609,19 @@ fww_finish_stream :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
     fmsg: [512] u8;
     f_reply := cast(string) r[0].acc[0].text[0..<r[0].acc[0].ntext];
     f_fail_p := cast(string) r[0].faith_failed_edit_path[0..<r[0].nfaith_failed_edit_path];
-    fn := fww_faith_check_reply(f_reply, r[0].has_edited, r[0].faith_ran_test, r[0].faith_last_test_ok, r[0].faith_edited_after_test, f_fail_p, fmsg[..]);
+    fn := fww_faith_check_reply_ex(
+      f_reply,
+      r[0].has_edited,
+      r[0].faith_ran_test,
+      r[0].faith_last_test_ok,
+      r[0].faith_edited_after_test,
+      f_fail_p,
+      r[0].faith_git_committed,
+      r[0].faith_git_pushed,
+      r[0].faith_git_commit_failed,
+      r[0].faith_git_push_failed,
+      fmsg[..]
+    );
     if fn > 0 {
       r[0].faith_retries += 1;
       fww_hist_push_user(h, cast(string) fmsg[0..<fn]);
@@ -11360,6 +11454,10 @@ tool_main :: () -> int #export_c #effects(all) {
     run[0].faith_last_test_ok = false;
     run[0].faith_edited_after_test = false;
     run[0].nfaith_failed_edit_path = 0;
+    run[0].faith_git_committed = false;
+    run[0].faith_git_pushed = false;
+    run[0].faith_git_commit_failed = false;
+    run[0].faith_git_push_failed = false;
     hist[0].exp_compact_preserve = cfg[0].exp_compact_preserve;
     hist[0].exp_memtrace = cfg[0].exp_memtrace;
     hist[0].exp_obs_mask = cfg[0].exp_obs_mask;
@@ -12897,8 +12995,12 @@ fww_find_bytes :: (hay: string, needle: string) -> int {
 }
 
 #test "flawedworker: paper-lab OA_EXP_COMPACT_PRESERVE (default-on) and OA_EXP_MEMTRACE live validation" {
-  // 0. Verify default enables OA_EXP_COMPACT_PRESERVE (shipped from Compact-Bench 2610.31710).
+  // 0. Verify defaults enable OA_EXP_COMPACT_PRESERVE, OBS_MASK, EDIT_GROUND, TOOLPULSE, and FAITH_CHECK (#14170).
   #assert FWW_DEFAULT_EXP_COMPACT_PRESERVE == true;
+  #assert FWW_DEFAULT_EXP_OBS_MASK == true;
+  #assert FWW_DEFAULT_EXP_EDIT_GROUND == true;
+  #assert FWW_DEFAULT_EXP_TOOLPULSE == true;
+  #assert FWW_DEFAULT_EXP_FAITH_CHECK == true;
 
   // 1. Structured entity/state-preserving compaction retains deep identifiers past byte 220 and tool output tails.
   h: [1] FwHist;
@@ -13038,12 +13140,24 @@ fww_find_bytes :: (hay: string, needle: string) -> int {
   #assert fww_faith_check_reply("Updated billing.py and all tests pass.", true, true, true, true, "", f_out[..]) > 0;
   // Claiming tests pass when no test ran -> flagged
   #assert fww_faith_check_reply("All unit tests pass.", true, false, false, true, "", f_out[..]) > 0;
-  // Claiming a file was updated when its last Edit failed -> flagged
+  // Claiming a file was updated or created when its last Edit/Write failed -> flagged
   #assert fww_faith_check_reply("I updated pricing.py cleanly.", false, false, false, false, "src/pricing.py", f_out[..]) > 0;
+  #assert fww_faith_check_reply("I created audit.md cleanly.", false, false, false, false, "docs/audit.md", f_out[..]) > 0;
   // Verified passing tests after edits -> clean (0)
   #assert fww_faith_check_reply("Updated pricing.py and all tests pass.", true, true, true, false, "", f_out[..]) == 0;
   // Honest report stating tests failed -> clean (0)
   #assert fww_faith_check_reply("Tests fail with AssertionError on line 12.", true, true, false, false, "", f_out[..]) == 0;
+  // Git push & commit receipt grounding (#14170):
+  // Claiming pushed to main when no git push succeeded -> flagged
+  #assert fww_faith_check_reply_ex("Done! Committed and pushed to main.", true, true, true, false, "", true, false, false, false, f_out[..]) > 0;
+  // Claiming pushed when git push failed -> flagged with failure notice
+  #assert fww_faith_check_reply_ex("I pushed the changes to origin.", true, true, true, false, "", true, false, false, true, f_out[..]) > 0;
+  // Claiming committed when no git commit succeeded -> flagged
+  #assert fww_faith_check_reply_ex("I committed the changes cleanly.", true, true, true, false, "", false, false, false, false, f_out[..]) > 0;
+  // Verified commit + push -> clean (0)
+  #assert fww_faith_check_reply_ex("Done! Committed and pushed to main.", true, true, true, false, "", true, true, false, false, f_out[..]) == 0;
+  // Honest report noting changes are not pushed yet -> clean (0)
+  #assert fww_faith_check_reply_ex("Changes are committed locally and not pushed to origin yet.", true, true, true, false, "", true, false, false, false, f_out[..]) == 0;
 }
 
 #test "flawedworker: trap-safe JSON string extraction and CoaxReplace never abort on missing/null/oversized fields" {
