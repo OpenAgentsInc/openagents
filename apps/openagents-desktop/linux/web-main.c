@@ -1358,6 +1358,21 @@ static void handle_rpc(const char *id, const char *method, JsonObject *params) {
     reply_done(id);
   } else if (strcmp(method, "voice.startDictation") == 0 || strcmp(method, "voice.startDuplex") == 0) {
     reply_err(id, "Native microphone capture on Linux Desktop requires whisper-cli or browser microphone.");
+  } else if (strcmp(method, "usage.getSummary") == 0 || strcmp(method, "usage.refresh") == 0) {
+    JsonObject *o = json_object_new();
+    json_object_set_int_member(o, "updatedAtMs", (gint64)(g_get_real_time() / 1000));
+    json_object_set_string_member(o, "source", "desktop");
+    json_object_set_int_member(o, "todayTokens", 0);
+    json_object_set_int_member(o, "todayInputTokens", 0);
+    json_object_set_int_member(o, "todayOutputTokens", 0);
+    json_object_set_int_member(o, "todayCachedTokens", 0);
+    json_object_set_int_member(o, "todayUsdMicros", 0);
+    json_object_set_int_member(o, "monthUsdMicros", 0);
+    json_object_set_int_member(o, "usdCreditsMicros", 0);
+    json_object_set_int_member(o, "activeRuns", 0);
+    json_object_set_int_member(o, "activeSessionContextPct", 0);
+    json_object_set_array_member(o, "providers", json_array_new());
+    reply_ok(id, obj_node(o));
   } else {
     char m[256];
     snprintf(m, sizeof m, "Unknown DesktopBridge method: %.200s", method);

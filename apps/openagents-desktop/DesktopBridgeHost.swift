@@ -494,6 +494,19 @@ final class DesktopBridgeHost {
             }
             completion(.success(buildVoiceStatePayload()))
 
+        case "usage.getSummary", "usage.refresh":
+            let active = runningCount
+            let fetchCloud = (method == "usage.refresh") || MacAccount.shared.store.load() != nil
+            bgQueue.async { [weak self] in
+                let summary = DesktopUsageService.buildSummary(activeRuns: active, includeCloudFetch: fetchCloud)
+                DispatchQueue.main.async {
+                    if method == "usage.refresh" {
+                        self?.onPushEvent?("usage.updated", [:])
+                    }
+                    completion(.success(summary))
+                }
+            }
+
         default:
             completion(.failure(DesktopBridgeError(message: "Unknown DesktopBridge method: \(method)")))
         }
