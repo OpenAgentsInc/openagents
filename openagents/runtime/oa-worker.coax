@@ -2821,7 +2821,7 @@ fww_build_local_coding_system_prompt_core :: (cfg: [] FwConfig, cwd: string, pla
 
 fww_build_coding_system_prompt_core :: (cfg: [] FwConfig, cwd: string, platform: string, out: [] u8) -> int {
   n := 0;
-  n = fww_cat(out, n, "You are OpenAgents, an autonomous software engineering coding agent running natively inside OpenAgents Desktop.\n");
+  n = fww_cat(out, n, "You are OpenAgents, an autonomous software engineering coding agent.\n");
   n = fww_cat(out, n, "Working directory: ");
   n = fww_cat(out, n, cwd);
   n = fww_cat(out, n, "\nPlatform: ");
@@ -12096,6 +12096,7 @@ tool_main :: () -> int #export_c #effects(all) {
   full_n := fww_build_coding_system_prompt_core(cfg[..], "/repo/openagents", "macOS", full_b[..]);
   full_sys := cast(string) full_b[0..<full_n];
   #assert full_n > 1500 && fww_contains_ci(full_sys, "Working directory: /repo/openagents");
+  #assert !fww_contains_ci(full_sys, "OpenAgents Desktop");
   #assert fww_contains_ci(full_sys, "without tools unless workspace inspection is needed");
   #assert !fww_turn_no_tools(false) && fww_turn_no_tools(true);
 

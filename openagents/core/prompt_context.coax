@@ -228,7 +228,7 @@ oa_prompt_cat :: (out: [] u8, at: int, s: string) -> int #effects(reads, writes,
 // (Coder, Wallet, Metaverse, CLI, KB) in deterministic canonical order for prompt-cache stability.
 oa_build_prompt_profile :: (platform: string, caps: u8, out: [] u8) -> int #effects(reads, writes, traps) {
   n := 0;
-  n = oa_prompt_cat(out, n, "You are OpenAgents, an AI assistant running natively inside OpenAgents Desktop.\nPlatform: ");
+  n = oa_prompt_cat(out, n, "You are OpenAgents, an AI assistant.\nPlatform: ");
   n = oa_prompt_cat(out, n, platform);
   n = oa_prompt_cat(out, n, "\nBe helpful, accurate, concise, and direct. Use clear Markdown when helpful.\n");
   if (caps & OA_CAP_CODER) != 0 {
