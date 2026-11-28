@@ -175,8 +175,17 @@ final class CoderDelegate: NSObject, NSApplicationDelegate {
         let title = MacAccount.shared.title
         accountStatusItem?.title = title.isEmpty ? "Log In to OpenAgents…" : title
         main?.syncCloudAuth()
+        webMain?.syncAccountSettings()
+        for win in extraWebWindows { win.syncAccountSettings() }
     }
-    @objc func accountLogin(_ sender: Any?) { guard FeatureFlags.isOn(.account) else { return }; Task { @MainActor in await MacAccount.shared.showLogin() } }
+    @objc func accountLogin(_ sender: Any?) {
+        guard FeatureFlags.isOn(.account) else { return }
+        if let webMain {
+            webMain.openLogin()
+            return
+        }
+        Task { @MainActor in await MacAccount.shared.showLogin() }
+    }
     @objc func accountSecurity(_ sender: Any?) { guard FeatureFlags.isOn(.account) else { return }; Task { @MainActor in await MacAccount.shared.showSecurity() } }
     @objc func accountSwitchOrg(_ sender: Any?) { guard FeatureFlags.isOn(.account) else { return }; Task { @MainActor in await MacAccount.shared.switchOrganization() } }
     @objc func accountLogout(_ sender: Any?) { guard FeatureFlags.isOn(.account) else { return }; Task.detached { await MacAccount.shared.logout() } }

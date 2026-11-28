@@ -61,6 +61,9 @@ final class MacAccount: @unchecked Sendable {
     private var cachedSyncToken: SyncTokenGrant? = nil
     private var cachedReferralCode: String = ""
     private var cachedReferralActivatedCount: Int = 0
+    private var pendingMagicToken: String = ""
+    private var pendingMagicWorkos: Bool = true
+    private var pendingMagicEmail: String = ""
     var changed: (() -> Void)?
 
     init(store: TokenStore = FileTokenStore(url: MacAccount.folder.appendingPathComponent("login.json")),
@@ -321,6 +324,137 @@ final class MacAccount: @unchecked Sendable {
         await auth.logout()
         forgetShown()
         tell()
+    }
+
+    // MARK: - Headless / WebUI Bridge Auth (matches web /login UI with zero NSAlert dialogs)
+
+    private static func errorWords(_ error: Error) -> String {
+        if case AppAuth.Failure.said(let msg) = error { return msg }
+        return error.localizedDescription
+    }
+
+    @MainActor func performWebUIOAuthLogin(provider: String, emailHint: String) async -> [String: Any] {
+        do {
+            let wos = try await auth.workosConfig()
+            guard wos.enabled, !wos.clientID.isEmpty else {
+                return ["state": "error", "message": "OAuth sign-in is not configured on this server."]
+            }
+            let cleanHint = emailHint.trimmingCharacters(in: .whitespacesAndNewlines)
+            let pkce = try AppAuth.workosPKCEStart(
+                clientID: wos.clientID,
+                provider: provider,
+                connectionID: nil,
+                loginHint: cleanHint.isEmpty ? nil : cleanHint
+            )
+            let anchor = NSApp?.keyWindow ?? NSApp?.mainWindow
+            let code = try await AppAuth.workosWebAuthorize(pkce: pkce, anchor: anchor)
+            switch try await auth.workosExchangePKCE(code: code, pkce: pkce) {
+            case .loggedIn:
+                forgetShown()
+                await look()
+                return ["state": "ok"]
+            case .needOrg(let pending, let orgs):
+                return [
+                    "state": "need-org",
+                    "pending": pending,
+                    "organizations": orgs.map { ["id": $0.id, "name": $0.name] }
+                ]
+            case .verifyEmail(let pending):
+                lock.lock()
+                pendingMagicToken = pending
+                pendingMagicWorkos = true
+                pendingMagicEmail = cleanHint
+                lock.unlock()
+                return ["state": "verify-email", "pending": pending]
+            }
+        } catch {
+            let msg = Self.errorWords(error)
+            if msg == "Sign-in cancelled." {
+                return ["state": "cancelled"]
+            }
+            return ["state": "error", "message": msg]
+        }
+    }
+
+    @MainActor func performWebUIMagicStart(email: String) async -> [String: Any] {
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !address.isEmpty else {
+            return ["ok": false, "message": "Enter a valid email address."]
+        }
+        do {
+            let wos = (try? await auth.workosConfig()) ?? AppAuth.WorkOSConfig(enabled: false, clientID: "", providers: [])
+            let pending: String
+            let isWorkos: Bool
+            if wos.enabled {
+                pending = try await auth.workosMagicStart(address)
+                isWorkos = true
+            } else {
+                pending = try await auth.emailStart(address)
+                isWorkos = false
+            }
+            lock.lock()
+            pendingMagicToken = pending
+            pendingMagicWorkos = isWorkos
+            pendingMagicEmail = address
+            lock.unlock()
+            return ["ok": true, "pending": pending, "workos": isWorkos]
+        } catch {
+            return ["ok": false, "message": Self.errorWords(error)]
+        }
+    }
+
+    @MainActor func performWebUIMagicVerify(email: String, code: String) async -> [String: Any] {
+        let entered = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        lock.lock()
+        let pending = pendingMagicToken
+        let isWorkos = pendingMagicWorkos
+        lock.unlock()
+        guard !pending.isEmpty else {
+            return ["state": "error", "message": "Request a new log-in code first."]
+        }
+        do {
+            if isWorkos {
+                switch try await auth.workosMagicVerify(code: entered, pending: pending) {
+                case .loggedIn:
+                    lock.lock(); pendingMagicToken = ""; lock.unlock()
+                    forgetShown()
+                    await look()
+                    return ["state": "ok"]
+                case .needOrg(let orgPending, let orgs):
+                    lock.lock(); pendingMagicToken = ""; lock.unlock()
+                    return [
+                        "state": "need-org",
+                        "pending": orgPending,
+                        "organizations": orgs.map { ["id": $0.id, "name": $0.name] }
+                    ]
+                case .verifyEmail(let nextPending):
+                    lock.lock(); pendingMagicToken = nextPending; lock.unlock()
+                    return ["state": "error", "message": "Please enter the latest code emailed to you."]
+                }
+            } else {
+                try await auth.emailVerify(code: entered, pending: pending)
+                lock.lock(); pendingMagicToken = ""; lock.unlock()
+                forgetShown()
+                await look()
+                return ["state": "ok"]
+            }
+        } catch {
+            return ["state": "error", "message": Self.errorWords(error)]
+        }
+    }
+
+    @MainActor func performWebUISelectOrg(pending: String, organizationId: String) async -> [String: Any] {
+        guard !pending.isEmpty, !organizationId.isEmpty else {
+            return ["state": "error", "message": "Invalid organization selection."]
+        }
+        do {
+            _ = try await auth.workosSelectOrg(pending: pending, organizationID: organizationId)
+            forgetShown()
+            await look()
+            return ["state": "ok"]
+        } catch {
+            return ["state": "error", "message": Self.errorWords(error)]
+        }
     }
 
     // MARK: the sheets

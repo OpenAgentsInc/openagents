@@ -220,22 +220,58 @@ final class DesktopBridgeHost {
         case "account.getStatus":
             completion(.success(buildAccountStatus()))
 
+        case "account.oauthLogin":
+            let provider = (params["provider"] as? String) ?? "GoogleOAuth"
+            let emailHint = (params["emailHint"] as? String) ?? ""
+            Task { @MainActor in
+                let res = await MacAccount.shared.performWebUIOAuthLogin(provider: provider, emailHint: emailHint)
+                self.onPushEvent?("account.changed", [:])
+                completion(.success(res))
+            }
+
+        case "account.magicStart":
+            let email = (params["email"] as? String) ?? ""
+            Task { @MainActor in
+                let res = await MacAccount.shared.performWebUIMagicStart(email: email)
+                completion(.success(res))
+            }
+
+        case "account.magicVerify":
+            let email = (params["email"] as? String) ?? ""
+            let code = (params["code"] as? String) ?? ""
+            Task { @MainActor in
+                let res = await MacAccount.shared.performWebUIMagicVerify(email: email, code: code)
+                self.onPushEvent?("account.changed", [:])
+                completion(.success(res))
+            }
+
+        case "account.selectOrg":
+            let pending = (params["pending"] as? String) ?? ""
+            let organizationId = (params["organizationId"] as? String) ?? ""
+            Task { @MainActor in
+                let res = await MacAccount.shared.performWebUISelectOrg(pending: pending, organizationId: organizationId)
+                self.onPushEvent?("account.changed", [:])
+                completion(.success(res))
+            }
+
         case "account.action":
             let action = (params["action"] as? String) ?? ""
             switch action {
             case "login":
-                Task { @MainActor in
-                    await MacAccount.shared.showLogin()
-                    completion(.success(["ok": true]))
-                }
+                ownerWindow?.openLogin()
+                completion(.success(["ok": true]))
             case "logout":
                 Task.detached {
                     await MacAccount.shared.logout()
-                    DispatchQueue.main.async { completion(.success(["ok": true])) }
+                    DispatchQueue.main.async {
+                        self.onPushEvent?("account.changed", [:])
+                        completion(.success(["ok": true]))
+                    }
                 }
             case "switch-org":
                 Task { @MainActor in
                     await MacAccount.shared.switchOrganization()
+                    self.onPushEvent?("account.changed", [:])
                     completion(.success(["ok": true]))
                 }
             default:
@@ -481,6 +517,8 @@ final class DesktopBridgeHost {
             if chat.archived == true { continue }
             let updatedMs = Int64((chat.updated > 0 ? chat.updated : (chat.created ?? Date().timeIntervalSince1970)) * 1000.0)
             let createdMs = Int64((chat.created ?? chat.updated) * 1000.0)
+            let activeRun = activeRuns[chat.id]
+            let isRunning = activeRun?.running == true || activeRun?.starting == true
             out.append([
                 "id": chat.id,
                 "account": "local",
@@ -491,6 +529,7 @@ final class DesktopBridgeHost {
                 "pinned": chat.pinned != nil,
                 "archived": chat.archived ?? false,
                 "lastEventId": 1,
+                "running": isRunning,
                 "createdAtMs": createdMs,
                 "updatedAtMs": updatedMs
             ])

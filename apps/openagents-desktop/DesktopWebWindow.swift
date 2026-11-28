@@ -237,6 +237,11 @@ final class DesktopWebWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler
         enqueueEvent(topic: "menu.action", payload: ["action": "open-settings"])
     }
 
+    func openLogin() {
+        show()
+        enqueueEvent(topic: "menu.action", payload: ["action": "open-login"])
+    }
+
     func openModels() {
         enqueueEvent(topic: "menu.action", payload: ["action": "open-models"])
     }
