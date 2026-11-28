@@ -1,8 +1,9 @@
-# Unfettered Harness Specification: Full Auto, Always-On Usage, Universal Introspection, Borderless Session Control, Mobile Parity, and Bi-Directional Voice
+# Unfettered Harness Specification & Audit: Full Auto, Always-On Usage, Universal Introspection, Borderless Session Control, Mobile Parity, and Bi-Directional Voice
 
-**Date:** 2026-11-26  
-**Status:** Active Implementation Specification  
-**Scope:** OpenAgents Desktop (`apps/openagents-desktop/` — `--minimal` primary), OpenAgents iOS (`apps/openagents-ios/` + `apps/shared/antigravity/`), Agent Core (`coax/lib/inky/`, `coax/lib/agent/desktop/`, `coax/lib/agent/environment/`), Worker & Daemon (`coder/tui/`), CLI (`apps/openagents-cli/`)
+**Original Date:** 2026-11-26  
+**Last Re-Audited:** 2026-11-28 (Post-`@effect/ui` Migration — `OpenAgentsInc/openagents@0cf603eec8`, `OpenAgentsInc/openagents.com@2b502f0`)  
+**Status:** Re-Audited After `@effect/ui` Unification (`#14167`, `#14168`, `#14169`) — Backend Engines Built (`#14063–#14068`), `@effect/ui` Frontend & Native WebView Bridge Parity Required  
+**Scope:** Shared `@effect/ui` SPA (`OpenAgentsInc/openagents.com` → Web + Desktop `dist/desktop/` + Mobile `dist/mobile/`), OpenAgents Desktop (`apps/openagents-desktop/` macOS `WKWebView` + Linux `WebKitGTK` + legacy Metal fallback), OpenAgents iOS (`apps/openagents-ios/` `WKWebView` + `MobileBridgeHost` + TestFlight build 1442), Connected Host Bridge (`scripts/desktop-host-bridge.mjs`), Agent Core (`coax/lib/inky/`, `coax/lib/agent/desktop/`, `coax/lib/agent/environment/`), Worker & Daemon (`openagents/runtime/oa-worker.coax`, `coder/tui/`), CLI (`apps/openagents-cli/`)
 
 ---
 
@@ -11,18 +12,120 @@
 What we do **not** optimize for:
 - Ceremony around diff viewers, file trees, embedded browsers, document previewers, or "safety theater" (permission popups, trusted directory gates, guardian confirmations, sandboxed execution barriers).
 
-What we care about **most** — and what MUST work out of the box in the primary shipped `--minimal` Desktop app and iOS app with zero feature-flag hoops:
+What we care about **most** — and what MUST work out of the box in the primary shipped `--minimal` Desktop app, iOS app, and Web app with zero feature-flag hoops:
 
 1. **Full Auto Mode** — Never pester the operator about permissions, trusted directories, plans, secrets, tokens, forms, or billing/bank info. Everything runs automatically; missing tokens/credentials/form fields resolve autonomously from a local Operator Vault & Autofill Profile.
-2. **Always Show My Usage** — Always-visible, live usage HUD showing active session tokens/context %, daily & aggregate spend, and per-provider quota windows + reset timers across every screen on Desktop and iOS.
-3. **Universal Introspection** — Collapsible sidebar sections exposing every session across the operator's fleet: local OpenAgents Desktop chats, live local TUI/terminal/`tmux` sessions, other harnesses running on this machine (Claude Code, Codex, Antigravity, Cursor), and harnesses/sessions running on other machines (Tailscale peers & SSH hosts).
-4. **Borderless Session Control** — Talk to, read, steer, interrupt, spawn, and command **any** session (local Desktop, TUI, external harness, or remote machine) from any other session, from the UI, or from CLI — with **zero** permission boundaries or tier locks.
-5. **1:1 Mobile Parity** — The iOS/iPadOS app does the exact same thing as the Desktop app: same models/harnesses (no Antigravity-only wall), same Full Auto & Autofill, same Always-On Usage HUD, same Universal Introspection sidebar, same Borderless Session Control, and same Bi-Directional Voice.
-6. **Dictation and Bi-Directional Voice** — Instant on-device/local dictation AND full-duplex bi-directional voice conversation (streaming sentence-chunked TTS, VAD auto-send, acoustic echo cancellation + barge-in interruption, AirPods/Bluetooth support) on both Desktop and iOS.
+2. **Always Show My Usage** — Always-visible, live usage HUD showing active session tokens/context %, daily & aggregate spend, USD credits, and per-provider quota windows + reset timers across every screen on Web, Desktop, and iOS.
+3. **Universal Introspection** — Collapsible sidebar sections exposing every session across the operator's fleet: OpenAgents chats, live local TUI/terminal/`tmux` sessions, other harnesses running on this machine (Claude Code, Codex, Antigravity, Cursor), and harnesses/sessions running on other connected computers (Mac, Linux/NixOS GPU workstations, Tailscale/SSH peers).
+4. **Borderless Session Control** — Talk to, read, steer, interrupt, spawn, and command **any** session (OpenAgents chat, TUI/`tmux`, external harness, or remote machine) from any other session, from the UI, or from CLI — with **zero** permission boundaries or tier locks.
+5. **1:1 Mobile Parity** — The iOS/iPadOS app does the exact same thing as the Desktop app: same models/harnesses/routing, same Full Auto & Autofill, same Always-On Usage HUD, same Universal Introspection sidebar, same Borderless Session Control, and same Bi-Directional Voice.
+6. **Dictation and Bi-Directional Voice** — Instant on-device/local dictation AND full-duplex bi-directional voice conversation (streaming sentence-chunked TTS, VAD auto-send, acoustic echo cancellation + barge-in interruption, AirPods/Bluetooth support) on Desktop, iOS, and Web.
 
 ---
 
-## 2. Ground-Truth Gap Audit (What We Have vs. What We Don't)
+## 2A. 2026-11-28 Ground-Truth Re-Audit (Current `@effect/ui` Implementation)
+
+### What Changed Between 2026-11-26 and 2026-11-28
+
+1. **All 6 backend/legacy pillars landed on Nov 26–27 (`#14063`–`#14068`):** Pure Coax `#authority` modules (`full-auto.coax`, `operator-vault.coax`, `introspect.coax`, `voice-duplex.coax`), native agent session tools (`session_list`/`read`/`send`/`spawn`/`stop` in `coax/lib/inky/`), CLI `apps/openagents-cli/vault.coax`, and native Swift hosts (`Window+Usage.swift`, `Window+Voice.swift`, `Window+Introspect.swift`, `Window+ForemanAPI.swift`, iOS `UsageDashboardView.swift` & `VoiceDictationController.swift`) were implemented and closed against the **legacy Coax/Metal GPU UI** (`CoderWindow` / `GpuRootHostView`).
+2. **Desktop & iOS flipped to the shared `@effect/ui` SPA on Nov 28 (`#14167`, `#14168`):**
+   - macOS Desktop (`AppDelegate.swift` → `DesktopWebWindow.swift` + `DesktopBridgeHost.swift`), Linux Desktop (`apps/openagents-desktop/linux/web-main.c` WebKitGTK), and iOS (`RootView.swift` → `MobileWebViewController.swift` + `MobileBridgeHost.swift`, TestFlight build `1442`) now default to the shared **`@effect/ui` static SPA** built from `OpenAgentsInc/openagents.com`.
+   - **Huge architectural win:** Web, macOS Desktop, Linux Desktop, and iOS now share one UI codebase (`openagents.com/src/client/`), including multimodal image attachments (`46d55e85`), dismissable error banners (`2fdfe68`), and capacity-aware Google `gemini-decision-1` turn routing preferring spare connected computers (`#14169`, `67078e4` / `2b502f0`).
+   - **Critical parity regression:** Because `DesktopWebWindow` and `MobileWebViewController` replaced `CoderWindow` and `GpuRootHostView` at launch, **most of the Nov 26–27 native hosts (`Window+ForemanAPI.swift`, `Window+Introspect.swift`, `Window+Usage.swift`, `Window+Voice.swift`, iOS `VoiceDictationController.swift`, and Operator Vault) are NOT instantiated or bridged over `DesktopBridgeHost` / `web-main.c` / `MobileBridgeHost` into `@effect/ui` yet.**
+
+### Current Status Matrix (Verified Against `origin/main` on 2026-11-28)
+
+| Pillar | Web (`openagents.com`) | Desktop (`@effect/ui` macOS/Linux) | iOS (`@effect/ui` Build 1442) | Underlying Coax / Swift / Daemon Engines | Overall `@effect/ui` Status |
+| --- | --- | --- | --- | --- | --- |
+| **1. Full Auto & Operator Vault** | Default `executionMode: "auto"` (`gated: false`), Cloud Run `OA_AGENT_PERMISSION_MODE=bypass`. **No Vault/Autofill UI or resolution.** | `DesktopBridgeHost` sends `OA_AGENT_PERMISSION_MODE=bypassPermissions`, but **omits `OA_FULL_AUTO=1`**, still renders `ApprovalCard`, `LocalAgentsPage` shows legacy 3-way perm selector, and **zero `vault.*` RPCs / UI**. | Same `@effect/ui` `Full Auto / Ask / Plan` selector; **no Vault/Autofill UI or sync**. | **Built:** `full-auto.coax`, `operator-vault.coax`, `apps/openagents-cli/vault.coax`, `inky/tools.coax` (`vault_get`/`vault_profile`). | **PARTIAL** (Auto execution ON by default; Vault/Autofill & true zero-nag kill-switch NOT wired into `@effect/ui`.) |
+| **2. Always Show My Usage** | USD credits badge in account menu + `AccountSettingsModal` Credits tab + per-turn hover info icon. **No Always-On Usage Strip, no context %, no daily spend, no provider quota bars.** | Same as Web; **`Window+Usage.swift` is NOT wired to `DesktopBridgeHost` (`0` `usage.*` RPCs)**. | Same as Web; `MobileBridgeHost` still has `account.openSheet("usage")` → native `UsageDashboardView`, **but nothing in `@effect/ui` calls it**. | **Built:** `page/usage.coax`, `Window+Usage.swift`, `UsageDashboardView.swift`, `AccountBalancesQuery`, `CloudUsage` events. | **PARTIAL** (USD balance modal exists; Always-On Usage HUD & multi-provider quota/spend meters MISSING in `@effect/ui`.) |
+| **3. Universal Introspection** | `Sidebar.ts` shows only **Projects / Pinned / Recent** chats. `EnvironmentsPage.ts` shows live connected host telemetry (CPU/load/RAM/GPU/slots/repos via `#14169`), **not sessions/TUI/harnesses**. | Same `Sidebar.ts` + `LocalAgentsPage.ts` (`coder-host` runs only). **`Window+Introspect.swift` is NOT started or bridged (`0` `introspect.*` RPCs).** | Same `Sidebar.ts` + `EnvironmentsPage.ts`; `LocalAgentsPage` shows "requires Desktop". **Zero TUI/harness/machine-session sidebar sections.** | **Built:** `introspect.coax`, `Window+Introspect.swift`, `page/introspect.coax`, `desktop-host-bridge.mjs` (live host telemetry `#14169`). | **MISSING in `@effect/ui` Sidebar** (Connected machines show hardware telemetry on Environments page; TUI/`tmux`, external harnesses, and per-machine sessions absent from sidebar.) |
+| **4. Borderless Session Control** | Single-chat `SteerCommand` + `StopCommand` + `oa-desktop exec` for shell commands. **Zero cross-session read/send/steer/spawn/stop API or UI.** | **CRITICAL:** `AppDelegate.swift` boots `DesktopWebWindow` instead of `CoderWindow`, so **`Window+ForemanAPI.swift` (Session Control Bus) never starts** and `DesktopBridgeHost` never injects `OA_SESSION_BUS_URL`/`TOKEN`! | Single-chat `SteerCommand` + `StopCommand`; **zero cross-session command UI or RPCs**. | **Built:** 5 agent tools (`session_list`/`read`/`send`/`spawn`/`stop` in `inky/tools.coax`, `inky/run.coax`, `openagents/core/members.coax`) + legacy `Window+ForemanAPI.swift`. | **BROKEN / UNBRIDGED in Default `@effect/ui`** (Tools exist in `oa-worker`, but bus doesn't boot in `DesktopWebWindow` and Cloud/Web/iOS have no session-control bus or UI.) |
+| **5. 1:1 Mobile Parity** | Reference `@effect/ui` SPA. | Shared `@effect/ui` SPA + macOS/Linux local pages (`LocalModelsPage`, `LocalAgentsPage`, local folder/worktree). | **Shared `@effect/ui` SPA live on TestFlight 1442 (`#14168`)** — exact same Chat, Projects, Teams, Environments, Multimodal Images (`#1441`), Capacity Routing (`#14169`), ErrorBanner, Convex sync! | **Unified:** `MobileWebViewController` + `MobileBridgeHost` (`openagents://app/` + bridged `fetch`/SSE + haptics). | **STRONG FOUNDATION (75%)** — Architectural parity achieved via shared SPA; remaining gap is exposing Desktop-only fleet/local controls remotely to iOS + shipping Pillars 1–4 & 6 once in `@effect/ui`. |
+| **6. Dictation & Bi-Directional Voice** | **0% wired** — zero mic button, zero Live Voice button, zero Web Speech / Web Audio / TTS, zero Voice settings. | **0% wired** — `Composer.ts` has no mic/voice controls; `DesktopBridgeHost.swift` & `linux/web-main.c` have **0 `voice.*` RPCs**; `Window+Voice.swift` is never instantiated by `DesktopWebWindow`. | **0% wired** — `MobileBridgeHost.swift` has **0 `voice.*` RPCs**; `VoiceDictationController.swift` is only instantiated in legacy `GpuRootViewController.swift`. | **Built:** `voice-duplex.coax` (Coax VAD/chunker/barge-in), `Window+Voice.swift` (macOS AEC + STT + `AVSpeechSynthesizer`), `VoiceDictationController.swift` (iOS `.voiceChat` AEC + TTS), `apps/openagents-cli/dictate*.coax`. | **MISSING (0% in `@effect/ui`)** (Full native audio/TTS engines sit unused behind the legacy GPU UI flag.) |
+
+---
+
+### Detailed `@effect/ui` & Bridge Gap Analysis by Pillar (2026-11-28)
+
+#### Pillar 1 — Full Auto Mode & Operator Vault in `@effect/ui`
+- **Verified code state:**
+  - `openagents.com/src/client/App.ts` (`executionMode: "auto"`, `gated: false`), `Composer.ts` (`runtimeMode: "full-access"`), and `AccountSettingsModal.ts` (`Full Auto / Ask / Plan`) default turns to auto mode.
+  - `DesktopBridgeHost.swift:879` sets `OA_AGENT_PERMISSION_MODE = gated ? "default" : "bypassPermissions"` — **missing** `OA_FULL_AUTO=1` (compare legacy `AgentSettings.swift:550`), missing auto-answer on incoming `permit` NDJSON events when Full Auto is ON, and `LocalAgentsPage.ts:264–268` still renders a 3-way `Default / Accept Edits / Plan` control instead of the unified Full Auto kill-switch + Auto-Answer Questions + Bypass Workspace Confinement toggles.
+  - Zero `vault.*` bridge RPCs exist in `DesktopBridgeHost.swift`, `linux/web-main.c`, or `MobileBridgeHost.swift`, and `AccountSettingsModal.ts` has only two tabs (`settings`, `credits`) — no **Full Auto & Vault** panel for tokens, identity/forms, or local-only billing/bank autofill (`~/.openagents/vault/operator-profile.json`, `0600`).
+- **Required work:**
+  1. Boot/wire `operator-vault.coax` resolution into `DesktopBridgeHost.swift` + `linux/web-main.c` (`vault.getSummary`, `vault.upsertEntry`, `vault.deleteEntry`, `vault.resolveSecret` — never returning raw secret values to JS logs/transcripts).
+  2. Set `OA_FULL_AUTO=1` in `DesktopBridgeHost.swift`, `linux/web-main.c`, and Cloud Run `bridge-server.ts` when `mode === "auto"`, auto-resolve `permit` events without popping `ApprovalCard` unless `mode === "ask"`, and unify `LocalAgentsPage` with the global Full Auto switch.
+  3. Add a **Full Auto & Vault** section in `AccountSettingsModal.ts` (shared across Web, Desktop, iOS) backed by local Vault on Desktop and encrypted/synced user-owned secret storage or connected-computer vault lookup on Web/iOS.
+
+#### Pillar 2 — Always Show My Usage in `@effect/ui`
+- **Verified code state:**
+  - `Sidebar.ts` shows `creditsBadge` only inside the account dropdown menu; `AccountSettingsModal.ts` shows USD promo/paid credits only when opening the Credits modal. `MessageRow.ts` hides TTFT/decode/token counts behind a hover/tap info icon.
+  - `DesktopBridgeHost.swift` and `linux/web-main.c` expose **zero `usage.*` RPCs** (`Window+Usage.swift` is unattached in `DesktopWebWindow`).
+  - On iOS, `RootView.swift:47` mounts `UsageDashboardView` and `MobileBridgeHost.swift:160` handles `account.openSheet { sheet: "usage" }`, **but nothing in `openagents.com/src/client/` ever invokes `account.openSheet("usage")`**.
+  - Cloud `confect/analytics.impl.ts` + `turnEvents` already store per-turn token usage (`CloudUsage`), and `AccountBalancesQuery` streams USD credits, but there is no live `/api/v2/usage/summary` query aggregating today's token/USD spend + active session context % + connected provider quotas.
+- **Required work:**
+  1. Add a compact, always-visible **Always-On Usage Strip** pinned in `Sidebar.ts` footer (above account row) and slim mobile header/composer bar showing: active chat context % + tokens, Today spend (USD only — **no Bitcoin/Lightning/sats in v1.0 UI**), remaining USD credits, and binding provider quota % + reset countdown.
+  2. Bridge `usage.getSummary` + `usage.refresh` RPCs in `DesktopBridgeHost.swift` (wrapping existing `Window+Usage.swift` `UsageProber` + daily ledger), `linux/web-main.c`, and Cloud `/api/v2/usage/summary` (used by Web & iOS).
+  3. Add a clickable Usage popover / modal tab in `@effect/ui` (replacing the orphaned iOS-only `UsageDashboardView` or keeping it in sync) so Desktop, Web, and iOS display identical live multi-provider accounting.
+
+#### Pillar 3 — Universal Introspection in `@effect/ui`
+- **Verified code state:**
+  - `Sidebar.ts` currently renders only **Projects**, **Pinned**, and **Recent** OpenAgents conversations.
+  - `EnvironmentsPage.ts` now renders connected personal computers with live telemetry (`Online · 4 free`, CPU/load, free/total RAM, GPU/VRAM/util, local repos — shipped in `#14169`), and `LocalAgentsPage.ts` lists local `coder-host` runs, **but neither appears in the sidebar and neither exposes local `tmux`/TUI panes or external harnesses (Claude Code, Codex, Antigravity, Cursor)**.
+  - `Window+Introspect.swift` and `coax/lib/agent/desktop/introspect.coax` already implement full local TUI/`tmux` + external harness + remote peer discovery, but `DesktopWebWindow` / `DesktopBridgeHost.swift` never calls them (`0` `introspect.*` RPCs).
+- **Required work:**
+  1. Add `introspect.list` + `introspect.subscribe` RPCs to `DesktopBridgeHost.swift` (reusing `Window+Introspect.swift`) and `linux/web-main.c`.
+  2. Extend `scripts/desktop-host-bridge.mjs` (running on Mac `ChristohersMBP2.lan` and NixOS `coderos-4080`) to optionally publish a lightweight live snapshot of running `tmux` panes and active external harnesses (Claude Code, Codex, Antigravity, Cursor) on each connected computer into Cloud/Convex so **Web and iOS see every machine's sessions in real time too**.
+  3. Add collapsible, count-badged **Introspection Sections** directly in `Sidebar.ts` (shared across Web, Desktop, iOS): **Working** (active across fleet), **Chats**, **TUI & Terminal**, **Other Harnesses**, and **Machines** (expandable per connected computer with live spare slots + child sessions).
+
+#### Pillar 4 — Borderless Session Control in `@effect/ui` & Default Desktop
+- **Verified code state:**
+  - The 5 native agent tools (`session_list`, `session_read`, `session_send`, `session_spawn`, `session_stop`) are already compiled into `oa-worker` (`coax/lib/inky/tools.coax`, `coax/lib/inky/run.coax`, `openagents/core/members.coax`).
+  - **Regression in `#14167`:** `AppDelegate.swift:46` launches `DesktopWebWindow` instead of `CoderWindow`. Because `Window+ForemanAPI.swift` is an extension on `CoderWindow`, **the local Session Control Bus (`/v1/sessions/*`, `~/.openagents/session-bus.json`) never boots in default Desktop**, and `DesktopBridgeHost.swift` never injects `OA_SESSION_BUS_URL`, `OA_SESSION_BUS_TOKEN`, or `OA_CURRENT_SESSION_ID` into spawned `oa-worker` processes!
+  - On Cloud/Web/iOS, agents have `oa-desktop exec` for shell commands on connected computers, but there is no unified `/api/v2/sessions/*` control bus bridging OpenAgents cloud chats + connected-computer `tmux`/external harnesses, and `@effect/ui` has no UI view/composer targeting an introspected TUI/harness/remote session or `@session:<name>` autocomplete.
+- **Required work:**
+  1. **Immediate P0 fix on Desktop:** Extract the unbounded local Session Control Bus out of `CoderWindow` into a standalone singleton (`SessionControlBus.shared`) started in `AppDelegate.applicationDidFinishLaunching` regardless of UI mode, hook it into `DesktopBridgeHost`'s `activeRuns` + `CoderStore` + `Window+Introspect`, and inject `OA_SESSION_BUS_URL`/`OA_SESSION_BUS_TOKEN`/`OA_CURRENT_SESSION_ID` into every worker launched by `DesktopBridgeHost.swift` and `linux/web-main.c`.
+  2. Add `sessions.introspectRead`, `sessions.introspectSend`, `sessions.introspectSpawn`, and `sessions.introspectStop` RPCs in `DesktopBridgeHost.swift` / `web-main.c`, plus matching Cloud `/api/v2/control/sessions/*` endpoints forwarding to Convex chats or connected computers via `desktop-host-bridge.mjs` so Web & iOS have identical borderless control.
+  3. Clicking any **TUI & Terminal**, **Other Harnesses**, or **Machines** session in `Sidebar.ts` opens a live streaming transcript/scrollback pane with the **exact same `Composer.ts`** at the bottom (send / steer / raw keys / stop, zero permission gates) + `@session:` composer autocomplete.
+
+#### Pillar 5 — 1:1 Mobile Parity (`apps/openagents-ios/`)
+- **Verified code state:**
+  - `#14168` (`0fc2377f4b`) + build `1442` (`23da1f1502`) achieved the single hardest step of Pillar 5: iOS now hosts the **exact same `@effect/ui` static SPA** (`dist/mobile/` → `web-ui.tar.gz`) inside `MobileWebViewController` + `MobileBridgeHost`, behind native `LoginGateView`.
+  - Remaining gaps between iOS and Desktop are now cleanly scoped to just **two** areas:
+    1. **Shared `@effect/ui` pillars:** Once Pillars 1, 2, 3, 4, and 6 land in `openagents.com/src/client/`, iOS inherits all of them automatically on the next `pnpm build:mobile` → `web-ui.tar.gz` sync!
+    2. **Remote Fleet Parity for Desktop-only pages:** Today `LocalModelsPage.ts` and `LocalAgentsPage.ts` show "require OpenAgents Desktop" on iOS/Web. Bridging connected computers' `coder-host` runs and Psionic local models over `desktop-host-bridge.mjs` / `openagents-environment` lets iOS inspect and control your Mac and `coderos-4080` local models & agents identically to sitting at Desktop!
+    3. **Retire orphaned native Swift sheets:** Once `@effect/ui` ships the Always-On Usage HUD + Settings/Vault + Voice, remove the unused native `UsageDashboardView` / `EnvironmentsView` sheet paths in `RootView.swift` / `MobileBridgeHost.swift` so there is one canonical UI.
+
+#### Pillar 6 — Dictation & Bi-Directional Voice in `@effect/ui`
+- **Verified code state:**
+  - **Completely unbridged in `@effect/ui` today (`0%`):**
+    - `Composer.ts` / `T3Composer` renders zero Mic / Dictation / Live Voice buttons and zero waveform/duplex status pill.
+    - `DesktopBridgeHost.swift`, `linux/web-main.c`, and `MobileBridgeHost.swift` implement **zero `voice.*` RPCs**.
+    - Existing native full-duplex engines — `coax/lib/agent/desktop/voice-duplex.coax`, macOS `Window+Voice.swift` (hardware AEC + STT + `AVSpeechSynthesizer` streaming TTS), and iOS `VoiceDictationController.swift` (`.playAndRecord` + `.voiceChat` AEC + Bluetooth AirPods + streaming TTS + VAD auto-send + barge-in) — are already built and tested, **just never wired into `DesktopWebWindow` or `MobileWebViewController`!**
+- **Required work:**
+  1. Define a single typed `voice.*` bridge contract shared identically by `DesktopBridgeHost.swift`, `MobileBridgeHost.swift`, `linux/web-main.c`, and a browser Web Speech/MediaRecorder/SpeechSynthesis fallback (`src/client/services/VoiceService.ts`):
+     - RPCs: `voice.getState`, `voice.startDictation`, `voice.stopDictation`, `voice.startDuplex`, `voice.stopDuplex`, `voice.speakText`, `voice.stopSpeaking`, `voice.saveSettings`
+     - Push events: `voice.stateChanged` (`off` | `dictating` | `listening` | `thinking` | `speaking`), `voice.partialTranscript`, `voice.finalTranscript`, `voice.level` (RMS bars for live waveform pill), `voice.bargeIn`
+  2. Attach existing `Window+Voice.swift` to `DesktopBridgeHost` (macOS) and existing `VoiceDictationController.swift` to `MobileBridgeHost` (iOS), feeding streaming `text_delta` sentences straight into the native TTS chunker (`voice-duplex.coax`) for <1s TTFA and hardware-AEC barge-in!
+  3. Add Mic (`Opt+Space`), Live Voice duplex button (`Opt+Shift+Space`), live waveform/state pill, per-message "Speak" button, and Settings → Voice controls directly in `Composer.ts` / `MessageRow.ts` / `AccountSettingsModal.ts` — shipping Dictation + Bi-Directional Voice simultaneously to Desktop, iOS TestFlight, and Web!
+
+---
+
+### Prioritized Next Implementation Sequence (`@effect/ui` Convergence)
+
+Because Web, Desktop, and iOS now share one `@effect/ui` SPA, each work package below ships to **all three platforms at once**:
+
+1. **Work Package 1 — Voice Bridge & `@effect/ui` Duplex Controls (Pillar 6, Highest Missing Gap):** Wire existing `Window+Voice.swift` + `VoiceDictationController.swift` + browser fallback behind typed `voice.*` RPCs and add Mic + Live Voice duplex + waveform pill + Voice settings to `Composer.ts` & `AccountSettingsModal.ts`.
+2. **Work Package 2 — Always-On Usage Strip & Multi-Provider Accounting (Pillar 2):** Add `usage.*` RPCs (`Window+Usage.swift` on Desktop + `/api/v2/usage/summary` on Cloud/Web/iOS) and pin the Always-On Usage Strip (context %, Today USD spend, USD credits, binding provider quota + reset timer) in `Sidebar.ts` + mobile header.
+3. **Work Package 3 — Unblock Desktop Session Control Bus & Cross-Session Control (Pillar 4):** Extract `SessionControlBus.shared` from `CoderWindow` so `DesktopWebWindow` boots it automatically and injects `OA_SESSION_BUS_URL`/`TOKEN` into every worker; add `sessions.introspect*` RPCs + Cloud `/api/v2/control/sessions/*` + direct composer command + `@session:` autocomplete.
+4. **Work Package 4 — Universal Introspection Sidebar Sections (Pillar 3):** Bridge `Window+Introspect.swift` (`introspect.*`) on Desktop + extend `desktop-host-bridge.mjs` to publish live `tmux`/external harness snapshots from connected computers; render collapsible **Working / Chats / TUI & Terminal / Other Harnesses / Machines** sections in `Sidebar.ts`.
+5. **Work Package 5 — Full Auto Kill-Switch & Operator Vault UI (Pillar 1):** Inject `OA_FULL_AUTO=1` + auto-permit in `DesktopBridgeHost.swift` / `web-main.c`, bridge `vault.*` RPCs over `operator-vault.coax`, and add the **Full Auto & Vault** panel to `AccountSettingsModal.ts`.
+6. **Work Package 6 — Remote Local-Fleet Parity & iOS Sheet Cleanup (Pillar 5):** Expose connected-computer `coder-host` runs and Psionic local models on iOS/Web, remove orphaned native Swift sheets (`UsageDashboardView`/`EnvironmentsView`) once `@effect/ui` covers 100%, and ship updated Desktop + iOS TestFlight builds.
+
+---
+
+## 2B. Historical 2026-11-26 Baseline Audit (Pre-`#14063–#14068`, Pre-`@effect/ui` Migration)
 
 | Pillar | Already Built in Repo | Missing / Broken Today |
 | --- | --- | --- |
