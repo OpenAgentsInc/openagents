@@ -13,6 +13,22 @@ import UserNotifications
 /// OPENAGENTS_API_ORIGIN points it at staging (https://staging.openagents.com) or a local API on
 /// 127.0.0.1; anything else is openagents.com.
 
+/// Short-lived RS256 Sync JWT grant minted by `POST /api/auth/sync-token` (Option A1; #14159).
+struct SyncTokenGrant: Codable, Equatable, Sendable {
+    let token: String
+    let expiresAtMs: Int64
+    let issuer: String
+    let audience: String
+    let accountId: String
+    let sid: String
+    let convexUrl: String?
+
+    /// Returns true while the JWT still has more than `leewaySeconds` before expiry.
+    func isFresh(nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000), leewaySeconds: Int64 = 60) -> Bool {
+        !token.isEmpty && expiresAtMs > nowMs + (leewaySeconds * 1000)
+    }
+}
+
 /// The app's one login, what its menu says, and the sheets.
 final class MacAccount: @unchecked Sendable {
     static let shared = MacAccount()
@@ -42,6 +58,9 @@ final class MacAccount: @unchecked Sendable {
     private var cachedOrgName: String = "Personal"
     private var cachedGitHubStatus: String = "Not connected"
     private var cachedProjectsSummary: String = "None synced"
+    private var cachedSyncToken: SyncTokenGrant? = nil
+    private var cachedReferralCode: String = ""
+    private var cachedReferralActivatedCount: Int = 0
     var changed: (() -> Void)?
 
     init(store: TokenStore = FileTokenStore(url: MacAccount.folder.appendingPathComponent("login.json")),
@@ -60,6 +79,8 @@ final class MacAccount: @unchecked Sendable {
     var promoExpiresAt: String { lock.lock(); defer { lock.unlock() }; return cachedPromoExpiresAt }
     var githubStatus: String { lock.lock(); defer { lock.unlock() }; return cachedGitHubStatus }
     var projectsSummary: String { lock.lock(); defer { lock.unlock() }; return cachedProjectsSummary }
+    var referralCode: String { lock.lock(); defer { lock.unlock() }; return cachedReferralCode }
+    var referralActivatedCount: Int { lock.lock(); defer { lock.unlock() }; return cachedReferralActivatedCount }
 
     var paidCreditLabel: String {
         guard let msat = creditMsat else { return loggedIn ? "$0.00 USD" : "Sign in to view" }
@@ -112,6 +133,97 @@ final class MacAccount: @unchecked Sendable {
             return msat
         }
         return creditMsat
+    }
+
+    /// Fetches a short-lived Option A1 RS256 Sync JWT from `POST \(origin)/api/auth/sync-token`
+    /// using Desktop's existing `0600` authenticated session (`Authorization: Bearer oa_at_...`).
+    /// Caches fresh grants in memory unless `forceRefresh` is true; clears the cache on 401/403.
+    func fetchSyncToken(forceRefresh: Bool = false) async -> SyncTokenGrant? {
+        guard loggedIn else {
+            clearSyncTokenCache()
+            return nil
+        }
+        if !forceRefresh {
+            let cached: SyncTokenGrant? = lock.withLock { cachedSyncToken }
+            if let cached, cached.isFresh() {
+                return cached
+            }
+        }
+        guard let url = URL(string: auth.origin + "/api/auth/sync-token") else { return nil }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data("{}".utf8)
+        do {
+            let authed = try await auth.authorize(req)
+            let (data, code) = try await send(authed)
+            if code == 401 || code == 403 {
+                clearSyncTokenCache()
+                return nil
+            }
+            guard code == 200,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let token = obj["token"] as? String, !token.isEmpty else {
+                return nil
+            }
+            let expiresAtMs = (obj["expiresAtMs"] as? NSNumber)?.int64Value ?? 0
+            let issuer = (obj["issuer"] as? String) ?? auth.origin
+            let audience = (obj["audience"] as? String) ?? "openagents-sync"
+            let accountId = (obj["accountId"] as? String) ?? (store.load()?.account ?? "")
+            let sid = (obj["sid"] as? String) ?? ""
+            let rawConvexUrl = (obj["convexUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let convexUrl = (rawConvexUrl?.isEmpty == false) ? rawConvexUrl : nil
+            let grant = SyncTokenGrant(
+                token: token,
+                expiresAtMs: expiresAtMs,
+                issuer: issuer,
+                audience: audience,
+                accountId: accountId,
+                sid: sid,
+                convexUrl: convexUrl
+            )
+            lock.withLock { cachedSyncToken = grant }
+            return grant
+        } catch {
+            return nil
+        }
+    }
+
+    func clearSyncTokenCache() {
+        lock.withLock { cachedSyncToken = nil }
+    }
+
+    /// Applies reactive balance updates pushed from Convex `accounts:getBalance`.
+    func applySyncedBalance(paidMsat: Int64, promoMicros: Int64, promoNearestExpiryMs: Int64?) {
+        var expStr = ""
+        if let expMs = promoNearestExpiryMs, expMs > 0 {
+            let fmt = DateFormatter()
+            fmt.calendar = Calendar(identifier: .gregorian)
+            fmt.locale = Locale(identifier: "en_US_POSIX")
+            fmt.timeZone = TimeZone(secondsFromGMT: 0)
+            fmt.dateFormat = "yyyy-MM-dd"
+            expStr = fmt.string(from: Date(timeIntervalSince1970: Double(expMs) / 1000.0))
+        }
+        setCredits(msat: max(0, paidMsat), promoMicros: max(0, promoMicros), promoExpiresAt: expStr)
+        tell()
+    }
+
+    /// Applies reactive project count updates pushed from Convex `projects:list`.
+    func applySyncedProjects(count: Int) {
+        let clamped = max(0, count)
+        lock.withLock {
+            cachedProjectsSummary = clamped == 0 ? "0 projects" : (clamped == 1 ? "1 project" : "\(clamped) projects")
+        }
+        tell()
+    }
+
+    /// Applies reactive referral stats pushed from Convex `accounts:getReferralStats`.
+    func applySyncedReferralStats(code: String, activatedCount: Int) {
+        lock.withLock {
+            cachedReferralCode = code
+            cachedReferralActivatedCount = max(0, activatedCount)
+        }
+        tell()
     }
 
     /// Fetches WorkOS Pipes GitHub connection status (GET /api/integrations/github/status).
@@ -200,6 +312,7 @@ final class MacAccount: @unchecked Sendable {
         shown = ""; known = false; cachedCreditMsat = nil
         cachedPromoMicros = 0; cachedPromoExpiresAt = ""
         cachedOrgName = "Personal"; cachedGitHubStatus = "Not connected"; cachedProjectsSummary = "None synced"
+        cachedSyncToken = nil; cachedReferralCode = ""; cachedReferralActivatedCount = 0
         lock.unlock()
     }
     func tell() { DispatchQueue.main.async { self.changed?() } }
@@ -399,7 +512,7 @@ final class MacAccount: @unchecked Sendable {
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             let i = max(0, min(popup.indexOfSelectedItem, orgs.count - 1))
             _ = try await auth.workosSwitchOrg(orgs[i].id)
-            lock.lock(); cachedOrgName = orgs[i].name; lock.unlock()
+            lock.lock(); cachedOrgName = orgs[i].name; cachedSyncToken = nil; lock.unlock()
             note("Switched to \(orgs[i].name).")
             tell()
         } catch { say(error) }

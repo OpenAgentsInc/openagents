@@ -37,15 +37,44 @@ obj_stale() {
   for dep in "$@"; do [[ -e "$dep" && "$dep" -nt "$obj" ]] && return 0; done
   return 1
 }
-build_sig="v1|$swift_opt|$(/usr/bin/clang --version | head -n 1)"
+build_sig="v1|convex-1c69cdd|$swift_opt|$(/usr/bin/clang --version | head -n 1)"
 if [[ "${OA_CLEAN_BUILD:-0}" == "1" || "$(cat "$work/c/.build-sig" 2>/dev/null || true)" != "$build_sig" ]]; then
-  rm -rf "$work/c"
-  mkdir -p "$work/c"
+  rm -rf "$work/c" "$work/convex-build"
+  mkdir -p "$work/c" "$work/convex-build"
   printf '%s\n' "$build_sig" > "$work/c/.build-sig"
+else
+  mkdir -p "$work/convex-build"
 fi
 source "$here/sign.sh"
 sign_prepare "$work"
 app_coax="$here/app.coax"
+
+# Resolve pinned convex-swift (1c69cdd) into build cache — never commit libconvexmobile.a into git (#14159).
+convex_swift_rev="1c69cdd9723ffb5857f48aa360d079ed09d614fd"
+convex_swift_repo="${OA_CONVEX_SWIFT_REPO:-https://github.com/convex/convex-swift.git}"
+convex_swift_dir=""
+if [[ -n "${OA_CONVEX_SWIFT_DIR:-}" && -f "$OA_CONVEX_SWIFT_DIR/libconvexmobile-rs.xcframework/macos-arm64/libconvexmobile.a" ]]; then
+  convex_swift_dir="$OA_CONVEX_SWIFT_DIR"
+elif [[ -f "$HOME/work/projects/repos/convex/convex-swift/libconvexmobile-rs.xcframework/macos-arm64/libconvexmobile.a" ]]; then
+  convex_swift_dir="$HOME/work/projects/repos/convex/convex-swift"
+else
+  convex_swift_dir="$work/convex-swift"
+  if [[ ! -f "$convex_swift_dir/libconvexmobile-rs.xcframework/macos-arm64/libconvexmobile.a" ]] || \
+     [[ "$(git -C "$convex_swift_dir" rev-parse HEAD 2>/dev/null || true)" != "$convex_swift_rev" ]]; then
+    rm -rf "$convex_swift_dir"
+    mkdir -p "$convex_swift_dir"
+    git -C "$convex_swift_dir" init -q
+    git -C "$convex_swift_dir" remote add origin "$convex_swift_repo"
+    git -C "$convex_swift_dir" fetch -q --depth 1 origin "$convex_swift_rev"
+    git -C "$convex_swift_dir" checkout -q --detach FETCH_HEAD
+  fi
+fi
+convex_headers="$convex_swift_dir/libconvexmobile-rs.xcframework/macos-arm64/Headers"
+convex_lib="$convex_swift_dir/libconvexmobile-rs.xcframework/macos-arm64/libconvexmobile.a"
+[[ -f "$convex_lib" && -f "$convex_headers/convexmobileFFI.h" ]] || {
+  echo "build.sh: missing convex-swift macos-arm64 static archive at $convex_swift_dir" >&2
+  exit 1
+}
 
 # Build independent Coax v1 workers & Psionic Metal runtime in parallel with page C/Swift compiles.
 # COAX_TOOL_BUILD_ONLY=1 compiles without executing workers (prevents 0-byte .ajr leaks).
@@ -117,18 +146,46 @@ if obj_stale "$work/c/cloud-chat-wire.o" "$work/c/cloud-chat-wire-all.o"; then
   ld -r "$work/c/cloud-chat-wire-all.o" -exported_symbol '_cc_*' -o "$work/c/cloud-chat-wire.o"
 fi
 
+# Compile ConvexMobile + UniFFI Swift modules once per build signature (#14159).
+convex_uniffi_src="$convex_swift_dir/Sources/UniFFI/convexmobile.swift"
+convex_mobile_srcs=(
+  "$convex_swift_dir/Sources/ConvexMobile/ConvexMobile.swift"
+  "$convex_swift_dir/Sources/ConvexMobile/Decoding.swift"
+  "$convex_swift_dir/Sources/ConvexMobile/Encoding.swift"
+  "$convex_swift_dir/Sources/ConvexMobile/VersionInfo.swift"
+)
+if obj_stale "$work/convex-build/UniFFI.o" "$convex_uniffi_src" "$convex_headers/convexmobileFFI.h" || \
+   [[ ! -f "$work/convex-build/UniFFI.swiftmodule" ]]; then
+  xcrun -sdk macosx swiftc "$swift_opt" -whole-module-optimization -swift-version 5 -suppress-warnings -parse-as-library \
+    -target arm64-apple-macos14.0 -module-name UniFFI -emit-module -emit-object \
+    -I "$convex_headers" \
+    "$convex_uniffi_src" \
+    -emit-module-path "$work/convex-build/UniFFI.swiftmodule" -o "$work/convex-build/UniFFI.o"
+fi
+if obj_stale "$work/convex-build/ConvexMobile.o" "${convex_mobile_srcs[@]}" "$work/convex-build/UniFFI.swiftmodule" || \
+   [[ ! -f "$work/convex-build/ConvexMobile.swiftmodule" ]]; then
+  xcrun -sdk macosx swiftc "$swift_opt" -whole-module-optimization -swift-version 5 -suppress-warnings -parse-as-library \
+    -target arm64-apple-macos14.0 -module-name ConvexMobile -emit-module -emit-object \
+    -I "$work/convex-build" -I "$convex_headers" \
+    "${convex_mobile_srcs[@]}" \
+    -emit-module-path "$work/convex-build/ConvexMobile.swiftmodule" -o "$work/convex-build/ConvexMobile.o"
+fi
+
 c_objs=(
   "$work/c/carrier.o" "$work/c/gallery.o" "$work/c/ui-host.o" "$work/c/desktop-core.o"
   "$work/c/cloud-chat-wire.o"
   "$work/c/br_host.o" "$work/c/br_attach.o"
+  "$work/convex-build/ConvexMobile.o" "$work/convex-build/UniFFI.o" "$convex_lib"
 )
 link_flags=(
   -framework AppKit -framework Carbon -framework Metal -framework QuartzCore -framework CoreText -framework ImageIO
   -framework UniformTypeIdentifiers -framework CoreGraphics -framework CryptoKit -framework Security
   -framework AuthenticationServices -framework UserNotifications -framework IOKit -framework WebKit
+  -framework SystemConfiguration -framework CoreFoundation
+  -Xlinker -dead_strip -Xlinker -w
 )
 swift_files=(
-  "$here/Activation.swift" "$here/AppDelegate.swift" "$here/QuickAccessPanel.swift" "$here/TrayPopover.swift" "$here/MacSandbox.swift" "$here/CloudChatSync.swift" "$here/DaemonClient.swift"
+  "$here/Activation.swift" "$here/AppDelegate.swift" "$here/QuickAccessPanel.swift" "$here/TrayPopover.swift" "$here/MacSandbox.swift" "$here/OfflineSyncOutbox.swift" "$here/CloudChatSync.swift" "$here/ConvexDesktopSync.swift" "$here/DaemonClient.swift"
   "$here/DefaultsMigration.swift" "$here/DesktopCore.swift" "$here/LocalModels.swift"
   "$here/Notifications.swift" "$here/Store.swift" "$here/Updater.swift"
   "$here/Window.swift" "$here/Window+Attach.swift" "$here/Window+Chats.swift"
@@ -143,11 +200,16 @@ swift_files=(
   "$here/Account.swift" "$repo/apps/shared/host/apple/AppAuth.swift" "$repo/apps/shared/host/apple/DeviceKey.swift" "$repo/apps/shared/native/KitPasskey.swift"
 )
 
-xcrun -sdk macosx swiftc "$swift_opt" -swift-version 5 -suppress-warnings -parse-as-library -target arm64-apple-macos14.0 -import-objc-header "$here/Bridge.h" \
+xcrun -sdk macosx swiftc "$swift_opt" ${swift_defs[@]+"${swift_defs[@]}"} -swift-version 5 -suppress-warnings -parse-as-library -target arm64-apple-macos14.0 \
+  -I "$work/convex-build" -I "$convex_headers" \
+  -import-objc-header "$here/Bridge.h" \
   "${swift_files[@]}" \
   "${c_objs[@]}" \
   "${link_flags[@]}" \
   -o "$stage_app/Contents/MacOS/OpenAgents"
+if [[ "$swift_opt" == "-O" ]]; then
+  /usr/bin/strip -x "$stage_app/Contents/MacOS/OpenAgents"
+fi
 cp "$here/Info.plist" "$stage_app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Delete :OAProfile" "$stage_app/Contents/Info.plist" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :OAProfile string v1" "$stage_app/Contents/Info.plist"

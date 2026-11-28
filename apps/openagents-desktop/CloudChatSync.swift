@@ -70,13 +70,23 @@ final class CloudChatSync: @unchecked Sendable {
     private var outbox: [CloudOutboxItem] = []
     private var convToLocal: [String: String] = [:]
     private var lastSyncedDigest: [String: String] = [:]
+    private var metaRevision: [String: Int] = [:]
     private var activeTurns: [String: ActiveTurnState] = [:]
     private var flushing = false
+    private var flushTask: Task<Void, Never>?
     private var sseTask: Task<Void, Never>?
     private var sseCursor: Int64 = 0
 
     /// Invoked when an incoming Web/Mobile/cross-device event materializes a conversation update.
     var onRemoteConversation: (@Sendable (RemoteCloudConversation) -> Void)?
+
+    /// Invoked on every worker event, saved snapshot, or metadata mutation with a deterministic SHA-256
+    /// Confect `sync:applySync` payload for the durable JSONL `OfflineSyncOutbox` (#14159).
+    var onApplySyncPayload: (@Sendable (OfflineSyncApplyPayload) -> Void)?
+
+    /// When true, writes route exclusively through `OfflineSyncOutbox` -> Convex `sync:applySync`
+    /// instead of duplicating writes to the legacy HTTP `/api/chat/v2/sync` outbox.
+    var preferConvexSync: () -> Bool = { false }
 
     private var outboxURL: URL { stateDir.appendingPathComponent("cloud-outbox.json") }
     private var mapURL: URL { stateDir.appendingPathComponent("cloud-sync-map.json") }
@@ -480,20 +490,27 @@ final class CloudChatSync: @unchecked Sendable {
     }
 
     func enqueue(operationID: String, path: String, body: String) {
-        lock.lock()
-        if !outbox.contains(where: { $0.operationID == operationID }) {
-            outbox.append(CloudOutboxItem(operationID: operationID, path: path, body: body, attempts: 0, nextRetryMs: 0))
-            saveOutboxLocked()
+        let shouldKick: Bool = lock.withLock {
+            if !outbox.contains(where: { $0.operationID == operationID }) {
+                outbox.append(CloudOutboxItem(operationID: operationID, path: path, body: body, attempts: 0, nextRetryMs: 0))
+                saveOutboxLocked()
+            }
+            if flushTask == nil {
+                flushTask = Task.detached { [weak self] in
+                    guard let self, !Task.isCancelled else { return }
+                    _ = await self.flushOutbox(ignoreBackoff: false)
+                    self.lock.withLock { self.flushTask = nil }
+                }
+                return true
+            }
+            return false
         }
-        lock.unlock()
-        Task.detached { [weak self] in
-            await self?.flushOutbox(ignoreBackoff: false)
-        }
+        _ = shouldKick
     }
 
     @discardableResult
     func flushOutbox(ignoreBackoff: Bool = true) async -> Int {
-        guard isSignedIn() else { return 0 }
+        guard !Task.isCancelled, isSignedIn() else { return 0 }
         let acquired: Bool = lock.withLock {
             if flushing { return false }
             flushing = true
@@ -503,7 +520,7 @@ final class CloudChatSync: @unchecked Sendable {
         defer { lock.withLock { flushing = false } }
 
         var delivered = 0
-        while true {
+        while !Task.isCancelled {
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
             let nextItem: CloudOutboxItem? = lock.withLock { outbox.first }
             guard let item = nextItem else { break }
@@ -520,6 +537,7 @@ final class CloudChatSync: @unchecked Sendable {
 
             do {
                 let authed = try await authorizer(req)
+                if Task.isCancelled { break }
                 let (_, status) = try await transport(authed)
                 if status == 200 || status == 202 {
                     dequeueOutbox(operationID: item.operationID)
@@ -668,6 +686,57 @@ final class CloudChatSync: @unchecked Sendable {
         activeTurns[convID] = st
         lock.unlock()
 
+        // Emit deterministic SHA-256 Confect `sync:applySync` payload for OfflineSyncOutbox (#14159).
+        if let onApplySyncPayload {
+            let kindName = Self.eventKindName(evKind)
+            let convexUsage: OfflineSyncUsage? = usage.map { u in
+                OfflineSyncUsage(
+                    input: Double(max(0, u.0)),
+                    output: Double(max(0, u.1)),
+                    cacheRead: Double(max(0, u.2)),
+                    cacheWrite: Double(max(0, u.3)),
+                    reasoning: Double(max(0, u.4))
+                )
+            }
+            let evInput = OfflineSyncEventInput(
+                kind: kindName,
+                text: text.isEmpty ? nil : text,
+                toolId: toolID.isEmpty ? nil : toolID,
+                toolName: toolName.isEmpty ? nil : toolName,
+                toolArgs: toolArgs.isEmpty ? nil : toolArgs,
+                diff: diff.isEmpty ? nil : diff,
+                failed: failed ? true : nil,
+                approvalStatus: approvalStatus.isEmpty ? nil : approvalStatus,
+                usage: convexUsage,
+                stopReason: stopReason.isEmpty ? nil : stopReason,
+                createdMs: Double(max(0, nowMs))
+            )
+            let convexOpID = OfflineSyncOutbox.deterministicOperationID(
+                prefix: "ev",
+                conversation: convID,
+                turn: tid,
+                discriminator: "\(seq)|\(kindName)|\(toolID)|\(text.prefix(128))"
+            )
+            let payload = OfflineSyncApplyPayload(
+                operation: convexOpID,
+                conversation: convID,
+                turn: tid,
+                title: title.isEmpty ? nil : title,
+                compute: prov.compute,
+                model: effModel,
+                costMsat: Double(prov.costMsat),
+                sourceDevice: sourceDevice,
+                workspace: folder.isEmpty ? nil : folder,
+                userText: userText.isEmpty ? nil : userText,
+                output: outText.isEmpty ? nil : outText,
+                stopReason: stopReason.isEmpty ? nil : stopReason,
+                error: errText.isEmpty ? nil : errText,
+                events: [evInput]
+            )
+            onApplySyncPayload(payload)
+            if preferConvexSync() { return }
+        }
+
         guard let evJSON = Self.encodeEvent(
             conversationID: convID, turnID: tid, sequence: seq,
             kind: evKind, state: turnState, text: text,
@@ -689,6 +758,24 @@ final class CloudChatSync: @unchecked Sendable {
         ) else { return }
 
         enqueue(operationID: opID, path: "/api/chat/v2/sync", body: syncBody)
+    }
+
+    static func eventKindName(_ kind: Int64) -> String {
+        switch kind {
+        case evStarted: return "started"
+        case evUserMessage: return "user_message"
+        case evTextDelta: return "text_delta"
+        case evThinkingDelta: return "thinking_delta"
+        case evToolCall: return "tool_call"
+        case evToolProgress: return "tool_progress"
+        case evToolResult: return "tool_result"
+        case evApproval: return "approval"
+        case evUsage: return "usage"
+        case evCompleted: return "completed"
+        case evFailed: return "failed"
+        case evCancelled: return "cancelled"
+        default: return "unknown"
+        }
     }
 
     /// Write-through sync of a saved Desktop chat snapshot (called from keep()).
@@ -727,6 +814,33 @@ final class CloudChatSync: @unchecked Sendable {
         lastSyncedDigest[convID] = digest
         lock.unlock()
 
+        if let onApplySyncPayload {
+            let convexOpID = OfflineSyncOutbox.deterministicOperationID(
+                prefix: "snap",
+                conversation: convID,
+                turn: tid,
+                discriminator: "\(ordinal)|\(digest)"
+            )
+            let payload = OfflineSyncApplyPayload(
+                operation: convexOpID,
+                conversation: convID,
+                turn: tid,
+                title: title,
+                pinned: pinned,
+                archived: archived,
+                compute: prov.compute,
+                model: model,
+                costMsat: Double(prov.costMsat),
+                sourceDevice: sourceDevice,
+                workspace: folder.isEmpty ? nil : folder,
+                userText: ask.isEmpty ? nil : ask,
+                output: reply.isEmpty ? nil : reply,
+                stopReason: reply.isEmpty ? nil : "end_turn"
+            )
+            onApplySyncPayload(payload)
+            if preferConvexSync() { return }
+        }
+
         let opID = "snap:\(convID.prefix(12)):\(ordinal):\(digest)"
         let turnState: Int64 = reply.isEmpty ? Self.stateRunning : Self.stateCompleted
         guard let syncBody = Self.encodeSync(
@@ -746,6 +860,29 @@ final class CloudChatSync: @unchecked Sendable {
         guard !chatID.isEmpty, title != nil || pinned != nil || archived != nil else { return }
         let convID = Self.conversationID(for: chatID)
         rememberMapping(convID: convID, localID: chatID)
+        if let onApplySyncPayload {
+            let rev: Int = lock.withLock {
+                let next = (metaRevision[convID] ?? 0) + 1
+                metaRevision[convID] = next
+                return next
+            }
+            let disc = "\(rev)|\(title ?? "")|\(pinned.map(String.init) ?? "")|\(archived.map(String.init) ?? "")"
+            let convexOpID = OfflineSyncOutbox.deterministicOperationID(
+                prefix: "meta",
+                conversation: convID,
+                discriminator: disc
+            )
+            let payload = OfflineSyncApplyPayload(
+                operation: convexOpID,
+                conversation: convID,
+                title: title,
+                pinned: pinned,
+                archived: archived,
+                sourceDevice: sourceDevice
+            )
+            onApplySyncPayload(payload)
+            if preferConvexSync() { return }
+        }
         let opID = "meta:\(UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(24))"
         guard let body = Self.encodeMeta(operationID: opID, title: title, pinned: pinned, archived: archived) else { return }
         enqueue(operationID: opID, path: "/api/chat/v2/conversations/\(convID)/meta", body: body)
@@ -766,7 +903,20 @@ final class CloudChatSync: @unchecked Sendable {
         lock.lock()
         sseTask?.cancel()
         sseTask = nil
+        flushTask?.cancel()
+        flushTask = nil
         lock.unlock()
+    }
+
+    func stop() async {
+        let (sse, flush): (Task<Void, Never>?, Task<Void, Never>?) = lock.withLock {
+            let s = sseTask; sseTask = nil
+            let f = flushTask; flushTask = nil
+            return (s, f)
+        }
+        sse?.cancel()
+        flush?.cancel()
+        await flush?.value
     }
 
     private func runSSELoop() async {

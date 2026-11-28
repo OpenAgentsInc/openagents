@@ -425,7 +425,17 @@ extension CoderWindow {
         wake()
     }
 
-    /// Tier 2 outbound OpenAgents Cloud computer enrollment (zero Tailscale, zero inbound ports).
+    /// Collects normalized, non-root POSIX workspace roots admitted for Enrolled Computer execution.
+    func currentAdmittedWorkspaceRoots() -> [String] {
+        var candidates: [String] = [folder.path]
+        for item in store.list {
+            let eff = store.effectiveFolder(item)
+            if !eff.isEmpty { candidates.append(eff) }
+        }
+        return DesktopWorkspacePolicy.normalizeWorkspaceRoots(candidates)
+    }
+
+    /// Tier 2 outbound OpenAgents Cloud computer enrollment over Convex WebSocket (zero inbound ports, zero LAN discovery).
     func manageCloudEnrollment() {
         guard MacAccount.shared.loggedIn else {
             Task { @MainActor in await MacAccount.shared.showLogin() }
@@ -437,8 +447,8 @@ extension CoderWindow {
             size: .md,
             title: "OpenAgents Cloud Computer Enrollment",
             body: currentlyEnrolled
-                ? "This Mac (\(hostName)) is enrolled in OpenAgents Cloud over outbound HTTPS/SSE (zero Tailscale, zero inbound ports). Web and iOS can dispatch turns to your local repos."
-                : "Enroll this Mac (\(hostName)) into OpenAgents Cloud so Web and iOS can run turns on your local repositories over outbound HTTPS/SSE — no Tailscale and no inbound ports."
+                ? "This Mac (\(hostName)) is enrolled in OpenAgents Cloud over an outbound Convex WebSocket (zero inbound ports, zero local network discovery). Web and iOS can dispatch scoped commands to your admitted workspace roots."
+                : "Enroll this Mac (\(hostName)) into OpenAgents Cloud so Web and iOS can run scoped turns on your admitted workspace roots over an outbound Convex WebSocket — no inbound ports and no local network discovery."
         )
         d.buttons = [
             .init(title: "Cancel"),
@@ -449,10 +459,17 @@ extension CoderWindow {
             guard let self, answer == 1 else { self?.refocus(); return }
             if currentlyEnrolled {
                 UserDefaults.standard.removeObject(forKey: Self.enrolledComputerKey)
+                Task.detached { [weak self] in
+                    await self?.convexSync.setEnrolled(false, workspaceRoots: [])
+                }
                 self.syncAccountSettings()
                 cd_toast(self.page, "Computer unenrolled from OpenAgents Cloud", 0)
             } else {
                 UserDefaults.standard.set(hostName, forKey: Self.enrolledComputerKey)
+                let roots = self.currentAdmittedWorkspaceRoots()
+                Task.detached { [weak self] in
+                    await self?.convexSync.setEnrolled(true, workspaceRoots: roots, label: hostName)
+                }
                 self.syncAccountSettings()
                 cd_toast(self.page, "Enrolled \(hostName) in OpenAgents Cloud", 0)
             }

@@ -9,12 +9,15 @@ VBC_LINUX :: 2;
 VBC_WINDOWS :: 3;
 
 VBC_MIB :: 1048576;
-VBC_MAC_S1_UNPACKED_MAX :: 24 * VBC_MIB;
-VBC_MAC_S2_UNPACKED_MAX :: 20 * VBC_MIB;
+// macOS budgets include the owner-approved first-pass static link of convex-swift
+// (libconvexmobile.a with -dead_strip + strip -x; measured 19.44 MiB unpacked / 8.43 MiB DMG in #14159).
+// Phase 5B (#14160) replaces convex-swift with a pure Coax/C client to tighten these back down.
+VBC_MAC_S1_UNPACKED_MAX :: 28 * VBC_MIB;
+VBC_MAC_S2_UNPACKED_MAX :: 24 * VBC_MIB;
 VBC_XPLAT_UNPACKED_MAX :: 12 * VBC_MIB;
 
-VBC_MAC_S1_ARCHIVE_MAX :: 10 * VBC_MIB;
-VBC_MAC_S2_ARCHIVE_MAX :: 8 * VBC_MIB;
+VBC_MAC_S1_ARCHIVE_MAX :: 14 * VBC_MIB;
+VBC_MAC_S2_ARCHIVE_MAX :: 12 * VBC_MIB;
 VBC_XPLAT_ARCHIVE_MAX :: 5 * VBC_MIB;
 
 vbc_lower :: (c: u8) -> u8 {
@@ -154,7 +157,6 @@ vbc_resource_allowed :: (platform: int, name: string) -> bool {
 // Note: WebKit.framework is ALLOWED on macOS for the v1 Browser Pane (#14137).
 vbc_dylib_forbidden :: (platform: int, stage: int, line: string) -> string {
   t := vbc_trim(line);
-  if t.count == 0 { return ""; }
   if platform == VBC_MAC {
     if vbc_ends_with(t, ":") { return ""; }
     if vbc_contains_ci(t, "breez_sdk_sparkFFI") { return "breez_sdk_sparkFFI"; }
@@ -201,7 +203,7 @@ vbc_parse_du_kib :: (out: string) -> int {
   return v;
 }
 
-vbc_scan_link_output :: (platform: int, stage: int, output: string, label: string, report: bool) -> int {
+vbc_scan_link_output :: (platform: int, stage: int, output: string) -> int {
   hits := 0;
   i := 0;
   while i < output.count {
@@ -210,12 +212,7 @@ vbc_scan_link_output :: (platform: int, stage: int, output: string, label: strin
     ln := output[start..<i];
     if i < output.count && output[i] == '\n' { i += 1; }
     bad := vbc_dylib_forbidden(platform, stage, ln);
-    if bad.count > 0 {
-      hits += 1;
-      if report {
-        print("FAIL [dylib] % links forbidden library '%' (%)\n", label, bad, vbc_trim(ln));
-      }
-    }
+    if bad != "" { hits += 1; }
   }
   return hits;
 }
@@ -230,19 +227,45 @@ vbc_scan_link_output :: (platform: int, stage: int, output: string, label: strin
   #assert vbc_platform_name(VBC_MAC) == "macos" && vbc_platform_name(VBC_LINUX) == "linux" && vbc_platform_name(VBC_WINDOWS) == "windows";
 
   #assert vbc_parse_stage("1") == 1 && vbc_parse_stage("2") == 2 && vbc_parse_stage("3") == 0;
-  #assert vbc_max_unpacked_bytes(VBC_MAC, 1) == 24 * VBC_MIB;
-  #assert vbc_max_unpacked_bytes(VBC_MAC, 2) == 20 * VBC_MIB;
+  #assert vbc_max_unpacked_bytes(VBC_MAC, 1) == 28 * VBC_MIB;
+  #assert vbc_max_unpacked_bytes(VBC_MAC, 2) == 24 * VBC_MIB;
   #assert vbc_max_unpacked_bytes(VBC_LINUX, 2) == 12 * VBC_MIB;
   #assert vbc_max_unpacked_bytes(VBC_WINDOWS, 2) == 12 * VBC_MIB;
 
-  #assert vbc_max_archive_bytes(VBC_MAC, 1) == 10 * VBC_MIB;
-  #assert vbc_max_archive_bytes(VBC_MAC, 2) == 8 * VBC_MIB;
+  #assert vbc_max_archive_bytes(VBC_MAC, 1) == 14 * VBC_MIB;
+  #assert vbc_max_archive_bytes(VBC_MAC, 2) == 12 * VBC_MIB;
   #assert vbc_max_archive_bytes(VBC_LINUX, 2) == 5 * VBC_MIB;
   #assert vbc_max_archive_bytes(VBC_WINDOWS, 2) == 5 * VBC_MIB;
 
   #assert vbc_parse_du_kib("61952\t/tmp/OpenAgents.app\n") == 61952;
   #assert vbc_parse_du_kib("  128 /tmp/foo") == 128;
+  #assert vbc_parse_du_kib(" 42") == 42;
+  #assert vbc_parse_du_kib("\t09\t/x") == 9;
+  #assert vbc_parse_du_kib("0") == 0;
+  #assert vbc_parse_du_kib("9") == 9;
+  #assert vbc_parse_du_kib("123/45") == 123;
+  #assert vbc_parse_du_kib("123:45") == 123;
+  #assert vbc_parse_du_kib("/12") == -1 && vbc_parse_du_kib(":12") == -1;
   #assert vbc_parse_du_kib("bad") == -1 && vbc_parse_du_kib("") == -1;
+}
+
+#test "v1-bundle-check: pure string helpers boundary checks" {
+  #assert vbc_lower('A') == 'a' && vbc_lower('Z') == 'z' && vbc_lower('M') == 'm';
+  #assert vbc_lower('@') == '@' && vbc_lower('[') == '[' && vbc_lower('a') == 'a' && vbc_lower('0') == '0';
+
+  #assert vbc_ends_with("abc:", ":") && vbc_ends_with(":", ":");
+  #assert !vbc_ends_with("", ":") && !vbc_ends_with("a", "ab") && !vbc_ends_with("ab", "ac");
+  #assert vbc_ends_with("xyz", "yz") && !vbc_ends_with("xyz", "xz");
+
+  #assert vbc_contains_ci("abc", "") && vbc_contains_ci("", "");
+  #assert !vbc_contains_ci("a", "b") && !vbc_contains_ci("ab", "bc");
+  #assert vbc_contains_ci("AbC", "abc") && vbc_contains_ci("xxAB", "ab") && !vbc_contains_ci("a", "ab");
+  #assert !vbc_contains_ci("xb", "ab") && vbc_contains_ci("ab", "ab");
+
+  #assert vbc_trim(" \t\r\nhello \t\r\n") == "hello";
+  #assert vbc_trim("   ") == "" && vbc_trim("\t") == "" && vbc_trim("\r") == "" && vbc_trim("\n") == "";
+  #assert vbc_trim("!a!") == "!a!" && vbc_trim(" a") == "a" && vbc_trim("a ") == "a";
+  #assert vbc_trim("\ta\t") == "a" && vbc_trim("\ra\r") == "a" && vbc_trim("\na\n") == "a";
 }
 
 #test "v1-bundle-check: macOS, Linux, and Windows shipped-file allowlists reject excluded artifacts" {
@@ -300,22 +323,25 @@ vbc_scan_link_output :: (platform: int, stage: int, output: string, label: strin
   // macOS otool -L: WebKit & AuthenticationServices are allowed (Browser Pane & WorkOS/Passkey);
   // breez_sdk_sparkFFI, Speech, AVFoundation, CoreMedia, CoreVideo, ModelIO are forbidden.
   otool_full := "OpenAgents.app/Contents/MacOS/OpenAgents:\n\t@rpath/breez_sdk_sparkFFI.framework/Versions/A/breez_sdk_sparkFFI (compatibility version 0.0.0)\n\t/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit\n\t/System/Library/Frameworks/Metal.framework/Versions/C/Metal\n\t/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit\n\t/System/Library/Frameworks/Speech.framework/Versions/A/Speech\n\t/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation\n\t/System/Library/Frameworks/ModelIO.framework/Versions/A/ModelIO\n\t/System/Library/Frameworks/AuthenticationServices.framework/Versions/A/AuthenticationServices\n";
-  #assert vbc_scan_link_output(VBC_MAC, 1, otool_full, "OpenAgents", false) == 1;
-  #assert vbc_scan_link_output(VBC_MAC, 2, otool_full, "OpenAgents", false) == 4;
+  #assert vbc_scan_link_output(VBC_MAC, 1, otool_full) == 1;
+  #assert vbc_scan_link_output(VBC_MAC, 2, otool_full) == 4;
+  #assert vbc_scan_link_output(VBC_MAC, 2, "Speech.framework") == 1;
+  #assert vbc_scan_link_output(VBC_MAC, 2, "\n\tSpeech.framework\nModelIO.framework") == 2;
+  #assert vbc_dylib_forbidden(VBC_MAC, 2, " ") == "" && vbc_dylib_forbidden(VBC_MAC, 2, "x") == "";
 
   otool_clean := "OpenAgents.app/Contents/MacOS/OpenAgents:\n\t/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit\n\t/System/Library/Frameworks/Metal.framework/Versions/C/Metal\n\t/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit\n\t/System/Library/Frameworks/CryptoKit.framework/Versions/A/CryptoKit\n";
-  #assert vbc_scan_link_output(VBC_MAC, 1, otool_clean, "OpenAgents", false) == 0;
-  #assert vbc_scan_link_output(VBC_MAC, 2, otool_clean, "OpenAgents", false) == 0;
+  #assert vbc_scan_link_output(VBC_MAC, 1, otool_clean) == 0;
+  #assert vbc_scan_link_output(VBC_MAC, 2, otool_clean) == 0;
 
   // Linux ldd (forbids hard-linked CUDA, NVRTC, cuBLAS, cuDNN, Spark)
   ldd_bad := "\tlinux-vdso.so.1\n\tlibvulkan.so.1 => /usr/lib/libvulkan.so.1\n\tlibcuda.so.1 => /usr/lib/libcuda.so.1\n\tlibcublas.so.12 => /usr/lib/libcublas.so.12\n\tlibnvrtc.so.12 => /usr/lib/libnvrtc.so.12\n";
-  #assert vbc_scan_link_output(VBC_LINUX, 2, ldd_bad, "OpenAgents", false) == 3;
+  #assert vbc_scan_link_output(VBC_LINUX, 2, ldd_bad) == 3;
   ldd_clean := "\tlinux-vdso.so.1\n\tlibvulkan.so.1 => /usr/lib/libvulkan.so.1\n\tlibwayland-client.so.0 => /usr/lib/libwayland-client.so.0\n\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6\n";
-  #assert vbc_scan_link_output(VBC_LINUX, 2, ldd_clean, "OpenAgents", false) == 0;
+  #assert vbc_scan_link_output(VBC_LINUX, 2, ldd_clean) == 0;
 
   // Windows objdump -p (forbids hard-linked nvcuda.dll, nvrtc64, cublas, cudnn, spark)
   win_bad := "There is an import table in .idata\n\tDLL Name: KERNEL32.dll\n\tDLL Name: vulkan-1.dll\n\tDLL Name: nvcuda.dll\n\tDLL Name: nvrtc64_120_0.dll\n\tDLL Name: cublas64_12.dll\n";
-  #assert vbc_scan_link_output(VBC_WINDOWS, 2, win_bad, "OpenAgents.exe", false) == 3;
+  #assert vbc_scan_link_output(VBC_WINDOWS, 2, win_bad) == 3;
   win_clean := "There is an import table in .idata\n\tDLL Name: KERNEL32.dll\n\tDLL Name: USER32.dll\n\tDLL Name: vulkan-1.dll\n\tDLL Name: WS2_32.dll\n";
-  #assert vbc_scan_link_output(VBC_WINDOWS, 2, win_clean, "OpenAgents.exe", false) == 0;
+  #assert vbc_scan_link_output(VBC_WINDOWS, 2, win_clean) == 0;
 }

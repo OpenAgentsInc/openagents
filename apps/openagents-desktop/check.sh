@@ -5,8 +5,12 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
+coax="${COAX:-$repo/coax/bin/coax}"
+work="${CODER_BUILD:-$here/build}"
 export BROWSER=/usr/bin/true
+"$coax" test "$here/v1-bundle-policy.coax" --library
 "$here/build.sh"
+COAX="$coax" "$repo/coax/web/tool.sh" "$here/v1-bundle-check.coax" --platform macos --stage 2 "$work/OpenAgents.app"
 "$here/tests/account-check.sh"
 "$here/tests/sign-check.sh"
 args_bin="$(mktemp -t oa-win-args)"
@@ -27,7 +31,36 @@ updater_bin="$(mktemp -t oa-updater-sync)"
 xcrun -sdk macosx swiftc -O -swift-version 5 -suppress-warnings -parse-as-library -target arm64-apple-macos14.0 \
   -import-objc-header "$here/desktop-core-mac.h" \
   "$here/DesktopCore.swift" "$here/Updater.swift" "$here/tests/updater-sync-check.swift" \
-  "${CODER_BUILD:-$here/build}/c/desktop-core.o" -framework CryptoKit -o "$updater_bin"
+  "$work/c/desktop-core.o" -framework CryptoKit -o "$updater_bin"
 "$updater_bin"
 rm -f "$updater_bin"
+cloud_sync_bin="$(mktemp -t oa-cloud-chat-sync)"
+xcrun -sdk macosx swiftc -O -swift-version 5 -suppress-warnings -parse-as-library -target arm64-apple-macos14.0 \
+  -import-objc-header "$here/cloud-chat-wire-mac.h" \
+  "$here/OfflineSyncOutbox.swift" "$here/CloudChatSync.swift" "$here/tests/cloud-chat-sync-check.swift" \
+  "$work/c/cloud-chat-wire.o" -framework CryptoKit -o "$cloud_sync_bin"
+"$cloud_sync_bin"
+rm -f "$cloud_sync_bin"
+convex_swift_dir="${OA_CONVEX_SWIFT_DIR:-}"
+if [[ -z "$convex_swift_dir" || ! -f "$convex_swift_dir/libconvexmobile-rs.xcframework/macos-arm64/libconvexmobile.a" ]]; then
+  if [[ -f "$HOME/work/projects/repos/convex/convex-swift/libconvexmobile-rs.xcframework/macos-arm64/libconvexmobile.a" ]]; then
+    convex_swift_dir="$HOME/work/projects/repos/convex/convex-swift"
+  else
+    convex_swift_dir="$work/convex-swift"
+  fi
+fi
+convex_sync_bin="$(mktemp -t oa-convex-desktop-sync)"
+xcrun -sdk macosx swiftc -O -swift-version 5 -suppress-warnings -parse-as-library -target arm64-apple-macos14.0 \
+  -I "$work/convex-build" -I "$convex_swift_dir/libconvexmobile-rs.xcframework/macos-arm64/Headers" \
+  -import-objc-header "$here/cloud-chat-wire-mac.h" \
+  "$here/OfflineSyncOutbox.swift" "$here/CloudChatSync.swift" "$here/ConvexDesktopSync.swift" \
+  "$here/Account.swift" "$repo/apps/shared/host/apple/AppAuth.swift" "$repo/apps/shared/host/apple/DeviceKey.swift" "$repo/apps/shared/native/KitPasskey.swift" \
+  "$here/tests/convex-desktop-sync-check.swift" \
+  "$work/c/cloud-chat-wire.o" "$work/convex-build/ConvexMobile.o" "$work/convex-build/UniFFI.o" \
+  "$convex_swift_dir/libconvexmobile-rs.xcframework/macos-arm64/libconvexmobile.a" \
+  -framework AppKit -framework CryptoKit -framework Security -framework AuthenticationServices \
+  -framework UserNotifications -framework SystemConfiguration -framework CoreFoundation \
+  -Xlinker -dead_strip -Xlinker -w -o "$convex_sync_bin"
+"$convex_sync_bin"
+rm -f "$convex_sync_bin"
 echo "openagents-desktop check: ok"

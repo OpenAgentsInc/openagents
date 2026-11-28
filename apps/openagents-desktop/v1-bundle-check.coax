@@ -1,9 +1,9 @@
 // OpenAgents Desktop v1.0 minimal release bundle verification gate
 // (docs/desktop/openagents-v1-spec.md §4.5; GitHub #13965).
 //
-// Verifies a --minimal release bundle on macOS, Linux, or Windows:
-//   1. Unpacked size budget (macOS Stage 1 <= 18 MiB, Stage 2 <= 14 MiB; Linux/Windows <= 12 MiB)
-//   2. Optional archive size budget (--archive PATH: <= 7 MiB Stage 1, <= 5 MiB Stage 2 / Linux / Windows)
+// Verifies a v1 release bundle on macOS, Linux, or Windows:
+//   1. Unpacked size budget (macOS Stage 1 <= 28 MiB, Stage 2 <= 24 MiB incl. first-pass convex-swift #14159/#14160; Linux/Windows <= 12 MiB)
+//   2. Optional archive size budget (--archive PATH: <= 14 MiB Stage 1, <= 12 MiB Stage 2; Linux/Windows <= 5 MiB)
 //   3. Zero bundled frameworks on macOS (Contents/Frameworks absent or empty)
 //   4. Strict shipped-files allowlist & required core artifacts
 //   5. Strict dynamic-link denylist (otool -L on macOS, ldd on Linux, objdump -p on Windows)
@@ -63,6 +63,23 @@ vbc_check_required :: (base: string, rel: string, label: string) -> int {
   return 0;
 }
 
+vbc_report_link_output :: (platform: int, stage: int, output: string, label: string) -> int {
+  hits := 0;
+  i := 0;
+  while i < output.count {
+    start := i;
+    while i < output.count && output[i] != '\n' { i += 1; }
+    ln := output[start..<i];
+    if i < output.count && output[i] == '\n' { i += 1; }
+    bad := vbc_dylib_forbidden(platform, stage, ln);
+    if bad.count > 0 {
+      hits += 1;
+      print("FAIL [dylib] % links forbidden library '%' (%)\n", label, bad, vbc_trim(ln));
+    }
+  }
+  return hits;
+}
+
 vbc_check_binary_links :: (platform: int, stage: int, bin_path: string, label: string) -> int {
   if fs_kind(bin_path) != FS_FILE { return 0; }
   out: [65536] u8;
@@ -74,7 +91,7 @@ vbc_check_binary_links :: (platform: int, stage: int, bin_path: string, label: s
       print("FAIL [dylib] could not run otool -L on %\n", label);
       return 1;
     }
-    return vbc_scan_link_output(VBC_MAC, stage, cast(string) out[0..<r.out_n], label, true);
+    return vbc_report_link_output(VBC_MAC, stage, cast(string) out[0..<r.out_n], label);
   }
   if platform == VBC_LINUX {
     argv := [2] string.["ldd", bin_path];
@@ -83,7 +100,7 @@ vbc_check_binary_links :: (platform: int, stage: int, bin_path: string, label: s
       print("FAIL [dylib] could not run ldd on %\n", label);
       return 1;
     }
-    return vbc_scan_link_output(VBC_LINUX, stage, cast(string) out[0..<r.out_n], label, true);
+    return vbc_report_link_output(VBC_LINUX, stage, cast(string) out[0..<r.out_n], label);
   }
   if platform == VBC_WINDOWS {
     tools := [3] string.["objdump", "llvm-objdump", "x86_64-w64-mingw32-objdump"];
@@ -91,7 +108,7 @@ vbc_check_binary_links :: (platform: int, stage: int, bin_path: string, label: s
       argv := [3] string.[tools[i], "-p", bin_path];
       r := proc_run(argv[..], 15000, out[..], err[..]);
       if r.started == 0 && r.status == 0 {
-        return vbc_scan_link_output(VBC_WINDOWS, stage, cast(string) out[0..<r.out_n], label, true);
+        return vbc_report_link_output(VBC_WINDOWS, stage, cast(string) out[0..<r.out_n], label);
       }
     }
     print("FAIL [dylib] could not run objdump/llvm-objdump on %\n", label);

@@ -28,6 +28,10 @@ extension CoderWindow {
         }
         prewarmWorktree(for: folder)
         if cd_filetree_shown(page) != 0 { refreshFileTree() }
+        if convexSync.isEnrolled {
+            let roots = currentAdmittedWorkspaceRoots()
+            Task.detached { [weak self] in await self?.convexSync.updateAdmittedWorkspaceRoots(roots) }
+        }
         wake()
     }
     /// The working folder's Git branch for the composer's foot (#13743): HEAD's branch, a detached
@@ -132,6 +136,7 @@ extension CoderWindow {
         if settingsOpen { closeSettings() }
         if let prev = chat { chatDrafts[prev] = draft }
         if cd_new(page) != 0 { _ = cd_set_text(page, ""); focusComposer() }
+        convexSync.setActiveConversation(nil)
         wake()
     }
     /// Handoff from global Quick Access panel (Tap Option twice, #14146) into the main window.
@@ -195,6 +200,7 @@ extension CoderWindow {
             syncSkillsNote(for: page, isForeman: false)
             cd_chats(page, chatLines)
             updateDockBadge()
+            convexSync.setActiveConversation(CloudChatSync.conversationID(for: id))
             focusComposer(); wake()
             return
         }
@@ -217,6 +223,7 @@ extension CoderWindow {
         else { restoreWorktree(id) }
         refreshCheckpoints(for: id, in: folder.path)
         showKeptQueue(id)
+        convexSync.setActiveConversation(CloudChatSync.conversationID(for: id))
         focusComposer()
         wake()
     }
@@ -567,7 +574,11 @@ extension CoderWindow {
                 pinned: store.isPinned(id),
                 archived: store.isArchived(id)
             )
-        if shown { chat = id; cd_current(page, id) } else { r.chat = id; if id != chat { unread.insert(id) } }
+        if shown {
+            chat = id
+            cd_current(page, id)
+            convexSync.setActiveConversation(CloudChatSync.conversationID(for: id))
+        } else { r.chat = id; if id != chat { unread.insert(id) } }
         // the worker's queue binds to the chat once it is kept, so its run names the chat: a new
         // chat's first message and a Foreman chat start before they have an id (#13755)
         if r.bound != id { r.bound = id; bindQueue(r) }
@@ -741,25 +752,74 @@ extension CoderWindow {
         }
     }
 
-    // MARK: - Unified Cloud Chat Sync (#14093)
+    // MARK: - Unified Cloud Chat Sync (#14093) & Convex Multi-Device Sync (#14159)
+
+    private func applyRemoteConversation(_ remote: RemoteCloudConversation) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let id = self.cloudSync.localChatID(for: remote.conversationID)
+            // Never overwrite an actively streaming local Desktop worker turn in place.
+            if (id == self.chat && cd_running(self.page) != 0) || self.runs[id] != nil {
+                return
+            }
+            let ws = remote.workspace.isEmpty ? self.folder.path : remote.workspace
+            self.store.keep(id: id, title: remote.title, folder: ws, text: remote.chatJSON)
+            if self.store.isArchived(id) != remote.archived {
+                self.store.setArchived(id, remote.archived)
+            }
+            if self.store.isPinned(id) != remote.pinned {
+                self.store.togglePin(id)
+            }
+            cd_chats(self.page, self.chatLines)
+            self.wake()
+        }
+    }
 
     func setupCloudChatSync() {
-        cloudSync.onRemoteConversation = { [weak self] remote in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                let id = remote.localChatID
-                let ws = remote.workspace.isEmpty ? self.folder.path : remote.workspace
-                self.store.keep(id: id, title: remote.title, folder: ws, text: remote.chatJSON)
-                if self.store.isArchived(id) != remote.archived {
-                    self.store.setArchived(id, remote.archived)
-                }
-                if self.store.isPinned(id) != remote.pinned {
-                    self.store.togglePin(id)
-                }
-                cd_chats(self.page, self.chatLines)
-                self.wake()
-            }
+        // Zero-spinner cold-start hydration from ConvexDesktopSync disk cache.
+        if let bal = convexSync.cachedBalance {
+            MacAccount.shared.applySyncedBalance(
+                paidMsat: Int64(bal.paidMsat),
+                promoMicros: Int64(bal.promoMicros),
+                promoNearestExpiryMs: bal.promoNearestExpiryMs.map { Int64($0) }
+            )
         }
+        if !convexSync.cachedProjects.isEmpty {
+            MacAccount.shared.applySyncedProjects(count: convexSync.cachedProjects.count)
+        }
+        if let ref = convexSync.cachedReferralStats {
+            MacAccount.shared.applySyncedReferralStats(code: ref.code, activatedCount: Int(ref.activatedCount))
+        }
+
+        cloudSync.onRemoteConversation = { [weak self] remote in
+            self?.applyRemoteConversation(remote)
+        }
+        // Always record deterministic SHA-256 sync:applySync payloads in ~/.openagents/desktop/sync-outbox.jsonl
+        // so $0 offline Inkling 2 Mini and oa-worker turns replay idempotently on reconnect.
+        cloudSync.onApplySyncPayload = { [weak self] payload in
+            self?.convexSync.enqueueApplySync(payload)
+        }
+        cloudSync.preferConvexSync = { [weak self] in
+            self?.convexSync.isStarted == true
+        }
+
+        convexSync.onRemoteConversation = { [weak self] remote in
+            self?.applyRemoteConversation(remote)
+        }
+        convexSync.onBalanceUpdated = { bal in
+            MacAccount.shared.applySyncedBalance(
+                paidMsat: Int64(bal.paidMsat),
+                promoMicros: Int64(bal.promoMicros),
+                promoNearestExpiryMs: bal.promoNearestExpiryMs.map { Int64($0) }
+            )
+        }
+        convexSync.onProjectsUpdated = { projects in
+            MacAccount.shared.applySyncedProjects(count: projects.count)
+        }
+        convexSync.onReferralStatsUpdated = { stats in
+            MacAccount.shared.applySyncedReferralStats(code: stats.code, activatedCount: Int(stats.activatedCount))
+        }
+
         NotificationCenter.default.addObserver(forName: AppAuth.didChangeSession, object: nil, queue: .main) { [weak self] _ in
             self?.refreshCloudChatSync()
         }
@@ -768,12 +828,33 @@ extension CoderWindow {
 
     func refreshCloudChatSync() {
         if FeatureFlags.isOn(.account) && MacAccount.shared.loggedIn {
-            cloudSync.startLiveStream()
-            Task.detached { [weak self] in
-                _ = await self?.cloudSync.flushOutbox(ignoreBackoff: false)
+            let enrolledName = UserDefaults.standard.string(forKey: Self.enrolledComputerKey) ?? ""
+            let shouldEnroll = !enrolledName.isEmpty
+            let admittedRoots = shouldEnroll ? currentAdmittedWorkspaceRoots() : []
+            if let currentChat = chat {
+                convexSync.setActiveConversation(CloudChatSync.conversationID(for: currentChat))
+            }
+            convexSync.startInBackground { [weak self] started in
+                guard let self else { return }
+                if started {
+                    self.cloudSync.stopLiveStream()
+                    if shouldEnroll {
+                        Task.detached { [weak self] in
+                            await self?.convexSync.setEnrolled(true, workspaceRoots: admittedRoots, label: enrolledName)
+                        }
+                    }
+                } else {
+                    // Fallback to legacy HTTP/SSE sync when server has not advertised a Convex deployment URL.
+                    self.cloudSync.startLiveStream()
+                    Task.detached { [weak self] in
+                        _ = await self?.cloudSync.flushOutbox(ignoreBackoff: false)
+                    }
+                }
             }
         } else {
             cloudSync.stopLiveStream()
+            let syncToStop = convexSync
+            Task.detached { await syncToStop.stop() }
         }
     }
 }

@@ -129,6 +129,7 @@ struct CloudChatSyncCheck {
         let deliveredOffline = await sync1.flushOutbox(ignoreBackoff: true)
         check(deliveredOffline == 0, "offline flush delivers 0")
         check(sync1.pendingOutboxCount == 8, "all 8 operations buffered in durable offline outbox (got \(sync1.pendingOutboxCount))")
+        await sync1.stop()
 
         // Simulate app restart / reconnect by creating a brand new CloudChatSync from the same stateDir!
         server.offline = false

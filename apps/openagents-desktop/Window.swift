@@ -154,6 +154,13 @@ final class CoderWindow: NSObject, NSWindowDelegate {
         isSignedIn: { FeatureFlags.isOn(.account) && MacAccount.shared.loggedIn },
         authorizer: { req in try await MacAccount.shared.auth.authorize(req) }
     )
+    lazy var convexSync: ConvexDesktopSync = ConvexDesktopSync(
+        outbox: OfflineSyncOutbox(fileURL: MacAccount.folder.appendingPathComponent("sync-outbox.jsonl")),
+        cacheURL: MacAccount.folder.appendingPathComponent("convex-cache.json"),
+        hostIDURL: MacAccount.folder.appendingPathComponent("enrolled-host-id"),
+        fetchSyncToken: { force in await MacAccount.shared.fetchSyncToken(forceRefresh: force) },
+        onClearTokenCache: { MacAccount.shared.clearSyncTokenCache() }
+    )
     private var lastForegroundRunning = false
     private var lastDashSyncAt = 0.0
     struct PhoneRunStamp: Equatable {
@@ -712,6 +719,9 @@ final class CoderWindow: NSObject, NSWindowDelegate {
         retired = true
         gitProcess?.terminate(); gitProcess = nil
         updater.stop()
+        cloudSync.stopLiveStream()
+        let syncToStop = convexSync
+        Task.detached { await syncToStop.stop() }
         retireEnvironments()
         stopFileWatcher()
         if chat != nil && (cd_save_due(page) != 0 || cd_running(page) != 0) { keep(closing: true) }

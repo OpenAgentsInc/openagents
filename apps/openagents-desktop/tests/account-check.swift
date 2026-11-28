@@ -45,7 +45,7 @@ func offline(_ dir: URL) async {
     fake.answers["/api/auth/email/verify"] = [(401, "{\"error\":\"That code isn't right. 4 tries left.\"}"),
                                               (200, "{\"account\":\"acct_b\",\"access_token\":\"oa_at_B1\",\"refresh_token\":\"oa_rt_B1\",\"expires_in\":3600,\"device_bound\":true}")]
     fake.answers["/api/auth/account"] = [(200, "{\"logged_in\":true,\"account\":\"acct_b\",\"emails\":[\"a•••@example.com\"],\"keys\":[]}")]
-    fake.answers["/api/auth/life"] = [(200, "{\"credit_msat\":42000,\"promo_micros\":15000000,\"promo_expires_at\":\"2027-02-25\"}")]
+    fake.answers["/api/auth/life"] = [(200, "{\"credit_msat\":42000000000,\"promo_micros\":15000000,\"promo_expires_at\":\"2027-02-25\"}")]
     fake.answers["/api/integrations/github/status"] = [(200, "{\"connected\":true,\"login\":\"ada\"}")]
     fake.answers["/api/projects/v1"] = [(200, "{\"projects\":[{\"name\":\"openagents\",\"repo\":\"OpenAgentsInc/openagents\"}]}")]
     guard let pending = try? await me.auth.emailStart("ada@example.com"), pending == "p1" else { fail("email start") }
@@ -53,9 +53,41 @@ func offline(_ dir: URL) async {
     catch { guard error.localizedDescription == "That code isn't right. 4 tries left." else { fail("the wrong code's words: \(error.localizedDescription)") } }
     do { try await me.auth.emailVerify(code: "482913", pending: pending) } catch { fail("email verify: \(error)") }
     await me.look()
-    guard me.paidCreditLabel == "42 sats", me.promoCreditLabel == "$15.00 USD", me.promoExpiresAt == "2027-02-25",
+    guard me.paidCreditLabel == "$42.00 USD", me.promoCreditLabel == "$15.00 USD", me.promoExpiresAt == "2027-02-25",
           me.githubStatus == "Connected (@ada)", me.projectsSummary == "1 project" else {
         fail("v1 account credits/pipes/projects: paid=\(me.paidCreditLabel) promo=\(me.promoCreditLabel) gh=\(me.githubStatus) proj=\(me.projectsSummary)")
+    }
+    // Option A1 Sync JWT auth (POST /api/auth/sync-token; #14159): caches fresh grant, forceRefresh bypasses cache, 401 clears cache.
+    let futureExpMs = Int64(Date().timeIntervalSince1970 * 1000) + 600_000
+    fake.answers["/api/auth/sync-token"] = [
+        (200, "{\"token\":\"jwt_sync_1\",\"expiresAtMs\":\(futureExpMs),\"issuer\":\"https://example.test\",\"audience\":\"openagents-sync\",\"accountId\":\"acct_b\",\"sid\":\"sid_1\",\"convexUrl\":\"https://convex.example.test\"}"),
+        (200, "{\"token\":\"jwt_sync_2\",\"expiresAtMs\":\(futureExpMs + 60_000),\"issuer\":\"https://example.test\",\"audience\":\"openagents-sync\",\"accountId\":\"acct_b\",\"sid\":\"sid_1\",\"convexUrl\":\"https://convex.example.test\"}"),
+        (401, "{\"error\":\"Session revoked\"}"),
+    ]
+    let syncGrant1 = await me.fetchSyncToken(forceRefresh: false)
+    guard syncGrant1?.token == "jwt_sync_1", syncGrant1?.convexUrl == "https://convex.example.test", syncGrant1?.accountId == "acct_b", syncGrant1?.sid == "sid_1" else {
+        fail("sync-token initial fetch failed: \(String(describing: syncGrant1))")
+    }
+    let syncReq1 = fake.asked.last { $0.url?.path == "/api/auth/sync-token" }
+    guard syncReq1?.httpMethod == "POST", syncReq1?.value(forHTTPHeaderField: "Authorization") == "Bearer oa_at_B1" else {
+        fail("sync-token request missing POST or Bearer auth")
+    }
+    let syncCountAfterFirst = fake.asked.filter { $0.url?.path == "/api/auth/sync-token" }.count
+    let syncGrantCached = await me.fetchSyncToken(forceRefresh: false)
+    guard syncGrantCached?.token == "jwt_sync_1",
+          fake.asked.filter({ $0.url?.path == "/api/auth/sync-token" }).count == syncCountAfterFirst else {
+        fail("sync-token did not return fresh cached grant")
+    }
+    let syncGrantForced = await me.fetchSyncToken(forceRefresh: true)
+    guard syncGrantForced?.token == "jwt_sync_2" else { fail("sync-token forceRefresh failed") }
+    let syncGrantRevoked = await me.fetchSyncToken(forceRefresh: true)
+    guard syncGrantRevoked == nil else { fail("sync-token 401 should return nil") }
+    me.applySyncedBalance(paidMsat: 12_500_000_000, promoMicros: 3_250_000, promoNearestExpiryMs: 1_803_427_200_000)
+    me.applySyncedProjects(count: 3)
+    me.applySyncedReferralStats(code: "ADA42", activatedCount: 7)
+    guard me.paidCreditLabel == "$12.50 USD", me.promoCreditLabel == "$3.25 USD",
+          me.projectsSummary == "3 projects", me.referralCode == "ADA42", me.referralActivatedCount == 7 else {
+        fail("reactive synced account state mismatch")
     }
     let verify = fake.asked.last { $0.url?.path == "/api/auth/email/verify" }
     guard me.title == "Logged in as a•••@example.com", String(decoding: verify?.httpBody ?? Data(), as: UTF8.self) == "{\"code\":\"482913\",\"pending\":\"p1\"}",
