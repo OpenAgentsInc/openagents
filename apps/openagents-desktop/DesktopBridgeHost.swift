@@ -55,6 +55,21 @@ final class DesktopBridgeHost {
     private let bgQueue = DispatchQueue(label: "openagents.desktop.bridge.bg", qos: .userInitiated)
     private var pickingFolder = false
 
+    // Native macOS Voice Dictation & Bi-Directional Duplex engines (#14177)
+    private let voiceController = CoderVoiceController()
+    private let speechSynth = CoderSpeechSynthesizer()
+    private var voiceState: String = "off"
+    private var voiceDuplexActive: Bool = false
+    private var voicePartial: String = ""
+    private var voiceError: String? = nil
+    private var voiceAutoSpeak: Bool = UserDefaults.standard.bool(forKey: "voice.autoSpeak")
+    private var voiceSpeechRate: Double = UserDefaults.standard.object(forKey: "voice.speechRate") as? Double ?? 1.0
+    private var voiceVadSilenceMs: Int = UserDefaults.standard.object(forKey: "voice.vadSilenceCommitMs") as? Int ?? 1200
+    private var voiceVadTimer: DispatchWorkItem?
+    private var lastVoiceStreamItemId: String = ""
+    private var lastVoiceStreamConsumed: Int = 0
+    private var bargeInFrames: Int = 0
+
     var runningCount: Int {
         activeRuns.values.filter { $0.running || $0.starting }.count
     }
@@ -91,9 +106,12 @@ final class DesktopBridgeHost {
         ) { [weak self] _ in
             self?.onPushEvent?("psionic.updated", [:])
         }
+
+        setupNativeVoiceBridge()
     }
 
     func retire() {
+        teardownNativeVoiceBridge()
         if let obs = psionicObserver {
             NotificationCenter.default.removeObserver(obs)
             psionicObserver = nil
@@ -416,6 +434,65 @@ final class DesktopBridgeHost {
                 let payload = self.readWorkspaceDiff()
                 DispatchQueue.main.async { completion(.success(payload)) }
             }
+
+        case "voice.getState":
+            completion(.success(buildVoiceStatePayload()))
+
+        case "voice.startDictation":
+            startVoiceDictation()
+            completion(.success(buildVoiceStatePayload()))
+
+        case "voice.stopDictation":
+            stopVoiceDictation()
+            completion(.success(buildVoiceStatePayload()))
+
+        case "voice.startDuplex":
+            if let rate = params["speechRate"] as? Double {
+                voiceSpeechRate = max(0.65, min(1.8, rate))
+                speechSynth.setRateMultiplier(voiceSpeechRate)
+            }
+            if let vadMs = params["vadSilenceCommitMs"] as? Int {
+                voiceVadSilenceMs = max(400, min(3500, vadMs))
+            }
+            startVoiceDuplex()
+            completion(.success(buildVoiceStatePayload()))
+
+        case "voice.stopDuplex":
+            stopVoiceDuplex()
+            completion(.success(buildVoiceStatePayload()))
+
+        case "voice.speakText":
+            let text = (params["text"] as? String) ?? ""
+            let rate = (params["rate"] as? Double) ?? voiceSpeechRate
+            speakVoiceText(text, rateMultiplier: rate)
+            completion(.success(["ok": true]))
+
+        case "voice.feedAssistantStream":
+            let itemId = (params["itemId"] as? String) ?? ""
+            let fullText = (params["fullText"] as? String) ?? ""
+            let complete = (params["complete"] as? Bool) ?? false
+            feedVoiceAssistantStream(itemId: itemId, fullText: fullText, complete: complete)
+            completion(.success(["ok": true]))
+
+        case "voice.stopSpeaking":
+            stopVoiceSpeaking()
+            completion(.success(buildVoiceStatePayload()))
+
+        case "voice.saveSettings":
+            if let auto = params["autoSpeak"] as? Bool {
+                voiceAutoSpeak = auto
+                UserDefaults.standard.set(auto, forKey: "voice.autoSpeak")
+            }
+            if let rate = params["speechRate"] as? Double {
+                voiceSpeechRate = max(0.65, min(1.8, rate))
+                UserDefaults.standard.set(voiceSpeechRate, forKey: "voice.speechRate")
+                speechSynth.setRateMultiplier(voiceSpeechRate)
+            }
+            if let vadMs = params["vadSilenceCommitMs"] as? Int {
+                voiceVadSilenceMs = max(400, min(3500, vadMs))
+                UserDefaults.standard.set(voiceVadSilenceMs, forKey: "voice.vadSilenceCommitMs")
+            }
+            completion(.success(buildVoiceStatePayload()))
 
         default:
             completion(.failure(DesktopBridgeError(message: "Unknown DesktopBridge method: \(method)")))
@@ -1261,5 +1338,261 @@ final class DesktopBridgeHost {
             "files": files,
             "rawDiff": rawDiff
         ]
+    }
+
+    // MARK: - Native Voice & Bi-Directional Duplex Bridge (#14177)
+
+    private func setupNativeVoiceBridge() {
+        speechSynth.setRateMultiplier(voiceSpeechRate)
+        speechSynth.duplexEnabled = false
+
+        voiceController.onState = { [weak self] code, msg in
+            guard let self else { return }
+            switch code {
+            case 1: // listening
+                self.voiceError = nil
+                self.voiceState = self.voiceDuplexActive ? "listening" : "dictating"
+            case 2: // transcribing
+                if !self.voiceDuplexActive {
+                    self.voiceState = "thinking"
+                }
+            case 3: // error
+                self.voiceDuplexActive = false
+                self.speechSynth.duplexEnabled = false
+                self.voiceState = "error"
+                self.voiceError = msg.isEmpty ? "Voice recognition error." : msg
+            default: // idle
+                if !self.voiceDuplexActive && !self.speechSynth.isSpeaking {
+                    self.voiceState = "off"
+                }
+            }
+            self.pushVoiceStateChanged()
+        }
+
+        voiceController.onLevel = { [weak self] rms in
+            guard let self else { return }
+            let scaled = min(1.0, max(0.0, Double(rms) * 4.5))
+            self.onPushEvent?("voice.level", ["level": scaled])
+            // Barge-in detection while speaking in Live Voice duplex mode
+            if self.voiceDuplexActive && self.speechSynth.isSpeaking {
+                if rms >= 0.08 {
+                    self.bargeInFrames += 1
+                    if self.bargeInFrames >= 3 {
+                        self.bargeInFrames = 0
+                        self.speechSynth.stopImmediate()
+                        self.voiceState = "listening"
+                        self.onPushEvent?("voice.bargeIn", [:])
+                        self.pushVoiceStateChanged()
+                    }
+                } else {
+                    self.bargeInFrames = 0
+                }
+            }
+        }
+
+        voiceController.onPartial = { [weak self] text in
+            guard let self else { return }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.voicePartial = trimmed
+            self.onPushEvent?("voice.partialTranscript", ["text": trimmed])
+            if self.voiceDuplexActive && !trimmed.isEmpty {
+                if self.speechSynth.isSpeaking {
+                    self.speechSynth.stopImmediate()
+                    self.onPushEvent?("voice.bargeIn", [:])
+                }
+                self.scheduleDuplexVadCommit()
+            }
+        }
+
+        voiceController.onCommit = { [weak self] text in
+            guard let self else { return }
+            self.voiceVadTimer?.cancel()
+            self.voiceVadTimer = nil
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.voicePartial = ""
+            if self.voiceDuplexActive {
+                if !trimmed.isEmpty {
+                    self.voiceState = "thinking"
+                    self.onPushEvent?("voice.autoSubmit", ["text": trimmed])
+                    self.pushVoiceStateChanged()
+                }
+            } else {
+                self.voiceState = "off"
+                if !trimmed.isEmpty {
+                    self.onPushEvent?("voice.finalTranscript", ["text": trimmed])
+                }
+                self.pushVoiceStateChanged()
+            }
+        }
+
+        speechSynth.onFinishedSpeaking = { [weak self] in
+            guard let self else { return }
+            if self.voiceDuplexActive {
+                self.voiceState = "listening"
+                if !self.voiceController.isListening {
+                    let backend = Int32(UserDefaults.standard.integer(forKey: "voice.backend"))
+                    self.voiceController.start(backend: backend)
+                }
+            } else {
+                self.voiceState = "off"
+            }
+            self.pushVoiceStateChanged()
+        }
+    }
+
+    private func teardownNativeVoiceBridge() {
+        voiceVadTimer?.cancel()
+        voiceVadTimer = nil
+        voiceDuplexActive = false
+        speechSynth.duplexEnabled = false
+        speechSynth.stopImmediate()
+        voiceController.stop(cancel: true)
+    }
+
+    private func buildVoiceStatePayload() -> [String: Any] {
+        var out: [String: Any] = [
+            "state": voiceState,
+            "duplexActive": voiceDuplexActive,
+            "supported": true,
+            "appleSpeechReady": CoderVoiceController.appleSpeechReady(),
+            "microphones": CoderVoiceController.discoverMicrophones(),
+            "settings": [
+                "autoSpeak": voiceAutoSpeak,
+                "speechRate": voiceSpeechRate,
+                "vadSilenceCommitMs": voiceVadSilenceMs,
+                "bargeInSensitivity": "normal"
+            ]
+        ]
+        if let err = voiceError {
+            out["error"] = err
+        }
+        return out
+    }
+
+    private func pushVoiceStateChanged() {
+        var payload: [String: Any] = [
+            "state": voiceState,
+            "duplexActive": voiceDuplexActive
+        ]
+        if let err = voiceError {
+            payload["error"] = err
+        }
+        onPushEvent?("voice.stateChanged", payload)
+    }
+
+    private func scheduleDuplexVadCommit() {
+        voiceVadTimer?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.voiceDuplexActive else { return }
+            let committed = self.voicePartial.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !committed.isEmpty else { return }
+            self.voicePartial = ""
+            self.voiceController.stop(cancel: true)
+            self.voiceState = "thinking"
+            self.onPushEvent?("voice.autoSubmit", ["text": committed])
+            self.pushVoiceStateChanged()
+        }
+        voiceVadTimer = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(voiceVadSilenceMs), execute: item)
+    }
+
+    private func startVoiceDictation() {
+        voiceVadTimer?.cancel()
+        voiceVadTimer = nil
+        voiceDuplexActive = false
+        speechSynth.duplexEnabled = false
+        speechSynth.stopImmediate()
+        voiceError = nil
+        voicePartial = ""
+        voiceState = "dictating"
+        let backend = Int32(UserDefaults.standard.integer(forKey: "voice.backend"))
+        voiceController.start(backend: backend)
+        pushVoiceStateChanged()
+    }
+
+    private func stopVoiceDictation() {
+        voiceVadTimer?.cancel()
+        voiceVadTimer = nil
+        voiceController.stop(cancel: false)
+    }
+
+    private func startVoiceDuplex() {
+        voiceVadTimer?.cancel()
+        voiceVadTimer = nil
+        speechSynth.stopImmediate()
+        voiceDuplexActive = true
+        speechSynth.duplexEnabled = true
+        speechSynth.setRateMultiplier(voiceSpeechRate)
+        voiceError = nil
+        voicePartial = ""
+        bargeInFrames = 0
+        voiceState = "listening"
+        let backend = Int32(UserDefaults.standard.integer(forKey: "voice.backend"))
+        voiceController.start(backend: backend)
+        pushVoiceStateChanged()
+    }
+
+    private func stopVoiceDuplex() {
+        voiceVadTimer?.cancel()
+        voiceVadTimer = nil
+        voiceDuplexActive = false
+        speechSynth.duplexEnabled = false
+        speechSynth.stopImmediate()
+        voiceController.stop(cancel: true)
+        voicePartial = ""
+        voiceError = nil
+        voiceState = "off"
+        pushVoiceStateChanged()
+    }
+
+    private func speakVoiceText(_ text: String, rateMultiplier: Double) {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        voiceError = nil
+        voiceState = "speaking"
+        speechSynth.speakSingle(cleaned, rateMultiplier: rateMultiplier)
+        pushVoiceStateChanged()
+    }
+
+    private func feedVoiceAssistantStream(itemId: String, fullText: String, complete: Bool) {
+        guard voiceDuplexActive || voiceAutoSpeak else { return }
+        speechSynth.duplexEnabled = true
+        speechSynth.setRateMultiplier(voiceSpeechRate)
+        if itemId != lastVoiceStreamItemId || fullText.count < lastVoiceStreamConsumed {
+            lastVoiceStreamItemId = itemId
+            lastVoiceStreamConsumed = 0
+        }
+        if fullText.count > lastVoiceStreamConsumed {
+            let startIdx = fullText.index(fullText.startIndex, offsetBy: lastVoiceStreamConsumed)
+            let delta = String(fullText[startIdx...])
+            lastVoiceStreamConsumed = fullText.count
+            speechSynth.feedDelta(delta)
+            if speechSynth.isSpeaking && voiceState != "speaking" {
+                voiceState = "speaking"
+                pushVoiceStateChanged()
+            }
+        }
+        if complete {
+            speechSynth.finishTurn()
+            if speechSynth.isSpeaking && voiceState != "speaking" {
+                voiceState = "speaking"
+                pushVoiceStateChanged()
+            } else if !speechSynth.isSpeaking && voiceDuplexActive && voiceState == "thinking" {
+                voiceState = "listening"
+                if !voiceController.isListening {
+                    let backend = Int32(UserDefaults.standard.integer(forKey: "voice.backend"))
+                    voiceController.start(backend: backend)
+                }
+                pushVoiceStateChanged()
+            }
+        }
+    }
+
+    private func stopVoiceSpeaking() {
+        speechSynth.stopImmediate()
+        if voiceState == "speaking" {
+            voiceState = voiceDuplexActive ? "listening" : "off"
+            pushVoiceStateChanged()
+        }
     }
 }

@@ -27,15 +27,74 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
     private let lightHaptic = UIImpactFeedbackGenerator(style: .light)
     private let mediumHaptic = UIImpactFeedbackGenerator(style: .medium)
     private let selectionHaptic = UISelectionFeedbackGenerator()
+    private let voice = VoiceDictationController()
+    private var voiceRateMultiplier: Double = 1.0
 
     init(account: MobileAccountController, shell: MobileShellState) {
         self.account = account
         self.shell = shell
         super.init()
+        setupVoiceBridge()
     }
 
     func attach(to webView: WKWebView) {
         self.webView = webView
+    }
+
+    // MARK: - Native iOS Voice & Bi-Directional Duplex Bridge (#14177)
+
+    private func setupVoiceBridge() {
+        voice.onStateChanged = { [weak self] in
+            self?.pushVoiceState()
+        }
+        voice.onAudioLevel = { [weak self] lvl in
+            self?.pushEvent(topic: "voice.level", payload: ["level": Double(lvl)])
+        }
+        voice.onOneWayPartial = { [weak self] text in
+            self?.pushEvent(topic: "voice.partialTranscript", payload: ["text": text])
+        }
+        voice.onOneWayFinal = { [weak self] text in
+            self?.pushEvent(topic: "voice.finalTranscript", payload: ["text": text])
+        }
+    }
+
+    private func currentVoiceStateString() -> String {
+        if let err = voice.errorMessage, !err.isEmpty {
+            return "error"
+        }
+        if voice.isDuplexActive {
+            switch voice.duplexState {
+            case .off: return "off"
+            case .listening: return "listening"
+            case .thinking: return "thinking"
+            case .speaking: return "speaking"
+            }
+        }
+        if voice.isListening { return "dictating" }
+        if voice.isSpeaking { return "speaking" }
+        return "off"
+    }
+
+    private func buildVoiceStatePayload() -> [String: Any] {
+        var payload: [String: Any] = [
+            "state": currentVoiceStateString(),
+            "duplexActive": voice.isDuplexActive,
+            "supported": true,
+            "settings": [
+                "autoSpeak": voice.autoSpeakEnabled,
+                "speechRate": voiceRateMultiplier,
+                "vadSilenceCommitMs": Int(voice.vadSilenceCommitMs),
+                "bargeInSensitivity": "normal"
+            ]
+        ]
+        if let err = voice.errorMessage, !err.isEmpty {
+            payload["error"] = err
+        }
+        return payload
+    }
+
+    private func pushVoiceState() {
+        pushEvent(topic: "voice.stateChanged", payload: buildVoiceStatePayload())
     }
 
     func makeWeakHandler() -> WKScriptMessageHandler {
@@ -47,6 +106,8 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             task.cancel()
         }
         activeSseTasks.removeAll()
+        voice.stopLiveVoice()
+        voice.stop()
     }
 
     func pushEvent(topic: String, payload: [String: Any]) {
@@ -186,6 +247,66 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             let text = (params["message"] as? String) ?? "Unknown JS error"
             NSLog("[OpenAgents MobileWebUI] %@", text)
             return ["ok": true]
+        case "voice.getState":
+            return buildVoiceStatePayload()
+        case "voice.startDictation":
+            voice.toggle(existingText: "") { _ in }
+            return buildVoiceStatePayload()
+        case "voice.stopDictation":
+            voice.stop()
+            return buildVoiceStatePayload()
+        case "voice.startDuplex":
+            if let rate = params["speechRate"] as? Double {
+                voiceRateMultiplier = max(0.65, min(1.8, rate))
+                voice.speechRate = Float(0.5 * voiceRateMultiplier)
+            }
+            if let vadMs = params["vadSilenceCommitMs"] as? Int {
+                voice.vadSilenceCommitMs = Int64(max(400, min(3500, vadMs)))
+            }
+            voice.toggleLiveVoice(
+                onPartial: { [weak self] text in
+                    self?.pushEvent(topic: "voice.partialTranscript", payload: ["text": text])
+                },
+                onAutoSend: { [weak self] text in
+                    self?.pushEvent(topic: "voice.autoSubmit", payload: ["text": text])
+                    self?.pushVoiceState()
+                },
+                onBargeIn: { [weak self] in
+                    self?.pushEvent(topic: "voice.bargeIn", payload: [:])
+                    self?.pushVoiceState()
+                }
+            )
+            return buildVoiceStatePayload()
+        case "voice.stopDuplex":
+            voice.stopLiveVoice()
+            return buildVoiceStatePayload()
+        case "voice.speakText":
+            let text = (params["text"] as? String) ?? ""
+            let rate = (params["rate"] as? Double) ?? voiceRateMultiplier
+            voice.speakText(text, rateMultiplier: rate)
+            return ["ok": true]
+        case "voice.feedAssistantStream":
+            let itemId = (params["itemId"] as? String) ?? ""
+            let fullText = (params["fullText"] as? String) ?? ""
+            let complete = (params["complete"] as? Bool) ?? false
+            voice.feedAssistantStream(itemID: itemId, fullText: fullText, complete: complete)
+            return ["ok": true]
+        case "voice.stopSpeaking":
+            voice.stopSpeakingImmediate()
+            pushVoiceState()
+            return buildVoiceStatePayload()
+        case "voice.saveSettings":
+            if let auto = params["autoSpeak"] as? Bool {
+                voice.autoSpeakEnabled = auto
+            }
+            if let rate = params["speechRate"] as? Double {
+                voiceRateMultiplier = max(0.65, min(1.8, rate))
+                voice.speechRate = Float(0.5 * voiceRateMultiplier)
+            }
+            if let vadMs = params["vadSilenceCommitMs"] as? Int {
+                voice.vadSilenceCommitMs = Int64(max(400, min(3500, vadMs)))
+            }
+            return buildVoiceStatePayload()
         default:
             throw NSError(
                 domain: "OpenAgentsMobileBridge",

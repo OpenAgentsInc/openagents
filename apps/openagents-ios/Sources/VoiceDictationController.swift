@@ -30,6 +30,12 @@ final class VoiceDictationController: ObservableObject {
 
     var speechRate: Float = 0.52
     var vadSilenceCommitMs: Int64 = 1200
+    var autoSpeakEnabled: Bool = false
+
+    var onStateChanged: (() -> Void)?
+    var onAudioLevel: ((Float) -> Void)?
+    var onOneWayPartial: ((String) -> Void)?
+    var onOneWayFinal: ((String) -> Void)?
 
     private let audioEngine = AVAudioEngine()
     private let synthesizer = AVSpeechSynthesizer()
@@ -65,6 +71,8 @@ final class VoiceDictationController: ObservableObject {
                 self.isSpeaking = true
                 if self.isDuplexActive {
                     self.setDuplexState(.speaking)
+                } else {
+                    self.onStateChanged?()
                 }
             }
         }
@@ -77,6 +85,8 @@ final class VoiceDictationController: ObservableObject {
                     if self.isDuplexActive && self.duplexState == .speaking {
                         self.setDuplexState(.listening)
                         self.restartRecognitionWindowForDuplex()
+                    } else {
+                        self.onStateChanged?()
                     }
                 }
             }
@@ -98,12 +108,40 @@ final class VoiceDictationController: ObservableObject {
     }
 
     func stop() {
+        let wasListening = isListening
         teardownAudioAndRecognition()
         isListening = false
         audioLevel = 0
         if !isDuplexActive {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
+        if wasListening {
+            let finalSpoken = liveSpokenText.trimmingCharacters(in: .whitespacesAndNewlines)
+            liveSpokenText = ""
+            if !finalSpoken.isEmpty {
+                onOneWayFinal?(finalSpoken)
+            }
+            onStateChanged?()
+        }
+    }
+
+    func speakText(_ raw: String, rateMultiplier: Double = 1.0) {
+        stopSpeakingImmediate()
+        let cleaned = Self.sanitizeForSpeech(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        if !isDuplexActive {
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            try? session.setActive(true, options: .notifyOthersOnDeactivation)
+        }
+        speechRate = Float(max(Double(AVSpeechUtteranceMinimumSpeechRate), min(Double(AVSpeechUtteranceMaximumSpeechRate), Double(AVSpeechUtteranceDefaultSpeechRate) * rateMultiplier)))
+        let utt = AVSpeechUtterance(string: cleaned)
+        utt.rate = speechRate
+        utt.voice = AVSpeechSynthesisVoice(language: Locale.current.identifier) ?? AVSpeechSynthesisVoice(language: "en-US")
+        queuedUtterances += 1
+        isSpeaking = true
+        synthesizer.speak(utt)
+        onStateChanged?()
     }
 
     // MARK: - Bi-Directional Live Voice (Duplex AEC + AirPods + Streaming TTS + VAD + Barge-In)
@@ -140,9 +178,9 @@ final class VoiceDictationController: ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    /// Feeds live streaming assistant text from `MobileCloudChat`; immediately speaks completed sentences via `AVSpeechSynthesizer`.
+    /// Feeds live streaming assistant text from `MobileCloudChat` or `MobileBridgeHost`; immediately speaks completed sentences via `AVSpeechSynthesizer`.
     func feedAssistantStream(itemID: String, fullText: String, complete: Bool) {
-        guard isDuplexActive else { return }
+        guard isDuplexActive || autoSpeakEnabled else { return }
         if itemID != activeSpeechItemID {
             activeSpeechItemID = itemID
             consumedCharCount = 0
@@ -242,6 +280,7 @@ final class VoiceDictationController: ObservableObject {
         vadState[2] = 0
         vadState[3] = 0
         vadState[4] = vadSilenceCommitMs
+        onStateChanged?()
     }
 
     private func enqueueUtterance(_ sentence: String) {
@@ -314,13 +353,18 @@ final class VoiceDictationController: ObservableObject {
                 request?.append(buffer)
                 let rms = Self.computeRMS(buffer)
                 Task { @MainActor [weak self] in
-                    self?.audioLevel = min(1.0, rms * 4.0)
+                    guard let self else { return }
+                    let lvl = min(1.0, rms * 4.0)
+                    self.audioLevel = lvl
+                    self.onAudioLevel?(lvl)
                 }
             }
 
             audioEngine.prepare()
             try audioEngine.start()
             isListening = true
+            liveSpokenText = ""
+            onStateChanged?()
 
             recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
                 Task { @MainActor in
@@ -328,8 +372,10 @@ final class VoiceDictationController: ObservableObject {
                     if let result {
                         let spoken = result.bestTranscription.formattedString
                         if !spoken.isEmpty {
+                            self.liveSpokenText = spoken
                             let combined = self.baseText.isEmpty ? spoken : "\(self.baseText) \(spoken)"
                             onUpdate(combined)
+                            self.onOneWayPartial?(spoken)
                         }
                         if result.isFinal {
                             self.stop()
@@ -431,6 +477,7 @@ final class VoiceDictationController: ObservableObject {
         lastLevelTick = now
         let dtMs = max(1, min(500, Int64((dtSec * 1000.0).rounded())))
         audioLevel = min(1.0, rms * 4.0)
+        onAudioLevel?(audioLevel)
         let rmsBp = max(0, min(10_000, Int64((rms * 10_000.0).rounded())))
 
         // Drive Coax #authority voice-duplex.coax VAD & barge-in state machine!

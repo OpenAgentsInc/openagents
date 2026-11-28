@@ -20,6 +20,10 @@
 	<string>14.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>OpenAgents uses your microphone for voice dictation and live bi-directional voice conversations.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>OpenAgents uses on-device speech recognition to transcribe your voice into prompts.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>CFBundleIconFile</key>

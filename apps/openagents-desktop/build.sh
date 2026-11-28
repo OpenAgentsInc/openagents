@@ -178,9 +178,9 @@ c_objs=(
   "$work/convex-build/ConvexMobile.o" "$work/convex-build/UniFFI.o" "$convex_lib"
 )
 link_flags=(
-  -framework AppKit -framework Carbon -framework Metal -framework QuartzCore -framework CoreText -framework ImageIO
+  -framework AppKit -framework AVFoundation -framework Carbon -framework Metal -framework QuartzCore -framework CoreText -framework ImageIO
   -framework UniformTypeIdentifiers -framework CoreGraphics -framework CryptoKit -framework Security
-  -framework AuthenticationServices -framework UserNotifications -framework IOKit -framework WebKit
+  -framework AuthenticationServices -framework Speech -framework UserNotifications -framework IOKit -framework WebKit
   -framework SystemConfiguration -framework CoreFoundation
   -Xlinker -dead_strip -Xlinker -w
 )
@@ -197,7 +197,7 @@ swift_files=(
   "$here/AgentSettings.swift" "$here/TitleGenerator.swift"
   "$here/Window+Environments.swift" "$here/Window+McpSkills.swift"
   "$here/BrowserViewportView.swift" "$here/Window+Browser.swift"
-  "$here/DesktopWebWindow.swift" "$here/DesktopBridgeHost.swift"
+  "$here/VoiceEngines.swift" "$here/DesktopWebWindow.swift" "$here/DesktopBridgeHost.swift"
   "$here/Account.swift" "$repo/apps/shared/host/apple/AppAuth.swift" "$repo/apps/shared/host/apple/DeviceKey.swift" "$repo/apps/shared/native/KitPasskey.swift"
 )
 

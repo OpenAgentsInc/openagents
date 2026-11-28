@@ -1335,6 +1335,29 @@ static void handle_rpc(const char *id, const char *method, JsonObject *params) {
     workspace_file(id, jstr(params, "path", ""));
   } else if (strcmp(method, "workspace.diff") == 0) {
     reply_ok(id, workspace_diff());
+  } else if (strcmp(method, "voice.getState") == 0 ||
+             strcmp(method, "voice.saveSettings") == 0 ||
+             strcmp(method, "voice.stopDictation") == 0 ||
+             strcmp(method, "voice.stopDuplex") == 0 ||
+             strcmp(method, "voice.stopSpeaking") == 0 ||
+             strcmp(method, "voice.feedAssistantStream") == 0) {
+    JsonObject *o = json_object_new();
+    json_object_set_string_member(o, "state", "off");
+    json_object_set_boolean_member(o, "duplexActive", FALSE);
+    json_object_set_boolean_member(o, "supported", FALSE);
+    reply_ok(id, obj_node(o));
+  } else if (strcmp(method, "voice.speakText") == 0) {
+    const char *text = jstr(params, "text", "");
+    if (text && text[0]) {
+      const char *argv_spd[] = { "spd-say", text, NULL };
+      const char *argv_esp[] = { "espeak-ng", text, NULL };
+      if (!g_spawn_async(NULL, (char **)argv_spd, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL)) {
+        (void)g_spawn_async(NULL, (char **)argv_esp, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+      }
+    }
+    reply_done(id);
+  } else if (strcmp(method, "voice.startDictation") == 0 || strcmp(method, "voice.startDuplex") == 0) {
+    reply_err(id, "Native microphone capture on Linux Desktop requires whisper-cli or browser microphone.");
   } else {
     char m[256];
     snprintf(m, sizeof m, "Unknown DesktopBridge method: %.200s", method);
