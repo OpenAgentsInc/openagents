@@ -78,6 +78,7 @@ MWW_DEVICE :: 28;              // {"kind":"device","op":OP,"ok":B,"shot":P}: aft
 MWW_PERMIT :: 29;              // {"kind":"permit","ticket":N,"question":B,"title":T,"command":C,"options":O}: interactive permission or user-input question (GitHub #13831)
 MWW_STATS :: 30;               // {"kind":"stats","ttft_ms":N,"decode_ms":N,"output_tokens":N}: per-attempt inference timing (TTFT and decode speed)
 MWW_META :: 31;                // {"kind":"meta","title":T,"commands":[...]}: live session title & available slash commands (#14010)
+MWW_PINNED :: 32;              // {"pinned":T}: non-evictable system/memory context preserved across compactions (#14171)
 // queue ops
 MWW_QUEUE_OPS :: [10] string.["open", "add", "update", "delete", "move", "promote", "pause", "resume", "clear", "list"];
 
@@ -228,6 +229,12 @@ mww_recall :: (o: [] u8, turns: string) -> int {
   n := json_raw(o, 0, "{\"recall\":"); n = json_raw(o, n, turns);
   return json_raw(o, n, "}\n");
 }
+// Non-evictable pinned workspace/project/memory context kept in the worker's system prompt
+// across compactions (#14171). An empty string clears any previously pinned context.
+mww_pinned :: (o: [] u8, text: string) -> int {
+  n := json_raw(o, 0, "{\"pinned\":"); n = json_write_string(o, n, text);
+  return json_raw(o, n, "}\n");
+}
 mww_embed :: (o: [] u8, text: string, query: bool) -> int {
   n := json_raw(o, 0, "{\"embed\":"); n = json_write_string(o, n, text);
   return json_raw(o, n, ifx query then ",\"query\":true}\n" else "}\n");
@@ -248,6 +255,7 @@ MwwRequest :: struct {
   local: bool; gated: bool; agents: bool; edits: bool; claude: bool; unlimited: bool; no_ask: bool; device: bool;
   results: string;               // results: the list's JSON text
   recall: string;                // recall: the turns' JSON text
+  pinned: string;                // pinned: non-evictable system/memory context (#14171)
   id: string;                    // steer, queue: the item's id
   turn: JsonInt;                 // steer: the turn it is meant for
   parent: bool;                  // steer: a parent run's note to its sub-agent (mww_note)
@@ -280,6 +288,7 @@ mww_request :: (ar: [] ClArena, msg: string, r: [] MwwRequest) -> int {
     r[0].kind = MWW_EMBED; return MWW_EMBED;
   }
   if cl_at(msg, "recall").tok == JSON_ARRAY { r[0].recall = cl_raw(msg, "recall"); r[0].kind = MWW_RECALL; return MWW_RECALL; }
+  if cl_at(msg, "pinned").tok == JSON_STRING { r[0].pinned = cl_str(ar, msg, "pinned"); r[0].kind = MWW_PINNED; return MWW_PINNED; }
   if cl_at(msg, "results").tok == JSON_ARRAY {
     r[0].results = cl_raw(msg, "results");
     r[0].ticket = cl_int(msg, "ticket");
@@ -1001,6 +1010,10 @@ mww_attempt_again :: (ar: [] ClArena, line: string, out: [] u8) -> int {
   #assert mww_request(ar[..], "{\"forget\":true}", r[..]) == MWW_FORGET && r[0].kind == MWW_FORGET;
   #assert mww_request(ar[..], "{\"embed\":\"e\",\"query\":false}", r[..]) == MWW_EMBED && r[0].kind == MWW_EMBED && !r[0].query;
   #assert mww_request(ar[..], "{\"recall\":[]}", r[..]) == MWW_RECALL && r[0].kind == MWW_RECALL;
+  pn := mww_pinned(o[..], "Goal: keep \"pinned\"\nAlways use UTC.");
+  #assert pn > 0 && o[pn - 1] == 10 && mww_request(ar[..], cast(string) o[0..<pn - 1], r[..]) == MWW_PINNED && r[0].kind == MWW_PINNED && r[0].pinned == "Goal: keep \"pinned\"\nAlways use UTC.";
+  pn0 := mww_pinned(o[..], "");
+  #assert pn0 > 0 && mww_request(ar[..], cast(string) o[0..<pn0 - 1], r[..]) == MWW_PINNED && r[0].pinned == "";
   #assert mww_request(ar[..], "{\"results\":[]}", r[..]) == MWW_RESULTS && r[0].kind == MWW_RESULTS;
   #assert mww_request(ar[..], "{\"answer\":true}", r[..]) == MWW_ANSWER && r[0].kind == MWW_ANSWER;
   #assert mww_request(ar[..], "{\"steer\":\"hi\"}", r[..]) == MWW_STEER && r[0].kind == MWW_STEER;

@@ -60,6 +60,7 @@ FWW_IMG_B64_MAX :: 524288;
 FWW_IMG_MAX_DIM :: 2000;
 FWW_IMG_AGGRESSIVE_DIM :: 1000;
 FWW_IMG_SLAB :: 1572864;
+FWW_PINNED_MAX :: 24576;
 
 FWW_SRC_MESSAGE :: 0;
 FWW_SRC_QUEUE :: 1;
@@ -7495,7 +7496,8 @@ FwRun :: struct {
   cwd: [FS_PATH_MAX] u8; ncwd: int;
   model: [128] u8; nmodel: int;
   effort: [32] u8; neffort: int;
-  sys_prompt: [32768] u8; nsys: int;
+  sys_prompt: [65536] u8; nsys: int;
+  pinned_ctx: [FWW_PINNED_MAX] u8; npinned_ctx: int;
   gw: [1] GwStream;
   retry: [1] FlawedRetryState;
   retry_at_ms: int;
@@ -7975,6 +7977,18 @@ fww_denial_record_decision :: (r: [] FwRun, cfg: [] FwConfig, eff_pmode: int, al
   return false;
 }
 
+// Appends non-evictable MWW_PINNED context to system prompt so compaction never drops pinned constraints/memory (#14171).
+fww_append_pinned_context :: (r: [] FwRun, out: [] u8, at: int, max_bytes: int) -> int {
+  if r[0].npinned_ctx <= 0 { return at; }
+  pin := fww_trim(cast(string) r[0].pinned_ctx[0..<r[0].npinned_ctx]);
+  if pin.count == 0 { return at; }
+  eff_lim := ifx max_bytes > 0 && pin.count > max_bytes then fww_utf8_cut(pin, max_bytes) else pin.count;
+  n := fww_cat(out, at, "\n\n# Pinned Workspace & Memory Context (non-evictable)\n");
+  n = fww_cat(out, n, cast(string) pin[0..<eff_lim]);
+  if eff_lim < pin.count { n = fww_cat(out, n, "\n... [pinned context bounded]"); }
+  return fww_cat(out, n, "\n");
+}
+
 // Launch one streaming LLM request for the current history. Returns "" on success or error reason.
 fww_start_request :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHist, b: [] FwBufs, out: [] u8) -> string {
   r[0].acc[0] = FwStreamAccum.{cur_tool_idx = -1};
@@ -8016,13 +8030,14 @@ fww_start_request :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
   }
   r[0].acc[0].nresp_model = fww_keep(r[0].acc[0].resp_model[..], wire_model);
   req_elapsed_s := ifx r[0].turn_start_ms > 0 then (r[0].req_start_ms - r[0].turn_start_ms) / 1000 else 0;
-  base_sys_b: [4096] u8;
+  base_sys_b: [8192] u8;
   full_sys := cast(string) r[0].sys_prompt[0..<r[0].nsys];
   sys := full_sys;
   cwd_now := cast(string) r[0].cwd[0..<r[0].ncwd];
   if is_local && ctx_win <= 32768 && !(r[0].is_fork_child && r[0].fork_frozen) {
     platform := ifx tool_os() == TOOL_LINUX then "Linux" else "macOS";
     ln_sys := fww_build_local_coding_system_prompt_core(cfg, cwd_now, platform, base_sys_b[..]);
+    ln_sys = fww_append_pinned_context(r, base_sys_b[..], ln_sys, 2048);
     if r[0].nactive_pack > 0 && cast(string) r[0].active_pack[0..<r[0].nactive_pack] == "knowledge" {
       ln_sys = fww_cat(base_sys_b[..], ln_sys, "\n\n[Knowledge Pack Active] Answer questions about docs, books, transcripts, or past decisions using KnowledgeSearch (and KnowledgeGet for exact excerpts) in one fast turn with file:line citations instead of running repo-wide Grep/Bash loops.\n");
     }
@@ -8035,7 +8050,7 @@ fww_start_request :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
     sk_ln := ce_build_skills_prompt(sk_lu, sk_lw, 1024, sk_lp_b[..]);
     if sk_ln > 0 { ln_sys = fww_cat(base_sys_b[..], ln_sys, cast(string) sk_lp_b[0..<sk_ln]); }
     sys = cast(string) base_sys_b[0..<ln_sys];
-    max_sys := ifx r[0].ctx_recoveries >= 2 then 2048 else 4096;
+    max_sys := ifx r[0].ctx_recoveries >= 2 then 2048 else ifx r[0].npinned_ctx > 0 then 6144 else 4096;
     if sys.count > max_sys {
       sc := fww_utf8_cut(sys, max_sys);
       sys = cast(string) sys[0..<sc];
@@ -11175,12 +11190,19 @@ tool_main :: () -> int #export_c #effects(all) {
         fww_hist_clear(hist[..]);
         for di: 0..<run[0].read_dedup.count { run[0].read_dedup[di] = FwReadDedup.{}; }
         run[0].ngit_snap = 0; run[0].ngit_snap_cwd = 0;
+        run[0].npinned_ctx = 0;
         run[0].session_allow = false;
       }
       continue;
     }
     if what == MWW_RECALL {
       if !run[0].active { fww_hist_recall(hist[..], req[0].recall); }
+      continue;
+    }
+    if what == MWW_PINNED {
+      if !run[0].active {
+        run[0].npinned_ctx = fww_keep(run[0].pinned_ctx[..], req[0].pinned);
+      }
       continue;
     }
     if what == MWW_EMBED {
@@ -11530,6 +11552,7 @@ tool_main :: () -> int #export_c #effects(all) {
             run[0].nsys = fww_cat(run[0].sys_prompt[..], run[0].nsys, cast(string) run[0].git_snap[0..<run[0].ngit_snap]);
           }
         }
+        run[0].nsys = fww_append_pinned_context(run[..], run[0].sys_prompt[..], run[0].nsys, 0);
       }
       if run[0].is_subagent && run[0].nsubagent_type > 0 {
         pi := oa_agents_find(run[0].agent_reg[..], cast(string) run[0].subagent_type[0..<run[0].nsubagent_type]);
@@ -13579,5 +13602,50 @@ fww_find_bytes :: (hay: string, needle: string) -> int {
   n1 := fww_append_desktop_delegation_prompt(true, buf[..], 0);
   s1 := cast(string) buf[0..<n1];
   #assert n1 > 0 && fww_contains_ci(s1, "oa-desktop hosts") && fww_contains_ci(s1, "oa-desktop exec --host") && fww_contains_ci(s1, "outside_workspace");
+}
+
+#test "oa-worker: MWW_PINNED survives 3+ full and emergency compactions in Gemini and OpenAI bodies (#14171)" {
+  r: [1] FwRun;
+  cfg: [1] FwConfig;
+  h: [1] FwHist;
+  tmp: [65536] u8;
+  body: [131072] u8;
+  wire_o: [4096] u8;
+  ab: [4096] u8; ar := [1] ClArena.[ClArena.{buf = ab[..]}];
+  req: [1] MwwRequest;
+
+  pinned_text := "## Project Goal\nShip zero-loss scheduling.\n## Project Memory (MEMORY.md)\n- NEVER drop PINNED_INVARIANT_ALPHA_9981\n- Staging port is 3220";
+  wn := mww_pinned(wire_o[..], pinned_text);
+  #assert wn > 0 && mww_request(ar[..], cast(string) wire_o[0..<wn - 1], req[..]) == MWW_PINNED;
+  r[0].npinned_ctx = fww_keep(r[0].pinned_ctx[..], req[0].pinned);
+
+  r[0].nsys = fww_cat(r[0].sys_prompt[..], 0, "Base system prompt.");
+  r[0].nsys = fww_append_pinned_context(r[..], r[0].sys_prompt[..], r[0].nsys, 0);
+  sys_s := cast(string) r[0].sys_prompt[0..<r[0].nsys];
+  #assert fww_contains_ci(sys_s, "PINNED_INVARIANT_ALPHA_9981") && fww_contains_ci(sys_s, "Staging port is 3220");
+
+  // Populate conversation history and force 3 consecutive compactions (full + emergency levels 1 and 3).
+  for step: 0..<12 {
+    fww_hist_push_user(h[..], "Long running autonomous step checking logs and files.");
+    fww_hist_push_assistant_text(h[..], "Inspected module and continuing next verification step.");
+  }
+  #assert fww_hist_compact(h[..], tmp[..]);
+  #assert fww_emergency_compact(h[..], 1, 32768, tmp[..]);
+  #assert fww_emergency_compact(h[..], 3, 16384, tmp[..]);
+
+  // Both Gemini and OpenAI/Psionic wire bodies retain the full pinned context verbatim after all compactions.
+  gn := fww_build_gemini_body(cfg[..], h[..], "low", cast(string) r[0].sys_prompt[0..<r[0].nsys], false, body[..]);
+  gs := cast(string) body[0..<gn];
+  #assert gn > 0 && fww_contains_ci(gs, "PINNED_INVARIANT_ALPHA_9981") && fww_contains_ci(gs, "Staging port is 3220");
+
+  on := fww_build_openai_body(cfg[..], h[..], "inkling-2-mini", "low", cast(string) r[0].sys_prompt[0..<r[0].nsys], true, 32768, false, false, body[..]);
+  os := cast(string) body[0..<on];
+  #assert on > 0 && fww_contains_ci(os, "PINNED_INVARIANT_ALPHA_9981") && fww_contains_ci(os, "Staging port is 3220");
+
+  // Local small-context bounded helper also preserves pinned text within its cap.
+  loc_b: [4096] u8;
+  ln := fww_append_pinned_context(r[..], loc_b[..], fww_cat(loc_b[..], 0, "Local base."), 2048);
+  ls := cast(string) loc_b[0..<ln];
+  #assert fww_contains_ci(ls, "PINNED_INVARIANT_ALPHA_9981");
 }
 
