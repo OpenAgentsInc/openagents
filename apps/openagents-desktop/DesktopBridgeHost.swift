@@ -276,15 +276,16 @@ final class DesktopBridgeHost {
         case "runs.startTurn":
             let sid = (params["sessionId"] as? String) ?? ""
             let task = (params["task"] as? String) ?? ""
+            let rawAttachments = (params["attachments"] as? [[String: Any]]) ?? []
             let model = (params["model"] as? String) ?? "google/gemini-4-neon"
             let effort = (params["effort"] as? String) ?? "low"
             let gated = (params["gated"] as? Bool) ?? false
             let mode = (params["mode"] as? String) ?? (gated ? "ask" : "auto")
-            guard !sid.isEmpty, !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            guard !sid.isEmpty, (!task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !rawAttachments.isEmpty) else {
                 completion(.failure(DesktopBridgeError(message: "Missing sessionId or task")))
                 return
             }
-            startTurn(sessionId: sid, task: task, model: model, effort: effort, gated: gated, mode: mode)
+            startTurn(sessionId: sid, task: task, attachments: rawAttachments, model: model, effort: effort, gated: gated, mode: mode)
             completion(.success(["ok": true]))
 
         case "runs.steer":
@@ -737,11 +738,24 @@ final class DesktopBridgeHost {
     private func startTurn(
         sessionId: String,
         task: String,
+        attachments: [[String: Any]] = [],
         model: String,
         effort: String,
         gated: Bool,
         mode: String
     ) {
+        let trimmedTask = task.trimmingCharacters(in: .whitespacesAndNewlines)
+        let wireTask = trimmedTask.isEmpty && !attachments.isEmpty
+            ? (attachments.count > 1 ? "Analyze the attached images." : "Analyze the attached image.")
+            : task
+        let wireAttachments: [[String: Any]] = attachments.compactMap { item in
+            let mime = ((item["mimeType"] as? String) ?? (item["mime_type"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let normMime = mime == "image/jpg" ? "image/jpeg" : mime
+            guard normMime == "image/png" || normMime == "image/jpeg" || normMime == "image/webp" || normMime == "image/gif" else { return nil }
+            guard let data = item["data"] as? String, !data.isEmpty else { return nil }
+            let name = (item["name"] as? String) ?? "image"
+            return ["name": name, "mime_type": normMime, "data": data]
+        }
         let targetFolder: URL = {
             if let metaFolder = store.folder(sessionId), !metaFolder.isEmpty {
                 var isDir: ObjCBool = false
@@ -790,13 +804,16 @@ final class DesktopBridgeHost {
         }
 
         // Emit immediate user turn line so UI transitions seamlessly with zero delay.
-        let turnLine: [String: Any] = [
+        var turnLine: [String: Any] = [
             "kind": "turn",
             "turn": max(1, (existingTurnCount(sessionId) + 1)),
             "source": "user",
             "id": UUID().uuidString.lowercased(),
-            "text": task
+            "text": trimmedTask
         ]
+        if !attachments.isEmpty {
+            turnLine["attachments"] = attachments
+        }
         if let data = try? JSONSerialization.data(withJSONObject: turnLine),
            let line = String(data: data, encoding: .utf8) {
             run.liveLines.append(line)
@@ -826,12 +843,12 @@ final class DesktopBridgeHost {
                     self.failRun(run, message: err)
                     return
                 }
-                self.launchWorkerForRun(run, program: wantProgram, isLocalInkling: true, task: task, model: model, effort: effort, gated: gated, mode: mode, gen: gen)
+                self.launchWorkerForRun(run, program: wantProgram, isLocalInkling: true, task: wireTask, attachments: wireAttachments, model: model, effort: effort, gated: gated, mode: mode, gen: gen)
             }
             return
         }
 
-        launchWorkerForRun(run, program: wantProgram, isLocalInkling: false, task: task, model: model, effort: effort, gated: gated, mode: mode, gen: gen)
+        launchWorkerForRun(run, program: wantProgram, isLocalInkling: false, task: wireTask, attachments: wireAttachments, model: model, effort: effort, gated: gated, mode: mode, gen: gen)
     }
 
     private func launchWorkerForRun(
@@ -839,6 +856,7 @@ final class DesktopBridgeHost {
         program: String,
         isLocalInkling: Bool,
         task: String,
+        attachments: [[String: Any]] = [],
         model: String,
         effort: String,
         gated: Bool,
@@ -884,6 +902,7 @@ final class DesktopBridgeHost {
             }
             if !effort.isEmpty { payload["effort"] = effort }
             if !mode.isEmpty { payload["mode"] = mode }
+            if !attachments.isEmpty { payload["attachments"] = attachments }
             self.writeJSONLine(run.worker, payload)
         }
 

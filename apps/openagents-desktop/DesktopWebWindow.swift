@@ -88,7 +88,7 @@ final class DesktopWebSchemeHandler: NSObject, WKURLSchemeHandler {
 /// Native macOS frameless window hosting the shared `@effect/ui` frontend inside `WKWebView`,
 /// wired to `DesktopBridgeHost` for Psionic local ML, local `oa-worker`/`claudeworker`/`coder-host`
 /// coding agents, git worktrees, local diffs/files, and native account/window controls.
-final class DesktopWebWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate {
+final class DesktopWebWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     let window: NSWindow
     let webView: WKWebView
     let bridge: DesktopBridgeHost
@@ -178,6 +178,7 @@ final class DesktopWebWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler
 
         win.delegate = self
         wv.navigationDelegate = self
+        wv.uiDelegate = self
         ucc.add(self, name: "oaDesktop")
         win.contentView?.addSubview(wv)
 
@@ -337,6 +338,23 @@ final class DesktopWebWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         NSLog("OpenAgents DesktopWebWindow: WebContent process terminated; reloading UI cleanly while daemon runs continue.")
         loadApp()
+    }
+
+    // MARK: - WKUIDelegate (Native file open panel for <input type="file">)
+
+    func webView(
+        _ webView: WKWebView,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping ([URL]?) -> Void
+    ) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.beginSheetModal(for: window) { response in
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
     }
 
     // MARK: - WKScriptMessageHandler (JS -> Native RPC)
