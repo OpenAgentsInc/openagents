@@ -2042,6 +2042,7 @@ ios_press :: (s: [] IosPhonePage, row: int) -> bool {
     if s[0].session_busy || s[0].awaiting_turn {
       ios_emit(s, IOS_ACT_STOP, "");
     } else {
+      s[0].focus_n = 0;
       s[0].stick_bottom = true;
       ios_emit(s, IOS_ACT_SEND, "");
     }

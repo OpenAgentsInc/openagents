@@ -580,10 +580,7 @@ final class GpuRootViewController: UIViewController, UITextViewDelegate, UIScrol
         case OA_IOS_ACT_SEND:
             let text = currentGpuDraft(surface)
             cloudChat.draftText = text
-            if editor.isFirstResponder {
-                _ = editor.resignFirstResponder()
-            }
-            oa_ios_blur(surface)
+            dismissKeyboard(surface)
             if !account.isLoggedIn {
                 shell.isAccountPresented = true
                 break
@@ -765,11 +762,12 @@ final class GpuRootViewController: UIViewController, UITextViewDelegate, UIScrol
     }
 
     private func dismissKeyboard(_ surface: UnsafeMutableRawPointer) {
+        oa_ios_blur(surface)
         if editor.isFirstResponder {
             _ = editor.resignFirstResponder()
         }
+        view.endEditing(true)
         editor.removeFromSuperview()
-        oa_ios_blur(surface)
     }
 
     // MARK: - Native Attachments & Tools Sheet
