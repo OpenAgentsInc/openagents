@@ -816,6 +816,9 @@ void referral_settle_inference(PGconn *db, const char *who, const char *model, i
     }
 
     PQclear(PQexec(db, "COMMIT"));
+    if (promo_used_total > 0 || msat_due > 0) {
+      convex_projection_push_balance(db, has_acct ? acct : who);
+    }
   }
 
 active_step:
@@ -1373,6 +1376,10 @@ bool referral_on_github_linked(PGconn *db, const char *acct, const char *gh_id, 
   }
   fprintf(stderr, "referral_gh_link acct=%s gh_id=%s already_claimed=%d denied=%d act=%d newly_micros=%lld\n",
           acct, gh_id, already_claimed ? 1 : 0, denied ? 1 : 0, act, newly);
+  if (newly > 0) {
+    convex_projection_push_balance(db, acct);
+  }
+  convex_projection_push_referral(db, acct);
   if (newly_granted_out) *newly_granted_out = newly;
   if (already_claimed_out) *already_claimed_out = already_claimed;
   return true;
@@ -1820,6 +1827,10 @@ static int rf_redeem_inner(const request *q, PGconn *db, const char *acct, const
   // If GitHub is already eligible on this account, evaluate immediately!
   long long granted_now = rf_eval_pending_grants_tx(db, acct, -1);
   PQclear(PQexec(db, "COMMIT"));
+  if (granted_now > 0) {
+    convex_projection_push_balance(db, acct);
+  }
+  convex_projection_push_referral(db, acct);
 
   if (disp_code_out) snprintf(disp_code_out, 64, "%s", code_text[0] ? code_text : code_in);
   if (kind_out) snprintf(kind_out, 16, "%s", kind_s);
@@ -2178,6 +2189,8 @@ static bool rf_handle_admin(const request *q, PGconn *db, const char *sub) {
 
     rf_admin_audit(db, admin_id, act, (const char *)tgt, reason_s);
     PQclear(PQexec(db, "COMMIT"));
+    convex_projection_push_balance(db, (const char *)tgt);
+    convex_projection_push_referral(db, (const char *)tgt);
 
     uint8_t out[512];
     int64_t n = rfw_admin_action_write(rf_cs(act), true, rf_cs((const char *)tgt), affected_micros, rf_cs(reason_s), (coax_v_u8){out, sizeof out});

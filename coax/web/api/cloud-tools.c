@@ -275,6 +275,9 @@ static void sandbox_meter_handle(const request *q) {
     return;
   }
   PQclear(cm);
+  if (billed > 0) {
+    convex_projection_push_balance(db, p->account[0] ? p->account : who);
+  }
 
   uint8_t out[512];
   int64_t n = cp_c_meter_res_write(ct_cs(turn_id), ct_cs(compute), (int64_t)seconds,

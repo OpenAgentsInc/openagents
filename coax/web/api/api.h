@@ -156,6 +156,8 @@ bool referral_on_github_linked(PGconn *db, const char *account_id, const char *g
                                const char *gh_avatar, const char *gh_created_at, int repos, int followers,
                                int orgs, long long *newly_granted_out, bool *already_claimed_out);
 void referral_maybe_redeem_cookie(const request *q, PGconn *db, const char *account_id);
+void convex_projection_push_balance(PGconn *db, const char *account_or_key);   // convex-projection.c: post-commit <1s balance push to Convex
+void convex_projection_push_referral(PGconn *db, const char *account_or_key);  // convex-projection.c: post-commit <1s referral stats push to Convex
 void inference_upstream_init(void);        // inference.c: what the model calls remember about Vertex's two endpoints, shared by the workers
 bool inference_ask(const request *q, const char *pubkey, bool free_key);   // inference.c: the same ask for a caller another route named (chat.c)
 typedef struct {

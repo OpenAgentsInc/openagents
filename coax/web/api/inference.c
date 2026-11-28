@@ -322,6 +322,8 @@ static void credit_answer(int fd, const char *body, const char *sig) {
         api_error(fd, 500, "not settled");
       } else {
         PQclear(PQexec(db, "COMMIT"));
+        convex_projection_push_balance(db, PQgetvalue(t, 0, 3));
+        convex_projection_push_referral(db, PQgetvalue(t, 0, 3));
         x402_reply(fd, 200, "PAYMENT-RESPONSE", PQgetvalue(t, 0, 1), PQgetvalue(t, 0, 2));
       }
     } else {

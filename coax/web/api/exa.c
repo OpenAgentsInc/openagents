@@ -492,6 +492,9 @@ static char *exa_finish_call(PGconn *db, const char *who, const char *model_name
     api_log("exa: finish commit (%s) failed: %s", model_name, PQerrorMessage(db));
     goto fail;
   }
+  if (!free_key && cost > 0) {
+    convex_projection_push_balance(db, who);
+  }
 
   char buf[256];
   snprintf(buf, sizeof buf,

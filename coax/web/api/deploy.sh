@@ -245,6 +245,16 @@ deploy() {  # service runtime-secret host agent-projects-secret runner-service d
   if gcloud secrets describe oa-apns-key --project "$project" >/dev/null 2>&1; then secrets+=",OA_APNS_KEY=oa-apns-key:latest"; fi
   if gcloud secrets describe oa-apns-key-id --project "$project" >/dev/null 2>&1; then secrets+=",OA_APNS_KEY_ID=oa-apns-key-id:latest"; fi
   if gcloud secrets describe oa-fcm-project --project "$project" >/dev/null 2>&1; then secrets+=",OA_FCM_PROJECT=oa-fcm-project:latest"; fi
+  # Reactive Convex balance/referral projections (convex-projection.c, OpenAgentsInc/openagents.com#7).
+  local convex_sec="oa-convex-prod-internal-secret" convex_url="https://convex-http.openagents.com"
+  if [[ "$6" == staging ]]; then
+    convex_sec="oa-convex-staging-internal-secret"
+    convex_url="https://convex-http-staging.openagents.com"
+  fi
+  if gcloud secrets describe "$convex_sec" --project "$project" >/dev/null 2>&1; then
+    secrets+=",OA_CONVEX_INTERNAL_SECRET=$convex_sec:latest"
+    env+="~OA_CONVEX_HTTP_URL=$convex_url"
+  fi
   local spark
   spark="$(gcloud run services describe oa-spark --project "$project" --region "$region" --format 'value(status.url)' 2>/dev/null || true)"
   [[ -n "$spark" ]] && env+="~OA_SPARK_URL=$spark"
