@@ -1,0 +1,1207 @@
+// Firm reason: 6 (Native macOS DesktopBridge RPC router binding shared @effect/ui frontend to CoderStore, CoderWorker, CoderDaemonClient, LocalModelStore/Psionic, ChatWorktree, AgentSettings, and MacAccount; GitHub #14167).
+import AppKit
+import Foundation
+
+private struct DesktopBridgeError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+/// Active local agent worker run managed on behalf of one chat session in DesktopWebWindow.
+private final class DesktopLocalRun {
+    let sessionId: String
+    let worker = CoderWorker()
+    var workerSession = "oa-desktop-" + UUID().uuidString.lowercased()
+    var folder: URL
+    var worktree: ChatWorktree?
+    var model: String = "google/gemini-4-neon"
+    var running: Bool = false
+    var starting: Bool = false
+    var startGen: Int = 0
+    var stopGen: UInt64 = 0
+    var phase: String? = nil
+    var phaseDetail: String? = nil
+    var liveLines: [String] = []
+    var pendingTurnAsk: String = ""
+    var accumulatedReply: String = ""
+    var accumulatedThought: String = ""
+    var accumulatedCmds: [[String: Any]] = []
+
+    init(sessionId: String, folder: URL) {
+        self.sessionId = sessionId
+        self.folder = folder
+    }
+
+    func resetTurnAccumulators(ask: String) {
+        pendingTurnAsk = ask
+        accumulatedReply = ""
+        accumulatedThought = ""
+        accumulatedCmds = []
+    }
+}
+
+/// Native host implementation of `oa.desktop.bridge.v1` powering the shared `@effect/ui` frontend
+/// inside macOS `OpenAgents.app`.
+final class DesktopBridgeHost {
+    weak var ownerWindow: DesktopWebWindow?
+    var onPushEvent: ((String, [String: Any]) -> Void)?
+    var onUpdateDockBadge: ((Int) -> Void)?
+
+    private let store = CoderStore()
+    private let daemonClient = CoderDaemonClient()
+    private var folder: URL = FileManager.default.homeDirectoryForCurrentUser
+    private var activeRuns: [String: DesktopLocalRun] = [:]
+    private var psionicObserver: NSObjectProtocol?
+    private let bgQueue = DispatchQueue(label: "openagents.desktop.bridge.bg", qos: .userInitiated)
+    private var pickingFolder = false
+
+    var runningCount: Int {
+        activeRuns.values.filter { $0.running || $0.starting }.count
+    }
+
+    var runsOutliveQuit: Bool {
+        CoderWorker.daemon?.ownsRuns == true
+    }
+
+    func start() {
+        AgentInstructions.seed()
+        _ = WorkerVersionSync.syncAll(from: Bundle.main.bundleURL, socketPath: daemonClient.socketPath)
+        CoderWorker.daemon = daemonClient
+        bgQueue.async { [weak self] in
+            self?.daemonClient.ensureDaemon()
+        }
+
+        // Restore working folder from --folder arg or persisted UserDefaults.
+        var isDir: ObjCBool = false
+        if let at = CommandLine.arguments.firstIndex(of: "--folder"),
+           at + 1 < CommandLine.arguments.count,
+           FileManager.default.fileExists(atPath: CommandLine.arguments[at + 1], isDirectory: &isDir),
+           isDir.boolValue {
+            folder = URL(fileURLWithPath: CommandLine.arguments[at + 1], isDirectory: true).standardizedFileURL
+        } else if let saved = UserDefaults.standard.string(forKey: "folder"),
+                  FileManager.default.fileExists(atPath: saved, isDirectory: &isDir),
+                  isDir.boolValue {
+            folder = URL(fileURLWithPath: saved, isDirectory: true).standardizedFileURL
+        }
+
+        psionicObserver = NotificationCenter.default.addObserver(
+            forName: LocalModelServer.stateChangedNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.onPushEvent?("psionic.updated", [:])
+        }
+    }
+
+    func retire() {
+        if let obs = psionicObserver {
+            NotificationCenter.default.removeObserver(obs)
+            psionicObserver = nil
+        }
+        for run in activeRuns.values {
+            if runsOutliveQuit && run.worker.isDaemonRun {
+                run.worker.gone = nil
+                run.worker.line = nil
+                run.worker.detach()
+            } else {
+                run.worker.gone = nil
+                run.worker.line = nil
+                run.worker.stop()
+            }
+        }
+        activeRuns.removeAll()
+    }
+
+    func setFolder(_ url: URL, persist: Bool) {
+        let std = url.standardizedFileURL
+        folder = std
+        if persist {
+            UserDefaults.standard.set(std.path, forKey: "folder")
+        }
+        onPushEvent?("workspace.folderChanged", [
+            "folder": std.path,
+            "branch": ChatWorktree.shown(CoderWindow.gitBranch(std))
+        ])
+    }
+
+    func presentFolderPicker(completion: @escaping ([String: Any]) -> Void) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let win = self.ownerWindow?.window else {
+                completion(["cancelled": true])
+                return
+            }
+            if self.pickingFolder || win.attachedSheet != nil {
+                completion(["cancelled": true])
+                return
+            }
+            self.pickingFolder = true
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.allowsMultipleSelection = false
+            panel.canCreateDirectories = true
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: self.folder.path, isDirectory: &isDir), isDir.boolValue {
+                panel.directoryURL = self.folder
+            } else {
+                panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser
+            }
+            panel.prompt = "Choose"
+            panel.message = "Choose the working folder for local coding agents."
+            panel.beginSheetModal(for: win) { [weak self] resp in
+                guard let self else { return }
+                self.pickingFolder = false
+                if resp == .OK, let url = panel.url {
+                    self.setFolder(url, persist: true)
+                    let branch = ChatWorktree.shown(CoderWindow.gitBranch(url))
+                    completion(["cancelled": false, "folder": url.path, "branch": branch])
+                } else {
+                    completion(["cancelled": true])
+                }
+            }
+        }
+    }
+
+    func stopAllRuns() {
+        for sid in Array(activeRuns.keys) {
+            stopRun(sessionId: sid)
+        }
+    }
+
+    func submitQuickAccessPrompt(_ prompt: String) {
+        let clean = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let newId = UUID().uuidString.lowercased()
+        let title = CoderStore.cleanTitle(clean)
+        store.keep(id: newId, title: title, folder: folder.path, text: "{\"v\":1,\"model\":\"google/gemini-4-neon\",\"turns\":[]}")
+        onPushEvent?("sessions.updated", ["sessionId": newId])
+        startTurn(sessionId: newId, task: clean, model: "google/gemini-4-neon", effort: "low", gated: false, mode: "auto")
+    }
+
+    // MARK: - Main RPC Router
+
+    private var didLogHydration = false
+
+    func handleRPC(
+        method: String,
+        params: [String: Any],
+        isFullscreen: Bool,
+        completion: @escaping (Result<Any, Error>) -> Void
+    ) {
+        switch method {
+        case "app.logError":
+            let msg = (params["message"] as? String) ?? "unknown"
+            let file = (params["filename"] as? String) ?? ""
+            let line = (params["lineno"] as? Int) ?? 0
+            NSLog("OpenAgents WebUI JS error: %@ (%@:%d)", msg, file, line)
+            completion(.success(["ok": true]))
+
+        case "app.getState":
+            if !didLogHydration {
+                didLogHydration = true
+                NSLog("OpenAgents DesktopBridge: WebUI hydrated (app.getState ok, folder=%@, chats=%d)", folder.path, store.orderedList.count)
+            }
+            completion(.success(buildHostState(isFullscreen: isFullscreen)))
+
+        case "window.action":
+            let action = (params["action"] as? String) ?? ""
+            switch action {
+            case "start-drag":
+                ownerWindow?.performStartWindowDrag()
+            case "double-click-titlebar":
+                ownerWindow?.performTitlebarDoubleClick()
+            case "check-updates":
+                NSWorkspace.shared.open(URL(string: "https://openagents.com")!)
+            default:
+                break
+            }
+            completion(.success(["ok": true]))
+
+        case "account.getStatus":
+            completion(.success(buildAccountStatus()))
+
+        case "account.action":
+            let action = (params["action"] as? String) ?? ""
+            switch action {
+            case "login":
+                Task { @MainActor in
+                    await MacAccount.shared.showLogin()
+                    completion(.success(["ok": true]))
+                }
+            case "logout":
+                Task.detached {
+                    await MacAccount.shared.logout()
+                    DispatchQueue.main.async { completion(.success(["ok": true])) }
+                }
+            case "switch-org":
+                Task { @MainActor in
+                    await MacAccount.shared.switchOrganization()
+                    completion(.success(["ok": true]))
+                }
+            default:
+                completion(.success(["ok": true]))
+            }
+
+        case "sessions.list":
+            completion(.success(["conversations": buildConversationList()]))
+
+        case "sessions.get":
+            let sid = (params["sessionId"] as? String) ?? ""
+            completion(.success(buildSessionPayload(sessionId: sid)))
+
+        case "sessions.create":
+            let id = UUID().uuidString.lowercased()
+            let title = (params["title"] as? String) ?? ""
+            let initialJSON = "{\"v\":1,\"model\":\"google/gemini-4-neon\",\"turns\":[]}"
+            store.keep(id: id, title: title.isEmpty ? "New chat" : title, folder: folder.path, text: initialJSON)
+            onPushEvent?("sessions.updated", ["sessionId": id])
+            completion(.success(["id": id, "title": title]))
+
+        case "sessions.updateMeta":
+            let id = (params["id"] as? String) ?? ""
+            if let title = params["title"] as? String, !title.isEmpty {
+                store.rename(id, to: title)
+            }
+            if let pinned = params["pinned"] as? Bool {
+                if store.isPinned(id) != pinned {
+                    store.togglePin(id)
+                }
+            }
+            if let archived = params["archived"] as? Bool {
+                store.setArchived(id, archived)
+            }
+            onPushEvent?("sessions.updated", ["sessionId": id])
+            completion(.success(["ok": true]))
+
+        case "runs.startTurn":
+            let sid = (params["sessionId"] as? String) ?? ""
+            let task = (params["task"] as? String) ?? ""
+            let model = (params["model"] as? String) ?? "google/gemini-4-neon"
+            let effort = (params["effort"] as? String) ?? "low"
+            let gated = (params["gated"] as? Bool) ?? false
+            let mode = (params["mode"] as? String) ?? (gated ? "ask" : "auto")
+            guard !sid.isEmpty, !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                completion(.failure(DesktopBridgeError(message: "Missing sessionId or task")))
+                return
+            }
+            startTurn(sessionId: sid, task: task, model: model, effort: effort, gated: gated, mode: mode)
+            completion(.success(["ok": true]))
+
+        case "runs.steer":
+            let sid = (params["sessionId"] as? String) ?? ""
+            let steer = (params["steer"] as? String) ?? ""
+            let turn = (params["turn"] as? Int) ?? 1
+            steerRun(sessionId: sid, text: steer, turn: turn)
+            completion(.success(["ok": true]))
+
+        case "runs.stop":
+            let sid = (params["sessionId"] as? String) ?? ""
+            stopRun(sessionId: sid)
+            completion(.success(["ok": true]))
+
+        case "runs.answerPermit":
+            let sid = (params["sessionId"] as? String) ?? ""
+            let ticket = (params["ticket"] as? Int) ?? 0
+            let answer = (params["answer"] as? Bool) ?? false
+            let option = params["option"] as? String
+            let why = params["why"] as? String
+            answerPermit(sessionId: sid, ticket: ticket, answer: answer, option: option, why: why)
+            completion(.success(["ok": true]))
+
+        case "runs.stopDaemonRun":
+            let runId = (params["runId"] as? String) ?? ""
+            if !runId.isEmpty {
+                CoderWorker.daemon?.stopRun(runId) { [weak self] in
+                    self?.onPushEvent?("runs.listChanged", [:])
+                }
+            }
+            completion(.success(["ok": true]))
+
+        case "psionic.getCatalog":
+            completion(.success(buildPsionicCatalog()))
+
+        case "psionic.selectVariant":
+            let variantId = (params["variantId"] as? String) ?? ""
+            if LocalModelStore.setActiveVariant(variantId) {
+                LocalModelServer.shared.restartForVariantChange()
+                onPushEvent?("psionic.updated", [:])
+                completion(.success(["ok": true]))
+            } else {
+                completion(.failure(DesktopBridgeError(message: "Could not switch local model variant while downloading or verifying.")))
+            }
+
+        case "psionic.action":
+            handlePsionicAction(params: params, completion: completion)
+
+        case "providers.getAgentsState":
+            bgQueue.async { [weak self] in
+                guard let self else { return }
+                let state = self.buildLocalAgentsState()
+                DispatchQueue.main.async { completion(.success(state)) }
+            }
+
+        case "providers.saveSettings":
+            if let perm = params["permissionMode"] as? Int { AgentSettings.permissionMode = perm }
+            if let gg = params["gitGuardEnabled"] as? Bool { AgentSettings.gitGuard = gg }
+            if let ext = params["allowLocalHarnesses"] as? Bool { AgentSettings.allowLocalHarnesses = ext }
+            if let eff = params["effort"] as? Int { AgentSettings.effort = eff }
+            onPushEvent?("runs.listChanged", [:])
+            completion(.success(["ok": true]))
+
+        case "workspace.pickFolder":
+            presentFolderPicker { res in completion(.success(res)) }
+
+        case "workspace.setWorktreeMode":
+            let enabled = (params["enabled"] as? Bool) ?? false
+            ChatWorktree.enabled = enabled
+            onPushEvent?("workspace.folderChanged", ["worktreeEnabled": enabled])
+            completion(.success(["ok": true]))
+
+        case "workspace.tree":
+            let relDir = (params["dir"] as? String) ?? ""
+            bgQueue.async { [weak self] in
+                guard let self else { return }
+                let payload = self.readWorkspaceTree(relDir: relDir)
+                DispatchQueue.main.async { completion(.success(payload)) }
+            }
+
+        case "workspace.file":
+            let relPath = (params["path"] as? String) ?? ""
+            bgQueue.async { [weak self] in
+                guard let self else { return }
+                let result = self.readWorkspaceFile(relPath: relPath)
+                DispatchQueue.main.async { completion(result) }
+            }
+
+        case "workspace.diff":
+            bgQueue.async { [weak self] in
+                guard let self else { return }
+                let payload = self.readWorkspaceDiff()
+                DispatchQueue.main.async { completion(.success(payload)) }
+            }
+
+        default:
+            completion(.failure(DesktopBridgeError(message: "Unknown DesktopBridge method: \(method)")))
+        }
+    }
+
+    // MARK: - State Builders
+
+    private func buildHostState(isFullscreen: Bool) -> [String: Any] {
+        let folderPath = folder.path
+        let folderLabel = folder.lastPathComponent.isEmpty ? folderPath : folder.lastPathComponent
+        let branch = ChatWorktree.shown(CoderWindow.gitBranch(folder))
+        let localReady = LocalModelStore.isSelectable
+        let psionicServerStr: String
+        switch LocalModelServer.shared.state {
+        case .idle: psionicServerStr = "idle"
+        case .starting: psionicServerStr = "starting"
+        case .ready: psionicServerStr = "ready"
+        case .failed: psionicServerStr = "failed"
+        }
+
+        var models: [[String: Any]] = [
+            [
+                "id": "google/gemini-4-neon",
+                "label": "Gemini 4 Neon",
+                "provider": "OpenAgents",
+                "badge": "Default"
+            ],
+            [
+                "id": "google/gemini-4-carbon",
+                "label": "Gemini 4 Carbon",
+                "provider": "OpenAgents",
+                "badge": "Reasoning"
+            ],
+            [
+                "id": "local",
+                "label": LocalModelStore.pickerModelLabel,
+                "provider": "Psionic Metal",
+                "badge": localReady ? "Local" : "Download",
+                "local": true
+            ]
+        ]
+        if CoderWorker.hasClaude {
+            models.append([
+                "id": "claude-sonnet-4-6",
+                "label": "Claude Code (Sonnet)",
+                "provider": "Anthropic Local",
+                "badge": "CLI"
+            ])
+        }
+
+        return [
+            "os": "macos",
+            "appVersion": BundleMetadata.currentUpdateIdentifier,
+            "fullscreen": isFullscreen,
+            "folder": folderPath,
+            "folderLabel": folderLabel,
+            "gitBranch": branch,
+            "gitDirty": false,
+            "worktreeEnabled": ChatWorktree.enabled,
+            "defaultModel": localReady && !MacAccount.shared.loggedIn ? "local" : "google/gemini-4-neon",
+            "activeLocalModelId": LocalModelStore.entry.id,
+            "activeLocalModelLabel": LocalModelStore.entry.shortLabel,
+            "localModelReady": localReady,
+            "psionicServerState": psionicServerStr,
+            "runningCount": runningCount,
+            "models": models,
+            "capabilities": [
+                "psionicLocalModels": true,
+                "localCodingAgents": true,
+                "localFilesystem": true,
+                "gitWorktreesAndDiff": true,
+                "nativeWindowChrome": true,
+                "nativeUpdater": true,
+                "cloudSync": true
+            ]
+        ]
+    }
+
+    private func buildAccountStatus() -> [String: Any] {
+        let acct = MacAccount.shared
+        let gh = acct.githubStatus
+        let ghConnected = gh.lowercased().hasPrefix("connected")
+        return [
+            "signedIn": acct.loggedIn,
+            "email": acct.email.isEmpty ? NSNull() : acct.email,
+            "label": acct.email.isEmpty ? (acct.loggedIn ? "OpenAgents Account" : "Local Workspace") : acct.email,
+            "orgName": acct.orgName,
+            "paidMsat": acct.creditMsat ?? 0,
+            "promoMicros": acct.promoMicros,
+            "githubConnected": ghConnected,
+            "githubLogin": NSNull()
+        ]
+    }
+
+    private func buildConversationList() -> [[String: Any]] {
+        var out: [[String: Any]] = []
+        for chat in store.orderedList {
+            if chat.archived == true { continue }
+            let updatedMs = Int64((chat.updated > 0 ? chat.updated : (chat.created ?? Date().timeIntervalSince1970)) * 1000.0)
+            let createdMs = Int64((chat.created ?? chat.updated) * 1000.0)
+            out.append([
+                "id": chat.id,
+                "account": "local",
+                "revision": 1,
+                "title": chat.title,
+                "sourceDevice": "mac-desktop",
+                "workspace": chat.folder,
+                "pinned": chat.pinned != nil,
+                "archived": chat.archived ?? false,
+                "lastEventId": 1,
+                "createdAtMs": createdMs,
+                "updatedAtMs": updatedMs
+            ])
+        }
+        return out
+    }
+
+    private func buildSessionPayload(sessionId: String) -> [String: Any] {
+        let meta = store.meta(sessionId)
+        let rawText = sessionId.isEmpty ? nil : store.text(sessionId)
+        let run = activeRuns[sessionId]
+        return [
+            "sessionId": sessionId,
+            "title": meta?.title ?? "",
+            "cwd": run?.folder.path ?? meta?.folder ?? folder.path,
+            "model": run?.model ?? "google/gemini-4-neon",
+            "running": run?.running ?? false,
+            "phase": run?.phase ?? NSNull(),
+            "phaseDetail": run?.phaseDetail ?? NSNull(),
+            "rawChatJson": rawText ?? NSNull(),
+            "liveLines": run?.liveLines ?? []
+        ]
+    }
+
+    private func buildPsionicCatalog() -> [String: Any] {
+        let serverStateStr: String
+        var serverError: Any = NSNull()
+        switch LocalModelServer.shared.state {
+        case .idle: serverStateStr = "idle"
+        case .starting: serverStateStr = "starting"
+        case .ready: serverStateStr = "ready"
+        case .failed(let msg):
+            serverStateStr = "failed"
+            serverError = msg
+        }
+
+        let stateStr: String
+        switch LocalModelStore.state {
+        case .unsupportedHardware: stateStr = "unsupportedHardware"
+        case .notInstalled: stateStr = "notInstalled"
+        case .downloading: stateStr = "downloading"
+        case .paused: stateStr = "paused"
+        case .verifying: stateStr = "verifying"
+        case .installed: stateStr = "installed"
+        }
+
+        let defId = LocalModelStore.defaultVariantId()
+        let variants: [[String: Any]] = LocalModelStore.catalog.map { v in
+            [
+                "id": v.id,
+                "name": v.name,
+                "shortLabel": v.shortLabel,
+                "architecture": v.architecture,
+                "quantization": v.quantization,
+                "sourceLabel": v.sourceLabel,
+                "expectedBytes": v.expectedBytes,
+                "minRamGB": v.minRamGB,
+                "requiresHFToken": v.requiresHFToken,
+                "isCustom": v.isCustom,
+                "isLoraOverlay": v.isLoraOverlay,
+                "isDefault": v.id == defId,
+                "hardwareSupported": LocalModelStore.hardwareSupported(for: v),
+                "installed": LocalModelStore.isInstalled(for: v),
+                "selectable": LocalModelStore.isSelectable(for: v),
+                "hasPartial": LocalModelStore.partialBytes(for: v) > 0,
+                "partialBytes": LocalModelStore.partialBytes(for: v),
+                "weightsBytes": LocalModelStore.weightsBytes(for: v)
+            ]
+        }
+
+        return [
+            "isAppleSilicon": LocalModelStore.isAppleSilicon,
+            "physicalMemoryGB": LocalModelStore.physicalMemoryGB,
+            "recommendedContextTokens": LocalModelStore.recommendedContextTokens,
+            "availableDiskBytes": LocalModelStore.availableDiskBytes(),
+            "totalCacheDiskUsageBytes": LocalModelStore.totalCacheDiskUsageBytes,
+            "activeVariantId": LocalModelStore.activeVariantId,
+            "state": stateStr,
+            "downloadPct": LocalModelStore.downloadPct,
+            "verifyPct": LocalModelStore.verifyPct,
+            "bytesPerSec": LocalModelStore.bytesPerSec,
+            "etaSeconds": LocalModelStore.etaSeconds,
+            "statusSummary": LocalModelStore.statusSummary(),
+            "serverState": serverStateStr,
+            "serverPort": LocalModelServer.shared.currentPort,
+            "serverError": serverError,
+            "lastError": LocalModelStore.lastError ?? NSNull(),
+            "variants": variants
+        ]
+    }
+
+    private func handlePsionicAction(
+        params: [String: Any],
+        completion: @escaping (Result<Any, Error>) -> Void
+    ) {
+        let action = (params["action"] as? String) ?? ""
+        if let vid = params["variantId"] as? String, !vid.isEmpty, vid != LocalModelStore.activeVariantId {
+            _ = LocalModelStore.setActiveVariant(vid)
+        }
+        switch action {
+        case "download":
+            LocalModelStore.startDownload { [weak self] in
+                self?.onPushEvent?("psionic.updated", [:])
+            }
+            completion(.success(["ok": true]))
+        case "pause":
+            LocalModelStore.pauseDownload { [weak self] in
+                self?.onPushEvent?("psionic.updated", [:])
+            }
+            completion(.success(["ok": true]))
+        case "cancel":
+            LocalModelStore.cancelDownload { [weak self] in
+                self?.onPushEvent?("psionic.updated", [:])
+            }
+            completion(.success(["ok": true]))
+        case "remove":
+            LocalModelStore.removeInkling { LocalModelServer.shared.stop() }
+            onPushEvent?("psionic.updated", [:])
+            completion(.success(["ok": true]))
+        case "warmup":
+            LocalModelServer.shared.ensureRunning(onLoading: { [weak self] in
+                self?.onPushEvent?("psionic.updated", [:])
+            }) { [weak self] err in
+                self?.onPushEvent?("psionic.updated", [:])
+                if let err {
+                    completion(.failure(DesktopBridgeError(message: err)))
+                } else {
+                    completion(.success(["ok": true]))
+                }
+            }
+        case "stop":
+            LocalModelServer.shared.stop()
+            onPushEvent?("psionic.updated", [:])
+            completion(.success(["ok": true]))
+        case "import":
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let win = self.ownerWindow?.window else {
+                    completion(.success(["ok": true]))
+                    return
+                }
+                let panel = NSOpenPanel()
+                panel.canChooseDirectories = false
+                panel.canChooseFiles = true
+                panel.allowsMultipleSelection = false
+                panel.message = "Choose a local Inkling 2 Mini .gguf checkpoint file."
+                panel.beginSheetModal(for: win) { [weak self] resp in
+                    guard let self else { return }
+                    guard resp == .OK, let url = panel.url else {
+                        completion(.success(["ok": true]))
+                        return
+                    }
+                    self.bgQueue.async {
+                        let res = LocalModelStore.importLocalGGUFSync(from: url)
+                        DispatchQueue.main.async {
+                            self.onPushEvent?("psionic.updated", [:])
+                            if res.ok {
+                                completion(.success(["ok": true]))
+                            } else {
+                                completion(.failure(DesktopBridgeError(message: res.error ?? "Import failed")))
+                            }
+                        }
+                    }
+                }
+            }
+        default:
+            completion(.failure(DesktopBridgeError(message: "Unknown psionic action: \(action)")))
+        }
+    }
+
+    private func buildLocalAgentsState() -> [String: Any] {
+        let fm = FileManager.default
+        let resPath = Bundle.main.resourcePath ?? ""
+        let workerSpecs: [(String, String, String)] = [
+            ("oa-worker", "OpenAgents Worker", "Compiled Coax agent engine"),
+            ("claudeworker", "Claude Code Worker", CoderWorker.hasClaude ? "CLI detected" : "Install claude CLI"),
+            ("gitguard", "GitGuard", "Destructive git command guard"),
+            ("psionic-inkling-serve", "Psionic Metal Server", LocalModelStore.isAppleSilicon ? "Apple Silicon Metal" : "Unsupported arch")
+        ]
+        let workers: [[String: Any]] = workerSpecs.map { name, label, detail in
+            let path = resPath + "/" + name
+            let avail = fm.isExecutableFile(atPath: path)
+            return [
+                "name": name,
+                "label": label,
+                "available": avail,
+                "detail": avail ? detail : "Not bundled"
+            ]
+        }
+
+        var runsOut: [[String: Any]] = []
+        var seenIds = Set<String>()
+        for (sid, run) in activeRuns {
+            let rid = run.worker.runID ?? "local-\(sid)"
+            seenIds.insert(rid)
+            runsOut.append([
+                "runId": rid,
+                "chatId": sid,
+                "title": store.title(sid) ?? "Local Session",
+                "program": run.worker.program,
+                "folder": run.folder.path,
+                "state": run.running ? "running" : "idle",
+                "live": run.running || run.starting
+            ])
+        }
+        if let daemonRuns = CoderWorker.daemon?.listRuns() {
+            for dr in daemonRuns where !seenIds.contains(dr.run_id) && dr.isLive {
+                runsOut.append([
+                    "runId": dr.run_id,
+                    "chatId": NSNull(),
+                    "title": "Daemon run \(dr.run_id.prefix(8))",
+                    "program": "coder-host",
+                    "folder": folder.path,
+                    "state": dr.state,
+                    "live": dr.isLive
+                ])
+            }
+        }
+
+        return [
+            "daemonConnected": daemonClient.isDaemonAvailable,
+            "daemonSocketPath": daemonClient.socketPath,
+            "runLimit": CoderWorker.runLimit,
+            "folder": folder.path,
+            "gitBranch": ChatWorktree.shown(CoderWindow.gitBranch(folder)),
+            "worktreeEnabled": ChatWorktree.enabled,
+            "permissionMode": AgentSettings.permissionMode,
+            "gitGuardEnabled": AgentSettings.gitGuard,
+            "allowLocalHarnesses": AgentSettings.allowLocalHarnesses,
+            "effort": AgentSettings.effort,
+            "workers": workers,
+            "runs": runsOut
+        ]
+    }
+
+    // MARK: - Local Coding Agent Turn Execution (`oa-worker` / `claudeworker` / Psionic)
+
+    private func writeJSONLine(_ worker: CoderWorker, _ payload: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+              var str = String(data: data, encoding: .utf8) else { return }
+        str.append("\n")
+        let bytes = Array(str.utf8CString)
+        worker.write(bytes, count: max(0, bytes.count - 1))
+    }
+
+    private func startTurn(
+        sessionId: String,
+        task: String,
+        model: String,
+        effort: String,
+        gated: Bool,
+        mode: String
+    ) {
+        let targetFolder: URL = {
+            if let metaFolder = store.folder(sessionId), !metaFolder.isEmpty {
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: metaFolder, isDirectory: &isDir), isDir.boolValue {
+                    return URL(fileURLWithPath: metaFolder, isDirectory: true)
+                }
+            }
+            return folder
+        }()
+
+        let run: DesktopLocalRun
+        if let existing = activeRuns[sessionId] {
+            run = existing
+        } else {
+            run = DesktopLocalRun(sessionId: sessionId, folder: targetFolder)
+            activeRuns[sessionId] = run
+        }
+
+        let isLocalInkling = model.isEmpty || model == "local" || model.lowercased().hasPrefix("inkling")
+        let useClaude = !isLocalInkling && model.lowercased().hasPrefix("claude")
+        let wantProgram = useClaude ? "claudeworker" : "oa-worker"
+
+        run.model = isLocalInkling ? LocalModelStore.entry.id : model
+        run.running = true
+        run.starting = true
+        run.startGen &+= 1
+        let gen = run.startGen
+        run.resetTurnAccumulators(ask: task)
+
+        // Ensure chat record exists in CoderStore immediately with clean initial title.
+        if store.meta(sessionId) == nil {
+            let cleanTitle = CoderStore.cleanTitle(task)
+            store.keep(
+                id: sessionId,
+                title: cleanTitle.isEmpty ? "New chat" : cleanTitle,
+                folder: run.folder.path,
+                text: "{\"v\":1,\"model\":\"\(run.model)\",\"turns\":[]}"
+            )
+            onPushEvent?("sessions.updated", ["sessionId": sessionId])
+        } else if (store.title(sessionId) ?? "").isEmpty || store.title(sessionId) == "New chat" {
+            let cleanTitle = CoderStore.cleanTitle(task)
+            if !cleanTitle.isEmpty {
+                store.rename(sessionId, to: cleanTitle)
+                onPushEvent?("sessions.updated", ["sessionId": sessionId])
+            }
+        }
+
+        // Emit immediate user turn line so UI transitions seamlessly with zero delay.
+        let turnLine: [String: Any] = [
+            "kind": "turn",
+            "turn": max(1, (existingTurnCount(sessionId) + 1)),
+            "source": "user",
+            "id": UUID().uuidString.lowercased(),
+            "text": task
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: turnLine),
+           let line = String(data: data, encoding: .utf8) {
+            run.liveLines.append(line)
+            onPushEvent?("runs.workerLines", ["sessionId": sessionId, "lines": [line]])
+        }
+        onPushEvent?("runs.listChanged", [:])
+        onUpdateDockBadge?(runningCount)
+
+        if isLocalInkling {
+            guard LocalModelStore.isSelectable else {
+                failRun(run, message: "Inkling 2 Mini is not installed yet. Download or import it in Local Models.")
+                return
+            }
+            if !LocalModelServer.shared.isReady {
+                run.phase = "Loading \(LocalModelStore.pickerModelLabel) on Psionic Metal…"
+                onPushEvent?("runs.phase", ["sessionId": sessionId, "phase": run.phase ?? "", "detail": "Psionic Metal"])
+            }
+            LocalModelServer.shared.ensureRunning(onLoading: { [weak self, weak run] in
+                guard let self, let run, run.startGen == gen, run.running else { return }
+                run.phase = "Warming up Psionic Metal kernels…"
+                self.onPushEvent?("runs.phase", ["sessionId": sessionId, "phase": run.phase ?? "", "detail": "Apple Silicon Metal"])
+            }) { [weak self, weak run] err in
+                guard let self, let run, run.startGen == gen, run.running else { return }
+                run.phase = nil
+                self.onPushEvent?("runs.phase", ["sessionId": sessionId, "phase": NSNull(), "detail": NSNull()])
+                if let err {
+                    self.failRun(run, message: err)
+                    return
+                }
+                self.launchWorkerForRun(run, program: wantProgram, isLocalInkling: true, task: task, model: model, effort: effort, gated: gated, mode: mode, gen: gen)
+            }
+            return
+        }
+
+        launchWorkerForRun(run, program: wantProgram, isLocalInkling: false, task: task, model: model, effort: effort, gated: gated, mode: mode, gen: gen)
+    }
+
+    private func launchWorkerForRun(
+        _ run: DesktopLocalRun,
+        program: String,
+        isLocalInkling: Bool,
+        task: String,
+        model: String,
+        effort: String,
+        gated: Bool,
+        mode: String,
+        gen: Int
+    ) {
+        if run.worker.program != program && run.worker.alive {
+            run.worker.gone = nil
+            run.worker.line = nil
+            run.worker.stop(forget: false)
+        }
+        run.worker.program = program
+        run.worker.folder = run.folder.path
+
+        var env = AgentSettings.workerEnv()
+        if FeatureFlags.isOn(.mcp) {
+            for (k, v) in McpServerStore.workerEnv() { env[k] = v }
+        }
+        env["SSH_CONNECTION"] = "1"
+        env["OA_AGENT_PERMISSION_MODE"] = gated ? "default" : "bypassPermissions"
+        if isLocalInkling || LocalModelServer.shared.isReady {
+            env["PSIONIC_BASE_URL"] = LocalModelServer.baseURL
+            env["PSIONIC_MODEL"] = LocalModelStore.entry.id
+            env["PSIONIC_CTX"] = String(LocalModelStore.recommendedContextTokens)
+        }
+        run.worker.extraEnv = env
+
+        wireWorker(run)
+
+        let sendTaskBlock = { [weak self, weak run] in
+            guard let self, let run, run.startGen == gen, run.running else { return }
+            run.starting = false
+            var payload: [String: Any] = [
+                "task": task,
+                "session": run.workerSession,
+                "cwd": run.folder.path
+            ]
+            if gated { payload["gated"] = true }
+            if isLocalInkling {
+                payload["local"] = true
+            } else if !model.isEmpty {
+                payload["model"] = model
+            }
+            if !effort.isEmpty { payload["effort"] = effort }
+            if !mode.isEmpty { payload["mode"] = mode }
+            self.writeJSONLine(run.worker, payload)
+        }
+
+        if run.worker.alive {
+            sendTaskBlock()
+            return
+        }
+
+        run.worker.startAsync { [weak self, weak run] ok in
+            guard let self, let run, run.startGen == gen else { return }
+            if !ok {
+                self.failRun(run, message: run.worker.failure ?? "Could not start \(program).")
+                return
+            }
+            sendTaskBlock()
+        }
+    }
+
+    private func wireWorker(_ run: DesktopLocalRun) {
+        run.worker.line = { [weak self, weak run] rawLine in
+            guard let self, let run else { return }
+            run.liveLines.append(rawLine)
+            self.observeWorkerLineForPersistence(run, rawLine: rawLine)
+            self.onPushEvent?("runs.workerLines", [
+                "sessionId": run.sessionId,
+                "lines": [rawLine]
+            ])
+        }
+        run.worker.gone = { [weak self, weak run] in
+            guard let self, let run else { return }
+            if run.running {
+                let reason = run.worker.failure ?? "Worker exited unexpectedly."
+                self.failRun(run, message: reason)
+            }
+        }
+    }
+
+    private func observeWorkerLineForPersistence(_ run: DesktopLocalRun, rawLine: String) {
+        guard let data = rawLine.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let kind = obj["kind"] as? String else { return }
+        switch kind {
+        case "thought":
+            if let t = obj["text"] as? String {
+                run.accumulatedThought += t
+            }
+        case "reply":
+            if let t = obj["text"] as? String {
+                run.accumulatedReply += t
+            }
+        case "command":
+            run.accumulatedCmds.append([
+                "kind": "command",
+                "command": (obj["command"] as? String) ?? "",
+                "exit": (obj["exit"] as? Int) ?? 0,
+                "output": (obj["output"] as? String) ?? ""
+            ])
+        case "view":
+            run.accumulatedCmds.append([
+                "kind": "view",
+                "path": (obj["path"] as? String) ?? ""
+            ])
+        case "meta":
+            if let title = obj["title"] as? String, !title.isEmpty {
+                store.rename(run.sessionId, to: title)
+                onPushEvent?("sessions.updated", ["sessionId": run.sessionId])
+            }
+        case "ended":
+            let finalReply = (obj["text"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? run.accumulatedReply
+            let ending = (obj["ending"] as? String) ?? "finished"
+            persistCompletedTurn(run, reply: finalReply, ending: ending)
+            run.running = false
+            run.starting = false
+            run.phase = nil
+            run.liveLines.removeAll(keepingCapacity: false)
+            onPushEvent?("runs.listChanged", [:])
+            onPushEvent?("sessions.updated", ["sessionId": run.sessionId])
+            onUpdateDockBadge?(runningCount)
+        default:
+            break
+        }
+    }
+
+    private func existingTurnCount(_ sessionId: String) -> Int {
+        guard let raw = store.text(sessionId),
+              let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let turns = obj["turns"] as? [Any] else { return 0 }
+        return turns.count
+    }
+
+    private func persistCompletedTurn(_ run: DesktopLocalRun, reply: String, ending: String) {
+        var doc: [String: Any] = ["v": 1, "model": run.model, "turns": []]
+        if let raw = store.text(run.sessionId),
+           let data = raw.data(using: .utf8),
+           let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            doc = existing
+        }
+        var turns = (doc["turns"] as? [[String: Any]]) ?? []
+        var cmds: [[String: Any]] = []
+        if !run.accumulatedThought.isEmpty {
+            cmds.append(["kind": "thought", "text": run.accumulatedThought])
+        }
+        cmds.append(contentsOf: run.accumulatedCmds)
+        turns.append([
+            "ask": run.pendingTurnAsk,
+            "thought": run.accumulatedThought,
+            "reply": reply,
+            "ending": ending,
+            "model": run.model,
+            "cmds": cmds
+        ])
+        doc["model"] = run.model
+        doc["turns"] = turns
+        guard let outData = try? JSONSerialization.data(withJSONObject: doc, options: []),
+              let outText = String(data: outData, encoding: .utf8) else { return }
+        let title = store.title(run.sessionId) ?? CoderStore.cleanTitle(run.pendingTurnAsk)
+        store.keep(id: run.sessionId, title: title.isEmpty ? "New chat" : title, folder: run.folder.path, text: outText, worktree: run.worktree)
+    }
+
+    private func failRun(_ run: DesktopLocalRun, message: String) {
+        run.running = false
+        run.starting = false
+        run.phase = nil
+        run.liveLines.removeAll(keepingCapacity: false)
+        onPushEvent?("runs.failed", ["sessionId": run.sessionId, "message": message])
+        onPushEvent?("runs.listChanged", [:])
+        onUpdateDockBadge?(runningCount)
+    }
+
+    private func steerRun(sessionId: String, text: String, turn: Int) {
+        guard let run = activeRuns[sessionId], run.worker.alive else { return }
+        writeJSONLine(run.worker, [
+            "steer": text,
+            "id": UUID().uuidString.lowercased(),
+            "turn": max(1, turn)
+        ])
+    }
+
+    private func stopRun(sessionId: String) {
+        guard let run = activeRuns[sessionId] else { return }
+        run.stopGen &+= 1
+        let gen = run.stopGen
+        if run.worker.alive {
+            writeJSONLine(run.worker, ["stop": true])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self, weak run] in
+                guard let self, let run, run.stopGen == gen, run.running else { return }
+                run.worker.gone = nil
+                run.worker.line = nil
+                run.worker.stop(forget: false)
+                let ended = "{\"kind\":\"ended\",\"ending\":\"stopped\",\"text\":\"\"}"
+                self.observeWorkerLineForPersistence(run, rawLine: ended)
+                self.onPushEvent?("runs.workerLines", ["sessionId": sessionId, "lines": [ended]])
+            }
+        } else {
+            run.running = false
+            run.starting = false
+            let ended = "{\"kind\":\"ended\",\"ending\":\"stopped\",\"text\":\"\"}"
+            onPushEvent?("runs.workerLines", ["sessionId": sessionId, "lines": [ended]])
+            onPushEvent?("runs.listChanged", [:])
+            onUpdateDockBadge?(runningCount)
+        }
+    }
+
+    private func answerPermit(sessionId: String, ticket: Int, answer: Bool, option: String?, why: String?) {
+        guard let run = activeRuns[sessionId], run.worker.alive else { return }
+        var payload: [String: Any] = ["answer": answer, "ticket": ticket]
+        if let option, !option.isEmpty { payload["option"] = option }
+        if let why, !why.isEmpty { payload["why"] = why }
+        writeJSONLine(run.worker, payload)
+    }
+
+    // MARK: - Local Workspace Files & Git Diff (for IDE Inspector Pane)
+
+    private func safePath(relative: String) -> URL? {
+        let root = folder.standardizedFileURL
+        let trimmed = relative.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if trimmed.isEmpty { return root }
+        let candidate = root.appendingPathComponent(trimmed).standardizedFileURL
+        guard candidate.path.hasPrefix(root.path + "/") || candidate.path == root.path else {
+            return nil
+        }
+        return candidate
+    }
+
+    private func readWorkspaceTree(relDir: String) -> [String: Any] {
+        guard let dirURL = safePath(relative: relDir) else {
+            return ["cwd": folder.path, "dir": relDir, "entries": []]
+        }
+        let fm = FileManager.default
+        let names = (try? fm.contentsOfDirectory(atPath: dirURL.path)) ?? []
+        let skip: Set<String> = [".git", "node_modules", ".DS_Store", ".next", "dist", "build"]
+        var entries: [[String: Any]] = []
+        for name in names where !skip.contains(name) {
+            let full = dirURL.appendingPathComponent(name)
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: full.path, isDirectory: &isDir) else { continue }
+            let size = isDir.boolValue ? 0 : (((try? fm.attributesOfItem(atPath: full.path)[.size]) as? NSNumber)?.intValue ?? 0)
+            let rel = relDir.isEmpty ? name : "\(relDir)/\(name)"
+            entries.append([
+                "name": name,
+                "path": rel,
+                "kind": isDir.boolValue ? "dir" : "file",
+                "size": size
+            ])
+        }
+        entries.sort { a, b in
+            let ka = (a["kind"] as? String) ?? "file"
+            let kb = (b["kind"] as? String) ?? "file"
+            if ka != kb { return ka == "dir" }
+            return ((a["name"] as? String) ?? "").localizedCaseInsensitiveCompare((b["name"] as? String) ?? "") == .orderedAscending
+        }
+        return ["cwd": folder.path, "dir": relDir, "entries": Array(entries.prefix(250))]
+    }
+
+    private func readWorkspaceFile(relPath: String) -> Result<Any, Error> {
+        guard let url = safePath(relative: relPath) else {
+            return .failure(DesktopBridgeError(message: "Path outside workspace"))
+        }
+        let maxBytes = 256 * 1024
+        guard let fh = try? FileHandle(forReadingFrom: url) else {
+            return .failure(DesktopBridgeError(message: "Could not read \(relPath)"))
+        }
+        defer { try? fh.close() }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let totalBytes = ((attrs?[.size]) as? NSNumber)?.intValue ?? 0
+        let data = fh.readData(ofLength: maxBytes)
+        let text = String(decoding: data, as: UTF8.self)
+        let ext = url.pathExtension.lowercased()
+        let lang = ext.isEmpty ? "text" : ext
+        return .success([
+            "path": relPath,
+            "content": text,
+            "truncated": totalBytes > maxBytes,
+            "bytes": totalBytes,
+            "language": lang
+        ])
+    }
+
+    private func runGit(_ args: [String], cwd: URL) -> (exit: Int32, out: String) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        p.arguments = args
+        p.currentDirectoryURL = cwd
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return (1, "") }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return (p.terminationStatus, String(decoding: data, as: UTF8.self))
+    }
+
+    private func readWorkspaceDiff() -> [String: Any] {
+        let branch = ChatWorktree.shown(CoderWindow.gitBranch(folder))
+        guard !branch.isEmpty else {
+            return [
+                "cwd": folder.path,
+                "isGitRepo": false,
+                "branch": "",
+                "clean": true,
+                "files": [],
+                "rawDiff": ""
+            ]
+        }
+        let statusRes = runGit(["status", "--porcelain=v1"], cwd: folder)
+        let diffRes = runGit(["diff", "--no-color"], cwd: folder)
+        let rawDiff = String(diffRes.out.prefix(256 * 1024))
+
+        var patchByPath: [String: String] = [:]
+        var curPath = ""
+        var curLines: [String] = []
+        for line in rawDiff.split(separator: "\n", omittingEmptySubsequences: false) {
+            let s = String(line)
+            if s.hasPrefix("diff --git ") {
+                if !curPath.isEmpty { patchByPath[curPath] = curLines.joined(separator: "\n") }
+                curLines = [s]
+                if let bRange = s.range(of: " b/") {
+                    curPath = String(s[bRange.upperBound...])
+                } else {
+                    curPath = ""
+                }
+            } else if !curPath.isEmpty {
+                curLines.append(s)
+            }
+        }
+        if !curPath.isEmpty { patchByPath[curPath] = curLines.joined(separator: "\n") }
+
+        var files: [[String: Any]] = []
+        for rawLine in statusRes.out.split(separator: "\n") {
+            let s = String(rawLine)
+            guard s.count >= 4 else { continue }
+            let code = String(s.prefix(2))
+            let path = String(s.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+            let statusStr: String = code.contains("?") ? "added" : code.contains("D") ? "deleted" : "modified"
+            let patch = patchByPath[path] ?? ""
+            var adds = 0
+            var dels = 0
+            for pl in patch.split(separator: "\n") {
+                if pl.hasPrefix("+") && !pl.hasPrefix("+++") { adds += 1 }
+                else if pl.hasPrefix("-") && !pl.hasPrefix("---") { dels += 1 }
+            }
+            files.append([
+                "path": path,
+                "status": statusStr,
+                "additions": adds,
+                "deletions": dels,
+                "patch": patch
+            ])
+        }
+
+        return [
+            "cwd": folder.path,
+            "isGitRepo": true,
+            "branch": branch,
+            "clean": files.isEmpty,
+            "files": files,
+            "rawDiff": rawDiff
+        ]
+    }
+}

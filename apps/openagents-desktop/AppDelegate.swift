@@ -5,6 +5,8 @@ import AppKit
 final class CoderDelegate: NSObject, NSApplicationDelegate {
     var main: CoderWindow?
     var extraWindows: [CoderWindow] = []
+    var webMain: DesktopWebWindow?
+    var extraWebWindows: [DesktopWebWindow] = []
     private var statusItem: NSStatusItem?
     private var trayPopover: NSPopover?
     private var trayController: TrayPopoverController?
@@ -12,13 +14,44 @@ final class CoderDelegate: NSObject, NSApplicationDelegate {
     var accountStatusItem: NSMenuItem?
     var accountItems: [NSMenuItem] = []   // OpenAgents > Log In… and the rest: gated on .account (default ON; #14087)
     var gatedMenuItems: [(NSMenuItem, () -> Bool)] = []
+
+    private static var wantsLegacyGpuUI: Bool {
+        if CommandLine.arguments.contains("--legacy-gpu-ui") { return true }
+        let env = (ProcessInfo.processInfo.environment["OA_DESKTOP_UI"] ?? "").lowercased()
+        return env == "legacy" || env == "gpu"
+    }
+
+    private static var bundledWebUIRoot: URL? {
+        guard let dir = Bundle.main.resourceURL?.appendingPathComponent("WebUI", isDirectory: true) else { return nil }
+        let index = dir.appendingPathComponent("index.html")
+        return FileManager.default.fileExists(atPath: index.path) ? dir : nil
+    }
+
+    private var activeRunningCount: Int {
+        if let webMain {
+            return webMain.runningCount + extraWebWindows.reduce(0) { $0 + $1.runningCount }
+        }
+        return main?.runningCount ?? 0
+    }
+
+    private var activeRunsOutliveQuit: Bool {
+        if let webMain { return webMain.runsOutliveQuit }
+        return main?.runsOutliveQuit == true
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         DefaultsMigration.migrateIfNeeded()
-        guard let resources = Bundle.main.resourceURL?.appendingPathComponent("Components").path, let main = CoderWindow(resources: resources) else {
-            fputs("OpenAgents: the GPU surface could not start.\n", stderr); exit(1)
+        let envDevURL = (ProcessInfo.processInfo.environment["OA_WEB_UI_DEV_URL"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let webRoot = Self.bundledWebUIRoot
+        if !Self.wantsLegacyGpuUI, (webRoot != nil || !envDevURL.isEmpty), let wm = DesktopWebWindow(webUIRoot: webRoot) {
+            self.webMain = wm
+        } else {
+            guard let resources = Bundle.main.resourceURL?.appendingPathComponent("Components").path, let main = CoderWindow(resources: resources) else {
+                fputs("OpenAgents: the GPU surface could not start.\n", stderr); exit(1)
+            }
+            self.main = main
+            main.installPaletteKeys()
         }
-        self.main = main
-        main.installPaletteKeys()
         DesktopActivation.shared.start(delegate: self)
         TestLaunch.start()
         MacPush.delegateForwards = true
@@ -27,6 +60,7 @@ final class CoderDelegate: NSObject, NSApplicationDelegate {
                 self?.refreshAccountMenu()
                 self?.main?.syncAccountSettings()
                 self?.main?.refreshCloudChatSync()
+                self?.webMain?.syncAccountSettings()
             }
         }
         applyFlags()
@@ -40,7 +74,7 @@ final class CoderDelegate: NSObject, NSApplicationDelegate {
         }
         let trayVC = TrayPopoverController()
         trayVC.onShowWindow = { [weak self] in self?.trayPopover?.performClose(nil); self?.showWindow() }
-        trayVC.onNewChat = { [weak self] in self?.trayPopover?.performClose(nil); self?.showWindow(); self?.main?.newChat() }
+        trayVC.onNewChat = { [weak self] in self?.trayPopover?.performClose(nil); self?.showWindow(); self?.newChat(nil) }
         trayVC.onQuickAccess = { [weak self] in self?.trayPopover?.performClose(nil); QuickAccessController.shared.show() }
         trayVC.onQuit = { [weak self] in self?.trayPopover?.performClose(nil); NSApp.terminate(nil) }
         let pop = NSPopover()
@@ -53,7 +87,11 @@ final class CoderDelegate: NSObject, NSApplicationDelegate {
         // Global Quick Access panel (Tap Option twice, #14146)
         QuickAccessController.shared.onSubmit = { [weak self] prompt in
             self?.showWindow()
-            self?.main?.submitQuickAccessPrompt(prompt)
+            if let wm = self?.webMain {
+                wm.submitQuickAccessPrompt(prompt)
+            } else {
+                self?.main?.submitQuickAccessPrompt(prompt)
+            }
         }
         QuickAccessController.shared.startMonitoring()
         NSApp.activate(ignoringOtherApps: true)
@@ -62,7 +100,16 @@ final class CoderDelegate: NSObject, NSApplicationDelegate {
             if url.scheme?.lowercased() == "openagents" {
                 _ = DesktopActivation.shared.handleURL(url)
             } else if url.isFileURL {
-                main.openNamedFile(url)
+                if let wm = webMain {
+                    var isDir: ObjCBool = false
+                    if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+                        wm.openFolderURL(url)
+                    } else {
+                        wm.openFolderURL(url.deletingLastPathComponent())
+                    }
+                } else {
+                    main?.openNamedFile(url)
+                }
             }
         }
     }
@@ -83,6 +130,15 @@ final class CoderDelegate: NSObject, NSApplicationDelegate {
         for url in files { main.openNamedFile(url) }
     }
     func openNewWindow(folderPath: String? = nil) {
+        if webMain != nil, let wm = DesktopWebWindow(webUIRoot: Self.bundledWebUIRoot) {
+            if let folderPath, !folderPath.isEmpty {
+                wm.openFolderURL(URL(fileURLWithPath: folderPath))
+            }
+            extraWebWindows.append(wm)
+            NSApp.activate(ignoringOtherApps: true)
+            wm.show()
+            return
+        }
         guard let resources = Bundle.main.resourceURL?.appendingPathComponent("Components").path,
               let win = CoderWindow(resources: resources) else { return }
         win.installPaletteKeys()
@@ -136,21 +192,23 @@ final class CoderDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func showWindow() {
         NSApp.activate(ignoringOtherApps: true)
-        main?.show()
+        if let webMain { webMain.show() } else { main?.show() }
     }
     @objc private func toggleTrayPopover(_ sender: Any?) {
         guard let button = statusItem?.button, let pop = trayPopover else { return }
         if pop.isShown {
             pop.performClose(sender)
         } else {
-            let runs = main?.runningCount ?? 0
+            let runs = activeRunningCount
             trayController?.updateStatus(runs > 0 ? "\(runs) active run(s) · Tap ⌥×2 for Quick Access" : "Daemon ready · Tap ⌥×2 for Quick Access")
             pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { main?.show() }
+        if !flag {
+            if let webMain { webMain.show() } else { main?.show() }
+        }
         return true
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -167,12 +225,13 @@ final class CoderDelegate: NSObject, NSApplicationDelegate {
             return .terminateLater
         }
         // Optional Hold-to-Quit / double-press Cmd+Q protection (#13889)
-        if !DesktopActivation.shared.shouldAllowQuit(runningAgents: main?.runningCount ?? 0) {
+        if !DesktopActivation.shared.shouldAllowQuit(runningAgents: activeRunningCount) {
             return .terminateCancel
         }
-        guard let count = main?.runningCount, count > 0 else { return .terminateNow }
+        let count = activeRunningCount
+        guard count > 0 else { return .terminateNow }
         // the daemon keeps them running; the next Coder attaches to them (GitHub #13694)
-        if main?.runsOutliveQuit == true { return .terminateNow }
+        if activeRunsOutliveQuit { return .terminateNow }
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -184,18 +243,20 @@ final class CoderDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationWillTerminate(_ notification: Notification) {
         KeepAwakeManager.shared.release()
-        let keepLocalServer = (main?.runsOutliveQuit == true) && ((main?.runningCount ?? 0) > 0)
+        let keepLocalServer = activeRunsOutliveQuit && (activeRunningCount > 0)
         DesktopActivation.shared.stop()
+        webMain?.retire()
+        for w in extraWebWindows { w.retire() }
         main?.retire()
         for w in extraWindows { w.retire() }
         LocalModelServer.shared.stopIfIdle(runsOutlive: keepLocalServer)
         TestLaunch.stopHost()
     }
-    @objc func newChat(_ sender: Any?) { main?.newChat() }
-    @objc func openDashboard(_ sender: Any?) { main?.openDashboard() }
-    @objc func openProjects(_ sender: Any?) { main?.openProjects() }
-    @objc func search(_ sender: Any?) { main?.togglePalette() }
-    @objc func toggleSidebar(_ sender: Any?) { main?.toggleSidebar() }
+    @objc func newChat(_ sender: Any?) { if let webMain { webMain.newChat() } else { main?.newChat() } }
+    @objc func openDashboard(_ sender: Any?) { if let webMain { webMain.openAgents() } else { main?.openDashboard() } }
+    @objc func openProjects(_ sender: Any?) { if let webMain { webMain.openModels() } else { main?.openProjects() } }
+    @objc func search(_ sender: Any?) { if let webMain { webMain.togglePalette() } else { main?.togglePalette() } }
+    @objc func toggleSidebar(_ sender: Any?) { if let webMain { webMain.toggleSidebar() } else { main?.toggleSidebar() } }
     @objc func editUndo(_ sender: Any?) { if main?.performEditChord(Int32(UnicodeScalar("z").value), mods: 8) != true { NSApp.sendAction(Selector(("undo:")), to: nil, from: sender) } }
     @objc func editRedo(_ sender: Any?) { if main?.performEditChord(Int32(UnicodeScalar("z").value), mods: 9) != true { NSApp.sendAction(Selector(("redo:")), to: nil, from: sender) } }
     @objc func editCut(_ sender: Any?) { if main?.performEditChord(Int32(UnicodeScalar("x").value), mods: 8) != true { NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: sender) } }
@@ -203,10 +264,10 @@ final class CoderDelegate: NSObject, NSApplicationDelegate {
     @objc func editPaste(_ sender: Any?) { if main?.performEditChord(Int32(UnicodeScalar("v").value), mods: 8) != true { NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: sender) } }
     @objc func editSelectAll(_ sender: Any?) { if main?.performEditChord(Int32(UnicodeScalar("a").value), mods: 8) != true { NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: sender) } }
     @objc func toggleBrowserPane(_ sender: Any?) { guard FeatureFlags.isOn(.browser) else { return }; main?.toggleBrowserPane() }
-    @objc func chooseModel(_ sender: Any?) { main?.toggleModels() }
+    @objc func chooseModel(_ sender: Any?) { if let webMain { webMain.openModels() } else { main?.toggleModels() } }
     @objc func nextChat(_ sender: Any?) { main?.stepChat(1) }
     @objc func previousChat(_ sender: Any?) { main?.stepChat(-1) }
-    @objc func openFolder(_ sender: Any?) { main?.chooseFolder() }
+    @objc func openFolder(_ sender: Any?) { if let webMain { webMain.chooseFolder() } else { main?.chooseFolder() } }
     @objc func saveFile(_ sender: Any?) { main?.saveOpenFile() }
     @objc func renameChat(_ sender: Any?) { main?.renameShown() }
     @objc func copyChatID(_ sender: Any?) { main?.copyShownChatID() }
@@ -219,12 +280,12 @@ final class CoderDelegate: NSObject, NSApplicationDelegate {
     @objc func actualSize(_ sender: Any?) { main?.zoom(nil) }
     @objc func selectChat(_ sender: NSMenuItem) { main?.openChat(at: sender.tag) }
     // The old dialogs' items open their settings pages, at their rows.
-    @objc func claudeKey(_ sender: Any?) { guard FeatureFlags.isOn(.modelsClaude) else { return }; main?.openSettings(1, row: "set.claude") }
-    @objc func openRouterModels(_ sender: Any?) { guard FeatureFlags.isOn(.modelsOpenrouter) else { return }; main?.openSettings(1, row: "set.or") }
-    @objc func stopAllChats(_ sender: Any?) { main?.stopAllChats() }
+    @objc func claudeKey(_ sender: Any?) { guard FeatureFlags.isOn(.modelsClaude) else { return }; if let webMain { webMain.openAgents() } else { main?.openSettings(1, row: "set.claude") } }
+    @objc func openRouterModels(_ sender: Any?) { guard FeatureFlags.isOn(.modelsOpenrouter) else { return }; if let webMain { webMain.openModels() } else { main?.openSettings(1, row: "set.or") } }
+    @objc func stopAllChats(_ sender: Any?) { if let webMain { webMain.stopAllChats() } else { main?.stopAllChats() } }
     @objc func checkForUpdates(_ sender: Any?) { main?.openSettings(4, row: "set.update"); main?.checkForUpdates() }
-    @objc func openSettings(_ sender: Any?) { main?.openSettings() }
-    @objc func backToChats(_ sender: Any?) { main?.closeSettings() }
+    @objc func openSettings(_ sender: Any?) { if let webMain { webMain.openSettings() } else { main?.openSettings() } }
+    @objc func backToChats(_ sender: Any?) { if let webMain { webMain.backToChats() } else { main?.closeSettings() } }
     @objc func findInSettings(_ sender: Any?) { main?.openFind() }
     @objc func findNext(_ sender: Any?) { main?.findNext() }
     @objc func findPrev(_ sender: Any?) { main?.findPrev() }
@@ -242,15 +303,15 @@ final class CoderDelegate: NSObject, NSApplicationDelegate {
         if item.action == #selector(copyChatID(_:)) || item.action == #selector(copyChatPath(_:)) { return main?.canCopyChatReference == true }
         if item.action == #selector(forkChat(_:)) { return main?.canFork == true }
         if item.action == #selector(deleteChat(_:)) { return main?.canDelete == true }
-        if item.action == #selector(openFolder(_:)) { return main?.canFolder == true }
+        if item.action == #selector(openFolder(_:)) { return webMain != nil || main?.canFolder == true }
         if item.action == #selector(saveFile(_:)) { return main?.canSaveOpenFile == true }
         if item.action == #selector(followUpOther(_:)) {
             guard let w = main else { return false }
             item.title = "Queue a Follow-up"
             return cd_running(w.page) != 0
         }
-        if item.action == #selector(stopAllChats(_:)) { return (main?.runningCount ?? 0) > 0 }
-        if item.action == #selector(backToChats(_:)) { return main?.settingsOpen == true }
+        if item.action == #selector(stopAllChats(_:)) { return activeRunningCount > 0 }
+        if item.action == #selector(backToChats(_:)) { return webMain != nil || main?.settingsOpen == true }
         if item.action == #selector(findInSettings(_:)) { return main != nil }
         if item.action == #selector(findNext(_:)) || item.action == #selector(findPrev(_:)) { return main?.findOpen == true }
         if item.action == #selector(toggleQuitHold(_:)) {

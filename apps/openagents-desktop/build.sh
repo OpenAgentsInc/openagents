@@ -197,6 +197,7 @@ swift_files=(
   "$here/AgentSettings.swift" "$here/TitleGenerator.swift"
   "$here/Window+Environments.swift" "$here/Window+McpSkills.swift"
   "$here/BrowserViewportView.swift" "$here/Window+Browser.swift"
+  "$here/DesktopWebWindow.swift" "$here/DesktopBridgeHost.swift"
   "$here/Account.swift" "$repo/apps/shared/host/apple/AppAuth.swift" "$repo/apps/shared/host/apple/DeviceKey.swift" "$repo/apps/shared/native/KitPasskey.swift"
 )
 
@@ -236,6 +237,20 @@ mkdir -p "$res/Components/fonts" "$res/Components/icons"
 cp "$repo/components/fonts/"Geist* "$res/Components/fonts/"
 cp "$repo/components/icons/"*.svg "$res/Components/icons/"
 cp "$repo/components/NOTICE" "$res/Components/NOTICE"
+
+# Stage the shared @effect/ui static Desktop WebUI bundle (#14167).
+# Priority: OA_WEB_UI_DIR override -> pinned web-ui.tar.gz -> sibling openagents.com/dist/desktop.
+rm -rf "$res/WebUI"
+if [[ -n "${OA_WEB_UI_DIR:-}" && -f "${OA_WEB_UI_DIR}/index.html" ]]; then
+  mkdir -p "$res/WebUI"
+  cp -R "${OA_WEB_UI_DIR}/." "$res/WebUI/"
+elif [[ -f "$here/web-ui.tar.gz" ]]; then
+  mkdir -p "$res/WebUI"
+  tar -xzf "$here/web-ui.tar.gz" -C "$res/WebUI"
+elif [[ -f "$repo/../openagents.com/dist/desktop/index.html" ]]; then
+  mkdir -p "$res/WebUI"
+  cp -R "$repo/../openagents.com/dist/desktop/." "$res/WebUI/"
+fi
 
 sign_bundle "$stage_app" "$work"
 rm -rf "$work/OpenAgents.app.old"

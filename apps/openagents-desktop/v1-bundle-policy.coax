@@ -116,6 +116,7 @@ vbc_resource_allowed :: (platform: int, name: string) -> bool {
       || name == "inkling-kernels.metal"
       || name == "gitguard"
       || name == "Components"
+      || name == "WebUI"
       || name == "OpenAgents.icns";
   }
   if platform == VBC_LINUX {
@@ -129,6 +130,7 @@ vbc_resource_allowed :: (platform: int, name: string) -> bool {
       || name == "gitguard"
       || name == "resources"
       || name == "Components"
+      || name == "WebUI"
       || name == "openagents-desktop.desktop"
       || name == "OpenAgents.png"
       || name == "LICENSE"
@@ -146,6 +148,7 @@ vbc_resource_allowed :: (platform: int, name: string) -> bool {
       || name == "res"
       || name == "resources"
       || name == "Components"
+      || name == "WebUI"
       || name == "OpenAgents.ico"
       || name == "LICENSE"
       || name == "NOTICE";
@@ -277,6 +280,7 @@ vbc_scan_link_output :: (platform: int, stage: int, output: string) -> int {
   #assert vbc_resource_allowed(VBC_MAC, "inkling-kernels.metal");
   #assert vbc_resource_allowed(VBC_MAC, "gitguard");
   #assert vbc_resource_allowed(VBC_MAC, "Components");
+  #assert vbc_resource_allowed(VBC_MAC, "WebUI");
   #assert vbc_resource_allowed(VBC_MAC, "OpenAgents.icns");
   #assert !vbc_macos_framework_allowed("breez_sdk_sparkFFI.framework") && !vbc_macos_framework_allowed("Other.framework");
   #assert vbc_macos_contents_allowed("MacOS") && vbc_macos_contents_allowed("Resources") && vbc_macos_contents_allowed("Info.plist");
