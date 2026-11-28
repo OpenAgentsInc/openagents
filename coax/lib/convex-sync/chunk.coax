@@ -1,0 +1,194 @@
+// Pure #authority Convex TransitionChunk multi-part reassembler (#14160).
+// Enforces strict in-order part sequencing, consistent transitionId/totalParts,
+// bounded part count, and caller-provided bounded reassembly buffer.
+#load "wire.coax";
+#authority;
+
+CXS_CHUNK_MAX_PARTS :: 64;
+
+CXS_CHUNK_MORE :: 0;
+CXS_CHUNK_COMPLETE :: 1;
+CXS_CHUNK_ERR_SEQ :: 2;
+CXS_CHUNK_ERR_OVERFLOW :: 3;
+
+CxsChunkAsm :: struct {
+  active: bool;
+  transition_id: [CXS_TRANSITION_ID_MAX] u8;
+  transition_id_n: int;
+  next_part: int;
+  total_parts: int;
+  used: int;
+}
+
+cxs_chunk_reset :: (a: [] CxsChunkAsm) #effects(all) {
+  a[0] = CxsChunkAsm.{};
+}
+
+cxs_chunk_admit :: (a: [] CxsChunkAsm, transition_id: string, part_number: int, total_parts: int) -> bool #effects(all) {
+  if transition_id.count == 0 || transition_id.count > CXS_TRANSITION_ID_MAX ||
+     total_parts < 1 || total_parts > CXS_CHUNK_MAX_PARTS {
+    cxs_chunk_reset(a);
+    return false;
+  }
+  if !a[0].active {
+    if part_number != 0 { return false; }
+    a[0].active = true;
+    for i: 0..<transition_id.count { a[0].transition_id[i] = transition_id[i]; }
+    a[0].transition_id_n = transition_id.count;
+    a[0].total_parts = total_parts;
+    a[0].next_part = 0;
+    a[0].used = 0;
+    return true;
+  }
+  if cast(string) a[0].transition_id[0..<a[0].transition_id_n] != transition_id ||
+     total_parts != a[0].total_parts || part_number != a[0].next_part {
+    cxs_chunk_reset(a);
+    return false;
+  }
+  return true;
+}
+
+// Appends a raw (already-unescaped) chunk slice to the reassembly buffer.
+cxs_chunk_push :: (a: [] CxsChunkAsm, transition_id: string, part_number: int, total_parts: int,
+                   chunk_text: string, buf: [] u8, out_len: [] int) -> int #effects(all) {
+  out_len[0] = 0;
+  if !cxs_chunk_admit(a, transition_id, part_number, total_parts) { return CXS_CHUNK_ERR_SEQ; }
+  if chunk_text.count > buf.count - a[0].used {
+    cxs_chunk_reset(a);
+    return CXS_CHUNK_ERR_OVERFLOW;
+  }
+  for i: 0..<chunk_text.count { buf[a[0].used + i] = chunk_text[i]; }
+  a[0].used += chunk_text.count;
+  a[0].next_part += 1;
+  if a[0].next_part == a[0].total_parts {
+    out_len[0] = a[0].used;
+    cxs_chunk_reset(a);
+    return CXS_CHUNK_COMPLETE;
+  }
+  return CXS_CHUNK_MORE;
+}
+
+// Unescapes and appends a decoded TransitionChunk message directly into buf.
+cxs_chunk_push_jv :: (a: [] CxsChunkAsm, v: Jv, msg: CxsServerMsg, buf: [] u8, out_len: [] int) -> int #effects(all) {
+  out_len[0] = 0;
+  tid_buf: [CXS_TRANSITION_ID_MAX] u8;
+  tid_n := jv_str(v, msg.transition_id_node, tid_buf[..]);
+  if tid_n < 1 {
+    cxs_chunk_reset(a);
+    return CXS_CHUNK_ERR_SEQ;
+  }
+  if !cxs_chunk_admit(a, cast(string) tid_buf[0..<tid_n], msg.part_number, msg.total_parts) {
+    return CXS_CHUNK_ERR_SEQ;
+  }
+  n := jv_str(v, msg.chunk_node, buf[a[0].used..<buf.count]);
+  if n < 0 {
+    cxs_chunk_reset(a);
+    return CXS_CHUNK_ERR_OVERFLOW;
+  }
+  a[0].used += n;
+  a[0].next_part += 1;
+  if a[0].next_part == a[0].total_parts {
+    out_len[0] = a[0].used;
+    cxs_chunk_reset(a);
+    return CXS_CHUNK_COMPLETE;
+  }
+  return CXS_CHUNK_MORE;
+}
+
+#test "TransitionChunk raw reassembly handles single-part, multi-part, sequence errors, and overflow" {
+  a: [1] CxsChunkAsm; buf: [32] u8; got: [1] int;
+
+  // Dirty inactive struct resets next_part and used cleanly on start
+  a[0].next_part = 5; a[0].used = 9;
+  #assert cxs_chunk_push(a[..], "t0", 0, 1, "hello", buf[..], got[..]) == CXS_CHUNK_COMPLETE;
+  #assert got[0] == 5 && cast(string) buf[0..<5] == "hello" && !a[0].active;
+
+  // 3-part in-order reassembly
+  got[0] = 99;
+  #assert cxs_chunk_push(a[..], "t1", 0, 3, "aaa", buf[..], got[..]) == CXS_CHUNK_MORE && got[0] == 0 && a[0].active && a[0].next_part == 1 && a[0].used == 3;
+  #assert cxs_chunk_push(a[..], "t1", 1, 3, "bbbb", buf[..], got[..]) == CXS_CHUNK_MORE && a[0].next_part == 2 && a[0].used == 7;
+  #assert cxs_chunk_push(a[..], "t1", 2, 3, "cc", buf[..], got[..]) == CXS_CHUNK_COMPLETE && got[0] == 9 && cast(string) buf[0..<9] == "aaabbbbcc" && !a[0].active;
+
+  // Reject starting at partNumber != 0 and invalid bounds (including resetting mid-stream active state)
+  #assert cxs_chunk_push(a[..], "t2", 1, 2, "x", buf[..], got[..]) == CXS_CHUNK_ERR_SEQ && !a[0].active;
+  #assert cxs_chunk_push(a[..], "t2", 0, 2, "a", buf[..], got[..]) == CXS_CHUNK_MORE && a[0].active;
+  #assert cxs_chunk_push(a[..], "t2", 0, 0, "x", buf[..], got[..]) == CXS_CHUNK_ERR_SEQ && !a[0].active;
+  #assert cxs_chunk_push(a[..], "t2", 0, 2, "a", buf[..], got[..]) == CXS_CHUNK_MORE && a[0].active;
+  #assert cxs_chunk_push(a[..], "t2", 0, CXS_CHUNK_MAX_PARTS + 1, "x", buf[..], got[..]) == CXS_CHUNK_ERR_SEQ && !a[0].active;
+  #assert cxs_chunk_push(a[..], "t2", 0, CXS_CHUNK_MAX_PARTS + 1, "x", buf[..], got[..]) == CXS_CHUNK_ERR_SEQ;
+  #assert cxs_chunk_push(a[..], "t2", -1, 2, "x", buf[..], got[..]) == CXS_CHUNK_ERR_SEQ;
+  #assert cxs_chunk_push(a[..], "t2", 2, 2, "x", buf[..], got[..]) == CXS_CHUNK_ERR_SEQ;
+
+  // Exact max parts (64) accepted
+  for p: 0..<CXS_CHUNK_MAX_PARTS - 1 {
+    #assert cxs_chunk_push(a[..], "m64", p, CXS_CHUNK_MAX_PARTS, "", buf[..], got[..]) == CXS_CHUNK_MORE;
+  }
+  #assert cxs_chunk_push(a[..], "m64", CXS_CHUNK_MAX_PARTS - 1, CXS_CHUNK_MAX_PARTS, "z", buf[..], got[..]) == CXS_CHUNK_COMPLETE && got[0] == 1 && buf[0] == 'z';
+
+  // Reject empty or oversized transitionId (65 bytes); exact 64 bytes accepted
+  long_id: [CXS_TRANSITION_ID_MAX + 1] u8;
+  for i: 0..<long_id.count { long_id[i] = 'i'; }
+  #assert cxs_chunk_push(a[..], "t2", 0, 2, "a", buf[..], got[..]) == CXS_CHUNK_MORE && a[0].active;
+  #assert cxs_chunk_push(a[..], "", 0, 1, "x", buf[..], got[..]) == CXS_CHUNK_ERR_SEQ && !a[0].active;
+  #assert cxs_chunk_push(a[..], cast(string) long_id[..], 0, 1, "x", buf[..], got[..]) == CXS_CHUNK_ERR_SEQ;
+  #assert cxs_chunk_push(a[..], cast(string) long_id[0..<CXS_TRANSITION_ID_MAX], 0, 1, "x", buf[..], got[..]) == CXS_CHUNK_COMPLETE;
+
+  // Mid-stream corruptions reset active state: mismatched transitionId, mismatched totalParts, duplicate/skipped partNumber
+  #assert cxs_chunk_push(a[..], "t3", 0, 3, "aa", buf[..], got[..]) == CXS_CHUNK_MORE && a[0].active;
+  #assert cxs_chunk_push(a[..], "x3", 1, 3, "bb", buf[..], got[..]) == CXS_CHUNK_ERR_SEQ && !a[0].active;
+
+  #assert cxs_chunk_push(a[..], "t4", 0, 3, "aa", buf[..], got[..]) == CXS_CHUNK_MORE && a[0].active;
+  #assert cxs_chunk_push(a[..], "t4", 1, 2, "bb", buf[..], got[..]) == CXS_CHUNK_ERR_SEQ && !a[0].active;
+
+  #assert cxs_chunk_push(a[..], "t5", 0, 3, "aa", buf[..], got[..]) == CXS_CHUNK_MORE && a[0].active;
+  #assert cxs_chunk_push(a[..], "t5", 2, 3, "cc", buf[..], got[..]) == CXS_CHUNK_ERR_SEQ && !a[0].active;
+
+  // Exact buffer boundary fits; +1 overflows and resets
+  small: [6] u8;
+  #assert cxs_chunk_push(a[..], "t6", 0, 2, "abcd", small[..], got[..]) == CXS_CHUNK_MORE;
+  #assert cxs_chunk_push(a[..], "t6", 1, 2, "ef", small[..], got[..]) == CXS_CHUNK_COMPLETE && got[0] == 6 && cast(string) small[..] == "abcdef";
+
+  #assert cxs_chunk_push(a[..], "t7", 0, 2, "abcd", small[..], got[..]) == CXS_CHUNK_MORE;
+  #assert cxs_chunk_push(a[..], "t7", 1, 2, "efg", small[..], got[..]) == CXS_CHUNK_ERR_OVERFLOW && !a[0].active && got[0] == 0;
+}
+
+#test "TransitionChunk JSON unescaping reassembles escaped chunks and detects overflow/bad id" {
+  a: [1] CxsChunkAsm; d: [1] Jv; nodes: [64] JvNode; msg: [1] CxsServerMsg; buf: [64] u8; got: [1] int;
+
+  // 1-char transitionId + empty chunk part + escaped quotes
+  f0 := "{\"type\":\"TransitionChunk\",\"chunk\":\"{\\\"a\\\":\",\"partNumber\":0,\"totalParts\":3,\"transitionId\":\"a\"}";
+  f1 := "{\"type\":\"TransitionChunk\",\"chunk\":\"\",\"partNumber\":1,\"totalParts\":3,\"transitionId\":\"a\"}";
+  f2 := "{\"type\":\"TransitionChunk\",\"chunk\":\"\\\"hi\\\"}\",\"partNumber\":2,\"totalParts\":3,\"transitionId\":\"a\"}";
+  got[0] = 77;
+  #assert cxs_decode_server_frame(f0, 256, d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert cxs_chunk_push_jv(a[..], d[0], msg[0], buf[..], got[..]) == CXS_CHUNK_MORE && got[0] == 0 && a[0].used == 5;
+  #assert cxs_decode_server_frame(f1, 256, d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert cxs_chunk_push_jv(a[..], d[0], msg[0], buf[..], got[..]) == CXS_CHUNK_MORE && a[0].used == 5;
+  #assert cxs_decode_server_frame(f2, 256, d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert cxs_chunk_push_jv(a[..], d[0], msg[0], buf[..], got[..]) == CXS_CHUNK_COMPLETE;
+  #assert got[0] == 10 && cast(string) buf[0..<10] == "{\"a\":\"hi\"}" && !a[0].active;
+
+  // Mismatched first char of transitionId rejected in push_jv
+  m0 := "{\"type\":\"TransitionChunk\",\"chunk\":\"x\",\"partNumber\":0,\"totalParts\":2,\"transitionId\":\"ab\"}";
+  m1 := "{\"type\":\"TransitionChunk\",\"chunk\":\"y\",\"partNumber\":1,\"totalParts\":2,\"transitionId\":\"xb\"}";
+  #assert cxs_decode_server_frame(m0, 256, d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert cxs_chunk_push_jv(a[..], d[0], msg[0], buf[..], got[..]) == CXS_CHUNK_MORE;
+  #assert cxs_decode_server_frame(m1, 256, d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert cxs_chunk_push_jv(a[..], d[0], msg[0], buf[..], got[..]) == CXS_CHUNK_ERR_SEQ && !a[0].active;
+
+  // Overflow during JSON unescape resets cleanly
+  tiny: [9] u8;
+  g0 := "{\"type\":\"TransitionChunk\",\"chunk\":\"{\\\"a\\\":\",\"partNumber\":0,\"totalParts\":2,\"transitionId\":\"tr1\"}";
+  g1 := "{\"type\":\"TransitionChunk\",\"chunk\":\"\\\"hi\\\"}\",\"partNumber\":1,\"totalParts\":2,\"transitionId\":\"tr1\"}";
+  #assert cxs_decode_server_frame(g0, 256, d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert cxs_chunk_push_jv(a[..], d[0], msg[0], tiny[..], got[..]) == CXS_CHUNK_MORE;
+  #assert cxs_decode_server_frame(g1, 256, d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert cxs_chunk_push_jv(a[..], d[0], msg[0], tiny[..], got[..]) == CXS_CHUNK_ERR_OVERFLOW && !a[0].active;
+
+  // Oversized transitionId in JSON (>64 bytes) rejected by jv_str into tid_buf
+  #assert cxs_decode_server_frame(g0, 256, d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert cxs_chunk_push_jv(a[..], d[0], msg[0], buf[..], got[..]) == CXS_CHUNK_MORE && a[0].active;
+  bad_id_frame := "{\"type\":\"TransitionChunk\",\"chunk\":\"x\",\"partNumber\":0,\"totalParts\":1,\"transitionId\":\"01234567890123456789012345678901234567890123456789012345678901234\"}";
+  #assert cxs_decode_server_frame(bad_id_frame, 256, d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert cxs_chunk_push_jv(a[..], d[0], msg[0], buf[..], got[..]) == CXS_CHUNK_ERR_SEQ && !a[0].active;
+}

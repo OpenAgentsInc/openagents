@@ -1,0 +1,843 @@
+// Pure #authority Sans-I/O Convex Sync Protocol v1 session state machine (#14160).
+// Manages stable sessionId, monotonic connectionCount and maxObservedTimestamp,
+// bounded subscription/request/outbound queues, reconnect replay with
+// requestId deduplication, TransitionChunk reassembly, and AuthError/FatalError
+// state transitions with zero heap allocation.
+#load "chunk.coax";
+#authority;
+
+CXS_MAX_SUBS :: 16;
+CXS_MAX_REQS :: 16;
+CXS_MAX_QUEUE :: 32;
+CXS_MAX_ID :: 1073741823;
+
+// Session lifecycle states.
+CXS_STATE_DISCONNECTED :: 0;
+CXS_STATE_CONNECTED :: 1;
+CXS_STATE_AUTH_ERROR :: 2;
+CXS_STATE_FATAL :: 3;
+
+// Request slot lifecycle states.
+CXS_REQ_NOT_SENT :: 0;
+CXS_REQ_INFLIGHT :: 1;
+CXS_REQ_COMMITTED :: 2;
+
+// Outbound queue frame descriptors.
+CXS_OUT_NONE :: 0;
+CXS_OUT_CONNECT :: 1;
+CXS_OUT_AUTHENTICATE :: 2;
+CXS_OUT_FULL_QUERY_SET :: 3;
+CXS_OUT_ADD_QUERY :: 4;
+CXS_OUT_REMOVE_QUERY :: 5;
+CXS_OUT_MUTATION :: 6;
+CXS_OUT_ACTION :: 7;
+
+CxsSub :: struct {
+  active: bool;
+  query_id: int;
+  udf_path: [CXS_UDF_MAX] u8; udf_n: int;
+  args: [CXS_ARGS_MAX] u8; args_n: int;
+  has_journal: bool;
+  journal: [CXS_JOURNAL_MAX] u8; journal_n: int;
+  has_value: bool;
+  failed: bool;
+  version: int;
+}
+
+CxsReq :: struct {
+  active: bool;
+  is_action: bool;
+  request_id: int;
+  state: int;
+  commit_ts: u64;
+  udf_path: [CXS_UDF_MAX] u8; udf_n: int;
+  args: [CXS_ARGS_MAX] u8; args_n: int;
+}
+
+CxsOutItem :: struct {
+  kind: int;
+  arg0: int;
+  base_ver: int;
+  new_ver: int;
+}
+
+CxsSession :: struct {
+  state: int;
+  session_id: [CXS_UUID_LEN] u8; session_id_n: int;
+  connection_count: int;
+  last_close_reason: [CXS_REASON_MAX] u8; last_close_reason_n: int;
+  client_ts: int;
+  has_max_ts: bool;
+  max_observed_ts: u64;
+  server_query_set_ver: int;
+  server_identity_ver: int;
+  query_set_ver: int;
+  identity_ver: int;
+  auth_set: bool;
+  auth_type: int;
+  auth_token: [CXS_TOKEN_MAX] u8; auth_token_n: int;
+  next_query_id: int;
+  next_request_id: int;
+  subs: [CXS_MAX_SUBS] CxsSub;
+  reqs: [CXS_MAX_REQS] CxsReq;
+  queue: [CXS_MAX_QUEUE] CxsOutItem;
+  q_head: int;
+  q_len: int;
+  chunk: [1] CxsChunkAsm;
+  reconnect_penalized: bool;
+  last_error: [CXS_ERR_MAX] u8; last_error_n: int;
+  cancelled_actions: int;
+  duplicate_responses: int;
+  retired_mutations: int;
+}
+
+cxs_queue_push :: (s: [] CxsSession, item: CxsOutItem) -> bool #effects(all) {
+  if s[0].q_len >= CXS_MAX_QUEUE { return false; }
+  idx := (s[0].q_head + s[0].q_len) % CXS_MAX_QUEUE;
+  s[0].queue[idx] = item;
+  s[0].q_len += 1;
+  return true;
+}
+
+cxs_session_sub_count :: (s: [] CxsSession) -> int #effects(all) {
+  n := 0;
+  for i: 0..<CXS_MAX_SUBS { if s[0].subs[i].active { n += 1; } }
+  return n;
+}
+
+cxs_session_req_count :: (s: [] CxsSession) -> int #effects(all) {
+  n := 0;
+  for i: 0..<CXS_MAX_REQS { if s[0].reqs[i].active { n += 1; } }
+  return n;
+}
+
+cxs_session_id :: (s: [] CxsSession) -> string #effects(all) {
+  return cast(string) s[0].session_id[0..<s[0].session_id_n];
+}
+
+cxs_session_last_error :: (s: [] CxsSession) -> string #effects(all) {
+  return cast(string) s[0].last_error[0..<s[0].last_error_n];
+}
+
+cxs_session_init :: (s: [] CxsSession, session_id: string) -> int #effects(all) {
+  if !cxs_uuid_valid(session_id) { return CXS_ERR_BAD_FIELD; }
+  s[0] = CxsSession.{};
+  for i: 0..<CXS_UUID_LEN { s[0].session_id[i] = session_id[i]; }
+  s[0].session_id_n = CXS_UUID_LEN;
+  init_reason := "InitialConnect";
+  for i: 0..<init_reason.count { s[0].last_close_reason[i] = init_reason[i]; }
+  s[0].last_close_reason_n = init_reason.count;
+  return CXS_OK;
+}
+
+cxs_session_set_auth :: (s: [] CxsSession, token_type: int, token: string) -> int #effects(all) {
+  if s[0].state == CXS_STATE_FATAL { return CXS_ERR_FATAL; }
+  if token_type != CXS_AUTH_NONE && token_type != CXS_AUTH_USER && token_type != CXS_AUTH_ADMIN {
+    return CXS_ERR_BAD_FIELD;
+  }
+  if token_type == CXS_AUTH_NONE {
+    if token.count != 0 { return CXS_ERR_BAD_FIELD; }
+  } else {
+    if token.count == 0 || token.count > CXS_TOKEN_MAX { return CXS_ERR_BAD_FIELD; }
+  }
+  live := s[0].state == CXS_STATE_CONNECTED || s[0].state == CXS_STATE_AUTH_ERROR;
+  if live && s[0].q_len >= CXS_MAX_QUEUE { return CXS_ERR_QUEUE_FULL; }
+  s[0].auth_set = true;
+  s[0].auth_type = token_type;
+  for i: 0..<token.count { s[0].auth_token[i] = token[i]; }
+  s[0].auth_token_n = token.count;
+  if live {
+    _ = cxs_queue_push(s, CxsOutItem.{ kind = CXS_OUT_AUTHENTICATE, base_ver = s[0].identity_ver });
+    s[0].identity_ver += 1;
+    s[0].state = CXS_STATE_CONNECTED;
+  }
+  return CXS_OK;
+}
+
+// Validates and copies normalized args (empty -> "{}" or validated JSON object/array).
+cxs_store_args :: (args_json: string, out: [] u8, nodes: [] JvNode) -> int #effects(all) {
+  if args_json.count == 0 {
+    out[0] = '{'; out[1] = '}';
+    return 2;
+  }
+  if args_json.count > CXS_ARGS_MAX { return -1; }
+  d: [1] Jv;
+  if !jv_parse(d[..], args_json, nodes) { return -1; }
+  k := jv_kind(d[0], 0);
+  if k != JV_OBJECT && k != JV_ARRAY { return -1; }
+  o: [1] Jo; jo_start(o[..], out);
+  jv_write(d[0], 0, o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+cxs_session_subscribe_id :: (s: [] CxsSession, query_id: int, udf_path: string,
+                             args_json: string, nodes: [] JvNode) -> int #effects(all) {
+  if s[0].state == CXS_STATE_FATAL { return CXS_ERR_FATAL; }
+  if query_id < 0 || query_id > CXS_MAX_ID { return CXS_ERR_QUERY_ID_RANGE; }
+  if !cxs_udf_path_valid(udf_path) { return CXS_ERR_BAD_ARGS; }
+  slot := -1;
+  for i: 0..<CXS_MAX_SUBS {
+    if s[0].subs[i].active {
+      if s[0].subs[i].query_id == query_id { return CXS_ERR_DUP_QUERY_ID; }
+    } else if slot == -1 {
+      slot = i;
+    }
+  }
+  if slot == -1 { return CXS_ERR_TABLE_FULL; }
+  if s[0].state == CXS_STATE_CONNECTED && s[0].q_len >= CXS_MAX_QUEUE { return CXS_ERR_QUEUE_FULL; }
+  tmp_args: [CXS_ARGS_MAX] u8;
+  an := cxs_store_args(args_json, tmp_args[..], nodes);
+  if an == -1 { return CXS_ERR_BAD_ARGS; }
+  s[0].subs[slot] = CxsSub.{ active = true, query_id = query_id, udf_n = udf_path.count, args_n = an };
+  for i: 0..<udf_path.count { s[0].subs[slot].udf_path[i] = udf_path[i]; }
+  for i: 0..<an { s[0].subs[slot].args[i] = tmp_args[i]; }
+  if query_id >= s[0].next_query_id { s[0].next_query_id = query_id + 1; }
+  if s[0].state == CXS_STATE_CONNECTED {
+    base := s[0].query_set_ver;
+    _ = cxs_queue_push(s, CxsOutItem.{ kind = CXS_OUT_ADD_QUERY, arg0 = slot, base_ver = base, new_ver = base + 1 });
+    s[0].query_set_ver = base + 1;
+  }
+  return CXS_OK;
+}
+
+cxs_session_subscribe :: (s: [] CxsSession, udf_path: string, args_json: string,
+                          nodes: [] JvNode, out_query_id: [] int) -> int #effects(all) {
+  qid := s[0].next_query_id;
+  e := cxs_session_subscribe_id(s, qid, udf_path, args_json, nodes);
+  if e == CXS_OK { out_query_id[0] = qid; }
+  return e;
+}
+
+cxs_session_unsubscribe :: (s: [] CxsSession, query_id: int) -> int #effects(all) {
+  slot := -1;
+  for i: 0..<CXS_MAX_SUBS {
+    if s[0].subs[i].active && s[0].subs[i].query_id == query_id { slot = i; break; }
+  }
+  if slot == -1 { return CXS_ERR_NOT_FOUND; }
+  if s[0].state == CXS_STATE_CONNECTED {
+    if s[0].q_len >= CXS_MAX_QUEUE { return CXS_ERR_QUEUE_FULL; }
+    base := s[0].query_set_ver;
+    _ = cxs_queue_push(s, CxsOutItem.{ kind = CXS_OUT_REMOVE_QUERY, arg0 = query_id, base_ver = base, new_ver = base + 1 });
+    s[0].query_set_ver = base + 1;
+  }
+  s[0].subs[slot] = CxsSub.{};
+  return CXS_OK;
+}
+
+cxs_session_enqueue_req :: (s: [] CxsSession, is_action: bool, udf_path: string, args_json: string,
+                            nodes: [] JvNode, out_req_id: [] int) -> int #effects(all) {
+  if s[0].state == CXS_STATE_FATAL { return CXS_ERR_FATAL; }
+  if s[0].next_request_id > CXS_MAX_ID { return CXS_ERR_QUERY_ID_RANGE; }
+  if !cxs_udf_path_valid(udf_path) { return CXS_ERR_BAD_ARGS; }
+  slot := -1;
+  for i: 0..<CXS_MAX_REQS { if !s[0].reqs[i].active { slot = i; break; } }
+  if slot == -1 { return CXS_ERR_TABLE_FULL; }
+  if s[0].state == CXS_STATE_CONNECTED && s[0].q_len >= CXS_MAX_QUEUE { return CXS_ERR_QUEUE_FULL; }
+  tmp_args: [CXS_ARGS_MAX] u8;
+  an := cxs_store_args(args_json, tmp_args[..], nodes);
+  if an == -1 { return CXS_ERR_BAD_ARGS; }
+  rid := s[0].next_request_id;
+  s[0].next_request_id = rid + 1;
+  rstate := ifx s[0].state == CXS_STATE_CONNECTED then CXS_REQ_INFLIGHT else CXS_REQ_NOT_SENT;
+  s[0].reqs[slot] = CxsReq.{
+    active = true, is_action = is_action, request_id = rid, state = rstate,
+    udf_n = udf_path.count, args_n = an
+  };
+  for i: 0..<udf_path.count { s[0].reqs[slot].udf_path[i] = udf_path[i]; }
+  for i: 0..<an { s[0].reqs[slot].args[i] = tmp_args[i]; }
+  if s[0].state == CXS_STATE_CONNECTED {
+    kind := ifx is_action then CXS_OUT_ACTION else CXS_OUT_MUTATION;
+    _ = cxs_queue_push(s, CxsOutItem.{ kind = kind, arg0 = slot });
+  }
+  out_req_id[0] = rid;
+  return CXS_OK;
+}
+
+cxs_session_mutation :: (s: [] CxsSession, udf_path: string, args_json: string,
+                         nodes: [] JvNode, out_req_id: [] int) -> int #effects(all) {
+  return cxs_session_enqueue_req(s, false, udf_path, args_json, nodes, out_req_id);
+}
+
+cxs_session_action :: (s: [] CxsSession, udf_path: string, args_json: string,
+                       nodes: [] JvNode, out_req_id: [] int) -> int #effects(all) {
+  return cxs_session_enqueue_req(s, true, udf_path, args_json, nodes, out_req_id);
+}
+
+cxs_session_on_disconnected :: (s: [] CxsSession, reason: string) -> int #effects(all) {
+  if reason.count > CXS_REASON_MAX { return CXS_ERR_BAD_FIELD; }
+  cxs_chunk_reset(s[0].chunk[..]);
+  s[0].q_head = 0;
+  s[0].q_len = 0;
+  for i: 0..<reason.count { s[0].last_close_reason[i] = reason[i]; }
+  s[0].last_close_reason_n = reason.count;
+  if s[0].state != CXS_STATE_FATAL { s[0].state = CXS_STATE_DISCONNECTED; }
+  return CXS_OK;
+}
+
+// Re-initializes wire state on WebSocket open/reconnect:
+//   1. Connect (preserving sessionId, incrementing connectionCount, echoing maxObservedTimestamp)
+//   2. Authenticate (baseVersion: 0, if auth configured)
+//   3. Full ModifyQuerySet re-declaration (baseVersion: 0 -> newVersion: 1, with stored journals)
+//   4. Replay all active Mutations with original requestId for server-side dedup;
+//      cancel non-idempotent in-flight Actions (send NotSent Actions).
+cxs_session_on_connected :: (s: [] CxsSession, client_ts: int) -> int #effects(all) {
+  if s[0].state == CXS_STATE_FATAL { return CXS_ERR_FATAL; }
+  if client_ts < 0 { return CXS_ERR_BAD_FIELD; }
+  cxs_chunk_reset(s[0].chunk[..]);
+  s[0].q_head = 0;
+  s[0].q_len = 0;
+  s[0].query_set_ver = 0;
+  s[0].identity_ver = 0;
+  s[0].cancelled_actions = 0;
+  s[0].client_ts = client_ts;
+  s[0].state = CXS_STATE_CONNECTED;
+
+  cc := s[0].connection_count;
+  s[0].connection_count = cc + 1;
+  _ = cxs_queue_push(s, CxsOutItem.{ kind = CXS_OUT_CONNECT, arg0 = cc });
+
+  if s[0].auth_set {
+    _ = cxs_queue_push(s, CxsOutItem.{ kind = CXS_OUT_AUTHENTICATE, base_ver = 0 });
+    s[0].identity_ver = 1;
+  }
+
+  if cxs_session_sub_count(s) > 0 {
+    _ = cxs_queue_push(s, CxsOutItem.{ kind = CXS_OUT_FULL_QUERY_SET, base_ver = 0, new_ver = 1 });
+    s[0].query_set_ver = 1;
+  }
+
+  for i: 0..<CXS_MAX_REQS {
+    if !s[0].reqs[i].active { continue; }
+    if s[0].reqs[i].is_action {
+      if s[0].reqs[i].state == CXS_REQ_INFLIGHT {
+        s[0].reqs[i] = CxsReq.{};
+        s[0].cancelled_actions += 1;
+      } else {
+        s[0].reqs[i].state = CXS_REQ_INFLIGHT;
+        _ = cxs_queue_push(s, CxsOutItem.{ kind = CXS_OUT_ACTION, arg0 = i });
+      }
+    } else {
+      if s[0].reqs[i].state == CXS_REQ_NOT_SENT { s[0].reqs[i].state = CXS_REQ_INFLIGHT; }
+      _ = cxs_queue_push(s, CxsOutItem.{ kind = CXS_OUT_MUTATION, arg0 = i });
+    }
+  }
+  return CXS_OK;
+}
+
+// Pops and encodes the next queued outbound client frame into out_buf.
+// Returns > 0 byte count, 0 if queue is empty, or -1 if out_buf is too small.
+cxs_session_pop_frame :: (s: [] CxsSession, out_buf: [] u8, nodes: [] JvNode, out_kind: [] int) -> int #effects(all) {
+  if s[0].q_len == 0 {
+    out_kind[0] = CXS_OUT_NONE;
+    return 0;
+  }
+  item := s[0].queue[s[0].q_head];
+  n: int;
+  if item.kind == CXS_OUT_CONNECT {
+    n = cxs_encode_connect(
+      cxs_session_id(s),
+      item.arg0,
+      cast(string) s[0].last_close_reason[0..<s[0].last_close_reason_n],
+      s[0].has_max_ts,
+      s[0].max_observed_ts,
+      s[0].client_ts,
+      out_buf
+    );
+  } else if item.kind == CXS_OUT_AUTHENTICATE {
+    n = cxs_encode_authenticate(
+      s[0].auth_type,
+      cast(string) s[0].auth_token[0..<s[0].auth_token_n],
+      item.base_ver,
+      out_buf
+    );
+  } else if item.kind == CXS_OUT_FULL_QUERY_SET {
+    mods: [CXS_MAX_SUBS] CxsQueryMod;
+    cnt := 0;
+    for i: 0..<CXS_MAX_SUBS {
+      if !s[0].subs[i].active { continue; }
+      mods[cnt] = CxsQueryMod.{
+        kind = CXS_QMOD_ADD,
+        query_id = s[0].subs[i].query_id,
+        udf_path = cast(string) s[0].subs[i].udf_path[0..<s[0].subs[i].udf_n],
+        args_json = cast(string) s[0].subs[i].args[0..<s[0].subs[i].args_n],
+        has_journal = s[0].subs[i].has_journal,
+        journal = cast(string) s[0].subs[i].journal[0..<s[0].subs[i].journal_n]
+      };
+      cnt += 1;
+    }
+    n = cxs_encode_modify_query_set(item.base_ver, item.new_ver, mods[0..<cnt], out_buf, nodes);
+  } else if item.kind == CXS_OUT_ADD_QUERY {
+    mods: [1] CxsQueryMod;
+    cnt := 0;
+    if s[0].subs[item.arg0].active {
+      mods[0] = CxsQueryMod.{
+        kind = CXS_QMOD_ADD,
+        query_id = s[0].subs[item.arg0].query_id,
+        udf_path = cast(string) s[0].subs[item.arg0].udf_path[0..<s[0].subs[item.arg0].udf_n],
+        args_json = cast(string) s[0].subs[item.arg0].args[0..<s[0].subs[item.arg0].args_n],
+        has_journal = s[0].subs[item.arg0].has_journal,
+        journal = cast(string) s[0].subs[item.arg0].journal[0..<s[0].subs[item.arg0].journal_n]
+      };
+      cnt = 1;
+    }
+    n = cxs_encode_modify_query_set(item.base_ver, item.new_ver, mods[0..<cnt], out_buf, nodes);
+  } else if item.kind == CXS_OUT_REMOVE_QUERY {
+    mods := [1] CxsQueryMod.[CxsQueryMod.{ kind = CXS_QMOD_REMOVE, query_id = item.arg0 }];
+    n = cxs_encode_modify_query_set(item.base_ver, item.new_ver, mods[..], out_buf, nodes);
+  } else {
+    r := s[0].reqs[item.arg0];
+    n = cxs_encode_request(
+      item.kind == CXS_OUT_ACTION,
+      r.request_id,
+      cast(string) r.udf_path[0..<r.udf_n],
+      cast(string) r.args[0..<r.args_n],
+      out_buf,
+      nodes
+    );
+  }
+  if n == -1 {
+    out_kind[0] = CXS_OUT_NONE;
+    return -1;
+  }
+  s[0].q_head = (s[0].q_head + 1) % CXS_MAX_QUEUE;
+  s[0].q_len -= 1;
+  out_kind[0] = item.kind;
+  return n;
+}
+
+cxs_record_error :: (s: [] CxsSession, v: Jv, err_node: int) #effects(all) {
+  n := jv_str(v, err_node, s[0].last_error[..]);
+  s[0].last_error_n = ifx n > 0 then n else 0; // mutant: equivalent (when n == 0, both branches yield 0)
+}
+
+cxs_apply_transition :: (s: [] CxsSession, v: Jv, msg: CxsServerMsg) #effects(all) {
+  s[0].server_query_set_ver = msg.end_version.query_set;
+  s[0].server_identity_ver = msg.end_version.identity;
+  if !s[0].has_max_ts || msg.end_version.ts > s[0].max_observed_ts { // mutant: equivalent (when equal, max_observed_ts and has_max_ts already hold identical values)
+    s[0].max_observed_ts = msg.end_version.ts;
+    s[0].has_max_ts = true;
+  }
+  for m_i: 0..<msg.mod_count {
+    m := msg.mods[m_i];
+    for i: 0..<CXS_MAX_SUBS {
+      if !s[0].subs[i].active || s[0].subs[i].query_id != m.query_id { continue; }
+      if m.kind == CXS_SMOD_QUERY_UPDATED {
+        s[0].subs[i].has_value = true;
+        s[0].subs[i].failed = false;
+        s[0].subs[i].version = msg.end_version.query_set;
+        if m.journal_node != -1 {
+          if jv_kind(v, m.journal_node) == JV_STRING {
+            jn := jv_str(v, m.journal_node, s[0].subs[i].journal[..]);
+            if jn != -1 {
+              s[0].subs[i].has_journal = true;
+              s[0].subs[i].journal_n = jn;
+            }
+          } else {
+            s[0].subs[i].has_journal = false;
+            s[0].subs[i].journal_n = 0;
+          }
+        }
+      } else if m.kind == CXS_SMOD_QUERY_FAILED {
+        s[0].subs[i].failed = true;
+      } else if m.kind == CXS_SMOD_QUERY_REMOVED {
+        s[0].subs[i].has_value = false;
+      }
+      break;
+    }
+  }
+  // Retire committed mutations whose commit_ts has now been observed in a Transition.
+  // Only active mutations ever hold CXS_REQ_COMMITTED.
+  for i: 0..<CXS_MAX_REQS {
+    if s[0].reqs[i].state == CXS_REQ_COMMITTED && s[0].reqs[i].commit_ts <= msg.end_version.ts {
+      s[0].reqs[i] = CxsReq.{};
+      s[0].retired_mutations += 1;
+    }
+  }
+}
+
+// Processes one incoming Server -> Client JSON text frame through decode,
+// TransitionChunk reassembly, and session state transitions.
+cxs_session_on_frame :: (s: [] CxsSession, raw: string, max_frame_bytes: int, chunk_buf: [] u8,
+                         d: [] Jv, nodes: [] JvNode, out_msg: [] CxsServerMsg) -> int #effects(all) {
+  e := cxs_decode_server_frame(raw, max_frame_bytes, d, nodes, out_msg);
+  if e != CXS_OK { return e; }
+
+  // Ping is a transport keepalive and does not disturb in-progress TransitionChunk assembly.
+  if out_msg[0].kind == CXS_SRV_PING { return CXS_OK; }
+
+  if out_msg[0].kind == CXS_SRV_TRANSITION_CHUNK {
+    got_len: [1] int;
+    cr := cxs_chunk_push_jv(s[0].chunk[..], d[0], out_msg[0], chunk_buf, got_len[..]);
+    if cr == CXS_CHUNK_MORE { return CXS_OK; }
+    if cr == CXS_CHUNK_ERR_SEQ { return CXS_ERR_BAD_CHUNK_SEQ; }
+    if cr == CXS_CHUNK_ERR_OVERFLOW { return CXS_ERR_CHUNK_OVERFLOW; }
+    // Complete: decode the reassembled buffer and require a Transition frame.
+    e = cxs_decode_server_frame(cast(string) chunk_buf[0..<got_len[0]], max_frame_bytes, d, nodes, out_msg);
+    if e != CXS_OK { return e; }
+    if out_msg[0].kind != CXS_SRV_TRANSITION { return CXS_ERR_BAD_TYPE; }
+    out_msg[0].chunk_complete = true;
+  } else if s[0].chunk[0].active {
+    cxs_chunk_reset(s[0].chunk[..]);
+  }
+
+  if out_msg[0].kind == CXS_SRV_TRANSITION {
+    cxs_apply_transition(s, d[0], out_msg[0]);
+    return CXS_OK;
+  }
+  if out_msg[0].kind == CXS_SRV_MUTATION_RESPONSE {
+    idx := -1;
+    for i: 0..<CXS_MAX_REQS {
+      if s[0].reqs[i].active && !s[0].reqs[i].is_action && s[0].reqs[i].request_id == out_msg[0].request_id {
+        idx = i; break;
+      }
+    }
+    if idx == -1 || s[0].reqs[idx].state == CXS_REQ_COMMITTED {
+      out_msg[0].duplicate = true;
+      s[0].duplicate_responses += 1;
+      return CXS_OK;
+    }
+    if !out_msg[0].success {
+      s[0].reqs[idx] = CxsReq.{};
+      return CXS_OK;
+    }
+    if !s[0].has_max_ts || out_msg[0].ts > s[0].max_observed_ts {
+      s[0].reqs[idx].state = CXS_REQ_COMMITTED;
+      s[0].reqs[idx].commit_ts = out_msg[0].ts;
+    } else {
+      s[0].reqs[idx] = CxsReq.{};
+      s[0].retired_mutations += 1;
+    }
+    return CXS_OK;
+  }
+  if out_msg[0].kind == CXS_SRV_ACTION_RESPONSE {
+    idx := -1;
+    for i: 0..<CXS_MAX_REQS {
+      if s[0].reqs[i].active && s[0].reqs[i].is_action && s[0].reqs[i].request_id == out_msg[0].request_id {
+        idx = i; break;
+      }
+    }
+    if idx == -1 {
+      out_msg[0].duplicate = true;
+      s[0].duplicate_responses += 1;
+      return CXS_OK;
+    }
+    s[0].reqs[idx] = CxsReq.{};
+    return CXS_OK;
+  }
+  if out_msg[0].kind == CXS_SRV_AUTH_ERROR {
+    s[0].state = CXS_STATE_AUTH_ERROR;
+    cxs_record_error(s, d[0], out_msg[0].error_node);
+    return CXS_OK;
+  }
+  if out_msg[0].kind == CXS_SRV_FATAL_ERROR {
+    s[0].state = CXS_STATE_FATAL;
+    s[0].reconnect_penalized = true;
+    cxs_record_error(s, d[0], out_msg[0].error_node);
+    return CXS_OK;
+  }
+  return CXS_ERR_BAD_TYPE; // mutant: equivalent (cxs_decode_server_frame only emits the 7 known server message kinds handled above)
+}
+
+// ---- Unit tests for session.coax -------------------------------------------
+
+#test "session connect, auth, incremental subscriptions, and reconnect replay with dedup" {
+  s: [1] CxsSession; nodes: [128] JvNode; d: [1] Jv; msg: [1] CxsServerMsg;
+  out: [4096] u8; chunk_buf: [1024] u8; kind: [1] int; qid: [1] int; rid: [1] int;
+  sid := "550e8400-e29b-41d4-a716-446655440000";
+
+  #assert cxs_session_init(s[..], "bad") == CXS_ERR_BAD_FIELD;
+  #assert cxs_session_init(s[..], sid) == CXS_OK && cxs_session_id(s[..]) == sid && s[0].state == CXS_STATE_DISCONNECTED;
+
+  // Empty queue returns 0
+  kind[0] = 99;
+  #assert cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]) == 0 && kind[0] == CXS_OUT_NONE;
+
+  // Pre-connect auth, subscription, mutation, and action
+  #assert cxs_session_set_auth(s[..], CXS_AUTH_USER, "tok_1") == CXS_OK;
+  #assert cxs_session_subscribe(s[..], "conversations:list", "{\"limit\":10}", nodes[..], qid[..]) == CXS_OK && qid[0] == 0;
+  #assert cxs_session_mutation(s[..], "chat:send", "{\"msg\":\"a\"}", nodes[..], rid[..]) == CXS_OK && rid[0] == 0;
+  #assert cxs_session_action(s[..], "ai:run", "", nodes[..], rid[..]) == CXS_OK && rid[0] == 1;
+  #assert cxs_session_sub_count(s[..]) == 1 && cxs_session_req_count(s[..]) == 2 && s[0].q_len == 0;
+
+  // Connect #0: Connect -> Authenticate(0) -> FullQuerySet(0->1) -> Mutation(0) -> Action(1)
+  #assert cxs_session_on_connected(s[..], -1) == CXS_ERR_BAD_FIELD;
+  #assert cxs_session_on_connected(s[..], 1000) == CXS_OK && s[0].state == CXS_STATE_CONNECTED && s[0].connection_count == 1;
+  #assert s[0].q_len == 5 && s[0].query_set_ver == 1 && s[0].identity_ver == 1;
+
+  // Buffer-too-small pop preserves queue item atomically and clears out_kind
+  kind[0] = 99;
+  #assert cxs_session_pop_frame(s[..], out[0..<8], nodes[..], kind[..]) == -1 && kind[0] == CXS_OUT_NONE && s[0].q_len == 5;
+  #assert s[0].reqs[0].state == CXS_REQ_INFLIGHT && s[0].reqs[1].state == CXS_REQ_INFLIGHT;
+
+  n := cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert kind[0] == CXS_OUT_CONNECT && cast(string) out[0..<n] == "{\"type\":\"Connect\",\"sessionId\":\"550e8400-e29b-41d4-a716-446655440000\",\"connectionCount\":0,\"lastCloseReason\":\"InitialConnect\",\"clientTs\":1000}";
+  n = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert kind[0] == CXS_OUT_AUTHENTICATE && cast(string) out[0..<n] == "{\"type\":\"Authenticate\",\"tokenType\":\"User\",\"value\":\"tok_1\",\"baseVersion\":0}";
+  n = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert kind[0] == CXS_OUT_FULL_QUERY_SET && cast(string) out[0..<n] == "{\"type\":\"ModifyQuerySet\",\"baseVersion\":0,\"newVersion\":1,\"modifications\":[{\"type\":\"Add\",\"queryId\":0,\"udfPath\":\"conversations:list\",\"args\":[{\"limit\":10}]}]}";
+  n = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert kind[0] == CXS_OUT_MUTATION && cast(string) out[0..<n] == "{\"type\":\"Mutation\",\"requestId\":0,\"udfPath\":\"chat:send\",\"args\":[{\"msg\":\"a\"}]}";
+  n = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert kind[0] == CXS_OUT_ACTION && cast(string) out[0..<n] == "{\"type\":\"Action\",\"requestId\":1,\"udfPath\":\"ai:run\",\"args\":[{}]}";
+  #assert s[0].q_len == 0;
+
+  // Server sends Transition updating query 0 with journal "cur_a" and ts = 5 (BQAAAAAAAAA=)
+  tr1 := "{\"type\":\"Transition\",\"startVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"endVersion\":{\"querySet\":1,\"ts\":\"BQAAAAAAAAA=\",\"identity\":1},\"modifications\":[{\"type\":\"QueryUpdated\",\"queryId\":0,\"value\":[1,2],\"journal\":\"cur_a\"}]}";
+  #assert cxs_session_on_frame(s[..], tr1, CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert s[0].has_max_ts && s[0].max_observed_ts == 5 && s[0].server_query_set_ver == 1 && s[0].server_identity_ver == 1;
+  #assert s[0].subs[0].has_value && !s[0].subs[0].failed && s[0].subs[0].version == 1 && s[0].subs[0].has_journal && cast(string) s[0].subs[0].journal[0..<s[0].subs[0].journal_n] == "cur_a";
+
+  // QueryUpdated with omitted journal preserves stored journal; empty journal sets journal_n == 0; restore "cur_a"
+  tr1b := "{\"type\":\"Transition\",\"startVersion\":{\"querySet\":1,\"ts\":\"BQAAAAAAAAA=\",\"identity\":1},\"endVersion\":{\"querySet\":1,\"ts\":\"BQAAAAAAAAA=\",\"identity\":1},\"modifications\":[{\"type\":\"QueryUpdated\",\"queryId\":0,\"value\":[1,2]}]}";
+  #assert cxs_session_on_frame(s[..], tr1b, CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert s[0].subs[0].has_journal && cast(string) s[0].subs[0].journal[0..<s[0].subs[0].journal_n] == "cur_a";
+  tr1c := "{\"type\":\"Transition\",\"startVersion\":{\"querySet\":1,\"ts\":\"BQAAAAAAAAA=\",\"identity\":1},\"endVersion\":{\"querySet\":1,\"ts\":\"BQAAAAAAAAA=\",\"identity\":1},\"modifications\":[{\"type\":\"QueryUpdated\",\"queryId\":0,\"value\":[1,2],\"journal\":\"\"}]}";
+  #assert cxs_session_on_frame(s[..], tr1c, CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert s[0].subs[0].has_journal && s[0].subs[0].journal_n == 0;
+  #assert cxs_session_on_frame(s[..], tr1, CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK;
+
+  // Server sends MutationResponse for requestId 0 committed at ts = 10 (CgAAAAAAAAA=) -> held in COMMITTED until Transition >= 10
+  mr0 := "{\"type\":\"MutationResponse\",\"requestId\":0,\"success\":true,\"result\":{\"ok\":1},\"ts\":\"CgAAAAAAAAA=\"}";
+  #assert cxs_session_on_frame(s[..], mr0, CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert !msg[0].duplicate && s[0].reqs[0].active && s[0].reqs[0].state == CXS_REQ_COMMITTED && s[0].reqs[0].commit_ts == 10;
+  // Duplicate MutationResponse for already-committed requestId 0 is deduplicated
+  #assert cxs_session_on_frame(s[..], mr0, CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert msg[0].duplicate && s[0].duplicate_responses == 1;
+
+  // Live subscribe (1->2) and unsubscribe (2->3)
+  #assert cxs_session_subscribe(s[..], "env:list", "", nodes[..], qid[..]) == CXS_OK && qid[0] == 1;
+  n = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert kind[0] == CXS_OUT_ADD_QUERY && cast(string) out[0..<n] == "{\"type\":\"ModifyQuerySet\",\"baseVersion\":1,\"newVersion\":2,\"modifications\":[{\"type\":\"Add\",\"queryId\":1,\"udfPath\":\"env:list\",\"args\":[{}]}]}";
+  #assert cxs_session_unsubscribe(s[..], 1) == CXS_OK && s[0].query_set_ver == 3;
+  n = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert kind[0] == CXS_OUT_REMOVE_QUERY && cast(string) out[0..<n] == "{\"type\":\"ModifyQuerySet\",\"baseVersion\":2,\"newVersion\":3,\"modifications\":[{\"type\":\"Remove\",\"queryId\":1}]}";
+  #assert cxs_session_unsubscribe(s[..], 99) == CXS_ERR_NOT_FOUND;
+
+  // Live mutation #2 (in-flight when disconnect occurs)
+  #assert cxs_session_mutation(s[..], "chat:ack", "{\"id\":1}", nodes[..], rid[..]) == CXS_OK && rid[0] == 2;
+  n = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert kind[0] == CXS_OUT_MUTATION;
+
+  // Disconnect & Reconnect #1:
+  //   - Stable sessionId, connectionCount == 1, lastCloseReason == "net_drop", maxObservedTimestamp == BQAAAAAAAAA=
+  //   - Re-emits Authenticate(0), FullQuerySet(0->1 with journal "cur_a"), replays Mutation 0 & Mutation 2, cancels in-flight Action 1!
+  #assert cxs_session_on_disconnected(s[..], "net_drop") == CXS_OK && s[0].state == CXS_STATE_DISCONNECTED;
+  #assert cxs_session_on_connected(s[..], 2000) == CXS_OK && s[0].connection_count == 2 && s[0].cancelled_actions == 1;
+  #assert s[0].reqs[0].state == CXS_REQ_COMMITTED && s[0].q_len == 5;
+
+  n = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert kind[0] == CXS_OUT_CONNECT && cast(string) out[0..<n] == "{\"type\":\"Connect\",\"sessionId\":\"550e8400-e29b-41d4-a716-446655440000\",\"connectionCount\":1,\"lastCloseReason\":\"net_drop\",\"maxObservedTimestamp\":\"BQAAAAAAAAA=\",\"clientTs\":2000}";
+  n = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert kind[0] == CXS_OUT_AUTHENTICATE;
+  n = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert kind[0] == CXS_OUT_FULL_QUERY_SET && cast(string) out[0..<n] == "{\"type\":\"ModifyQuerySet\",\"baseVersion\":0,\"newVersion\":1,\"modifications\":[{\"type\":\"Add\",\"queryId\":0,\"udfPath\":\"conversations:list\",\"args\":[{\"limit\":10}],\"journal\":\"cur_a\"}]}";
+  n = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert kind[0] == CXS_OUT_MUTATION && cast(string) out[0..<n] == "{\"type\":\"Mutation\",\"requestId\":0,\"udfPath\":\"chat:send\",\"args\":[{\"msg\":\"a\"}]}";
+  n = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert kind[0] == CXS_OUT_MUTATION && cast(string) out[0..<n] == "{\"type\":\"Mutation\",\"requestId\":2,\"udfPath\":\"chat:ack\",\"args\":[{\"id\":1}]}";
+
+  // Transition with ts = 10 retires committed Mutation 0 (commit_ts == 10 <= 10) and clears journal on null
+  tr2 := "{\"type\":\"Transition\",\"startVersion\":{\"querySet\":0,\"ts\":\"BQAAAAAAAAA=\",\"identity\":0},\"endVersion\":{\"querySet\":1,\"ts\":\"CgAAAAAAAAA=\",\"identity\":1},\"modifications\":[{\"type\":\"QueryUpdated\",\"queryId\":0,\"value\":[1,2,3],\"journal\":null}]}";
+  #assert cxs_session_on_frame(s[..], tr2, CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert s[0].max_observed_ts == 10 && s[0].retired_mutations == 1 && !s[0].reqs[0].active && !s[0].subs[0].has_journal && s[0].subs[0].journal_n == 0;
+
+  // MutationResponse for requestId 2 with ts == 10 (<= max_observed_ts 10) retires immediately
+  mr2 := "{\"type\":\"MutationResponse\",\"requestId\":2,\"success\":true,\"result\":null,\"ts\":\"CgAAAAAAAAA=\"}";
+  #assert cxs_session_on_frame(s[..], mr2, CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert !msg[0].duplicate && s[0].retired_mutations == 2 && cxs_session_req_count(s[..]) == 0;
+  // Stale duplicate for retired requestId 2
+  #assert cxs_session_on_frame(s[..], mr2, CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK && msg[0].duplicate;
+}
+
+#test "session handles TransitionChunk assembly, Ping, QueryFailed/Removed, ActionResponse, AuthError, and FatalError" {
+  s: [1] CxsSession; nodes: [128] JvNode; d: [1] Jv; msg: [1] CxsServerMsg;
+  out: [1024] u8; chunk_buf: [512] u8; kind: [1] int; qid: [1] int; rid: [1] int;
+  #assert cxs_session_init(s[..], "550e8400-e29b-41d4-a716-446655440000") == CXS_OK;
+  #assert cxs_session_on_connected(s[..], 100) == CXS_OK;
+  _ = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]); // Connect
+  #assert cxs_session_subscribe(s[..], "a:b", "{}", nodes[..], qid[..]) == CXS_OK && qid[0] == 0;
+  _ = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]); // Add
+
+  // Interleaved Ping during 2-part TransitionChunk does NOT disrupt assembly
+  c0 := "{\"type\":\"TransitionChunk\",\"chunk\":\"{\\\"type\\\":\\\"Transition\\\",\\\"startVersion\\\":{\\\"querySet\\\":0,\\\"ts\\\":\\\"AAAAAAAAAAA=\\\",\\\"identity\\\":0},\",\"partNumber\":0,\"totalParts\":2,\"transitionId\":\"t1\"}";
+  c1 := "{\"type\":\"TransitionChunk\",\"chunk\":\"\\\"endVersion\\\":{\\\"querySet\\\":1,\\\"ts\\\":\\\"AQAAAAAAAAA=\\\",\\\"identity\\\":0},\\\"modifications\\\":[{\\\"type\\\":\\\"QueryFailed\\\",\\\"queryId\\\":0,\\\"errorMessage\\\":\\\"err\\\"}]}\",\"partNumber\":1,\"totalParts\":2,\"transitionId\":\"t1\"}";
+  #assert cxs_session_on_frame(s[..], c0, CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK && !msg[0].chunk_complete;
+  #assert cxs_session_on_frame(s[..], "{\"type\":\"Ping\"}", CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK && msg[0].kind == CXS_SRV_PING && s[0].chunk[0].active;
+  #assert cxs_session_on_frame(s[..], c1, CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert msg[0].kind == CXS_SRV_TRANSITION && msg[0].chunk_complete && s[0].subs[0].failed && s[0].max_observed_ts == 1;
+
+  // QueryUpdated then QueryRemoved + non-monotonic ts does not decrease max_observed_ts
+  tr_u := "{\"type\":\"Transition\",\"startVersion\":{\"querySet\":1,\"ts\":\"AQAAAAAAAAA=\",\"identity\":0},\"endVersion\":{\"querySet\":1,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"modifications\":[{\"type\":\"QueryUpdated\",\"queryId\":0,\"value\":42},{\"type\":\"QueryUpdated\",\"queryId\":99,\"value\":1}]}";
+  #assert cxs_session_on_frame(s[..], tr_u, CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert s[0].subs[0].has_value && !s[0].subs[0].failed && s[0].max_observed_ts == 1;
+  tr_r := "{\"type\":\"Transition\",\"startVersion\":{\"querySet\":1,\"ts\":\"AQAAAAAAAAA=\",\"identity\":0},\"endVersion\":{\"querySet\":2,\"ts\":\"AQAAAAAAAAA=\",\"identity\":0},\"modifications\":[{\"type\":\"QueryRemoved\",\"queryId\":0}]}";
+  #assert cxs_session_on_frame(s[..], tr_r, CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK && !s[0].subs[0].has_value;
+
+  // Chunk errors: bad seq, overflow, invalid reassembled JSON, non-Transition reassembled payload, interruption reset
+  #assert cxs_session_on_frame(s[..], c1, CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_ERR_BAD_CHUNK_SEQ;
+  tiny_cb: [8] u8;
+  #assert cxs_session_on_frame(s[..], c0, CXS_MAX_FRAME_BYTES, tiny_cb[..], d[..], nodes[..], msg[..]) == CXS_ERR_CHUNK_OVERFLOW;
+  bad_re := "{\"type\":\"TransitionChunk\",\"chunk\":\"{bad\",\"partNumber\":0,\"totalParts\":1,\"transitionId\":\"b1\"}";
+  #assert cxs_session_on_frame(s[..], bad_re, CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_ERR_BAD_JSON;
+  non_tr := "{\"type\":\"TransitionChunk\",\"chunk\":\"{\\\"type\\\":\\\"Ping\\\"}\",\"partNumber\":0,\"totalParts\":1,\"transitionId\":\"b2\"}";
+  #assert cxs_session_on_frame(s[..], non_tr, CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_ERR_BAD_TYPE;
+  #assert cxs_session_on_frame(s[..], c0, CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK && s[0].chunk[0].active;
+  #assert cxs_session_on_frame(s[..], "{\"type\":\"ActionResponse\",\"requestId\":9,\"success\":true,\"result\":1}", CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK && !s[0].chunk[0].active && msg[0].duplicate;
+
+  // Mutation/Action response cross-kind and inactive-slot isolation + slot-0 action hit
+  #assert cxs_session_action(s[..], "a:f", "{}", nodes[..], rid[..]) == CXS_OK && rid[0] == 0;
+  an := cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert kind[0] == CXS_OUT_ACTION && cast(string) out[0..<an] == "{\"type\":\"Action\",\"requestId\":0,\"udfPath\":\"a:f\",\"args\":[{}]}";
+  #assert cxs_session_mutation(s[..], "m:f", "{}", nodes[..], rid[..]) == CXS_OK && rid[0] == 1;
+  _ = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  dups := s[0].duplicate_responses;
+  // MutationResponse for action's requestId (0) is treated as duplicate, not applied to action slot 0
+  #assert cxs_session_on_frame(s[..], "{\"type\":\"MutationResponse\",\"requestId\":0,\"success\":false,\"result\":\"bad\"}", CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK && msg[0].duplicate && s[0].duplicate_responses == dups + 1;
+  // ActionResponse for mutation's requestId (1) is treated as duplicate, not applied to mutation slot 1
+  #assert cxs_session_on_frame(s[..], "{\"type\":\"ActionResponse\",\"requestId\":1,\"success\":true,\"result\":1}", CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK && msg[0].duplicate && s[0].duplicate_responses == dups + 2;
+  // Matching ActionResponse clears slot 0; matching MutationResponse clears slot 1
+  #assert cxs_session_on_frame(s[..], "{\"type\":\"ActionResponse\",\"requestId\":0,\"success\":true,\"result\":1}", CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK && !msg[0].duplicate;
+  #assert cxs_session_on_frame(s[..], "{\"type\":\"MutationResponse\",\"requestId\":1,\"success\":false,\"result\":\"bad\"}", CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK && !msg[0].duplicate;
+  #assert cxs_session_req_count(s[..]) == 0;
+  // Response for requestId 0 when slot 0 is inactive must be duplicate (not match zeroed slot)
+  #assert cxs_session_on_frame(s[..], "{\"type\":\"ActionResponse\",\"requestId\":0,\"success\":true,\"result\":1}", CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK && msg[0].duplicate;
+  #assert cxs_session_on_frame(s[..], "{\"type\":\"MutationResponse\",\"requestId\":0,\"success\":false,\"result\":\"bad\"}", CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK && msg[0].duplicate;
+
+  // AuthError -> mutation while AUTH_ERROR stays NOT_SENT; refresh auth increments identity_ver and recovers
+  #assert cxs_session_on_frame(s[..], "{\"type\":\"AuthError\",\"error\":\"jwt expired\",\"baseVersion\":0,\"authUpdateAttempted\":true}", CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert s[0].state == CXS_STATE_AUTH_ERROR && cxs_session_last_error(s[..]) == "jwt expired";
+  #assert cxs_session_mutation(s[..], "m:wait", "{}", nodes[..], rid[..]) == CXS_OK && s[0].reqs[0].state == CXS_REQ_NOT_SENT;
+  #assert cxs_session_set_auth(s[..], CXS_AUTH_USER, "tok_2") == CXS_OK && s[0].state == CXS_STATE_CONNECTED && s[0].identity_ver == 1;
+  n := cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert kind[0] == CXS_OUT_AUTHENTICATE && cast(string) out[0..<n] == "{\"type\":\"Authenticate\",\"tokenType\":\"User\",\"value\":\"tok_2\",\"baseVersion\":0}";
+  #assert cxs_session_set_auth(s[..], CXS_AUTH_USER, "tok_3") == CXS_OK && s[0].identity_ver == 2;
+  n = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert kind[0] == CXS_OUT_AUTHENTICATE && cast(string) out[0..<n] == "{\"type\":\"Authenticate\",\"tokenType\":\"User\",\"value\":\"tok_3\",\"baseVersion\":1}";
+
+  // Unsubscribing before queued ADD_QUERY is popped still produces a valid empty ModifyQuerySet keeping versions contiguous
+  #assert cxs_session_subscribe(s[..], "x:y", "{}", nodes[..], qid[..]) == CXS_OK;
+  #assert cxs_session_unsubscribe(s[..], qid[0]) == CXS_OK;
+  n = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert kind[0] == CXS_OUT_ADD_QUERY && cast(string) out[0..<n] == "{\"type\":\"ModifyQuerySet\",\"baseVersion\":1,\"newVersion\":2,\"modifications\":[]}";
+  n = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert kind[0] == CXS_OUT_REMOVE_QUERY;
+
+  // Test empty error and oversized error (> CXS_ERR_MAX) in AuthError, plus inactive sub slot 0 isolation on Transition
+  #assert cxs_session_on_frame(s[..], "{\"type\":\"AuthError\",\"error\":\"\",\"baseVersion\":1}", CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK && s[0].last_error_n == 0;
+  #assert cxs_session_on_frame(s[..], "{\"type\":\"AuthError\",\"error\":\"x\",\"baseVersion\":1}", CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK && s[0].last_error_n == 1 && cxs_session_last_error(s[..]) == "x";
+  big_err: [400] u8; eo: [1] Jo; jo_start(eo[..], big_err[..]);
+  jo_obj(eo[..]); jo_key(eo[..], "type"); jo_str(eo[..], "AuthError"); jo_key(eo[..], "baseVersion"); jo_int(eo[..], 1); jo_key(eo[..], "error");
+  big_s: [CXS_ERR_MAX + 1] u8; for i: 0..<big_s.count { big_s[i] = 'e'; }
+  jo_str(eo[..], cast(string) big_s[..]); jo_end(eo[..]);
+  #assert cxs_session_on_frame(s[..], jo_text(eo[..]), CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK && s[0].last_error_n == 0;
+
+  // Inactive sub slot 0 (with query_id == 0) must not be modified by Transition for queryId 0
+  #assert cxs_session_unsubscribe(s[..], 0) == CXS_OK;
+  #assert !s[0].subs[0].active;
+  #assert cxs_session_on_frame(s[..], "{\"type\":\"Transition\",\"startVersion\":{\"querySet\":2,\"ts\":\"AQAAAAAAAAA=\",\"identity\":1},\"endVersion\":{\"querySet\":2,\"ts\":\"AQAAAAAAAAA=\",\"identity\":1},\"modifications\":[{\"type\":\"QueryUpdated\",\"queryId\":0,\"value\":1}]}", CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert !s[0].subs[0].has_value;
+
+  // FatalError transitions to FATAL, sets penalty, blocks reconnect/auth/sub/req, survives disconnect
+  #assert cxs_session_on_frame(s[..], "{\"type\":\"FatalError\",\"error\":\"protocol mismatch\"}", CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert s[0].state == CXS_STATE_FATAL && s[0].reconnect_penalized && cxs_session_last_error(s[..]) == "protocol mismatch";
+  #assert cxs_session_on_disconnected(s[..], "fatal") == CXS_OK && s[0].state == CXS_STATE_FATAL;
+  #assert cxs_session_on_connected(s[..], 3000) == CXS_ERR_FATAL;
+  #assert cxs_session_set_auth(s[..], CXS_AUTH_NONE, "") == CXS_ERR_FATAL;
+  #assert cxs_session_subscribe(s[..], "a:b", "{}", nodes[..], qid[..]) == CXS_ERR_FATAL;
+  #assert cxs_session_mutation(s[..], "a:b", "{}", nodes[..], rid[..]) == CXS_ERR_FATAL;
+  #assert cxs_session_on_frame(s[..], "{bad", CXS_MAX_FRAME_BYTES, chunk_buf[..], d[..], nodes[..], msg[..]) == CXS_ERR_BAD_JSON;
+}
+
+#test "session enforces duplicate/overflow query IDs, table bounds, queue bounds, and ring wrap-around" {
+  s: [1] CxsSession; nodes: [64] JvNode; out: [1024] u8; kind: [1] int; qid: [1] int; rid: [1] int;
+  #assert cxs_session_init(s[..], "550e8400-e29b-41d4-a716-446655440000") == CXS_OK;
+
+  // Auth validation refusals
+  #assert cxs_session_set_auth(s[..], 9, "x") == CXS_ERR_BAD_FIELD;
+  #assert cxs_session_set_auth(s[..], CXS_AUTH_NONE, "x") == CXS_ERR_BAD_FIELD;
+  #assert cxs_session_set_auth(s[..], CXS_AUTH_USER, "") == CXS_ERR_BAD_FIELD;
+  #assert cxs_session_set_auth(s[..], CXS_AUTH_ADMIN, "admin_tok") == CXS_OK;
+  #assert cxs_session_set_auth(s[..], CXS_AUTH_NONE, "") == CXS_OK;
+  long_tok: [CXS_TOKEN_MAX + 1] u8;
+  for i: 0..<long_tok.count { long_tok[i] = 'k'; }
+  #assert cxs_session_set_auth(s[..], CXS_AUTH_USER, cast(string) long_tok[0..<CXS_TOKEN_MAX]) == CXS_OK;
+  #assert cxs_session_set_auth(s[..], CXS_AUTH_USER, cast(string) long_tok[..]) == CXS_ERR_BAD_FIELD;
+
+  // Query ID range (including exact CXS_MAX_ID), duplicate ID, bad udf/args, and sub table full (CXS_MAX_SUBS = 16)
+  #assert cxs_session_subscribe_id(s[..], -1, "a:b", "{}", nodes[..]) == CXS_ERR_QUERY_ID_RANGE;
+  #assert cxs_session_subscribe_id(s[..], CXS_MAX_ID + 1, "a:b", "{}", nodes[..]) == CXS_ERR_QUERY_ID_RANGE;
+  #assert cxs_session_subscribe_id(s[..], CXS_MAX_ID, "a:b", "{}", nodes[..]) == CXS_OK;
+  #assert cxs_session_unsubscribe(s[..], CXS_MAX_ID) == CXS_OK;
+  s[0].next_query_id = 0;
+  #assert cxs_session_subscribe_id(s[..], 5, "bad", "{}", nodes[..]) == CXS_ERR_BAD_ARGS;
+  #assert cxs_session_subscribe_id(s[..], 5, "a:b", "123", nodes[..]) == CXS_ERR_BAD_ARGS;
+  #assert cxs_session_subscribe_id(s[..], 5, "a:b", "{bad", nodes[..]) == CXS_ERR_BAD_ARGS;
+  #assert cxs_session_subscribe_id(s[..], 5, "a:b", "[{\"k\":1}]", nodes[..]) == CXS_OK && s[0].next_query_id == 6;
+  #assert cxs_session_subscribe_id(s[..], 5, "a:b", "{}", nodes[..]) == CXS_ERR_DUP_QUERY_ID;
+  #assert cxs_session_subscribe_id(s[..], 2, "a:b", "{}", nodes[..]) == CXS_OK && s[0].next_query_id == 6;
+  for i: 0..<CXS_MAX_SUBS - 2 {
+    #assert cxs_session_subscribe(s[..], "a:b", "{}", nodes[..], qid[..]) == CXS_OK;
+  }
+  #assert cxs_session_subscribe(s[..], "a:b", "{}", nodes[..], qid[..]) == CXS_ERR_TABLE_FULL;
+  // Unsubscribe while disconnected frees slot without queueing
+  #assert cxs_session_unsubscribe(s[..], 5) == CXS_OK && cxs_session_sub_count(s[..]) == CXS_MAX_SUBS - 1;
+
+  // Request table full (CXS_MAX_REQS = 16) + bad args/udf + request ID overflow
+  #assert cxs_session_mutation(s[..], "bad", "{}", nodes[..], rid[..]) == CXS_ERR_BAD_ARGS;
+  #assert cxs_session_mutation(s[..], "a:b", "null", nodes[..], rid[..]) == CXS_ERR_BAD_ARGS;
+  for i: 0..<CXS_MAX_REQS {
+    #assert cxs_session_mutation(s[..], "a:b", "{}", nodes[..], rid[..]) == CXS_OK;
+  }
+  #assert cxs_session_mutation(s[..], "a:b", "{}", nodes[..], rid[..]) == CXS_ERR_TABLE_FULL;
+
+  // Bounded send queue full + ring buffer wrap-around
+  #assert cxs_session_init(s[..], "550e8400-e29b-41d4-a716-446655440000") == CXS_OK;
+  #assert cxs_session_on_connected(s[..], 10) == CXS_OK; // 1 item (Connect)
+  for i: 0..<CXS_MAX_QUEUE - 1 {
+    #assert cxs_session_set_auth(s[..], CXS_AUTH_NONE, "") == CXS_OK;
+  }
+  #assert s[0].q_len == CXS_MAX_QUEUE;
+  #assert cxs_session_set_auth(s[..], CXS_AUTH_NONE, "") == CXS_ERR_QUEUE_FULL;
+  #assert cxs_session_subscribe(s[..], "a:b", "{}", nodes[..], qid[..]) == CXS_ERR_QUEUE_FULL;
+  #assert cxs_session_mutation(s[..], "a:b", "{}", nodes[..], rid[..]) == CXS_ERR_QUEUE_FULL;
+  #assert !cxs_queue_push(s[..], CxsOutItem.{ kind = CXS_OUT_CONNECT });
+
+  // Pop 2, subscribe + fill queue again -> test unsubscribe queue full + ring wrap-around
+  _ = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  _ = cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]);
+  #assert cxs_session_subscribe(s[..], "a:b", "{}", nodes[..], qid[..]) == CXS_OK;
+  #assert cxs_session_set_auth(s[..], CXS_AUTH_NONE, "") == CXS_OK;
+  #assert s[0].q_len == CXS_MAX_QUEUE && cxs_session_unsubscribe(s[..], qid[0]) == CXS_ERR_QUEUE_FULL;
+
+  // Drain all 32 items across ring wrap-around + direct queue_push true return
+  popped := 0;
+  while cxs_session_pop_frame(s[..], out[..], nodes[..], kind[..]) > 0 { popped += 1; }
+  #assert popped == CXS_MAX_QUEUE && s[0].q_len == 0;
+  #assert cxs_queue_push(s[..], CxsOutItem.{ kind = CXS_OUT_CONNECT });
+
+  // Direct on_disconnected and on_connected reset dirty chunk/queue/version/cancelled_actions state and allow client_ts == 0
+  s[0].chunk[0].active = true; s[0].q_head = 5; s[0].q_len = 3;
+  #assert cxs_session_on_disconnected(s[..], "drop") == CXS_OK && !s[0].chunk[0].active && s[0].q_head == 0 && s[0].q_len == 0;
+
+  s[0].chunk[0].active = true; s[0].q_head = 7; s[0].q_len = 4;
+  s[0].query_set_ver = 9; s[0].identity_ver = 9; s[0].cancelled_actions = 4; s[0].auth_set = false;
+  #assert cxs_session_unsubscribe(s[..], qid[0]) == CXS_OK;
+  #assert cxs_session_on_connected(s[..], 0) == CXS_OK;
+  #assert !s[0].chunk[0].active && s[0].q_head == 0 && s[0].q_len == 1 && s[0].query_set_ver == 0 && s[0].identity_ver == 0 && s[0].cancelled_actions == 0;
+
+  // Disconnected reason exact max accepted, +1 refused; request_id exact max accepted, +1 refused; oversized args refused
+  long_r: [CXS_REASON_MAX + 1] u8;
+  for i: 0..<long_r.count { long_r[i] = 'r'; }
+  #assert cxs_session_on_disconnected(s[..], cast(string) long_r[0..<CXS_REASON_MAX]) == CXS_OK;
+  #assert cxs_session_on_disconnected(s[..], cast(string) long_r[..]) == CXS_ERR_BAD_FIELD;
+  s[0].next_request_id = CXS_MAX_ID;
+  #assert cxs_session_mutation(s[..], "a:b", "{}", nodes[..], rid[..]) == CXS_OK && rid[0] == CXS_MAX_ID;
+  #assert cxs_session_mutation(s[..], "a:b", "{}", nodes[..], rid[..]) == CXS_ERR_QUERY_ID_RANGE;
+  big_a: [CXS_ARGS_MAX + 1] u8;
+  for i: 0..<big_a.count { big_a[i] = ' '; }
+  big_a[0] = '{'; big_a[CXS_ARGS_MAX - 1] = '}';
+  #assert cxs_store_args(cast(string) big_a[0..<CXS_ARGS_MAX], out[0..<CXS_ARGS_MAX], nodes[..]) == 2;
+  big_a[CXS_ARGS_MAX - 1] = ' '; big_a[CXS_ARGS_MAX] = '}';
+  #assert cxs_store_args(cast(string) big_a[..], out[0..<CXS_ARGS_MAX], nodes[..]) == -1;
+  #assert cxs_store_args("{\"a\":1}", out[0..<3], nodes[..]) == -1;
+}

@@ -1,0 +1,279 @@
+// Real-time Convex WebSocket sync commands (`openagents sync ...`) wired to
+// coax/lib/convex-sync/ and Option A1 POST /api/auth/sync-token (#14160).
+// Supports both WorkOS Option A1 Bearer sessions and NIP-98 profile keys.
+#load "../../coax/lib/convex-sync/transport.coax";
+#load "../../coax/lib/convex-sync/sync_token.coax";
+#load "sync-rules.coax";
+
+SCLI_JSON_NODES :: 2048;
+
+sync_usage :: () {
+  print("%\n", "Real-time Convex sync (coax/lib/convex-sync/, Option A1 /api/auth/sync-token):");
+  print("%\n", "  sync token [--allow-insecure]                             fetch & inspect Option A1 sync token metadata");
+  print("%\n", "  sync status [--convex-url URL] [--sync-token JWT]         connect, authenticate, and report sync session state");
+  print("%\n", "  sync conversations [--limit N] [--timeout MS]             subscribe to conversations:list over WebSocket sync");
+  print("%\n", "  sync environments [--timeout MS]                          subscribe to environments:list over WebSocket sync");
+  print("%\n", "  sync query UDF_PATH [--args JSON] [--timeout MS]          one-shot reactive Convex query over WebSocket sync");
+  print("%\n", "  sync watch UDF_PATH [--args JSON] [--count N] [--timeout MS]  stream live Transitions with reconnect replay");
+  print("%\n", "");
+}
+
+// Fetches an Option A1 sync token via --sync-token, OPENAGENTS_SYNC_TOKEN,
+// or POST /api/auth/sync-token (WorkOS Bearer if logged in, else NIP-98 signed key).
+scli_fetch_sync_token :: (a: [] Args, r: [] Rep, profile: string, allow_insecure: bool, out_tok: [] CxsSyncToken) -> int {
+  out_tok[0] = CxsSyncToken.{};
+  env_tok: [CXS_TOKEN_MAX] u8;
+  explicit := args_value(a, "--sync-token", "");
+  if explicit == "" { explicit = proc_getenv("OPENAGENTS_SYNC_TOKEN", env_tok[..]); }
+  if explicit.count > 0 {
+    if !cxs_jwt_format_ok(explicit) {
+      return fail(r, EXIT_USAGE, "invalid --sync-token / OPENAGENTS_SYNC_TOKEN (expected compact 3-part JWT)");
+    }
+    for i: 0..<explicit.count { out_tok[0].token[i] = explicit[i]; }
+    out_tok[0].token_n = explicit.count;
+    return EXIT_OK;
+  }
+
+  orig_buf: [300] u8;
+  origin := acct_origin(a, profile, orig_buf[..]);
+  if origin == "" { return fail(r, EXIT_USAGE, api_error_text(API_E_ORIGIN)); }
+
+  out: [HTTP_BODY_MAX] u8;
+  body_text := "";
+
+  // Prefer active WorkOS Option A1 Bearer token if stored for this profile.
+  wt: [1] WosCliTokens;
+  if wos_load_tokens(profile, wt[..]) {
+    ref_code := wos_cli_ensure_fresh(origin, profile, wt[..], r);
+    if ref_code != EXIT_OK {
+      wipe(wt[0].access[..]); wipe(wt[0].refresh[..]);
+      return ref_code;
+    }
+    on: [1] int;
+    st := wos_cli_http_oa(origin, "POST", CXS_SYNC_TOKEN_PATH, cast(string) wt[0].access[0..<wt[0].access_n], "{}", out[..], on[..]);
+    wipe(wt[0].access[..]); wipe(wt[0].refresh[..]);
+    if st < 200 || st >= 300 {
+      why: [512] u8;
+      w := api_why(cast(string) out[0..<on[0]], why[..]);
+      if w.count == 0 { w = "POST /api/auth/sync-token failed"; }
+      return cli_fail_from(r, cli_exit_of(st), origin, w);
+    }
+    body_text = cast(string) out[0..<on[0]];
+  } else {
+    res := api_send_wait(a, profile, "POST", CXS_SYNC_TOKEN_PATH, "{}", "Content-Type: application/json", "", CLI_HTTP_MS, out[..]);
+    if !api_ok(res) { return api_fail(r, res, cast(string) out[0..<res.n]); }
+    body_text = cast(string) out[0..<res.n];
+  }
+
+  if !cxs_sync_token_read(body_text, cxcli_now_s(), allow_insecure, out_tok) {
+    return fail(r, EXIT_FAIL, "invalid response from POST /api/auth/sync-token");
+  }
+  return EXIT_OK;
+}
+
+scli_resolve_url :: (a: [] Args, tok: [] CxsSyncToken, allow_insecure: bool, out: [] u8) -> int {
+  env_url: [CXS_WS_URL_MAX] u8;
+  flag_url := args_value(a, "--convex-url", "");
+  eu := proc_getenv("OPENAGENTS_CONVEX_URL", env_url[..]);
+  tu := cast(string) tok[0].deployment_url[0..<tok[0].deployment_url_n];
+  return scli_pick_deployment_url(flag_url, eu, tu, allow_insecure, out);
+}
+
+scli_open_sync :: (a: [] Args, r: [] Rep, profile: string, allow_insecure: bool,
+                   tok: [] CxsSyncToken, c: [] CxsClient, nodes: [] JvNode) -> int {
+  rc := scli_fetch_sync_token(a, r, profile, allow_insecure, tok);
+  if rc != EXIT_OK { return rc; }
+  dep_buf: [CXS_WS_URL_MAX] u8;
+  dn := scli_resolve_url(a, tok, allow_insecure, dep_buf[..]);
+  if dn < 1 {
+    return fail(r, EXIT_USAGE, "missing or invalid Convex deployment URL (pass --convex-url, set OPENAGENTS_CONVEX_URL, or return deploymentUrl from /api/auth/sync-token)");
+  }
+  if !cxs_client_init(c, cast(string) dep_buf[0..<dn], allow_insecure) {
+    return fail(r, EXIT_FAIL, "could not initialize Convex sync session");
+  }
+  if tok[0].token_n > 0 {
+    ae := cxs_client_set_auth(c, CXS_AUTH_USER, cast(string) tok[0].token[0..<tok[0].token_n], nodes);
+    if ae != CXS_OK { return fail(r, EXIT_FAIL, scli_err_name(ae)); }
+  }
+  if !cxs_client_connect(c, nodes) {
+    return fail(r, EXIT_FAIL, "could not open Convex sync WebSocket");
+  }
+  return EXIT_OK;
+}
+
+scli_run_token :: (a: [] Args, r: [] Rep, profile: string, allow_insecure: bool) -> int {
+  tok: [1] CxsSyncToken;
+  rc := scli_fetch_sync_token(a, r, profile, allow_insecure, tok[..]);
+  if rc != EXIT_OK { return rc; }
+  dep_buf: [CXS_WS_URL_MAX] u8;
+  ws_buf: [CXS_WS_URL_MAX] u8;
+  dn := scli_resolve_url(a, tok[..], allow_insecure, dep_buf[..]);
+  wn := ifx dn > 0 then cxs_ws_url(cast(string) dep_buf[0..<dn], allow_insecure, ws_buf[..]) else -1;
+  rep_bool(r, "jwt_valid", cxs_jwt_format_ok(cast(string) tok[0].token[0..<tok[0].token_n]));
+  if tok[0].account_n > 0 { rep_str(r, "account", cast(string) tok[0].account[0..<tok[0].account_n]); }
+  if dn > 0 { rep_str(r, "deployment_url", cast(string) dep_buf[0..<dn]); }
+  if wn > 0 { rep_str(r, "ws_url", cast(string) ws_buf[0..<wn]); }
+  if tok[0].expires_at > 0 { rep_int(r, "expires_at", tok[0].expires_at); }
+  wipe(tok[0].token[..]);
+  return rep_done(r, EXIT_OK);
+}
+
+scli_run_status :: (a: [] Args, r: [] Rep, profile: string, allow_insecure: bool, timeout_ms: int) -> int {
+  tok: [1] CxsSyncToken;
+  c: [1] CxsClient;
+  nodes: [SCLI_JSON_NODES] JvNode;
+  rc := scli_open_sync(a, r, profile, allow_insecure, tok[..], c[..], nodes[..]);
+  if rc != EXIT_OK { wipe(tok[0].token[..]); return rc; }
+
+  // Wait briefly for initial server message (Transition/Ping/AuthError/FatalError).
+  d: [1] Jv; msg: [1] CxsServerMsg;
+  probe_ms := ifx timeout_ms < 2000 then timeout_ms else 2000;
+  ev := cxs_client_poll(c[..], probe_ms, d[..], nodes[..], msg[..]);
+  state := c[0].sess[0].state;
+  err_txt := cxs_session_last_error(c[0].sess[..]);
+
+  rep_str(r, "protocol_version", CXS_PROTO_VERSION);
+  rep_str(r, "ws_url", cxs_client_url(c[..]));
+  rep_str(r, "session_id", cxs_session_id(c[0].sess[..]));
+  rep_str(r, "state", scli_state_name(state));
+  rep_int(r, "connection_count", c[0].sess[0].connection_count);
+  if tok[0].account_n > 0 { rep_str(r, "account", cast(string) tok[0].account[0..<tok[0].account_n]); }
+  if c[0].sess[0].has_max_ts {
+    ts_buf: [CXS_TS_B64_LEN] u8;
+    _ = cxs_u64_to_b64(c[0].sess[0].max_observed_ts, ts_buf[..]);
+    rep_str(r, "max_observed_ts", cast(string) ts_buf[..]);
+  }
+  if err_txt.count > 0 { rep_str(r, "error", err_txt); }
+
+  cxs_client_close(c[..]);
+  wipe(tok[0].token[..]);
+  if ev == CXS_POLL_PROTO_ERR { return fail(r, EXIT_FAIL, scli_err_name(c[0].last_proto_err)); }
+  if state == CXS_STATE_AUTH_ERROR { return rep_done(r, EXIT_AUTH); }
+  if state == CXS_STATE_FATAL || ev == CXS_POLL_DISCONNECTED { return rep_done(r, EXIT_FAIL); }
+  return rep_done(r, EXIT_OK);
+}
+
+scli_run_query :: (a: [] Args, r: [] Rep, profile: string, allow_insecure: bool,
+                   udf_path: string, args_json: string, watch: bool, max_events: int, timeout_ms: int) -> int {
+  tok: [1] CxsSyncToken;
+  c: [1] CxsClient;
+  nodes: [SCLI_JSON_NODES] JvNode;
+  rc := scli_open_sync(a, r, profile, allow_insecure, tok[..], c[..], nodes[..]);
+  if rc != EXIT_OK { wipe(tok[0].token[..]); return rc; }
+
+  qid: [1] int;
+  se := cxs_client_subscribe(c[..], udf_path, args_json, nodes[..], qid[..]);
+  if se != CXS_OK {
+    cxs_client_close(c[..]); wipe(tok[0].token[..]);
+    return fail(r, EXIT_USAGE, scli_err_name(se));
+  }
+
+  deadline := cxsock_now_ms() + timeout_ms;
+  delivered := 0;
+  auth_refreshes := 0;
+  target := ifx watch then max_events else 1;
+  d: [1] Jv; msg: [1] CxsServerMsg;
+
+  while delivered < target && cxsock_now_ms() < deadline {
+    left := deadline - cxsock_now_ms();
+    if left <= 0 { break; }
+    wait := ifx left < 500 then left else 500;
+    ev := cxs_client_poll(c[..], wait, d[..], nodes[..], msg[..]);
+    if ev == CXS_POLL_NONE { continue; }
+    if ev == CXS_POLL_PROTO_ERR {
+      cxs_client_close(c[..]); wipe(tok[0].token[..]);
+      return fail(r, EXIT_FAIL, scli_err_name(c[0].last_proto_err));
+    }
+    if ev == CXS_POLL_DISCONNECTED {
+      if !watch || c[0].sess[0].state == CXS_STATE_FATAL {
+        wipe(tok[0].token[..]);
+        return fail(r, EXIT_FAIL, "Convex sync connection closed");
+      }
+      backoff := cxs_client_next_backoff_ms(c[..]);
+      rem := deadline - cxsock_now_ms();
+      if rem <= 0 { break; }
+      proc_sleep(ifx backoff < rem then backoff else rem);
+      _ = cxs_client_connect(c[..], nodes[..]);
+      continue;
+    }
+
+    if msg[0].kind == CXS_SRV_FATAL_ERROR {
+      err_s := cxs_session_last_error(c[0].sess[..]);
+      cxs_client_close(c[..]); wipe(tok[0].token[..]);
+      return fail(r, EXIT_FAIL, ifx err_s.count > 0 then err_s else "Convex sync fatal error");
+    }
+    if msg[0].kind == CXS_SRV_AUTH_ERROR {
+      if watch && auth_refreshes < 1 && !args_has(a, "--sync-token") {
+        auth_refreshes += 1;
+        fresh: [1] CxsSyncToken;
+        tmp_rep: [1] Rep;
+        if scli_fetch_sync_token(a, tmp_rep[..], profile, allow_insecure, fresh[..]) == EXIT_OK && fresh[0].token_n > 0 {
+          old_tok := cast(string) tok[0].token[0..<tok[0].token_n];
+          new_tok := cast(string) fresh[0].token[0..<fresh[0].token_n];
+          if new_tok != old_tok {
+            tok[0] = fresh[0];
+            _ = cxs_client_set_auth(c[..], CXS_AUTH_USER, cast(string) tok[0].token[0..<tok[0].token_n], nodes[..]);
+            continue;
+          }
+        }
+      }
+      err_s := cxs_session_last_error(c[0].sess[..]);
+      cxs_client_close(c[..]); wipe(tok[0].token[..]);
+      return fail(r, EXIT_AUTH, ifx err_s.count > 0 then err_s else "Convex sync authentication rejected");
+    }
+    if msg[0].kind != CXS_SRV_TRANSITION { continue; }
+
+    for i: 0..<msg[0].mod_count {
+      m := msg[0].mods[i];
+      if m.query_id != qid[0] { continue; }
+      if m.kind == CXS_SMOD_QUERY_FAILED {
+        ebuf: [512] u8;
+        en := jv_str(d[0], m.error_node, ebuf[..]);
+        cxs_client_close(c[..]); wipe(tok[0].token[..]);
+        return fail(r, EXIT_FAIL, ifx en > 0 then cast(string) ebuf[0..<en] else "Convex query failed");
+      }
+      if m.kind == CXS_SMOD_QUERY_UPDATED {
+        print("%\n", jv_raw(d[0], m.value_node));
+        delivered += 1;
+      }
+    }
+  }
+
+  cxs_client_close(c[..]);
+  wipe(tok[0].token[..]);
+  if delivered == 0 { return fail(r, EXIT_FAIL, "timed out waiting for Convex Transition"); }
+  return EXIT_OK;
+}
+
+sync_main :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
+  vk := scli_verb(verb);
+  if vk == SCLI_VERB_NONE {
+    return fail(r, EXIT_USAGE, "sync token|status|conversations|environments|query|watch");
+  }
+  allow_insecure := args_has(a, "--allow-insecure");
+  timeout_ms := scli_timeout_ms(args_value(a, "--timeout", ""));
+  if timeout_ms < 0 { return fail(r, EXIT_USAGE, "--timeout is 1000 to 300000 milliseconds"); }
+
+  if vk == SCLI_VERB_TOKEN { return scli_run_token(a, r, profile, allow_insecure); }
+  if vk == SCLI_VERB_STATUS { return scli_run_status(a, r, profile, allow_insecure, timeout_ms); }
+
+  if vk == SCLI_VERB_CONVERSATIONS {
+    lim := scli_limit(args_value(a, "--limit", ""));
+    if lim < 0 { return fail(r, EXIT_USAGE, "--limit is 1 to 100"); }
+    ab: [32] u8;
+    an := scli_conversations_args(lim, ab[..]);
+    return scli_run_query(a, r, profile, allow_insecure, scli_default_udf(vk), cast(string) ab[0..<an], false, 1, timeout_ms);
+  }
+  if vk == SCLI_VERB_ENVIRONMENTS {
+    return scli_run_query(a, r, profile, allow_insecure, scli_default_udf(vk), "{}", false, 1, timeout_ms);
+  }
+
+  udf := positional(a, 2);
+  if !cxs_udf_path_valid(udf) {
+    return fail(r, EXIT_USAGE, "sync query|watch requires a valid Convex UDF path (module:function)");
+  }
+  args_json := args_value(a, "--args", "{}");
+  cnt := scli_count(args_value(a, "--count", ""));
+  if cnt < 0 { return fail(r, EXIT_USAGE, "--count is 1 to 1000"); }
+  return scli_run_query(a, r, profile, allow_insecure, udf, args_json, vk == SCLI_VERB_WATCH, cnt, timeout_ms);
+}

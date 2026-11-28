@@ -1,0 +1,194 @@
+// Pure #authority Option A1 POST /api/auth/sync-token response decoder,
+// compact JWS/JWT structural check, and proactive refresh policy (#14160).
+#load "wire.coax";
+#authority;
+
+CXS_SYNC_TOKEN_PATH :: "/api/auth/sync-token";
+CXS_SYNC_TOKEN_LEEWAY_S :: 60;
+CXS_SYNC_TOKEN_MAX_TTL_S :: 86400;
+CXS_ACCOUNT_MAX :: 64;
+
+CxsSyncToken :: struct {
+  token: [CXS_TOKEN_MAX] u8; token_n: int;
+  deployment_url: [CXS_WS_URL_MAX] u8; deployment_url_n: int;
+  account: [CXS_ACCOUNT_MAX] u8; account_n: int;
+  expires_at: int;
+}
+
+cxs_jwt_char :: (c: u8) -> bool #effects(all) {
+  return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '=';
+}
+
+// Validates a 3-segment compact JWT/JWS (header.payload.signature) with non-empty base64url segments.
+cxs_jwt_format_ok :: (token: string) -> bool #effects(all) {
+  if token.count < 5 || token.count > CXS_TOKEN_MAX { return false; }
+  dots := 0;
+  in_seg := false;
+  for c: token {
+    if c == '.' {
+      if !in_seg { return false; }
+      dots += 1;
+      in_seg = false;
+    } else if cxs_jwt_char(c) {
+      in_seg = true;
+    } else {
+      return false;
+    }
+  }
+  return dots == 2 && in_seg;
+}
+
+// Picks the first present key from object node 0 among up to three wire spellings.
+cxs_first_key :: (v: Jv, k1: string, k2: string, k3: string) -> int #effects(all) {
+  n := jv_get(v, 0, k1);
+  if n != -1 { return n; }
+  n = jv_get(v, 0, k2);
+  if n != -1 { return n; }
+  return jv_get(v, 0, k3);
+}
+
+// Parses Option A1 POST /api/auth/sync-token JSON reply into CxsSyncToken.
+// Accepts camelCase (deploymentUrl, expiresAt, expiresIn, account) and snake_case aliases.
+cxs_sync_token_read :: (raw: string, now_s: int, allow_insecure: bool, out: [] CxsSyncToken) -> bool #effects(all) {
+  out[0] = CxsSyncToken.{};
+  if raw.count > 8192 { return false; }
+  d: [1] Jv; nodes: [64] JvNode;
+  if !jv_parse(d[..], raw, nodes[..]) { return false; }
+  v := d[0];
+
+  tn := jv_str(v, jv_get(v, 0, "token"), out[0].token[..]);
+  if tn == -1 || !cxs_jwt_format_ok(cast(string) out[0].token[0..<tn]) {
+    out[0] = CxsSyncToken.{};
+    return false;
+  }
+  out[0].token_n = tn;
+
+  url_node := cxs_first_key(v, "deploymentUrl", "deployment_url", "convexUrl");
+  if url_node != -1 {
+    un := jv_str(v, url_node, out[0].deployment_url[..]);
+    ws_check: [CXS_WS_URL_MAX] u8;
+    if un == -1 || cxs_ws_url(cast(string) out[0].deployment_url[0..<un], allow_insecure, ws_check[..]) == -1 {
+      out[0] = CxsSyncToken.{};
+      return false;
+    }
+    out[0].deployment_url_n = un;
+  }
+
+  acct_node := cxs_first_key(v, "account", "accountId", "account_id");
+  if acct_node != -1 {
+    an := jv_str(v, acct_node, out[0].account[..]);
+    if an < 1 {
+      out[0] = CxsSyncToken.{};
+      return false;
+    }
+    out[0].account_n = an;
+  }
+
+  exp_node := cxs_first_key(v, "expiresAt", "expires_at", "exp");
+  if exp_node != -1 {
+    exp_s := jv_int(v, exp_node, 0);
+    if exp_s <= 0 {
+      out[0] = CxsSyncToken.{};
+      return false;
+    }
+    out[0].expires_at = exp_s;
+  } else {
+    ttl_node := cxs_first_key(v, "expiresIn", "expires_in", "ttl");
+    if ttl_node != -1 {
+      ttl := jv_int(v, ttl_node, 0);
+      if ttl < 1 || ttl > CXS_SYNC_TOKEN_MAX_TTL_S {
+        out[0] = CxsSyncToken.{};
+        return false;
+      }
+      out[0].expires_at = now_s + ttl;
+    }
+  }
+  return true;
+}
+
+// Returns true when a token with known expiry is within leeway_s seconds of expiring.
+cxs_sync_token_needs_refresh :: (expires_at: int, now_s: int, leeway_s: int) -> bool #effects(all) {
+  if expires_at <= 0 { return false; }
+  lead := ifx leeway_s > 0 then leeway_s else 0; // mutant: equivalent (when leeway_s == 0, both branches yield 0)
+  return now_s + lead >= expires_at;
+}
+
+#test "JWT structural validator enforces exact 3-segment base64url boundaries" {
+  #assert cxs_jwt_format_ok("a.b.c");
+  #assert cxs_jwt_format_ok("eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhY2N0XzAxIn0.sig_123-AZ=");
+  #assert !cxs_jwt_format_ok("a.b.");
+  #assert !cxs_jwt_format_ok("aa.b.");
+  #assert !cxs_jwt_format_ok(".bb.c");
+  #assert !cxs_jwt_format_ok("aa..c");
+  #assert !cxs_jwt_format_ok("aa.bb");
+  #assert !cxs_jwt_format_ok("a.b.c.d");
+  #assert !cxs_jwt_format_ok("a.b.c ");
+  #assert !cxs_jwt_format_ok("a.b.c+d");
+  #assert !cxs_jwt_format_ok("a.b.c/d");
+
+  #assert !cxs_jwt_char('@') && cxs_jwt_char('A') && cxs_jwt_char('Z') && !cxs_jwt_char('[');
+  #assert !cxs_jwt_char('`') && cxs_jwt_char('a') && cxs_jwt_char('z') && !cxs_jwt_char('{');
+  #assert !cxs_jwt_char('/') && cxs_jwt_char('0') && cxs_jwt_char('9') && !cxs_jwt_char(':');
+  #assert cxs_jwt_char('-') && cxs_jwt_char('_') && cxs_jwt_char('=');
+
+  big: [CXS_TOKEN_MAX + 1] u8;
+  for i: 0..<big.count { big[i] = 'a'; }
+  big[1] = '.'; big[3] = '.';
+  #assert cxs_jwt_format_ok(cast(string) big[0..<CXS_TOKEN_MAX]);
+  #assert !cxs_jwt_format_ok(cast(string) big[..]);
+}
+
+#test "Option A1 sync-token decoder parses camelCase/snake_case replies and refuses invalid payloads" {
+  st: [1] CxsSyncToken;
+
+  j1 := "{\"token\":\"eyJ.eyJ.sig\",\"deploymentUrl\":\"https://convex-staging.openagents.com\",\"account\":\"acct_01J\",\"expiresAt\":1795875000}";
+  #assert cxs_sync_token_read(j1, 1795874000, false, st[..]);
+  #assert cast(string) st[0].token[0..<st[0].token_n] == "eyJ.eyJ.sig";
+  #assert cast(string) st[0].deployment_url[0..<st[0].deployment_url_n] == "https://convex-staging.openagents.com";
+  #assert cast(string) st[0].account[0..<st[0].account_n] == "acct_01J";
+  #assert st[0].expires_at == 1795875000;
+
+  j2 := "{\"token\":\"a.b.c\",\"deployment_url\":\"http://127.0.0.1:3210\",\"account_id\":\"acct_2\",\"expires_in\":600}";
+  #assert cxs_sync_token_read(j2, 1000, false, st[..]);
+  #assert cast(string) st[0].deployment_url[0..<st[0].deployment_url_n] == "http://127.0.0.1:3210";
+  #assert cast(string) st[0].account[0..<st[0].account_n] == "acct_2";
+  #assert st[0].expires_at == 1600;
+
+  #assert cxs_sync_token_read("{\"token\":\"a.b.c\",\"convexUrl\":\"https://a.test\",\"accountId\":\"x\",\"exp\":1}", 0, false, st[..]) && st[0].expires_at == 1;
+  #assert cxs_sync_token_read("{\"token\":\"a.b.c\",\"ttl\":1}", 100, false, st[..]) && st[0].expires_at == 101;
+  #assert cxs_sync_token_read("{\"token\":\"a.b.c\",\"ttl\":86400}", 100, false, st[..]) && st[0].expires_at == 86500;
+  #assert cxs_sync_token_read("{\"token\":\"a.b.c\"}", 100, false, st[..]) && st[0].deployment_url_n == 0 && st[0].account_n == 0 && st[0].expires_at == 0;
+
+  // Refusals wipe any partially written token bytes cleanly
+  #assert !cxs_sync_token_read("[]", 100, false, st[..]) && st[0].token_n == 0;
+  #assert !cxs_sync_token_read("{bad", 100, false, st[..]);
+  #assert !cxs_sync_token_read("{\"token\":\"bad\"}", 100, false, st[..]) && st[0].token_n == 0 && st[0].token[0] == 0;
+  #assert !cxs_sync_token_read("{\"token\":123}", 100, false, st[..]) && st[0].token_n == 0;
+  #assert !cxs_sync_token_read("{\"token\":\"a.b.c\",\"deploymentUrl\":123}", 100, false, st[..]) && st[0].token_n == 0;
+  #assert !cxs_sync_token_read("{\"token\":\"a.b.c\",\"deploymentUrl\":\"http://evil.example\"}", 100, false, st[..]) && st[0].token_n == 0;
+  #assert cxs_sync_token_read("{\"token\":\"a.b.c\",\"deploymentUrl\":\"http://evil.example\"}", 100, true, st[..]);
+  #assert !cxs_sync_token_read("{\"token\":\"a.b.c\",\"deploymentUrl\":\"\"}", 100, false, st[..]) && st[0].token_n == 0;
+  #assert !cxs_sync_token_read("{\"token\":\"a.b.c\",\"account\":\"\"}", 100, false, st[..]) && st[0].token_n == 0;
+  #assert !cxs_sync_token_read("{\"token\":\"a.b.c\",\"expiresAt\":0}", 100, false, st[..]) && st[0].token_n == 0;
+  #assert !cxs_sync_token_read("{\"token\":\"a.b.c\",\"expiresAt\":\"bad\"}", 100, false, st[..]) && st[0].token_n == 0;
+  #assert !cxs_sync_token_read("{\"token\":\"a.b.c\",\"expiresIn\":0}", 100, false, st[..]) && st[0].token_n == 0;
+  #assert !cxs_sync_token_read("{\"token\":\"a.b.c\",\"expiresIn\":\"bad\"}", 100, false, st[..]) && st[0].token_n == 0;
+  #assert !cxs_sync_token_read("{\"token\":\"a.b.c\",\"expiresIn\":86401}", 100, false, st[..]) && st[0].token_n == 0;
+
+  big_j: [8193] u8;
+  for i: 0..<big_j.count { big_j[i] = ' '; }
+  core := "{\"token\":\"a.b.c\"}";
+  for i: 0..<core.count { big_j[i] = core[i]; }
+  #assert cxs_sync_token_read(cast(string) big_j[0..<8192], 100, false, st[..]);
+  #assert !cxs_sync_token_read(cast(string) big_j[..], 100, false, st[..]);
+
+  #assert !cxs_sync_token_needs_refresh(0, 1000, 60);
+  #assert !cxs_sync_token_needs_refresh(-1, 1000, 60);
+  #assert cxs_sync_token_needs_refresh(1, 1, 0);
+  #assert !cxs_sync_token_needs_refresh(1061, 1000, 60);
+  #assert cxs_sync_token_needs_refresh(1060, 1000, 60);
+  #assert cxs_sync_token_needs_refresh(1001, 1000, 1);
+  #assert !cxs_sync_token_needs_refresh(1001, 1000, -5);
+  #assert cxs_sync_token_needs_refresh(1000, 1000, -5);
+  #assert cxs_sync_token_needs_refresh(1000, 1000, 0);
+}

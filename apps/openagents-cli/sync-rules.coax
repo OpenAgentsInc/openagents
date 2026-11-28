@@ -1,0 +1,191 @@
+// Pure #authority argument, URL resolution, and status/error rules for `openagents sync` (#14160).
+#load "../../coax/lib/convex-sync/session.coax";
+#load "../../coax/lib/convex-sync/sync_token.coax";
+#authority;
+
+SCLI_VERB_NONE :: 0;
+SCLI_VERB_STATUS :: 1;
+SCLI_VERB_TOKEN :: 2;
+SCLI_VERB_CONVERSATIONS :: 3;
+SCLI_VERB_ENVIRONMENTS :: 4;
+SCLI_VERB_QUERY :: 5;
+SCLI_VERB_WATCH :: 6;
+
+SCLI_TIMEOUT_DEFAULT_MS :: 10000;
+SCLI_TIMEOUT_MIN_MS :: 1000;
+SCLI_TIMEOUT_MAX_MS :: 300000;
+SCLI_LIMIT_DEFAULT :: 20;
+SCLI_LIMIT_MAX :: 100;
+SCLI_COUNT_DEFAULT :: 10;
+SCLI_COUNT_MAX :: 1000;
+
+scli_verb :: (verb: string) -> int #effects(all) {
+  if verb == "status" { return SCLI_VERB_STATUS; }
+  if verb == "token" { return SCLI_VERB_TOKEN; }
+  if verb == "conversations" { return SCLI_VERB_CONVERSATIONS; }
+  if verb == "environments" { return SCLI_VERB_ENVIRONMENTS; }
+  if verb == "query" { return SCLI_VERB_QUERY; }
+  if verb == "watch" { return SCLI_VERB_WATCH; }
+  return SCLI_VERB_NONE;
+}
+
+scli_default_udf :: (verb: int) -> string #effects(all) {
+  if verb == SCLI_VERB_CONVERSATIONS { return "conversations:list"; }
+  if verb == SCLI_VERB_ENVIRONMENTS { return "environments:list"; }
+  return "";
+}
+
+scli_bounded_int :: (text: string, fallback: int, lo: int, hi: int) -> int #effects(all) {
+  if text.count == 0 { return fallback; }
+  if text.count > 9 { return -1; }
+  v := 0;
+  for c: text {
+    if c < '0' || c > '9' { return -1; }
+    v = v * 10 + cast(int) (c - '0');
+  }
+  if v < lo || v > hi { return -1; }
+  return v;
+}
+
+scli_timeout_ms :: (text: string) -> int #effects(all) {
+  return scli_bounded_int(text, SCLI_TIMEOUT_DEFAULT_MS, SCLI_TIMEOUT_MIN_MS, SCLI_TIMEOUT_MAX_MS);
+}
+
+scli_limit :: (text: string) -> int #effects(all) {
+  return scli_bounded_int(text, SCLI_LIMIT_DEFAULT, 1, SCLI_LIMIT_MAX);
+}
+
+scli_count :: (text: string) -> int #effects(all) {
+  return scli_bounded_int(text, SCLI_COUNT_DEFAULT, 1, SCLI_COUNT_MAX);
+}
+
+// Resolves Convex deployment URL with explicit precedence:
+//   --convex-url > OPENAGENTS_CONVEX_URL > Option A1 /api/auth/sync-token deploymentUrl
+// Validates it as a legal Convex WebSocket sync URL and copies the chosen deployment URL into out.
+scli_pick_deployment_url :: (flag_url: string, env_url: string, token_url: string,
+                             allow_insecure: bool, out: [] u8) -> int #effects(all) {
+  chosen := ifx flag_url.count > 0 then flag_url else ifx env_url.count > 0 then env_url else token_url;
+  ws_check: [CXS_WS_URL_MAX] u8;
+  if cxs_ws_url(chosen, allow_insecure, ws_check[..]) == -1 { return -1; }
+  return cxs_copy_bytes(out, 0, chosen);
+}
+
+scli_conversations_args :: (limit: int, out: [] u8) -> int #effects(all) {
+  if limit < 1 || limit > SCLI_LIMIT_MAX { return -1; }
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "limit"); jo_int(o[..], limit);
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+scli_state_name :: (state: int) -> string #effects(all) {
+  if state == CXS_STATE_DISCONNECTED { return "disconnected"; }
+  if state == CXS_STATE_CONNECTED { return "connected"; }
+  if state == CXS_STATE_AUTH_ERROR { return "auth_error"; }
+  if state == CXS_STATE_FATAL { return "fatal"; }
+  return "unknown";
+}
+
+scli_err_name :: (err: int) -> string #effects(all) {
+  if err == CXS_OK { return "ok"; }
+  if err == CXS_ERR_FRAME_TOO_BIG { return "frame_too_big"; }
+  if err == CXS_ERR_BAD_JSON { return "bad_json"; }
+  if err == CXS_ERR_BAD_TYPE { return "bad_type"; }
+  if err == CXS_ERR_BAD_FIELD { return "bad_field"; }
+  if err == CXS_ERR_BAD_TS { return "bad_timestamp"; }
+  if err == CXS_ERR_BAD_CHUNK_SEQ { return "bad_chunk_sequence"; }
+  if err == CXS_ERR_CHUNK_OVERFLOW { return "chunk_overflow"; }
+  if err == CXS_ERR_DUP_QUERY_ID { return "duplicate_query_id"; }
+  if err == CXS_ERR_TABLE_FULL { return "table_full"; }
+  if err == CXS_ERR_QUEUE_FULL { return "queue_full"; }
+  if err == CXS_ERR_BAD_ARGS { return "bad_args"; }
+  if err == CXS_ERR_OUT_OF_SPACE { return "out_of_space"; }
+  if err == CXS_ERR_NOT_FOUND { return "not_found"; }
+  if err == CXS_ERR_FATAL { return "fatal"; }
+  if err == CXS_ERR_QUERY_ID_RANGE { return "query_id_range"; }
+  return "unknown";
+}
+
+#test "sync CLI verb dispatch and bounded numeric options enforce exact limits" {
+  #assert scli_verb("status") == SCLI_VERB_STATUS;
+  #assert scli_verb("token") == SCLI_VERB_TOKEN;
+  #assert scli_verb("conversations") == SCLI_VERB_CONVERSATIONS;
+  #assert scli_verb("environments") == SCLI_VERB_ENVIRONMENTS;
+  #assert scli_verb("query") == SCLI_VERB_QUERY;
+  #assert scli_verb("watch") == SCLI_VERB_WATCH;
+  #assert scli_verb("") == SCLI_VERB_NONE && scli_verb("other") == SCLI_VERB_NONE;
+
+  #assert scli_default_udf(SCLI_VERB_CONVERSATIONS) == "conversations:list";
+  #assert scli_default_udf(SCLI_VERB_ENVIRONMENTS) == "environments:list";
+  #assert scli_default_udf(SCLI_VERB_STATUS) == "";
+
+  #assert scli_timeout_ms("") == 10000;
+  #assert scli_timeout_ms("1000") == 1000 && scli_timeout_ms("300000") == 300000;
+  #assert scli_timeout_ms("999") == -1 && scli_timeout_ms("300001") == -1 && scli_timeout_ms("abc") == -1 && scli_timeout_ms("-1") == -1;
+  #assert scli_timeout_ms("1000000000") == -1;
+  #assert scli_bounded_int("999999999", 0, 1, 999999999) == 999999999;
+  #assert scli_bounded_int("1000000000", 0, 1, 2000000000) == -1;
+  #assert scli_bounded_int("0/", 0, 0, 10) == -1 && scli_bounded_int("0:", 0, 0, 10) == -1;
+
+  #assert scli_limit("") == 20 && scli_limit("1") == 1 && scli_limit("100") == 100;
+  #assert scli_limit("0") == -1 && scli_limit("101") == -1;
+
+  #assert scli_count("") == 10 && scli_count("1") == 1 && scli_count("1000") == 1000;
+  #assert scli_count("0") == -1 && scli_count("1001") == -1;
+}
+
+#test "sync CLI deployment URL precedence, args builder, and state/error names" {
+  out: [512] u8;
+  // Flag overrides env and token URLs
+  n := scli_pick_deployment_url("https://a.test", "https://b.test", "https://c.test", false, out[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "https://a.test";
+  // Env overrides token URL when flag absent
+  n = scli_pick_deployment_url("", "https://b.test", "https://c.test", false, out[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "https://b.test";
+  // Token URL used when flag and env absent
+  n = scli_pick_deployment_url("", "", "https://c.test", false, out[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "https://c.test";
+  // Explicit 1-char bad flag or env URL must be refused rather than silently falling back
+  #assert scli_pick_deployment_url("x", "https://b.test", "https://c.test", false, out[..]) == -1;
+  #assert scli_pick_deployment_url("", "x", "https://c.test", false, out[..]) == -1;
+  // Invalid / insecure / empty rejected; insecure allowed only when allow_insecure
+  #assert scli_pick_deployment_url("", "", "", false, out[..]) == -1;
+  #assert scli_pick_deployment_url("http://evil.test", "", "", false, out[..]) == -1;
+  n = scli_pick_deployment_url("http://evil.test", "", "", true, out[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "http://evil.test";
+  #assert scli_pick_deployment_url("https://a.test", "", "", false, out[0..<4]) == -1;
+
+  // Conversations args JSON builder
+  ab: [32] u8;
+  n = scli_conversations_args(20, ab[..]);
+  #assert n > 0 && cast(string) ab[0..<n] == "{\"limit\":20}";
+  #assert scli_conversations_args(1, ab[..]) > 0 && scli_conversations_args(100, ab[..]) > 0;
+  #assert scli_conversations_args(0, ab[..]) == -1 && scli_conversations_args(101, ab[..]) == -1;
+  #assert scli_conversations_args(20, ab[0..<4]) == -1;
+
+  // State and error labels
+  #assert scli_state_name(CXS_STATE_DISCONNECTED) == "disconnected";
+  #assert scli_state_name(CXS_STATE_CONNECTED) == "connected";
+  #assert scli_state_name(CXS_STATE_AUTH_ERROR) == "auth_error";
+  #assert scli_state_name(CXS_STATE_FATAL) == "fatal";
+  #assert scli_state_name(99) == "unknown";
+
+  #assert scli_err_name(CXS_OK) == "ok";
+  #assert scli_err_name(CXS_ERR_FRAME_TOO_BIG) == "frame_too_big";
+  #assert scli_err_name(CXS_ERR_BAD_JSON) == "bad_json";
+  #assert scli_err_name(CXS_ERR_BAD_TYPE) == "bad_type";
+  #assert scli_err_name(CXS_ERR_BAD_FIELD) == "bad_field";
+  #assert scli_err_name(CXS_ERR_BAD_TS) == "bad_timestamp";
+  #assert scli_err_name(CXS_ERR_BAD_CHUNK_SEQ) == "bad_chunk_sequence";
+  #assert scli_err_name(CXS_ERR_CHUNK_OVERFLOW) == "chunk_overflow";
+  #assert scli_err_name(CXS_ERR_DUP_QUERY_ID) == "duplicate_query_id";
+  #assert scli_err_name(CXS_ERR_TABLE_FULL) == "table_full";
+  #assert scli_err_name(CXS_ERR_QUEUE_FULL) == "queue_full";
+  #assert scli_err_name(CXS_ERR_BAD_ARGS) == "bad_args";
+  #assert scli_err_name(CXS_ERR_OUT_OF_SPACE) == "out_of_space";
+  #assert scli_err_name(CXS_ERR_NOT_FOUND) == "not_found";
+  #assert scli_err_name(CXS_ERR_FATAL) == "fatal";
+  #assert scli_err_name(CXS_ERR_QUERY_ID_RANGE) == "query_id_range";
+  #assert scli_err_name(99) == "unknown";
+}

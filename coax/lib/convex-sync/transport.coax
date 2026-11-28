@@ -1,0 +1,161 @@
+// Cross-platform Coax TLS/WebSocket transport adapter for Convex Sync v1 (#14160).
+// Wires the pure #authority CxsSession state machine onto coax/lib/net/relay_conn.coax
+// (macOS Network.framework / Linux & Windows OpenSSL via socket-native.c + tls-native.c).
+// Decides nothing itself: every frame codec, chunk reassembly, reconnect replay, and
+// backoff decision comes from the #authority modules in this directory.
+#load "../net/relay_conn.coax";
+#load "session.coax";
+
+CXS_POLL_NONE :: 0;
+CXS_POLL_MSG :: 1;
+CXS_POLL_DISCONNECTED :: 2;
+CXS_POLL_PROTO_ERR :: 3;
+
+CxsClient :: struct {
+  ws_url: [CXS_WS_URL_MAX] u8; ws_url_n: int;
+  conn: [1] RelayConn;
+  sess: [1] CxsSession;
+  chunk_buf: [CXS_MAX_FRAME_BYTES] u8;
+  out_buf: [CXS_MAX_FRAME_BYTES] u8;
+  open: bool;
+  reconnect_attempt: int;
+  last_proto_err: int;
+}
+
+cxs_client_url :: (c: [] CxsClient) -> string {
+  return cast(string) c[0].ws_url[0..<c[0].ws_url_n];
+}
+
+cxs_client_next_backoff_ms :: (c: [] CxsClient) -> int {
+  return cxs_backoff_ms(c[0].reconnect_attempt, c[0].sess[0].reconnect_penalized);
+}
+
+// Initializes a Convex sync client with a fresh OS-entropy RFC 4122 UUIDv4 sessionId
+// and normalized wss:// (or loopback ws://) /api/1.45.0/sync WebSocket URL.
+cxs_client_init :: (c: [] CxsClient, deployment_url: string, allow_insecure: bool) -> bool {
+  c[0].open = false;
+  c[0].reconnect_attempt = 0;
+  c[0].last_proto_err = CXS_OK;
+  un := cxs_ws_url(deployment_url, allow_insecure, c[0].ws_url[..]);
+  if un < 1 { return false; }
+  c[0].ws_url_n = un;
+  seed: [16] u8;
+  sid_buf: [CXS_UUID_LEN] u8;
+  if cxrand_draw(seed[..], 16) != 0 { return false; }
+  if cxs_uuid_v4_format(seed[..], sid_buf[..]) != CXS_UUID_LEN { return false; }
+  return cxs_session_init(c[0].sess[..], cast(string) sid_buf[..]) == CXS_OK;
+}
+
+// Flushes every queued client frame through the open WebSocket.
+cxs_client_flush :: (c: [] CxsClient, nodes: [] JvNode) -> bool {
+  kind: [1] int;
+  while c[0].open && c[0].sess[0].q_len > 0 {
+    n := cxs_session_pop_frame(c[0].sess[..], c[0].out_buf[..], nodes, kind[..]);
+    if n < 0 {
+      relay_conn_drop(c[0].conn[..]);
+      _ = cxs_session_on_disconnected(c[0].sess[..], "encode_overflow");
+      c[0].open = false;
+      return false;
+    }
+    if n == 0 { break; }
+    if !relay_conn_send(c[0].conn[..], cast(string) c[0].out_buf[0..<n]) {
+      relay_conn_drop(c[0].conn[..]);
+      _ = cxs_session_on_disconnected(c[0].sess[..], "send_failed");
+      c[0].open = false;
+      c[0].reconnect_attempt += 1;
+      return false;
+    }
+  }
+  return c[0].open;
+}
+
+// Opens (or reconnects) the TLS/WebSocket connection and flushes Connect, Authenticate,
+// full ModifyQuerySet re-declaration, and replayed in-flight Mutations.
+cxs_client_connect :: (c: [] CxsClient, nodes: [] JvNode) -> bool {
+  if c[0].sess[0].state == CXS_STATE_FATAL { return false; }
+  if c[0].open {
+    relay_conn_drop(c[0].conn[..]);
+    _ = cxs_session_on_disconnected(c[0].sess[..], "reconnecting");
+    c[0].open = false;
+  }
+  if !relay_conn_open(c[0].conn[..], cxs_client_url(c)) {
+    c[0].reconnect_attempt += 1;
+    return false;
+  }
+  now_ms := cxsock_now_ms();
+  if now_ms < 0 { now_ms = 0; }
+  if cxs_session_on_connected(c[0].sess[..], now_ms) != CXS_OK {
+    relay_conn_drop(c[0].conn[..]);
+    c[0].reconnect_attempt += 1;
+    return false;
+  }
+  c[0].open = true;
+  return cxs_client_flush(c, nodes);
+}
+
+cxs_client_set_auth :: (c: [] CxsClient, token_type: int, token: string, nodes: [] JvNode) -> int {
+  e := cxs_session_set_auth(c[0].sess[..], token_type, token);
+  if e == CXS_OK && c[0].open { _ = cxs_client_flush(c, nodes); }
+  return e;
+}
+
+cxs_client_subscribe :: (c: [] CxsClient, udf_path: string, args_json: string,
+                         nodes: [] JvNode, out_query_id: [] int) -> int {
+  e := cxs_session_subscribe(c[0].sess[..], udf_path, args_json, nodes, out_query_id);
+  if e == CXS_OK && c[0].open { _ = cxs_client_flush(c, nodes); }
+  return e;
+}
+
+cxs_client_unsubscribe :: (c: [] CxsClient, query_id: int, nodes: [] JvNode) -> int {
+  e := cxs_session_unsubscribe(c[0].sess[..], query_id);
+  if e == CXS_OK && c[0].open { _ = cxs_client_flush(c, nodes); }
+  return e;
+}
+
+cxs_client_mutation :: (c: [] CxsClient, udf_path: string, args_json: string,
+                        nodes: [] JvNode, out_req_id: [] int) -> int {
+  e := cxs_session_mutation(c[0].sess[..], udf_path, args_json, nodes, out_req_id);
+  if e == CXS_OK && c[0].open { _ = cxs_client_flush(c, nodes); }
+  return e;
+}
+
+cxs_client_action :: (c: [] CxsClient, udf_path: string, args_json: string,
+                      nodes: [] JvNode, out_req_id: [] int) -> int {
+  e := cxs_session_action(c[0].sess[..], udf_path, args_json, nodes, out_req_id);
+  if e == CXS_OK && c[0].open { _ = cxs_client_flush(c, nodes); }
+  return e;
+}
+
+// Polls for one incoming server message (waiting at most timeout_ms).
+// Returns CXS_POLL_MSG (with out_msg[0] populated referencing d[0]),
+// CXS_POLL_NONE, CXS_POLL_DISCONNECTED, or CXS_POLL_PROTO_ERR.
+cxs_client_poll :: (c: [] CxsClient, timeout_ms: int, d: [] Jv, nodes: [] JvNode, out_msg: [] CxsServerMsg) -> int {
+  if !c[0].open { return CXS_POLL_DISCONNECTED; }
+  if !cxs_client_flush(c, nodes) { return CXS_POLL_DISCONNECTED; }
+  ev := relay_conn_poll(c[0].conn[..], timeout_ms);
+  if ev == RC_NONE { return CXS_POLL_NONE; }
+  if ev != RC_TEXT {
+    relay_conn_drop(c[0].conn[..]);
+    reason := ifx ev == RC_CLOSED then "peer_closed" else "transport_error";
+    _ = cxs_session_on_disconnected(c[0].sess[..], reason);
+    c[0].open = false;
+    c[0].reconnect_attempt += 1;
+    return CXS_POLL_DISCONNECTED;
+  }
+  text := cast(string) c[0].conn[0].text[0..<c[0].conn[0].text_n];
+  e := cxs_session_on_frame(c[0].sess[..], text, CXS_MAX_FRAME_BYTES, c[0].chunk_buf[..], d, nodes, out_msg);
+  if e != CXS_OK {
+    c[0].last_proto_err = e;
+    return CXS_POLL_PROTO_ERR;
+  }
+  if out_msg[0].kind == CXS_SRV_TRANSITION { c[0].reconnect_attempt = 0; }
+  return CXS_POLL_MSG;
+}
+
+cxs_client_close :: (c: [] CxsClient) {
+  if c[0].open {
+    _ = relay_conn_close(c[0].conn[..], WS_CLOSE_NORMAL);
+    _ = cxs_session_on_disconnected(c[0].sess[..], "client_closed");
+    c[0].open = false;
+  }
+}

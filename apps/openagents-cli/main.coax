@@ -36,6 +36,7 @@
 #load "projects.coax";
 #load "environments.coax";
 #load "chat.coax";
+#load "sync.coax";
 #load "tasks.coax";
 #load "realm.coax";
 #load "realm-play.coax";
@@ -89,6 +90,7 @@ usage :: () {
   projects_usage();
   environments_usage();
   chat_usage();
+  sync_usage();
   tasks_usage();
   account_usage();
   referral_usage();
@@ -168,6 +170,7 @@ cli_dispatch :: (a: [] Args, r: [] Rep, profile: string, domain: string, verb: s
   if domain == "projects" { return projects_main(a, r, profile, verb); }
   if domain == "environments" { return environments_main(a, r, profile, verb); }
   if domain == "chat" { return chat_main(a,r,profile,verb); }
+  if domain == "sync" { return sync_main(a, r, profile, verb); }
   if domain == "tasks" { return tasks_main(a,r,profile,verb); }
   if domain == "realm" { return realm_main(a, r, profile, verb); }
   if domain == "admin" { return admin_main(a, r, profile, verb); }

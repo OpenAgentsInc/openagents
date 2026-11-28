@@ -1,0 +1,689 @@
+// Pure #authority Convex Sync Protocol v1 wire encoder and decoder (#14160).
+// Covers all Client -> Server frames (Connect, Authenticate, ModifyQuerySet,
+// Mutation, Action) and all Server -> Client frames (Transition,
+// TransitionChunk, MutationResponse, ActionResponse, AuthError, FatalError,
+// Ping) matching convex-js/src/browser/sync/protocol.ts and convex-backend.
+#load "../json/json.coax";
+#load "ts.coax";
+#authority;
+
+CXS_MAX_FRAME_BYTES :: 65536;
+CXS_UDF_MAX :: 128;
+CXS_ARGS_MAX :: 1024;
+CXS_JOURNAL_MAX :: 256;
+CXS_TOKEN_MAX :: 2048;
+CXS_REASON_MAX :: 128;
+CXS_ERR_MAX :: 256;
+CXS_TRANSITION_ID_MAX :: 64;
+CXS_MAX_MODS :: 32;
+
+// Authenticate token types.
+CXS_AUTH_NONE :: 0;
+CXS_AUTH_USER :: 1;
+CXS_AUTH_ADMIN :: 2;
+
+// Client -> Server ModifyQuerySet modification kinds.
+CXS_QMOD_ADD :: 1;
+CXS_QMOD_REMOVE :: 2;
+
+// Server -> Client frame kinds.
+CXS_SRV_INVALID :: 0;
+CXS_SRV_TRANSITION :: 1;
+CXS_SRV_TRANSITION_CHUNK :: 2;
+CXS_SRV_MUTATION_RESPONSE :: 3;
+CXS_SRV_ACTION_RESPONSE :: 4;
+CXS_SRV_AUTH_ERROR :: 5;
+CXS_SRV_FATAL_ERROR :: 6;
+CXS_SRV_PING :: 7;
+
+// Server -> Client Transition state modification kinds.
+CXS_SMOD_NONE :: 0;
+CXS_SMOD_QUERY_UPDATED :: 1;
+CXS_SMOD_QUERY_REMOVED :: 2;
+CXS_SMOD_QUERY_FAILED :: 3;
+
+// Protocol / codec error codes.
+CXS_OK :: 0;
+CXS_ERR_FRAME_TOO_BIG :: 1;
+CXS_ERR_BAD_JSON :: 2;
+CXS_ERR_BAD_TYPE :: 3;
+CXS_ERR_BAD_FIELD :: 4;
+CXS_ERR_BAD_TS :: 5;
+CXS_ERR_BAD_CHUNK_SEQ :: 6;
+CXS_ERR_CHUNK_OVERFLOW :: 7;
+CXS_ERR_DUP_QUERY_ID :: 8;
+CXS_ERR_TABLE_FULL :: 9;
+CXS_ERR_QUEUE_FULL :: 10;
+CXS_ERR_BAD_ARGS :: 11;
+CXS_ERR_OUT_OF_SPACE :: 12;
+CXS_ERR_NOT_FOUND :: 13;
+CXS_ERR_FATAL :: 14;
+CXS_ERR_QUERY_ID_RANGE :: 15;
+
+CxsQueryMod :: struct {
+  kind: int;
+  query_id: int;
+  udf_path: string;
+  args_json: string;
+  has_journal: bool;
+  journal: string;
+}
+
+CxsStateVersion :: struct {
+  query_set: int;
+  identity: int;
+  ts: u64;
+}
+
+CxsStateMod :: struct {
+  kind: int;
+  query_id: int;
+  value_node: int = -1;
+  error_node: int = -1;
+  error_data_node: int = -1;
+  journal_node: int = -1;
+}
+
+CxsServerMsg :: struct {
+  kind: int;
+  start_version: CxsStateVersion;
+  end_version: CxsStateVersion;
+  mod_count: int;
+  mods: [CXS_MAX_MODS] CxsStateMod;
+  part_number: int;
+  total_parts: int;
+  chunk_node: int = -1;
+  transition_id_node: int = -1;
+  chunk_complete: bool;
+  request_id: int;
+  success: bool;
+  has_ts: bool;
+  ts: u64;
+  result_node: int = -1;
+  error_node: int = -1;
+  error_data_node: int = -1;
+  base_version: int;
+  auth_update_attempted: bool;
+  duplicate: bool;
+}
+
+// Validates a Convex UDF path ("module:function"), 3..CXS_UDF_MAX printable ASCII bytes,
+// exactly one ':' separating non-empty module and function names.
+cxs_udf_path_valid :: (path: string) -> bool #effects(all) {
+  if path.count < 3 || path.count > CXS_UDF_MAX { return false; }
+  colon := -1;
+  for i: 0..<path.count {
+    c := path[i];
+    if c <= 32 || c == 127 || c == '"' || c == '\\' { return false; }
+    if c == ':' {
+      if colon != -1 { return false; }
+      colon = i;
+    }
+  }
+  return colon >= 1 && colon < path.count - 1;
+}
+
+// Writes normalized Convex args array into Jo:
+//   ""      -> [{}]
+//   "{...}" -> [{...}]
+//   "[...]" -> [...]
+// Refuses oversized, malformed, or non-object/non-array JSON.
+cxs_write_args_array :: (o: [] Jo, args_json: string, nodes: [] JvNode) -> bool #effects(all) {
+  if args_json.count == 0 {
+    jo_arr(o); jo_obj(o); jo_end(o); jo_end(o);
+    return !o[0].bad;
+  }
+  if args_json.count > CXS_ARGS_MAX { return false; }
+  d: [1] Jv;
+  if !jv_parse(d[..], args_json, nodes) { return false; }
+  k := jv_kind(d[0], 0);
+  if k == JV_OBJECT {
+    jo_arr(o); jv_write(d[0], 0, o); jo_end(o);
+    return !o[0].bad;
+  }
+  if k == JV_ARRAY {
+    jv_write(d[0], 0, o);
+    return !o[0].bad;
+  }
+  return false;
+}
+
+// ---- Client -> Server encoders ---------------------------------------------
+
+cxs_encode_connect :: (session_id: string, conn_count: int, last_close_reason: string,
+                       has_max_ts: bool, max_ts: u64, client_ts: int, out: [] u8) -> int #effects(all) {
+  if !cxs_uuid_valid(session_id) || conn_count < 0 || client_ts < 0 || last_close_reason.count > CXS_REASON_MAX { return -1; }
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "type"); jo_str(o[..], "Connect");
+  jo_key(o[..], "sessionId"); jo_str(o[..], session_id);
+  jo_key(o[..], "connectionCount"); jo_int(o[..], conn_count);
+  jo_key(o[..], "lastCloseReason");
+  if last_close_reason.count > 0 { jo_str(o[..], last_close_reason); } else { jo_null(o[..]); }
+  if has_max_ts {
+    ts_buf: [CXS_TS_B64_LEN] u8;
+    _ = cxs_u64_to_b64(max_ts, ts_buf[..]);
+    jo_key(o[..], "maxObservedTimestamp"); jo_str(o[..], cast(string) ts_buf[..]);
+  }
+  jo_key(o[..], "clientTs"); jo_int(o[..], client_ts);
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+cxs_encode_authenticate :: (token_type: int, value: string, base_version: int, out: [] u8) -> int #effects(all) {
+  if base_version < 0 { return -1; }
+  if token_type != CXS_AUTH_NONE && token_type != CXS_AUTH_USER && token_type != CXS_AUTH_ADMIN { return -1; }
+  if token_type == CXS_AUTH_NONE {
+    if value.count != 0 { return -1; }
+  } else {
+    if value.count == 0 || value.count > CXS_TOKEN_MAX { return -1; }
+  }
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "type"); jo_str(o[..], "Authenticate");
+  jo_key(o[..], "tokenType");
+  if token_type == CXS_AUTH_USER { jo_str(o[..], "User"); }
+  else if token_type == CXS_AUTH_ADMIN { jo_str(o[..], "Admin"); }
+  else { jo_str(o[..], "None"); }
+  if token_type != CXS_AUTH_NONE {
+    jo_key(o[..], "value"); jo_str(o[..], value);
+  }
+  jo_key(o[..], "baseVersion"); jo_int(o[..], base_version);
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+cxs_encode_modify_query_set :: (base_version: int, new_version: int, mods: [] const CxsQueryMod,
+                                out: [] u8, nodes: [] JvNode) -> int #effects(all) {
+  if base_version < 0 || new_version <= base_version || mods.count > CXS_MAX_MODS { return -1; }
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "type"); jo_str(o[..], "ModifyQuerySet");
+  jo_key(o[..], "baseVersion"); jo_int(o[..], base_version);
+  jo_key(o[..], "newVersion"); jo_int(o[..], new_version);
+  jo_key(o[..], "modifications"); jo_arr(o[..]);
+  for i: 0..<mods.count {
+    m := mods[i];
+    if m.query_id < 0 { return -1; }
+    if m.kind == CXS_QMOD_ADD {
+      if !cxs_udf_path_valid(m.udf_path) || m.journal.count > CXS_JOURNAL_MAX { return -1; }
+      jo_obj(o[..]);
+      jo_key(o[..], "type"); jo_str(o[..], "Add");
+      jo_key(o[..], "queryId"); jo_int(o[..], m.query_id);
+      jo_key(o[..], "udfPath"); jo_str(o[..], m.udf_path);
+      jo_key(o[..], "args");
+      if !cxs_write_args_array(o[..], m.args_json, nodes) { return -1; }
+      if m.has_journal {
+        jo_key(o[..], "journal");
+        if m.journal.count > 0 { jo_str(o[..], m.journal); } else { jo_null(o[..]); }
+      }
+      jo_end(o[..]);
+    } else if m.kind == CXS_QMOD_REMOVE {
+      jo_obj(o[..]);
+      jo_key(o[..], "type"); jo_str(o[..], "Remove");
+      jo_key(o[..], "queryId"); jo_int(o[..], m.query_id);
+      jo_end(o[..]);
+    } else {
+      return -1;
+    }
+  }
+  jo_end(o[..]);
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+cxs_encode_request :: (is_action: bool, request_id: int, udf_path: string, args_json: string,
+                       out: [] u8, nodes: [] JvNode) -> int #effects(all) {
+  if request_id < 0 || !cxs_udf_path_valid(udf_path) { return -1; }
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "type"); jo_str(o[..], ifx is_action then "Action" else "Mutation");
+  jo_key(o[..], "requestId"); jo_int(o[..], request_id);
+  jo_key(o[..], "udfPath"); jo_str(o[..], udf_path);
+  jo_key(o[..], "args");
+  if !cxs_write_args_array(o[..], args_json, nodes) { return -1; }
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+cxs_encode_mutation :: (request_id: int, udf_path: string, args_json: string, out: [] u8, nodes: [] JvNode) -> int #effects(all) {
+  return cxs_encode_request(false, request_id, udf_path, args_json, out, nodes);
+}
+
+cxs_encode_action :: (request_id: int, udf_path: string, args_json: string, out: [] u8, nodes: [] JvNode) -> int #effects(all) {
+  return cxs_encode_request(true, request_id, udf_path, args_json, out, nodes);
+}
+
+// ---- Server -> Client decoders ---------------------------------------------
+
+cxs_decode_ts_node :: (v: Jv, node: int, out_ts: [] u64) -> bool #effects(all) {
+  if jv_kind(v, node) != JV_STRING { return false; }
+  buf: [CXS_TS_B64_LEN] u8;
+  n := jv_str(v, node, buf[..]);
+  if n != CXS_TS_B64_LEN { return false; }
+  return cxs_b64_to_u64(cast(string) buf[0..<n], out_ts);
+}
+
+cxs_decode_state_version :: (v: Jv, node: int, out: [] CxsStateVersion) -> int #effects(all) {
+  if jv_kind(v, node) != JV_OBJECT { return CXS_ERR_BAD_FIELD; }
+  qs := jv_int(v, jv_get(v, node, "querySet"), -1);
+  id := jv_int(v, jv_get(v, node, "identity"), -1);
+  if qs < 0 || id < 0 { return CXS_ERR_BAD_FIELD; }
+  ts: [1] u64;
+  if !cxs_decode_ts_node(v, jv_get(v, node, "ts"), ts[..]) { return CXS_ERR_BAD_TS; }
+  out[0] = CxsStateVersion.{ query_set = qs, identity = id, ts = ts[0] };
+  return CXS_OK;
+}
+
+cxs_decode_transition :: (v: Jv, out: [] CxsServerMsg) -> int #effects(all) {
+  sv: [1] CxsStateVersion; ev: [1] CxsStateVersion;
+  e := cxs_decode_state_version(v, jv_get(v, 0, "startVersion"), sv[..]);
+  if e != CXS_OK { return e; }
+  e = cxs_decode_state_version(v, jv_get(v, 0, "endVersion"), ev[..]);
+  if e != CXS_OK { return e; }
+  mods_node := jv_get(v, 0, "modifications");
+  if jv_kind(v, mods_node) != JV_ARRAY { return CXS_ERR_BAD_FIELD; }
+  cnt := jv_len(v, mods_node);
+  if cnt > CXS_MAX_MODS { return CXS_ERR_FRAME_TOO_BIG; }
+  out[0].kind = CXS_SRV_TRANSITION;
+  out[0].start_version = sv[0];
+  out[0].end_version = ev[0];
+  out[0].mod_count = cnt;
+  cur := v.nodes[mods_node].first;
+  for i: 0..<cnt {
+    if jv_kind(v, cur) != JV_OBJECT { return CXS_ERR_BAD_FIELD; }
+    mt_node := jv_get(v, cur, "type");
+    if jv_kind(v, mt_node) != JV_STRING { return CXS_ERR_BAD_FIELD; }
+    mt := jv_raw(v, mt_node);
+    qid := jv_int(v, jv_get(v, cur, "queryId"), -1);
+    if qid < 0 { return CXS_ERR_BAD_FIELD; }
+    sm: CxsStateMod;
+    sm.query_id = qid;
+    if jv_raw_eq(mt, "QueryUpdated") {
+      val := jv_get(v, cur, "value");
+      if val == -1 { return CXS_ERR_BAD_FIELD; }
+      jnode := jv_get(v, cur, "journal");
+      if jnode != -1 && jv_kind(v, jnode) != JV_STRING && jv_kind(v, jnode) != JV_NULL { return CXS_ERR_BAD_FIELD; }
+      sm.kind = CXS_SMOD_QUERY_UPDATED;
+      sm.value_node = val;
+      sm.journal_node = jnode;
+    } else if jv_raw_eq(mt, "QueryRemoved") {
+      sm.kind = CXS_SMOD_QUERY_REMOVED;
+    } else if jv_raw_eq(mt, "QueryFailed") {
+      err := jv_get(v, cur, "errorMessage");
+      if jv_kind(v, err) != JV_STRING { return CXS_ERR_BAD_FIELD; }
+      jnode := jv_get(v, cur, "journal");
+      if jnode != -1 && jv_kind(v, jnode) != JV_STRING && jv_kind(v, jnode) != JV_NULL { return CXS_ERR_BAD_FIELD; }
+      sm.kind = CXS_SMOD_QUERY_FAILED;
+      sm.error_node = err;
+      sm.error_data_node = jv_get(v, cur, "errorData");
+      sm.journal_node = jnode;
+    } else {
+      return CXS_ERR_BAD_FIELD;
+    }
+    out[0].mods[i] = sm;
+    cur = v.nodes[cur].next;
+  }
+  return CXS_OK;
+}
+
+cxs_decode_req_response :: (v: Jv, is_action: bool, out: [] CxsServerMsg) -> int #effects(all) {
+  rid := jv_int(v, jv_get(v, 0, "requestId"), -1);
+  if rid < 0 { return CXS_ERR_BAD_FIELD; }
+  sk := jv_kind(v, jv_get(v, 0, "success"));
+  if sk != JV_TRUE && sk != JV_FALSE { return CXS_ERR_BAD_FIELD; }
+  res := jv_get(v, 0, "result");
+  if res == -1 { return CXS_ERR_BAD_FIELD; }
+  ok := sk == JV_TRUE;
+  if !ok && jv_kind(v, res) != JV_STRING { return CXS_ERR_BAD_FIELD; }
+  out[0].kind = ifx is_action then CXS_SRV_ACTION_RESPONSE else CXS_SRV_MUTATION_RESPONSE;
+  out[0].request_id = rid;
+  out[0].success = ok;
+  out[0].result_node = res;
+  out[0].error_data_node = jv_get(v, 0, "errorData");
+  if !is_action {
+    ts_node := jv_get(v, 0, "ts");
+    if ok {
+      ts: [1] u64;
+      if !cxs_decode_ts_node(v, ts_node, ts[..]) { return CXS_ERR_BAD_TS; }
+      out[0].has_ts = true;
+      out[0].ts = ts[0];
+    } else if ts_node != -1 && jv_kind(v, ts_node) != JV_NULL {
+      ts: [1] u64;
+      if !cxs_decode_ts_node(v, ts_node, ts[..]) { return CXS_ERR_BAD_TS; }
+      out[0].has_ts = true;
+      out[0].ts = ts[0];
+    }
+  }
+  return CXS_OK;
+}
+
+// Decodes any Server -> Client Convex sync frame with strict size and schema checks.
+// On success returns CXS_OK and fills out[0] with node indices referencing d[0].
+cxs_decode_server_frame :: (raw: string, max_frame_bytes: int, d: [] Jv, nodes: [] JvNode,
+                            out: [] CxsServerMsg) -> int #effects(all) {
+  out[0] = CxsServerMsg.{};
+  if max_frame_bytes < 2 || max_frame_bytes > CXS_MAX_FRAME_BYTES || raw.count > max_frame_bytes {
+    return CXS_ERR_FRAME_TOO_BIG;
+  }
+  if !jv_parse(d, raw, nodes) || jv_kind(d[0], 0) != JV_OBJECT { return CXS_ERR_BAD_JSON; }
+  v := d[0];
+  tnode := jv_get(v, 0, "type");
+  if jv_kind(v, tnode) != JV_STRING { return CXS_ERR_BAD_TYPE; }
+  t := jv_raw(v, tnode);
+
+  if jv_raw_eq(t, "Transition") {
+    return cxs_decode_transition(v, out);
+  }
+  if jv_raw_eq(t, "TransitionChunk") {
+    cnode := jv_get(v, 0, "chunk");
+    tid := jv_get(v, 0, "transitionId");
+    part := jv_int(v, jv_get(v, 0, "partNumber"), -1);
+    total := jv_int(v, jv_get(v, 0, "totalParts"), 0);
+    if jv_kind(v, cnode) != JV_STRING || jv_kind(v, tid) != JV_STRING || jv_raw(v, tid).count == 0 {
+      return CXS_ERR_BAD_FIELD;
+    }
+    if total < 1 || part < 0 || part >= total { return CXS_ERR_BAD_CHUNK_SEQ; }
+    out[0].kind = CXS_SRV_TRANSITION_CHUNK;
+    out[0].chunk_node = cnode;
+    out[0].transition_id_node = tid;
+    out[0].part_number = part;
+    out[0].total_parts = total;
+    return CXS_OK;
+  }
+  if jv_raw_eq(t, "MutationResponse") {
+    return cxs_decode_req_response(v, false, out);
+  }
+  if jv_raw_eq(t, "ActionResponse") {
+    return cxs_decode_req_response(v, true, out);
+  }
+  if jv_raw_eq(t, "AuthError") {
+    enode := jv_get(v, 0, "error");
+    bv := jv_int(v, jv_get(v, 0, "baseVersion"), -1);
+    if jv_kind(v, enode) != JV_STRING || bv < 0 { return CXS_ERR_BAD_FIELD; }
+    att_node := jv_get(v, 0, "authUpdateAttempted");
+    att := false;
+    if att_node != -1 {
+      ak := jv_kind(v, att_node);
+      if ak != JV_TRUE && ak != JV_FALSE { return CXS_ERR_BAD_FIELD; }
+      att = ak == JV_TRUE;
+    }
+    out[0].kind = CXS_SRV_AUTH_ERROR;
+    out[0].error_node = enode;
+    out[0].base_version = bv;
+    out[0].auth_update_attempted = att;
+    return CXS_OK;
+  }
+  if jv_raw_eq(t, "FatalError") {
+    enode := jv_get(v, 0, "error");
+    if jv_kind(v, enode) != JV_STRING { return CXS_ERR_BAD_FIELD; }
+    out[0].kind = CXS_SRV_FATAL_ERROR;
+    out[0].error_node = enode;
+    return CXS_OK;
+  }
+  if jv_raw_eq(t, "Ping") {
+    out[0].kind = CXS_SRV_PING;
+    return CXS_OK;
+  }
+  return CXS_ERR_BAD_TYPE;
+}
+
+// ---- Unit tests for wire.coax ----------------------------------------------
+
+#test "UDF path and args validators enforce exact Convex wire boundaries" {
+  #assert cxs_udf_path_valid("a:b") && cxs_udf_path_valid("conversations/v2:list");
+  #assert !cxs_udf_path_valid("ab") && !cxs_udf_path_valid(":ab") && !cxs_udf_path_valid("ab:") && !cxs_udf_path_valid("a:b:c");
+  #assert !cxs_udf_path_valid(" :b") && !cxs_udf_path_valid("a :b") && !cxs_udf_path_valid("a\":b") && !cxs_udf_path_valid("a\\:b");
+  del_p := [3] u8.['a', ':', 127]; #assert !cxs_udf_path_valid(cast(string) del_p[..]);
+  excl_p := [3] u8.['a', ':', 33]; #assert cxs_udf_path_valid(cast(string) excl_p[..]);
+  long_p: [CXS_UDF_MAX + 1] u8;
+  for i: 0..<long_p.count { long_p[i] = 'a'; }
+  long_p[1] = ':';
+  #assert cxs_udf_path_valid(cast(string) long_p[0..<CXS_UDF_MAX]);
+  #assert !cxs_udf_path_valid(cast(string) long_p[..]);
+
+  // Args normalization & rejection
+  out: [2048] u8; nodes: [64] JvNode; o: [1] Jo;
+  jo_start(o[..], out[..]); #assert cxs_write_args_array(o[..], "", nodes[..]) && jo_text(o[..]) == "[{}]";
+  jo_start(o[..], out[0..<3]); #assert !cxs_write_args_array(o[..], "", nodes[..]);
+  jo_start(o[..], out[..]); #assert cxs_write_args_array(o[..], " { \"a\" : 1 } ", nodes[..]) && jo_text(o[..]) == "[{\"a\":1}]";
+  jo_start(o[..], out[0..<7]); #assert !cxs_write_args_array(o[..], "{\"a\":1}", nodes[..]);
+  jo_start(o[..], out[..]); #assert cxs_write_args_array(o[..], "[{\"a\":1}]", nodes[..]) && jo_text(o[..]) == "[{\"a\":1}]";
+  jo_start(o[..], out[0..<7]); #assert !cxs_write_args_array(o[..], "[{\"a\":1}]", nodes[..]);
+  jo_start(o[..], out[..]); #assert !cxs_write_args_array(o[..], "123", nodes[..]);
+  jo_start(o[..], out[..]); #assert !cxs_write_args_array(o[..], "null", nodes[..]);
+  jo_start(o[..], out[..]); #assert !cxs_write_args_array(o[..], "{bad", nodes[..]);
+
+  // Exact CXS_ARGS_MAX (1024) accepted; 1025 rejected
+  big_a: [CXS_ARGS_MAX + 1] u8;
+  big_a[0] = '{'; big_a[1] = '"'; big_a[2] = 'a'; big_a[3] = '"'; big_a[4] = ':'; big_a[5] = '"';
+  for i: 6..<CXS_ARGS_MAX - 2 { big_a[i] = 'x'; }
+  big_a[CXS_ARGS_MAX - 2] = '"'; big_a[CXS_ARGS_MAX - 1] = '}';
+  jo_start(o[..], out[..]); #assert cxs_write_args_array(o[..], cast(string) big_a[0..<CXS_ARGS_MAX], nodes[..]);
+  big_a[CXS_ARGS_MAX - 2] = 'x'; big_a[CXS_ARGS_MAX - 1] = '"'; big_a[CXS_ARGS_MAX] = '}';
+  jo_start(o[..], out[..]); #assert !cxs_write_args_array(o[..], cast(string) big_a[..], nodes[..]);
+}
+
+#test "Client -> Server encoders produce exact golden JSON and enforce bounds" {
+  out: [4096] u8; nodes: [64] JvNode;
+  sid := "550e8400-e29b-41d4-a716-446655440000";
+
+  // Connect without maxObservedTimestamp and null lastCloseReason
+  n := cxs_encode_connect(sid, 0, "", false, 0, 1700000000000, out[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "{\"type\":\"Connect\",\"sessionId\":\"550e8400-e29b-41d4-a716-446655440000\",\"connectionCount\":0,\"lastCloseReason\":null,\"clientTs\":1700000000000}";
+
+  // Connect with 1-char lastCloseReason and maxObservedTimestamp
+  n = cxs_encode_connect(sid, 2, "x", true, 1, 1700000001234, out[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "{\"type\":\"Connect\",\"sessionId\":\"550e8400-e29b-41d4-a716-446655440000\",\"connectionCount\":2,\"lastCloseReason\":\"x\",\"maxObservedTimestamp\":\"AQAAAAAAAAA=\",\"clientTs\":1700000001234}";
+
+  // Connect refusals
+  #assert cxs_encode_connect("bad", 0, "", false, 0, 0, out[..]) == -1;
+  #assert cxs_encode_connect(sid, -1, "", false, 0, 0, out[..]) == -1;
+  #assert cxs_encode_connect(sid, 0, "", false, 0, -1, out[..]) == -1;
+  #assert cxs_encode_connect(sid, 0, "", false, 0, 0, out[0..<20]) == -1;
+  long_r: [CXS_REASON_MAX + 1] u8;
+  for i: 0..<long_r.count { long_r[i] = 'r'; }
+  #assert cxs_encode_connect(sid, 0, cast(string) long_r[0..<CXS_REASON_MAX], false, 0, 0, out[..]) > 0;
+  #assert cxs_encode_connect(sid, 0, cast(string) long_r[..], false, 0, 0, out[..]) == -1;
+
+  // Authenticate User, Admin, None + refusals
+  n = cxs_encode_authenticate(CXS_AUTH_USER, "jwt.a.b", 0, out[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "{\"type\":\"Authenticate\",\"tokenType\":\"User\",\"value\":\"jwt.a.b\",\"baseVersion\":0}";
+  n = cxs_encode_authenticate(CXS_AUTH_ADMIN, "adm_key", 1, out[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "{\"type\":\"Authenticate\",\"tokenType\":\"Admin\",\"value\":\"adm_key\",\"baseVersion\":1}";
+  n = cxs_encode_authenticate(CXS_AUTH_NONE, "", 2, out[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "{\"type\":\"Authenticate\",\"tokenType\":\"None\",\"baseVersion\":2}";
+  #assert cxs_encode_authenticate(CXS_AUTH_USER, "x", -1, out[..]) == -1;
+  #assert cxs_encode_authenticate(9, "x", 0, out[..]) == -1;
+  #assert cxs_encode_authenticate(CXS_AUTH_NONE, "x", 0, out[..]) == -1;
+  #assert cxs_encode_authenticate(CXS_AUTH_USER, "", 0, out[..]) == -1;
+  #assert cxs_encode_authenticate(CXS_AUTH_USER, "x", 0, out[0..<10]) == -1;
+  long_t: [CXS_TOKEN_MAX + 1] u8;
+  for i: 0..<long_t.count { long_t[i] = 't'; }
+  #assert cxs_encode_authenticate(CXS_AUTH_USER, cast(string) long_t[0..<CXS_TOKEN_MAX], 0, out[..]) > 0;
+  #assert cxs_encode_authenticate(CXS_AUTH_USER, cast(string) long_t[..], 0, out[..]) == -1;
+
+  // ModifyQuerySet: Add (with 1-char journal, null journal, no journal) + Remove
+  mods := [4] CxsQueryMod.[
+    CxsQueryMod.{ kind = CXS_QMOD_ADD, query_id = 0, udf_path = "chat:list", args_json = "" },
+    CxsQueryMod.{ kind = CXS_QMOD_ADD, query_id = 1, udf_path = "chat:page", args_json = "{\"limit\":10}", has_journal = true, journal = "j" },
+    CxsQueryMod.{ kind = CXS_QMOD_ADD, query_id = 2, udf_path = "chat:page", args_json = "{}", has_journal = true, journal = "" },
+    CxsQueryMod.{ kind = CXS_QMOD_REMOVE, query_id = 3 }
+  ];
+  n = cxs_encode_modify_query_set(0, 1, mods[..], out[..], nodes[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "{\"type\":\"ModifyQuerySet\",\"baseVersion\":0,\"newVersion\":1,\"modifications\":[{\"type\":\"Add\",\"queryId\":0,\"udfPath\":\"chat:list\",\"args\":[{}]},{\"type\":\"Add\",\"queryId\":1,\"udfPath\":\"chat:page\",\"args\":[{\"limit\":10}],\"journal\":\"j\"},{\"type\":\"Add\",\"queryId\":2,\"udfPath\":\"chat:page\",\"args\":[{}],\"journal\":null},{\"type\":\"Remove\",\"queryId\":3}]}";
+
+  // ModifyQuerySet refusals (including exact 1-byte-short buffer hitting final o[0].bad check)
+  #assert cxs_encode_modify_query_set(-1, 0, mods[0..<0], out[..], nodes[..]) == -1;
+  #assert cxs_encode_modify_query_set(1, 1, mods[0..<0], out[..], nodes[..]) == -1;
+  #assert cxs_encode_modify_query_set(0, 1, mods[..], out[0..<n - 1], nodes[..]) == -1;
+  many_m: [CXS_MAX_MODS + 1] CxsQueryMod;
+  for i: 0..<many_m.count { many_m[i] = CxsQueryMod.{ kind = CXS_QMOD_REMOVE, query_id = i }; }
+  #assert cxs_encode_modify_query_set(0, 1, many_m[0..<CXS_MAX_MODS], out[..], nodes[..]) > 0;
+  #assert cxs_encode_modify_query_set(0, 1, many_m[..], out[..], nodes[..]) == -1;
+  bad_q := [1] CxsQueryMod.[CxsQueryMod.{ kind = CXS_QMOD_REMOVE, query_id = -1 }];
+  #assert cxs_encode_modify_query_set(0, 1, bad_q[..], out[..], nodes[..]) == -1;
+  bad_q[0] = CxsQueryMod.{ kind = CXS_QMOD_ADD, query_id = 0, udf_path = "bad", args_json = "{}" };
+  #assert cxs_encode_modify_query_set(0, 1, bad_q[..], out[..], nodes[..]) == -1;
+  bad_q[0] = CxsQueryMod.{ kind = CXS_QMOD_ADD, query_id = 0, udf_path = "a:b", args_json = "{bad" };
+  #assert cxs_encode_modify_query_set(0, 1, bad_q[..], out[..], nodes[..]) == -1;
+  bad_q[0] = CxsQueryMod.{ kind = 9, query_id = 0 };
+  #assert cxs_encode_modify_query_set(0, 1, bad_q[..], out[..], nodes[..]) == -1;
+  long_j: [CXS_JOURNAL_MAX + 1] u8;
+  for i: 0..<long_j.count { long_j[i] = 'j'; }
+  bad_q[0] = CxsQueryMod.{ kind = CXS_QMOD_ADD, query_id = 0, udf_path = "a:b", args_json = "{}", has_journal = true, journal = cast(string) long_j[0..<CXS_JOURNAL_MAX] };
+  #assert cxs_encode_modify_query_set(0, 1, bad_q[..], out[..], nodes[..]) > 0;
+  bad_q[0].journal = cast(string) long_j[..];
+  #assert cxs_encode_modify_query_set(0, 1, bad_q[..], out[..], nodes[..]) == -1;
+
+  // Mutation & Action (including requestId == 0 and exact 1-byte-short buffer hitting final o[0].bad)
+  n = cxs_encode_mutation(0, "chat:send", "{\"text\":\"hi\"}", out[..], nodes[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "{\"type\":\"Mutation\",\"requestId\":0,\"udfPath\":\"chat:send\",\"args\":[{\"text\":\"hi\"}]}";
+  #assert cxs_encode_mutation(0, "chat:send", "{\"text\":\"hi\"}", out[0..<n - 1], nodes[..]) == -1;
+  n = cxs_encode_action(8, "ai:run", "", out[..], nodes[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "{\"type\":\"Action\",\"requestId\":8,\"udfPath\":\"ai:run\",\"args\":[{}]}";
+  #assert cxs_encode_mutation(-1, "a:b", "{}", out[..], nodes[..]) == -1;
+  #assert cxs_encode_mutation(0, "bad", "{}", out[..], nodes[..]) == -1;
+  #assert cxs_encode_mutation(0, "a:b", "123", out[..], nodes[..]) == -1;
+  #assert cxs_encode_action(8, "ai:run", "", out[0..<n - 1], nodes[..]) == -1;
+}
+
+#test "Server -> Client decoder parses all 7 frame types and rejects malformed inputs" {
+  d: [1] Jv; nodes: [128] JvNode; msg: [1] CxsServerMsg;
+
+  // 1. Transition (non-zero startVersion, QueryUpdated with journal string + null journal + absent journal, QueryFailed with journal string + null journal + absent journal, QueryRemoved)
+  tr := "{\"type\":\"Transition\",\"startVersion\":{\"querySet\":1,\"ts\":\"AQAAAAAAAAA=\",\"identity\":1},\"endVersion\":{\"querySet\":2,\"ts\":\"AgAAAAAAAAA=\",\"identity\":2},\"modifications\":[{\"type\":\"QueryUpdated\",\"queryId\":0,\"value\":{\"ok\":true},\"logLines\":[],\"journal\":\"j1\"},{\"type\":\"QueryUpdated\",\"queryId\":3,\"value\":null,\"journal\":null},{\"type\":\"QueryUpdated\",\"queryId\":5,\"value\":1},{\"type\":\"QueryFailed\",\"queryId\":1,\"errorMessage\":\"boom\",\"logLines\":[],\"errorData\":{\"code\":42},\"journal\":\"j2\"},{\"type\":\"QueryFailed\",\"queryId\":4,\"errorMessage\":\"e2\",\"journal\":null},{\"type\":\"QueryFailed\",\"queryId\":6,\"errorMessage\":\"e3\"},{\"type\":\"QueryRemoved\",\"queryId\":2}]}";
+  #assert cxs_decode_server_frame(tr, CXS_MAX_FRAME_BYTES, d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert msg[0].kind == CXS_SRV_TRANSITION && msg[0].start_version.query_set == 1 && msg[0].start_version.identity == 1 && msg[0].start_version.ts == 1;
+  #assert msg[0].end_version.query_set == 2 && msg[0].end_version.identity == 2 && msg[0].end_version.ts == 2;
+  #assert msg[0].mod_count == 7;
+  #assert msg[0].mods[0].kind == CXS_SMOD_QUERY_UPDATED && msg[0].mods[0].query_id == 0 && jv_raw(d[0], msg[0].mods[0].value_node) == "{\"ok\":true}" && jv_raw(d[0], msg[0].mods[0].journal_node) == "j1";
+  #assert msg[0].mods[1].kind == CXS_SMOD_QUERY_UPDATED && msg[0].mods[1].query_id == 3 && jv_kind(d[0], msg[0].mods[1].journal_node) == JV_NULL;
+  #assert msg[0].mods[2].kind == CXS_SMOD_QUERY_UPDATED && msg[0].mods[2].query_id == 5 && msg[0].mods[2].journal_node == -1;
+  #assert msg[0].mods[3].kind == CXS_SMOD_QUERY_FAILED && msg[0].mods[3].query_id == 1 && jv_raw(d[0], msg[0].mods[3].error_node) == "boom" && jv_raw(d[0], msg[0].mods[3].error_data_node) == "{\"code\":42}" && jv_raw(d[0], msg[0].mods[3].journal_node) == "j2";
+  #assert msg[0].mods[4].kind == CXS_SMOD_QUERY_FAILED && msg[0].mods[4].query_id == 4 && jv_kind(d[0], msg[0].mods[4].journal_node) == JV_NULL;
+  #assert msg[0].mods[5].kind == CXS_SMOD_QUERY_FAILED && msg[0].mods[5].query_id == 6 && msg[0].mods[5].journal_node == -1;
+  #assert msg[0].mods[6].kind == CXS_SMOD_QUERY_REMOVED && msg[0].mods[6].query_id == 2;
+
+  // 2. TransitionChunk (single-part totalParts==1 and multi-part partNumber==1)
+  tc1 := "{\"type\":\"TransitionChunk\",\"chunk\":\"abc\",\"partNumber\":0,\"totalParts\":1,\"transitionId\":\"t0\"}";
+  #assert cxs_decode_server_frame(tc1, CXS_MAX_FRAME_BYTES, d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert msg[0].kind == CXS_SRV_TRANSITION_CHUNK && msg[0].part_number == 0 && msg[0].total_parts == 1 && jv_raw(d[0], msg[0].chunk_node) == "abc";
+  tc := "{\"type\":\"TransitionChunk\",\"chunk\":\"{\\\"type\\\":\",\"partNumber\":1,\"totalParts\":2,\"transitionId\":\"t1\"}";
+  #assert cxs_decode_server_frame(tc, CXS_MAX_FRAME_BYTES, d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert msg[0].kind == CXS_SRV_TRANSITION_CHUNK && msg[0].part_number == 1 && msg[0].total_parts == 2 && jv_raw(d[0], msg[0].transition_id_node) == "t1" && jv_raw(d[0], msg[0].chunk_node) == "{\\\"type\\\":";
+
+  // 3. MutationResponse (success + failure with null ts + failure with valid ts)
+  mr_ok := "{\"type\":\"MutationResponse\",\"requestId\":4,\"success\":true,\"result\":{\"id\":\"c1\"},\"ts\":\"CAcGBQQDAgE=\",\"logLines\":[]}";
+  #assert cxs_decode_server_frame(mr_ok, CXS_MAX_FRAME_BYTES, d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert msg[0].kind == CXS_SRV_MUTATION_RESPONSE && msg[0].request_id == 4 && msg[0].success && msg[0].has_ts && msg[0].ts == 72623859790382856;
+  mr_err := "{\"type\":\"MutationResponse\",\"requestId\":5,\"success\":false,\"result\":\"denied\",\"ts\":null,\"errorData\":{\"k\":1}}";
+  #assert cxs_decode_server_frame(mr_err, CXS_MAX_FRAME_BYTES, d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert msg[0].kind == CXS_SRV_MUTATION_RESPONSE && !msg[0].success && !msg[0].has_ts && jv_raw(d[0], msg[0].result_node) == "denied" && jv_raw(d[0], msg[0].error_data_node) == "{\"k\":1}";
+  mr_err2 := "{\"type\":\"MutationResponse\",\"requestId\":6,\"success\":false,\"result\":\"denied\",\"ts\":\"AQAAAAAAAAA=\"}";
+  #assert cxs_decode_server_frame(mr_err2, CXS_MAX_FRAME_BYTES, d[..], nodes[..], msg[..]) == CXS_OK && msg[0].has_ts && msg[0].ts == 1;
+  mr_err3 := "{\"type\":\"MutationResponse\",\"requestId\":7,\"success\":false,\"result\":\"denied\"}";
+  #assert cxs_decode_server_frame(mr_err3, CXS_MAX_FRAME_BYTES, d[..], nodes[..], msg[..]) == CXS_OK && !msg[0].has_ts;
+
+  // 4. ActionResponse (success + failure)
+  ar_ok := "{\"type\":\"ActionResponse\",\"requestId\":9,\"success\":true,\"result\":123,\"logLines\":[]}";
+  #assert cxs_decode_server_frame(ar_ok, CXS_MAX_FRAME_BYTES, d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert msg[0].kind == CXS_SRV_ACTION_RESPONSE && msg[0].request_id == 9 && msg[0].success && !msg[0].has_ts && jv_raw(d[0], msg[0].result_node) == "123";
+  ar_err := "{\"type\":\"ActionResponse\",\"requestId\":10,\"success\":false,\"result\":\"failed\"}";
+  #assert cxs_decode_server_frame(ar_err, CXS_MAX_FRAME_BYTES, d[..], nodes[..], msg[..]) == CXS_OK && !msg[0].success;
+
+  // 5. AuthError (with and without authUpdateAttempted)
+  ae1 := "{\"type\":\"AuthError\",\"error\":\"expired\",\"baseVersion\":1,\"authUpdateAttempted\":true}";
+  #assert cxs_decode_server_frame(ae1, CXS_MAX_FRAME_BYTES, d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert msg[0].kind == CXS_SRV_AUTH_ERROR && msg[0].base_version == 1 && msg[0].auth_update_attempted && jv_raw(d[0], msg[0].error_node) == "expired";
+  ae2 := "{\"type\":\"AuthError\",\"error\":\"expired\",\"baseVersion\":0,\"authUpdateAttempted\":false}";
+  #assert cxs_decode_server_frame(ae2, CXS_MAX_FRAME_BYTES, d[..], nodes[..], msg[..]) == CXS_OK && !msg[0].auth_update_attempted;
+  ae3 := "{\"type\":\"AuthError\",\"error\":\"expired\",\"baseVersion\":0}";
+  #assert cxs_decode_server_frame(ae3, CXS_MAX_FRAME_BYTES, d[..], nodes[..], msg[..]) == CXS_OK && !msg[0].auth_update_attempted;
+
+  // 6. FatalError
+  fe := "{\"type\":\"FatalError\",\"error\":\"bad version\"}";
+  #assert cxs_decode_server_frame(fe, CXS_MAX_FRAME_BYTES, d[..], nodes[..], msg[..]) == CXS_OK;
+  #assert msg[0].kind == CXS_SRV_FATAL_ERROR && jv_raw(d[0], msg[0].error_node) == "bad version";
+
+  // 7. Ping
+  #assert cxs_decode_server_frame("{\"type\":\"Ping\"}", 15, d[..], nodes[..], msg[..]) == CXS_OK && msg[0].kind == CXS_SRV_PING;
+
+  // Frame size & JSON boundary rejections
+  #assert cxs_decode_server_frame("{\"type\":\"Ping\"}", 14, d[..], nodes[..], msg[..]) == CXS_ERR_FRAME_TOO_BIG;
+  #assert cxs_decode_server_frame("{}", 1, d[..], nodes[..], msg[..]) == CXS_ERR_FRAME_TOO_BIG;
+  #assert cxs_decode_server_frame("{}", CXS_MAX_FRAME_BYTES + 1, d[..], nodes[..], msg[..]) == CXS_ERR_FRAME_TOO_BIG;
+  #assert cxs_decode_server_frame("{}", 2, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_TYPE;
+  #assert cxs_decode_server_frame("{bad", 64, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_JSON;
+  #assert cxs_decode_server_frame("[]", 64, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_JSON;
+  #assert cxs_decode_server_frame("{\"type\":1}", 64, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_TYPE;
+  #assert cxs_decode_server_frame("{\"type\":\"Unknown\"}", 64, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_TYPE;
+
+  // Missing required integer fields must be rejected (not defaulted to 0)
+  #assert cxs_decode_server_frame("{\"type\":\"Transition\",\"startVersion\":{\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"endVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"modifications\":[]}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"Transition\",\"startVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\"},\"endVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"modifications\":[]}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"Transition\",\"startVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"endVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"modifications\":[{\"type\":\"QueryRemoved\"}]}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"TransitionChunk\",\"chunk\":\"x\",\"totalParts\":1,\"transitionId\":\"a\"}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_CHUNK_SEQ;
+  #assert cxs_decode_server_frame("{\"type\":\"TransitionChunk\",\"chunk\":\"x\",\"partNumber\":0,\"transitionId\":\"a\"}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_CHUNK_SEQ;
+  #assert cxs_decode_server_frame("{\"type\":\"MutationResponse\",\"success\":true,\"result\":1,\"ts\":\"AQAAAAAAAAA=\"}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"AuthError\",\"error\":\"e\"}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+
+  // Transition malformed subfields
+  #assert cxs_decode_server_frame("{\"type\":\"Transition\",\"startVersion\":1,\"endVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"modifications\":[]}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"Transition\",\"startVersion\":{\"querySet\":-1,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"endVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"modifications\":[]}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"Transition\",\"startVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":-1},\"endVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"modifications\":[]}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"Transition\",\"startVersion\":{\"querySet\":0,\"ts\":\"bad\",\"identity\":0},\"endVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"modifications\":[]}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_TS;
+  #assert cxs_decode_server_frame("{\"type\":\"Transition\",\"startVersion\":{\"querySet\":0,\"ts\":123,\"identity\":0},\"endVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"modifications\":[]}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_TS;
+  #assert cxs_decode_server_frame("{\"type\":\"Transition\",\"startVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"endVersion\":{\"querySet\":0,\"ts\":\"bad\",\"identity\":0},\"modifications\":[]}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_TS;
+  #assert cxs_decode_server_frame("{\"type\":\"Transition\",\"startVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"endVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"modifications\":{}}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"Transition\",\"startVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"endVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"modifications\":[1]}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"Transition\",\"startVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"endVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"modifications\":[{\"type\":1}]}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"Transition\",\"startVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"endVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"modifications\":[{\"type\":\"QueryRemoved\",\"queryId\":-1}]}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"Transition\",\"startVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"endVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"modifications\":[{\"type\":\"QueryUpdated\",\"queryId\":0}]}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"Transition\",\"startVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"endVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"modifications\":[{\"type\":\"QueryUpdated\",\"queryId\":0,\"value\":1,\"journal\":5}]}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"Transition\",\"startVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"endVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"modifications\":[{\"type\":\"QueryFailed\",\"queryId\":0,\"errorMessage\":5}]}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"Transition\",\"startVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"endVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"modifications\":[{\"type\":\"QueryFailed\",\"queryId\":0,\"errorMessage\":\"e\",\"journal\":5}]}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"Transition\",\"startVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"endVersion\":{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0},\"modifications\":[{\"type\":\"Other\",\"queryId\":0}]}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+
+  // TransitionChunk malformed fields
+  #assert cxs_decode_server_frame("{\"type\":\"TransitionChunk\",\"chunk\":1,\"partNumber\":0,\"totalParts\":1,\"transitionId\":\"a\"}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"TransitionChunk\",\"chunk\":\"x\",\"partNumber\":0,\"totalParts\":1,\"transitionId\":1}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"TransitionChunk\",\"chunk\":\"x\",\"partNumber\":0,\"totalParts\":1,\"transitionId\":\"\"}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"TransitionChunk\",\"chunk\":\"x\",\"partNumber\":0,\"totalParts\":0,\"transitionId\":\"a\"}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_CHUNK_SEQ;
+  #assert cxs_decode_server_frame("{\"type\":\"TransitionChunk\",\"chunk\":\"x\",\"partNumber\":-1,\"totalParts\":1,\"transitionId\":\"a\"}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_CHUNK_SEQ;
+  #assert cxs_decode_server_frame("{\"type\":\"TransitionChunk\",\"chunk\":\"x\",\"partNumber\":1,\"totalParts\":1,\"transitionId\":\"a\"}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_CHUNK_SEQ;
+
+  // MutationResponse / ActionResponse / AuthError / FatalError malformed fields
+  #assert cxs_decode_server_frame("{\"type\":\"MutationResponse\",\"requestId\":-1,\"success\":true,\"result\":1,\"ts\":\"AQAAAAAAAAA=\"}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"MutationResponse\",\"requestId\":0,\"success\":1,\"result\":1,\"ts\":\"AQAAAAAAAAA=\"}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"MutationResponse\",\"requestId\":0,\"success\":true,\"ts\":\"AQAAAAAAAAA=\"}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"MutationResponse\",\"requestId\":0,\"success\":false,\"result\":123}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"MutationResponse\",\"requestId\":0,\"success\":true,\"result\":1,\"ts\":\"bad\"}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_TS;
+  #assert cxs_decode_server_frame("{\"type\":\"MutationResponse\",\"requestId\":0,\"success\":false,\"result\":\"e\",\"ts\":\"bad\"}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_TS;
+  #assert cxs_decode_server_frame("{\"type\":\"AuthError\",\"error\":1,\"baseVersion\":0}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"AuthError\",\"error\":\"e\",\"baseVersion\":-1}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"AuthError\",\"error\":\"e\",\"baseVersion\":0,\"authUpdateAttempted\":1}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+  #assert cxs_decode_server_frame("{\"type\":\"FatalError\",\"error\":1}", 256, d[..], nodes[..], msg[..]) == CXS_ERR_BAD_FIELD;
+
+  // Transition with > CXS_MAX_MODS rejected; exact CXS_MAX_MODS accepted
+  buf: [2048] u8; o: [1] Jo; big_nodes: [256] JvNode;
+  jo_start(o[..], buf[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "type"); jo_str(o[..], "Transition");
+  jo_key(o[..], "startVersion"); jo_raw(o[..], "{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0}");
+  jo_key(o[..], "endVersion"); jo_raw(o[..], "{\"querySet\":1,\"ts\":\"AQAAAAAAAAA=\",\"identity\":0}");
+  jo_key(o[..], "modifications"); jo_arr(o[..]);
+  for i: 0..<CXS_MAX_MODS { jo_raw(o[..], "{\"type\":\"QueryRemoved\",\"queryId\":0}"); }
+  jo_end(o[..]); jo_end(o[..]);
+  #assert cxs_decode_server_frame(jo_text(o[..]), CXS_MAX_FRAME_BYTES, d[..], big_nodes[..], msg[..]) == CXS_OK && msg[0].mod_count == CXS_MAX_MODS;
+
+  jo_start(o[..], buf[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "type"); jo_str(o[..], "Transition");
+  jo_key(o[..], "startVersion"); jo_raw(o[..], "{\"querySet\":0,\"ts\":\"AAAAAAAAAAA=\",\"identity\":0}");
+  jo_key(o[..], "endVersion"); jo_raw(o[..], "{\"querySet\":1,\"ts\":\"AQAAAAAAAAA=\",\"identity\":0}");
+  jo_key(o[..], "modifications"); jo_arr(o[..]);
+  for i: 0..<CXS_MAX_MODS + 1 { jo_raw(o[..], "{\"type\":\"QueryRemoved\",\"queryId\":0}"); }
+  jo_end(o[..]); jo_end(o[..]);
+  #assert cxs_decode_server_frame(jo_text(o[..]), CXS_MAX_FRAME_BYTES, d[..], big_nodes[..], msg[..]) == CXS_ERR_FRAME_TOO_BIG;
+}
