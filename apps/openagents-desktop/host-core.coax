@@ -160,6 +160,27 @@ oa_core_store_lines :: (c: [] OaCore, out: [] u8) -> int #export_c #effects(all)
   return oa_copy_out(dc_store_lines(c[0].store[..], out), out);
 }
 
+// One line per chat, in the list's order: id, title, folder, pinned (0 or 1), created, updated
+// (the last two as the index holds them), tab-separated. For a host that lists chats itself (the
+// Linux web UI host, linux/web-main.c).
+oa_core_store_rows :: (c: [] OaCore, out: [] u8) -> int #export_c #effects(all) {
+  if !oa_store_fresh(c) || out.count < 1 { return 0; }
+  o: [DC_CHATS] int; k := dk_ordered(c[0].store[0].x[..], o[..], false); n := 0;
+  for j: 0..<k {
+    i := o[j];
+    if j > 0 { n = dk_cat(out, n, "\n"); }
+    n = dk_cat(out, n, dk_id(c[0].store[0].x[..], i)); n = dk_cat(out, n, "\t");
+    n = dk_cat(out, n, dk_title(c[0].store[0].x[..], i)); n = dk_cat(out, n, "\t");
+    n = dk_cat(out, n, dk_folder(c[0].store[0].x[..], i)); n = dk_cat(out, n, "\t");
+    n = dk_cat(out, n, ifx c[0].store[0].x[0].chats[i].pinned >= 0 then "1" else "0"); n = dk_cat(out, n, "\t");
+    n = dk_cat(out, n, dk_created(c[0].store[0].x[..], i)); n = dk_cat(out, n, "\t");
+    n = dk_cat(out, n, dk_updated(c[0].store[0].x[..], i));
+  }
+  if n >= out.count { return 0; }
+  out[n] = 0;
+  return n;
+}
+
 oa_core_store_count :: (c: [] OaCore) -> int #export_c #effects(all) {
   if !c[0].store_open { return 0; }
   return c[0].store[0].x[0].n;

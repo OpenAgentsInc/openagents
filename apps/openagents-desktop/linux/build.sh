@@ -2,7 +2,9 @@
 # Firm reason: 5 (thin wrapper around coax, cc, wayland-scanner and pkg-config; holds no logic)
 # Builds OpenAgents Desktop for Linux (GitHub #13781): page.coax + desktop core
 # (coax/lib/agent/desktop/) + shared Wayland/Vulkan host (apps/shared/host/linux/).
-#   apps/openagents-desktop/linux/build.sh [--stage-dir DIR] [--verify] [--smoke] [--flow-test] [--input-test] [--open] [--no-worker]
+#   apps/openagents-desktop/linux/build.sh [--stage-dir DIR] [--verify] [--smoke] [--flow-test] [--input-test] [--open] [--no-worker] [--web]
+# --web: also build OpenAgentsWeb (web-main.c: GTK 4 + WebKitGTK 6 host for the shared web UI, #14167)
+#        and stage the pinned web UI (../web-ui.tar.gz) as resources/WebUI. The native app links none of it.
 # OpenAgents Desktop builds a single unified profile (#14116); --minimal and --full are accepted as no-op aliases.
 # --stage-dir DIR: stage a clean release layout into DIR.
 # --verify: run apps/openagents-desktop/v1-bundle-check.coax against the staged layout.
@@ -17,7 +19,10 @@ repo="$(cd "$here/../../.." && pwd)"
 if [[ -z "${OA_DESKTOP_LINUX_BUILD:-}" ]] && command -v nix-shell >/dev/null 2>&1; then
   export OA_DESKTOP_LINUX_BUILD=1
   cmd="$(printf '%q ' "$here/build.sh" "$@")"
-  exec nix-shell -p gcc pkg-config openssl vulkan-headers vulkan-loader wayland wayland-scanner wayland-protocols wlr-protocols libxkbcommon dbus systemd mesa \
+  web_pkgs=""
+  for arg in "$@"; do if [[ "$arg" == --web ]]; then web_pkgs="gtk4 webkitgtk_6_0 json-glib libsoup_3 glib-networking"; fi; done
+  # shellcheck disable=SC2086
+  exec nix-shell -p gcc pkg-config openssl vulkan-headers vulkan-loader wayland wayland-scanner wayland-protocols wlr-protocols libxkbcommon dbus systemd mesa $web_pkgs \
     --run "exec $cmd"
 fi
 
@@ -25,6 +30,7 @@ want_worker=1
 stage_dir=""
 want_verify=0
 want_input_test=0
+want_web=0
 actions=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -36,6 +42,7 @@ while [[ $# -gt 0 ]]; do
       stage_dir="$1"
       ;;
     --verify) want_verify=1 ;;
+    --web) want_web=1 ;;
     --smoke|--flow-test|--open) actions+=("$1") ;;
     --input-test) want_input_test=1; actions+=("$1") ;;
     *) echo "build.sh: unknown argument $1" >&2; exit 2 ;;
@@ -99,6 +106,34 @@ cp "$repo/components/icons/"*.svg "$work/resources/icons/"
 cp "$repo/components/NOTICE" "$work/resources/NOTICE"
 mv "$work/OpenAgents.new" "$work/OpenAgents"
 echo "built $work/OpenAgents"
+
+# 4b. --web: OpenAgentsWeb, the same units with web-main.c (which includes main.c) and GTK 4 + WebKitGTK 6.
+if [[ "$want_web" == 1 ]]; then
+  # shellcheck disable=SC2046
+  cc "${cflags[@]}" -D_GNU_SOURCE \
+    "$here/web-main.c" \
+    "$app_dir/carrier.c" \
+    "$repo/apps/shared/host/linux/ui-host.c" \
+    "$repo/apps/shared/host/linux/portal.c" \
+    \
+    "$work/c/gallery.c" "$work/c/core.c" "$work/c/entropy.c" \
+    "$work/c/wayland-input.c" "$work/c/wayland-text.c" \
+    "$repo/metaverse/gpu/vkc.c" "$repo/metaverse/gpu/vks.c" "$repo/metaverse/gpu/vkp.c" \
+    "$work/wl/xdg-shell-protocol.c" "$work/wl/xdg-decoration-unstable-v1-protocol.c" "$work/wl/text-input-unstable-v3-protocol.c" \
+    "$p/process-native.c" "$p/store-file-native.c" "$p/read-file-native.c" \
+    "$p/socket-native.c" "$p/entropy-native.c" "$p/entropy-foreign.c" \
+    $(pkg-config --cflags --libs wayland-client wayland-cursor xkbcommon libsystemd gtk4 webkitgtk-6.0 json-glib-1.0 libsoup-3.0) \
+    -Wl,--allow-multiple-definition -lvulkan -lpthread -lm -o "$work/OpenAgentsWeb.new"
+  mv "$work/OpenAgentsWeb.new" "$work/OpenAgentsWeb"
+  rm -rf "$work/resources/WebUI"
+  mkdir -p "$work/resources/WebUI"
+  if [[ -n "${OA_WEB_UI_DIR:-}" && -f "${OA_WEB_UI_DIR}/index.html" ]]; then
+    cp -R "${OA_WEB_UI_DIR}/." "$work/resources/WebUI/"
+  else
+    tar -xzf "$app_dir/web-ui.tar.gz" -C "$work/resources/WebUI"
+  fi
+  echo "built $work/OpenAgentsWeb"
+fi
 
 # The input test's virtual pointer (vpointer.c), when the wlroots protocols are here.
 wlr="$(pkg-config --variable=pkgdatadir wlr-protocols 2>/dev/null || true)"
@@ -165,6 +200,10 @@ if [[ -n "$stage_dir" ]]; then
   cp "$work/resources/icons/"*.svg "$out_stage/resources/icons/"
   cp "$work/resources/NOTICE" "$out_stage/resources/NOTICE"
   cp "$here/openagents-desktop.desktop" "$out_stage/openagents-desktop.desktop"
+  if [[ "$want_web" == 1 ]]; then
+    install -m 0755 "$work/OpenAgentsWeb" "$out_stage/OpenAgentsWeb"
+    cp -R "$work/resources/WebUI" "$out_stage/resources/WebUI"
+  fi
   cp "$repo/components/NOTICE" "$out_stage/NOTICE"
   echo "staged bundle at $out_stage ($(du -sh "$out_stage" | cut -f 1))"
 
