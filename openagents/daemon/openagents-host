@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Firm reason: 5 (One-command CLI entrypoint delegating OS service install/uninstall to install-host-service.sh and daemon operations to native openagents-host binary).
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ENV_DIR="${CODER_HOME:-$HOME}/.openagents/environment"
+
+resolve_bin() {
+  if [[ -n "${OPENAGENTS_HOST_BIN:-}" && -x "${OPENAGENTS_HOST_BIN}" ]]; then
+    printf '%s' "${OPENAGENTS_HOST_BIN}"
+    return 0
+  fi
+  for cand in \
+    "$ENV_DIR/bin/current/openagents-host" \
+    "$HOME/.openagents/bin/openagents-host" \
+    "$HOME/.openagents/bin/coder-host"; do
+    if [[ -x "$cand" ]]; then
+      printf '%s' "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
+run_native() {
+  local bin
+  if bin="$(resolve_bin)"; then
+    exec "$bin" "$@"
+  fi
+  if [[ -x "$HERE/../../coax/web/tool.sh" ]]; then
+    exec "$HERE/../../coax/web/tool.sh" "$HERE/host.coax" "$@"
+  fi
+  echo "openagents-host: no compiled host binary found (set OPENAGENTS_HOST_BIN or run install)" >&2
+  exit 1
+}
+
+CMD="${1:-help}"
+if [[ $# -gt 0 ]]; then shift; fi
+
+case "$CMD" in
+  install|uninstall)
+    exec "$HERE/install-host-service.sh" "$CMD" "$@"
+    ;;
+  status)
+    "$HERE/install-host-service.sh" status "$@" || true
+    run_native fleet-status
+    ;;
+  upgrade)
+    # Local signed release verification + staging + atomic swap via native daemon
+    MANIFEST=""
+    KEY_ID=""
+    KEY_HEX=""
+    ALLOW_LOCAL=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --manifest) MANIFEST="$2"; shift 2 ;;
+        --key-id) KEY_ID="$2"; shift 2 ;;
+        --key-hex) KEY_HEX="$2"; shift 2 ;;
+        --allow-local) ALLOW_LOCAL="1"; shift ;;
+        *) echo "openagents-host upgrade: unknown option $1" >&2; exit 2 ;;
+      esac
+    done
+    [[ -n "$MANIFEST" ]] || { echo "usage: openagents-host upgrade --manifest FILE [--key-id ID --key-hex HEX] [--allow-local]" >&2; exit 2; }
+    extra=()
+    [[ -n "$KEY_ID" ]] && extra+=(--key-id "$KEY_ID")
+    [[ -n "$KEY_HEX" ]] && extra+=(--key-hex "$KEY_HEX")
+    [[ -n "$ALLOW_LOCAL" ]] && extra+=(--allow-local)
+    run_native release-verify --manifest "$MANIFEST" "${extra[@]}"
+    ;;
+  rollback)
+    run_native rollback "$@"
+    ;;
+  drain)
+    mkdir -p "$ENV_DIR"
+    printf '{"action":"drain","ts":%s}\n' "$(date +%s)000" >> "$ENV_DIR/control-audit.jsonl"
+    echo "Recorded drain request (or dispatch remote 'drain' via control plane)."
+    ;;
+  resume)
+    mkdir -p "$ENV_DIR"
+    printf '{"action":"resume","ts":%s}\n' "$(date +%s)000" >> "$ENV_DIR/control-audit.jsonl"
+    echo "Recorded resume request (or dispatch remote 'resume' via control plane)."
+    ;;
+  serve|supervise|version|fleet-status|release-sign|release-verify|exec-start|exec-poll|exec-kill|list|allow|deny|forget|key|station|pair|daemon-status)
+    run_native "$CMD" "$@"
+    ;;
+  help|-h|--help)
+    cat <<'EOF'
+Usage: openagents-host <command> [options]
+
+Fleet service management:
+  install [--origin URL --token TOKEN --workspace DIR ...] [--dry-run]
+  uninstall [--dry-run]
+  status
+  supervise [serve options...]    Run native 60s health-check watchdog supervisor
+  serve [options...]              Run resident environment + fleet daemon
+  version                         Print running daemon version
+  fleet-status                    Print fleet telemetry & update state JSON
+  upgrade --manifest FILE         Verify signed release manifest via update.coax
+  rollback [--reason TEXT]        Atomically roll current symlink back to previous
+  drain | resume                  Toggle host drain state
+
+Detached resumable exec:
+  exec-start --cmd CMD [--cwd DIR] [--timeout-ms MS] [--handle ID]
+  exec-poll  --handle ID [--cursor N] [--stderr-cursor N] [--max-bytes N]
+  exec-kill  --handle ID
+
+Signed prebuilt release tooling:
+  release-sign   --version VER --url URL --archive FILE --out FEED.json [--key-id ID --key-hex HEX | --ephemeral-test-key]
+  release-verify --manifest FILE [--archive FILE] [--current VER] [--key-id ID --key-hex HEX] [--allow-local]
+EOF
+    ;;
+  *)
+    run_native "$CMD" "$@"
+    ;;
+esac

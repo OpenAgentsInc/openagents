@@ -1,0 +1,1138 @@
+// Unified native Enrolled Computer (desktop-host-bridge) fleet connector, live telemetry
+// collector, and audited remote control action dispatcher inside openagents-environment (#14174).
+// Speaks the openagents.com NIP-HOST / NIP-TERM HTTP control-plane API (matching
+// scripts/desktop-host-bridge.mjs) while adding first-class fleet telemetry, detached resumable
+// exec (host-exec.coax + remote-reliability.coax), signed prebuilt auto-updates, idle-drain
+// atomic swap, and audited remote control actions (drain, resume, upgrade_now, rollback,
+// restart_daemon, redacted fetch_logs).
+#load "../../coax/lib/net/http.coax";
+
+FL_MAX_ROOTS :: 16;
+FL_MAX_INFLIGHT :: 16;
+FL_SEEN_CTRL :: 64;
+FL_OUTPUT_CAP :: 262144;
+FL_DEFAULT_HEARTBEAT_MS :: 15000;
+FL_DEFAULT_POLL_MS :: 1000;
+FL_DEFAULT_TTL_S :: 604800;
+
+FlInflight :: struct {
+  used: bool;
+  request_id: [128] u8; nreq: int;
+  handle: [RR_EXEC_ID_MAX] u8; nhandle: int;
+  grant_id: [128] u8; ngrant: int;
+  epoch: int;
+  started_ms: int;
+}
+
+FlHost :: struct {
+  enabled: bool;
+  registered: bool;
+  origin: [512] u8; norigin: int;
+  token: [2048] u8; ntoken: int;
+  cookie: [2048] u8; ncookie: int;
+  host_id: [128] u8; nhost_id: int;
+  label: [128] u8; nlabel: int;
+  hostname: [128] u8; nhostname: int;
+  platform: [32] u8; nplatform: int;
+  arch: [32] u8; narch: int;
+  state_file: [1024] u8; nstate_file: int;
+
+  roots: [FL_MAX_ROOTS][1024] u8;
+  root_n: [FL_MAX_ROOTS] int;
+  nroots: int;
+
+  generation: int;
+  grant_id: [128] u8; ngrant_id: int;
+  grant_epoch: int;
+  current_epoch: int;
+  ttl_seconds: int;
+  max_runs: int;
+  heartbeat_ms: int;
+  poll_ms: int;
+  started_at_ms: int;
+
+  last_hb_ms: int;
+  last_poll_ms: int;
+  last_sys_ms: int;
+  heartbeat_dirty: bool;
+  heartbeat_fallback: bool;
+
+  // Cached hardware / OS metrics
+  cpus: int;
+  mem_total_x10: int;
+  mem_free_x10: int;
+  disk_free_x10: int;
+
+  // Drain & pending atomic upgrade state
+  draining: bool;
+  drained: bool;
+  drain_started_ms: int;
+  drain_timeout_ms: int;
+  swap_ver: [64] u8; nswap_ver: int;
+
+  // Signal to hs_serve to exit cleanly (e.g. code 75 for supervisor restart)
+  should_exit: bool;
+  exit_code: int;
+
+  // In-flight async standard NIP-TERM execs
+  inflight: [FL_MAX_INFLIGHT] FlInflight;
+
+  // Deduplication ring for remote control commandIds
+  seen_ctrl: [FL_SEEN_CTRL][128] u8;
+  seen_ctrl_n: [FL_SEEN_CTRL] int;
+  seen_ctrl_head: int;
+  seen_ctrl_count: int;
+}
+
+// ---- Host ID & hardware probes ----
+
+// Derives the exact same stable hostId as scripts/desktop-host-bridge.mjs:
+// sha256("openagents.desktop.host.v1:" + keyHex) when ~/.openagents/coder/host/key exists.
+fl_derive_host_id :: (secret: [] u8, out: [] u8) -> int {
+  khex: [64] u8;
+  if !hb_hex(secret, khex[..]) { return 0; }
+  pre: [128] u8;
+  n := hs_cat(pre[..], 0, "openagents.desktop.host.v1:");
+  n = hs_cat(pre[..], n, cast(string) khex[..]);
+  defer { wipe(khex[..]); wipe(pre[..]); }
+  st: [112] u8;
+  if sha256_init(st[..]) != SHA_OK { return 0; }
+  if sha256_update_checked(st[..], pre[0..<n], false) != SHA_OK { return 0; }
+  dig: [32] u8;
+  if sha256_final_checked(st[..], dig[..], false) != SHA_OK { return 0; }
+  hex: [64] u8;
+  if !up_hex_encode(dig[..], hex[..]) { return 0; }
+  return hs_set(out, cast(string) hex[..]);
+}
+
+fl_trim_slash :: (s: string) -> string {
+  e := s.count;
+  while e > 0 && s[e - 1] == '/' { e -= 1; }
+  return s[0..<e];
+}
+
+fl_probe_cmd_line :: (argv: [] string, out: [] u8) -> string {
+  eb: [256] u8;
+  r := proc_run(argv, 2500, out, eb[..]);
+  if r.started != 0 || r.status != 0 || r.out_n <= 0 { return ""; }
+  t := dc_trim(cast(string) out[0..<r.out_n]);
+  e := 0; while e < t.count && t[e] != '\n' && t[e] != '\r' { e += 1; }
+  return t[0..<e];
+}
+
+// Parses available kilobytes from `df -Pk <path>` output (second line, 4th whitespace column)
+// and converts to tenths of GB (e.g. 1234 -> 123.4 GB).
+fl_parse_df_avail_gb_x10 :: (df_out: string) -> int {
+  // Skip header line
+  i := 0;
+  while i < df_out.count && df_out[i] != '\n' { i += 1; }
+  if i >= df_out.count { return 0; }
+  i += 1;
+  // Walk lines looking for the data row
+  while i < df_out.count && (df_out[i] == ' ' || df_out[i] == '\t' || df_out[i] == '\n' || df_out[i] == '\r') { i += 1; }
+  if i >= df_out.count { return 0; }
+  // Columns: Filesystem 1024-blocks Used Available Capacity Mounted-on
+  // Note: Filesystem on some mounts can have spaces; find the percentage column (%) and take the integer immediately before it!
+  e := i;
+  while e < df_out.count && df_out[e] != '\n' && df_out[e] != '\r' { e += 1; }
+  line := df_out[i..<e];
+  // Split whitespace tokens from the line
+  tok_s: [16] int; tok_e: [16] int; ntok := 0;
+  p := 0;
+  while p < line.count && ntok < 16 {
+    while p < line.count && (line[p] == ' ' || line[p] == '\t') { p += 1; }
+    if p >= line.count { break; }
+    s := p;
+    while p < line.count && line[p] != ' ' && line[p] != '\t' { p += 1; }
+    tok_s[ntok] = s; tok_e[ntok] = p; ntok += 1;
+  }
+  avail_kb := -1;
+  for k: 1..<ntok {
+    t := line[tok_s[k]..<tok_e[k]];
+    if t.count >= 2 && t[t.count - 1] == '%' {
+      prev := line[tok_s[k - 1]..<tok_e[k - 1]];
+      v := hs_atoi(prev);
+      if v >= 0 { avail_kb = v; break; }
+    }
+  }
+  if avail_kb < 0 && ntok >= 4 {
+    avail_kb = hs_atoi(line[tok_s[3]..<tok_e[3]]);
+  }
+  if avail_kb <= 0 { return 0; }
+  // 1 GB = 1048576 KiB; tenths of GB = (avail_kb * 10) / 1048576
+  return (avail_kb * 10) / 1048576;
+}
+
+fl_probe_disk_free_x10 :: (path: string) -> int {
+  target := ifx path.count > 0 then path else "/";
+  df_prog := ifx fs_exists("/bin/df") then "/bin/df" else ifx fs_exists("/usr/bin/df") then "/usr/bin/df" else "df";
+  av := [3] string.[df_prog, "-Pk", target];
+  ob: [2048] u8; eb: [256] u8;
+  r := proc_run(av[..], 3000, ob[..], eb[..]);
+  if r.started != 0 || r.status != 0 || r.out_n <= 0 { return 0; }
+  return fl_parse_df_avail_gb_x10(cast(string) ob[0..<r.out_n]);
+}
+
+fl_probe_static_sys :: (fl: [] FlHost) {
+  ob: [256] u8;
+  os_kind := dcos_os();
+  if os_kind == DC_OS_MAC { fl[0].nplatform = hs_set(fl[0].platform[..], "darwin"); }
+  else if os_kind == DC_OS_LINUX { fl[0].nplatform = hs_set(fl[0].platform[..], "linux"); }
+  else if os_kind == DC_OS_WINDOWS { fl[0].nplatform = hs_set(fl[0].platform[..], "win32"); }
+  else { fl[0].nplatform = hs_set(fl[0].platform[..], "unix"); }
+
+  uname_prog := ifx fs_exists("/usr/bin/uname") then "/usr/bin/uname" else ifx fs_exists("/bin/uname") then "/bin/uname" else "uname";
+  av_m := [2] string.[uname_prog, "-m"];
+  arch := fl_probe_cmd_line(av_m[..], ob[..]);
+  if arch == "arm64" || arch == "aarch64" { fl[0].narch = hs_set(fl[0].arch[..], "arm64"); }
+  else if arch == "x86_64" || arch == "amd64" { fl[0].narch = hs_set(fl[0].arch[..], "x64"); }
+  else if arch.count > 0 { fl[0].narch = hs_set(fl[0].arch[..], arch); }
+  else { fl[0].narch = hs_set(fl[0].arch[..], "unknown"); }
+
+  av_n := [2] string.[uname_prog, "-n"];
+  hn := fl_probe_cmd_line(av_n[..], ob[..]);
+  fl[0].nhostname = hs_set(fl[0].hostname[..], ifx hn.count > 0 then hn else "openagents-host");
+
+  if fl[0].nlabel == 0 {
+    fl[0].nlabel = hs_set(fl[0].label[..], cast(string) fl[0].hostname[0..<fl[0].nhostname]);
+  }
+
+  // CPU count & total memory
+  fl[0].cpus = 4;
+  fl[0].mem_total_x10 = 80;
+  fl[0].mem_free_x10 = 40;
+  if os_kind == DC_OS_MAC {
+    av_c := [3] string.["/usr/sbin/sysctl", "-n", "hw.ncpu"];
+    cs := fl_probe_cmd_line(av_c[..], ob[..]);
+    cv := hs_atoi(cs); if cv > 0 { fl[0].cpus = cv; }
+    av_mem := [3] string.["/usr/sbin/sysctl", "-n", "hw.memsize"];
+    ms := fl_probe_cmd_line(av_mem[..], ob[..]);
+    mv := hs_atoi(ms); if mv > 0 { fl[0].mem_total_x10 = (mv / 107374182); fl[0].mem_free_x10 = fl[0].mem_total_x10 / 2; }
+  } else if os_kind == DC_OS_LINUX {
+    av_c := [1] string.["nproc"];
+    cs := fl_probe_cmd_line(av_c[..], ob[..]);
+    cv := hs_atoi(cs); if cv > 0 { fl[0].cpus = cv; }
+  }
+}
+
+fl_refresh_dynamic_sys :: (fl: [] FlHost, now_ms: int) {
+  if fl[0].last_sys_ms > 0 && now_ms - fl[0].last_sys_ms < 15000 { return; }
+  fl[0].last_sys_ms = now_ms;
+  probe_path := ifx fl[0].nroots > 0 then cast(string) fl[0].roots[0][0..<fl[0].root_n[0]] else "";
+  hb: [1024] u8;
+  if probe_path.count == 0 { probe_path = hs_home(hb[..]); }
+  fl[0].disk_free_x10 = fl_probe_disk_free_x10(probe_path);
+}
+
+fl_add_workspace :: (fl: [] FlHost, raw: string) {
+  t := dc_trim(raw);
+  if t.count == 0 || fl[0].nroots >= FL_MAX_ROOTS { return; }
+  rb: [1024] u8; real := fs_realpath(t, rb[..]);
+  if real.count < 2 || fs_kind(real) != FS_DIR { return; }
+  for i: 0..<fl[0].nroots {
+    if cast(string) fl[0].roots[i][0..<fl[0].root_n[i]] == real { return; }
+  }
+  idx := fl[0].nroots;
+  fl[0].root_n[idx] = hs_set(fl[0].roots[idx][..], real);
+  fl[0].nroots += 1;
+}
+
+fl_add_workspaces_csv :: (fl: [] FlHost, csv: string) {
+  i := 0;
+  while i < csv.count {
+    j := i;
+    while j < csv.count && csv[j] != ',' { j += 1; }
+    fl_add_workspace(fl, csv[i..<j]);
+    i = j + 1;
+  }
+}
+
+// Loads fleet configuration from CLI args, env vars, and optional ~/.openagents/environment/fleet.json.
+fl_init :: (h: [] HsHost, fl: [] FlHost, args: [] Args) {
+  fl[0] = FlHost.{};
+  fl[0].started_at_ms = cxproc_wall_us() / 1000;
+  fl[0].generation = hs_now();
+  fl[0].ttl_seconds = FL_DEFAULT_TTL_S;
+  fl[0].max_runs = 4;
+  fl[0].heartbeat_ms = FL_DEFAULT_HEARTBEAT_MS;
+  fl[0].poll_ms = FL_DEFAULT_POLL_MS;
+
+  // 1. Optional ~/.openagents/environment/fleet.json defaults
+  eb: [1200] u8; root := ex_env_root(eb[..]);
+  if root.count > 0 {
+    fp: [1400] u8; fpath := fs_join(root, "fleet.json", fp[..]);
+    fb: [16384] u8; fn := fs_read(fpath, fb[..]);
+    if fn > 0 {
+      j: [1] Jv; nodes: [256] JvNode;
+      if jv_parse(j[..], cast(string) fb[0..<fn], nodes[..]) && jv_kind(j[0], 0) == JV_OBJECT {
+        d := j[0];
+        tb: [2048] u8;
+        k := jv_str(d, jv_get(d, 0, "origin"), tb[..]);
+        if k > 0 { fl[0].norigin = hs_set(fl[0].origin[..], fl_trim_slash(cast(string) tb[0..<k])); }
+        k = jv_str(d, jv_get(d, 0, "token"), tb[..]);
+        if k > 0 { fl[0].ntoken = hs_set(fl[0].token[..], cast(string) tb[0..<k]); }
+        k = jv_str(d, jv_get(d, 0, "cookie"), tb[..]);
+        if k > 0 { fl[0].ncookie = hs_set(fl[0].cookie[..], cast(string) tb[0..<k]); }
+        k = jv_str(d, jv_get(d, 0, "hostId"), tb[..]);
+        if k > 0 { fl[0].nhost_id = hs_set(fl[0].host_id[..], cast(string) tb[0..<k]); }
+        k = jv_str(d, jv_get(d, 0, "label"), tb[..]);
+        if k > 0 { fl[0].nlabel = hs_set(fl[0].label[..], cast(string) tb[0..<k]); }
+        arr := jv_get(d, 0, "workspaces");
+        if arr >= 0 && jv_kind(d, arr) == JV_ARRAY {
+          for idx: 0..<jv_len(d, arr) {
+            wn := jv_str(d, jv_at(d, arr, idx), tb[..]);
+            if wn > 0 { fl_add_workspace(fl, cast(string) tb[0..<wn]); }
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Environment variables (same names as scripts/desktop-host-bridge.mjs!)
+  ev: [2048] u8;
+  s := dc_trim(proc_getenv("OA_DESKTOP_ORIGIN", ev[..]));
+  if s.count > 0 { fl[0].norigin = hs_set(fl[0].origin[..], fl_trim_slash(s)); }
+  s = dc_trim(proc_getenv("OA_DESKTOP_TOKEN", ev[..]));
+  if s.count > 0 { fl[0].ntoken = hs_set(fl[0].token[..], s); }
+  s = dc_trim(proc_getenv("OA_DESKTOP_COOKIE", ev[..]));
+  if s.count > 0 { fl[0].ncookie = hs_set(fl[0].cookie[..], s); }
+  s = dc_trim(proc_getenv("OA_DESKTOP_HOST_ID", ev[..]));
+  if s.count > 0 { fl[0].nhost_id = hs_set(fl[0].host_id[..], s); }
+  s = dc_trim(proc_getenv("OA_DESKTOP_LABEL", ev[..]));
+  if s.count > 0 { fl[0].nlabel = hs_set(fl[0].label[..], s); }
+  s = dc_trim(proc_getenv("OA_DESKTOP_WORKSPACES", ev[..]));
+  if s.count > 0 { fl_add_workspaces_csv(fl, s); }
+  s = dc_trim(proc_getenv("OA_DESKTOP_MAX_RUNS", ev[..]));
+  if s.count > 0 { v := hs_atoi(s); if v >= 1 && v <= 16 { fl[0].max_runs = v; } }
+  s = dc_trim(proc_getenv("OA_DESKTOP_HEARTBEAT_MS", ev[..]));
+  if s.count > 0 { v := hs_atoi(s); if v >= 200 && v <= 60000 { fl[0].heartbeat_ms = v; } }
+  s = dc_trim(proc_getenv("OA_DESKTOP_POLL_MS", ev[..]));
+  if s.count > 0 { v := hs_atoi(s); if v >= 100 && v <= 20000 { fl[0].poll_ms = v; } }
+
+  // 3. Explicit CLI flags override env/file
+  v_origin := args_value(args, "--fleet-origin", "");
+  if v_origin.count == 0 { v_origin = args_value(args, "--origin", ""); }
+  if v_origin.count > 0 { fl[0].norigin = hs_set(fl[0].origin[..], fl_trim_slash(v_origin)); }
+  v_tok := args_value(args, "--fleet-token", "");
+  if v_tok.count == 0 { v_tok = args_value(args, "--token", ""); }
+  if v_tok.count > 0 { fl[0].ntoken = hs_set(fl[0].token[..], v_tok); }
+  v_cookie := args_value(args, "--fleet-cookie", "");
+  if v_cookie.count == 0 { v_cookie = args_value(args, "--cookie", ""); }
+  if v_cookie.count > 0 { fl[0].ncookie = hs_set(fl[0].cookie[..], v_cookie); }
+  v_hid := args_value(args, "--fleet-host-id", "");
+  if v_hid.count == 0 { v_hid = args_value(args, "--host-id", ""); }
+  if v_hid.count > 0 { fl[0].nhost_id = hs_set(fl[0].host_id[..], v_hid); }
+  v_lbl := args_value(args, "--fleet-label", "");
+  if v_lbl.count == 0 { v_lbl = args_value(args, "--label", ""); }
+  if v_lbl.count > 0 { fl[0].nlabel = hs_set(fl[0].label[..], v_lbl); }
+  v_sf := args_value(args, "--fleet-state-file", "");
+  if v_sf.count == 0 { v_sf = args_value(args, "--state-file", ""); }
+  if v_sf.count > 0 { fl[0].nstate_file = hs_set(fl[0].state_file[..], v_sf); }
+
+  // Repeated --fleet-workspace / --workspace flags
+  i := 0;
+  while i + 1 < args_count(args) {
+    a := args_at(args, i);
+    if a == "--fleet-workspace" || a == "--workspace" || a == "-w" {
+      fl_add_workspaces_csv(fl, args_at(args, i + 1));
+      i += 2;
+      continue;
+    }
+    i += 1;
+  }
+
+  v_mr := hs_atoi(args_value(args, "--fleet-max-runs", ""));
+  if v_mr >= 1 && v_mr <= 16 { fl[0].max_runs = v_mr; }
+  v_hb := hs_atoi(args_value(args, "--fleet-heartbeat-ms", ""));
+  if v_hb >= 200 && v_hb <= 60000 { fl[0].heartbeat_ms = v_hb; }
+  v_pm := hs_atoi(args_value(args, "--fleet-poll-ms", ""));
+  if v_pm >= 100 && v_pm <= 20000 { fl[0].poll_ms = v_pm; }
+
+  // Fleet loop only activates when an origin and auth credential (token or cookie) are provided.
+  if fl[0].norigin == 0 || (fl[0].ntoken == 0 && fl[0].ncookie == 0) {
+    fl[0].enabled = false;
+    return;
+  }
+
+  fl[0].enabled = true;
+  if fl[0].nhost_id == 0 {
+    fl[0].nhost_id = fl_derive_host_id(h[0].secret[..], fl[0].host_id[..]);
+  }
+  if fl[0].nroots == 0 {
+    cwdb: [1024] u8; cw := fs_cwd(cwdb[..]);
+    if cw.count > 0 { fl_add_workspace(fl, cw); }
+  }
+  fl_probe_static_sys(fl);
+  fl_refresh_dynamic_sys(fl, fl[0].started_at_ms);
+
+  // Restore persisted drain state if we booted while already draining (rare)
+  st: [1] UpState;
+  if up_state_load(st[..]) {
+    ds := cast(string) st[0].drain_state[0..<st[0].ndrain];
+    if ds == UP_DRAIN_DRAINING || ds == UP_DRAIN_DRAINED {
+      // On fresh start after swap, active state takes precedence unless pending_health isn't set
+      if cast(string) st[0].state[0..<st[0].nstate] != UP_STATE_PENDING_HEALTH &&
+         cast(string) st[0].state[0..<st[0].nstate] != UP_STATE_ROLLED_BACK {
+        fl[0].draining = true;
+        fl[0].drained = ds == UP_DRAIN_DRAINED;
+      }
+    }
+  }
+}
+
+// ---- HTTP JSON helper ----
+
+fl_http_json :: (fl: [] FlHost, method: string, pathname: string, req_body: string, timeout_ms: int, resp_out: [] u8, resp_len: [] int) -> int {
+  resp_len[0] = 0;
+  url_b: [2048] u8;
+  un := hs_cat(url_b[..], 0, cast(string) fl[0].origin[0..<fl[0].norigin]);
+  un = hs_cat(url_b[..], un, pathname);
+  url := cast(string) url_b[0..<un];
+
+  hdrs: [4] string; nh := 0;
+  hdrs[nh] = "Accept: application/json"; nh += 1;
+  auth_b: [2100] u8;
+  if fl[0].ntoken > 0 {
+    an := hs_cat(auth_b[..], 0, "Authorization: Bearer ");
+    an = hs_cat(auth_b[..], an, cast(string) fl[0].token[0..<fl[0].ntoken]);
+    hdrs[nh] = cast(string) auth_b[0..<an]; nh += 1;
+  }
+  cook_b: [2100] u8;
+  if fl[0].ncookie > 0 {
+    cn := hs_cat(cook_b[..], 0, "Cookie: ");
+    cn = hs_cat(cook_b[..], cn, cast(string) fl[0].cookie[0..<fl[0].ncookie]);
+    hdrs[nh] = cast(string) cook_b[0..<cn]; nh += 1;
+  }
+  if req_body.count > 0 || method == "POST" {
+    hdrs[nh] = "Content-Type: application/json"; nh += 1;
+  }
+
+  w: [1] HttpWork;
+  r := http_do(w[..], method, url, hdrs[0..<nh], req_body, timeout_ms, 2, resp_out);
+  if r.error != HTTP_OK { return -r.error; }
+  resp_len[0] = r.n;
+  return r.code;
+}
+
+// ---- Telemetry encoding ----
+
+fl_fmt_x10 :: (val: int, out: [] u8) -> string {
+  v := ifx val < 0 then 0 else val;
+  n := 0;
+  tb: [24] u8;
+  n = hs_cat(out, n, hs_itoa(v / 10, tb[..]));
+  n = hs_cat(out, n, ".");
+  n = hs_cat(out, n, hs_itoa(v % 10, tb[..]));
+  return cast(string) out[0..<n];
+}
+
+fl_total_active_runs :: (h: [] HsHost, fl: [] FlHost) -> int {
+  inflight_n := 0;
+  for i: 0..<FL_MAX_INFLIGHT { if fl[0].inflight[i].used { inflight_n += 1; } }
+  det_n := ex_active_count();
+  // Note: each FlInflight job is backed by a detached exec on disk, so max(inflight_n, det_n) avoids double-counting!
+  exec_active := ifx det_n > inflight_n then det_n else inflight_n;
+  return exec_active + dr_active(h) + dm_count_active_slots(h);
+}
+
+fl_drain_state_str :: (fl: [] FlHost) -> string {
+  if !fl[0].draining { return UP_DRAIN_ACTIVE; }
+  return ifx fl[0].drained then UP_DRAIN_DRAINED else UP_DRAIN_DRAINING;
+}
+
+// Writes the NIP-HOST capabilities array including backwards-compatible sys:v1 and fleet:v1 tags.
+fl_write_capabilities :: (o: [] Jo, h: [] HsHost, fl: [] FlHost, st: [] UpState, active_runs: int, uptime_ms: int) {
+  jo_arr(o);
+  jo_str(o, "terminal");
+  jo_str(o, "resumable-exec");
+  jo_str(o, "fleet-daemon");
+
+  // sys:v1 tag matching openagents.com/src/shared/desktop-host-telemetry.ts
+  sb: [256] u8; sn := 0;
+  tb: [32] u8; fb: [32] u8;
+  sn = hs_cat(sb[..], sn, "sys:v1:cpus="); sn = hs_cat(sb[..], sn, hs_itoa(fl[0].cpus, tb[..]));
+  sn = hs_cat(sb[..], sn, ",load1m=0.0,memFreeGb="); sn = hs_cat(sb[..], sn, fl_fmt_x10(fl[0].mem_free_x10, fb[..]));
+  sn = hs_cat(sb[..], sn, ",memTotalGb="); sn = hs_cat(sb[..], sn, fl_fmt_x10(fl[0].mem_total_x10, fb[..]));
+  sn = hs_cat(sb[..], sn, ",activeRuns="); sn = hs_cat(sb[..], sn, hs_itoa(active_runs, tb[..]));
+  sn = hs_cat(sb[..], sn, ",maxRuns="); sn = hs_cat(sb[..], sn, hs_itoa(fl[0].max_runs, tb[..]));
+  jo_str(o, cast(string) sb[0..<sn]);
+
+  // fleet:v1 tag carrying daemon telemetry for older readers
+  dv_b: [64] u8; dver := up_daemon_version(dv_b[..]);
+  wv_b: [64] u8; wver := up_worker_version(wv_b[..]);
+  ft: [512] u8; fn := 0;
+  fn = hs_cat(ft[..], fn, "fleet:v1:daemon="); fn = hs_cat(ft[..], fn, dver);
+  fn = hs_cat(ft[..], fn, ",worker="); fn = hs_cat(ft[..], fn, wver);
+  fn = hs_cat(ft[..], fn, ",staged="); fn = hs_cat(ft[..], fn, cast(string) st[0].staged_ver[0..<st[0].nstaged]);
+  fn = hs_cat(ft[..], fn, ",drain="); fn = hs_cat(ft[..], fn, fl_drain_state_str(fl));
+  fn = hs_cat(ft[..], fn, ",diskFreeGb="); fn = hs_cat(ft[..], fn, fl_fmt_x10(fl[0].disk_free_x10, fb[..]));
+  fn = hs_cat(ft[..], fn, ",uptimeMs="); fn = hs_cat(ft[..], fn, hs_itoa(uptime_ms, tb[..]));
+  jo_str(o, cast(string) ft[0..<fn]);
+
+  jo_end(o);
+}
+
+// Writes the top-level fleet telemetry fields shared by register & heartbeat payloads.
+fl_write_telemetry_fields :: (o: [] Jo, h: [] HsHost, fl: [] FlHost, st: [] UpState, active_runs: int, uptime_ms: int) {
+  dv_b: [64] u8; dver := up_daemon_version(dv_b[..]);
+  wv_b: [64] u8; wver := up_worker_version(wv_b[..]);
+  jo_key(o, "daemonVersion"); jo_str(o, dver);
+  jo_key(o, "workerVersion"); jo_str(o, wver);
+  jo_key(o, "stagedVersion"); jo_str(o, cast(string) st[0].staged_ver[0..<st[0].nstaged]);
+  jo_key(o, "drainState"); jo_str(o, fl_drain_state_str(fl));
+  jo_key(o, "diskFreeGb");
+  df_b: [32] u8; jo_raw(o, fl_fmt_x10(fl[0].disk_free_x10, df_b[..]));
+  jo_key(o, "uptimeMs"); jo_int(o, uptime_ms);
+  jo_key(o, "lastCrashSummary"); jo_str(o, cast(string) st[0].last_crash[0..<st[0].nlast_crash]);
+  jo_key(o, "updateStatus"); jo_str(o, cast(string) st[0].state[0..<st[0].nstate]);
+  jo_key(o, "activeRuns"); jo_int(o, active_runs);
+  jo_key(o, "maxRuns"); jo_int(o, fl[0].max_runs);
+}
+
+// ---- Control-plane registration & heartbeat ----
+
+fl_register :: (h: [] HsHost, fl: [] FlHost) -> bool {
+  now_ms := cxproc_wall_us() / 1000;
+  fl_refresh_dynamic_sys(fl, now_ms);
+  st: [1] UpState; _ = up_state_load(st[..]);
+  active := fl_total_active_runs(h, fl);
+  uptime_ms := ifx now_ms >= fl[0].started_at_ms then now_ms - fl[0].started_at_ms else 0;
+
+  body: [32768] u8; o: [1] Jo; jo_start(o[..], body[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "hostId"); jo_str(o[..], cast(string) fl[0].host_id[0..<fl[0].nhost_id]);
+  jo_key(o[..], "label"); jo_str(o[..], cast(string) fl[0].label[0..<fl[0].nlabel]);
+  jo_key(o[..], "hostname"); jo_str(o[..], cast(string) fl[0].hostname[0..<fl[0].nhostname]);
+  jo_key(o[..], "platform"); jo_str(o[..], cast(string) fl[0].platform[0..<fl[0].nplatform]);
+  jo_key(o[..], "arch"); jo_str(o[..], cast(string) fl[0].arch[0..<fl[0].narch]);
+  jo_key(o[..], "generation"); jo_int(o[..], fl[0].generation);
+  jo_key(o[..], "workspaceRoots"); jo_arr(o[..]);
+  for i: 0..<fl[0].nroots { jo_str(o[..], cast(string) fl[0].roots[i][0..<fl[0].root_n[i]]); }
+  jo_end(o[..]);
+  jo_key(o[..], "capabilities"); fl_write_capabilities(o[..], h, fl, st[..], active, uptime_ms);
+  fl_write_telemetry_fields(o[..], h, fl, st[..], active, uptime_ms);
+  jo_end(o[..]);
+  if o[0].bad { return false; }
+
+  resp: [32768] u8; rn: [1] int;
+  code := fl_http_json(fl, "POST", "/api/desktop/hosts/register", cast(string) body[0..<o[0].n], 10000, resp[..], rn[..]);
+  if code < 200 || code >= 300 { return false; }
+
+  // Issue initial NIP-HOST terminal grant (matching scripts/desktop-host-bridge.mjs)
+  gbody: [16384] u8; go: [1] Jo; jo_start(go[..], gbody[..]);
+  jo_obj(go[..]);
+  jo_key(go[..], "rights"); jo_arr(go[..]); jo_str(go[..], "terminal"); jo_end(go[..]);
+  jo_key(go[..], "workspaceRoots"); jo_arr(go[..]);
+  for i: 0..<fl[0].nroots { jo_str(go[..], cast(string) fl[0].roots[i][0..<fl[0].root_n[i]]); }
+  jo_end(go[..]);
+  jo_key(go[..], "ttlSeconds"); jo_int(go[..], fl[0].ttl_seconds);
+  jo_end(go[..]);
+
+  gp: [256] u8; gpn := hs_cat(gp[..], 0, "/api/desktop/hosts/");
+  gpn = hs_cat(gp[..], gpn, cast(string) fl[0].host_id[0..<fl[0].nhost_id]);
+  gpn = hs_cat(gp[..], gpn, "/grants");
+  code = fl_http_json(fl, "POST", cast(string) gp[0..<gpn], cast(string) gbody[0..<go[0].n], 10000, resp[..], rn[..]);
+  if code < 200 || code >= 300 { return false; }
+
+  j: [1] Jv; nodes: [256] JvNode;
+  if jv_parse(j[..], cast(string) resp[0..<rn[0]], nodes[..]) && jv_kind(j[0], 0) == JV_OBJECT {
+    gr := jv_get(j[0], 0, "grant");
+    if gr >= 0 && jv_kind(j[0], gr) == JV_OBJECT {
+      gb: [128] u8; gn := jv_str(j[0], jv_get(j[0], gr, "id"), gb[..]);
+      if gn > 0 { fl[0].ngrant_id = hs_set(fl[0].grant_id[..], cast(string) gb[0..<gn]); }
+      fl[0].grant_epoch = jv_int(j[0], jv_get(j[0], gr, "epoch"), 0);
+      fl[0].current_epoch = fl[0].grant_epoch;
+    }
+  }
+  fl[0].registered = true;
+  fl[0].heartbeat_dirty = true;
+
+  // Write optional state file for tooling/tests
+  if fl[0].nstate_file > 0 {
+    sf: [8192] u8; so: [1] Jo; jo_start(so[..], sf[..]);
+    jo_obj(so[..]);
+    jo_key(so[..], "transport"); jo_str(so[..], "native-fleet");
+    jo_key(so[..], "hostId"); jo_str(so[..], cast(string) fl[0].host_id[0..<fl[0].nhost_id]);
+    jo_key(so[..], "grantId"); jo_str(so[..], cast(string) fl[0].grant_id[0..<fl[0].ngrant_id]);
+    jo_key(so[..], "epoch"); jo_int(so[..], fl[0].current_epoch);
+    jo_key(so[..], "origin"); jo_str(so[..], cast(string) fl[0].origin[0..<fl[0].norigin]);
+    dv_b: [64] u8; jo_key(so[..], "daemonVersion"); jo_str(so[..], up_daemon_version(dv_b[..]));
+    jo_key(so[..], "startedAtMs"); jo_int(so[..], fl[0].started_at_ms);
+    jo_end(so[..]);
+    if !so[0].bad { _ = fs_replace_durable(cast(string) fl[0].state_file[0..<fl[0].nstate_file], cast(string) sf[0..<so[0].n]); }
+  }
+
+  return true;
+}
+
+fl_send_heartbeat :: (h: [] HsHost, fl: [] FlHost) -> bool {
+  now_ms := cxproc_wall_us() / 1000;
+  fl_refresh_dynamic_sys(fl, now_ms);
+  st: [1] UpState; _ = up_state_load(st[..]);
+  active := fl_total_active_runs(h, fl);
+  uptime_ms := ifx now_ms >= fl[0].started_at_ms then now_ms - fl[0].started_at_ms else 0;
+
+  body: [32768] u8; o: [1] Jo; jo_start(o[..], body[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "hostId"); jo_str(o[..], cast(string) fl[0].host_id[0..<fl[0].nhost_id]);
+  jo_key(o[..], "label"); jo_str(o[..], cast(string) fl[0].label[0..<fl[0].nlabel]);
+  jo_key(o[..], "hostname"); jo_str(o[..], cast(string) fl[0].hostname[0..<fl[0].nhostname]);
+  jo_key(o[..], "platform"); jo_str(o[..], cast(string) fl[0].platform[0..<fl[0].nplatform]);
+  jo_key(o[..], "arch"); jo_str(o[..], cast(string) fl[0].arch[0..<fl[0].narch]);
+  jo_key(o[..], "generation"); jo_int(o[..], fl[0].generation);
+  jo_key(o[..], "workspaceRoots"); jo_arr(o[..]);
+  for i: 0..<fl[0].nroots { jo_str(o[..], cast(string) fl[0].roots[i][0..<fl[0].root_n[i]]); }
+  jo_end(o[..]);
+  jo_key(o[..], "capabilities"); fl_write_capabilities(o[..], h, fl, st[..], active, uptime_ms);
+  fl_write_telemetry_fields(o[..], h, fl, st[..], active, uptime_ms);
+  jo_end(o[..]);
+  if o[0].bad { return false; }
+
+  hp: [256] u8; hpn := 0;
+  if fl[0].heartbeat_fallback {
+    hpn = hs_cat(hp[..], 0, "/api/desktop/hosts/register");
+  } else {
+    hpn = hs_cat(hp[..], 0, "/api/desktop/hosts/");
+    hpn = hs_cat(hp[..], hpn, cast(string) fl[0].host_id[0..<fl[0].nhost_id]);
+    hpn = hs_cat(hp[..], hpn, "/heartbeat");
+  }
+
+  resp: [65536] u8; rn: [1] int;
+  code := fl_http_json(fl, "POST", cast(string) hp[0..<hpn], cast(string) body[0..<o[0].n], 8000, resp[..], rn[..]);
+  if code == 404 && !fl[0].heartbeat_fallback {
+    // Graceful compatibility fallback for older servers without /heartbeat
+    fl[0].heartbeat_fallback = true;
+    code = fl_http_json(fl, "POST", "/api/desktop/hosts/register", cast(string) body[0..<o[0].n], 8000, resp[..], rn[..]);
+  }
+  if code < 200 || code >= 300 { return false; }
+
+  fl[0].last_hb_ms = now_ms;
+  fl[0].heartbeat_dirty = false;
+
+  // A verified 200 OK control-plane heartbeat commits any pending upgrade health check!
+  dv_b: [64] u8; up_commit_health(up_daemon_version(dv_b[..]));
+
+  // Check for epoch bump or inline control command returned by heartbeat
+  j: [1] Jv; nodes: [512] JvNode;
+  if rn[0] > 0 && jv_parse(j[..], cast(string) resp[0..<rn[0]], nodes[..]) && jv_kind(j[0], 0) == JV_OBJECT {
+    ep := jv_int(j[0], jv_get(j[0], 0, "epoch"), -1);
+    if ep > fl[0].current_epoch { fl[0].current_epoch = ep; }
+    ctrl := jv_get(j[0], 0, "control");
+    if ctrl >= 0 && jv_kind(j[0], ctrl) == JV_OBJECT {
+      fl_handle_control(h, fl, j[0], ctrl);
+    }
+  }
+  return true;
+}
+
+// ---- Remote control command deduplication & dispatch ----
+
+fl_ctrl_seen :: (fl: [] FlHost, cmd_id: string) -> bool {
+  if cmd_id.count == 0 { return false; }
+  for i: 0..<fl[0].seen_ctrl_count {
+    if cast(string) fl[0].seen_ctrl[i][0..<fl[0].seen_ctrl_n[i]] == cmd_id { return true; }
+  }
+  slot := fl[0].seen_ctrl_head;
+  fl[0].seen_ctrl_n[slot] = hs_set(fl[0].seen_ctrl[slot][..], cmd_id);
+  fl[0].seen_ctrl_head = (slot + 1) % FL_SEEN_CTRL;
+  if fl[0].seen_ctrl_count < FL_SEEN_CTRL { fl[0].seen_ctrl_count += 1; }
+  return false;
+}
+
+fl_post_control_result :: (fl: [] FlHost, cmd_id: string, action: string, ok: bool, outcome: string, logs: string, err_msg: string) {
+  if cmd_id.count == 0 { return; }
+  st: [1] UpState; _ = up_state_load(st[..]);
+  dv_b: [64] u8; dver := up_daemon_version(dv_b[..]);
+  body: [98304] u8; o: [1] Jo; jo_start(o[..], body[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "ok"); jo_bool(o[..], ok);
+  jo_key(o[..], "commandId"); jo_str(o[..], cmd_id);
+  jo_key(o[..], "action"); jo_str(o[..], action);
+  jo_key(o[..], "outcome"); jo_str(o[..], outcome);
+  jo_key(o[..], "daemonVersion"); jo_str(o[..], dver);
+  jo_key(o[..], "stagedVersion"); jo_str(o[..], cast(string) st[0].staged_ver[0..<st[0].nstaged]);
+  jo_key(o[..], "drainState"); jo_str(o[..], fl_drain_state_str(fl));
+  jo_key(o[..], "updateStatus"); jo_str(o[..], cast(string) st[0].state[0..<st[0].nstate]);
+  jo_key(o[..], "lastCrashSummary"); jo_str(o[..], cast(string) st[0].last_crash[0..<st[0].nlast_crash]);
+  if logs.count > 0 { jo_key(o[..], "logs"); jo_str(o[..], logs); }
+  if err_msg.count > 0 { jo_key(o[..], "error"); jo_str(o[..], err_msg); }
+  jo_key(o[..], "auditTs"); jo_int(o[..], cxproc_wall_us() / 1000);
+  jo_end(o[..]);
+  if o[0].bad { return; }
+
+  path_b: [384] u8;
+  pn := hs_cat(path_b[..], 0, "/api/desktop/hosts/");
+  pn = hs_cat(path_b[..], pn, cast(string) fl[0].host_id[0..<fl[0].nhost_id]);
+  pn = hs_cat(path_b[..], pn, "/control-results/");
+  pn = hs_cat(path_b[..], pn, cmd_id);
+  resp: [4096] u8; rn: [1] int;
+  _ = fl_http_json(fl, "POST", cast(string) path_b[0..<pn], cast(string) body[0..<o[0].n], 8000, resp[..], rn[..]);
+}
+
+fl_handle_control :: (h: [] HsHost, fl: [] FlHost, d: Jv, node: int) {
+  cid_b: [128] u8; cid_n := jv_str(d, jv_get(d, node, "commandId"), cid_b[..]);
+  act_b: [64] u8; act_n := jv_str(d, jv_get(d, node, "action"), act_b[..]);
+  actor_b: [128] u8; actor_n := jv_str(d, jv_get(d, node, "actor"), actor_b[..]);
+  reason_b: [256] u8; reason_n := jv_str(d, jv_get(d, node, "reason"), reason_b[..]);
+  if act_n < 1 { return; }
+  cmd_id := ifx cid_n > 0 then cast(string) cid_b[0..<cid_n] else "";
+  action := cast(string) act_b[0..<act_n];
+  actor := ifx actor_n > 0 then cast(string) actor_b[0..<actor_n] else "control-plane";
+  reason := ifx reason_n > 0 then cast(string) reason_b[0..<reason_n] else "";
+  if cmd_id.count > 0 && fl_ctrl_seen(fl, cmd_id) { return; }
+
+  if action == "drain" {
+    now_ms := cxproc_wall_us() / 1000;
+    fl[0].draining = true;
+    active := fl_total_active_runs(h, fl);
+    fl[0].drained = active == 0;
+    fl[0].drain_started_ms = now_ms;
+    fl[0].drain_timeout_ms = jv_int(d, jv_get(d, node, "drainTimeoutMs"), 0);
+    st: [1] UpState; _ = up_state_load(st[..]);
+    st[0].ndrain = hs_set(st[0].drain_state[..], fl_drain_state_str(fl));
+    st[0].drain_started_ms = now_ms;
+    _ = up_state_save(st[..]);
+    up_audit_append("drain", actor, cmd_id, "ok", ifx reason.count > 0 then reason else "entering drain");
+    fl[0].heartbeat_dirty = true;
+    fl_post_control_result(fl, cmd_id, action, true, fl_drain_state_str(fl), "", "");
+    return;
+  }
+
+  if action == "resume" {
+    fl[0].draining = false;
+    fl[0].drained = false;
+    fl[0].nswap_ver = 0;
+    fl[0].drain_started_ms = 0;
+    fl[0].drain_timeout_ms = 0;
+    st: [1] UpState; _ = up_state_load(st[..]);
+    st[0].ndrain = hs_set(st[0].drain_state[..], UP_DRAIN_ACTIVE);
+    if cast(string) st[0].state[0..<st[0].nstate] == UP_STATE_DRAINING {
+      st[0].nstate = hs_set(st[0].state[..], UP_STATE_IDLE);
+    }
+    _ = up_state_save(st[..]);
+    up_audit_append("resume", actor, cmd_id, "ok", ifx reason.count > 0 then reason else "resumed claiming runs");
+    fl[0].heartbeat_dirty = true;
+    fl_post_control_result(fl, cmd_id, action, true, "active", "", "");
+    return;
+  }
+
+  if action == "upgrade_now" {
+    env_b: [DC_UPDATE_MAX] u8; env_n := 0;
+    mnode := jv_get(d, node, "manifest");
+    if mnode >= 0 && jv_kind(d, mnode) == JV_OBJECT {
+      mo: [1] Jo; jo_start(mo[..], env_b[..]);
+      jv_write(d, mnode, mo[..]);
+      if !mo[0].bad { env_n = mo[0].n; }
+    } else if mnode >= 0 && jv_kind(d, mnode) == JV_STRING {
+      k := jv_str(d, mnode, env_b[..]);
+      if k > 0 { env_n = k; }
+    }
+    murl_b: [2048] u8; murl_n := jv_str(d, jv_get(d, node, "manifestUrl"), murl_b[..]);
+    murl := ifx murl_n > 0 then cast(string) murl_b[0..<murl_n] else "";
+
+    ver_b: [64] u8; err_b: [256] u8;
+    vn := up_verify_and_stage(cast(string) env_b[0..<env_n], murl, ver_b[..], err_b[..]);
+    if vn < 1 {
+      err_s := cast(string) err_b[0..<hs_cstr_len(err_b[..])];
+      up_audit_append("upgrade_now", actor, cmd_id, "rejected", err_s);
+      fl_post_control_result(fl, cmd_id, action, false, "rejected", "", err_s);
+      return;
+    }
+    new_ver := cast(string) ver_b[0..<vn];
+    now_ms := cxproc_wall_us() / 1000;
+    fl[0].draining = true;
+    fl[0].drained = false;
+    fl[0].drain_started_ms = now_ms;
+    fl[0].drain_timeout_ms = jv_int(d, jv_get(d, node, "drainTimeoutMs"), 120000);
+    fl[0].nswap_ver = hs_set(fl[0].swap_ver[..], new_ver);
+
+    st: [1] UpState; _ = up_state_load(st[..]);
+    st[0].nstate = hs_set(st[0].state[..], UP_STATE_DRAINING);
+    st[0].nstaged = hs_set(st[0].staged_ver[..], new_ver);
+    st[0].ndrain = hs_set(st[0].drain_state[..], UP_DRAIN_DRAINING);
+    st[0].drain_started_ms = now_ms;
+    st[0].drain_timeout_ms = fl[0].drain_timeout_ms;
+    _ = up_state_save(st[..]);
+    up_audit_append("upgrade_now", actor, cmd_id, "draining", new_ver);
+    fl[0].heartbeat_dirty = true;
+    fl_post_control_result(fl, cmd_id, action, true, "draining", "", "");
+    return;
+  }
+
+  if action == "rollback" {
+    eb: [256] u8;
+    ok := up_atomic_rollback(ifx reason.count > 0 then reason else "remote rollback requested", actor, cmd_id, eb[..]);
+    if !ok {
+      err_s := cast(string) eb[0..<hs_cstr_len(eb[..])];
+      up_audit_append("rollback", actor, cmd_id, "failed", err_s);
+      fl_post_control_result(fl, cmd_id, action, false, "failed", "", err_s);
+      return;
+    }
+    fl_post_control_result(fl, cmd_id, action, true, "rolled_back", "", "");
+    fl[0].should_exit = true;
+    fl[0].exit_code = UP_EXIT_RESTART;
+    return;
+  }
+
+  if action == "restart_daemon" {
+    up_audit_append("restart_daemon", actor, cmd_id, "restarting", ifx reason.count > 0 then reason else "remote restart");
+    fl_post_control_result(fl, cmd_id, action, true, "restarting", "", "");
+    fl[0].should_exit = true;
+    fl[0].exit_code = UP_EXIT_RESTART;
+    return;
+  }
+
+  if action == "fetch_logs" {
+    max_b := jv_int(d, jv_get(d, node, "maxBytes"), 32768);
+    if max_b <= 0 || max_b > 65536 { max_b = 32768; }
+    lb: [65536] u8;
+    ln := up_fetch_redacted_logs(max_b, lb[..]);
+    up_audit_append("fetch_logs", actor, cmd_id, "ok", "redacted logs fetched");
+    fl_post_control_result(fl, cmd_id, action, true, "ok", cast(string) lb[0..<ln], "");
+    return;
+  }
+
+  up_audit_append(action, actor, cmd_id, "unsupported", "unknown remote control action");
+  fl_post_control_result(fl, cmd_id, action, false, "unsupported", "", "unknown remote control action");
+}
+
+hs_cstr_len :: (b: [] u8) -> int {
+  for i: 0..<b.count { if b[i] == 0 { return i; } }
+  return b.count;
+}
+
+// ---- Detached resumable exec RPCs over control-plane (start_exec, poll_exec, stream_exec, kill_exec) ----
+
+fl_post_exec_op_result :: (fl: [] FlHost, req_id: string, json_body: string) {
+  if req_id.count == 0 { return; }
+  path_b: [384] u8;
+  pn := hs_cat(path_b[..], 0, "/api/desktop/hosts/");
+  pn = hs_cat(path_b[..], pn, cast(string) fl[0].host_id[0..<fl[0].nhost_id]);
+  pn = hs_cat(path_b[..], pn, "/exec-results/");
+  pn = hs_cat(path_b[..], pn, req_id);
+  resp: [4096] u8; rn: [1] int;
+  _ = fl_http_json(fl, "POST", cast(string) path_b[0..<pn], json_body, 8000, resp[..], rn[..]);
+}
+
+fl_roots_slice :: (fl: [] FlHost, out: [] string) -> int {
+  n := 0;
+  for i: 0..<fl[0].nroots {
+    if n < out.count { out[n] = cast(string) fl[0].roots[i][0..<fl[0].root_n[i]]; n += 1; }
+  }
+  return n;
+}
+
+fl_handle_exec_op :: (h: [] HsHost, fl: [] FlHost, d: Jv, node: int) {
+  rid_b: [128] u8; rid_n := jv_str(d, jv_get(d, node, "requestId"), rid_b[..]);
+  op_b: [32] u8; op_n := jv_str(d, jv_get(d, node, "op"), op_b[..]);
+  if rid_n < 1 || op_n < 1 { return; }
+  req_id := cast(string) rid_b[0..<rid_n];
+  op := cast(string) op_b[0..<op_n];
+
+  if op == "start_exec" {
+    if fl[0].draining {
+      fl_post_exec_op_result(fl, req_id, "{\"ok\":false,\"status\":\"refused\",\"refusalCode\":\"draining\",\"error\":\"Host is draining for maintenance/upgrade\"}");
+      return;
+    }
+    gid_b: [128] u8; gid_n := jv_str(d, jv_get(d, node, "grantId"), gid_b[..]);
+    req_epoch := jv_int(d, jv_get(d, node, "epoch"), fl[0].grant_epoch);
+    if gid_n > 0 && (cast(string) gid_b[0..<gid_n] != cast(string) fl[0].grant_id[0..<fl[0].ngrant_id] || req_epoch != fl[0].grant_epoch || fl[0].current_epoch != fl[0].grant_epoch) {
+      fl_post_exec_op_result(fl, req_id, "{\"ok\":false,\"status\":\"refused\",\"refusalCode\":\"stale_epoch\",\"error\":\"Grant or epoch mismatch\"}");
+      return;
+    }
+    cmd_b: [EX_CMD_MAX] u8; cmd_n := jv_str(d, jv_get(d, node, "command"), cmd_b[..]);
+    cwd_b: [1024] u8; cwd_n := jv_str(d, jv_get(d, node, "cwd"), cwd_b[..]);
+    hreq_b: [RR_EXEC_ID_MAX] u8; hreq_n := jv_str(d, jv_get(d, node, "handle"), hreq_b[..]);
+    tms := jv_int(d, jv_get(d, node, "timeoutMs"), 0);
+    if cmd_n < 1 {
+      fl_post_exec_op_result(fl, req_id, "{\"ok\":false,\"status\":\"refused\",\"refusalCode\":\"malformed\",\"error\":\"Missing command\"}");
+      return;
+    }
+    roots: [FL_MAX_ROOTS] string; nr := fl_roots_slice(fl, roots[..]);
+    cwd_in := ifx cwd_n > 0 then cast(string) cwd_b[0..<cwd_n] else (ifx nr > 0 then roots[0] else "");
+    real_b: [1024] u8; real_cwd := ex_path_allowed(cwd_in, roots[0..<nr], real_b[..]);
+    if real_cwd.count == 0 {
+      fl_post_exec_op_result(fl, req_id, "{\"ok\":false,\"status\":\"refused\",\"refusalCode\":\"outside_workspace\",\"error\":\"cwd outside admitted workspace roots\"}");
+      return;
+    }
+    hb: [RR_EXEC_ID_MAX] u8; eb: [256] u8;
+    hn := ex_start(ifx hreq_n > 0 then cast(string) hreq_b[0..<hreq_n] else "", cast(string) cmd_b[0..<cmd_n], real_cwd, tms, hb[..], eb[..]);
+    if hn < 1 {
+      jb: [1024] u8; o: [1] Jo; jo_start(o[..], jb[..]);
+      jo_obj(o[..]); jo_key(o[..], "ok"); jo_bool(o[..], false); jo_key(o[..], "status"); jo_str(o[..], "failed");
+      jo_key(o[..], "error"); jo_str(o[..], cast(string) eb[0..<hs_cstr_len(eb[..])]); jo_end(o[..]);
+      fl_post_exec_op_result(fl, req_id, cast(string) jb[0..<o[0].n]);
+      return;
+    }
+    res: [1] ExPollResult; _ = ex_probe_status(cast(string) hb[0..<hn], res[..]);
+    jb: [4096] u8; jn := ex_write_poll_json(res[..], "", "", jb[..]);
+    if jn > 0 { fl_post_exec_op_result(fl, req_id, cast(string) jb[0..<jn]); }
+    fl[0].heartbeat_dirty = true;
+    return;
+  }
+
+  if op == "poll_exec" || op == "stream_exec" {
+    hb: [RR_EXEC_ID_MAX] u8; hn := jv_str(d, jv_get(d, node, "handle"), hb[..]);
+    if hn < 1 {
+      fl_post_exec_op_result(fl, req_id, "{\"ok\":false,\"status\":\"failed\",\"error\":\"Missing handle\"}");
+      return;
+    }
+    cur := jv_int(d, jv_get(d, node, "cursor"), 0);
+    ecur := jv_int(d, jv_get(d, node, "stderrCursor"), 0);
+    mb := jv_int(d, jv_get(d, node, "maxBytes"), RR_EXEC_CHUNK_DEFAULT);
+    out_buf: [65536] u8; err_buf: [65536] u8;
+    res: [1] ExPollResult;
+    _ = ex_poll(cast(string) hb[0..<hn], cur, ecur, mb, out_buf[..], err_buf[..], res[..]);
+    jb: [196608] u8;
+    jn := ex_write_poll_json(res[..], cast(string) out_buf[0..<res[0].out_len], cast(string) err_buf[0..<res[0].err_len], jb[..]);
+    if jn > 0 { fl_post_exec_op_result(fl, req_id, cast(string) jb[0..<jn]); }
+    return;
+  }
+
+  if op == "kill_exec" {
+    hb: [RR_EXEC_ID_MAX] u8; hn := jv_str(d, jv_get(d, node, "handle"), hb[..]);
+    if hn < 1 {
+      fl_post_exec_op_result(fl, req_id, "{\"ok\":false,\"status\":\"failed\",\"error\":\"Missing handle\"}");
+      return;
+    }
+    res: [1] ExPollResult;
+    _ = ex_kill(cast(string) hb[0..<hn], res[..]);
+    jb: [4096] u8; jn := ex_write_poll_json(res[..], "", "", jb[..]);
+    if jn > 0 { fl_post_exec_op_result(fl, req_id, cast(string) jb[0..<jn]); }
+    fl[0].heartbeat_dirty = true;
+    return;
+  }
+
+  fl_post_exec_op_result(fl, req_id, "{\"ok\":false,\"status\":\"failed\",\"error\":\"Unsupported exec op\"}");
+}
+
+// ---- Standard NIP-TERM exec dispatch (non-blocking via host-exec.coax) ----
+
+fl_post_legacy_result :: (fl: [] FlHost, req_id: string, status: string, has_exit: bool, exit_code: int, stdout_s: string, stderr_s: string, truncated: bool, duration_ms: int, refusal_code: string, err_msg: string) {
+  body: [600000] u8; o: [1] Jo; jo_start(o[..], body[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "status"); jo_str(o[..], status);
+  jo_key(o[..], "exitCode"); if has_exit { jo_int(o[..], exit_code); } else { jo_null(o[..]); }
+  jo_key(o[..], "signal"); jo_null(o[..]);
+  jo_key(o[..], "stdout"); jo_str(o[..], stdout_s);
+  jo_key(o[..], "stderr"); jo_str(o[..], stderr_s);
+  jo_key(o[..], "truncated"); jo_bool(o[..], truncated);
+  jo_key(o[..], "durationMs"); jo_int(o[..], duration_ms);
+  if refusal_code.count > 0 { jo_key(o[..], "refusalCode"); jo_str(o[..], refusal_code); }
+  if err_msg.count > 0 { jo_key(o[..], "error"); jo_str(o[..], err_msg); }
+  jo_end(o[..]);
+  if o[0].bad { return; }
+
+  path_b: [384] u8;
+  pn := hs_cat(path_b[..], 0, "/api/desktop/hosts/");
+  pn = hs_cat(path_b[..], pn, cast(string) fl[0].host_id[0..<fl[0].nhost_id]);
+  pn = hs_cat(path_b[..], pn, "/results/");
+  pn = hs_cat(path_b[..], pn, req_id);
+  resp: [4096] u8; rn: [1] int;
+  _ = fl_http_json(fl, "POST", cast(string) path_b[0..<pn], cast(string) body[0..<o[0].n], 10000, resp[..], rn[..]);
+}
+
+fl_handle_legacy_exec :: (fl: [] FlHost, d: Jv, node: int) {
+  rid_b: [128] u8; rid_n := jv_str(d, jv_get(d, node, "requestId"), rid_b[..]);
+  gid_b: [128] u8; gid_n := jv_str(d, jv_get(d, node, "grantId"), gid_b[..]);
+  cmd_b: [EX_CMD_MAX] u8; cmd_n := jv_str(d, jv_get(d, node, "command"), cmd_b[..]);
+  cwd_b: [1024] u8; cwd_n := jv_str(d, jv_get(d, node, "cwd"), cwd_b[..]);
+  req_epoch := jv_int(d, jv_get(d, node, "epoch"), 0);
+  tms := jv_int(d, jv_get(d, node, "timeoutMs"), 60000);
+  if rid_n < 1 { return; }
+  req_id := cast(string) rid_b[0..<rid_n];
+
+  if fl[0].draining {
+    fl_post_legacy_result(fl, req_id, "refused", false, 0, "", "", false, 0, "draining", "Desktop host is draining; not accepting new runs.");
+    return;
+  }
+  if gid_n < 1 || cast(string) gid_b[0..<gid_n] != cast(string) fl[0].grant_id[0..<fl[0].ngrant_id] || req_epoch != fl[0].grant_epoch || fl[0].current_epoch != fl[0].grant_epoch {
+    code := ifx fl[0].current_epoch != fl[0].grant_epoch then "revoked" else "stale_epoch";
+    fl_post_legacy_result(fl, req_id, "refused", false, 0, "", "", false, 0, code, "Desktop host refused request: grant or epoch mismatch.");
+    return;
+  }
+  roots: [FL_MAX_ROOTS] string; nr := fl_roots_slice(fl, roots[..]);
+  real_b: [1024] u8; real_cwd := ex_path_allowed(ifx cwd_n > 0 then cast(string) cwd_b[0..<cwd_n] else "", roots[0..<nr], real_b[..]);
+  if real_cwd.count == 0 {
+    fl_post_legacy_result(fl, req_id, "refused", false, 0, "", "", false, 0, "outside_workspace", "Desktop host refused cwd outside admitted NIP-WS workspace roots.");
+    return;
+  }
+  slot := -1;
+  for i: 0..<FL_MAX_INFLIGHT { if !fl[0].inflight[i].used { slot = i; break; } }
+  if slot < 0 {
+    fl_post_legacy_result(fl, req_id, "failed", false, 0, "", "", false, 0, "", "Host exec queue full");
+    return;
+  }
+  hb: [RR_EXEC_ID_MAX] u8; eb: [256] u8;
+  hn := ex_start("", cast(string) cmd_b[0..<cmd_n], real_cwd, tms, hb[..], eb[..]);
+  if hn < 1 {
+    fl_post_legacy_result(fl, req_id, "failed", false, 0, "", "", false, 0, "", cast(string) eb[0..<hs_cstr_len(eb[..])]);
+    return;
+  }
+  fl[0].inflight[slot] = FlInflight.{
+    used = true,
+    epoch = req_epoch,
+    started_ms = cxproc_wall_us() / 1000
+  };
+  fl[0].inflight[slot].nreq = hs_set(fl[0].inflight[slot].request_id[..], req_id);
+  fl[0].inflight[slot].nhandle = hs_set(fl[0].inflight[slot].handle[..], cast(string) hb[0..<hn]);
+  fl[0].inflight[slot].ngrant = hs_set(fl[0].inflight[slot].grant_id[..], cast(string) gid_b[0..<gid_n]);
+  fl[0].heartbeat_dirty = true;
+}
+
+fl_pump_inflight :: (fl: [] FlHost) {
+  for i: 0..<FL_MAX_INFLIGHT {
+    if !fl[0].inflight[i].used { continue; }
+    handle := cast(string) fl[0].inflight[i].handle[0..<fl[0].inflight[i].nhandle];
+    res: [1] ExPollResult;
+    if !ex_probe_status(handle, res[..]) {
+      fl[0].inflight[i].used = false;
+      fl[0].heartbeat_dirty = true;
+      continue;
+    }
+    if !rr_exec_is_terminal(res[0].status) { continue; }
+    out_buf: [FL_OUTPUT_CAP] u8; err_buf: [FL_OUTPUT_CAP] u8;
+    _ = ex_poll(handle, 0, 0, FL_OUTPUT_CAP, out_buf[..], err_buf[..], res[..]);
+    trunc := res[0].has_more || res[0].err_has_more;
+    now_ms := cxproc_wall_us() / 1000;
+    dur := ifx now_ms >= fl[0].inflight[i].started_ms then now_ms - fl[0].inflight[i].started_ms else 0;
+    st_s := ifx res[0].status == RR_EXEC_COMPLETED then "completed" else "failed";
+    req_id := cast(string) fl[0].inflight[i].request_id[0..<fl[0].inflight[i].nreq];
+    err_s := ifx res[0].status == RR_EXEC_TIMED_OUT then "Command timed out" else "";
+    fl_post_legacy_result(fl, req_id, st_s, res[0].has_exit, res[0].exit_code,
+      cast(string) out_buf[0..<res[0].out_len], cast(string) err_buf[0..<res[0].err_len],
+      trunc, dur, "", err_s);
+    fl[0].inflight[i].used = false;
+    fl[0].heartbeat_dirty = true;
+  }
+}
+
+fl_poll :: (h: [] HsHost, fl: [] FlHost) {
+  path_b: [384] u8; tb: [24] u8;
+  wait := ifx fl[0].poll_ms < 500 then fl[0].poll_ms else 500;
+  pn := hs_cat(path_b[..], 0, "/api/desktop/hosts/");
+  pn = hs_cat(path_b[..], pn, cast(string) fl[0].host_id[0..<fl[0].nhost_id]);
+  pn = hs_cat(path_b[..], pn, "/poll?waitMs=");
+  pn = hs_cat(path_b[..], pn, hs_itoa(wait, tb[..]));
+  pn = hs_cat(path_b[..], pn, "&draining=");
+  pn = hs_cat(path_b[..], pn, ifx fl[0].draining then "1" else "0");
+
+  resp: [131072] u8; rn: [1] int;
+  code := fl_http_json(fl, "GET", cast(string) path_b[0..<pn], "", wait + 4000, resp[..], rn[..]);
+  fl[0].last_poll_ms = cxproc_wall_us() / 1000;
+  if code < 200 || code >= 300 || rn[0] < 2 { return; }
+
+  j: [1] Jv; nodes: [1024] JvNode;
+  if !jv_parse(j[..], cast(string) resp[0..<rn[0]], nodes[..]) || jv_kind(j[0], 0) != JV_OBJECT { return; }
+  d := j[0];
+  ep := jv_int(d, jv_get(d, 0, "epoch"), -1);
+  if ep > fl[0].current_epoch { fl[0].current_epoch = ep; }
+
+  ctrl := jv_get(d, 0, "control");
+  if ctrl >= 0 && jv_kind(d, ctrl) == JV_OBJECT {
+    fl_handle_control(h, fl, d, ctrl);
+  }
+  exop := jv_get(d, 0, "execOp");
+  if exop >= 0 && jv_kind(d, exop) == JV_OBJECT {
+    fl_handle_exec_op(h, fl, d, exop);
+  }
+  req := jv_get(d, 0, "request");
+  if req >= 0 && jv_kind(d, req) == JV_OBJECT {
+    fl_handle_legacy_exec(fl, d, req);
+  }
+}
+
+// Main per-tick driver wired into hs_serve.
+fl_tick :: (h: [] HsHost, fl: [] FlHost) {
+  if !fl[0].enabled || fl[0].should_exit { return; }
+  now_ms := cxproc_wall_us() / 1000;
+
+  // 1. Reap completed async NIP-TERM execs first so active count drops promptly.
+  fl_pump_inflight(fl);
+
+  // 2. Register with control plane if not yet registered.
+  if !fl[0].registered {
+    if fl[0].last_poll_ms > 0 && now_ms - fl[0].last_poll_ms < 1000 { return; }
+    fl[0].last_poll_ms = now_ms;
+    if !fl_register(h, fl) { return; }
+  }
+
+  // 3. Check drain readiness & pending atomic upgrade swap!
+  if fl[0].draining {
+    active := fl_total_active_runs(h, fl);
+    if fl[0].nswap_ver > 0 {
+      if dc_update_drain_ready(true, active, fl[0].drain_started_ms, now_ms, fl[0].drain_timeout_ms) {
+        fl[0].drained = true;
+        _ = fl_send_heartbeat(h, fl);
+        eb: [256] u8;
+        target := cast(string) fl[0].swap_ver[0..<fl[0].nswap_ver];
+        if up_atomic_swap(target, eb[..]) {
+          fl[0].should_exit = true;
+          fl[0].exit_code = UP_EXIT_RESTART;
+          return;
+        } else {
+          // Swap failed — roll back drain state so host doesn't stay wedged!
+          up_audit_append("atomic_swap", "daemon", "", "failed", cast(string) eb[0..<hs_cstr_len(eb[..])]);
+          fl[0].draining = false;
+          fl[0].drained = false;
+          fl[0].nswap_ver = 0;
+          fl[0].heartbeat_dirty = true;
+        }
+      }
+    } else if active == 0 && !fl[0].drained {
+      fl[0].drained = true;
+      st: [1] UpState; _ = up_state_load(st[..]);
+      st[0].ndrain = hs_set(st[0].drain_state[..], UP_DRAIN_DRAINED);
+      _ = up_state_save(st[..]);
+      fl[0].heartbeat_dirty = true;
+    }
+  }
+
+  // 4. Send heartbeat on schedule or immediately when state changed.
+  if fl[0].heartbeat_dirty || fl[0].last_hb_ms == 0 || now_ms - fl[0].last_hb_ms >= fl[0].heartbeat_ms {
+    _ = fl_send_heartbeat(h, fl);
+    if fl[0].should_exit { return; }
+  }
+
+  // 5. Poll control plane for execs, detached exec ops, and remote control commands.
+  if fl[0].last_poll_ms == 0 || now_ms - fl[0].last_poll_ms >= fl[0].poll_ms {
+    fl_poll(h, fl);
+  }
+}
+
+fl_cmd_status :: () -> int {
+  st: [1] UpState; _ = up_state_load(st[..]);
+  dv_b: [64] u8; dver := up_daemon_version(dv_b[..]);
+  wv_b: [64] u8; wver := up_worker_version(wv_b[..]);
+  df_b: [32] u8; hb: [1024] u8;
+  disk_x10 := fl_probe_disk_free_x10(hs_home(hb[..]));
+  out: [4096] u8; o: [1] Jo; jo_start(o[..], out[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "daemonVersion"); jo_str(o[..], dver);
+  jo_key(o[..], "workerVersion"); jo_str(o[..], wver);
+  jo_key(o[..], "stagedVersion"); jo_str(o[..], cast(string) st[0].staged_ver[0..<st[0].nstaged]);
+  jo_key(o[..], "previousVersion"); jo_str(o[..], cast(string) st[0].previous_ver[0..<st[0].nprevious]);
+  jo_key(o[..], "updateStatus"); jo_str(o[..], cast(string) st[0].state[0..<st[0].nstate]);
+  jo_key(o[..], "drainState"); jo_str(o[..], cast(string) st[0].drain_state[0..<st[0].ndrain]);
+  jo_key(o[..], "diskFreeGb"); jo_raw(o[..], fl_fmt_x10(disk_x10, df_b[..]));
+  jo_key(o[..], "activeExecs"); jo_int(o[..], ex_active_count());
+  jo_key(o[..], "lastCrashSummary"); jo_str(o[..], cast(string) st[0].last_crash[0..<st[0].nlast_crash]);
+  jo_end(o[..]);
+  hs_outln(cast(string) out[0..<o[0].n]);
+  return 0;
+}
+
+#test "host-fleet: df parser, x10 formatter, and control command dedupe" {
+  df_mac := "Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on\n/dev/disk3s1 482797652 200000000 104857600 42% 100 200 0% /\n";
+  #assert fl_parse_df_avail_gb_x10(df_mac) == 1000;
+  df_lin := "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/nvme0n1p2 900000000 400000000 52428800 50% /\n";
+  #assert fl_parse_df_avail_gb_x10(df_lin) == 500;
+  #assert fl_parse_df_avail_gb_x10("") == 0;
+  fb: [32] u8;
+  #assert fl_fmt_x10(1234, fb[..]) == "123.4" && fl_fmt_x10(0, fb[..]) == "0.0" && fl_fmt_x10(5, fb[..]) == "0.5";
+
+  fl: [1] FlHost;
+  #assert !fl_ctrl_seen(fl[..], "ctrl-1");
+  #assert fl_ctrl_seen(fl[..], "ctrl-1");
+  #assert !fl_ctrl_seen(fl[..], "ctrl-2");
+}

@@ -19,11 +19,18 @@
 
 DC_UPDATE_SCHEMA :: "openagents.desktop.update.v1";
 DC_UPDATE_BUNDLE :: "com.openagents.desktop";   // UpdateVerifier.pinnedBundleID
+DC_UPDATE_DAEMON_BUNDLE :: "com.openagents.environment"; // Headless fleet daemon prebuilt binary bundle
 DC_UPDATE_TEAM :: "HQWSG26L43";                 // UpdateVerifier.pinnedTeamID
 DC_UPDATE_KEY_ID :: "openagents-desktop-2026-v1";   // UpdateVerifier.defaultTrustedKeys
 DC_UPDATE_KEY :: "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
 DC_UPDATE_URL :: "https://github.com/OpenAgentsInc/openagents/releases/latest/download/openagents-desktop-update.json";
 DC_UPDATE_MAX :: 65536;
+DC_UPDATE_HEALTH_DEFAULT_MS :: 60000;
+
+DC_HEALTH_NONE :: 0;
+DC_HEALTH_WAIT :: 1;
+DC_HEALTH_COMMIT :: 2;
+DC_HEALTH_ROLLBACK :: 3;
 
 // What went wrong, as UpdaterError's cases.
 DC_UPD_OK :: 0; DC_UPD_ENVELOPE :: 1; DC_UPD_UNTRUSTED_KEY :: 2; DC_UPD_BAD_KEY :: 3; DC_UPD_BASE64 :: 4;
@@ -140,13 +147,18 @@ dc_member_str :: (j: Jv, key: string, out: [] u8) -> int {   // a string member'
 }
 // Verifies an envelope and reads its manifest into m (UpdateVerifier.verifyAndDecode). DC_UPD_OK, or what failed.
 dc_update_verify :: (envelope: string, keys: [] DcKey, current: string, current_build: int, allow_file: bool, m: [] DcManifest) -> int {
+  return dc_update_verify_target(envelope, keys, DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, current, current_build, allow_file, m);
+}
+// Verifies an envelope targeting a specific bundle_id and team_id (empty expected_team skips team check).
+dc_update_verify_target :: (envelope: string, keys: [] DcKey, expected_bundle: string, expected_team: string, current: string, current_build: int, allow_local: bool, m: [] DcManifest) -> int {
   m[0] = DcManifest.{};
   j: [1] Jv; nodes: [64] JvNode;
-  if !jv_parse(j[..], envelope, nodes[..]) || jv_kind(j[0], 0) != JV_OBJECT { return DC_UPD_ENVELOPE; }
+  if !jv_parse(j[..], envelope, nodes[..]) || jv_kind(j[0], 0) != JV_OBJECT { return DC_UPD_ENVELOPE; } // mutant: equivalent (failed jv_parse leaves kind 0 != JV_OBJECT, and non-object roots fail dc_member_str with DC_UPD_ENVELOPE)
   sb: [128] u8; sch := jv_get(j[0], 0, "schema");
   if jv_kind(j[0], sch) != 0 && jv_kind(j[0], sch) != JV_NULL {
     if jv_kind(j[0], sch) != JV_STRING { return DC_UPD_ENVELOPE; }
-    k := jv_str(j[0], sch, sb[..]); if k < 0 || cast(string) sb[0..<k] != DC_UPDATE_SCHEMA { return DC_UPD_SCHEMA; }
+    k := jv_str(j[0], sch, sb[..]);
+    if k < 0 || cast(string) sb[0..<k] != DC_UPDATE_SCHEMA { return DC_UPD_SCHEMA; } // mutant: equivalent (DC_UPDATE_SCHEMA is non-empty so k == 0 fails the string check anyway)
   }
   kb: [128] u8; kn := dc_member_str(j[0], "key", kb[..]);
   pb: [DC_UPDATE_MAX] u8; pn := dc_member_str(j[0], "payload", pb[..]);
@@ -162,17 +174,25 @@ dc_update_verify :: (envelope: string, keys: [] DcKey, current: string, current_
   if sn != 64 { return DC_UPD_BASE64; }
   // the signature, over the payload's raw bytes, before anything reads them
   if !ed25519_verify(sig[0..<64], payload[0..<n], keys[key].raw[..]) { return DC_UPD_SIGNATURE; }
-  return dc_manifest_read(cast(string) payload[0..<n], current, current_build, allow_file, m);
+  return dc_manifest_read_target(cast(string) payload[0..<n], expected_bundle, expected_team, current, current_build, allow_local, m);
+}
+// Verifies a signed prebuilt headless fleet daemon release manifest (bundle_id = com.openagents.environment).
+dc_update_verify_daemon :: (envelope: string, keys: [] DcKey, current: string, current_build: int, allow_local: bool, m: [] DcManifest) -> int {
+  return dc_update_verify_target(envelope, keys, DC_UPDATE_DAEMON_BUNDLE, DC_UPDATE_TEAM, current, current_build, allow_local, m);
 }
 // The manifest's checks, in the app's order, once its signature holds.
 dc_manifest_read :: (text: string, current: string, current_build: int, allow_file: bool, m: [] DcManifest) -> int {
+  return dc_manifest_read_target(text, DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, current, current_build, allow_file, m);
+}
+dc_manifest_read_target :: (text: string, expected_bundle: string, expected_team: string, current: string, current_build: int, allow_local: bool, m: [] DcManifest) -> int {
   j: [1] Jv; nodes: [64] JvNode;
-  if !jv_parse(j[..], text, nodes[..]) || jv_kind(j[0], 0) != JV_OBJECT { return DC_UPD_MANIFEST; }
+  if !jv_parse(j[..], text, nodes[..]) || jv_kind(j[0], 0) != JV_OBJECT { return DC_UPD_MANIFEST; } // mutant: equivalent (failed jv_parse leaves kind 0 != JV_OBJECT, and non-object roots fail dc_member_str with DC_UPD_MANIFEST)
   d := j[0];
   sch := jv_get(d, 0, "schema");
   if jv_kind(d, sch) != 0 && jv_kind(d, sch) != JV_NULL {
     sb: [128] u8; if jv_kind(d, sch) != JV_STRING { return DC_UPD_MANIFEST; }
-    k := jv_str(d, sch, sb[..]); if k < 0 || cast(string) sb[0..<k] != DC_UPDATE_SCHEMA { return DC_UPD_SCHEMA; }
+    k := jv_str(d, sch, sb[..]);
+    if k < 0 || cast(string) sb[0..<k] != DC_UPDATE_SCHEMA { return DC_UPD_SCHEMA; } // mutant: equivalent (DC_UPDATE_SCHEMA is non-empty so k == 0 fails the string check anyway)
   }
   m[0].version_n = dc_member_str(d, "version", m[0].version[..]);
   m[0].bundle_n = dc_member_str(d, "bundle_id", m[0].bundle[..]);
@@ -186,21 +206,39 @@ dc_manifest_read :: (text: string, current: string, current_build: int, allow_fi
   if jv_kind(d, bd) == JV_NUMBER { if !dc_whole(jv_raw(d, bd)) { return DC_UPD_MANIFEST; } m[0].build = jv_int(d, bd, 0); m[0].has_build = true; }
   else if jv_kind(d, bd) != 0 && jv_kind(d, bd) != JV_NULL { return DC_UPD_MANIFEST; }
   nt := jv_get(d, 0, "notes");
-  if jv_kind(d, nt) == JV_STRING { m[0].notes_n = dc_member_str(d, "notes", m[0].notes[..]); if m[0].notes_n < 0 { m[0].notes_n = 0; } }
+  if jv_kind(d, nt) == JV_STRING {
+    m[0].notes_n = dc_member_str(d, "notes", m[0].notes[..]);
+    if m[0].notes_n < 0 { m[0].notes_n = 0; } // mutant: equivalent (for integers, < 0, <= 0, and < 1 all leave 0 as 0)
+  }
   else if jv_kind(d, nt) != 0 && jv_kind(d, nt) != JV_NULL { return DC_UPD_MANIFEST; }
-  if cast(string) m[0].bundle[0..<m[0].bundle_n] != DC_UPDATE_BUNDLE { return DC_UPD_BUNDLE; }
-  if cast(string) m[0].team[0..<m[0].team_n] != DC_UPDATE_TEAM { return DC_UPD_TEAM; }
+  if cast(string) m[0].bundle[0..<m[0].bundle_n] != expected_bundle { return DC_UPD_BUNDLE; }
+  if expected_team.count > 0 && cast(string) m[0].team[0..<m[0].team_n] != expected_team { return DC_UPD_TEAM; }
   if !dc_update_newer(dc_manifest_version(m), m[0].has_build, m[0].build, current, current_build) { return DC_UPD_NOT_NEWER; }
-  sc: [16] u8; scheme := dc_url_scheme(dc_manifest_url(m), sc[..]);
-  if scheme != "https" && !(allow_file && scheme == "file") { return DC_UPD_URL; }
+  url := dc_manifest_url(m);
+  sc: [16] u8; scheme := dc_url_scheme(url, sc[..]);
+  local_ok := allow_local && (scheme == "file" || dc_url_is_loopback(url));
+  if scheme != "https" && !local_ok { return DC_UPD_URL; }
   if m[0].size <= 0 { return DC_UPD_SIZE; }
   h := dc_trim(cast(string) hb[0..<hn]);
   if h.count != 64 { return DC_UPD_SHA; }
   for i: 0..<64 {
     c := h[i]; if dc_hexval(c) < 0 { return DC_UPD_SHA; }
-    m[0].sha[i] = ifx c >= 'A' && c <= 'F' then c + 32 else c;
+    m[0].sha[i] = ifx c >= 'A' && c <= 'F' then c + 32 else c; // mutant: equivalent (dc_hexval above already rejected 'G' = 71)
   }
   return DC_UPD_OK;
+}
+// True only for local loopback HTTP URLs (http://127.0.0.1[:port]/... or http://localhost[:port]/...).
+dc_url_is_loopback :: (url: string) -> bool {
+  if url.count < 17 { return false; }
+  p: [17] u8;
+  for i: 0..<17 {
+    c := url[i];
+    p[i] = ifx c >= 'A' && c <= 'Z' then c + 32 else c; // mutant: equivalent (neither 'Z' nor '[' appears in http://127.0.0.1 or http://localhost)
+  }
+  head := cast(string) p[..];
+  if cast(string) head[0..<16] == "http://127.0.0.1" && (head[16] == ':' || head[16] == '/') { return true; }
+  if cast(string) head[0..<16] == "http://localhost" && (head[16] == ':' || head[16] == '/') { return true; }
+  return false;
 }
 // A JSON number with no fraction or exponent (an Int64 the app decodes).
 dc_whole :: (raw: string) -> bool { for c: raw { if c == '.' || c == 'e' || c == 'E' { return false; } } return raw.count > 0; }
@@ -306,6 +344,43 @@ dc_update_envelope_write :: (key_id: string, payload_bytes: string, sig_bytes: s
   return ifx o[0].bad then -1 else o[0].n;
 }
 
+// Validates a version staging directory leaf under ~/.openagents/environment/bin/<ver_id>/.
+dc_update_ver_id_ok :: (ver: string) -> bool {
+  if ver.count == 0 || ver.count > 64 { return false; }
+  if ver == "current" || ver == "previous" || ver[0] == '.' { return false; }
+  prev_dot := false; // mutant: equivalent (ver[0] == '.' already returned false above, so i == 0 never sees c == '.')
+  for c: ver {
+    ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_';
+    if !ok { return false; }
+    if c == '.' && prev_dot { return false; }
+    prev_dot = c == '.';
+  }
+  return true;
+}
+
+// True when a draining daemon may perform the atomic current/previous swap:
+// either all active runs/execs finished, or the bounded drain timeout elapsed.
+dc_update_drain_ready :: (draining: bool, active_runs: int, started_ms: int, now_ms: int, max_wait_ms: int) -> bool {
+  if !draining { return false; }
+  if active_runs <= 0 { return true; }
+  return max_wait_ms > 0 && now_ms - started_ms >= max_wait_ms;
+}
+
+// Health-check verdict for a newly swapped daemon binary:
+// - DC_HEALTH_NONE when no upgrade is pending health confirmation
+// - DC_HEALTH_ROLLBACK immediately if the new binary crashed or exited non-zero
+// - DC_HEALTH_COMMIT once a verified control-plane heartbeat succeeds
+// - DC_HEALTH_ROLLBACK if the health window (default 60s) elapses without a heartbeat
+// - DC_HEALTH_WAIT while still within the health window
+dc_update_health_verdict :: (pending: bool, started_ms: int, now_ms: int, timeout_ms: int, heartbeat_ok: bool, crashed: bool) -> int {
+  if !pending { return DC_HEALTH_NONE; }
+  if crashed { return DC_HEALTH_ROLLBACK; }
+  if heartbeat_ok { return DC_HEALTH_COMMIT; }
+  limit := ifx timeout_ms > 0 then timeout_ms else DC_UPDATE_HEALTH_DEFAULT_MS;
+  if now_ms - started_ms >= limit { return DC_HEALTH_ROLLBACK; }
+  return DC_HEALTH_WAIT;
+}
+
 // The pinned envelope (proto/coder/desktop-update-v1.json), for the checks.
 DC_UPDATE_TEST_KEY_ID :: "openagents-desktop-test";
 DC_UPDATE_TEST_KEY :: "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664";
@@ -375,4 +450,116 @@ DC_UPDATE_TEST_ENVELOPE :: "{\"schema\":\"openagents.desktop.update.v1\",\"key\"
   raw: [DC_UPDATE_MAX] u8; rn := b64_decode(cast(string) pb[0..<pn], raw[..]);
   #assert rn == mn && cast(string) raw[0..<rn] == cast(string) mb[0..<mn];
   #assert dc_update_envelope_write(DC_UPDATE_TEST_KEY_ID, "{}", "short", eb[..]) == -1;
+}
+
+#test "fleet daemon update: target bundle verification, loopback rules, version ids, drain, and 60s health rollback" {
+  // Loopback HTTP URL admission (only when allow_local is true)
+  #assert dc_url_is_loopback("http://127.0.0.1/");
+  #assert dc_url_is_loopback("http://localhost/");
+  #assert dc_url_is_loopback("http://127.0.0.1:8080/rel.bin");
+  #assert dc_url_is_loopback("HTTP://LOCALHOST:9000/a");
+  #assert !dc_url_is_loopback("http://127.0.0.1");
+  #assert !dc_url_is_loopback("http://127.0.0.1.evil.com/a");
+  #assert !dc_url_is_loopback("http://localhost.evil.com/a");
+  #assert !dc_url_is_loopback("http://example.com/a");
+  #assert !dc_url_is_loopback("https://127.0.0.1/a");
+  #assert !dc_url_is_loopback("");
+
+  // Envelope edge cases on dc_update_verify_target
+  keys: [1] DcKey; dc_key(keys[..], DC_UPDATE_TEST_KEY_ID, DC_UPDATE_TEST_KEY);
+  m: [1] DcManifest;
+  m[0].size = 777;
+  #assert dc_update_verify_target("[]", keys[..], DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_ENVELOPE && m[0].size == 0;
+  #assert dc_update_verify_target("{\"schema\":123,\"key\":\"k\",\"payload\":\"e30=\",\"signature\":\"A\"}", keys[..], DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_ENVELOPE;
+  #assert dc_update_verify_target("{\"schema\":\"bad\",\"key\":\"k\",\"payload\":\"e30=\",\"signature\":\"A\"}", keys[..], DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_SCHEMA;
+  #assert dc_update_verify_target("{\"schema\":\"\",\"key\":\"k\",\"payload\":\"e30=\",\"signature\":\"A\"}", keys[..], DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_SCHEMA;
+  #assert dc_update_verify_target("{\"schema\":null,\"key\":\"missing\",\"payload\":\"e30=\",\"signature\":\"A\"}", keys[..], DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_UNTRUSTED_KEY;
+  #assert dc_update_verify_target("{\"key\":\"\",\"payload\":\"e30=\",\"signature\":\"A\"}", keys[..], DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_UNTRUSTED_KEY;
+  #assert dc_update_verify_target("{\"payload\":\"e30=\",\"signature\":\"A\"}", keys[..], DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_ENVELOPE;
+  #assert dc_update_verify_target("{\"key\":\"openagents-desktop-test\",\"signature\":\"A\"}", keys[..], DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_ENVELOPE;
+  #assert dc_update_verify_target("{\"key\":\"openagents-desktop-test\",\"payload\":\"e30=\"}", keys[..], DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_ENVELOPE;
+  #assert dc_update_verify_target("{\"key\":\"openagents-desktop-test\",\"payload\":\"!!!\",\"signature\":\"A\"}", keys[..], DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_BASE64;
+  #assert dc_update_verify_target("{\"key\":\"openagents-desktop-test\",\"payload\":\"\",\"signature\":\"\"}", keys[..], DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_BASE64;
+  #assert dc_update_verify_target("{\"key\":\"openagents-desktop-test\",\"payload\":\"\",\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\"}", keys[..], DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_SIGNATURE;
+  badk: [1] DcKey; dc_key(badk[..], DC_UPDATE_TEST_KEY_ID, "not-a-key");
+  #assert dc_update_verify_target(DC_UPDATE_TEST_ENVELOPE, badk[..], DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_BAD_KEY;
+  torsk: [1] DcKey; dc_key(torsk[..], DC_UPDATE_TEST_KEY_ID, "0100000000000000000000000000000000000000000000000000000000000000");
+  #assert torsk[0].ok && dc_update_verify_target(DC_UPDATE_TEST_ENVELOPE, torsk[..], DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_BAD_KEY;
+
+  // Target manifest check for headless fleet daemon bundle + every manifest error branch
+  sha := "998bd549d62c42009c48934a061918de9e32499483a0315257e2d8a3bdb4314c";
+  mb: [4096] u8;
+  mn := dc_manifest_write("2.0.0", true, 5, DC_UPDATE_DAEMON_BUNDLE, DC_UPDATE_TEAM, "http://127.0.0.1:8787/host-v2", sha, 4096, "fleet v2", mb[..]);
+  #assert mn > 0;
+  #assert dc_manifest_read_target(cast(string) mb[0..<mn], DC_UPDATE_DAEMON_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_URL;
+  #assert dc_manifest_read_target(cast(string) mb[0..<mn], DC_UPDATE_DAEMON_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, true, m[..]) == DC_UPD_OK;
+  #assert dc_manifest_version(m[..]) == "2.0.0" && m[0].size == 4096 && dc_manifest_sha(m[..]) == sha;
+  #assert dc_manifest_read_target(cast(string) mb[0..<mn], DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, true, m[..]) == DC_UPD_BUNDLE;
+  #assert dc_manifest_read_target(cast(string) mb[0..<mn], DC_UPDATE_DAEMON_BUNDLE, "OTHERTEAM", "1.0.0", 0, true, m[..]) == DC_UPD_TEAM;
+  #assert dc_manifest_read_target(cast(string) mb[0..<mn], DC_UPDATE_DAEMON_BUNDLE, "T", "1.0.0", 0, true, m[..]) == DC_UPD_TEAM;
+  #assert dc_manifest_read_target(cast(string) mb[0..<mn], DC_UPDATE_DAEMON_BUNDLE, "", "1.0.0", 0, true, m[..]) == DC_UPD_OK;
+  mn2 := dc_manifest_write("2.0.0", false, 0, DC_UPDATE_DAEMON_BUNDLE, DC_UPDATE_TEAM, "http://evil.example/host-v2", sha, 10, "", mb[..]);
+  #assert mn2 > 0 && dc_manifest_read_target(cast(string) mb[0..<mn2], DC_UPDATE_DAEMON_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, true, m[..]) == DC_UPD_URL;
+  #assert dc_update_verify_daemon(DC_UPDATE_TEST_ENVELOPE, keys[..], "1.0.0", 0, false, m[..]) == DC_UPD_BUNDLE;
+
+  // Manifest structural & field-level rejections
+  #assert dc_manifest_read_target("[]", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_MANIFEST;
+  #assert dc_manifest_read_target("not-json", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_MANIFEST;
+  #assert dc_manifest_read_target("{\"schema\":123}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_MANIFEST;
+  #assert dc_manifest_read_target("{\"schema\":\"\"}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_SCHEMA;
+  #assert dc_manifest_read_target("{\"schema\":null,\"version\":\"2.0.0\",\"bundle_id\":\"com.openagents.desktop\",\"team_id\":\"HQWSG26L43\",\"url\":\"https://x/a\",\"sha256\":\"0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef\",\"size\":1,\"build\":null,\"notes\":null}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_OK;
+  #assert dc_manifest_sha(m[..]) == "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  #assert dc_manifest_read_target("{\"bundle_id\":\"com.openagents.desktop\",\"team_id\":\"HQWSG26L43\",\"url\":\"https://x\",\"sha256\":\"a\",\"size\":1}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_MANIFEST;
+  #assert dc_manifest_read_target("{\"version\":\"2.0.0\",\"team_id\":\"HQWSG26L43\",\"url\":\"https://x\",\"sha256\":\"a\",\"size\":1}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_MANIFEST;
+  #assert dc_manifest_read_target("{\"version\":\"2.0.0\",\"bundle_id\":\"com.openagents.desktop\",\"url\":\"https://x\",\"sha256\":\"a\",\"size\":1}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_MANIFEST;
+  #assert dc_manifest_read_target("{\"version\":\"2.0.0\",\"bundle_id\":\"com.openagents.desktop\",\"team_id\":\"HQWSG26L43\",\"sha256\":\"a\",\"size\":1}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_MANIFEST;
+  #assert dc_manifest_read_target("{\"version\":\"2.0.0\",\"bundle_id\":\"com.openagents.desktop\",\"team_id\":\"HQWSG26L43\",\"url\":\"https://x\",\"size\":1}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_MANIFEST;
+  #assert dc_manifest_read_target("{\"version\":\"2.0.0\",\"bundle_id\":\"com.openagents.desktop\",\"team_id\":\"HQWSG26L43\",\"url\":\"https://x\",\"sha256\":\"a\",\"size\":1.5}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_MANIFEST;
+  #assert dc_manifest_read_target("{\"version\":\"2.0.0\",\"bundle_id\":\"com.openagents.desktop\",\"team_id\":\"HQWSG26L43\",\"url\":\"https://x\",\"sha256\":\"a\",\"size\":99999999999999999999}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_SIZE;
+  #assert dc_manifest_read_target("{\"version\":\"2.0.0\",\"bundle_id\":\"com.openagents.desktop\",\"team_id\":\"HQWSG26L43\",\"url\":\"https://x\",\"sha256\":\"a\",\"size\":1,\"build\":1.5}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_MANIFEST;
+  #assert dc_manifest_read_target("{\"version\":\"2.0.0\",\"bundle_id\":\"com.openagents.desktop\",\"team_id\":\"HQWSG26L43\",\"url\":\"https://x\",\"sha256\":\"a\",\"size\":1,\"build\":\"x\"}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_MANIFEST;
+  #assert dc_manifest_read_target("{\"version\":\"2.0.0\",\"bundle_id\":\"com.openagents.desktop\",\"team_id\":\"HQWSG26L43\",\"url\":\"https://x\",\"sha256\":\"998bd549d62c42009c48934a061918de9e32499483a0315257e2d8a3bdb4314c\",\"size\":1,\"build\":99999999999999999999,\"notes\":\"\"}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_OK && m[0].build == 0 && m[0].notes_n == 0;
+  #assert dc_manifest_read_target("{\"version\":\"2.0.0\",\"bundle_id\":\"com.openagents.desktop\",\"team_id\":\"HQWSG26L43\",\"url\":\"https://x\",\"sha256\":\"a\",\"size\":1,\"notes\":123}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_MANIFEST;
+  #assert dc_manifest_read_target("{\"version\":\"\",\"bundle_id\":\"com.openagents.desktop\",\"team_id\":\"HQWSG26L43\",\"url\":\"https://x\",\"sha256\":\"a\",\"size\":1}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_NOT_NEWER;
+  #assert dc_manifest_read_target("{\"version\":\"2.0.0\",\"bundle_id\":\"\",\"team_id\":\"HQWSG26L43\",\"url\":\"https://x\",\"sha256\":\"a\",\"size\":1}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_BUNDLE;
+  #assert dc_manifest_read_target("{\"version\":\"2.0.0\",\"bundle_id\":\"com.openagents.desktop\",\"team_id\":\"\",\"url\":\"https://x\",\"sha256\":\"a\",\"size\":1}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_TEAM;
+  #assert dc_manifest_read_target("{\"version\":\"2.0.0\",\"bundle_id\":\"com.openagents.desktop\",\"team_id\":\"HQWSG26L43\",\"url\":\"\",\"sha256\":\"a\",\"size\":1}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_URL;
+  #assert dc_manifest_read_target("{\"version\":\"2.0.0\",\"bundle_id\":\"com.openagents.desktop\",\"team_id\":\"HQWSG26L43\",\"url\":\"https://x\",\"sha256\":\"\",\"size\":1}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_SHA;
+  #assert dc_manifest_read_target("{\"version\":\"2.0.0\",\"bundle_id\":\"com.openagents.desktop\",\"team_id\":\"HQWSG26L43\",\"url\":\"https://x\",\"sha256\":\"g98bd549d62c42009c48934a061918de9e32499483a0315257e2d8a3bdb4314c\",\"size\":1}", DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_SHA;
+  // Oversized notes (>4096) clamp safely to 0 without failing manifest read
+  big_m: [4600] u8;
+  bn := dc_copy(big_m[..], "{\"version\":\"2.0.0\",\"bundle_id\":\"com.openagents.desktop\",\"team_id\":\"HQWSG26L43\",\"url\":\"https://x\",\"sha256\":\"998bd549d62c42009c48934a061918de9e32499483a0315257e2d8a3bdb4314c\",\"size\":1,\"notes\":\"");
+  for k: 0..<4100 { big_m[bn] = 'n'; bn += 1; }
+  bn = dc_cat(big_m[..], bn, "\"}");
+  #assert dc_manifest_read_target(cast(string) big_m[0..<bn], DC_UPDATE_BUNDLE, DC_UPDATE_TEAM, "1.0.0", 0, false, m[..]) == DC_UPD_OK && m[0].notes_n == 0;
+
+  // Version staging directory leaf validation (ASCII boundary endpoints & neighbors)
+  #assert dc_update_ver_id_ok("2.0.0") && dc_update_ver_id_ok("v2.1.0-rc_1") && dc_update_ver_id_ok("A9_zZ-0.1");
+  #assert !dc_update_ver_id_ok("") && !dc_update_ver_id_ok("current") && !dc_update_ver_id_ok("previous");
+  #assert !dc_update_ver_id_ok(".") && !dc_update_ver_id_ok("..") && !dc_update_ver_id_ok(".hidden");
+  #assert !dc_update_ver_id_ok("1..2") && !dc_update_ver_id_ok("a/b") && !dc_update_ver_id_ok("a b");
+  #assert !dc_update_ver_id_ok("{") && !dc_update_ver_id_ok("[") && !dc_update_ver_id_ok(":") && !dc_update_ver_id_ok("@") && !dc_update_ver_id_ok("`");
+  exact64: [64] u8; for i: 0..<64 { exact64[i] = 'a'; }
+  over65: [65] u8; for i: 0..<65 { over65[i] = 'a'; }
+  #assert dc_update_ver_id_ok(cast(string) exact64[..]) && !dc_update_ver_id_ok(cast(string) over65[..]);
+
+  // Idle-drain readiness policy
+  #assert !dc_update_drain_ready(false, 0, 1000, 2000, 5000);
+  #assert dc_update_drain_ready(true, 0, 1000, 1000, 5000);
+  #assert dc_update_drain_ready(true, -1, 1000, 1000, 5000);
+  #assert !dc_update_drain_ready(true, 1, 1000, 5999, 5000);
+  #assert dc_update_drain_ready(true, 1, 1000, 6000, 5000);
+  #assert dc_update_drain_ready(true, 1, 1000, 1001, 1);
+  #assert !dc_update_drain_ready(true, 1, 1000, 999999, 0);
+
+  // 60s health-check auto-rollback policy
+  #assert dc_update_health_verdict(false, 1000, 99999, 5000, false, true) == DC_HEALTH_NONE;
+  #assert dc_update_health_verdict(true, 1000, 1001, 5000, true, true) == DC_HEALTH_ROLLBACK;
+  #assert dc_update_health_verdict(true, 1000, 1001, 5000, true, false) == DC_HEALTH_COMMIT;
+  #assert dc_update_health_verdict(true, 1000, 5999, 5000, false, false) == DC_HEALTH_WAIT;
+  #assert dc_update_health_verdict(true, 1000, 6000, 5000, false, false) == DC_HEALTH_ROLLBACK;
+  #assert dc_update_health_verdict(true, 1000, 1001, 1, false, false) == DC_HEALTH_ROLLBACK;
+  // Default 60s timeout when timeout_ms <= 0
+  #assert dc_update_health_verdict(true, 1000, 1000 + DC_UPDATE_HEALTH_DEFAULT_MS - 1, 0, false, false) == DC_HEALTH_WAIT;
+  #assert dc_update_health_verdict(true, 1000, 1000 + DC_UPDATE_HEALTH_DEFAULT_MS, 0, false, false) == DC_HEALTH_ROLLBACK;
 }

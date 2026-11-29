@@ -1,0 +1,1104 @@
+// Signed prebuilt release updater, idle-drain swapper, 60s health-check auto-rollback supervisor,
+// secret-redacting log reader, and immutable control-audit log for openagents-environment (#14174).
+// Uses coax/lib/agent/desktop/update.coax for Ed25519 manifest + SHA-256 archive verification
+// and lifecycle/drain/health-verdict rules.
+#load "../../coax/lib/agent/desktop/update.coax";
+
+UP_DAEMON_VERSION_DEFAULT :: "0.2.0";
+UP_EXIT_RESTART :: 75;
+UP_KEY_MAX :: 8;
+
+UP_STATE_IDLE :: "idle";
+UP_STATE_STAGED :: "staged";
+UP_STATE_DRAINING :: "draining";
+UP_STATE_PENDING_HEALTH :: "pending_health";
+UP_STATE_ROLLED_BACK :: "rolled_back";
+
+UP_DRAIN_ACTIVE :: "active";
+UP_DRAIN_DRAINING :: "draining";
+UP_DRAIN_DRAINED :: "drained";
+
+UpState :: struct {
+  state: [32] u8; nstate: int;
+  current_ver: [64] u8; ncurrent: int;
+  previous_ver: [64] u8; nprevious: int;
+  staged_ver: [64] u8; nstaged: int;
+  pending_ver: [64] u8; npending: int;
+  pending_since_ms: int;
+  health_timeout_ms: int;
+  drain_state: [16] u8; ndrain: int;
+  drain_started_ms: int;
+  drain_timeout_ms: int;
+  last_crash: [1024] u8; nlast_crash: int;
+  last_swap_ms: int;
+  last_rollback_ms: int;
+}
+
+// ---- Paths & runtime config ----
+
+up_bin_dir :: (out: [] u8) -> string {
+  eb: [1200] u8; root := ex_env_root(eb[..]);
+  if root.count == 0 { return ""; }
+  n := hs_cat(out, 0, root);
+  n = hs_cat(out, n, "/bin");
+  return cast(string) out[0..<n];
+}
+
+up_ver_dir :: (ver: string, out: [] u8) -> string {
+  bb: [1200] u8; bd := up_bin_dir(bb[..]);
+  if bd.count == 0 || !dc_update_ver_id_ok(ver) { return ""; }
+  n := hs_cat(out, 0, bd);
+  n = hs_cat(out, n, "/");
+  n = hs_cat(out, n, ver);
+  return cast(string) out[0..<n];
+}
+
+up_link_path :: (name: string, out: [] u8) -> string {
+  bb: [1200] u8; bd := up_bin_dir(bb[..]);
+  if bd.count == 0 { return ""; }
+  n := hs_cat(out, 0, bd);
+  n = hs_cat(out, n, "/");
+  n = hs_cat(out, n, name);
+  return cast(string) out[0..<n];
+}
+
+up_state_path :: (out: [] u8) -> string {
+  eb: [1200] u8; root := ex_env_root(eb[..]);
+  if root.count == 0 { return ""; }
+  n := hs_cat(out, 0, root);
+  n = hs_cat(out, n, "/update-state.json");
+  return cast(string) out[0..<n];
+}
+
+up_audit_path :: (out: [] u8) -> string {
+  eb: [1200] u8; root := ex_env_root(eb[..]);
+  if root.count == 0 { return ""; }
+  n := hs_cat(out, 0, root);
+  n = hs_cat(out, n, "/control-audit.jsonl");
+  return cast(string) out[0..<n];
+}
+
+up_log_path :: (out: [] u8) -> string {
+  ev := proc_getenv("OA_HOST_LOG_FILE", out);
+  if ev.count > 0 { return ev; }
+  eb: [1200] u8; root := ex_env_root(eb[..]);
+  if root.count == 0 { return ""; }
+  n := hs_cat(out, 0, root);
+  n = hs_cat(out, n, "/logs/host.log");
+  return cast(string) out[0..<n];
+}
+
+up_ensure_dirs :: () -> bool {
+  eb: [1200] u8; root := ex_env_root(eb[..]);
+  if root.count == 0 || !fs_mkdir_all(root) { return false; }
+  _ = hs_chmod("700", root);
+  bb: [1200] u8; bdir := up_bin_dir(bb[..]);
+  if !fs_mkdir_all(bdir) { return false; }
+  lb: [1200] u8; ldir := fs_dir(up_log_path(lb[..]));
+  if ldir.count > 0 { _ = fs_mkdir_all(ldir); }
+  return true;
+}
+
+up_self_exe :: (out: [] u8) -> string {
+  n := cxproc_self_path(out);
+  return ifx n > 0 && n <= out.count then cast(string) out[0..<n] else "";
+}
+
+up_daemon_version :: (out: [] u8) -> string {
+  ev := proc_getenv("OA_DAEMON_VERSION", out);
+  if ev.count > 0 { return dc_trim(ev); }
+  sb: [1400] u8; exe := up_self_exe(sb[..]);
+  if exe.count > 0 {
+    vf: [1400] u8; vp := fs_join(fs_dir(exe), "version", vf[..]);
+    vb: [128] u8; vn := fs_read(vp, vb[..]);
+    if vn > 0 {
+      t := dc_trim(cast(string) vb[0..<vn]);
+      if t.count > 0 {
+        n := hs_set(out, t);
+        return cast(string) out[0..<n];
+      }
+    }
+  }
+  n := hs_set(out, UP_DAEMON_VERSION_DEFAULT);
+  return cast(string) out[0..<n];
+}
+
+up_worker_version :: (out: [] u8) -> string {
+  ev := proc_getenv("OA_WORKER_VERSION", out);
+  if ev.count > 0 { return dc_trim(ev); }
+  sb: [1400] u8; exe := up_self_exe(sb[..]);
+  if exe.count > 0 {
+    vf: [1400] u8; vp := fs_join(fs_dir(exe), "worker-version", vf[..]);
+    vb: [128] u8; vn := fs_read(vp, vb[..]);
+    if vn > 0 {
+      t := dc_trim(cast(string) vb[0..<vn]);
+      if t.count > 0 {
+        n := hs_set(out, t);
+        return cast(string) out[0..<n];
+      }
+    }
+  }
+  return up_daemon_version(out);
+}
+
+up_health_timeout_ms :: () -> int {
+  b: [32] u8; s := dc_trim(proc_getenv("OA_UPDATE_HEALTH_TIMEOUT_S", b[..]));
+  if s.count > 0 {
+    secs := hs_atoi(s);
+    if secs > 0 && secs <= 3600 { return secs * 1000; }
+  }
+  return DC_UPDATE_HEALTH_DEFAULT_MS;
+}
+
+up_allow_local :: () -> bool {
+  b: [16] u8; s := dc_trim(proc_getenv("OA_UPDATE_ALLOW_LOCAL", b[..]));
+  return s == "1" || s == "true";
+}
+
+// ---- Secret Redaction (for fetch_logs, lastCrashSummary, and audit details) ----
+
+up_lower :: (c: u8) -> u8 { return ifx c >= 'A' && c <= 'Z' then c + 32 else c; }
+
+up_ci_match :: (s: string, at: int, pat: string) -> bool {
+  if at < 0 || at + pat.count > s.count { return false; }
+  for i: 0..<pat.count {
+    if up_lower(s[at + i]) != up_lower(pat[i]) { return false; }
+  }
+  return true;
+}
+
+up_tok_byte :: (c: u8) -> bool {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+         c == '_' || c == '-' || c == '.' || c == '+' || c == '/' || c == '=';
+}
+
+up_word_byte :: (c: u8) -> bool {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+}
+
+up_put_str :: (dst: [] u8, at: int, s: string) -> int {
+  n := at;
+  for c: s {
+    if n < dst.count { dst[n] = c; n += 1; }
+  }
+  return n;
+}
+
+// Redacts API keys (sk-live-*, sk-*, ghp_*, nsec1*, xoxb-*), Bearer/Authorization headers,
+// JWTs (eyJ...x.y), and token/secret/password key-value or JSON fields.
+up_redact_secrets :: (input: string, out: [] u8) -> int {
+  n := 0;
+  i := 0;
+  while i < input.count && n < out.count {
+    // 1. Authorization header value: "Authorization: ..." -> "Authorization: [REDACTED]"
+    if up_ci_match(input, i, "authorization:") {
+      n = up_put_str(out, n, "Authorization: [REDACTED]");
+      i += 14;
+      while i < input.count && input[i] != '\n' && input[i] != '\r' && input[i] != '"' && input[i] != ',' && input[i] != '}' { i += 1; }
+      continue;
+    }
+    // 2. Bearer token: "Bearer <tok>" -> "Bearer [REDACTED]"
+    if up_ci_match(input, i, "bearer ") {
+      n = up_put_str(out, n, "Bearer [REDACTED]");
+      i += 7;
+      while i < input.count && (input[i] == ' ' || input[i] == '\t') { i += 1; }
+      while i < input.count && up_tok_byte(input[i]) { i += 1; }
+      continue;
+    }
+    // 3. Direct prefixed secrets
+    pref_len := 0;
+    if up_ci_match(input, i, "sk-live-") { pref_len = 8; }
+    else if up_ci_match(input, i, "sk-proj-") { pref_len = 8; }
+    else if up_ci_match(input, i, "sk-ant-") { pref_len = 7; }
+    else if up_ci_match(input, i, "sk-or-") { pref_len = 6; }
+    else if up_ci_match(input, i, "sk-test-") { pref_len = 8; }
+    else if up_ci_match(input, i, "sk_live_") { pref_len = 8; }
+    else if up_ci_match(input, i, "sk_test_") { pref_len = 8; }
+    else if up_ci_match(input, i, "github_pat_") { pref_len = 11; }
+    else if up_ci_match(input, i, "ghp_") { pref_len = 4; }
+    else if up_ci_match(input, i, "gho_") { pref_len = 4; }
+    else if up_ci_match(input, i, "xoxb-") { pref_len = 5; }
+    else if up_ci_match(input, i, "xoxp-") { pref_len = 5; }
+    else if up_ci_match(input, i, "nsec1") { pref_len = 5; }
+    if pref_len > 0 && (i == 0 || !up_word_byte(input[i - 1])) {
+      j := i + pref_len;
+      while j < input.count && up_tok_byte(input[j]) { j += 1; }
+      if j > i + pref_len {
+        n = up_put_str(out, n, "[REDACTED]");
+        i = j;
+        continue;
+      }
+    }
+    // 4. Compact 3-segment JWT starting with eyJ
+    if i + 12 < input.count && input[i] == 'e' && input[i + 1] == 'y' && input[i + 2] == 'J' && (i == 0 || !up_word_byte(input[i - 1])) {
+      j := i; dots := 0;
+      while j < input.count && up_tok_byte(input[j]) {
+        if input[j] == '.' { dots += 1; }
+        j += 1;
+      }
+      if dots == 2 && j - i >= 20 {
+        n = up_put_str(out, n, "[REDACTED]");
+        i = j;
+        continue;
+      }
+    }
+    // 5. Env / KV assignments: TOKEN=..., API_KEY=..., SECRET=..., PASSWORD=..., COOKIE=...
+    kv_len := 0;
+    if up_ci_match(input, i, "token=") { kv_len = 6; }
+    else if up_ci_match(input, i, "api_key=") { kv_len = 8; }
+    else if up_ci_match(input, i, "apikey=") { kv_len = 7; }
+    else if up_ci_match(input, i, "secret=") { kv_len = 7; }
+    else if up_ci_match(input, i, "password=") { kv_len = 9; }
+    else if up_ci_match(input, i, "cookie=") { kv_len = 7; }
+    if kv_len > 0 {
+      n = up_put_str(out, n, input[i..<i + kv_len]);
+      n = up_put_str(out, n, "[REDACTED]");
+      i += kv_len;
+      while i < input.count && input[i] != ' ' && input[i] != '\t' && input[i] != '\n' && input[i] != '\r' && input[i] != '&' && input[i] != '"' && input[i] != '\'' && input[i] != ';' { i += 1; }
+      continue;
+    }
+    // 6. JSON secret fields: "token":"...", "secret":"...", "apiKey":"...", "api_key":"...", "password":"..."
+    jk_len := 0;
+    if up_ci_match(input, i, "\"token\":\"") { jk_len = 9; }
+    else if up_ci_match(input, i, "\"secret\":\"") { jk_len = 10; }
+    else if up_ci_match(input, i, "\"apikey\":\"") { jk_len = 10; }
+    else if up_ci_match(input, i, "\"api_key\":\"") { jk_len = 11; }
+    else if up_ci_match(input, i, "\"password\":\"") { jk_len = 12; }
+    if jk_len > 0 {
+      n = up_put_str(out, n, input[i..<i + jk_len]);
+      n = up_put_str(out, n, "[REDACTED]");
+      i += jk_len;
+      while i < input.count && input[i] != '"' {
+        if input[i] == '\\' && i + 1 < input.count { i += 2; continue; }
+        i += 1;
+      }
+      continue;
+    }
+    out[n] = input[i];
+    n += 1;
+    i += 1;
+  }
+  return n;
+}
+
+// Reads the tail of the daemon log file (bounded by max_bytes) and redacts all secrets.
+up_fetch_redacted_logs :: (max_bytes: int, out: [] u8) -> int {
+  lp: [1400] u8; path := up_log_path(lp[..]);
+  if path.count == 0 || !fs_exists(path) {
+    hb: [1024] u8; home := hs_home(hb[..]);
+    if home.count > 0 {
+      alt: [1400] u8; an := hs_cat(alt[..], 0, home); an = hs_cat(alt[..], an, "/.openagents/logs/coder-host.err.log");
+      if fs_exists(cast(string) alt[0..<an]) { path = cast(string) alt[0..<an]; }
+    }
+  }
+  if path.count == 0 || !fs_exists(path) { return 0; }
+  sz := fs_size(path);
+  if sz <= 0 { return 0; }
+  cap := ifx max_bytes > 0 && max_bytes < 65536 then max_bytes else 32768;
+  off := ifx sz > cap then sz - cap else 0;
+  raw: [65536] u8;
+  want := ifx sz - off <= raw.count then sz - off else raw.count;
+  rn := fs_read_at(path, off, raw[0..<want]);
+  if rn <= 0 { return 0; }
+  return up_redact_secrets(cast(string) raw[0..<rn], out);
+}
+
+// ---- Immutable local control audit log ----
+
+up_audit_append :: (action: string, actor: string, command_id: string, outcome: string, detail: string) {
+  _ = up_ensure_dirs();
+  red: [1024] u8; rn := up_redact_secrets(detail, red[..]);
+  buf: [4096] u8; o: [1] Jo; jo_start(o[..], buf[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "ts"); jo_int(o[..], cxproc_wall_us() / 1000);
+  jo_key(o[..], "action"); jo_str(o[..], action);
+  jo_key(o[..], "actor"); jo_str(o[..], ifx actor.count > 0 then actor else "local");
+  jo_key(o[..], "commandId"); jo_str(o[..], command_id);
+  jo_key(o[..], "outcome"); jo_str(o[..], outcome);
+  jo_key(o[..], "detail"); jo_str(o[..], cast(string) red[0..<rn]);
+  jo_end(o[..]);
+  if o[0].bad || o[0].n + 1 > buf.count { return; }
+  buf[o[0].n] = '\n';
+  ap: [1400] u8; _ = fs_append_durable(up_audit_path(ap[..]), cast(string) buf[0..<o[0].n + 1]);
+}
+
+// ---- Update state persistence (~/.openagents/environment/update-state.json) ----
+
+up_state_defaults :: (st: [] UpState) {
+  st[0] = UpState.{};
+  st[0].nstate = hs_set(st[0].state[..], UP_STATE_IDLE);
+  st[0].ndrain = hs_set(st[0].drain_state[..], UP_DRAIN_ACTIVE);
+  vb: [64] u8; cur := up_daemon_version(vb[..]);
+  st[0].ncurrent = hs_set(st[0].current_ver[..], cur);
+  st[0].health_timeout_ms = up_health_timeout_ms();
+}
+
+up_state_load :: (st: [] UpState) -> bool {
+  up_state_defaults(st);
+  sp: [1400] u8; path := up_state_path(sp[..]);
+  b: [16384] u8; n := fs_read(path, b[..]);
+  if n < 1 { return false; }
+  j: [1] Jv; nodes: [128] JvNode;
+  if !jv_parse(j[..], cast(string) b[0..<n], nodes[..]) || jv_kind(j[0], 0) != JV_OBJECT { return false; }
+  d := j[0];
+  tmp: [1024] u8;
+  k := jv_str(d, jv_get(d, 0, "state"), tmp[..]);
+  if k > 0 { st[0].nstate = hs_set(st[0].state[..], cast(string) tmp[0..<k]); }
+  k = jv_str(d, jv_get(d, 0, "currentVersion"), tmp[..]);
+  if k > 0 { st[0].ncurrent = hs_set(st[0].current_ver[..], cast(string) tmp[0..<k]); }
+  k = jv_str(d, jv_get(d, 0, "previousVersion"), tmp[..]);
+  if k >= 0 { st[0].nprevious = hs_set(st[0].previous_ver[..], cast(string) tmp[0..<k]); }
+  k = jv_str(d, jv_get(d, 0, "stagedVersion"), tmp[..]);
+  if k >= 0 { st[0].nstaged = hs_set(st[0].staged_ver[..], cast(string) tmp[0..<k]); }
+  k = jv_str(d, jv_get(d, 0, "pendingVersion"), tmp[..]);
+  if k >= 0 { st[0].npending = hs_set(st[0].pending_ver[..], cast(string) tmp[0..<k]); }
+  st[0].pending_since_ms = jv_int(d, jv_get(d, 0, "pendingSinceMs"), 0);
+  ht := jv_int(d, jv_get(d, 0, "healthTimeoutMs"), 0);
+  if ht > 0 { st[0].health_timeout_ms = ht; }
+  k = jv_str(d, jv_get(d, 0, "drainState"), tmp[..]);
+  if k > 0 { st[0].ndrain = hs_set(st[0].drain_state[..], cast(string) tmp[0..<k]); }
+  st[0].drain_started_ms = jv_int(d, jv_get(d, 0, "drainStartedMs"), 0);
+  st[0].drain_timeout_ms = jv_int(d, jv_get(d, 0, "drainTimeoutMs"), 0);
+  k = jv_str(d, jv_get(d, 0, "lastCrashSummary"), tmp[..]);
+  if k >= 0 { st[0].nlast_crash = hs_set(st[0].last_crash[..], cast(string) tmp[0..<k]); }
+  st[0].last_swap_ms = jv_int(d, jv_get(d, 0, "lastSwapAtMs"), 0);
+  st[0].last_rollback_ms = jv_int(d, jv_get(d, 0, "lastRollbackAtMs"), 0);
+  return true;
+}
+
+up_state_save :: (st: [] UpState) -> bool {
+  if !up_ensure_dirs() { return false; }
+  buf: [16384] u8; o: [1] Jo; jo_start(o[..], buf[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "v"); jo_int(o[..], 1);
+  jo_key(o[..], "state"); jo_str(o[..], cast(string) st[0].state[0..<st[0].nstate]);
+  jo_key(o[..], "currentVersion"); jo_str(o[..], cast(string) st[0].current_ver[0..<st[0].ncurrent]);
+  jo_key(o[..], "previousVersion"); jo_str(o[..], cast(string) st[0].previous_ver[0..<st[0].nprevious]);
+  jo_key(o[..], "stagedVersion"); jo_str(o[..], cast(string) st[0].staged_ver[0..<st[0].nstaged]);
+  jo_key(o[..], "pendingVersion"); jo_str(o[..], cast(string) st[0].pending_ver[0..<st[0].npending]);
+  jo_key(o[..], "pendingSinceMs"); jo_int(o[..], st[0].pending_since_ms);
+  jo_key(o[..], "healthTimeoutMs"); jo_int(o[..], st[0].health_timeout_ms);
+  jo_key(o[..], "drainState"); jo_str(o[..], cast(string) st[0].drain_state[0..<st[0].ndrain]);
+  jo_key(o[..], "drainStartedMs"); jo_int(o[..], st[0].drain_started_ms);
+  jo_key(o[..], "drainTimeoutMs"); jo_int(o[..], st[0].drain_timeout_ms);
+  jo_key(o[..], "lastCrashSummary"); jo_str(o[..], cast(string) st[0].last_crash[0..<st[0].nlast_crash]);
+  jo_key(o[..], "lastSwapAtMs"); jo_int(o[..], st[0].last_swap_ms);
+  jo_key(o[..], "lastRollbackAtMs"); jo_int(o[..], st[0].last_rollback_ms);
+  jo_end(o[..]);
+  if o[0].bad || o[0].n < 1 { return false; }
+  sp: [1400] u8;
+  return fs_replace_durable(up_state_path(sp[..]), cast(string) buf[0..<o[0].n]);
+}
+
+// ---- RFC 8032 Pure Ed25519 signing over coax/lib/crypto/ed25519.coax ----
+
+up_hex_encode :: (bytes: [] u8, out: [] u8) -> bool {
+  if out.count < bytes.count * 2 { return false; }
+  hexd := "0123456789abcdef";
+  for i: 0..<bytes.count {
+    out[2 * i] = hexd[cast(int) (bytes[i] >> 4)];
+    out[2 * i + 1] = hexd[cast(int) (bytes[i] & 15)];
+  }
+  return true;
+}
+
+up_hex_decode_32 :: (hex: string, out: [] u8) -> bool {
+  t := dc_trim(hex);
+  if t.count != 64 || out.count < 32 { return false; }
+  for i: 0..<32 {
+    hi := dc_hexval(t[2 * i]);
+    lo := dc_hexval(t[2 * i + 1]);
+    if hi < 0 || lo < 0 { return false; }
+    out[i] = cast(u8) (hi * 16 + lo);
+  }
+  return true;
+}
+
+up_ed25519_sign :: (seed: [] u8, msg: [] u8, sig_out: [] u8, pub_out: [] u8) -> bool {
+  if seed.count != 32 || sig_out.count < 64 || pub_out.count < 32 { return false; }
+  if msg.count > SHA512_MAX - 64 { return false; }
+  h: [64] u8;
+  if !sha512(seed, h[..]) { return false; }
+  h[0] &= 248;
+  h[31] &= 127;
+  h[31] |= 64;
+  s_clamped := ed_load(h[0..<32]);
+  pub_pt := ed_double_mul(s_clamped, P2Num.{}, ed_identity());
+  ed_encode(pub_pt, pub_out[0..<32]);
+  r_hash: [64] u8;
+  ok := sha512_two(h[32..<64], msg, r_hash[..]);
+  r := ed_reduce64(r_hash[..]);
+  r_bytes: [32] u8;
+  ed_encode(ed_double_mul(r, P2Num.{}, ed_identity()), r_bytes[..]);
+  k_pre: [64] u8;
+  for i: 0..<32 { k_pre[i] = r_bytes[i]; k_pre[32 + i] = pub_out[i]; }
+  k_hash: [64] u8;
+  ok = ok && sha512_two(k_pre[..], msg, k_hash[..]);
+  k := ed_reduce64(k_hash[..]);
+  s_m := p2_to(s_clamped, ED_L);
+  ks := p2_mont(k, s_m, ED_L);
+  s_val := p2_add(r, ks, ED_L);
+  if ok {
+    for i: 0..<32 { sig_out[i] = r_bytes[i]; }
+    ed_store(s_val, sig_out[32..<64]);
+  }
+  wipe(h[..]); wipe(r_hash[..]); wipe(k_hash[..]);
+  return ok;
+}
+
+// ---- Trusted signing key loading ----
+
+up_load_trusted_keys :: (keys: [] DcKey) -> int {
+  n := 0;
+  // 1. Optional environment-configured signing key (org/fleet or test key)
+  kid_b: [64] u8; khex_b: [128] u8;
+  kid := dc_trim(proc_getenv("OA_UPDATE_TRUSTED_KEY_ID", kid_b[..]));
+  khex := dc_trim(proc_getenv("OA_UPDATE_TRUSTED_KEY_HEX", khex_b[..]));
+  if kid.count > 0 && khex.count > 0 && n < keys.count {
+    dc_key(keys[n..<n + 1], kid, khex);
+    if keys[n].ok { n += 1; }
+  }
+  // 2. Optional ~/.openagents/environment/trusted-keys.json
+  eb: [1200] u8; root := ex_env_root(eb[..]);
+  if root.count > 0 {
+    tp: [1400] u8; tf := fs_join(root, "trusted-keys.json", tp[..]);
+    tb: [8192] u8; tn := fs_read(tf, tb[..]);
+    if tn > 0 {
+      j: [1] Jv; nodes: [128] JvNode;
+      if jv_parse(j[..], cast(string) tb[0..<tn], nodes[..]) && jv_kind(j[0], 0) == JV_OBJECT {
+        arr := jv_get(j[0], 0, "keys");
+        if arr >= 0 && jv_kind(j[0], arr) == JV_ARRAY {
+          for i: 0..<jv_len(j[0], arr) {
+            if n >= keys.count { break; }
+            entry := jv_at(j[0], arr, i);
+            ib: [64] u8; kb: [128] u8;
+            in_n := jv_str(j[0], jv_get(j[0], entry, "id"), ib[..]);
+            kn_n := jv_str(j[0], jv_get(j[0], entry, "key"), kb[..]);
+            if in_n > 0 && kn_n > 0 {
+              dc_key(keys[n..<n + 1], cast(string) ib[0..<in_n], cast(string) kb[0..<kn_n]);
+              if keys[n].ok { n += 1; }
+            }
+          }
+        }
+      }
+    }
+  }
+  // 3. Always include release default trusted keys from update.coax
+  if n < keys.count {
+    n += dc_update_default_keys(keys[n..<keys.count]);
+  }
+  return n;
+}
+
+// ---- Atomic symlink helpers (current / previous) ----
+
+up_readlink :: (link_path: string, out: [] u8) -> string {
+  prog := ifx fs_exists("/usr/bin/readlink") then "/usr/bin/readlink" else "readlink";
+  av := [2] string.[prog, link_path];
+  eb: [256] u8;
+  r := proc_run(av[..], 5000, out, eb[..]);
+  if r.started != 0 || r.status != 0 || r.out_n <= 0 { return ""; }
+  return dc_trim(cast(string) out[0..<r.out_n]);
+}
+
+up_atomic_symlink :: (target: string, link_path: string) -> bool {
+  if target.count == 0 || link_path.count == 0 { return false; }
+  tb: [1500] u8; pb: [24] u8;
+  n := hs_cat(tb[..], 0, link_path);
+  n = hs_cat(tb[..], n, ".tmp.");
+  n = hs_cat(tb[..], n, hs_itoa(cxproc_self_pid(), pb[..]));
+  tmp := cast(string) tb[0..<n];
+  _ = fs_remove(tmp);
+  ln_prog := ifx fs_exists("/bin/ln") then "/bin/ln" else "ln";
+  av := [4] string.[ln_prog, "-s", target, tmp];
+  ob: [256] u8; eb: [256] u8;
+  r := proc_run(av[..], 5000, ob[..], eb[..]);
+  if r.started != 0 || r.status != 0 { _ = fs_remove(tmp); return false; }
+  if !fs_rename(tmp, link_path) { _ = fs_remove(tmp); return false; }
+  return true;
+}
+
+// ---- Download, verify (update.coax), and stage into ~/.openagents/environment/bin/<ver_id>/ ----
+
+up_download_to_file :: (url: string, allow_local: bool, dst_path: string) -> bool {
+  if hs_prefix(url, "file://") {
+    if !allow_local { return false; }
+    src := url[7..<url.count];
+    if src.count == 0 || !fs_exists(src) { return false; }
+    cp_prog := ifx fs_exists("/bin/cp") then "/bin/cp" else "cp";
+    av := [3] string.[cp_prog, src, dst_path];
+    ob: [256] u8; eb: [256] u8;
+    r := proc_run(av[..], 60000, ob[..], eb[..]);
+    return r.started == 0 && r.status == 0;
+  }
+  proto := ifx allow_local then "=http,https" else "=https";
+  curl_prog := ifx fs_exists("/usr/bin/curl") then "/usr/bin/curl" else "curl";
+  av := [9] string.[curl_prog, "-fsSL", "--proto", proto, "--max-time", "120", "-o", dst_path, url];
+  ob: [512] u8; eb: [1024] u8;
+  r := proc_run(av[..], 130000, ob[..], eb[..]);
+  return r.started == 0 && r.status == 0 && fs_exists(dst_path);
+}
+
+up_fetch_manifest :: (manifest_url: string, allow_local: bool, out: [] u8) -> int {
+  if hs_prefix(manifest_url, "file://") {
+    if !allow_local { return -1; }
+    return fs_read(manifest_url[7..<manifest_url.count], out);
+  }
+  sc: [16] u8; scheme := dc_url_scheme(manifest_url, sc[..]);
+  if scheme != "https" && !(allow_local && dc_url_is_loopback(manifest_url)) { return -1; }
+  w: [1] HttpWork;
+  hdr := [1] string.["Accept: application/json"];
+  r := http_do(w[..], "GET", manifest_url, hdr[..], "", 15000, 3, out);
+  if r.error != HTTP_OK || r.code < 200 || r.code >= 300 { return -1; }
+  return r.n;
+}
+
+// Verifies an Ed25519-signed release envelope + downloaded binary SHA-256 via update.coax,
+// stages the executable into ~/.openagents/environment/bin/<ver_id>/openagents-host,
+// and writes ver_id into ver_out. Returns ver_id length, or -1 with error message in err_out.
+up_verify_and_stage :: (envelope_inline: string, manifest_url: string, ver_out: [] u8, err_out: [] u8) -> int {
+  if !up_ensure_dirs() { _ = hs_set(err_out, "could not create environment directories"); return -1; }
+  allow_local := up_allow_local();
+  env_buf: [DC_UPDATE_MAX] u8;
+  envelope := envelope_inline;
+  if envelope.count == 0 {
+    if manifest_url.count == 0 { _ = hs_set(err_out, "missing manifest or manifestUrl"); return -1; }
+    fn := up_fetch_manifest(manifest_url, allow_local, env_buf[..]);
+    if fn <= 0 { _ = hs_set(err_out, "failed to fetch signed release manifest"); return -1; }
+    envelope = cast(string) env_buf[0..<fn];
+  }
+
+  keys: [UP_KEY_MAX] DcKey;
+  nkeys := up_load_trusted_keys(keys[..]);
+  if nkeys < 1 { _ = hs_set(err_out, "no trusted update signing keys configured"); return -1; }
+
+  cur_b: [64] u8; cur_ver := up_daemon_version(cur_b[..]);
+  m: [1] DcManifest;
+  vc := dc_update_verify_daemon(envelope, keys[0..<nkeys], cur_ver, 0, allow_local, m[..]);
+  if vc != DC_UPD_OK {
+    _ = hs_set(err_out, dc_update_words(vc));
+    return -1;
+  }
+
+  ver := dc_manifest_version(m[..]);
+  if !dc_update_ver_id_ok(ver) {
+    _ = hs_set(err_out, "invalid release version identifier");
+    return -1;
+  }
+
+  bb: [1200] u8; bdir := up_bin_dir(bb[..]);
+  sb: [1400] u8; sn := hs_cat(sb[..], 0, bdir); sn = hs_cat(sb[..], sn, "/.stage-"); sn = hs_cat(sb[..], sn, ver);
+  stage_dir := cast(string) sb[0..<sn];
+  _ = fs_remove(stage_dir);
+  if !fs_mkdir_all(stage_dir) { _ = hs_set(err_out, "could not create staging directory"); return -1; }
+
+  pb: [1500] u8; payload_path := fs_join(stage_dir, "payload.bin", pb[..]);
+  url := dc_manifest_url(m[..]);
+  if !up_download_to_file(url, allow_local, payload_path) {
+    _ = fs_remove(stage_dir);
+    _ = hs_set(err_out, "failed to download release binary");
+    return -1;
+  }
+
+  // Mandatory exact byte-size + SHA-256 verification via update.coax BEFORE making executable.
+  ac := dc_update_archive(payload_path, m[..]);
+  if ac != DC_UPD_OK {
+    _ = fs_remove(stage_dir);
+    _ = hs_set(err_out, dc_update_words(ac));
+    return -1;
+  }
+
+  bin_pb: [1500] u8; target_bin := fs_join(stage_dir, "openagents-host", bin_pb[..]);
+  if hs_ends(url, ".tar.gz") || hs_ends(url, ".tgz") {
+    tar_prog := ifx fs_exists("/usr/bin/tar") then "/usr/bin/tar" else "tar";
+    av := [5] string.[tar_prog, "-xzf", payload_path, "-C", stage_dir];
+    ob: [1024] u8; eb: [1024] u8;
+    r := proc_run(av[..], 60000, ob[..], eb[..]);
+    _ = fs_remove(payload_path);
+    if r.started != 0 || r.status != 0 {
+      _ = fs_remove(stage_dir);
+      _ = hs_set(err_out, "failed to unpack release tarball");
+      return -1;
+    }
+    if !fs_exists(target_bin) {
+      alt_b: [1500] u8; alt := fs_join(stage_dir, "coder-host", alt_b[..]);
+      if fs_exists(alt) { _ = fs_rename(alt, target_bin); }
+    }
+  } else {
+    if !fs_rename(payload_path, target_bin) {
+      _ = fs_remove(stage_dir);
+      _ = hs_set(err_out, "failed to place staged binary");
+      return -1;
+    }
+  }
+  if !fs_exists(target_bin) || !hs_chmod("755", target_bin) {
+    _ = fs_remove(stage_dir);
+    _ = hs_set(err_out, "staged release archive missing executable openagents-host");
+    return -1;
+  }
+
+  vf_b: [1500] u8; vline_b: [80] u8;
+  vln := hs_cat(vline_b[..], 0, ver); vln = hs_cat(vline_b[..], vln, "\n");
+  _ = fs_write(fs_join(stage_dir, "version", vf_b[..]), cast(string) vline_b[0..<vln]);
+  mf_b: [1500] u8;
+  _ = fs_write(fs_join(stage_dir, "manifest.json", mf_b[..]), envelope);
+
+  final_b: [1400] u8; final_dir := up_ver_dir(ver, final_b[..]);
+  if fs_exists(final_dir) { _ = fs_remove(final_dir); }
+  if !fs_rename(stage_dir, final_dir) {
+    _ = fs_remove(stage_dir);
+    _ = hs_set(err_out, "failed to move staged version into bin/<ver>");
+    return -1;
+  }
+
+  st: [1] UpState; _ = up_state_load(st[..]);
+  st[0].nstaged = hs_set(st[0].staged_ver[..], ver);
+  if cast(string) st[0].state[0..<st[0].nstate] == UP_STATE_IDLE {
+    st[0].nstate = hs_set(st[0].state[..], UP_STATE_STAGED);
+  }
+  _ = up_state_save(st[..]);
+  up_audit_append("stage_release", "control-plane", "", "ok", ver);
+  return hs_set(ver_out, ver);
+}
+
+// Ensures ~/.openagents/environment/bin/current exists (bootstrapping from self executable if missing).
+up_ensure_current_slot :: () -> bool {
+  if !up_ensure_dirs() { return false; }
+  cl_b: [1400] u8; cur_link := up_link_path("current", cl_b[..]);
+  rl_b: [256] u8; existing := up_readlink(cur_link, rl_b[..]);
+  if existing.count > 0 {
+    eb: [1500] u8; vd := up_ver_dir(existing, eb[..]);
+    if vd.count > 0 {
+      bp: [1500] u8; if fs_exists(fs_join(vd, "openagents-host", bp[..])) { return true; }
+    }
+  }
+  self_b: [1400] u8; self := up_self_exe(self_b[..]);
+  if self.count == 0 { return false; }
+  vb: [64] u8; ver := up_daemon_version(vb[..]);
+  if !dc_update_ver_id_ok(ver) { ver = UP_DAEMON_VERSION_DEFAULT; }
+  vd_b: [1400] u8; vdir := up_ver_dir(ver, vd_b[..]);
+  if vdir.count == 0 || !fs_mkdir_all(vdir) { return false; }
+  dst_b: [1500] u8; dst := fs_join(vdir, "openagents-host", dst_b[..]);
+  if !fs_exists(dst) {
+    cp_prog := ifx fs_exists("/bin/cp") then "/bin/cp" else "cp";
+    av := [3] string.[cp_prog, self, dst];
+    ob: [256] u8; eb: [256] u8;
+    r := proc_run(av[..], 30000, ob[..], eb[..]);
+    if r.started != 0 || r.status != 0 { return false; }
+    _ = hs_chmod("755", dst);
+  }
+  vf_b: [1500] u8; vl_b: [80] u8; vn := hs_cat(vl_b[..], 0, ver); vn = hs_cat(vl_b[..], vn, "\n");
+  _ = fs_write(fs_join(vdir, "version", vf_b[..]), cast(string) vl_b[0..<vn]);
+  return up_atomic_symlink(ver, cur_link);
+}
+
+// Atomically swaps current -> new_ver while preserving previous -> old_ver,
+// and persists pending_health state for the 60s health-check supervisor.
+up_atomic_swap :: (new_ver: string, err_out: [] u8) -> bool {
+  if !dc_update_ver_id_ok(new_ver) { _ = hs_set(err_out, "invalid target version"); return false; }
+  _ = up_ensure_current_slot();
+  vd_b: [1400] u8; vdir := up_ver_dir(new_ver, vd_b[..]);
+  bp_b: [1500] u8; bin_p := fs_join(vdir, "openagents-host", bp_b[..]);
+  if !fs_exists(bin_p) { _ = hs_set(err_out, "staged binary not found for target version"); return false; }
+
+  cl_b: [1400] u8; cur_link := up_link_path("current", cl_b[..]);
+  pl_b: [1400] u8; prev_link := up_link_path("previous", pl_b[..]);
+  old_b: [128] u8; prev := up_readlink(cur_link, old_b[..]);
+
+  if prev.count > 0 && prev != new_ver {
+    if !up_atomic_symlink(prev, prev_link) {
+      _ = hs_set(err_out, "failed to update previous symlink");
+      return false;
+    }
+  }
+  if !up_atomic_symlink(new_ver, cur_link) {
+    _ = hs_set(err_out, "failed to atomically flip current symlink");
+    return false;
+  }
+
+  now_ms := cxproc_wall_us() / 1000;
+  st: [1] UpState; _ = up_state_load(st[..]);
+  st[0].nstate = hs_set(st[0].state[..], UP_STATE_PENDING_HEALTH);
+  st[0].ncurrent = hs_set(st[0].current_ver[..], new_ver);
+  if prev.count > 0 && prev != new_ver { st[0].nprevious = hs_set(st[0].previous_ver[..], prev); }
+  st[0].npending = hs_set(st[0].pending_ver[..], new_ver);
+  st[0].nstaged = 0;
+  st[0].pending_since_ms = now_ms;
+  st[0].health_timeout_ms = up_health_timeout_ms();
+  st[0].ndrain = hs_set(st[0].drain_state[..], UP_DRAIN_ACTIVE);
+  st[0].last_swap_ms = now_ms;
+  _ = up_state_save(st[..]);
+  up_audit_append("atomic_swap", "daemon", "", "ok", new_ver);
+  return true;
+}
+
+// Atomically rolls current back to previous and persists redacted crash summary.
+up_atomic_rollback :: (reason: string, actor: string, command_id: string, err_out: [] u8) -> bool {
+  cl_b: [1400] u8; cur_link := up_link_path("current", cl_b[..]);
+  pl_b: [1400] u8; prev_link := up_link_path("previous", pl_b[..]);
+  prev_b: [128] u8; prev := up_readlink(prev_link, prev_b[..]);
+  if prev.count == 0 || !dc_update_ver_id_ok(prev) {
+    _ = hs_set(err_out, "no previous version symlink available for rollback");
+    return false;
+  }
+  vd_b: [1400] u8; vdir := up_ver_dir(prev, vd_b[..]);
+  bp_b: [1500] u8; bin_p := fs_join(vdir, "openagents-host", bp_b[..]);
+  if !fs_exists(bin_p) {
+    _ = hs_set(err_out, "previous version binary missing on disk");
+    return false;
+  }
+  if !up_atomic_symlink(prev, cur_link) {
+    _ = hs_set(err_out, "failed to flip current symlink back to previous");
+    return false;
+  }
+
+  now_ms := cxproc_wall_us() / 1000;
+  st: [1] UpState; _ = up_state_load(st[..]);
+  red: [1024] u8; rn := up_redact_secrets(reason, red[..]);
+  st[0].nstate = hs_set(st[0].state[..], UP_STATE_ROLLED_BACK);
+  st[0].ncurrent = hs_set(st[0].current_ver[..], prev);
+  st[0].npending = 0;
+  st[0].nstaged = 0;
+  st[0].pending_since_ms = 0;
+  st[0].ndrain = hs_set(st[0].drain_state[..], UP_DRAIN_ACTIVE);
+  st[0].nlast_crash = hs_set(st[0].last_crash[..], cast(string) red[0..<rn]);
+  st[0].last_rollback_ms = now_ms;
+  _ = up_state_save(st[..]);
+  up_audit_append("rollback", actor, command_id, "rolled_back", cast(string) red[0..<rn]);
+  return true;
+}
+
+// Called after a newly swapped binary completes a verified control-plane heartbeat.
+up_commit_health :: (ver: string) {
+  st: [1] UpState;
+  if !up_state_load(st[..]) { return; }
+  if cast(string) st[0].state[0..<st[0].nstate] != UP_STATE_PENDING_HEALTH { return; }
+  st[0].nstate = hs_set(st[0].state[..], UP_STATE_IDLE);
+  st[0].ncurrent = hs_set(st[0].current_ver[..], ver);
+  st[0].npending = 0;
+  st[0].pending_since_ms = 0;
+  st[0].ndrain = hs_set(st[0].drain_state[..], UP_DRAIN_ACTIVE);
+  _ = up_state_save(st[..]);
+  up_audit_append("health_commit", "daemon", "", "ok", ver);
+}
+
+// ---- Native Watchdog Supervisor (`openagents-host supervise [serve args...]`) ----
+
+up_resolve_current_bin :: (out: [] u8) -> string {
+  _ = up_ensure_current_slot();
+  cl_b: [1400] u8; cur_link := up_link_path("current", cl_b[..]);
+  rl_b: [128] u8; target := up_readlink(cur_link, rl_b[..]);
+  if target.count > 0 && dc_update_ver_id_ok(target) {
+    vd_b: [1400] u8; vdir := up_ver_dir(target, vd_b[..]);
+    bp := fs_join(vdir, "openagents-host", out);
+    if bp.count > 0 && fs_exists(bp) { return bp; }
+  }
+  return up_self_exe(out);
+}
+
+up_append_log_line :: (line: string) {
+  lp: [1400] u8; path := up_log_path(lp[..]);
+  if path.count == 0 { return; }
+  b: [4096] u8; n := hs_cat(b[..], 0, hs_cut(line, 4094));
+  b[n] = '\n'; n += 1;
+  _ = fs_append(path, cast(string) b[0..<n]);
+}
+
+up_cmd_supervise :: (args: [] Args) -> int {
+  _ = up_ensure_dirs();
+  // Collect forwarding arguments after `supervise` (skipping optional leading `host` / `supervise` / `serve`)
+  k := 0;
+  if args_count(args) > 0 && args_at(args, 0) == "host" { k = 1; }
+  if args_count(args) > k && args_at(args, k) == "supervise" { k += 1; }
+  if args_count(args) > k && args_at(args, k) == "serve" { k += 1; }
+
+  up_audit_append("supervisor_start", "supervisor", "", "ok", "watching current/openagents-host");
+
+  while true {
+    bin_b: [1400] u8; child_bin := up_resolve_current_bin(bin_b[..]);
+    if child_bin.count == 0 {
+      tool_errln("openagents-host supervise: could not resolve current binary");
+      return 1;
+    }
+
+    h := proc_new();
+    if h < 0 { _ = cxproc_sleep_ms(1000); continue; }
+    ok := proc_arg(h, child_bin) && proc_arg(h, "serve");
+    for i: k..<args_count(args) {
+      ok = ok && proc_arg(h, args_at(args, i));
+    }
+    ok = ok && proc_err_to_out(h) && proc_gentle(h);
+    // Pass clear version env from target slot's version file if OA_DAEMON_VERSION isn't forced externally
+    vb: [128] u8; vp_b: [1500] u8;
+    vn := fs_read(fs_join(fs_dir(child_bin), "version", vp_b[..]), vb[..]);
+    if vn > 0 {
+      vt := dc_trim(cast(string) vb[0..<vn]);
+      if vt.count > 0 {
+        eb: [128] u8; en := hs_cat(eb[..], 0, "OA_DAEMON_VERSION="); en = hs_cat(eb[..], en, vt);
+        ok = ok && proc_env(h, cast(string) eb[0..<en]);
+      }
+    }
+    if !ok || proc_start(h) != 0 {
+      _ = proc_release(h);
+      st: [1] UpState; _ = up_state_load(st[..]);
+      if cast(string) st[0].state[0..<st[0].nstate] == UP_STATE_PENDING_HEALTH {
+        err_b: [256] u8;
+        _ = up_atomic_rollback("new daemon binary failed to exec/spawn", "supervisor", "", err_b[..]);
+        continue;
+      }
+      _ = cxproc_sleep_ms(1000);
+      continue;
+    }
+    _ = proc_close_stdin(h);
+
+    tail: [1024] u8; tail_n := 0;
+    line_b: [4096] u8;
+    rc := PROC_RUNNING;
+    rolled_back := false;
+
+    while rc == PROC_RUNNING {
+      // Drain child output lines into daemon log + crash tail buffer
+      for pass: 0..<32 {
+        ln := proc_line(h, 0, line_b[..]);
+        if ln < 0 { break; }
+        s := cast(string) line_b[0..<ln];
+        up_append_log_line(s);
+        // Keep last line(s) for crash summary
+        if ln > 0 {
+          tail_n = hs_set(tail[..], hs_cut(s, 512));
+        }
+      }
+
+      // Check 60s health-check watchdog via #authority dc_update_health_verdict
+      st: [1] UpState;
+      if up_state_load(st[..]) && cast(string) st[0].state[0..<st[0].nstate] == UP_STATE_PENDING_HEALTH {
+        now_ms := cxproc_wall_us() / 1000;
+        v := dc_update_health_verdict(true, st[0].pending_since_ms, now_ms, st[0].health_timeout_ms, false, false);
+        if v == DC_HEALTH_ROLLBACK {
+          _ = proc_kill(h, PROC_SIGTERM);
+          if proc_wait(h, 1000) == PROC_RUNNING {
+            _ = proc_kill(h, PROC_SIGKILL);
+            _ = proc_wait(h, 1000);
+          }
+          // Drain remaining lines
+          for pass: 0..<16 {
+            ln := proc_line(h, 0, line_b[..]);
+            if ln < 0 { break; }
+            s := cast(string) line_b[0..<ln];
+            up_append_log_line(s);
+            if ln > 0 { tail_n = hs_set(tail[..], hs_cut(s, 512)); }
+          }
+          sb: [1024] u8; sn := 0;
+          sn = hs_cat(sb[..], sn, cast(string) st[0].pending_ver[0..<st[0].npending]);
+          sn = hs_cat(sb[..], sn, " failed control-plane heartbeat health check within ");
+          tb: [24] u8; sn = hs_cat(sb[..], sn, hs_itoa(st[0].health_timeout_ms / 1000, tb[..]));
+          sn = hs_cat(sb[..], sn, "s");
+          if tail_n > 0 { sn = hs_cat(sb[..], sn, ": "); sn = hs_cat(sb[..], sn, cast(string) tail[0..<tail_n]); }
+          err_b: [256] u8;
+          _ = up_atomic_rollback(cast(string) sb[0..<sn], "supervisor", "", err_b[..]);
+          rolled_back = true;
+          break;
+        }
+      }
+
+      rc = proc_wait(h, 200);
+    }
+
+    // Drain any final lines after child exit
+    if !rolled_back {
+      for pass: 0..<32 {
+        ln := proc_line(h, 0, line_b[..]);
+        if ln < 0 { break; }
+        s := cast(string) line_b[0..<ln];
+        up_append_log_line(s);
+        if ln > 0 { tail_n = hs_set(tail[..], hs_cut(s, 512)); }
+      }
+    }
+    _ = proc_release(h);
+
+    if rolled_back { continue; }
+    if rc == UP_EXIT_RESTART { continue; }
+
+    // If child exited while pending_health (crash or premature exit before heartbeat), auto-rollback!
+    st: [1] UpState;
+    if up_state_load(st[..]) && cast(string) st[0].state[0..<st[0].nstate] == UP_STATE_PENDING_HEALTH {
+      v := dc_update_health_verdict(true, st[0].pending_since_ms, cxproc_wall_us() / 1000, st[0].health_timeout_ms, false, true);
+      if v == DC_HEALTH_ROLLBACK {
+        sb: [1024] u8; sn := 0;
+        sn = hs_cat(sb[..], sn, cast(string) st[0].pending_ver[0..<st[0].npending]);
+        sn = hs_cat(sb[..], sn, " crashed before health check (exit ");
+        tb: [24] u8; sn = hs_cat(sb[..], sn, hs_itoa(rc, tb[..]));
+        sn = hs_cat(sb[..], sn, ")");
+        if tail_n > 0 { sn = hs_cat(sb[..], sn, ": "); sn = hs_cat(sb[..], sn, cast(string) tail[0..<tail_n]); }
+        err_b: [256] u8;
+        _ = up_atomic_rollback(cast(string) sb[0..<sn], "supervisor", "", err_b[..]);
+        continue;
+      }
+    }
+
+    if rc == 0 { return 0; }
+
+    // Non-zero crash in normal steady-state: record redacted crash summary and restart after short backoff.
+    sb: [1024] u8; sn := 0;
+    sn = hs_cat(sb[..], sn, "daemon exited with code ");
+    tb: [24] u8; sn = hs_cat(sb[..], sn, hs_itoa(rc, tb[..]));
+    if tail_n > 0 { sn = hs_cat(sb[..], sn, ": "); sn = hs_cat(sb[..], sn, cast(string) tail[0..<tail_n]); }
+    red: [1024] u8; rn := up_redact_secrets(cast(string) sb[0..<sn], red[..]);
+    st[0].nlast_crash = hs_set(st[0].last_crash[..], cast(string) red[0..<rn]);
+    _ = up_state_save(st[..]);
+    up_audit_append("daemon_crash", "supervisor", "", "restarting", cast(string) red[0..<rn]);
+    _ = cxproc_sleep_ms(1000);
+  }
+  return 0;
+}
+
+// ---- CLI subcommands: release-sign, release-verify, upgrade, rollback, version ----
+
+up_cmd_release_sign :: (args: [] Args) -> int {
+  version := args_value(args, "--version", "");
+  url := args_value(args, "--url", "");
+  archive := args_value(args, "--archive", "");
+  out_path := args_value(args, "--out", "");
+  bundle := args_value(args, "--bundle-id", DC_UPDATE_DAEMON_BUNDLE);
+  team := args_value(args, "--team-id", DC_UPDATE_TEAM);
+  key_id := args_value(args, "--key-id", DC_UPDATE_KEY_ID);
+  key_hex := args_value(args, "--key-hex", "");
+  notes := args_value(args, "--notes", "");
+  ephemeral := args_has(args, "--ephemeral-test-key");
+  build_s := args_value(args, "--build", "");
+  has_build := build_s.count > 0;
+  build := ifx has_build then hs_atoi(build_s) else 0;
+
+  if version.count == 0 || url.count == 0 || archive.count == 0 || out_path.count == 0 {
+    tool_errln("usage: openagents-host release-sign --version VER --url URL --archive FILE --out FEED.json [--key-id ID] [--key-hex SEED64 | --ephemeral-test-key] [--bundle-id ID] [--team-id ID] [--build N] [--notes TEXT]");
+    return 2;
+  }
+  size: [1] int; sha: [64] u8;
+  if !dc_update_file_sha(archive, size[..], sha[..]) {
+    tool_errln("release-sign: cannot read or hash archive");
+    return 1;
+  }
+  seed: [32] u8; defer { wipe(seed[..]); }
+  if ephemeral {
+    if !dcos_random(seed[..]) { tool_errln("release-sign: entropy failed"); return 1; }
+  } else {
+    eb: [128] u8;
+    use_hex := ifx key_hex.count > 0 then key_hex else proc_getenv("OA_UPDATE_SIGN_SEED_HEX", eb[..]);
+    if !up_hex_decode_32(use_hex, seed[..]) {
+      tool_errln("release-sign: need 64-hex Ed25519 seed via --key-hex, OA_UPDATE_SIGN_SEED_HEX, or --ephemeral-test-key");
+      return 2;
+    }
+  }
+  payload: [DC_UPDATE_MAX] u8;
+  pn := dc_manifest_write(version, has_build, build, bundle, team, url, cast(string) sha[..], size[0], notes, payload[..]);
+  if pn <= 0 { tool_errln("release-sign: manifest write failed"); return 1; }
+  sig: [64] u8; pub: [32] u8;
+  if !up_ed25519_sign(seed[..], payload[0..<pn], sig[..], pub[..]) { tool_errln("release-sign: Ed25519 signing failed"); return 1; }
+  env: [DC_UPDATE_MAX] u8;
+  en := dc_update_envelope_write(key_id, cast(string) payload[0..<pn], cast(string) sig[..], env[..]);
+  if en <= 0 || en + 1 > env.count { tool_errln("release-sign: envelope write failed"); return 1; }
+  env[en] = '\n'; en += 1;
+  odir := fs_dir(out_path);
+  if odir.count > 0 { _ = fs_mkdir_all(odir); }
+  if !fs_replace_durable(out_path, cast(string) env[0..<en]) { tool_errln("release-sign: failed writing manifest file"); return 1; }
+
+  pub_hex: [64] u8; _ = up_hex_encode(pub[..], pub_hex[..]);
+  // Self-verify through update.coax before returning!
+  keys: [1] DcKey; dc_key(keys[..], key_id, cast(string) pub_hex[..]);
+  m: [1] DcManifest;
+  vc := dc_update_verify_target(cast(string) env[0..<en], keys[..], bundle, team, "0.0.0", 0, true, m[..]);
+  if vc != DC_UPD_OK || dc_update_archive(archive, m[..]) != DC_UPD_OK {
+    _ = fs_remove(out_path);
+    tool_errln("release-sign: self-verification failed");
+    return 1;
+  }
+
+  out_j: [2048] u8; o: [1] Jo; jo_start(o[..], out_j[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "ok"); jo_bool(o[..], true);
+  jo_key(o[..], "version"); jo_str(o[..], version);
+  jo_key(o[..], "bundleId"); jo_str(o[..], bundle);
+  jo_key(o[..], "keyId"); jo_str(o[..], key_id);
+  jo_key(o[..], "publicKeyHex"); jo_str(o[..], cast(string) pub_hex[..]);
+  jo_key(o[..], "sha256"); jo_str(o[..], cast(string) sha[..]);
+  jo_key(o[..], "size"); jo_int(o[..], size[0]);
+  jo_key(o[..], "manifestPath"); jo_str(o[..], out_path);
+  jo_end(o[..]);
+  hs_outln(cast(string) out_j[0..<o[0].n]);
+  return 0;
+}
+
+up_cmd_release_verify :: (args: [] Args) -> int {
+  mpath := args_value(args, "--manifest", "");
+  archive := args_value(args, "--archive", "");
+  cur := args_value(args, "--current", "0.0.0");
+  kid := args_value(args, "--key-id", "");
+  khex := args_value(args, "--key-hex", "");
+  allow_local := args_has(args, "--allow-local") || up_allow_local();
+  if mpath.count == 0 { tool_errln("usage: openagents-host release-verify --manifest FILE [--archive FILE] [--current VER] [--key-id ID --key-hex HEX] [--allow-local]"); return 2; }
+  eb: [DC_UPDATE_MAX] u8; en := fs_read(mpath, eb[..]);
+  if en < 1 { tool_errln("release-verify: cannot read manifest"); return 1; }
+  keys: [UP_KEY_MAX] DcKey; nkeys := 0;
+  if kid.count > 0 && khex.count > 0 { dc_key(keys[0..<1], kid, khex); if keys[0].ok { nkeys = 1; } }
+  else { nkeys = up_load_trusted_keys(keys[..]); }
+  m: [1] DcManifest;
+  vc := dc_update_verify_daemon(cast(string) eb[0..<en], keys[0..<nkeys], cur, 0, allow_local, m[..]);
+  if vc != DC_UPD_OK {
+    tool_err("release-verify: rejected: "); tool_errln(dc_update_words(vc));
+    return 1;
+  }
+  if archive.count > 0 {
+    ac := dc_update_archive(archive, m[..]);
+    if ac != DC_UPD_OK {
+      tool_err("release-verify: archive rejected: "); tool_errln(dc_update_words(ac));
+      return 1;
+    }
+  }
+  out_j: [2048] u8; o: [1] Jo; jo_start(o[..], out_j[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "ok"); jo_bool(o[..], true);
+  jo_key(o[..], "version"); jo_str(o[..], dc_manifest_version(m[..]));
+  jo_key(o[..], "sha256"); jo_str(o[..], dc_manifest_sha(m[..]));
+  jo_key(o[..], "size"); jo_int(o[..], m[0].size);
+  jo_key(o[..], "url"); jo_str(o[..], dc_manifest_url(m[..]));
+  jo_end(o[..]);
+  hs_outln(cast(string) out_j[0..<o[0].n]);
+  return 0;
+}
+
+up_cmd_rollback :: (args: [] Args) -> int {
+  reason := args_value(args, "--reason", "manual CLI rollback");
+  eb: [256] u8;
+  if !up_atomic_rollback(reason, "cli", "", eb[..]) {
+    tool_err("openagents-host rollback: "); tool_errln(cast(string) eb[..]);
+    return 1;
+  }
+  st: [1] UpState; _ = up_state_load(st[..]);
+  hs_out("Rolled back to "); hs_outln(cast(string) st[0].current_ver[0..<st[0].ncurrent]);
+  return 0;
+}
+
+#test "host-update: secret redaction scrubs Bearer, sk-live, JWTs, env keys, and JSON tokens" {
+  src := "line1 key=sk-live-secret123456 jwt=eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1MSJ9.sig1234567890 OA_DESKTOP_TOKEN=tok_abc999 {\"token\":\"my_secret_val\",\"ok\":true} ghp_1234567890abcdef\nAuthorization: Bearer topsecret999\nok";
+  out: [1024] u8;
+  n := up_redact_secrets(src, out[..]);
+  res := cast(string) out[0..<n];
+  #assert !hs_has_sub(res, "eyJhbGciOiJSUzI1NiJ9");
+  #assert !hs_has_sub(res, "sk-live-secret123456");
+  #assert !hs_has_sub(res, "tok_abc999");
+  #assert !hs_has_sub(res, "my_secret_val");
+  #assert !hs_has_sub(res, "ghp_1234567890abcdef");
+  #assert !hs_has_sub(res, "topsecret999");
+  #assert hs_has_sub(res, "line1 key=[REDACTED]");
+  #assert hs_has_sub(res, "Authorization: [REDACTED]");
+  #assert hs_has_sub(res, "\"ok\":true");
+}
+
+hs_has_sub :: (hay: string, needle: string) -> bool {
+  if needle.count == 0 { return true; }
+  if hay.count < needle.count { return false; }
+  for i: 0..<(hay.count - needle.count + 1) {
+    if cast(string) hay[i..<i + needle.count] == needle { return true; }
+  }
+  return false;
+}

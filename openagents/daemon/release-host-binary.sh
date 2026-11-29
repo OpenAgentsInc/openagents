@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Firm reason: 5 (Reproducible release packaging wrapper: compiles openagents-host, packages tarball, and signs Ed25519 manifest via native update.coax verifier).
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$HERE/../.." && pwd)"
+
+VERSION=""
+URL=""
+OUT_DIR=""
+KEY_ID="openagents-desktop-2026-v1"
+KEY_HEX="${OA_UPDATE_SIGN_SEED_HEX:-}"
+EPHEMERAL=0
+BUILD_NUM=""
+NOTES=""
+PREBUILT_BIN=""
+
+usage() {
+  cat <<'EOF'
+Usage: release-host-binary.sh --version X.Y.Z --url HTTPS_URL --out-dir DIR [options]
+
+Builds (or packages --binary PATH) openagents-host into a reproducible tarball,
+signs the openagents.desktop.update.v1 manifest with Ed25519 via host.coax's
+native update.coax codec, and self-verifies both signature and SHA-256 checksum.
+
+Options:
+  --version X.Y.Z          SemVer version string (required)
+  --url URL                Download URL embedded in signed manifest (required)
+  --out-dir DIR            Output directory for tarball + manifest JSON (required)
+  --binary PATH            Package an already-compiled binary instead of rebuilding
+  --key-id ID              Ed25519 trusted key ID (default: openagents-desktop-2026-v1)
+  --key-hex HEX64          64-hex Ed25519 seed (or OA_UPDATE_SIGN_SEED_HEX)
+  --ephemeral-test-key     Generate an ephemeral Ed25519 keypair for local/CI drills
+  --build N                Optional integer build number
+  --notes TEXT             Optional release notes
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --version) VERSION="$2"; shift 2 ;;
+    --url) URL="$2"; shift 2 ;;
+    --out-dir) OUT_DIR="$2"; shift 2 ;;
+    --binary) PREBUILT_BIN="$2"; shift 2 ;;
+    --key-id) KEY_ID="$2"; shift 2 ;;
+    --key-hex) KEY_HEX="$2"; shift 2 ;;
+    --ephemeral-test-key) EPHEMERAL=1; shift ;;
+    --build) BUILD_NUM="$2"; shift 2 ;;
+    --notes) NOTES="$2"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "release-host-binary.sh: unknown option $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+[[ -n "$VERSION" && -n "$URL" && -n "$OUT_DIR" ]] || { usage >&2; exit 2; }
+mkdir -p "$OUT_DIR"
+
+OS_TAG="$(uname -s | tr '[:upper:]' '[:lower:]')"
+ARCH_TAG="$(uname -m)"
+case "$ARCH_TAG" in
+  aarch64) ARCH_TAG="arm64" ;;
+  x86_64|amd64) ARCH_TAG="x64" ;;
+esac
+
+COAX_BIN="${COAX:-$REPO/coax/bin/coax}"
+COAX_HASH="$(shasum -a 256 "$COAX_BIN" | cut -d ' ' -f 1)"
+HOST_BIN="$REPO/coax/web/build/tools/host-$COAX_HASH"
+
+if [[ -z "$PREBUILT_BIN" ]]; then
+  COAX_TOOL_BUILD_ONLY=1 COAX="$COAX_BIN" "$REPO/coax/web/tool.sh" "$REPO/openagents/daemon/host.coax" >/dev/null
+  PREBUILT_BIN="$HOST_BIN"
+elif [[ ! -x "$HOST_BIN" ]]; then
+  COAX_TOOL_BUILD_ONLY=1 COAX="$COAX_BIN" "$REPO/coax/web/tool.sh" "$REPO/openagents/daemon/host.coax" >/dev/null
+fi
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+cp "$PREBUILT_BIN" "$WORK/openagents-host"
+chmod 755 "$WORK/openagents-host"
+printf '%s\n' "$VERSION" > "$WORK/version"
+
+ARCHIVE="${OUT_DIR}/openagents-host-${VERSION}-${OS_TAG}-${ARCH_TAG}.tar.gz"
+MANIFEST="${OUT_DIR}/openagents-host-${VERSION}-${OS_TAG}-${ARCH_TAG}.update.json"
+
+tar -C "$WORK" -czf "$ARCHIVE" openagents-host version
+
+sign_args=(
+  release-sign
+  --version "$VERSION"
+  --url "$URL"
+  --archive "$ARCHIVE"
+  --out "$MANIFEST"
+  --bundle-id "com.openagents.environment"
+  --key-id "$KEY_ID"
+)
+if [[ "$EPHEMERAL" == "1" ]]; then
+  sign_args+=(--ephemeral-test-key)
+else
+  [[ -n "$KEY_HEX" ]] || { echo "release-host-binary.sh: provide --key-hex, OA_UPDATE_SIGN_SEED_HEX, or --ephemeral-test-key" >&2; exit 2; }
+  sign_args+=(--key-hex "$KEY_HEX")
+fi
+[[ -n "$BUILD_NUM" ]] && sign_args+=(--build "$BUILD_NUM")
+[[ -n "$NOTES" ]] && sign_args+=(--notes "$NOTES")
+
+"$HOST_BIN" "${sign_args[@]}"

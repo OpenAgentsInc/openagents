@@ -64,6 +64,9 @@
 #load "host-tailnet.coax";
 #load "host-scheduled.coax";
 #load "host-antigravity-ext.coax";
+#load "host-exec.coax";
+#load "host-update.coax";
+#load "host-fleet.coax";
 
 cxterm_write :: (s: [] u8) -> int #foreign #effects(all);
 #load "../../coax/lib/sys/clock.coax";
@@ -733,15 +736,18 @@ hs_serve :: (args: [] Args) -> int {
   ht_srv_start(h, tailnet_srv[..], args);
   defer { ht_srv_close(tailnet_srv[..]); }
   defer { sc_webhook_close(h[0].sched[..]); }
+  fl_b: [1] FlHost;
+  fl_init(h, fl_b[..], args);
   while end_at == 0 || hs_now() < end_at {
-    es_tick(h);pa_tick(h);xt_tick(h);xo_tick(h);dr_tick(h);ph_tick(h);sc_tick(h);
+    es_tick(h);pa_tick(h);xt_tick(h);xo_tick(h);dr_tick(h);ph_tick(h);sc_tick(h);fl_tick(h, fl_b[..]);
+    if fl_b[0].should_exit { break; }
     handled_local := false;
     for lk: 0..<8 { if !es_local_tick(h,local_listener,w_b[..],st_b[..],statebuf[..],file[..],out[..]) { break; } handled_local = true; }
     for tk: 0..<8 { if !ht_srv_tick(h, tailnet_srv[..], w_b[..], st_b[..], statebuf[..], file[..], out[..]) { break; } handled_local = true; }
     // Warm phone agent facts once on the first idle tick so a phone's first DescribeEnvironment answers immediately.
     if !handled_local && !h[0].phone[0].known { _ = ph_facts(h); }
     // while a worker run is going its lines reach Coder within a few tens of milliseconds
-    busy_ms := ifx dr_active(h) > 0 then 20 else 250;
+    busy_ms := ifx dr_active(h) > 0 || fl_b[0].draining then 20 else ifx fl_b[0].enabled then 80 else 250;
     if no_relay {
       _ = cxproc_sleep_ms(ifx busy_ms < 50 then busy_ms else 50);
       continue;
@@ -775,7 +781,7 @@ hs_serve :: (args: [] Args) -> int {
   for i: 0..<2 { if live[i] { cr_close(subs[i..<i + 1]); } }
   if pub[0].open { cr_close(pub[..]); }
   wipe(h[0].secret[..]);
-  return 0;
+  return ifx fl_b[0].should_exit then fl_b[0].exit_code else 0;
 }
 // One subscription message: an event is answered (its reply published).
 hs_pump :: (h: [] HsHost, c: [] CliRelay, pub: [] CliRelay, w: [] HbWork, st: [] HsState, statebuf: [] u8, file: [] u8, out: [] u8, wait_ms: int) -> int {
@@ -964,6 +970,15 @@ tool_main :: () -> int #export_c #effects(all) {
   arg := ifx args_count(args) > k + 1 then args_at(args, k + 1) else "";
   if verb == "help" || args_has(args, "--help") { hs_outln(HS_USAGE); return 0; }
   if verb == "" || verb == "serve" { return hs_serve(args); }
+  if verb == "supervise" { return up_cmd_supervise(args); }
+  if verb == "version" { vb: [64] u8; hs_outln(up_daemon_version(vb[..])); return 0; }
+  if verb == "fleet-status" { return fl_cmd_status(); }
+  if verb == "release-sign" { return up_cmd_release_sign(args); }
+  if verb == "release-verify" { return up_cmd_release_verify(args); }
+  if verb == "rollback" { return up_cmd_rollback(args); }
+  if verb == "exec-start" { return ex_cmd_start(args); }
+  if verb == "exec-poll" { return ex_cmd_poll(args); }
+  if verb == "exec-kill" { return ex_cmd_kill(args); }
   if verb == "list" { return hs_cmd_list(args_has(args, "--json")); }
   if verb == "allow" { return hs_cmd_decide(true, arg); }
   if verb == "deny" { return hs_cmd_decide(false, arg); }

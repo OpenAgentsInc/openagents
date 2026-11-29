@@ -1,0 +1,514 @@
+// Detached, resumable exec handle engine for openagents-environment (#14174).
+// Persists durable per-job output logs & metadata under ~/.openagents/environment/exec/<job_id>/
+// and uses #authority coax/lib/agent/environment/remote-reliability.coax (rr_exec_plan_read,
+// rr_exec_id_valid, rr_exec_can_kill) so long builds & GPU jobs survive client/network
+// disconnects and replay exact missing byte ranges from any cursor with zero dropped output.
+#load "../../coax/lib/agent/environment/remote-reliability.coax";
+
+EX_BUF_MAX :: 262144;
+EX_CMD_MAX :: 16384;
+// Double-fork launcher: outer shell runs in its own setsid() session (pgid=$$), spawns the
+// runner in the background (reparented to PID 1 once outer exits -> zero zombies!), writes
+// pgid & runner pid atomically, and exits 0 so the parent daemon reaps the launcher immediately.
+EX_WRAPPER_SH :: "job_dir=\"$1\"; cwd=\"$2\"; cmd=\"$3\"; timeout_s=\"$4\"; printf '%d\\n' \"$$\" > \"$job_dir/pgid.tmp\" && mv \"$job_dir/pgid.tmp\" \"$job_dir/pgid\"; ( trap '' HUP; cd \"$cwd\" || { printf '127\\n' > \"$job_dir/exit.tmp\"; mv \"$job_dir/exit.tmp\" \"$job_dir/exit\"; exit 127; }; /bin/sh -c \"$cmd\" >>\"$job_dir/out.log\" 2>>\"$job_dir/err.log\" </dev/null & cpid=$!; printf '%d\\n' \"$cpid\" > \"$job_dir/cpid.tmp\" && mv \"$job_dir/cpid.tmp\" \"$job_dir/cpid\"; if [ \"$timeout_s\" -gt 0 ] 2>/dev/null; then ( sleep \"$timeout_s\"; printf '1\\n' > \"$job_dir/timedout\"; kill -TERM \"$cpid\" 2>/dev/null; sleep 2; kill -KILL \"$cpid\" 2>/dev/null ) & tpid=$!; wait \"$cpid\"; rc=$?; kill \"$tpid\" 2>/dev/null || true; else wait \"$cpid\"; rc=$?; fi; printf '%d\\n' \"$rc\" > \"$job_dir/exit.tmp\" && mv \"$job_dir/exit.tmp\" \"$job_dir/exit\"; exit \"$rc\" ) </dev/null >/dev/null 2>&1 & rpid=$!; printf '%d\\n' \"$rpid\" > \"$job_dir/pid.tmp\" && mv \"$job_dir/pid.tmp\" \"$job_dir/pid\"; exit 0";
+
+ExPollResult :: struct {
+  ok: bool;
+  handle: [RR_EXEC_ID_MAX] u8; nhandle: int;
+  status: int;
+  has_exit: bool; exit_code: int;
+  pid: int; pgid: int; cpid: int;
+  started_ms: int; ended_ms: int;
+  out_offset: int; out_len: int; next_cursor: int; log_head: int; has_more: bool; eof: bool; reset: bool;
+  err_offset: int; err_len: int; next_err_cursor: int; err_head: int; err_has_more: bool;
+  error: [256] u8; nerror: int;
+}
+
+ex_status_str :: (status: int) -> string {
+  if status == RR_EXEC_RUNNING { return "running"; }
+  if status == RR_EXEC_COMPLETED { return "completed"; }
+  if status == RR_EXEC_KILLED { return "killed"; }
+  if status == RR_EXEC_TIMED_OUT { return "timeout"; }
+  return "failed";
+}
+
+ex_env_root :: (out: [] u8) -> string {
+  hb: [1024] u8; home := hs_home(hb[..]);
+  if home.count == 0 { return ""; }
+  n := hs_cat(out, 0, home);
+  n = hs_cat(out, n, "/.openagents/environment");
+  return cast(string) out[0..<n];
+}
+
+ex_exec_root :: (out: [] u8) -> string {
+  rb: [1200] u8; base := ex_env_root(rb[..]);
+  if base.count == 0 { return ""; }
+  n := hs_cat(out, 0, base);
+  n = hs_cat(out, n, "/exec");
+  return cast(string) out[0..<n];
+}
+
+ex_job_dir :: (id: string, out: [] u8) -> string {
+  rb: [1200] u8; root := ex_exec_root(rb[..]);
+  if root.count == 0 || !rr_exec_id_valid(id) { return ""; }
+  n := hs_cat(out, 0, root);
+  n = hs_cat(out, n, "/");
+  n = hs_cat(out, n, id);
+  return cast(string) out[0..<n];
+}
+
+ex_job_file :: (id: string, leaf: string, out: [] u8) -> string {
+  db: [1300] u8; dir := ex_job_dir(id, db[..]);
+  if dir.count == 0 { return ""; }
+  n := hs_cat(out, 0, dir);
+  n = hs_cat(out, n, "/");
+  n = hs_cat(out, n, leaf);
+  return cast(string) out[0..<n];
+}
+
+ex_ensure_root :: () -> bool {
+  eb: [1200] u8; env_dir := ex_env_root(eb[..]);
+  if env_dir.count == 0 { return false; }
+  if !fs_mkdir_all(env_dir) { return false; }
+  _ = hs_chmod("700", env_dir);
+  rb: [1200] u8; root := ex_exec_root(rb[..]);
+  if !fs_mkdir_all(root) { return false; }
+  _ = hs_chmod("700", root);
+  return fs_kind(root) == FS_DIR;
+}
+
+// Pure POSIX containment check: candidate must be canonical absolute path equal to or strictly inside one of real_roots.
+ex_path_within_roots :: (real_target: string, real_roots: [] string) -> bool {
+  if real_target.count < 2 || real_target[0] != '/' { return false; }
+  for r: real_roots {
+    if r.count < 2 || r[0] != '/' { continue; }
+    if real_target == r { return true; }
+    if real_target.count > r.count && hs_prefix(real_target, r) && real_target[r.count] == '/' { return true; }
+  }
+  return false;
+}
+
+// Resolves candidate path on disk and verifies NIP-WS containment within admitted real_roots.
+ex_path_allowed :: (candidate: string, real_roots: [] string, real_out: [] u8) -> string {
+  if candidate.count == 0 { return ""; }
+  real := fs_realpath(candidate, real_out);
+  if real.count == 0 || fs_kind(real) != FS_DIR { return ""; }
+  if !ex_path_within_roots(real, real_roots) { return ""; }
+  return real;
+}
+
+ex_read_int_file :: (path: string, found: [] bool) -> int {
+  found[0] = false;
+  if path.count == 0 || !fs_exists(path) { return 0; }
+  b: [64] u8; n := fs_read(path, b[..]);
+  if n <= 0 { return 0; }
+  a := 0; e := n;
+  while a < e && (b[a] == ' ' || b[a] == '\t' || b[a] == '\r' || b[a] == '\n') { a += 1; }
+  while e > a && (b[e - 1] == ' ' || b[e - 1] == '\t' || b[e - 1] == '\r' || b[e - 1] == '\n') { e -= 1; }
+  if e <= a { return 0; }
+  neg := false;
+  if b[a] == '-' { neg = true; a += 1; }
+  if a >= e { return 0; }
+  v := hs_atoi(cast(string) b[a..<e]);
+  if v < 0 { return 0; }
+  found[0] = true;
+  return ifx neg then -v else v;
+}
+
+ex_kill_program :: () -> string {
+  if fs_exists("/bin/kill") { return "/bin/kill"; }
+  if fs_exists("/usr/bin/kill") { return "/usr/bin/kill"; }
+  return "kill";
+}
+
+ex_signal_pid :: (sig: string, pid: int, group: bool) {
+  if pid <= 1 { return; }
+  pb: [32] u8; n := 0;
+  if group { pb[0] = '-'; n = 1; }
+  tb: [24] u8; n = hs_cat(pb[..], n, hs_itoa(pid, tb[..]));
+  av := [4] string.[ex_kill_program(), sig, "--", cast(string) pb[0..<n]];
+  ob: [256] u8; eb: [256] u8;
+  _ = proc_run(av[..], 3000, ob[..], eb[..]);
+}
+
+ex_set_err :: (dst: [] u8, msg: string) -> int {
+  return hs_set(dst, msg);
+}
+
+// Starts a detached shell command inside cwd and returns handle length written to handle_out (or -1 on error).
+ex_start :: (handle_req: string, command: string, cwd: string, timeout_ms: int, handle_out: [] u8, err_out: [] u8) -> int {
+  if command.count == 0 || command.count > EX_CMD_MAX {
+    _ = ex_set_err(err_out, "command must be 1..16384 bytes");
+    return -1;
+  }
+  if cwd.count == 0 || fs_kind(cwd) != FS_DIR {
+    _ = ex_set_err(err_out, "cwd does not exist or is not a directory");
+    return -1;
+  }
+  if !ex_ensure_root() {
+    _ = ex_set_err(err_out, "could not create environment exec directory");
+    return -1;
+  }
+  id_buf: [RR_EXEC_ID_MAX] u8;
+  id_len := 0;
+  if handle_req.count > 0 {
+    if !rr_exec_id_valid(handle_req) {
+      _ = ex_set_err(err_out, "invalid exec handle id");
+      return -1;
+    }
+    id_len = hs_set(id_buf[..], handle_req);
+  } else {
+    rb: [32] u8; hex := hs_random_hex(12, rb[..]);
+    if hex.count != 24 {
+      _ = ex_set_err(err_out, "entropy failed for exec handle");
+      return -1;
+    }
+    id_len = hs_cat(id_buf[..], 0, "ex_");
+    id_len = hs_cat(id_buf[..], id_len, hex);
+  }
+  id := cast(string) id_buf[0..<id_len];
+  db: [1300] u8; dir := ex_job_dir(id, db[..]);
+  if dir.count == 0 {
+    _ = ex_set_err(err_out, "exec directory path overflow");
+    return -1;
+  }
+  if fs_exists(dir) {
+    _ = ex_set_err(err_out, "exec handle already exists");
+    return -1;
+  }
+  if !fs_mkdir_private(dir) {
+    _ = ex_set_err(err_out, "could not create exec job directory");
+    return -1;
+  }
+  op: [1400] u8; ep: [1400] u8;
+  _ = fs_write(ex_job_file(id, "out.log", op[..]), "");
+  _ = fs_write(ex_job_file(id, "err.log", ep[..]), "");
+
+  timeout_s := ifx timeout_ms > 0 then (timeout_ms + 999) / 1000 else 0;
+  tb: [24] u8; ts := hs_itoa(timeout_s, tb[..]);
+  started_ms := cxproc_wall_us() / 1000;
+
+  h := proc_new();
+  if h < 0 {
+    _ = ex_set_err(err_out, "process table full");
+    return -1;
+  }
+  sh_prog := ifx fs_exists("/bin/sh") then "/bin/sh" else "sh";
+  ok := proc_arg(h, sh_prog) && proc_arg(h, "-c") && proc_arg(h, EX_WRAPPER_SH) &&
+        proc_arg(h, "sh") && proc_arg(h, dir) && proc_arg(h, cwd) && proc_arg(h, command) && proc_arg(h, ts) &&
+        proc_env(h, "SSH_CONNECTION=1") && proc_env(h, "BROWSER=/usr/bin/true") &&
+        proc_detach(h) && proc_quiet(h);
+  if !ok || proc_start(h) != 0 {
+    _ = proc_release(h);
+    _ = ex_set_err(err_out, "failed to spawn detached exec process");
+    return -1;
+  }
+  pgid := proc_pid(h);
+  // Reap the short-lived double-fork launcher so the daemon never accumulates zombie children.
+  _ = proc_wait(h, 2000);
+  _ = proc_release(h);
+
+  // Read the reparented grandchild runner PID written by the launcher.
+  fp_p: [1400] u8; got_p: [1] bool;
+  rpid := ex_read_int_file(ex_job_file(id, "pid", fp_p[..]), got_p[..]);
+  pid := ifx got_p[0] && rpid > 0 then rpid else pgid;
+
+  // Persist initial metadata atomically so poll/kill/restart always recover this handle.
+  mb: [20480] u8; o: [1] Jo; jo_start(o[..], mb[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "id"); jo_str(o[..], id);
+  jo_key(o[..], "cwd"); jo_str(o[..], cwd);
+  jo_key(o[..], "command"); jo_str(o[..], hs_cut(command, 2048));
+  jo_key(o[..], "pid"); jo_int(o[..], pid);
+  jo_key(o[..], "pgid"); jo_int(o[..], pgid);
+  jo_key(o[..], "startedAtMs"); jo_int(o[..], started_ms);
+  jo_key(o[..], "timeoutMs"); jo_int(o[..], timeout_ms);
+  jo_end(o[..]);
+  mp: [1400] u8;
+  if !o[0].bad {
+    _ = fs_replace_durable(ex_job_file(id, "meta.json", mp[..]), cast(string) mb[0..<o[0].n]);
+  }
+  return hs_set(handle_out, id);
+}
+
+ex_probe_status :: (id: string, res: [] ExPollResult) -> bool {
+  res[0] = ExPollResult.{};
+  if !rr_exec_id_valid(id) {
+    res[0].nerror = ex_set_err(res[0].error[..], "invalid exec handle");
+    return false;
+  }
+  mp: [1400] u8; meta_path := ex_job_file(id, "meta.json", mp[..]);
+  mb: [24576] u8; mn := fs_read(meta_path, mb[..]);
+  if mn < 1 {
+    res[0].nerror = ex_set_err(res[0].error[..], "exec handle not found");
+    return false;
+  }
+  res[0].ok = true;
+  res[0].nhandle = hs_set(res[0].handle[..], id);
+  j: [1] Jv; nodes: [128] JvNode;
+  if jv_parse(j[..], cast(string) mb[0..<mn], nodes[..]) && jv_kind(j[0], 0) == JV_OBJECT {
+    res[0].pid = jv_int(j[0], jv_get(j[0], 0, "pid"), 0);
+    res[0].pgid = jv_int(j[0], jv_get(j[0], 0, "pgid"), res[0].pid);
+    res[0].started_ms = jv_int(j[0], jv_get(j[0], 0, "startedAtMs"), 0);
+  }
+  fp: [1400] u8;
+  got: [1] bool;
+  wpid := ex_read_int_file(ex_job_file(id, "pid", fp[..]), got[..]);
+  if got[0] && wpid > 0 { res[0].pid = wpid; }
+  wpgid := ex_read_int_file(ex_job_file(id, "pgid", fp[..]), got[..]);
+  if got[0] && wpgid > 0 { res[0].pgid = wpgid; }
+  cpid := ex_read_int_file(ex_job_file(id, "cpid", fp[..]), got[..]);
+  if got[0] && cpid > 0 { res[0].cpid = cpid; }
+
+  killed := fs_exists(ex_job_file(id, "killed", fp[..]));
+  timedout := fs_exists(ex_job_file(id, "timedout", fp[..]));
+  ep: [1400] u8; exit_path := ex_job_file(id, "exit", ep[..]);
+  rc := ex_read_int_file(exit_path, got[..]);
+  has_exit := got[0];
+
+  alive := false;
+  if !has_exit {
+    if res[0].pid > 0 && cxproc_pid_alive(res[0].pid) == 1 { alive = true; }
+    else if res[0].cpid > 0 && cxproc_pid_alive(res[0].cpid) == 1 { alive = true; }
+    if !alive {
+      // Re-check exit file after confirming process is gone to avoid exit-write race.
+      rc = ex_read_int_file(exit_path, got[..]);
+      has_exit = got[0];
+    }
+  }
+
+  if has_exit {
+    res[0].has_exit = true;
+    res[0].exit_code = rc;
+    if killed { res[0].status = RR_EXEC_KILLED; }
+    else if timedout { res[0].status = RR_EXEC_TIMED_OUT; }
+    else { res[0].status = RR_EXEC_COMPLETED; }
+    mt := fs_mtime_ns(exit_path);
+    res[0].ended_ms = ifx mt > 0 then mt / 1000000 else cxproc_wall_us() / 1000;
+  } else if alive {
+    res[0].status = RR_EXEC_RUNNING;
+  } else {
+    res[0].has_exit = true;
+    res[0].exit_code = ifx killed then 143 else -1;
+    res[0].status = ifx killed then RR_EXEC_KILLED else ifx timedout then RR_EXEC_TIMED_OUT else RR_EXEC_FAILED;
+    res[0].ended_ms = cxproc_wall_us() / 1000;
+  }
+  return true;
+}
+
+// Polls/resumes a detached exec handle from byte cursor (stdout) and err_cursor (stderr)
+// using #authority rr_exec_plan_read for lossless ordered replay across disconnects.
+ex_poll :: (id: string, cursor: int, err_cursor: int, max_bytes: int, out_buf: [] u8, err_buf: [] u8, res: [] ExPollResult) -> bool {
+  if !ex_probe_status(id, res) { return false; }
+  running := res[0].status == RR_EXEC_RUNNING;
+  op: [1400] u8; out_path := ex_job_file(id, "out.log", op[..]);
+  ep: [1400] u8; err_path := ex_job_file(id, "err.log", ep[..]);
+  out_sz := fs_size(out_path); if out_sz < 0 { out_sz = 0; }
+  err_sz := fs_size(err_path); if err_sz < 0 { err_sz = 0; }
+
+  req_out := ifx max_bytes > 0 && max_bytes < out_buf.count then max_bytes else ifx max_bytes <= 0 then (ifx RR_EXEC_CHUNK_DEFAULT < out_buf.count then RR_EXEC_CHUNK_DEFAULT else out_buf.count) else out_buf.count;
+  req_err := ifx max_bytes > 0 && max_bytes < err_buf.count then max_bytes else ifx max_bytes <= 0 then (ifx RR_EXEC_CHUNK_DEFAULT < err_buf.count then RR_EXEC_CHUNK_DEFAULT else err_buf.count) else err_buf.count;
+
+  wo := rr_exec_plan_read(cursor, 0, out_sz, req_out, running);
+  we := rr_exec_plan_read(err_cursor, 0, err_sz, req_err, running);
+
+  got_out := 0;
+  if wo.read_len > 0 {
+    want := ifx wo.read_len <= out_buf.count then wo.read_len else out_buf.count;
+    n := fs_read_at(out_path, wo.read_offset, out_buf[0..<want]);
+    if n > 0 { got_out = n; }
+  }
+  got_err := 0;
+  if we.read_len > 0 {
+    want := ifx we.read_len <= err_buf.count then we.read_len else err_buf.count;
+    n := fs_read_at(err_path, we.read_offset, err_buf[0..<want]);
+    if n > 0 { got_err = n; }
+  }
+
+  res[0].out_offset = wo.read_offset;
+  res[0].out_len = got_out;
+  res[0].next_cursor = wo.read_offset + got_out;
+  res[0].log_head = out_sz;
+  res[0].has_more = res[0].next_cursor < out_sz;
+  res[0].reset = wo.reset_required;
+
+  res[0].err_offset = we.read_offset;
+  res[0].err_len = got_err;
+  res[0].next_err_cursor = we.read_offset + got_err;
+  res[0].err_head = err_sz;
+  res[0].err_has_more = res[0].next_err_cursor < err_sz;
+
+  res[0].eof = !running && !res[0].has_more && !res[0].err_has_more;
+  return true;
+}
+
+// Cleanly terminates a running detached exec job's entire process group (TERM -> KILL).
+ex_kill :: (id: string, res: [] ExPollResult) -> bool {
+  if !ex_probe_status(id, res) { return false; }
+  kp: [1400] u8; _ = fs_write(ex_job_file(id, "killed", kp[..]), "1\n");
+  if rr_exec_can_kill(res[0].status, res[0].pid) {
+    if res[0].pgid > 1 { ex_signal_pid("-TERM", res[0].pgid, true); }
+    ex_signal_pid("-TERM", res[0].pid, false);
+    if res[0].cpid > 1 { ex_signal_pid("-TERM", res[0].cpid, false); }
+    for step: 0..<12 {
+      _ = cxproc_sleep_ms(50);
+      p_alive := res[0].pid > 0 && cxproc_pid_alive(res[0].pid) == 1;
+      c_alive := res[0].cpid > 0 && cxproc_pid_alive(res[0].cpid) == 1;
+      if !p_alive && !c_alive { break; }
+    }
+    if (res[0].pid > 0 && cxproc_pid_alive(res[0].pid) == 1) || (res[0].cpid > 0 && cxproc_pid_alive(res[0].cpid) == 1) {
+      if res[0].pgid > 1 { ex_signal_pid("-KILL", res[0].pgid, true); }
+      ex_signal_pid("-KILL", res[0].pid, false);
+      if res[0].cpid > 1 { ex_signal_pid("-KILL", res[0].cpid, false); }
+      for step: 0..<8 {
+        _ = cxproc_sleep_ms(50);
+        p_alive := res[0].pid > 0 && cxproc_pid_alive(res[0].pid) == 1;
+        c_alive := res[0].cpid > 0 && cxproc_pid_alive(res[0].cpid) == 1;
+        if !p_alive && !c_alive { break; }
+      }
+    }
+  }
+  ep: [1400] u8; exit_path := ex_job_file(id, "exit", ep[..]);
+  if !fs_exists(exit_path) {
+    _ = fs_replace_durable(exit_path, "137\n");
+  }
+  _ = ex_probe_status(id, res);
+  res[0].status = RR_EXEC_KILLED;
+  return true;
+}
+
+// Counts currently running detached exec jobs on disk.
+ex_active_count :: () -> int {
+  rb: [1200] u8; root := ex_exec_root(rb[..]);
+  if root.count == 0 || fs_kind(root) != FS_DIR { return 0; }
+  l: [1] FsList; n := fs_list(root, l[..]);
+  if n <= 0 { return 0; }
+  active := 0;
+  for i: 0..<n {
+    name := fs_entry(l[..], i);
+    if !rr_exec_id_valid(name) { continue; }
+    r: [1] ExPollResult;
+    if ex_probe_status(name, r[..]) && r[0].status == RR_EXEC_RUNNING { active += 1; }
+  }
+  return active;
+}
+
+ex_write_poll_json :: (res: [] ExPollResult, out_bytes: string, err_bytes: string, json_out: [] u8) -> int {
+  o: [1] Jo; jo_start(o[..], json_out);
+  jo_obj(o[..]);
+  jo_key(o[..], "ok"); jo_bool(o[..], res[0].ok);
+  jo_key(o[..], "handle"); jo_str(o[..], cast(string) res[0].handle[0..<res[0].nhandle]);
+  jo_key(o[..], "status"); jo_str(o[..], ex_status_str(res[0].status));
+  jo_key(o[..], "running"); jo_bool(o[..], res[0].status == RR_EXEC_RUNNING);
+  jo_key(o[..], "exitCode");
+  if res[0].has_exit { jo_int(o[..], res[0].exit_code); } else { jo_null(o[..]); }
+  jo_key(o[..], "stdout"); jo_str(o[..], out_bytes);
+  jo_key(o[..], "stderr"); jo_str(o[..], err_bytes);
+  jo_key(o[..], "cursor"); jo_int(o[..], res[0].next_cursor);
+  jo_key(o[..], "stderrCursor"); jo_int(o[..], res[0].next_err_cursor);
+  jo_key(o[..], "logHead"); jo_int(o[..], res[0].log_head);
+  jo_key(o[..], "stderrHead"); jo_int(o[..], res[0].err_head);
+  jo_key(o[..], "hasMore"); jo_bool(o[..], res[0].has_more);
+  jo_key(o[..], "eof"); jo_bool(o[..], res[0].eof);
+  jo_key(o[..], "reset"); jo_bool(o[..], res[0].reset);
+  jo_key(o[..], "pid"); jo_int(o[..], res[0].pid);
+  jo_key(o[..], "startedAtMs"); jo_int(o[..], res[0].started_ms);
+  jo_key(o[..], "endedAtMs"); jo_int(o[..], res[0].ended_ms);
+  dur := ifx res[0].ended_ms >= res[0].started_ms && res[0].started_ms > 0 then res[0].ended_ms - res[0].started_ms else 0;
+  jo_key(o[..], "durationMs"); jo_int(o[..], dur);
+  if res[0].nerror > 0 {
+    jo_key(o[..], "error"); jo_str(o[..], cast(string) res[0].error[0..<res[0].nerror]);
+  }
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+ex_cmd_start :: (args: [] Args) -> int {
+  cmd := args_value(args, "--cmd", "");
+  cwd := args_value(args, "--cwd", "");
+  cwd_buf: [1024] u8;
+  if cwd.count == 0 { cwd = fs_cwd(cwd_buf[..]); }
+  req_id := args_value(args, "--handle", "");
+  tms := hs_atoi(args_value(args, "--timeout-ms", "0"));
+  if tms < 0 { tms = 0; }
+  hb: [RR_EXEC_ID_MAX] u8; eb: [256] u8;
+  hn := ex_start(req_id, cmd, cwd, tms, hb[..], eb[..]);
+  if hn < 1 {
+    tool_err("openagents-host exec-start: ");
+    tool_errln(cast(string) eb[0..<(ifx eb[0] != 0 then 256 else 0)]);
+    return 1;
+  }
+  res: [1] ExPollResult;
+  _ = ex_probe_status(cast(string) hb[0..<hn], res[..]);
+  jb: [4096] u8; jn := ex_write_poll_json(res[..], "", "", jb[..]);
+  if jn > 0 { hs_outln(cast(string) jb[0..<jn]); }
+  return 0;
+}
+
+ex_cmd_poll :: (args: [] Args) -> int {
+  id := args_value(args, "--handle", "");
+  cur := hs_atoi(args_value(args, "--cursor", "0"));
+  if cur < 0 { cur = 0; }
+  ecur := hs_atoi(args_value(args, "--stderr-cursor", "0"));
+  if ecur < 0 { ecur = 0; }
+  mb := hs_atoi(args_value(args, "--max-bytes", "65536"));
+  if mb < 0 { mb = 65536; }
+  out_buf: [65536] u8; err_buf: [65536] u8;
+  res: [1] ExPollResult;
+  if !ex_poll(id, cur, ecur, mb, out_buf[..], err_buf[..], res[..]) {
+    jb: [2048] u8; jn := ex_write_poll_json(res[..], "", "", jb[..]);
+    if jn > 0 { hs_outln(cast(string) jb[0..<jn]); }
+    return 1;
+  }
+  jb: [196608] u8;
+  jn := ex_write_poll_json(res[..], cast(string) out_buf[0..<res[0].out_len], cast(string) err_buf[0..<res[0].err_len], jb[..]);
+  if jn < 1 { return 1; }
+  hs_outln(cast(string) jb[0..<jn]);
+  return 0;
+}
+
+ex_cmd_kill :: (args: [] Args) -> int {
+  id := args_value(args, "--handle", "");
+  res: [1] ExPollResult;
+  if !ex_kill(id, res[..]) {
+    jb: [2048] u8; jn := ex_write_poll_json(res[..], "", "", jb[..]);
+    if jn > 0 { hs_outln(cast(string) jb[0..<jn]); }
+    return 1;
+  }
+  jb: [4096] u8; jn := ex_write_poll_json(res[..], "", "", jb[..]);
+  if jn > 0 { hs_outln(cast(string) jb[0..<jn]); }
+  return 0;
+}
+
+#test "host-exec: workspace containment and poll JSON serialization" {
+  roots := [2] string.["/tmp/ws-a", "/Users/dev/work/openagents"];
+  #assert ex_path_within_roots("/tmp/ws-a", roots[..]);
+  #assert ex_path_within_roots("/tmp/ws-a/sub/dir", roots[..]);
+  #assert !ex_path_within_roots("/tmp/ws-ab", roots[..]);
+  #assert !ex_path_within_roots("/tmp", roots[..]);
+  #assert !ex_path_within_roots("/", roots[..]);
+  #assert !ex_path_within_roots("relative/path", roots[..]);
+  #assert ex_status_str(RR_EXEC_RUNNING) == "running" && ex_status_str(RR_EXEC_COMPLETED) == "completed" && ex_status_str(RR_EXEC_KILLED) == "killed" && ex_status_str(RR_EXEC_TIMED_OUT) == "timeout" && ex_status_str(RR_EXEC_FAILED) == "failed";
+
+  r: [1] ExPollResult;
+  r[0].ok = true;
+  r[0].nhandle = hs_set(r[0].handle[..], "ex_abc123");
+  r[0].status = RR_EXEC_COMPLETED;
+  r[0].has_exit = true;
+  r[0].exit_code = 0;
+  r[0].next_cursor = 11;
+  r[0].log_head = 11;
+  r[0].eof = true;
+  r[0].started_ms = 1000;
+  r[0].ended_ms = 2500;
+  jb: [2048] u8;
+  jn := ex_write_poll_json(r[..], "hello world", "", jb[..]);
+  #assert jn > 0;
+  j: [1] Jv; nodes: [64] JvNode;
+  #assert jv_parse(j[..], cast(string) jb[0..<jn], nodes[..]);
+  #assert jv_kind(j[0], jv_get(j[0], 0, "ok")) == JV_TRUE;
+  #assert jv_int(j[0], jv_get(j[0], 0, "exitCode"), -1) == 0;
+  #assert jv_int(j[0], jv_get(j[0], 0, "cursor"), -1) == 11;
+  #assert jv_int(j[0], jv_get(j[0], 0, "durationMs"), -1) == 1500;
+  #assert jv_kind(j[0], jv_get(j[0], 0, "eof")) == JV_TRUE;
+}

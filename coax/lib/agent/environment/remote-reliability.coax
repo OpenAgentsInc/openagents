@@ -34,6 +34,26 @@ RR_LIFE_ACTIVE :: 0;
 RR_LIFE_DEAD_PROCESS :: 1;
 RR_LIFE_EXPIRED :: 2;
 
+RR_EXEC_RUNNING :: 0;
+RR_EXEC_COMPLETED :: 1;
+RR_EXEC_FAILED :: 2;
+RR_EXEC_KILLED :: 3;
+RR_EXEC_TIMED_OUT :: 4;
+
+RR_EXEC_ID_MAX :: 64;
+RR_EXEC_CHUNK_DEFAULT :: 65536;
+RR_EXEC_CHUNK_MAX :: 262144;
+
+RrExecWindow :: struct {
+  mode: int;
+  read_offset: int;
+  read_len: int;
+  next_cursor: int;
+  has_more: bool;
+  eof: bool;
+  reset_required: bool;
+}
+
 RrOutboxItem :: struct {
   cmd_id: [RR_ID_MAX] u8; cmd_id_n: int;
   session_id: [RR_ID_MAX] u8; session_id_n: int;
@@ -173,6 +193,61 @@ rr_request_liveness :: (
   return RR_LIFE_ACTIVE;
 }
 
+// Detached resumable exec handle ID validation (safe folder leaf under ~/.openagents/environment/exec/).
+rr_exec_id_valid :: (id: string) -> bool #effects(reads, traps) {
+  if id.count == 0 || id.count > RR_EXEC_ID_MAX { return false; }
+  for c: id {
+    ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+    if !ok { return false; }
+  }
+  return true;
+}
+
+// Clamps requested poll/stream chunk byte count into [1..RR_EXEC_CHUNK_MAX], defaulting non-positive to RR_EXEC_CHUNK_DEFAULT.
+rr_exec_clamp_chunk :: (req_bytes: int) -> int #effects() {
+  if req_bytes <= 0 { return RR_EXEC_CHUNK_DEFAULT; }
+  if req_bytes > RR_EXEC_CHUNK_MAX { return RR_EXEC_CHUNK_MAX; } // mutant: equivalent (at RR_EXEC_CHUNK_MAX both return RR_EXEC_CHUNK_MAX)
+  return req_bytes;
+}
+
+// Plans a lossless cursor-based byte-range read for a detached exec job, using rr_sync_action
+// so out-of-range / pruned / negative cursors fall back cleanly to snapshot replay from log_floor.
+rr_exec_plan_read :: (
+  client_cursor: int,
+  log_floor: int,
+  log_head: int,
+  max_bytes: int,
+  running: bool
+) -> RrExecWindow #effects(traps) {
+  lo := ifx log_floor < 0 then 0 else log_floor; // mutant: equivalent (for integers, < 0, <= 0, and < 1 all return 0 at 0)
+  head := ifx log_head < lo then lo else log_head; // mutant: equivalent (when log_head == lo both branches equal lo)
+  act := rr_sync_action(true, true, client_cursor, lo, head);
+  reset := act == RR_SYNC_SNAPSHOT;
+  off := ifx reset then lo else client_cursor;
+  avail := head - off;
+  limit := rr_exec_clamp_chunk(max_bytes);
+  take := ifx avail < limit then avail else limit; // mutant: equivalent (when avail == limit both branches equal avail)
+  next := off + take;
+  more := next < head;
+  return RrExecWindow.{
+    mode = act,
+    read_offset = off,
+    read_len = take,
+    next_cursor = next,
+    has_more = more,
+    eof = !running && !more,
+    reset_required = reset
+  };
+}
+
+rr_exec_is_terminal :: (status: int) -> bool #effects() {
+  return status != RR_EXEC_RUNNING;
+}
+
+rr_exec_can_kill :: (status: int, pid: int) -> bool #effects() {
+  return status == RR_EXEC_RUNNING && pid > 0;
+}
+
 #test "remote reliability: durable outbox deduplicates, survives reconnect, and enforces bounds" {
   ob: [1] RrOutbox; o := ob[..];
   // Invalid inputs rejected
@@ -258,4 +333,56 @@ rr_request_liveness :: (
   #assert rr_request_liveness(RR_REQ_ASYNC_MESSAGE, 1, 9, false, 100, 0) == RR_LIFE_ACTIVE;
   #assert rr_request_liveness(RR_REQ_ASYNC_MESSAGE, 1, 9, false, 1, 1) == RR_LIFE_EXPIRED;
   #assert rr_request_liveness(RR_REQ_ASYNC_MESSAGE, 1, 9, false, 500, 500) == RR_LIFE_EXPIRED;
+}
+
+#test "remote reliability: detached resumable exec cursor replay, bounds, and kill admission" {
+  // Handle ID validation (exact ASCII class endpoints and neighbors)
+  #assert rr_exec_id_valid("ex_01ab-AZz9") && rr_exec_id_valid("a") && rr_exec_id_valid("A") && rr_exec_id_valid("z") && rr_exec_id_valid("Z") && rr_exec_id_valid("0") && rr_exec_id_valid("9");
+  #assert !rr_exec_id_valid("") && !rr_exec_id_valid("../escape") && !rr_exec_id_valid("a/b") && !rr_exec_id_valid("a.b") && !rr_exec_id_valid("a b");
+  #assert !rr_exec_id_valid("{") && !rr_exec_id_valid("`") && !rr_exec_id_valid("[") && !rr_exec_id_valid("@") && !rr_exec_id_valid(":");
+  exact: [RR_EXEC_ID_MAX] u8; for i: 0..<RR_EXEC_ID_MAX { exact[i] = 'x'; }
+  over: [RR_EXEC_ID_MAX + 1] u8; for i: 0..<RR_EXEC_ID_MAX + 1 { over[i] = 'x'; }
+  #assert rr_exec_id_valid(cast(string) exact[..]) && !rr_exec_id_valid(cast(string) over[..]);
+
+  // Chunk clamping
+  #assert rr_exec_clamp_chunk(0) == RR_EXEC_CHUNK_DEFAULT;
+  #assert rr_exec_clamp_chunk(-10) == RR_EXEC_CHUNK_DEFAULT;
+  #assert rr_exec_clamp_chunk(1) == 1;
+  #assert rr_exec_clamp_chunk(4096) == 4096;
+  #assert rr_exec_clamp_chunk(RR_EXEC_CHUNK_MAX) == RR_EXEC_CHUNK_MAX;
+  #assert rr_exec_clamp_chunk(RR_EXEC_CHUNK_MAX + 1) == RR_EXEC_CHUNK_MAX;
+
+  // Incremental chunked replay across simulated disconnect while job continues & completes
+  // Running job has 100 bytes; client reads 40 from cursor 0
+  w1 := rr_exec_plan_read(0, 0, 100, 40, true);
+  #assert w1.mode == RR_SYNC_INCREMENTAL && !w1.reset_required && w1.read_offset == 0 && w1.read_len == 40 && w1.next_cursor == 40 && w1.has_more && !w1.eof;
+  // Client disconnects for 20s; job emits 200 more bytes (head=300) and finishes (running=false)
+  // Client resumes from cursor 40 with 150-byte window
+  w2 := rr_exec_plan_read(40, 0, 300, 150, false);
+  #assert w2.mode == RR_SYNC_INCREMENTAL && !w2.reset_required && w2.read_offset == 40 && w2.read_len == 150 && w2.next_cursor == 190 && w2.has_more && !w2.eof;
+  // Final chunk from 190..300 reaches EOF
+  w3 := rr_exec_plan_read(190, 0, 300, 150, false);
+  #assert w3.mode == RR_SYNC_INCREMENTAL && !w3.reset_required && w3.read_offset == 190 && w3.read_len == 110 && w3.next_cursor == 300 && !w3.has_more && w3.eof;
+  // Exact head while still running -> 0 bytes, not EOF
+  w4 := rr_exec_plan_read(300, 0, 300, 100, true);
+  #assert w4.mode == RR_SYNC_INCREMENTAL && w4.read_offset == 300 && w4.read_len == 0 && w4.next_cursor == 300 && !w4.has_more && !w4.eof;
+
+  // Out-of-range / pruned / negative cursors trigger snapshot fallback from log_floor
+  ws1 := rr_exec_plan_read(-1, 50, 120, 40, true);
+  #assert ws1.mode == RR_SYNC_SNAPSHOT && ws1.reset_required && ws1.read_offset == 50 && ws1.read_len == 40 && ws1.next_cursor == 90 && ws1.has_more && !ws1.eof;
+  ws2 := rr_exec_plan_read(10, 50, 120, 100, false);
+  #assert ws2.mode == RR_SYNC_SNAPSHOT && ws2.reset_required && ws2.read_offset == 50 && ws2.read_len == 70 && ws2.next_cursor == 120 && !ws2.has_more && ws2.eof;
+  ws3 := rr_exec_plan_read(999, 50, 120, 100, false);
+  #assert ws3.mode == RR_SYNC_SNAPSHOT && ws3.reset_required && ws3.read_offset == 50 && ws3.read_len == 70 && ws3.next_cursor == 120 && !ws3.has_more && ws3.eof;
+  // Defensive negative floor and head < floor clamping
+  ws4 := rr_exec_plan_read(0, -5, -2, 10, false);
+  #assert ws4.read_offset == 0 && ws4.read_len == 0 && ws4.next_cursor == 0 && ws4.eof;
+  ws5 := rr_exec_plan_read(50, 50, 20, 10, false);
+  #assert ws5.read_offset == 50 && ws5.read_len == 0 && ws5.next_cursor == 50 && ws5.eof;
+
+  // Status terminal & kill guards
+  #assert !rr_exec_is_terminal(RR_EXEC_RUNNING);
+  #assert rr_exec_is_terminal(RR_EXEC_COMPLETED) && rr_exec_is_terminal(RR_EXEC_FAILED) && rr_exec_is_terminal(RR_EXEC_KILLED) && rr_exec_is_terminal(RR_EXEC_TIMED_OUT);
+  #assert rr_exec_can_kill(RR_EXEC_RUNNING, 1) && !rr_exec_can_kill(RR_EXEC_RUNNING, 0) && !rr_exec_can_kill(RR_EXEC_RUNNING, -1);
+  #assert !rr_exec_can_kill(RR_EXEC_COMPLETED, 42) && !rr_exec_can_kill(RR_EXEC_KILLED, 42);
 }
