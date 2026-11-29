@@ -298,12 +298,6 @@ static int prefs_read(int *v, int cap) {
   }
   return n;
 }
-static void prefs_write(const int *v, int n) {
-  char buf[400];
-  size_t pos = 0;
-  for (int i = 0; i < n && pos + 16 < sizeof buf; i++) pos += (size_t)snprintf(buf + pos, sizeof buf - pos, "%s%d", i ? " " : "", v[i]);
-  if (n > 0) (void)oa_core_key_save(cs("agent-prefs"), cs(buf));
-}
 
 // ---------------------------------------------------------------- state for the page
 
@@ -473,65 +467,6 @@ static JsonNode *psionic_catalog(void) {
   json_object_set_null_member(o, "serverError");
   json_object_set_null_member(o, "lastError");
   json_object_set_array_member(o, "variants", variants);
-  return obj_node(o);
-}
-
-static JsonNode *agents_state(void) {
-  static const char *const SPEC[][3] = {
-    {"oa-worker", "OpenAgents Worker", "Compiled Coax agent engine"},
-    {"claudeworker", "Claude Code Worker", ""},
-    {"gitguard", "GitGuard", "Destructive git command guard"},
-    {"psionic-inkling-serve", "Psionic Server", "Local Inkling 2 Mini server"},
-  };
-  JsonArray *workers = json_array_new();
-  for (size_t i = 0; i < sizeof SPEC / sizeof SPEC[0]; i++) {
-    char path[OA_PATH + 64];
-    snprintf(path, sizeof path, "%s/%s", g.app.exe_dir, SPEC[i][0]);
-    int avail = g_file_test(path, G_FILE_TEST_IS_EXECUTABLE);
-    const char *detail = SPEC[i][2];
-    if (i == 1) { char d[OA_PATH]; detail = claude_cli_dir(d, sizeof d) ? "CLI detected" : "Install claude CLI"; }
-    JsonObject *w = json_object_new();
-    json_object_set_string_member(w, "name", SPEC[i][0]);
-    json_object_set_string_member(w, "label", SPEC[i][1]);
-    json_object_set_boolean_member(w, "available", avail);
-    json_object_set_string_member(w, "detail", avail ? detail : "Not bundled");
-    json_array_add_object_element(workers, w);
-  }
-  JsonArray *runs = json_array_new();
-  GHashTableIter it; gpointer k, vv;
-  g_hash_table_iter_init(&it, g.runs);
-  while (g_hash_table_iter_next(&it, &k, &vv)) {
-    WebRun *r = vv;
-    char title[512] = {0}, rid[160];
-    chat_meta(r->sid, title, sizeof title, NULL, 0, NULL);
-    snprintf(rid, sizeof rid, "local-%s", r->sid);
-    JsonObject *o = json_object_new();
-    json_object_set_string_member(o, "runId", rid);
-    json_object_set_string_member(o, "chatId", r->sid);
-    json_object_set_string_member(o, "title", title[0] ? title : "Local Session");
-    json_object_set_string_member(o, "program", r->program);
-    json_object_set_string_member(o, "folder", r->folder);
-    json_object_set_string_member(o, "state", r->running ? "running" : "idle");
-    json_object_set_boolean_member(o, "live", r->running || r->starting);
-    json_array_add_object_element(runs, o);
-  }
-  int v[32] = {0};
-  int have = prefs_read(v, 32);
-  char *branch = git_branch(g.folder);
-  JsonObject *o = json_object_new();
-  json_object_set_boolean_member(o, "daemonConnected", FALSE);   // workers are started by this program
-  json_object_set_string_member(o, "daemonSocketPath", "");
-  json_object_set_int_member(o, "runLimit", 8);
-  json_object_set_string_member(o, "folder", g.folder);
-  json_object_set_string_member(o, "gitBranch", branch);
-  json_object_set_boolean_member(o, "worktreeEnabled", FALSE);
-  json_object_set_int_member(o, "permissionMode", have > 6 ? v[6] : 0);
-  json_object_set_boolean_member(o, "gitGuardEnabled", have > 9 ? v[9] != 0 : TRUE);
-  json_object_set_boolean_member(o, "allowLocalHarnesses", have > 20 ? v[20] != 0 : FALSE);
-  json_object_set_int_member(o, "effort", have > 4 ? v[4] : 0);
-  json_object_set_array_member(o, "workers", workers);
-  json_object_set_array_member(o, "runs", runs);
-  g_free(branch);
   return obj_node(o);
 }
 
@@ -1272,8 +1207,6 @@ static void handle_rpc(const char *id, const char *method, JsonObject *params) {
       run_write(r, a);
     }
     reply_done(id);
-  } else if (strcmp(method, "runs.stopDaemonRun") == 0) {
-    reply_done(id);   // no resident host service runs to stop from here
   } else if (strcmp(method, "psionic.getCatalog") == 0) {
     reply_ok(id, psionic_catalog());
   } else if (strcmp(method, "psionic.selectVariant") == 0) {
@@ -1298,19 +1231,6 @@ static void handle_rpc(const char *id, const char *method, JsonObject *params) {
     } else {
       reply_err(id, "Downloading, importing and removing local models is not available in the Linux web UI yet. Use the OpenAgents app's Settings > Local Models.");
     }
-  } else if (strcmp(method, "providers.getAgentsState") == 0) {
-    reply_ok(id, agents_state());
-  } else if (strcmp(method, "providers.saveSettings") == 0) {
-    int v[32] = {0};
-    int have = prefs_read(v, 32);
-    if (have < 22) have = 22;
-    if (json_object_has_member(params, "permissionMode")) v[6] = (int)jint(params, "permissionMode", v[6]);
-    if (json_object_has_member(params, "gitGuardEnabled")) v[9] = jbool(params, "gitGuardEnabled", v[9]);
-    if (json_object_has_member(params, "allowLocalHarnesses")) v[20] = jbool(params, "allowLocalHarnesses", v[20]);
-    if (json_object_has_member(params, "effort")) v[4] = (int)jint(params, "effort", v[4]);
-    prefs_write(v, have);
-    push_event("runs.listChanged", NULL);
-    reply_done(id);
   } else if (strcmp(method, "workspace.pickFolder") == 0) {
     if (g.picking) {
       JsonObject *o = json_object_new();
