@@ -253,5 +253,30 @@ Checks: `coax/bin/coax test openagents/runtime/oa-worker.coax --library` (wired 
 `evals/openagents-desktop/run.sh --tier 0`) and Tier 2 live regression task
 `evals/openagents-desktop/tier2/tasks/f5_summarize_open_issues_no_jargon.json`.
 
+## Resident `openagents-environment` daemon owns scheduled tasks, wake catch-up, run receipts, and persistent webhook dedupe
+
+Scheduled task evaluation, wake/misfire catch-up, timezone offset handling, overlap gating, and
+signed HMAC-SHA256 webhook replay deduplication are `#authority` policies in
+`coax/lib/agent/desktop/scheduled.coax` (`sched_eval_due`, `sched_epoch_to_parts`, `sched_receipt_*`)
+and `coax/lib/agent/desktop/webhook-auth.coax` (`sched_webhook_admit`, `sched_dedup_serialize`,
+`sched_dedup_load_text`), both mutated to zero surviving mutants. The resident
+`openagents-environment` daemon (`openagents/daemon/host-scheduled.coax`) evaluates
+`~/.openagents/coder/scheduled-tasks.jsonl` and `~/.openagents/desktop/scheduled-tasks.json`
+independently of `OpenAgents.app`, enforcing configurable wake catch-up (`misfire_window_min`,
+default 15 minutes), `skip_if_running` overlap protection, at-most-once execution via the durable
+append-only receipts ledger (`~/.openagents/coder/scheduled-runs.jsonl` keyed by `(task_id, slot_min)`),
+and atomic webhook deduplication persistence (`~/.openagents/coder/webhook-dedup.jsonl` via
+`fs_replace_durable`) reloaded across restarts. Desktop GUI timers (`ScheduledTasks.swift`,
+`Window+Scheduled.swift`) remain non-authoritative UI refreshes whenever the daemon is running so
+tasks never double-fire and always survive `OpenAgents.app` quit, while `DesktopBridgeHost.swift`
+exposes CRUD, `runNow`, and receipt history RPCs to the shared `@effect/ui` Desktop shell (#14173).
+Checks: `coax/bin/coax test coax/lib/agent/desktop/scheduled.coax`,
+`coax/bin/coax mutate coax/lib/agent/desktop/scheduled.coax --changed origin/main`,
+`coax/bin/coax test coax/lib/agent/desktop/webhook-auth.coax`,
+`coax/bin/coax mutate coax/lib/agent/desktop/webhook-auth.coax --changed origin/main`,
+`coax/bin/coax test coax/lib/agent/desktop/sched-runner.coax`,
+`coax/bin/coax test openagents/daemon/host.coax`, and `openagents/daemon/host.coax sched-selftest`.
+
+
 
 

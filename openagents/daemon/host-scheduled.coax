@@ -1,9 +1,11 @@
-// Headless scheduled tasks & signed HMAC-SHA256 HTTP webhook listener for coder-host (GitHub #13885).
-// Reuses coax/lib/agent/desktop/scheduled.coax (5-field cron & JSON helpers) and
-// #authority coax/lib/agent/desktop/webhook-auth.coax (constant-time HMAC-SHA256 & 64-delivery dedup).
-// Reads/writes the same ~/.openagents/desktop/scheduled-tasks.json and ~/.openagents/desktop/webhook.secret
-// that OpenAgents Desktop Settings manages, launching headless worker runs via host-runs.coax (dr_start)
-// even when the Desktop window is closed.
+// Headless scheduled tasks & signed HMAC-SHA256 HTTP webhook listener for openagents-environment / coder-host (GitHub #13885, #14173).
+// Reuses #authority coax/lib/agent/desktop/scheduled.coax (5-field cron, wake/misfire catch-up, timezone offset,
+// overlap policy, durable run receipts ledger) and #authority coax/lib/agent/desktop/webhook-auth.coax
+// (constant-time HMAC-SHA256 & persistent 64-delivery dedup).
+// Evaluates both ~/.openagents/coder/scheduled-tasks.jsonl and ~/.openagents/desktop/scheduled-tasks.json
+// against the shared atomic receipts ledger ~/.openagents/coder/scheduled-runs.jsonl and persists admitted
+// webhook delivery IDs atomically to ~/.openagents/coder/webhook-dedup.jsonl, launching headless worker runs
+// via host-runs.coax (dr_start) even when OpenAgents.app is quit.
 #load "../../coax/lib/agent/desktop/scheduled.coax";
 #load "../../coax/lib/agent/desktop/webhook-auth.coax";
 
@@ -16,9 +18,14 @@ ScTask :: struct {
   cron: [64] u8; cron_n: int;
   folder: [256] u8; folder_n: int;
   prompt: [512] u8; prompt_n: int;
+  model: [64] u8; model_n: int;
   enabled: bool;
   last_run_ms: int;
   last_chat_id: [64] u8; last_chat_id_n: int;
+  misfire_window_min: int = SCHED_DEFAULT_MISFIRE_MIN;
+  tz_offset_min: int;
+  overlap_policy: int;
+  run_count: int;
 }
 
 ScHost :: struct {
@@ -26,38 +33,31 @@ ScHost :: struct {
   listener: int = -1;
   port: int;
   dedup: [1] SchedDedup;
+  dedup_loaded: bool;
+  active_runs: [SC_TASKS_MAX][32] u8;
+  active_n: int;
 }
 
 // Convert Unix epoch seconds (>= 0) to UTC [minute, hour, dom, month, dow (0=Sun..6=Sat)].
 sc_epoch_to_utc :: (epoch_sec: int, out_parts: [] int) {
-  if out_parts.count < 5 { return; }
   s := ifx epoch_sec < 0 then 0 else epoch_sec;
-  days := s / 86400;
-  rem := s % 86400;
-  hour := rem / 3600;
-  minute := (rem % 3600) / 60;
-  dow := (days + 4) % 7;
-  // Howard Hinnant's civil-from-days algorithm.
-  z := days + 719468;
-  era := z / 146097;
-  doe := z - era * 146097;
-  yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-  doy := doe - (365 * yoe + yoe / 4 - yoe / 100);
-  mp := (5 * doy + 2) / 153;
-  dom := doy - (153 * mp + 2) / 5 + 1;
-  month := mp + (ifx mp < 10 then 3 else -9);
-  out_parts[0] = minute;
-  out_parts[1] = hour;
-  out_parts[2] = dom;
-  out_parts[3] = month;
-  out_parts[4] = dow;
+  _ = sched_epoch_to_parts(s / 60, 0, out_parts);
 }
 
 sc_desktop_file :: (leaf: string, out: [] u8) -> string {
-  hb: [1024] u8; home := ph_home(hb[..]);
+  hb: [1024] u8; home := hs_home(hb[..]);
   if home.count == 0 { return ""; }
   n := hs_cat(out, 0, home);
   n = hs_cat(out, n, "/.openagents/desktop/");
+  n = hs_cat(out, n, leaf);
+  return cast(string) out[0..<n];
+}
+
+sc_coder_file :: (leaf: string, out: [] u8) -> string {
+  hb: [1024] u8; home := hs_home(hb[..]);
+  if home.count == 0 { return ""; }
+  n := hs_cat(out, 0, home);
+  n = hs_cat(out, n, "/.openagents/coder/");
   n = hs_cat(out, n, leaf);
   return cast(string) out[0..<n];
 }
@@ -107,10 +107,19 @@ sc_tasks_load :: (json: string, tasks: [] ScTask) -> int {
       t.folder_n = ifx fl_n > 0 then fl_n else 0;
       pr_n := sched_jstr(obj, "prompt", t.prompt[..]);
       t.prompt_n = ifx pr_n > 0 then pr_n else 0;
+      md_n := sched_jstr(obj, "model", t.model[..]);
+      t.model_n = ifx md_n > 0 then md_n else 0;
       t.enabled = sched_jbool(obj, "enabled");
       t.last_run_ms = sched_jint(obj, "last_run_ms", 0);
       lc_n := sched_jstr(obj, "last_chat_id", t.last_chat_id[..]);
+      if lc_n <= 0 { lc_n = sched_jstr(obj, "last_run_id", t.last_chat_id[..]); }
       t.last_chat_id_n = ifx lc_n > 0 then lc_n else 0;
+      t.misfire_window_min = sched_clamp_misfire(sched_jint(obj, "misfire_window_min", SCHED_DEFAULT_MISFIRE_MIN));
+      t.tz_offset_min = sched_clamp_tz(sched_jint(obj, "tz_offset_min", 0));
+      ob: [32] u8;
+      on := sched_jstr(obj, "overlap_policy", ob[..]);
+      t.overlap_policy = ifx on == 5 && cast(string) ob[0..<5] == "allow" then SCHED_OVERLAP_ALLOW else SCHED_OVERLAP_SKIP;
+      t.run_count = sched_jint(obj, "run_count", 0);
       tasks[count] = t;
       count += 1;
     }
@@ -134,30 +143,151 @@ sc_tasks_save :: (tasks: [] ScTask, count: int, out: [] u8) -> int {
     n = sched_put_jstr(out, n, cast(string) t.folder[0..<t.folder_n]);
     n = sched_put(out, n, ",\"prompt\":");
     n = sched_put_jstr(out, n, cast(string) t.prompt[0..<t.prompt_n]);
+    if t.model_n > 0 {
+      n = sched_put(out, n, ",\"model\":");
+      n = sched_put_jstr(out, n, cast(string) t.model[0..<t.model_n]);
+    }
     n = sched_put(out, n, ",\"enabled\":");
     n = sched_put(out, n, ifx t.enabled then "true" else "false");
     n = sched_put(out, n, ",\"last_run_ms\":");
     n = sched_put_int(out, n, t.last_run_ms);
     n = sched_put(out, n, ",\"last_chat_id\":");
     n = sched_put_jstr(out, n, cast(string) t.last_chat_id[0..<t.last_chat_id_n]);
+    n = sched_put(out, n, ",\"misfire_window_min\":");
+    n = sched_put_int(out, n, sched_clamp_misfire(t.misfire_window_min));
+    n = sched_put(out, n, ",\"tz_offset_min\":");
+    n = sched_put_int(out, n, sched_clamp_tz(t.tz_offset_min));
+    n = sched_put(out, n, ",\"overlap_policy\":");
+    n = sched_put_jstr(out, n, ifx t.overlap_policy == SCHED_OVERLAP_ALLOW then "allow" else "skip_if_running");
+    n = sched_put(out, n, ",\"run_count\":");
+    n = sched_put_int(out, n, t.run_count);
     n = sched_put(out, n, "}");
   }
   n = sched_put(out, n, "]}");
   return ifx n < out.count then n else 0;
 }
 
+sc_jsonl_load :: (path: string, tasks: [] SchedTask) -> int {
+  if path.count == 0 || !fs_exists(path) { return 0; }
+  raw: [65536] u8;
+  rn := fs_read(path, raw[..]);
+  if rn <= 0 { return 0; }
+  count := 0;
+  at := 0;
+  while at < rn && count < tasks.count {
+    end := at;
+    while end < rn && raw[end] != 10 { end += 1; }
+    line := cast(string) raw[at..<end];
+    at = end + 1;
+    if line.count == 0 { continue; }
+    one: [1] SchedTask;
+    if sched_task_parse(line, one[..]) {
+      tasks[count] = one[0];
+      count += 1;
+    }
+  }
+  return count;
+}
+
+sc_jsonl_save :: (path: string, tasks: [] SchedTask, count: int) -> bool {
+  if path.count == 0 { return false; }
+  _ = fs_mkdir_all(fs_dir(path));
+  out: [65536] u8;
+  used := 0;
+  lb: [2048] u8;
+  for i: 0..<count {
+    ln := sched_task_write(tasks[i..<i + 1], lb[..]);
+    if ln <= 0 || used + ln + 1 > out.count { return false; }
+    for j: 0..<ln { out[used + j] = lb[j]; }
+    used += ln;
+    out[used] = 10;
+    used += 1;
+  }
+  return fs_replace_durable(path, cast(string) out[0..<used]);
+}
+
+// Durable on-disk run receipts ledger (~/.openagents/coder/scheduled-runs.jsonl; #14173).
+sc_receipts_load :: (path: string, out: [] SchedReceipt) -> int {
+  if path.count == 0 || !fs_exists(path) { return 0; }
+  raw: [65536] u8;
+  rn := fs_read(path, raw[..]);
+  if rn <= 0 { return 0; }
+  return sched_receipts_load_text(cast(string) raw[0..<rn], out);
+}
+
+sc_receipt_append :: (path: string, task_id: string, slot_min: int, fired_sec: int, run_id: string, status: string, trigger: string) -> bool {
+  if path.count == 0 || task_id.count == 0 || slot_min <= 0 { return false; }
+  _ = fs_mkdir_all(fs_dir(path));
+  r: [1] SchedReceipt;
+  r[0].task_id_n = sched_copy(r[0].task_id[..], task_id);
+  r[0].slot_min = slot_min;
+  r[0].fired_sec = fired_sec;
+  r[0].run_id_n = sched_copy(r[0].run_id[..], run_id);
+  r[0].status_n = sched_copy(r[0].status[..], status);
+  r[0].trigger_n = sched_copy(r[0].trigger[..], trigger);
+  lb: [512] u8;
+  ln := sched_receipt_write(r[..], lb[..]);
+  if ln <= 0 || ln + 1 > lb.count { return false; }
+  lb[ln] = 10;
+  return fs_append_durable(path, cast(string) lb[0..<ln + 1]);
+}
+
+// Persistent webhook dedup store (~/.openagents/coder/webhook-dedup.jsonl; #14173).
+sc_dedup_load_file :: (d: [] SchedDedup, path: string) -> int {
+  if path.count == 0 || !fs_exists(path) { return 0; }
+  raw: [16384] u8;
+  rn := fs_read(path, raw[..]);
+  if rn <= 0 { return 0; }
+  return sched_dedup_load_text(d, cast(string) raw[0..<rn]);
+}
+
+sc_dedup_save_file :: (d: [] SchedDedup, path: string) -> bool {
+  if path.count == 0 { return false; }
+  _ = fs_mkdir_all(fs_dir(path));
+  out: [16384] u8;
+  n := sched_dedup_serialize(d, out[..]);
+  if n < 0 { return false; }
+  return fs_replace_durable(path, cast(string) out[0..<n]);
+}
+
+sc_track_active :: (sc: [] ScHost, run_id: string) {
+  if sc.count < 1 || run_id.count != 32 { return; }
+  for i: 0..<sc[0].active_n {
+    if cast(string) sc[0].active_runs[i][..] == run_id { return; }
+  }
+  slot := ifx sc[0].active_n < SC_TASKS_MAX then sc[0].active_n else 0;
+  _ = hs_set(sc[0].active_runs[slot][..], run_id);
+  if sc[0].active_n < SC_TASKS_MAX { sc[0].active_n += 1; }
+}
+
+sc_retire_completed_runs :: (h: [] HsHost) {
+  if h.count < 1 { return; }
+  sc := h[0].sched[..];
+  keep := 0;
+  for i: 0..<sc[0].active_n {
+    rid := cast(string) sc[0].active_runs[i][..];
+    if dr_find(h[0].runs[..], rid) < 0 { continue; }
+    dr_retire_idle(h[0].runs[..], rid);
+    if keep != i { _ = hs_set(sc[0].active_runs[keep][..], rid); }
+    keep += 1;
+  }
+  sc[0].active_n = keep;
+}
+
 // Launch a headless worker run in coder-host for a scheduled or webhook-triggered task.
 // When h.count == 0 (unit test dry-run mode), generates a run ID without spawning a process.
-sc_launch_run :: (h: [] HsHost, prompt: string, folder: string, out_id: [] u8) -> string {
+sc_launch_run_ex :: (h: [] HsHost, prompt: string, folder: string, want_model: string, out_id: [] u8) -> string {
   id := hs_random_hex(16, out_id);
   if id.count != 32 { return ""; }
   if h.count == 0 { return id; }
   hb: [1024] u8;
   cwd := ifx folder.count > 0 then folder else ph_home(hb[..]);
   if !dr_dir() { return ""; }
-  pick := pa_pick(ph_facts(h), "");
-  engine := ifx pick.engine == PA_CORE || pick.engine == PA_AGY || pick.engine == PA_INKLING || pick.engine == PA_MICRO then pick.engine else PA_MICRO;
-  model := ifx pick.engine == engine then pick.model else "";
+  pick := ph_pick(h, want_model);
+  oa_b: [1400] u8;
+  has_oa := ph_worker("oa-worker", oa_b[..]).count > 0;
+  engine := ifx pick.engine == PA_CORE || pick.engine == PA_AGY || pick.engine == PA_INKLING || pick.engine == PA_MICRO then pick.engine else ifx has_oa then PA_CORE else PA_MICRO;
+  model := ifx pick.engine == engine then pick.model else want_model;
   eff := pa_effort(engine, model, "");
   line: [EX_INPUT_MAX + 4096] u8;
   ln := ph_task(prompt, id, cwd, engine, model, eff, line[..]);
@@ -166,12 +296,64 @@ sc_launch_run :: (h: [] HsHost, prompt: string, folder: string, out_id: [] u8) -
   if !fs_write(dr_file(id, ".in", ip[..]), cast(string) line[0..<ln]) { return ""; }
   why := ph_spec(h, id, engine, model, eff, cwd, 0);
   if why.count == 0 { why = dr_start(h[0].runs[..], id); }
+  if why.count == 0 { sc_track_active(h[0].sched[..], id); }
   return ifx why.count == 0 then id else "";
 }
 
-// Evaluate all tasks in `path` at `epoch_sec` (UTC), launching due ones and persisting updated
-// last_run_ms / last_chat_id back to `path`. Returns number of tasks fired.
-sc_tick_file :: (h: [] HsHost, path: string, epoch_sec: int) -> int {
+sc_launch_run :: (h: [] HsHost, prompt: string, folder: string, out_id: [] u8) -> string {
+  return sc_launch_run_ex(h, prompt, folder, "", out_id);
+}
+
+// Evaluate all JSONL tasks in `path` (~/.openagents/coder/scheduled-tasks.jsonl) at `epoch_sec`
+// using #authority sched_eval_due (wake catch-up, timezone offset, overlap skip_if_running,
+// and durable receipts ledger `receipts_path`). Returns number of tasks fired (#14173).
+sc_tick_jsonl :: (h: [] HsHost, path: string, receipts_path: string, epoch_sec: int) -> int {
+  if path.count == 0 || epoch_sec <= 0 || !fs_exists(path) { return 0; }
+  tasks: [SC_TASKS_MAX] SchedTask;
+  count := sc_jsonl_load(path, tasks[..]);
+  if count == 0 { return 0; }
+  receipts: [SCHED_RECEIPT_MAX] SchedReceipt;
+  nreceipts := sc_receipts_load(receipts_path, receipts[..]);
+  now_min := epoch_sec / 60;
+  fired := 0;
+  for i: 0..<count {
+    is_running := h.count > 0 && tasks[i].last_run_id_n == 32 && dr_is_busy(h[0].runs[..], cast(string) tasks[i].last_run_id[0..<32]);
+    dec := sched_eval_due(tasks[i..<i + 1], now_min, is_running, receipts[..], nreceipts);
+    if dec.status != SCHED_EVAL_DUE && dec.status != SCHED_EVAL_CATCHUP { continue; }
+    idb: [64] u8;
+    run_id := sc_launch_run_ex(
+      h,
+      cast(string) tasks[i].prompt[0..<tasks[i].prompt_n],
+      cast(string) tasks[i].folder[0..<tasks[i].folder_n],
+      cast(string) tasks[i].model[0..<tasks[i].model_n],
+      idb[..]);
+    if run_id.count > 0 {
+      trig := ifx dec.status == SCHED_EVAL_CATCHUP then "catchup" else "cron";
+      tid := cast(string) tasks[i].id[0..<tasks[i].id_n];
+      _ = sc_receipt_append(receipts_path, tid, dec.slot_min, epoch_sec, run_id, "dispatched", trig);
+      if nreceipts < SCHED_RECEIPT_MAX {
+        receipts[nreceipts] = SchedReceipt.{};
+        receipts[nreceipts].task_id_n = sched_copy(receipts[nreceipts].task_id[..], tid);
+        receipts[nreceipts].slot_min = dec.slot_min;
+        receipts[nreceipts].fired_sec = epoch_sec;
+        receipts[nreceipts].run_id_n = sched_copy(receipts[nreceipts].run_id[..], run_id);
+        receipts[nreceipts].status_n = sched_copy(receipts[nreceipts].status[..], "dispatched");
+        receipts[nreceipts].trigger_n = sched_copy(receipts[nreceipts].trigger[..], trig);
+        nreceipts += 1;
+      }
+      tasks[i].last_run_min = dec.slot_min;
+      tasks[i].run_count += 1;
+      tasks[i].last_run_id_n = sched_copy(tasks[i].last_run_id[..], run_id);
+      fired += 1;
+    }
+  }
+  if fired > 0 { _ = sc_jsonl_save(path, tasks[..], count); }
+  return fired;
+}
+
+// Evaluate all JSON tasks in `path` (~/.openagents/desktop/scheduled-tasks.json) at `epoch_sec`
+// using #authority sched_eval_due and durable receipts ledger `receipts_path`. Returns number fired.
+sc_tick_file_ex :: (h: [] HsHost, path: string, receipts_path: string, epoch_sec: int) -> int {
   if path.count == 0 || epoch_sec <= 0 || !fs_exists(path) { return 0; }
   raw: [65536] u8;
   rn := fs_read(path, raw[..]);
@@ -179,23 +361,46 @@ sc_tick_file :: (h: [] HsHost, path: string, epoch_sec: int) -> int {
   tasks: [SC_TASKS_MAX] ScTask;
   count := sc_tasks_load(cast(string) raw[0..<rn], tasks[..]);
   if count == 0 { return 0; }
-  parts: [5] int;
-  sc_epoch_to_utc(epoch_sec, parts[..]);
+  receipts: [SCHED_RECEIPT_MAX] SchedReceipt;
+  nreceipts := sc_receipts_load(receipts_path, receipts[..]);
   now_min := epoch_sec / 60;
   fired := 0;
   for i: 0..<count {
-    if !tasks[i].enabled { continue; }
-    if tasks[i].last_run_ms > 0 && (tasks[i].last_run_ms / 60000) == now_min { continue; }
-    if !sched_cron_matches(cast(string) tasks[i].cron[0..<tasks[i].cron_n], parts[0], parts[1], parts[2], parts[3], parts[4]) { continue; }
+    st: [1] SchedTask;
+    st[0].id_n = sched_copy(st[0].id[..], cast(string) tasks[i].id[0..<tasks[i].id_n]);
+    st[0].cron_n = sched_copy(st[0].cron[..], cast(string) tasks[i].cron[0..<tasks[i].cron_n]);
+    st[0].enabled = tasks[i].enabled;
+    st[0].last_run_min = ifx tasks[i].last_run_ms > 0 then tasks[i].last_run_ms / 60000 else 0;
+    st[0].misfire_window_min = tasks[i].misfire_window_min;
+    st[0].tz_offset_min = tasks[i].tz_offset_min;
+    st[0].overlap_policy = tasks[i].overlap_policy;
+    is_running := h.count > 0 && tasks[i].last_chat_id_n == 32 && dr_is_busy(h[0].runs[..], cast(string) tasks[i].last_chat_id[0..<32]);
+    dec := sched_eval_due(st[..], now_min, is_running, receipts[..], nreceipts);
+    if dec.status != SCHED_EVAL_DUE && dec.status != SCHED_EVAL_CATCHUP { continue; }
     idb: [64] u8;
-    run_id := sc_launch_run(
+    run_id := sc_launch_run_ex(
       h,
       cast(string) tasks[i].prompt[0..<tasks[i].prompt_n],
       cast(string) tasks[i].folder[0..<tasks[i].folder_n],
+      cast(string) tasks[i].model[0..<tasks[i].model_n],
       idb[..]);
     if run_id.count > 0 {
-      tasks[i].last_run_ms = epoch_sec * 1000;
+      trig := ifx dec.status == SCHED_EVAL_CATCHUP then "catchup" else "cron";
+      tid := cast(string) tasks[i].id[0..<tasks[i].id_n];
+      _ = sc_receipt_append(receipts_path, tid, dec.slot_min, epoch_sec, run_id, "dispatched", trig);
+      if nreceipts < SCHED_RECEIPT_MAX {
+        receipts[nreceipts] = SchedReceipt.{};
+        receipts[nreceipts].task_id_n = sched_copy(receipts[nreceipts].task_id[..], tid);
+        receipts[nreceipts].slot_min = dec.slot_min;
+        receipts[nreceipts].fired_sec = epoch_sec;
+        receipts[nreceipts].run_id_n = sched_copy(receipts[nreceipts].run_id[..], run_id);
+        receipts[nreceipts].status_n = sched_copy(receipts[nreceipts].status[..], "dispatched");
+        receipts[nreceipts].trigger_n = sched_copy(receipts[nreceipts].trigger[..], trig);
+        nreceipts += 1;
+      }
+      tasks[i].last_run_ms = ifx dec.status == SCHED_EVAL_DUE then epoch_sec * 1000 else dec.slot_min * 60000;
       tasks[i].last_chat_id_n = sched_copy(tasks[i].last_chat_id[..], run_id);
+      tasks[i].run_count += 1;
       fired += 1;
     }
   }
@@ -205,6 +410,11 @@ sc_tick_file :: (h: [] HsHost, path: string, epoch_sec: int) -> int {
     if on > 0 { _ = fs_replace_durable(path, cast(string) out[0..<on]); }
   }
   return fired;
+}
+
+sc_tick_file :: (h: [] HsHost, path: string, epoch_sec: int) -> int {
+  rp: [1400] u8;
+  return sc_tick_file_ex(h, path, sc_coder_file("scheduled-runs.jsonl", rp[..]), epoch_sec);
 }
 
 sc_lower :: (c: u8) -> u8 {
@@ -267,9 +477,15 @@ sc_webhook_close :: (sc: [] ScHost) {
 }
 
 // Accept and serve one pending HTTP webhook request (non-blocking).
-// Verifies X-OpenAgents-Signature & X-OpenAgents-Delivery via #authority sched_webhook_admit.
-sc_webhook_serve_one :: (h: [] HsHost, sc: [] ScHost, secret: string) -> int {
+// Verifies X-OpenAgents-Signature & X-OpenAgents-Delivery via #authority sched_webhook_admit,
+// persists admitted delivery_ids atomically to dedup_path (fs_replace_durable) before execution,
+// and logs a durable receipt to receipts_path (#14173).
+sc_webhook_serve_one_ex :: (h: [] HsHost, sc: [] ScHost, secret: string, dedup_path: string, receipts_path: string) -> int {
   if sc[0].listener < 0 { return 0; }
+  if !sc[0].dedup_loaded && dedup_path.count > 0 {
+    _ = sc_dedup_load_file(sc[0].dedup[..], dedup_path);
+    sc[0].dedup_loaded = true;
+  }
   conn := cxsock_accept(sc[0].listener, 0);
   if conn < 0 { return 0; }
   defer { _ = cxsock_close(conn); }
@@ -279,7 +495,6 @@ sc_webhook_serve_one :: (h: [] HsHost, sc: [] ScHost, secret: string) -> int {
     got := cxsock_read(conn, 100);
     if got <= 0 { break; }
     for i: 0..<got { if rn < req.count { req[rn] = cast(u8) cxsock_byte(conn, i); rn += 1; } }
-    // Stop once we see header terminator and either Content-Length bytes or non-empty body.
     sep := -1;
     for k: 0..<rn - 3 {
       if req[k] == '\r' && req[k + 1] == '\n' && req[k + 2] == '\r' && req[k + 3] == '\n' { sep = k; break; }
@@ -319,15 +534,25 @@ sc_webhook_serve_one :: (h: [] HsHost, sc: [] ScHost, secret: string) -> int {
     sc_http_reply(conn, "409 Conflict", "{\"ok\":false,\"error\":\"duplicate_delivery\"}");
     return 409;
   }
+  if dedup_path.count > 0 && !sc_dedup_save_file(sc[0].dedup[..], dedup_path) {
+    sc_http_reply(conn, "503 Service Unavailable", "{\"ok\":false,\"error\":\"dedup_persist_failed\"}");
+    return 503;
+  }
   pb: [512] u8; pn := sched_jstr(body, "prompt", pb[..]);
   fb: [256] u8; fn := sched_jstr(body, "folder", fb[..]);
+  mb: [64] u8; mn := sched_jstr(body, "model", mb[..]);
   prompt := ifx pn > 0 then cast(string) pb[0..<pn] else "Webhook trigger";
   folder := ifx fn > 0 then cast(string) fb[0..<fn] else "";
+  model := ifx mn > 0 then cast(string) mb[0..<mn] else "";
   idb: [64] u8;
-  run_id := sc_launch_run(h, prompt, folder, idb[..]);
+  run_id := sc_launch_run_ex(h, prompt, folder, model, idb[..]);
   if run_id.count == 0 {
     sc_http_reply(conn, "503 Service Unavailable", "{\"ok\":false,\"error\":\"run_launch_failed\"}");
     return 503;
+  }
+  now_s := hs_now();
+  if receipts_path.count > 0 && now_s > 0 {
+    _ = sc_receipt_append(receipts_path, delivery, now_s / 60, now_s, run_id, "dispatched", "webhook");
   }
   rb: [256] u8;
   n := hs_cat(rb[..], 0, "{\"ok\":true,\"run_id\":\"");
@@ -337,8 +562,19 @@ sc_webhook_serve_one :: (h: [] HsHost, sc: [] ScHost, secret: string) -> int {
   return 200;
 }
 
+sc_webhook_serve_one :: (h: [] HsHost, sc: [] ScHost, secret: string) -> int {
+  dp: [1400] u8; rp: [1400] u8;
+  return sc_webhook_serve_one_ex(
+    h, sc, secret,
+    sc_coder_file("webhook-dedup.jsonl", dp[..]),
+    sc_coder_file("scheduled-runs.jsonl", rp[..]));
+}
+
 sc_read_secret :: (out: [] u8) -> string {
   p: [1400] u8; sf := sc_desktop_file("webhook.secret", p[..]);
+  if sf.count == 0 || !fs_exists(sf) {
+    sf = sc_coder_file("webhook.secret", p[..]);
+  }
   if sf.count == 0 || !fs_exists(sf) { return ""; }
   n := fs_read(sf, out);
   while n > 0 && (out[n - 1] == '\n' || out[n - 1] == '\r' || out[n - 1] == ' ' || out[n - 1] == '\t') { n -= 1; }
@@ -346,12 +582,14 @@ sc_read_secret :: (out: [] u8) -> string {
 }
 
 sc_tick :: (h: [] HsHost) {
+  sc_retire_completed_runs(h);
   now_sec := hs_now();
   now_min := now_sec / 60;
   if now_min != h[0].sched[0].last_min {
     h[0].sched[0].last_min = now_min;
-    tp: [1400] u8;
-    _ = sc_tick_file(h, sc_desktop_file("scheduled-tasks.json", tp[..]), now_sec);
+    rp: [1400] u8; receipts := sc_coder_file("scheduled-runs.jsonl", rp[..]);
+    jp: [1400] u8; _ = sc_tick_jsonl(h, sc_coder_file("scheduled-tasks.jsonl", jp[..]), receipts, now_sec);
+    tp: [1400] u8; _ = sc_tick_file_ex(h, sc_desktop_file("scheduled-tasks.json", tp[..]), receipts, now_sec);
   }
   sb: [256] u8; secret := sc_read_secret(sb[..]);
   if secret.count > 0 {
@@ -365,7 +603,7 @@ sc_tick :: (h: [] HsHost) {
   }
 }
 
-#test "host-scheduled: UTC epoch calendar, JSON task codec, and case-insensitive HTTP header parser (#13885)" {
+#test "host-scheduled: UTC epoch calendar, JSON task codec, and case-insensitive HTTP header parser (#13885, #14173)" {
   p: [5] int;
   sc_epoch_to_utc(0, p[..]);
   #assert p[0] == 0 && p[1] == 0 && p[2] == 1 && p[3] == 1 && p[4] == 4; // 1970-01-01 00:00 Thu
@@ -374,17 +612,20 @@ sc_tick :: (h: [] HsHost) {
   sc_epoch_to_utc(1795185000, p[..]);
   #assert p[0] == 30 && p[1] == 14 && p[2] == 20 && p[3] == 11 && p[4] == 5; // 2026-11-20 14:30 Fri
 
-  seed := "{\"tasks\":[{\"id\":\"t1\",\"name\":\"Daily\",\"cron\":\"30 14 * * 5\",\"folder\":\"/tmp\",\"prompt\":\"audit\",\"enabled\":true,\"last_run_ms\":0,\"last_chat_id\":\"\"},{\"id\":\"t2\",\"name\":\"Paused\",\"cron\":\"* * * * *\",\"folder\":\"/tmp\",\"prompt\":\"skip\",\"enabled\":false,\"last_run_ms\":0,\"last_chat_id\":\"\"}]}";
+  seed := "{\"tasks\":[{\"id\":\"t1\",\"name\":\"Daily\",\"cron\":\"30 14 * * 5\",\"folder\":\"/tmp\",\"prompt\":\"audit\",\"model\":\"oa:auto\",\"enabled\":true,\"last_run_ms\":0,\"last_chat_id\":\"\",\"misfire_window_min\":20,\"tz_offset_min\":-360,\"overlap_policy\":\"allow\",\"run_count\":2},{\"id\":\"t2\",\"name\":\"Paused\",\"cron\":\"* * * * *\",\"folder\":\"/tmp\",\"prompt\":\"skip\",\"enabled\":false,\"last_run_ms\":0,\"last_chat_id\":\"\"}]}";
   tasks: [SC_TASKS_MAX] ScTask;
   #assert sc_tasks_load(seed, tasks[..]) == 2;
   #assert tasks[0].enabled && !tasks[1].enabled;
   #assert cast(string) tasks[0].cron[0..<tasks[0].cron_n] == "30 14 * * 5";
+  #assert tasks[0].misfire_window_min == 20 && tasks[0].tz_offset_min == -360 && tasks[0].overlap_policy == SCHED_OVERLAP_ALLOW && tasks[0].run_count == 2;
+  #assert tasks[1].misfire_window_min == 15 && tasks[1].tz_offset_min == 0 && tasks[1].overlap_policy == SCHED_OVERLAP_SKIP;
   out: [4096] u8;
   on := sc_tasks_save(tasks[..], 2, out[..]);
   #assert on > 0;
   reloaded: [SC_TASKS_MAX] ScTask;
   #assert sc_tasks_load(cast(string) out[0..<on], reloaded[..]) == 2;
   #assert cast(string) reloaded[0].id[0..<reloaded[0].id_n] == "t1";
+  #assert reloaded[0].misfire_window_min == 20 && reloaded[0].tz_offset_min == -360 && reloaded[0].overlap_policy == SCHED_OVERLAP_ALLOW;
 
   hdrs := "POST /webhook HTTP/1.1\r\nHost: localhost\r\nx-openagents-delivery: d-42\r\nX-OpenAgents-Signature: sha256=abcd";
   vb: [128] u8;
@@ -394,17 +635,25 @@ sc_tick :: (h: [] HsHost) {
 }
 
 sc_selftest :: () -> int #effects(all) {
-  // 1. Headless cron tick against a temp scheduled-tasks.json
   tb: [256] u8; rhex := hs_random_hex(8, tb[..]);
   pb: [512] u8; pn := hs_cat(pb[..], 0, "/tmp/oa-sched-test-"); pn = hs_cat(pb[..], pn, rhex); pn = hs_cat(pb[..], pn, ".json");
   tpath := cast(string) pb[0..<pn];
-  defer { _ = fs_remove(tpath); }
+  jpb: [512] u8; jpn := hs_cat(jpb[..], 0, "/tmp/oa-sched-test-"); jpn = hs_cat(jpb[..], jpn, rhex); jpn = hs_cat(jpb[..], jpn, ".jsonl");
+  jpath := cast(string) jpb[0..<jpn];
+  rpb: [512] u8; rpn := hs_cat(rpb[..], 0, "/tmp/oa-sched-receipts-"); rpn = hs_cat(rpb[..], rpn, rhex); rpn = hs_cat(rpb[..], rpn, ".jsonl");
+  rpath := cast(string) rpb[0..<rpn];
+  dpb: [512] u8; dpn := hs_cat(dpb[..], 0, "/tmp/oa-sched-dedup-"); dpn = hs_cat(dpb[..], dpn, rhex); dpn = hs_cat(dpb[..], dpn, ".jsonl");
+  dpath := cast(string) dpb[0..<dpn];
+  defer { _ = fs_remove(tpath); _ = fs_remove(jpath); _ = fs_remove(rpath); _ = fs_remove(dpath); }
+
+  // 1. Headless cron tick + wake catch-up + durable receipt deduplication across restart
   seed := "{\"tasks\":[{\"id\":\"t1\",\"name\":\"Daily\",\"cron\":\"30 14 * * 5\",\"folder\":\"/tmp\",\"prompt\":\"audit\",\"enabled\":true,\"last_run_ms\":0,\"last_chat_id\":\"\"},{\"id\":\"t2\",\"name\":\"Paused\",\"cron\":\"* * * * *\",\"folder\":\"/tmp\",\"prompt\":\"skip\",\"enabled\":false,\"last_run_ms\":0,\"last_chat_id\":\"\"}]}";
   if !fs_replace_durable(tpath, seed) { tool_errln("sched-selftest: write failed"); return 1; }
   no_host: [1] HsHost;
   empty_h := no_host[0..<0];
-  if sc_tick_file(empty_h, tpath, 1795185000) != 1 { tool_errln("sched-selftest: expected 1 due task"); return 1; }
-  if sc_tick_file(empty_h, tpath, 1795185020) != 0 { tool_errln("sched-selftest: double-fired in same minute"); return 1; }
+  // Exact minute 2026-11-20 14:30 UTC -> fires ONCE
+  if sc_tick_file_ex(empty_h, tpath, rpath, 1795185000) != 1 { tool_errln("sched-selftest: expected 1 due task"); return 1; }
+  if sc_tick_file_ex(empty_h, tpath, rpath, 1795185020) != 0 { tool_errln("sched-selftest: double-fired in same minute"); return 1; }
   rb: [4096] u8; rn := fs_read(tpath, rb[..]);
   loaded: [SC_TASKS_MAX] ScTask;
   if rn <= 0 || sc_tasks_load(cast(string) rb[0..<rn], loaded[..]) != 2 { tool_errln("sched-selftest: reload failed"); return 1; }
@@ -412,7 +661,15 @@ sc_selftest :: () -> int #effects(all) {
     tool_errln("sched-selftest: persisted fields mismatch"); return 1;
   }
 
-  // 2. Real loopback TCP HTTP webhook listener with #authority HMAC-SHA256 + 64-delivery dedup
+  // Wake catch-up (missed by 3 minutes: 14:33 UTC for 14:30 cron) on JSONL store + crash/restart receipt guard!
+  jseed := "{\"id\":\"t-wake\",\"name\":\"Wake\",\"cron\":\"30 14 * * 5\",\"folder\":\"/tmp\",\"prompt\":\"catch up\",\"enabled\":true,\"last_run_min\":0,\"run_count\":0,\"misfire_window_min\":15,\"tz_offset_min\":0,\"overlap_policy\":\"skip_if_running\"}\n";
+  if !fs_replace_durable(jpath, jseed) { tool_errln("sched-selftest: write jsonl failed"); return 1; }
+  if sc_tick_jsonl(empty_h, jpath, rpath, 1795185180) != 1 { tool_errln("sched-selftest: expected 1 wake catch-up task"); return 1; }
+  // Rewrite stale jseed (simulating crash/restart with lost task last_run_min!) -> durable receipt MUST block double-fire!
+  if !fs_replace_durable(jpath, jseed) { tool_errln("sched-selftest: rewrite stale jsonl failed"); return 1; }
+  if sc_tick_jsonl(empty_h, jpath, rpath, 1795185240) != 0 { tool_errln("sched-selftest: receipt ledger failed to block restart double-fire"); return 1; }
+
+  // 2. Real loopback TCP HTTP webhook listener with #authority HMAC-SHA256 + persistent webhook-dedup.jsonl across restart
   sc: [1] ScHost;
   if !sc_webhook_open(sc[..], 0) || sc[0].port <= 0 { tool_errln("sched-selftest: listen failed"); return 1; }
   defer { sc_webhook_close(sc[..]); }
@@ -421,7 +678,7 @@ sc_selftest :: () -> int #effects(all) {
   sig_b: [80] u8; sig := sched_webhook_sign(secret, body, sig_b[..]);
   if sig.count != 71 { tool_errln("sched-selftest: sign failed"); return 1; }
 
-  // Case A: valid signed delivery -> 200 OK
+  // Case A: valid signed delivery -> 200 OK & persisted to dpath
   for c: "127.0.0.1" { _ = cxsock_host_push(cast(int) c); }
   cli1 := cxsock_connect(sc[0].port, 1000);
   if cli1 < 0 { tool_errln("sched-selftest: connect 1 failed"); return 1; }
@@ -434,23 +691,27 @@ sc_selftest :: () -> int #effects(all) {
   n1 = hs_cat(req1[..], n1, body);
   for i: 0..<n1 { _ = cxsock_write(cli1, cast(int) req1[i]); }
   _ = cxsock_flush(cli1, 500);
-  c1 := sc_webhook_serve_one(empty_h, sc[..], secret);
+  c1 := sc_webhook_serve_one_ex(empty_h, sc[..], secret, dpath, rpath);
   _ = cxsock_close(cli1);
   if c1 != 200 { tool_errln("sched-selftest: expected 200 OK"); return 1; }
 
-  // Case B: replay of same delivery ID -> 409 Conflict
+  // Case B: simulate daemon restart with fresh empty ScHost RAM -> reloads dpath -> replay MUST return 409 Conflict!
+  sc_webhook_close(sc[..]);
+  sc2: [1] ScHost;
+  if !sc_webhook_open(sc2[..], 0) || sc2[0].port <= 0 { tool_errln("sched-selftest: restart listen failed"); return 1; }
+  defer { sc_webhook_close(sc2[..]); }
   for c: "127.0.0.1" { _ = cxsock_host_push(cast(int) c); }
-  cli2 := cxsock_connect(sc[0].port, 1000);
+  cli2 := cxsock_connect(sc2[0].port, 1000);
   if cli2 < 0 { tool_errln("sched-selftest: connect 2 failed"); return 1; }
   for i: 0..<n1 { _ = cxsock_write(cli2, cast(int) req1[i]); }
   _ = cxsock_flush(cli2, 500);
-  c2 := sc_webhook_serve_one(empty_h, sc[..], secret);
+  c2 := sc_webhook_serve_one_ex(empty_h, sc2[..], secret, dpath, rpath);
   _ = cxsock_close(cli2);
-  if c2 != 409 { tool_errln("sched-selftest: expected 409 Conflict"); return 1; }
+  if c2 != 409 { tool_errln("sched-selftest: expected 409 Conflict after daemon restart"); return 1; }
 
   // Case C: tampered signature -> 401 Unauthorized
   for c: "127.0.0.1" { _ = cxsock_host_push(cast(int) c); }
-  cli3 := cxsock_connect(sc[0].port, 1000);
+  cli3 := cxsock_connect(sc2[0].port, 1000);
   if cli3 < 0 { tool_errln("sched-selftest: connect 3 failed"); return 1; }
   req3: [1024] u8;
   n3 := hs_cat(req3[..], 0, "POST /webhook HTTP/1.1\r\nHost: localhost\r\nX-OpenAgents-Delivery: del-002\r\nX-OpenAgents-Signature: sha256=0000000000000000000000000000000000000000000000000000000000000000\r\nContent-Length: ");
@@ -459,10 +720,10 @@ sc_selftest :: () -> int #effects(all) {
   n3 = hs_cat(req3[..], n3, body);
   for i: 0..<n3 { _ = cxsock_write(cli3, cast(int) req3[i]); }
   _ = cxsock_flush(cli3, 500);
-  c3 := sc_webhook_serve_one(empty_h, sc[..], secret);
+  c3 := sc_webhook_serve_one_ex(empty_h, sc2[..], secret, dpath, rpath);
   _ = cxsock_close(cli3);
   if c3 != 401 { tool_errln("sched-selftest: expected 401 Unauthorized"); return 1; }
 
-  hs_outln("sched-selftest: PASS (cron persistence + loopback HMAC webhook 200/409/401)");
+  hs_outln("sched-selftest: PASS (cron + wake catch-up + receipt ledger + persistent HMAC webhook dedupe across restart)");
   return 0;
 }

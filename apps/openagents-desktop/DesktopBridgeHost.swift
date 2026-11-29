@@ -551,6 +551,113 @@ final class DesktopBridgeHost {
                 DispatchQueue.main.async { completion(.success(body)) }
             }
 
+        case "scheduled.list":
+            bgQueue.async { [weak self] in
+                guard let self else { return }
+                let payload = self.buildScheduledTasksList()
+                DispatchQueue.main.async { completion(.success(payload)) }
+            }
+
+        case "scheduled.create":
+            let name = (params["name"] as? String) ?? ""
+            let cron = (params["cron"] as? String) ?? ""
+            let taskFolder = (params["folder"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? folder.path
+            let prompt = (params["prompt"] as? String) ?? ""
+            let model = (params["model"] as? String) ?? ""
+            let enabled = (params["enabled"] as? Bool) ?? true
+            let misfireWindowMin = (params["misfireWindowMin"] as? Int) ?? (params["misfire_window_min"] as? Int) ?? 15
+            let tzOffsetMin = (params["tzOffsetMin"] as? Int) ?? (params["tz_offset_min"] as? Int) ?? (TimeZone.current.secondsFromGMT() / 60)
+            let overlapPolicy = (params["overlapPolicy"] as? String) ?? (params["overlap_policy"] as? String) ?? "skip_if_running"
+            let explicitId = params["id"] as? String
+            guard let created = ScheduledTaskManager.shared.createTask(
+                id: explicitId,
+                name: name,
+                cron: cron,
+                folder: taskFolder,
+                prompt: prompt,
+                model: model,
+                enabled: enabled,
+                misfireWindowMin: misfireWindowMin,
+                tzOffsetMin: tzOffsetMin,
+                overlapPolicy: overlapPolicy
+            ) else {
+                completion(.failure(DesktopBridgeError(message: "Invalid 5-field cron expression or empty prompt.")))
+                return
+            }
+            bgQueue.async { [weak self] in _ = self?.daemonClient.ensureDaemon() }
+            onPushEvent?("scheduled.updated", ["id": created.id])
+            completion(.success(["ok": true, "task": created.toBridgeDict()]))
+
+        case "scheduled.update":
+            let id = (params["id"] as? String) ?? ""
+            guard !id.isEmpty,
+                  let updated = ScheduledTaskManager.shared.updateTask(
+                      id: id,
+                      name: params["name"] as? String,
+                      cron: params["cron"] as? String,
+                      folder: params["folder"] as? String,
+                      prompt: params["prompt"] as? String,
+                      model: params["model"] as? String,
+                      enabled: params["enabled"] as? Bool,
+                      misfireWindowMin: (params["misfireWindowMin"] as? Int) ?? (params["misfire_window_min"] as? Int),
+                      tzOffsetMin: (params["tzOffsetMin"] as? Int) ?? (params["tz_offset_min"] as? Int),
+                      overlapPolicy: (params["overlapPolicy"] as? String) ?? (params["overlap_policy"] as? String)
+                  ) else {
+                completion(.failure(DesktopBridgeError(message: "Scheduled task not found or invalid fields.")))
+                return
+            }
+            onPushEvent?("scheduled.updated", ["id": updated.id])
+            completion(.success(["ok": true, "task": updated.toBridgeDict()]))
+
+        case "scheduled.toggle":
+            let id = (params["id"] as? String) ?? ""
+            let enabled = params["enabled"] as? Bool
+            guard !id.isEmpty, let updated = ScheduledTaskManager.shared.toggleTask(id: id, enabled: enabled) else {
+                completion(.failure(DesktopBridgeError(message: "Scheduled task not found: \(id)")))
+                return
+            }
+            onPushEvent?("scheduled.updated", ["id": updated.id, "enabled": updated.enabled])
+            completion(.success(["ok": true, "task": updated.toBridgeDict()]))
+
+        case "scheduled.delete":
+            let id = (params["id"] as? String) ?? ""
+            guard !id.isEmpty, ScheduledTaskManager.shared.deleteTask(id: id) else {
+                completion(.failure(DesktopBridgeError(message: "Scheduled task not found: \(id)")))
+                return
+            }
+            onPushEvent?("scheduled.updated", ["id": id, "deleted": true])
+            completion(.success(["ok": true, "id": id]))
+
+        case "scheduled.runNow":
+            let id = (params["id"] as? String) ?? ""
+            guard !id.isEmpty, let task = ScheduledTaskManager.shared.loadTasks().first(where: { $0.id == id }) else {
+                completion(.failure(DesktopBridgeError(message: "Scheduled task not found: \(id)")))
+                return
+            }
+            triggerScheduledTaskNow(task, completion: completion)
+
+        case "scheduled.history":
+            let taskId = params["taskId"] as? String ?? params["id"] as? String
+            let limit = (params["limit"] as? Int) ?? 100
+            bgQueue.async {
+                let receipts = ScheduledTaskManager.shared.loadReceipts(taskID: taskId, limit: limit)
+                DispatchQueue.main.async {
+                    completion(.success([
+                        "receipts": receipts.map { $0.toBridgeDict() },
+                        "receiptsPath": ScheduledTaskManager.receiptsURL.path
+                    ]))
+                }
+            }
+
+        case "scheduled.setWebhookSecret":
+            let secret = (params["secret"] as? String) ?? ""
+            ScheduledTaskManager.shared.saveWebhookSecret(secret)
+            onPushEvent?("scheduled.updated", [:])
+            completion(.success([
+                "ok": true,
+                "webhookConfigured": !ScheduledTaskManager.shared.loadWebhookSecret().isEmpty
+            ]))
+
         default:
             completion(.failure(DesktopBridgeError(message: "Unknown DesktopBridge method: \(method)")))
         }
@@ -624,7 +731,8 @@ final class DesktopBridgeHost {
                 "gitWorktreesAndDiff": true,
                 "nativeWindowChrome": true,
                 "nativeUpdater": true,
-                "cloudSync": true
+                "cloudSync": true,
+                "scheduledTasks": true
             ]
         ]
     }
@@ -1249,6 +1357,73 @@ final class DesktopBridgeHost {
         if let option, !option.isEmpty { payload["option"] = option }
         if let why, !why.isEmpty { payload["why"] = why }
         writeJSONLine(run.worker, payload)
+    }
+
+    // MARK: - Daemon-Owned Scheduled Tasks & Run History (#14173)
+
+    private func buildScheduledTasksList() -> [String: Any] {
+        let tasks = ScheduledTaskManager.shared.loadTasks()
+        let receipts = ScheduledTaskManager.shared.loadReceipts(limit: 50)
+        return [
+            "daemonOwned": daemonClient.isDaemonAvailable || daemonClient.ownsRuns,
+            "storePath": ScheduledTaskManager.storeURL.path,
+            "receiptsPath": ScheduledTaskManager.receiptsURL.path,
+            "webhookConfigured": !ScheduledTaskManager.shared.loadWebhookSecret().isEmpty,
+            "webhookDedupCount": ScheduledTaskManager.shared.webhookDedupCount(),
+            "tasks": tasks.map { $0.toBridgeDict() },
+            "recentReceipts": receipts.map { $0.toBridgeDict() }
+        ]
+    }
+
+    private func triggerScheduledTaskNow(
+        _ task: ScheduledTaskRecord,
+        completion: @escaping (Result<Any, Error>) -> Void
+    ) {
+        if daemonClient.isDaemonAvailable {
+            daemonClient.runAutomation(task.id) { [weak self] runId in
+                guard let self else { return }
+                if let runId, !runId.isEmpty {
+                    self.onPushEvent?("scheduled.updated", ["id": task.id, "runId": runId])
+                    self.onPushEvent?("runs.listChanged", [:])
+                    completion(.success(["ok": true, "taskId": task.id, "runId": runId, "daemonOwned": true]))
+                } else {
+                    self.triggerScheduledTaskInDesktop(task, completion: completion)
+                }
+            }
+            return
+        }
+        triggerScheduledTaskInDesktop(task, completion: completion)
+    }
+
+    private func triggerScheduledTaskInDesktop(
+        _ task: ScheduledTaskRecord,
+        completion: @escaping (Result<Any, Error>) -> Void
+    ) {
+        let newId = UUID().uuidString.lowercased()
+        let taskDir = task.folder.isEmpty ? folder.path : task.folder
+        let model = task.model.isEmpty ? "google/gemini-4-neon" : task.model
+        store.keep(id: newId, title: task.name, folder: taskDir, text: "{\"v\":1,\"model\":\"\(model)\",\"turns\":[]}")
+        let nowSec = Int(Date().timeIntervalSince1970)
+        let nowMin = nowSec / 60
+        ScheduledTaskManager.shared.appendReceipt(ScheduledRunReceipt(
+            task_id: task.id,
+            slot_min: nowMin,
+            fired_sec: nowSec,
+            run_id: newId,
+            status: "dispatched",
+            trigger: "manual"
+        ))
+        var tasks = ScheduledTaskManager.shared.loadTasks()
+        if let idx = tasks.firstIndex(where: { $0.id == task.id }) {
+            tasks[idx].last_run_min = nowMin
+            tasks[idx].run_count += 1
+            tasks[idx].last_run_id = newId
+            ScheduledTaskManager.shared.saveTasks(tasks)
+        }
+        onPushEvent?("sessions.updated", ["sessionId": newId])
+        onPushEvent?("scheduled.updated", ["id": task.id, "runId": newId])
+        startTurn(sessionId: newId, task: task.prompt, model: model, effort: "low", gated: false, mode: "auto")
+        completion(.success(["ok": true, "taskId": task.id, "runId": newId, "daemonOwned": false]))
     }
 
     // MARK: - Local Workspace Files & Git Diff (for IDE Inspector Pane)

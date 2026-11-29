@@ -200,6 +200,24 @@ dr_stop_sync :: (d: [] DrHost, id: string) {
   dr_finish(r);
 }
 
+// True while a daemon run is actively executing (still in DR_MAX table and not idle/stopping; #14173).
+dr_is_busy :: (d: [] DrHost, id: string) -> bool {
+  k := dr_find(d, id);
+  return k >= 0 && !d[0].runs[k].idle && !d[0].runs[k].stopping;
+}
+
+// Retire an idle background run (e.g. a completed scheduled/webhook turn) cleanly as "exited" (#14173).
+dr_retire_idle :: (d: [] DrHost, id: string) {
+  k := dr_find(d, id);
+  if k < 0 { return; }
+  r := d[0].runs[k..<k + 1];
+  if !r[0].idle || r[0].stopping || r[0].pending || r[0].ask > 0 { return; }
+  _ = cxproc_close_stdin(r[0].handle);
+  r[0].stopping = true;
+  r[0].reclaimed = true;
+  r[0].stop_at = cxsock_now_ms() + DR_STOP_GRACE_MS;
+}
+
 // ForgetRun: a run that no longer runs loses its files.
 // Phone runs (ID.phone) keep their state and transcript files so ReadSession and follow-ups never vanish.
 dr_forget :: (d: [] DrHost, id: string) -> string {

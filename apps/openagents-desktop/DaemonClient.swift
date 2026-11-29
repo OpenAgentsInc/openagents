@@ -12,6 +12,7 @@ struct DaemonDiscovery: Decodable {
 
 struct DaemonForemanState: Decodable {
     let tier: Int?
+    let workspace: String?
     let prompt: String?
     let updated: Int?
 }
@@ -195,6 +196,17 @@ final class CoderDaemonClient {
     func listRuns() -> [DaemonRun]? {
         guard let view = sendSync(["schema": Self.schema, "method": "ListRuns"]), view.ok == true else { return nil }
         return view.runs ?? []
+    }
+
+    func runAutomation(_ taskID: String, completion: @escaping (String?) -> Void) {
+        let sid = taskID.hasPrefix("sched:") ? taskID : "sched:\(taskID)"
+        sendAsync(["schema": Self.schema, "method": "RunAutomation", "session_id": sid]) { view in
+            guard view?.ok == true, let rid = view?.foreman?.workspace, !rid.isEmpty else {
+                completion(nil)
+                return
+            }
+            completion(rid)
+        }
     }
 
     private func sendAsync(_ payload: [String: Any], completion: @escaping (DaemonView?) -> Void) {

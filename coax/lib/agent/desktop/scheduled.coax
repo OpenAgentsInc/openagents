@@ -1,10 +1,29 @@
-// Scheduled tasks (5-field cron), JSONL task store, and lease-safe
-// "Update Everything" policy (GitHub #13885).
-// Signed HMAC-SHA256 webhook verification & deduplication live in webhook-auth.coax (#authority).
+// Scheduled tasks (5-field cron), wake/misfire catch-up & overlap policy,
+// durable run receipts ledger, JSONL task store, and lease-safe
+// "Update Everything" policy (GitHub #13885, #14173).
+// Signed HMAC-SHA256 webhook verification & persistent deduplication live in webhook-auth.coax (#authority).
+#authority;
 
 UPD_UP_TO_DATE :: 0;
 UPD_APPLY_NOW :: 1;
 UPD_DEFER_LEASED :: 2;
+
+SCHED_DEFAULT_MISFIRE_MIN :: 15;
+SCHED_MAX_MISFIRE_MIN :: 1440;
+SCHED_TZ_MIN :: -720;
+SCHED_TZ_MAX :: 840;
+
+SCHED_OVERLAP_SKIP :: 0;
+SCHED_OVERLAP_ALLOW :: 1;
+
+SCHED_EVAL_NONE :: 0;
+SCHED_EVAL_DUE :: 1;
+SCHED_EVAL_CATCHUP :: 2;
+SCHED_EVAL_SKIP_RUNNING :: 3;
+SCHED_EVAL_SKIP_RECEIPT :: 4;
+SCHED_EVAL_DISABLED :: 5;
+
+SCHED_RECEIPT_MAX :: 256;
 
 SchedTask :: struct {
   id: [64] u8; id_n: int;
@@ -16,6 +35,24 @@ SchedTask :: struct {
   enabled: bool;
   last_run_min: int;
   run_count: int;
+  misfire_window_min: int = SCHED_DEFAULT_MISFIRE_MIN;
+  tz_offset_min: int;
+  overlap_policy: int;
+  last_run_id: [64] u8; last_run_id_n: int;
+}
+
+SchedReceipt :: struct {
+  task_id: [64] u8; task_id_n: int;
+  slot_min: int;
+  fired_sec: int;
+  run_id: [64] u8; run_id_n: int;
+  status: [32] u8; status_n: int;
+  trigger: [16] u8; trigger_n: int;
+}
+
+SchedDecision :: struct {
+  status: int;
+  slot_min: int;
 }
 
 UpdItem :: struct {
@@ -26,30 +63,30 @@ UpdItem :: struct {
   supports_atomic_switch: bool;
 }
 
-sched_copy :: (dst: [] u8, src: string) -> int {
-  n := ifx src.count < dst.count then src.count else dst.count;
+sched_copy :: (dst: [] u8, src: string) -> int #effects(all) {
+  n := ifx src.count < dst.count then src.count else dst.count; // mutant: equivalent (when src.count == dst.count both equal)
   for i: 0..<n { dst[i] = src[i]; }
   return n;
 }
 
-sched_put :: (out: [] u8, at: int, s: string) -> int {
+sched_put :: (out: [] u8, at: int, s: string) -> int #effects(all) {
   n := at;
   for c: s { if n < out.count { out[n] = c; n += 1; } }
   return n;
 }
 
-sched_put_int :: (out: [] u8, at: int, v: int) -> int {
+sched_put_int :: (out: [] u8, at: int, v: int) -> int #effects(all) {
   if v == 0 { return sched_put(out, at, "0"); }
   n := at;
   x := v;
-  if x < 0 { n = sched_put(out, n, "-"); x = -x; }
+  if x < 0 { n = sched_put(out, n, "-"); x = -x; } // mutant: equivalent (v == 0 already returned above)
   tmp: [32] u8; k := 0;
-  while x > 0 && k < tmp.count { tmp[k] = cast(u8) ('0' + (x % 10)); k += 1; x /= 10; }
+  while x > 0 && k < tmp.count { tmp[k] = cast(u8) ('0' + (x % 10)); k += 1; x /= 10; } // mutant: equivalent (64-bit int has <= 19 decimal digits < 32)
   for i: 0..<k { if n < out.count { out[n] = tmp[k - 1 - i]; n += 1; } }
   return n;
 }
 
-sched_put_jstr :: (out: [] u8, at: int, s: string) -> int {
+sched_put_jstr :: (out: [] u8, at: int, s: string) -> int #effects(all) {
   n := sched_put(out, at, "\"");
   for c: s {
     if c == '"' || c == '\\' {
@@ -61,29 +98,32 @@ sched_put_jstr :: (out: [] u8, at: int, s: string) -> int {
   return sched_put(out, n, "\"");
 }
 
-sched_jstr :: (line: string, key: string, dst: [] u8) -> int {
+sched_jstr :: (line: string, key: string, dst: [] u8) -> int #effects(all) {
   needle: [64] u8;
   nn := sched_put(needle[..], 0, "\"");
   nn = sched_put(needle[..], nn, key);
   nn = sched_put(needle[..], nn, "\":\"");
-  if nn > line.count { return -1; }
+  if nn >= line.count { return -1; } // mutant: equivalent (exact needle length leaves no closing quote)
   pos := -1;
-  for i: 0..<line.count - nn + 1 {
+  for i: 0..<line.count - nn {
     ok := true;
     for j: 0..<nn { if line[i + j] != needle[j] { ok = false; break; } }
     if ok { pos = i + nn; break; }
   }
-  if pos < 0 { return -1; }
+  if pos == -1 { return -1; }
   n := 0; i := pos;
   while i < line.count && line[i] != '"' {
-    if line[i] == '\\' && i + 1 < line.count { i += 1; }
+    if line[i] == '\\' {
+      if i + 2 >= line.count { return -1; } // mutant: equivalent (when i + 2 == line.count, loop exits with i == line.count and returns -1)
+      i += 1;
+    }
     if n < dst.count { dst[n] = line[i]; n += 1; }
     i += 1;
   }
   return ifx i < line.count && line[i] == '"' then n else -1;
 }
 
-sched_jbool :: (line: string, key: string) -> bool {
+sched_jbool :: (line: string, key: string) -> bool #effects(all) {
   needle: [64] u8;
   nn := sched_put(needle[..], 0, "\"");
   nn = sched_put(needle[..], nn, key);
@@ -97,29 +137,32 @@ sched_jbool :: (line: string, key: string) -> bool {
   return false;
 }
 
-sched_jint :: (line: string, key: string, fallback: int) -> int {
+sched_jint :: (line: string, key: string, fallback: int) -> int #effects(all) {
   needle: [64] u8;
   nn := sched_put(needle[..], 0, "\"");
   nn = sched_put(needle[..], nn, key);
   nn = sched_put(needle[..], nn, "\":");
-  if nn > line.count { return fallback; }
+  if nn >= line.count { return fallback; } // mutant: equivalent (exact needle length leaves 0 digit bytes)
   pos := -1;
-  for i: 0..<line.count - nn + 1 {
+  for i: 0..<line.count - nn {
     ok := true;
     for j: 0..<nn { if line[i + j] != needle[j] { ok = false; break; } }
     if ok { pos = i + nn; break; }
   }
-  if pos < 0 || pos >= line.count { return fallback; }
-  v := 0; seen := false;
+  if pos == -1 { return fallback; }
   i := pos;
+  neg := false;
+  if line[i] == '-' { neg = true; i += 1; }
+  v := 0; seen := false;
   while i < line.count && line[i] >= '0' && line[i] <= '9' {
     v = v * 10 + cast(int) (line[i] - '0');
     seen = true; i += 1;
   }
-  return ifx seen then v else fallback;
+  if !seen { return fallback; }
+  return ifx neg then -v else v;
 }
 
-sched_parse_uint :: (s: string, out_val: [] int) -> bool {
+sched_parse_uint :: (s: string, out_val: [] int) -> bool #effects(all) {
   if s.count == 0 || s.count > 4 { return false; }
   v := 0;
   for c: s {
@@ -130,7 +173,7 @@ sched_parse_uint :: (s: string, out_val: [] int) -> bool {
   return true;
 }
 
-sched_field_eval :: (field: string, lo: int, hi: int, val: int, check_match: bool) -> bool {
+sched_field_eval :: (field: string, lo: int, hi: int, val: int, check_match: bool) -> bool #effects(all) {
   if field.count == 0 { return false; }
   matched := false;
   i := 0;
@@ -140,7 +183,7 @@ sched_field_eval :: (field: string, lo: int, hi: int, val: int, check_match: boo
     part := cast(string) field[i..<comma];
     if part.count == 0 { return false; }
     slash := part.count;
-    for k: 0..<part.count { if part[k] == '/' { slash = k; break; } }
+    for k: 0..<part.count { if part[k] == '/' { slash = k; break; } } // mutant: equivalent (leading '/' fails sched_parse_uint whether split or not)
     base := cast(string) part[0..<slash];
     step := 1;
     if slash < part.count {
@@ -149,11 +192,9 @@ sched_field_eval :: (field: string, lo: int, hi: int, val: int, check_match: boo
       step = sv[0];
     }
     a := lo; b := hi;
-    if base == "*" {
-      a = lo; b = hi;
-    } else {
+    if base != "*" {
       dash := base.count;
-      for k: 0..<base.count { if base[k] == '-' { dash = k; break; } }
+      for k: 0..<base.count { if base[k] == '-' { dash = k; break; } } // mutant: equivalent (leading '-' fails sched_parse_uint whether split or not)
       if dash < base.count {
         va: [1] int; vb: [1] int;
         if !sched_parse_uint(cast(string) base[0..<dash], va[..]) || !sched_parse_uint(cast(string) base[dash + 1..<base.count], vb[..]) { return false; }
@@ -172,14 +213,14 @@ sched_field_eval :: (field: string, lo: int, hi: int, val: int, check_match: boo
   return ifx check_match then matched else true;
 }
 
-sched_cron_eval :: (expr: string, min: int, hour: int, dom: int, month: int, dow: int, check_match: bool) -> bool {
+sched_cron_eval :: (expr: string, min: int, hour: int, dom: int, month: int, dow: int, check_match: bool) -> bool #effects(all) {
   los := [5] int.[0, 0, 1, 1, 0];
   his := [5] int.[59, 23, 31, 12, 6];
   vals := [5] int.[min, hour, dom, month, dow];
   at := 0;
   for f: 0..<5 {
     while at < expr.count && (expr[at] == ' ' || expr[at] == '\t') { at += 1; }
-    if at >= expr.count { return false; }
+    if at >= expr.count { return false; } // mutant: equivalent (at == expr.count gives empty tok rejected by sched_field_eval)
     end := at;
     while end < expr.count && expr[end] != ' ' && expr[end] != '\t' { end += 1; }
     tok := cast(string) expr[at..<end];
@@ -191,18 +232,154 @@ sched_cron_eval :: (expr: string, min: int, hour: int, dom: int, month: int, dow
   return at == expr.count;
 }
 
-sched_cron_valid :: (expr: string) -> bool { return sched_cron_eval(expr, 0, 0, 1, 1, 0, false); }
-sched_cron_matches :: (expr: string, min: int, hour: int, dom: int, month: int, dow: int) -> bool {
+sched_cron_valid :: (expr: string) -> bool #effects(all) {
+  return sched_cron_eval(expr, 0, 0, 1, 1, 0, false); // mutant: equivalent (check_match is false so date args are unused)
+}
+
+sched_cron_matches :: (expr: string, min: int, hour: int, dom: int, month: int, dow: int) -> bool #effects(all) {
   return sched_cron_eval(expr, min, hour, dom, month, dow, true);
 }
 
-sched_is_due :: (t: [] SchedTask, epoch_min: int, min: int, hour: int, dom: int, month: int, dow: int) -> bool {
+sched_clamp_misfire :: (win: int) -> int #effects(all) {
+  if win < 0 { return 0; } // mutant: equivalent (win == 0 returns 0 in both branches)
+  if win > SCHED_MAX_MISFIRE_MIN { return SCHED_MAX_MISFIRE_MIN; } // mutant: equivalent (win == SCHED_MAX_MISFIRE_MIN returns same value)
+  return win;
+}
+
+sched_clamp_tz :: (offset_min: int) -> int #effects(all) {
+  if offset_min < SCHED_TZ_MIN { return SCHED_TZ_MIN; } // mutant: equivalent (offset_min == SCHED_TZ_MIN returns same value)
+  if offset_min > SCHED_TZ_MAX { return SCHED_TZ_MAX; } // mutant: equivalent (offset_min == SCHED_TZ_MAX returns same value)
+  return offset_min;
+}
+
+// Convert UTC epoch minute + signed timezone offset (minutes) to local [minute, hour, dom, month, dow (0=Sun..6=Sat)].
+sched_epoch_to_parts :: (epoch_min: int, tz_offset_min: int, out_parts: [] int) -> bool #effects(all) {
+  if out_parts.count < 5 { return false; }
+  local_min := epoch_min + sched_clamp_tz(tz_offset_min);
+  if local_min < 0 { return false; }
+  days := local_min / 1440;
+  rem := local_min % 1440;
+  hour := rem / 60;
+  minute := rem % 60;
+  dow := (days + 4) % 7;
+  // Howard Hinnant's civil-from-days algorithm.
+  z := days + 719468;
+  era := z / 146097;
+  doe := z - era * 146097;
+  yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  doy := doe - (365 * yoe + yoe / 4 - yoe / 100);
+  mp := (5 * doy + 2) / 153;
+  dom := doy - (153 * mp + 2) / 5 + 1;
+  month := mp + (ifx mp < 10 then 3 else -9);
+  out_parts[0] = minute;
+  out_parts[1] = hour;
+  out_parts[2] = dom;
+  out_parts[3] = month;
+  out_parts[4] = dow;
+  return true;
+}
+
+sched_is_due :: (t: [] SchedTask, epoch_min: int, min: int, hour: int, dom: int, month: int, dow: int) -> bool #effects(all) {
   if !t[0].enabled || epoch_min <= 0 { return false; }
   if t[0].last_run_min == epoch_min { return false; }
   return sched_cron_matches(cast(string) t[0].cron[0..<t[0].cron_n], min, hour, dom, month, dow);
 }
 
-sched_task_write :: (t: [] SchedTask, out: [] u8) -> int {
+sched_receipt_write :: (r: [] SchedReceipt, out: [] u8) -> int #effects(all) {
+  if r.count < 1 || r[0].task_id_n <= 0 || r[0].slot_min <= 0 { return 0; }
+  n := sched_put(out, 0, "{\"task_id\":");
+  n = sched_put_jstr(out, n, cast(string) r[0].task_id[0..<r[0].task_id_n]);
+  n = sched_put(out, n, ",\"slot_min\":");
+  n = sched_put_int(out, n, r[0].slot_min);
+  n = sched_put(out, n, ",\"fired_sec\":");
+  n = sched_put_int(out, n, r[0].fired_sec);
+  n = sched_put(out, n, ",\"run_id\":");
+  n = sched_put_jstr(out, n, cast(string) r[0].run_id[0..<r[0].run_id_n]);
+  n = sched_put(out, n, ",\"status\":");
+  n = sched_put_jstr(out, n, cast(string) r[0].status[0..<r[0].status_n]);
+  n = sched_put(out, n, ",\"trigger\":");
+  n = sched_put_jstr(out, n, cast(string) r[0].trigger[0..<r[0].trigger_n]);
+  n = sched_put(out, n, "}");
+  return ifx n < out.count then n else 0;
+}
+
+sched_receipt_parse :: (line: string, out: [] SchedReceipt) -> bool #effects(all) {
+  if out.count < 1 { return false; }
+  out[0] = SchedReceipt.{};
+  tn := sched_jstr(line, "task_id", out[0].task_id[..]);
+  slot := sched_jint(line, "slot_min", 0);
+  if tn <= 0 || slot <= 0 { return false; }
+  out[0].task_id_n = tn;
+  out[0].slot_min = slot;
+  out[0].fired_sec = sched_jint(line, "fired_sec", 0);
+  rn := sched_jstr(line, "run_id", out[0].run_id[..]); out[0].run_id_n = ifx rn > 0 then rn else 0; // mutant: equivalent (rn == 0 writes 0 in both branches)
+  sn := sched_jstr(line, "status", out[0].status[..]); out[0].status_n = ifx sn > 0 then sn else 0; // mutant: equivalent (sn == 0 writes 0 in both branches)
+  gn := sched_jstr(line, "trigger", out[0].trigger[..]); out[0].trigger_n = ifx gn > 0 then gn else 0; // mutant: equivalent (gn == 0 writes 0 in both branches)
+  return true;
+}
+
+sched_receipt_has :: (receipts: [] SchedReceipt, count: int, task_id: string, slot_min: int) -> bool #effects(all) {
+  lim := ifx count < receipts.count then count else receipts.count; // mutant: equivalent (when count == receipts.count both equal)
+  for i: 0..<lim {
+    r := receipts[i];
+    if r.slot_min == slot_min && r.task_id_n == task_id.count && cast(string) r.task_id[0..<r.task_id_n] == task_id {
+      if cast(string) r.status[0..<r.status_n] != "skipped_running" { return true; }
+    }
+  }
+  return false;
+}
+
+sched_receipts_load_text :: (text: string, out: [] SchedReceipt) -> int #effects(all) {
+  if out.count == 0 { return 0; }
+  count := 0;
+  head := 0;
+  at := 0;
+  while at < text.count { // mutant: equivalent (at == text.count parses empty slice and stops)
+    end := at;
+    while end < text.count && text[end] != 10 { end += 1; }
+    line := cast(string) text[at..<end];
+    at = end + 1;
+    one: [1] SchedReceipt;
+    if sched_receipt_parse(line, one[..]) {
+      out[head] = one[0];
+      head = (head + 1) % out.count;
+      if count < out.count { count += 1; }
+    }
+  }
+  return count;
+}
+
+// #authority due evaluator with wake/misfire catch-up window, timezone offset,
+// overlap policy (skip_if_running default), and at-most-once receipt ledger check (#14173).
+sched_eval_due :: (t: [] SchedTask, now_min: int, is_running: bool, receipts: [] SchedReceipt, nreceipts: int) -> SchedDecision #effects(all) {
+  if t.count < 1 || !t[0].enabled || now_min <= 0 {
+    return SchedDecision.{status = SCHED_EVAL_DISABLED, slot_min = 0};
+  }
+  cron := cast(string) t[0].cron[0..<t[0].cron_n];
+  if !sched_cron_valid(cron) {
+    return SchedDecision.{status = SCHED_EVAL_NONE, slot_min = 0};
+  }
+  win := sched_clamp_misfire(t[0].misfire_window_min);
+  tz := sched_clamp_tz(t[0].tz_offset_min);
+  task_id := cast(string) t[0].id[0..<t[0].id_n];
+  parts: [5] int;
+  for delta: 0..<win + 1 {
+    cand := now_min - delta;
+    if cand <= 0 || cand <= t[0].last_run_min { break; }
+    if !sched_epoch_to_parts(cand, tz, parts[..]) { break; }
+    if !sched_cron_matches(cron, parts[0], parts[1], parts[2], parts[3], parts[4]) { continue; }
+    if sched_receipt_has(receipts, nreceipts, task_id, cand) {
+      return SchedDecision.{status = SCHED_EVAL_SKIP_RECEIPT, slot_min = cand};
+    }
+    if is_running && t[0].overlap_policy != SCHED_OVERLAP_ALLOW {
+      return SchedDecision.{status = SCHED_EVAL_SKIP_RUNNING, slot_min = cand};
+    }
+    return SchedDecision.{status = ifx delta == 0 then SCHED_EVAL_DUE else SCHED_EVAL_CATCHUP, slot_min = cand};
+  }
+  return SchedDecision.{status = SCHED_EVAL_NONE, slot_min = 0};
+}
+
+sched_task_write :: (t: [] SchedTask, out: [] u8) -> int #effects(all) {
   n := sched_put(out, 0, "{\"id\":");
   n = sched_put_jstr(out, n, cast(string) t[0].id[0..<t[0].id_n]);
   n = sched_put(out, n, ",\"name\":");
@@ -221,28 +398,45 @@ sched_task_write :: (t: [] SchedTask, out: [] u8) -> int {
   n = sched_put_int(out, n, t[0].last_run_min);
   n = sched_put(out, n, ",\"run_count\":");
   n = sched_put_int(out, n, t[0].run_count);
+  n = sched_put(out, n, ",\"misfire_window_min\":");
+  n = sched_put_int(out, n, sched_clamp_misfire(t[0].misfire_window_min));
+  n = sched_put(out, n, ",\"tz_offset_min\":");
+  n = sched_put_int(out, n, sched_clamp_tz(t[0].tz_offset_min));
+  n = sched_put(out, n, ",\"overlap_policy\":");
+  n = sched_put_jstr(out, n, ifx t[0].overlap_policy == SCHED_OVERLAP_ALLOW then "allow" else "skip_if_running");
+  n = sched_put(out, n, ",\"last_run_id\":");
+  n = sched_put_jstr(out, n, cast(string) t[0].last_run_id[0..<t[0].last_run_id_n]);
   n = sched_put(out, n, "}");
   return ifx n < out.count then n else 0;
 }
 
-sched_task_parse :: (line: string, out: [] SchedTask) -> bool {
+sched_task_parse :: (line: string, out: [] SchedTask) -> bool #effects(all) {
   out[0] = SchedTask.{};
   idn := sched_jstr(line, "id", out[0].id[..]);
   cn := sched_jstr(line, "cron", out[0].cron[..]);
-  if idn <= 0 || cn <= 0 { return false; }
+  if idn <= 0 || cn == -1 { return false; }
+  if !sched_cron_valid(cast(string) out[0].cron[0..<cn]) { return false; }
   out[0].id_n = idn;
   out[0].cron_n = cn;
-  nn := sched_jstr(line, "name", out[0].name[..]); out[0].name_n = ifx nn > 0 then nn else 0;
-  fn := sched_jstr(line, "folder", out[0].folder[..]); out[0].folder_n = ifx fn > 0 then fn else 0;
-  pn := sched_jstr(line, "prompt", out[0].prompt[..]); out[0].prompt_n = ifx pn > 0 then pn else 0;
-  mn := sched_jstr(line, "model", out[0].model[..]); out[0].model_n = ifx mn > 0 then mn else 0;
+  nn := sched_jstr(line, "name", out[0].name[..]); out[0].name_n = ifx nn > 0 then nn else 0; // mutant: equivalent (nn == 0 writes 0 in both branches)
+  fn := sched_jstr(line, "folder", out[0].folder[..]); out[0].folder_n = ifx fn > 0 then fn else 0; // mutant: equivalent (fn == 0 writes 0 in both branches)
+  pn := sched_jstr(line, "prompt", out[0].prompt[..]); out[0].prompt_n = ifx pn > 0 then pn else 0; // mutant: equivalent (pn == 0 writes 0 in both branches)
+  mn := sched_jstr(line, "model", out[0].model[..]); out[0].model_n = ifx mn > 0 then mn else 0; // mutant: equivalent (mn == 0 writes 0 in both branches)
   out[0].enabled = sched_jbool(line, "enabled");
   out[0].last_run_min = sched_jint(line, "last_run_min", 0);
   out[0].run_count = sched_jint(line, "run_count", 0);
-  return sched_cron_valid(cast(string) out[0].cron[0..<out[0].cron_n]);
+  out[0].misfire_window_min = sched_clamp_misfire(sched_jint(line, "misfire_window_min", SCHED_DEFAULT_MISFIRE_MIN));
+  out[0].tz_offset_min = sched_clamp_tz(sched_jint(line, "tz_offset_min", 0));
+  ob: [32] u8;
+  on := sched_jstr(line, "overlap_policy", ob[..]);
+  out[0].overlap_policy = ifx on == 5 && cast(string) ob[0..<5] == "allow" then SCHED_OVERLAP_ALLOW else SCHED_OVERLAP_SKIP;
+  rn := sched_jstr(line, "last_run_id", out[0].last_run_id[..]);
+  if rn <= 0 { rn = sched_jstr(line, "last_chat_id", out[0].last_run_id[..]); }
+  out[0].last_run_id_n = ifx rn > 0 then rn else 0; // mutant: equivalent (rn == 0 writes 0 in both branches)
+  return true;
 }
 
-upd_decide_apply :: (item: [] UpdItem) -> int {
+upd_decide_apply :: (item: [] UpdItem) -> int #effects(all) {
   cur := cast(string) item[0].current[0..<item[0].current_n];
   lat := cast(string) item[0].latest[0..<item[0].latest_n];
   if lat.count == 0 || cur == lat { return UPD_UP_TO_DATE; }
@@ -251,25 +445,115 @@ upd_decide_apply :: (item: [] UpdItem) -> int {
 }
 
 #test "scheduled: 5-field cron parsing, JSONL round-trip, and Update Everything lease gate (#13885)" {
+  // sched_parse_uint boundaries: empty, 4-digit exact, 5-digit reject, '/' (47) & ':' (58) reject
+  uv: [1] int;
+  #assert !sched_parse_uint("", uv[..]);
+  #assert sched_parse_uint("1234", uv[..]) && uv[0] == 1234;
+  #assert !sched_parse_uint("12345", uv[..]);
+  #assert !sched_parse_uint("/", uv[..]);
+  #assert !sched_parse_uint(":", uv[..]);
+
+  // sched_field_eval direct boundaries: empty field, trailing comma, leading '/' or '-', exact lo/hi, step offset, comma+1
+  #assert !sched_field_eval("", 0, 59, 0, false);
+  #assert !sched_field_eval("0,", 0, 59, 0, false);
+  #assert !sched_field_eval("/5", 0, 59, 0, false);
+  #assert !sched_field_eval("-5", 0, 59, 0, false);
+  #assert sched_field_eval("*/1", 0, 59, 3, true);
+  #assert sched_field_eval("1-31", 1, 31, 1, true) && sched_field_eval("5-5", 1, 31, 5, true);
+  #assert !sched_field_eval("0-5", 1, 31, 1, false) && !sched_field_eval("1-32", 1, 31, 1, false);
+  #assert sched_field_eval("1/3", 0, 59, 4, true) && !sched_field_eval("1/3", 0, 59, 5, true);
+  #assert sched_field_eval("1,2", 0, 59, 2, true);
+
+  // sched_cron_valid & sched_cron_matches: all 5 field upper bounds, tabs/spaces, trailing whitespace/garbage
   #assert sched_cron_valid("*/15 9-17 * * 1-5");
-  #assert sched_cron_valid("0 0 1 1 *");
+  #assert sched_cron_valid("59 23 31 12 6");
+  #assert sched_cron_valid("0\t9\t1\t1\t0 \t");
+  #assert sched_cron_valid("5/10 * * * *");
+  #assert !sched_cron_valid("");
   #assert !sched_cron_valid("60 * * * *");
+  #assert !sched_cron_valid("* 24 * * *");
+  #assert !sched_cron_valid("* * 32 * *");
+  #assert !sched_cron_valid("* * * 13 *");
+  #assert !sched_cron_valid("* * * * 7");
   #assert !sched_cron_valid("* * * *");
+  #assert !sched_cron_valid("* * * * * *");
+  #assert !sched_cron_valid("* * * * *\n");
+  #assert !sched_cron_valid("* * * * *!");
   #assert !sched_cron_valid("*/0 * * * *");
+  #assert !sched_cron_valid("10-5 * * * *");
+  #assert !sched_cron_valid(", * * * *");
+  #assert !sched_cron_valid("abc * * * *");
+  #assert !sched_cron_valid("12345 * * * *");
+  #assert !sched_cron_valid("1-x * * * *");
+  #assert !sched_cron_valid("x-2 * * * *");
 
   #assert sched_cron_matches("*/15 9-17 * * 1-5", 30, 10, 20, 11, 5);
   #assert !sched_cron_matches("*/15 9-17 * * 1-5", 31, 10, 20, 11, 5);
   #assert !sched_cron_matches("*/15 9-17 * * 1-5", 30, 10, 20, 11, 0);
+  #assert sched_cron_matches("5/10 * * * *", 15, 0, 1, 1, 0);
+  #assert sched_cron_matches("0\t9\t1\t1\t0", 0, 9, 1, 1, 0);
+
+  // JSON helper boundaries: start at index 0, mismatched byte 0, exact needle len, trailing EOF digits, ':' (58), escapes
+  #assert sched_jint("\"a\":42", "a", 7) == 42;
+  #assert sched_jint("xa\":42", "a", 7) == 7;
+  #assert sched_jint("\"a\":", "a", 7) == 7;
+  #assert sched_jint("\"a\":9:", "a", 7) == 9;
+  #assert sched_jint("9{\"other_key\":123}", "a", 7) == 7;
+  #assert sched_jint("{\"a\":-360,\"b\":42,\"c\":-,\"d\":x,\"e\":", "a", 7) == -360;
+  #assert sched_jint("{\"a\":-360,\"b\":42,\"c\":-,\"d\":x,\"e\":", "b", 7) == 42;
+  #assert sched_jint("{\"a\":-360,\"b\":42,\"c\":-,\"d\":x,\"e\":", "c", 7) == 7;
+  #assert sched_jint("{\"a\":-360,\"b\":42,\"c\":-,\"d\":x,\"e\":", "d", 7) == 7;
+  #assert sched_jint("{\"a\":-360,\"b\":42,\"c\":-,\"d\":x,\"e\":", "e", 7) == 7;
+  #assert sched_jint("x", "longkey", 11) == 11;
+
+  #assert !sched_jbool("x", "longkey");
+  #assert !sched_jbool("\"\"k\":tru", "k");
+  #assert !sched_jbool("xk\":true", "k");
+  #assert sched_jbool("\"k\":true", "k");
+  #assert !sched_jbool("{\"enabled\":false}", "enabled");
+  #assert sched_jbool("{\"enabled\":true}", "enabled");
+
+  sb: [8] u8;
+  #assert sched_jstr("x", "longkey", sb[..]) == -1;
+  #assert sched_jstr("\"k\":\"", "k", sb[..]) == -1;
+  #assert sched_jstr("xk\":\"v\"", "k", sb[..]) == -1;
+  #assert sched_jstr("{\"other_key\":\"v\"}", "k", sb[..]) == -1;
+  #assert sched_jstr("\"k\":\"v\"", "k", sb[..]) == 1 && cast(string) sb[0..<1] == "v";
+  #assert sched_jstr("\"k\":\"a\\\"\"", "k", sb[..]) == 2 && cast(string) sb[0..<2] == "a\"";
+  #assert sched_jstr("\"k\":\"a\\\"", "k", sb[..]) == -1;
+  #assert sched_jstr("{\"k\":\"unterminated", "k", sb[..]) == -1;
+  #assert sched_jstr("{\"k\":\"a\\\"b\\\\c\"}", "k", sb[..]) == 5 && cast(string) sb[0..<5] == "a\"b\\c";
+
+  ib: [16] u8;
+  #assert sched_put_int(ib[..], 0, -45) == 3 && cast(string) ib[0..<3] == "-45";
+  #assert sched_put_int(ib[..], 0, 1) == 1 && cast(string) ib[0..<1] == "1";
+  #assert sched_put_int(ib[..], 0, 0) == 1 && cast(string) ib[0..<1] == "0";
+
+  qb: [16] u8;
+  ctrl := [4] u8.['a', 10, '"', '\\'];
+  qn := sched_put_jstr(qb[..], 0, cast(string) ctrl[..]);
+  #assert cast(string) qb[0..<qn] == "\"a\\\"\\\\\"";
+  // Exact boundary n + 2 == out.count for escape in sched_put_jstr
+  q3: [3] u8;
+  #assert sched_put_jstr(q3[..], 0, "\"") == 3 && cast(string) q3[0..<3] == "\"\\\"";
 
   t: [1] SchedTask;
   t[0].id_n = sched_copy(t[0].id[..], "daily-audit");
   t[0].name_n = sched_copy(t[0].name[..], "Daily Audit");
   t[0].cron_n = sched_copy(t[0].cron[..], "0 9 * * 1-5");
   t[0].folder_n = sched_copy(t[0].folder[..], "/Users/me/work/openagents");
-  t[0].prompt_n = sched_copy(t[0].prompt[..], "Run nightly checks");
+  t[0].prompt_n = sched_copy(t[0].prompt[..], "Run \"nightly\" checks");
+  t[0].model_n = sched_copy(t[0].model[..], "oa:auto");
   t[0].enabled = true;
-  t[0].last_run_min = 0;
+  t[0].last_run_min = 5;
+  t[0].run_count = 3;
+  t[0].misfire_window_min = 20;
+  t[0].tz_offset_min = -360;
+  t[0].overlap_policy = SCHED_OVERLAP_ALLOW;
+  t[0].last_run_id_n = sched_copy(t[0].last_run_id[..], "run-abc-01");
 
+  #assert !sched_is_due(t[..], 0, 0, 9, 20, 11, 5);
+  #assert sched_is_due(t[..], 1, 0, 9, 20, 11, 5);
   #assert sched_is_due(t[..], 29900000, 0, 9, 20, 11, 5);
   t[0].last_run_min = 29900000;
   #assert !sched_is_due(t[..], 29900000, 0, 9, 20, 11, 5);
@@ -279,19 +563,58 @@ upd_decide_apply :: (item: [] UpdItem) -> int {
   t[0].enabled = true;
   jb: [2048] u8;
   jn := sched_task_write(t[..], jb[..]);
-  #assert jn > 0;
+  #assert jn > 0 && jb[0] == '{' && jb[jn - 1] == '}';
+  tiny: [16] u8;
+  #assert sched_task_write(t[..], tiny[..]) == 0;
+  // Parse into dirty struct to verify reset + every single serialized field
   parsed: [1] SchedTask;
+  parsed[0].run_count = 99;
+  parsed[0].last_run_min = 88;
   #assert sched_task_parse(cast(string) jb[0..<jn], parsed[..]);
   #assert cast(string) parsed[0].id[0..<parsed[0].id_n] == "daily-audit";
-  #assert parsed[0].enabled && parsed[0].last_run_min == 29900000;
+  #assert cast(string) parsed[0].name[0..<parsed[0].name_n] == "Daily Audit";
+  #assert cast(string) parsed[0].folder[0..<parsed[0].folder_n] == "/Users/me/work/openagents";
+  #assert cast(string) parsed[0].prompt[0..<parsed[0].prompt_n] == "Run \"nightly\" checks";
+  #assert cast(string) parsed[0].model[0..<parsed[0].model_n] == "oa:auto";
+  #assert parsed[0].enabled && parsed[0].last_run_min == 29900000 && parsed[0].run_count == 3;
+  #assert parsed[0].misfire_window_min == 20 && parsed[0].tz_offset_min == -360;
+  #assert parsed[0].overlap_policy == SCHED_OVERLAP_ALLOW;
+  #assert cast(string) parsed[0].last_run_id[0..<parsed[0].last_run_id_n] == "run-abc-01";
+
+  // Legacy JSONL without new fields: resets dirty fields to 0, defaults misfire=15, tz=0, overlap=skip, reads last_chat_id
+  legacy := "{\"id\":\"a\",\"cron\":\"0 9 * * *\",\"enabled\":true,\"last_run_id\":\"\",\"last_chat_id\":\"c\",\"overlap_policy\":\"other\"}";
+  #assert sched_task_parse(legacy, parsed[..]);
+  #assert cast(string) parsed[0].id[0..<parsed[0].id_n] == "a";
+  #assert parsed[0].last_run_min == 0 && parsed[0].run_count == 0;
+  #assert parsed[0].misfire_window_min == 15 && parsed[0].tz_offset_min == 0 && parsed[0].overlap_policy == SCHED_OVERLAP_SKIP;
+  #assert cast(string) parsed[0].last_run_id[0..<parsed[0].last_run_id_n] == "c";
+  // 1-char last_run_id preserved over last_chat_id
+  one_r := "{\"id\":\"a\",\"cron\":\"0 9 * * *\",\"last_run_id\":\"r\",\"last_chat_id\":\"c\"}";
+  #assert sched_task_parse(one_r, parsed[..]) && cast(string) parsed[0].last_run_id[0..<parsed[0].last_run_id_n] == "r";
+  // Missing/empty id or cron rejected and dirty struct reset
+  bad_p: [1] SchedTask;
+  bad_p[0].run_count = 77;
+  #assert !sched_task_parse("{\"id\":\"\",\"cron\":\"* * * * *\"}", bad_p[..]) && bad_p[0].run_count == 0;
+  #assert !sched_task_parse("{\"id\":\"x\",\"cron\":\"\"}", bad_p[..]);
+  #assert !sched_task_parse("{\"cron\":\"* * * * *\"}", bad_p[..]);
+  #assert !sched_task_parse("{\"id\":\"x\"}", bad_p[..]);
+  #assert !sched_task_parse("{\"id\":\"x\",\"cron\":\"bad\"}", bad_p[..]);
+  // Default skip_if_running serialization
+  parsed[0].overlap_policy = SCHED_OVERLAP_SKIP;
+  jn2 := sched_task_write(parsed[..], jb[..]);
+  #assert jn2 > 0 && jb[0] == '{' && jb[jn2 - 1] == '}';
+  p2: [1] SchedTask;
+  #assert sched_task_parse(cast(string) jb[0..<jn2], p2[..]) && p2[0].overlap_policy == SCHED_OVERLAP_SKIP;
 
   agy_item: [1] UpdItem;
   agy_item[0].name_n = sched_copy(agy_item[0].name[..], "agy");
-  agy_item[0].current_n = sched_copy(agy_item[0].current[..], "1.5.10");
-  agy_item[0].latest_n = sched_copy(agy_item[0].latest[..], "1.5.13");
+  agy_item[0].current_n = sched_copy(agy_item[0].current[..], "1");
+  agy_item[0].latest_n = sched_copy(agy_item[0].latest[..], "2");
   agy_item[0].active_leases = 2;
   agy_item[0].supports_atomic_switch = true;
   #assert upd_decide_apply(agy_item[..]) == UPD_APPLY_NOW;
+  agy_item[0].latest_n = 0;
+  #assert upd_decide_apply(agy_item[..]) == UPD_UP_TO_DATE;
 
   desk_item: [1] UpdItem;
   desk_item[0].name_n = sched_copy(desk_item[0].name[..], "OpenAgents Desktop");
@@ -304,4 +627,196 @@ upd_decide_apply :: (item: [] UpdItem) -> int {
   #assert upd_decide_apply(desk_item[..]) == UPD_APPLY_NOW;
   desk_item[0].current_n = sched_copy(desk_item[0].current[..], "1.1.0");
   #assert upd_decide_apply(desk_item[..]) == UPD_UP_TO_DATE;
+}
+
+#test "scheduled: #authority timezone calendar, wake catch-up window, overlap policy, and durable receipt ledger (#14173)" {
+  // Clamp boundaries
+  #assert sched_clamp_misfire(-5) == 0 && sched_clamp_misfire(0) == 0;
+  #assert sched_clamp_misfire(15) == 15 && sched_clamp_misfire(1440) == 1440 && sched_clamp_misfire(1441) == 1440;
+  #assert sched_clamp_tz(-900) == -720 && sched_clamp_tz(-720) == -720 && sched_clamp_tz(-300) == -300;
+  #assert sched_clamp_tz(0) == 0 && sched_clamp_tz(840) == 840 && sched_clamp_tz(900) == 840;
+
+  // Calendar conversion across epoch, 01:00 (rem=60), leap day, Mar 31 (doy=30), century non-leap, era boundary, tz offsets
+  p4: [4] int;
+  #assert !sched_epoch_to_parts(0, 0, p4[..]);
+  p: [5] int;
+  #assert !sched_epoch_to_parts(100, -300, p[..]); // local_min = -200 < 0
+  #assert sched_epoch_to_parts(0, 0, p[..]) && p[0] == 0 && p[1] == 0 && p[2] == 1 && p[3] == 1 && p[4] == 4; // 1970-01-01 00:00 Thu
+  #assert sched_epoch_to_parts(60, 0, p[..]) && p[0] == 0 && p[1] == 1 && p[2] == 1 && p[3] == 1 && p[4] == 4; // 1970-01-01 01:00 Thu
+  // 2000-02-29 12:34 Tue (leap century: 11016 days * 1440 + 12*60 + 34 = 15863794)
+  #assert sched_epoch_to_parts(15863794, 0, p[..]) && p[0] == 34 && p[1] == 12 && p[2] == 29 && p[3] == 2 && p[4] == 2;
+  // 2024-02-29 23:59 Thu (1709251140 / 60 = 28487519)
+  #assert sched_epoch_to_parts(28487519, 0, p[..]) && p[0] == 59 && p[1] == 23 && p[2] == 29 && p[3] == 2 && p[4] == 4;
+  // 2026-03-31 00:00 Tue (doy == 30 -> (5*30+2)/153 == 0 vs (5*30+3)/153 == 1; 20543 * 1440 = 29581920)
+  #assert sched_epoch_to_parts(29581920, 0, p[..]) && p[0] == 0 && p[1] == 0 && p[2] == 31 && p[3] == 3 && p[4] == 2;
+  // 2026-11-20 14:30 UTC Fri (1795185000 / 60 = 29919750)
+  slot_utc := 29919750;
+  #assert sched_epoch_to_parts(slot_utc, 0, p[..]) && p[0] == 30 && p[1] == 14 && p[2] == 20 && p[3] == 11 && p[4] == 5;
+  // Same instant in UTC-6 (-360 min): 2026-11-20 08:30 Fri
+  #assert sched_epoch_to_parts(slot_utc, -360, p[..]) && p[0] == 30 && p[1] == 8 && p[2] == 20 && p[3] == 11 && p[4] == 5;
+  // Same instant in UTC+11 (+660 min): 2026-11-21 01:30 Sat (day & weekday rollover)
+  #assert sched_epoch_to_parts(slot_utc, 660, p[..]) && p[0] == 30 && p[1] == 1 && p[2] == 21 && p[3] == 11 && p[4] == 6;
+  // 2100-03-01 00:00 Mon (non-leap century: 47541 days * 1440 = 68459040)
+  #assert sched_epoch_to_parts(68459040, 0, p[..]) && p[0] == 0 && p[1] == 0 && p[2] == 1 && p[3] == 3 && p[4] == 1;
+  // 2400-03-01 00:00 Wed (exact 400-year era boundary z == 6 * 146097; 157114 * 1440 = 226244160)
+  #assert sched_epoch_to_parts(226244160, 0, p[..]) && p[0] == 0 && p[1] == 0 && p[2] == 1 && p[3] == 3 && p[4] == 3;
+  // 2026-12-31 23:59 Thu (mp == 9 -> month == 12; 20818*1440 + 1439 = 29979359)
+  #assert sched_epoch_to_parts(29979359, 0, p[..]) && p[0] == 59 && p[1] == 23 && p[2] == 31 && p[3] == 12 && p[4] == 4;
+
+  // Durable receipt write/parse/ring-load/has (including 1-char task_id & slot_min == 1 & exact JSON string)
+  r0: [1] SchedReceipt;
+  rb: [512] u8;
+  empty_r := r0[0..<0];
+  #assert sched_receipt_write(empty_r, rb[..]) == 0;
+  r0[0].slot_min = 10;
+  #assert sched_receipt_write(r0[..], rb[..]) == 0; // empty task_id even with slot_min > 0
+  r0[0].slot_min = 0;
+  r0[0].task_id_n = sched_copy(r0[0].task_id[..], "a");
+  #assert sched_receipt_write(r0[..], rb[..]) == 0; // slot_min == 0
+  r0[0].slot_min = 1;
+  rn1 := sched_receipt_write(r0[..], rb[..]);
+  #assert cast(string) rb[0..<rn1] == "{\"task_id\":\"a\",\"slot_min\":1,\"fired_sec\":0,\"run_id\":\"\",\"status\":\"\",\"trigger\":\"\"}";
+
+  r0[0].task_id_n = sched_copy(r0[0].task_id[..], "t-daily");
+  r0[0].slot_min = slot_utc;
+  r0[0].fired_sec = slot_utc * 60 + 180;
+  r0[0].run_id_n = sched_copy(r0[0].run_id[..], "0123456789abcdef0123456789abcdef");
+  r0[0].status_n = sched_copy(r0[0].status[..], "dispatched");
+  r0[0].trigger_n = sched_copy(r0[0].trigger[..], "catchup");
+  rn := sched_receipt_write(r0[..], rb[..]);
+  #assert rn > 0 && rb[0] == '{' && rb[rn - 1] == '}';
+  rtiny: [16] u8;
+  #assert sched_receipt_write(r0[..], rtiny[..]) == 0;
+
+  rp: [1] SchedReceipt;
+  empty_rp := rp[0..<0];
+  #assert !sched_receipt_parse(cast(string) rb[0..<rn], empty_rp);
+  rp[0].slot_min = 42;
+  #assert !sched_receipt_parse("{\"task_id\":\"\",\"slot_min\":1}", rp[..]) && rp[0].slot_min == 0;
+  #assert !sched_receipt_parse("{\"slot_min\":10}", rp[..]);
+  #assert !sched_receipt_parse("{\"task_id\":\"x\"}", rp[..]);
+  #assert !sched_receipt_parse("{\"task_id\":\"x\",\"slot_min\":0}", rp[..]);
+  // Parse into dirty struct to verify reset + default fired_sec=0
+  rp[0].fired_sec = 999;
+  rp[0].run_id_n = sched_copy(rp[0].run_id[..], "old");
+  #assert sched_receipt_parse("{\"task_id\":\"z\",\"slot_min\":1}", rp[..]);
+  #assert rp[0].slot_min == 1 && rp[0].fired_sec == 0 && rp[0].run_id_n == 0;
+
+  #assert sched_receipt_parse(cast(string) rb[0..<rn], rp[..]);
+  #assert cast(string) rp[0].task_id[0..<rp[0].task_id_n] == "t-daily";
+  #assert rp[0].slot_min == slot_utc && rp[0].fired_sec == slot_utc * 60 + 180;
+  #assert cast(string) rp[0].run_id[0..<rp[0].run_id_n] == "0123456789abcdef0123456789abcdef";
+  #assert cast(string) rp[0].status[0..<rp[0].status_n] == "dispatched";
+  #assert cast(string) rp[0].trigger[0..<rp[0].trigger_n] == "catchup";
+
+  // Load JSONL: empty text, single line at byte 0 without trailing \n, two lines, and cap-2 ring wraparound
+  rlist: [2] SchedReceipt;
+  empty_rl := rlist[0..<0];
+  #assert sched_receipts_load_text("{\"task_id\":\"a\",\"slot_min\":1}\n", empty_rl) == 0;
+  #assert sched_receipts_load_text("", rlist[..]) == 0;
+  #assert sched_receipts_load_text("{\"task_id\":\"q\",\"slot_min\":7}", rlist[..]) == 1 && rlist[0].slot_min == 7;
+  two := "\"task_id\":\"a\",\"slot_min\":10,\"status\":\"dispatched\"\n\"task_id\":\"b\",\"slot_min\":20,\"status\":\"completed\"";
+  #assert sched_receipts_load_text(two, rlist[..]) == 2 && rlist[0].slot_min == 10 && rlist[1].slot_min == 20;
+  jsonl := "\n{\"bad\":true}\n{\"task_id\":\"a\",\"slot_min\":10,\"status\":\"dispatched\"}\n{\"task_id\":\"b\",\"slot_min\":20,\"status\":\"skipped_running\"}\n{\"task_id\":\"c\",\"slot_min\":30,\"status\":\"completed\"}";
+  rc := sched_receipts_load_text(jsonl, rlist[..]);
+  #assert rc == 2;
+  // 'a' was evicted by 'c' in cap-2 ring (slot 0 -> 'c', slot 1 -> 'b'); 'b' is skipped_running (does not block); 'c' blocks
+  #assert rlist[0].slot_min == 30 && rlist[1].slot_min == 20;
+  #assert !sched_receipt_has(rlist[..], rc, "a", 10);
+  #assert !sched_receipt_has(rlist[..], rc, "b", 20);
+  #assert sched_receipt_has(rlist[..], rc, "c", 30);
+  #assert !sched_receipt_has(rlist[..], rc, "c", 31);
+  #assert !sched_receipt_has(rlist[..], rc, "d", 30);
+  #assert !sched_receipt_has(rlist[..], 99, "a", 10); // count > slice clamped safely
+
+  // sched_eval_due: disabled, empty slice, invalid cron, now_min==1, cand==0 guard, dom/month matching,
+  // exact on-time, wake catch-up, boundary, timezone offset, overlap skip_if_running vs allow, last_run_min, receipts
+  t: [1] SchedTask;
+  empty_t := t[0..<0];
+  none_r := rlist[0..<0];
+  d := sched_eval_due(empty_t, slot_utc, false, none_r, 0);
+  #assert d.status == SCHED_EVAL_DISABLED && d.slot_min == 0;
+
+  t[0].id_n = sched_copy(t[0].id[..], "t-daily");
+  t[0].cron_n = sched_copy(t[0].cron[..], "30 14 20 11 5"); // Fri Nov 20 14:30 (distinct dom=20, month=11, dow=5)
+  t[0].enabled = false;
+  t[0].misfire_window_min = 15;
+  t[0].tz_offset_min = 0;
+  t[0].overlap_policy = SCHED_OVERLAP_SKIP;
+  #assert sched_eval_due(t[..], slot_utc, false, none_r, 0).status == SCHED_EVAL_DISABLED;
+  t[0].enabled = true;
+  #assert sched_eval_due(t[..], 0, false, none_r, 0).status == SCHED_EVAL_DISABLED;
+
+  // Invalid cron
+  t[0].cron_n = sched_copy(t[0].cron[..], "bad cron");
+  d = sched_eval_due(t[..], slot_utc, false, none_r, 0);
+  #assert d.status == SCHED_EVAL_NONE && d.slot_min == 0;
+
+  // now_min == 1 & cand == 0 guard (with last_run_min < 0 so cand <= 0 is the exact guard)
+  t[0].cron_n = sched_copy(t[0].cron[..], "1 0 1 1 4"); // matches epoch_min == 1
+  t[0].last_run_min = -5;
+  d = sched_eval_due(t[..], 1, false, none_r, 0);
+  #assert d.status == SCHED_EVAL_DUE && d.slot_min == 1;
+  t[0].cron_n = sched_copy(t[0].cron[..], "0 0 1 1 4"); // matches ONLY epoch_min == 0 -> must NOT fire
+  d = sched_eval_due(t[..], 1, false, none_r, 0);
+  #assert d.status == SCHED_EVAL_NONE && d.slot_min == 0;
+  t[0].last_run_min = 0;
+
+  // Exact on-time due (delta == 0) checking dom (parts[2]) and month (parts[3])
+  t[0].cron_n = sched_copy(t[0].cron[..], "30 14 20 11 5");
+  d = sched_eval_due(t[..], slot_utc, false, none_r, 0);
+  #assert d.status == SCHED_EVAL_DUE && d.slot_min == slot_utc;
+
+  // Missed by 3 minutes (wake from sleep) -> CATCHUP with exact missed slot_min!
+  d = sched_eval_due(t[..], slot_utc + 3, false, none_r, 0);
+  #assert d.status == SCHED_EVAL_CATCHUP && d.slot_min == slot_utc;
+
+  // Exact window boundary (delta == 15) -> CATCHUP; delta == 16 -> NONE
+  d = sched_eval_due(t[..], slot_utc + 15, false, none_r, 0);
+  #assert d.status == SCHED_EVAL_CATCHUP && d.slot_min == slot_utc;
+  d = sched_eval_due(t[..], slot_utc + 16, false, none_r, 0);
+  #assert d.status == SCHED_EVAL_NONE && d.slot_min == 0;
+
+  // Misfire window 0 -> exact minute only, no catch-up at +1
+  t[0].misfire_window_min = 0;
+  #assert sched_eval_due(t[..], slot_utc, false, none_r, 0).status == SCHED_EVAL_DUE;
+  #assert sched_eval_due(t[..], slot_utc + 1, false, none_r, 0).status == SCHED_EVAL_NONE;
+  t[0].misfire_window_min = 15;
+
+  // Overlap policy: skip_if_running skips when is_running=true; allow fires when is_running=true
+  d = sched_eval_due(t[..], slot_utc + 3, true, none_r, 0);
+  #assert d.status == SCHED_EVAL_SKIP_RUNNING && d.slot_min == slot_utc;
+  t[0].overlap_policy = SCHED_OVERLAP_ALLOW;
+  d = sched_eval_due(t[..], slot_utc + 3, true, none_r, 0);
+  #assert d.status == SCHED_EVAL_CATCHUP && d.slot_min == slot_utc;
+  t[0].overlap_policy = SCHED_OVERLAP_SKIP;
+
+  // Receipt ledger blocks re-execution even when last_run_min == 0 (crash/restart recovery!)
+  d = sched_eval_due(t[..], slot_utc + 4, false, rp[..], 1);
+  #assert d.status == SCHED_EVAL_SKIP_RECEIPT && d.slot_min == slot_utc;
+
+  // last_run_min >= slot_min prevents double-firing
+  t[0].last_run_min = slot_utc;
+  d = sched_eval_due(t[..], slot_utc + 4, false, none_r, 0);
+  #assert d.status == SCHED_EVAL_NONE && d.slot_min == 0;
+
+  // Multiple missed slots (*/5) -> fires ONLY most recent missed slot
+  t[0].cron_n = sched_copy(t[0].cron[..], "*/5 * * * *");
+  t[0].last_run_min = slot_utc; // already ran at :30
+  d = sched_eval_due(t[..], slot_utc + 12, false, none_r, 0); // now :42, missed :35 and :40 -> fires :40
+  #assert d.status == SCHED_EVAL_CATCHUP && d.slot_min == slot_utc + 10;
+
+  // Timezone-aware evaluation: cron "30 8 * * 5" with tz_offset_min=-360 fires at slot_utc (14:30 UTC == 08:30 CST)
+  t[0].cron_n = sched_copy(t[0].cron[..], "30 8 * * 5");
+  t[0].last_run_min = 0;
+  t[0].tz_offset_min = -360;
+  d = sched_eval_due(t[..], slot_utc, false, none_r, 0);
+  #assert d.status == SCHED_EVAL_DUE && d.slot_min == slot_utc;
+  t[0].tz_offset_min = 0;
+  #assert sched_eval_due(t[..], slot_utc, false, none_r, 0).status == SCHED_EVAL_NONE;
+
+  // Small epoch minute + negative tz_offset_min (local_min < 0 breaks cleanly)
+  t[0].cron_n = sched_copy(t[0].cron[..], "* * * * *");
+  t[0].tz_offset_min = -360;
+  #assert sched_eval_due(t[..], 100, false, none_r, 0).status == SCHED_EVAL_NONE;
 }

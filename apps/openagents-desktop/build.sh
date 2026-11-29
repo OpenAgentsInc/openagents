@@ -187,7 +187,7 @@ link_flags=(
 swift_files=(
   "$here/Activation.swift" "$here/AppDelegate.swift" "$here/QuickAccessPanel.swift" "$here/TrayPopover.swift" "$here/MacSandbox.swift" "$here/OfflineSyncOutbox.swift" "$here/CloudChatSync.swift" "$here/ConvexDesktopSync.swift" "$here/DaemonClient.swift"
   "$here/DefaultsMigration.swift" "$here/DesktopCore.swift" "$here/LocalModels.swift"
-  "$here/Notifications.swift" "$here/Store.swift" "$here/Updater.swift"
+  "$here/Notifications.swift" "$here/ScheduledTasks.swift" "$here/Store.swift" "$here/Updater.swift"
   "$here/Window.swift" "$here/Window+Attach.swift" "$here/Window+Chats.swift"
   "$here/Window+Dialogs.swift" "$here/Window+Files.swift" "$here/Window+FollowUps.swift"
   "$here/Window+Menus.swift" "$here/Window+Palette.swift" "$here/Window+Runs.swift" "$here/Window+CloudSandbox.swift"

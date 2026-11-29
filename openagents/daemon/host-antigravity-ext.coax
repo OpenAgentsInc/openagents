@@ -231,9 +231,27 @@ dm_ext_read_swarm :: (h: [] HsHost, q: [] DmRequest, v: [] DmView) {
   v[0].nst = ea_copy(v[0].status[..], "ready");
 }
 
-// #14016: ListAutomations (scheduled-tasks.json + ~/.gemini/config/sidecars/*/sidecar.json)
+// #14016 / #14173: ListAutomations (scheduled-tasks.jsonl + scheduled-tasks.json + ~/.gemini/config/sidecars/*/sidecar.json)
 dm_ext_list_automations :: (v: [] DmView) {
-  // 1. coder-host scheduled tasks
+  // 0. Canonical coder-host JSONL scheduled tasks (~/.openagents/coder/scheduled-tasks.jsonl)
+  jp: [1400] u8;
+  jpath := sc_coder_file("scheduled-tasks.jsonl", jp[..]);
+  if jpath.count > 0 && fs_exists(jpath) {
+    jtasks: [SC_TASKS_MAX] SchedTask;
+    jcount := sc_jsonl_load(jpath, jtasks[..]);
+    for i: 0..<jcount {
+      t := jtasks[i];
+      idb: [128] u8; in_ := hs_cat(idb[..], 0, "sched:"); in_ = hs_cat(idb[..], in_, cast(string) t.id[0..<t.id_n]);
+      tb: [256] u8; tn := hs_cat(tb[..], 0, cast(string) t.name[0..<t.name_n]);
+      tn = hs_cat(tb[..], tn, "|"); tn = hs_cat(tb[..], tn, cast(string) t.cron[0..<t.cron_n]);
+      tn = hs_cat(tb[..], tn, "|"); tn = hs_cat(tb[..], tn, ifx t.model_n > 0 then cast(string) t.model[0..<t.model_n] else "oa:auto");
+      fb: [1024] u8; fn := hs_cat(fb[..], 0, cast(string) t.folder[0..<t.folder_n]);
+      fn = hs_cat(fb[..], fn, "|"); fn = hs_cat(fb[..], fn, cast(string) t.prompt[0..<t.prompt_n]);
+      fn = hs_cat(fb[..], fn, "|"); fn = hs_cat(fb[..], fn, cast(string) t.last_run_id[0..<t.last_run_id_n]);
+      dm_ext_push_meta(v, cast(string) idb[0..<in_], cast(string) tb[0..<tn], cast(string) fb[0..<fn], t.enabled, false, t.last_run_min * 60000);
+    }
+  }
+  // 1. Legacy Desktop JSON scheduled tasks (~/.openagents/desktop/scheduled-tasks.json)
   pb: [1400] u8;
   path := sc_desktop_file("scheduled-tasks.json", pb[..]);
   if path.count > 0 && fs_exists(path) {
@@ -289,11 +307,30 @@ dm_ext_list_automations :: (v: [] DmView) {
   v[0].nst = ea_copy(v[0].status[..], "ready");
 }
 
-// #14016: ToggleAutomation (enable/pause scheduled task)
+// #14016 / #14173: ToggleAutomation (enable/pause scheduled task in JSONL or legacy JSON)
 dm_ext_toggle_automation :: (q: [] DmRequest, v: [] DmView) {
   raw_id := cast(string) q[0].session[0..<q[0].ns];
   if raw_id.count == 0 { dm_fail(v, "malformed"); return; }
   id := ifx ws_has_prefix(raw_id, "sched:") then raw_id[6..<raw_id.count] else raw_id;
+  jp: [1400] u8; jpath := sc_coder_file("scheduled-tasks.jsonl", jp[..]);
+  if jpath.count > 0 && fs_exists(jpath) {
+    jtasks: [SC_TASKS_MAX] SchedTask;
+    jcount := sc_jsonl_load(jpath, jtasks[..]);
+    jfound := -1;
+    for i: 0..<jcount {
+      if cast(string) jtasks[i].id[0..<jtasks[i].id_n] == id {
+        jtasks[i].enabled = ifx q[0].has_pinned then q[0].pinned else !jtasks[i].enabled;
+        jfound = i;
+        break;
+      }
+    }
+    if jfound >= 0 {
+      if !sc_jsonl_save(jpath, jtasks[..], jcount) { dm_fail(v, "storage_unavailable"); return; }
+      dm_ext_list_automations(v);
+      v[0].nst = ea_copy(v[0].status[..], "updated");
+      return;
+    }
+  }
   pb: [1400] u8; path := sc_desktop_file("scheduled-tasks.json", pb[..]);
   if path.count == 0 || !fs_exists(path) { dm_fail(v, "not_found"); return; }
   raw: [65536] u8; rn := fs_read(path, raw[..]);
@@ -315,11 +352,42 @@ dm_ext_toggle_automation :: (q: [] DmRequest, v: [] DmView) {
   v[0].nst = ea_copy(v[0].status[..], "updated");
 }
 
-// #14016: RunAutomation (trigger immediate run via sc_launch_run)
+// #14016 / #14173: RunAutomation (trigger immediate run via sc_launch_run_ex + durable receipt)
 dm_ext_run_automation :: (h: [] HsHost, q: [] DmRequest, v: [] DmView) {
   raw_id := cast(string) q[0].session[0..<q[0].ns];
   if raw_id.count == 0 { dm_fail(v, "malformed"); return; }
   id := ifx ws_has_prefix(raw_id, "sched:") then raw_id[6..<raw_id.count] else raw_id;
+  rp: [1400] u8; rpath := sc_coder_file("scheduled-runs.jsonl", rp[..]);
+  jp: [1400] u8; jpath := sc_coder_file("scheduled-tasks.jsonl", jp[..]);
+  if jpath.count > 0 && fs_exists(jpath) {
+    jtasks: [SC_TASKS_MAX] SchedTask;
+    jcount := sc_jsonl_load(jpath, jtasks[..]);
+    jfound := -1;
+    for i: 0..<jcount {
+      if cast(string) jtasks[i].id[0..<jtasks[i].id_n] == id { jfound = i; break; }
+    }
+    if jfound >= 0 {
+      idb: [64] u8;
+      run_id := sc_launch_run_ex(
+        h,
+        cast(string) jtasks[jfound].prompt[0..<jtasks[jfound].prompt_n],
+        cast(string) jtasks[jfound].folder[0..<jtasks[jfound].folder_n],
+        cast(string) jtasks[jfound].model[0..<jtasks[jfound].model_n],
+        idb[..]
+      );
+      if run_id.count == 0 { dm_fail(v, "operation_failed"); return; }
+      now_s := hs_now();
+      _ = sc_receipt_append(rpath, id, now_s / 60, now_s, run_id, "dispatched", "manual");
+      jtasks[jfound].last_run_min = now_s / 60;
+      jtasks[jfound].run_count += 1;
+      jtasks[jfound].last_run_id_n = sched_copy(jtasks[jfound].last_run_id[..], run_id);
+      _ = sc_jsonl_save(jpath, jtasks[..], jcount);
+      v[0].foreman[0].nw = ea_copy(v[0].foreman[0].workspace[..], run_id);
+      dm_ext_list_automations(v);
+      v[0].nst = ea_copy(v[0].status[..], "triggered");
+      return;
+    }
+  }
   pb: [1400] u8; path := sc_desktop_file("scheduled-tasks.json", pb[..]);
   if path.count == 0 || !fs_exists(path) { dm_fail(v, "not_found"); return; }
   raw: [65536] u8; rn := fs_read(path, raw[..]);
@@ -332,15 +400,19 @@ dm_ext_run_automation :: (h: [] HsHost, q: [] DmRequest, v: [] DmView) {
   }
   if found < 0 { dm_fail(v, "not_found"); return; }
   idb: [64] u8;
-  run_id := sc_launch_run(
+  run_id := sc_launch_run_ex(
     h,
     cast(string) tasks[found].prompt[0..<tasks[found].prompt_n],
     cast(string) tasks[found].folder[0..<tasks[found].folder_n],
+    cast(string) tasks[found].model[0..<tasks[found].model_n],
     idb[..]
   );
   if run_id.count == 0 { dm_fail(v, "operation_failed"); return; }
-  tasks[found].last_run_ms = hs_now() * 1000;
+  now_s := hs_now();
+  _ = sc_receipt_append(rpath, id, now_s / 60, now_s, run_id, "dispatched", "manual");
+  tasks[found].last_run_ms = now_s * 1000;
   tasks[found].last_chat_id_n = sched_copy(tasks[found].last_chat_id[..], run_id);
+  tasks[found].run_count += 1;
   out: [65536] u8; on := sc_tasks_save(tasks[..], count, out[..]);
   if on > 0 { _ = fs_replace_durable(path, cast(string) out[0..<on]); }
   v[0].foreman[0].nw = ea_copy(v[0].foreman[0].workspace[..], run_id);

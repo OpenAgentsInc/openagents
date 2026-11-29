@@ -55,6 +55,7 @@ final class DesktopSchedulerLoop {
         self.window = window
         if TestLaunch.active { return }
         timer?.invalidate()
+        // Non-authoritative UI refresh timer: openagents-environment daemon owns scheduled execution (#14173).
         timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             self?.window?.tickScheduledTasks()
         }
@@ -128,6 +129,12 @@ extension CoderWindow {
     }
 
     func tickScheduledTasks(now: Date = Date()) {
+        // When openagents-environment daemon is running, it is the single authoritative scheduler (#14173).
+        // Refresh UI state from disk without launching duplicate GUI runs.
+        if CoderWorker.daemon?.isDaemonAvailable == true || CoderWorker.daemon?.ownsRuns == true {
+            syncScheduledSettings()
+            return
+        }
         let nowMs = Int64(now.timeIntervalSince1970 * 1000.0)
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(secondsFromGMT: 0)!
