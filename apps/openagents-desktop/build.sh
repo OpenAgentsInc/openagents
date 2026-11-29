@@ -238,18 +238,25 @@ cp "$repo/components/fonts/"Geist* "$res/Components/fonts/"
 cp "$repo/components/icons/"*.svg "$res/Components/icons/"
 cp "$repo/components/NOTICE" "$res/Components/NOTICE"
 
-# Stage the shared @effect/ui static Desktop WebUI bundle (#14167).
-# Priority: OA_WEB_UI_DIR override -> pinned web-ui.tar.gz -> sibling openagents.com/dist/desktop.
+# Stage the shared @effect/ui static Desktop WebUI bundle directly from in-repo web/ (CONSOL-3 #69).
+# Priority: OA_WEB_UI_DIR override -> in-repo web/dist/desktop (built via pnpm --dir web build:desktop).
 rm -rf "$res/WebUI"
 if [[ -n "${OA_WEB_UI_DIR:-}" && -f "${OA_WEB_UI_DIR}/index.html" ]]; then
   mkdir -p "$res/WebUI"
   cp -R "${OA_WEB_UI_DIR}/." "$res/WebUI/"
-elif [[ -f "$here/web-ui.tar.gz" ]]; then
+else
+  if [[ "${OA_WEB_UI_SKIP_BUILD:-0}" != "1" || ! -f "$repo/web/dist/desktop/index.html" ]]; then
+    if [[ ! -d "$repo/web/node_modules" ]]; then
+      pnpm --dir "$repo/web" install --offline || pnpm --dir "$repo/web" install
+    fi
+    pnpm --dir "$repo/web" build:desktop
+  fi
+  if [[ ! -f "$repo/web/dist/desktop/index.html" ]]; then
+    echo "build.sh: missing $repo/web/dist/desktop/index.html after pnpm --dir web build:desktop" >&2
+    exit 1
+  fi
   mkdir -p "$res/WebUI"
-  tar -xzf "$here/web-ui.tar.gz" -C "$res/WebUI"
-elif [[ -f "$repo/../openagents.com/dist/desktop/index.html" ]]; then
-  mkdir -p "$res/WebUI"
-  cp -R "$repo/../openagents.com/dist/desktop/." "$res/WebUI/"
+  cp -R "$repo/web/dist/desktop/." "$res/WebUI/"
 fi
 
 sign_bundle "$stage_app" "$work"

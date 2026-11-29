@@ -31,10 +31,17 @@ const walk = async (dir) => {
 const files = await walk(outDir)
 const manifestFiles = {}
 let totalBytes = 0
+let emittedCount = 0
 for (const file of files) {
+  // iOS apps/openagents-ios/check.sh forbids .wasm assets inside the app bundle.
+  if (file.endsWith(".wasm")) {
+    await fs.unlink(file)
+    continue
+  }
   const rel = path.relative(outDir, file).split(path.sep).join("/")
   const buf = await fs.readFile(file)
   totalBytes += buf.byteLength
+  emittedCount += 1
   manifestFiles[rel] = {
     bytes: buf.byteLength,
     sha256: crypto.createHash("sha256").update(buf).digest("hex")
@@ -55,5 +62,5 @@ await fs.writeFile(
 )
 
 console.log(
-  `build:mobile emitted ${files.length} files (${(totalBytes / 1024).toFixed(1)} KB) into dist/mobile/`
+  `build:mobile emitted ${emittedCount} files (${(totalBytes / 1024).toFixed(1)} KB) into dist/mobile/`
 )

@@ -29,6 +29,7 @@
     "check:ui": "node scripts/check-ui-only.mjs",
     "check:arch": "node scripts/check-architecture.mjs",
     "check:public-boundary": "node scripts/check-public-boundary.mjs",
+    "check:native-bridges": "node scripts/check-native-bridges.mjs",
     "test": "vitest run --exclude 'confect/**/*.spec.ts'",
     "build": "vite build",
     "build:desktop": "vite build --config vite.desktop.config.ts && node scripts/build-desktop.mjs",
@@ -44,7 +45,7 @@
     "eval:all": "node scripts/eval-all.mjs",
     "report:client": "node scripts/metrics/client-metrics.mjs",
     "scenarios:prove": "node scripts/prove-scenario.mjs",
-    "verify": "pnpm check && pnpm check:ui && pnpm check:arch && pnpm check:public-boundary && pnpm test && pnpm build && pnpm build:desktop && pnpm build:mobile"
+    "verify": "pnpm check && pnpm check:ui && pnpm check:arch && pnpm check:public-boundary && pnpm check:native-bridges && pnpm test && pnpm build && pnpm build:desktop && pnpm build:mobile"
   },
   "dependencies": {
     "@confect/cli": "10.6.0",

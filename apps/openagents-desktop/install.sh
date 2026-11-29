@@ -50,7 +50,7 @@ while [[ $# -gt 0 ]]; do
 done
 want_profile="v1"
 # Bump whenever fixed/roots tracking changes so stale $state/inputs files never skip a needed rebuild.
-inputs_schema="10"
+inputs_schema="11"
 # What every build reads besides the Coax sources coax deps lists: the compiler's inputs (as
 # coax/provenance.sh lists them), what coax/web/tool.sh links into the workers, and the app's
 # hosts and assets.
@@ -59,7 +59,7 @@ fixed=(coax/src coax/bootstrap coax/lib/compiler coax/lib/proto ':(glob)coax/*' 
        openagents/core openagents/runtime openagents/daemon openagents/workers openagents/knowledge
        apps/shared/host apps/shared/native components/chat components/fonts components/icons components/NOTICE
        ':(glob)apps/openagents-desktop/*.swift' apps/openagents-desktop/Info.plist apps/openagents-desktop/build.sh
-       apps/openagents-desktop/native apps/openagents-desktop/web-ui.tar.gz apps/openagents-desktop/web-ui.lock.json psionic/platform psionic/lib/inkling)
+       apps/openagents-desktop/native web/src/client web/src/ui web/src/shared web/src/styles web/desktop.html web/vite.desktop.config.ts web/package.json psionic/platform psionic/lib/inkling)
 roots=(components/backend/gpu-shader.coax components/backend/composition-shader.coax openagents/daemon/host.coax openagents/runtime/oa-worker.coax openagents/workers/gitguard.coax openagents/workers/claudeworker.coax)
 mkdir -p "$state"
 

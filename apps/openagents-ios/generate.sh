@@ -8,17 +8,22 @@ gen="$repo/apps/openagents-ios/Generated"
 mkdir -p "$gen/Components/fonts" "$gen/Components/icons"
 rm -f "$gen/client_core.c" "$gen/client_core.h" "$gen/mobile_core.c" "$gen/mobile_core.h"
 
-# Stage pinned @effect/ui mobile SPA bundle (built from OpenAgentsInc/openagents.com dist/mobile -> web-ui.tar.gz, #14168).
-webui_tar="$repo/apps/openagents-ios/web-ui.tar.gz"
-if [[ ! -f "$webui_tar" ]]; then
-  echo "generate.sh: missing $webui_tar (build dist/mobile in OpenAgentsInc/openagents.com)" >&2
-  exit 1
-fi
+# Stage @effect/ui mobile SPA bundle built directly from in-repo web/ (CONSOL-3 #69).
 rm -rf "$gen/WebUI"
 mkdir -p "$gen/WebUI"
-tar -xzf "$webui_tar" -C "$gen/WebUI"
+if [[ -n "${OA_WEB_UI_DIR:-}" && -f "${OA_WEB_UI_DIR}/index.html" ]]; then
+  cp -R "${OA_WEB_UI_DIR}/." "$gen/WebUI/"
+else
+  if [[ "${OA_WEB_UI_SKIP_BUILD:-0}" != "1" || ! -f "$repo/web/dist/mobile/index.html" ]]; then
+    if [[ ! -d "$repo/web/node_modules" ]]; then
+      pnpm --dir "$repo/web" install --offline || pnpm --dir "$repo/web" install
+    fi
+    pnpm --dir "$repo/web" build:mobile
+  fi
+  cp -R "$repo/web/dist/mobile/." "$gen/WebUI/"
+fi
 if [[ ! -f "$gen/WebUI/index.html" || ! -f "$gen/WebUI/manifest.json" ]]; then
-  echo "generate.sh: unpacked WebUI bundle is missing index.html or manifest.json" >&2
+  echo "generate.sh: staged WebUI bundle is missing index.html or manifest.json" >&2
   exit 1
 fi
 

@@ -130,7 +130,13 @@ if [[ "$want_web" == 1 ]]; then
   if [[ -n "${OA_WEB_UI_DIR:-}" && -f "${OA_WEB_UI_DIR}/index.html" ]]; then
     cp -R "${OA_WEB_UI_DIR}/." "$work/resources/WebUI/"
   else
-    tar -xzf "$app_dir/web-ui.tar.gz" -C "$work/resources/WebUI"
+    if [[ "${OA_WEB_UI_SKIP_BUILD:-0}" != "1" || ! -f "$repo/web/dist/desktop/index.html" ]]; then
+      if [[ ! -d "$repo/web/node_modules" ]]; then
+        pnpm --dir "$repo/web" install --offline || pnpm --dir "$repo/web" install
+      fi
+      pnpm --dir "$repo/web" build:desktop
+    fi
+    cp -R "$repo/web/dist/desktop/." "$work/resources/WebUI/"
   fi
   echo "built $work/OpenAgentsWeb"
 fi
