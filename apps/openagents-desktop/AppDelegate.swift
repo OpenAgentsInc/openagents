@@ -252,6 +252,7 @@ final class CoderDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationWillTerminate(_ notification: Notification) {
         KeepAwakeManager.shared.release()
+        SessionControlBus.shared.stop()
         let keepLocalServer = activeRunsOutliveQuit && (activeRunningCount > 0)
         DesktopActivation.shared.stop()
         webMain?.retire()

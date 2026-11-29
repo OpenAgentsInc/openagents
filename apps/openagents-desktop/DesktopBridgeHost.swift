@@ -108,6 +108,8 @@ final class DesktopBridgeHost {
         }
 
         setupNativeVoiceBridge()
+        SessionControlBus.shared.attach(bridgeHost: self)
+        SessionControlBus.shared.start()
     }
 
     func retire() {
@@ -505,6 +507,48 @@ final class DesktopBridgeHost {
                     }
                     completion(.success(summary))
                 }
+            }
+
+        case "sessions.introspectList":
+            let kind = ((params["kind"] as? String) ?? "all").lowercased()
+            bgQueue.async {
+                let res = SessionControlBus.shared.listSessions(kindFilter: kind)
+                DispatchQueue.main.async { completion(.success(res)) }
+            }
+
+        case "sessions.introspectRead":
+            let sid = (params["sessionId"] as? String) ?? (params["session_id"] as? String) ?? ""
+            let tail = (params["tail"] as? Int) ?? 200
+            bgQueue.async {
+                let (_, body) = SessionControlBus.shared.readSession(sessionId: sid, tail: tail)
+                DispatchQueue.main.async { completion(.success(body)) }
+            }
+
+        case "sessions.introspectSend":
+            let sid = (params["sessionId"] as? String) ?? (params["session_id"] as? String) ?? ""
+            let prompt = (params["prompt"] as? String) ?? ""
+            let mode = (params["mode"] as? String) ?? "prompt"
+            let submit = (params["submit"] as? Bool) ?? true
+            bgQueue.async {
+                let (_, body) = SessionControlBus.shared.sendToSession(sessionId: sid, prompt: prompt, mode: mode, submit: submit)
+                DispatchQueue.main.async { completion(.success(body)) }
+            }
+
+        case "sessions.introspectSpawn":
+            let prompt = (params["prompt"] as? String) ?? ""
+            let title = (params["title"] as? String) ?? ""
+            let cwd = (params["cwd"] as? String) ?? ""
+            let harness = (params["harness"] as? String) ?? "openagents"
+            bgQueue.async {
+                let (_, body) = SessionControlBus.shared.spawnSession(prompt: prompt, title: title, cwd: cwd, harness: harness)
+                DispatchQueue.main.async { completion(.success(body)) }
+            }
+
+        case "sessions.introspectStop":
+            let sid = (params["sessionId"] as? String) ?? (params["session_id"] as? String) ?? ""
+            bgQueue.async {
+                let (_, body) = SessionControlBus.shared.stopSession(sessionId: sid)
+                DispatchQueue.main.async { completion(.success(body)) }
             }
 
         default:
@@ -1006,6 +1050,9 @@ final class DesktopBridgeHost {
         }
         env["SSH_CONNECTION"] = "1"
         env["OA_AGENT_PERMISSION_MODE"] = gated ? "default" : "bypassPermissions"
+        for (k, v) in SessionControlBus.shared.workerEnvironment(currentSessionId: run.sessionId) {
+            env[k] = v
+        }
         if isLocalInkling || LocalModelServer.shared.isReady {
             env["PSIONIC_BASE_URL"] = LocalModelServer.baseURL
             env["PSIONIC_MODEL"] = LocalModelStore.entry.id
@@ -1607,5 +1654,86 @@ final class DesktopBridgeHost {
             voiceState = voiceDuplexActive ? "listening" : "off"
             pushVoiceStateChanged()
         }
+    }
+
+    // MARK: - Borderless Session Control Bus Hooks (#14179)
+
+    func busDesktopSessions() -> [[String: Any]] {
+        let hostName = Host.current().localizedName ?? "This Mac"
+        return store.orderedList.map { c in
+            let isBusy = activeRuns[c.id].map { $0.running || $0.starting } ?? false
+            return [
+                "id": "local:chat:\(c.id)",
+                "conversationId": c.id,
+                "chat_id": c.id,
+                "kind": "desktop",
+                "harness": "openagents",
+                "machineId": "local",
+                "machineLabel": hostName,
+                "title": c.title.isEmpty ? "New chat" : c.title,
+                "cwd": c.folder,
+                "branch": "",
+                "status": isBusy ? "running" : "idle",
+                "updatedAtMs": Int64(c.updated * 1000.0),
+                "pid": Int(getpid()),
+                "preview": "",
+                "commandable": true
+            ]
+        }
+    }
+
+    func busIsChatRunning(id: String) -> Bool {
+        activeRuns[id].map { $0.running || $0.starting } ?? false
+    }
+
+    func busReadChat(id: String, tail: Int) -> (ok: Bool, output: String, running: Bool) {
+        let isRunning = busIsChatRunning(id: id)
+        guard let raw = store.text(id) else {
+            if isRunning, let run = activeRuns[id] {
+                let text = "[USER]\n\(run.pendingTurnAsk)\n\n[ASSISTANT]\n\(run.accumulatedReply)"
+                return (true, text, true)
+            }
+            return (false, "", false)
+        }
+        var lines: [String] = []
+        if let data = raw.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let turns = obj["turns"] as? [[String: Any]] {
+            for t in turns.suffix(max(1, min(100, tail))) {
+                let ask = (t["ask"] as? String) ?? ""
+                let reply = (t["reply"] as? String) ?? ""
+                if !ask.isEmpty { lines.append("[USER]\n\(ask)") }
+                if !reply.isEmpty { lines.append("[ASSISTANT]\n\(reply)") }
+            }
+        }
+        if isRunning, let run = activeRuns[id], !run.accumulatedReply.isEmpty {
+            lines.append("[ASSISTANT (streaming)]\n\(run.accumulatedReply)")
+        }
+        return (true, lines.isEmpty ? "(empty chat)" : lines.joined(separator: "\n\n"), isRunning)
+    }
+
+    func busSendChat(id: String, prompt: String, mode: String) -> (ok: Bool, status: String) {
+        if let run = activeRuns[id], run.running {
+            steerRun(sessionId: id, text: prompt, turn: 1)
+            return (true, "steered")
+        }
+        startTurn(sessionId: id, task: prompt, model: "google/gemini-4-neon", effort: "low", gated: false, mode: "auto")
+        return (true, "started")
+    }
+
+    func busSpawnChat(prompt: String, title: String, cwd: String) -> (ok: Bool, chatId: String) {
+        let newId = UUID().uuidString.lowercased()
+        let targetCwd = cwd.isEmpty ? folder.path : cwd
+        let cleanTitle = title.isEmpty ? CoderStore.cleanTitle(prompt) : title
+        store.keep(id: newId, title: cleanTitle.isEmpty ? "Session" : cleanTitle, folder: targetCwd, text: "{\"v\":1,\"model\":\"google/gemini-4-neon\",\"turns\":[]}")
+        onPushEvent?("sessions.updated", ["sessionId": newId])
+        if !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            startTurn(sessionId: newId, task: prompt, model: "google/gemini-4-neon", effort: "low", gated: false, mode: "auto")
+        }
+        return (true, newId)
+    }
+
+    func busStopChat(id: String) {
+        stopRun(sessionId: id)
     }
 }

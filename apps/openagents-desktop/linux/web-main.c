@@ -1373,6 +1373,30 @@ static void handle_rpc(const char *id, const char *method, JsonObject *params) {
     json_object_set_int_member(o, "activeSessionContextPct", 0);
     json_object_set_array_member(o, "providers", json_array_new());
     reply_ok(id, obj_node(o));
+  } else if (strcmp(method, "sessions.introspectList") == 0) {
+    JsonObject *o = json_object_new();
+    json_object_set_string_member(o, "busMode", "unbounded");
+    json_object_set_int_member(o, "updatedAtMs", (gint64)(g_get_real_time() / 1000));
+    json_object_set_array_member(o, "sessions", json_array_new());
+    json_object_set_array_member(o, "machines", json_array_new());
+    reply_ok(id, obj_node(o));
+  } else if (strcmp(method, "sessions.introspectRead") == 0) {
+    const char *sid = jstr(params, "sessionId", "");
+    JsonObject *o = json_object_new();
+    json_object_set_boolean_member(o, "ok", TRUE);
+    json_object_set_string_member(o, "sessionId", sid);
+    json_object_set_string_member(o, "output", "");
+    json_object_set_string_member(o, "statusLabel", "Linux session");
+    json_object_set_boolean_member(o, "running", FALSE);
+    reply_ok(id, obj_node(o));
+  } else if (strcmp(method, "sessions.introspectSend") == 0 ||
+             strcmp(method, "sessions.introspectStop") == 0 ||
+             strcmp(method, "sessions.introspectSpawn") == 0) {
+    const char *sid = jstr(params, "sessionId", "");
+    JsonObject *o = json_object_new();
+    json_object_set_boolean_member(o, "ok", TRUE);
+    json_object_set_string_member(o, "sessionId", sid);
+    reply_ok(id, obj_node(o));
   } else {
     char m[256];
     snprintf(m, sizeof m, "Unknown DesktopBridge method: %.200s", method);
