@@ -1,0 +1,4 @@
+{"jsonrpc":"2.0","method":"turn/started","params":{"turnId":"codex_turn_int_1"}}
+{"jsonrpc":"2.0","method":"item/started","params":{"item":{"id":"cmd_codex_int_1","type":"commandExecution","command":["pnpm","verify"]}}}
+{"jsonrpc":"2.0","id":102,"method":"item/fileChange/requestApproval","params":{"path":"src/shared/transfer-budget.ts","reason":"Allow file modification"}}
+{"jsonrpc":"2.0","method":"turn/completed","params":{"turn":{"status":"interrupted","message":"Stopped by user"}}}

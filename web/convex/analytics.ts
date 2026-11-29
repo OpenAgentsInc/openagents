@@ -1,0 +1,14 @@
+import registeredFunctions from "../confect/_generated/registeredFunctions/analytics";
+
+export const backfillConversationInternal = registeredFunctions.backfillConversationInternal;
+export const backfillDesktopAuditInternal = registeredFunctions.backfillDesktopAuditInternal;
+export const backfillDesktopExecInternal = registeredFunctions.backfillDesktopExecInternal;
+export const backfillDesktopGrantInternal = registeredFunctions.backfillDesktopGrantInternal;
+export const backfillDesktopHostInternal = registeredFunctions.backfillDesktopHostInternal;
+export const backfillEnvironmentInternal = registeredFunctions.backfillEnvironmentInternal;
+export const backfillGitHubConnectionInternal = registeredFunctions.backfillGitHubConnectionInternal;
+export const backfillTurnEventInternal = registeredFunctions.backfillTurnEventInternal;
+export const backfillTurnInternal = registeredFunctions.backfillTurnInternal;
+export const exportCompletedTurnsInternal = registeredFunctions.exportCompletedTurnsInternal;
+export const exportDesktopAuditInternal = registeredFunctions.exportDesktopAuditInternal;
+export const tableCountsInternal = registeredFunctions.tableCountsInternal;

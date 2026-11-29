@@ -1,0 +1,1844 @@
+/* ==========================================================================
+   OpenAgents Composer Surface — Monochrome Effect UI Styles
+   Semantic surface, controls bar, model/effort picker, and footer styles.
+   ========================================================================== */
+
+:root,
+[data-theme="light"] {
+  --t3-chat-content-max-width: 48rem;
+  --t3-control-radius: 0.5rem;
+  --t3-glass-blur: 12px;
+  --t3-glass-opacity: 80%;
+  --t3-glass-saturation: 1.14;
+  --t3-shadow-composer: 0 1px 2px rgb(0 0 0 / 5%);
+  --t3-composer-glass-surface: #ffffff;
+  --t3-composer-outline: rgb(0 0 0 / 10%);
+  --t3-composer-outline-focus: rgb(0 0 0 / 22%);
+  --t3-composer-highlight: transparent;
+  --t3-composer-accent: rgb(0 0 0 / 5%);
+  --t3-composer-accent-strong: rgb(0 0 0 / 9%);
+  --t3-composer-input-bg: rgb(0 0 0 / 5%);
+  --t3-composer-input-checked: rgb(0 0 0 / 10%);
+  --t3-composer-popover-bg: #ffffff;
+  --t3-composer-popover-border: rgb(0 0 0 / 10%);
+  --t3-composer-popover-shadow:
+    0 12px 32px -4px rgb(0 0 0 / 12%),
+    0 4px 12px -2px rgb(0 0 0 / 6%);
+}
+
+[data-theme="dark"],
+.dark {
+  --t3-glass-blur: 16px;
+  --t3-glass-opacity: 92%;
+  --t3-glass-saturation: 1.08;
+  --t3-shadow-composer:
+    0 20px 48px -16px rgb(0 0 0 / 72%),
+    0 2px 8px -2px rgb(0 0 0 / 45%);
+  --t3-composer-glass-surface: #131315;
+  --t3-composer-outline: rgb(255 255 255 / 9%);
+  --t3-composer-outline-focus: rgb(255 255 255 / 19%);
+  --t3-composer-highlight: rgb(255 255 255 / 5%);
+  --t3-composer-accent: rgb(255 255 255 / 6%);
+  --t3-composer-accent-strong: rgb(255 255 255 / 11%);
+  --t3-composer-input-bg: rgb(255 255 255 / 5%);
+  --t3-composer-input-checked: rgb(255 255 255 / 12%);
+  --t3-composer-popover-bg: #151518;
+  --t3-composer-popover-border: rgb(255 255 255 / 11%);
+  --t3-composer-popover-shadow:
+    0 20px 44px -8px rgb(0 0 0 / 78%),
+    0 4px 14px -2px rgb(0 0 0 / 50%);
+}
+
+/* ComposerSurface.Shell */
+.t3-composer-shell {
+  position: relative;
+  isolation: isolate;
+  z-index: 30;
+  margin-inline: auto;
+  width: 100%;
+  max-width: var(--t3-chat-content-max-width);
+}
+
+.t3-composer-shell::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: 1rem;
+  background-color: color-mix(
+    in srgb,
+    var(--t3-composer-glass-surface) var(--t3-glass-opacity),
+    transparent
+  );
+  -webkit-backdrop-filter: blur(var(--t3-glass-blur)) saturate(var(--t3-glass-saturation));
+  backdrop-filter: blur(var(--t3-glass-blur)) saturate(var(--t3-glass-saturation));
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .t3-composer-shell::before {
+    background-color: var(--t3-composer-glass-surface);
+  }
+}
+
+.t3-composer-shell[data-context-row="true"]::before {
+  display: none;
+}
+
+/* ComposerSurface.Host */
+.t3-composer-host {
+  position: relative;
+  z-index: 10;
+  width: 100%;
+  border-radius: 1rem;
+  box-shadow: var(--t3-shadow-composer);
+}
+
+.t3-composer-shell[data-context-row="true"] .t3-composer-host::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 1rem;
+  background-color: color-mix(
+    in srgb,
+    var(--t3-composer-glass-surface) var(--t3-glass-opacity),
+    transparent
+  );
+  -webkit-backdrop-filter: blur(var(--t3-glass-blur)) saturate(var(--t3-glass-saturation));
+  backdrop-filter: blur(var(--t3-glass-blur)) saturate(var(--t3-glass-saturation));
+}
+
+.t3-composer-host::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  border: 1px solid var(--t3-composer-outline);
+  box-shadow: inset 0 1px 0 var(--t3-composer-highlight);
+  transition: border-color 140ms ease;
+}
+
+.t3-composer-host:focus-within::after {
+  border-color: var(--t3-composer-outline-focus);
+}
+
+.t3-composer-host[data-dragging="true"]::after {
+  border-color: var(--color-ring);
+  border-style: dashed;
+}
+
+/* Composer image attachments preview strip */
+.t3-composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem 0.125rem;
+}
+
+.t3-composer-thumb {
+  position: relative;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 0.625rem;
+  overflow: visible;
+  flex-shrink: 0;
+}
+
+.t3-composer-thumb-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 0.625rem;
+  border: 1px solid var(--color-border-subtle);
+  background-color: var(--t3-composer-accent);
+}
+
+.t3-composer-thumb-remove {
+  position: absolute;
+  top: -0.3125rem;
+  right: -0.3125rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 9999px;
+  border: 1px solid var(--color-border-default);
+  background-color: var(--t3-composer-popover-bg);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 100ms ease, background-color 120ms ease;
+}
+
+.t3-composer-thumb-remove:hover {
+  background-color: var(--t3-composer-accent-strong);
+  transform: scale(1.06);
+}
+
+.t3-composer-thumb-loading {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 0.625rem;
+  border: 1px dashed var(--color-border-subtle);
+  background-color: var(--t3-composer-accent);
+}
+
+.t3-composer-attach-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  flex-basis: 100%;
+  font-size: 0.75rem;
+  line-height: 1.25;
+  color: var(--color-danger-text, var(--color-text-secondary));
+}
+
+.t3-composer-attach-error-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0.125rem;
+  opacity: 0.8;
+}
+
+.t3-composer-attach-error-dismiss:hover {
+  opacity: 1;
+}
+
+/* Quiet image attach button in footer right */
+.t3-composer-attach-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.875rem;
+  height: 1.875rem;
+  border-radius: 9999px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 100ms ease;
+}
+
+.t3-composer-attach-btn:hover:not([data-disabled="true"]) {
+  background-color: var(--t3-composer-accent);
+  color: var(--color-text-primary);
+}
+
+.t3-composer-attach-btn:active:not([data-disabled="true"]) {
+  transform: scale(0.95);
+}
+
+.t3-composer-attach-btn:focus-within {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+
+.t3-composer-attach-btn[data-disabled="true"] {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+/* Voice dictation & Live Voice duplex buttons in footer right */
+.t3-composer-voice-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.875rem;
+  height: 1.875rem;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  outline: none;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease,
+    transform 100ms ease;
+}
+
+.t3-composer-voice-btn:hover:not(:disabled) {
+  background-color: var(--t3-composer-accent);
+  color: var(--color-text-primary);
+}
+
+.t3-composer-voice-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.t3-composer-voice-btn:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+
+.t3-composer-voice-btn[data-active="true"] {
+  background-color: var(--t3-composer-accent-strong);
+  border-color: var(--color-border-strong, var(--color-border-default));
+  color: var(--color-text-primary);
+}
+
+.t3-composer-voice-btn[data-state="dictating"],
+.t3-composer-voice-btn[data-state="listening"] {
+  background-color: color-mix(in srgb, #fb414a 18%, transparent);
+  border-color: color-mix(in srgb, #fb414a 45%, transparent);
+  color: #fb414a;
+}
+
+.t3-composer-voice-btn[data-state="speaking"] {
+  background-color: color-mix(in srgb, var(--color-info-text, #60a5fa) 18%, transparent);
+  border-color: color-mix(in srgb, var(--color-info-text, #60a5fa) 45%, transparent);
+  color: var(--color-info-text, #60a5fa);
+}
+
+/* Live Voice status / waveform strip inside composer surface */
+.t3-composer-voice-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+  padding: 0.5rem 0.9375rem 0.375rem;
+  border-bottom: 1px solid var(--color-border-subtle);
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: var(--color-text-secondary);
+}
+
+.t3-composer-voice-bar[data-voice-state="error"] {
+  color: var(--color-danger-text, #fb414a);
+}
+
+.t3-composer-voice-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.t3-composer-voice-meter-bar {
+  width: 2.5px;
+  border-radius: 9999px;
+  background-color: currentColor;
+  transition: height 90ms ease;
+}
+
+.t3-composer-voice-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.375rem;
+  padding: 0 0.5rem;
+  border-radius: 9999px;
+  border: 1px solid var(--color-border-default);
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: 0.7rem;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease;
+}
+
+.t3-composer-voice-stop:hover {
+  background-color: var(--t3-composer-accent);
+}
+
+.t3-composer-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ComposerSurface.Main */
+.t3-composer-main {
+  position: relative;
+  z-index: 10;
+  border-radius: 1rem;
+  padding: 1px;
+}
+
+.t3-composer-surface {
+  border-radius: 1rem;
+  transition: background-color 200ms ease;
+}
+
+/* Prompt editor wrapper & quiet monochrome ghost-text prediction overlay */
+.t3-composer-editor-wrap {
+  position: relative;
+}
+
+.t3-composer-ghost-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  padding: 0.9375rem 1.125rem 0.5rem;
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Quiet monochrome inline URL attach chip (shown only when a public https:// URL is pasted) */
+.t3-url-ingest-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.5rem 1rem 0;
+}
+
+.t3-url-ingest-chip {
+  cursor: pointer;
+  color: var(--color-text-secondary);
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.t3-url-ingest-chip:hover:not(:disabled) {
+  background-color: var(--t3-composer-accent-strong);
+  border-color: var(--color-border-strong);
+  color: var(--color-text-primary);
+}
+
+.t3-url-ingest-chip:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+
+/* Prompt textarea */
+.t3-composer-textarea {
+  position: relative;
+  display: block;
+  width: 100%;
+  resize: none;
+  border: 0;
+  background: transparent;
+  padding: 0.9375rem 1.125rem 0.5rem;
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  color: var(--color-text-primary);
+  outline: none;
+  min-height: 2.75rem;
+  max-height: 14rem;
+}
+
+.t3-composer-textarea::placeholder {
+  color: var(--color-text-tertiary);
+}
+
+/* Footer row */
+.t3-composer-footer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.375rem 0.6875rem 0.625rem;
+}
+
+.t3-composer-footer-left {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.t3-composer-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  flex-shrink: 0;
+}
+
+.t3-composer-control[data-shrinkable="true"] {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  justify-content: flex-start;
+}
+
+.t3-composer-footer-sep {
+  width: 1px;
+  height: 14px;
+  background-color: var(--color-border-subtle);
+  flex-shrink: 0;
+}
+
+/* ComposerControl — shared pill/trigger button */
+.t3-composer-control {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  border-radius: var(--t3-control-radius);
+  border: 1px solid transparent;
+  background: transparent;
+  outline: none;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    transform 100ms ease;
+}
+
+.t3-composer-control:hover:not(:disabled) {
+  background-color: var(--t3-composer-accent);
+  color: var(--color-text-primary);
+}
+
+.t3-composer-control[data-popup-open="true"] {
+  background-color: var(--t3-composer-accent);
+  color: var(--color-text-primary);
+}
+
+.t3-composer-control:active:not(:disabled):not([aria-haspopup]) {
+  transform: scale(0.97);
+}
+
+.t3-composer-control:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--color-ring);
+}
+
+.t3-composer-control:disabled {
+  pointer-events: none;
+  opacity: 0.55;
+}
+
+.t3-composer-control[data-size="sm"] {
+  height: 1.75rem;
+  gap: 0.375rem;
+  padding-inline: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 450;
+  color: var(--color-text-secondary);
+}
+
+.t3-composer-control[data-size="xs"] {
+  height: 1.5rem;
+  gap: 0.25rem;
+  padding-inline: 0.4375rem;
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--color-text-secondary);
+}
+
+/* Primary send / stop action */
+.t3-composer-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.875rem;
+  height: 1.875rem;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  outline: none;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    opacity 140ms ease,
+    transform 100ms ease;
+}
+
+.t3-composer-send-btn[data-active="true"] {
+  background-color: var(--color-text-primary);
+  color: var(--color-text-inverse);
+}
+
+.t3-composer-send-btn[data-active="false"] {
+  background-color: var(--t3-composer-accent);
+  color: var(--color-text-tertiary);
+  cursor: not-allowed;
+}
+
+.t3-composer-send-btn[data-running="true"] {
+  background-color: #fb414a;
+  color: #ffffff;
+}
+
+.t3-composer-send-btn[data-running="true"]:hover {
+  background-color: #fc5c64;
+}
+
+.t3-composer-send-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.t3-composer-send-btn:focus-visible,
+.t3-composer-steer-btn:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+
+.t3-composer-stop-square {
+  display: block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2.5px;
+  background-color: #ffffff;
+}
+
+/* Mid-turn Steer pill beside Stop when running with a draft */
+.t3-composer-steer-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  height: 1.75rem;
+  padding: 0 0.625rem;
+  border-radius: 9999px;
+  border: 0;
+  background-color: var(--color-text-primary);
+  color: var(--color-text-inverse);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+  transition: opacity 120ms ease, transform 100ms ease;
+}
+
+.t3-composer-steer-btn:hover {
+  opacity: 0.9;
+}
+
+.t3-composer-steer-btn:active {
+  transform: scale(0.97);
+}
+
+/* Floating popovers (model picker & permissions menu) */
+.t3-composer-popover {
+  position: absolute;
+  bottom: calc(100% + 0.5rem);
+  left: 0;
+  z-index: 50;
+  max-height: min(26rem, 60vh);
+  overflow-y: auto;
+  border-radius: 0.875rem;
+  border: 1px solid var(--t3-composer-popover-border);
+  background-color: var(--t3-composer-popover-bg);
+  box-shadow: var(--t3-composer-popover-shadow);
+  color: var(--color-text-primary);
+}
+
+.t3-composer-popover-search {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--t3-composer-popover-border);
+  background: transparent;
+  padding: 0.625rem 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--color-text-primary);
+  outline: none;
+}
+
+.t3-composer-popover-search::placeholder {
+  color: var(--color-text-tertiary);
+}
+
+.t3-composer-model-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  padding: 0.4375rem 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--color-text-primary);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 100ms ease;
+}
+
+.t3-composer-model-row:hover,
+.t3-composer-model-row[data-selected="true"],
+.t3-composer-model-row[data-highlighted="true"] {
+  background-color: var(--t3-composer-accent);
+}
+
+.t3-composer-model-row:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+/* Monochrome 2-column docked Model + Effort Picker */
+.t3-model-picker-popover {
+  display: flex;
+  flex-direction: row;
+  width: min(31rem, calc(100vw - 1.5rem));
+  max-height: min(24rem, 62vh);
+  overflow: hidden;
+}
+
+.t3-model-picker-list-pane {
+  display: flex;
+  flex: 1 1 0%;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.t3-model-picker-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--t3-composer-popover-border);
+  padding-inline: 0.75rem;
+}
+
+.t3-model-picker-search-wrap .t3-composer-popover-search {
+  border-bottom: 0;
+  padding-inline: 0;
+}
+
+.t3-model-picker-scroll {
+  flex: 1 1 0%;
+  overflow-y: auto;
+}
+
+.t3-model-picker-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem;
+  padding: 0.3125rem 0.5rem 0.1875rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--color-text-tertiary);
+}
+
+.t3-model-picker-scope-tag {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 9999px;
+  border: 1px solid var(--t3-composer-popover-border);
+  padding: 0.0625rem 0.375rem;
+  font-size: 0.625rem;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--color-text-secondary);
+}
+
+.t3-model-picker-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.125rem;
+  height: 1.125rem;
+  padding-inline: 0.25rem;
+  border-radius: 0.25rem;
+  border: 1px solid var(--t3-composer-popover-border);
+  background-color: var(--t3-composer-input-bg);
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  line-height: 1;
+  color: var(--color-text-tertiary);
+}
+
+.t3-model-picker-effort-pane {
+  display: flex;
+  width: 9.75rem;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 0.375rem;
+  border-left: 1px solid var(--t3-composer-popover-border);
+  padding: 0.625rem 0.5rem;
+  background-color: var(--t3-composer-input-bg);
+}
+
+.t3-model-picker-effort-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  padding-inline: 0.375rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid var(--t3-composer-popover-border);
+}
+
+.t3-effort-option-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem;
+  border: 0;
+  border-radius: 0.4375rem;
+  background: transparent;
+  padding: 0.375rem 0.5rem;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+
+.t3-effort-option-row:hover {
+  background-color: var(--t3-composer-accent);
+  color: var(--color-text-primary);
+}
+
+.t3-effort-option-row[data-checked="true"] {
+  background-color: var(--t3-composer-input-checked);
+  color: var(--color-text-primary);
+}
+
+.t3-effort-glyph {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.t3-effort-glyph-bar {
+  width: 2px;
+  border-radius: 9999px;
+  background-color: currentColor;
+}
+
+.t3-effort-glyph-bar[data-filled="true"] {
+  opacity: 0.9;
+}
+
+.t3-effort-glyph-bar[data-filled="false"] {
+  opacity: 0.24;
+}
+
+@media (max-width: 560px) {
+  .t3-model-picker-popover {
+    flex-direction: column;
+    max-height: 70vh;
+  }
+
+  .t3-model-picker-effort-pane {
+    width: 100%;
+    border-left: 0;
+    border-top: 1px solid var(--t3-composer-popover-border);
+  }
+
+  .t3-effort-trigger-text {
+    display: none;
+  }
+}
+
+/* Segmented permissions radio group (ComposerPermissionsSection) */
+.t3-permissions-track {
+  display: flex;
+  border-radius: 0.5rem;
+  background-color: var(--t3-composer-input-bg);
+  padding: 0.125rem;
+}
+
+.t3-permissions-segment {
+  display: flex;
+  flex: 1;
+  height: 1.5rem;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.t3-permissions-segment:first-child {
+  border-top-left-radius: 0.375rem;
+  border-bottom-left-radius: 0.375rem;
+}
+
+.t3-permissions-segment:last-child {
+  border-top-right-radius: 0.375rem;
+  border-bottom-right-radius: 0.375rem;
+}
+
+.t3-permissions-segment:hover {
+  color: var(--color-text-primary);
+  background-color: var(--t3-composer-accent);
+}
+
+.t3-permissions-segment[data-checked="true"] {
+  background-color: var(--t3-composer-input-checked);
+  color: var(--color-text-primary);
+}
+
+/* Quiet monochrome sub-bar below the composer card */
+.t3-composer-subbar {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.5rem;
+  padding: 0.375rem 0.375rem 0.125rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: var(--color-text-secondary);
+}
+
+.t3-composer-subbar-left,
+.t3-composer-subbar-right {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.t3-composer-subbar-dot {
+  color: var(--color-text-tertiary);
+  opacity: 0.65;
+  user-select: none;
+}
+
+.t3-composer-subbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  height: 1.5rem;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 0.4375rem;
+  border: 0;
+  border-radius: 0.4375rem;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  white-space: nowrap;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.t3-composer-subbar-btn:hover,
+.t3-composer-subbar-btn[data-popup-open="true"] {
+  background-color: var(--t3-composer-accent);
+  color: var(--color-text-primary);
+}
+
+.t3-composer-subbar-btn:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--color-ring);
+}
+
+.t3-permissions-popover-right {
+  left: auto;
+  right: 0;
+}
+
+.t3-model-picker-permissions-footer {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3125rem;
+  border-top: 1px solid var(--t3-composer-popover-border);
+  padding-top: 0.5rem;
+}
+
+/* ComposerSurface.ContextStrip */
+.t3-composer-context-strip {
+  position: relative;
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4375rem 0.375rem 0;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+}
+
+.t3-context-env-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  max-width: 100%;
+  height: 1.625rem;
+  padding: 0 0.5rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.t3-context-env-btn:hover {
+  background-color: var(--t3-composer-accent);
+  color: var(--color-text-primary);
+}
+
+.t3-context-env-btn:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--color-ring);
+}
+
+.t3-composer-popover {
+  max-width: calc(100vw - 1.5rem);
+}
+
+/* Full-bleed floating composer dock over scrolling transcript */
+[data-slot="composer-dock"] {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+[data-slot="composer-dock"]:not([data-centered="true"]) {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 20;
+  pointer-events: none;
+}
+
+/* Subtle bottom scrim behind only the bottom edge & bottom margin of the composer so
+   scrolled text runs full-bleed right into the frosted-glass top without peeking underneath. */
+[data-slot="composer-dock"]:not([data-centered="true"])::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 52px;
+  z-index: 0;
+  background: linear-gradient(
+    to top,
+    var(--oa-frame-bg, var(--color-surface)) 0%,
+    var(--oa-frame-bg, var(--color-surface)) 14px,
+    transparent 100%
+  );
+}
+
+[data-slot="composer-dock"]:not([data-centered="true"]) > * {
+  position: relative;
+  z-index: 1;
+}
+
+[data-slot="composer-dock"]:not([data-centered="true"]) [data-slot="composer-form"] {
+  pointer-events: none;
+}
+
+[data-slot="composer-dock"]:not([data-centered="true"]) > :not([data-slot="composer-form"]),
+[data-slot="composer-dock"]:not([data-centered="true"]) [data-slot="composer-form"] > * {
+  pointer-events: auto;
+}
+
+/* Mobile composer layout: prevent iOS zoom (16px font), tighten padding, avoid control overlap */
+@media (max-width: 767px) {
+  .t3-composer-textarea {
+    font-size: 16px;
+    line-height: 1.45;
+    padding: 0.75rem 0.875rem 0.375rem;
+  }
+
+  .t3-composer-popover-search {
+    font-size: 16px;
+  }
+
+  .t3-composer-footer {
+    gap: 0.375rem;
+    padding: 0.3125rem 0.5rem 0.5rem;
+  }
+
+  .t3-composer-footer-left,
+  .t3-composer-footer-right {
+    gap: 0.25rem;
+  }
+
+  .t3-composer-control[data-size="sm"] {
+    padding-inline: 0.375rem;
+    gap: 0.25rem;
+    font-size: 0.75rem;
+  }
+
+  [data-slot="composer-form"]:not([data-centered="true"]) {
+    padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 520px) {
+  .t3-composer-branch {
+    display: none;
+  }
+}
+
+:root[data-mobile-os="ios"] [data-slot="composer-form"]:not([data-centered="true"]) {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+:root[data-mobile-os="ios"] .t3-composer-textarea {
+  font-size: 16px;
+}
+
+/* Monochrome terminal & preview selection ContextChips */
+.t3-composer-context-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.625rem 0.875rem 0;
+}
+
+.t3-composer-context-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  max-width: 100%;
+  padding: 0.1875rem 0.375rem 0.1875rem 0.5rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--color-border-default);
+  background-color: var(--t3-composer-accent);
+  color: var(--color-text-primary);
+  font-size: 0.75rem;
+  line-height: 1.25;
+}
+
+.t3-composer-context-chip-thumb {
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 0.25rem;
+  object-fit: cover;
+  border: 1px solid var(--color-border-subtle);
+  flex-shrink: 0;
+}
+
+.t3-composer-context-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 9999px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  padding: 0;
+}
+
+.t3-composer-context-chip-remove:hover {
+  background-color: var(--t3-composer-accent-strong);
+  color: var(--color-text-primary);
+}
+
+/* ==========================================================================
+   Power-User Composer Extensions — Monochrome Semantic Tokens
+   - Follow-up Queue Bar
+   - Unified Inline Context Chips & File Attachment Pills
+   - Fuzzy Mention & Slash Command Popover
+   - Prompt Stash Drawer & Queue/Steer Action Controls
+   - Assistant Selection Citation Toolbar
+   ========================================================================== */
+
+/* Follow-up queue bar above the composer surface */
+.t3-queued-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.375rem;
+  margin-bottom: 0.5rem;
+  width: 100%;
+}
+
+.t3-queued-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.375rem;
+  width: 100%;
+}
+
+.t3-queued-row {
+  display: flex;
+  justify-content: flex-end;
+  width: 100%;
+}
+
+.t3-queued-bubble {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  max-width: min(88%, 36rem);
+  padding: 0.4375rem 0.6875rem;
+  border-radius: 0.875rem;
+  border: 1px dashed var(--color-border-strong, var(--color-border-default));
+  background-color: color-mix(in srgb, var(--t3-composer-glass-surface) 88%, transparent);
+  color: var(--color-text-primary);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+
+.t3-queued-row[data-editing="true"] .t3-queued-bubble {
+  border-style: solid;
+  border-color: var(--color-text-primary);
+}
+
+.t3-queued-bubble-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.t3-queued-index {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--color-text-tertiary);
+  flex-shrink: 0;
+}
+
+.t3-queued-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 24rem;
+  color: var(--color-text-primary);
+}
+
+.t3-queued-meta {
+  font-size: 0.6875rem;
+  color: var(--color-text-tertiary);
+  flex-shrink: 0;
+}
+
+.t3-queued-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.t3-queued-editing-label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  margin-right: 0.25rem;
+}
+
+.t3-queued-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.5rem;
+  padding: 0 0.4375rem;
+  border-radius: 9999px;
+  border: 1px solid var(--color-border-subtle);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 0.7rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.t3-queued-action-btn:hover {
+  background-color: var(--t3-composer-accent);
+  color: var(--color-text-primary);
+  border-color: var(--color-border-default);
+}
+
+.t3-queued-action-btn--primary {
+  background-color: var(--color-text-primary);
+  border-color: var(--color-text-primary);
+  color: var(--color-text-inverse);
+}
+
+.t3-queued-action-btn--primary:hover {
+  background-color: var(--color-text-primary);
+  color: var(--color-text-inverse);
+  opacity: 0.88;
+}
+
+.t3-queued-collapse-row {
+  display: flex;
+  justify-content: flex-end;
+  width: 100%;
+}
+
+.t3-queued-collapse-btn {
+  border: 0;
+  background: transparent;
+  padding: 0.125rem 0.375rem;
+  font-size: 0.72rem;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.t3-queued-collapse-btn:hover {
+  color: var(--color-text-primary);
+}
+
+/* Editing queued item banner inside composer surface */
+.t3-composer-editing-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4375rem 0.9375rem;
+  border-bottom: 1px solid var(--color-border-subtle);
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+}
+
+/* Unified inline context chips & file attachment strip */
+.t3-context-chip-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.625rem 1rem 0.125rem;
+}
+
+.t3-message-context-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3125rem;
+}
+
+.t3-context-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  max-width: 100%;
+  height: 1.625rem;
+  padding: 0 0.5rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--color-border-subtle);
+  background-color: var(--t3-composer-accent);
+  color: var(--color-text-primary);
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+.t3-context-chip--compact {
+  height: 1.4375rem;
+  padding: 0 0.4375rem;
+  font-size: 0.7rem;
+}
+
+.t3-context-chip[data-file-status="error"] {
+  border-color: var(--color-danger-border, var(--color-border-strong));
+  color: var(--color-danger-text, var(--color-text-secondary));
+}
+
+.t3-context-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.t3-context-chip-meta {
+  font-size: 0.6875rem;
+  color: var(--color-text-tertiary);
+  flex-shrink: 0;
+}
+
+.t3-context-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.0625rem;
+  height: 1.0625rem;
+  margin-left: 0.125rem;
+  margin-right: -0.1875rem;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  padding: 0;
+}
+
+.t3-context-chip-remove:hover {
+  background-color: var(--t3-composer-accent-strong);
+  color: var(--color-text-primary);
+}
+
+/* Fuzzy mention (@file, #PR, @thread, @model) & slash command (/) popover */
+.t3-mention-popover {
+  position: absolute;
+  bottom: calc(100% + 0.5rem);
+  left: 0;
+  right: 0;
+  z-index: 60;
+  max-height: min(19rem, 50vh);
+  overflow-y: auto;
+  border-radius: 0.875rem;
+  border: 1px solid var(--t3-composer-popover-border);
+  background-color: var(--t3-composer-popover-bg);
+  box-shadow: var(--t3-composer-popover-shadow);
+  padding: 0.375rem;
+}
+
+.t3-mention-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.25rem 0.5rem 0.375rem;
+  font-size: 0.6875rem;
+  color: var(--color-text-tertiary);
+}
+
+.t3-mention-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  padding: 0.4375rem 0.5625rem;
+  color: var(--color-text-primary);
+  font-size: 0.8125rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 90ms ease;
+}
+
+.t3-mention-row:hover,
+.t3-mention-row[data-highlighted="true"] {
+  background-color: var(--t3-composer-accent-strong);
+}
+
+.t3-mention-row-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.t3-mention-row-label {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.t3-mention-row-detail {
+  font-size: 0.72rem;
+  color: var(--color-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 50%;
+}
+
+.t3-mention-empty {
+  padding: 0.625rem 0.5rem;
+  font-size: 0.75rem;
+  color: var(--color-text-tertiary);
+}
+
+/* Queue / Steer secondary action button while running */
+.t3-composer-queue-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  height: 1.75rem;
+  padding: 0 0.625rem;
+  border-radius: 9999px;
+  border: 1px solid var(--color-border-default);
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 120ms ease, transform 100ms ease;
+}
+
+.t3-composer-queue-btn:hover {
+  background-color: var(--t3-composer-accent);
+}
+
+.t3-composer-queue-btn:active {
+  transform: scale(0.97);
+}
+
+/* Prompt stash drawer */
+.t3-stash-drawer {
+  width: min(26rem, calc(100vw - 1.5rem));
+  right: 0;
+  left: auto;
+  padding: 0;
+}
+
+.t3-stash-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5625rem 0.75rem;
+  border-bottom: 1px solid var(--t3-composer-popover-border);
+}
+
+.t3-stash-list {
+  display: flex;
+  flex-direction: column;
+  padding: 0.375rem;
+  gap: 0.125rem;
+}
+
+.t3-stash-row {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: 0.5rem;
+  padding: 0.25rem 0.375rem;
+  transition: background-color 100ms ease;
+}
+
+.t3-stash-row:hover {
+  background-color: var(--t3-composer-accent);
+}
+
+.t3-stash-row-restore {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.125rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0.25rem;
+  text-align: left;
+  cursor: pointer;
+  color: var(--color-text-primary);
+}
+
+.t3-stash-row-text {
+  width: 100%;
+  font-size: 0.8125rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.t3-stash-row-meta {
+  font-size: 0.6875rem;
+  color: var(--color-text-tertiary);
+}
+
+.t3-stash-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.t3-stash-icon-btn:hover {
+  background-color: var(--t3-composer-accent-strong);
+  color: var(--color-text-primary);
+}
+
+.t3-stash-empty {
+  padding: 0.875rem 0.75rem;
+  font-size: 0.75rem;
+  color: var(--color-text-tertiary);
+}
+
+/* Permissions popover dispatch mode divider & notice */
+.t3-permissions-divider {
+  height: 1px;
+  background-color: var(--t3-composer-popover-border);
+  margin: 0.25rem 0;
+}
+
+.t3-composer-paste-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.375rem 1rem 0;
+  font-size: 0.72rem;
+  color: var(--color-text-secondary);
+}
+
+/* Assistant text selection "Cite in composer" floating toolbar */
+.oa-selection-cite-anchor {
+  position: relative;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.oa-selection-cite-toolbar {
+  position: absolute;
+  z-index: 45;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  border-radius: 9999px;
+  border: 1px solid var(--t3-composer-popover-border);
+  background-color: var(--t3-composer-popover-bg);
+  box-shadow: var(--t3-composer-popover-shadow);
+  padding: 0.1875rem;
+}
+
+.oa-selection-cite-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 1.75rem;
+  padding: 0 0.6875rem;
+  border: 0;
+  border-radius: 9999px;
+  background-color: var(--color-text-primary);
+  color: var(--color-text-inverse);
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: opacity 120ms ease;
+}
+
+.oa-selection-cite-btn:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.oa-selection-cite-btn:disabled {
+  background-color: var(--t3-composer-accent);
+  color: var(--color-text-tertiary);
+  cursor: not-allowed;
+}
+
+/* Monochrome Live App Preview & Agent Browser Cursor */
+.oa-preview-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: 0.5rem;
+  border: 1px solid var(--color-border-default);
+  background-color: var(--color-surface);
+  user-select: none;
+}
+
+.oa-agent-cursor {
+  position: absolute;
+  pointer-events: none;
+  z-index: 20;
+  transform: translate(-2px, -2px);
+  transition: left 140ms ease-out, top 140ms ease-out;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+
+.oa-agent-cursor-pulse {
+  position: absolute;
+  left: -6px;
+  top: -6px;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  border: 1.5px solid var(--color-text-primary);
+  opacity: 0.75;
+  animation: oa-cursor-ping 700ms ease-out infinite;
+}
+
+@keyframes oa-cursor-ping {
+  0% {
+    transform: scale(0.7);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+
+.oa-preview-mini-player {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 45;
+  width: 20rem;
+  max-width: calc(100vw - 2rem);
+  border-radius: 0.75rem;
+  border: 1px solid var(--color-border-default);
+  background-color: var(--color-surface);
+  box-shadow: 0 18px 42px -12px rgb(0 0 0 / 55%);
+  overflow: hidden;
+}
+
+/* Monochrome multi-model comparison picker row, footer & composer chip strip */
+.t3-composer-model-row-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.t3-composer-model-row-wrap > .t3-composer-model-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.t3-composer-model-compare-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex-shrink: 0;
+  border-radius: 0.375rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
+}
+
+.t3-composer-model-compare-btn:hover {
+  background-color: var(--t3-composer-accent);
+  color: var(--color-text-primary);
+}
+
+.t3-composer-model-compare-btn[data-selected="true"] {
+  background-color: var(--t3-composer-accent-strong);
+  border-color: var(--color-border-strong, var(--color-border-default));
+  color: var(--color-text-primary);
+}
+
+.t3-model-picker-multi-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border-top: 1px solid var(--t3-composer-popover-border);
+  padding: 0.4375rem 0.625rem;
+}
+
+.t3-model-picker-clear-btn {
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 0.375rem;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  padding: 0.125rem 0.4375rem;
+  cursor: pointer;
+}
+
+.t3-model-picker-clear-btn:hover {
+  background-color: var(--t3-composer-accent);
+  color: var(--color-text-primary);
+}
+
+.t3-multi-model-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.5625rem 1rem 0;
+}
+
+.t3-multi-model-label {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--color-text-tertiary);
+}
+
+.t3-multi-model-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  border-radius: 9999px;
+  border: 1px solid var(--color-border-default);
+  background-color: var(--t3-composer-accent);
+  color: var(--color-text-primary);
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.25;
+  padding: 0.1875rem 0.4375rem 0.1875rem 0.5625rem;
+}
+
+.t3-multi-model-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  padding: 0;
+}
+
+.t3-multi-model-chip-remove:hover {
+  background-color: var(--t3-composer-accent-strong);
+  color: var(--color-text-primary);
+}
+
+.t3-multi-model-clear {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-tertiary);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 0.125rem 0.3125rem;
+}
+
+.t3-multi-model-clear:hover {
+  color: var(--color-text-primary);
+}
+
+.t3-handoff-popover {
+  min-width: 14.5rem;
+  padding: 0.25rem;
+}

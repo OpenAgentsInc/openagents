@@ -1,0 +1,6 @@
+{"jsonrpc":"2.0","method":"turn/started","params":{"turnId":"codex_turn_ul_1"}}
+{"jsonrpc":"2.0","method":"item/reasoning/textDelta","params":{"delta":"Inspecting project workspace bounds..."}}
+{"jsonrpc":"2.0","method":"item/started","params":{"item":{"id":"cmd_codex_open_1","type":"commandExecution","command":["pnpm","test"]}}}
+{"jsonrpc":"2.0","method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"resetsAt":1794520000}}}}
+{"jsonrpc":"2.0","method":"error","params":{"willRetry":true,"error":{"message":"Transient upstream retry"}}}
+{"jsonrpc":"2.0","method":"turn/completed","params":{"turn":{"status":"failed","error":{"codexErrorInfo":"usageLimitExceeded","message":"You hit your weekly limit."}}}}

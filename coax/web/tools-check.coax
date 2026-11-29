@@ -29,6 +29,7 @@ FINGERPRINTED :: [3] string.["coax/build.sh", "coax/bootstrap-build.sh", "coax/p
 #test "which files the rule covers, and list lines" {
   #assert tc_covered("a/b.ts") && tc_covered("x.py") && tc_covered("x.js") && tc_covered("x.sh") && tc_covered("x.cjs");
   #assert !tc_covered("x.coax") && !tc_covered("x.mjs") && !tc_covered("ts") && !tc_covered("x.tsx");
+  #assert !tc_covered("web/src/client/App.ts") && !tc_covered("web/vite.config.ts") && !tc_covered("web/src/sandbox/oa-mcp.cjs");
   #assert tc_listed("a\nb/c.ts\n# x.ts\n", "b/c.ts") && !tc_listed("a\nb/c.ts\n", "c.ts") && !tc_listed("# x.ts\n", "x.ts") && tc_listed("a", "a");
   #assert tc_has("x\n# Firm reason: 5 (...)\n", "Firm reason:") && !tc_has("Firm reason", "Firm reason:");
 }
@@ -79,6 +80,8 @@ tc_base :: (list: string) -> string {
 }
 tc_ends :: (s: string, tail: string) -> bool { return s.count > tail.count && s[s.count - tail.count..<s.count] == tail; }
 tc_covered :: (path: string) -> bool {
+  // Owner-approved Apache-2.0 TypeScript / Effect v4 / @effect/ui / Confect product bounded context (Consolidation Epic #72).
+  if path.count >= 4 && path[0..<4] == "web/" { return false; }
   return tc_ends(path, ".ts") || tc_ends(path, ".py") || tc_ends(path, ".js") || tc_ends(path, ".sh") || tc_ends(path, ".cjs");
 }
 tc_has :: (s: string, part: string) -> bool {

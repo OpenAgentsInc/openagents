@@ -1,0 +1,79 @@
+import { GroupSpec, Spec } from "@confect/core";
+import accounts from "../accounts.spec";
+import agentRuntimes from "../agentRuntimes.spec";
+import analytics from "../analytics.spec";
+import briefings from "../briefings.spec";
+import browserSessions from "../browserSessions.spec";
+import conversations from "../conversations.spec";
+import desktop from "../desktop.spec";
+import environments from "../environments.spec";
+import events from "../events.spec";
+import github from "../github.spec";
+import maintenance from "../maintenance.spec";
+import mcpCredentials from "../mcpCredentials.spec";
+import memory from "../memory.spec";
+import notifications from "../notifications.spec";
+import projectWorkspace from "../projectWorkspace.spec";
+import projects from "../projects.spec";
+import providerAccounts from "../providerAccounts.spec";
+import snapshots from "../snapshots.spec";
+import sync from "../sync.spec";
+import teams from "../teams.spec";
+import traces from "../traces.spec";
+import turns from "../turns.spec";
+import webhookState from "../webhookState.spec";
+import workflows from "../workflows.spec";
+
+const spec: Spec.Spec<{
+  readonly accounts: GroupSpec.NamedAt<typeof accounts, "accounts">;
+  readonly agentRuntimes: GroupSpec.NamedAt<typeof agentRuntimes, "agentRuntimes">;
+  readonly analytics: GroupSpec.NamedAt<typeof analytics, "analytics">;
+  readonly briefings: GroupSpec.NamedAt<typeof briefings, "briefings">;
+  readonly browserSessions: GroupSpec.NamedAt<typeof browserSessions, "browserSessions">;
+  readonly conversations: GroupSpec.NamedAt<typeof conversations, "conversations">;
+  readonly desktop: GroupSpec.NamedAt<typeof desktop, "desktop">;
+  readonly environments: GroupSpec.NamedAt<typeof environments, "environments">;
+  readonly events: GroupSpec.NamedAt<typeof events, "events">;
+  readonly github: GroupSpec.NamedAt<typeof github, "github">;
+  readonly maintenance: GroupSpec.NamedAt<typeof maintenance, "maintenance">;
+  readonly mcpCredentials: GroupSpec.NamedAt<typeof mcpCredentials, "mcpCredentials">;
+  readonly memory: GroupSpec.NamedAt<typeof memory, "memory">;
+  readonly notifications: GroupSpec.NamedAt<typeof notifications, "notifications">;
+  readonly projectWorkspace: GroupSpec.NamedAt<typeof projectWorkspace, "projectWorkspace">;
+  readonly projects: GroupSpec.NamedAt<typeof projects, "projects">;
+  readonly providerAccounts: GroupSpec.NamedAt<typeof providerAccounts, "providerAccounts">;
+  readonly snapshots: GroupSpec.NamedAt<typeof snapshots, "snapshots">;
+  readonly sync: GroupSpec.NamedAt<typeof sync, "sync">;
+  readonly teams: GroupSpec.NamedAt<typeof teams, "teams">;
+  readonly traces: GroupSpec.NamedAt<typeof traces, "traces">;
+  readonly turns: GroupSpec.NamedAt<typeof turns, "turns">;
+  readonly webhookState: GroupSpec.NamedAt<typeof webhookState, "webhookState">;
+  readonly workflows: GroupSpec.NamedAt<typeof workflows, "workflows">;
+}> = Spec.fromGroups({
+  ["accounts"]: accounts,
+  ["agentRuntimes"]: agentRuntimes,
+  ["analytics"]: analytics,
+  ["briefings"]: briefings,
+  ["browserSessions"]: browserSessions,
+  ["conversations"]: conversations,
+  ["desktop"]: desktop,
+  ["environments"]: environments,
+  ["events"]: events,
+  ["github"]: github,
+  ["maintenance"]: maintenance,
+  ["mcpCredentials"]: mcpCredentials,
+  ["memory"]: memory,
+  ["notifications"]: notifications,
+  ["projectWorkspace"]: projectWorkspace,
+  ["projects"]: projects,
+  ["providerAccounts"]: providerAccounts,
+  ["snapshots"]: snapshots,
+  ["sync"]: sync,
+  ["teams"]: teams,
+  ["traces"]: traces,
+  ["turns"]: turns,
+  ["webhookState"]: webhookState,
+  ["workflows"]: workflows,
+}) as typeof spec;
+
+export default spec;

@@ -1,0 +1,669 @@
+import { Effect } from "effect"
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { resolveRequestOrigin } from "../mcp/OAuthServer.ts"
+import { addDeclaredRoute } from "./routes/routeAuth.ts"
+import {
+  API_VERSION,
+  buildA2aAgentCard,
+  buildAgentSkillMd,
+  buildAgentSkillsIndex,
+  buildAiCatalog,
+  buildApiCatalog,
+  buildApiLlmsTxt,
+  buildArdCatalog,
+  buildAuthMd,
+  buildDocsLlmsTxt,
+  buildHomeMarkdown,
+  buildLinkHeader,
+  buildLlmsTxt,
+  buildMarkdownNotFound,
+  buildMcpRegistryServerJson,
+  buildMcpServerCard,
+  buildOAuthAuthorizationServerMetadata,
+  buildOpenApiSpec,
+  buildPagesFeedJsonl,
+  buildPublicPageHtml,
+  buildPublicPageMarkdown,
+  buildRobotsTxt,
+  buildSchemaMapXml,
+  buildSitemapXml,
+  PUBLIC_PAGES,
+  searchNlWebAsk
+} from "./AgentReadyData.ts"
+
+const toLowercaseHeaders = (
+  req: HttpServerRequest.HttpServerRequest
+): Record<string, string | undefined> => {
+  const out: Record<string, string | undefined> = {}
+  for (const [k, v] of Object.entries(req.headers)) {
+    out[k.toLowerCase()] = v
+  }
+  return out
+}
+
+/**
+ * Returns true when an HTTP `Accept` header explicitly asks for `text/markdown`
+ * with a non-zero quality weight at least as high as `text/html`.
+ */
+export const prefersMarkdown = (acceptHeader: string | undefined): boolean => {
+  if (!acceptHeader || !acceptHeader.toLowerCase().includes("text/markdown")) {
+    return false
+  }
+  let mdQ = 0
+  let htmlQ = 0
+  for (const part of acceptHeader.split(",")) {
+    const segments = part.trim().split(";").map((s) => s.trim())
+    const media = (segments[0] ?? "").toLowerCase()
+    let q = 1
+    for (const param of segments.slice(1)) {
+      if (param.toLowerCase().startsWith("q=")) {
+        const parsed = Number(param.slice(2))
+        if (Number.isFinite(parsed)) q = parsed
+      }
+    }
+    if (media === "text/markdown") mdQ = Math.max(mdQ, q)
+    if (media === "text/html" || media === "application/xhtml+xml") htmlQ = Math.max(htmlQ, q)
+  }
+  return mdQ > 0 && mdQ >= htmlQ
+}
+
+const makeJsonResponse = (
+  body: unknown,
+  status = 200,
+  headers?: Record<string, string>
+) =>
+  HttpServerResponse.text(JSON.stringify(body, null, 2) + "\n", {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "public, max-age=300",
+      "access-control-allow-origin": "*",
+      ...(headers ?? {})
+    }
+  })
+
+const makeProblemResponse = (input: {
+  readonly origin: string
+  readonly status: number
+  readonly code: string
+  readonly title: string
+  readonly detail: string
+  readonly instance: string
+  readonly resolution: string
+  readonly extraHeaders?: Record<string, string> | undefined
+}) =>
+  HttpServerResponse.text(
+    JSON.stringify(
+      {
+        type: `${input.origin}/docs/api#errors`,
+        title: input.title,
+        status: input.status,
+        code: input.code,
+        detail: input.detail,
+        instance: input.instance,
+        resolution: input.resolution,
+        documentation_url: `${input.origin}/docs/api`
+      },
+      null,
+      2
+    ) + "\n",
+    {
+      status: input.status,
+      headers: {
+        "content-type": "application/problem+json; charset=utf-8",
+        "cache-control": "no-store",
+        "ratelimit-policy": '"default";q=120;w=60',
+        ratelimit: '"default";r=119;t=60',
+        "ratelimit-limit": "120",
+        "ratelimit-remaining": "119",
+        "api-version": API_VERSION,
+        ...(input.extraHeaders ?? {})
+      }
+    }
+  )
+
+const attachApiHeaders = (
+  res: HttpServerResponse.HttpServerResponse,
+  origin: string
+): HttpServerResponse.HttpServerResponse => {
+  let next = res
+  if (next.headers["ratelimit-policy"] === undefined) {
+    next = HttpServerResponse.setHeader(next, "ratelimit-policy", '"default";q=120;w=60')
+  }
+  if (next.headers["ratelimit"] === undefined) {
+    next = HttpServerResponse.setHeader(next, "ratelimit", '"default";r=119;t=60')
+  }
+  if (next.headers["ratelimit-limit"] === undefined) {
+    next = HttpServerResponse.setHeader(next, "ratelimit-limit", "120")
+  }
+  if (next.headers["ratelimit-remaining"] === undefined) {
+    next = HttpServerResponse.setHeader(next, "ratelimit-remaining", "119")
+  }
+  if (next.headers["api-version"] === undefined) {
+    next = HttpServerResponse.setHeader(next, "api-version", API_VERSION)
+  }
+  if (next.status === 401 && next.headers["www-authenticate"] === undefined) {
+    next = HttpServerResponse.setHeader(
+      next,
+      "www-authenticate",
+      `Bearer realm="openagents-api", resource_metadata="${origin}/.well-known/oauth-protected-resource"`
+    )
+  }
+  return next
+}
+
+const isRouteNotFoundError = (err: unknown): boolean => {
+  if (typeof err !== "object" || err === null) return false
+  const rec = err as { readonly _tag?: unknown; readonly reason?: { readonly _tag?: unknown } }
+  return rec._tag === "RouteNotFound" || rec.reason?._tag === "RouteNotFound"
+}
+
+const formatNlWebSse = (origin: string, queryText: string): string => {
+  const answer = searchNlWebAsk(origin, queryText)
+  const lines: Array<string> = []
+  lines.push(
+    `event: start\ndata: ${JSON.stringify({
+      _meta: {
+        response_type: "answer",
+        response_format: "conversational_search",
+        version: "0.55",
+        streaming: true
+      }
+    })}\n`
+  )
+  answer.results.forEach((item, index) => {
+    lines.push(`event: result\ndata: ${JSON.stringify({ index, item })}\n`)
+  })
+  lines.push(
+    `event: complete\ndata: ${JSON.stringify({
+      _meta: answer._meta
+    })}\n`
+  )
+  return lines.join("\n")
+}
+
+/**
+ * AgentReady v2.0 discovery, documentation, content-negotiation, OAuth AS metadata,
+ * OpenAPI 3.1, MCP Server Card, ARD/AI Catalog, Agent Skills, A2A, and NLWeb `/ask` routes.
+ */
+export const AgentReadyRoutes = HttpRouter.use((router) =>
+  Effect.gen(function*() {
+    // Global middleware for Markdown content negotiation, RFC 8288 Link headers,
+    // IETF RateLimit + WWW-Authenticate headers on /api/*, and agent-friendly 404s.
+    yield* router.addGlobalMiddleware((httpEffect) =>
+      Effect.gen(function*() {
+        const req = yield* HttpServerRequest.HttpServerRequest
+        const headers = toLowercaseHeaders(req)
+        const origin = resolveRequestOrigin(headers)
+        const url = new URL(req.url, origin)
+        const wantsMd = prefersMarkdown(headers["accept"])
+
+        // Serve Markdown homepage directly when requested via Accept: text/markdown
+        if ((req.method === "GET" || req.method === "HEAD") && url.pathname === "/" && wantsMd) {
+          return HttpServerResponse.text(buildHomeMarkdown(origin), {
+            status: 200,
+            headers: {
+              "content-type": "text/markdown; charset=utf-8",
+              vary: "Accept",
+              link: buildLinkHeader(origin, "/"),
+              "cache-control": "public, max-age=300"
+            }
+          })
+        }
+
+        const result = yield* httpEffect.pipe(Effect.result)
+        if (result._tag === "Failure") {
+          if (isRouteNotFoundError(result.failure)) {
+            if (url.pathname.startsWith("/api/")) {
+              return makeProblemResponse({
+                origin,
+                status: 404,
+                code: "api_route_not_found",
+                title: "API route not found",
+                detail: `No OpenAgents Control Plane API route matches ${req.method} ${url.pathname}.`,
+                instance: `${origin}${url.pathname}`,
+                resolution: `Inspect available API operations at ${origin}/openapi.json or ${origin}/.well-known/api-catalog.`
+              })
+            }
+            if (wantsMd) {
+              return HttpServerResponse.text(buildMarkdownNotFound(origin, url.pathname), {
+                status: 404,
+                headers: {
+                  "content-type": "text/markdown; charset=utf-8",
+                  vary: "Accept",
+                  link: buildLinkHeader(origin, "/"),
+                  "cache-control": "no-store"
+                }
+              })
+            }
+          }
+          return yield* Effect.fail(result.failure)
+        }
+
+        let res = result.success
+
+        // Convert HTML 404 fallbacks on /api/* into RFC 9457 application/problem+json
+        if (url.pathname.startsWith("/api/")) {
+          const ct = (res.headers["content-type"] ?? "").toLowerCase()
+          if (res.status === 404 && !ct.includes("json")) {
+            return makeProblemResponse({
+              origin,
+              status: 404,
+              code: "api_route_not_found",
+              title: "API route not found",
+              detail: `No OpenAgents Control Plane API route matches ${req.method} ${url.pathname}.`,
+              instance: `${origin}${url.pathname}`,
+              resolution: `Inspect available API operations at ${origin}/openapi.json or ${origin}/.well-known/api-catalog.`
+            })
+          }
+          return attachApiHeaders(res, origin)
+        }
+
+        // Convert HTML 404 responses to agent-friendly Markdown when Accept: text/markdown
+        if (res.status === 404 && wantsMd) {
+          return HttpServerResponse.text(buildMarkdownNotFound(origin, url.pathname), {
+            status: 404,
+            headers: {
+              "content-type": "text/markdown; charset=utf-8",
+              vary: "Accept",
+              link: buildLinkHeader(origin, "/"),
+              "cache-control": "no-store"
+            }
+          })
+        }
+
+        // Attach RFC 8288 Link + Vary: Accept headers to SSR homepage HTML
+        if ((req.method === "GET" || req.method === "HEAD") && url.pathname === "/" && res.status === 200) {
+          res = HttpServerResponse.setHeader(res, "vary", "Accept")
+          res = HttpServerResponse.setHeader(res, "link", buildLinkHeader(origin, "/"))
+        }
+
+        return res
+      })
+    )
+
+    const registerTextRoute = (
+      path: `/${string}`,
+      contentType: string,
+      builder: (origin: string) => string,
+      extraHeaders?: (origin: string) => Record<string, string>
+    ) =>
+      addDeclaredRoute(
+        router,
+        {
+          method: "GET",
+          path,
+          authScope: "public",
+          summary: `AgentReady public text document ${path}`
+        },
+        Effect.gen(function*() {
+          const req = yield* HttpServerRequest.HttpServerRequest
+          const origin = resolveRequestOrigin(toLowercaseHeaders(req))
+          return HttpServerResponse.text(builder(origin), {
+            status: 200,
+            headers: {
+              "content-type": contentType,
+              "cache-control": "public, max-age=300",
+              "access-control-allow-origin": "*",
+              ...(extraHeaders ? extraHeaders(origin) : {})
+            }
+          })
+        })
+      )
+
+    const registerJsonRoute = (
+      path: `/${string}`,
+      builder: (origin: string) => unknown,
+      contentType = "application/json; charset=utf-8",
+      extraHeaders?: (origin: string) => Record<string, string>
+    ) =>
+      addDeclaredRoute(
+        router,
+        {
+          method: "GET",
+          path,
+          authScope: "public",
+          summary: `AgentReady public JSON discovery document ${path}`
+        },
+        Effect.gen(function*() {
+          const req = yield* HttpServerRequest.HttpServerRequest
+          const origin = resolveRequestOrigin(toLowercaseHeaders(req))
+          return makeJsonResponse(builder(origin), 200, {
+            "content-type": contentType,
+            ...(extraHeaders ? extraHeaders(origin) : {})
+          })
+        })
+      )
+
+    // 1. Crawl, Sitemap, SchemaMap, Feeds & llms.txt
+    yield* registerTextRoute("/robots.txt", "text/plain; charset=utf-8", buildRobotsTxt)
+    yield* registerTextRoute("/sitemap.xml", "application/xml; charset=utf-8", buildSitemapXml)
+    yield* registerTextRoute("/schemamap.xml", "application/xml; charset=utf-8", buildSchemaMapXml)
+    yield* registerTextRoute("/feeds/pages.jsonl", "application/x-ndjson; charset=utf-8", buildPagesFeedJsonl)
+    yield* registerTextRoute("/llms.txt", "text/plain; charset=utf-8", buildLlmsTxt)
+    yield* registerTextRoute("/docs/llms.txt", "text/plain; charset=utf-8", buildDocsLlmsTxt)
+    yield* registerTextRoute("/api/llms.txt", "text/plain; charset=utf-8", buildApiLlmsTxt)
+    yield* registerTextRoute("/index.md", "text/markdown; charset=utf-8", buildHomeMarkdown, (o) => ({
+      link: buildLinkHeader(o, "/"),
+      vary: "Accept"
+    }))
+    yield* registerTextRoute("/auth.md", "text/markdown; charset=utf-8", buildAuthMd, (o) => ({
+      link: `<${o}/auth.md>; rel="canonical"`
+    }))
+
+    // 2. ARD, AI Catalog, RFC 9727 API Catalog, OpenAPI 3.1, MCP Server Cards & Registry
+    yield* registerJsonRoute("/.well-known/ard.json", buildArdCatalog, "application/json; charset=utf-8")
+    yield* registerJsonRoute(
+      "/.well-known/ai-catalog.json",
+      buildAiCatalog,
+      "application/ai-catalog+json; charset=utf-8"
+    )
+    yield* registerJsonRoute(
+      "/.well-known/api-catalog",
+      buildApiCatalog,
+      'application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"; charset=utf-8',
+      (o) => ({
+        link: `<${o}/.well-known/api-catalog>; rel="api-catalog", <${o}/api/v2/conversations>; rel="item", <${o}/openapi.json>; rel="service-desc"; type="application/vnd.oai.openapi+json", <${o}/docs/api>; rel="service-doc"; type="text/html"`
+      })
+    )
+    yield* registerJsonRoute(
+      "/openapi.json",
+      buildOpenApiSpec,
+      "application/vnd.oai.openapi+json; charset=utf-8"
+    )
+    yield* registerJsonRoute(
+      "/api/openapi.json",
+      buildOpenApiSpec,
+      "application/vnd.oai.openapi+json; charset=utf-8"
+    )
+    yield* registerJsonRoute("/server.json", buildMcpRegistryServerJson)
+    yield* registerJsonRoute(
+      "/.well-known/mcp/server-card.json",
+      (o) => buildMcpServerCard(o, "control-plane"),
+      "application/mcp-server-card+json; charset=utf-8"
+    )
+    yield* registerJsonRoute(
+      "/mcp/server-card",
+      (o) => buildMcpServerCard(o, "control-plane"),
+      "application/mcp-server-card+json; charset=utf-8"
+    )
+    yield* registerJsonRoute(
+      "/mcp/gateway/server-card",
+      (o) => buildMcpServerCard(o, "gateway"),
+      "application/mcp-server-card+json; charset=utf-8"
+    )
+
+    // 3. RFC 8414 OAuth Authorization Server Metadata + OIDC alias + live agent_auth endpoints
+    yield* registerJsonRoute(
+      "/.well-known/oauth-authorization-server",
+      buildOAuthAuthorizationServerMetadata
+    )
+    yield* registerJsonRoute(
+      "/.well-known/openid-configuration",
+      buildOAuthAuthorizationServerMetadata
+    )
+
+    const agentAuthPaths = [
+      "/api/auth/agent/identity",
+      "/api/auth/agent/claim",
+      "/api/auth/agent/events"
+    ] as const
+    for (const authPath of agentAuthPaths) {
+      yield* addDeclaredRoute(
+        router,
+        {
+          method: "OPTIONS",
+          path: authPath,
+          authScope: "public",
+          summary: `CORS preflight for agent auth endpoint ${authPath}`
+        },
+        Effect.succeed(
+          HttpServerResponse.empty({
+            status: 204,
+            headers: {
+              allow: "POST, OPTIONS",
+              "access-control-allow-origin": "*",
+              "access-control-allow-methods": "POST, OPTIONS",
+              "access-control-allow-headers": "Authorization, Content-Type, Accept"
+            }
+          })
+        )
+      )
+      const handleAgentAuth = Effect.gen(function*() {
+        const req = yield* HttpServerRequest.HttpServerRequest
+        const origin = resolveRequestOrigin(toLowercaseHeaders(req))
+        return makeProblemResponse({
+          origin,
+          status: 401,
+          code: "agent_auth_credentials_required",
+          title: "Authentication required",
+          detail:
+            "This OpenAgents agent authentication endpoint requires an OAuth 2.1 authorization flow, a verified identity assertion (urn:ietf:params:oauth:token-type:id-jag), or a scoped workspace Bearer token.",
+          instance: `${origin}${authPath}`,
+          resolution: `Follow the walkthrough at ${origin}/auth.md or discover OAuth 2.1 metadata at ${origin}/.well-known/oauth-authorization-server.`,
+          extraHeaders: {
+            "www-authenticate": `Bearer realm="openagents-auth", resource_metadata="${origin}/.well-known/oauth-protected-resource"`
+          }
+        })
+      })
+      yield* addDeclaredRoute(
+        router,
+        {
+          method: "GET",
+          path: authPath,
+          authScope: "oauth_scoped",
+          summary: `OAuth 2.1 agent auth endpoint ${authPath}`
+        },
+        handleAgentAuth
+      )
+      yield* addDeclaredRoute(
+        router,
+        {
+          method: "POST",
+          path: authPath,
+          authScope: "oauth_scoped",
+          summary: `OAuth 2.1 agent auth endpoint ${authPath}`
+        },
+        handleAgentAuth
+      )
+    }
+
+    // 4. A2A Agent Card & Agent Skills v0.2.0 Discovery Index
+    yield* registerJsonRoute("/.well-known/agent-card.json", buildA2aAgentCard)
+    yield* registerJsonRoute("/.well-known/agent.json", buildA2aAgentCard)
+    yield* registerJsonRoute("/.well-known/agent-skills/index.json", buildAgentSkillsIndex)
+    yield* registerTextRoute(
+      "/.well-known/agent-skills/openagents/SKILL.md",
+      "text/markdown; charset=utf-8",
+      buildAgentSkillMd
+    )
+
+    // 5. Public content pages (HTML + Accept: text/markdown negotiation + *.md mirrors)
+    for (const page of PUBLIC_PAGES) {
+      yield* addDeclaredRoute(
+        router,
+        {
+          method: "GET",
+          path: page.path as `/${string}`,
+          authScope: "public",
+          summary: `Public documentation/marketing page ${page.path}`
+        },
+        Effect.gen(function*() {
+          const req = yield* HttpServerRequest.HttpServerRequest
+          const headers = toLowercaseHeaders(req)
+          const origin = resolveRequestOrigin(headers)
+          const link = buildLinkHeader(origin, page.path)
+          if (prefersMarkdown(headers["accept"])) {
+            return HttpServerResponse.text(buildPublicPageMarkdown(page, origin), {
+              status: 200,
+              headers: {
+                "content-type": "text/markdown; charset=utf-8",
+                vary: "Accept",
+                link,
+                "cache-control": "public, max-age=300"
+              }
+            })
+          }
+          return HttpServerResponse.text(buildPublicPageHtml(page, origin), {
+            status: 200,
+            headers: {
+              "content-type": "text/html; charset=utf-8",
+              vary: "Accept",
+              link,
+              "cache-control": "public, max-age=300"
+            }
+          })
+        })
+      )
+      yield* registerTextRoute(
+        page.mdPath as `/${string}`,
+        "text/markdown; charset=utf-8",
+        (origin) => buildPublicPageMarkdown(page, origin),
+        (origin) => ({
+          link: buildLinkHeader(origin, page.path),
+          vary: "Accept"
+        })
+      )
+    }
+
+    // 6. NLWeb v0.55 /ask endpoint (JSON & SSE streaming)
+    yield* addDeclaredRoute(
+      router,
+      {
+        method: "OPTIONS",
+        path: "/ask",
+        authScope: "public",
+        summary: "CORS preflight for NLWeb /ask endpoint"
+      },
+      Effect.succeed(
+        HttpServerResponse.empty({
+          status: 204,
+          headers: {
+            allow: "GET, POST, OPTIONS",
+            "access-control-allow-origin": "*",
+            "access-control-allow-methods": "GET, POST, OPTIONS",
+            "access-control-allow-headers": "Content-Type, Accept"
+          }
+        })
+      )
+    )
+
+    yield* addDeclaredRoute(
+      router,
+      {
+        method: "GET",
+        path: "/ask",
+        authScope: "public",
+        summary: "NLWeb v0.55 conversational documentation search (GET)"
+      },
+      Effect.gen(function*() {
+        const req = yield* HttpServerRequest.HttpServerRequest
+        const headers = toLowercaseHeaders(req)
+        const origin = resolveRequestOrigin(headers)
+        const url = new URL(req.url, origin)
+        const queryText = (url.searchParams.get("query") ?? url.searchParams.get("q") ?? "").trim()
+        const streaming =
+          url.searchParams.get("streaming") === "true" ||
+          (headers["accept"] ?? "").toLowerCase().includes("text/event-stream")
+        if (queryText.length === 0) {
+          return makeProblemResponse({
+            origin,
+            status: 400,
+            code: "missing_query",
+            title: "Missing query parameter",
+            detail: 'Provide ?query=<question> or POST {"query":{"text":"<question>"}} to /ask.',
+            instance: `${origin}/ask`,
+            resolution: `POST JSON {"query":{"text":"How do I connect to OpenAgents MCP?"}} to ${origin}/ask.`
+          })
+        }
+        if (streaming) {
+          return HttpServerResponse.text(formatNlWebSse(origin, queryText), {
+            status: 200,
+            headers: {
+              "content-type": "text/event-stream; charset=utf-8",
+              "cache-control": "no-cache",
+              "access-control-allow-origin": "*"
+            }
+          })
+        }
+        return makeJsonResponse(searchNlWebAsk(origin, queryText), 200, {
+          "cache-control": "no-store"
+        })
+      })
+    )
+
+    yield* addDeclaredRoute(
+      router,
+      {
+        method: "POST",
+        path: "/ask",
+        authScope: "public",
+        summary: "NLWeb v0.55 conversational documentation search (POST)"
+      },
+      Effect.gen(function*() {
+        const req = yield* HttpServerRequest.HttpServerRequest
+        const headers = toLowercaseHeaders(req)
+        const origin = resolveRequestOrigin(headers)
+        const raw = yield* req.text.pipe(Effect.orElseSucceed(() => ""))
+        let parsed: Record<string, unknown> = {}
+        try {
+          const value = JSON.parse(raw) as unknown
+          if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+            parsed = value as Record<string, unknown>
+          }
+        } catch {
+          return makeProblemResponse({
+            origin,
+            status: 400,
+            code: "invalid_json",
+            title: "Invalid JSON request body",
+            detail: 'Request body must be valid JSON matching {"query":{"text":"..."}}.',
+            instance: `${origin}/ask`,
+            resolution: `Send Content-Type: application/json with {"query":{"text":"What is OpenAgents?"}}.`
+          })
+        }
+        const queryObj =
+          typeof parsed["query"] === "object" && parsed["query"] !== null
+            ? (parsed["query"] as Record<string, unknown>)
+            : null
+        const queryText =
+          typeof queryObj?.["text"] === "string"
+            ? queryObj["text"].trim()
+            : typeof parsed["query"] === "string"
+              ? parsed["query"].trim()
+              : ""
+        if (queryText.length === 0) {
+          return makeProblemResponse({
+            origin,
+            status: 400,
+            code: "missing_query_text",
+            title: "Missing query.text",
+            detail: "NLWeb /ask requires a non-empty string at query.text.",
+            instance: `${origin}/ask`,
+            resolution: `POST {"query":{"text":"How do I authenticate to OpenAgents?"}} to ${origin}/ask.`
+          })
+        }
+        const preferObj =
+          typeof parsed["prefer"] === "object" && parsed["prefer"] !== null
+            ? (parsed["prefer"] as Record<string, unknown>)
+            : null
+        const streaming =
+          preferObj?.["streaming"] === true ||
+          (headers["accept"] ?? "").toLowerCase().includes("text/event-stream")
+        if (streaming) {
+          return HttpServerResponse.text(formatNlWebSse(origin, queryText), {
+            status: 200,
+            headers: {
+              "content-type": "text/event-stream; charset=utf-8",
+              "cache-control": "no-cache",
+              "access-control-allow-origin": "*"
+            }
+          })
+        }
+        return makeJsonResponse(searchNlWebAsk(origin, queryText), 200, {
+          "cache-control": "no-store"
+        })
+      })
+    )
+  })
+)

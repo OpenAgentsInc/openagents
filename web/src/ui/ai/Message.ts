@@ -1,0 +1,389 @@
+import { UiSchema } from "@effect/ui"
+import { Html } from "@effect/ui/html"
+import { Schema } from "effect"
+import { GoalVerificationReport } from "../../shared/goal-verification.ts"
+import type { InferenceStats } from "../../shared/wire.ts"
+import { CopyButton } from "../Button.ts"
+import { Icon, type IconName } from "../Icon.ts"
+import type { UiSlot } from "../types.ts"
+
+/**
+ * Formats per-turn under-message metadata identically to OpenAgents Desktop's
+ * `cp_turn_info_text`: `[<provider> · ]<model> · <X.Y> tok/s · <Nms|X.Ys> TTFT`.
+ */
+export const formatTurnInfoText = (opts: {
+  readonly providerLabel?: string | undefined
+  readonly modelLabel?: string | undefined
+  readonly stats?: InferenceStats | null | undefined
+  readonly ending?: string | null | undefined
+}): string | undefined => {
+  const parts: Array<string> = []
+  const provider = opts.providerLabel?.trim() ?? ""
+  const model = opts.modelLabel?.trim() ?? ""
+  if (
+    provider.length > 0 &&
+    provider !== "OpenAgents Managed" &&
+    !model.toLowerCase().includes(provider.toLowerCase())
+  ) {
+    parts.push(provider)
+  }
+  if (model.length > 0) parts.push(model)
+  const stats = opts.stats
+  if (stats) {
+    if (stats.decodeMs > 0 && stats.outputTokens > 0) {
+      const tpsX10 = Math.max(
+        1,
+        Math.floor((stats.outputTokens * 10000 + stats.decodeMs / 2) / stats.decodeMs)
+      )
+      parts.push(`${Math.floor(tpsX10 / 10)}.${tpsX10 % 10} tok/s`)
+    }
+    if (stats.ttftMs > 0) {
+      if (stats.ttftMs < 1000) {
+        parts.push(`${Math.round(stats.ttftMs)}ms TTFT`)
+      } else {
+        const ds = Math.floor((stats.ttftMs + 50) / 100)
+        parts.push(`${Math.floor(ds / 10)}.${ds % 10}s TTFT`)
+      }
+    }
+  }
+  const ending = opts.ending?.trim() ?? ""
+  const endingLower = ending.toLowerCase()
+  if (ending.length > 0 && endingLower !== "finished" && endingLower !== "done") {
+    parts.push(ending)
+  }
+  return parts.length > 0 ? parts.join(" · ") : undefined
+}
+
+export type MessageAlign = "start" | "end"
+export type BubbleVariant = "default" | "secondary" | "muted" | "outline" | "ghost" | "destructive"
+
+export const MessageGroup = <Msg>(
+  h: Html.H<Msg>,
+  options?: { readonly className?: string | undefined }
+) =>
+  h.div
+    .attrs({ "data-slot": "message-group" })
+    .class(options?.className ?? "")
+
+export const Message = <Msg>(
+  h: Html.H<Msg>,
+  options?: {
+    readonly align?: MessageAlign | undefined
+    readonly className?: string | undefined
+    readonly attrs?: Record<string, string | undefined> | undefined
+  }
+) =>
+  h.article
+    .attrs({
+      "data-slot": "message",
+      "data-align": options?.align ?? "start",
+      ...options?.attrs
+    })
+    .class(options?.className ?? "")
+
+export const MessageContent = <Msg>(
+  h: Html.H<Msg>,
+  options?: { readonly className?: string | undefined }
+) =>
+  h.div
+    .attrs({ "data-slot": "message-content" })
+    .class(options?.className ?? "")
+
+export const MessageHeader = <Msg>(
+  h: Html.H<Msg>,
+  options?: { readonly className?: string | undefined }
+) =>
+  h.div
+    .attrs({ "data-slot": "message-header" })
+    .class(options?.className ?? "")
+
+export const MessageFooter = <Msg>(
+  h: Html.H<Msg>,
+  options?: {
+    readonly align?: MessageAlign | undefined
+    readonly alwaysVisible?: boolean | undefined
+    readonly className?: string | undefined
+  }
+) =>
+  h.div
+    .attrs({
+      "data-slot": "message-footer",
+      "data-align": options?.align,
+      "data-visible": options?.alwaysVisible ? "true" : undefined
+    })
+    .class(options?.className ?? "")
+
+export const MessageLaneButton = <Msg>(
+  h: Html.H<Msg>,
+  options: {
+    readonly icon: IconName
+    readonly label: string
+    readonly title?: string | undefined
+    readonly active?: boolean | undefined
+    readonly testId?: string | undefined
+    readonly onClick: Msg
+  }
+) =>
+  h.button
+    .attrs({
+      type: "button",
+      "data-slot": "message-lane-btn",
+      "data-active": options.active ? "true" : undefined,
+      "aria-label": options.label,
+      title: options.title ?? options.label,
+      "data-testid": options.testId
+    })
+    .on("click", options.onClick)
+    .children(Icon(h, { name: options.icon, size: 13 }))
+
+const MessageInfoToggleProps = Schema.Struct({
+  infoText: Schema.String,
+  verification: Schema.optional(GoalVerificationReport)
+})
+
+const MessageInfoToggleModel = Schema.Struct({
+  open: Schema.Boolean
+})
+
+const MessageInfoToggleMessage = UiSchema.TaggedEnum({
+  Toggled: {}
+})
+
+const renderVerificationReceiptsDrawer = <Msg>(
+  h: Html.H<Msg>,
+  report: GoalVerificationReport
+) => {
+  const stageA = report.stageA
+  const stageB = report.stageB
+  return h.div
+    .attrs({
+      "data-slot": "message-verification-drawer",
+      "data-testid": "message-verification-receipts",
+      "data-status": report.status
+    })
+    .class(
+      "mt-1.5 flex w-full max-w-2xl flex-col gap-2 rounded-lg border border-subtle bg-surface-secondary px-3 py-2.5 oa-text-12 text-secondary"
+    )
+    .children(
+      h.div
+        .class("flex flex-wrap items-center justify-between gap-2 border-b border-subtle pb-1.5")
+        .children(
+          h.span
+            .attrs({ "data-testid": "verification-status-summary" })
+            .class("font-medium text-primary")
+            .children(
+              `Verification · ${report.status} · iter ${report.iteration}/${report.maxIterations}`
+            ),
+          h.span.class("font-mono text-tertiary").children(report.goalId)
+        ),
+      h.div.class("flex flex-col gap-1").children(
+        h.div
+          .attrs({ "data-testid": "verification-stage-a" })
+          .class("font-medium text-primary")
+          .children(
+            `Stage A — Deterministic Oracles (${stageA.passed ? "passed" : "failed"})`
+          ),
+        ...stageA.checks.map((check) =>
+          h.div
+            .attrs({
+              "data-testid": `verification-check-${check.receiptId}`,
+              "data-passed": String(check.passed)
+            })
+            .class("flex flex-col gap-0.5 rounded border border-subtle bg-surface px-2 py-1.5")
+            .children(
+              h.div.class("flex flex-wrap items-center justify-between gap-2").children(
+                h.span
+                  .class(check.passed ? "font-medium text-primary" : "font-medium text-danger")
+                  .children(`${check.passed ? "PASS" : "FAIL"} · ${check.label}`),
+                h.span.class("font-mono text-tertiary").children(check.receiptId)
+              ),
+              h.div.class("text-secondary").children(check.summary),
+              check.command
+                ? h.div
+                    .class("font-mono text-tertiary")
+                    .children(
+                      `$ ${check.command}${check.exitCode !== undefined && check.exitCode !== null ? ` (exit ${check.exitCode})` : ""}`
+                    )
+                : null,
+              check.branch
+                ? h.div
+                    .class("font-mono text-tertiary")
+                    .children(
+                      `git: ${check.branch}${check.headSha ? ` @ ${check.headSha.slice(0, 12)}` : ""}${check.pushed !== undefined ? ` · pushed=${check.pushed ? "yes" : "no"}` : ""}`
+                    )
+                : null,
+              check.filePath
+                ? h.div
+                    .class("font-mono text-tertiary")
+                    .children(
+                      `file: ${check.filePath}${check.fileSizeBytes !== undefined ? ` (${check.fileSizeBytes} bytes)` : ""}`
+                    )
+                : null
+            )
+        )
+      ),
+      stageB !== undefined
+        ? h.div
+            .attrs({ "data-testid": "verification-stage-b" })
+            .class("flex flex-col gap-1 border-t border-subtle pt-1.5")
+            .children(
+              h.div.class("flex flex-wrap items-center justify-between gap-2").children(
+                h.span
+                  .class(
+                    stageB.verdict === "approved"
+                      ? "font-medium text-primary"
+                      : "font-medium text-danger"
+                  )
+                  .children(
+                    `Stage B — Independent Verifier (${stageB.verdict}${stageB.readOnlyEnforced ? " · read-only" : ""})`
+                  ),
+                h.span.class("font-mono text-tertiary").children(stageB.receiptId)
+              ),
+              h.div.class("text-secondary").children(stageB.summary),
+              stageB.citedReceipts.length > 0
+                ? h.div
+                    .attrs({ "data-testid": "verification-cited-receipts" })
+                    .class("font-mono text-tertiary")
+                    .children(`Cited receipts: ${stageB.citedReceipts.join(", ")}`)
+                : null,
+              stageB.failClosedReason
+                ? h.div
+                    .class("font-mono text-danger")
+                    .children(`Fail-closed: ${stageB.failClosedReason}`)
+                : null
+            )
+        : null,
+      report.failureChecklist.length > 0
+        ? h.div
+            .attrs({ "data-testid": "verification-failure-checklist" })
+            .class("flex flex-col gap-0.5 border-t border-subtle pt-1.5")
+            .children(
+              h.div.class("font-medium text-danger").children("Failure checklist"),
+              h.ul.class("list-disc pl-4 text-secondary").children(
+                ...report.failureChecklist.map((item) => h.li.children(item))
+              )
+            )
+        : null
+    )
+}
+
+/**
+ * Quiet 24x24 Desktop hover-lane info button beside Copy: hovering or clicking
+ * reveals inline model/inference metadata without cluttering the reply footer.
+ * When a message carries immutable two-stage verification receipts (`verification`),
+ * expanding `(i)` quietly reveals Stage A + Stage B receipt drill-down below the
+ * info line — with zero extra chrome when receipts are absent or collapsed.
+ */
+export const MessageInfoToggle = Html.component({
+  name: "MessageInfoToggle",
+  props: MessageInfoToggleProps,
+  model: MessageInfoToggleModel,
+  message: MessageInfoToggleMessage
+}).make({
+  init: () => ({ open: false }),
+  update: {
+    Toggled: ($) => $.evolve({ open: !$.model.open })
+  },
+  view: (h, model) =>
+    h.span
+      .attrs({
+        "data-slot": "message-info-group",
+        "data-open": model.open ? "true" : undefined,
+        "data-has-verification": h.props.verification !== undefined ? "true" : undefined
+      })
+      .children(
+        h.span.attrs({ "data-slot": "message-info-row" }).children(
+          h.button
+            .attrs({
+              type: "button",
+              "data-slot": "message-lane-btn",
+              "data-active": model.open ? "true" : undefined,
+              "aria-label": "Model info",
+              "aria-expanded": String(model.open),
+              title: "Model info"
+            })
+            .on("click", MessageInfoToggleMessage.Toggled())
+            .children(Icon(h, { name: "info", size: 13 })),
+          h.span
+            .attrs({
+              "data-slot": "message-info-meta",
+              "data-testid": "message-info-meta"
+            })
+            .children(h.props.infoText)
+        ),
+        model.open && h.props.verification !== undefined
+          ? renderVerificationReceiptsDrawer(h, h.props.verification)
+          : null
+      )
+})
+
+export const WorkingRow = <Msg>(
+  h: Html.H<Msg>,
+  options: {
+    readonly label: string
+    readonly detail?: string | undefined
+    readonly testId?: string | undefined
+  }
+) =>
+  h.div
+    .attrs({
+      "data-slot": "working-row",
+      role: "status",
+      "aria-live": "polite",
+      "data-testid": options.testId ?? "working-row"
+    })
+    .children(
+      h.span.attrs({ "data-slot": "working-ring", "aria-hidden": "true" }),
+      h.span.attrs({ "data-slot": "working-label" }).children(options.label),
+      options.detail
+        ? h.span.attrs({ "data-slot": "working-detail" }).children(options.detail)
+        : null
+    )
+
+export const Bubble = <Msg>(
+  h: Html.H<Msg>,
+  options?: {
+    readonly variant?: BubbleVariant | undefined
+    readonly align?: MessageAlign | undefined
+    readonly className?: string | undefined
+  }
+) =>
+  h.div
+    .attrs({
+      "data-slot": "bubble",
+      "data-variant": options?.variant ?? "muted",
+      "data-align": options?.align ?? "start"
+    })
+    .class(options?.className ?? "")
+
+export const BubbleContent = <Msg, R = never>(
+  h: Html.H<Msg>,
+  options: {
+    readonly className?: string | undefined
+    readonly children: UiSlot<Msg, R>
+  }
+) =>
+  h.div
+    .attrs({ "data-slot": "bubble-content" })
+    .class(options.className ?? "")
+    .children(options.children)
+
+export const MessageCopyAction = <Msg>(
+  h: Html.H<Msg>,
+  options: {
+    readonly key: string
+    readonly text: string
+    readonly ariaLabel?: string | undefined
+  }
+) =>
+  CopyButton(h, {
+    key: options.key,
+    props: {
+      copyValue: options.text,
+      size: "2xs",
+      variant: "ghost",
+      color: "secondary",
+      uniform: true,
+      ariaLabel: options.ariaLabel ?? "Copy message"
+    }
+  })

@@ -1,0 +1,13 @@
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"state_update","state":"running"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Analyzing activity-fold timeline invariants "}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"across multi-provider streams."}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"acp_read_1","kind":"read","title":"Read activity-fold.ts","rawInput":{"file_path":"src/shared/activity-fold.ts"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"acp_read_1","kind":"read","status":"completed","content":[{"type":"text","text":"export const applyThoughtToMessage = ..."}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"acp_exec_2","kind":"execute","title":"Run tests","rawInput":{"command":"pnpm test"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_content_chunk","toolCallId":"acp_exec_2","content":{"type":"text","text":"Running vitest suites..."}}}}
+{"jsonrpc":"2.0","id":201,"method":"session/request_permission","params":{"toolCall":{"toolCallId":"interaction_confirm_run","title":"Allow test command","rawInput":{"command":"pnpm test"}},"options":[{"optionId":"allow_once","name":"Allow once","kind":"allow_once"},{"optionId":"reject_once","name":"Reject","kind":"reject_once"}]}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"acp_exec_2","kind":"execute","status":"completed","content":[{"type":"diff","diff":"@@ -10,1 +10,1 @@\n-status: pending\n+status: passed"}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Gemini ACP replay completed "}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"with all assertions green."}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"usage_update","usage":{"inputTokens":640,"outputTokens":48,"cachedReadTokens":200,"cachedWriteTokens":0,"thoughtTokens":75}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}}}

@@ -1,0 +1,597 @@
+import type { Effect } from "effect"
+import { HttpRouter, type HttpServerRequest, type HttpServerResponse } from "effect/http"
+
+/**
+ * Explicit static route authorization policy contract shared across all HTTP
+ * route modules (`src/server/apiRoutes.ts`, `src/server/AgentReadyRoutes.ts`,
+ * `src/server/routes/*`, and `src/mcp/*Routes.ts`) and enforced statically at
+ * build time by `scripts/check-architecture.mjs` (`pnpm check:arch`).
+ */
+export type RouteAuthScope =
+  | "public"
+  | "authenticated"
+  | "team_member"
+  | "internal_secret"
+  | "oauth_scoped"
+
+export const ROUTE_AUTH_SCOPES: ReadonlyArray<RouteAuthScope> = [
+  "public",
+  "authenticated",
+  "team_member",
+  "internal_secret",
+  "oauth_scoped"
+]
+
+export type RouteHttpMethod =
+  | "GET"
+  | "POST"
+  | "PUT"
+  | "PATCH"
+  | "DELETE"
+  | "OPTIONS"
+
+export interface DeclaredRouteSpec {
+  readonly method: RouteHttpMethod
+  readonly path: HttpRouter.PathInput
+  readonly authScope: RouteAuthScope
+  readonly summary: string
+}
+
+export const isValidRouteAuthScope = (value: string): value is RouteAuthScope =>
+  ROUTE_AUTH_SCOPES.includes(value as RouteAuthScope)
+
+export type DeclaredRouteHandler<E, R> =
+  | HttpServerResponse.HttpServerResponse
+  | Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>
+  | ((
+      request: HttpServerRequest.HttpServerRequest
+    ) => Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>)
+
+export const declareRoute = <E = never, R = never>(
+  spec: DeclaredRouteSpec,
+  handler: DeclaredRouteHandler<E, R>
+) => HttpRouter.route(spec.method, spec.path, handler)
+
+export const addDeclaredRoute = <E = never, R = never>(
+  router: HttpRouter.HttpRouter,
+  spec: DeclaredRouteSpec,
+  handler: DeclaredRouteHandler<E, R>
+) => router.add(spec.method, spec.path, handler)
+
+/**
+ * Registered static authorization policy for mobile push & Live Activity routes
+ * (`src/server/routes/mobilePushRoutes.ts`).
+ */
+export const MOBILE_PUSH_ROUTE_AUTH_SPECS = {
+  listDevices: {
+    method: "GET",
+    path: "/api/mobile/push/devices",
+    authScope: "authenticated",
+    summary: "List registered mobile push devices and effective notification preferences"
+  },
+  registerDevice: {
+    method: "POST",
+    path: "/api/mobile/push/devices",
+    authScope: "authenticated",
+    summary: "Register or update APNs/FCM push and iOS Live Activity tokens for a device"
+  },
+  rotateTokens: {
+    method: "PATCH",
+    path: "/api/mobile/push/devices/:deviceId/tokens",
+    authScope: "authenticated",
+    summary: "Rotate push or Live Activity push-to-start/update tokens for a device"
+  },
+  unregisterDevice: {
+    method: "DELETE",
+    path: "/api/mobile/push/devices/:deviceId",
+    authScope: "authenticated",
+    summary: "Unregister a mobile push device and revoke its tokens"
+  },
+  getPreferences: {
+    method: "GET",
+    path: "/api/mobile/push/preferences",
+    authScope: "authenticated",
+    summary: "Read effective mobile notification preferences and quiet hours"
+  },
+  updatePreferences: {
+    method: "PUT",
+    path: "/api/mobile/push/preferences",
+    authScope: "authenticated",
+    summary: "Update account-wide or per-device mobile notification preferences"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const MOBILE_PUSH_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  MOBILE_PUSH_ROUTE_AUTH_SPECS
+)
+
+/**
+ * Registered static authorization policy for 1Password secret providers and
+ * ephemeral in-thread Secret Request routes (`src/server/routes/secretRoutes.ts`).
+ */
+export const SECRET_ROUTE_AUTH_SPECS = {
+  listProviders: {
+    method: "GET",
+    path: "/api/secrets/providers",
+    authScope: "authenticated",
+    summary: "List configured secret provider metadata (zero credentials or tokens)"
+  },
+  testProviderReference: {
+    method: "POST",
+    path: "/api/secrets/providers/test",
+    authScope: "authenticated",
+    summary: "Validate and probe 1Password secret reference readability without returning secret values"
+  },
+  listSessionRequests: {
+    method: "GET",
+    path: "/api/sessions/:id/secret-requests",
+    authScope: "authenticated",
+    summary: "List metadata-only ephemeral secret requests for a session"
+  },
+  createSessionRequest: {
+    method: "POST",
+    path: "/api/sessions/:id/secret-requests",
+    authScope: "authenticated",
+    summary: "Create a pending ephemeral secret request in session memory (never persisted to transcripts)"
+  },
+  answerSessionRequest: {
+    method: "POST",
+    path: "/api/sessions/:id/secret-requests/:requestId/answer",
+    authScope: "authenticated",
+    summary: "Answer a pending secret request via 1Password op:// reference or direct masked input in session memory"
+  },
+  consumeSandboxSecretRef: {
+    method: "POST",
+    path: "/api/internal/sandbox/secrets/consume",
+    authScope: "internal_secret",
+    summary: "Consume a one-time ephemeral secret ref for loopback proxy injection using the sandbox bridge secret"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const SECRET_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  SECRET_ROUTE_AUTH_SPECS
+)
+
+/**
+ * Registered static authorization policy for Diagnostics & Managed Policy routes
+ * (`src/server/routes/diagnosticsRoutes.ts`).
+ */
+export const DIAGNOSTICS_ROUTE_AUTH_SPECS = {
+  getDiagnostics: {
+    method: "GET",
+    path: "/api/diagnostics",
+    authScope: "authenticated",
+    summary: "Inspect live Convex/Sandbox/Desktop connection health, recent trace IDs, host CPU/RAM pressure, OTLP config, and active managed policy"
+  },
+  updateOtlpConfig: {
+    method: "PUT",
+    path: "/api/diagnostics/otlp",
+    authScope: "authenticated",
+    summary: "Update OpenTelemetry OTLP export configuration (enforcing enterprise ManagedPolicy lockouts)"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const DIAGNOSTICS_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  DIAGNOSTICS_ROUTE_AUTH_SPECS
+)
+
+/**
+ * Registered static authorization policy for Test-Time Capabilities & NIP-CAP
+ * Separated Authority Grant routes (`src/server/routes/capabilityRoutes.ts`).
+ */
+export const CAPABILITY_ROUTE_AUTH_SPECS = {
+  listCapabilities: {
+    method: "GET",
+    path: "/api/capabilities",
+    authScope: "authenticated",
+    summary: "List drafted, evaluated, admitted, and revoked test-time capabilities and active NIP-CAP grants"
+  },
+  draftCapability: {
+    method: "POST",
+    path: "/api/capabilities/draft",
+    authScope: "authenticated",
+    summary: "Draft a new test-time capability definition and eval cases (non-executable until evaluated and admitted)"
+  },
+  evalCapability: {
+    method: "POST",
+    path: "/api/capabilities/:id/eval",
+    authScope: "authenticated",
+    summary: "Run capability eval suite under a fresh bounded NIP-CAP evaluation grant (zero operational writes)"
+  },
+  admitCapability: {
+    method: "POST",
+    path: "/api/capabilities/:id/admit",
+    authScope: "authenticated",
+    summary: "Request, approve, or reject explicit operational admission for an evaluated capability"
+  },
+  executeCapability: {
+    method: "POST",
+    path: "/api/capabilities/:id/execute",
+    authScope: "authenticated",
+    summary: "Execute an admitted capability under its active operational NIP-CAP grant with per-effect enforcement"
+  },
+  revokeCapability: {
+    method: "DELETE",
+    path: "/api/capabilities/:id",
+    authScope: "authenticated",
+    summary: "Revoke operational NIP-CAP grants for a capability"
+  },
+  exportCapabilityManifest: {
+    method: "GET",
+    path: "/api/capabilities/:id/manifest",
+    authScope: "authenticated",
+    summary: "Export a SHA-256-digested, secret-scrubbed signed NIP-EXT capability manifest"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const CAPABILITY_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  CAPABILITY_ROUTE_AUTH_SPECS
+)
+
+/**
+ * Registered static authorization policy for Metered Web Search & URL/PDF Reader routes
+ * (`src/server/routes/webReaderRoutes.ts`).
+ */
+export const WEB_READER_ROUTE_AUTH_SPECS = {
+  searchWeb: {
+    method: "POST",
+    path: "/api/web/search",
+    authScope: "authenticated",
+    summary: "Run a metered Exa web search with parameter clamping and untrusted-content attribution"
+  },
+  fetchWeb: {
+    method: "POST",
+    path: "/api/web/fetch",
+    authScope: "authenticated",
+    summary: "Fetch and extract clean text/metadata from public HTTPS URLs, arXiv papers, or PDFs with SSRF protection"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const WEB_READER_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  WEB_READER_ROUTE_AUTH_SPECS
+)
+
+/**
+ * Registered static authorization policy for Sovereign Portable Identity (NIP-98 /
+ * NIP-AGENT kind 30187) & Owner-Encrypted NIP-ATIF export routes
+ * (`src/server/routes/nostrIdentityRoutes.ts`).
+ */
+export const NOSTR_IDENTITY_ROUTE_AUTH_SPECS = {
+  authNip98: {
+    method: "POST",
+    path: "/api/auth/nostr/nip98",
+    authScope: "public",
+    summary:
+      "Verify a BIP-340 signed NIP-98 (kind 27235) Nostr auth event with replay protection and issue a session or link npub identity"
+  },
+  getSovereignIdentity: {
+    method: "GET",
+    path: "/api/identity/sovereign",
+    authScope: "authenticated",
+    summary:
+      "Fetch linked Nostr npub, data-rights flags (owner-encrypted default & eval opt-in), and export summary"
+  },
+  updateDataRights: {
+    method: "PUT",
+    path: "/api/identity/data-rights",
+    authScope: "authenticated",
+    summary:
+      "Update per-account ownerEncryptedDefault and explicit allowRedactedEvalSharing consent flags"
+  },
+  exportNipAgent: {
+    method: "POST",
+    path: "/api/identity/nip-agent/export",
+    authScope: "authenticated",
+    summary:
+      "Export a BIP-340 signed, deterministically secret-scrubbed NIP-AGENT (kind 30187) portable agent/runtime definition"
+  },
+  importNipAgent: {
+    method: "POST",
+    path: "/api/identity/nip-agent/import",
+    authScope: "authenticated",
+    summary:
+      "Verify BIP-340 signature, canonical digest, and secret hygiene before importing a signed NIP-AGENT (kind 30187) bundle"
+  },
+  exportAtif: {
+    method: "POST",
+    path: "/api/identity/atif/export",
+    authScope: "authenticated",
+    summary:
+      "Export an owner-encrypted AES-256-GCM NIP-ATIF bundle by default, or deterministic PII/secret-redacted eval export only when explicitly consented"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const NOSTR_IDENTITY_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  NOSTR_IDENTITY_ROUTE_AUTH_SPECS
+)
+
+/**
+ * Static route authorization policy registry for every route declared in
+ * `src/server/apiRoutes.ts`. Verified at build time by `scripts/check-architecture.mjs`.
+ */
+export const API_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
+  "GET /api/health": "public",
+  "GET /.well-known/jwks.json": "public",
+  "POST /api/auth/sync-token": "authenticated",
+  "GET /api/auth/me": "public",
+  "GET /api/auth/account": "public",
+  "GET /api/auth/workos/config": "public",
+  "GET /api/auth/workos/oauth/start": "public",
+  "POST /api/auth/workos/magic/start": "public",
+  "POST /api/auth/workos/magic/verify": "public",
+  "POST /api/auth/workos/exchange": "oauth_scoped",
+  "POST /api/auth/refresh": "oauth_scoped",
+  "GET /api/auth/login": "public",
+  "POST /api/auth/workos/action": "internal_secret",
+  "POST /api/auth/workos/webhook": "public",
+  "GET /api/auth/workos/callback": "oauth_scoped",
+  "GET /api/auth/github/connect": "authenticated",
+  "GET /auth/github/callback": "oauth_scoped",
+  "GET /api/auth/github/callback": "oauth_scoped",
+  "POST /api/auth/github/disconnect": "authenticated",
+  "GET /api/auth/logout": "public",
+  "POST /api/auth/logout": "public",
+  "GET /api/v2/conversations": "authenticated",
+  "POST /api/v2/conversations": "authenticated",
+  "POST /api/internal/sandbox/events": "internal_secret",
+  "POST /api/internal/sandbox/checkpoint": "internal_secret",
+  "POST /api/internal/sandbox/recover": "internal_secret",
+  "GET /api/v2/conversations/:id": "authenticated",
+  "PATCH /api/v2/conversations/:id/meta": "authenticated",
+  "GET /api/v2/conversations/:id/events": "authenticated",
+  "GET /api/v2/conversations/:id/stream": "authenticated",
+  "POST /api/v2/sync": "authenticated",
+  "GET /api/v2/control/sessions": "authenticated",
+  "POST /api/v2/control/sessions/read": "authenticated",
+  "POST /api/v2/control/sessions/send": "authenticated",
+  "POST /api/v2/control/sessions/stop": "authenticated",
+  "GET /api/v2/usage/summary": "authenticated",
+  "GET /api/v2/account/stream": "authenticated",
+  "GET /api/sessions/:id/snapshot": "authenticated",
+  "GET /api/sessions/:id/goal": "authenticated",
+  "GET /api/sessions/:id/stream": "authenticated",
+  "POST /api/sessions/:id/turn": "authenticated",
+  "POST /api/sessions/:id/approve": "authenticated",
+  "POST /api/sessions/:id/steer": "authenticated",
+  "POST /api/sessions/:id/stop": "authenticated",
+  "GET /api/environments": "authenticated",
+  "POST /api/environments": "authenticated",
+  "DELETE /api/environments/:id": "authenticated",
+  "GET /api/teams": "authenticated",
+  "POST /api/teams": "authenticated",
+  "GET /api/teams/:id": "team_member",
+  "PATCH /api/teams/:id": "team_member",
+  "POST /api/teams/:id/members": "team_member",
+  "PATCH /api/teams/:id/members/:memberId": "team_member",
+  "DELETE /api/teams/:id/members/:memberId": "team_member",
+  "POST /api/teams/invitations/:inviteId/accept": "authenticated",
+  "DELETE /api/teams/invitations/:inviteId": "team_member",
+  "GET /api/projects": "authenticated",
+  "POST /api/projects": "authenticated",
+  "GET /api/projects/:id": "team_member",
+  "PATCH /api/projects/:id": "team_member",
+  "DELETE /api/projects/:id": "team_member",
+  "GET /api/projects/:id/workspace": "team_member",
+  "POST /api/projects/:id/coordinator/message": "team_member",
+  "POST /api/projects/:id/coordinator/launch-plan": "team_member",
+  "POST /api/projects/:id/threads/:threadId/answer": "team_member",
+  "POST /api/projects/:id/threads": "team_member",
+  "PATCH /api/projects/:id/threads/:threadId": "team_member",
+  "POST /api/projects/:id/prs": "team_member",
+  "POST /api/projects/:id/prs/sync": "team_member",
+  "POST /api/projects/:id/prs/:prId/merge": "team_member",
+  "PATCH /api/projects/:id/prs/:prId": "team_member",
+  "POST /api/projects/:id/library": "team_member",
+  "POST /api/projects/:id/library/:itemId/comments": "team_member",
+  "POST /api/projects/:id/library/upload": "team_member",
+  "GET /api/projects/:id/library/:itemId/blob": "team_member",
+  "DELETE /api/projects/:id/library/:itemId": "team_member",
+  "POST /api/projects/:id/routines": "team_member",
+  "PATCH /api/projects/:id/routines/:routineId": "team_member",
+  "POST /api/projects/:id/routines/:routineId/run": "team_member",
+  "DELETE /api/projects/:id/routines/:routineId": "team_member",
+  "PUT /api/projects/:id/connectors/:slug": "team_member",
+  "PUT /api/projects/:id/memory": "team_member",
+  "POST /api/internal/projects/routines/tick": "internal_secret",
+  "POST /api/projects/:id/prs/:prId/verify": "team_member",
+  "POST /api/projects/:id/merge-queue/process": "team_member",
+  "POST /api/projects/:id/health/verify": "team_member",
+  "POST /api/internal/projects/merge-queue/tick": "internal_secret",
+  "POST /api/webhooks/github": "public",
+  "GET /api/desktop/hosts": "authenticated",
+  "GET /api/chat/environments/v1": "authenticated",
+  "POST /api/desktop/token": "authenticated",
+  "POST /api/desktop/hosts/register": "authenticated",
+  "POST /api/desktop/hosts/:id/grants": "authenticated",
+  "POST /api/desktop/hosts/:id/revoke": "authenticated",
+  "POST /api/desktop/hosts/:id/heartbeat": "authenticated",
+  "GET /api/desktop/hosts/:id/poll": "authenticated",
+  "POST /api/desktop/hosts/:id/results/:requestId": "authenticated",
+  "POST /api/desktop/hosts/:id/exec/start": "authenticated",
+  "POST /api/desktop/hosts/:id/exec/poll": "authenticated",
+  "POST /api/desktop/hosts/:id/exec/kill": "authenticated",
+  "POST /api/desktop/hosts/:id/exec-results/:requestId": "authenticated",
+  "POST /api/desktop/hosts/:id/control": "authenticated",
+  "POST /api/desktop/hosts/:id/control-results/:commandId": "authenticated",
+  "GET /api/desktop/hosts/:id/control-audit": "authenticated",
+  "GET /api/internal/desktop/hosts": "internal_secret",
+  "POST /api/internal/desktop/exec": "internal_secret",
+  "GET /api/memory/facts": "authenticated",
+  "POST /api/memory/facts": "authenticated",
+  "PATCH /api/memory/facts": "authenticated",
+  "DELETE /api/memory/facts": "authenticated",
+  "GET /api/memory/verify": "authenticated",
+  "GET /api/internal/memory/facts": "internal_secret",
+  "POST /api/internal/memory/facts": "internal_secret",
+  "PATCH /api/internal/memory/facts": "internal_secret",
+  "DELETE /api/internal/memory/facts": "internal_secret",
+  "GET /api/internal/memory/verify": "internal_secret",
+  "POST /api/internal/chats/list": "internal_secret",
+  "POST /api/internal/chats/read": "internal_secret",
+  "POST /api/internal/chats/search": "internal_secret",
+  "POST /api/v1/traces/check": "authenticated",
+  "POST /api/v1/traces/uploads": "authenticated",
+  "PUT /api/v1/traces/uploads/:uploadId/chunks/:index": "authenticated",
+  "POST /api/v1/traces/uploads/:uploadId/complete": "authenticated",
+  "POST /api/v1/traces": "authenticated",
+  "GET /api/v1/traces/search": "authenticated",
+  "GET /api/v1/traces/stats": "authenticated",
+  "GET /api/v1/traces": "authenticated",
+  "GET /api/v1/traces/:id/raw": "authenticated",
+  "GET /api/v1/traces/:id/steps": "authenticated",
+  "GET /api/v1/traces/:id": "authenticated",
+  "DELETE /api/v1/traces/:id": "authenticated"
+}
+
+/**
+ * Static route authorization policy registry for AgentReady discovery & public
+ * documentation routes (`src/server/AgentReadyRoutes.ts`).
+ */
+export const AGENT_READY_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
+  "GET /robots.txt": "public",
+  "GET /sitemap.xml": "public",
+  "GET /schemamap.xml": "public",
+  "GET /feeds/pages.jsonl": "public",
+  "GET /llms.txt": "public",
+  "GET /docs/llms.txt": "public",
+  "GET /api/llms.txt": "public",
+  "GET /index.md": "public",
+  "GET /auth.md": "public",
+  "GET /.well-known/ard.json": "public",
+  "GET /.well-known/ai-catalog.json": "public",
+  "GET /.well-known/api-catalog": "public",
+  "GET /openapi.json": "public",
+  "GET /api/openapi.json": "public",
+  "GET /server.json": "public",
+  "GET /.well-known/mcp/server-card.json": "public",
+  "GET /mcp/server-card": "public",
+  "GET /mcp/gateway/server-card": "public",
+  "GET /.well-known/oauth-authorization-server": "public",
+  "GET /.well-known/openid-configuration": "public",
+  "OPTIONS /api/auth/agent/identity": "public",
+  "GET /api/auth/agent/identity": "oauth_scoped",
+  "POST /api/auth/agent/identity": "oauth_scoped",
+  "OPTIONS /api/auth/agent/claim": "public",
+  "GET /api/auth/agent/claim": "oauth_scoped",
+  "POST /api/auth/agent/claim": "oauth_scoped",
+  "OPTIONS /api/auth/agent/events": "public",
+  "GET /api/auth/agent/events": "oauth_scoped",
+  "POST /api/auth/agent/events": "oauth_scoped",
+  "GET /.well-known/agent-card.json": "public",
+  "GET /.well-known/agent.json": "public",
+  "GET /.well-known/agent-skills/index.json": "public",
+  "GET /.well-known/agent-skills/openagents/SKILL.md": "public",
+  "OPTIONS /ask": "public",
+  "GET /ask": "public",
+  "POST /ask": "public"
+}
+
+/**
+ * Static route authorization policy registry for `src/mcp/HttpRoutes.ts`.
+ */
+export const MCP_HTTP_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
+  "GET /.well-known/oauth-protected-resource": "public",
+  "GET /.well-known/oauth-protected-resource/mcp": "public",
+  "GET /.well-known/oauth-protected-resource/mcp/gateway": "public",
+  "GET /.well-known/oauth-client.json": "public",
+  "POST /api/mcp/events/webhook/:subscriptionId": "public",
+  "OPTIONS /mcp": "public",
+  "GET /mcp": "oauth_scoped",
+  "DELETE /mcp": "oauth_scoped",
+  "POST /mcp": "oauth_scoped",
+  "OPTIONS /mcp/gateway": "public",
+  "GET /mcp/gateway": "oauth_scoped",
+  "DELETE /mcp/gateway": "oauth_scoped",
+  "POST /mcp/gateway": "oauth_scoped",
+  "POST /api/mcp/gateway/skills": "oauth_scoped",
+  "POST /api/mcp/gateway/search": "oauth_scoped",
+  "POST /api/mcp/gateway/describe": "oauth_scoped",
+  "POST /api/mcp/gateway/call": "oauth_scoped",
+  "POST /api/mcp/gateway/execute": "oauth_scoped",
+  "POST /api/mcp/gateway/resource": "oauth_scoped",
+  "POST /api/internal/mcp/gateway/skills": "internal_secret",
+  "POST /api/internal/mcp/gateway/search": "internal_secret",
+  "POST /api/internal/mcp/gateway/describe": "internal_secret",
+  "POST /api/internal/mcp/gateway/call": "internal_secret",
+  "POST /api/internal/mcp/gateway/execute": "internal_secret",
+  "POST /api/internal/mcp/gateway/resource": "internal_secret"
+}
+
+/**
+ * Static route authorization policy registry for `src/mcp/GatewayRoutes.ts`.
+ */
+export const MCP_GATEWAY_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
+  "GET /api/projects/:id/mcp/connectors": "authenticated",
+  "GET /api/projects/:id/mcp/connectors/:connectorId/health": "authenticated",
+  "POST /api/projects/:id/mcp/connectors/:connectorId/probe": "authenticated",
+  "POST /api/projects/:id/mcp/connectors": "authenticated",
+  "DELETE /api/projects/:id/mcp/connectors/:connectorId": "authenticated",
+  "POST /api/projects/:id/mcp/connectors/:connectorId/oauth/start": "authenticated",
+  "GET /api/mcp/oauth/callback": "oauth_scoped",
+  "POST /api/mcp/oauth/complete-url": "authenticated",
+  "GET /api/projects/:id/mcp/resource": "authenticated",
+  "GET /api/projects/:id/mcp/tools": "authenticated",
+  "GET /api/projects/:id/mcp/skills": "authenticated",
+  "POST /api/projects/:id/mcp/call": "authenticated",
+  "POST /api/internal/mcp/tools": "internal_secret",
+  "POST /api/internal/mcp/skills": "internal_secret",
+  "POST /api/internal/mcp/call": "internal_secret"
+}
+
+/**
+ * Unified lookup map of all statically declared route authorization policies
+ * across `apiRoutes.ts`, `AgentReadyRoutes.ts`, and `src/mcp/*Routes.ts`.
+ */
+export const STATIC_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
+  ...API_ROUTE_AUTH_POLICY,
+  ...AGENT_READY_ROUTE_AUTH_POLICY,
+  ...MCP_HTTP_ROUTE_AUTH_POLICY,
+  ...MCP_GATEWAY_ROUTE_AUTH_POLICY
+}
+
+/**
+ * Registered modular route policy groups enforced across `src/server/routes/*.ts`.
+ */
+export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
+  "providerAccountRoutes",
+  "providerExecutionRoutes",
+  "workspaceProxyRoutes",
+  "terminalRoutes",
+  "previewRoutes",
+  "workbenchRoutes",
+  "mobilePushRoutes",
+  "composerRoutes",
+  "workflowRoutes",
+  "sourceControlRoutes",
+  "handoffRoutes",
+  "threadHygieneRoutes",
+  "secretRoutes",
+  "diagnosticsRoutes",
+  "runtimeRoutes",
+  "remoteRuntimeRoutes",
+  "capabilityRoutes",
+  "browserSessionRoutes",
+  "webReaderRoutes",
+  "consumerOAuthRoutes",
+  "briefingRoutes",
+  "nostrIdentityRoutes"
+]
+
+/**
+ * Validates that every declared route spec in a modular route table specifies
+ * an explicit, recognized `RouteAuthScope` and a non-empty summary.
+ */
+export const validateDeclaredRouteSpecs = (
+  specs: ReadonlyArray<DeclaredRouteSpec>
+): ReadonlyArray<string> => {
+  const issues: Array<string> = []
+  for (const spec of specs) {
+    if (!isValidRouteAuthScope(spec.authScope)) {
+      issues.push(`${spec.method} ${spec.path}: invalid authScope "${String(spec.authScope)}"`)
+    }
+    if (spec.summary.trim().length === 0) {
+      issues.push(`${spec.method} ${spec.path}: missing route summary`)
+    }
+  }
+  return issues
+}

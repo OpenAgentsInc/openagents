@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.vite/
+.vercel/
+*.log
+.env
+.env.local

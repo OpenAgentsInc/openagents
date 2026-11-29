@@ -1,0 +1,1217 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+
+/**
+ * Safe, opt-in, read-only local Desktop Chat History reader for OpenAgents
+ * Project Coordinators and threads (`oa-desktop chats`).
+ *
+ * Security invariants:
+ *   1. Never admits `~/.gemini` or `~/.openagents` as shell NIP-WS workspace roots.
+ *   2. Executes strictly in-process (never via `/bin/sh` or child processes).
+ *   3. Strictly validates chat IDs and verifies realpath containment inside the
+ *      expected read-only base directory (zero path traversal or symlink escape).
+ *   4. Deterministically scrubs common secrets/tokens/keys from every returned
+ *      text field before leaving the user's machine.
+ *   5. Enforces hard bounds on limits (`<= 30`) and response sizes (`<= 32_000` chars).
+ */
+
+export const DESKTOP_CHATS_COMMAND_PREFIX = "__oa_chats__ "
+export const DESKTOP_CHATS_CAPABILITY = "chats_read"
+export const DESKTOP_CHATS_REFUSAL_CODE = "chats_read_disabled"
+export const DESKTOP_CHATS_DISABLED_ERROR =
+  "Desktop chat history reading is disabled on this host. Restart desktop-host-bridge.mjs with --allow-chat-history (or OA_ALLOW_CHAT_HISTORY=1) to opt in."
+
+export const DESKTOP_CHATS_DEFAULT_LIMIT = 15
+export const DESKTOP_CHATS_MAX_LIMIT = 30
+export const DESKTOP_CHATS_DEFAULT_TAIL = 24
+export const DESKTOP_CHATS_MAX_TAIL = 100
+export const DESKTOP_CHATS_DEFAULT_MAX_CHARS = 12_000
+export const DESKTOP_CHATS_MAX_CHARS = 32_000
+export const DESKTOP_CHATS_DEFAULT_MAX_SCAN_FILES = 150
+
+const MAX_MESSAGE_CHARS = 4_000
+const MAX_ARTIFACT_EXCERPT_CHARS = 500
+const MAX_PREVIEW_CHARS = 240
+const MAX_TITLE_CHARS = 120
+const MAX_READ_BYTES = 8 * 1024 * 1024
+const MAX_SCAN_FILE_BYTES = 1_536 * 1024
+const AJR1_HEADER_BYTES = 57
+const AJR1_TRAILER_BYTES = 32
+const AJR1_MIN_RECORD_BYTES = AJR1_HEADER_BYTES + AJR1_TRAILER_BYTES
+
+const ANTIGRAVITY_ID_RE = /^[a-zA-Z0-9_-]{4,80}$/
+const OPENAGENTS_ID_RE = /^[a-zA-Z0-9._-]{3,120}$/
+
+export type DesktopChatsSource = "all" | "antigravity" | "openagents"
+export type DesktopChatsConcreteSource = "antigravity" | "openagents"
+
+export interface DesktopChatsListRequest {
+  readonly action: "list"
+  readonly source?: DesktopChatsSource | undefined
+  readonly limit?: number | undefined
+}
+
+export interface DesktopChatsSearchRequest {
+  readonly action: "search"
+  readonly query: string
+  readonly source?: DesktopChatsSource | undefined
+  readonly limit?: number | undefined
+}
+
+export interface DesktopChatsReadRequest {
+  readonly action: "read"
+  readonly chatId: string
+  readonly source?: DesktopChatsConcreteSource | undefined
+  readonly tail?: number | undefined
+  readonly maxChars?: number | undefined
+}
+
+export type DesktopChatsRequest =
+  | DesktopChatsListRequest
+  | DesktopChatsSearchRequest
+  | DesktopChatsReadRequest
+
+export interface DesktopChatsOptions {
+  readonly antigravityDir?: string | undefined
+  readonly openagentsDir?: string | undefined
+  readonly maxScanFiles?: number | undefined
+}
+
+export interface DesktopChatMessage {
+  readonly role: "user" | "assistant"
+  readonly text: string
+  readonly timestampMs?: number | undefined
+}
+
+export interface DesktopChatArtifactSummary {
+  readonly filename: string
+  readonly title: string
+  readonly excerpt: string
+  readonly updatedAtMs: number
+}
+
+export interface DesktopChatSummary {
+  readonly chatId: string
+  readonly source: DesktopChatsConcreteSource
+  readonly title: string
+  readonly preview: string
+  readonly updatedAtMs: number
+  readonly messageCount: number
+  readonly artifactCount?: number | undefined
+  readonly sessionName?: string | undefined
+  readonly cwd?: string | undefined
+}
+
+export interface DesktopChatSearchHit extends DesktopChatSummary {
+  readonly matchSnippet: string
+  readonly matchCount: number
+}
+
+export interface DesktopChatListResponse {
+  readonly ok: true
+  readonly action: "list"
+  readonly source: DesktopChatsSource
+  readonly chats: ReadonlyArray<DesktopChatSummary>
+}
+
+export interface DesktopChatSearchResponse {
+  readonly ok: true
+  readonly action: "search"
+  readonly source: DesktopChatsSource
+  readonly query: string
+  readonly hits: ReadonlyArray<DesktopChatSearchHit>
+}
+
+export interface DesktopChatReadResponse {
+  readonly ok: true
+  readonly action: "read"
+  readonly chat: {
+    readonly chatId: string
+    readonly source: DesktopChatsConcreteSource
+    readonly title: string
+    readonly updatedAtMs: number
+    readonly totalMessages: number
+    readonly returnedMessages: number
+    readonly truncated: boolean
+    readonly sessionName?: string | undefined
+    readonly cwd?: string | undefined
+    readonly artifacts: ReadonlyArray<DesktopChatArtifactSummary>
+    readonly messages: ReadonlyArray<DesktopChatMessage>
+  }
+}
+
+export interface DesktopChatsErrorResponse {
+  readonly ok: false
+  readonly code: "invalid_request" | "invalid_chat_id" | "not_found"
+  readonly error: string
+}
+
+export type DesktopChatsResponse =
+  | DesktopChatListResponse
+  | DesktopChatSearchResponse
+  | DesktopChatReadResponse
+  | DesktopChatsErrorResponse
+
+export interface ParsedLocalChat {
+  readonly chatId: string
+  readonly source: DesktopChatsConcreteSource
+  readonly title: string
+  readonly preview: string
+  readonly updatedAtMs: number
+  readonly sessionName?: string | undefined
+  readonly cwd?: string | undefined
+  readonly artifacts: ReadonlyArray<DesktopChatArtifactSummary>
+  readonly messages: ReadonlyArray<DesktopChatMessage>
+}
+
+/**
+ * Deterministically redacts common API keys, tokens, headers, env secrets, JWTs,
+ * and PEM private key blocks so accidental credentials in local transcripts never
+ * leave the user's machine.
+ */
+export const scrubChatSecrets = (input: string): string => {
+  if (typeof input !== "string" || input.length === 0) return ""
+  let out = input
+  // 1. Full PEM private key blocks (and truncated PEM headers)
+  out = out.replace(
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+    "[REDACTED_PRIVATE_KEY]"
+  )
+  out = out.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[^\n]*/g, "[REDACTED_PRIVATE_KEY]")
+  // 2. HTTP secret headers (`x-goog-api-key`, `x-oa-*`, `x-api-key`)
+  out = out.replace(
+    /\b((?:x-goog-api-key|x-oa-[a-z0-9-]+|x-api-key)\s*[:=]\s*["']?)[^\s"',;}{]{6,}/gi,
+    "$1[REDACTED_HEADER_SECRET]"
+  )
+  // 3. OpenAgents / Convex env secret & token assignments (`OA_*_SECRET=...`, `OA_*_TOKEN=...`, `OA_*_KEY=...`)
+  out = out.replace(
+    /\b((?:OA_[A-Z0-9_]*(?:SECRET|TOKEN|KEY)|CONVEX_DEPLOY_KEY)\s*=\s*["']?)[^\s"'`,;}{]{4,}/g,
+    "$1[REDACTED_ENV_SECRET]"
+  )
+  // 4. Authorization Bearer tokens
+  out = out.replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, "$1[REDACTED_TOKEN]")
+  // 5. GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`)
+  out = out.replace(
+    /\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,})\b/g,
+    "[REDACTED_GITHUB_TOKEN]"
+  )
+  // 6. Google API keys (`AIza...`)
+  out = out.replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, "[REDACTED_GOOGLE_KEY]")
+  // 7. Provider `sk-...` secret keys
+  out = out.replace(
+    /\bsk-(?:proj-|ant-|live-|test-|svcacct-)?[A-Za-z0-9_-]{16,}\b/g,
+    "[REDACTED_SECRET]"
+  )
+  // 8. AWS access keys, Slack tokens, and JWTs
+  out = out.replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED_AWS_KEY]")
+  out = out.replace(/\bxox[baprs]-[A-Za-z0-9-]{16,}\b/g, "[REDACTED_SLACK_TOKEN]")
+  out = out.replace(
+    /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+    "[REDACTED_JWT]"
+  )
+  return out
+}
+
+export const isValidAntigravityChatId = (raw: string): boolean => {
+  if (typeof raw !== "string") return false
+  if (!ANTIGRAVITY_ID_RE.test(raw)) return false
+  if (raw.includes("..")) return false
+  return true
+}
+
+export const normalizeOpenAgentsSessionFilename = (raw: string): string | null => {
+  if (typeof raw !== "string") return null
+  const trimmed = raw.trim()
+  if (!OPENAGENTS_ID_RE.test(trimmed)) return null
+  if (trimmed.includes("..") || trimmed.startsWith(".") || trimmed.includes("/") || trimmed.includes("\\")) {
+    return null
+  }
+  const filename = trimmed.endsWith(".ajr") ? trimmed : `${trimmed}.ajr`
+  if (!OPENAGENTS_ID_RE.test(filename) || filename.length <= 4) return null
+  return filename
+}
+
+export const isValidOpenAgentsChatId = (raw: string): boolean =>
+  normalizeOpenAgentsSessionFilename(raw) !== null
+
+const clipText = (text: string, maxChars: number): string => {
+  const cleaned = text.trim()
+  if (cleaned.length <= maxChars) return cleaned
+  if (maxChars <= 1) return cleaned.slice(0, Math.max(0, maxChars))
+  return `${cleaned.slice(0, maxChars - 1)}…`
+}
+
+const collapseLine = (text: string, maxChars: number): string =>
+  clipText(text.replace(/\s+/g, " ").trim(), maxChars)
+
+const parseTimestampMs = (raw: unknown): number | undefined => {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return raw < 1e12 ? Math.floor(raw * 1000) : Math.floor(raw)
+  }
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    const parsed = Date.parse(raw)
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+  }
+  return undefined
+}
+
+const resolveContainedPath = (baseDir: string, ...segments: ReadonlyArray<string>): string | null => {
+  try {
+    const baseReal = fs.realpathSync(path.resolve(baseDir))
+    const candidate = path.resolve(baseReal, ...segments)
+    if (candidate !== baseReal && !candidate.startsWith(`${baseReal}${path.sep}`)) {
+      return null
+    }
+    const targetReal = fs.realpathSync(candidate)
+    if (targetReal !== baseReal && !targetReal.startsWith(`${baseReal}${path.sep}`)) {
+      return null
+    }
+    return targetReal
+  } catch {
+    return null
+  }
+}
+
+const readBoundedBuffer = (filePath: string, maxBytes: number): Buffer | null => {
+  try {
+    const stat = fs.statSync(filePath)
+    if (!stat.isFile() || stat.size <= 0) return null
+    if (stat.size <= maxBytes) {
+      return fs.readFileSync(filePath)
+    }
+    const fd = fs.openSync(filePath, "r")
+    try {
+      const buf = Buffer.allocUnsafe(maxBytes)
+      const bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0)
+      return buf.subarray(0, bytesRead)
+    } finally {
+      fs.closeSync(fd)
+    }
+  } catch {
+    return null
+  }
+}
+
+const extractTextFromContentField = (raw: unknown): string => {
+  if (typeof raw === "string") return raw.trim()
+  if (Array.isArray(raw)) {
+    const parts: Array<string> = []
+    for (const item of raw) {
+      if (typeof item === "string") {
+        if (item.trim()) parts.push(item.trim())
+      } else if (item && typeof item === "object") {
+        const rec = item as Record<string, unknown>
+        if (typeof rec["text"] === "string" && rec["text"].trim()) {
+          parts.push(rec["text"].trim())
+        } else if (typeof rec["content"] === "string" && rec["content"].trim()) {
+          parts.push(rec["content"].trim())
+        }
+      }
+    }
+    return parts.join("\n").trim()
+  }
+  return ""
+}
+
+/**
+ * Parses an Antigravity `transcript.jsonl` string into clean user & assistant turns,
+ * skipping raw tool outputs (`GENERIC`) and system prompts (`SYSTEM_MESSAGE`).
+ */
+export const parseAntigravityTranscriptJsonl = (raw: string): ReadonlyArray<DesktopChatMessage> => {
+  const messages: Array<DesktopChatMessage> = []
+  if (!raw || raw.length === 0) return messages
+
+  const lines = raw.split("\n")
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed[0] !== "{") continue
+    let obj: Record<string, unknown>
+    try {
+      const parsed: unknown = JSON.parse(trimmed)
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue
+      obj = parsed as Record<string, unknown>
+    } catch {
+      continue
+    }
+
+    const stepType = typeof obj["type"] === "string" ? obj["type"].toUpperCase() : ""
+    const rawRole = typeof obj["role"] === "string" ? obj["role"].toLowerCase() : ""
+
+    let role: "user" | "assistant" | null = null
+    if (stepType === "USER_INPUT" || rawRole === "user") {
+      role = "user"
+    } else if (
+      stepType === "PLANNER_RESPONSE" ||
+      stepType === "ASSISTANT_RESPONSE" ||
+      stepType === "ASSISTANT" ||
+      rawRole === "assistant" ||
+      rawRole === "model"
+    ) {
+      role = "assistant"
+    } else {
+      // Skip GENERIC tool outputs, SYSTEM_MESSAGE, and unknown step types
+      continue
+    }
+
+    const rawText =
+      extractTextFromContentField(obj["content"]) ||
+      extractTextFromContentField(obj["text"]) ||
+      extractTextFromContentField(obj["message"])
+    if (!rawText) continue
+
+    const scrubbed = clipText(scrubChatSecrets(rawText), MAX_MESSAGE_CHARS)
+    if (!scrubbed) continue
+
+    const timestampMs =
+      parseTimestampMs(obj["created_at"]) ??
+      parseTimestampMs(obj["timestamp"]) ??
+      parseTimestampMs(obj["createdAtMs"])
+
+    messages.push({
+      role,
+      text: scrubbed,
+      ...(timestampMs !== undefined ? { timestampMs } : {})
+    })
+  }
+  return messages
+}
+
+const readAntigravityArtifacts = (brainDirReal: string): ReadonlyArray<DesktopChatArtifactSummary> => {
+  const artifacts: Array<DesktopChatArtifactSummary> = []
+  let entries: Array<fs.Dirent>
+  try {
+    entries = fs.readdirSync(brainDirReal, { withFileTypes: true })
+  } catch {
+    return artifacts
+  }
+
+  for (const entry of entries) {
+    if (!entry.isFile() || entry.name.startsWith(".") || !entry.name.endsWith(".md")) continue
+    const realFile = resolveContainedPath(brainDirReal, entry.name)
+    if (!realFile) continue
+    try {
+      const stat = fs.statSync(realFile)
+      if (!stat.isFile() || stat.size <= 0) continue
+      const buf = readBoundedBuffer(realFile, 16 * 1024)
+      if (!buf) continue
+      const rawText = buf.toString("utf8")
+      const headingMatch = rawText.match(/^\s*#\s+(.+)$/m)
+      const fallbackTitle = entry.name.replace(/\.md$/i, "")
+      const title = collapseLine(scrubChatSecrets(headingMatch?.[1] ?? fallbackTitle), MAX_TITLE_CHARS)
+      const bodyLines = rawText
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0 && !l.startsWith("#"))
+      const excerpt = collapseLine(
+        scrubChatSecrets(bodyLines.join(" ") || rawText),
+        MAX_ARTIFACT_EXCERPT_CHARS
+      )
+      artifacts.push({
+        filename: entry.name,
+        title: title || fallbackTitle,
+        excerpt,
+        updatedAtMs: Math.floor(stat.mtimeMs)
+      })
+    } catch {
+      // ignore unreadable artifact
+    }
+    if (artifacts.length >= 16) break
+  }
+
+  artifacts.sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+  return artifacts
+}
+
+/**
+ * Reads a single Antigravity chat directory (`<baseDir>/<chatId>/`).
+ */
+export const readAntigravityChat = (
+  baseDir: string,
+  chatId: string,
+  opts?: { readonly maxBytes?: number | undefined }
+): ParsedLocalChat | null => {
+  if (!isValidAntigravityChatId(chatId)) return null
+  const brainDirReal = resolveContainedPath(baseDir, chatId)
+  if (!brainDirReal) return null
+
+  let dirStat: fs.Stats
+  try {
+    dirStat = fs.statSync(brainDirReal)
+    if (!dirStat.isDirectory()) return null
+  } catch {
+    return null
+  }
+
+  let updatedAtMs = Math.floor(dirStat.mtimeMs)
+  let messages: ReadonlyArray<DesktopChatMessage> = []
+  const transcriptReal = resolveContainedPath(brainDirReal, ".system_generated", "logs", "transcript.jsonl")
+  if (transcriptReal) {
+    try {
+      const tStat = fs.statSync(transcriptReal)
+      if (tStat.mtimeMs > updatedAtMs) updatedAtMs = Math.floor(tStat.mtimeMs)
+      const buf = readBoundedBuffer(transcriptReal, opts?.maxBytes ?? MAX_READ_BYTES)
+      if (buf) {
+        messages = parseAntigravityTranscriptJsonl(buf.toString("utf8"))
+      }
+    } catch {
+      // ignore unreadable transcript
+    }
+  }
+
+  const artifacts = readAntigravityArtifacts(brainDirReal)
+  for (const art of artifacts) {
+    if (art.updatedAtMs > updatedAtMs) updatedAtMs = art.updatedAtMs
+  }
+  for (const msg of messages) {
+    if (msg.timestampMs !== undefined && msg.timestampMs > updatedAtMs) {
+      updatedAtMs = msg.timestampMs
+    }
+  }
+
+  if (messages.length === 0 && artifacts.length === 0) return null
+
+  const firstUser = messages.find((m) => m.role === "user")
+  const lastMsg = messages[messages.length - 1]
+  const title =
+    (firstUser ? collapseLine(firstUser.text, MAX_TITLE_CHARS) : "") ||
+    (artifacts[0]?.title ?? "") ||
+    `Antigravity ${chatId.slice(0, 8)}`
+  const preview =
+    (lastMsg ? collapseLine(lastMsg.text, MAX_PREVIEW_CHARS) : "") ||
+    (artifacts[0]?.excerpt ? collapseLine(artifacts[0].excerpt, MAX_PREVIEW_CHARS) : "")
+
+  return {
+    chatId,
+    source: "antigravity",
+    title,
+    preview,
+    updatedAtMs,
+    artifacts,
+    messages
+  }
+}
+
+const isBinaryBuffer = (buf: Buffer): boolean => {
+  const sampleLen = Math.min(buf.length, 512)
+  for (let i = 0; i < sampleLen; i++) {
+    if (buf[i] === 0) return true
+  }
+  return false
+}
+
+const extractAjrPromptMessagesFromRequest = (reqObj: Record<string, unknown>): ReadonlyArray<string> => {
+  const prompts: Array<string> = []
+  if (Array.isArray(reqObj["contents"])) {
+    for (const item of reqObj["contents"]) {
+      if (!item || typeof item !== "object") continue
+      const rec = item as Record<string, unknown>
+      if (String(rec["role"] || "").toLowerCase() !== "user") continue
+      const text = extractTextFromContentField(rec["parts"]) || extractTextFromContentField(rec["content"])
+      if (text) prompts.push(text)
+    }
+  } else if (Array.isArray(reqObj["messages"])) {
+    for (const item of reqObj["messages"]) {
+      if (!item || typeof item !== "object") continue
+      const rec = item as Record<string, unknown>
+      if (String(rec["role"] || "").toLowerCase() !== "user") continue
+      const text = extractTextFromContentField(rec["content"])
+      if (text) prompts.push(text)
+    }
+  }
+  return prompts
+}
+
+const extractAjrAssistantReply = (rawPayload: string): string => {
+  const trimmed = rawPayload.trim()
+  if (!trimmed) return ""
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed)
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const rec = parsed as Record<string, unknown>
+        const reply = typeof rec["reply"] === "string" ? rec["reply"].trim() : ""
+        const ask = typeof rec["ask"] === "string" ? rec["ask"].trim() : ""
+        if (reply && ask && ask !== reply) return `${reply}\n\n${ask}`
+        if (reply) return reply
+        if (ask) return ask
+        // Structured intermediate tool-planning JSON without user-facing reply/ask
+        if ("commands" in rec || "edits" in rec || "rationale" in rec || "view" in rec) {
+          return ""
+        }
+      }
+    } catch {
+      // fall through as plain text
+    }
+  }
+  return trimmed
+}
+
+/**
+ * Parses an OpenAgents `.ajr` file supporting BOTH the production binary-framed
+ * `AJR1` journal format (`~/.openagents/coder/sessions/worker-*.ajr`) AND
+ * JSON-lines `.ajr` files.
+ */
+export const parseOpenAgentsAjrBuffer = (
+  buf: Buffer
+): {
+  readonly sessionName?: string | undefined
+  readonly cwd?: string | undefined
+  readonly title?: string | undefined
+  readonly messages: ReadonlyArray<DesktopChatMessage>
+} | null => {
+  if (buf.length === 0) return null
+
+  // 1. Binary AJR1 framed journal format
+  if (
+    buf.length >= AJR1_MIN_RECORD_BYTES &&
+    buf[0] === 0x41 && // A
+    buf[1] === 0x4a && // J
+    buf[2] === 0x52 && // R
+    buf[3] === 0x31 // 1
+  ) {
+    let off = 0
+    const grouped: Array<{ turn: bigint; kind: number; chunks: Array<string> }> = []
+
+    while (off + AJR1_MIN_RECORD_BYTES <= buf.length) {
+      if (
+        buf[off] !== 0x41 ||
+        buf[off + 1] !== 0x4a ||
+        buf[off + 2] !== 0x52 ||
+        buf[off + 3] !== 0x31
+      ) {
+        break
+      }
+      const turn = buf.readBigUInt64LE(off + 12)
+      const kind = buf.readUInt8(off + 20)
+      const payloadLen = buf.readUInt32LE(off + 21)
+      const payloadStart = off + AJR1_HEADER_BYTES
+      const payloadEnd = payloadStart + payloadLen
+      const nextOff = payloadEnd + AJR1_TRAILER_BYTES
+      if (nextOff > buf.length) break
+
+      // Only collect session header (0), request (1), and assistant response (3);
+      // skip raw tool invocations/outputs (5, 6, 7, 8, 10).
+      if (kind === 0 || kind === 1 || kind === 3) {
+        const chunkStr = buf.subarray(payloadStart, payloadEnd).toString("utf8")
+        const prev = grouped[grouped.length - 1]
+        if (prev && prev.turn === turn && prev.kind === kind) {
+          prev.chunks.push(chunkStr)
+        } else {
+          grouped.push({ turn, kind, chunks: [chunkStr] })
+        }
+      }
+      off = nextOff
+    }
+
+    let sessionName: string | undefined = undefined
+    let cwd: string | undefined = undefined
+    const messages: Array<DesktopChatMessage> = []
+    const seenUserTexts = new Set<string>()
+
+    for (const g of grouped) {
+      const payload = g.chunks.join("")
+      if (g.kind === 0) {
+        try {
+          const hdr = JSON.parse(payload) as Record<string, unknown>
+          if (typeof hdr["session"] === "string" && hdr["session"].trim()) {
+            sessionName = collapseLine(scrubChatSecrets(hdr["session"]), 100)
+          }
+          if (typeof hdr["cwd"] === "string" && hdr["cwd"].trim()) {
+            cwd = collapseLine(scrubChatSecrets(hdr["cwd"]), 200)
+          }
+        } catch {
+          // ignore malformed header
+        }
+      } else if (g.kind === 1) {
+        if (payload.length > 512 * 1024) continue
+        try {
+          const reqObj = JSON.parse(payload) as Record<string, unknown>
+          const userPrompts = extractAjrPromptMessagesFromRequest(reqObj)
+          for (const prompt of userPrompts) {
+            const scrubbed = clipText(scrubChatSecrets(prompt), MAX_MESSAGE_CHARS)
+            if (!scrubbed) continue
+            const dedupeKey = scrubbed.slice(0, 300)
+            if (seenUserTexts.has(dedupeKey)) continue
+            seenUserTexts.add(dedupeKey)
+            messages.push({ role: "user", text: scrubbed })
+          }
+        } catch {
+          // ignore partial/truncated request JSON
+        }
+      } else if (g.kind === 3) {
+        const reply = extractAjrAssistantReply(payload)
+        if (!reply) continue
+        const scrubbed = clipText(scrubChatSecrets(reply), MAX_MESSAGE_CHARS)
+        if (scrubbed) {
+          messages.push({ role: "assistant", text: scrubbed })
+        }
+      }
+    }
+
+    return {
+      ...(sessionName ? { sessionName } : {}),
+      ...(cwd ? { cwd } : {}),
+      messages
+    }
+  }
+
+  // 2. Reject arbitrary non-AJR1 binary files
+  if (isBinaryBuffer(buf)) return null
+
+  // 3. JSON-lines `.ajr` format
+  const text = buf.toString("utf8")
+  let sessionName: string | undefined = undefined
+  let cwd: string | undefined = undefined
+  let title: string | undefined = undefined
+  const messages: Array<DesktopChatMessage> = []
+
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed[0] !== "{") continue
+    let obj: Record<string, unknown>
+    try {
+      const parsed: unknown = JSON.parse(trimmed)
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue
+      obj = parsed as Record<string, unknown>
+    } catch {
+      continue
+    }
+
+    if (typeof obj["session"] === "string" && obj["session"].trim() && !sessionName) {
+      sessionName = collapseLine(scrubChatSecrets(obj["session"]), 100)
+    }
+    if (typeof obj["cwd"] === "string" && obj["cwd"].trim() && !cwd) {
+      cwd = collapseLine(scrubChatSecrets(obj["cwd"]), 200)
+    }
+    if (typeof obj["title"] === "string" && obj["title"].trim() && !title) {
+      title = collapseLine(scrubChatSecrets(obj["title"]), MAX_TITLE_CHARS)
+    }
+
+    const kind = String(obj["kind"] ?? obj["type"] ?? "").toLowerCase()
+    const rawRole = String(obj["role"] ?? "").toLowerCase()
+    let role: "user" | "assistant" | null = null
+
+    if (
+      rawRole === "user" ||
+      kind === "user" ||
+      kind === "user_message" ||
+      kind === "user_input" ||
+      kind === "prompt"
+    ) {
+      role = "user"
+    } else if (
+      rawRole === "assistant" ||
+      rawRole === "model" ||
+      kind === "assistant" ||
+      kind === "assistant_message" ||
+      kind === "planner_response" ||
+      kind === "completed" ||
+      kind === "reply"
+    ) {
+      role = "assistant"
+    } else {
+      continue
+    }
+
+    const rawText =
+      extractTextFromContentField(obj["text"]) ||
+      extractTextFromContentField(obj["content"]) ||
+      extractTextFromContentField(obj["reply"]) ||
+      extractTextFromContentField(obj["prompt"]) ||
+      extractTextFromContentField(obj["message"])
+    if (!rawText) continue
+
+    const scrubbed = clipText(scrubChatSecrets(rawText), MAX_MESSAGE_CHARS)
+    if (!scrubbed) continue
+    const timestampMs =
+      parseTimestampMs(obj["timestampMs"]) ??
+      parseTimestampMs(obj["createdAtMs"]) ??
+      parseTimestampMs(obj["createdMs"]) ??
+      parseTimestampMs(obj["created_at"]) ??
+      parseTimestampMs(obj["timestamp"])
+
+    messages.push({
+      role,
+      text: scrubbed,
+      ...(timestampMs !== undefined ? { timestampMs } : {})
+    })
+  }
+
+  return {
+    ...(sessionName ? { sessionName } : {}),
+    ...(cwd ? { cwd } : {}),
+    ...(title ? { title } : {}),
+    messages
+  }
+}
+
+/**
+ * Reads a single OpenAgents `.ajr` session file (`<baseDir>/<chatId>.ajr`).
+ */
+export const readOpenAgentsChat = (
+  baseDir: string,
+  chatIdRaw: string,
+  opts?: { readonly maxBytes?: number | undefined }
+): ParsedLocalChat | null => {
+  const filename = normalizeOpenAgentsSessionFilename(chatIdRaw)
+  if (!filename) return null
+
+  const fileReal = resolveContainedPath(baseDir, filename)
+  if (!fileReal) return null
+
+  let stat: fs.Stats
+  try {
+    stat = fs.statSync(fileReal)
+    if (!stat.isFile() || stat.size <= 0) return null
+  } catch {
+    return null
+  }
+
+  const buf = readBoundedBuffer(fileReal, opts?.maxBytes ?? MAX_READ_BYTES)
+  if (!buf) return null
+  const parsed = parseOpenAgentsAjrBuffer(buf)
+  if (!parsed || parsed.messages.length === 0) return null
+
+  let updatedAtMs = Math.floor(stat.mtimeMs)
+  for (const m of parsed.messages) {
+    if (m.timestampMs !== undefined && m.timestampMs > updatedAtMs) {
+      updatedAtMs = m.timestampMs
+    }
+  }
+
+  const stem = filename.replace(/\.ajr$/, "")
+  const firstUser = parsed.messages.find((m) => m.role === "user")
+  const lastMsg = parsed.messages[parsed.messages.length - 1]
+  const title =
+    parsed.title ||
+    (firstUser ? collapseLine(firstUser.text, MAX_TITLE_CHARS) : "") ||
+    parsed.sessionName ||
+    stem
+  const preview = lastMsg ? collapseLine(lastMsg.text, MAX_PREVIEW_CHARS) : ""
+
+  return {
+    chatId: stem,
+    source: "openagents",
+    title,
+    preview,
+    updatedAtMs,
+    ...(parsed.sessionName ? { sessionName: parsed.sessionName } : {}),
+    ...(parsed.cwd ? { cwd: parsed.cwd } : {}),
+    artifacts: [],
+    messages: parsed.messages
+  }
+}
+
+const toSummary = (chat: ParsedLocalChat): DesktopChatSummary => ({
+  chatId: chat.chatId,
+  source: chat.source,
+  title: chat.title,
+  preview: chat.preview,
+  updatedAtMs: chat.updatedAtMs,
+  messageCount: chat.messages.length,
+  ...(chat.artifacts.length > 0 ? { artifactCount: chat.artifacts.length } : {}),
+  ...(chat.sessionName ? { sessionName: chat.sessionName } : {}),
+  ...(chat.cwd ? { cwd: chat.cwd } : {})
+})
+
+const listAntigravityCandidates = (baseDir: string, maxScan: number): ReadonlyArray<{ id: string; mtimeMs: number }> => {
+  let entries: Array<fs.Dirent>
+  try {
+    entries = fs.readdirSync(baseDir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const candidates: Array<{ id: string; mtimeMs: number }> = []
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !isValidAntigravityChatId(entry.name)) continue
+    try {
+      const dirPath = path.join(baseDir, entry.name)
+      let mtimeMs = fs.statSync(dirPath).mtimeMs
+      const transcriptPath = path.join(dirPath, ".system_generated", "logs", "transcript.jsonl")
+      try {
+        const tStat = fs.statSync(transcriptPath)
+        if (tStat.mtimeMs > mtimeMs) mtimeMs = tStat.mtimeMs
+      } catch {
+        // transcript optional if top-level .md artifacts exist
+      }
+      candidates.push({ id: entry.name, mtimeMs })
+    } catch {
+      // ignore unreadable entry
+    }
+  }
+  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  return candidates.slice(0, maxScan)
+}
+
+const listOpenAgentsCandidates = (baseDir: string, maxScan: number): ReadonlyArray<{ filename: string; mtimeMs: number }> => {
+  let entries: Array<fs.Dirent>
+  try {
+    entries = fs.readdirSync(baseDir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const candidates: Array<{ filename: string; mtimeMs: number }> = []
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith(".ajr")) continue
+    if (!normalizeOpenAgentsSessionFilename(entry.name)) continue
+    try {
+      const stat = fs.statSync(path.join(baseDir, entry.name))
+      if (stat.size <= 0) continue
+      candidates.push({ filename: entry.name, mtimeMs: stat.mtimeMs })
+    } catch {
+      // ignore unreadable file
+    }
+  }
+  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  return candidates.slice(0, maxScan)
+}
+
+const buildMatchSnippet = (text: string, lowerQuery: string): string => {
+  const lower = text.toLowerCase()
+  const idx = lower.indexOf(lowerQuery)
+  if (idx === -1) return collapseLine(text, MAX_PREVIEW_CHARS)
+  const start = Math.max(0, idx - 80)
+  const end = Math.min(text.length, idx + lowerQuery.length + 140)
+  const slice = text.slice(start, end).replace(/\s+/g, " ").trim()
+  const prefix = start > 0 ? "…" : ""
+  const suffix = end < text.length ? "…" : ""
+  return `${prefix}${slice}${suffix}`
+}
+
+const searchChatForQuery = (
+  chat: ParsedLocalChat,
+  lowerQuery: string
+): { readonly matchCount: number; readonly matchSnippet: string } | null => {
+  let matchCount = 0
+  let firstSnippet = ""
+
+  const checkField = (value: string): void => {
+    if (!value) return
+    const lower = value.toLowerCase()
+    let pos = 0
+    while (pos < lower.length) {
+      const idx = lower.indexOf(lowerQuery, pos)
+      if (idx === -1) break
+      matchCount += 1
+      if (!firstSnippet) firstSnippet = buildMatchSnippet(value, lowerQuery)
+      pos = idx + lowerQuery.length
+    }
+  }
+
+  checkField(chat.title)
+  if (chat.sessionName) checkField(chat.sessionName)
+  for (const art of chat.artifacts) {
+    checkField(art.title)
+    checkField(art.excerpt)
+  }
+  for (const msg of chat.messages) {
+    checkField(msg.text)
+  }
+
+  if (matchCount === 0) return null
+  return { matchCount, matchSnippet: firstSnippet || chat.preview }
+}
+
+const clampLimit = (raw: unknown): number => {
+  const n = typeof raw === "number" ? raw : Number(raw)
+  if (!Number.isFinite(n) || n <= 0) return DESKTOP_CHATS_DEFAULT_LIMIT
+  return Math.max(1, Math.min(DESKTOP_CHATS_MAX_LIMIT, Math.floor(n)))
+}
+
+const clampTail = (raw: unknown): number => {
+  const n = typeof raw === "number" ? raw : Number(raw)
+  if (!Number.isFinite(n) || n <= 0) return DESKTOP_CHATS_DEFAULT_TAIL
+  return Math.max(1, Math.min(DESKTOP_CHATS_MAX_TAIL, Math.floor(n)))
+}
+
+const clampMaxChars = (raw: unknown): number => {
+  const n = typeof raw === "number" ? raw : Number(raw)
+  if (!Number.isFinite(n) || n <= 0) return DESKTOP_CHATS_DEFAULT_MAX_CHARS
+  return Math.max(256, Math.min(DESKTOP_CHATS_MAX_CHARS, Math.floor(n)))
+}
+
+const normalizeSource = (raw: unknown): DesktopChatsSource => {
+  if (raw === "antigravity" || raw === "openagents" || raw === "all") return raw
+  return "all"
+}
+
+const resolveBaseDirs = (opts?: DesktopChatsOptions): { antigravityDir: string; openagentsDir: string; maxScanFiles: number } => {
+  const home = os.homedir()
+  const maxScanFiles =
+    typeof opts?.maxScanFiles === "number" && Number.isFinite(opts.maxScanFiles) && opts.maxScanFiles > 0
+      ? Math.min(500, Math.floor(opts.maxScanFiles))
+      : DESKTOP_CHATS_DEFAULT_MAX_SCAN_FILES
+  return {
+    antigravityDir: opts?.antigravityDir ?? path.join(home, ".gemini", "antigravity", "brain"),
+    openagentsDir: opts?.openagentsDir ?? path.join(home, ".openagents", "coder", "sessions"),
+    maxScanFiles
+  }
+}
+
+/**
+ * Parses an `__oa_chats__ <json>` command string into a validated request object.
+ */
+export const parseDesktopChatsCommand = (
+  command: string
+): { readonly ok: true; readonly request: DesktopChatsRequest } | { readonly ok: false; readonly error: string } => {
+  if (typeof command !== "string" || !command.startsWith(DESKTOP_CHATS_COMMAND_PREFIX)) {
+    return { ok: false, error: "Not a desktop chats command." }
+  }
+  const rawJson = command.slice(DESKTOP_CHATS_COMMAND_PREFIX.length).trim()
+  if (!rawJson) {
+    return { ok: false, error: "Missing JSON payload for desktop chats request." }
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(rawJson)
+  } catch {
+    return { ok: false, error: "Malformed JSON payload for desktop chats request." }
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, error: "Desktop chats payload must be a JSON object." }
+  }
+  const rec = parsed as Record<string, unknown>
+  const action = rec["action"]
+  if (action === "list") {
+    return {
+      ok: true,
+      request: {
+        action: "list",
+        source: normalizeSource(rec["source"]),
+        limit: clampLimit(rec["limit"])
+      }
+    }
+  }
+  if (action === "search") {
+    const query = typeof rec["query"] === "string" ? rec["query"].trim() : ""
+    if (!query) {
+      return { ok: false, error: "Search action requires a non-empty query string." }
+    }
+    return {
+      ok: true,
+      request: {
+        action: "search",
+        query: query.slice(0, 200),
+        source: normalizeSource(rec["source"]),
+        limit: clampLimit(rec["limit"])
+      }
+    }
+  }
+  if (action === "read") {
+    const chatId = typeof rec["chatId"] === "string" ? rec["chatId"].trim() : ""
+    if (!chatId) {
+      return { ok: false, error: "Read action requires a non-empty chatId." }
+    }
+    const source =
+      rec["source"] === "antigravity" || rec["source"] === "openagents"
+        ? rec["source"]
+        : undefined
+    return {
+      ok: true,
+      request: {
+        action: "read",
+        chatId,
+        ...(source ? { source } : {}),
+        tail: clampTail(rec["tail"]),
+        maxChars: clampMaxChars(rec["maxChars"])
+      }
+    }
+  }
+  return { ok: false, error: `Unsupported desktop chats action: ${String(action ?? "")}` }
+}
+
+/**
+ * Executes a read-only local chat history request (`list`, `search`, or `read`)
+ * across Antigravity and OpenAgents Desktop local transcript stores.
+ */
+export const handleDesktopChatsRequest = (
+  req: DesktopChatsRequest,
+  opts?: DesktopChatsOptions
+): DesktopChatsResponse => {
+  const { antigravityDir, openagentsDir, maxScanFiles } = resolveBaseDirs(opts)
+
+  if (!req || typeof req !== "object") {
+    return { ok: false, code: "invalid_request", error: "Desktop chats request must be an object." }
+  }
+
+  if (req.action === "list") {
+    const source = normalizeSource(req.source)
+    const limit = clampLimit(req.limit)
+    const summaries: Array<DesktopChatSummary> = []
+
+    if (source === "all" || source === "antigravity") {
+      const candidates = listAntigravityCandidates(antigravityDir, Math.max(limit * 3, 40))
+      let added = 0
+      for (const c of candidates) {
+        const chat = readAntigravityChat(antigravityDir, c.id, { maxBytes: MAX_SCAN_FILE_BYTES })
+        if (!chat) continue
+        summaries.push(toSummary(chat))
+        added += 1
+        if (added >= limit) break
+      }
+    }
+
+    if (source === "all" || source === "openagents") {
+      const candidates = listOpenAgentsCandidates(openagentsDir, Math.max(limit * 3, 40))
+      let added = 0
+      for (const c of candidates) {
+        const chat = readOpenAgentsChat(openagentsDir, c.filename, { maxBytes: MAX_SCAN_FILE_BYTES })
+        if (!chat) continue
+        summaries.push(toSummary(chat))
+        added += 1
+        if (added >= limit) break
+      }
+    }
+
+    summaries.sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+    return {
+      ok: true,
+      action: "list",
+      source,
+      chats: summaries.slice(0, limit)
+    }
+  }
+
+  if (req.action === "search") {
+    const query = typeof req.query === "string" ? req.query.trim().slice(0, 200) : ""
+    if (!query) {
+      return { ok: false, code: "invalid_request", error: "Search query must be non-empty." }
+    }
+    const lowerQuery = query.toLowerCase()
+    const source = normalizeSource(req.source)
+    const limit = clampLimit(req.limit)
+    const hits: Array<DesktopChatSearchHit> = []
+
+    if (source === "all" || source === "antigravity") {
+      const candidates = listAntigravityCandidates(antigravityDir, maxScanFiles)
+      for (const c of candidates) {
+        const chat = readAntigravityChat(antigravityDir, c.id, { maxBytes: MAX_SCAN_FILE_BYTES })
+        if (!chat) continue
+        const found = searchChatForQuery(chat, lowerQuery)
+        if (!found) continue
+        hits.push({
+          ...toSummary(chat),
+          matchSnippet: found.matchSnippet,
+          matchCount: found.matchCount
+        })
+      }
+    }
+
+    if (source === "all" || source === "openagents") {
+      const candidates = listOpenAgentsCandidates(openagentsDir, maxScanFiles)
+      for (const c of candidates) {
+        const chat = readOpenAgentsChat(openagentsDir, c.filename, { maxBytes: MAX_SCAN_FILE_BYTES })
+        if (!chat) continue
+        const found = searchChatForQuery(chat, lowerQuery)
+        if (!found) continue
+        hits.push({
+          ...toSummary(chat),
+          matchSnippet: found.matchSnippet,
+          matchCount: found.matchCount
+        })
+      }
+    }
+
+    hits.sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+    return {
+      ok: true,
+      action: "search",
+      source,
+      query,
+      hits: hits.slice(0, limit)
+    }
+  }
+
+  if (req.action === "read") {
+    const rawChatId = typeof req.chatId === "string" ? req.chatId.trim() : ""
+    const requestedSource =
+      req.source === "antigravity" || req.source === "openagents" ? req.source : undefined
+
+    const validAg = isValidAntigravityChatId(rawChatId)
+    const validOa = isValidOpenAgentsChatId(rawChatId)
+    if (
+      (requestedSource === "antigravity" && !validAg) ||
+      (requestedSource === "openagents" && !validOa) ||
+      (!requestedSource && !validAg && !validOa)
+    ) {
+      return {
+        ok: false,
+        code: "invalid_chat_id",
+        error: `Invalid chat ID "${rawChatId}": illegal characters or path traversal rejected.`
+      }
+    }
+
+    let chat: ParsedLocalChat | null = null
+    if (requestedSource === "antigravity") {
+      chat = readAntigravityChat(antigravityDir, rawChatId)
+    } else if (requestedSource === "openagents") {
+      chat = readOpenAgentsChat(openagentsDir, rawChatId)
+    } else {
+      if (validAg) chat = readAntigravityChat(antigravityDir, rawChatId)
+      if (!chat && validOa) chat = readOpenAgentsChat(openagentsDir, rawChatId)
+    }
+
+    if (!chat) {
+      return {
+        ok: false,
+        code: "not_found",
+        error: `Local chat "${rawChatId}" was not found.`
+      }
+    }
+
+    const tail = clampTail(req.tail)
+    const maxChars = clampMaxChars(req.maxChars)
+    const totalMessages = chat.messages.length
+    const tailSlice = totalMessages > tail ? chat.messages.slice(totalMessages - tail) : [...chat.messages]
+    let truncated = totalMessages > tail
+
+    // Fit messages into maxChars budget from newest backwards so the latest turns always survive
+    const keptReversed: Array<DesktopChatMessage> = []
+    let usedChars = 0
+    for (let i = tailSlice.length - 1; i >= 0; i--) {
+      const msg = tailSlice[i]!
+      const cost = msg.text.length + 24
+      if (usedChars + cost <= maxChars) {
+        keptReversed.push(msg)
+        usedChars += cost
+      } else {
+        const remaining = maxChars - usedChars - 24
+        if (keptReversed.length === 0 && remaining >= 64) {
+          keptReversed.push({
+            ...msg,
+            text: clipText(msg.text, remaining)
+          })
+          usedChars = maxChars
+        }
+        truncated = true
+        break
+      }
+    }
+    const messages = keptReversed.reverse()
+
+    return {
+      ok: true,
+      action: "read",
+      chat: {
+        chatId: chat.chatId,
+        source: chat.source,
+        title: chat.title,
+        updatedAtMs: chat.updatedAtMs,
+        totalMessages,
+        returnedMessages: messages.length,
+        truncated,
+        ...(chat.sessionName ? { sessionName: chat.sessionName } : {}),
+        ...(chat.cwd ? { cwd: chat.cwd } : {}),
+        artifacts: chat.artifacts,
+        messages
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    code: "invalid_request",
+    error: "Unsupported desktop chats request action."
+  }
+}

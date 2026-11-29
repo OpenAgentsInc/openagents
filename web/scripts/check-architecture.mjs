@@ -1,0 +1,781 @@
+/**
+ * OpenAgents Static Route-Auth, Effect Hygiene, Anti-Flake Test & Orphan-Module Checker.
+ *
+ * Enforces:
+ *   1. Static Route-Auth Policy: Every HTTP route in `src/server/apiRoutes.ts`,
+ *      `src/server/AgentReadyRoutes.ts`, `src/server/routes/*.ts`, and
+ *      `src/mcp/*Routes.ts` MUST declare an explicit static `authScope`
+ *      (`public | authenticated | team_member | internal_secret | oauth_scoped`).
+ *   2. Modular Route Registration: Every `src/server/routes/*Routes.ts` file
+ *      must be listed in `REGISTERED_ROUTE_MODULES` (`routeAuth.ts`) and mounted
+ *      in `src/server/entry.server.ts`.
+ *   3. Anti-Flake Test Linting: Flags `setTimeout`/`setInterval`/`Effect.sleep`
+ *      polling loops and long wall-clock sleeps (>= 100ms without `TestClock`)
+ *      in `src/tests/` unless explicitly annotated with `// arch-allow-timer: <reason>`.
+ *   4. Effect & Secret Boundary Hygiene:
+ *      - No `process.env` reads in `src/client/`.
+ *      - No direct `Effect.runSync`/`Effect.runPromise` inside `Effect.gen` bodies.
+ *      - Secret providers & secret routes must NEVER import `SessionEventStore` or
+ *        write to `appendEvent`/`turnEvents`.
+ *   5. Lightweight Orphan / Dead-Module Check across `src/server/routes/`,
+ *      `src/server/secrets/`, and `src/ui/ai/`.
+ */
+import fs from "node:fs/promises"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
+import ts from "typescript"
+
+export const ALLOWED_ROUTE_AUTH_SCOPES = new Set([
+  "public",
+  "authenticated",
+  "team_member",
+  "internal_secret",
+  "oauth_scoped"
+])
+
+const ALLOW_TIMER_RE = /\/\/\s*arch-allow-timer\s*:\s*(\S.+)$/
+const ALLOW_EFFECT_RUN_RE = /\/\/\s*arch-allow-effect-run\s*:\s*(\S.+)$/
+const LONG_SLEEP_THRESHOLD_MS = 100
+
+const walk = async (dir) => {
+  const entries = await fs.readdir(dir, { withFileTypes: true })
+  const files = []
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      files.push(...(await walk(full)))
+    } else if (entry.isFile()) {
+      files.push(full)
+    }
+  }
+  return files
+}
+
+const lineNumberOf = (sf, node) =>
+  sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+
+const unwrapExpr = (node) => {
+  let cur = node
+  while (
+    cur &&
+    (ts.isParenthesizedExpression(cur) ||
+      ts.isAsExpression(cur) ||
+      ts.isSatisfiesExpression(cur) ||
+      ts.isNonNullExpression(cur))
+  ) {
+    cur = cur.expression
+  }
+  return cur
+}
+
+const readStringLiteral = (node) => {
+  const expr = unwrapExpr(node)
+  if (!expr) return null
+  if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) {
+    return expr.text
+  }
+  return null
+}
+
+const readNumericLiteral = (node) => {
+  const expr = unwrapExpr(node)
+  if (!expr) return null
+  if (ts.isNumericLiteral(expr)) {
+    const val = Number(expr.text)
+    return Number.isFinite(val) ? val : null
+  }
+  return null
+}
+
+const parseDurationMs = (node) => {
+  const expr = unwrapExpr(node)
+  if (!expr) return null
+  const num = readNumericLiteral(expr)
+  if (num !== null) return num
+  const str = readStringLiteral(expr)
+  if (str !== null) {
+    const m = /^(\d+(?:\.\d+)?)\s*(millis?|ms|seconds?|secs?|s|minutes?|mins?|m)$/i.exec(str.trim())
+    if (!m) return null
+    const amount = Number(m[1])
+    const unit = m[2].toLowerCase()
+    if (unit.startsWith("ms") || unit.startsWith("milli")) return amount
+    if (unit.startsWith("s")) return amount * 1_000
+    if (unit.startsWith("m")) return amount * 60_000
+  }
+  if (ts.isCallExpression(expr) && ts.isPropertyAccessExpression(expr.expression)) {
+    const obj = unwrapExpr(expr.expression.expression)
+    const prop = expr.expression.name.text
+    if (obj && ts.isIdentifier(obj) && obj.text === "Duration") {
+      const arg = readNumericLiteral(expr.arguments[0])
+      if (arg === null) return null
+      if (prop === "millis") return arg
+      if (prop === "seconds") return arg * 1_000
+      if (prop === "minutes") return arg * 60_000
+    }
+  }
+  return null
+}
+
+const extractObjectSpec = (node) => {
+  const expr = unwrapExpr(node)
+  if (!expr || !ts.isObjectLiteralExpression(expr)) return null
+  let method = null
+  let routePath = null
+  let authScope = null
+  for (const prop of expr.properties) {
+    if (!ts.isPropertyAssignment(prop)) continue
+    const name = ts.isIdentifier(prop.name)
+      ? prop.name.text
+      : ts.isStringLiteral(prop.name)
+        ? prop.name.text
+        : null
+    if (!name) continue
+    if (name === "method") method = readStringLiteral(prop.initializer)
+    else if (name === "path") routePath = readStringLiteral(prop.initializer) ?? "<dynamic>"
+    else if (name === "authScope") authScope = readStringLiteral(prop.initializer)
+  }
+  return { method, path: routePath, authScope }
+}
+
+/**
+ * Parses `src/server/routes/routeAuth.ts` to extract:
+ *  - `staticPolicies`: Map<"METHOD /path", RouteAuthScope>
+ *  - `namedSpecs`: Map<"SPEC_MAP.key", { method, path, authScope }>
+ *  - `registeredModules`: Set<string>
+ *  - `violations`: any invalid scopes inside `routeAuth.ts` itself
+ */
+export const parseRouteAuthRegistry = (content, filePath = "src/server/routes/routeAuth.ts") => {
+  const sf = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true)
+  const staticPolicies = new Map()
+  const namedSpecs = new Map()
+  const registeredModules = new Set()
+  const violations = []
+
+  const visit = (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const varName = node.name.text
+      const init = unwrapExpr(node.initializer)
+
+      if (varName === "REGISTERED_ROUTE_MODULES" && init && ts.isArrayLiteralExpression(init)) {
+        for (const el of init.elements) {
+          const text = readStringLiteral(el)
+          if (text) registeredModules.add(text)
+        }
+      } else if (varName.endsWith("_ROUTE_AUTH_POLICY") && init && ts.isObjectLiteralExpression(init)) {
+        for (const prop of init.properties) {
+          if (!ts.isPropertyAssignment(prop)) continue
+          const routeKey = readStringLiteral(prop.name)
+          const scope = readStringLiteral(prop.initializer)
+          const ln = lineNumberOf(sf, prop)
+          if (!routeKey || !scope) {
+            violations.push(`${filePath}:${ln}: invalid static route policy entry in ${varName}`)
+            continue
+          }
+          if (!ALLOWED_ROUTE_AUTH_SCOPES.has(scope)) {
+            violations.push(
+              `${filePath}:${ln}: route "${routeKey}" has invalid authScope "${scope}" (allowed: ${[...ALLOWED_ROUTE_AUTH_SCOPES].join(", ")})`
+            )
+            continue
+          }
+          staticPolicies.set(routeKey, scope)
+        }
+      } else if (varName.endsWith("_ROUTE_AUTH_SPECS") && init && ts.isObjectLiteralExpression(init)) {
+        for (const prop of init.properties) {
+          if (!ts.isPropertyAssignment(prop)) continue
+          const key = ts.isIdentifier(prop.name)
+            ? prop.name.text
+            : readStringLiteral(prop.name)
+          if (!key) continue
+          const spec = extractObjectSpec(prop.initializer)
+          const ln = lineNumberOf(sf, prop)
+          if (!spec || !spec.authScope || !ALLOWED_ROUTE_AUTH_SCOPES.has(spec.authScope)) {
+            violations.push(
+              `${filePath}:${ln}: ${varName}.${key} has missing or invalid authScope "${spec?.authScope ?? ""}"`
+            )
+            continue
+          }
+          namedSpecs.set(`${varName}.${key}`, spec)
+          if (spec.method && spec.path && spec.path !== "<dynamic>") {
+            staticPolicies.set(`${spec.method} ${spec.path}`, spec.authScope)
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+
+  visit(sf)
+  return { staticPolicies, namedSpecs, registeredModules, violations }
+}
+
+/**
+ * Audits a single route file for explicit static route auth/scope policies.
+ */
+export const auditRouteFile = (relPath, content, registry) => {
+  const sf = ts.createSourceFile(relPath, content, ts.ScriptTarget.Latest, true)
+  const violations = []
+  const localSpecs = new Map()
+  const isModularRouteFile =
+    relPath.startsWith("src/server/routes/") && relPath !== "src/server/routes/routeAuth.ts"
+  let routeCount = 0
+
+  // First pass: collect local `const ROUTE_* = { method, path, authScope, ... }` declarations
+  const collectSpecs = (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const spec = extractObjectSpec(node.initializer)
+      if (spec && (spec.method !== null || spec.path !== null || spec.authScope !== null)) {
+        localSpecs.set(node.name.text, spec)
+      }
+    }
+    ts.forEachChild(node, collectSpecs)
+  }
+  collectSpecs(sf)
+
+  const resolveDeclaredSpec = (argNode) => {
+    const expr = unwrapExpr(argNode)
+    if (!expr) return null
+    if (ts.isObjectLiteralExpression(expr)) return extractObjectSpec(expr)
+    if (ts.isIdentifier(expr)) return localSpecs.get(expr.text) ?? null
+    if (ts.isPropertyAccessExpression(expr)) {
+      const obj = unwrapExpr(expr.expression)
+      if (obj && ts.isIdentifier(obj)) {
+        return registry.namedSpecs.get(`${obj.text}.${expr.name.text}`) ?? null
+      }
+    }
+    return null
+  }
+
+  const visit = (node) => {
+    if (ts.isCallExpression(node)) {
+      const callee = unwrapExpr(node.expression)
+
+      // 1. declareRoute(spec, handler)
+      if (callee && ts.isIdentifier(callee) && callee.text === "declareRoute") {
+        routeCount += 1
+        const spec = resolveDeclaredSpec(node.arguments[0])
+        const ln = lineNumberOf(sf, node)
+        if (!spec || !spec.authScope) {
+          violations.push(
+            `${relPath}:${ln}: declareRoute() omits explicit static authScope policy`
+          )
+        } else if (!ALLOWED_ROUTE_AUTH_SCOPES.has(spec.authScope)) {
+          violations.push(
+            `${relPath}:${ln}: declareRoute() has invalid authScope "${spec.authScope}"`
+          )
+        }
+      }
+
+      // 2. addDeclaredRoute(router, spec, handler)
+      if (callee && ts.isIdentifier(callee) && callee.text === "addDeclaredRoute") {
+        routeCount += 1
+        const spec = resolveDeclaredSpec(node.arguments[1])
+        const ln = lineNumberOf(sf, node)
+        if (!spec || !spec.authScope) {
+          violations.push(
+            `${relPath}:${ln}: addDeclaredRoute() omits explicit static authScope policy`
+          )
+        } else if (!ALLOWED_ROUTE_AUTH_SCOPES.has(spec.authScope)) {
+          violations.push(
+            `${relPath}:${ln}: addDeclaredRoute() has invalid authScope "${spec.authScope}"`
+          )
+        }
+      }
+
+      // 3. Raw HttpRouter.route(method, path, handler)
+      if (
+        callee &&
+        ts.isPropertyAccessExpression(callee) &&
+        callee.name.text === "route" &&
+        ts.isIdentifier(unwrapExpr(callee.expression)) &&
+        unwrapExpr(callee.expression).text === "HttpRouter"
+      ) {
+        routeCount += 1
+        const ln = lineNumberOf(sf, node)
+        const method = readStringLiteral(node.arguments[0])
+        const routePath = readStringLiteral(node.arguments[1])
+        if (isModularRouteFile) {
+          violations.push(
+            `${relPath}:${ln}: raw HttpRouter.route(${method ?? "?"}, ${routePath ?? "?"}) forbidden in src/server/routes/; use declareRoute() with explicit authScope`
+          )
+        } else if (!method || !routePath) {
+          violations.push(
+            `${relPath}:${ln}: dynamic HttpRouter.route() without static authScope declaration; use declareRoute()`
+          )
+        } else {
+          const key = `${method} ${routePath}`
+          const scope = registry.staticPolicies.get(key)
+          if (!scope) {
+            violations.push(
+              `${relPath}:${ln}: route "${key}" omits explicit static authScope policy in src/server/routes/routeAuth.ts`
+            )
+          } else if (!ALLOWED_ROUTE_AUTH_SCOPES.has(scope)) {
+            violations.push(
+              `${relPath}:${ln}: route "${key}" has invalid authScope "${scope}"`
+            )
+          }
+        }
+      }
+
+      // 4. Raw router.add(method, path, handler)
+      if (
+        callee &&
+        ts.isPropertyAccessExpression(callee) &&
+        callee.name.text === "add" &&
+        ts.isIdentifier(unwrapExpr(callee.expression)) &&
+        unwrapExpr(callee.expression).text === "router"
+      ) {
+        routeCount += 1
+        const ln = lineNumberOf(sf, node)
+        const method = readStringLiteral(node.arguments[0])
+        const routePath = readStringLiteral(node.arguments[1])
+        if (isModularRouteFile) {
+          violations.push(
+            `${relPath}:${ln}: raw router.add() forbidden in src/server/routes/; use declareRoute()`
+          )
+        } else if (!method || !routePath) {
+          violations.push(
+            `${relPath}:${ln}: dynamic router.add() omits explicit static authScope; use addDeclaredRoute()`
+          )
+        } else {
+          const key = `${method} ${routePath}`
+          const scope = registry.staticPolicies.get(key)
+          if (!scope || !ALLOWED_ROUTE_AUTH_SCOPES.has(scope)) {
+            violations.push(
+              `${relPath}:${ln}: route "${key}" omits explicit static authScope policy in src/server/routes/routeAuth.ts`
+            )
+          }
+        }
+      }
+    }
+
+    ts.forEachChild(node, visit)
+  }
+
+  visit(sf)
+  return { routeCount, violations }
+}
+
+const hasAllowedComment = (lines, lineNo, pattern) => {
+  const current = lines[lineNo - 1] ?? ""
+  const prev = lineNo >= 2 ? (lines[lineNo - 2] ?? "") : ""
+  return pattern.test(current) || pattern.test(prev)
+}
+
+const isFunctionLike = (node) =>
+  ts.isArrowFunction(node) ||
+  ts.isFunctionExpression(node) ||
+  ts.isFunctionDeclaration(node) ||
+  ts.isMethodDeclaration(node)
+
+const isLoopNode = (node) =>
+  ts.isWhileStatement(node) ||
+  ts.isForStatement(node) ||
+  ts.isForInStatement(node) ||
+  ts.isForOfStatement(node) ||
+  ts.isDoStatement(node)
+
+const isTimerOrSleepCall = (node) => {
+  if (!ts.isCallExpression(node)) return false
+  const callee = unwrapExpr(node.expression)
+  if (!callee) return false
+  if (
+    ts.isIdentifier(callee) &&
+    (callee.text === "setTimeout" || callee.text === "setInterval" || callee.text === "setImmediate")
+  ) {
+    return true
+  }
+  if (
+    ts.isPropertyAccessExpression(callee) &&
+    callee.name.text === "sleep" &&
+    ts.isIdentifier(unwrapExpr(callee.expression)) &&
+    unwrapExpr(callee.expression).text === "Effect"
+  ) {
+    return true
+  }
+  return false
+}
+
+const containsLoopWait = (node, insidePromiseCtor = false) => {
+  if (isTimerOrSleepCall(node)) return true
+  // Cross into `new Promise((r) => setTimeout(r, ...))` since that IS a wait,
+  // but stop at unrelated nested callbacks.
+  if (isFunctionLike(node) && !insidePromiseCtor) return false
+  let found = false
+  ts.forEachChild(node, (child) => {
+    if (found) return
+    const nextInPromise =
+      ts.isNewExpression(node) &&
+      ts.isIdentifier(unwrapExpr(node.expression)) &&
+      unwrapExpr(node.expression).text === "Promise"
+    if (containsLoopWait(child, nextInPromise)) found = true
+  })
+  return found
+}
+
+/**
+ * Audits a test file for anti-flake violations:
+ *  - Polling loops containing `setTimeout` / `setInterval` / `setImmediate` / `Effect.sleep`
+ *  - Long wall-clock sleeps (`>= 100ms`) in `setTimeout` / `Effect.sleep` without `TestClock`
+ * Unless explicitly annotated with `// arch-allow-timer: <reason>`.
+ */
+export const auditTestFile = (relPath, content) => {
+  const sf = ts.createSourceFile(relPath, content, ts.ScriptTarget.Latest, true)
+  const lines = content.split("\n")
+  const violations = []
+  let drivesTestClock = false
+
+  const detectClock = (node) => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const obj = unwrapExpr(node.expression.expression)
+      if (
+        obj &&
+        ts.isIdentifier(obj) &&
+        obj.text === "TestClock" &&
+        (node.expression.name.text === "adjust" || node.expression.name.text === "setTime")
+      ) {
+        drivesTestClock = true
+      }
+    }
+    ts.forEachChild(node, detectClock)
+  }
+  detectClock(sf)
+
+  const reportedLoopLines = new Set()
+
+  const visit = (node) => {
+    if (isLoopNode(node)) {
+      if (containsLoopWait(node.statement)) {
+        const ln = lineNumberOf(sf, node)
+        let allowed = hasAllowedComment(lines, ln, ALLOW_TIMER_RE)
+        // Also check lines inside the loop body for an explicit annotation on the wait line
+        const startLine = ln
+        const endLine = sf.getLineAndCharacterOfPosition(node.getEnd()).line + 1
+        if (!allowed) {
+          for (let l = startLine; l <= endLine; l++) {
+            if (ALLOW_TIMER_RE.test(lines[l - 1] ?? "")) {
+              allowed = true
+              break
+            }
+          }
+        }
+        if (!allowed) {
+          reportedLoopLines.add(ln)
+          violations.push(
+            `${relPath}:${ln}: anti-flake: raw timer/sleep polling loop in test (use Deferred/Queue/TestClock or annotate with "// arch-allow-timer: <reason>")`
+          )
+        }
+      }
+    }
+
+    if (ts.isCallExpression(node)) {
+      const callee = unwrapExpr(node.expression)
+      const ln = lineNumberOf(sf, node)
+
+      // Flag long setTimeout wall-clock sleeps wrapped in Promise or bare delays >= 100ms
+      if (callee && ts.isIdentifier(callee) && callee.text === "setTimeout") {
+        const delayMs = parseDurationMs(node.arguments[1])
+        // Only flag Promise-wrapped sleep or long raw sleeps >= 100ms (exclude timeout abort guards like `reject`/`abort`)
+        const firstArgText = node.arguments[0] ? node.arguments[0].getText(sf) : ""
+        const isAbortOrRejectGuard = /\b(reject|abort)\b|\.kill\s*\(/.test(firstArgText)
+        if (
+          delayMs !== null &&
+          delayMs >= LONG_SLEEP_THRESHOLD_MS &&
+          !isAbortOrRejectGuard &&
+          !hasAllowedComment(lines, ln, ALLOW_TIMER_RE)
+        ) {
+          violations.push(
+            `${relPath}:${ln}: anti-flake: wall-clock setTimeout sleep (${delayMs}ms >= ${LONG_SLEEP_THRESHOLD_MS}ms) in test (use TestClock.adjust or annotate with "// arch-allow-timer: <reason>")`
+          )
+        }
+      }
+
+      // Flag Effect.sleep >= 100ms in files that do not drive TestClock
+      if (
+        callee &&
+        ts.isPropertyAccessExpression(callee) &&
+        callee.name.text === "sleep" &&
+        ts.isIdentifier(unwrapExpr(callee.expression)) &&
+        unwrapExpr(callee.expression).text === "Effect"
+      ) {
+        const delayMs = parseDurationMs(node.arguments[0])
+        if (
+          !drivesTestClock &&
+          delayMs !== null &&
+          delayMs >= LONG_SLEEP_THRESHOLD_MS &&
+          !hasAllowedComment(lines, ln, ALLOW_TIMER_RE)
+        ) {
+          violations.push(
+            `${relPath}:${ln}: anti-flake: real-clock Effect.sleep(${delayMs}ms) without TestClock.adjust (use TestClock or annotate with "// arch-allow-timer: <reason>")`
+          )
+        }
+      }
+    }
+
+    ts.forEachChild(node, visit)
+  }
+
+  visit(sf)
+  return violations
+}
+
+/**
+ * Audits Effect service hygiene, client boundary isolation, and secret non-persistence.
+ */
+export const auditEffectHygiene = (relPath, content) => {
+  const sf = ts.createSourceFile(relPath, content, ts.ScriptTarget.Latest, true)
+  const lines = content.split("\n")
+  const violations = []
+
+  const isClientFile = relPath.startsWith("src/client/")
+  const isSecretServerFile =
+    relPath === "src/server/routes/secretRoutes.ts" || relPath.startsWith("src/server/secrets/")
+
+  const visit = (node, insideEffectGenDirect) => {
+    // 1. Client code must never access Node `process.env`
+    if (
+      isClientFile &&
+      ts.isPropertyAccessExpression(node) &&
+      node.name.text === "env" &&
+      ts.isIdentifier(unwrapExpr(node.expression)) &&
+      unwrapExpr(node.expression).text === "process"
+    ) {
+      const ln = lineNumberOf(sf, node)
+      violations.push(
+        `${relPath}:${ln}: Effect/client boundary violation: direct process.env access in src/client/ (use import.meta.env or server API)`
+      )
+    }
+
+    // 2. Secret modules must NEVER import SessionEventStore or write to appendEvent/turnEvents
+    if (isSecretServerFile) {
+      if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+        if (node.moduleSpecifier.text.includes("SessionEventStore")) {
+          const ln = lineNumberOf(sf, node)
+          violations.push(
+            `${relPath}:${ln}: secret boundary violation: secret module must NEVER import SessionEventStore`
+          )
+        }
+      }
+      if (
+        ts.isPropertyAccessExpression(node) &&
+        (node.name.text === "appendEvent" || node.name.text === "turnEvents")
+      ) {
+        const ln = lineNumberOf(sf, node)
+        violations.push(
+          `${relPath}:${ln}: secret boundary violation: secret module must NEVER write to "${node.name.text}"`
+        )
+      }
+    }
+
+    // 3. Direct Effect.runSync / Effect.runPromise inside Effect.gen body
+    if (
+      insideEffectGenDirect &&
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      (node.expression.name.text === "runSync" || node.expression.name.text === "runPromise") &&
+      ts.isIdentifier(unwrapExpr(node.expression.expression)) &&
+      unwrapExpr(node.expression.expression).text === "Effect"
+    ) {
+      const ln = lineNumberOf(sf, node)
+      if (!hasAllowedComment(lines, ln, ALLOW_EFFECT_RUN_RE)) {
+        violations.push(
+          `${relPath}:${ln}: Effect hygiene: avoid calling Effect.${node.expression.name.text}() directly inside Effect.gen (use yield* instead, or annotate with "// arch-allow-effect-run: <reason>")`
+        )
+      }
+    }
+
+    // Track whether we are directly inside an `Effect.gen(function*() { ... })` body
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "gen" &&
+      ts.isIdentifier(unwrapExpr(node.expression.expression)) &&
+      unwrapExpr(node.expression.expression).text === "Effect"
+    ) {
+      const fnArg = node.arguments[0]
+      if (fnArg && ts.isFunctionExpression(fnArg) && fnArg.body) {
+        ts.forEachChild(fnArg.body, (child) => visit(child, true))
+        return
+      }
+    }
+
+    // Entering a nested callback function resets `insideEffectGenDirect`
+    const nextInsideGen = isFunctionLike(node) ? false : insideEffectGenDirect
+    ts.forEachChild(node, (child) => visit(child, nextInsideGen))
+  }
+
+  visit(sf, false)
+  return violations
+}
+
+const collectImportSpecifiers = (filePath, content) => {
+  const sf = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true)
+  const specs = []
+  const visit = (node) => {
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      specs.push(node.moduleSpecifier.text)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return specs
+}
+
+/**
+ * Runs the full architectural verification suite across a workspace root.
+ */
+export const runArchitectureCheck = async (rootDir = process.cwd()) => {
+  const violations = []
+  const routeAuthPath = path.join(rootDir, "src/server/routes/routeAuth.ts")
+  const routeAuthContent = await fs.readFile(routeAuthPath, "utf8")
+  const registry = parseRouteAuthRegistry(routeAuthContent, "src/server/routes/routeAuth.ts")
+  violations.push(...registry.violations)
+
+  // 1. Audit all HTTP route files
+  const routesDir = path.join(rootDir, "src/server/routes")
+  const mcpDir = path.join(rootDir, "src/mcp")
+  const modularRouteFiles = (await fs.readdir(routesDir))
+    .filter((f) => f.endsWith(".ts") && f !== "routeAuth.ts")
+    .sort()
+    .map((f) => path.join(routesDir, f))
+  const mcpRouteFiles = (await fs.readdir(mcpDir))
+    .filter((f) => f.endsWith("Routes.ts"))
+    .sort()
+    .map((f) => path.join(mcpDir, f))
+
+  const allRouteFiles = [
+    path.join(rootDir, "src/server/apiRoutes.ts"),
+    path.join(rootDir, "src/server/AgentReadyRoutes.ts"),
+    ...modularRouteFiles,
+    ...mcpRouteFiles
+  ]
+
+  let totalRoutesAudited = 0
+  for (const abs of allRouteFiles) {
+    const rel = path.relative(rootDir, abs).replaceAll(path.sep, "/")
+    const content = await fs.readFile(abs, "utf8")
+    const res = auditRouteFile(rel, content, registry)
+    totalRoutesAudited += res.routeCount
+    violations.push(...res.violations)
+  }
+
+  // 2. Verify modular route files are registered in routeAuth.ts and mounted in entry.server.ts (directly, via createServerLayer.ts, or via apiRoutes.ts)
+  const entryServerPath = path.join(rootDir, "src/server/entry.server.ts")
+  const entryServerContent = await fs.readFile(entryServerPath, "utf8")
+  const createServerLayerPath = path.join(rootDir, "src/server/createServerLayer.ts")
+  const entryUsesFactory = entryServerContent.includes("./createServerLayer.ts")
+  const factoryContent = entryUsesFactory
+    ? await fs.readFile(createServerLayerPath, "utf8").catch(() => "")
+    : ""
+  const combinedEntryContent = `${entryServerContent}\n${factoryContent}`
+  const apiRoutesPath = path.join(rootDir, "src/server/apiRoutes.ts")
+  const apiRoutesContent = await fs.readFile(apiRoutesPath, "utf8")
+  const entryMountsApiRoutes = combinedEntryContent.includes("./apiRoutes.ts")
+  for (const abs of modularRouteFiles) {
+    const base = path.basename(abs, ".ts")
+    if (!registry.registeredModules.has(base)) {
+      violations.push(
+        `src/server/routes/${base}.ts: modular route module is not registered in REGISTERED_ROUTE_MODULES in src/server/routes/routeAuth.ts`
+      )
+    }
+    const mountedDirectly = combinedEntryContent.includes(`./routes/${base}.ts`)
+    const mountedViaApiRoutes = entryMountsApiRoutes && apiRoutesContent.includes(`./routes/${base}.ts`)
+    if (!mountedDirectly && !mountedViaApiRoutes) {
+      violations.push(
+        `src/server/routes/${base}.ts: modular route module is not mounted in src/server/entry.server.ts (or composed via src/server/createServerLayer.ts / src/server/apiRoutes.ts)`
+      )
+    }
+  }
+
+  // 3. Anti-flake test linting across src/tests/
+  const testsDir = path.join(rootDir, "src/tests")
+  const testFiles = (await walk(testsDir)).filter((f) => f.endsWith(".ts")).sort()
+  for (const abs of testFiles) {
+    const rel = path.relative(rootDir, abs).replaceAll(path.sep, "/")
+    const content = await fs.readFile(abs, "utf8")
+    violations.push(...auditTestFile(rel, content))
+  }
+
+  // 4. Effect & boundary hygiene across src/{client,server,mcp}/
+  const hygieneDirs = ["src/client", "src/server", "src/mcp"]
+  let hygieneFilesAudited = 0
+  for (const sub of hygieneDirs) {
+    const files = (await walk(path.join(rootDir, sub))).filter((f) => f.endsWith(".ts"))
+    for (const abs of files) {
+      hygieneFilesAudited += 1
+      const rel = path.relative(rootDir, abs).replaceAll(path.sep, "/")
+      const content = await fs.readFile(abs, "utf8")
+      violations.push(...auditEffectHygiene(rel, content))
+    }
+  }
+
+  // 5. Lightweight dead-file / orphan-module check across routes, secrets, and ui/ai
+  const allSrcFiles = (await walk(path.join(rootDir, "src"))).filter((f) => f.endsWith(".ts"))
+  const referencedTargets = new Set()
+  for (const abs of allSrcFiles) {
+    const content = await fs.readFile(abs, "utf8")
+    const dir = path.dirname(abs)
+    for (const spec of collectImportSpecifiers(abs, content)) {
+      if (!spec.startsWith(".")) continue
+      const resolved = path.resolve(dir, spec)
+      referencedTargets.add(resolved)
+      if (!resolved.endsWith(".ts")) {
+        referencedTargets.add(`${resolved}.ts`)
+        referencedTargets.add(path.join(resolved, "index.ts"))
+      }
+    }
+  }
+
+  const orphanCheckDirs = [
+    path.join(rootDir, "src/server/routes"),
+    path.join(rootDir, "src/server/secrets"),
+    path.join(rootDir, "src/ui/ai")
+  ]
+  for (const dir of orphanCheckDirs) {
+    let entries = []
+    try {
+      entries = (await walk(dir)).filter((f) => f.endsWith(".ts"))
+    } catch {
+      continue
+    }
+    for (const abs of entries) {
+      if (path.basename(abs) === "index.ts") continue
+      if (!referencedTargets.has(abs)) {
+        const rel = path.relative(rootDir, abs).replaceAll(path.sep, "/")
+        violations.push(`${rel}: orphan module is not imported anywhere in src/`)
+      }
+    }
+  }
+
+  return {
+    ok: violations.length === 0,
+    routeFilesAudited: allRouteFiles.length,
+    totalRoutesAudited,
+    testFilesAudited: testFiles.length,
+    hygieneFilesAudited,
+    violations
+  }
+}
+
+const isDirectCli =
+  typeof process.argv[1] === "string" &&
+  process.argv[1].length > 0 &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+
+if (isDirectCli) {
+  const result = await runArchitectureCheck(process.cwd())
+  if (!result.ok) {
+    console.error("Architectural & route-auth check failed:\n")
+    for (const v of result.violations) {
+      console.error(`  - ${v}`)
+    }
+    console.error(`\nFound ${result.violations.length} violation(s).`)
+    process.exit(1)
+  }
+  console.log(
+    `check:arch passed (${result.routeFilesAudited} route files / ${result.totalRoutesAudited} routes verified, ${result.testFilesAudited} test files anti-flake clean, ${result.hygieneFilesAudited} modules checked)`
+  )
+}

@@ -1,0 +1,1227 @@
+import { createHash } from "node:crypto"
+import { Schema } from "effect"
+import { redactProviderSecrets } from "./provider-security.ts"
+
+/**
+ * Canonical ATIF-v1.8 historical chat archive validator, digest calculator,
+ * fail-closed server-side secret tripwire, and agent data-mining indexer (#14184).
+ *
+ * Parity guarantees:
+ *  - `canonicalizeAtifJson` & `computeAtifStepsDigest` match
+ *    `OpenAgentsInc/openagents` `coax/lib/nostr/atif/digest.coax` bit-for-bit
+ *    (UTF-8 byte-order key sorting at every depth, `-0` -> `0`, no whitespace).
+ *  - Supports both canonical `.atif.jsonl` logs (`session` / `step` / `end`)
+ *    and single-object ATIF-v1.x JSON documents (normalized to `.atif.jsonl`).
+ */
+
+export const ATIF_TRACE_SOURCES = [
+  "antigravity",
+  "claude",
+  "codex",
+  "openagents",
+  "opencode",
+  "custom"
+] as const
+
+export const AtifTraceSourceSchema = Schema.Literals(ATIF_TRACE_SOURCES)
+export type AtifTraceSource = typeof AtifTraceSourceSchema.Type
+
+export const ATIF_TRACE_STATES = ["ended", "interrupted"] as const
+export const AtifTraceStateSchema = Schema.Literals(ATIF_TRACE_STATES)
+export type AtifTraceState = typeof AtifTraceStateSchema.Type
+
+export const MAX_ATIF_TRACE_BYTES = 16 * 1024 * 1024 // 16 MiB
+export const INLINE_ATIF_MAX_BYTES = 256 * 1024 // 256 KiB inline in Convex doc; larger -> _storage
+export const MAX_ATIF_CHUNK_BYTES = 512 * 1024 // 512 KiB per chunk (fits well inside Coax 1 MiB HTTP_BODY_MAX & Convex 1 MiB doc limit)
+export const MAX_ATIF_CHUNKS = 32 // 32 * 512 KiB = 16 MiB
+export const MAX_ATIF_STEPS = 20_000
+export const MAX_ATIF_SEARCH_TEXT_CHARS = 32_768
+export const MAX_ATIF_STEP_PREVIEW_CHARS = 500
+export const MAX_ATIF_OBS_PREVIEW_CHARS = 500
+export const MAX_ATIF_TAGS = 24
+
+export const AtifToolCallSummarySchema = Schema.Struct({
+  toolCallId: Schema.String,
+  functionName: Schema.String,
+  argumentsPreview: Schema.String
+})
+export type AtifToolCallSummary = typeof AtifToolCallSummarySchema.Type
+
+export const AtifObservationSummarySchema = Schema.Struct({
+  sourceCallId: Schema.String,
+  contentPreview: Schema.String,
+  isError: Schema.Boolean
+})
+export type AtifObservationSummary = typeof AtifObservationSummarySchema.Type
+
+export const AtifTraceStepSummarySchema = Schema.Struct({
+  stepId: Schema.Number,
+  source: Schema.Literals(["system", "user", "agent"]),
+  timestamp: Schema.optional(Schema.String),
+  modelName: Schema.optional(Schema.String),
+  message: Schema.String,
+  messagePreview: Schema.String,
+  reasoningPreview: Schema.optional(Schema.String),
+  toolCalls: Schema.Array(AtifToolCallSummarySchema),
+  observations: Schema.Array(AtifObservationSummarySchema),
+  hasError: Schema.Boolean,
+  promptTokens: Schema.optional(Schema.Number),
+  completionTokens: Schema.optional(Schema.Number),
+  cachedTokens: Schema.optional(Schema.Number),
+  costUsdMicros: Schema.optional(Schema.Number)
+})
+export type AtifTraceStepSummary = typeof AtifTraceStepSummarySchema.Type
+
+export const AtifTraceSummarySchema = Schema.Struct({
+  id: Schema.String,
+  accountId: Schema.String,
+  schemaVersion: Schema.String,
+  trajectoryId: Schema.String,
+  externalSessionId: Schema.String,
+  sourceHarness: AtifTraceSourceSchema,
+  title: Schema.String,
+  project: Schema.String,
+  cwd: Schema.optional(Schema.String),
+  gitBranch: Schema.optional(Schema.String),
+  agentName: Schema.String,
+  modelNames: Schema.Array(Schema.String),
+  toolNames: Schema.Array(Schema.String),
+  tags: Schema.Array(Schema.String),
+  state: AtifTraceStateSchema,
+  stepCount: Schema.Number,
+  turnCount: Schema.Number,
+  toolCallCount: Schema.Number,
+  failedToolCallCount: Schema.Number,
+  promptTokens: Schema.Number,
+  completionTokens: Schema.Number,
+  cachedTokens: Schema.Number,
+  costUsdMicros: Schema.Number,
+  byteLength: Schema.Number,
+  artifactSha256: Schema.String,
+  stepsDigest: Schema.String,
+  startedAt: Schema.optional(Schema.String),
+  endedAt: Schema.optional(Schema.String),
+  uploadedMs: Schema.Number,
+  updatedMs: Schema.Number
+})
+export type AtifTraceSummary = typeof AtifTraceSummarySchema.Type
+
+export const AtifTraceSearchMatchSchema = Schema.Struct({
+  stepId: Schema.Number,
+  source: Schema.Literals(["system", "user", "agent"]),
+  timestamp: Schema.optional(Schema.String),
+  toolNames: Schema.Array(Schema.String),
+  hasError: Schema.Boolean,
+  snippet: Schema.String
+})
+export type AtifTraceSearchMatch = typeof AtifTraceSearchMatchSchema.Type
+
+export const AtifTraceSearchHitSchema = Schema.Struct({
+  trace: AtifTraceSummarySchema,
+  score: Schema.Number,
+  matches: Schema.Array(AtifTraceSearchMatchSchema)
+})
+export type AtifTraceSearchHit = typeof AtifTraceSearchHitSchema.Type
+
+export const AtifTraceToolStatSchema = Schema.Struct({
+  tool: Schema.String,
+  calls: Schema.Number,
+  errors: Schema.Number
+})
+
+export const AtifTraceCountStatSchema = Schema.Struct({
+  name: Schema.String,
+  count: Schema.Number
+})
+
+export const AtifTraceStatsSchema = Schema.Struct({
+  totalTraces: Schema.Number,
+  totalSteps: Schema.Number,
+  totalTurns: Schema.Number,
+  totalToolCalls: Schema.Number,
+  totalFailedToolCalls: Schema.Number,
+  totalBytes: Schema.Number,
+  totalPromptTokens: Schema.Number,
+  totalCompletionTokens: Schema.Number,
+  totalCachedTokens: Schema.Number,
+  totalCostUsdMicros: Schema.Number,
+  bySource: Schema.Array(AtifTraceCountStatSchema),
+  topModels: Schema.Array(AtifTraceCountStatSchema),
+  topProjects: Schema.Array(AtifTraceCountStatSchema),
+  topTools: Schema.Array(AtifTraceToolStatSchema),
+  oldestUploadedMs: Schema.optional(Schema.Number),
+  newestUploadedMs: Schema.optional(Schema.Number)
+})
+export type AtifTraceStats = typeof AtifTraceStatsSchema.Type
+
+// ---- Canonical ATIF JSON & Digest (bit-exact with coax/lib/nostr/atif/digest.coax) ----
+
+const utf8KeyCompare = (a: string, b: string): number =>
+  Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"))
+
+export const canonicalizeAtifJson = (value: unknown): string => {
+  if (value === null || value === undefined) return "null"
+  if (typeof value === "boolean") return value ? "true" : "false"
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return "null"
+    if (Object.is(value, -0)) return "0"
+    return JSON.stringify(value)
+  }
+  if (typeof value === "string") {
+    return JSON.stringify(value)
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalizeAtifJson(item)).join(",")}]`
+  }
+  if (typeof value === "object") {
+    const rec = value as Record<string, unknown>
+    const keys = Object.keys(rec)
+      .filter((k) => rec[k] !== undefined)
+      .sort(utf8KeyCompare)
+    const parts: Array<string> = []
+    for (const k of keys) {
+      parts.push(`${JSON.stringify(k)}:${canonicalizeAtifJson(rec[k])}`)
+    }
+    return `{${parts.join(",")}}`
+  }
+  return "null"
+}
+
+export const computeSha256Hex = (data: string | Uint8Array): string =>
+  createHash("sha256").update(data).digest("hex")
+
+export const computeAtifStepsDigest = (steps: ReadonlyArray<unknown>): string => {
+  const hash = createHash("sha256")
+  hash.update("[")
+  for (let i = 0; i < steps.length; i++) {
+    if (i > 0) hash.update(",")
+    hash.update(canonicalizeAtifJson(steps[i]))
+  }
+  hash.update("]")
+  return hash.digest("hex")
+}
+
+// ---- Fail-Closed Server-Side Secret Tripwire ----
+
+export interface SecretTripwireHit {
+  readonly ok: false
+  readonly rule: string
+  readonly line: number
+  readonly reason: string
+}
+
+export type SecretTripwireResult = { readonly ok: true } | SecretTripwireHit
+
+interface SecretRule {
+  readonly name: string
+  readonly pattern: RegExp
+}
+
+const SECRET_RULES: ReadonlyArray<SecretRule> = [
+  {
+    name: "private_key_pem",
+    pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/
+  },
+  {
+    name: "openagents_token",
+    pattern:
+      /(?:^|[^A-Za-z0-9_-])(?:oa_pat_[A-Za-z0-9._-]{12,}|oa_at_[A-Za-z0-9._-]{16,}|oa_rt_[A-Za-z0-9._-]{16,}|oa_agent_[A-Za-z0-9._-]{12,}|oa_sk_[0-9A-Fa-f]{16,}|oak_[A-Za-z0-9]+\.[A-Za-z0-9_-]{8,}|smct_[A-Za-z0-9_-]{12,})/
+  },
+  {
+    name: "anthropic_key",
+    pattern: /(?:^|[^A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{16,}/
+  },
+  {
+    name: "provider_sk_key",
+    pattern: /(?:^|[^A-Za-z0-9_-])sk-(?:proj-|svcacct-|or-)?[A-Za-z0-9_-]{20,}/
+  },
+  {
+    name: "aws_access_key",
+    pattern: /(?:^|[^A-Za-z0-9_])(?:AKIA|ASIA)[0-9A-Z]{16}(?:$|[^A-Za-z0-9_])/
+  },
+  {
+    name: "github_token",
+    pattern: /(?:^|[^A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/
+  },
+  {
+    name: "gitlab_token",
+    pattern: /(?:^|[^A-Za-z0-9_])glpat-[A-Za-z0-9_-]{16,}/
+  },
+  {
+    name: "google_api_key",
+    pattern: /(?:^|[^A-Za-z0-9_])AIza[0-9A-Za-z_-]{30,}/
+  },
+  {
+    name: "slack_token",
+    pattern: /(?:^|[^A-Za-z0-9_])xox[abprs]-[A-Za-z0-9-]{10,}/
+  },
+  {
+    name: "nostr_nsec",
+    pattern: /(?:^|[^A-Za-z0-9_])nsec1[02-9ac-hj-np-z]{50,}/
+  },
+  {
+    name: "bitcoin_xprv",
+    pattern: /(?:^|[^A-Za-z0-9_])xprv[1-9A-HJ-NP-Za-km-z]{60,}/
+  },
+  {
+    name: "jwt_token",
+    pattern: /(?:^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/
+  },
+  {
+    name: "bearer_token",
+    pattern: /(?:^|[^A-Za-z0-9_])[Bb]earer\s+(?!\[REDACTED)[A-Za-z0-9._~+/-]{20,}=*/
+  },
+  {
+    name: "claude_oauth_env",
+    pattern: /CLAUDE_CODE_OAUTH_TOKEN["']?\s*[=:]\s*["']?(?!\[REDACTED)[^\s"',;}\]]{12,}/
+  },
+  {
+    name: "env_secret_assignment",
+    pattern:
+      /(?:^|[^A-Za-z0-9_])(?:[A-Z0-9_]*?(?:API_KEY|SECRET_KEY|PRIVATE_KEY|ACCESS_TOKEN|AUTH_TOKEN|PASSWORD|MNEMONIC)|SECRET)=["']?(?!\[REDACTED|""|''|null|undefined|false|true|0|1)[^\s"',;}\]]{8,}/
+  }
+]
+
+export const scanAtifForSecrets = (rawText: string): SecretTripwireResult => {
+  const lines = rawText.split("\n")
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!
+    if (line.length === 0) continue
+    for (const rule of SECRET_RULES) {
+      if (rule.pattern.test(line)) {
+        return {
+          ok: false,
+          rule: rule.name,
+          line: i + 1,
+          reason: `Unredacted credential (${rule.name}) detected on line ${i + 1}. Redact the trace before uploading.`
+        }
+      }
+    }
+  }
+  return { ok: true }
+}
+
+/**
+ * Deterministically redacts credentials, provider API keys, OpenAgents tokens,
+ * PEM private keys, Nostr `nsec1` / Bitcoin `xprv` keys, JWTs, Bearer tokens,
+ * and sensitive env assignments from ATIF content so outputs pass `scanAtifForSecrets`.
+ */
+export const redactAtifContent = (rawText: string): string => {
+  if (!rawText || rawText.length === 0) return rawText
+  let out = redactProviderSecrets(rawText)
+  // Cover ATIF-specific token prefixes and assignments enforced by `SECRET_RULES`
+  out = out.replace(
+    /(^|[^A-Za-z0-9_-])(?:oa_pat_[A-Za-z0-9._-]{12,}|oa_at_[A-Za-z0-9._-]{16,}|oa_rt_[A-Za-z0-9._-]{16,}|oa_agent_[A-Za-z0-9._-]{12,}|oa_sk_[0-9A-Fa-f]{16,}|oak_[A-Za-z0-9]+\.[A-Za-z0-9_-]{8,}|smct_[A-Za-z0-9_-]{12,})/g,
+    "$1[REDACTED_TOKEN]"
+  )
+  out = out.replace(/(^|[^A-Za-z0-9_])(?:AKIA|ASIA)[0-9A-Z]{16}(?=$|[^A-Za-z0-9_])/g, "$1[REDACTED_AWS_KEY]")
+  out = out.replace(/(^|[^A-Za-z0-9_])glpat-[A-Za-z0-9_-]{16,}/g, "$1[REDACTED_GITLAB_TOKEN]")
+  out = out.replace(/(^|[^A-Za-z0-9_])nsec1[02-9ac-hj-np-z]{50,}/g, "$1[REDACTED_NOSTR_NSEC]")
+  out = out.replace(/(^|[^A-Za-z0-9_])xprv[1-9A-HJ-NP-Za-km-z]{60,}/g, "$1[REDACTED_XPRV]")
+  out = out.replace(
+    /(CLAUDE_CODE_OAUTH_TOKEN["']?\s*[=:]\s*["']?)(?!\[REDACTED)[^\s"',;}\]]{12,}/g,
+    "$1[REDACTED_TOKEN]"
+  )
+  out = out.replace(
+    /(^|[^A-Za-z0-9_])((?:[A-Z0-9_]*?(?:API_KEY|SECRET_KEY|PRIVATE_KEY|ACCESS_TOKEN|AUTH_TOKEN|PASSWORD|MNEMONIC)|SECRET)=["']?)(?!\[REDACTED|""|''|null|undefined|false|true|0|1)[^\s"',;}\]]{8,}/g,
+    "$1$2[REDACTED_SECRET]"
+  )
+  return out
+}
+
+// ---- ATIF Parsing, Normalization, Validation & Indexing ----
+
+export const normalizeAtifSource = (raw: string | undefined | null): AtifTraceSource => {
+  const s = (raw ?? "").trim().toLowerCase()
+  if (s === "antigravity" || s === "antigravity-cli" || s === "agy") return "antigravity"
+  if (s === "claude" || s === "claude-code" || s === "claude_code") return "claude"
+  if (s === "codex") return "codex"
+  if (s === "openagents" || s === "openagents-desktop" || s === "coder" || s === "oa-worker") {
+    return "openagents"
+  }
+  if (s === "opencode") return "opencode"
+  return "custom"
+}
+
+export const isAtifVersionSupported = (v: string): boolean =>
+  /^ATIF-v1\.[0-8]$/.test(v)
+
+const asRecord = (v: unknown): Record<string, unknown> | null =>
+  typeof v === "object" && v !== null && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : null
+
+const asNonEmptyString = (v: unknown): string | undefined => {
+  if (typeof v !== "string") return undefined
+  const trimmed = v.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+const asFiniteNumber = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) ? v : undefined
+
+const clipText = (s: string, maxChars: number): string => {
+  if (s.length <= maxChars) return s
+  return `${s.slice(0, Math.max(0, maxChars - 1))}…`
+}
+
+const normalizeTags = (tags?: ReadonlyArray<string> | undefined): ReadonlyArray<string> => {
+  if (!tags || tags.length === 0) return []
+  const out: Array<string> = []
+  const seen = new Set<string>()
+  for (const raw of tags) {
+    const clean = raw.trim().toLowerCase().slice(0, 48)
+    if (clean.length === 0 || seen.has(clean)) continue
+    seen.add(clean)
+    out.push(clean)
+    if (out.length >= MAX_ATIF_TAGS) break
+  }
+  return out
+}
+
+const deriveProjectFromCwd = (cwd: string | undefined): string => {
+  if (!cwd) return ""
+  const clean = cwd.replace(/\/+$/, "")
+  const slash = clean.lastIndexOf("/")
+  const base = slash >= 0 ? clean.slice(slash + 1) : clean
+  if (base === "." || base === "~" || base === "[REDACTED_HOME]") return ""
+  return base.slice(0, 120)
+}
+
+const deriveTitleFromSteps = (
+  explicitTitle: string | undefined,
+  steps: ReadonlyArray<AtifTraceStepSummary>,
+  fallbackId: string
+): string => {
+  if (explicitTitle && explicitTitle.trim().length > 0) {
+    return clipText(explicitTitle.trim().replace(/\s+/g, " "), 140)
+  }
+  for (const step of steps) {
+    if (step.source !== "user") continue
+    const clean = step.message.replace(/\s+/g, " ").trim()
+    if (clean.length === 0) continue
+    if (clean.startsWith("/") && clean.length <= 24) continue
+    return clipText(clean, 140)
+  }
+  return clipText(fallbackId || "Archived ATIF Trace", 140)
+}
+
+export interface ParsedAtifTrace {
+  readonly canonicalAtifJsonl: string
+  readonly byteLength: number
+  readonly artifactSha256: string
+  readonly stepsDigest: string
+  readonly schemaVersion: string
+  readonly trajectoryId: string
+  readonly externalSessionId: string
+  readonly sourceHarness: AtifTraceSource
+  readonly title: string
+  readonly project: string
+  readonly cwd?: string | undefined
+  readonly gitBranch?: string | undefined
+  readonly agentName: string
+  readonly modelNames: ReadonlyArray<string>
+  readonly toolNames: ReadonlyArray<string>
+  readonly tags: ReadonlyArray<string>
+  readonly state: AtifTraceState
+  readonly stepCount: number
+  readonly turnCount: number
+  readonly toolCallCount: number
+  readonly failedToolCallCount: number
+  readonly promptTokens: number
+  readonly completionTokens: number
+  readonly cachedTokens: number
+  readonly costUsdMicros: number
+  readonly startedAt?: string | undefined
+  readonly endedAt?: string | undefined
+  readonly searchText: string
+  readonly steps: ReadonlyArray<AtifTraceStepSummary>
+}
+
+export type ParseAtifResult =
+  | { readonly ok: true; readonly parsed: ParsedAtifTrace }
+  | { readonly ok: false; readonly status: 400 | 413 | 422; readonly code: string; readonly message: string; readonly rule?: string | undefined }
+
+export interface ParseAtifOptions {
+  readonly source?: string | undefined
+  readonly externalSessionId?: string | undefined
+  readonly project?: string | undefined
+  readonly title?: string | undefined
+  readonly tags?: ReadonlyArray<string> | undefined
+  readonly expectedStepsDigest?: string | undefined
+  readonly expectedArtifactSha256?: string | undefined
+  readonly skipSecretScan?: boolean | undefined
+}
+
+const extractStepSummary = (
+  stepObj: Record<string, unknown>,
+  fallbackStepId: number
+): { readonly ok: true; readonly summary: AtifTraceStepSummary; readonly toolErrors: number } | { readonly ok: false; readonly message: string } => {
+  const rawStepId = asFiniteNumber(stepObj["step_id"])
+  const stepId = rawStepId !== undefined ? Math.floor(rawStepId) : fallbackStepId
+  if (stepId < 1) {
+    return { ok: false, message: `ATIF step has invalid step_id (${String(stepObj["step_id"])}).` }
+  }
+  const source = stepObj["source"]
+  if (source !== "system" && source !== "user" && source !== "agent") {
+    return { ok: false, message: `ATIF step ${stepId} has invalid source "${String(source)}".` }
+  }
+  const rawMessage = stepObj["message"]
+  const message =
+    typeof rawMessage === "string"
+      ? rawMessage
+      : rawMessage === undefined || rawMessage === null
+        ? ""
+        : JSON.stringify(rawMessage)
+  const timestamp = asNonEmptyString(stepObj["timestamp"])
+  const modelName = asNonEmptyString(stepObj["model_name"])
+  const reasoning = asNonEmptyString(stepObj["reasoning_content"])
+
+  const toolCalls: Array<AtifToolCallSummary> = []
+  if (Array.isArray(stepObj["tool_calls"])) {
+    for (const tcRaw of stepObj["tool_calls"]) {
+      const tc = asRecord(tcRaw)
+      if (!tc) continue
+      const functionName = asNonEmptyString(tc["function_name"]) ?? asNonEmptyString(tc["name"]) ?? "unknown"
+      const toolCallId = asNonEmptyString(tc["tool_call_id"]) ?? asNonEmptyString(tc["id"]) ?? ""
+      const argsVal = tc["arguments"]
+      const argsStr =
+        typeof argsVal === "string"
+          ? argsVal
+          : argsVal === undefined
+            ? "{}"
+            : JSON.stringify(argsVal)
+      toolCalls.push({
+        toolCallId,
+        functionName,
+        argumentsPreview: clipText(argsStr, 280)
+      })
+    }
+  }
+
+  const observations: Array<AtifObservationSummary> = []
+  let toolErrors = 0
+  const obsObj = asRecord(stepObj["observation"])
+  if (obsObj && Array.isArray(obsObj["results"])) {
+    for (const resRaw of obsObj["results"]) {
+      const res = asRecord(resRaw)
+      if (!res) continue
+      const sourceCallId = asNonEmptyString(res["source_call_id"]) ?? ""
+      const contentVal = res["content"]
+      const contentStr =
+        typeof contentVal === "string"
+          ? contentVal
+          : contentVal === undefined || contentVal === null
+            ? ""
+            : JSON.stringify(contentVal)
+      const extra = asRecord(res["extra"])
+      const isError = extra?.["is_error"] === true || res["is_error"] === true
+      if (isError) toolErrors += 1
+      observations.push({
+        sourceCallId,
+        contentPreview: clipText(contentStr, MAX_ATIF_OBS_PREVIEW_CHARS),
+        isError
+      })
+    }
+  }
+
+  const metrics = asRecord(stepObj["metrics"])
+  const promptTokens = metrics ? asFiniteNumber(metrics["prompt_tokens"]) : undefined
+  const completionTokens = metrics ? asFiniteNumber(metrics["completion_tokens"]) : undefined
+  const cachedTokens = metrics
+    ? asFiniteNumber(metrics["cached_tokens"]) ?? asFiniteNumber(metrics["cache_read_tokens"])
+    : undefined
+  const costUsd = metrics ? asFiniteNumber(metrics["cost_usd"]) : undefined
+  const costUsdMicros =
+    costUsd !== undefined ? Math.max(0, Math.round(costUsd * 1_000_000)) : undefined
+
+  const summary: AtifTraceStepSummary = {
+    stepId,
+    source,
+    ...(timestamp !== undefined ? { timestamp } : {}),
+    ...(modelName !== undefined ? { modelName } : {}),
+    message,
+    messagePreview: clipText(message, MAX_ATIF_STEP_PREVIEW_CHARS),
+    ...(reasoning !== undefined ? { reasoningPreview: clipText(reasoning, 300) } : {}),
+    toolCalls,
+    observations,
+    hasError: toolErrors > 0,
+    ...(promptTokens !== undefined ? { promptTokens: Math.max(0, Math.floor(promptTokens)) } : {}),
+    ...(completionTokens !== undefined
+      ? { completionTokens: Math.max(0, Math.floor(completionTokens)) }
+      : {}),
+    ...(cachedTokens !== undefined ? { cachedTokens: Math.max(0, Math.floor(cachedTokens)) } : {}),
+    ...(costUsdMicros !== undefined ? { costUsdMicros } : {})
+  }
+  return { ok: true, summary, toolErrors }
+}
+
+export const parseAndValidateAtif = (
+  rawInput: string,
+  options?: ParseAtifOptions
+): ParseAtifResult => {
+  const inputBytes = Buffer.byteLength(rawInput, "utf8")
+  if (inputBytes === 0) {
+    return { ok: false, status: 400, code: "empty_trace", message: "ATIF trace payload cannot be empty." }
+  }
+  if (inputBytes > MAX_ATIF_TRACE_BYTES) {
+    return {
+      ok: false,
+      status: 413,
+      code: "trace_too_large",
+      message: `ATIF trace exceeds the ${Math.round(MAX_ATIF_TRACE_BYTES / (1024 * 1024))} MiB limit (${inputBytes} bytes).`
+    }
+  }
+
+  const trimmed = rawInput.trim()
+  if (trimmed.length === 0) {
+    return { ok: false, status: 400, code: "empty_trace", message: "ATIF trace payload cannot be empty." }
+  }
+
+  // Detect whether input is a single ATIF JSON document or an `.atif.jsonl` log.
+  let canonicalLines: Array<string> = []
+  let schemaVersion = "ATIF-v1.8"
+  let trajectoryId = ""
+  let sessionId = ""
+  let agentName = "unknown"
+  let headerModel = ""
+  let cwd: string | undefined
+  let gitBranch: string | undefined
+  let headerSourceHarness: string | undefined
+  let startedAt: string | undefined
+  let endedAt: string | undefined
+  let state: AtifTraceState = "ended"
+  const rawSteps: Array<Record<string, unknown>> = []
+
+  let parsedAsSingleDocument = false
+  if (trimmed.startsWith("{")) {
+    try {
+      const maybeDoc = JSON.parse(trimmed) as unknown
+      const doc = asRecord(maybeDoc)
+      if (doc && Array.isArray(doc["steps"]) && typeof doc["record"] !== "string") {
+        parsedAsSingleDocument = true
+        const ver = asNonEmptyString(doc["schema_version"]) ?? ""
+        if (!isAtifVersionSupported(ver)) {
+          return {
+            ok: false,
+            status: 400,
+            code: "invalid_schema_version",
+            message: `Unsupported or missing ATIF schema_version "${ver}". Expected ATIF-v1.0..ATIF-v1.8.`
+          }
+        }
+        schemaVersion = ver
+        sessionId = asNonEmptyString(doc["session_id"]) ?? ""
+        trajectoryId = asNonEmptyString(doc["trajectory_id"]) ?? sessionId
+        const agentObj = asRecord(doc["agent"])
+        agentName = asNonEmptyString(agentObj?.["name"]) ?? "unknown"
+        headerModel = asNonEmptyString(agentObj?.["model_name"]) ?? ""
+        const extra = asRecord(doc["extra"])
+        cwd = asNonEmptyString(extra?.["cwd"])
+        gitBranch = asNonEmptyString(extra?.["git_branch"])
+        headerSourceHarness = asNonEmptyString(extra?.["source_harness"])
+        startedAt = asNonEmptyString(doc["created_at"]) ?? asNonEmptyString(extra?.["started_at"])
+        endedAt = asNonEmptyString(extra?.["ended_at"])
+        state = doc["state"] === "interrupted" ? "interrupted" : "ended"
+
+        if (doc["steps"].length > MAX_ATIF_STEPS) {
+          return {
+            ok: false,
+            status: 413,
+            code: "too_many_steps",
+            message: `ATIF trace exceeds maximum step limit (${MAX_ATIF_STEPS}).`
+          }
+        }
+        for (let i = 0; i < doc["steps"].length; i++) {
+          const st = asRecord(doc["steps"][i])
+          if (!st) {
+            return {
+              ok: false,
+              status: 400,
+              code: "invalid_step",
+              message: `ATIF steps[${i}] must be a JSON object.`
+            }
+          }
+          rawSteps.push(st)
+        }
+
+        // Normalize single-object ATIF JSON document into canonical `.atif.jsonl`.
+        const sessionRec: Record<string, unknown> = {
+          record: "session",
+          schema_version: schemaVersion,
+          ...(startedAt !== undefined ? { at: startedAt } : {}),
+          session: {
+            trajectory_id: trajectoryId || sessionId || "traj-document",
+            ...(sessionId ? { session_id: sessionId } : {}),
+            agent: {
+              name: agentName,
+              ...(headerModel ? { model_name: headerModel } : {})
+            },
+            ...(cwd || gitBranch || headerSourceHarness
+              ? {
+                  extra: {
+                    ...(headerSourceHarness ? { source_harness: headerSourceHarness } : {}),
+                    ...(cwd ? { cwd } : {}),
+                    ...(gitBranch ? { git_branch: gitBranch } : {})
+                  }
+                }
+              : {})
+          }
+        }
+        canonicalLines.push(JSON.stringify(sessionRec))
+        for (const st of rawSteps) {
+          canonicalLines.push(JSON.stringify({ record: "step", step: st }))
+        }
+        canonicalLines.push(
+          JSON.stringify({
+            record: "end",
+            ...(endedAt !== undefined ? { at: endedAt } : {}),
+            state
+          })
+        )
+      }
+    } catch {
+      // Not a single JSON object; parse as JSONL below.
+    }
+  }
+
+  if (!parsedAsSingleDocument) {
+    // Parse canonical `.atif.jsonl` log line by line.
+    const rawLines = rawInput.split("\n")
+    // Allow single trailing newline; reject trailing unterminated garbage.
+    const effectiveCount =
+      rawLines.length > 0 && rawLines[rawLines.length - 1] === ""
+        ? rawLines.length - 1
+        : rawLines.length
+    let hasSession = false
+    let hasEnd = false
+    for (let i = 0; i < effectiveCount; i++) {
+      const line = rawLines[i]!.replace(/\r$/, "")
+      if (line.trim().length === 0) continue
+      let parsedObj: Record<string, unknown> | null = null
+      try {
+        parsedObj = asRecord(JSON.parse(line))
+      } catch {
+        return {
+          ok: false,
+          status: 400,
+          code: "invalid_json",
+          message: `Malformed JSON on ATIF log line ${i + 1}.`
+        }
+      }
+      if (!parsedObj) {
+        return {
+          ok: false,
+          status: 400,
+          code: "invalid_record",
+          message: `ATIF log line ${i + 1} must be a JSON object.`
+        }
+      }
+      if (hasEnd) {
+        return {
+          ok: false,
+          status: 400,
+          code: "record_after_end",
+          message: `Unexpected record after 'end' on line ${i + 1}.`
+        }
+      }
+      const recType = parsedObj["record"]
+      if (recType === "session") {
+        if (hasSession) {
+          return {
+            ok: false,
+            status: 400,
+            code: "duplicate_session",
+            message: `Duplicate 'session' record on line ${i + 1}.`
+          }
+        }
+        const ver = asNonEmptyString(parsedObj["schema_version"]) ?? ""
+        if (!isAtifVersionSupported(ver)) {
+          return {
+            ok: false,
+            status: 400,
+            code: "invalid_schema_version",
+            message: `Unsupported ATIF schema_version "${ver}" on line ${i + 1}.`
+          }
+        }
+        const sess = asRecord(parsedObj["session"])
+        if (!sess) {
+          return {
+            ok: false,
+            status: 400,
+            code: "invalid_session",
+            message: `Missing 'session' object on line ${i + 1}.`
+          }
+        }
+        hasSession = true
+        schemaVersion = ver
+        startedAt = asNonEmptyString(parsedObj["at"])
+        trajectoryId = asNonEmptyString(sess["trajectory_id"]) ?? ""
+        sessionId = asNonEmptyString(sess["session_id"]) ?? trajectoryId
+        const agentObj = asRecord(sess["agent"])
+        agentName = asNonEmptyString(agentObj?.["name"]) ?? "unknown"
+        headerModel = asNonEmptyString(agentObj?.["model_name"]) ?? ""
+        const extra = asRecord(sess["extra"])
+        cwd = asNonEmptyString(extra?.["cwd"])
+        gitBranch = asNonEmptyString(extra?.["git_branch"])
+        headerSourceHarness = asNonEmptyString(extra?.["source_harness"])
+        canonicalLines.push(line)
+      } else if (recType === "step") {
+        if (!hasSession) {
+          return {
+            ok: false,
+            status: 400,
+            code: "step_before_session",
+            message: `ATIF 'step' record before 'session' on line ${i + 1}.`
+          }
+        }
+        if (rawSteps.length >= MAX_ATIF_STEPS) {
+          return {
+            ok: false,
+            status: 413,
+            code: "too_many_steps",
+            message: `ATIF trace exceeds maximum step limit (${MAX_ATIF_STEPS}).`
+          }
+        }
+        const st = asRecord(parsedObj["step"])
+        if (!st) {
+          return {
+            ok: false,
+            status: 400,
+            code: "invalid_step",
+            message: `Missing 'step' object on line ${i + 1}.`
+          }
+        }
+        rawSteps.push(st)
+        canonicalLines.push(line)
+      } else if (recType === "end") {
+        if (!hasSession) {
+          return {
+            ok: false,
+            status: 400,
+            code: "end_before_session",
+            message: `ATIF 'end' record before 'session' on line ${i + 1}.`
+          }
+        }
+        hasEnd = true
+        endedAt = asNonEmptyString(parsedObj["at"])
+        state = parsedObj["state"] === "interrupted" ? "interrupted" : "ended"
+        canonicalLines.push(line)
+      } else {
+        return {
+          ok: false,
+          status: 400,
+          code: "unknown_record",
+          message: `Unknown ATIF record type "${String(recType)}" on line ${i + 1}.`
+        }
+      }
+    }
+    if (!hasSession) {
+      return {
+        ok: false,
+        status: 400,
+        code: "missing_session",
+        message: "ATIF log is missing its opening 'session' record."
+      }
+    }
+    if (!hasEnd) {
+      state = "interrupted"
+    }
+  }
+
+  // Validate every step and build data-mining indices.
+  const steps: Array<AtifTraceStepSummary> = []
+  const modelSet = new Set<string>()
+  const toolSet = new Set<string>()
+  if (headerModel.length > 0) modelSet.add(headerModel)
+
+  let turnCount = 0
+  let toolCallCount = 0
+  let failedToolCallCount = 0
+  let promptTokens = 0
+  let completionTokens = 0
+  let cachedTokens = 0
+  let costUsdMicros = 0
+
+  for (let i = 0; i < rawSteps.length; i++) {
+    const res = extractStepSummary(rawSteps[i]!, i + 1)
+    if (!res.ok) {
+      return { ok: false, status: 400, code: "invalid_step", message: res.message }
+    }
+    const s = res.summary
+    steps.push(s)
+    if (s.source === "user") turnCount += 1
+    if (s.modelName) modelSet.add(s.modelName)
+    if (!startedAt && s.timestamp) startedAt = s.timestamp
+    if (s.timestamp) endedAt = s.timestamp
+    for (const tc of s.toolCalls) {
+      toolCallCount += 1
+      toolSet.add(tc.functionName)
+    }
+    failedToolCallCount += res.toolErrors
+    if (s.promptTokens !== undefined) promptTokens += s.promptTokens
+    if (s.completionTokens !== undefined) completionTokens += s.completionTokens
+    if (s.cachedTokens !== undefined) cachedTokens += s.cachedTokens
+    if (s.costUsdMicros !== undefined) costUsdMicros += s.costUsdMicros
+  }
+
+  // Preserve exact uploaded `.atif.jsonl` bytes when already JSONL (preserving exact SHA-256),
+  // or emit normalized `.atif.jsonl` when converted from a single ATIF JSON document.
+  const canonicalAtifJsonl = parsedAsSingleDocument
+    ? `${canonicalLines.join("\n")}\n`
+    : rawInput.endsWith("\n")
+      ? rawInput
+      : `${rawInput}\n`
+  const byteLength = Buffer.byteLength(canonicalAtifJsonl, "utf8")
+  if (byteLength > MAX_ATIF_TRACE_BYTES) {
+    return {
+      ok: false,
+      status: 413,
+      code: "trace_too_large",
+      message: `Normalized ATIF trace exceeds ${Math.round(MAX_ATIF_TRACE_BYTES / (1024 * 1024))} MiB.`
+    }
+  }
+
+  // Server-side fail-closed secret tripwire.
+  if (options?.skipSecretScan !== true) {
+    const scan = scanAtifForSecrets(canonicalAtifJsonl)
+    if (!scan.ok) {
+      return {
+        ok: false,
+        status: 422,
+        code: "secret_detected",
+        rule: scan.rule,
+        message: scan.reason
+      }
+    }
+  }
+
+  const artifactSha256 = computeSha256Hex(canonicalAtifJsonl)
+  const stepsDigest = computeAtifStepsDigest(rawSteps)
+
+  if (
+    options?.expectedArtifactSha256 &&
+    options.expectedArtifactSha256.trim().toLowerCase() !== artifactSha256
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      code: "artifact_digest_mismatch",
+      message: "Uploaded ATIF payload SHA-256 does not match expected digest."
+    }
+  }
+  if (
+    options?.expectedStepsDigest &&
+    options.expectedStepsDigest.trim().toLowerCase() !== stepsDigest
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      code: "steps_digest_mismatch",
+      message: "Computed ATIF steps_digest does not match expected steps_digest."
+    }
+  }
+
+  const sourceHarness = normalizeAtifSource(
+    options?.source ?? headerSourceHarness ?? (agentName !== "unknown" ? agentName : undefined)
+  )
+  const resolvedTrajectoryId = trajectoryId || options?.externalSessionId?.trim() || `atif_${artifactSha256.slice(0, 16)}`
+  const resolvedExternalId = (options?.externalSessionId?.trim() || sessionId || resolvedTrajectoryId).slice(0, 256)
+  const project =
+    (options?.project?.trim() || deriveProjectFromCwd(cwd) || sourceHarness).slice(0, 120)
+  const title = deriveTitleFromSteps(options?.title, steps, resolvedExternalId)
+  const modelNames = Array.from(modelSet).sort().slice(0, 32)
+  const toolNames = Array.from(toolSet).sort().slice(0, 64)
+  const tags = normalizeTags(options?.tags)
+
+  // Build compact searchable digest for fast server-side full-text mining without blob reads.
+  const searchParts: Array<string> = [
+    title,
+    project,
+    sourceHarness,
+    resolvedExternalId,
+    agentName,
+    ...modelNames,
+    ...toolNames,
+    ...tags
+  ]
+  let searchChars = searchParts.join(" ").length
+  for (const step of steps) {
+    if (searchChars >= MAX_ATIF_SEARCH_TEXT_CHARS) break
+    const piece = step.messagePreview.replace(/\s+/g, " ").trim()
+    if (piece.length > 0) {
+      searchParts.push(piece)
+      searchChars += piece.length + 1
+    }
+    for (const obs of step.observations) {
+      if (obs.isError && searchChars < MAX_ATIF_SEARCH_TEXT_CHARS) {
+        const errPiece = obs.contentPreview.replace(/\s+/g, " ").trim().slice(0, 200)
+        if (errPiece.length > 0) {
+          searchParts.push(errPiece)
+          searchChars += errPiece.length + 1
+        }
+      }
+    }
+  }
+  const searchText = searchParts.join("\n").slice(0, MAX_ATIF_SEARCH_TEXT_CHARS)
+
+  return {
+    ok: true,
+    parsed: {
+      canonicalAtifJsonl,
+      byteLength,
+      artifactSha256,
+      stepsDigest,
+      schemaVersion,
+      trajectoryId: resolvedTrajectoryId,
+      externalSessionId: resolvedExternalId,
+      sourceHarness,
+      title,
+      project,
+      ...(cwd !== undefined ? { cwd } : {}),
+      ...(gitBranch !== undefined ? { gitBranch } : {}),
+      agentName,
+      modelNames,
+      toolNames,
+      tags,
+      state,
+      stepCount: steps.length,
+      turnCount,
+      toolCallCount,
+      failedToolCallCount,
+      promptTokens,
+      completionTokens,
+      cachedTokens,
+      costUsdMicros,
+      ...(startedAt !== undefined ? { startedAt } : {}),
+      ...(endedAt !== undefined ? { endedAt } : {}),
+      searchText,
+      steps
+    }
+  }
+}
+
+// ---- Mining: Step Filtering, Search Ranking & Stats Aggregation ----
+
+export interface AtifStepSliceOptions {
+  readonly offset?: number | undefined
+  readonly limit?: number | undefined
+  readonly source?: "system" | "user" | "agent" | undefined
+  readonly tool?: string | undefined
+  readonly errorsOnly?: boolean | undefined
+  readonly query?: string | undefined
+}
+
+export const sliceAtifSteps = (
+  steps: ReadonlyArray<AtifTraceStepSummary>,
+  opts?: AtifStepSliceOptions
+): {
+  readonly totalSteps: number
+  readonly matchedSteps: number
+  readonly offset: number
+  readonly limit: number
+  readonly steps: ReadonlyArray<AtifTraceStepSummary>
+} => {
+  const q = (opts?.query ?? "").trim().toLowerCase()
+  const toolFilter = (opts?.tool ?? "").trim().toLowerCase()
+  const filtered = steps.filter((s) => {
+    if (opts?.source && s.source !== opts.source) return false
+    if (opts?.errorsOnly && !s.hasError) return false
+    if (
+      toolFilter.length > 0 &&
+      !s.toolCalls.some((tc) => tc.functionName.toLowerCase().includes(toolFilter))
+    ) {
+      return false
+    }
+    if (q.length > 0) {
+      const hay = [
+        s.message,
+        s.reasoningPreview ?? "",
+        ...s.toolCalls.map((tc) => `${tc.functionName} ${tc.argumentsPreview}`),
+        ...s.observations.map((o) => o.contentPreview)
+      ]
+        .join("\n")
+        .toLowerCase()
+      if (!hay.includes(q)) return false
+    }
+    return true
+  })
+  const offset = Math.max(0, Math.floor(opts?.offset ?? 0))
+  const limit = Math.min(200, Math.max(1, Math.floor(opts?.limit ?? 50)))
+  return {
+    totalSteps: steps.length,
+    matchedSteps: filtered.length,
+    offset,
+    limit,
+    steps: filtered.slice(offset, offset + limit)
+  }
+}
+
+const buildSnippetAround = (text: string, term: string, maxLen = 220): string => {
+  const flat = text.replace(/\s+/g, " ").trim()
+  if (flat.length <= maxLen) return flat
+  const idx = flat.toLowerCase().indexOf(term)
+  if (idx < 0) return clipText(flat, maxLen)
+  const start = Math.max(0, idx - Math.floor(maxLen / 3))
+  const end = Math.min(flat.length, start + maxLen)
+  const prefix = start > 0 ? "…" : ""
+  const suffix = end < flat.length ? "…" : ""
+  return `${prefix}${flat.slice(start, end)}${suffix}`
+}
+
+export const scoreAndExtractTraceMatches = (
+  trace: AtifTraceSummary,
+  steps: ReadonlyArray<AtifTraceStepSummary>,
+  rawQuery: string,
+  opts?: { readonly maxMatches?: number | undefined; readonly errorsOnly?: boolean | undefined }
+): AtifTraceSearchHit | null => {
+  const q = rawQuery.trim().toLowerCase()
+  const tokens = q.split(/\s+/).filter((t) => t.length > 0)
+  if (tokens.length === 0) return null
+
+  let score = 0
+  const metaHay = `${trace.title} ${trace.project} ${trace.sourceHarness} ${trace.modelNames.join(" ")} ${trace.toolNames.join(" ")} ${trace.tags.join(" ")}`.toLowerCase()
+  if (metaHay.includes(q)) score += 20
+  for (const tok of tokens) {
+    if (trace.title.toLowerCase().includes(tok)) score += 10
+    if (trace.project.toLowerCase().includes(tok)) score += 6
+    if (trace.toolNames.some((t) => t.toLowerCase().includes(tok))) score += 5
+    if (trace.modelNames.some((m) => m.toLowerCase().includes(tok))) score += 4
+    if (trace.tags.some((t) => t.toLowerCase().includes(tok))) score += 5
+  }
+
+  const maxMatches = Math.min(20, Math.max(1, opts?.maxMatches ?? 5))
+  const matches: Array<AtifTraceSearchMatch> = []
+  for (const step of steps) {
+    if (opts?.errorsOnly && !step.hasError) continue
+    const stepText = [
+      step.message,
+      step.reasoningPreview ?? "",
+      ...step.toolCalls.map((tc) => `${tc.functionName}(${tc.argumentsPreview})`),
+      ...step.observations.map((o) => o.contentPreview)
+    ].join("\n")
+    const lower = stepText.toLowerCase()
+    let matchedTokens = 0
+    for (const tok of tokens) {
+      if (lower.includes(tok)) matchedTokens += 1
+    }
+    if (matchedTokens === 0) continue
+    const exactPhrase = lower.includes(q)
+    score += matchedTokens * 3 + (exactPhrase ? 8 : 0) + (step.hasError ? 2 : 0)
+    if (matches.length < maxMatches) {
+      matches.push({
+        stepId: step.stepId,
+        source: step.source,
+        ...(step.timestamp !== undefined ? { timestamp: step.timestamp } : {}),
+        toolNames: step.toolCalls.map((tc) => tc.functionName),
+        hasError: step.hasError,
+        snippet: buildSnippetAround(stepText, exactPhrase ? q : tokens[0]!)
+      })
+    }
+  }
+
+  if (score === 0) return null
+  return { trace, score, matches }
+}
+
+export const aggregateAtifTraceStats = (
+  traces: ReadonlyArray<AtifTraceSummary>,
+  stepLists?: ReadonlyArray<ReadonlyArray<AtifTraceStepSummary>>
+): AtifTraceStats => {
+  let totalSteps = 0
+  let totalTurns = 0
+  let totalToolCalls = 0
+  let totalFailedToolCalls = 0
+  let totalBytes = 0
+  let totalPromptTokens = 0
+  let totalCompletionTokens = 0
+  let totalCachedTokens = 0
+  let totalCostUsdMicros = 0
+  let oldestUploadedMs: number | undefined
+  let newestUploadedMs: number | undefined
+
+  const sourceCounts = new Map<string, number>()
+  const modelCounts = new Map<string, number>()
+  const projectCounts = new Map<string, number>()
+  const toolStats = new Map<string, { calls: number; errors: number }>()
+
+  for (const t of traces) {
+    totalSteps += t.stepCount
+    totalTurns += t.turnCount
+    totalToolCalls += t.toolCallCount
+    totalFailedToolCalls += t.failedToolCallCount
+    totalBytes += t.byteLength
+    totalPromptTokens += t.promptTokens
+    totalCompletionTokens += t.completionTokens
+    totalCachedTokens += t.cachedTokens
+    totalCostUsdMicros += t.costUsdMicros
+    if (oldestUploadedMs === undefined || t.uploadedMs < oldestUploadedMs) {
+      oldestUploadedMs = t.uploadedMs
+    }
+    if (newestUploadedMs === undefined || t.uploadedMs > newestUploadedMs) {
+      newestUploadedMs = t.uploadedMs
+    }
+    sourceCounts.set(t.sourceHarness, (sourceCounts.get(t.sourceHarness) ?? 0) + 1)
+    if (t.project.length > 0) {
+      projectCounts.set(t.project, (projectCounts.get(t.project) ?? 0) + 1)
+    }
+    for (const m of t.modelNames) {
+      modelCounts.set(m, (modelCounts.get(m) ?? 0) + 1)
+    }
+    if (!stepLists) {
+      for (const tool of t.toolNames) {
+        const cur = toolStats.get(tool) ?? { calls: 0, errors: 0 }
+        cur.calls += 1
+        toolStats.set(tool, cur)
+      }
+    }
+  }
+
+  if (stepLists) {
+    for (const steps of stepLists) {
+      const callIdToTool = new Map<string, string>()
+      for (const step of steps) {
+        for (const tc of step.toolCalls) {
+          if (tc.toolCallId) callIdToTool.set(tc.toolCallId, tc.functionName)
+          const cur = toolStats.get(tc.functionName) ?? { calls: 0, errors: 0 }
+          cur.calls += 1
+          toolStats.set(tc.functionName, cur)
+        }
+        for (const obs of step.observations) {
+          if (!obs.isError) continue
+          const fn = (obs.sourceCallId && callIdToTool.get(obs.sourceCallId)) || "unknown"
+          const cur = toolStats.get(fn) ?? { calls: 0, errors: 0 }
+          cur.errors += 1
+          toolStats.set(fn, cur)
+        }
+      }
+    }
+  }
+
+  const sortCounts = (m: Map<string, number>, limit: number) =>
+    Array.from(m.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+      .slice(0, limit)
+
+  return {
+    totalTraces: traces.length,
+    totalSteps,
+    totalTurns,
+    totalToolCalls,
+    totalFailedToolCalls,
+    totalBytes,
+    totalPromptTokens,
+    totalCompletionTokens,
+    totalCachedTokens,
+    totalCostUsdMicros,
+    bySource: sortCounts(sourceCounts, 16),
+    topModels: sortCounts(modelCounts, 24),
+    topProjects: sortCounts(projectCounts, 24),
+    topTools: Array.from(toolStats.entries())
+      .map(([tool, st]) => ({ tool, calls: st.calls, errors: st.errors }))
+      .sort((a, b) => b.calls - a.calls || a.tool.localeCompare(b.tool))
+      .slice(0, 32),
+    ...(oldestUploadedMs !== undefined ? { oldestUploadedMs } : {}),
+    ...(newestUploadedMs !== undefined ? { newestUploadedMs } : {})
+  }
+}

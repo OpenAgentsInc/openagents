@@ -1,0 +1,3 @@
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"state_update","state":"running"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"acp_cancel_1","kind":"execute","title":"Run build","rawInput":{"command":"pnpm build"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled","message":"Cancelled by user"}}}

@@ -1,0 +1,6 @@
+{"kind":"ready"}
+{"kind":"turn","turn":1,"source":"user","id":"t-oa-err-1","text":"Deploy preview bundle"}
+{"kind":"thought","text":"Building preview bundle before deploy."}
+{"kind":"ask","command":"pnpm build:vercel","ticket":30}
+{"kind":"permit","ticket":31,"question":false,"title":"Allow deploy command","command":"vercel deploy --prebuilt","options":["allow_once","deny"]}
+{"kind":"ended","ending":"failed","text":"Worker process exited unexpectedly with code 137"}

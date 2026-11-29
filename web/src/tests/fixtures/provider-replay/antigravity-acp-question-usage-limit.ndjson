@@ -1,0 +1,5 @@
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"state_update","state":"running"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Prompting user for target deployment environment."}}}}
+{"jsonrpc":"2.0","id":301,"method":"session/request_permission","params":{"toolCall":{"toolCallId":"interaction_pick_env","title":"Choose target environment","rawInput":{"command":"select-env"}},"options":[{"optionId":"staging","name":"Staging","kind":"allow_once"},{"optionId":"prod","name":"Production","kind":"allow_once"}]}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"acp_open_exec_1","kind":"execute","title":"Run deploy","rawInput":{"command":"pnpm build:vercel"}}}}
+{"jsonrpc":"2.0","id":1,"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded for Gemini API","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"45s"}]}}

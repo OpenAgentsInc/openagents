@@ -1,0 +1,56 @@
+{
+  "$schema": "https://openagents.com/schema/openagents.json",
+  "scripts": {
+    "setup": {
+      "name": "Install dependencies",
+      "command": "pnpm install --frozen-lockfile",
+      "icon": "configure",
+      "runOnWorktreeCreate": true,
+      "async": false
+    },
+    "dev": {
+      "name": "Dev server",
+      "command": "pnpm dev",
+      "icon": "play",
+      "previewUrl": "http://127.0.0.1:5173",
+      "stopOnSettle": true
+    },
+    "verify": {
+      "name": "Full verification gate",
+      "command": "pnpm verify",
+      "icon": "test"
+    },
+    "settle": {
+      "name": "UI boundary check",
+      "command": "pnpm check:ui",
+      "icon": "lint",
+      "runOnSettle": true
+    }
+  },
+  "worktree": {
+    "defaultEnvMode": "worktree",
+    "submodules": "none"
+  },
+  "pathScope": {
+    "forbiddenPathGlobs": [
+      ".env",
+      ".env.*",
+      "**/*.pem",
+      "**/*.key"
+    ]
+  },
+  "coordinator": {
+    "model": "google/gemini-4-neon",
+    "effort": "medium",
+    "planBeforeStart": false,
+    "maxConcurrentThreads": 5
+  },
+  "thread": {
+    "model": "google/gemini-4-neon",
+    "effort": "medium",
+    "harness": "auto",
+    "executionTarget": "cloud",
+    "envMode": "worktree",
+    "runtimeMode": "auto"
+  }
+}

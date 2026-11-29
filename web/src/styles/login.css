@@ -1,0 +1,298 @@
+/* Canonical OpenAgents /login pure-black centered layout (exact match to login-web.coax) */
+
+.lw-page {
+  --lw-font-sans: ui-sans-serif, -apple-system, system-ui, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  width: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 20px;
+  background: #000000;
+  color: #ededed;
+  font-family: var(--lw-font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.lw-page ::selection {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.lw-box {
+  width: 100%;
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.lw-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  text-align: center;
+}
+
+.lw-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  text-decoration: none;
+  color: #ededed;
+  font: 600 22px/1.1 var(--lw-font-sans);
+  letter-spacing: -0.025em;
+}
+
+.lw-mark {
+  width: 22px;
+  height: 22px;
+  display: block;
+  flex: none;
+}
+
+.lw-sub {
+  margin: 0;
+  font: 400 13px/1.4 var(--lw-font-sans);
+  color: #818181;
+  text-align: center;
+}
+
+.lw-oauth {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.lw-oauth .oa-btn.lw-oauth-btn {
+  width: 100%;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 8px;
+  color: #ededed;
+  font: 500 13.5px/1 var(--lw-font-sans);
+  --button-size: 40px;
+  --button-radius: 8px;
+  --button-gutter: 16px;
+  --button-gap: 8px;
+  --button-font-size: 13.5px;
+  --button-font-weight: 500;
+  --button-icon-size: 18px;
+  --button-text-color: #ededed;
+}
+
+.lw-oauth .oa-btn.lw-oauth-btn::before {
+  background-color: #111111;
+  border: 0;
+  box-shadow: inset 0 0 0 1px #2c2c2c;
+}
+
+.lw-oauth .oa-btn.lw-oauth-btn:hover::before {
+  background-color: #191919;
+  box-shadow: inset 0 0 0 1px #404040;
+}
+
+.lw-oauth .oa-btn.lw-oauth-btn .oa-btn-inner {
+  justify-content: center;
+  gap: 8px;
+}
+
+.lw-oauth .oa-btn.lw-oauth-btn .si-mark {
+  width: 18px;
+  height: 18px;
+  display: block;
+  color: #ededed;
+  flex: none;
+}
+
+.lw-or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 6px 0;
+  color: #656565;
+  font: 500 11px/1 var(--lw-font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.lw-or::before,
+.lw-or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: #1b1b1b;
+}
+
+.lw-box .oa-input-container.lw-input {
+  height: 40px;
+  border-radius: 8px;
+  background-color: #0a0a0a;
+  box-shadow: inset 0 0 0 1px #2c2c2c;
+  --input-size: 40px;
+  --input-radius: 8px;
+  --input-gutter: 12px;
+  --input-font-size: 13.5px;
+  --input-text-color: #ededed;
+}
+
+.lw-box .oa-input-container.lw-input:hover:not([data-disabled]) {
+  box-shadow: inset 0 0 0 1px #404040;
+}
+
+.lw-box .oa-input-container.lw-input:focus-within:not([data-disabled]) {
+  box-shadow: inset 0 0 0 1px #ffffff;
+}
+
+.lw-box .oa-input-container.lw-input .oa-input {
+  height: 40px;
+  padding: 0 12px;
+  font-family: var(--lw-font-sans);
+  font-size: 13.5px;
+  color: #ededed;
+  background: transparent;
+}
+
+.lw-box .oa-input-container.lw-input .oa-input::placeholder {
+  color: #656565;
+  opacity: 1;
+}
+
+.lw-box .oa-btn.lw-primary {
+  width: 100%;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 8px;
+  color: #0a0a0a;
+  font: 600 13.5px/1 var(--lw-font-sans);
+  --button-size: 40px;
+  --button-radius: 8px;
+  --button-gutter: 16px;
+  --button-gap: 8px;
+  --button-font-size: 13.5px;
+  --button-font-weight: 600;
+  --button-text-color: #0a0a0a;
+  --button-background-color: #ededed;
+  --button-background-color-hover: #ffffff;
+  --button-background-color-active: #e5e5e5;
+}
+
+.lw-box .oa-btn.lw-primary::before {
+  background-color: #ededed;
+  box-shadow: none;
+}
+
+.lw-box .oa-btn.lw-primary:hover:not([data-disabled])::before {
+  background-color: #ffffff;
+}
+
+.lw-box .oa-btn.lw-primary .oa-btn-inner {
+  justify-content: center;
+  gap: 8px;
+}
+
+.lw-box .oa-btn.lw-primary .si-mark {
+  width: 18px;
+  height: 18px;
+  display: block;
+  color: #0a0a0a;
+  flex: none;
+}
+
+.lw-box .oa-btn.lw-secondary-btn {
+  width: 100%;
+  height: 36px;
+  border-radius: 8px;
+  color: #ededed;
+  font: 500 13px/1 var(--lw-font-sans);
+  --button-size: 36px;
+  --button-radius: 8px;
+}
+
+.lw-box .oa-btn.lw-secondary-btn::before {
+  background-color: transparent;
+  box-shadow: inset 0 0 0 1px #2c2c2c;
+}
+
+.lw-box .oa-btn.lw-secondary-btn:hover:not([data-disabled])::before {
+  background-color: #141414;
+  box-shadow: inset 0 0 0 1px #404040;
+}
+
+.lw-aux {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.lw-aux .oa-btn.lw-ghost-btn {
+  color: #818181;
+  font: 500 12.5px/1 var(--lw-font-sans);
+}
+
+.lw-aux .oa-btn.lw-ghost-btn:hover:not([data-disabled]) {
+  color: #ededed;
+}
+
+.lw-in-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #0e0e0e;
+  border: 1px solid #2c2c2c;
+}
+
+.lw-in-txt {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.lw-in-em {
+  font: 500 13.5px/1.3 var(--lw-font-sans);
+  color: #ededed;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lw-in-st {
+  font: 400 12px/1.3 var(--lw-font-sans);
+  color: #818181;
+}
+
+.lw-foot {
+  position: fixed;
+  bottom: 20px;
+  left: 0;
+  right: 0;
+  padding: 0 20px;
+  text-align: center;
+  font: 400 12px/1.4 var(--lw-font-sans);
+  color: #656565;
+}
+
+.lw-foot a {
+  color: #818181;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: #2c2c2c;
+}
+
+.lw-foot a:hover {
+  color: #ededed;
+}

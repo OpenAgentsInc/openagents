@@ -1,0 +1,15 @@
+{
+  "name": "@openagents/effect-acp",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Pure Effect v4 Agent Client Protocol (ACP) v1 & v2 SDK with zero Zod dependency, Stdio/HTTP/WS transports, and full client capabilities.",
+  "exports": {
+    ".": "./index.ts",
+    "./transports": "./transports.ts",
+    "./capabilities": "./capabilities.ts"
+  },
+  "peerDependencies": {
+    "effect": "^4.1.7"
+  }
+}

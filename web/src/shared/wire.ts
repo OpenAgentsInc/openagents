@@ -1,0 +1,587 @@
+import { Schema } from "effect"
+import { AgentRuntimeCapabilities, AgentRuntimeKind } from "./agent-runtimes.ts"
+import {
+  parsePushHooksApprovalDetails,
+  PushHooksApprovalDetailsData
+} from "./git-push-hooks.ts"
+import { GoalVerificationReport } from "./goal-verification.ts"
+import {
+  McpMessageApp,
+  McpMessageElicitation,
+  McpMessageElicitationField
+} from "./mcp-chat-extract.ts"
+import {
+  classifyProviderUsageLimit,
+  type ProviderUsageLimit
+} from "./provider-adapter-core.ts"
+
+export { McpMessageApp, McpMessageElicitation, McpMessageElicitationField }
+
+export const WorkerStatus = Schema.Literals([
+  "starting",
+  "ready",
+  "running",
+  "waiting_approval",
+  "exited",
+  "error"
+])
+export type WorkerStatus = typeof WorkerStatus.Type
+
+export const ToolCallEntry = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(["command", "view"]),
+  command: Schema.String,
+  path: Schema.String,
+  found: Schema.Boolean,
+  exit: Schema.NullOr(Schema.Number),
+  timedOut: Schema.Boolean,
+  output: Schema.String
+})
+export type ToolCallEntry = typeof ToolCallEntry.Type
+
+/**
+ * Single chronological row inside an assistant turn's unified activity timeline
+ * (matching OpenAgents Desktop's `CpCall` linked list):
+ * - `thought`: coalesced reasoning burst (splits into a new row after any tool/reply)
+ * - `said`: interim agent prose streamed before a tool call or later reasoning step
+ * - `command`: shell/edit/write/search/glob tool invocation (starts `running: true` on `ask`)
+ * - `view`: file read (`MWW_VIEW` / `Read`)
+ */
+export const ActivityItem = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(["thought", "said", "command", "view"]),
+  text: Schema.optional(Schema.String),
+  command: Schema.optional(Schema.String),
+  path: Schema.optional(Schema.String),
+  found: Schema.optional(Schema.Boolean),
+  exit: Schema.optional(Schema.NullOr(Schema.Number)),
+  timedOut: Schema.optional(Schema.Boolean),
+  output: Schema.optional(Schema.String),
+  running: Schema.optional(Schema.Boolean),
+  interrupted: Schema.optional(Schema.Boolean),
+  startedAtMs: Schema.optional(Schema.Number),
+  durationMs: Schema.optional(Schema.Number)
+})
+export type ActivityItem = typeof ActivityItem.Type
+
+export const PendingPermit = Schema.Struct({
+  ticket: Schema.Number,
+  kind: Schema.Literals(["ask", "permit"]),
+  question: Schema.Boolean,
+  title: Schema.String,
+  command: Schema.String,
+  options: Schema.Array(Schema.String),
+  pushHooks: Schema.optional(PushHooksApprovalDetailsData)
+})
+export type PendingPermit = typeof PendingPermit.Type
+
+export const TodoItem = Schema.Struct({
+  id: Schema.String,
+  content: Schema.String,
+  status: Schema.String
+})
+export type TodoItem = typeof TodoItem.Type
+
+export const InferenceStats = Schema.Struct({
+  ttftMs: Schema.Number,
+  decodeMs: Schema.Number,
+  outputTokens: Schema.Number
+})
+export type InferenceStats = typeof InferenceStats.Type
+
+export const ImageAttachmentMimeType = Schema.Literals([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif"
+])
+export type ImageAttachmentMimeType = typeof ImageAttachmentMimeType.Type
+
+export const ImageAttachment = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  mimeType: ImageAttachmentMimeType,
+  data: Schema.String,
+  previewData: Schema.optional(Schema.String),
+  width: Schema.optional(Schema.Number),
+  height: Schema.optional(Schema.Number),
+  sizeBytes: Schema.optional(Schema.Number)
+})
+export type ImageAttachment = typeof ImageAttachment.Type
+
+export const ContextChipKind = Schema.Literals([
+  "file",
+  "pr",
+  "thread",
+  "session",
+  "model",
+  "citation",
+  "attachment",
+  "image",
+  "slash",
+  "preview-element",
+  "preview-region",
+  "preview-annotation"
+])
+export type ContextChipKind = typeof ContextChipKind.Type
+
+export const ContextChipRecord = Schema.Struct({
+  id: Schema.String,
+  kind: ContextChipKind,
+  label: Schema.String,
+  detail: Schema.optional(Schema.String),
+  refId: Schema.optional(Schema.String),
+  meta: Schema.optional(Schema.Record(Schema.String, Schema.String))
+})
+export type ContextChipRecord = typeof ContextChipRecord.Type
+
+export const AttachmentCategory = Schema.Literals([
+  "image",
+  "text",
+  "code",
+  "pdf",
+  "docx",
+  "xlsx",
+  "pptx",
+  "odt",
+  "ods",
+  "odp",
+  "csv",
+  "epub",
+  "ipynb",
+  "rtf",
+  "pasted-text",
+  "binary"
+])
+export type AttachmentCategory = typeof AttachmentCategory.Type
+
+export const FileAttachmentStatus = Schema.Literals(["uploading", "ready", "error"])
+export type FileAttachmentStatus = typeof FileAttachmentStatus.Type
+
+export const FileAttachmentRef = Schema.Struct({
+  id: Schema.String,
+  uploadId: Schema.optional(Schema.String),
+  name: Schema.String,
+  mimeType: Schema.String,
+  sizeBytes: Schema.Number,
+  category: AttachmentCategory,
+  extractedText: Schema.optional(Schema.String),
+  extractedChars: Schema.optional(Schema.Number),
+  truncated: Schema.optional(Schema.Boolean),
+  storageId: Schema.optional(Schema.String),
+  source: Schema.optional(Schema.Literals(["upload", "pasted-text"])),
+  status: FileAttachmentStatus,
+  error: Schema.optional(Schema.String)
+})
+export type FileAttachmentRef = typeof FileAttachmentRef.Type
+
+export const QueuedTurnItem = Schema.Struct({
+  id: Schema.String,
+  text: Schema.String,
+  attachments: Schema.optional(Schema.Array(ImageAttachment)),
+  fileAttachments: Schema.optional(Schema.Array(FileAttachmentRef)),
+  contextChips: Schema.optional(Schema.Array(ContextChipRecord)),
+  model: Schema.optional(Schema.String),
+  effort: Schema.optional(Schema.String),
+  mode: Schema.optional(Schema.String),
+  gated: Schema.optional(Schema.Boolean),
+  environmentId: Schema.optional(Schema.String),
+  teamId: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.String),
+  createdAtMs: Schema.Number,
+  updatedAtMs: Schema.Number
+})
+export type QueuedTurnItem = typeof QueuedTurnItem.Type
+
+export const ChatMessage = Schema.Struct({
+  id: Schema.String,
+  role: Schema.Literals(["user", "assistant"]),
+  turn: Schema.Number,
+  thinking: Schema.String,
+  text: Schema.String,
+  attachments: Schema.optional(Schema.Array(ImageAttachment)),
+  fileAttachments: Schema.optional(Schema.Array(FileAttachmentRef)),
+  contextChips: Schema.optional(Schema.Array(ContextChipRecord)),
+  tools: Schema.Array(ToolCallEntry),
+  activity: Schema.optional(Schema.Array(ActivityItem)),
+  mcpElicitations: Schema.optional(Schema.Array(McpMessageElicitation)),
+  mcpApps: Schema.optional(Schema.Array(McpMessageApp)),
+  startedAtMs: Schema.optional(Schema.Number),
+  durationMs: Schema.optional(Schema.Number),
+  model: Schema.optional(Schema.String),
+  providerAccountId: Schema.optional(Schema.String),
+  providerLabel: Schema.optional(Schema.String),
+  harness: Schema.optional(Schema.String),
+  stats: Schema.optional(InferenceStats),
+  verification: Schema.optional(GoalVerificationReport),
+  ending: Schema.NullOr(Schema.String),
+  streaming: Schema.Boolean
+})
+export type ChatMessage = typeof ChatMessage.Type
+
+export const SessionHandoffSummary = Schema.Struct({
+  kind: Schema.Literals(["provider_handoff", "target_handoff", "runtime_handoff"]),
+  fromModel: Schema.optional(Schema.String),
+  toModel: Schema.optional(Schema.String),
+  fromProviderAccountId: Schema.optional(Schema.String),
+  toProviderAccountId: Schema.optional(Schema.String),
+  fromRuntimeId: Schema.optional(Schema.String),
+  toRuntimeId: Schema.optional(Schema.String),
+  fromRuntimeLabel: Schema.optional(Schema.String),
+  toRuntimeLabel: Schema.optional(Schema.String),
+  fromRuntimeKind: Schema.optional(Schema.String),
+  toRuntimeKind: Schema.optional(Schema.String),
+  fromHarness: Schema.optional(Schema.String),
+  toHarness: Schema.optional(Schema.String),
+  fromTarget: Schema.optional(Schema.Literals(["cloud", "desktop"])),
+  toTarget: Schema.optional(Schema.Literals(["cloud", "desktop"])),
+  toDesktopHostId: Schema.optional(Schema.NullOr(Schema.String)),
+  desktopHostLabel: Schema.optional(Schema.NullOr(Schema.String)),
+  branchName: Schema.optional(Schema.String),
+  headSha: Schema.optional(Schema.String),
+  remotePrUrl: Schema.optional(Schema.String),
+  remotePrBranch: Schema.optional(Schema.String),
+  remotePrCheckedOut: Schema.optional(Schema.Boolean),
+  dirtyPatchApplied: Schema.optional(Schema.Boolean),
+  estimatedTokens: Schema.Number,
+  tokenBudget: Schema.Number,
+  omittedTurnsCount: Schema.Number,
+  wasCompacted: Schema.Boolean,
+  createdAtMs: Schema.Number
+})
+export type SessionHandoffSummary = typeof SessionHandoffSummary.Type
+
+export const SessionSnapshot = Schema.Struct({
+  sessionId: Schema.String,
+  seq: Schema.Number,
+  status: WorkerStatus,
+  activeTurn: Schema.Number,
+  title: Schema.String,
+  cwd: Schema.String,
+  model: Schema.String,
+  providerAccountId: Schema.optional(Schema.NullOr(Schema.String)),
+  providerLabel: Schema.optional(Schema.NullOr(Schema.String)),
+  runtimeId: Schema.optional(Schema.NullOr(Schema.String)),
+  runtimeKind: Schema.optional(Schema.NullOr(AgentRuntimeKind)),
+  runtimeLabel: Schema.optional(Schema.NullOr(Schema.String)),
+  runtimeCapabilities: Schema.optional(Schema.NullOr(AgentRuntimeCapabilities)),
+  harness: Schema.optional(Schema.NullOr(Schema.String)),
+  executionTarget: Schema.optional(Schema.Literals(["cloud", "desktop"])),
+  desktopHostId: Schema.optional(Schema.NullOr(Schema.String)),
+  branchName: Schema.optional(Schema.NullOr(Schema.String)),
+  lastHandoff: Schema.optional(Schema.NullOr(SessionHandoffSummary)),
+  messages: Schema.Array(ChatMessage),
+  pendingPermit: Schema.NullOr(PendingPermit),
+  todos: Schema.Array(TodoItem),
+  stats: Schema.NullOr(InferenceStats),
+  lastError: Schema.NullOr(Schema.String),
+  workerPid: Schema.NullOr(Schema.Number),
+  phase: Schema.optional(Schema.NullOr(Schema.String)),
+  phaseDetail: Schema.optional(Schema.NullOr(Schema.String)),
+  teamId: Schema.optional(Schema.NullOr(Schema.String)),
+  projectId: Schema.optional(Schema.NullOr(Schema.String)),
+  queuedTurns: Schema.optional(Schema.Array(QueuedTurnItem))
+})
+export type SessionSnapshot = typeof SessionSnapshot.Type
+
+// ---- Owner -> Worker JSON-line encoders (re-exported from zero-dep wire-encode.ts) ----
+
+export {
+  appendExtraPinnedContext,
+  ATTACHMENTS_TOOL_NAME,
+  buildPersistedAttachments,
+  decodeAttachmentsToolArgs,
+  defaultImagePrompt,
+  encodeAnswerLine,
+  encodeAttachmentsToolArgs,
+  encodeInterruptLine,
+  encodePinnedLine,
+  encodeSteerLine,
+  encodeStopLine,
+  encodeTaskLine,
+  formatPinnedMemoryContext,
+  formatPinnedProjectContext,
+  IMAGE_ATTACHMENT_MIME_TYPES,
+  isSupportedImageMimeType,
+  MAX_IMAGE_ATTACHMENTS,
+  MAX_IMAGE_BASE64_BYTES,
+  MAX_PERSISTED_ATTACHMENTS_JSON_BYTES,
+  MAX_PINNED_CONTEXT_BYTES,
+  sanitizeImageAttachments,
+  type ImageAttachmentMimeTypeWire,
+  type ImageAttachmentWire,
+  type PinnedMemoryConflictInput,
+  type PinnedMemoryConflictVersionInput,
+  type PinnedMemoryContextInput,
+  type PinnedMemoryFactInput,
+  type PinnedProjectContextInput,
+  type TaskWireOptions
+} from "./wire-encode.ts"
+import { sanitizeImageAttachments } from "./wire-encode.ts"
+
+// ---- Worker -> Owner JSON-line decoder (forward-compatible: unknown kinds return null) ----
+
+export type WorkerEvent =
+  | {
+    readonly kind: "ready"
+    readonly running?: boolean | undefined
+    readonly turnId?: string | undefined
+    readonly streamSeq?: number | undefined
+  }
+  | { readonly kind: "journal"; readonly path: string }
+  | {
+    readonly kind: "turn"
+    readonly turn: number
+    readonly source: string
+    readonly id: string
+    readonly text: string
+    readonly turnId?: string | undefined
+    readonly attachments?: ReadonlyArray<ImageAttachment> | undefined
+  }
+  | { readonly kind: "thought"; readonly text: string }
+  | { readonly kind: "reply"; readonly text: string }
+  | {
+    readonly kind: "command"
+    readonly command: string
+    readonly exit: number
+    readonly timedOut: boolean
+    readonly output: string
+  }
+  | { readonly kind: "view"; readonly path: string; readonly found: boolean }
+  | { readonly kind: "ask"; readonly command: string; readonly ticket: number }
+  | {
+    readonly kind: "permit"
+    readonly ticket: number
+    readonly question: boolean
+    readonly title: string
+    readonly command: string
+    readonly options: ReadonlyArray<string>
+    readonly pushHooks?: PushHooksApprovalDetailsData | undefined
+  }
+  | { readonly kind: "todos"; readonly todos: ReadonlyArray<TodoItem> }
+  | { readonly kind: "stats"; readonly ttftMs: number; readonly decodeMs: number; readonly outputTokens: number }
+  | { readonly kind: "meta"; readonly title: string }
+  | {
+    readonly kind: "steer"
+    readonly id: string
+    readonly status: string
+    readonly turn: number
+    readonly reason: string
+    readonly text?: string | undefined
+    readonly turnId?: string | undefined
+  }
+  | {
+    readonly kind: "phase"
+    readonly phase: string
+    readonly label: string
+    readonly detail?: string | undefined
+  }
+  | {
+    readonly kind: "ended"
+    readonly ending: string
+    readonly text: string
+    readonly resetAtMs?: number | undefined
+    readonly usageLimit?: ProviderUsageLimit | undefined
+  }
+  | { readonly kind: "stream_rollover"; readonly reason?: string | undefined }
+
+const asString = (v: unknown, fallback = ""): string => typeof v === "string" ? v : fallback
+const asNumber = (v: unknown, fallback = 0): number => typeof v === "number" && Number.isFinite(v) ? v : fallback
+const asBool = (v: unknown, fallback = false): boolean => typeof v === "boolean" ? v : fallback
+
+const parseOptions = (v: unknown): ReadonlyArray<string> => {
+  let list: unknown = v
+  if (typeof v === "string" && v.trim().startsWith("[")) {
+    try {
+      list = JSON.parse(v)
+    } catch {
+      return v.split("\n").map((s) => s.trim()).filter((s) => s.length > 0)
+    }
+  }
+  if (Array.isArray(list)) {
+    const out: Array<string> = []
+    for (const item of list) {
+      if (typeof item === "string" && item.length > 0) {
+        out.push(item)
+      } else if (typeof item === "object" && item !== null) {
+        const rec = item as Record<string, unknown>
+        const id = asString(rec["optionId"]) || asString(rec["name"])
+        if (id.length > 0) out.push(id)
+      }
+    }
+    return out
+  }
+  if (typeof v === "string" && v.length > 0) {
+    return v.split("\n").map((s) => s.trim()).filter((s) => s.length > 0)
+  }
+  return []
+}
+
+export const parseWorkerLine = (raw: string): WorkerEvent | null => {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0 || trimmed[0] !== "{") return null
+  let obj: Record<string, unknown>
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null
+    obj = parsed as Record<string, unknown>
+  } catch {
+    return null
+  }
+  const kind = obj["kind"]
+  if (typeof kind !== "string") return null
+
+  switch (kind) {
+    case "ready": {
+      const running = typeof obj["running"] === "boolean" ? obj["running"] : undefined
+      const turnId = typeof obj["turnId"] === "string" && obj["turnId"].length > 0 ? obj["turnId"] : undefined
+      const streamSeq =
+        typeof obj["streamSeq"] === "number" && Number.isFinite(obj["streamSeq"])
+          ? obj["streamSeq"]
+          : undefined
+      return {
+        kind: "ready",
+        ...(running !== undefined ? { running } : {}),
+        ...(turnId !== undefined ? { turnId } : {}),
+        ...(streamSeq !== undefined ? { streamSeq } : {})
+      }
+    }
+    case "journal":
+      return { kind: "journal", path: asString(obj["path"]) }
+    case "turn": {
+      const turnId = typeof obj["turnId"] === "string" && obj["turnId"].length > 0 ? obj["turnId"] : undefined
+      const attachments = sanitizeImageAttachments(obj["attachments"])
+      return {
+        kind: "turn",
+        turn: asNumber(obj["turn"]),
+        source: asString(obj["source"]),
+        id: asString(obj["id"]),
+        text: asString(obj["text"]),
+        ...(turnId !== undefined ? { turnId } : {}),
+        ...(attachments.length > 0 ? { attachments } : {})
+      }
+    }
+    case "thought":
+      return { kind: "thought", text: asString(obj["text"]) }
+    case "reply":
+      return { kind: "reply", text: asString(obj["text"]) }
+    case "command":
+      return {
+        kind: "command",
+        command: asString(obj["command"]),
+        exit: asNumber(obj["exit"]),
+        timedOut: asBool(obj["timed_out"]),
+        output: asString(obj["output"])
+      }
+    case "view":
+      return {
+        kind: "view",
+        path: asString(obj["path"]),
+        found: asBool(obj["found"])
+      }
+    case "ask":
+      return {
+        kind: "ask",
+        command: asString(obj["command"]),
+        ticket: asNumber(obj["ticket"])
+      }
+    case "permit": {
+      const pushHooks = parsePushHooksApprovalDetails(obj["pushHooks"] ?? obj["push_hooks"])
+      return {
+        kind: "permit",
+        ticket: asNumber(obj["ticket"]),
+        question: asBool(obj["question"]),
+        title: asString(obj["title"]),
+        command: asString(obj["command"]),
+        options: parseOptions(obj["options"]),
+        ...(pushHooks !== undefined ? { pushHooks } : {})
+      }
+    }
+    case "todos": {
+      const rawTodos = Array.isArray(obj["todos"]) ? obj["todos"] : []
+      const todos: Array<TodoItem> = []
+      for (const item of rawTodos) {
+        if (typeof item === "object" && item !== null) {
+          const rec = item as Record<string, unknown>
+          todos.push({
+            id: asString(rec["id"]),
+            content: asString(rec["content"]),
+            status: asString(rec["status"])
+          })
+        }
+      }
+      return { kind: "todos", todos }
+    }
+    case "stats":
+      return {
+        kind: "stats",
+        ttftMs: asNumber(obj["ttft_ms"]),
+        decodeMs: asNumber(obj["decode_ms"]),
+        outputTokens: asNumber(obj["output_tokens"])
+      }
+    case "meta":
+      return { kind: "meta", title: asString(obj["title"]) }
+    case "steer": {
+      const turnId = typeof obj["turnId"] === "string" && obj["turnId"].length > 0 ? obj["turnId"] : undefined
+      return {
+        kind: "steer",
+        id: asString(obj["id"]),
+        status: asString(obj["status"]),
+        turn: asNumber(obj["turn"]),
+        reason: asString(obj["reason"]),
+        text: asString(obj["text"]) || asString(obj["steer"]) || undefined,
+        ...(turnId !== undefined ? { turnId } : {})
+      }
+    }
+    case "phase": {
+      const label = asString(obj["label"]).trim()
+      if (label.length === 0) return null
+      const phase = asString(obj["phase"]).trim() || "warmup"
+      const detail = typeof obj["detail"] === "string" && obj["detail"].trim().length > 0
+        ? obj["detail"].trim()
+        : undefined
+      return {
+        kind: "phase",
+        phase,
+        label,
+        ...(detail !== undefined ? { detail } : {})
+      }
+    }
+    case "ended": {
+      const ending = asString(obj["ending"], "finished")
+      const text = asString(obj["text"])
+      const rawResetAt =
+        typeof obj["resetAtMs"] === "number" && Number.isFinite(obj["resetAtMs"])
+          ? obj["resetAtMs"]
+          : typeof obj["reset_at_ms"] === "number" && Number.isFinite(obj["reset_at_ms"])
+            ? obj["reset_at_ms"]
+            : undefined
+      const classifiedLimit =
+        ending === "usage_limit" || obj["usageLimit"] !== undefined
+          ? classifyProviderUsageLimit({
+              ending,
+              text,
+              body: obj["usageLimit"] ?? obj,
+              cachedResetAtMs: rawResetAt
+            }) ?? undefined
+          : undefined
+      const effectiveResetAtMs = classifiedLimit?.resetAtMs ?? rawResetAt
+      return {
+        kind: "ended",
+        ending,
+        text,
+        ...(effectiveResetAtMs !== undefined ? { resetAtMs: effectiveResetAtMs } : {}),
+        ...(classifiedLimit !== undefined ? { usageLimit: classifiedLimit } : {})
+      }
+    }
+    case "stream_rollover": {
+      const reason = typeof obj["reason"] === "string" && obj["reason"].length > 0 ? obj["reason"] : undefined
+      return {
+        kind: "stream_rollover",
+        ...(reason !== undefined ? { reason } : {})
+      }
+    }
+    default:
+      return null
+  }
+}

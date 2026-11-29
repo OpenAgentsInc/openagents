@@ -1,0 +1,51 @@
+/* =============================================
+  Opinionated globals
+============================================= */
+@layer base {
+  html,
+  :host {
+    color: var(--color-text);
+    background-color: var(--color-surface);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    letter-spacing: var(--tracking-normal);
+    overscroll-behavior: none;
+  }
+
+  body {
+    overscroll-behavior: none;
+  }
+
+  [data-theme="light"] {
+    color-scheme: light;
+  }
+
+  [data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  * {
+    scrollbar-color: var(--scrollbar-color) transparent;
+    scrollbar-width: thin;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+
+  /* Exiting transition items should be non-interactive */
+  [data-exiting] {
+    pointer-events: none;
+  }
+
+  ::placeholder {
+    color: var(--color-text-tertiary);
+  }
+
+  b,
+  strong {
+    font-weight: var(--font-weight-semibold);
+  }
+}

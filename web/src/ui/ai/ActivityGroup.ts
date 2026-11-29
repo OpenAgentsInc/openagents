@@ -1,0 +1,861 @@
+import { UiSchema } from "@effect/ui"
+import { Collapsible as KitCollapsible } from "@effect/ui-kit"
+import { Html } from "@effect/ui/html"
+import { Schema } from "effect"
+import { ActivityItem } from "../../shared/wire.ts"
+import { CopyButton } from "../Button.ts"
+import { DiffView, parseUnifiedDiffLines } from "../DiffView.ts"
+import { Icon, type IconName } from "../Icon.ts"
+import { MarkdownView } from "../Markdown.ts"
+
+// ---- Desktop activity formatting & classification helpers ----
+
+export type ActivityCategory =
+  | "thought"
+  | "said"
+  | "exec"
+  | "read"
+  | "edit"
+  | "write"
+  | "search"
+  | "glob"
+  | "web"
+
+export interface ClassifiedActivityRow {
+  readonly category: ActivityCategory
+  readonly icon: IconName
+  readonly verb: string
+  readonly target: string
+  readonly fullTarget: string
+  readonly call: string
+  readonly path: string
+  readonly output: string
+  readonly diff: string
+  readonly diffAdded: number
+  readonly diffRemoved: number
+  readonly failed: boolean
+  readonly running: boolean
+  readonly statusTag: string
+  readonly timedLabel: string
+}
+
+const THOUGHT_FOLD_LINES = 6
+const OUTPUT_FOLD_LINES = 10
+
+const singleLine = (value: string): string =>
+  value.replace(/\s+/g, " ").trim()
+
+const pathBasename = (filePath: string): string => {
+  const trimmed = filePath.trim()
+  const idx = trimmed.lastIndexOf("/")
+  return idx >= 0 && idx + 1 < trimmed.length ? trimmed.slice(idx + 1) : trimmed
+}
+
+const hasPathDir = (filePath: string): boolean => {
+  const trimmed = filePath.trim()
+  const idx = trimmed.lastIndexOf("/")
+  return idx > 0 && idx + 1 < trimmed.length
+}
+
+/**
+ * Matches Desktop `app_is_diff` (`components/app/diff.coax`): detects a unified
+ * diff by looking for a hunk header (`@@ -`) or `diff --git ` within the first 12 lines.
+ */
+export const isUnifiedDiffText = (text: string): boolean => {
+  if (text.length === 0) return false
+  const lines = text.split("\n")
+  const limit = Math.min(lines.length, 12)
+  for (let i = 0; i < limit; i += 1) {
+    const ln = lines[i]!
+    if (ln.startsWith("@@ -") || ln.startsWith("diff --git ")) return true
+  }
+  return false
+}
+
+const computeDiffCounts = (
+  patch: string
+): { readonly added: number; readonly removed: number } => {
+  let added = 0
+  let removed = 0
+  for (const line of parseUnifiedDiffLines(patch)) {
+    if (line.kind === "add") added += 1
+    else if (line.kind === "del") removed += 1
+  }
+  return { added, removed }
+}
+
+/**
+ * Formats seconds as Desktop `app_act_elapsed`: `9s`, `1m 5s`, `2h 3m`, `1d 4h`.
+ */
+export const formatElapsedSeconds = (seconds: number): string => {
+  const v = Math.max(0, Math.floor(seconds))
+  const minute = 60
+  const hour = 3600
+  const day = 86400
+  if (v < minute) return `${v}s`
+  if (v < hour) return `${Math.floor(v / minute)}m ${v % minute}s`
+  if (v < day) return `${Math.floor(v / hour)}h ${Math.floor((v % hour) / minute)}m`
+  return `${Math.floor(v / day)}d ${Math.floor((v % day) / hour)}h`
+}
+
+const formatTimedLabel = (item: ActivityItem): string => {
+  if (item.durationMs === undefined || item.durationMs < 1000) return ""
+  return formatElapsedSeconds(Math.floor(item.durationMs / 1000))
+}
+
+/**
+ * Classifies one `ActivityItem` into Desktop's exact visual row representation
+ * (matching `cp_act_row` and `cp_act_edit` in `page/layout/conversation.coax`).
+ */
+export const classifyActivityItem = (item: ActivityItem): ClassifiedActivityRow => {
+  const running = item.running === true
+  const timedLabel = formatTimedLabel(item)
+
+  if (item.kind === "thought") {
+    return {
+      category: "thought",
+      icon: "brain",
+      verb: "Thought process",
+      target: "",
+      fullTarget: "",
+      call: "",
+      path: "",
+      output: item.text ?? "",
+      diff: "",
+      diffAdded: 0,
+      diffRemoved: 0,
+      failed: false,
+      running,
+      statusTag: "",
+      timedLabel
+    }
+  }
+
+  if (item.kind === "said") {
+    return {
+      category: "said",
+      icon: "message-square",
+      verb: "Agent message",
+      target: "",
+      fullTarget: "",
+      call: "",
+      path: "",
+      output: item.text ?? "",
+      diff: "",
+      diffAdded: 0,
+      diffRemoved: 0,
+      failed: false,
+      running,
+      statusTag: "",
+      timedLabel
+    }
+  }
+
+  if (item.kind === "view") {
+    const fullPath = (item.path ?? "").trim()
+    const interrupted = !running && item.interrupted === true
+    const failed = interrupted || item.found === false
+    const output = item.output ?? (interrupted ? "Interrupted before finishing." : failed ? "No such file." : "")
+    return {
+      category: "read",
+      icon: "file-text",
+      verb: running ? "Reading" : interrupted ? "Interrupted" : "Read",
+      target: pathBasename(fullPath),
+      fullTarget: fullPath,
+      call: hasPathDir(fullPath) ? fullPath : "",
+      path: failed ? "" : fullPath,
+      output,
+      diff: "",
+      diffAdded: 0,
+      diffRemoved: 0,
+      failed,
+      running,
+      statusTag: interrupted ? "interrupted" : failed ? "not found" : "",
+      timedLabel
+    }
+  }
+
+  // item.kind === "command"
+  const rawCmd = item.command ?? ""
+  const rawOut = item.output ?? ""
+  const interrupted = !running && item.interrupted === true
+  const timedOut = item.timedOut === true
+  const exitCode = item.exit ?? null
+  const failed = interrupted || timedOut || (exitCode !== null && exitCode !== 0)
+  const statusTag = interrupted
+    ? "interrupted"
+    : timedOut
+      ? "timeout"
+      : failed && exitCode !== null
+        ? `exit ${exitCode}`
+        : ""
+
+  // ACP / worker "Read PATH"
+  if (rawCmd.startsWith("Read ") && rawCmd.length > 5) {
+    const fullPath = rawCmd.slice(5).trim()
+    return {
+      category: "read",
+      icon: "file-text",
+      verb: running ? "Reading" : "Read",
+      target: pathBasename(fullPath),
+      fullTarget: fullPath,
+      call: hasPathDir(fullPath) ? fullPath : "",
+      path: failed ? "" : fullPath,
+      output: rawOut,
+      diff: "",
+      diffAdded: 0,
+      diffRemoved: 0,
+      failed,
+      running,
+      statusTag,
+      timedLabel
+    }
+  }
+
+  // Edit / Write ("edit PATH", "Edit PATH", "write PATH", "Write PATH")
+  const isEdit = (rawCmd.startsWith("edit ") || rawCmd.startsWith("Edit ")) && rawCmd.length > 5
+  const isWrite = (rawCmd.startsWith("write ") || rawCmd.startsWith("Write ")) && rawCmd.length > 6
+  if (isEdit || isWrite) {
+    const fullPath = rawCmd.slice(isWrite ? 6 : 5).trim()
+    const verb = failed
+      ? isWrite
+        ? "Could not write"
+        : "Could not edit"
+      : running
+        ? isWrite
+          ? "Writing"
+          : "Editing"
+        : isWrite
+          ? "Wrote"
+          : "Edited"
+    const hasDiff = !failed && !running && isUnifiedDiffText(rawOut)
+    const counts = hasDiff ? computeDiffCounts(rawOut) : { added: 0, removed: 0 }
+    return {
+      category: isWrite ? "write" : "edit",
+      icon: isWrite ? "file-text" : "square-pen",
+      verb,
+      target: pathBasename(fullPath),
+      fullTarget: fullPath,
+      call: hasDiff ? "" : hasPathDir(fullPath) ? fullPath : "",
+      path: failed ? "" : fullPath,
+      output: hasDiff ? "" : rawOut,
+      diff: hasDiff ? rawOut : "",
+      diffAdded: counts.added,
+      diffRemoved: counts.removed,
+      failed,
+      running,
+      statusTag: hasDiff ? "" : statusTag,
+      timedLabel
+    }
+  }
+
+  // Grep ("Grep PATTERN")
+  if (rawCmd.startsWith("Grep ") && rawCmd.length > 5) {
+    const pattern = rawCmd.slice(5).trim()
+    return {
+      category: "search",
+      icon: "search",
+      verb: running ? "Searching" : "Searched",
+      target: singleLine(pattern),
+      fullTarget: pattern,
+      call: pattern.includes("\n") ? rawCmd : "",
+      path: "",
+      output: rawOut,
+      diff: "",
+      diffAdded: 0,
+      diffRemoved: 0,
+      failed,
+      running,
+      statusTag,
+      timedLabel
+    }
+  }
+
+  // Glob ("Glob PATTERN")
+  if (rawCmd.startsWith("Glob ") && rawCmd.length > 5) {
+    const pattern = rawCmd.slice(5).trim()
+    return {
+      category: "glob",
+      icon: "folder",
+      verb: running ? "Finding files" : "Found files",
+      target: singleLine(pattern),
+      fullTarget: pattern,
+      call: pattern.includes("\n") ? rawCmd : "",
+      path: "",
+      output: rawOut,
+      diff: "",
+      diffAdded: 0,
+      diffRemoved: 0,
+      failed,
+      running,
+      statusTag,
+      timedLabel
+    }
+  }
+
+  // WebFetch / WebSearch
+  if ((rawCmd.startsWith("WebFetch ") && rawCmd.length > 9) || (rawCmd.startsWith("WebSearch ") && rawCmd.length > 10)) {
+    const isWebSearch = rawCmd.startsWith("WebSearch ")
+    const targetRaw = rawCmd.slice(isWebSearch ? 10 : 9).trim()
+    return {
+      category: "web",
+      icon: "globe",
+      verb: isWebSearch
+        ? running
+          ? "Searching web"
+          : "Searched web"
+        : running
+          ? "Fetching"
+          : "Fetched",
+      target: singleLine(targetRaw),
+      fullTarget: targetRaw,
+      call: targetRaw.includes("\n") ? rawCmd : "",
+      path: "",
+      output: rawOut,
+      diff: "",
+      diffAdded: 0,
+      diffRemoved: 0,
+      failed,
+      running,
+      statusTag,
+      timedLabel
+    }
+  }
+
+  // Generic shell command
+  const compact = singleLine(rawCmd)
+  return {
+    category: "exec",
+    icon: "terminal",
+    verb: running ? "Running" : interrupted ? "Interrupted" : "Ran",
+    target: compact,
+    fullTarget: rawCmd,
+    call: rawCmd.includes("\n") || rawCmd.length > 84 ? rawCmd : "",
+    path: "",
+    output: rawOut,
+    diff: "",
+    diffAdded: 0,
+    diffRemoved: 0,
+    failed,
+    running,
+    statusTag,
+    timedLabel
+  }
+}
+
+const plural = (n: number, one: string, many: string): string =>
+  `${n} ${n === 1 ? one : many}`
+
+/**
+ * Builds the exact Desktop activity group summary line (`app_act_summary` +
+ * `cp_act_group` in `components/app/activity.coax` & `conversation.coax`).
+ */
+export const formatActivitySummary = (
+  items: ReadonlyArray<ActivityItem>,
+  opts: {
+    readonly live: boolean
+    readonly workedSeconds?: number | null | undefined
+  }
+): string => {
+  let thoughts = 0
+  let commands = 0
+  let edits = 0
+  let reads = 0
+  let searches = 0
+  let fetches = 0
+  let failed = 0
+  let interrupted = 0
+
+  for (const item of items) {
+    const row = classifyActivityItem(item)
+    if (row.category === "said") continue
+    if (row.category === "thought") {
+      thoughts += 1
+      continue
+    }
+    if (row.category === "exec") commands += 1
+    else if (row.category === "edit" || row.category === "write") edits += 1
+    else if (row.category === "read") reads += 1
+    else if (row.category === "search" || row.category === "glob") searches += 1
+    else if (row.category === "web") fetches += 1
+    if (item.interrupted === true && !row.running) interrupted += 1
+    else if (row.failed) failed += 1
+  }
+
+  const hasWorked =
+    !opts.live &&
+    opts.workedSeconds !== undefined &&
+    opts.workedSeconds !== null &&
+    opts.workedSeconds >= 0
+
+  // Desktop `conversation.coax`: finished summary keeps "Worked for Ns" without
+  // a redundant "thought process" suffix.
+  if (hasWorked) {
+    thoughts = 0
+  }
+
+  const parts: Array<string> = []
+  if (thoughts === 1) parts.push("thought process")
+  else if (thoughts > 1) parts.push(`thought ${thoughts} times`)
+  if (commands > 0) parts.push(`ran ${plural(commands, "command", "commands")}`)
+  if (edits > 0) parts.push(`edited ${plural(edits, "file", "files")}`)
+  if (reads > 0) parts.push(`read ${plural(reads, "file", "files")}`)
+  if (searches > 0) parts.push(`searched ${plural(searches, "time", "times")}`)
+  if (fetches > 0) parts.push(`fetched ${plural(fetches, "page", "pages")}`)
+  if (failed > 0) parts.push(`${failed} failed`)
+  if (interrupted > 0) parts.push(`${interrupted} interrupted`)
+
+  if (hasWorked) {
+    const prefix = `Worked for ${formatElapsedSeconds(opts.workedSeconds!)}`
+    return parts.length > 0 ? `${prefix} · ${parts.join(" · ")}` : prefix
+  }
+
+  if (parts.length === 0) return "Worked"
+  const joined = parts.join(" · ")
+  return joined[0]!.toUpperCase() + joined.slice(1)
+}
+
+const estimateProseLines = (text: string): number => {
+  const normalized = text.replace(/\r\n/g, "\n").trim()
+  if (normalized.length === 0) return 0
+  const rawLines = normalized.split("\n")
+  let lines = 0
+  for (const raw of rawLines) {
+    const trimmed = raw.trim()
+    if (trimmed.length === 0) {
+      lines += 0.5
+    } else {
+      lines += Math.max(1, Math.ceil(trimmed.length / 78))
+    }
+  }
+  return Math.max(rawLines.length, Math.round(lines))
+}
+
+const splitOutputLines = (output: string): ReadonlyArray<string> => {
+  if (output.length === 0) return []
+  const lines = output.replace(/\r\n/g, "\n").split("\n")
+  if (lines.length > 1 && lines[lines.length - 1] === "") {
+    lines.pop()
+  }
+  return lines
+}
+
+// ---- Isolated row components ----
+
+const ActivityThoughtRowProps = Schema.Struct({
+  id: Schema.String,
+  text: Schema.String,
+  said: Schema.Boolean,
+  running: Schema.Boolean,
+  hasBelow: Schema.Boolean
+})
+
+const ActivityThoughtRowModel = Schema.Struct({
+  expanded: Schema.Boolean
+})
+
+const ActivityThoughtRowMessage = UiSchema.TaggedEnum({
+  Toggled: {}
+})
+
+/**
+ * Desktop inline thought / interim agent message row inside the activity tree:
+ * - Renders Markdown prose directly inline beside its brain / chat glyph on the tree branch.
+ * - Stays unclipped while actively streaming (`running: true`).
+ * - Once settled, folds past 6 lines with a smooth bottom fade and a quiet
+ *   "Show all N lines" / "Show fewer lines" pill toggle.
+ */
+const ActivityThoughtRow = Html.component({
+  name: "ActivityThoughtRow",
+  props: ActivityThoughtRowProps,
+  model: ActivityThoughtRowModel,
+  message: ActivityThoughtRowMessage
+}).make({
+  init: () => ({ expanded: false }),
+  update: {
+    Toggled: ($) => $.evolve({ expanded: !$.model.expanded })
+  },
+  view: (h, model) => {
+    const props = h.props
+    const estLines = estimateProseLines(props.text)
+    const isLong = estLines > THOUGHT_FOLD_LINES
+    const folded = isLong && !props.running && !model.expanded
+
+    return h.div
+      .attrs({
+        "data-slot": "act-row",
+        "data-kind": props.said ? "said" : "thought",
+        "data-has-below": props.hasBelow ? "true" : "false",
+        "data-running": props.running ? "true" : undefined,
+        "data-testid": props.said ? `act-said-${props.id}` : `act-thought-${props.id}`
+      })
+      .children(
+        h.span
+          .attrs({
+            "data-slot": "act-glyph",
+            "data-tone": props.said ? "primary" : "muted",
+            "aria-hidden": "true"
+          })
+          .children(
+            Icon(h, {
+              name: props.said ? "message-square" : "brain",
+              size: 14
+            })
+          ),
+        h.div.attrs({ "data-slot": "act-thought-body" }).children(
+          h.div
+            .attrs({
+              "data-slot": "act-thought-prose",
+              "data-folded": folded ? "true" : undefined,
+              "data-said": props.said ? "true" : undefined
+            })
+            .children(
+              MarkdownView(h, {
+                content: props.text,
+                className: props.said ? "oa-act-said-prose" : "oa-act-thought-prose"
+              })
+            ),
+          isLong && !props.running
+            ? h.button
+              .attrs({
+                type: "button",
+                "data-slot": "act-fold-btn",
+                "aria-expanded": String(model.expanded),
+                "data-testid": `act-thought-fold-${props.id}`
+              })
+              .on("click", ActivityThoughtRowMessage.Toggled())
+              .children(model.expanded ? "Show fewer lines" : `Show all ${estLines} lines`)
+            : null
+        )
+      )
+  }
+})
+
+const ActivityToolRowProps = Schema.Struct({
+  item: ActivityItem,
+  hasBelow: Schema.Boolean,
+  defaultOpen: Schema.optional(Schema.Boolean)
+})
+
+const ActivityToolRowModel = Schema.Struct({
+  open: Schema.Boolean,
+  outputExpanded: Schema.Boolean
+})
+
+const ActivityToolRowMessage = UiSchema.TaggedEnum({
+  ToggledRow: {},
+  ToggledOutput: {}
+})
+
+/**
+ * Desktop activity tool row (`app_act_row`):
+ * - Tree elbow + status/category glyph (spinner while running, danger tone on failure)
+ * - Muted verb + single-line monospace target + right-aligned diff stats (`+N −M`),
+ *   optional failure tag, and elapsed duration (`12s`).
+ * - Clicking opens an inline detail panel with full call/path, syntax-clear `DiffView`
+ *   for file edits, and 10-line-folded monospace output with "Show all N lines".
+ */
+const ActivityToolRow = Html.component({
+  name: "ActivityToolRow",
+  props: ActivityToolRowProps,
+  model: ActivityToolRowModel,
+  message: ActivityToolRowMessage
+}).make({
+  init: ($) => ({
+    open: $.props.defaultOpen ?? false,
+    outputExpanded: false
+  }),
+  update: {
+    ToggledRow: ($) => $.evolve({ open: !$.model.open }),
+    ToggledOutput: ($) => $.evolve({ outputExpanded: !$.model.outputExpanded })
+  },
+  view: (h, model) => {
+    const item = h.props.item
+    const row = classifyActivityItem(item)
+    const hasDetails =
+      row.call.length > 0 ||
+      row.diff.length > 0 ||
+      row.output.length > 0 ||
+      row.failed
+
+    const glyph = h.span
+      .attrs({
+        "data-slot": "act-glyph",
+        "data-tone": row.failed ? "danger" : "muted",
+        "aria-hidden": "true"
+      })
+      .children(
+        row.running
+          ? Icon(h, { name: "loader", size: 14, className: "oa-ai-spin" })
+          : Icon(h, { name: row.icon, size: 14 })
+      )
+
+    const diffStatsNode =
+      row.diff.length > 0 && (row.diffAdded > 0 || row.diffRemoved > 0)
+        ? h.span.attrs({ "data-slot": "act-diff-counts" }).children(
+          row.diffAdded > 0
+            ? h.span.attrs({ "data-slot": "act-diff-add" }).children(`+${row.diffAdded}`)
+            : null,
+          row.diffRemoved > 0
+            ? h.span.attrs({ "data-slot": "act-diff-del" }).children(`−${row.diffRemoved}`)
+            : null
+        )
+        : null
+
+    const metaNodes = [
+      diffStatsNode,
+      row.statusTag.length > 0
+        ? h.span
+          .attrs({
+            "data-slot": "act-meta-tag",
+            "data-tone": row.failed ? "danger" : "muted"
+          })
+          .children(row.statusTag)
+        : null,
+      row.timedLabel.length > 0
+        ? h.span.attrs({ "data-slot": "act-timed" }).children(row.timedLabel)
+        : null
+    ]
+
+    const headerInner = [
+      h.span.attrs({ "data-slot": "act-verb" }).children(row.verb),
+      row.target.length > 0
+        ? h.span
+          .attrs({
+            "data-slot": "act-target",
+            title: row.fullTarget || row.target
+          })
+          .children(row.target)
+        : null,
+      h.span.attrs({ "data-slot": "act-meta" }).children(...metaNodes)
+    ]
+
+    const headerRow = hasDetails
+      ? h.button
+        .attrs({
+          type: "button",
+          "data-slot": "act-row-trigger",
+          "aria-expanded": String(model.open),
+          "data-testid": `act-tool-trigger-${item.id}`
+        })
+        .on("click", ActivityToolRowMessage.ToggledRow())
+        .children(...headerInner)
+      : h.div
+        .attrs({ "data-slot": "act-row-line" })
+        .children(...headerInner)
+
+    const renderDetail = () => {
+      const outputLines = splitOutputLines(row.output)
+      const isLongOutput = outputLines.length > OUTPUT_FOLD_LINES
+      const shownOutput =
+        isLongOutput && !model.outputExpanded
+          ? outputLines.slice(0, OUTPUT_FOLD_LINES).join("\n")
+          : row.output
+
+      return h.div
+        .attrs({
+          "data-slot": "act-detail",
+          "data-testid": `act-tool-detail-${item.id}`
+        })
+        .children(
+          row.call.length > 0
+            ? h.div.attrs({ "data-slot": "act-detail-box" }).children(
+              h.pre.attrs({ "data-slot": "act-detail-pre" }).children(row.call)
+            )
+            : null,
+          row.diff.length > 0
+            ? DiffView(h, {
+              path: row.path || row.target,
+              additions: row.diffAdded,
+              deletions: row.diffRemoved,
+              patch: row.diff,
+              keyPrefix: `act-diff-${item.id}`,
+              testId: `act-tool-diff-${item.id}`
+            })
+            : null,
+          row.output.length > 0 || row.failed
+            ? h.div.attrs({ "data-slot": "act-output-wrap" }).children(
+              h.div
+                .attrs({
+                  "data-slot": "act-detail-box",
+                  "data-failed": row.failed ? "true" : undefined,
+                  "data-folded": isLongOutput && !model.outputExpanded ? "true" : undefined
+                })
+                .children(
+                  h.div.attrs({ "data-slot": "act-detail-copy" }).children(
+                    CopyButton(h, {
+                      key: `act-copy-${item.id}`,
+                      props: {
+                        copyValue: row.output || row.fullTarget,
+                        size: "2xs",
+                        variant: "ghost",
+                        color: "secondary",
+                        uniform: true,
+                        ariaLabel: "Copy tool output"
+                      }
+                    })
+                  ),
+                  h.pre
+                    .attrs({ "data-slot": "act-detail-pre" })
+                    .children(shownOutput.length > 0 ? shownOutput : "(no output)")
+                ),
+              isLongOutput
+                ? h.button
+                  .attrs({
+                    type: "button",
+                    "data-slot": "act-fold-btn",
+                    "aria-expanded": String(model.outputExpanded),
+                    "data-testid": `act-output-fold-${item.id}`
+                  })
+                  .on("click", ActivityToolRowMessage.ToggledOutput())
+                  .children(
+                    model.outputExpanded
+                      ? "Show fewer lines"
+                      : `Show all ${outputLines.length} lines`
+                  )
+                : null
+            )
+            : null
+        )
+    }
+
+    return h.div
+      .attrs({
+        "data-slot": "act-row",
+        "data-kind": row.category,
+        "data-has-below": h.props.hasBelow ? "true" : "false",
+        "data-running": row.running ? "true" : undefined,
+        "data-failed": row.failed ? "true" : undefined,
+        "data-testid": `act-tool-${item.id}`
+      })
+      .children(
+        glyph,
+        h.div.attrs({ "data-slot": "act-tool-body" }).children(
+          headerRow,
+          hasDetails && model.open ? renderDetail() : null
+        )
+      )
+  }
+})
+
+// ---- Unified Desktop ActivityGroup component ----
+
+export const ActivityGroupProps = Schema.Struct({
+  items: Schema.Array(ActivityItem),
+  streaming: Schema.Boolean,
+  durationMs: Schema.optional(Schema.Number),
+  defaultOpen: Schema.optional(Schema.Boolean)
+})
+export type ActivityGroupProps = typeof ActivityGroupProps.Type
+
+const ActivityGroupModel = Schema.Struct({
+  userOpen: Schema.NullOr(Schema.Boolean)
+})
+
+const ActivityGroupMessage = UiSchema.TaggedEnum({
+  Toggled: { open: Schema.Boolean }
+})
+
+/**
+ * OpenAgents Desktop-aligned unified activity group (`components/app/activity.coax`):
+ * - Single chronological tree interleaving thoughts, interim agent prose, file reads,
+ *   edits/writes (with diff counts & inline DiffView), searches, and shell commands.
+ * - Auto-opens while streaming and auto-collapses to a compact summary line
+ *   ("Worked for 42s · ran 3 commands · edited 2 files") once settled, while
+ *   honoring explicit user expand/collapse choices.
+ */
+export const ActivityGroup = Html.component({
+  name: "ActivityGroup",
+  props: ActivityGroupProps,
+  model: ActivityGroupModel,
+  message: ActivityGroupMessage
+}).make({
+  init: ($) => ({
+    userOpen: $.props.defaultOpen !== undefined ? $.props.defaultOpen : null
+  }),
+  update: {
+    Toggled: ($, { open }) => $.evolve({ userOpen: open })
+  },
+  view: (h, model) => {
+    const props = h.props
+    if (props.items.length === 0) return h.div.class("hidden")
+
+    const live = props.streaming
+    const open = model.userOpen !== null ? model.userOpen : live
+    const workedSeconds =
+      !live && props.durationMs !== undefined && props.durationMs >= 0
+        ? Math.round(props.durationMs / 1000)
+        : null
+    const summary = formatActivitySummary(props.items, { live, workedSeconds })
+
+    return KitCollapsible(h, {
+      key: "activity-group-collapsible",
+      props: { open },
+      onEmit: {
+        Toggled: ({ open: next }) => ActivityGroupMessage.Toggled({ open: next }),
+        Settled: () => undefined
+      },
+      view: (collapsible) =>
+        collapsible
+          .root(
+            h.div.attrs({
+              "data-slot": "act-group",
+              "data-live": live ? "true" : undefined,
+              "data-testid": "ai-activity-group"
+            })
+          )
+          .children(
+            collapsible
+              .trigger(
+                h.button.attrs({
+                  type: "button",
+                  "data-slot": "act-head",
+                  "data-testid": "ai-activity-summary"
+                })
+              )
+              .children(
+                live
+                  ? h.span
+                    .attrs({ "data-slot": "act-head-loader", "aria-hidden": "true" })
+                    .children(Icon(h, { name: "loader", size: 13, className: "oa-ai-spin" }))
+                  : null,
+                h.span.attrs({ "data-slot": "act-head-summary" }).children(summary),
+                h.span
+                  .attrs({ "data-slot": "act-head-chevron", "aria-hidden": "true" })
+                  .children(Icon(h, { name: "chevron-right", size: 12 }))
+              ),
+            collapsible.panel(
+              h.div
+                .attrs({
+                  "data-slot": "act-tree",
+                  "data-testid": "ai-activity-tree"
+                })
+                .children(
+                  ...props.items.map((item, idx) => {
+                    const hasBelow = idx + 1 < props.items.length
+                    if (item.kind === "thought" || item.kind === "said") {
+                      return ActivityThoughtRow(h, {
+                        key: `act-th-${item.id}`,
+                        props: {
+                          id: item.id,
+                          text: item.text ?? "",
+                          said: item.kind === "said",
+                          running: item.running === true,
+                          hasBelow
+                        }
+                      })
+                    }
+                    return ActivityToolRow(h, {
+                      key: `act-tl-${item.id}`,
+                      props: {
+                        item,
+                        hasBelow
+                      }
+                    })
+                  })
+                )
+            )
+          )
+    })
+  }
+})

@@ -1,0 +1,28 @@
+import { Route } from "@effect/ui"
+import { Schema } from "effect"
+
+export const AppRoute = Route.union({
+  Home: Route.make("/"),
+  Login: Route.make("/login"),
+  ChatIndex: Route.make("/chat"),
+  Conversation: Route.make("/chat/:id", { params: { id: Schema.String } }),
+  LegacyConversation: Route.make("/c/:id", { params: { id: Schema.String } }),
+  Projects: Route.make("/projects"),
+  ProjectWorkspace: Route.make("/projects/:id", { params: { id: Schema.String } }),
+  PullRequests: Route.make("/pull-requests"),
+  Issues: Route.make("/issues"),
+  Teams: Route.make("/teams"),
+  Environments: Route.make("/environments"),
+  Settings: Route.make("/settings"),
+  SettingsAccounts: Route.make("/settings/accounts"),
+  SettingsNotifications: Route.make("/settings/notifications"),
+  SettingsVoice: Route.make("/settings/voice"),
+  SettingsUsage: Route.make("/settings/usage"),
+  SettingsKeybindings: Route.make("/settings/keybindings"),
+  SettingsDiagnostics: Route.make("/settings/diagnostics"),
+  Ui: Route.make("/ui"),
+  UiSidebar: Route.make("/ui/sidebar"),
+  UiT3: Route.make("/ui/t3"),
+  NotFound: Route.make("/*")
+})
+export type AppRoute = typeof AppRoute.Type

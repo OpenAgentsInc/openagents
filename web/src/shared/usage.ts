@@ -1,0 +1,210 @@
+import { Schema } from "effect"
+import type { ChatMessage } from "./wire.ts"
+
+/**
+ * Shared Usage & Multi-Provider Quota Accounting schema for OpenAgents v1.0.
+ *
+ * Strictly USD credits & USD spend only — no Bitcoin, Lightning, or satoshi units
+ * appear anywhere in OpenAgents v1.0 UI.
+ */
+
+export const QuotaTone = Schema.Literals(["normal", "warn", "critical"])
+export type QuotaTone = typeof QuotaTone.Type
+
+export const ProviderQuotaStatus = Schema.Literals([
+  "observed",
+  "stale",
+  "unavailable",
+  "signed_out"
+])
+export type ProviderQuotaStatus = typeof ProviderQuotaStatus.Type
+
+export const ProviderQuotaWindow = Schema.Struct({
+  label: Schema.String,
+  usedPct: Schema.Number,
+  resetAtSec: Schema.Number
+})
+export type ProviderQuotaWindow = typeof ProviderQuotaWindow.Type
+
+export const ProviderQuotaSnapshot = Schema.Struct({
+  id: Schema.String,
+  provider: Schema.String,
+  profile: Schema.String,
+  plan: Schema.String,
+  status: ProviderQuotaStatus,
+  limited: Schema.Boolean,
+  limitResetSec: Schema.Number,
+  windows: Schema.Array(ProviderQuotaWindow),
+  note: Schema.String
+})
+export type ProviderQuotaSnapshot = typeof ProviderQuotaSnapshot.Type
+
+export const UsageSummary = Schema.Struct({
+  updatedAtMs: Schema.Number,
+  source: Schema.Literals(["cloud", "desktop"]),
+  todayTokens: Schema.Number,
+  todayInputTokens: Schema.Number,
+  todayOutputTokens: Schema.Number,
+  todayCachedTokens: Schema.Number,
+  todayUsdMicros: Schema.Number,
+  monthUsdMicros: Schema.Number,
+  usdCreditsMicros: Schema.Number,
+  activeRuns: Schema.Number,
+  activeSessionContextPct: Schema.Number,
+  providers: Schema.Array(ProviderQuotaSnapshot)
+})
+export type UsageSummary = typeof UsageSummary.Type
+
+export const emptyUsageSummary = (
+  source: "cloud" | "desktop" = "cloud"
+): UsageSummary => ({
+  updatedAtMs: 0,
+  source,
+  todayTokens: 0,
+  todayInputTokens: 0,
+  todayOutputTokens: 0,
+  todayCachedTokens: 0,
+  todayUsdMicros: 0,
+  monthUsdMicros: 0,
+  usdCreditsMicros: 0,
+  activeRuns: 0,
+  activeSessionContextPct: 0,
+  providers: []
+})
+
+export const normalizeUsageSummary = (
+  raw: unknown,
+  fallbackSource: "cloud" | "desktop" = "cloud"
+): UsageSummary => {
+  const base = emptyUsageSummary(fallbackSource)
+  if (typeof raw !== "object" || raw === null) return base
+  const rec = raw as Record<string, unknown>
+  const num = (key: string): number =>
+    typeof rec[key] === "number" && Number.isFinite(rec[key]) ? rec[key] : 0
+  const rawProviders = Array.isArray(rec["providers"]) ? rec["providers"] : []
+  const providers: Array<ProviderQuotaSnapshot> = []
+  for (const item of rawProviders) {
+    if (typeof item !== "object" || item === null) continue
+    const p = item as Record<string, unknown>
+    const statusRaw = p["status"]
+    const status =
+      statusRaw === "observed" ||
+      statusRaw === "stale" ||
+      statusRaw === "unavailable" ||
+      statusRaw === "signed_out"
+        ? statusRaw
+        : "unavailable"
+    const rawWins = Array.isArray(p["windows"]) ? p["windows"] : []
+    const windows = rawWins
+      .filter((w): w is Record<string, unknown> => typeof w === "object" && w !== null)
+      .map((w) => ({
+        label: typeof w["label"] === "string" ? w["label"] : "quota",
+        usedPct: typeof w["usedPct"] === "number" && Number.isFinite(w["usedPct"]) ? w["usedPct"] : 0,
+        resetAtSec: typeof w["resetAtSec"] === "number" && Number.isFinite(w["resetAtSec"]) ? w["resetAtSec"] : 0
+      }))
+    providers.push({
+      id: typeof p["id"] === "string" ? p["id"] : `prov-${providers.length}`,
+      provider: typeof p["provider"] === "string" ? p["provider"] : "Provider",
+      profile: typeof p["profile"] === "string" ? p["profile"] : "Default",
+      plan: typeof p["plan"] === "string" ? p["plan"] : "",
+      status,
+      limited: p["limited"] === true,
+      limitResetSec: typeof p["limitResetSec"] === "number" ? p["limitResetSec"] : 0,
+      windows,
+      note: typeof p["note"] === "string" ? p["note"] : ""
+    })
+  }
+  return {
+    updatedAtMs: num("updatedAtMs"),
+    source: rec["source"] === "desktop" ? "desktop" : rec["source"] === "cloud" ? "cloud" : fallbackSource,
+    todayTokens: num("todayTokens"),
+    todayInputTokens: num("todayInputTokens"),
+    todayOutputTokens: num("todayOutputTokens"),
+    todayCachedTokens: num("todayCachedTokens"),
+    todayUsdMicros: num("todayUsdMicros"),
+    monthUsdMicros: num("monthUsdMicros"),
+    usdCreditsMicros: num("usdCreditsMicros"),
+    activeRuns: num("activeRuns"),
+    activeSessionContextPct: num("activeSessionContextPct"),
+    providers
+  }
+}
+
+export const quotaToneForPct = (usedPct: number): QuotaTone => {
+  if (!Number.isFinite(usedPct)) return "normal"
+  if (usedPct >= 90) return "critical"
+  if (usedPct >= 75) return "warn"
+  return "normal"
+}
+
+export const formatCompactTokens = (count: number): string => {
+  const safe = Number.isFinite(count) && count > 0 ? Math.round(count) : 0
+  if (safe >= 1_000_000) {
+    return `${(safe / 1_000_000).toFixed(1)}M`
+  }
+  if (safe >= 10_000) {
+    return `${Math.round(safe / 1_000)}k`
+  }
+  if (safe >= 1_000) {
+    return `${(safe / 1_000).toFixed(1)}k`
+  }
+  return String(safe)
+}
+
+export const formatUsdSpend = (micros: number): string => {
+  const safe = Number.isFinite(micros) && micros > 0 ? micros : 0
+  const dollars = safe / 1_000_000
+  if (dollars > 0 && dollars < 0.01) {
+    return `$${dollars.toFixed(4)}`
+  }
+  return `$${dollars.toFixed(2)}`
+}
+
+export const formatResetCountdown = (
+  resetAtSec: number,
+  nowMs = Date.now()
+): string => {
+  if (!Number.isFinite(resetAtSec) || resetAtSec <= 0) return ""
+  const diffSec = Math.floor(resetAtSec - nowMs / 1000)
+  if (diffSec <= 0) return "resetting"
+  const days = Math.floor(diffSec / 86400)
+  const hours = Math.floor((diffSec % 86400) / 3600)
+  const mins = Math.max(1, Math.floor((diffSec % 3600) / 60))
+  if (days > 0) return `${days}d ${hours}h`
+  if (hours > 0) return `${hours}h ${mins}m`
+  return `${mins}m`
+}
+
+const modelContextWindowTokens = (model: string): number => {
+  const lower = model.trim().toLowerCase()
+  if (lower.includes("gemini")) return 1_000_000
+  if (lower.includes("claude")) return 200_000
+  if (lower.includes("local") || lower.includes("inkling") || lower === "") return 32_768
+  return 200_000
+}
+
+/**
+ * Estimates active session context fill percentage (0..100) from rendered turns
+ * and tool outputs when explicit prompt-token telemetry isn't emitted yet.
+ */
+export const estimateSessionContextPct = (
+  messages: ReadonlyArray<ChatMessage>,
+  model: string
+): number => {
+  if (messages.length === 0) return 0
+  let totalChars = 0
+  let outputTokens = 0
+  for (const m of messages) {
+    totalChars += m.text.length + m.thinking.length
+    if (m.stats && m.stats.outputTokens > 0) {
+      outputTokens += m.stats.outputTokens
+    }
+    for (const t of m.tools) {
+      totalChars += t.command.length + t.path.length + t.output.length
+    }
+  }
+  const approxTokens = Math.max(outputTokens, Math.ceil(totalChars / 4))
+  const limit = modelContextWindowTokens(model)
+  if (approxTokens <= 0) return 0
+  return Math.min(100, Math.max(1, Math.round((approxTokens / limit) * 100)))
+}

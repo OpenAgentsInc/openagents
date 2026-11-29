@@ -1,0 +1,20 @@
+import registeredFunctions from "../confect/_generated/registeredFunctions/teams";
+
+export const acceptInvitation = registeredFunctions.acceptInvitation;
+export const acceptInvitationInternal = registeredFunctions.acceptInvitationInternal;
+export const create = registeredFunctions.create;
+export const createInternal = registeredFunctions.createInternal;
+export const get = registeredFunctions.get;
+export const getInternal = registeredFunctions.getInternal;
+export const inviteMember = registeredFunctions.inviteMember;
+export const inviteMemberInternal = registeredFunctions.inviteMemberInternal;
+export const list = registeredFunctions.list;
+export const listInternal = registeredFunctions.listInternal;
+export const removeMember = registeredFunctions.removeMember;
+export const removeMemberInternal = registeredFunctions.removeMemberInternal;
+export const revokeInvitation = registeredFunctions.revokeInvitation;
+export const revokeInvitationInternal = registeredFunctions.revokeInvitationInternal;
+export const update = registeredFunctions.update;
+export const updateInternal = registeredFunctions.updateInternal;
+export const updateMemberRole = registeredFunctions.updateMemberRole;
+export const updateMemberRoleInternal = registeredFunctions.updateMemberRoleInternal;

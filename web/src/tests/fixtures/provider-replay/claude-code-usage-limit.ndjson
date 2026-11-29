@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","session_id":"sess_claude_ul_1"}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","resetsAt":1794510000}}
+{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}}
+{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Preparing refactor plan..."}}}
+{"type":"assistant","message":{"error":"rate_limit","content":[]}}
+{"type":"result","subtype":"error_during_execution","is_error":true,"api_error_status":429,"result":"Rate limit exceeded for 5-hour session window"}

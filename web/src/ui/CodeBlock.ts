@@ -1,0 +1,56 @@
+import type { Html } from "@effect/ui/html"
+import { CopyButton } from "./Button.ts"
+
+export interface CodeBlockOptions {
+  readonly code: string
+  readonly language?: string | undefined
+  readonly keyPrefix?: string | undefined
+  readonly showCopyButton?: boolean | undefined
+  readonly className?: string | undefined
+  readonly testId?: string | undefined
+}
+
+export const CodeBlock = <Msg>(h: Html.H<Msg>, options: CodeBlockOptions) => {
+  const showCopy = options.showCopyButton !== false
+  const hasHeader = Boolean(options.language)
+  const copyKey = options.keyPrefix ? `${options.keyPrefix}-copy` : "codeblock-copy"
+
+  return h.div
+    .class(options.className ? `oa-codeblock ${options.className}` : "oa-codeblock")
+    .attrs({ "data-testid": options.testId })
+    .children(
+      hasHeader
+        ? h.div.class("oa-codeblock-header").children(
+          h.span(options.language ?? ""),
+          showCopy
+            ? CopyButton(h, {
+              key: copyKey,
+              props: {
+                copyValue: options.code,
+                size: "2xs",
+                variant: "ghost",
+                color: "secondary",
+                uniform: true,
+                ariaLabel: "Copy code"
+              }
+            })
+            : null
+        )
+        : showCopy
+          ? h.div.class("oa-codeblock-copy-floating").children(
+            CopyButton(h, {
+              key: copyKey,
+              props: {
+                copyValue: options.code,
+                size: "2xs",
+                variant: "ghost",
+                color: "secondary",
+                uniform: true,
+                ariaLabel: "Copy code"
+              }
+            })
+          )
+          : null,
+      h.pre.class("oa-codeblock-pre").children(h.code(options.code))
+    )
+}

@@ -1,0 +1,21 @@
+import { ConvexFunctionDefinitions, RegisteredConvexFunction, type RegisteredFunctions } from "@confect/server";
+import databaseSchema from "../schema";
+import groupLayer from "../../accounts.impl";
+
+const forward = <Ctx, Args, Returns>(handler: (ctx: Ctx, args: Args) => Promise<Returns>) => (ctx: Ctx, args: Args) => handler(ctx, args);
+
+const definitions = ConvexFunctionDefinitions.buildForGroup<typeof import("../../accounts.spec")["default"]>(databaseSchema, groupLayer);
+
+export default {
+["me"]: RegisteredConvexFunction.register({ ...definitions["me"], handler: forward(definitions["me"].handler) }),
+["upsertProfile"]: RegisteredConvexFunction.register({ ...definitions["upsertProfile"], handler: forward(definitions["upsertProfile"].handler) }),
+["registerDevice"]: RegisteredConvexFunction.register({ ...definitions["registerDevice"], handler: forward(definitions["registerDevice"].handler) }),
+["listDevices"]: RegisteredConvexFunction.register({ ...definitions["listDevices"], handler: forward(definitions["listDevices"].handler) }),
+["revokeSession"]: RegisteredConvexFunction.register({ ...definitions["revokeSession"], handler: forward(definitions["revokeSession"].handler) }),
+["getBalance"]: RegisteredConvexFunction.register({ ...definitions["getBalance"], handler: forward(definitions["getBalance"].handler) }),
+["getReferralStats"]: RegisteredConvexFunction.register({ ...definitions["getReferralStats"], handler: forward(definitions["getReferralStats"].handler) }),
+["checkSessionRevoked"]: RegisteredConvexFunction.register({ ...definitions["checkSessionRevoked"], handler: forward(definitions["checkSessionRevoked"].handler) }),
+["revokeSessionInternal"]: RegisteredConvexFunction.register({ ...definitions["revokeSessionInternal"], handler: forward(definitions["revokeSessionInternal"].handler) }),
+["upsertBalanceInternal"]: RegisteredConvexFunction.register({ ...definitions["upsertBalanceInternal"], handler: forward(definitions["upsertBalanceInternal"].handler) }),
+["upsertReferralStatsInternal"]: RegisteredConvexFunction.register({ ...definitions["upsertReferralStatsInternal"], handler: forward(definitions["upsertReferralStatsInternal"].handler) }),
+} as RegisteredFunctions.RegisteredFunctionsForGroupSpec<typeof import("../../accounts.spec")["default"]>;

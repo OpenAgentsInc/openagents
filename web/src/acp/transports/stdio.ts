@@ -1,0 +1,398 @@
+/**
+ * `AcpStdioTransport`: Newline-delimited JSON-RPC 2.0 over child process stdin/stdout.
+ *
+ * Implements:
+ *   - Strict UTF-8 chunked line framing with configurable `maxLineBytes` guard
+ *   - Blank-line skipping & batch rejection hygiene
+ *   - Bounded stderr ring capture included in unexpected-exit diagnostics
+ *   - Graceful shutdown (`stdin.end()` -> `SIGTERM` -> `SIGKILL` escalation)
+ */
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
+
+import * as Cause from "effect/Cause"
+import * as Effect from "effect/Effect"
+import * as Queue from "effect/Queue"
+import type * as Scope from "effect/Scope"
+import * as Stream from "effect/Stream"
+
+import { AcpTransportError } from "../errors.ts"
+import {
+  makeBatchRejectedErrorResponse,
+  parseJsonRpcText,
+  type AcpTransport,
+  type JsonRpcMessage
+} from "../rpc.ts"
+
+export const DEFAULT_MAX_LINE_BYTES = 16 * 1024 * 1024 // 16 MiB
+export const DEFAULT_MAX_STDERR_BYTES = 64 * 1024 // 64 KiB
+export const DEFAULT_GRACEFUL_SHUTDOWN_MS = 500
+
+export interface AcpStdioTransportOptions {
+  readonly command: string
+  readonly args?: ReadonlyArray<string> | undefined
+  readonly cwd?: string | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly maxLineBytes?: number | undefined
+  readonly maxStderrBytes?: number | undefined
+  readonly gracefulShutdownMs?: number | undefined
+  readonly onStderr?: ((chunk: string) => void) | undefined
+}
+
+export interface AcpStdioTransport extends AcpTransport {
+  readonly kind: "stdio"
+  readonly pid: number | undefined
+  readonly getStderr: () => string
+}
+
+const createStderrRing = (maxBytes: number) => {
+  let chunks: Array<Buffer> = []
+  let totalBytes = 0
+
+  return {
+    push: (chunk: Buffer): void => {
+      if (maxBytes <= 0 || chunk.byteLength === 0) return
+      if (chunk.byteLength >= maxBytes) {
+        chunks = [chunk.subarray(chunk.byteLength - maxBytes)]
+        totalBytes = maxBytes
+        return
+      }
+      chunks.push(chunk)
+      totalBytes += chunk.byteLength
+      while (totalBytes > maxBytes && chunks.length > 0) {
+        const overflow = totalBytes - maxBytes
+        const head = chunks[0]!
+        if (head.byteLength <= overflow) {
+          chunks.shift()
+          totalBytes -= head.byteLength
+        } else {
+          chunks[0] = head.subarray(overflow)
+          totalBytes -= overflow
+        }
+      }
+    },
+    read: (): string => (chunks.length === 0 ? "" : Buffer.concat(chunks).toString("utf8"))
+  }
+}
+
+const terminateChildGracefully = (
+  child: ChildProcessWithoutNullStreams,
+  gracefulShutdownMs: number
+): Promise<void> =>
+  new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve()
+      return
+    }
+    let settled = false
+    let killTimer: ReturnType<typeof setTimeout> | null = null
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null
+
+    const finish = () => {
+      if (settled) return
+      settled = true
+      if (killTimer) clearTimeout(killTimer)
+      if (fallbackTimer) clearTimeout(fallbackTimer)
+      child.removeListener("close", finish)
+      child.removeListener("exit", onExit)
+      resolve()
+    }
+
+    const onExit = () => {
+      if (killTimer) {
+        clearTimeout(killTimer)
+        killTimer = null
+      }
+      if (!fallbackTimer) {
+        fallbackTimer = setTimeout(finish, 150)
+        if (typeof fallbackTimer.unref === "function") fallbackTimer.unref()
+      }
+    }
+
+    child.once("close", finish)
+    child.once("exit", onExit)
+
+    try {
+      child.stdin.end()
+    } catch {
+      // ignore
+    }
+    try {
+      child.kill("SIGTERM")
+    } catch {
+      // ignore
+    }
+
+    killTimer = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) {
+        try {
+          child.kill("SIGKILL")
+        } catch {
+          // ignore
+        }
+      }
+      if (!fallbackTimer) {
+        fallbackTimer = setTimeout(finish, 250)
+        if (typeof fallbackTimer.unref === "function") fallbackTimer.unref()
+      }
+    }, Math.max(20, gracefulShutdownMs))
+    if (typeof killTimer.unref === "function") killTimer.unref()
+  })
+
+export const makeAcpStdioTransport = (
+  options: AcpStdioTransportOptions
+): Effect.Effect<AcpStdioTransport, AcpTransportError, Scope.Scope> =>
+  Effect.gen(function* () {
+    const maxLineBytes = options.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES
+    const maxStderrBytes = options.maxStderrBytes ?? DEFAULT_MAX_STDERR_BYTES
+    const gracefulShutdownMs = options.gracefulShutdownMs ?? DEFAULT_GRACEFUL_SHUTDOWN_MS
+    const stderrRing = createStderrRing(maxStderrBytes)
+    const incomingQueue = yield* Queue.unbounded<JsonRpcMessage, AcpTransportError | Cause.Done>()
+
+    const child = yield* Effect.try({
+      try: () =>
+        spawn(options.command, [...(options.args ?? [])], {
+          cwd: options.cwd,
+          env: options.env ? { ...process.env, ...options.env } : process.env,
+          stdio: ["pipe", "pipe", "pipe"]
+        }),
+      catch: (cause) =>
+        new AcpTransportError({
+          transport: "stdio",
+          operation: "spawn",
+          detail: `Failed to spawn ACP command '${options.command}'`,
+          cause
+        })
+    })
+
+    let closed = false
+    let queueTerminated = false
+    let lineBuffer: Buffer = Buffer.alloc(0)
+
+    const failQueue = (error: AcpTransportError): void => {
+      if (queueTerminated) return
+      queueTerminated = true
+      Queue.failCauseUnsafe(incomingQueue, Cause.fail(error))
+    }
+
+    const endQueue = (): void => {
+      if (queueTerminated) return
+      queueTerminated = true
+      Queue.endUnsafe(incomingQueue)
+    }
+
+    const processLineBytes = (rawBytes: Buffer): void => {
+      if (rawBytes.byteLength > maxLineBytes) {
+        failQueue(
+          new AcpTransportError({
+            transport: "stdio",
+            operation: "read",
+            detail: `Incoming ACP stdio line exceeded MAX_LINE_BYTES (${rawBytes.byteLength} > ${maxLineBytes})`,
+            stderr: stderrRing.read()
+          })
+        )
+        void terminateChildGracefully(child, gracefulShutdownMs)
+        return
+      }
+
+      const line = rawBytes.toString("utf8").replace(/\r$/, "")
+      if (line.trim().length === 0) return
+
+      const parsed = parseJsonRpcText(line)
+      if (parsed.kind === "message") {
+        Queue.offerUnsafe(incomingQueue, parsed.message)
+        return
+      }
+
+      if (parsed.kind === "batch") {
+        // ACP forbids JSON-RPC batches: emit a single -32600 error with id: null if writable,
+        // and fail stream since an agent sending batches violates ACP-TRANSPORT-001.
+        if (!closed && !child.stdin.destroyed && child.stdin.writable) {
+          try {
+            child.stdin.write(`${JSON.stringify(makeBatchRejectedErrorResponse())}\n`)
+          } catch {
+            // ignore
+          }
+        }
+        failQueue(
+          new AcpTransportError({
+            transport: "stdio",
+            operation: "read",
+            detail: "Received disallowed JSON-RPC batch array on ACP stdio stream",
+            stderr: stderrRing.read()
+          })
+        )
+        return
+      }
+
+      failQueue(
+        new AcpTransportError({
+          transport: "stdio",
+          operation: "read",
+          detail: `Malformed JSON-RPC frame on ACP stdio stream: ${parsed.reason}`,
+          stderr: stderrRing.read(),
+          cause: parsed.kind === "parse_error" ? parsed.cause : undefined
+        })
+      )
+    }
+
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderrRing.push(chunk)
+      if (options.onStderr) {
+        try {
+          options.onStderr(chunk.toString("utf8"))
+        } catch {
+          // ignore
+        }
+      }
+    })
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (queueTerminated) return
+      let offset = 0
+      while (offset < chunk.byteLength) {
+        const nlIdx = chunk.indexOf(0x0a, offset)
+        if (nlIdx === -1) {
+          const tail = chunk.subarray(offset)
+          if (lineBuffer.byteLength + tail.byteLength > maxLineBytes) {
+            failQueue(
+              new AcpTransportError({
+                transport: "stdio",
+                operation: "read",
+                detail: `Incoming ACP stdio line exceeded MAX_LINE_BYTES (${lineBuffer.byteLength + tail.byteLength} > ${maxLineBytes})`,
+                stderr: stderrRing.read()
+              })
+            )
+            lineBuffer = Buffer.alloc(0)
+            void terminateChildGracefully(child, gracefulShutdownMs)
+            return
+          }
+          lineBuffer = lineBuffer.byteLength === 0 ? Buffer.from(tail) : Buffer.concat([lineBuffer, tail])
+          return
+        }
+
+        const segment = chunk.subarray(offset, nlIdx)
+        const fullLine =
+          lineBuffer.byteLength === 0 ? segment : Buffer.concat([lineBuffer, segment])
+        lineBuffer = Buffer.alloc(0)
+        processLineBytes(fullLine)
+        if (queueTerminated) return
+        offset = nlIdx + 1
+      }
+    })
+
+    child.stdout.on("end", () => {
+      if (!queueTerminated && lineBuffer.byteLength > 0) {
+        const remaining = lineBuffer
+        lineBuffer = Buffer.alloc(0)
+        processLineBytes(remaining)
+      }
+    })
+
+    child.on("error", (err) => {
+      failQueue(
+        new AcpTransportError({
+          transport: "stdio",
+          operation: "process",
+          detail: `ACP child process error: ${err.message}`,
+          stderr: stderrRing.read(),
+          cause: err
+        })
+      )
+    })
+
+    child.on("close", (code, signal) => {
+      if (closed) {
+        endQueue()
+        return
+      }
+      if (code === 0 && signal === null) {
+        endQueue()
+        return
+      }
+      failQueue(
+        new AcpTransportError({
+          transport: "stdio",
+          operation: "exit",
+          detail: "ACP child process exited unexpectedly",
+          exitCode: code,
+          signal,
+          stderr: stderrRing.read()
+        })
+      )
+    })
+
+    const close: Effect.Effect<void> = Effect.suspend(() => {
+      if (closed) return Effect.void
+      closed = true
+      return Effect.promise(() => terminateChildGracefully(child, gracefulShutdownMs)).pipe(
+        Effect.ensuring(Effect.sync(() => endQueue()))
+      )
+    })
+
+    yield* Effect.addFinalizer(() => close)
+
+    const send = (message: JsonRpcMessage): Effect.Effect<void, AcpTransportError> =>
+      Effect.suspend(() => {
+        if (closed || child.stdin.destroyed || !child.stdin.writable) {
+          return Effect.fail(
+            new AcpTransportError({
+              transport: "stdio",
+              operation: "send",
+              detail: "Cannot write to closed ACP child stdin",
+              stderr: stderrRing.read()
+            })
+          )
+        }
+        let encoded: string
+        try {
+          encoded = JSON.stringify(message)
+        } catch (cause) {
+          return Effect.fail(
+            new AcpTransportError({
+              transport: "stdio",
+              operation: "encode",
+              detail: "Failed to serialize JSON-RPC message",
+              cause
+            })
+          )
+        }
+        const byteLen = Buffer.byteLength(encoded, "utf8") + 1
+        if (byteLen > maxLineBytes) {
+          return Effect.fail(
+            new AcpTransportError({
+              transport: "stdio",
+              operation: "send",
+              detail: `Outgoing ACP stdio message exceeded MAX_LINE_BYTES (${byteLen} > ${maxLineBytes})`
+            })
+          )
+        }
+        return Effect.callback<void, AcpTransportError>((resume) => {
+          child.stdin.write(`${encoded}\n`, "utf8", (err) => {
+            if (err) {
+              resume(
+                Effect.fail(
+                  new AcpTransportError({
+                    transport: "stdio",
+                    operation: "send",
+                    detail: `Failed to write to ACP child stdin: ${err.message}`,
+                    stderr: stderrRing.read(),
+                    cause: err
+                  })
+                )
+              )
+            } else {
+              resume(Effect.void)
+            }
+          })
+        })
+      })
+
+    return {
+      kind: "stdio",
+      pid: child.pid,
+      send,
+      incoming: Stream.fromQueue(incomingQueue),
+      close,
+      getStderr: () => stderrRing.read()
+    }
+  })

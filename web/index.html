@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <title>OpenAgents</title>
+    <meta
+      name="description"
+      content="One agent workspace for web, mobile & desktop. Launching Monday, November 30 at 1:00 PM CT."
+    />
+    <meta name="theme-color" content="#000000" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="canonical" href="https://openagents.com/" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="alternate" type="text/markdown" href="/index.md" />
+    <link rel="alternate" type="text/plain" href="/llms.txt" />
+    <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
+    <link rel="ard" href="/.well-known/ard.json" />
+    <link rel="ai-catalog" href="/.well-known/ai-catalog.json" />
+    <link rel="api-catalog" href="/.well-known/api-catalog" />
+    <link rel="service-desc" type="application/vnd.oai.openapi+json" href="/openapi.json" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="OpenAgents" />
+    <meta property="og:title" content="OpenAgents" />
+    <meta
+      property="og:description"
+      content="One agent workspace for web, mobile & desktop. Launching Monday, November 30 at 1:00 PM CT."
+    />
+    <meta property="og:url" content="https://openagents.com/" />
+    <meta property="og:image" content="https://openagents.com/og/home.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="OpenAgents" />
+    <meta
+      name="twitter:description"
+      content="One agent workspace for web, mobile & desktop. Launching Monday, November 30 at 1:00 PM CT."
+    />
+    <meta name="twitter:image" content="https://openagents.com/og/home.jpg" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://openagents.com/#organization",
+            "name": "OpenAgents, Inc.",
+            "alternateName": "OpenAgents",
+            "url": "https://openagents.com/",
+            "logo": "https://openagents.com/favicon.svg",
+            "email": "support@openagents.com",
+            "sameAs": [
+              "https://github.com/OpenAgentsInc",
+              "https://github.com/OpenAgentsInc/openagents",
+              "https://github.com/OpenAgentsInc/openagents.com",
+              "https://www.npmjs.com/org/openagentsinc",
+              "https://x.com/openagents"
+            ],
+            "contactPoint": {
+              "@type": "ContactPoint",
+              "contactType": "customer support",
+              "email": "support@openagents.com",
+              "url": "https://openagents.com/contact",
+              "availableLanguage": ["English"]
+            },
+            "address": {
+              "@type": "PostalAddress",
+              "addressLocality": "Austin",
+              "addressRegion": "TX",
+              "addressCountry": "US"
+            }
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://openagents.com/#website",
+            "name": "OpenAgents",
+            "url": "https://openagents.com/",
+            "publisher": {
+              "@id": "https://openagents.com/#organization"
+            }
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://openagents.com/#software",
+            "name": "OpenAgents",
+            "applicationCategory": "DeveloperApplication",
+            "operatingSystem": "Web, macOS, Linux, iOS",
+            "softwareVersion": "1.0.0",
+            "url": "https://openagents.com/",
+            "description": "One agent workspace for web, mobile & desktop with cloud sandboxes, multi-repo project coordination, desktop host delegation, and an MCP 2026-07-28 control plane.",
+            "publisher": {
+              "@id": "https://openagents.com/#organization"
+            },
+            "offers": [
+              {
+                "@type": "Offer",
+                "name": "Open-Source Local (BYOK)",
+                "price": "0",
+                "priceCurrency": "USD",
+                "url": "https://openagents.com/pricing",
+                "availability": "https://schema.org/InStock"
+              },
+              {
+                "@type": "Offer",
+                "name": "Cloud Workspace (Pay-as-you-go USD Credits)",
+                "price": "0",
+                "priceCurrency": "USD",
+                "url": "https://openagents.com/pricing",
+                "availability": "https://schema.org/PreOrder"
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body class="bg-surface text-primary antialiased">
+    <div id="app"><!--app-html--></div>
+    <script type="module" src="/src/client/entry.client.ts"></script>
+  </body>
+</html>

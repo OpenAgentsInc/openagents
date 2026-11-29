@@ -1,0 +1,9 @@
+import registeredFunctions from "../confect/_generated/registeredFunctions/mcpCredentials";
+
+export const consumePendingAuthInternal = registeredFunctions.consumePendingAuthInternal;
+export const deleteConnectorCascadeInternal = registeredFunctions.deleteConnectorCascadeInternal;
+export const deleteCredentialInternal = registeredFunctions.deleteCredentialInternal;
+export const getCredentialInternal = registeredFunctions.getCredentialInternal;
+export const listProjectConnectorsAndTokensInternal = registeredFunctions.listProjectConnectorsAndTokensInternal;
+export const listTokensByResourceInternal = registeredFunctions.listTokensByResourceInternal;
+export const upsertCredentialInternal = registeredFunctions.upsertCredentialInternal;

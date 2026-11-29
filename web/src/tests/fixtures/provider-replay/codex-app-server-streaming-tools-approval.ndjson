@@ -1,0 +1,13 @@
+{"jsonrpc":"2.0","method":"turn/started","params":{"turnId":"codex_turn_1"}}
+{"jsonrpc":"2.0","method":"item/reasoning/summaryTextDelta","params":{"delta":"Reviewing transfer budget constants "}}
+{"jsonrpc":"2.0","method":"item/reasoning/summaryTextDelta","params":{"delta":"and checking TypeScript build."}}
+{"jsonrpc":"2.0","method":"item/agentMessage/delta","params":{"delta":"Running typecheck and updating the budget helper."}}
+{"jsonrpc":"2.0","method":"item/started","params":{"item":{"id":"cmd_codex_1","type":"commandExecution","command":["pnpm","check"]}}}
+{"jsonrpc":"2.0","method":"item/commandExecution/outputDelta","params":{"itemId":"cmd_codex_1","delta":"Checking root tsconfig..."}}
+{"jsonrpc":"2.0","id":101,"method":"item/commandExecution/requestApproval","params":{"command":["pnpm","check"],"reason":"Run workspace TypeScript checks"}}
+{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"id":"cmd_codex_1","type":"commandExecution","command":["pnpm","check"],"exitCode":0,"status":"completed","aggregatedOutput":"All 3 tsconfig targets passed."}}}
+{"jsonrpc":"2.0","method":"item/started","params":{"item":{"id":"fc_codex_2","type":"fileChange","changes":[{"path":"src/shared/transfer-budget.ts"}]}}}
+{"jsonrpc":"2.0","method":"item/completed","params":{"item":{"id":"fc_codex_2","type":"fileChange","status":"completed","changes":[{"path":"src/shared/transfer-budget.ts","diff":"@@ -1,2 +1,2 @@\n-maxRows: 999\n+maxRows: 200"}]}}}
+{"jsonrpc":"2.0","method":"item/agentMessage/delta","params":{"delta":"Typecheck passed and budget caps are updated."}}
+{"jsonrpc":"2.0","method":"thread/tokenUsage/updated","params":{"tokenUsage":{"total":{"inputTokens":950,"outputTokens":72,"cachedInputTokens":400,"reasoningOutputTokens":96}}}}
+{"jsonrpc":"2.0","method":"turn/completed","params":{"turn":{"status":"completed","finalMessage":"Typecheck passed and budget caps are updated."}}}

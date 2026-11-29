@@ -1,0 +1,195 @@
+import { describe, expect, it } from "vitest"
+// @ts-expect-error ESM script module outside src/
+import * as checkArchMod from "../../scripts/check-architecture.mjs"
+
+const {
+  ALLOWED_ROUTE_AUTH_SCOPES,
+  auditEffectHygiene,
+  auditRouteFile,
+  auditTestFile,
+  parseRouteAuthRegistry,
+  runArchitectureCheck
+} = checkArchMod as {
+  readonly ALLOWED_ROUTE_AUTH_SCOPES: ReadonlySet<string>
+  readonly parseRouteAuthRegistry: (
+    content: string,
+    filePath?: string
+  ) => {
+    readonly staticPolicies: Map<string, string>
+    readonly namedSpecs: Map<string, { method: string | null; path: string | null; authScope: string | null }>
+    readonly registeredModules: Set<string>
+    readonly violations: ReadonlyArray<string>
+  }
+  readonly auditRouteFile: (
+    relPath: string,
+    content: string,
+    registry: ReturnType<typeof parseRouteAuthRegistry>
+  ) => { readonly routeCount: number; readonly violations: ReadonlyArray<string> }
+  readonly auditTestFile: (relPath: string, content: string) => ReadonlyArray<string>
+  readonly auditEffectHygiene: (relPath: string, content: string) => ReadonlyArray<string>
+  readonly runArchitectureCheck: (rootDir?: string) => Promise<{
+    readonly ok: boolean
+    readonly routeFilesAudited: number
+    readonly totalRoutesAudited: number
+    readonly testFilesAudited: number
+    readonly hygieneFilesAudited: number
+    readonly violations: ReadonlyArray<string>
+  }>
+}
+
+describe("scripts/check-architecture.mjs static route-auth, Effect & anti-flake checks", () => {
+  it("exposes all 5 canonical RouteAuthScope values", () => {
+    expect([...ALLOWED_ROUTE_AUTH_SCOPES].sort()).toEqual([
+      "authenticated",
+      "internal_secret",
+      "oauth_scoped",
+      "public",
+      "team_member"
+    ])
+  })
+
+  it("fails loudly when a route in apiRoutes.ts or mcp/*Routes.ts omits an explicit static auth/scope policy", () => {
+    const registry = parseRouteAuthRegistry(`
+      export const API_ROUTE_AUTH_POLICY = {
+        "GET /api/known": "authenticated"
+      }
+      export const REGISTERED_ROUTE_MODULES = []
+    `)
+    expect(registry.violations).toEqual([])
+
+    const apiSample = `
+      import { HttpRouter } from "effect/http"
+      const routes = [
+        HttpRouter.route("GET", "/api/known", handler),
+        HttpRouter.route("POST", "/api/unprotected-regression", handler)
+      ]
+    `
+    const apiAudit = auditRouteFile("src/server/apiRoutes.ts", apiSample, registry)
+    expect(apiAudit.routeCount).toBe(2)
+    expect(apiAudit.violations.length).toBe(1)
+    expect(apiAudit.violations[0]).toContain("POST /api/unprotected-regression")
+    expect(apiAudit.violations[0]).toContain("omits explicit static authScope policy")
+
+    const mcpSample = `
+      import { HttpRouter } from "effect/http"
+      const routes = [
+        HttpRouter.route("POST", "/api/mcp/unscoped-tool", handler)
+      ]
+    `
+    const mcpAudit = auditRouteFile("src/mcp/HttpRoutes.ts", mcpSample, registry)
+    expect(mcpAudit.violations.length).toBe(1)
+    expect(mcpAudit.violations[0]).toContain("POST /api/mcp/unscoped-tool")
+  })
+
+  it("fails when modular route files under src/server/routes/ use raw HttpRouter.route or omit/corrupt authScope", () => {
+    const registry = parseRouteAuthRegistry(`
+      export const BAD_ROUTE_AUTH_SPECS = {
+        badScope: {
+          method: "GET",
+          path: "/api/bad",
+          authScope: "everyone_yolo",
+          summary: "invalid"
+        }
+      }
+    `)
+    expect(registry.violations.length).toBe(1)
+    expect(registry.violations[0]).toContain("invalid authScope")
+
+    const badModularRoute = `
+      import { HttpRouter } from "effect/http"
+      import { declareRoute } from "./routeAuth.ts"
+      const MISSING = { method: "GET", path: "/api/missing", summary: "no scope" }
+      const routes = [
+        HttpRouter.route("GET", "/api/raw", handler),
+        declareRoute(MISSING, handler),
+        declareRoute({ method: "POST", path: "/api/bad", authScope: "bogus", summary: "bad" }, handler)
+      ]
+    `
+    const modAudit = auditRouteFile("src/server/routes/sampleRoutes.ts", badModularRoute, registry)
+    expect(modAudit.violations.length).toBe(3)
+    expect(modAudit.violations[0]).toContain("raw HttpRouter.route")
+    expect(modAudit.violations[1]).toContain("omits explicit static authScope")
+    expect(modAudit.violations[2]).toContain('invalid authScope "bogus"')
+  })
+
+  it("flags unannotated polling loops and long wall-clock sleeps in src/tests/, while honoring justified annotations", () => {
+    const flakyTest = `
+      it("flaky test", async () => {
+        while (Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 25))
+        }
+        await new Promise((r) => setTimeout(r, 250))
+      })
+    `
+    const flakyViolations = auditTestFile("src/tests/Flaky.test.ts", flakyTest)
+    expect(flakyViolations.length).toBe(2)
+    expect(flakyViolations[0]).toContain("raw timer/sleep polling loop")
+    expect(flakyViolations[1]).toContain("wall-clock setTimeout sleep (250ms")
+
+    const unreasonedAnnotation = `
+      it("missing reason", async () => {
+        // arch-allow-timer:
+        await new Promise((r) => setTimeout(r, 200))
+      })
+    `
+    expect(auditTestFile("src/tests/NoReason.test.ts", unreasonedAnnotation).length).toBe(1)
+
+    const allowedWithReason = `
+      it("justified subprocess test", async () => {
+        // arch-allow-timer: live child HTTP server startup probe
+        while (Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 25))
+        }
+        // arch-allow-timer: real-clock external process flush window
+        await new Promise((r) => setTimeout(r, 150))
+      })
+    `
+    expect(auditTestFile("src/tests/Justified.test.ts", allowedWithReason)).toEqual([])
+
+    const testClockDriven = `
+      it.effect("uses TestClock", () =>
+        Effect.gen(function*() {
+          const f = yield* Effect.forkChild(Effect.sleep("500 millis"))
+          yield* TestClock.adjust("500 millis")
+          yield* Fiber.join(f)
+        })
+      )
+    `
+    expect(auditTestFile("src/tests/Deterministic.test.ts", testClockDriven)).toEqual([])
+  })
+
+  it("enforces Effect hygiene, client process.env isolation, and zero secret persistence boundaries", () => {
+    const badClient = `const token = process.env["SECRET_TOKEN"]`
+    const clientViolations = auditEffectHygiene("src/client/pages/BadPage.ts", badClient)
+    expect(clientViolations.length).toBe(1)
+    expect(clientViolations[0]).toContain("direct process.env access")
+
+    const badGen = `
+      const run = Effect.gen(function*() {
+        const res = await Effect.runPromise(Effect.succeed(1))
+        return res
+      })
+    `
+    const genViolations = auditEffectHygiene("src/server/BadService.ts", badGen)
+    expect(genViolations.length).toBe(1)
+    expect(genViolations[0]).toContain("Effect.runPromise()")
+
+    const badSecretRoute = `
+      import { SessionEventStore } from "../SessionEventStore.ts"
+      const leak = (store: any) => store.appendEvent("acct", { secret: "oops" })
+    `
+    const secretViolations = auditEffectHygiene("src/server/routes/secretRoutes.ts", badSecretRoute)
+    expect(secretViolations.length).toBe(2)
+    expect(secretViolations[0]).toContain("must NEVER import SessionEventStore")
+    expect(secretViolations[1]).toContain('must NEVER write to "appendEvent"')
+  })
+
+  it("passes full workspace architectural check across all current routes, tests, and modules", async () => {
+    const result = await runArchitectureCheck(process.cwd())
+    expect(result.violations).toEqual([])
+    expect(result.ok).toBe(true)
+    expect(result.routeFilesAudited).toBeGreaterThanOrEqual(12)
+    expect(result.totalRoutesAudited).toBeGreaterThanOrEqual(200)
+    expect(result.testFilesAudited).toBeGreaterThan(50)
+  })
+})

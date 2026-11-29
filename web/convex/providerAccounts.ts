@@ -1,0 +1,20 @@
+import registeredFunctions from "../confect/_generated/registeredFunctions/providerAccounts";
+
+export const acquireRefreshLockInternal = registeredFunctions.acquireRefreshLockInternal;
+export const cleanupExpiredPendingOAuthInternal = registeredFunctions.cleanupExpiredPendingOAuthInternal;
+export const completeRefreshInternal = registeredFunctions.completeRefreshInternal;
+export const consumePendingOAuthInternal = registeredFunctions.consumePendingOAuthInternal;
+export const deleteAccountInternal = registeredFunctions.deleteAccountInternal;
+export const disconnect = registeredFunctions.disconnect;
+export const get = registeredFunctions.get;
+export const getAccountInternal = registeredFunctions.getAccountInternal;
+export const getPendingOAuthInternal = registeredFunctions.getPendingOAuthInternal;
+export const getSecretInternal = registeredFunctions.getSecretInternal;
+export const list = registeredFunctions.list;
+export const listInternal = registeredFunctions.listInternal;
+export const releaseRefreshLockInternal = registeredFunctions.releaseRefreshLockInternal;
+export const savePendingOAuthInternal = registeredFunctions.savePendingOAuthInternal;
+export const syncLocalDiscovered = registeredFunctions.syncLocalDiscovered;
+export const updateAccountMetadataInternal = registeredFunctions.updateAccountMetadataInternal;
+export const upsertAccountWithSecretInternal = registeredFunctions.upsertAccountWithSecretInternal;
+export const upsertLocalDiscoveredInternal = registeredFunctions.upsertLocalDiscoveredInternal;
