@@ -51,6 +51,7 @@ McpImplInfo :: struct {
   title: string;
   description: string;
   website_url: string;
+  icons_json: string; // Optional raw JSON array of McpIcon objects
 }
 
 McpIcon :: struct {
@@ -132,6 +133,9 @@ McpRequestMeta :: struct {
   progress_token_int: int;
   progress_token_str: string;
   subscription_id: string;
+  traceparent: string;
+  tracestate: string;
+  baggage: string;
 }
 
 #test "log level parsing, formatting, and RFC 5424 severity filtering are exact" {
@@ -167,7 +171,8 @@ McpRequestMeta :: struct {
     version = "1.2.3",
     title = "T",
     description = "D",
-    website_url = "U"
+    website_url = "U",
+    icons_json = "[{\"src\":\"https://example.com/i.png\"}]"
   };
   jo_start(o[..], buf[..]);
   mcp_write_impl_info(o[..], info);
@@ -177,6 +182,13 @@ McpRequestMeta :: struct {
   #assert mcp_parse_impl_info(d[0], 0, parsed[..]);
   #assert parsed[0].name == "OpenAgents" && parsed[0].version == "1.2.3";
   #assert parsed[0].title == "T" && parsed[0].description == "D" && parsed[0].website_url == "U";
+  #assert parsed[0].icons_json == "[{\"src\":\"https://example.com/i.png\"}]";
+
+  // 1-char icons_json write kills count > 1 mutant.
+  ic1_info := McpImplInfo.{ name = "I", version = "1", icons_json = "0" };
+  jo_start(o[..], buf[..]);
+  mcp_write_impl_info(o[..], ic1_info);
+  #assert !o[0].bad && jo_text(o[..]) == "{\"name\":\"I\",\"version\":\"1\",\"icons\":0}";
 
   // Minimal impl info (only required name + version), re-using dirty parsed[0].
   min_info := McpImplInfo.{ name = "Min", version = "0.1" };
@@ -185,10 +197,10 @@ McpRequestMeta :: struct {
   #assert !o[0].bad && jo_text(o[..]) == "{\"name\":\"Min\",\"version\":\"0.1\"}";
   #assert jv_parse(d[..], jo_text(o[..]), nodes[..]);
   #assert mcp_parse_impl_info(d[0], 0, parsed[..]);
-  #assert parsed[0].name == "Min" && parsed[0].version == "0.1" && parsed[0].title == "";
+  #assert parsed[0].name == "Min" && parsed[0].version == "0.1" && parsed[0].title == "" && parsed[0].icons_json == "";
 
-  // Reject malformed impl info (non-object, missing name/version, non-string field).
-  bad_info := [10] string.[
+  // Reject malformed impl info (non-object, missing name/version, non-string field, non-array icons).
+  bad_info := [11] string.[
     "[]",
     "{\"version\":\"1\"}",
     "{\"name\":\"\",\"version\":\"1\"}",
@@ -198,7 +210,8 @@ McpRequestMeta :: struct {
     "{\"name\":\"x\",\"version\":1}",
     "{\"name\":\"x\",\"version\":\"1\",\"title\":5}",
     "{\"name\":\"x\",\"version\":\"1\",\"description\":5}",
-    "{\"name\":\"x\",\"version\":\"1\",\"websiteUrl\":5}"
+    "{\"name\":\"x\",\"version\":\"1\",\"websiteUrl\":5}",
+    "{\"name\":\"x\",\"version\":\"1\",\"icons\":{}}"
   ];
   for s: bad_info {
     #assert jv_parse(d[..], s, nodes[..]);
@@ -545,7 +558,7 @@ McpRequestMeta :: struct {
 #test "2026-07-28 per-request _meta parsing and writing preserves all reserved keys" {
   buf: [512] u8; o: [1] Jo; nodes: [64] JvNode; d: [1] Jv;
 
-  // Write full 2026-07-28 _meta block.
+  // Write full 2026-07-28 _meta block (including SEP-414 W3C Trace Context).
   meta_in := McpRequestMeta.{
     has_protocol_version = true,
     protocol_version = MCP_V_2026_07_28,
@@ -556,7 +569,10 @@ McpRequestMeta :: struct {
     log_level = MCP_LOG_WARNING,
     progress_token_kind = MCP_PTOK_STR,
     progress_token_str = "pt-1",
-    subscription_id = "listen-1"
+    subscription_id = "listen-1",
+    traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+    tracestate = "congo=t61rcWkgMzE",
+    baggage = "userId=alice"
   };
   jo_start(o[..], buf[..]);
   mcp_write_request_meta(o[..], meta_in);
@@ -571,6 +587,9 @@ McpRequestMeta :: struct {
   #assert m.log_level == MCP_LOG_WARNING;
   #assert m.progress_token_kind == MCP_PTOK_STR && m.progress_token_str == "pt-1";
   #assert m.subscription_id == "listen-1";
+  #assert m.traceparent == "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+  #assert m.tracestate == "congo=t61rcWkgMzE";
+  #assert m.baggage == "userId=alice";
 
   // Integer progressToken.
   meta_int := McpRequestMeta.{ progress_token_kind = MCP_PTOK_INT, progress_token_int = 42 };
@@ -586,7 +605,7 @@ McpRequestMeta :: struct {
   #assert m.ok && !m.has_protocol_version && m.log_level == MCP_LOG_NONE && m.progress_token_kind == MCP_PTOK_NONE;
 
   // Malformed _meta fields are rejected.
-  bad_meta := [11] string.[
+  bad_meta := [14] string.[
     "[]",
     "{\"io.modelcontextprotocol/protocolVersion\":123}",
     "{\"io.modelcontextprotocol/clientCapabilities\":[]}",
@@ -597,18 +616,21 @@ McpRequestMeta :: struct {
     "{\"progressToken\":1.5}",
     "{\"progressToken\":null}",
     "{\"io.modelcontextprotocol/subscriptionId\":1}",
-    "{\"io.modelcontextprotocol/subscriptionId\":\"\"}"
+    "{\"io.modelcontextprotocol/subscriptionId\":\"\"}",
+    "{\"traceparent\":1}",
+    "{\"tracestate\":true}",
+    "{\"baggage\":[]}"
   ];
   for s: bad_meta {
     #assert jv_parse(d[..], s, nodes[..]);
     #assert !mcp_parse_request_meta(d[0], 0).ok;
   }
 
-  // Log level debug (0) + 1-char subscriptionId + invalid log level omitted on write.
-  meta_dbg := McpRequestMeta.{ log_level = MCP_LOG_DEBUG, subscription_id = "s" };
+  // Log level debug (0) + 1-char subscriptionId/traceparent/tracestate/baggage + invalid log level omitted on write.
+  meta_dbg := McpRequestMeta.{ log_level = MCP_LOG_DEBUG, subscription_id = "s", traceparent = "p", tracestate = "t", baggage = "b" };
   jo_start(o[..], buf[..]);
   mcp_write_request_meta(o[..], meta_dbg);
-  #assert jo_text(o[..]) == "{\"io.modelcontextprotocol/logLevel\":\"debug\",\"io.modelcontextprotocol/subscriptionId\":\"s\"}";
+  #assert jo_text(o[..]) == "{\"io.modelcontextprotocol/logLevel\":\"debug\",\"io.modelcontextprotocol/subscriptionId\":\"s\",\"traceparent\":\"p\",\"tracestate\":\"t\",\"baggage\":\"b\"}";
   meta_bad_lvl := McpRequestMeta.{ log_level = 99 };
   jo_start(o[..], buf[..]);
   mcp_write_request_meta(o[..], meta_bad_lvl);
@@ -617,7 +639,7 @@ McpRequestMeta :: struct {
   // Empty _meta object parses cleanly with all fields absent.
   #assert jv_parse(d[..], "{}", nodes[..]);
   m = mcp_parse_request_meta(d[0], 0);
-  #assert m.ok && !m.has_protocol_version && !m.has_client_caps && !m.has_client_info && m.log_level == MCP_LOG_NONE && m.progress_token_kind == MCP_PTOK_NONE && m.subscription_id == "";
+  #assert m.ok && !m.has_protocol_version && !m.has_client_caps && !m.has_client_info && m.log_level == MCP_LOG_NONE && m.progress_token_kind == MCP_PTOK_NONE && m.subscription_id == "" && m.traceparent == "" && m.tracestate == "" && m.baggage == "";
 
   // Integer progressToken == 0 must parse as valid int (not rejected as float/bad).
   #assert jv_parse(d[..], "{\"progressToken\":0}", nodes[..]);
@@ -707,6 +729,7 @@ mcp_write_impl_info :: (o: [] Jo, info: McpImplInfo) #effects(all) {
   if info.title.count != 0 { jo_key(o, "title"); jo_str(o, info.title); }
   if info.description.count != 0 { jo_key(o, "description"); jo_str(o, info.description); }
   if info.website_url.count != 0 { jo_key(o, "websiteUrl"); jo_str(o, info.website_url); }
+  if info.icons_json.count != 0 { jo_key(o, "icons"); jo_raw(o, info.icons_json); }
   jo_end(o);
 }
 
@@ -735,6 +758,11 @@ mcp_parse_impl_info :: (d: Jv, obj: int, out: [] McpImplInfo) -> bool #effects(a
   if wn != -1 {
     if jv_kind(d, wn) != JV_STRING { return false; }
     out[0].website_url = jv_raw(d, wn);
+  }
+  icn := jv_get(d, obj, "icons");
+  if icn != -1 {
+    if jv_kind(d, icn) != JV_ARRAY { return false; }
+    out[0].icons_json = jv_raw(d, icn);
   }
   return true;
 }
@@ -1011,6 +1039,15 @@ mcp_write_request_meta :: (o: [] Jo, m: McpRequestMeta) #effects(all) {
   if m.subscription_id.count != 0 {
     jo_key(o, MCP_META_SUBSCRIPTION_ID); jo_str(o, m.subscription_id);
   }
+  if m.traceparent.count != 0 {
+    jo_key(o, "traceparent"); jo_str(o, m.traceparent);
+  }
+  if m.tracestate.count != 0 {
+    jo_key(o, "tracestate"); jo_str(o, m.tracestate);
+  }
+  if m.baggage.count != 0 {
+    jo_key(o, "baggage"); jo_str(o, m.baggage);
+  }
   jo_end(o);
 }
 
@@ -1073,6 +1110,24 @@ mcp_parse_request_meta :: (d: Jv, meta_node: int) -> McpRequestMeta #effects(all
     sid := jv_raw(d, sn);
     if sid.count == 0 { return r; }
     r.subscription_id = sid;
+  }
+
+  tp := jv_get(d, meta_node, "traceparent");
+  if tp != -1 {
+    if jv_kind(d, tp) != JV_STRING { return r; }
+    r.traceparent = jv_raw(d, tp);
+  }
+
+  ts := jv_get(d, meta_node, "tracestate");
+  if ts != -1 {
+    if jv_kind(d, ts) != JV_STRING { return r; }
+    r.tracestate = jv_raw(d, ts);
+  }
+
+  bg := jv_get(d, meta_node, "baggage");
+  if bg != -1 {
+    if jv_kind(d, bg) != JV_STRING { return r; }
+    r.baggage = jv_raw(d, bg);
   }
 
   r.ok = true;

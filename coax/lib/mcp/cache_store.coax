@@ -1,0 +1,268 @@
+// Pure #authority zero-heap SEP-2549 CacheableResult client cache store.
+// Enforces ttlMs expiration (ttlMs == 0 is never cached), public vs private
+// principal isolation, prefix invalidation (list_changed / subscriptions),
+// and deterministic oldest-entry eviction within fixed caller storage.
+#load "types.coax";
+#authority;
+
+MCP_CACHE_MAX_ENTRIES :: 16;
+MCP_CACHE_KEY_CAP :: 128;
+MCP_CACHE_PRINCIPAL_CAP :: 64;
+MCP_CACHE_VAL_CAP :: 2048;
+
+McpCacheEntry :: struct {
+  active: bool;
+  scope: int; // MCP_CACHE_PUBLIC | MCP_CACHE_PRIVATE
+  expires_at_ms: int;
+  seq: int;
+  key_len: int;
+  key_buf: [MCP_CACHE_KEY_CAP] u8;
+  principal_len: int;
+  principal_buf: [MCP_CACHE_PRINCIPAL_CAP] u8;
+  val_len: int;
+  val_buf: [MCP_CACHE_VAL_CAP] u8;
+}
+
+McpCacheStore :: struct {
+  next_seq: int = 1;
+  entries: [MCP_CACHE_MAX_ENTRIES] McpCacheEntry;
+}
+
+#test "cache_store enforces SEP-2549 TTL, public vs private isolation, invalidation, and eviction" {
+  st: [1] McpCacheStore;
+  out: [2048] u8;
+  mcp_cache_init(st[..]);
+
+  // ttlMs == 0 or !has_ttl MUST NOT cache.
+  #assert !mcp_cache_put(st[..], "tools/list", "alice", "{}", McpCacheHint.{ has_ttl = false, ttl_ms = 5000, scope = MCP_CACHE_PUBLIC }, 1000);
+  #assert !mcp_cache_put(st[..], "tools/list", "alice", "{}", McpCacheHint.{ has_ttl = true, ttl_ms = 0, scope = MCP_CACHE_PUBLIC }, 1000);
+  #assert mcp_cache_get(st[..], "tools/list", "alice", 1000, out[..]) == -1;
+
+  // Empty key or oversized key/principal/value rejected.
+  #assert !mcp_cache_put(st[..], "", "alice", "x", McpCacheHint.{ has_ttl = true, ttl_ms = 100, scope = MCP_CACHE_PRIVATE }, 1000);
+  big_k: [MCP_CACHE_KEY_CAP + 1] u8;
+  for i: 0..<big_k.count { big_k[i] = 'k'; }
+  #assert !mcp_cache_put(st[..], cast(string) big_k[..], "alice", "x", McpCacheHint.{ has_ttl = true, ttl_ms = 100, scope = MCP_CACHE_PRIVATE }, 1000);
+  big_p: [MCP_CACHE_PRINCIPAL_CAP + 1] u8;
+  for i: 0..<big_p.count { big_p[i] = 'p'; }
+  #assert !mcp_cache_put(st[..], "k", cast(string) big_p[..], "x", McpCacheHint.{ has_ttl = true, ttl_ms = 100, scope = MCP_CACHE_PRIVATE }, 1000);
+  big_v: [MCP_CACHE_VAL_CAP + 1] u8;
+  for i: 0..<big_v.count { big_v[i] = 'v'; }
+  #assert !mcp_cache_put(st[..], "k", "alice", cast(string) big_v[..], McpCacheHint.{ has_ttl = true, ttl_ms = 100, scope = MCP_CACHE_PRIVATE }, 1000);
+
+  // Exact-capacity key, principal, value and 1ms TTL succeed; next_seq increments by 1.
+  #assert mcp_cache_put(st[..], cast(string) big_k[0..<MCP_CACHE_KEY_CAP], cast(string) big_p[0..<MCP_CACHE_PRINCIPAL_CAP], cast(string) big_v[0..<MCP_CACHE_VAL_CAP], McpCacheHint.{ has_ttl = true, ttl_ms = 1, scope = MCP_CACHE_PRIVATE }, 1000);
+  #assert st[0].next_seq == 2;
+  #assert mcp_cache_get(st[..], cast(string) big_k[0..<MCP_CACHE_KEY_CAP], cast(string) big_p[0..<MCP_CACHE_PRINCIPAL_CAP], 1000, out[..]) == MCP_CACHE_VAL_CAP;
+  #assert mcp_cache_get(st[..], cast(string) big_k[0..<MCP_CACHE_KEY_CAP], cast(string) big_p[0..<MCP_CACHE_PRINCIPAL_CAP], 1000, out[0..<MCP_CACHE_VAL_CAP - 1]) == -1;
+  // Re-init cleans state.
+  mcp_cache_init(st[..]);
+  #assert st[0].next_seq == 1;
+
+  // Default scope (MCP_CACHE_NONE) safely isolates as PRIVATE per principal.
+  #assert mcp_cache_put(st[..], "tools/list", "alice", "{\"a\":1}", McpCacheHint.{ has_ttl = true, ttl_ms = 500, scope = MCP_CACHE_NONE }, 1000);
+  n := mcp_cache_get(st[..], "tools/list", "alice", 1499, out[..]);
+  #assert n == 7 && cast(string) out[0..<n] == "{\"a\":1}";
+  #assert mcp_cache_get(st[..], "tools/list", "bob", 1499, out[..]) == -1;
+
+  // Upsert slot 0 overwrites in place with new value and TTL (does not allocate slot 1).
+  #assert mcp_cache_put(st[..], "tools/list", "alice", "{\"a\":2}", McpCacheHint.{ has_ttl = true, ttl_ms = 1000, scope = MCP_CACHE_PRIVATE }, 1100);
+  #assert !st[0].entries[1].active;
+  n = mcp_cache_get(st[..], "tools/list", "alice", 2099, out[..]);
+  #assert n == 7 && cast(string) out[0..<n] == "{\"a\":2}";
+  // Exact expiry boundary (now_ms == expires_at_ms) expires and deactivates slot 0.
+  #assert mcp_cache_get(st[..], "tools/list", "alice", 2100, out[..]) == -1;
+  #assert !st[0].entries[0].active;
+
+  // PUBLIC vs PRIVATE entries with identical key & empty principal occupy distinct slots.
+  #assert mcp_cache_put(st[..], "k1", "", "pub", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PUBLIC }, 2000);
+  #assert mcp_cache_put(st[..], "k1", "", "prv", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PRIVATE }, 2000);
+  #assert st[0].entries[0].active && st[0].entries[1].active && st[0].entries[0].scope == MCP_CACHE_PUBLIC && st[0].entries[1].scope == MCP_CACHE_PRIVATE;
+
+  // Re-init for clean prefix & principal tests starting at slot 0.
+  mcp_cache_init(st[..]);
+  #assert mcp_cache_put(st[..], "resources/read:file:///a", "alice", "A", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PRIVATE }, 2000);
+  #assert mcp_cache_put(st[..], "resources/read:file:///b", "bob", "B", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PRIVATE }, 2000);
+  #assert mcp_cache_put(st[..], "prompts/list", "alice", "P", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PRIVATE }, 2000);
+  #assert mcp_cache_put(st[..], "server/discover", "alice", "{\"v\":1}", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PUBLIC }, 2000);
+
+  // PUBLIC entry is shared across principals.
+  n = mcp_cache_get(st[..], "server/discover", "bob", 3000, out[..]);
+  #assert n == 7 && cast(string) out[0..<n] == "{\"v\":1}";
+  n = mcp_cache_get(st[..], "server/discover", "", 3000, out[..]);
+  #assert n == 7 && cast(string) out[0..<n] == "{\"v\":1}";
+
+  // Prefix mismatch at byte 0 and longer prefix do not match; exact-length prefix and slot 0 match.
+  #assert mcp_cache_invalidate_prefix(st[..], "xrompts/list") == 0;
+  #assert mcp_cache_invalidate_prefix(st[..], "prompts/list/extra") == 0;
+  #assert mcp_cache_invalidate_prefix(st[..], "resources/read:") == 2;
+  #assert mcp_cache_get(st[..], "resources/read:file:///a", "alice", 2500, out[..]) == -1;
+  #assert mcp_cache_get(st[..], "resources/read:file:///b", "bob", 2500, out[..]) == -1;
+  #assert mcp_cache_invalidate_prefix(st[..], "prompts/list") == 1;
+
+  // Inserting after slot 0 freed reuses slot 0 (even when slot 3 is still active).
+  #assert mcp_cache_put(st[..], "prompts/list", "alice", "P2", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PRIVATE }, 2000);
+  #assert st[0].entries[0].active && cast(string) st[0].entries[0].val_buf[0..<st[0].entries[0].val_len] == "P2";
+
+  // clear_principal removes alice's slot-0 PRIVATE entry (keeping bob and PUBLIC), and second call returns 0.
+  #assert mcp_cache_put(st[..], "prompts/list", "bob", "Q", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PRIVATE }, 2000);
+  #assert mcp_cache_clear_principal(st[..], "alice") == 1;
+  #assert mcp_cache_clear_principal(st[..], "alice") == 0;
+  #assert mcp_cache_get(st[..], "prompts/list", "alice", 2500, out[..]) == -1;
+  #assert mcp_cache_get(st[..], "prompts/list", "bob", 2500, out[..]) == 1 && out[0] == 'Q';
+  #assert mcp_cache_get(st[..], "server/discover", "alice", 2500, out[..]) == 7;
+
+  // Put "a" (slot 0, seq 1), "b" (slot 1, seq 2), upsert "a" (slot 0, seq 3), delete "a" (slot 0 free with stale seq 3 > slot 1 seq 2).
+  // Put "c": must reuse free slot 0 (NOT evict slot 1 whose seq 2 < 3)!
+  // Then upsert "b" (slot 1): must update slot 1 in place (slot 2 stays inactive!).
+  mcp_cache_init(st[..]);
+  #assert mcp_cache_put(st[..], "a", "u", "1", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PRIVATE }, 100);
+  #assert mcp_cache_put(st[..], "b", "u", "2", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PRIVATE }, 100);
+  #assert mcp_cache_put(st[..], "a", "u", "3", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PRIVATE }, 100);
+  #assert mcp_cache_invalidate_prefix(st[..], "a") == 1;
+  #assert mcp_cache_put(st[..], "c", "u", "4", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PRIVATE }, 100);
+  #assert st[0].entries[0].active && st[0].entries[1].active && !st[0].entries[2].active;
+  #assert mcp_cache_get(st[..], "b", "u", 200, out[..]) == 1 && out[0] == '2';
+  #assert mcp_cache_get(st[..], "c", "u", 200, out[..]) == 1 && out[0] == '4';
+  #assert mcp_cache_put(st[..], "b", "u", "2b", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PRIVATE }, 100);
+  #assert !st[0].entries[2].active && mcp_cache_get(st[..], "b", "u", 200, out[..]) == 2;
+  // Also upsert slot 0 when slot 0 is older than slot 1 and table is full: slot 0 stays updated in place.
+  // Capacity overflow evicts slot 0 when slot 0 IS oldest, AND evicts slot 1 when slot 0 is refreshed!
+  mcp_cache_init(st[..]);
+  kbuf: [4] u8;
+  kbuf[0] = 'k';
+  for i: 0..<MCP_CACHE_MAX_ENTRIES {
+    kbuf[1] = cast(u8) ('a' + i);
+    #assert mcp_cache_put(st[..], cast(string) kbuf[0..<2], "u", "1", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PRIVATE }, 100);
+  }
+  // Overflow without touching slot 0: evicts slot 0 ("ka"), keeping slot 1 ("kb").
+  #assert mcp_cache_put(st[..], "k0", "u", "0", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PRIVATE }, 100);
+  #assert mcp_cache_get(st[..], "ka", "u", 200, out[..]) == -1;
+  #assert mcp_cache_get(st[..], "kb", "u", 200, out[..]) == 1 && out[0] == '1';
+  #assert mcp_cache_get(st[..], "k0", "u", 200, out[..]) == 1 && out[0] == '0';
+  // Now slot 0 holds "k0" (newest) and slot 1 holds "kb" (oldest); upsert "k0" (slot 0) must keep "kb" intact!
+  #assert mcp_cache_put(st[..], "k0", "u", "2", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PRIVATE }, 100);
+  #assert mcp_cache_get(st[..], "kb", "u", 200, out[..]) == 1 && out[0] == '1';
+  #assert mcp_cache_get(st[..], "k0", "u", 200, out[..]) == 1 && out[0] == '2';
+  // Put "kz": must evict "kb" (slot 1), keeping "k0" and "kc".."kp".
+  #assert mcp_cache_put(st[..], "kz", "u", "9", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PRIVATE }, 100);
+  #assert mcp_cache_get(st[..], "kb", "u", 200, out[..]) == -1;
+  #assert mcp_cache_get(st[..], "k0", "u", 200, out[..]) == 1 && out[0] == '2';
+  #assert mcp_cache_get(st[..], "kc", "u", 200, out[..]) == 1 && out[0] == '1';
+  #assert mcp_cache_get(st[..], "kz", "u", 200, out[..]) == 1 && out[0] == '9';
+  // Next insert evicts "kc" (slot 2), proving oldest_seq updates across multiple slots.
+  #assert mcp_cache_put(st[..], "ky", "u", "8", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PRIVATE }, 100);
+  #assert mcp_cache_get(st[..], "kc", "u", 200, out[..]) == -1;
+  #assert mcp_cache_get(st[..], "kz", "u", 200, out[..]) == 1 && out[0] == '9';
+  #assert mcp_cache_get(st[..], "ky", "u", 200, out[..]) == 1 && out[0] == '8';
+  // Upsert with same suffix but different first byte does not collide with slot 0.
+  #assert mcp_cache_put(st[..], "x0", "u", "7", McpCacheHint.{ has_ttl = true, ttl_ms = 5000, scope = MCP_CACHE_PRIVATE }, 100);
+  #assert mcp_cache_get(st[..], "k0", "u", 200, out[..]) == 1 && out[0] == '2';
+  #assert mcp_cache_get(st[..], "x0", "u", 200, out[..]) == 1 && out[0] == '7';
+}
+
+mcp_cache_init :: (s: [] McpCacheStore) #effects(all) {
+  s[0] = McpCacheStore.{};
+}
+
+mcp_cache_copy :: (dst: [] u8, src: string) -> int #effects(all) {
+  if src.count > dst.count { return -1; }
+  for i: 0..<src.count { dst[i] = src[i]; }
+  return src.count;
+}
+
+mcp_cache_starts_with :: (s: string, pfx: string) -> bool #effects(all) {
+  if pfx.count > s.count { return false; }
+  for i: 0..<pfx.count {
+    if s[i] != pfx[i] { return false; }
+  }
+  return true;
+}
+
+mcp_cache_select_slot :: (s: [] McpCacheStore, eff_scope: int, key: string, eff_principal: string) -> int #effects(all) {
+  free_slot := -1;
+  oldest_slot := 0;
+  oldest_seq := s[0].entries[0].seq;
+  for i: 0..<MCP_CACHE_MAX_ENTRIES {
+    if s[0].entries[i].active {
+      ek := cast(string) s[0].entries[i].key_buf[0..<s[0].entries[i].key_len];
+      ep := cast(string) s[0].entries[i].principal_buf[0..<s[0].entries[i].principal_len];
+      if s[0].entries[i].scope == eff_scope && ek == key && ep == eff_principal {
+        return i;
+      }
+      if s[0].entries[i].seq < oldest_seq { // mutant: equivalent (active seq values are strictly unique; only i==0 ties oldest_seq)
+        oldest_seq = s[0].entries[i].seq;
+        oldest_slot = i;
+      }
+    } else if free_slot == -1 {
+      free_slot = i;
+    }
+  }
+  if free_slot != -1 { return free_slot; }
+  return oldest_slot;
+}
+
+mcp_cache_put :: (s: [] McpCacheStore, key: string, principal: string, val: string, hint: McpCacheHint, now_ms: int) -> bool #effects(all) {
+  if !hint.has_ttl || hint.ttl_ms <= 0 { return false; }
+  if key.count == 0 || key.count > MCP_CACHE_KEY_CAP || val.count > MCP_CACHE_VAL_CAP { return false; }
+  eff_scope := ifx hint.scope == MCP_CACHE_PUBLIC then MCP_CACHE_PUBLIC else MCP_CACHE_PRIVATE;
+  eff_principal := ifx eff_scope == MCP_CACHE_PUBLIC then "" else principal;
+  if eff_principal.count > MCP_CACHE_PRINCIPAL_CAP { return false; }
+
+  slot := mcp_cache_select_slot(s, eff_scope, key, eff_principal);
+
+  s[0].entries[slot].active = true;
+  s[0].entries[slot].scope = eff_scope;
+  s[0].entries[slot].expires_at_ms = now_ms + hint.ttl_ms;
+  s[0].entries[slot].seq = s[0].next_seq;
+  s[0].next_seq += 1;
+  s[0].entries[slot].key_len = mcp_cache_copy(s[0].entries[slot].key_buf[..], key);
+  s[0].entries[slot].principal_len = mcp_cache_copy(s[0].entries[slot].principal_buf[..], eff_principal);
+  s[0].entries[slot].val_len = mcp_cache_copy(s[0].entries[slot].val_buf[..], val);
+  return true;
+}
+
+mcp_cache_get :: (s: [] McpCacheStore, key: string, principal: string, now_ms: int, out: [] u8) -> int #effects(all) {
+  for i: 0..<MCP_CACHE_MAX_ENTRIES {
+    if !s[0].entries[i].active { continue; }
+    ek := cast(string) s[0].entries[i].key_buf[0..<s[0].entries[i].key_len];
+    if ek != key { continue; }
+    if s[0].entries[i].scope == MCP_CACHE_PRIVATE {
+      ep := cast(string) s[0].entries[i].principal_buf[0..<s[0].entries[i].principal_len];
+      if ep != principal { continue; }
+    }
+    if now_ms >= s[0].entries[i].expires_at_ms {
+      s[0].entries[i].active = false;
+      continue;
+    }
+    val := cast(string) s[0].entries[i].val_buf[0..<s[0].entries[i].val_len];
+    return mcp_cache_copy(out, val);
+  }
+  return -1;
+}
+
+mcp_cache_invalidate_prefix :: (s: [] McpCacheStore, prefix: string) -> int #effects(all) {
+  removed := 0;
+  for i: 0..<MCP_CACHE_MAX_ENTRIES {
+    if !s[0].entries[i].active { continue; }
+    ek := cast(string) s[0].entries[i].key_buf[0..<s[0].entries[i].key_len];
+    if mcp_cache_starts_with(ek, prefix) {
+      s[0].entries[i].active = false;
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
+mcp_cache_clear_principal :: (s: [] McpCacheStore, principal: string) -> int #effects(all) {
+  removed := 0;
+  for i: 0..<MCP_CACHE_MAX_ENTRIES {
+    if !s[0].entries[i].active || s[0].entries[i].scope != MCP_CACHE_PRIVATE { continue; }
+    ep := cast(string) s[0].entries[i].principal_buf[0..<s[0].entries[i].principal_len];
+    if ep == principal {
+      s[0].entries[i].active = false;
+      removed += 1;
+    }
+  }
+  return removed;
+}

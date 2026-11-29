@@ -136,11 +136,21 @@ McpTokenResp :: struct {
   #assert mcp_auth_build_authorize_url(McpAuthUrlReq.{}, out[..]) == -1;
   #assert mcp_auth_build_authorize_url(req, out[0..<20]) == -1;
 
-  // DCR JSON includes refresh_token grant type (SEP-2207)
+  // DCR JSON includes refresh_token grant type (SEP-2207) and application_type (2026-07-28)
+  #assert mcp_auth_dcr_app_type("http://127.0.0.1:8080/cb") == "native";
+  #assert mcp_auth_dcr_app_type("https://127.0.0.1/cb") == "native";
+  #assert mcp_auth_dcr_app_type("https://LocalHost:8443/cb") == "native";
+  #assert mcp_auth_dcr_app_type("https://[::1]/cb") == "native";
+  #assert mcp_auth_dcr_app_type("https:///cb") == "native";
+  #assert mcp_auth_dcr_app_type("https:noauth") == "native";
+  #assert mcp_auth_dcr_app_type("http://app.example.com/cb") == "native";
+  #assert mcp_auth_dcr_app_type("https://a/b") == "web";
+  #assert mcp_auth_dcr_app_type("HTTPS://app.example.com/cb") == "web";
+
   n = mcp_auth_write_dcr_body("coax-client", "http://127.0.0.1:8080/cb", "client_secret_post", out[..]);
-  #assert n > 0 && cast(string) out[0..<n] == "{\"client_name\":\"coax-client\",\"redirect_uris\":[\"http://127.0.0.1:8080/cb\"],\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"],\"token_endpoint_auth_method\":\"client_secret_post\"}";
-  n = mcp_auth_write_dcr_body("c", "http://127.0.0.1/cb", "", out[..]);
-  #assert n > 0 && cast(string) out[0..<n] == "{\"client_name\":\"c\",\"redirect_uris\":[\"http://127.0.0.1/cb\"],\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"]}";
+  #assert n > 0 && cast(string) out[0..<n] == "{\"client_name\":\"coax-client\",\"redirect_uris\":[\"http://127.0.0.1:8080/cb\"],\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"],\"application_type\":\"native\",\"token_endpoint_auth_method\":\"client_secret_post\"}";
+  n = mcp_auth_write_dcr_body("c", "https://app.example.com/cb", "", out[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "{\"client_name\":\"c\",\"redirect_uris\":[\"https://app.example.com/cb\"],\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"],\"application_type\":\"web\"}";
   #assert mcp_auth_write_dcr_body("", "http://127.0.0.1/cb", "", out[..]) == -1;
   #assert mcp_auth_write_dcr_body("c", "", "", out[..]) == -1;
   #assert mcp_auth_write_dcr_body("c", "http://127.0.0.1/cb", "", out[0..<10]) == -1;
@@ -300,7 +310,7 @@ McpTokenResp :: struct {
 
   // DCR 1-char token_auth_method exact check
   n = mcp_auth_write_dcr_body("c", "r", "n", out[..]);
-  #assert n > 0 && cast(string) out[0..<n] == "{\"client_name\":\"c\",\"redirect_uris\":[\"r\"],\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"],\"token_endpoint_auth_method\":\"n\"}";
+  #assert n > 0 && cast(string) out[0..<n] == "{\"client_name\":\"c\",\"redirect_uris\":[\"r\"],\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"],\"application_type\":\"native\",\"token_endpoint_auth_method\":\"n\"}";
 
   // Basic header: 1-char id, empty & 1-char secret, raw overflow, exact capacity sweep
   n = mcp_auth_write_basic_header("a", "", out[..]);
@@ -512,6 +522,15 @@ mcp_auth_build_authorize_url :: (req: McpAuthUrlReq, out: [] u8) -> int #effects
   return pos[0];
 }
 
+mcp_auth_dcr_app_type :: (redirect_uri: string) -> string #effects(all) {
+  u := mcp_uri_parse(redirect_uri);
+  if !u.has_authority { return "native"; }
+  if !mcp_uri_eq_ci(redirect_uri[u.scheme_from..<u.scheme_to], "https") { return "native"; }
+  host := redirect_uri[u.host_from..<u.host_to];
+  if host.count == 0 || mcp_uri_eq_ci(host, "localhost") || host == "127.0.0.1" || host == "[::1]" { return "native"; }
+  return "web";
+}
+
 mcp_auth_write_dcr_body :: (client_name: string, redirect_uri: string, token_auth_method: string, out: [] u8) -> int #effects(all) {
   if client_name.count == 0 || redirect_uri.count == 0 { return -1; }
   o: [1] Jo;
@@ -521,6 +540,7 @@ mcp_auth_write_dcr_body :: (client_name: string, redirect_uri: string, token_aut
   jo_key(o[..], "redirect_uris"); jo_arr(o[..]); jo_str(o[..], redirect_uri); jo_end(o[..]);
   jo_key(o[..], "grant_types"); jo_arr(o[..]); jo_str(o[..], "authorization_code"); jo_str(o[..], "refresh_token"); jo_end(o[..]);
   jo_key(o[..], "response_types"); jo_arr(o[..]); jo_str(o[..], "code"); jo_end(o[..]);
+  jo_key(o[..], "application_type"); jo_str(o[..], mcp_auth_dcr_app_type(redirect_uri));
   if token_auth_method.count > 0 {
     jo_key(o[..], "token_endpoint_auth_method"); jo_str(o[..], token_auth_method);
   }

@@ -184,4 +184,22 @@ curl -fsS -X POST "http://127.0.0.1:$auth_port/mcp" \
   -d '{"jsonrpc":"2.0","id":3,"method":"server/discover","params":{}}' | grep -q '"supportedVersions":\["2026-07-28"'
 echo "AUTH_RESOURCE_SERVER ok=true"
 
+echo "==> [11/11] Coax strict 2026-07-28 --stateless-only HTTP 405 (Allow: POST) check"
+stateless_port="${MCP_STATELESS_HTTP_PORT:-18427}"
+"$http_srv_bin" --port "$stateless_port" --stateless-only >/tmp/coax-mcp-stateless-srv.log 2>&1 &
+stateless_pid=$!
+trap 'kill "$http_pid" "$auth_pid" "$stateless_pid" 2>/dev/null || true' EXIT
+sleep 1
+get_code="$(curl -s -D /tmp/coax-mcp-405-get.hdr -o /dev/null -w '%{http_code}' -H "Accept: text/event-stream" "http://127.0.0.1:$stateless_port/mcp")"
+[[ "$get_code" == "405" ]]
+grep -qi '^Allow: POST' /tmp/coax-mcp-405-get.hdr
+del_code="$(curl -s -D /tmp/coax-mcp-405-del.hdr -o /dev/null -w '%{http_code}' -X DELETE -H "Mcp-Session-Id: mcp-sess-1" "http://127.0.0.1:$stateless_port/mcp")"
+[[ "$del_code" == "405" ]]
+grep -qi '^Allow: POST' /tmp/coax-mcp-405-del.hdr
+curl -fsS -X POST "http://127.0.0.1:$stateless_port/mcp" \
+  -H "Content-Type: application/json" -H "Accept: application/json" \
+  -H "MCP-Protocol-Version: 2026-07-28" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{}}' | grep -q '"supportedVersions":\["2026-07-28"'
+echo "STATELESS_ONLY_405 ok=true"
+
 echo "ALL PHASE 2 + PHASE 3 + PHASE 4 + PHASE 5 CONFORMANCE CHECKS PASSED"

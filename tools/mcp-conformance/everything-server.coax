@@ -669,6 +669,7 @@ tool_main :: () -> int #export_c #effects(all) {
     completions = true
   };
   mcp_http_server_init(srv[..], McpImplInfo.{ name = "coax-mcp-conformance-server", version = "0.3.0" }, caps, "Coax MCP Streamable HTTP conformance server");
+  srv[0].stateless_only = args_has(a[..], "--stateless-only");
   srv[0].core[0].page_size = 64;
   es_register_fixtures(srv[0].core[..]);
 

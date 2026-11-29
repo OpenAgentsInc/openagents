@@ -56,6 +56,7 @@ McpHttpServer :: struct {
   port: int;
   mcp_path: string = "/mcp";
   prm_path: string;
+  stateless_only: bool = false;
   allow_localhost_origin: bool = true;
   allowed_origins: [8] string;
   allowed_origin_count: int;
@@ -329,6 +330,11 @@ mcp_http_server_step :: (s: [] McpHttpServer, timeout_ms: int) -> McpHttpEvent {
     }
 
     if req[0].method == "DELETE" {
+      if s[0].stateless_only {
+        _ = mcp_http_send_response(s, h, 405, "Method Not Allowed", "", "Allow: POST\r\n", "");
+        mcp_http_conn_close(s, i);
+        continue;
+      }
       sid := mcp_http_header_get(req[0], "Mcp-Session-Id");
       if sid.count > 0 && mcp_http_session_delete(s, sid) {
         _ = mcp_http_send_response(s, h, 200, "OK", "", "", "");
@@ -340,6 +346,11 @@ mcp_http_server_step :: (s: [] McpHttpServer, timeout_ms: int) -> McpHttpEvent {
     }
 
     if req[0].method == "GET" {
+      if s[0].stateless_only {
+        _ = mcp_http_send_response(s, h, 405, "Method Not Allowed", "", "Allow: POST\r\n", "");
+        mcp_http_conn_close(s, i);
+        continue;
+      }
       accept := mcp_http_header_get(req[0], "Accept");
       if !mcp_http_accepts(accept, "text/event-stream") {
         _ = mcp_http_send_response(s, h, 405, "Method Not Allowed", "", "", "");
@@ -357,7 +368,8 @@ mcp_http_server_step :: (s: [] McpHttpServer, timeout_ms: int) -> McpHttpEvent {
       return McpHttpEvent.{ kind = MCP_HTTP_EV_POST, conn_idx = i, h = h, req = req[0] };
     }
 
-    _ = mcp_http_send_response(s, h, 405, "Method Not Allowed", "", "Allow: GET, POST, DELETE\r\n", "");
+    allow_hdr := ifx s[0].stateless_only then "Allow: POST\r\n" else "Allow: GET, POST, DELETE\r\n";
+    _ = mcp_http_send_response(s, h, 405, "Method Not Allowed", "", allow_hdr, "");
     mcp_http_conn_close(s, i);
   }
 

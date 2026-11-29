@@ -39,6 +39,7 @@ McpToolDef :: struct {
   input_schema_json: string;  // Raw JSON Schema object (preserved verbatim; default "{\"type\":\"object\"}")
   output_schema_json: string; // Optional raw JSON Schema object
   annotations: McpToolAnnotations;
+  icons_json: string; // Optional raw JSON array of McpIcon objects
 }
 
 McpResourceDef :: struct {
@@ -50,6 +51,7 @@ McpResourceDef :: struct {
   has_size: bool;
   size: int;
   annotations: McpAnnotations;
+  icons_json: string; // Optional raw JSON array of McpIcon objects
 }
 
 McpResourceTemplateDef :: struct {
@@ -59,6 +61,7 @@ McpResourceTemplateDef :: struct {
   description: string;
   mime_type: string;
   annotations: McpAnnotations;
+  icons_json: string; // Optional raw JSON array of McpIcon objects
 }
 
 McpPromptArg :: struct {
@@ -73,6 +76,7 @@ McpPromptDef :: struct {
   description: string;
   arg_count: int;
   args: [MCP_PROMPT_MAX_ARGS] McpPromptArg;
+  icons_json: string; // Optional raw JSON array of McpIcon objects
 }
 
 McpPromptMessage :: struct {
@@ -163,12 +167,13 @@ McpCompleteReq :: struct {
       idempotent_hint = true,
       has_open_world = true,
       open_world_hint = false
-    }
+    },
+    icons_json = "0"
   };
   jo_start(o[..], buf[..]);
   mcp_write_tool_def(o[..], t);
   #assert !o[0].bad;
-  #assert jo_text(o[..]) == "{\"name\":\"add\",\"title\":\"A\",\"description\":\"D\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"integer\"}}},\"outputSchema\":{\"type\":\"object\"},\"annotations\":{\"title\":\"T\",\"readOnlyHint\":true,\"destructiveHint\":false,\"idempotentHint\":true,\"openWorldHint\":false}}";
+  #assert jo_text(o[..]) == "{\"name\":\"add\",\"title\":\"A\",\"description\":\"D\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"integer\"}}},\"outputSchema\":{\"type\":\"object\"},\"annotations\":{\"title\":\"T\",\"readOnlyHint\":true,\"destructiveHint\":false,\"idempotentHint\":true,\"openWorldHint\":false},\"icons\":0}";
 
   t_min := McpToolDef.{ name = "ping" };
   jo_start(o[..], buf[..]);
@@ -225,11 +230,12 @@ McpCompleteReq :: struct {
     mime_type = "m",
     has_size = true,
     size = 12,
-    annotations = McpAnnotations.{ audience_mask = MCP_AUDIENCE_USER }
+    annotations = McpAnnotations.{ audience_mask = MCP_AUDIENCE_USER },
+    icons_json = "0"
   };
   jo_start(o[..], buf[..]);
   mcp_write_resource_def(o[..], rdef);
-  #assert jo_text(o[..]) == "{\"uri\":\"file:///a.txt\",\"name\":\"a.txt\",\"title\":\"T\",\"description\":\"D\",\"mimeType\":\"m\",\"size\":12,\"annotations\":{\"audience\":[\"user\"]}}";
+  #assert jo_text(o[..]) == "{\"uri\":\"file:///a.txt\",\"name\":\"a.txt\",\"title\":\"T\",\"description\":\"D\",\"mimeType\":\"m\",\"size\":12,\"annotations\":{\"audience\":[\"user\"]},\"icons\":0}";
 
   rdef_min := McpResourceDef.{ uri = "memo://1", name = "1" };
   jo_start(o[..], buf[..]);
@@ -242,11 +248,12 @@ McpCompleteReq :: struct {
     title = "T",
     description = "D",
     mime_type = "m",
-    annotations = McpAnnotations.{ audience_mask = MCP_AUDIENCE_ASSISTANT }
+    annotations = McpAnnotations.{ audience_mask = MCP_AUDIENCE_ASSISTANT },
+    icons_json = "0"
   };
   jo_start(o[..], buf[..]);
   mcp_write_resource_template_def(o[..], rtdef);
-  #assert jo_text(o[..]) == "{\"uriTemplate\":\"file:///{path}\",\"name\":\"files\",\"title\":\"T\",\"description\":\"D\",\"mimeType\":\"m\",\"annotations\":{\"audience\":[\"assistant\"]}}";
+  #assert jo_text(o[..]) == "{\"uriTemplate\":\"file:///{path}\",\"name\":\"files\",\"title\":\"T\",\"description\":\"D\",\"mimeType\":\"m\",\"annotations\":{\"audience\":[\"assistant\"]},\"icons\":0}";
 
   rtdef_min := McpResourceTemplateDef.{ uri_template = "memo://{id}", name = "m" };
   jo_start(o[..], buf[..]);
@@ -268,12 +275,12 @@ McpCompleteReq :: struct {
   #assert jo_text(o[..]) == "{\"resultType\":\"complete\",\"contents\":[{\"uri\":\"file:///a.txt\",\"text\":\"hi\"}],\"ttlMs\":5000,\"cacheScope\":\"public\"}";
 
   // PromptDef, GetPromptReq, GetPromptResult.
-  pdef := McpPromptDef.{ name = "rev", title = "T", description = "D", arg_count = 2 };
+  pdef := McpPromptDef.{ name = "rev", title = "T", description = "D", arg_count = 2, icons_json = "0" };
   pdef.args[0] = McpPromptArg.{ name = "code", description = "C", required = true };
   pdef.args[1] = McpPromptArg.{ name = "lang", description = "", required = false };
   jo_start(o[..], buf[..]);
   mcp_write_prompt_def(o[..], pdef);
-  #assert jo_text(o[..]) == "{\"name\":\"rev\",\"title\":\"T\",\"description\":\"D\",\"arguments\":[{\"name\":\"code\",\"description\":\"C\",\"required\":true},{\"name\":\"lang\"}]}";
+  #assert jo_text(o[..]) == "{\"name\":\"rev\",\"title\":\"T\",\"description\":\"D\",\"arguments\":[{\"name\":\"code\",\"description\":\"C\",\"required\":true},{\"name\":\"lang\"}],\"icons\":0}";
 
   pdef_min := McpPromptDef.{ name = "simple" };
   jo_start(o[..], buf[..]);
@@ -427,6 +434,10 @@ McpCompleteReq :: struct {
   jo_start(o[..], buf[..]);
   mcp_write_log_notification(o[..], MCP_LOG_INFO, "", "{\"ok\":true}");
   #assert jo_text(o[..]) == "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"level\":\"info\",\"data\":{\"ok\":true}}}";
+
+  jo_start(o[..], buf[..]);
+  mcp_write_elicit_complete_notification(o[..], "el-1");
+  #assert jo_text(o[..]) == "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/elicitation/complete\",\"params\":{\"elicitationId\":\"el-1\"}}";
 }
 
 mcp_cursor_encode :: (offset: int, out: [] u8) -> int #effects(all) {
@@ -482,6 +493,7 @@ mcp_write_tool_def :: (o: [] Jo, t: McpToolDef) #effects(all) {
     if t.annotations.has_open_world { jo_key(o, "openWorldHint"); jo_bool(o, t.annotations.open_world_hint); }
     jo_end(o);
   }
+  if t.icons_json.count != 0 { jo_key(o, "icons"); jo_raw(o, t.icons_json); }
   jo_end(o);
 }
 
@@ -544,6 +556,7 @@ mcp_write_resource_def :: (o: [] Jo, r: McpResourceDef) #effects(all) {
   if mcp_annotations_present(r.annotations) {
     jo_key(o, "annotations"); mcp_write_annotations(o, r.annotations);
   }
+  if r.icons_json.count != 0 { jo_key(o, "icons"); jo_raw(o, r.icons_json); }
   jo_end(o);
 }
 
@@ -557,6 +570,7 @@ mcp_write_resource_template_def :: (o: [] Jo, rt: McpResourceTemplateDef) #effec
   if mcp_annotations_present(rt.annotations) {
     jo_key(o, "annotations"); mcp_write_annotations(o, rt.annotations);
   }
+  if rt.icons_json.count != 0 { jo_key(o, "icons"); jo_raw(o, rt.icons_json); }
   jo_end(o);
 }
 
@@ -604,6 +618,7 @@ mcp_write_prompt_def :: (o: [] Jo, p: McpPromptDef) #effects(all) {
     }
     jo_end(o);
   }
+  if p.icons_json.count != 0 { jo_key(o, "icons"); jo_raw(o, p.icons_json); }
   jo_end(o);
 }
 
@@ -835,6 +850,14 @@ mcp_write_log_notification :: (o: [] Jo, level: int, logger: string, data_json: 
   jo_key(o, "level"); jo_str(o, mcp_log_level_name(level));
   if logger.count != 0 { jo_key(o, "logger"); jo_str(o, logger); }
   jo_key(o, "data"); jo_raw(o, data_json);
+  jo_end(o);
+  jo_end(o);
+}
+
+mcp_write_elicit_complete_notification :: (o: [] Jo, elicitation_id: string) #effects(all) {
+  jrpc_write_notification(o, "notifications/elicitation/complete");
+  jo_key(o, "params"); jo_obj(o);
+  jo_key(o, "elicitationId"); jo_str(o, elicitation_id);
   jo_end(o);
   jo_end(o);
 }

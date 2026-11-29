@@ -17,9 +17,10 @@ Pure `#authority` Sans-I/O MCP protocol library supporting both **`2025-11-25`**
 
 | File | Responsibility |
 | --- | --- |
-| `types.coax` | `McpImplInfo`, `McpIcon`, `McpClientCaps`/`McpServerCaps`, `McpCacheHint` (SEP-2549), `McpAnnotations`, `McpContent`/`McpResourceContents`, RFC 5424 `McpLogLevel`, and `2026-07-28` per-request `_meta` codecs |
+| `types.coax` | `McpImplInfo` (with optional `icons_json`), `McpIcon`, `McpClientCaps`/`McpServerCaps`, `McpCacheHint` (SEP-2549), `McpAnnotations`, `McpContent`/`McpResourceContents`, RFC 5424 `McpLogLevel`, and `2026-07-28` per-request `_meta` codecs (including SEP-414 W3C `traceparent`/`tracestate`/`baggage`) |
+| `cache_store.coax` | Pure `#authority` zero-heap SEP-2549 `CacheableResult` client cache store (`ttlMs` expiry, `public` vs `private` principal isolation, prefix invalidation, oldest-entry eviction) |
 | `mrtr.coax` | SEP-2322 `InputRequiredResult`/`InputRequests`/`InputResponses` codecs, client capability gating (`-32021`), and AES-256-GCM authenticated `requestState` sealing with AAD binding `(method, req_binding, principal)` & TTL expiry |
-| `primitives.coax` | Tools, Resources, ResourceTemplates, Prompts, Completions, Elicitation (form + URL + SEP-1034 client defaults), Roots, `server/discover`, `initialize`, Progress/Cancelled/Logging notifications, and pagination cursor codecs |
+| `primitives.coax` | Tools, Resources, ResourceTemplates, Prompts (with optional `icons_json`), Completions, Elicitation (form + URL with `elicitationId` + `notifications/elicitation/complete` + SEP-1034 client defaults), Roots, `server/discover`, `initialize`, Progress/Cancelled/Logging notifications, and pagination cursor codecs |
 | `subscriptions.coax` | `2026-07-28` `subscriptions/listen` filter registry, `notifications/subscriptions/acknowledged`, `subscriptionId` routing, graceful close, and `2025-11-25` `resources/subscribe`/`unsubscribe` table |
 | `event_store.coax` | Bounded byte-capped SSE `EventStore` ring buffer, `Last-Event-ID` stream replay, `McpReplayDedup`, and SEP-1699 `retry:` delay clamping |
 | `server_core.coax` | Sans-I/O dual-era `McpServerCore` state machine & dispatcher (registries, pagination, SEP-1303 schema validation, RFC 6570 template matching, SEP-2164 `-32602` vs `-32002`, SEP-2243 header validation) |
@@ -39,7 +40,7 @@ Pure `#authority` Sans-I/O MCP protocol library supporting both **`2025-11-25`**
 | File | Responsibility |
 | --- | --- |
 | `http_wire.coax` | Pure `#authority` HTTP/1.1 request parser, `Content-Length` & `Transfer-Encoding: chunked` decoder, `Accept`/`Content-Type` negotiation, response & SSE `id`/`event`/`retry`/keep-alive/chunk writers |
-| `http_server.coax` | Non-blocking `poll` Streamable HTTP MCP server over `coax/platform/socket-server-native.c` (`cxsrv_*`), concurrent SSE streams, `Origin` + `Host` DNS-rebinding `403` guard, session tracking, `GET`/`POST`/`DELETE /mcp` |
+| `http_server.coax` | Non-blocking `poll` Streamable HTTP MCP server over `coax/platform/socket-server-native.c` (`cxsrv_*`), concurrent SSE streams, `Origin` + `Host` DNS-rebinding `403` guard, session tracking, `GET`/`POST`/`DELETE /mcp`, and strict `2026-07-28` `stateless_only` `405` (`Allow: POST`) mode |
 
 ## Phase 4 Modules — Streamable HTTP + SSE Client (`#authority` wire + `#effects` transport)
 
@@ -52,7 +53,8 @@ Pure `#authority` Sans-I/O MCP protocol library supporting both **`2025-11-25`**
 
 | File | Responsibility |
 | --- | --- |
-| `auth_wire.coax` | Pure `#authority` OAuth 2.1 wire codecs: percent-decoding, callback query parser (`code`/`state`/`iss`/`error`), PKCE `S256` authorize URL builder, RFC 7591 DCR JSON writer (with `refresh_token`), RFC 6749 §2.3.1 Basic header & token form writers, RFC 9728 PRM parser (with RFC 8707 resource mismatch guard) & JSON writer, token response parser, Bearer extractor, and scope/audience checks |
+| `auth_wire.coax` | Pure `#authority` OAuth 2.1 wire codecs: percent-decoding, callback query parser (`code`/`state`/`iss`/`error`), PKCE `S256` authorize URL builder, RFC 7591 DCR JSON writer (with `refresh_token` and `application_type`), RFC 6749 §2.3.1 Basic header & token form writers, RFC 9728 PRM parser (with RFC 8707 resource mismatch guard) & JSON writer, token response parser, Bearer extractor, and scope/audience checks |
+| `auth_store.coax` | Pure `#authority` zero-heap SEP-2352 issuer-keyed OAuth credential store keyed strictly by `(exact AS issuer, canonical RFC 8707 resource URI)` for AS migration isolation and token freshness checks |
 | `auth_client.coax` | OAuth 2.1 HTTP client driver wiring `auth_policy.coax`, `auth_wire.coax`, `http_client.coax`, and `coax/lib/workos/pkce.coax`: RFC 9728 PRM + RFC 8414/OIDC discovery, `2025-03-26` backcompat fallback, Pre-registered → CIMD → DCR priority, `client_secret_basic`/`client_secret_post`/`none` token auth, RFC 9207 `iss` verification, `offline_access` gating, and `401`/`403` `insufficient_scope` step-up with retry limit |
 | `auth_server.coax` | OAuth 2.1 Resource Server middleware & RFC 9728 `/.well-known/oauth-protected-resource` responder over `http_server.coax`: constant-time opaque token & RS256 JWKS verification, RFC 8707 audience check, and RFC 6750 `401`/`403` `WWW-Authenticate` challenges |
 
@@ -64,8 +66,8 @@ Run unit/property tests and mutation checks on every pure `#authority` module:
 
 ```bash
 for f in version jsonrpc uri_template headers json_schema auth_policy \
-         types event_store mrtr subscriptions primitives server_core client_core memory_transport \
-         stdio_frame http_wire http_client_wire auth_wire; do
+         types cache_store event_store mrtr subscriptions primitives server_core client_core memory_transport \
+         stdio_frame http_wire http_client_wire auth_wire auth_store; do
   ./coax/bin/coax test coax/lib/mcp/$f.coax --library
   ./coax/bin/coax mutate coax/lib/mcp/$f.coax --root-only --native --jobs 8
 done

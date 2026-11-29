@@ -1,0 +1,318 @@
+// Pure #authority zero-heap SEP-2352 issuer-keyed OAuth credential store.
+// Keys credentials strictly by (exact AS issuer string, canonical RFC 8707 resource URI)
+// so AS migrations never leak old-issuer tokens or client registrations.
+#load "auth_wire.coax";
+#authority;
+
+MCP_CRED_MAX_ENTRIES :: 16;
+MCP_CRED_SHORT_CAP :: 256;
+
+McpAuthCred :: struct {
+  active: bool;
+  seq: int;
+  token_auth_method: int;
+  expires_at_s: int;
+  issuer_len: int;
+  issuer_buf: [MCP_AUTH_STR_CAP] u8;
+  resource_len: int;
+  resource_buf: [MCP_AUTH_STR_CAP] u8;
+  client_id_len: int;
+  client_id_buf: [MCP_CRED_SHORT_CAP] u8;
+  client_secret_len: int;
+  client_secret_buf: [MCP_CRED_SHORT_CAP] u8;
+  access_token_len: int;
+  access_token_buf: [MCP_AUTH_TOK_CAP] u8;
+  refresh_token_len: int;
+  refresh_token_buf: [MCP_AUTH_TOK_CAP] u8;
+  scope_len: int;
+  scope_buf: [MCP_AUTH_STR_CAP] u8;
+}
+
+McpAuthCredInput :: struct {
+  as_issuer: string;
+  resource_uri: string;
+  client_id: string;
+  client_secret: string;
+  access_token: string;
+  refresh_token: string;
+  scope: string;
+  token_auth_method: int;
+  expires_at_s: int;
+}
+
+McpAuthStore :: struct {
+  next_seq: int = 1;
+  entries: [MCP_CRED_MAX_ENTRIES] McpAuthCred;
+}
+
+#test "auth_store enforces exact issuer keying, canonical resource matching, freshness, and AS migration isolation" {
+  st: [1] McpAuthStore;
+  mcp_auth_store_init(st[..]);
+
+  // Put credential under AS 1 for uppercase/default-port resource URL.
+  inp := McpAuthCredInput.{
+    as_issuer = "https://auth1.example.com/t1",
+    resource_uri = "HTTPS://MCP.Example.com:443/mcp",
+    client_id = "cid-1",
+    client_secret = "sec-1",
+    access_token = "tok-1",
+    refresh_token = "ref-1",
+    scope = "mcp:read",
+    token_auth_method = MCP_TOKEN_AUTH_BASIC,
+    expires_at_s = 2000
+  };
+  #assert mcp_auth_store_put(st[..], inp);
+  #assert st[0].next_seq == 2;
+
+  // Canonical resource matches lowercase/no-default-port equivalent under exact same issuer.
+  idx := mcp_auth_store_find(st[..], "https://auth1.example.com/t1", "https://mcp.example.com/mcp");
+  #assert idx == 0;
+  #assert cast(string) st[0].entries[idx].issuer_buf[0..<st[0].entries[idx].issuer_len] == "https://auth1.example.com/t1";
+  #assert cast(string) st[0].entries[idx].resource_buf[0..<st[0].entries[idx].resource_len] == "https://mcp.example.com/mcp";
+  #assert cast(string) st[0].entries[idx].client_id_buf[0..<st[0].entries[idx].client_id_len] == "cid-1";
+  #assert cast(string) st[0].entries[idx].client_secret_buf[0..<st[0].entries[idx].client_secret_len] == "sec-1";
+  #assert cast(string) st[0].entries[idx].access_token_buf[0..<st[0].entries[idx].access_token_len] == "tok-1";
+  #assert cast(string) st[0].entries[idx].refresh_token_buf[0..<st[0].entries[idx].refresh_token_len] == "ref-1";
+  #assert cast(string) st[0].entries[idx].scope_buf[0..<st[0].entries[idx].scope_len] == "mcp:read";
+  #assert st[0].entries[idx].token_auth_method == MCP_TOKEN_AUTH_BASIC && st[0].entries[idx].expires_at_s == 2000;
+
+  // AS migration / exact issuer check (NO trailing-slash or case normalization on issuer!).
+  #assert mcp_auth_store_find(st[..], "https://auth1.example.com/t1/", "https://mcp.example.com/mcp") == -1;
+  #assert mcp_auth_store_find(st[..], "https://AUTH1.example.com/t1", "https://mcp.example.com/mcp") == -1;
+  #assert mcp_auth_store_find(st[..], "https://auth2.example.com", "https://mcp.example.com/mcp") == -1;
+  #assert mcp_auth_store_find(st[..], "https://auth1.example.com/t1", "https://other.example.com/mcp") == -1;
+  #assert mcp_auth_store_find(st[..], "", "https://mcp.example.com/mcp") == -1;
+  #assert mcp_auth_store_find(st[..], "https://auth1.example.com/t1", "not-a-uri") == -1;
+
+  // Freshness check with skew boundary and 1-byte access_token.
+  #assert mcp_auth_store_is_fresh(st[0].entries[idx], 1939, 60);
+  #assert !mcp_auth_store_is_fresh(st[0].entries[idx], 1940, 60);
+  no_exp := st[0].entries[idx];
+  no_exp.expires_at_s = 0;
+  no_exp.access_token_len = 1;
+  #assert mcp_auth_store_is_fresh(no_exp, 999999, 60);
+  no_tok := st[0].entries[idx];
+  no_tok.access_token_len = 0;
+  #assert !mcp_auth_store_is_fresh(no_tok, 1000, 0);
+  inactive := st[0].entries[idx];
+  inactive.active = false;
+  #assert !mcp_auth_store_is_fresh(inactive, 1000, 0);
+
+  // Upsert updates existing slot 0 in place (does not activate slot 1).
+  inp.access_token = "tok-2";
+  inp.scope = "mcp:read mcp:write";
+  inp.expires_at_s = 3000;
+  #assert mcp_auth_store_put(st[..], inp);
+  #assert !st[0].entries[1].active;
+  #assert mcp_auth_store_find(st[..], "https://auth1.example.com/t1", "https://mcp.example.com/mcp") == 0;
+  #assert cast(string) st[0].entries[0].access_token_buf[0..<st[0].entries[0].access_token_len] == "tok-2";
+
+  // Put second issuer for same resource keeps both isolated; 1-char issuer also works.
+  inp2 := McpAuthCredInput.{
+    as_issuer = "https://auth2.example.com",
+    resource_uri = "https://mcp.example.com/mcp",
+    client_id = "cid-2",
+    access_token = "tok-as2"
+  };
+  #assert mcp_auth_store_put(st[..], inp2);
+  #assert mcp_auth_store_find(st[..], "https://auth2.example.com", "https://mcp.example.com/mcp") == 1;
+
+  // Delete slot 0 specifically, then insert 1-char issuer reuses slot 0.
+  #assert mcp_auth_store_delete(st[..], "https://auth1.example.com/t1", "https://mcp.example.com/mcp");
+  #assert !mcp_auth_store_delete(st[..], "https://auth1.example.com/t1", "https://mcp.example.com/mcp");
+  #assert mcp_auth_store_put(st[..], McpAuthCredInput.{ as_issuer = "x", resource_uri = "https://mcp.example.com/mcp", access_token = "1" });
+  #assert mcp_auth_store_find(st[..], "x", "https://mcp.example.com/mcp") == 0;
+  #assert mcp_auth_store_clear_issuer(st[..], "x") == 1;
+  #assert mcp_auth_store_find(st[..], "x", "https://mcp.example.com/mcp") == -1;
+  #assert mcp_auth_store_find(st[..], "https://auth2.example.com", "https://mcp.example.com/mcp") == 1;
+
+  // Invalid inputs, exact-cap acceptance, & over-cap rejections.
+  #assert !mcp_auth_store_put(st[..], McpAuthCredInput.{ as_issuer = "", resource_uri = "https://a.test/mcp" });
+  #assert !mcp_auth_store_put(st[..], McpAuthCredInput.{ as_issuer = "https://as.test", resource_uri = "bad" });
+  big_str: [MCP_AUTH_STR_CAP + 1] u8;
+  for i: 0..<big_str.count { big_str[i] = 'a'; }
+  big_short: [MCP_CRED_SHORT_CAP + 1] u8;
+  for i: 0..<big_short.count { big_short[i] = 'b'; }
+  big_tok: [MCP_AUTH_TOK_CAP + 1] u8;
+  for i: 0..<big_tok.count { big_tok[i] = 't'; }
+  #assert !mcp_auth_store_put(st[..], McpAuthCredInput.{ as_issuer = cast(string) big_str[..], resource_uri = "https://a.test/mcp" });
+  #assert !mcp_auth_store_put(st[..], McpAuthCredInput.{ as_issuer = "https://as.test", resource_uri = "https://a.test/mcp", client_id = cast(string) big_short[..] });
+  #assert !mcp_auth_store_put(st[..], McpAuthCredInput.{ as_issuer = "https://as.test", resource_uri = "https://a.test/mcp", client_secret = cast(string) big_short[..] });
+  #assert !mcp_auth_store_put(st[..], McpAuthCredInput.{ as_issuer = "https://as.test", resource_uri = "https://a.test/mcp", access_token = cast(string) big_tok[..] });
+  #assert !mcp_auth_store_put(st[..], McpAuthCredInput.{ as_issuer = "https://as.test", resource_uri = "https://a.test/mcp", refresh_token = cast(string) big_tok[..] });
+  #assert !mcp_auth_store_put(st[..], McpAuthCredInput.{ as_issuer = "https://as.test", resource_uri = "https://a.test/mcp", scope = cast(string) big_str[..] });
+  #assert mcp_auth_store_put(st[..], McpAuthCredInput.{
+    as_issuer = cast(string) big_str[0..<MCP_AUTH_STR_CAP],
+    resource_uri = "https://a.test/mcp",
+    client_id = cast(string) big_short[0..<MCP_CRED_SHORT_CAP],
+    client_secret = cast(string) big_short[0..<MCP_CRED_SHORT_CAP],
+    access_token = cast(string) big_tok[0..<MCP_AUTH_TOK_CAP],
+    refresh_token = cast(string) big_tok[0..<MCP_AUTH_TOK_CAP],
+    scope = cast(string) big_str[0..<MCP_AUTH_STR_CAP]
+  });
+
+  // Put "a" (slot 0, seq 1), "b" (slot 1, seq 2), upsert "a" (slot 0, seq 3), delete "a" (slot 0 free with stale seq 3 > slot 1 seq 2).
+  // Put "c": must reuse free slot 0 (NOT evict slot 1 whose seq 2 < 3)!
+  // Then upsert "b" (slot 1): must update slot 1 in place (slot 2 stays inactive!).
+  mcp_auth_store_init(st[..]);
+  #assert mcp_auth_store_put(st[..], McpAuthCredInput.{ as_issuer = "a", resource_uri = "https://mcp.example.com/mcp", access_token = "1" });
+  #assert mcp_auth_store_put(st[..], McpAuthCredInput.{ as_issuer = "b", resource_uri = "https://mcp.example.com/mcp", access_token = "2" });
+  #assert mcp_auth_store_put(st[..], McpAuthCredInput.{ as_issuer = "a", resource_uri = "https://mcp.example.com/mcp", access_token = "3" });
+  #assert mcp_auth_store_delete(st[..], "a", "https://mcp.example.com/mcp");
+  #assert mcp_auth_store_put(st[..], McpAuthCredInput.{ as_issuer = "c", resource_uri = "https://mcp.example.com/mcp", access_token = "4" });
+  #assert st[0].entries[0].active && st[0].entries[1].active && !st[0].entries[2].active;
+  #assert mcp_auth_store_find(st[..], "c", "https://mcp.example.com/mcp") == 0;
+  #assert mcp_auth_store_find(st[..], "b", "https://mcp.example.com/mcp") == 1;
+  #assert mcp_auth_store_put(st[..], McpAuthCredInput.{ as_issuer = "b", resource_uri = "https://mcp.example.com/mcp", access_token = "2b" });
+  #assert !st[0].entries[2].active && mcp_auth_store_find(st[..], "b", "https://mcp.example.com/mcp") == 1;
+
+  // Eviction of true oldest credential when full: both slot 0 oldest AND slot 1 oldest!
+  mcp_auth_store_init(st[..]);
+  #assert st[0].next_seq == 1;
+  ibuf: [16] u8;
+  pfx := "https://as-";
+  for j: 0..<pfx.count { ibuf[j] = pfx[j]; }
+  for i: 0..<MCP_CRED_MAX_ENTRIES {
+    ibuf[11] = cast(u8) ('a' + i);
+    #assert mcp_auth_store_put(st[..], McpAuthCredInput.{
+      as_issuer = cast(string) ibuf[0..<12],
+      resource_uri = "https://mcp.example.com/mcp",
+      access_token = "t"
+    });
+  }
+  // Overflow without touching slot 0: evicts slot 0 ("as-a"), keeping slot 1 ("as-b").
+  #assert mcp_auth_store_put(st[..], McpAuthCredInput.{
+    as_issuer = "https://as-0",
+    resource_uri = "https://mcp.example.com/mcp",
+    access_token = "0"
+  });
+  #assert mcp_auth_store_find(st[..], "https://as-a", "https://mcp.example.com/mcp") == -1;
+  #assert mcp_auth_store_find(st[..], "https://as-0", "https://mcp.example.com/mcp") == 0;
+  #assert mcp_auth_store_find(st[..], "https://as-b", "https://mcp.example.com/mcp") == 1;
+  // Upsert slot 0 ("as-0") when full: must update slot 0 in place, leaving slot 1 ("as-b") intact!
+  #assert mcp_auth_store_put(st[..], McpAuthCredInput.{
+    as_issuer = "https://as-0",
+    resource_uri = "https://mcp.example.com/mcp",
+    access_token = "t2"
+  });
+  #assert mcp_auth_store_find(st[..], "https://as-b", "https://mcp.example.com/mcp") == 1;
+  #assert mcp_auth_store_find(st[..], "https://as-0", "https://mcp.example.com/mcp") == 0;
+  // Next insert evicts slot 1 ("as-b"), keeping slot 0 ("as-0") and slot 2 ("as-c").
+  #assert mcp_auth_store_put(st[..], McpAuthCredInput.{
+    as_issuer = "https://as-z",
+    resource_uri = "https://mcp.example.com/mcp",
+    access_token = "z"
+  });
+  #assert mcp_auth_store_find(st[..], "https://as-b", "https://mcp.example.com/mcp") == -1;
+  #assert mcp_auth_store_find(st[..], "https://as-0", "https://mcp.example.com/mcp") == 0;
+  #assert mcp_auth_store_find(st[..], "https://as-c", "https://mcp.example.com/mcp") == 2;
+  #assert mcp_auth_store_find(st[..], "https://as-z", "https://mcp.example.com/mcp") == 1;
+  // Next insert evicts slot 2 ("as-c").
+  #assert mcp_auth_store_put(st[..], McpAuthCredInput.{
+    as_issuer = "https://as-y",
+    resource_uri = "https://mcp.example.com/mcp",
+    access_token = "y"
+  });
+  #assert mcp_auth_store_find(st[..], "https://as-c", "https://mcp.example.com/mcp") == -1;
+  #assert mcp_auth_store_find(st[..], "https://as-y", "https://mcp.example.com/mcp") == 2;
+}
+
+mcp_auth_store_init :: (s: [] McpAuthStore) #effects(all) {
+  s[0] = McpAuthStore.{};
+}
+
+mcp_auth_store_copy :: (dst: [] u8, src: string) -> int #effects(all) {
+  for i: 0..<src.count { dst[i] = src[i]; }
+  return src.count;
+}
+
+mcp_auth_store_find :: (s: [] McpAuthStore, as_issuer: string, resource_uri: string) -> int #effects(all) {
+  if as_issuer.count == 0 { return -1; }
+  rbuf: [MCP_AUTH_STR_CAP] u8;
+  rn := mcp_uri_canonical_resource(resource_uri, rbuf[..]);
+  if rn == -1 { return -1; }
+  canon := cast(string) rbuf[0..<rn];
+  for i: 0..<MCP_CRED_MAX_ENTRIES {
+    if !s[0].entries[i].active { continue; }
+    ei := cast(string) s[0].entries[i].issuer_buf[0..<s[0].entries[i].issuer_len];
+    er := cast(string) s[0].entries[i].resource_buf[0..<s[0].entries[i].resource_len];
+    if ei == as_issuer && er == canon { return i; }
+  }
+  return -1;
+}
+
+mcp_auth_store_select_slot :: (s: [] McpAuthStore, as_issuer: string, canon: string) -> int #effects(all) {
+  free_slot := -1;
+  oldest_slot := 0;
+  oldest_seq := s[0].entries[0].seq;
+  for i: 0..<MCP_CRED_MAX_ENTRIES {
+    if s[0].entries[i].active {
+      ei := cast(string) s[0].entries[i].issuer_buf[0..<s[0].entries[i].issuer_len];
+      er := cast(string) s[0].entries[i].resource_buf[0..<s[0].entries[i].resource_len];
+      if ei == as_issuer && er == canon {
+        return i;
+      }
+      if s[0].entries[i].seq < oldest_seq { // mutant: equivalent (active seq values are strictly unique; only i==0 ties oldest_seq)
+        oldest_seq = s[0].entries[i].seq;
+        oldest_slot = i;
+      }
+    } else if free_slot == -1 {
+      free_slot = i;
+    }
+  }
+  if free_slot != -1 { return free_slot; }
+  return oldest_slot;
+}
+
+mcp_auth_store_put :: (s: [] McpAuthStore, inp: McpAuthCredInput) -> bool #effects(all) {
+  if inp.as_issuer.count == 0 || inp.as_issuer.count > MCP_AUTH_STR_CAP { return false; }
+  if inp.client_id.count > MCP_CRED_SHORT_CAP || inp.client_secret.count > MCP_CRED_SHORT_CAP { return false; }
+  if inp.access_token.count > MCP_AUTH_TOK_CAP || inp.refresh_token.count > MCP_AUTH_TOK_CAP { return false; }
+  if inp.scope.count > MCP_AUTH_STR_CAP { return false; }
+  rbuf: [MCP_AUTH_STR_CAP] u8;
+  rn := mcp_uri_canonical_resource(inp.resource_uri, rbuf[..]);
+  if rn == -1 { return false; }
+  canon := cast(string) rbuf[0..<rn];
+
+  slot := mcp_auth_store_select_slot(s, inp.as_issuer, canon);
+
+  s[0].entries[slot].active = true;
+  s[0].entries[slot].seq = s[0].next_seq;
+  s[0].next_seq += 1;
+  s[0].entries[slot].token_auth_method = inp.token_auth_method;
+  s[0].entries[slot].expires_at_s = inp.expires_at_s;
+  s[0].entries[slot].issuer_len = mcp_auth_store_copy(s[0].entries[slot].issuer_buf[..], inp.as_issuer);
+  s[0].entries[slot].resource_len = mcp_auth_store_copy(s[0].entries[slot].resource_buf[..], canon);
+  s[0].entries[slot].client_id_len = mcp_auth_store_copy(s[0].entries[slot].client_id_buf[..], inp.client_id);
+  s[0].entries[slot].client_secret_len = mcp_auth_store_copy(s[0].entries[slot].client_secret_buf[..], inp.client_secret);
+  s[0].entries[slot].access_token_len = mcp_auth_store_copy(s[0].entries[slot].access_token_buf[..], inp.access_token);
+  s[0].entries[slot].refresh_token_len = mcp_auth_store_copy(s[0].entries[slot].refresh_token_buf[..], inp.refresh_token);
+  s[0].entries[slot].scope_len = mcp_auth_store_copy(s[0].entries[slot].scope_buf[..], inp.scope);
+  return true;
+}
+
+mcp_auth_store_is_fresh :: (c: McpAuthCred, now_s: int, skew_s: int) -> bool #effects(all) {
+  if !c.active || c.access_token_len <= 0 { return false; }
+  if c.expires_at_s == 0 { return true; }
+  return now_s + skew_s < c.expires_at_s;
+}
+
+mcp_auth_store_delete :: (s: [] McpAuthStore, as_issuer: string, resource_uri: string) -> bool #effects(all) {
+  idx := mcp_auth_store_find(s, as_issuer, resource_uri);
+  if idx < 0 { return false; }
+  s[0].entries[idx].active = false;
+  return true;
+}
+
+mcp_auth_store_clear_issuer :: (s: [] McpAuthStore, as_issuer: string) -> int #effects(all) {
+  removed := 0;
+  for i: 0..<MCP_CRED_MAX_ENTRIES {
+    if !s[0].entries[i].active { continue; }
+    ei := cast(string) s[0].entries[i].issuer_buf[0..<s[0].entries[i].issuer_len];
+    if ei == as_issuer {
+      s[0].entries[i].active = false;
+      removed += 1;
+    }
+  }
+  return removed;
+}
