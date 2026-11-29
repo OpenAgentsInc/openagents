@@ -369,19 +369,85 @@ ti_compile :: (p:TiProgram,t:TiTarget,reuse:bool)->TiPlan #export_c #effects(all
 }
 ti_nonzero :: (n:int)->int #effects(all) {if n==0 {return 1;}return n;}
 ti_lower_value :: (v:TiValue,at:int,meta:[]int) #effects(all) {meta[at]=1;if v.external {meta[at]=0;}meta[at+1]=v.base+v.view.offset;meta[at+2]=v.view.shape.rank;for j:0..<4 {meta[at+3+j]=v.view.shape.dims[j];meta[at+7+j]=v.view.strides[j];}}
+ti_lower_coords :: (shape:TvShape,meta:[]int) #effects(all) {
+    pow2:=true;for j:0..<shape.rank {if shape.dims[j]<=0 {return;}if !tv_is_pow2(shape.dims[j]) {pow2=false;}}
+    if pow2 {meta[52]=1;for j:0..<shape.rank {meta[53+j]=tv_log2(shape.dims[j]);}}
+    else {meta[52]=2;for j:0..<shape.rank {meta[53+j]=tv_magic(shape.dims[j]);}}
+}
+ti_lower_index :: (plan:TvIndexPlan,at:int,meta:[]int) #effects(all) {
+    if plan.kind==TvIndexKind.contiguous {meta[at]=1;return;}
+    if plan.kind==TvIndexKind.broadcast_last {
+        if plan.fast_pow2 {meta[at]=2;meta[at+1]=plan.fast_param0;}
+        else {meta[at]=3;meta[at+1]=plan.fast_param0;meta[at+2]=plan.fast_param1;}
+        return;
+    }
+    if plan.kind==TvIndexKind.broadcast_row {
+        if plan.fast_pow2 {meta[at]=4;}else {meta[at]=5;}
+        meta[at+1]=plan.fast_param0;meta[at+2]=plan.fast_param1;return;
+    }
+    if plan.kind==TvIndexKind.pow2_strided {meta[at]=6;return;}
+    meta[at]=7;
+}
 ti_lower :: (plan:TiPlan,command:int)->TiLaunch #export_c #effects(all) {
     if plan.status!=TiStatus.ok || command<0 || command>=plan.launches {return TiLaunch.{status=TiStatus.state};}
     result:TiLaunch;flag:=0;for i:0..<command {flag+=plan.values[plan.commands[i]].storage;}
-    if command==plan.launches-1 {v:=plan.values[plan.program.output];result.items=plan.output_elements;result.meta[0]=10;result.meta[2]=plan.naive;ti_lower_value(v,8,result.meta[..]);result.meta[3]=v.view.shape.rank;for j:0..<4 {result.meta[4+j]=v.view.shape.dims[j];}return result;}
+    if command==plan.launches-1 {
+        v:=plan.values[plan.program.output];result.items=plan.output_elements;result.meta[0]=10;result.meta[2]=plan.naive;
+        ti_lower_value(v,8,result.meta[..]);result.meta[3]=v.view.shape.rank;for j:0..<4 {result.meta[4+j]=v.view.shape.dims[j];}
+        ti_lower_coords(v.view.shape,result.meta[..]);ti_lower_index(tv_index_plan(v.view),57,result.meta[..]);return result;
+    }
     id:=plan.commands[command];n:=plan.program.nodes[id];v:=plan.values[id];result.items=v.storage;result.epsilon=n.epsilon;result.meta[0]=int(cast(u8)n.op);result.meta[1]=v.base;result.meta[2]=flag;result.meta[3]=v.view.shape.rank;
     for j:0..<4 {result.meta[4+j]=v.view.shape.dims[j];}a:=plan.values[n.a];ti_lower_value(a,8,result.meta[..]);if ti_binary(n.op) {ti_lower_value(plan.values[n.b],19,result.meta[..]);}
     result.meta[31]=n.axis;result.meta[48]=n.index_count;if n.op==TiOp.matmul {result.meta[30]=a.view.shape.dims[1];}else if n.op==TiOp.sum {result.meta[30]=a.view.shape.dims[n.axis];}else if n.op==TiOp.layernorm {result.meta[30]=a.view.shape.dims[a.view.shape.rank-1];}
     result.meta[49]=n.window[0];result.meta[50]=n.window[1];result.meta[51]=n.stride;
-    for j:0..<16 {result.meta[32+j]=n.indices[j];}return result;
+    for j:0..<16 {result.meta[32+j]=n.indices[j];}
+    ti_lower_coords(v.view.shape,result.meta[..]);
+    if n.op==TiOp.add || n.op==TiOp.multiply {
+        ti_lower_index(tv_broadcast_index_plan(a.view,v.view.shape),57,result.meta[..]);
+        ti_lower_index(tv_broadcast_index_plan(plan.values[n.b].view,v.view.shape),60,result.meta[..]);
+    }else if n.op==TiOp.relu {ti_lower_index(tv_index_plan(a.view),57,result.meta[..]);}
+    return result;
 }
 ti_node_equal :: (a:TiNode,b:TiNode)->bool #effects(all) {if a.op!=b.op || a.a!=b.a || a.b!=b.b || !ti_shape_equal(a.shape,b.shape) || a.offset!=b.offset || a.storage!=b.storage || a.input_base!=b.input_base || a.dtype!=b.dtype || a.placement!=b.placement || a.axis!=b.axis || f32_bits(a.epsilon)!=f32_bits(b.epsilon) || a.index_count!=b.index_count || a.window[0]!=b.window[0] || a.window[1]!=b.window[1] || a.stride!=b.stride {return false;}for i:0..<4 {if a.strides[i]!=b.strides[i] {return false;}}for i:0..<16 {if a.indices[i]!=b.indices[i] {return false;}}return true;}
 ti_cache_matches :: (plan:TiPlan,p:TiProgram,t:TiTarget)->bool #export_c #effects(all) {
     if plan.status!=TiStatus.ok || p.count!=plan.program.count || p.output!=plan.program.output || p.count<1 || p.count>32 || t.device!=plan.target.device || t.budget!=plan.target.budget {return false;}
     for i:0..<4 {if t.compiler[i]!=plan.target.compiler[i] || t.backend[i]!=plan.target.backend[i] || t.kernel[i]!=plan.target.kernel[i] || t.operators[i]!=plan.target.operators[i] {return false;}}
     for i:0..<p.count {if !ti_node_equal(p.nodes[i],plan.program.nodes[i]) {return false;}}return true;
+}
+
+#test "ti_lower precomputes symbolic coordinate and operand index plans in meta[52..62]" {
+    p:=tic_two(tic_shape(2,4,8,0,0),tic_shape(1,8,0,0,0),TiNode.{op=TiOp.add,a=0,b=1});
+    plan:=ti_compile(p,TiTarget.{},true);l:=ti_lower(plan,0);
+    #assert l.meta[52]==1 && l.meta[53]==2 && l.meta[54]==3 && l.meta[55]==0 && l.meta[56]==0;
+    #assert l.meta[57]==1 && l.meta[58]==0 && l.meta[59]==0;
+    #assert l.meta[60]==2 && l.meta[61]==7 && l.meta[62]==0 && l.meta[63]==0;
+    p2:=tic_two(tic_shape(2,3,5,0,0),tic_shape(1,5,0,0,0),TiNode.{op=TiOp.multiply,a=0,b=1});
+    l2:=ti_lower(ti_compile(p2,TiTarget.{},true),0);
+    #assert l2.meta[52]==2 && l2.meta[53]==tv_magic(3) && l2.meta[54]==tv_magic(5);
+    #assert l2.meta[57]==1 && l2.meta[60]==3 && l2.meta[61]==tv_magic(5) && l2.meta[62]==5;
+    p3:=tic_two(tic_shape(2,3,5,0,0),tic_shape(2,3,1,0,0),TiNode.{op=TiOp.add,a=0,b=1});
+    l3:=ti_lower(ti_compile(p3,TiTarget.{},true),0);
+    #assert l3.meta[60]==5 && l3.meta[61]==tv_magic(5) && l3.meta[62]==1;
+    p4:=tic_two(tic_shape(2,3,4,0,0),tic_shape(2,3,1,0,0),TiNode.{op=TiOp.add,a=0,b=1});
+    l4:=ti_lower(ti_compile(p4,TiTarget.{},true),0);
+    #assert l4.meta[52]==2 && l4.meta[60]==4 && l4.meta[61]==2 && l4.meta[62]==1;
+    #assert tic_plain(l4,[8]int.[2,0,0,2,3,4,0,0],[11]int.[0,0,2,3,4,0,0,4,1,0,0],[11]int.[0,12,2,3,1,0,0,1,1,0,0],0,0);
+    p5:TiProgram;p5.count=3;p5.output=2;
+    p5.nodes[0]=ti_input(tic_shape(2,4,8,0,0),0);
+    p5.nodes[1]=TiNode.{op=TiOp.view,a=0,shape=tic_shape(2,8,4,0,0),strides=[4]int.[1,8,0,0]};
+    p5.nodes[2]=TiNode.{op=TiOp.relu,a=1};
+    l5:=ti_lower(ti_compile(p5,TiTarget.{},true),0);
+    #assert l5.meta[52]==1 && l5.meta[53]==3 && l5.meta[54]==2 && l5.meta[57]==6;
+    p6:TiProgram;p6.count=2;p6.output=1;
+    p6.nodes[0]=ti_input(tic_shape(2,3,5,0,0),0);
+    p6.nodes[1]=TiNode.{op=TiOp.view,a=0,shape=tic_shape(2,5,3,0,0),strides=[4]int.[1,5,0,0]};
+    l6:=ti_lower(ti_compile(p6,TiTarget.{},true),0);
+    #assert l6.meta[52]==2 && l6.meta[53]==tv_magic(5) && l6.meta[54]==tv_magic(3) && l6.meta[57]==7;
+    // Empty shape (zero extent) lowers safely with zeroed coordinate metadata.
+    p7:TiProgram;p7.count=2;p7.output=1;
+    p7.nodes[0]=ti_input(tic_shape(2,0,3,0,0),0);p7.nodes[1]=TiNode.{op=TiOp.relu,a=0};
+    l7:=ti_lower(ti_compile(p7,TiTarget.{},true),0);
+    #assert l7.items==0 && l7.meta[52]==0 && l7.meta[53]==0 && l7.meta[54]==0 && l7.meta[57]==1;
+    p8:TiProgram;p8.count=2;p8.output=1;p8.nodes[0]=ti_input(tic_shape(2,1,3,0,0),0);p8.nodes[1]=TiNode.{op=TiOp.relu,a=0};
+    l8:=ti_lower(ti_compile(p8,TiTarget.{},true),0);#assert l8.meta[52]==2 && l8.meta[53]==tv_magic(1) && l8.meta[54]==tv_magic(3);
 }

@@ -303,6 +303,8 @@
         #assert m[1]==t.value_at[i];
     }
     #assert ad_meta(t,5)[9]==1;
+    // ReLU metadata also populates meta[57] identically to ti_lower.
+    pr:=ti_fixture();tr:=ad_tape(pr,mode,registry);#assert tr.status==AdStatus.ok && ad_meta(tr,7)[57]==1 && ad_meta(tr,7)[58]==0;
     // The IR runs its own commands; the tape must produce the same bits.
     work:[64]f32;wflags:[64]u8;out:[4]f32;
     for c:0..<plan.launches {
@@ -621,6 +623,11 @@ ad_meta :: (t:AdTape,i:int)->[64]int #effects(all) {
     if n.op==TiOp.matmul {m[30]=a.dims[1];} else if n.op==TiOp.sum {m[30]=a.dims[n.axis];} else if n.op==TiOp.layernorm {m[30]=a.dims[a.rank-1];}
     m[31]=n.axis;m[48]=n.index_count;for j:0..<16 {m[32+j]=n.indices[j];}
     m[49]=n.window[0];m[50]=n.window[1];m[51]=n.stride;
+    ti_lower_coords(s,m[..]);
+    if n.op==TiOp.add || n.op==TiOp.multiply {
+        ti_lower_index(tv_broadcast_index_plan(t.plan.values[n.a].view,s),57,m[..]);
+        ti_lower_index(tv_broadcast_index_plan(t.plan.values[n.b].view,s),60,m[..]);
+    }else if n.op==TiOp.relu {ti_lower_index(tv_index_plan(t.plan.values[n.a].view),57,m[..]);}
     return m;
 }
 ad_read :: (t:AdTape,x:int,j:int,inputs:[]f32,values:[]f32)->f64 #effects(all) {

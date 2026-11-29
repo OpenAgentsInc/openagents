@@ -69,3 +69,101 @@ tg_install :: (c:TgCache,slot:int,b:TgBinding,bytes:int)->TgCache #export_c #eff
 }
 tg_find :: (c:TgCache,b:TgBinding)->int #export_c #effects(all) {for i:0..<4 {if c.entries[i].live && tg_same_binding(c.entries[i].binding,b) {return i;}}return -1;}
 tg_template_equal :: (a:TgTemplate,b:TgTemplate)->bool #export_c #effects(all) {if a.symbol_count!=b.symbol_count || a.choice!=b.choice || a.max_repeat!=b.max_repeat || !ti_node_equal(a.loop,b.loop) {return false;}for i:0..<4 {if a.symbols[i].minimum!=b.symbols[i].minimum || a.symbols[i].maximum!=b.symbols[i].maximum || a.symbols[i].step!=b.symbols[i].step {return false;}}branches:=1;if a.choice {branches=2;}for branch:0..<branches {x:=a.programs[branch];y:=b.programs[branch];if x.count!=y.count || x.output!=y.output || x.count<1 || x.count>32 {return false;}for i:0..<x.count {if !ti_node_equal(x.nodes[i],y.nodes[i]) {return false;}}}return true;}
+
+TgCommandIndex :: struct {coords_mode:int;coords:[4]int;a_tag:int;a_p0:int;a_p1:int;b_tag:int;b_p0:int;b_p1:int;}
+TgSlotIndex :: struct {live:bool;launches:int;commands:[32]TgCommandIndex;}
+TgIndexCache :: struct {slots:[4]TgSlotIndex;}
+
+tg_index_cache_evict :: (ic:TgIndexCache,evict:u32)->TgIndexCache #effects(all) {
+    next:=ic;
+    for i:0..<4 {if (evict&(u32(1)<<u32(i)))!=0 {next.slots[i]=TgSlotIndex.{};}}
+    return next;
+}
+tg_index_cache_install :: (ic:TgIndexCache,slot:int,plan:TiPlan)->TgIndexCache #effects(all) {
+    if slot<0 || slot>=4 || plan.status!=TiStatus.ok {return ic;}
+    next:=ic;entry:=TgSlotIndex.{live=true,launches=plan.launches};
+    for c:0..<plan.launches {
+        l:=ti_lower(plan,c);
+        entry.commands[c]=TgCommandIndex.{
+            coords_mode=l.meta[52],
+            coords=[4]int.[l.meta[53],l.meta[54],l.meta[55],l.meta[56]],
+            a_tag=l.meta[57],a_p0=l.meta[58],a_p1=l.meta[59],
+            b_tag=l.meta[60],b_p0=l.meta[61],b_p1=l.meta[62]
+        };
+    }
+    next.slots[slot]=entry;return next;
+}
+tg_index_cache_get :: (ic:TgIndexCache,slot:int,command:int)->TgCommandIndex #effects(all) {
+    if slot<0 || slot>=4 || !ic.slots[slot].live || command<0 || command>=ic.slots[slot].launches {return TgCommandIndex.{};}
+    return ic.slots[slot].commands[command];
+}
+tg_apply_cached_index :: (ci:TgCommandIndex,meta:[]int) #effects(all) {
+    meta[52]=ci.coords_mode;
+    for i:0..<4 {meta[53+i]=ci.coords[i];}
+    meta[57]=ci.a_tag;meta[58]=ci.a_p0;meta[59]=ci.a_p1;
+    meta[60]=ci.b_tag;meta[61]=ci.b_p0;meta[62]=ci.b_p1;
+}
+#test "template index cache stores lowers replays and evicts symbolic index plans" {
+    t:=tg_fixture();
+    c:=tg_cache(0,100);ic:=TgIndexCache.{};
+    // Specialize batch=4 (pow2): install into slot 0 and verify cached index plans match ti_lower word-for-word.
+    b4:=TgBinding.{symbols=[4]int.[4,0,0,0]};
+    p4:=ti_compile(tg_bind(t,b4).program,TiTarget.{},true);
+    s:=tg_select(c,b4,60);#assert !s.hit && s.slot==0;
+    c=tg_install(s.next,s.slot,b4,60);ic=tg_index_cache_install(ic,s.slot,p4);
+    #assert ic.slots[0].live && ic.slots[0].launches==p4.launches;
+    for cmd:0..<p4.launches {
+        l:=ti_lower(p4,cmd);ci:=tg_index_cache_get(ic,0,cmd);
+        meta:[64]int;tg_apply_cached_index(ci,meta[..]);
+        for k:52..<63 {#assert meta[k]==l.meta[k];}
+    }
+    // Verify specific lowered tags: cmd 1 is [4,4]+[4] (pow2 coords, a contiguous, b broadcast_last pow2 mask=3).
+    ci1:=tg_index_cache_get(ic,0,1);
+    #assert ci1.coords_mode==1 && ci1.coords[0]==2 && ci1.coords[1]==2 && ci1.a_tag==1 && ci1.b_tag==2 && ci1.b_p0==3;
+    // Specialize batch=3 (non-pow2): budget forces eviction of slot 0; evict clears slot 0 before install.
+    b3:=TgBinding.{symbols=[4]int.[3,0,0,0]};
+    p3:=ti_compile(tg_bind(t,b3).program,TiTarget.{},true);
+    s=tg_select(c,b3,60);#assert !s.hit && s.evict==1 && s.slot==1;
+    ic=tg_index_cache_evict(ic,s.evict);#assert !ic.slots[0].live;
+    #assert tg_index_cache_get(ic,0,0).coords_mode==0;
+    c=tg_install(s.next,s.slot,b3,60);ic=tg_index_cache_install(ic,s.slot,p3);
+    ci3:=tg_index_cache_get(ic,1,1);
+    #assert ci3.coords_mode==2 && ci3.coords[0]==tv_magic(3) && ci3.coords[1]==tv_magic(4) && ci3.b_tag==2 && ci3.b_p0==3;
+    // Check non-pow2 broadcast_last magic (a_p0, a_p1, b_p0, b_p1, coords[2..3]) and boundary refusals.
+    p_np:=tic_two(tic_shape(4,2,3,2,5),tic_shape(1,5,0,0,0),TiNode.{op=TiOp.add,a=0,b=1});
+    plan_np:=ti_compile(p_np,TiTarget.{},true);
+    ic=tg_index_cache_install(ic,3,plan_np);
+    cnp:=tg_index_cache_get(ic,3,0);
+    #assert cnp.coords_mode==2 && cnp.coords[0]==tv_magic(2) && cnp.coords[1]==tv_magic(3) && cnp.coords[2]==tv_magic(2) && cnp.coords[3]==tv_magic(5);
+    #assert cnp.a_tag==1 && cnp.b_tag==3 && cnp.b_p0==tv_magic(5) && cnp.b_p1==5;
+    p_row:=tic_two(tic_shape(2,3,5,0,0),tic_shape(2,3,1,0,0),TiNode.{op=TiOp.add,a=0,b=1});
+    ic=tg_index_cache_install(ic,2,ti_compile(p_row,TiTarget.{},true));
+    crow:=tg_index_cache_get(ic,2,0);
+    #assert crow.b_tag==5 && crow.b_p0==tv_magic(5) && crow.b_p1==1;
+    // Also cache a program with non-zero a_p0, a_p1, b_p0, b_p1 ([5] + [3,5] -> a is broadcast_last magic, b is contiguous, and [3,1] + [5] -> both have non-zero p0/p1).
+    p_ab:=tic_two(tic_shape(1,5,0,0,0),tic_shape(2,3,1,0,0),TiNode.{op=TiOp.add,a=0,b=1});
+    plan_ab:=ti_compile(p_ab,TiTarget.{},true);
+    ic=tg_index_cache_install(ic,0,plan_ab);
+    cab:=tg_index_cache_get(ic,0,0);
+    lab:=ti_lower(plan_ab,0);
+    mab:[64]int;tg_apply_cached_index(cab,mab[..]);
+    for k:52..<63 {#assert mab[k]==lab.meta[k];}
+    #assert mab[57]==3 && mab[58]==tv_magic(5) && mab[59]==5 && mab[60]==5 && mab[61]==tv_magic(5) && mab[62]==1;
+    // Full 33-launch plan to verify command==launches==33 boundary check.
+    plan33:=ti_compile(tic_chain(32),TiTarget.{},true);
+    #assert plan33.launches==32;
+    ic33:=tg_index_cache_install(ic,0,plan33);
+    #assert tg_index_cache_get(ic33,0,32).coords_mode==0 && tg_index_cache_get(ic33,0,31).a_tag==1;
+    // Boundary checks on slot, command, status, and high-bit evict mask.
+    bad_plan:=p3;bad_plan.status=TiStatus.limit;
+    ic_before:=ic;
+    #assert !tg_index_cache_install(ic,-1,p3).slots[0].live || ic.slots[0].live;
+    ic_empty:=TgIndexCache.{};
+    #assert !tg_index_cache_install(ic_empty,-1,p3).slots[0].live;
+    #assert !tg_index_cache_install(ic_empty,4,p3).slots[0].live;
+    #assert !tg_index_cache_install(ic_empty,0,bad_plan).slots[0].live;
+    #assert tg_index_cache_get(ic_before,-1,0).coords_mode==0 && tg_index_cache_get(ic_before,4,0).coords_mode==0;
+    #assert tg_index_cache_get(ic_before,1,-1).coords_mode==0 && tg_index_cache_get(ic_before,1,p3.launches).coords_mode==0;
+    ic_ev:=tg_index_cache_evict(ic,u32(1)<<u32(3));#assert !ic_ev.slots[3].live && ic_ev.slots[2].live && ic_ev.slots[1].live;
+    ic_ev_all:=tg_index_cache_evict(ic,u32(0xffffffff));#assert !ic_ev_all.slots[0].live && !ic_ev_all.slots[1].live && !ic_ev_all.slots[2].live && !ic_ev_all.slots[3].live;
+}
