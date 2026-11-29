@@ -26,7 +26,7 @@ MCP_LINE :: 1048576;
 MCP_OUT :: 8388608;
 MCP_PNG :: 4194304;
 MCP_CHILD :: 262144;
-MCP_PROTOCOL :: "2025-06-18";
+MCP_PROTOCOL :: MCP_LATEST;
 
 McpCfg :: struct { read_only: bool; all: bool; profile: string; origin: string; exe: string; }
 
@@ -341,9 +341,11 @@ mcp_error :: (o: [] Jo, d: Jv, id: int, code: int, message: string) {
 mcp_result_start :: (o: [] Jo, d: Jv, id: int) {
   jo_obj(o); jo_key(o, "jsonrpc"); jo_str(o, "2.0"); jo_key(o, "id"); mcp_id(o, d, id); jo_key(o, "result");
 }
-mcp_text_result :: (o: [] Jo, d: Jv, id: int, text: string, is_error: bool) {
-  mcp_result_start(o, d, id);
-  jo_obj(o); jo_key(o, "content"); jo_arr(o);
+mcp_text_result_v2 :: (o: [] Jo, d: Jv, req: JrpcMessage, modern: bool, text: string, is_error: bool) {
+  jrpc_write_result_head(o, d, req);
+  jo_obj(o);
+  mcp_write_result_type(o, modern, false);
+  jo_key(o, "content"); jo_arr(o);
   jo_obj(o); jo_key(o, "type"); jo_str(o, "text"); jo_key(o, "text"); jo_str(o, text); jo_end(o);
   jo_end(o); jo_key(o, "isError"); jo_bool(o, is_error); jo_end(o);
   jo_end(o);
@@ -351,25 +353,25 @@ mcp_text_result :: (o: [] Jo, d: Jv, id: int, text: string, is_error: bool) {
 
 // Runs one row with the arguments object at args (-1: none) and writes the call's answer.
 // run is false in checks: the answer is then the argv it would run.
-mcp_call :: (o: [] Jo, d: Jv, id: int, cfg: McpCfg, c: CliCommand, args: int, run: bool) -> string {
+mcp_call :: (o: [] Jo, d: Jv, req: JrpcMessage, modern: bool, cfg: McpCfg, c: CliCommand, args: int, run: bool) -> string {
   v: [1] McpArgv;
   // shot with no file: a new temporary folder, removed with what the shot wrote there
   temp: [512] u8; tn := 0; shot_dir := ""; shot_out := "";
   if c.verb == "shot" && (ifx args >= 0 then jv_get(d, args, "out") else -1) < 0 {
     if run {
       shot_dir = fs_temp("openagents-mcp-shot", temp[..]);
-      if shot_dir == "" { mcp_text_result(o, d, id, "could not make a temporary folder for the shot", true); return jo_text(o); }
+      if shot_dir == "" { mcp_text_result_v2(o, d, req, modern, "could not make a temporary folder for the shot", true); return jo_text(o); }
       tn = shot_dir.count;
     } else { tn = copy("/tmp", temp[..]); }
     tn += copy("/shot.png", temp[tn..<temp.count]);
     shot_out = cast(string) temp[0..<tn];
   }
   mcp_argv(v[..], cfg, c, d, args, shot_out);
-  if v[0].err != "" { mcp_text_result(o, d, id, v[0].err, true); return jo_text(o); }
+  if v[0].err != "" { mcp_text_result_v2(o, d, req, modern, v[0].err, true); return jo_text(o); }
   if !run {
     j: [4096] u8; jn := 0;
     for k: 0..<v[0].n { if k > 0 { jn += copy(" ", j[jn..<j.count]); } jn += copy(v[0].words[k], j[jn..<j.count]); }
-    mcp_text_result(o, d, id, cast(string) j[0..<jn], false); return jo_text(o);
+    mcp_text_result_v2(o, d, req, modern, cast(string) j[0..<jn], false); return jo_text(o);
   }
   child: [MCP_CHILD] u8; err: [4096] u8;
   pr := proc_run(v[0].words[0..<v[0].n], 180000, child[..], err[..]);
@@ -392,8 +394,10 @@ mcp_call :: (o: [] Jo, d: Jv, id: int, cfg: McpCfg, c: CliCommand, args: int, ru
   }
   png: [MCP_PNG] u8; pn := -1;
   if file != "" { pn = fs_read(file, png[..]); }
-  mcp_result_start(o, d, id);
-  jo_obj(o); jo_key(o, "content"); jo_arr(o);
+  jrpc_write_result_head(o, d, req);
+  jo_obj(o);
+  mcp_write_result_type(o, modern, false);
+  jo_key(o, "content"); jo_arr(o);
   jo_obj(o); jo_key(o, "type"); jo_str(o, "text"); jo_key(o, "text"); jo_str(o, text); jo_end(o);
   if pn > 0 {
     b64: [MCP_PNG / 3 * 4 + 8] u8;
@@ -410,40 +414,78 @@ mcp_call :: (o: [] Jo, d: Jv, id: int, cfg: McpCfg, c: CliCommand, args: int, ru
   return jo_text(o);
 }
 
+mcp_build_instructions :: (cfg: McpCfg, ib: [] u8) -> string {
+  inn := copy("Make and edit realms on openagents.com. ", ib);
+  if !cfg.all { inn += copy("The tools listed are the common ones: realm_find names the rest by area, effect or a property, and realm_call calls one. ", ib[inn..<ib.count]); }
+  inn += copy("A new realm is private; realm_visibility makes it unlisted or public. Edits take rev (the revision you read) and fail with a conflict when the realm changed since. realm_play sits you in a realm as a visitor; realm_look, realm_go, realm_say, realm_use and realm_bye act there and answer with what you see.", ib[inn..<ib.count]);
+  return cast(string) ib[0..<inn];
+}
+
 // Answers one request line into out; "" when it needs no answer (a notification).
 // run is false in checks: tools/call then answers with the argv it would run.
 mcp_handle :: (line: string, cfg: McpCfg, out: [] u8, run: bool) -> string {
   nodes: [4096] JvNode; dd: [1] Jv; o: [1] Jo;
   jo_start(o[..], out);
-  if !jv_parse(dd[..], line, nodes[..]) || jv_kind(dd[0], 0) != JV_OBJECT {
-    mcp_error(o[..], dd[0], -1, -32700, "parse error"); return jo_text(o[..]);
-  }
-  d := dd[0];
-  id := jv_get(d, 0, "id");
-  method_at := jv_get(d, 0, "method");
-  mb: [64] u8; mn := jv_str(d, method_at, mb[..]);
-  method := ifx mn > 0 then cast(string) mb[0..<mn] else "";
-  if id < 0 { return ""; }   // a notification (initialized, cancelled): no answer
-  if method == "" { mcp_error(o[..], d, id, -32600, "invalid request"); return jo_text(o[..]); }
-  if method == "initialize" {
-    pv: [32] u8; pn := jv_str(d, jv_path(d, 0, "params.protocolVersion"), pv[..]);
-    mcp_result_start(o[..], d, id);
-    jo_obj(o[..]);
-    jo_key(o[..], "protocolVersion"); jo_str(o[..], ifx pn > 0 then cast(string) pv[0..<pn] else MCP_PROTOCOL);
-    jo_key(o[..], "capabilities"); jo_obj(o[..]); jo_key(o[..], "tools"); jo_obj(o[..]); jo_end(o[..]); jo_end(o[..]);
-    jo_key(o[..], "serverInfo"); jo_obj(o[..]); jo_key(o[..], "name"); jo_str(o[..], "openagents"); jo_key(o[..], "version"); jo_str(o[..], CLI_VERSION); jo_end(o[..]);
-    ib: [1024] u8; inn := copy("Make and edit realms on openagents.com. ", ib[..]);
-    // the short list says how to reach the rest; --all lists every tool, so there is nothing to find
-    if !cfg.all { inn += copy("The tools listed are the common ones: realm_find names the rest by area, effect or a property, and realm_call calls one. ", ib[inn..<ib.count]); }
-    inn += copy("A new realm is private; realm_visibility makes it unlisted or public. Edits take rev (the revision you read) and fail with a conflict when the realm changed since. realm_play sits you in a realm as a visitor; realm_look, realm_go, realm_say, realm_use and realm_bye act there and answer with what you see.", ib[inn..<ib.count]);
-    jo_key(o[..], "instructions"); jo_str(o[..], cast(string) ib[0..<inn]);
-    jo_end(o[..]); jo_end(o[..]);
+  if !jv_parse(dd[..], line, nodes[..]) {
+    empty_m: JrpcMessage;
+    jrpc_write_error(o[..], dd[0], empty_m, MCP_ERR_PARSE, "parse error");
     return jo_text(o[..]);
   }
-  if method == "ping" { mcp_result_start(o[..], d, id); jo_obj(o[..]); jo_end(o[..]); jo_end(o[..]); return jo_text(o[..]); }
+  d := dd[0];
+  req := jrpc_classify(d);
+  if !req.ok {
+    empty_m: JrpcMessage;
+    jrpc_write_error(o[..], d, empty_m, req.err_code, "invalid request");
+    return jo_text(o[..]);
+  }
+  if req.kind != JRPC_REQUEST { return ""; }
+
+  meta_node := ifx req.params_node >= 0 then jv_get(d, req.params_node, "_meta") else -1;
+  meta := mcp_parse_request_meta(d, meta_node);
+  if !meta.ok {
+    jrpc_write_error(o[..], d, req, MCP_ERR_INVALID_PARAMS, "invalid _meta");
+    return jo_text(o[..]);
+  }
+  modern := false;
+  if meta.has_protocol_version && mcp_version_is_modern(meta.protocol_version) {
+    if meta.protocol_version != MCP_V_2026_07_28 {
+      sup_err := [2] string.[MCP_V_2026_07_28, MCP_V_2025_11_25];
+      jrpc_write_unsupported_version(o[..], d, req, meta.protocol_version, sup_err[..]);
+      return jo_text(o[..]);
+    }
+    modern = true;
+  }
+
+  mb: [64] u8; mn := jv_str(d, req.method_node, mb[..]);
+  method := ifx mn > 0 then cast(string) mb[0..<mn] else "";
+  if method == "server/discover" {
+    sup := [3] string.[MCP_V_2026_07_28, MCP_V_2025_11_25, MCP_V_2025_06_18];
+    ib: [1024] u8;
+    jrpc_write_result_head(o[..], d, req);
+    mcp_write_discover_result(o[..], sup[..], McpServerCaps.{tools = true}, McpImplInfo.{name = "openagents", version = CLI_VERSION}, mcp_build_instructions(cfg, ib[..]), McpCacheHint.{});
+    jo_end(o[..]);
+    return jo_text(o[..]);
+  }
+  if method == "initialize" {
+    pv: [32] u8; pn := jv_str(d, jv_path(d, 0, "params.protocolVersion"), pv[..]);
+    req_pv := ifx pn > 0 then cast(string) pv[0..<pn] else "";
+    legacy_sup := [4] string.[MCP_V_2025_11_25, MCP_V_2025_06_18, MCP_V_2025_03_26, MCP_V_2024_11_05];
+    neg := mcp_version_negotiate_legacy(req_pv, legacy_sup[..]);
+    ib: [1024] u8;
+    jrpc_write_result_head(o[..], d, req);
+    mcp_write_initialize_result(o[..], neg, McpServerCaps.{tools = true}, McpImplInfo.{name = "openagents", version = CLI_VERSION}, mcp_build_instructions(cfg, ib[..]));
+    jo_end(o[..]);
+    return jo_text(o[..]);
+  }
+  if method == "ping" {
+    if modern { jrpc_write_error(o[..], d, req, MCP_ERR_METHOD_NOT_FOUND, "ping removed in 2026-07-28"); return jo_text(o[..]); }
+    jrpc_write_result_head(o[..], d, req); jo_obj(o[..]); jo_end(o[..]); jo_end(o[..]); return jo_text(o[..]);
+  }
   if method == "tools/list" {
-    mcp_result_start(o[..], d, id);
-    jo_obj(o[..]); jo_key(o[..], "tools"); jo_arr(o[..]);
+    jrpc_write_result_head(o[..], d, req);
+    jo_obj(o[..]);
+    mcp_write_result_type(o[..], modern, false);
+    jo_key(o[..], "tools"); jo_arr(o[..]);
     for c: REALM_COMMANDS { if mcp_offered(c, cfg.read_only) && (cfg.all || mcp_loaded(c)) { mcp_tool(o[..], c); } }
     if !cfg.all { mcp_find_tool_def(o[..]); mcp_call_tool_def(o[..]); }
     jo_end(o[..]); jo_end(o[..]); jo_end(o[..]);
@@ -456,30 +498,30 @@ mcp_handle :: (line: string, cfg: McpCfg, out: [] u8, run: bool) -> string {
     if name == "realm_find" {
       fo: [MCP_CHILD] u8; fe: [1] string;
       text := mcp_find(d, args, cfg, fo[..], fe[..]);
-      mcp_text_result(o[..], d, id, ifx fe[0] != "" then fe[0] else text, fe[0] != "");
+      mcp_text_result_v2(o[..], d, req, modern, ifx fe[0] != "" then fe[0] else text, fe[0] != "");
       return jo_text(o[..]);
     }
     if name == "realm_call" {
       // the named row, with the arguments object inside this call's
-      if args < 0 || jv_kind(d, args) != JV_OBJECT { mcp_text_result(o[..], d, id, "arguments must be an object", true); return jo_text(o[..]); }
+      if args < 0 || jv_kind(d, args) != JV_OBJECT { mcp_text_result_v2(o[..], d, req, modern, "arguments must be an object", true); return jo_text(o[..]); }
       m := d.nodes[args].first;
       while m >= 0 {
         k := jv_key(d, m);
-        if k != "name" && k != "arguments" { mcp_text_result(o[..], d, id, "unknown argument", true); return jo_text(o[..]); }
+        if k != "name" && k != "arguments" { mcp_text_result_v2(o[..], d, req, modern, "unknown argument", true); return jo_text(o[..]); }
         m = d.nodes[m].next;
       }
       nn = jv_str(d, jv_get(d, args, "name"), nb[..]);
       name = ifx nn > 0 then cast(string) nb[0..<nn] else "";
       args = jv_get(d, args, "arguments");
       ci := mcp_find_tool(name);
-      if ci < 0 || !mcp_offered(REALM_COMMANDS[ci], cfg.read_only) { mcp_text_result(o[..], d, id, "unknown tool: realm_find lists them", true); return jo_text(o[..]); }
-      return mcp_call(o[..], d, id, cfg, REALM_COMMANDS[ci], args, run);
+      if ci < 0 || !mcp_offered(REALM_COMMANDS[ci], cfg.read_only) { mcp_text_result_v2(o[..], d, req, modern, "unknown tool: realm_find lists them", true); return jo_text(o[..]); }
+      return mcp_call(o[..], d, req, modern, cfg, REALM_COMMANDS[ci], args, run);
     }
     ci := mcp_find_tool(name);
-    if ci < 0 || !mcp_offered(REALM_COMMANDS[ci], cfg.read_only) { mcp_error(o[..], d, id, -32602, "unknown tool"); return jo_text(o[..]); }
-    return mcp_call(o[..], d, id, cfg, REALM_COMMANDS[ci], args, run);
+    if ci < 0 || !mcp_offered(REALM_COMMANDS[ci], cfg.read_only) { jrpc_write_error(o[..], d, req, MCP_ERR_INVALID_PARAMS, "unknown tool"); return jo_text(o[..]); }
+    return mcp_call(o[..], d, req, modern, cfg, REALM_COMMANDS[ci], args, run);
   }
-  mcp_error(o[..], d, id, -32601, "method not found");
+  jrpc_write_error(o[..], d, req, MCP_ERR_METHOD_NOT_FOUND, "method not found");
   return jo_text(o[..]);
 }
 
@@ -501,6 +543,13 @@ mcp_handle :: (line: string, cfg: McpCfg, out: [] u8, run: bool) -> string {
   cfg.all = true;
   s = mcp_handle("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}", cfg, out[..], false);
   #assert !acct_has(s, "realm_find") && acct_has(s, "Make and edit realms on openagents.com. A new realm is private") && acct_has(s, "realm_play sits you in a realm");
+  // 2026-07-28 server/discover, _meta resultType, ping removal, and -32022 unsupported version
+  s = mcp_handle("{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"server/discover\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}", cfg, out[..], false);
+  #assert acct_has(s, "\"supportedVersions\":[\"2026-07-28\",\"2025-11-25\",\"2025-06-18\"]") && acct_has(s, "\"name\":\"openagents\"");
+  s = mcp_handle("{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}", cfg, out[..], false);
+  #assert acct_has(s, "\"resultType\":\"complete\"") && acct_has(s, "\"realm_list\"");
+  #assert acct_has(mcp_handle("{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"ping\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}", cfg, out[..], false), "-32601");
+  #assert acct_has(mcp_handle("{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2099-01-01\"}}}", cfg, out[..], false), "-32022");
 }
 #test "mcp: one tool a row, with required arguments and bounds; read-only offers GET rows and shot" {
   out: [262144] u8; cfg := McpCfg.{exe="openagents", all=true};
@@ -697,14 +746,21 @@ mcp_main :: (a: [] Args, r: [] Rep, profile: string) -> int {
       if n < line.count { line[n] = cast(u8) b; n += 1; } else { long = true; }
       continue;
     }
-    text := cast(string) line[0..<n];
-    answer := ifx long then "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"request too long\"}}" else mcp_handle(text, cfg, out[..], true);
+    text := mcp_stdio_strip_cr(cast(string) line[0..<n]);
+    if !long && mcp_stdio_is_blank(text) { n = 0; continue; }
+    err_b: [128] u8;
+    answer := "";
+    if long {
+      err_n := mcp_stdio_write_null_error(MCP_ERR_INVALID_REQUEST, "request too long", err_b[..]);
+      if err_n > 0 { answer = cast(string) err_b[0..<err_n]; }
+    } else {
+      answer = mcp_handle(text, cfg, out[..], true);
+    }
     n = 0; long = false;
     if answer == "" { continue; }
-    m := copy(answer, wb[..]);
-    if m >= wb.count { continue; }
-    wb[m] = '\n';
-    if cxterm_write(wb[0..<m+1]) != 0 { break; }
+    m := mcp_stdio_frame_line(answer, wb[..]);
+    if m <= 0 { continue; }
+    if cxterm_write(wb[0..<m]) != 0 { break; }
   }
   return EXIT_OK;
 }

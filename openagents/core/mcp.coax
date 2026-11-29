@@ -43,6 +43,21 @@ FLAWED_TSMODE_ALWAYS :: 2;
 FLAWED_TSMODE_AUTO :: 3;
 FLAWED_TSMODE_STANDARD :: 4;
 
+// Default MCP tool count threshold at which ToolSearch auto-deferral activates.
+FLAWED_MCP_DEFER_DEFAULT_THRESHOLD :: 8;
+
+// Structured MCP error taxonomy returned to model / callers on MCP failures (#14175).
+FLAWED_MCP_ERR_NONE            :: 0;
+FLAWED_MCP_ERR_POLICY_DENIED   :: 1;
+FLAWED_MCP_ERR_AUTH_REQUIRED   :: 2;
+FLAWED_MCP_ERR_AUTH_FORBIDDEN  :: 3;
+FLAWED_MCP_ERR_SESSION_EXPIRED :: 4;
+FLAWED_MCP_ERR_PROTOCOL        :: 5;
+FLAWED_MCP_ERR_TRANSPORT       :: 6;
+FLAWED_MCP_ERR_TIMEOUT         :: 7;
+FLAWED_MCP_ERR_TOOL_EXEC       :: 8;
+FLAWED_MCP_ERR_CONFIG          :: 9;
+
 // Exclusive managed-mcp.json & strictPluginOnlyCustomization('mcp') scope gate (services/mcp/config.ts:1470-1504).
 flawed_mcp_scope_allowed :: (
   scope: u8,
@@ -236,6 +251,106 @@ flawed_tool_search_score_term :: (
   return score;
 }
 
+flawed_mcp_ascii_lower :: (c: u8) -> u8 #effects(traps) {
+  return ifx c >= 65 && c <= 90 then cast(u8) (c + 32) else c;
+}
+
+flawed_mcp_eq_ci :: (a: string, b: string) -> bool #effects(reads, traps) {
+  if a.count != b.count { return false; }
+  for i: 0..<a.count {
+    if flawed_mcp_ascii_lower(a[i]) != flawed_mcp_ascii_lower(b[i]) { return false; }
+  }
+  return true;
+}
+
+// Case-insensitive CSV list match for MCP enterprise allowlist/denylist (supports "*" wildcard).
+flawed_mcp_name_in_csv :: (csv: string, name: string) -> bool #effects(reads, traps) {
+  if name.count == 0 { return false; }
+  i := 0;
+  while i < csv.count {
+    while i < csv.count && (csv[i] == ',' || csv[i] == ' ' || csv[i] == '\t') { i += 1; }
+    start := i;
+    while i < csv.count && csv[i] != ',' { i += 1; }
+    end := i;
+    while end > start && (csv[end - 1] == ' ' || csv[end - 1] == '\t') { end -= 1; } // mutant: equivalent // csv[start] is non-space when end == start
+    if end > start { // mutant: equivalent // name.count > 0 so empty slice matches neither "*" nor name
+      tok := cast(string) csv[start..<end];
+      if tok == "*" || flawed_mcp_eq_ci(tok, name) { return true; }
+    }
+  }
+  return false;
+}
+
+// Formats a qualified MCP tool name `mcp__<norm_server>__<norm_tool>` using flawed_mcp_normalize_name.
+// Returns bytes written, or -1 if either normalized name is empty or out is too small.
+flawed_mcp_format_tool_name :: (server_name: string, tool_name: string, is_claudeai: bool, out: [] u8) -> int #effects(reads, writes, traps) {
+  if out.count < 9 { return -1; }
+  out[0] = 'm'; out[1] = 'c'; out[2] = 'p'; out[3] = '_'; out[4] = '_';
+  sn := flawed_mcp_normalize_name(server_name, is_claudeai, out[5..<out.count]);
+  if sn <= 0 { return -1; }
+  at := 5 + sn;
+  if at + 3 > out.count { return -1; }
+  out[at] = '_'; out[at + 1] = '_';
+  at = at + 2;
+  tn := flawed_mcp_normalize_name(tool_name, is_claudeai, out[at..<out.count]);
+  if tn <= 0 { return -1; }
+  return at + tn;
+}
+
+// Catalog-level ToolSearch deferral gate: activates ToolSearch when MCP tools exceed threshold
+// (or always when FLAWED_TSMODE_ALWAYS; never when FLAWED_TSMODE_STANDARD or 0 tools).
+flawed_mcp_should_defer_catalog :: (env_mode: u8, mcp_tool_count: int, threshold: int) -> bool #effects(traps) {
+  if mcp_tool_count <= 0 { return false; }
+  if env_mode == FLAWED_TSMODE_STANDARD { return false; }
+  if env_mode == FLAWED_TSMODE_ALWAYS { return true; }
+  eff := ifx threshold > 0 then threshold else FLAWED_MCP_DEFER_DEFAULT_THRESHOLD;
+  return mcp_tool_count >= eff;
+}
+
+// Structured MCP error classifier mapping policy, transport, HTTP, JSON-RPC, and tool errors
+// to a stable FLAWED_MCP_ERR_* code (#14175).
+flawed_mcp_classify_error :: (
+  policy_denied: bool,
+  is_timeout: bool,
+  transport_err: bool,
+  http_status: int,
+  jsonrpc_code: int,
+  tool_is_error: bool
+) -> u8 #effects(traps) {
+  if policy_denied { return FLAWED_MCP_ERR_POLICY_DENIED; }
+  if is_timeout { return FLAWED_MCP_ERR_TIMEOUT; }
+  if http_status == 401 { return FLAWED_MCP_ERR_AUTH_REQUIRED; }
+  if http_status == 403 { return FLAWED_MCP_ERR_AUTH_FORBIDDEN; }
+  if flawed_mcp_is_session_expired(http_status, jsonrpc_code) { return FLAWED_MCP_ERR_SESSION_EXPIRED; }
+  if transport_err || http_status >= 500 || http_status == 429 { return FLAWED_MCP_ERR_TRANSPORT; }
+  if jsonrpc_code == -32700 || jsonrpc_code == -32600 || jsonrpc_code == -32601 ||
+     jsonrpc_code == -32602 || jsonrpc_code == -32022 {
+    return FLAWED_MCP_ERR_PROTOCOL;
+  }
+  if tool_is_error || jsonrpc_code != 0 || http_status >= 400 { return FLAWED_MCP_ERR_TOOL_EXEC; }
+  return FLAWED_MCP_ERR_NONE;
+}
+
+flawed_mcp_error_retryable :: (err_kind: u8) -> bool #effects(traps) {
+  return err_kind == FLAWED_MCP_ERR_SESSION_EXPIRED ||
+         err_kind == FLAWED_MCP_ERR_TRANSPORT ||
+         err_kind == FLAWED_MCP_ERR_TIMEOUT;
+}
+
+flawed_mcp_error_code_name :: (err_kind: u8) -> string #effects(traps) {
+  if err_kind == FLAWED_MCP_ERR_NONE { return "none"; }
+  if err_kind == FLAWED_MCP_ERR_POLICY_DENIED { return "policy_denied"; }
+  if err_kind == FLAWED_MCP_ERR_AUTH_REQUIRED { return "auth_required"; }
+  if err_kind == FLAWED_MCP_ERR_AUTH_FORBIDDEN { return "auth_forbidden"; }
+  if err_kind == FLAWED_MCP_ERR_SESSION_EXPIRED { return "session_expired"; }
+  if err_kind == FLAWED_MCP_ERR_PROTOCOL { return "protocol_error"; }
+  if err_kind == FLAWED_MCP_ERR_TRANSPORT { return "transport_error"; }
+  if err_kind == FLAWED_MCP_ERR_TIMEOUT { return "timeout"; }
+  if err_kind == FLAWED_MCP_ERR_TOOL_EXEC { return "tool_error"; }
+  if err_kind == FLAWED_MCP_ERR_CONFIG { return "config_error"; }
+  return "unknown";
+}
+
 #test "mcp: scopes, enterprise policy, headersHelper trust, transport resilience, and OAuth/Step-Up/XAA" {
   // Exclusive managed-mcp.json & strictPluginOnlyCustomization
   #assert flawed_mcp_scope_allowed(FLAWED_MSCOPE_ENTERPRISE, true, false, false);
@@ -352,4 +467,85 @@ flawed_tool_search_score_term :: (
   #assert flawed_tool_search_score_term(false, false, false, false, true, false) == 4;
   #assert flawed_tool_search_score_term(false, false, false, false, false, true) == 2;
   #assert flawed_tool_search_score_term(false, false, false, false, false, false) == 0;
+}
+
+#test "mcp: CSV policy matcher, qualified tool naming, catalog deferral, and structured error taxonomy" {
+  #assert flawed_mcp_ascii_lower(64) == 64 && flawed_mcp_ascii_lower(65) == 97;
+  #assert flawed_mcp_ascii_lower(90) == 122 && flawed_mcp_ascii_lower(91) == 91;
+  #assert flawed_mcp_eq_ci("GitHub", "github") && !flawed_mcp_eq_ci("a", "ab") && !flawed_mcp_eq_ci("ab", "ac") && !flawed_mcp_eq_ci("ab", "xb");
+
+  #assert !flawed_mcp_name_in_csv("github,linear", "");
+  #assert !flawed_mcp_name_in_csv("", "github");
+  #assert flawed_mcp_name_in_csv("a,b", "A") && flawed_mcp_name_in_csv("github,linear", "github");
+  #assert flawed_mcp_name_in_csv(" , github , \tlinear\t ", "LINEAR");
+  #assert flawed_mcp_name_in_csv("alpha,*,beta", "anything");
+  #assert !flawed_mcp_name_in_csv("alpha, beta", "gamma");
+  #assert !flawed_mcp_name_in_csv(" , , ", "x");
+
+  nb: [48] u8;
+  fn1 := flawed_mcp_format_tool_name("my.srv", "list/items", false, nb[..]);
+  #assert fn1 == 23 && cast(string) nb[0..<fn1] == "mcp__my_srv__list_items";
+  fn2 := flawed_mcp_format_tool_name(" Drive! ", " search ", true, nb[..]);
+  #assert fn2 == 18 && cast(string) nb[0..<fn2] == "mcp__Drive__search";
+  #assert flawed_mcp_format_tool_name("", "x", false, nb[..]) == -1;
+  #assert flawed_mcp_format_tool_name("___", "x", true, nb[..]) == -1;
+  #assert flawed_mcp_format_tool_name("s", "", false, nb[..]) == -1;
+  #assert flawed_mcp_format_tool_name("s", "___", true, nb[..]) == -1;
+  small8: [8] u8;
+  #assert flawed_mcp_format_tool_name("a", "b", false, small8[..]) == -1;
+  exact9: [9] u8;
+  #assert flawed_mcp_format_tool_name("a", "b", false, exact9[..]) == 9 && cast(string) exact9[0..<9] == "mcp__a__b";
+  tight9: [9] u8;
+  #assert flawed_mcp_format_tool_name("ab", "c", false, tight9[..]) == -1;
+  #assert flawed_mcp_format_tool_name("abcd", "x", false, tight9[..]) == -1;
+
+  // Catalog deferral gate
+  #assert !flawed_mcp_should_defer_catalog(FLAWED_TSMODE_ALWAYS, 0, 1);
+  #assert !flawed_mcp_should_defer_catalog(FLAWED_TSMODE_STANDARD, 20, 4);
+  #assert flawed_mcp_should_defer_catalog(FLAWED_TSMODE_ALWAYS, 1, 100);
+  #assert !flawed_mcp_should_defer_catalog(FLAWED_TSMODE_AUTO, 7, 0);
+  #assert flawed_mcp_should_defer_catalog(FLAWED_TSMODE_AUTO, 8, 0);
+  #assert flawed_mcp_should_defer_catalog(FLAWED_TSMODE_AUTO, 1, 1);
+  #assert !flawed_mcp_should_defer_catalog(FLAWED_TSMODE_UNSET, 3, 4);
+  #assert flawed_mcp_should_defer_catalog(FLAWED_TSMODE_UNSET, 4, 4);
+
+  // Structured error taxonomy & retryability
+  #assert flawed_mcp_classify_error(true, true, true, 401, -32001, true) == FLAWED_MCP_ERR_POLICY_DENIED;
+  #assert flawed_mcp_classify_error(false, true, false, 200, 0, false) == FLAWED_MCP_ERR_TIMEOUT;
+  #assert flawed_mcp_classify_error(false, false, false, 401, 0, false) == FLAWED_MCP_ERR_AUTH_REQUIRED;
+  #assert flawed_mcp_classify_error(false, false, false, 403, 0, false) == FLAWED_MCP_ERR_AUTH_FORBIDDEN;
+  #assert flawed_mcp_classify_error(false, false, false, 404, -32001, false) == FLAWED_MCP_ERR_SESSION_EXPIRED;
+  #assert flawed_mcp_classify_error(false, false, true, 0, 0, false) == FLAWED_MCP_ERR_TRANSPORT;
+  #assert flawed_mcp_classify_error(false, false, false, 500, 0, false) == FLAWED_MCP_ERR_TRANSPORT;
+  #assert flawed_mcp_classify_error(false, false, false, 429, 0, false) == FLAWED_MCP_ERR_TRANSPORT;
+  #assert flawed_mcp_classify_error(false, false, false, 200, -32700, false) == FLAWED_MCP_ERR_PROTOCOL;
+  #assert flawed_mcp_classify_error(false, false, false, 200, -32600, false) == FLAWED_MCP_ERR_PROTOCOL;
+  #assert flawed_mcp_classify_error(false, false, false, 200, -32601, false) == FLAWED_MCP_ERR_PROTOCOL;
+  #assert flawed_mcp_classify_error(false, false, false, 200, -32602, false) == FLAWED_MCP_ERR_PROTOCOL;
+  #assert flawed_mcp_classify_error(false, false, false, 200, -32022, false) == FLAWED_MCP_ERR_PROTOCOL;
+  #assert flawed_mcp_classify_error(false, false, false, 200, 0, true) == FLAWED_MCP_ERR_TOOL_EXEC;
+  #assert flawed_mcp_classify_error(false, false, false, 200, -32603, false) == FLAWED_MCP_ERR_TOOL_EXEC;
+  #assert flawed_mcp_classify_error(false, false, false, 400, 0, false) == FLAWED_MCP_ERR_TOOL_EXEC;
+  #assert flawed_mcp_classify_error(false, false, false, 399, 0, false) == FLAWED_MCP_ERR_NONE;
+  #assert flawed_mcp_classify_error(false, false, false, 200, 0, false) == FLAWED_MCP_ERR_NONE;
+
+  #assert flawed_mcp_error_retryable(FLAWED_MCP_ERR_SESSION_EXPIRED);
+  #assert flawed_mcp_error_retryable(FLAWED_MCP_ERR_TRANSPORT);
+  #assert flawed_mcp_error_retryable(FLAWED_MCP_ERR_TIMEOUT);
+  #assert !flawed_mcp_error_retryable(FLAWED_MCP_ERR_POLICY_DENIED);
+  #assert !flawed_mcp_error_retryable(FLAWED_MCP_ERR_AUTH_REQUIRED);
+  #assert !flawed_mcp_error_retryable(FLAWED_MCP_ERR_PROTOCOL);
+  #assert !flawed_mcp_error_retryable(FLAWED_MCP_ERR_TOOL_EXEC);
+
+  #assert flawed_mcp_error_code_name(FLAWED_MCP_ERR_NONE) == "none";
+  #assert flawed_mcp_error_code_name(FLAWED_MCP_ERR_POLICY_DENIED) == "policy_denied";
+  #assert flawed_mcp_error_code_name(FLAWED_MCP_ERR_AUTH_REQUIRED) == "auth_required";
+  #assert flawed_mcp_error_code_name(FLAWED_MCP_ERR_AUTH_FORBIDDEN) == "auth_forbidden";
+  #assert flawed_mcp_error_code_name(FLAWED_MCP_ERR_SESSION_EXPIRED) == "session_expired";
+  #assert flawed_mcp_error_code_name(FLAWED_MCP_ERR_PROTOCOL) == "protocol_error";
+  #assert flawed_mcp_error_code_name(FLAWED_MCP_ERR_TRANSPORT) == "transport_error";
+  #assert flawed_mcp_error_code_name(FLAWED_MCP_ERR_TIMEOUT) == "timeout";
+  #assert flawed_mcp_error_code_name(FLAWED_MCP_ERR_TOOL_EXEC) == "tool_error";
+  #assert flawed_mcp_error_code_name(FLAWED_MCP_ERR_CONFIG) == "config_error";
+  #assert flawed_mcp_error_code_name(99) == "unknown";
 }

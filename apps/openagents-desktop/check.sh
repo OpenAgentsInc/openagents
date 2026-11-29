@@ -27,6 +27,11 @@ xcrun -sdk macosx swiftc -O -swift-version 5 -suppress-warnings -parse-as-librar
   "$here/TitleGenerator.swift" "$here/tests/title-generator-check.swift" -o "$title_bin"
 "$title_bin"
 rm -f "$title_bin"
+mcp_oauth_bin="$(mktemp -t oa-mcp-oauth)"
+xcrun -sdk macosx swiftc -O -swift-version 5 -suppress-warnings -parse-as-library -target arm64-apple-macos14.0 \
+  "$here/McpOAuthClient.swift" "$here/tests/mcp-oauth-check.swift" -framework CryptoKit -framework Security -o "$mcp_oauth_bin"
+"$mcp_oauth_bin"
+rm -f "$mcp_oauth_bin"
 updater_bin="$(mktemp -t oa-updater-sync)"
 xcrun -sdk macosx swiftc -O -swift-version 5 -suppress-warnings -parse-as-library -target arm64-apple-macos14.0 \
   -import-objc-header "$here/desktop-core-mac.h" \

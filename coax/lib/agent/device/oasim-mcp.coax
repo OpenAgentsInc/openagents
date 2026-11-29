@@ -1,17 +1,19 @@
 // oasim mcp: the simulator's verbs as MCP tools over stdio (docs/desktop/ios-simulator-spec.md 7.1,
 // the third door; GitHub #13811). Loaded by oasim.coax.
 //   claude mcp add simulator -- oasim mcp       (claudeworker puts it in --mcp-config)
-// Requests and answers are JSON-RPC 2.0, one JSON object a line. Each tool is one row of OM_TOOLS:
+// Built on coax/lib/mcp/ (dual-era 2026-07-28 + 2025-11-25). Each tool is one row of OM_TOOLS:
 // its arguments become the verb's own words, and a call runs this same program as a child,
 // `oasim VERB WORDS...`, so a tool does exactly what the command does, with the same grants (the
 // child's hello carries OA_SIM_CHAT and OA_SIM_ENGINE from this server's environment). A
 // screenshot also answers with the PNG as an image. `openagents mcp --domains device` serves the same
 // tools (apps/openagents-cli/mcp.coax loads this file and runs om_main with oasim's path).
+#load "../../mcp/primitives.coax";
+#load "../../mcp/stdio_frame.coax";
 
 OM_LINE :: 262144;
 OM_OUT :: 4194304;
 OM_PNG :: 2097152;
-OM_PROTOCOL :: "2025-06-18";
+OM_PROTOCOL :: MCP_LATEST;
 
 // A tool: its name, the verb it runs, what it does, and its arguments, each "name:kind:place"
 // with kind n (number), i (whole number) or s (string), place p (a word in order) or f (--name
@@ -125,25 +127,68 @@ om_copy :: (s: string, out: [] u8) -> int { n := 0; for c: s { if n < out.count 
 om_handle :: (line: string, exe: string, out: [] u8, run: bool) -> string {
   o: [1] Jo; jo_start(o[..], out);
   nodes: [4096] JvNode; dd: [1] Jv;
-  if !jv_parse(dd[..], line, nodes[..]) || jv_kind(dd[0], 0) != JV_OBJECT {
-    jo_put(o[..], "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"not JSON\"}}"); return jo_text(o[..]);
+  if !jv_parse(dd[..], line, nodes[..]) {
+    empty_m: JrpcMessage;
+    jrpc_write_error(o[..], dd[0], empty_m, MCP_ERR_PARSE, "not JSON");
+    return jo_text(o[..]);
   }
   d := dd[0];
-  id := jv_get(d, 0, "id");
-  mb: [64] u8; mn := jv_str(d, jv_get(d, 0, "method"), mb[..]); method := ifx mn > 0 then cast(string) mb[0..<mn] else "";
-  if id < 0 { return ""; }   // a notification (initialized, cancelled): no answer
-  jo_obj(o[..]); jo_key(o[..], "jsonrpc"); jo_str(o[..], "2.0"); jo_key(o[..], "id");
-  if jv_kind(d, id) == JV_STRING { ib: [256] u8; k := jv_str(d, id, ib[..]); jo_str(o[..], ifx k > 0 then cast(string) ib[0..<k] else ""); } else { jo_raw(o[..], jv_raw(d, id)); }
-  if method == "initialize" {
-    jo_key(o[..], "result"); jo_obj(o[..]);
-    jo_key(o[..], "protocolVersion"); jo_str(o[..], OM_PROTOCOL);
-    jo_key(o[..], "capabilities"); jo_obj(o[..]); jo_key(o[..], "tools"); jo_obj(o[..]); jo_end(o[..]); jo_end(o[..]);
-    jo_key(o[..], "serverInfo"); jo_obj(o[..]); jo_key(o[..], "name"); jo_str(o[..], "oasim"); jo_key(o[..], "version"); jo_str(o[..], "1"); jo_end(o[..]);
-    jo_end(o[..]); jo_end(o[..]); return jo_text(o[..]);
+  req := jrpc_classify(d);
+  if !req.ok {
+    empty_m: JrpcMessage;
+    jrpc_write_error(o[..], d, empty_m, req.err_code, "invalid request");
+    return jo_text(o[..]);
   }
-  if method == "ping" { jo_key(o[..], "result"); jo_obj(o[..]); jo_end(o[..]); jo_end(o[..]); return jo_text(o[..]); }
+  if req.kind != JRPC_REQUEST { return ""; }   // notification or response: no answer
+
+  meta_node := ifx req.params_node >= 0 then jv_get(d, req.params_node, "_meta") else -1;
+  meta := mcp_parse_request_meta(d, meta_node);
+  if !meta.ok {
+    jrpc_write_error(o[..], d, req, MCP_ERR_INVALID_PARAMS, "invalid _meta");
+    return jo_text(o[..]);
+  }
+  modern := false;
+  if meta.has_protocol_version && mcp_version_is_modern(meta.protocol_version) {
+    if meta.protocol_version != MCP_V_2026_07_28 {
+      sup_err := [2] string.[MCP_V_2026_07_28, MCP_V_2025_11_25];
+      jrpc_write_unsupported_version(o[..], d, req, meta.protocol_version, sup_err[..]);
+      return jo_text(o[..]);
+    }
+    modern = true;
+  }
+
+  mb: [64] u8; mn := jv_str(d, req.method_node, mb[..]);
+  method := ifx mn > 0 then cast(string) mb[0..<mn] else "";
+
+  if method == "server/discover" {
+    sup := [3] string.[MCP_V_2026_07_28, MCP_V_2025_11_25, MCP_V_2025_06_18];
+    jrpc_write_result_head(o[..], d, req);
+    mcp_write_discover_result(o[..], sup[..], McpServerCaps.{tools = true}, McpImplInfo.{name = "oasim", version = "1"}, "", McpCacheHint.{});
+    jo_end(o[..]);
+    return jo_text(o[..]);
+  }
+  if method == "initialize" {
+    pv: [32] u8; pn := jv_str(d, jv_get(d, req.params_node, "protocolVersion"), pv[..]);
+    req_pv := ifx pn > 0 then cast(string) pv[0..<pn] else "";
+    legacy_sup := [4] string.[MCP_V_2025_11_25, MCP_V_2025_06_18, MCP_V_2025_03_26, MCP_V_2024_11_05];
+    neg := mcp_version_negotiate_legacy(req_pv, legacy_sup[..]);
+    jrpc_write_result_head(o[..], d, req);
+    mcp_write_initialize_result(o[..], neg, McpServerCaps.{tools = true}, McpImplInfo.{name = "oasim", version = "1"}, "");
+    jo_end(o[..]);
+    return jo_text(o[..]);
+  }
+  if method == "ping" {
+    if modern {
+      jrpc_write_error(o[..], d, req, MCP_ERR_METHOD_NOT_FOUND, "ping removed in 2026-07-28");
+      return jo_text(o[..]);
+    }
+    jrpc_write_result_head(o[..], d, req); jo_obj(o[..]); jo_end(o[..]); jo_end(o[..]);
+    return jo_text(o[..]);
+  }
   if method == "tools/list" {
-    jo_key(o[..], "result"); jo_obj(o[..]); jo_key(o[..], "tools"); jo_arr(o[..]);
+    jrpc_write_result_head(o[..], d, req); jo_obj(o[..]);
+    mcp_write_result_type(o[..], modern, false);
+    jo_key(o[..], "tools"); jo_arr(o[..]);
     for t: OM_TOOLS {
       jo_obj(o[..]); jo_key(o[..], "name"); jo_str(o[..], t.name); jo_key(o[..], "description"); jo_str(o[..], t.about);
       jo_key(o[..], "inputSchema"); om_schema(o[..], t); jo_end(o[..]);
@@ -151,10 +196,10 @@ om_handle :: (line: string, exe: string, out: [] u8, run: bool) -> string {
     jo_end(o[..]); jo_end(o[..]); jo_end(o[..]); return jo_text(o[..]);
   }
   if method != "tools/call" {
-    jo_key(o[..], "error"); jo_obj(o[..]); jo_key(o[..], "code"); jo_int(o[..], -32601); jo_key(o[..], "message"); jo_str(o[..], "unknown method"); jo_end(o[..]);
-    jo_end(o[..]); return jo_text(o[..]);
+    jrpc_write_error(o[..], d, req, MCP_ERR_METHOD_NOT_FOUND, "unknown method");
+    return jo_text(o[..]);
   }
-  params := jv_get(d, 0, "params");
+  params := req.params_node;
   nb: [64] u8; nn := jv_str(d, jv_get(d, params, "name"), nb[..]);
   ti := ifx nn > 0 then om_find(cast(string) nb[0..<nn]) else -1;
   words: [OM_WORDS] [1024] u8; wn: [OM_WORDS] int; why: [1] string;
@@ -183,7 +228,9 @@ om_handle :: (line: string, exe: string, out: [] u8, run: bool) -> string {
       }
     }
   }
-  jo_key(o[..], "result"); jo_obj(o[..]); jo_key(o[..], "content"); jo_arr(o[..]);
+  jrpc_write_result_head(o[..], d, req); jo_obj(o[..]);
+  mcp_write_result_type(o[..], modern, false);
+  jo_key(o[..], "content"); jo_arr(o[..]);
   jo_obj(o[..]); jo_key(o[..], "type"); jo_str(o[..], "text"); jo_key(o[..], "text"); jo_str(o[..], text); jo_end(o[..]);
   if png.count > 0 {
     b64: [OM_PNG / 3 * 4 + 8] u8;
@@ -199,10 +246,16 @@ om_has :: (s: string, part: string) -> bool {
   for i: 0..<s.count - part.count + 1 { if cast(string) s[i..<i + part.count] == part { return true; } }
   return false;
 }
-#test "mcp: initialize, the tool list, and what is not a method" {
+#test "mcp: initialize, server/discover 2026-07-28, the tool list, and what is not a method" {
   out: [65536] u8;
   s := om_handle("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", "oasim", out[..], false);
-  #assert om_has(s, "\"protocolVersion\":\"2025-06-18\"") && om_has(s, "\"serverInfo\":{\"name\":\"oasim\"") && om_has(s, "\"id\":1");
+  #assert om_has(s, "\"protocolVersion\":\"2025-11-25\"") && om_has(s, "\"serverInfo\":{\"name\":\"oasim\"") && om_has(s, "\"id\":1");
+  s = om_handle("{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"server/discover\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}", "oasim", out[..], false);
+  #assert om_has(s, "\"supportedVersions\":[\"2026-07-28\",\"2025-11-25\",\"2025-06-18\"]") && om_has(s, "\"name\":\"oasim\"");
+  s = om_handle("{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}", "oasim", out[..], false);
+  #assert om_has(s, "\"resultType\":\"complete\"") && om_has(s, "\"simulator_tap\"");
+  #assert om_has(om_handle("{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"ping\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}", "oasim", out[..], false), "-32601");
+  #assert om_has(om_handle("{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2099-01-01\"}}}", "oasim", out[..], false), "-32022");
   #assert om_handle("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", "oasim", out[..], false) == "";
   s = om_handle("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", "oasim", out[..], false);
   for t: OM_TOOLS { nb: [96] u8; k := om_copy("\"name\":\"", nb[..]); k += om_copy(t.name, nb[k..<nb.count]); #assert om_has(s, cast(string) nb[0..<k]); }
@@ -254,14 +307,21 @@ om_main :: (exe: string) -> int {
       if n < line.count { line[n] = cast(u8) b; n += 1; } else { long = true; }
       continue;
     }
-    text := cast(string) line[0..<n];
-    answer := ifx long then "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"request too long\"}}" else om_handle(text, exe, out[..], true);
+    text := mcp_stdio_strip_cr(cast(string) line[0..<n]);
+    if !long && mcp_stdio_is_blank(text) { n = 0; continue; }
+    err_b: [128] u8;
+    answer := "";
+    if long {
+      en := mcp_stdio_write_null_error(MCP_ERR_INVALID_REQUEST, "request too long", err_b[..]);
+      if en > 0 { answer = cast(string) err_b[0..<en]; }
+    } else {
+      answer = om_handle(text, exe, out[..], true);
+    }
     n = 0; long = false;
     if answer.count == 0 { continue; }
-    m := om_copy(answer, wb[..]);
-    if m >= wb.count { continue; }
-    wb[m] = '\n';
-    if cxterm_write(wb[0..<m + 1]) != 0 { break; }
+    m := mcp_stdio_frame_line(answer, wb[..]);
+    if m <= 0 { continue; }
+    if cxterm_write(wb[0..<m]) != 0 { break; }
   }
   return 0;
 }

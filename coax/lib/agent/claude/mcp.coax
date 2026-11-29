@@ -1,15 +1,19 @@
 // In-process SDK MCP servers (mcp.rs): the answers to the MCP JSON-RPC
-// messages the CLI sends a ClServer inside mcp_message requests. initialize,
-// ping and tools/list are answered here; a tools/call becomes a host event
-// (query.coax) and the host's result goes back with cl_put_tool_result.
+// messages the CLI sends a ClServer inside mcp_message requests. Built on
+// coax/lib/mcp/ constants & negotiation (dual-era 2026-07-28 + 2025-11-25):
+// server/discover, initialize, ping (legacy), and tools/list are answered
+// here; a tools/call becomes a host event (query.coax) and the host's result
+// goes back with cl_put_tool_result.
 // The model sees a tool as mcp__<server>__<tool> (cl_put_tool_name).
 
 #load "options.coax";
+#load "../../mcp/version.coax";
+#load "../../mcp/jsonrpc.coax";
 
-CL_MCP_PROTOCOL_VERSION :: "2025-11-25";
-CL_MCP_VERSIONS :: [5] string.["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"];
-CL_MCP_METHOD_NOT_FOUND :: -32601;
-CL_MCP_INVALID_PARAMS :: -32602;
+CL_MCP_PROTOCOL_VERSION :: MCP_LATEST_WITH_INITIALIZE;
+CL_MCP_VERSIONS :: [6] string.[MCP_V_2026_07_28, MCP_V_2025_11_25, MCP_V_2025_06_18, MCP_V_2025_03_26, MCP_V_2024_11_05, "2024-10-07"];
+CL_MCP_METHOD_NOT_FOUND :: MCP_ERR_METHOD_NOT_FOUND;
+CL_MCP_INVALID_PARAMS :: MCP_ERR_INVALID_PARAMS;
 
 // The CLI keeps this many characters of a tool description sent up front and
 // of server instructions, and of one loaded through tool search (0.3.296).
@@ -20,9 +24,7 @@ CL_MCP_DEFERRED_DESCRIPTION_LIMIT :: 16384;
 CL_MCP_ACK :: "{\"jsonrpc\":\"2.0\",\"result\":{},\"id\":0}";
 
 cl_mcp_version_known :: (v: string) -> bool {
-  versions := CL_MCP_VERSIONS;
-  for k: 0..<5 { if versions[k] == v { return true; } }
-  return false;
+  return mcp_version_known(v) || v == "2024-10-07";
 }
 
 // mcp__<server>__<tool>
@@ -37,11 +39,24 @@ cl_server_tool :: (s: ClServer, name: string) -> int {
 }
 
 // The initialize result for a client asking for version requested ("" for none).
+// Per MCP 2026-07-28, initialize clamps modern versions down to MCP_LATEST_WITH_INITIALIZE.
 cl_put_mcp_initialize :: (o: [] ClOut, s: ClServer, requested: string) {
+  legacy_sup := [5] string.[MCP_V_2025_11_25, MCP_V_2025_06_18, MCP_V_2025_03_26, MCP_V_2024_11_05, "2024-10-07"];
+  neg := mcp_version_negotiate_legacy(requested, legacy_sup[..]);
   cl_put(o, "{\"protocolVersion\":");
-  cl_put_string(o, ifx cl_mcp_version_known(requested) then requested else CL_MCP_PROTOCOL_VERSION);
+  cl_put_string(o, ifx neg.count > 0 then neg else CL_MCP_PROTOCOL_VERSION);
   cl_put(o, ",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"serverInfo\":{\"name\":");
   cl_put_string(o, s.name); cl_put(o, ",\"version\":"); cl_put_string(o, s.version); cl_put(o, "}");
+  if s.instructions.count > 0 { cl_put(o, ",\"instructions\":"); cl_put_string(o, s.instructions); }
+  cl_put(o, "}");
+}
+
+// The 2026-07-28 server/discover result for an in-process SDK MCP server.
+cl_put_mcp_discover :: (o: [] ClOut, s: ClServer) {
+  cl_put(o, "{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\",\"2025-11-25\",\"2025-06-18\",\"2025-03-26\",\"2024-11-05\"]");
+  cl_put(o, ",\"capabilities\":{\"tools\":{\"listChanged\":false}}");
+  cl_put(o, ",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":");
+  cl_put_string(o, s.name); cl_put(o, ",\"version\":"); cl_put_string(o, s.version); cl_put(o, "}}");
   if s.instructions.count > 0 { cl_put(o, ",\"instructions\":"); cl_put_string(o, s.instructions); }
   cl_put(o, "}");
 }
@@ -61,10 +76,15 @@ cl_put_mcp_tool :: (o: [] ClOut, t: ClTool, server_always_load: bool) {
   cl_put(o, "}");
 }
 
-cl_put_mcp_tools_list :: (o: [] ClOut, s: ClServer) {
-  cl_put(o, "{\"tools\":[");
+cl_put_mcp_tools_list_ex :: (o: [] ClOut, s: ClServer, modern: bool) {
+  if modern { cl_put(o, "{\"resultType\":\"complete\",\"tools\":["); }
+  else { cl_put(o, "{\"tools\":["); }
   for k: 0..<s.tool_count { if k > 0 { cl_put(o, ","); } cl_put_mcp_tool(o, s.tools[k], s.always_load); }
   cl_put(o, "]}");
+}
+
+cl_put_mcp_tools_list :: (o: [] ClOut, s: ClServer) {
+  cl_put_mcp_tools_list_ex(o, s, false);
 }
 
 // The initialize.sdkMcpServerManifests entry: the server's own initialize
@@ -147,16 +167,40 @@ cl_mcp_call_of :: (ar: [] ClArena, s: ClServer, message: string) -> ClMcpCall {
 // which the host answers. Returns false for that case, writing nothing.
 cl_put_mcp_answer :: (o: [] ClOut, ar: [] ClArena, s: ClServer, message: string, c: ClMcpCall) -> bool {
   if !c.reply { cl_put(o, CL_MCP_ACK); return true; }
+  params_raw := cl_raw(message, "params");
+  meta_raw := cl_raw(params_raw, "_meta");
+  mv_tok := cl_find(meta_raw, MCP_META_PROTOCOL_VERSION);
+  meta_ver := ifx mv_tok.ok && mv_tok.tok == JSON_STRING then cl_text(ar, meta_raw, mv_tok) else "";
+  modern := false;
+  if meta_ver.count > 0 && mcp_version_is_modern(meta_ver) {
+    if meta_ver != MCP_V_2026_07_28 {
+      cl_put(o, "{\"jsonrpc\":\"2.0\",\"id\":"); cl_put(o, c.id);
+      cl_put(o, ",\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version\",\"data\":{\"supported\":[\"2026-07-28\",\"2025-11-25\"],\"requested\":");
+      cl_put_string(o, meta_ver); cl_put(o, "}}}");
+      return true;
+    }
+    modern = true;
+  }
   if c.method == "tools/call" {
     if !c.has_name { cl_put_rpc_error(o, c.id, CL_MCP_INVALID_PARAMS, "tools/call needs a tool name", "", ""); return true; }
     if c.tool < 0 { cl_put_rpc_error(o, c.id, CL_MCP_INVALID_PARAMS, "Tool ", c.name, " not found"); return true; }
     return false;
   }
+  if c.method == "server/discover" {
+    cl_put(o, "{\"jsonrpc\":\"2.0\",\"id\":"); cl_put(o, c.id); cl_put(o, ",\"result\":");
+    cl_put_mcp_discover(o, s);
+    cl_put(o, "}");
+    return true;
+  }
+  if c.method == "ping" && modern {
+    cl_put_rpc_error(o, c.id, CL_MCP_METHOD_NOT_FOUND, "ping removed in 2026-07-28", "", "");
+    return true;
+  }
   if c.method == "initialize" || c.method == "ping" || c.method == "tools/list" {
     cl_put(o, "{\"jsonrpc\":\"2.0\",\"id\":"); cl_put(o, c.id); cl_put(o, ",\"result\":");
     if c.method == "initialize" { cl_put_mcp_initialize(o, s, cl_str(ar, message, "params.protocolVersion")); }
     else if c.method == "ping" { cl_put(o, "{}"); }
-    else { cl_put_mcp_tools_list(o, s); }
+    else { cl_put_mcp_tools_list_ex(o, s, modern); }
     cl_put(o, "}");
     return true;
   }

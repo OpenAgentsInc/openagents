@@ -2,13 +2,15 @@
 // (Epic #13943, #13947; docs/lean/spec.md §6, mirroring coder/tui/oasim-mcp.coax).
 //
 // Loaded by coder/tui/lean-run.coax (`lean-run mcp`) and apps/openagents-cli/mcp.coax
-// (`openagents mcp --domains lean`), and auto-registered by coder/tui/claudeworker.coax
+// (`openagents mcp --domains lean`), built on coax/lib/mcp/ (dual-era 2026-07-28 + 2025-11-25)
 // so desktop Chat agents can query live tactic goals, verify proofs, and inspect all
 // 175,182 modules of the Nov 2026 Riemann Hypothesis proof natively.
+#load "../mcp/primitives.coax";
+#load "../mcp/stdio_frame.coax";
 
 LM_LINE :: 262144;
 LM_OUT :: 1048576;
-LM_PROTOCOL :: "2025-06-18";
+LM_PROTOCOL :: MCP_LATEST;
 
 LmTool :: struct { name: string; sub1: string; sub2: string; about: string; args: string; }
 
@@ -116,38 +118,68 @@ lm_argv :: (d: Jv, args: int, t: LmTool, words: [] [1024] u8, wn: [] int, why: [
 lm_handle :: (line: string, exe: string, out: [] u8, run: bool) -> string #effects(all) {
   o: [1] Jo; jo_start(o[..], out);
   nodes: [4096] JvNode; dd: [1] Jv;
-  if !jv_parse(dd[..], line, nodes[..]) || jv_kind(dd[0], 0) != JV_OBJECT {
-    jo_put(o[..], "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"not JSON\"}}");
+  if !jv_parse(dd[..], line, nodes[..]) {
+    empty_m: JrpcMessage;
+    jrpc_write_error(o[..], dd[0], empty_m, MCP_ERR_PARSE, "not JSON");
     return jo_text(o[..]);
   }
   d := dd[0];
-  id := jv_get(d, 0, "id");
-  mb: [64] u8; mn := jv_str(d, jv_get(d, 0, "method"), mb[..]);
-  method := ifx mn > 0 then cast(string) mb[0..<mn] else "";
-  if id < 0 { return ""; }
+  req := jrpc_classify(d);
+  if !req.ok {
+    empty_m: JrpcMessage;
+    jrpc_write_error(o[..], d, empty_m, req.err_code, "invalid request");
+    return jo_text(o[..]);
+  }
+  if req.kind != JRPC_REQUEST { return ""; }
 
-  jo_obj(o[..]); jo_key(o[..], "jsonrpc"); jo_str(o[..], "2.0"); jo_key(o[..], "id");
-  if jv_kind(d, id) == JV_STRING {
-    ib: [256] u8; k := jv_str(d, id, ib[..]);
-    jo_str(o[..], ifx k > 0 then cast(string) ib[0..<k] else "");
-  } else {
-    jo_raw(o[..], jv_raw(d, id));
+  meta_node := ifx req.params_node >= 0 then jv_get(d, req.params_node, "_meta") else -1;
+  meta := mcp_parse_request_meta(d, meta_node);
+  if !meta.ok {
+    jrpc_write_error(o[..], d, req, MCP_ERR_INVALID_PARAMS, "invalid _meta");
+    return jo_text(o[..]);
+  }
+  modern := false;
+  if meta.has_protocol_version && mcp_version_is_modern(meta.protocol_version) {
+    if meta.protocol_version != MCP_V_2026_07_28 {
+      sup_err := [2] string.[MCP_V_2026_07_28, MCP_V_2025_11_25];
+      jrpc_write_unsupported_version(o[..], d, req, meta.protocol_version, sup_err[..]);
+      return jo_text(o[..]);
+    }
+    modern = true;
   }
 
+  mb: [64] u8; mn := jv_str(d, req.method_node, mb[..]);
+  method := ifx mn > 0 then cast(string) mb[0..<mn] else "";
+
+  if method == "server/discover" {
+    sup := [3] string.[MCP_V_2026_07_28, MCP_V_2025_11_25, MCP_V_2025_06_18];
+    jrpc_write_result_head(o[..], d, req);
+    mcp_write_discover_result(o[..], sup[..], McpServerCaps.{tools = true}, McpImplInfo.{name = "lean-run", version = "1"}, "", McpCacheHint.{});
+    jo_end(o[..]);
+    return jo_text(o[..]);
+  }
   if method == "initialize" {
-    jo_key(o[..], "result"); jo_obj(o[..]);
-    jo_key(o[..], "protocolVersion"); jo_str(o[..], LM_PROTOCOL);
-    jo_key(o[..], "capabilities"); jo_obj(o[..]); jo_key(o[..], "tools"); jo_obj(o[..]); jo_end(o[..]); jo_end(o[..]);
-    jo_key(o[..], "serverInfo"); jo_obj(o[..]); jo_key(o[..], "name"); jo_str(o[..], "lean-run"); jo_key(o[..], "version"); jo_str(o[..], "1"); jo_end(o[..]);
-    jo_end(o[..]); jo_end(o[..]);
+    pv: [32] u8; pn := jv_str(d, jv_get(d, req.params_node, "protocolVersion"), pv[..]);
+    req_pv := ifx pn > 0 then cast(string) pv[0..<pn] else "";
+    legacy_sup := [4] string.[MCP_V_2025_11_25, MCP_V_2025_06_18, MCP_V_2025_03_26, MCP_V_2024_11_05];
+    neg := mcp_version_negotiate_legacy(req_pv, legacy_sup[..]);
+    jrpc_write_result_head(o[..], d, req);
+    mcp_write_initialize_result(o[..], neg, McpServerCaps.{tools = true}, McpImplInfo.{name = "lean-run", version = "1"}, "");
+    jo_end(o[..]);
     return jo_text(o[..]);
   }
   if method == "ping" {
-    jo_key(o[..], "result"); jo_obj(o[..]); jo_end(o[..]); jo_end(o[..]);
+    if modern {
+      jrpc_write_error(o[..], d, req, MCP_ERR_METHOD_NOT_FOUND, "ping removed in 2026-07-28");
+      return jo_text(o[..]);
+    }
+    jrpc_write_result_head(o[..], d, req); jo_obj(o[..]); jo_end(o[..]); jo_end(o[..]);
     return jo_text(o[..]);
   }
   if method == "tools/list" {
-    jo_key(o[..], "result"); jo_obj(o[..]); jo_key(o[..], "tools"); jo_arr(o[..]);
+    jrpc_write_result_head(o[..], d, req); jo_obj(o[..]);
+    mcp_write_result_type(o[..], modern, false);
+    jo_key(o[..], "tools"); jo_arr(o[..]);
     for t: LM_TOOLS {
       jo_obj(o[..]); jo_key(o[..], "name"); jo_str(o[..], t.name); jo_key(o[..], "description"); jo_str(o[..], t.about);
       jo_key(o[..], "inputSchema"); lm_schema(o[..], t); jo_end(o[..]);
@@ -156,31 +188,30 @@ lm_handle :: (line: string, exe: string, out: [] u8, run: bool) -> string #effec
     return jo_text(o[..]);
   }
   if method != "tools/call" {
-    jo_key(o[..], "error"); jo_obj(o[..]); jo_key(o[..], "code"); jo_int(o[..], -32601); jo_key(o[..], "message"); jo_str(o[..], "unknown method"); jo_end(o[..]);
-    jo_end(o[..]);
+    jrpc_write_error(o[..], d, req, MCP_ERR_METHOD_NOT_FOUND, "unknown method");
     return jo_text(o[..]);
   }
 
-  params := jv_get(d, 0, "params");
+  params := req.params_node;
   nb: [64] u8; nn := jv_str(d, jv_get(d, params, "name"), nb[..]);
   ti := ifx nn > 0 then lm_find(cast(string) nb[0..<nn]) else -1;
   if ti < 0 {
-    jo_key(o[..], "error"); jo_obj(o[..]); jo_key(o[..], "code"); jo_int(o[..], -32602); jo_key(o[..], "message"); jo_str(o[..], "unknown tool"); jo_end(o[..]);
-    jo_end(o[..]);
+    jrpc_write_error(o[..], d, req, MCP_ERR_INVALID_PARAMS, "unknown tool");
     return jo_text(o[..]);
   }
   words: [LM_WORDS] [1024] u8; wn: [LM_WORDS] int; why: [1] string;
   n := lm_argv(d, jv_get(d, params, "arguments"), LM_TOOLS[ti], words[..], wn[..], why[..]);
   if n < 0 {
-    jo_key(o[..], "error"); jo_obj(o[..]); jo_key(o[..], "code"); jo_int(o[..], -32602); jo_key(o[..], "message"); jo_str(o[..], why[0]); jo_end(o[..]);
-    jo_end(o[..]);
+    jrpc_write_error(o[..], d, req, MCP_ERR_INVALID_PARAMS, why[0]);
     return jo_text(o[..]);
   }
 
   if !run {
     cb: [2048] u8; co: [1] Jo; jo_start(co[..], cb[..]);
     for i: 0..<n { if i > 0 { jo_put(co[..], " "); } jo_put(co[..], cast(string) words[i][0..<wn[i]]); }
-    jo_key(o[..], "result"); jo_obj(o[..]); jo_key(o[..], "content"); jo_arr(o[..]);
+    jrpc_write_result_head(o[..], d, req); jo_obj(o[..]);
+    mcp_write_result_type(o[..], modern, false);
+    jo_key(o[..], "content"); jo_arr(o[..]);
     jo_obj(o[..]); jo_key(o[..], "type"); jo_str(o[..], "text"); jo_key(o[..], "text"); jo_str(o[..], jo_text(co[..])); jo_end(o[..]);
     jo_end(o[..]); jo_end(o[..]); jo_end(o[..]);
     return jo_text(o[..]);
@@ -194,13 +225,33 @@ lm_handle :: (line: string, exe: string, out: [] u8, run: bool) -> string #effec
   txt := ifx r.out_n > 0 then cast(string) sout[0..<r.out_n] else cast(string) serr[0..<r.err_n];
   is_err := r.started != 0 || r.timed_out || (r.status != 0 && r.out_n == 0);
 
-  jo_key(o[..], "result"); jo_obj(o[..]);
+  jrpc_write_result_head(o[..], d, req); jo_obj(o[..]);
+  mcp_write_result_type(o[..], modern, false);
   jo_key(o[..], "content"); jo_arr(o[..]);
   jo_obj(o[..]); jo_key(o[..], "type"); jo_str(o[..], "text"); jo_key(o[..], "text"); jo_str(o[..], txt); jo_end(o[..]);
   jo_end(o[..]);
   if is_err { jo_key(o[..], "isError"); jo_bool(o[..], true); }
   jo_end(o[..]); jo_end(o[..]);
   return jo_text(o[..]);
+}
+
+lm_has :: (s: string, part: string) -> bool {
+  if part.count == 0 || part.count > s.count { return part.count == 0; }
+  for i: 0..<s.count - part.count + 1 { if cast(string) s[i..<i + part.count] == part { return true; } }
+  return false;
+}
+
+#test "lean-run mcp: dual-era 2026-07-28 server/discover, 2025-11-25 initialize, tools/list, and tools/call" {
+  out: [65536] u8;
+  s := lm_handle("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}", "lean-run", out[..], false);
+  #assert lm_has(s, "\"supportedVersions\":[\"2026-07-28\",\"2025-11-25\",\"2025-06-18\"]") && lm_has(s, "\"name\":\"lean-run\"");
+  s = lm_handle("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\"}}", "lean-run", out[..], false);
+  #assert lm_has(s, "\"protocolVersion\":\"2025-11-25\"") && lm_has(s, "\"name\":\"lean-run\"");
+  s = lm_handle("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}", "lean-run", out[..], false);
+  #assert lm_has(s, "\"resultType\":\"complete\"") && lm_has(s, "\"lean_verify\"");
+  #assert lm_has(lm_handle("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2099-01-01\"}}}", "lean-run", out[..], false), "-32022");
+  s = lm_handle("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"},\"name\":\"lean_rh_path\",\"arguments\":{\"module\":\"Main\"}}}", "lean-run", out[..], false);
+  #assert lm_has(s, "\"resultType\":\"complete\"") && lm_has(s, "rh path Main --json");
 }
 
 lm_main :: (exe: string) -> int #effects(all) {
@@ -217,15 +268,21 @@ lm_main :: (exe: string) -> int #effects(all) {
       if n < line.count { line[n] = cast(u8) b; n += 1; } else { long = true; }
       continue;
     }
-    text := cast(string) line[0..<n];
-    rep := ifx long then "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"request too long\"}}"
-           else lm_handle(text, exe, out[..], true);
+    text := mcp_stdio_strip_cr(cast(string) line[0..<n]);
+    if !long && mcp_stdio_is_blank(text) { n = 0; continue; }
+    err_b: [128] u8;
+    rep := "";
+    if long {
+      en := mcp_stdio_write_null_error(MCP_ERR_INVALID_REQUEST, "request too long", err_b[..]);
+      if en > 0 { rep = cast(string) err_b[0..<en]; }
+    } else {
+      rep = lm_handle(text, exe, out[..], true);
+    }
     n = 0; long = false;
     if rep.count == 0 { continue; }
-    m := lm_copy(rep, wb[..]);
-    if m >= wb.count { continue; }
-    wb[m] = '\n';
-    if cxterm_write(wb[0..<m + 1]) != 0 { break; }
+    m := mcp_stdio_frame_line(rep, wb[..]);
+    if m <= 0 { continue; }
+    if cxterm_write(wb[0..<m]) != 0 { break; }
   }
   return 0;
 }

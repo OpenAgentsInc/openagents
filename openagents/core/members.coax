@@ -29,16 +29,18 @@ OA_PACK_CAPABILITY :: 64;
 OA_PACK_SESSIONS   :: 128;
 OA_PACK_X          :: 256;
 OA_PACK_MEMORY     :: 512;
+OA_PACK_TOOL_SEARCH :: 1024;
 
-OA_MEMBER_NWALLET     :: 4;
-OA_MEMBER_NCLI        :: 1;
-OA_MEMBER_NMETAVERSE  :: 2;
-OA_MEMBER_NAGENTS     :: 6;
-OA_MEMBER_NKNOWLEDGE  :: 2;
-OA_MEMBER_NCAPABILITY :: 3;
-OA_MEMBER_NSESSIONS   :: 5;
-OA_MEMBER_NX          :: 1;
-OA_MEMBER_NMEMORY     :: 4;
+OA_MEMBER_NWALLET      :: 4;
+OA_MEMBER_NCLI         :: 1;
+OA_MEMBER_NMETAVERSE   :: 2;
+OA_MEMBER_NAGENTS      :: 6;
+OA_MEMBER_NKNOWLEDGE   :: 2;
+OA_MEMBER_NCAPABILITY  :: 3;
+OA_MEMBER_NSESSIONS    :: 5;
+OA_MEMBER_NX           :: 1;
+OA_MEMBER_NMEMORY      :: 4;
+OA_MEMBER_NTOOL_SEARCH :: 1;
 
 // Permission modes & behaviors (exact numeric values of openagents/core/permissions.coax;
 // lockstep-asserted in openagents/core/wire.coax).
@@ -101,6 +103,14 @@ oa_member_is_memory_tool :: (name: string) -> bool #effects(reads, traps) {
   return name == "MemoryRemember" || name == "MemoryRevise" || name == "MemoryForget" || name == "MemorySearch";
 }
 
+oa_member_is_tool_search :: (name: string) -> bool #effects(reads, traps) {
+  return name == "ToolSearch";
+}
+
+oa_member_is_mcp_tool :: (name: string) -> bool #effects(reads, traps) {
+  return name.count > 5 && cast(string) name[0..<5] == "mcp__";
+}
+
 // Closed read-only action allowlist for the optional X API v2 pack (#14124).
 oa_x_action_allowed :: (action: string) -> bool #effects(reads, traps) {
   return action == "search" || action == "user" || action == "user_tweets" || action == "post";
@@ -143,7 +153,7 @@ oa_cap_slug_safe :: (slug: string) -> bool #effects(reads, traps) {
 }
 
 oa_member_is_member_tool :: (name: string) -> bool #effects(reads, traps) {
-  return oa_member_is_wallet_tool(name) || oa_member_is_cli_tool(name) || oa_member_is_metaverse_tool(name) || oa_member_is_knowledge_tool(name) || oa_member_is_capability_tool(name) || oa_member_is_session_tool(name) || oa_member_is_x_tool(name) || oa_member_is_memory_tool(name);
+  return oa_member_is_wallet_tool(name) || oa_member_is_cli_tool(name) || oa_member_is_metaverse_tool(name) || oa_member_is_knowledge_tool(name) || oa_member_is_capability_tool(name) || oa_member_is_session_tool(name) || oa_member_is_x_tool(name) || oa_member_is_memory_tool(name) || oa_member_is_tool_search(name);
 }
 
 // Extract the whitespace-delimited token at index `want` (0 = first token, 1 = second token).
@@ -313,6 +323,11 @@ oa_member_tool_permission :: (tool_name: string, target: string, pmode: int, byp
 
   // ---- Persistent Hash-Chained Memory pack (#14172) ----
   if oa_member_is_memory_tool(tool_name) {
+    return OA_MP_PBEH_ALLOW;
+  }
+
+  // ---- Deferred MCP ToolSearch pack (#14175) ----
+  if oa_member_is_tool_search(tool_name) {
     return OA_MP_PBEH_ALLOW;
   }
 
@@ -519,6 +534,12 @@ oa_member_tool_permission :: (tool_name: string, target: string, pmode: int, byp
   #assert oa_member_tool_permission("MemoryRevise", "staging_port", OA_MP_PMODE_DEFAULT, false, false) == OA_MP_PBEH_ALLOW;
   #assert oa_member_tool_permission("MemoryForget", "staging_port", OA_MP_PMODE_DEFAULT, false, false) == OA_MP_PBEH_ALLOW;
   #assert oa_member_tool_permission("MemorySearch", "staging", OA_MP_PMODE_PLAN, false, false) == OA_MP_PBEH_ALLOW;
+
+  // Deferred MCP ToolSearch pack & MCP prefix helper (#14175)
+  #assert OA_PACK_TOOL_SEARCH == 1024 && OA_MEMBER_NTOOL_SEARCH == 1;
+  #assert oa_member_is_tool_search("ToolSearch") && !oa_member_is_tool_search("Read") && oa_member_is_member_tool("ToolSearch");
+  #assert oa_member_tool_permission("ToolSearch", "github", OA_MP_PMODE_PLAN, false, false) == OA_MP_PBEH_ALLOW;
+  #assert oa_member_is_mcp_tool("mcp__x") && oa_member_is_mcp_tool("mcp__a__b") && !oa_member_is_mcp_tool("mcp__") && !oa_member_is_mcp_tool("Read");
 
   // Unknown non-member fallback
   #assert oa_member_tool_permission("SomethingElse", "", OA_MP_PMODE_BYPASS, true, true) == OA_MP_PBEH_ASK;

@@ -489,7 +489,8 @@ oa_agent_tool_in_async_allowlist :: (tool_name: string) -> bool #effects(reads, 
          tool_name == "CoaxExplain" || tool_name == "CoaxVocab" || tool_name == "CoaxEffects" ||
          tool_name == "CoaxDepends" || tool_name == "CoaxLoaders" || tool_name == "CoaxReplace" ||
          tool_name == "OpenAgentsCli" || tool_name == "MetaverseRoute" || tool_name == "GameBuilder" ||
-         tool_name == "WalletStatus" || tool_name == "WalletQuote" || tool_name == "MemorySearch";
+         tool_name == "WalletStatus" || tool_name == "WalletQuote" || tool_name == "MemorySearch" ||
+         tool_name == "ToolSearch";
 }
 
 // Runtime gate wired directly to flawed_agent_tool_allowed (#authority in subagent.coax).

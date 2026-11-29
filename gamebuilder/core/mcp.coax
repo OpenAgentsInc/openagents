@@ -18,8 +18,9 @@
 // The secp256k1 tables the editor loads are built at compile time (editor.coax).
 #run_steps 100000000;
 #load "commands.coax";
+#load "../../coax/lib/mcp/primitives.coax";
 
-GB_MCP_PROTOCOL :: "2025-06-18";
+GB_MCP_PROTOCOL :: MCP_LATEST;
 GB_MCP_WORDS :: 8;
 GB_MCP_BUF :: 70000;        // a call's unescaped strings: a batch (WE_BATCH_BODY) and its words
 
@@ -36,6 +37,7 @@ GbMcpCall :: struct {
   init: bool;               // the request was initialize: the surface opens the client's record (attached.coax)
   client: [64] u8; client_n: int;   // initialize's clientInfo.name, as sent
   args: string;             // a tools/call's arguments as sent (JSON), for its record's log
+  modern: bool;             // request carried 2026-07-28 protocolVersion
 }
 
 // ---- the tools, from the table
@@ -440,7 +442,9 @@ gb_mcp_error :: (o: [] Jo, call: [] GbMcpCall, code: int, message: string) -> st
 // A tool's answer: the row's JSON as its text, an error when the row refused it.
 gb_mcp_text :: (o: [] Jo, call: [] GbMcpCall, text: string, is_error: bool) -> string {
   gb_mcp_start(o, call);
-  jo_key(o, "result"); jo_obj(o); jo_key(o, "content"); jo_arr(o);
+  jo_key(o, "result"); jo_obj(o);
+  mcp_write_result_type(o, call[0].modern, false);
+  jo_key(o, "content"); jo_arr(o);
   jo_obj(o); jo_key(o, "type"); jo_str(o, "text"); jo_key(o, "text"); jo_str(o, text); jo_end(o);
   jo_end(o); jo_key(o, "isError"); jo_bool(o, is_error); jo_end(o);
   jo_end(o);
@@ -462,44 +466,71 @@ GB_MCP_GUIDE :: "Build and change GameBuilder game worlds: the level and game fi
 // (call[0].v is -1), or a row the surface must carry out (call[0].v is its row, call[0].a its
 // words) and answer with gb_mcp_answer.
 gb_mcp_handle :: (line: string, cfg: GbMcpCfg, out: [] u8, call: [] GbMcpCall) -> string {
-  call[0].v = -1; call[0].used = 0; call[0].id_n = 0; call[0].id_kind = 0; call[0].init = false; call[0].client_n = 0; call[0].args = "";
+  call[0].v = -1; call[0].used = 0; call[0].id_n = 0; call[0].id_kind = 0; call[0].init = false; call[0].client_n = 0; call[0].args = ""; call[0].modern = false;
   nodes: [WE_BATCH * WE_NODES + 256] JvNode; dd: [1] Jv; o: [1] Jo;
   jo_start(o[..], out);
-  if !jv_parse(dd[..], line, nodes[..]) || jv_kind(dd[0], 0) != JV_OBJECT { return gb_mcp_error(o[..], call, -32700, "parse error"); }
+  if !jv_parse(dd[..], line, nodes[..]) || jv_kind(dd[0], 0) != JV_OBJECT { return gb_mcp_error(o[..], call, MCP_ERR_PARSE, "parse error"); }
   d := dd[0];
-  id := jv_get(d, 0, "id");
-  if id < 0 { return ""; }   // a notification (initialized, cancelled): no answer
+  req := jrpc_classify(d);
+  if !req.ok { return gb_mcp_error(o[..], call, req.err_code, "invalid request"); }
+  if req.kind != JRPC_REQUEST { return ""; }   // a notification (initialized, cancelled) or response: no answer
+  id := req.id_node;
   kind := jv_kind(d, id);
   if kind == JV_STRING {
     n := jv_str(d, id, call[0].id[..]);
-    if n < 0 { return gb_mcp_error(o[..], call, -32600, "the id is too long"); }
+    if n < 0 { return gb_mcp_error(o[..], call, MCP_ERR_INVALID_REQUEST, "the id is too long"); }
     call[0].id_n = n;
   } else if kind == JV_NUMBER {
     raw := jv_raw(d, id);
-    if raw.count > call[0].id.count { return gb_mcp_error(o[..], call, -32600, "the id is too long"); }
+    if raw.count > call[0].id.count { return gb_mcp_error(o[..], call, MCP_ERR_INVALID_REQUEST, "the id is too long"); }
     for i: 0..<raw.count { call[0].id[i] = raw[i]; }
     call[0].id_n = raw.count;
   }
   call[0].id_kind = kind;
-  mb: [64] u8; mn := jv_str(d, jv_get(d, 0, "method"), mb[..]);
+
+  meta_node := ifx req.params_node >= 0 then jv_get(d, req.params_node, "_meta") else -1;
+  meta := mcp_parse_request_meta(d, meta_node);
+  if !meta.ok { return gb_mcp_error(o[..], call, MCP_ERR_INVALID_PARAMS, "invalid _meta"); }
+  if meta.has_protocol_version && mcp_version_is_modern(meta.protocol_version) {
+    if meta.protocol_version != MCP_V_2026_07_28 {
+      sup_err := [2] string.[MCP_V_2026_07_28, MCP_V_2025_11_25];
+      jrpc_write_unsupported_version(o[..], d, req, meta.protocol_version, sup_err[..]);
+      return jo_text(o[..]);
+    }
+    call[0].modern = true;
+  }
+
+  mb: [64] u8; mn := jv_str(d, req.method_node, mb[..]);
   method := ifx mn > 0 then cast(string) mb[0..<mn] else "";
-  if method == "" { return gb_mcp_error(o[..], call, -32600, "invalid request"); }
+  if method == "" { return gb_mcp_error(o[..], call, MCP_ERR_INVALID_REQUEST, "invalid request"); }
+  if method == "server/discover" {
+    sup := [3] string.[MCP_V_2026_07_28, MCP_V_2025_11_25, MCP_V_2025_06_18];
+    gb_mcp_start(o[..], call); jo_key(o[..], "result");
+    mcp_write_discover_result(o[..], sup[..], McpServerCaps.{tools = true}, McpImplInfo.{name = "gamebuilder", version = cfg.version}, GB_MCP_GUIDE, McpCacheHint.{});
+    jo_end(o[..]);
+    return jo_text(o[..]);
+  }
   if method == "initialize" {
     pv: [32] u8; pn := jv_str(d, jv_path(d, 0, "params.protocolVersion"), pv[..]);
+    req_pv := ifx pn > 0 then cast(string) pv[0..<pn] else "";
+    legacy_sup := [4] string.[MCP_V_2025_11_25, MCP_V_2025_06_18, MCP_V_2025_03_26, MCP_V_2024_11_05];
+    neg := mcp_version_negotiate_legacy(req_pv, legacy_sup[..]);
     call[0].init = true;
     cn := jv_str(d, jv_path(d, 0, "params.clientInfo.name"), call[0].client[..]);
     call[0].client_n = ifx cn > 0 then cn else 0;
-    gb_mcp_start(o[..], call); jo_key(o[..], "result"); jo_obj(o[..]);
-    jo_key(o[..], "protocolVersion"); jo_str(o[..], ifx pn > 0 then cast(string) pv[0..<pn] else GB_MCP_PROTOCOL);
-    jo_key(o[..], "capabilities"); jo_obj(o[..]); jo_key(o[..], "tools"); jo_obj(o[..]); jo_end(o[..]); jo_end(o[..]);
-    jo_key(o[..], "serverInfo"); jo_obj(o[..]); jo_key(o[..], "name"); jo_str(o[..], "gamebuilder"); jo_key(o[..], "version"); jo_str(o[..], cfg.version); jo_end(o[..]);
-    jo_key(o[..], "instructions"); jo_str(o[..], GB_MCP_GUIDE);
-    jo_end(o[..]); jo_end(o[..]);
+    gb_mcp_start(o[..], call); jo_key(o[..], "result");
+    mcp_write_initialize_result(o[..], neg, McpServerCaps.{tools = true}, McpImplInfo.{name = "gamebuilder", version = cfg.version}, GB_MCP_GUIDE);
+    jo_end(o[..]);
     return jo_text(o[..]);
   }
-  if method == "ping" { gb_mcp_start(o[..], call); jo_key(o[..], "result"); jo_obj(o[..]); jo_end(o[..]); jo_end(o[..]); return jo_text(o[..]); }
+  if method == "ping" {
+    if call[0].modern { return gb_mcp_error(o[..], call, MCP_ERR_METHOD_NOT_FOUND, "ping removed in 2026-07-28"); }
+    gb_mcp_start(o[..], call); jo_key(o[..], "result"); jo_obj(o[..]); jo_end(o[..]); jo_end(o[..]); return jo_text(o[..]);
+  }
   if method == "tools/list" {
-    gb_mcp_start(o[..], call); jo_key(o[..], "result"); jo_obj(o[..]); jo_key(o[..], "tools"); jo_arr(o[..]);
+    gb_mcp_start(o[..], call); jo_key(o[..], "result"); jo_obj(o[..]);
+    mcp_write_result_type(o[..], call[0].modern, false);
+    jo_key(o[..], "tools"); jo_arr(o[..]);
     for c: GB_COMMANDS { if gb_mcp_offered_cfg(c, cfg) { gb_mcp_tool(o[..], c); } }
     jo_end(o[..]); jo_end(o[..]); jo_end(o[..]);
     return jo_text(o[..]);
@@ -507,7 +538,7 @@ gb_mcp_handle :: (line: string, cfg: GbMcpCfg, out: [] u8, call: [] GbMcpCall) -
   if method == "tools/call" {
     nb: [64] u8; nn := jv_str(d, jv_path(d, 0, "params.name"), nb[..]);
     v := gb_mcp_find(ifx nn > 0 then cast(string) nb[0..<nn] else "", cfg);
-    if v < 0 { return gb_mcp_error(o[..], call, -32602, "unknown tool: tools/list names them"); }
+    if v < 0 { return gb_mcp_error(o[..], call, MCP_ERR_INVALID_PARAMS, "unknown tool: tools/list names them"); }
     aat := jv_path(d, 0, "params.arguments");
     call[0].args = ifx aat >= 0 then jv_raw(d, aat) else "{}";
     why := gb_mcp_read(call, v, d, jv_path(d, 0, "params.arguments"), GbFill.{});
@@ -525,7 +556,7 @@ gb_mcp_handle :: (line: string, cfg: GbMcpCfg, out: [] u8, call: [] GbMcpCall) -
     call[0].v = v;
     return "";
   }
-  return gb_mcp_error(o[..], call, -32601, "method not found");
+  return gb_mcp_error(o[..], call, MCP_ERR_METHOD_NOT_FOUND, "method not found");
 }
 
 // ---- checks
@@ -540,6 +571,13 @@ gb_mcp_handle :: (line: string, cfg: GbMcpCfg, out: [] u8, call: [] GbMcpCall) -
   #assert level_find(s, "\"id\":\"a\",") >= 0 && level_find(s, "\"result\":{}") >= 0;
   #assert level_find(gb_mcp_handle("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"nope\"}", cfg, out[..], call[..]), "-32601") >= 0;
   #assert level_find(gb_mcp_handle("not json", cfg, out[..], call[..]), "-32700") >= 0;
+  // 2026-07-28 server/discover, resultType, ping removal, and -32022 unsupported version
+  s = gb_mcp_handle("{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"server/discover\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}", cfg, out[..], call[..]);
+  #assert level_find(s, "\"resultType\":\"complete\"") >= 0 && level_find(s, "\"supportedVersions\":[\"2026-07-28\",\"2025-11-25\",\"2025-06-18\"]") >= 0 && level_find(s, "\"name\":\"gamebuilder\"") >= 0;
+  s = gb_mcp_handle("{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"},\"name\":\"gb_engine\"}}", cfg, out[..], call[..]);
+  #assert level_find(s, "\"resultType\":\"complete\"") >= 0 && level_find(s, "\\\"commit\\\":\\\"abc\\\"") >= 0;
+  #assert level_find(gb_mcp_handle("{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"ping\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}", cfg, out[..], call[..]), "-32601") >= 0;
+  #assert level_find(gb_mcp_handle("{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2099-01-01\"}}}", cfg, out[..], call[..]), "-32022") >= 0;
 }
 
 #test "mcp: a tool a row, its schema the row's kinds and bounds; read-only offers the reads" #steps 60000000 {

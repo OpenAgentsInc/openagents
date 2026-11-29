@@ -1,5 +1,6 @@
 // `coder mcp --http PORT`: the same MCP server over the Streamable HTTP
-// transport (MCP 2025-06-18), on 127.0.0.1 only (Coder book chapter 16).
+// transport (dual-era MCP 2026-07-28 stateless + 2025-11-25/2025-06-18 stateful),
+// on 127.0.0.1 only (Coder book chapter 16).
 // Each POST to /mcp carries one JSON-RPC message: a request is answered
 // with 200 and the response as application/json, and a notification or a
 // response is acknowledged with 202 and no body. The server offers no
@@ -7,6 +8,7 @@
 // header names anything but this machine is refused with 403, against DNS
 // rebinding. One connection at a time, closed after each answer.
 #load "../../coax/lib/net/socket_foreign.coax";
+#load "../../coax/lib/mcp/headers.coax";
 
 CD_SOCK_TIMEOUT :: -2;
 CD_HTTP_MAX :: 262144;      // a request's head and body together
@@ -52,23 +54,16 @@ cd_http_word :: (head: string, k: int) -> string {
   return "";
 }
 
-// Whether an Origin header is absent or names this machine.
+// Whether an Origin header is absent or names this machine (delegated to coax/lib/mcp/headers.coax).
 cd_http_origin_ok :: (o: string) -> bool {
-  if o.count == 0 { return true; }
-  hosts := [6] string.["http://localhost", "https://localhost", "http://127.0.0.1", "https://127.0.0.1", "http://[::1]", "https://[::1]"];
-  for h: hosts {
-    if o == h { return true; }
-    if o.count > h.count && cast(string) o[0..<h.count] == h && o[h.count] == ':' {
-      for i: h.count + 1..<o.count { if o[i] < '0' || o[i] > '9' { return false; } }
-      return o.count > h.count + 1;
-    }
-  }
-  return false;
+  empty: [] string;
+  return mcp_origin_check(o.count > 0, o, empty, true);
 }
 
-// What to answer a request: its status, for 200 the body, and the session
-// it started. Pure, for the tests: the caller passes a fresh session ID.
-CdHttpReply :: struct { status: int; body: string; session: string; }
+// What to answer a request: its status, for 200 the body, the session
+// it started (2025 stateful), and the negotiated MCP-Protocol-Version (2026-07-28).
+// Pure, for the tests: the caller passes a fresh session ID.
+CdHttpReply :: struct { status: int; body: string; session: string; protocol_version: string; }
 
 // Sessions (Mcp-Session-Id): an initialize starts one, with a random ID in
 // the response header. Every later request names it; a request without one
@@ -492,8 +487,61 @@ cd_http_reply :: (head: string, body: string, ss: [] CdHttpSessions, fresh: stri
   if verb != "POST" { r.status = 405; return r; }
   b := 0; while b < body.count && (body[b] == ' ' || body[b] == 9 || body[b] == 13 || body[b] == 10) { b += 1; }
   if b >= body.count || body[b] != '{' { r.status = 400; return r; }    // one message a POST; no batches
-  ab: [4096] u8; ar: [1] ClArena; ar[0] = ClArena.{buf = ab[..]};
-  if cl_str(ar[..], body, "method") == "initialize" {
+
+  hdr_ver := cd_http_header(head, "mcp-protocol-version");
+  nodes: [4096] JvNode; dd: [1] Jv;
+  parsed := jv_parse(dd[..], body, nodes[..]);
+  req := ifx parsed then jrpc_classify(dd[0]) else JrpcMessage.{};
+  mb: [64] u8; mn := ifx parsed && req.ok && req.method_node >= 0 then jv_str(dd[0], req.method_node, mb[..]) else -1;
+  method_s := ifx mn > 0 then cast(string) mb[0..<mn] else "";
+  meta_node := ifx parsed && req.ok && req.params_node >= 0 then jv_get(dd[0], req.params_node, "_meta") else -1;
+  meta := ifx parsed && req.ok then mcp_parse_request_meta(dd[0], meta_node) else McpRequestMeta.{};
+
+  modern := false;
+  if hdr_ver.count > 0 && mcp_version_is_modern(hdr_ver) {
+    if hdr_ver != MCP_V_2026_07_28 {
+      o: [1] Jo; jo_start(o[..], out);
+      sup_err := [2] string.[MCP_V_2026_07_28, MCP_V_2025_11_25];
+      jrpc_write_unsupported_version(o[..], dd[0], req, hdr_ver, sup_err[..]);
+      r.status = 400; r.body = jo_text(o[..]); return r;
+    }
+    modern = true;
+  } else if method_s == "server/discover" || (meta.ok && meta.has_protocol_version && mcp_version_is_modern(meta.protocol_version)) {
+    if meta.ok && meta.has_protocol_version && meta.protocol_version != MCP_V_2026_07_28 {
+      o: [1] Jo; jo_start(o[..], out);
+      sup_err := [2] string.[MCP_V_2026_07_28, MCP_V_2025_11_25];
+      jrpc_write_unsupported_version(o[..], dd[0], req, meta.protocol_version, sup_err[..]);
+      r.status = 400; r.body = jo_text(o[..]); return r;
+    }
+    modern = true;
+  }
+
+  if modern {
+    // 2026-07-28 stateless mode: no Mcp-Session-Id required; validate SEP-2243 routing headers when supplied.
+    hdr_method := cd_http_header(head, "mcp-method");
+    if hdr_method.count > 0 && method_s.count > 0 && hdr_method != method_s {
+      o: [1] Jo; jo_start(o[..], out);
+      jrpc_write_error(o[..], dd[0], req, MCP_ERR_HEADER_MISMATCH, "Mcp-Method header mismatch");
+      r.status = 400; r.body = jo_text(o[..]); return r;
+    }
+    hdr_name := cd_http_header(head, "mcp-name");
+    if hdr_name.count > 0 && mcp_header_requires_name(method_s) && parsed && req.ok && req.params_node >= 0 {
+      dec_b: [512] u8; dn := mcp_header_decode_value(hdr_name, dec_b[..]);
+      key_field := ifx method_s == "resources/read" then "uri" else "name";
+      vb: [512] u8; vn := jv_str(dd[0], jv_get(dd[0], req.params_node, key_field), vb[..]);
+      if dn < 0 || vn < 0 || cast(string) dec_b[0..<dn] != cast(string) vb[0..<vn] {
+        o: [1] Jo; jo_start(o[..], out);
+        jrpc_write_error(o[..], dd[0], req, MCP_ERR_HEADER_MISMATCH, "Mcp-Name header mismatch");
+        r.status = 400; r.body = jo_text(o[..]); return r;
+      }
+    }
+    r.protocol_version = MCP_V_2026_07_28;
+    r.body = cd_mcp_answer_mode(body, true, out);
+    r.status = ifx r.body.count > 0 then 200 else 202;
+    return r;
+  }
+
+  if method_s == "initialize" {
     k := ss[0].next; ss[0].next = (k + 1) % CD_HTTP_SESSIONS;
     ss[0].nid[k] = cd_cat(ss[0].id[k][..], 0, fresh);
     r.session = cast(string) ss[0].id[k][0..<ss[0].nid[k]];
@@ -539,6 +587,7 @@ cd_http_send :: (c: int, r: CdHttpReply) {
   n = cd_cat(hb[..], n, "\r\nConnection: close\r\nContent-Length: "); n = cd_cat(hb[..], n, cd_itoa(r.body.count, tb[..]));
   if r.body.count > 0 { n = cd_cat(hb[..], n, "\r\nContent-Type: application/json"); }
   if r.session.count > 0 { n = cd_cat(hb[..], n, "\r\nMcp-Session-Id: "); n = cd_cat(hb[..], n, r.session); }
+  if r.protocol_version.count > 0 { n = cd_cat(hb[..], n, "\r\nMCP-Protocol-Version: "); n = cd_cat(hb[..], n, r.protocol_version); }
   if r.status == 405 { n = cd_cat(hb[..], n, "\r\nAllow: POST, DELETE"); }
   n = cd_cat(hb[..], n, "\r\n\r\n");
   ok := cd_http_write(c, cast(string) hb[0..<n]) && cd_http_write(c, r.body);
@@ -670,4 +719,27 @@ cd_cmd_mcp_http :: (port: int) -> int {
   #assert cd_local_route("/agents");
   #assert cd_local_reply("POST /agents HTTP/1.1\r\nX-Coder-Local: 1", "", out[..]).status == 405;
   #assert cd_local_reply("GET /agents HTTP/1.1", "", out[..]).status == 403;
+}
+
+#test "mcp over http: stateless 2026-07-28 server/discover, tools/list, and SEP-2243 header validation" {
+  out: [65536] u8; ss: [1] CdHttpSessions;
+  h26 := "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:7777\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: server/discover\r\n\r\n";
+  r := cd_http_reply(h26, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\",\"params\":{}}", ss[..], "f1", out[..]);
+  #assert r.status == 200 && r.protocol_version == MCP_V_2026_07_28 && r.session.count == 0;
+  #assert cd_local_has(r.body, "\"resultType\":\"complete\"") && cd_local_has(r.body, "\"supportedVersions\":[\"2026-07-28\"");
+  h_list := "POST /mcp HTTP/1.1\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/list\r\n\r\n";
+  r = cd_http_reply(h_list, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", ss[..], "f2", out[..]);
+  #assert r.status == 200 && r.protocol_version == MCP_V_2026_07_28 && cd_local_has(r.body, "\"resultType\":\"complete\"") && cd_local_has(r.body, "\"coder_run\"");
+  // Mismatched Mcp-Method header -> HTTP 400 + -32020
+  h_bad_m := "POST /mcp HTTP/1.1\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\n\r\n";
+  r = cd_http_reply(h_bad_m, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}", ss[..], "f3", out[..]);
+  #assert r.status == 400 && cd_local_has(r.body, "-32020");
+  // Mismatched Mcp-Name header -> HTTP 400 + -32020
+  h_bad_n := "POST /mcp HTTP/1.1\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\nMcp-Name: other_tool\r\n\r\n";
+  r = cd_http_reply(h_bad_n, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"coder_ls\"}}", ss[..], "f4", out[..]);
+  #assert r.status == 400 && cd_local_has(r.body, "-32020");
+  // Unsupported modern version -> HTTP 400 + -32022
+  h_bad_v := "POST /mcp HTTP/1.1\r\nMCP-Protocol-Version: 2099-01-01\r\n\r\n";
+  r = cd_http_reply(h_bad_v, "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/list\"}", ss[..], "f5", out[..]);
+  #assert r.status == 400 && cd_local_has(r.body, "-32022");
 }

@@ -1,5 +1,5 @@
-// Firm reason: 6 (AppKit dialogs, 0600 token file I/O, loopback OAuth PKCE callback, and worker env wiring over page/mcpskills.coax).
-// MCP server management UI, MCP OAuth PKCE loopback flow, and Skills catalog/picker (GitHub #13879).
+// Firm reason: 6 (AppKit dialogs, Keychain OAuth 2.1 flow dispatch, and multi-server oa-worker env wiring over page/mcpskills.coax; GitHub #14175).
+// MCP server management UI, MCP 2026-07-28 OAuth 2.1 PKCE loopback flow, and Skills catalog/picker (GitHub #13879, #14175).
 import AppKit
 import CryptoKit
 import Darwin
@@ -24,22 +24,6 @@ enum McpServerStore {
     static var configURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".openagents/desktop/mcp-servers.json")
-    }
-
-    static var tokensDir: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Coder/mcp-tokens")
-    }
-
-    private static func sanitizedKey(_ name: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        let mapped = name.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" }
-        let s = String(mapped)
-        return s.isEmpty ? "default" : s
-    }
-
-    static func tokenURL(for name: String) -> URL {
-        tokensDir.appendingPathComponent(sanitizedKey(name) + ".token")
     }
 
     static func loadJSON() -> String {
@@ -71,179 +55,44 @@ enum McpServerStore {
         }
     }
 
-    /// Saves a bearer/OAuth token in a 0600 file under ~/Library/Application Support/Coder/mcp-tokens/.
+    /// Saves a manual bearer token in macOS Keychain (never plaintext disk files).
     static func saveToken(_ token: String, for name: String) {
-        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        try? FileManager.default.createDirectory(at: tokensDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let url = tokenURL(for: name)
-        FileManager.default.createFile(atPath: url.path, contents: trimmed.data(using: .utf8), attributes: [.posixPermissions: 0o600])
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        McpKeychainStore.shared.saveManualBearer(token, forServer: name)
     }
 
     static func readToken(for name: String) -> String? {
-        let url = tokenURL(for: name)
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        McpKeychainStore.shared.readAccessToken(forServer: name)
     }
 
     static func deleteToken(for name: String) {
-        try? FileManager.default.removeItem(at: tokenURL(for: name))
+        McpKeychainStore.shared.deleteCredentials(forServer: name)
     }
 
-    /// Builds worker environment variables for enabled MCP servers (compatible with agyworker.coax #13833).
-    /// Tokens are read from 0600 files and passed only in process env — never logged or serialized to config JSON.
+    /// Builds multi-server worker environment variables for `oa-worker` (`OA_MCP_SERVERS_JSON` + legacy fallbacks).
+    /// Tokens are read from macOS Keychain and passed only in process env — never logged or written to config JSON.
     static func workerEnv() -> [String: String] {
-        let servers = load().filter { $0.enabled }
-        var env: [String: String] = [:]
-        if let http = servers.first(where: { $0.transport == "http" }) {
-            env["CODER_MCP_URL"] = http.endpoint
-            if let tok = readToken(for: http.name) {
-                env["CODER_MCP_TOKEN"] = tok
-            }
+        let descriptors = load().map {
+            McpWorkerServerDescriptor(name: $0.name, transport: $0.transport, endpoint: $0.endpoint, enabled: $0.enabled)
         }
-        if let stdio = servers.first(where: { $0.transport == "stdio" }) {
-            env["CODER_MCP_STDIO"] = stdio.endpoint
-        }
-        return env
+        return McpMultiServerEnvBuilder.build(servers: descriptors, store: McpKeychainStore.shared)
     }
 }
 
-/// PKCE S256 + localhost loopback callback flow for MCP OAuth sign-in.
+/// Real MCP 2026-07-28 OAuth 2.1 flow driver (RFC 9728 + RFC 8414 + PKCE S256 + RFC 8707 + RFC 9207 + token exchange -> Keychain).
 final class McpOAuthFlow {
-    private static var active: McpOAuthFlow?
-    private var listenFD: Int32 = -1
-    private var cancelled = false
-
-    static func randomBase64URL(bytes count: Int) -> String {
-        var bytes = [UInt8](repeating: 0, count: count)
-        _ = SecRandomCopyBytes(kSecRandomDefault, count, &bytes)
-        return Data(bytes).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
-    }
-
-    static func pkceChallenge(for verifier: String) -> String {
-        let digest = SHA256.hash(data: Data(verifier.utf8))
-        return Data(digest).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
-    }
+    private static var active: McpOAuthClient?
 
     static func start(serverName: String, authBaseURL: String, onComplete: @escaping (Bool, String, String?) -> Void) {
         active?.cancel()
-        let flow = McpOAuthFlow()
-        active = flow
-        flow.run(serverName: serverName, authBaseURL: authBaseURL, onComplete: onComplete)
-    }
-
-    func cancel() {
-        cancelled = true
-        if listenFD >= 0 {
-            Darwin.close(listenFD)
-            listenFD = -1
-        }
-    }
-
-    private func run(serverName: String, authBaseURL: String, onComplete: @escaping (Bool, String, String?) -> Void) {
-        let verifier = Self.randomBase64URL(bytes: 32)
-        let challenge = Self.pkceChallenge(for: verifier)
-        let nonce = Self.randomBase64URL(bytes: 16)
-
-        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else {
-            DispatchQueue.main.async { onComplete(false, nonce, "Could not open loopback socket.") }
-            return
-        }
-        var yes: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = 0
-        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-        let bindRes = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
-        guard bindRes == 0, Darwin.listen(fd, 4) == 0 else {
-            Darwin.close(fd)
-            DispatchQueue.main.async { onComplete(false, nonce, "Could not bind loopback callback listener.") }
-            return
-        }
-        var bound = sockaddr_in()
-        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
-        _ = withUnsafeMutablePointer(to: &bound) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.getsockname(fd, $0, &len)
-            }
-        }
-        let port = UInt16(bigEndian: bound.sin_port)
-        self.listenFD = fd
-
-        let redirectURI = "http://127.0.0.1:\(port)/callback"
-        var comps = URLComponents(string: authBaseURL)
-        var items = comps?.queryItems ?? []
-        items.append(URLQueryItem(name: "response_type", value: "code"))
-        items.append(URLQueryItem(name: "redirect_uri", value: redirectURI))
-        items.append(URLQueryItem(name: "state", value: nonce))
-        items.append(URLQueryItem(name: "code_challenge", value: challenge))
-        items.append(URLQueryItem(name: "code_challenge_method", value: "S256"))
-        comps?.queryItems = items
-        if let url = comps?.url {
-            NSWorkspace.shared.open(url)
-        }
-
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self else { return }
-            defer {
-                if self.listenFD >= 0 {
-                    Darwin.close(self.listenFD)
-                    self.listenFD = -1
-                }
-            }
-            var clientAddr = sockaddr_in()
-            var clientLen = socklen_t(MemoryLayout<sockaddr_in>.size)
-            let clientFD = withUnsafeMutablePointer(to: &clientAddr) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    Darwin.accept(fd, $0, &clientLen)
-                }
-            }
-            guard clientFD >= 0, !self.cancelled else { return }
-            defer { Darwin.close(clientFD) }
-            var buf = [UInt8](repeating: 0, count: 4096)
-            let n = Darwin.read(clientFD, &buf, buf.count)
-            let req = n > 0 ? String(decoding: buf[0..<n], as: UTF8.self) : ""
-            var ok = false
-            var gotToken: String? = nil
-            if let firstLine = req.split(separator: "\r\n").first {
-                let parts = firstLine.split(separator: " ")
-                if parts.count >= 2, let cb = URLComponents(string: "http://127.0.0.1" + String(parts[1])) {
-                    let qState = cb.queryItems?.first(where: { $0.name == "state" })?.value
-                    let qCode = cb.queryItems?.first(where: { $0.name == "code" })?.value
-                    let qTok = cb.queryItems?.first(where: { $0.name == "access_token" })?.value
-                    if qState == nonce, let credential = qTok ?? qCode, !credential.isEmpty {
-                        gotToken = credential
-                        ok = true
-                    }
-                }
-            }
-            let body = ok
-                ? "<html><body style='font-family:-apple-system;padding:32px'><h2>Signed in to \(serverName)</h2><p>You can close this tab and return to OpenAgents Desktop.</p></body></html>"
-                : "<html><body style='font-family:-apple-system;padding:32px'><h2>Sign-in failed</h2><p>State mismatch or missing code. Please retry from OpenAgents Desktop.</p></body></html>"
-            let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
-            _ = resp.withCString { Darwin.write(clientFD, $0, strlen($0)) }
-            if ok, let tok = gotToken {
-                McpServerStore.saveToken(tok, for: serverName)
-            }
-            DispatchQueue.main.async {
-                onComplete(ok, nonce, ok ? nil : "OAuth callback validation failed.")
-            }
-        }
+        let client = McpOAuthClient()
+        active = client
+        client.authorizeInteractive(
+            serverName: serverName,
+            mcpURL: authBaseURL,
+            store: McpKeychainStore.shared,
+            openBrowser: { url in NSWorkspace.shared.open(url) },
+            onComplete: onComplete
+        )
     }
 }
 
@@ -393,12 +242,12 @@ extension CoderWindow {
     }
 
     func mcpAddDialog() {
-        var d = CoderDialog(size: .md, title: "Add MCP Server", body: "Configure an HTTP or stdio Model Context Protocol server. Enabled servers are injected into OpenAgents and connected external harnesses. Optional bearer tokens are saved in a 0600 file and never logged.")
+        var d = CoderDialog(size: .md, title: "Add MCP Server", body: "Configure an HTTP or stdio Model Context Protocol server. Enabled servers are injected into OpenAgents and connected external harnesses. Optional bearer tokens are saved securely in macOS Keychain and never logged.")
         d.fields = [
             .init(label: "Name", value: "", hint: "e.g. github or local-fs"),
             .init(label: "Transport (http or stdio)", value: "http", hint: "http or stdio"),
             .init(label: "URL or Command", value: "", hint: "https://... or npx -y @modelcontextprotocol/..."),
-            .init(label: "Bearer Token (optional)", value: "", hint: "Stored in 0600 file, never logged", secure: true)
+            .init(label: "Bearer Token (optional)", value: "", hint: "Stored in macOS Keychain, never logged", secure: true)
         ]
         d.buttons = [.init(title: "Cancel"), .init(title: "Add Server", kind: .primary)]
         d.cancel = 0; d.confirm = 1
@@ -437,7 +286,7 @@ extension CoderWindow {
         let servers = McpServerStore.load()
         guard idx >= 0 && idx < servers.count else { return }
         let name = servers[idx].name
-        var d = CoderDialog(size: .sm, title: "Remove MCP Server?", body: "Remove \"\(name)\" and delete its stored token file?")
+        var d = CoderDialog(size: .sm, title: "Remove MCP Server?", body: "Remove \"\(name)\" and delete its stored Keychain credentials?")
         d.buttons = [.init(title: "Cancel"), .init(title: "Remove", kind: .danger)]
         d.cancel = 0; d.confirm = 0
         present(d) { [weak self] answer, _ in

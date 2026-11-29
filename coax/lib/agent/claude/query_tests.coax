@@ -134,6 +134,35 @@ fx_mcp :: (id: string, server: string, message: string, buf: [] u8) -> string {
   #assert cl_raw(r, "response.response.mcp_response") == CL_MCP_ACK;
 }
 
+#test "SDK MCP server supports 2026-07-28 server/discover, initialize clamping, resultType, ping removal, and -32022" {
+  f: [1] Fx; q: [1] ClQuery; fx_query(q[..], f[..]);
+  o: [1] ClOptions; fx_calc(o[..]); q[0].options = o[0];
+  #assert cl_begin(q[..], "", true) == "";
+  c: [8192] u8; fb: [2048] u8;
+  init := fx_take(q[..], c[..]);
+  ev := cl_feed(q[..], fx_mcp("m26-0", "calc", "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"server/discover\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}", fb[..]));
+  r := fx_take(q[..], c[..]);
+  #assert cl_eq(r, cl_at(r, "response.response.mcp_response.result.resultType"), "complete");
+  #assert cl_eq(r, cl_at(r, "response.response.mcp_response.result.supportedVersions.0"), "2026-07-28");
+  // initialize asking for 2026-07-28 clamps down to 2025-11-25
+  ev = cl_feed(q[..], fx_mcp("m26-1", "calc", "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2026-07-28\"}}", fb[..]));
+  r = fx_take(q[..], c[..]);
+  #assert cl_eq(r, cl_at(r, "response.response.mcp_response.result.protocolVersion"), "2025-11-25");
+  // tools/list under 2026-07-28 carries resultType: complete
+  ev = cl_feed(q[..], fx_mcp("m26-2", "calc", "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}", fb[..]));
+  r = fx_take(q[..], c[..]);
+  #assert cl_eq(r, cl_at(r, "response.response.mcp_response.result.resultType"), "complete");
+  #assert cl_eq(r, cl_at(r, "response.response.mcp_response.result.tools.0.name"), "add");
+  // ping removed in 2026-07-28
+  ev = cl_feed(q[..], fx_mcp("m26-3", "calc", "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"ping\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}", fb[..]));
+  r = fx_take(q[..], c[..]);
+  #assert cl_int(r, "response.response.mcp_response.error.code").value == CL_MCP_METHOD_NOT_FOUND;
+  // unsupported modern version -> -32022
+  ev = cl_feed(q[..], fx_mcp("m26-4", "calc", "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2099-01-01\"}}}", fb[..]));
+  r = fx_take(q[..], c[..]);
+  #assert cl_int(r, "response.response.mcp_response.error.code").value == MCP_ERR_UNSUPPORTED_VERSION;
+}
+
 #test "tool listings carry annotations and _meta; results carry images and isError" {
   o: [1] ClOptions;
   s := cl_add_server(o[..], "calc", "1.2.3");

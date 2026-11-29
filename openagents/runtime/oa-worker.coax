@@ -8,6 +8,7 @@
 //
 // Build: coax/web/tool.sh coder/tui/flawedworker.coax
 // Probe: coax/web/tool.sh coder/tui/flawedworker.coax --auth
+// tool.sh: tls
 
 #import "Basic";
 #load "../../coax/lib/sys/tool.coax";
@@ -31,6 +32,7 @@
 #load "../../coax/lib/microcoder/git-guard.coax";
 #load "../core/core.coax";
 #load "../knowledge/index.coax";
+#load "oa-mcp.coax";
 
 cxterm_byte :: (timeout_ms: int) -> int #foreign #effects(all);
 cxterm_write :: (s: [] u8) -> int #foreign #effects(all);
@@ -196,6 +198,12 @@ fww_session_translate_mww :: (raw: string, out: [] u8) -> int {
       else if flawed_aw_starts(cmd, "MemoryRevise") { tname = "MemoryRevise"; }
       else if flawed_aw_starts(cmd, "MemoryForget") { tname = "MemoryForget"; }
       else if flawed_aw_starts(cmd, "MemorySearch") { tname = "MemorySearch"; }
+      else if flawed_aw_starts(cmd, "ToolSearch") { tname = "ToolSearch"; }
+      else if flawed_aw_starts(cmd, "mcp__") {
+        sp := 0;
+        while sp < cmd.count && cmd[sp] != ' ' && cmd[sp] != '\t' { sp += 1; }
+        tname = cast(string) cmd[0..<sp];
+      }
       else { tname = "Bash"; }
     }
     if tid.count == 0 {
@@ -3021,7 +3029,7 @@ fww_build_system_prompt :: (cfg: [] FwConfig, cwd: string, home: string, out: []
 
 // ---------------------------------------------------------------- request JSON builders (Gemini Native & OpenAI/Psionic)
 
-fww_build_gemini_body_for_agent :: (
+fww_build_gemini_body_for_agent_mcp :: (
   cfg: [] FwConfig,
   h: [] FwHist,
   effort: string,
@@ -3032,6 +3040,7 @@ fww_build_gemini_body_for_agent :: (
   agent_def: OaAgentDef,
   is_async: bool,
   is_fork: bool,
+  mcp: [] FwMcpPool,
   out: [] u8
 ) -> int {
   o: [1] Jo;
@@ -3057,7 +3066,10 @@ fww_build_gemini_body_for_agent :: (
     allowed := cast(string) cfg[0].allowed_tools[0..<cfg[0].nallowed];
     disallowed := cast(string) cfg[0].disallowed_tools[0..<cfg[0].ndisallowed];
     jo_key(o[..], "tools");
-    _ = flawed_wire_write_tools_packs_for_agent(o[..], true, allowed, disallowed, packs_mask, use_agent_def, agent_def, is_async, is_fork);
+    flawed_wire_write_tools_open(o[..], true);
+    _ = flawed_wire_write_tools_entries(o[..], true, allowed, disallowed, packs_mask, use_agent_def, agent_def, is_async, is_fork);
+    _ = fww_mcp_append_wire_tools(mcp, o[..], true, allowed, disallowed, use_agent_def, agent_def, is_async, is_fork);
+    flawed_wire_write_tools_close(o[..], true);
     if no_tools {
       jo_key(o[..], "toolConfig");
       jo_raw(o[..], "{\"functionCallingConfig\":{\"mode\":\"NONE\"}}");
@@ -3240,6 +3252,23 @@ fww_build_gemini_body_for_agent :: (
   return ifx o[0].bad then -1 else o[0].n;
 }
 
+fww_build_gemini_body_for_agent :: (
+  cfg: [] FwConfig,
+  h: [] FwHist,
+  effort: string,
+  sys_prompt: string,
+  no_tools: bool,
+  packs_mask: int,
+  use_agent_def: bool,
+  agent_def: OaAgentDef,
+  is_async: bool,
+  is_fork: bool,
+  out: [] u8
+) -> int {
+  empty_mcp: [] FwMcpPool;
+  return fww_build_gemini_body_for_agent_mcp(cfg, h, effort, sys_prompt, no_tools, packs_mask, use_agent_def, agent_def, is_async, is_fork, empty_mcp, out);
+}
+
 fww_build_gemini_body_packs :: (cfg: [] FwConfig, h: [] FwHist, effort: string, sys_prompt: string, no_tools: bool, packs_mask: int, out: [] u8) -> int {
   return fww_build_gemini_body_for_agent(cfg, h, effort, sys_prompt, no_tools, packs_mask, false, OaAgentDef.{}, false, false, out);
 }
@@ -3252,7 +3281,7 @@ fww_build_gemini_body :: (cfg: [] FwConfig, h: [] FwHist, effort: string, sys_pr
   return fww_build_gemini_body_packs(cfg, h, effort, sys_prompt, no_tools, 0, out);
 }
 
-fww_build_openai_body_for_agent :: (
+fww_build_openai_body_for_agent_mcp :: (
   cfg: [] FwConfig,
   h: [] FwHist,
   model: string,
@@ -3267,6 +3296,7 @@ fww_build_openai_body_for_agent :: (
   agent_def: OaAgentDef,
   is_async: bool,
   is_fork: bool,
+  mcp: [] FwMcpPool,
   out: [] u8
 ) -> int {
   o: [1] Jo;
@@ -3298,7 +3328,10 @@ fww_build_openai_body_for_agent :: (
     allowed := cast(string) cfg[0].allowed_tools[0..<cfg[0].nallowed];
     disallowed := cast(string) cfg[0].disallowed_tools[0..<cfg[0].ndisallowed];
     jo_key(o[..], "tools");
-    _ = flawed_wire_write_tools_packs_for_agent(o[..], false, allowed, disallowed, packs_mask, use_agent_def, agent_def, is_async, is_fork);
+    flawed_wire_write_tools_open(o[..], false);
+    _ = flawed_wire_write_tools_entries(o[..], false, allowed, disallowed, packs_mask, use_agent_def, agent_def, is_async, is_fork);
+    _ = fww_mcp_append_wire_tools(mcp, o[..], false, allowed, disallowed, use_agent_def, agent_def, is_async, is_fork);
+    flawed_wire_write_tools_close(o[..], false);
   }
 
   jo_key(o[..], "messages");
@@ -3492,6 +3525,27 @@ fww_build_openai_body_for_agent :: (
   jo_end(o[..]);
   jo_end(o[..]);
   return ifx o[0].bad then -1 else o[0].n;
+}
+
+fww_build_openai_body_for_agent :: (
+  cfg: [] FwConfig,
+  h: [] FwHist,
+  model: string,
+  effort: string,
+  sys_prompt: string,
+  is_local: bool,
+  local_ctx: int,
+  no_tools: bool,
+  force_no_think: bool,
+  packs_mask: int,
+  use_agent_def: bool,
+  agent_def: OaAgentDef,
+  is_async: bool,
+  is_fork: bool,
+  out: [] u8
+) -> int {
+  empty_mcp: [] FwMcpPool;
+  return fww_build_openai_body_for_agent_mcp(cfg, h, model, effort, sys_prompt, is_local, local_ctx, no_tools, force_no_think, packs_mask, use_agent_def, agent_def, is_async, is_fork, empty_mcp, out);
 }
 
 fww_build_openai_body_packs :: (cfg: [] FwConfig, h: [] FwHist, model: string, effort: string, sys_prompt: string, is_local: bool, local_ctx: int, no_tools: bool, force_no_think: bool, packs_mask: int, out: [] u8) -> int {
@@ -8349,6 +8403,7 @@ FwBufs :: struct {
   fc_state: [1] FlawedFileCacheState;
   kb_idx: [1] KbIndex;
   mem_store: [1] FwwMemStore;
+  mcp: [1] FwMcpPool;
 }
 
 fww_fc :: (b: [] FwBufs) -> FlawedFileCache {
@@ -8749,8 +8804,10 @@ fww_start_request :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
     sk_lw := ifx cwd_now.count > 0 then fs_join(cwd_now, ".claude/skills", sk_lw_b[..]) else "";
     sk_ln := ce_build_skills_prompt(sk_lu, sk_lw, 1024, sk_lp_b[..]);
     if sk_ln > 0 { ln_sys = fww_cat(base_sys_b[..], ln_sys, cast(string) sk_lp_b[0..<sk_ln]); }
+    fww_mcp_ensure_init(b[0].mcp[..], cwd_now, cast(string) r[0].home[0..<r[0].nhome]);
+    ln_sys = fww_mcp_append_prompt(b[0].mcp[..], base_sys_b[..], ln_sys);
     sys = cast(string) base_sys_b[0..<ln_sys];
-    max_sys := ifx r[0].ctx_recoveries >= 2 then 2048 else ifx r[0].npinned_ctx > 0 || has_mem_pref then 6144 else 4096;
+    max_sys := ifx r[0].ctx_recoveries >= 2 then 2048 else ifx r[0].npinned_ctx > 0 || has_mem_pref || b[0].mcp[0].ntools > 0 then 6144 else 4096;
     if sys.count > max_sys {
       sc := fww_utf8_cut(sys, max_sys);
       sys = cast(string) sys[0..<sc];
@@ -8758,9 +8815,13 @@ fww_start_request :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
     // Keep r[0].sys_prompt synchronized with the exact local wire prompt so any FORK_AGENT snapshot matches byte-for-byte.
     r[0].nsys = fww_keep(r[0].sys_prompt[..], sys);
   }
+  fww_mcp_ensure_init(b[0].mcp[..], cwd_now, cast(string) r[0].home[0..<r[0].nhome]);
   no_tools := fww_turn_no_tools(r[0].force_wrapup_once);
   include_coax_intel := !no_tools && !(is_local && ctx_win <= 32768) && fww_is_coax_repo(cwd_now);
   base_packs_mask := ifx no_tools then 0 else fww_active_packs(cwd_now, include_coax_intel);
+  if !no_tools && b[0].mcp[0].use_tool_search {
+    base_packs_mask |= OA_PACK_TOOL_SEARCH;
+  }
   eff_cfg: [1] FwConfig;
   eff_b: [32] u8; eff_n := [1] int.[0];
   packs_out := [1] int.[0];
@@ -8782,23 +8843,23 @@ fww_start_request :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
   sub_def := ifx use_sub_filter then fww_active_subagent_def(r) else OaAgentDef.{};
 
   bn := ifx is_gem
-        then fww_build_gemini_body_for_agent(eff_cfg[..], h, eff, sys, no_tools, packs_mask, use_sub_filter, sub_def, r[0].subagent_is_async, r[0].is_fork_child, b[0].req_body[..])
-        else fww_build_openai_body_for_agent(eff_cfg[..], h, wire_model, eff, sys, is_local, local_ctx, no_tools, no_think, packs_mask, use_sub_filter, sub_def, r[0].subagent_is_async, r[0].is_fork_child, b[0].req_body[..]);
+        then fww_build_gemini_body_for_agent_mcp(eff_cfg[..], h, eff, sys, no_tools, packs_mask, use_sub_filter, sub_def, r[0].subagent_is_async, r[0].is_fork_child, b[0].mcp[..], b[0].req_body[..])
+        else fww_build_openai_body_for_agent_mcp(eff_cfg[..], h, wire_model, eff, sys, is_local, local_ctx, no_tools, no_think, packs_mask, use_sub_filter, sub_def, r[0].subagent_is_async, r[0].is_fork_child, b[0].mcp[..], b[0].req_body[..]);
   if bn <= 0 {
     _ = fww_emergency_compact(h, 2, ctx_win, b[0].compact_buf[..]);
     fww_hist_sanitize(h, b[0].compact_buf[..]);
     r[0].last_req_est_bytes = fww_estimate_prompt_bytes(h, sys.count, is_local, no_tools);
     bn = ifx is_gem
-         then fww_build_gemini_body_for_agent(eff_cfg[..], h, eff, sys, no_tools, packs_mask, use_sub_filter, sub_def, r[0].subagent_is_async, r[0].is_fork_child, b[0].req_body[..])
-         else fww_build_openai_body_for_agent(eff_cfg[..], h, wire_model, eff, sys, is_local, local_ctx, no_tools, no_think, packs_mask, use_sub_filter, sub_def, r[0].subagent_is_async, r[0].is_fork_child, b[0].req_body[..]);
+         then fww_build_gemini_body_for_agent_mcp(eff_cfg[..], h, eff, sys, no_tools, packs_mask, use_sub_filter, sub_def, r[0].subagent_is_async, r[0].is_fork_child, b[0].mcp[..], b[0].req_body[..])
+         else fww_build_openai_body_for_agent_mcp(eff_cfg[..], h, wire_model, eff, sys, is_local, local_ctx, no_tools, no_think, packs_mask, use_sub_filter, sub_def, r[0].subagent_is_async, r[0].is_fork_child, b[0].mcp[..], b[0].req_body[..]);
   }
   if bn <= 0 {
     _ = fww_emergency_compact(h, 3, ctx_win, b[0].compact_buf[..]);
     fww_hist_sanitize(h, b[0].compact_buf[..]);
     r[0].last_req_est_bytes = fww_estimate_prompt_bytes(h, sys.count, is_local, no_tools);
     bn = ifx is_gem
-         then fww_build_gemini_body_for_agent(eff_cfg[..], h, eff, sys, no_tools, packs_mask, use_sub_filter, sub_def, r[0].subagent_is_async, r[0].is_fork_child, b[0].req_body[..])
-         else fww_build_openai_body_for_agent(eff_cfg[..], h, wire_model, eff, sys, is_local, local_ctx, no_tools, no_think, packs_mask, use_sub_filter, sub_def, r[0].subagent_is_async, r[0].is_fork_child, b[0].req_body[..]);
+         then fww_build_gemini_body_for_agent_mcp(eff_cfg[..], h, eff, sys, no_tools, packs_mask, use_sub_filter, sub_def, r[0].subagent_is_async, r[0].is_fork_child, b[0].mcp[..], b[0].req_body[..])
+         else fww_build_openai_body_for_agent_mcp(eff_cfg[..], h, wire_model, eff, sys, is_local, local_ctx, no_tools, no_think, packs_mask, use_sub_filter, sub_def, r[0].subagent_is_async, r[0].is_fork_child, b[0].mcp[..], b[0].req_body[..]);
   }
   if bn <= 0 { return "Request body exceeded buffer capacity (try /compact)."; }
 
@@ -8978,6 +9039,12 @@ fww_tool_target :: (name: string, args_json: string, out: [] u8) -> string {
   else if oa_member_is_memory_tool(name) {
     if name == "MemorySearch" { n = jv_str(d[0], jv_get(d[0], 0, "query"), out); }
     else { n = jv_str(d[0], jv_get(d[0], 0, "key"), out); }
+  }
+  else if oa_member_is_tool_search(name) {
+    n = jv_str(d[0], jv_get(d[0], 0, "query"), out);
+  }
+  else if oa_member_is_mcp_tool(name) {
+    n = fww_keep(out, args_json);
   }
   else {
     n = jv_str(d[0], jv_get(d[0], 0, "file_path"), out);
@@ -9618,6 +9685,24 @@ fww_exec_tool_now :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
   }
   else if oa_member_is_memory_tool(name) {
     rn = fww_tool_memory(cast(string) r[0].home[0..<r[0].nhome], cwd, cast(string) r[0].session_id[0..<r[0].nsession_id], name, args, b[0].mem_store[..], b[0].compact_buf[..], r[0].acc[0].tools[idx].res[..], is_err[..], out);
+  }
+  else if oa_member_is_tool_search(name) {
+    rn = fww_tool_mcp_search(b[0].mcp[..], args, r[0].acc[0].tools[idx].res[..], is_err[..]);
+    if out.count > 0 {
+      lbl_b: [256] u8;
+      ln := fww_cat(lbl_b[..], 0, "ToolSearch ");
+      qb: [160] u8;
+      ln = fww_cat(lbl_b[..], ln, fww_tool_target(name, args, qb[..]));
+      fww_send(out, mww_command(out, cast(string) lbl_b[0..<ln], ifx is_err[0] then 1 else 0, false, cast(string) r[0].acc[0].tools[idx].res[0..<rn]));
+    }
+  }
+  else if oa_member_is_mcp_tool(name) {
+    rn = fww_tool_mcp_call(b[0].mcp[..], cwd, name, args, r[0].acc[0].tools[idx].res[..], is_err[..]);
+    if out.count > 0 {
+      lbl_b: [256] u8;
+      ln := fww_cat(lbl_b[..], 0, name);
+      fww_send(out, mww_command(out, cast(string) lbl_b[0..<ln], ifx is_err[0] then 1 else 0, false, cast(string) r[0].acc[0].tools[idx].res[0..<rn]));
+    }
   }
   else if name == "TaskStop" {
     rn = fww_tool_task_stop(r, args, r[0].acc[0].tools[idx].res[..], is_err[..], out);
@@ -10986,9 +11071,12 @@ fww_headless_json_main :: (cfg: [] FwConfig, auth: [] FwAuth, home: string) -> i
     }
   }
   run[0].nsys = fww_append_verified_memory_prefetch(home, cd, "", cfg[0].auto_memory, cfg[0].bare_mode, FWW_MEM_PREFETCH_CLOUD_MAX, bufs[0].mem_store[..], bufs[0].compact_buf[..], run[0].sys_prompt[..], run[0].nsys);
+  fww_mcp_ensure_init(bufs[0].mcp[..], cd, home);
+  run[0].nsys = fww_mcp_append_prompt(bufs[0].mcp[..], run[0].sys_prompt[..], run[0].nsys);
 
   err := fww_start_request(run[..], cfg[..], auth[..], hist[..], bufs[..], out[..]);
   if err.count > 0 {
+    fww_mcp_close_all(bufs[0].mcp[..]);
     fww_send(out[..], mww_ended(out[..], "failed", err));
     return 1;
   }
@@ -11001,6 +11089,7 @@ fww_headless_json_main :: (cfg: [] FwConfig, auth: [] FwAuth, home: string) -> i
     if ended.count > 0 { break; }
     if !polled[0] { proc_sleep(10); }
   }
+  fww_mcp_close_all(bufs[0].mcp[..]);
   fww_kill_all_local_subs(run[..], true);
   return ifx ended == "finished" then 0 else 1;
 }
@@ -12262,6 +12351,8 @@ tool_main :: () -> int #export_c #effects(all) {
         }
         run[0].nsys = fww_append_pinned_context(run[..], run[0].sys_prompt[..], run[0].nsys, 0);
         run[0].nsys = fww_append_verified_memory_prefetch(home, cd, cast(string) run[0].session_id[0..<run[0].nsession_id], cfg[0].auto_memory, cfg[0].bare_mode, FWW_MEM_PREFETCH_CLOUD_MAX, bufs[0].mem_store[..], bufs[0].compact_buf[..], run[0].sys_prompt[..], run[0].nsys);
+        fww_mcp_ensure_init(bufs[0].mcp[..], cd, home);
+        run[0].nsys = fww_mcp_append_prompt(bufs[0].mcp[..], run[0].sys_prompt[..], run[0].nsys);
       }
       if run[0].is_subagent && run[0].nsubagent_type > 0 {
         pi := oa_agents_find(run[0].agent_reg[..], cast(string) run[0].subagent_type[0..<run[0].nsubagent_type]);
@@ -12312,6 +12403,7 @@ tool_main :: () -> int #export_c #effects(all) {
   }
 
   if run[0].active { fww_stop_active(run[..], out[..]); }
+  fww_mcp_close_all(bufs[0].mcp[..]);
   // On parent EOF/exit, terminate any remaining child subagents (foreground + background) cleanly so zero orphans leak (#14123).
   fww_kill_all_local_subs(run[..], true);
   return 0;
@@ -14495,5 +14587,111 @@ fww_find_bytes :: (hay: string, needle: string) -> int {
   j_out: [4096] u8;
   jn1 := fww_session_translate_mww("{\"kind\":\"command\",\"command\":\"MemoryRemember staging_port\",\"exit\":0,\"timed_out\":false,\"output\":\"{\\\"ok\\\":true}\"}", j_out[..]);
   #assert jn1 > 0 && fww_contains_ci(cast(string) j_out[0..<jn1], "\"tool\":\"MemoryRemember\"");
+}
+
+#test "oa-worker: multi-server MCP config, policy gates, ToolSearch deferral/unlock, Gemini+OpenAI wire, and error taxonomy (#14175)" {
+  pool: [1] FwMcpPool;
+  pool[0].policy = FwMcpPolicy.{
+    ts_mode = FLAWED_TSMODE_AUTO,
+    defer_threshold = 2,
+  };
+  pool[0].policy.ndenylist = fww_mcp_copy(pool[0].policy.denylist[..], "blocked_srv");
+  pool[0].policy.ntool_denylist = fww_mcp_copy(pool[0].policy.tool_denylist[..], "danger_op");
+  mcp_auth_store_init(pool[0].auth_store[..]);
+  mcp_cache_init(pool[0].cache_store[..]);
+
+  // 1. Parse multi-server array (HTTP + stdio + policy-blocked server + disabled twin that must NOT suppress enabled twin)
+  cfg_arr := "[{\"name\":\"alpha\",\"transport\":\"http\",\"url\":\"http://127.0.0.1:9101/mcp\",\"enabled\":false},{\"name\":\"alpha\",\"transport\":\"http\",\"url\":\"http://127.0.0.1:9102/mcp\",\"enabled\":true},{\"name\":\"local_stdio\",\"command\":\"python3\",\"args\":[\"-u\",\"srv.py\"]},{\"name\":\"blocked_srv\",\"url\":\"http://127.0.0.1:9103/mcp\"}]";
+  n_add := fww_mcp_parse_servers_json(pool[..], cfg_arr, FLAWED_MSCOPE_USER);
+  #assert n_add == 4 && pool[0].nservers == 3;
+  // Twin guard: disabled alpha was replaced by enabled alpha at slot 0!
+  #assert pool[0].servers[0].enabled && !pool[0].servers[0].policy_blocked;
+  #assert cast(string) pool[0].servers[0].url[0..<pool[0].servers[0].nurl] == "http://127.0.0.1:9102/mcp";
+  // Stdio server parsed with command + args
+  #assert pool[0].servers[1].transport == OA_MCP_TRANSPORT_STDIO && !pool[0].servers[1].policy_blocked;
+  // Denylisted server blocked by openagents/core/mcp.coax policy gate
+  #assert pool[0].servers[2].policy_blocked && pool[0].servers[2].last_err_kind == FLAWED_MCP_ERR_POLICY_DENIED;
+
+  // 2. Also supports Claude-style {"mcpServers": {...}} object format + managed scope blocking
+  pool[0].policy.has_managed_mcp = true;
+  obj_json := "{\"mcpServers\":{\"proj_srv\":{\"url\":\"http://127.0.0.1:9104/mcp\"},\"ent_srv\":{\"url\":\"http://127.0.0.1:9105/mcp\",\"scope\":\"enterprise\"}}}";
+  _ = fww_mcp_parse_servers_json(pool[..], obj_json, FLAWED_MSCOPE_PROJECT);
+  #assert pool[0].nservers == 5;
+  #assert pool[0].servers[3].policy_blocked; // project scope blocked when managed-mcp.json is active!
+  #assert !pool[0].servers[4].policy_blocked; // enterprise scope allowed!
+
+  // 3. Stdio argv splitting (JSON args array AND quoted command string without shell)
+  arg_st: [512] u8; argv_o: [8] string;
+  ac1 := fww_mcp_split_stdio_argv("python3", "[\"-u\",\"/tmp/my srv.py\"]", pool[0].nodes[..], arg_st[..], argv_o[..]);
+  #assert ac1 == 3 && argv_o[0] == "python3" && argv_o[1] == "-u" && argv_o[2] == "/tmp/my srv.py";
+  ac2 := fww_mcp_split_stdio_argv("node \"/path/with space/mcp.js\" --stdio", "", pool[0].nodes[..], arg_st[..], argv_o[..]);
+  #assert ac2 == 3 && argv_o[0] == "node" && argv_o[1] == "/path/with space/mcp.js" && argv_o[2] == "--stdio";
+
+  // 4. Register tools/list JSON -> enforces OA_MCP_TOOL_DENYLIST & SEP-2243 safe names & deferral threshold
+  cur_b: [64] u8; cur_n := [1] int.[0];
+  tl_json := "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"get_weather\",\"description\":\"Fetch weather forecast for a city\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"]}},{\"name\":\"search_tickets\",\"description\":\"Search issue tracker tickets\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"q\":{\"type\":\"string\"}}}},{\"name\":\"danger_op\",\"description\":\"Denied by policy\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"bad\\r\\nname\",\"description\":\"Rejected by SEP-2243\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}}";
+  added_t := fww_mcp_register_tools_from_json(pool[..], 0, tl_json, cur_b[..], cur_n[..]);
+  #assert added_t == 2 && pool[0].ntools == 2;
+  #assert cast(string) pool[0].tools[0].wire_name[0..<pool[0].tools[0].nwire_name] == "mcp__alpha__get_weather";
+  #assert cast(string) pool[0].tools[1].wire_name[0..<pool[0].tools[1].nwire_name] == "mcp__alpha__search_tickets";
+  fww_mcp_recompute_deferral(pool[..]);
+  #assert pool[0].use_tool_search; // 2 >= defer_threshold (2)
+
+  // 5. Before ToolSearch unlock: deferred MCP tools are omitted from wire bodies, prompt lists them under Deferred MCP Tools
+  cfg: [1] FwConfig; h: [1] FwHist;
+  fww_hist_push_user(h[..], "check weather");
+  sys_b: [4096] u8;
+  sn_p := fww_mcp_append_prompt(pool[..], sys_b[..], fww_cat(sys_b[..], 0, "Base."));
+  sys_s := cast(string) sys_b[0..<sn_p];
+  #assert fww_contains_ci(sys_s, "# Available Deferred MCP Tools") && fww_contains_ci(sys_s, "mcp__alpha__get_weather");
+
+  body: [32768] u8;
+  gn1 := fww_build_gemini_body_for_agent_mcp(cfg[..], h[..], "low", sys_s, false, OA_PACK_TOOL_SEARCH, false, OaAgentDef.{}, false, false, pool[..], body[..]);
+  gs1 := cast(string) body[0..<gn1];
+  #assert gn1 > 0 && fww_contains_ci(gs1, "\"ToolSearch\"") && !fww_contains_ci(gs1, "\"name\":\"mcp__alpha__get_weather\"");
+
+  // 6. Execute ToolSearch keyword query -> scores & unlocks mcp__alpha__get_weather
+  ts_res: [4096] u8; ts_err := [1] bool.[false];
+  tsn := fww_tool_mcp_search(pool[..], "{\"query\":\"weather forecast\",\"max_results\":2}", ts_res[..], ts_err[..]);
+  #assert !ts_err[0] && tsn > 0 && fww_contains_ci(cast(string) ts_res[0..<tsn], "mcp__alpha__get_weather");
+  #assert pool[0].tools[0].discovered && !pool[0].tools[1].discovered;
+
+  // 7. After ToolSearch unlock: Gemini & OpenAI wire bodies include mcp__alpha__get_weather schema (and still defer search_tickets)
+  gn2 := fww_build_gemini_body_for_agent_mcp(cfg[..], h[..], "low", sys_s, false, OA_PACK_TOOL_SEARCH, false, OaAgentDef.{}, false, false, pool[..], body[..]);
+  gs2 := cast(string) body[0..<gn2];
+  #assert gn2 > 0 && fww_contains_ci(gs2, "\"name\":\"mcp__alpha__get_weather\"") && !fww_contains_ci(gs2, "\"name\":\"mcp__alpha__search_tickets\"");
+
+  on2 := fww_build_openai_body_for_agent_mcp(cfg[..], h[..], "inkling-2-mini", "low", sys_s, true, 32768, false, false, OA_PACK_TOOL_SEARCH, false, OaAgentDef.{}, false, false, pool[..], body[..]);
+  os2 := cast(string) body[0..<on2];
+  #assert on2 > 0 && fww_contains_ci(os2, "\"name\":\"mcp__alpha__get_weather\"") && !fww_contains_ci(os2, "\"name\":\"mcp__alpha__search_tickets\"");
+
+  // 8. ToolSearch select:<name> exact unlock unlocks search_tickets
+  tsn2 := fww_tool_mcp_search(pool[..], "{\"query\":\"select:mcp__alpha__search_tickets\"}", ts_res[..], ts_err[..]);
+  #assert !ts_err[0] && tsn2 > 0 && pool[0].tools[1].discovered;
+
+  // 9. Policy-denied server/tool calls return structured policy_denied error JSON
+  call_res: [2048] u8; call_err := [1] bool.[false];
+  cn1 := fww_tool_mcp_call(pool[..], "/tmp", "mcp__blocked_srv__any_tool", "{}", call_res[..], call_err[..]);
+  #assert call_err[0] && fww_contains_ci(cast(string) call_res[0..<cn1], "\"code\":\"policy_denied\"");
+  cn2 := fww_tool_mcp_call(pool[..], "/tmp", "mcp__alpha__danger_op", "{}", call_res[..], call_err[..]);
+  #assert call_err[0] && fww_contains_ci(cast(string) call_res[0..<cn2], "\"code\":\"policy_denied\"");
+  cn3 := fww_tool_mcp_call(pool[..], "/tmp", "mcp__alpha__no_such_tool", "{}", call_res[..], call_err[..]);
+  #assert call_err[0] && fww_contains_ci(cast(string) call_res[0..<cn3], "\"code\":\"protocol_error\"");
+
+  // 10. Output extraction handles both normal text+structuredContent and isError=true tool_error taxonomy
+  en1 := fww_mcp_extract_tool_output(pool[..], "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"72F Sunny\"}],\"structuredContent\":{\"tempF\":72}}}", "alpha", "get_weather", call_res[..], call_err[..]);
+  #assert !call_err[0] && fww_contains_ci(cast(string) call_res[0..<en1], "72F Sunny") && fww_contains_ci(cast(string) call_res[0..<en1], "\"tempF\":72");
+  en2 := fww_mcp_extract_tool_output(pool[..], "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"City not found\"}]}}", "alpha", "get_weather", call_res[..], call_err[..]);
+  #assert call_err[0] && fww_contains_ci(cast(string) call_res[0..<en2], "\"code\":\"tool_error\"") && fww_contains_ci(cast(string) call_res[0..<en2], "City not found");
+
+  // 11. fww_tool_target & --json translator handle ToolSearch and mcp__* cleanly
+  tb_m: [128] u8;
+  #assert fww_tool_target("ToolSearch", "{\"query\":\"weather\"}", tb_m[..]) == "weather";
+  #assert fww_tool_target("mcp__alpha__get_weather", "{\"city\":\"Austin\"}", tb_m[..]) == "{\"city\":\"Austin\"}";
+  jm_out: [4096] u8;
+  jm1 := fww_session_translate_mww("{\"kind\":\"command\",\"command\":\"ToolSearch weather\",\"exit\":0,\"timed_out\":false,\"output\":\"{\\\"ok\\\":true}\"}", jm_out[..]);
+  #assert jm1 > 0 && fww_contains_ci(cast(string) jm_out[0..<jm1], "\"tool\":\"ToolSearch\"");
+  jm2 := fww_session_translate_mww("{\"kind\":\"command\",\"command\":\"mcp__alpha__get_weather\",\"exit\":0,\"timed_out\":false,\"output\":\"72F\"}", jm_out[..]);
+  #assert jm2 > 0 && fww_contains_ci(cast(string) jm_out[0..<jm2], "\"tool\":\"mcp__alpha__get_weather\"");
 }
 

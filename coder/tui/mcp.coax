@@ -1,13 +1,19 @@
 // Coder's verbs as MCP tools (Coder book chapters 16 and 23), so Claude
 // Code or another agent can drive Coder: `coder mcp` is an MCP server on
-// stdio, one JSON-RPC message a line. It answers initialize, ping,
-// tools/list and tools/call. Stateful verbs run as child processes; the
-// read-only session reader shares the CLI's typed implementation in process,
-// so an installed binary never delegates it to an older source checkout.
+// stdio, one JSON-RPC message a line. Built on coax/lib/mcp/ (dual-era
+// 2026-07-28 + 2025-11-25): it answers server/discover, initialize, ping
+// (legacy), tools/list, tools/call, and resources/*. Stateful verbs run as
+// child processes; the read-only session reader shares the CLI's typed
+// implementation in process, so an installed binary never delegates it to an
+// older source checkout.
 //
 //   claude mcp add coder -- /path/to/openagents/coder/tui/coder.sh mcp
 
-CD_MCP_VERSIONS :: [3] string.["2025-06-18", "2025-03-26", "2024-11-05"];
+#load "../../coax/lib/mcp/primitives.coax";
+#load "../../coax/lib/mcp/stdio_frame.coax";
+
+CD_MCP_VERSIONS :: [5] string.[MCP_V_2026_07_28, MCP_V_2025_11_25, MCP_V_2025_06_18, MCP_V_2025_03_26, MCP_V_2024_11_05];
+CD_MCP_INSTRUCTIONS :: "Coder runs coding tasks in repositories on this machine as background sessions. Start one with coder_run, follow it with coder_status and coder_log, and talk to it with coder_send.";
 CD_MCP_LINE :: 1048576;
 
 CD_MCP_TOOLS :: [12] string.["coder_run", "coder_ls", "coder_status", "coder_log", "coder_send", "coder_stop", "coder_fork", "coder_replay", "coder_decide", "coder_remember", "coder_recall", "coder_session_read"];
@@ -259,38 +265,120 @@ cd_mcp_read :: (uri: string, out: [] u8) -> string {
   return ifx n < 0 then "" else cast(string) out[0..<n];
 }
 
+// Injects "resultType":"complete" into a JSON object result when serving 2026-07-28.
+cd_mcp_result_payload :: (res: string, modern: bool, out: [] u8) -> string {
+  if !modern || res.count < 2 || res[0] != '{' { return res; }
+  n := json_raw(out, 0, "{\"resultType\":\"complete\",");
+  n = json_raw(out, n, cast(string) res[1..<res.count]);
+  return ifx n > 0 then cast(string) out[0..<n] else "";
+}
+
+cd_mcp_write_jrpc_result :: (d: Jv, req: JrpcMessage, res_json: string, modern: bool, out: [] u8) -> string {
+  wb: [524288] u8;
+  payload := cd_mcp_result_payload(res_json, modern, wb[..]);
+  if payload.count == 0 { return ""; }
+  o: [1] Jo; jo_start(o[..], out);
+  jrpc_write_result_head(o[..], d, req);
+  jo_raw(o[..], payload);
+  jo_end(o[..]);
+  return ifx o[0].bad then "" else jo_text(o[..]);
+}
+
 // The answer to one MCP message, or "" for a notification or a response.
-cd_mcp_answer :: (msg: string, out: [] u8) -> string {
-  ab: [262144] u8; ar: [1] ClArena; ar[0] = ClArena.{buf = ab[..]};
-  method := cl_str(ar[..], msg, "method");
-  id := cl_raw(msg, "id");
-  params := cl_raw(msg, "params");
-  if id.count == 0 || method.count == 0 { return ""; }      // a notification or a response: no answer
-  if method == "initialize" {
-    want := cl_str(ar[..], params, "protocolVersion");
-    versions := CD_MCP_VERSIONS; v := versions[0];
-    for x: versions { if x == want { v = x; } }
-    rb: [1024] u8;
-    r := json_raw(rb[..], 0, "{\"protocolVersion\":"); r = json_write_string(rb[..], r, v);
-    r = json_raw(rb[..], r, ",\"capabilities\":{\"tools\":{},\"resources\":{}},\"serverInfo\":{\"name\":\"coder\",\"version\":"); r = json_write_string(rb[..], r, CODER_VERSION);
-    r = json_raw(rb[..], r, "},\"instructions\":\"Coder runs coding tasks in repositories on this machine as background sessions. Start one with coder_run, follow it with coder_status and coder_log, and talk to it with coder_send.\"}");
-    return cd_mcp_result(id, cast(string) rb[0..<r], out);
+// force_modern: true when HTTP Streamable transport negotiated 2026-07-28 via header.
+cd_mcp_answer_mode :: (msg: string, force_modern: bool, out: [] u8) -> string {
+  nodes: [4096] JvNode; dd: [1] Jv; o: [1] Jo;
+  jo_start(o[..], out);
+  if !jv_parse(dd[..], msg, nodes[..]) {
+    empty_m: JrpcMessage;
+    jrpc_write_error(o[..], dd[0], empty_m, MCP_ERR_PARSE, "Parse error.");
+    return jo_text(o[..]);
   }
-  if method == "ping" { return cd_mcp_result(id, "{}", out); }
-  if method == "tools/list" { tb: [16384] u8; return cd_mcp_result(id, cd_mcp_tools(tb[..]), out); }
+  d := dd[0];
+  req := jrpc_classify(d);
+  if !req.ok {
+    empty_m: JrpcMessage;
+    jrpc_write_error(o[..], d, empty_m, req.err_code, "Invalid request.");
+    return jo_text(o[..]);
+  }
+  if req.kind != JRPC_REQUEST { return ""; }      // a notification or a response: no answer
+
+  meta_node := ifx req.params_node >= 0 then jv_get(d, req.params_node, "_meta") else -1;
+  meta := mcp_parse_request_meta(d, meta_node);
+  if !meta.ok {
+    jrpc_write_error(o[..], d, req, MCP_ERR_INVALID_PARAMS, "Invalid _meta.");
+    return jo_text(o[..]);
+  }
+  modern := force_modern;
+  if meta.has_protocol_version && mcp_version_is_modern(meta.protocol_version) {
+    if meta.protocol_version != MCP_V_2026_07_28 {
+      sup_err := [2] string.[MCP_V_2026_07_28, MCP_V_2025_11_25];
+      jrpc_write_unsupported_version(o[..], d, req, meta.protocol_version, sup_err[..]);
+      return jo_text(o[..]);
+    }
+    modern = true;
+  }
+
+  mb: [64] u8; mn := jv_str(d, req.method_node, mb[..]);
+  method := ifx mn > 0 then cast(string) mb[0..<mn] else "";
+  caps := McpServerCaps.{tools = true, resources = true};
+  sinfo := McpImplInfo.{name = "coder", version = CODER_VERSION};
+
+  if method == "server/discover" {
+    sup := [5] string.[MCP_V_2026_07_28, MCP_V_2025_11_25, MCP_V_2025_06_18, MCP_V_2025_03_26, MCP_V_2024_11_05];
+    jrpc_write_result_head(o[..], d, req);
+    mcp_write_discover_result(o[..], sup[..], caps, sinfo, CD_MCP_INSTRUCTIONS, McpCacheHint.{});
+    jo_end(o[..]);
+    return jo_text(o[..]);
+  }
+  if method == "initialize" {
+    pv: [32] u8; pn := ifx req.params_node >= 0 then jv_str(d, jv_get(d, req.params_node, "protocolVersion"), pv[..]) else -1;
+    want := ifx pn > 0 then cast(string) pv[0..<pn] else "";
+    legacy_sup := [4] string.[MCP_V_2025_11_25, MCP_V_2025_06_18, MCP_V_2025_03_26, MCP_V_2024_11_05];
+    neg := mcp_version_negotiate_legacy(want, legacy_sup[..]);
+    jrpc_write_result_head(o[..], d, req);
+    mcp_write_initialize_result(o[..], neg, caps, sinfo, CD_MCP_INSTRUCTIONS);
+    jo_end(o[..]);
+    return jo_text(o[..]);
+  }
+  if method == "ping" {
+    if modern {
+      jrpc_write_error(o[..], d, req, MCP_ERR_METHOD_NOT_FOUND, "ping removed in 2026-07-28.");
+      return jo_text(o[..]);
+    }
+    jrpc_write_result_head(o[..], d, req); jo_obj(o[..]); jo_end(o[..]); jo_end(o[..]);
+    return jo_text(o[..]);
+  }
+  if method == "tools/list" { tb: [16384] u8; return cd_mcp_write_jrpc_result(d, req, cd_mcp_tools(tb[..]), modern, out); }
+  ab: [262144] u8; ar: [1] ClArena; ar[0] = ClArena.{buf = ab[..]};
+  params := ifx req.params_node >= 0 then jv_raw(d, req.params_node) else "";
   if method == "tools/call" {
     none: [1] string; cb: [524288] u8; r := cd_mcp_call(ar[..], params, none[0..<0], cb[..]);
-    return ifx r.count == 0 then cd_mcp_error(id, -32602, "Unknown tool.", out) else cd_mcp_result(id, r, out);
+    if r.count == 0 {
+      jrpc_write_error(o[..], d, req, MCP_ERR_INVALID_PARAMS, "Unknown tool.");
+      return jo_text(o[..]);
+    }
+    return cd_mcp_write_jrpc_result(d, req, r, modern, out);
   }
-  if method == "resources/list" { lb: [262144] u8; return cd_mcp_result(id, cd_mcp_resources(ar[..], lb[..]), out); }
+  if method == "resources/list" { lb: [262144] u8; return cd_mcp_write_jrpc_result(d, req, cd_mcp_resources(ar[..], lb[..]), modern, out); }
   if method == "resources/templates/list" {
-    return cd_mcp_result(id, "{\"resourceTemplates\":[{\"uriTemplate\":\"coder://session/{id}\",\"name\":\"session\",\"title\":\"A Coder session's log\",\"mimeType\":\"text/plain\"}]}", out);
+    return cd_mcp_write_jrpc_result(d, req, "{\"resourceTemplates\":[{\"uriTemplate\":\"coder://session/{id}\",\"name\":\"session\",\"title\":\"A Coder session's log\",\"mimeType\":\"text/plain\"}]}", modern, out);
   }
   if method == "resources/read" {
     rb: [400000] u8; r := cd_mcp_read(cl_str(ar[..], params, "uri"), rb[..]);
-    return ifx r.count == 0 then cd_mcp_error(id, -32002, "Resource not found.", out) else cd_mcp_result(id, r, out);
+    if r.count == 0 {
+      code := ifx modern then MCP_ERR_INVALID_PARAMS else MCP_ERR_RESOURCE_NOT_FOUND_LEGACY;
+      jrpc_write_error(o[..], d, req, code, "Resource not found.");
+      return jo_text(o[..]);
+    }
+    return cd_mcp_write_jrpc_result(d, req, r, modern, out);
   }
-  return cd_mcp_error(id, -32601, "Method not found.", out);
+  jrpc_write_error(o[..], d, req, MCP_ERR_METHOD_NOT_FOUND, "Method not found.");
+  return jo_text(o[..]);
+}
+
+cd_mcp_answer :: (msg: string, out: [] u8) -> string {
+  return cd_mcp_answer_mode(msg, false, out);
 }
 
 // coder mcp: the stdio transport, one JSON-RPC message a line each way.
@@ -306,10 +394,23 @@ cd_cmd_mcp :: () -> int {
       if c == 10 { break; }
       if n < line.count { line[n] = cast,trunc(u8) c; n += 1; }
     }
-    if n > 0 { a := cd_mcp_answer(cast(string) line[0..<n], out[..]); if a.count > 0 { cd_outln(a); } }
+    text := mcp_stdio_strip_cr(cast(string) line[0..<n]);
+    if !mcp_stdio_is_blank(text) { a := cd_mcp_answer(text, out[..]); if a.count > 0 { cd_outln(a); } }
     if eof { return 0; }
   }
   return 0;
+}
+
+#test "coder mcp: dual-era 2026-07-28 server/discover, 2025-11-25 initialize, resultType, ping removal, and -32022" {
+  out: [65536] u8;
+  s := cd_mcp_answer("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}", out[..]);
+  #assert cd_local_has(s, "\"resultType\":\"complete\"") && cd_local_has(s, "\"supportedVersions\":[\"2026-07-28\",\"2025-11-25\"") && cd_local_has(s, "\"name\":\"coder\"");
+  s = cd_mcp_answer("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2026-07-28\"}}", out[..]);
+  #assert cd_local_has(s, "\"protocolVersion\":\"2025-11-25\"") && cd_local_has(s, "\"name\":\"coder\"");
+  s = cd_mcp_answer("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}", out[..]);
+  #assert cd_local_has(s, "\"resultType\":\"complete\"") && cd_local_has(s, "\"coder_run\"");
+  #assert cd_local_has(cd_mcp_answer("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}", out[..]), "-32601");
+  #assert cd_local_has(cd_mcp_answer("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2099-01-01\"}}}", out[..]), "-32022");
 }
 
 #test "the tool list names every verb with a schema" {

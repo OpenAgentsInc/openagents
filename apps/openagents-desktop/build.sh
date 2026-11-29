@@ -195,7 +195,7 @@ swift_files=(
   "$here/Window+Worktrees.swift" "$here/Worker.swift" "$here/Worktree.swift" "$here/KeepAwake.swift"
   "$here/Window+GitDiff.swift" "$here/Window+GitActions.swift" "$here/Window+Checkpoints.swift"
   "$here/AgentSettings.swift" "$here/TitleGenerator.swift"
-  "$here/Window+Environments.swift" "$here/Window+McpSkills.swift"
+  "$here/Window+Environments.swift" "$here/McpOAuthClient.swift" "$here/Window+McpSkills.swift"
   "$here/BrowserViewportView.swift" "$here/Window+Browser.swift"
   "$here/VoiceEngines.swift" "$here/UsageSummaryService.swift" "$here/SessionControlBus.swift" "$here/VaultService.swift" "$here/DesktopWebWindow.swift" "$here/DesktopBridgeHost.swift"
   "$here/Account.swift" "$repo/apps/shared/host/apple/AppAuth.swift" "$repo/apps/shared/host/apple/DeviceKey.swift" "$repo/apps/shared/native/KitPasskey.swift"

@@ -315,6 +315,11 @@ flawed_wire_tool_permission :: (tool_name: string, target: string, pmode: int, b
     if pmode == FLAWED_PMODE_DONT_ASK { return ifx session_allow then FLAWED_PBEH_ALLOW else FLAWED_PBEH_DENY; }
     return ifx session_allow then FLAWED_PBEH_ALLOW else FLAWED_PBEH_ASK;
   }
+  if oa_member_is_mcp_tool(tool_name) {
+    if pmode == FLAWED_PMODE_DONT_ASK { return ifx session_allow then FLAWED_PBEH_ALLOW else FLAWED_PBEH_DENY; }
+    if pmode == FLAWED_PMODE_AUTO || session_allow { return FLAWED_PBEH_ALLOW; }
+    return FLAWED_PBEH_ASK;
+  }
   return FLAWED_PBEH_ASK;
 }
 
@@ -475,7 +480,7 @@ flawed_wire_tool_is_concurrency_safe :: (name: string) -> bool #effects(reads, t
          name == "KnowledgeSearch" || name == "KnowledgeGet" ||
          name == "CapabilityList" ||
          name == "session_list" || name == "session_read" ||
-         name == "XSearch" || name == "MemorySearch";
+         name == "XSearch" || name == "MemorySearch" || name == "ToolSearch";
 }
 
 flawed_wire_write_tool_one :: (o: [] Jo, gemini_fmt: bool, name: string, desc: string, schema_raw: string) #effects(all) {
@@ -500,7 +505,28 @@ flawed_wire_write_tool_one :: (o: [] Jo, gemini_fmt: bool, name: string, desc: s
 FLAWED_WIRE_NTOOLS :: 9;
 FLAWED_WIRE_NINTEL :: 12;
 
-flawed_wire_write_tools_packs_for_agent :: (
+flawed_wire_write_tools_open :: (o: [] Jo, gemini_fmt: bool) #effects(all) {
+  if gemini_fmt {
+    jo_arr(o);
+    jo_obj(o);
+    jo_key(o, "functionDeclarations");
+    jo_arr(o);
+  } else {
+    jo_arr(o);
+  }
+}
+
+flawed_wire_write_tools_close :: (o: [] Jo, gemini_fmt: bool) #effects(all) {
+  if gemini_fmt {
+    jo_end(o);
+    jo_end(o);
+    jo_end(o);
+  } else {
+    jo_end(o);
+  }
+}
+
+flawed_wire_write_tools_entries :: (
   o: [] Jo,
   gemini_fmt: bool,
   allowed_csv: string,
@@ -668,14 +694,13 @@ flawed_wire_write_tools_packs_for_agent :: (
     "{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\",\"description\":\"Fact key to cryptographically forget\"},\"scope\":{\"type\":\"string\",\"enum\":[\"user\",\"project\",\"session\"],\"description\":\"Memory scope: user (default), project, or session\"}},\"required\":[\"key\"]}",
     "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"Optional keyword filter matching keys and text (omit or empty to list all active facts)\"},\"scope\":{\"type\":\"string\",\"enum\":[\"all\",\"user\",\"project\",\"session\"],\"description\":\"Scope filter: all (default), user, project, or session\"}}}",
   ];
-  if gemini_fmt {
-    jo_arr(o);
-    jo_obj(o);
-    jo_key(o, "functionDeclarations");
-    jo_arr(o);
-  } else {
-    jo_arr(o);
-  }
+  ts_names := [OA_MEMBER_NTOOL_SEARCH] string.["ToolSearch"];
+  ts_descs := [OA_MEMBER_NTOOL_SEARCH] string.[
+    "Search deferred MCP tools by keyword or exact 'select:<tool_name>' to load their full JSON input schemas before calling them.",
+  ];
+  ts_schemas := [OA_MEMBER_NTOOL_SEARCH] string.[
+    "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"Keyword search query or 'select:<tool_name>' to unlock deferred MCP tool schemas\"},\"max_results\":{\"type\":\"integer\",\"description\":\"Maximum tools to unlock (1-16, default 5)\"}},\"required\":[\"query\"]}",
+  ];
   emitted := 0;
   for i: 0..<FLAWED_WIRE_NTOOLS {
     if !flawed_wire_tool_allowed_for_agent(names[i], allowed_csv, disallowed_csv, use_agent_def, agent_def, is_async, is_fork) { continue; }
@@ -752,13 +777,30 @@ flawed_wire_write_tools_packs_for_agent :: (
       emitted += 1;
     }
   }
-  if gemini_fmt {
-    jo_end(o);
-    jo_end(o);
-    jo_end(o);
-  } else {
-    jo_end(o);
+  if (packs_mask & OA_PACK_TOOL_SEARCH) != 0 {
+    for i: 0..<OA_MEMBER_NTOOL_SEARCH {
+      if !flawed_wire_tool_allowed_for_agent(ts_names[i], allowed_csv, disallowed_csv, use_agent_def, agent_def, is_async, is_fork) { continue; }
+      flawed_wire_write_tool_one(o, gemini_fmt, ts_names[i], ts_descs[i], ts_schemas[i]);
+      emitted += 1;
+    }
   }
+  return emitted;
+}
+
+flawed_wire_write_tools_packs_for_agent :: (
+  o: [] Jo,
+  gemini_fmt: bool,
+  allowed_csv: string,
+  disallowed_csv: string,
+  packs_mask: int,
+  use_agent_def: bool,
+  agent_def: OaAgentDef,
+  is_async: bool,
+  is_fork: bool
+) -> int #effects(all) {
+  flawed_wire_write_tools_open(o, gemini_fmt);
+  emitted := flawed_wire_write_tools_entries(o, gemini_fmt, allowed_csv, disallowed_csv, packs_mask, use_agent_def, agent_def, is_async, is_fork);
+  flawed_wire_write_tools_close(o, gemini_fmt);
   return emitted;
 }
 
@@ -1288,4 +1330,25 @@ flawed_wire_write_tools :: (o: [] Jo, gemini_fmt: bool, allowed_csv: string, dis
   #assert flawed_wire_write_tools_packs_for_agent(o[..], false, "MemoryRemember,MemoryRevise,MemoryForget,MemorySearch", "", OA_PACK_MEMORY, true, ex_def, false, false) == 1;
   jo_start(o[..], sub_buf[..]);
   #assert flawed_wire_write_tools_packs_for_agent(o[..], false, "MemoryRemember,MemorySearch", "", OA_PACK_MEMORY, true, gen_def, true, false) == 1;
+
+  // Deferred MCP ToolSearch pack & MCP tool permission rules (#14175)
+  jo_start(o[..], all_buf[..]);
+  n19 := flawed_wire_write_tools_packs(o[..], true, "", "", OA_PACK_TOOL_SEARCH);
+  #assert !o[0].bad && n19 == 10 && jv_parse(d[..], jo_text(o[..]), all_nodes[..]);
+  decls19 := jv_get(d[0], jv_at(d[0], 0, 0), "functionDeclarations");
+  #assert jv_len(d[0], decls19) == 10;
+  t_ts := jv_at(d[0], decls19, 9);
+  #assert jv_str(d[0], jv_get(d[0], t_ts, "name"), sb[..]) == 10 && cast(string) sb[0..<10] == "ToolSearch";
+  jo_start(o[..], all_buf[..]);
+  #assert flawed_wire_write_tools_packs(o[..], false, "ToolSearch", "ToolSearch", OA_PACK_TOOL_SEARCH) == 0 && jo_text(o[..]) == "[]";
+  #assert flawed_wire_tool_is_concurrency_safe("ToolSearch");
+  #assert flawed_wire_tool_permission("ToolSearch", "github", FLAWED_PMODE_PLAN, false, false) == FLAWED_PBEH_ALLOW;
+  #assert flawed_wire_tool_permission("mcp__srv__tool", "{}", FLAWED_PMODE_BYPASS, false, false) == FLAWED_PBEH_ALLOW;
+  #assert flawed_wire_tool_permission("mcp__srv__tool", "{}", FLAWED_PMODE_AUTO, false, false) == FLAWED_PBEH_ALLOW;
+  #assert flawed_wire_tool_permission("mcp__srv__tool", "{}", FLAWED_PMODE_DEFAULT, false, true) == FLAWED_PBEH_ALLOW;
+  #assert flawed_wire_tool_permission("mcp__srv__tool", "{}", FLAWED_PMODE_DEFAULT, false, false) == FLAWED_PBEH_ASK;
+  #assert flawed_wire_tool_permission("mcp__srv__tool", "{}", FLAWED_PMODE_DONT_ASK, false, false) == FLAWED_PBEH_DENY;
+  #assert flawed_wire_tool_permission("mcp__srv__tool", "{}", FLAWED_PMODE_DONT_ASK, false, true) == FLAWED_PBEH_ALLOW;
+  jo_start(o[..], sub_buf[..]);
+  #assert flawed_wire_write_tools_packs_for_agent(o[..], false, "ToolSearch", "", OA_PACK_TOOL_SEARCH, true, gen_def, true, false) == 1;
 }
