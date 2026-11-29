@@ -264,7 +264,7 @@ final class CoderDelegate: NSObject, NSApplicationDelegate {
     }
     @objc func newChat(_ sender: Any?) { if let webMain { webMain.newChat() } else { main?.newChat() } }
     @objc func openDashboard(_ sender: Any?) { if let webMain { webMain.openAgents() } else { main?.openDashboard() } }
-    @objc func openProjects(_ sender: Any?) { if let webMain { webMain.openModels() } else { main?.openProjects() } }
+    @objc func openProjects(_ sender: Any?) { if let webMain { webMain.openAgents() } else { main?.openProjects() } }
     @objc func search(_ sender: Any?) { if let webMain { webMain.togglePalette() } else { main?.togglePalette() } }
     @objc func toggleSidebar(_ sender: Any?) { if let webMain { webMain.toggleSidebar() } else { main?.toggleSidebar() } }
     @objc func editUndo(_ sender: Any?) { if main?.performEditChord(Int32(UnicodeScalar("z").value), mods: 8) != true { NSApp.sendAction(Selector(("undo:")), to: nil, from: sender) } }
@@ -274,7 +274,7 @@ final class CoderDelegate: NSObject, NSApplicationDelegate {
     @objc func editPaste(_ sender: Any?) { if main?.performEditChord(Int32(UnicodeScalar("v").value), mods: 8) != true { NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: sender) } }
     @objc func editSelectAll(_ sender: Any?) { if main?.performEditChord(Int32(UnicodeScalar("a").value), mods: 8) != true { NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: sender) } }
     @objc func toggleBrowserPane(_ sender: Any?) { guard FeatureFlags.isOn(.browser) else { return }; main?.toggleBrowserPane() }
-    @objc func chooseModel(_ sender: Any?) { if let webMain { webMain.openModels() } else { main?.toggleModels() } }
+    @objc func chooseModel(_ sender: Any?) { if let webMain { webMain.openSettings() } else { main?.toggleModels() } }
     @objc func nextChat(_ sender: Any?) { main?.stepChat(1) }
     @objc func previousChat(_ sender: Any?) { main?.stepChat(-1) }
     @objc func openFolder(_ sender: Any?) { if let webMain { webMain.chooseFolder() } else { main?.chooseFolder() } }
@@ -291,7 +291,7 @@ final class CoderDelegate: NSObject, NSApplicationDelegate {
     @objc func selectChat(_ sender: NSMenuItem) { main?.openChat(at: sender.tag) }
     // The old dialogs' items open their settings pages, at their rows.
     @objc func claudeKey(_ sender: Any?) { guard FeatureFlags.isOn(.modelsClaude) else { return }; if let webMain { webMain.openAgents() } else { main?.openSettings(1, row: "set.claude") } }
-    @objc func openRouterModels(_ sender: Any?) { guard FeatureFlags.isOn(.modelsOpenrouter) else { return }; if let webMain { webMain.openModels() } else { main?.openSettings(1, row: "set.or") } }
+    @objc func openRouterModels(_ sender: Any?) { guard FeatureFlags.isOn(.modelsOpenrouter) else { return }; if let webMain { webMain.openSettings() } else { main?.openSettings(1, row: "set.or") } }
     @objc func stopAllChats(_ sender: Any?) { if let webMain { webMain.stopAllChats() } else { main?.stopAllChats() } }
     @objc func checkForUpdates(_ sender: Any?) { main?.openSettings(4, row: "set.update"); main?.checkForUpdates() }
     @objc func openSettings(_ sender: Any?) { if let webMain { webMain.openSettings() } else { main?.openSettings() } }

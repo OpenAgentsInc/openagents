@@ -52,7 +52,6 @@ final class DesktopBridgeHost {
     private let daemonClient = CoderDaemonClient()
     private var folder: URL = FileManager.default.homeDirectoryForCurrentUser
     private var activeRuns: [String: DesktopLocalRun] = [:]
-    private var psionicObserver: NSObjectProtocol?
     private let bgQueue = DispatchQueue(label: "openagents.desktop.bridge.bg", qos: .userInitiated)
     private var pickingFolder = false
 
@@ -100,14 +99,6 @@ final class DesktopBridgeHost {
             folder = URL(fileURLWithPath: saved, isDirectory: true).standardizedFileURL
         }
 
-        psionicObserver = NotificationCenter.default.addObserver(
-            forName: LocalModelServer.stateChangedNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.onPushEvent?("psionic.updated", [:])
-        }
-
         setupNativeVoiceBridge()
         SessionControlBus.shared.attach(bridgeHost: self)
         SessionControlBus.shared.start()
@@ -115,10 +106,6 @@ final class DesktopBridgeHost {
 
     func retire() {
         teardownNativeVoiceBridge()
-        if let obs = psionicObserver {
-            NotificationCenter.default.removeObserver(obs)
-            psionicObserver = nil
-        }
         for run in activeRuns.values {
             if runsOutliveQuit && run.worker.isDaemonRun {
                 run.worker.gone = nil
@@ -374,22 +361,6 @@ final class DesktopBridgeHost {
                 }
             }
             completion(.success(["ok": true]))
-
-        case "psionic.getCatalog":
-            completion(.success(buildPsionicCatalog()))
-
-        case "psionic.selectVariant":
-            let variantId = (params["variantId"] as? String) ?? ""
-            if LocalModelStore.setActiveVariant(variantId) {
-                LocalModelServer.shared.restartForVariantChange()
-                onPushEvent?("psionic.updated", [:])
-                completion(.success(["ok": true]))
-            } else {
-                completion(.failure(DesktopBridgeError(message: "Could not switch local model variant while downloading or verifying.")))
-            }
-
-        case "psionic.action":
-            handlePsionicAction(params: params, completion: completion)
 
         case "providers.getAgentsState":
             bgQueue.async { [weak self] in
@@ -719,14 +690,6 @@ final class DesktopBridgeHost {
         let folderPath = folder.path
         let folderLabel = folder.lastPathComponent.isEmpty ? folderPath : folder.lastPathComponent
         let branch = ChatWorktree.shown(CoderWindow.gitBranch(folder))
-        let localReady = LocalModelStore.isSelectable
-        let psionicServerStr: String
-        switch LocalModelServer.shared.state {
-        case .idle: psionicServerStr = "idle"
-        case .starting: psionicServerStr = "starting"
-        case .ready: psionicServerStr = "ready"
-        case .failed: psionicServerStr = "failed"
-        }
 
         var models: [[String: Any]] = [
             [
@@ -740,13 +703,6 @@ final class DesktopBridgeHost {
                 "label": "Gemini 4 Carbon",
                 "provider": "OpenAgents",
                 "badge": "Reasoning"
-            ],
-            [
-                "id": "local",
-                "label": LocalModelStore.pickerModelLabel,
-                "provider": "Psionic Metal",
-                "badge": localReady ? "Local" : "Download",
-                "local": true
             ]
         ]
         if CoderWorker.hasClaude {
@@ -767,15 +723,11 @@ final class DesktopBridgeHost {
             "gitBranch": branch,
             "gitDirty": false,
             "worktreeEnabled": ChatWorktree.enabled,
-            "defaultModel": localReady && !MacAccount.shared.loggedIn ? "local" : "google/gemini-4-neon",
-            "activeLocalModelId": LocalModelStore.entry.id,
-            "activeLocalModelLabel": LocalModelStore.entry.shortLabel,
-            "localModelReady": localReady,
-            "psionicServerState": psionicServerStr,
+            "defaultModel": "google/gemini-4-neon",
             "runningCount": runningCount,
             "models": models,
             "capabilities": [
-                "psionicLocalModels": true,
+                "psionicLocalModels": false,
                 "localCodingAgents": true,
                 "localFilesystem": true,
                 "gitWorktreesAndDiff": true,
@@ -846,159 +798,13 @@ final class DesktopBridgeHost {
         ]
     }
 
-    private func buildPsionicCatalog() -> [String: Any] {
-        let serverStateStr: String
-        var serverError: Any = NSNull()
-        switch LocalModelServer.shared.state {
-        case .idle: serverStateStr = "idle"
-        case .starting: serverStateStr = "starting"
-        case .ready: serverStateStr = "ready"
-        case .failed(let msg):
-            serverStateStr = "failed"
-            serverError = msg
-        }
-
-        let stateStr: String
-        switch LocalModelStore.state {
-        case .unsupportedHardware: stateStr = "unsupportedHardware"
-        case .notInstalled: stateStr = "notInstalled"
-        case .downloading: stateStr = "downloading"
-        case .paused: stateStr = "paused"
-        case .verifying: stateStr = "verifying"
-        case .installed: stateStr = "installed"
-        }
-
-        let defId = LocalModelStore.defaultVariantId()
-        let variants: [[String: Any]] = LocalModelStore.catalog.map { v in
-            [
-                "id": v.id,
-                "name": v.name,
-                "shortLabel": v.shortLabel,
-                "architecture": v.architecture,
-                "quantization": v.quantization,
-                "sourceLabel": v.sourceLabel,
-                "expectedBytes": v.expectedBytes,
-                "minRamGB": v.minRamGB,
-                "requiresHFToken": v.requiresHFToken,
-                "isCustom": v.isCustom,
-                "isLoraOverlay": v.isLoraOverlay,
-                "isDefault": v.id == defId,
-                "hardwareSupported": LocalModelStore.hardwareSupported(for: v),
-                "installed": LocalModelStore.isInstalled(for: v),
-                "selectable": LocalModelStore.isSelectable(for: v),
-                "hasPartial": LocalModelStore.partialBytes(for: v) > 0,
-                "partialBytes": LocalModelStore.partialBytes(for: v),
-                "weightsBytes": LocalModelStore.weightsBytes(for: v)
-            ]
-        }
-
-        return [
-            "isAppleSilicon": LocalModelStore.isAppleSilicon,
-            "physicalMemoryGB": LocalModelStore.physicalMemoryGB,
-            "recommendedContextTokens": LocalModelStore.recommendedContextTokens,
-            "availableDiskBytes": LocalModelStore.availableDiskBytes(),
-            "totalCacheDiskUsageBytes": LocalModelStore.totalCacheDiskUsageBytes,
-            "activeVariantId": LocalModelStore.activeVariantId,
-            "state": stateStr,
-            "downloadPct": LocalModelStore.downloadPct,
-            "verifyPct": LocalModelStore.verifyPct,
-            "bytesPerSec": LocalModelStore.bytesPerSec,
-            "etaSeconds": LocalModelStore.etaSeconds,
-            "statusSummary": LocalModelStore.statusSummary(),
-            "serverState": serverStateStr,
-            "serverPort": LocalModelServer.shared.currentPort,
-            "serverError": serverError,
-            "lastError": LocalModelStore.lastError ?? NSNull(),
-            "variants": variants
-        ]
-    }
-
-    private func handlePsionicAction(
-        params: [String: Any],
-        completion: @escaping (Result<Any, Error>) -> Void
-    ) {
-        let action = (params["action"] as? String) ?? ""
-        if let vid = params["variantId"] as? String, !vid.isEmpty, vid != LocalModelStore.activeVariantId {
-            _ = LocalModelStore.setActiveVariant(vid)
-        }
-        switch action {
-        case "download":
-            LocalModelStore.startDownload { [weak self] in
-                self?.onPushEvent?("psionic.updated", [:])
-            }
-            completion(.success(["ok": true]))
-        case "pause":
-            LocalModelStore.pauseDownload { [weak self] in
-                self?.onPushEvent?("psionic.updated", [:])
-            }
-            completion(.success(["ok": true]))
-        case "cancel":
-            LocalModelStore.cancelDownload { [weak self] in
-                self?.onPushEvent?("psionic.updated", [:])
-            }
-            completion(.success(["ok": true]))
-        case "remove":
-            LocalModelStore.removeInkling { LocalModelServer.shared.stop() }
-            onPushEvent?("psionic.updated", [:])
-            completion(.success(["ok": true]))
-        case "warmup":
-            LocalModelServer.shared.ensureRunning(onLoading: { [weak self] in
-                self?.onPushEvent?("psionic.updated", [:])
-            }) { [weak self] err in
-                self?.onPushEvent?("psionic.updated", [:])
-                if let err {
-                    completion(.failure(DesktopBridgeError(message: err)))
-                } else {
-                    completion(.success(["ok": true]))
-                }
-            }
-        case "stop":
-            LocalModelServer.shared.stop()
-            onPushEvent?("psionic.updated", [:])
-            completion(.success(["ok": true]))
-        case "import":
-            DispatchQueue.main.async { [weak self] in
-                guard let self, let win = self.ownerWindow?.window else {
-                    completion(.success(["ok": true]))
-                    return
-                }
-                let panel = NSOpenPanel()
-                panel.canChooseDirectories = false
-                panel.canChooseFiles = true
-                panel.allowsMultipleSelection = false
-                panel.message = "Choose a local Inkling 2 Mini .gguf checkpoint file."
-                panel.beginSheetModal(for: win) { [weak self] resp in
-                    guard let self else { return }
-                    guard resp == .OK, let url = panel.url else {
-                        completion(.success(["ok": true]))
-                        return
-                    }
-                    self.bgQueue.async {
-                        let res = LocalModelStore.importLocalGGUFSync(from: url)
-                        DispatchQueue.main.async {
-                            self.onPushEvent?("psionic.updated", [:])
-                            if res.ok {
-                                completion(.success(["ok": true]))
-                            } else {
-                                completion(.failure(DesktopBridgeError(message: res.error ?? "Import failed")))
-                            }
-                        }
-                    }
-                }
-            }
-        default:
-            completion(.failure(DesktopBridgeError(message: "Unknown psionic action: \(action)")))
-        }
-    }
-
     private func buildLocalAgentsState() -> [String: Any] {
         let fm = FileManager.default
         let resPath = Bundle.main.resourcePath ?? ""
         let workerSpecs: [(String, String, String)] = [
             ("oa-worker", "OpenAgents Worker", "Compiled Coax agent engine"),
             ("claudeworker", "Claude Code Worker", CoderWorker.hasClaude ? "CLI detected" : "Install claude CLI"),
-            ("gitguard", "GitGuard", "Destructive git command guard"),
-            ("psionic-inkling-serve", "Psionic Metal Server", LocalModelStore.isAppleSilicon ? "Apple Silicon Metal" : "Unsupported arch")
+            ("gitguard", "GitGuard", "Destructive git command guard")
         ]
         let workers: [[String: Any]] = workerSpecs.map { name, label, detail in
             let path = resPath + "/" + name
@@ -1105,11 +911,18 @@ final class DesktopBridgeHost {
             activeRuns[sessionId] = run
         }
 
-        let isLocalInkling = model.isEmpty || model == "local" || model.lowercased().hasPrefix("inkling")
-        let useClaude = !isLocalInkling && model.lowercased().hasPrefix("claude")
+        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveModel =
+            trimmedModel.isEmpty ||
+            trimmedModel == "local" ||
+            trimmedModel.lowercased().hasPrefix("inkling") ||
+            trimmedModel.hasPrefix("fleet:")
+            ? "google/gemini-4-neon"
+            : trimmedModel
+        let useClaude = effectiveModel.lowercased().hasPrefix("claude")
         let wantProgram = useClaude ? "claudeworker" : "oa-worker"
 
-        run.model = isLocalInkling ? LocalModelStore.entry.id : model
+        run.model = effectiveModel
         run.running = true
         run.starting = true
         run.startGen &+= 1
@@ -1153,39 +966,12 @@ final class DesktopBridgeHost {
         onPushEvent?("runs.listChanged", [:])
         onUpdateDockBadge?(runningCount)
 
-        if isLocalInkling {
-            guard LocalModelStore.isSelectable else {
-                failRun(run, message: "Inkling 2 Mini is not installed yet. Download or import it in Local Models.")
-                return
-            }
-            if !LocalModelServer.shared.isReady {
-                run.phase = "Loading \(LocalModelStore.pickerModelLabel) on Psionic Metal…"
-                onPushEvent?("runs.phase", ["sessionId": sessionId, "phase": run.phase ?? "", "detail": "Psionic Metal"])
-            }
-            LocalModelServer.shared.ensureRunning(onLoading: { [weak self, weak run] in
-                guard let self, let run, run.startGen == gen, run.running else { return }
-                run.phase = "Warming up Psionic Metal kernels…"
-                self.onPushEvent?("runs.phase", ["sessionId": sessionId, "phase": run.phase ?? "", "detail": "Apple Silicon Metal"])
-            }) { [weak self, weak run] err in
-                guard let self, let run, run.startGen == gen, run.running else { return }
-                run.phase = nil
-                self.onPushEvent?("runs.phase", ["sessionId": sessionId, "phase": NSNull(), "detail": NSNull()])
-                if let err {
-                    self.failRun(run, message: err)
-                    return
-                }
-                self.launchWorkerForRun(run, program: wantProgram, isLocalInkling: true, task: wireTask, attachments: wireAttachments, model: model, effort: effort, gated: gated, mode: mode, gen: gen)
-            }
-            return
-        }
-
-        launchWorkerForRun(run, program: wantProgram, isLocalInkling: false, task: wireTask, attachments: wireAttachments, model: model, effort: effort, gated: gated, mode: mode, gen: gen)
+        launchWorkerForRun(run, program: wantProgram, task: wireTask, attachments: wireAttachments, model: effectiveModel, effort: effort, gated: gated, mode: mode, gen: gen)
     }
 
     private func launchWorkerForRun(
         _ run: DesktopLocalRun,
         program: String,
-        isLocalInkling: Bool,
         task: String,
         attachments: [[String: Any]] = [],
         model: String,
@@ -1216,11 +1002,6 @@ final class DesktopBridgeHost {
         for (k, v) in SessionControlBus.shared.workerEnvironment(currentSessionId: run.sessionId) {
             env[k] = v
         }
-        if isLocalInkling || LocalModelServer.shared.isReady {
-            env["PSIONIC_BASE_URL"] = LocalModelServer.baseURL
-            env["PSIONIC_MODEL"] = LocalModelStore.entry.id
-            env["PSIONIC_CTX"] = String(LocalModelStore.recommendedContextTokens)
-        }
         run.worker.extraEnv = env
 
         wireWorker(run)
@@ -1234,9 +1015,7 @@ final class DesktopBridgeHost {
                 "cwd": run.folder.path
             ]
             if gated { payload["gated"] = true }
-            if isLocalInkling {
-                payload["local"] = true
-            } else if !model.isEmpty {
+            if !model.isEmpty {
                 payload["model"] = model
             }
             if !effort.isEmpty { payload["effort"] = effort }
