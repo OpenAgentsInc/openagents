@@ -365,6 +365,11 @@ final class SessionControlBus {
         sessions.append(contentsOf: desktopChats)
         sessions.append(contentsOf: Self.scanTmuxSessions())
         sessions.append(contentsOf: Self.scanLocalHarnessSessions())
+        for rs in Self.cachedRemoteSessions() {
+            if let kind = rs["kind"] as? String, kind == "tui" || kind == "harness" {
+                sessions.append(rs)
+            }
+        }
 
         let filtered = sessions.filter { item in
             if kindFilter.isEmpty || kindFilter == "all" { return true }
@@ -372,14 +377,31 @@ final class SessionControlBus {
         }
         let hostName = Host.current().localizedName ?? "This Mac"
         let activeCount = desktopChats.filter { ($0["status"] as? String) == "running" }.count
-        let machines: [[String: Any]] = [[
+        let cpuCount = ProcessInfo.processInfo.processorCount
+        let ramGb = Int((Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824.0).rounded())
+        #if arch(arm64)
+        let gpuSummary = "Apple Silicon Metal (\(ramGb)GB)"
+        #else
+        let gpuSummary = "macOS (\(cpuCount)c)"
+        #endif
+        var machines: [[String: Any]] = [[
             "id": "local",
             "label": hostName,
             "host": "127.0.0.1",
             "platform": "macos",
             "online": true,
-            "activeRuns": activeCount
+            "activeRuns": activeCount,
+            "cpuCount": cpuCount,
+            "ramGb": ramGb,
+            "gpuSummary": gpuSummary
         ]]
+        let remoteMachines = Self.cachedRemoteMachines()
+        for rm in remoteMachines {
+            if let rid = rm["id"] as? String, rid != "local" {
+                machines.append(rm)
+            }
+        }
+        Self.refreshRemoteMachinesInBackground()
 
         return [
             "ok": true,
@@ -396,6 +418,9 @@ final class SessionControlBus {
         let sid = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sid.isEmpty else {
             return (400, ["ok": false, "sessionId": "", "output": "", "statusLabel": "Invalid", "running": false, "error": "sessionId is required"])
+        }
+        if sid.hasPrefix("remote:") {
+            return Self.forwardRemoteControl(action: "read", payload: ["sessionId": sid, "tail": tail])
         }
         if sid.hasPrefix("local:tmux:") {
             let target = String(sid.dropFirst("local:tmux:".count))
@@ -444,6 +469,14 @@ final class SessionControlBus {
         let sid = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sid.isEmpty, !prompt.isEmpty else {
             return (400, ["ok": false, "sessionId": sid, "error": "sessionId and prompt are required"])
+        }
+        if sid.hasPrefix("remote:") {
+            return Self.forwardRemoteControl(action: "send", payload: [
+                "sessionId": sid,
+                "prompt": prompt,
+                "mode": mode,
+                "submit": submit
+            ])
         }
         if sid.hasPrefix("local:tmux:") {
             let target = String(sid.dropFirst("local:tmux:".count))
@@ -501,6 +534,9 @@ final class SessionControlBus {
         let sid = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sid.isEmpty else {
             return (400, ["ok": false, "sessionId": "", "error": "sessionId is required"])
+        }
+        if sid.hasPrefix("remote:") {
+            return Self.forwardRemoteControl(action: "stop", payload: ["sessionId": sid])
         }
         if sid.hasPrefix("local:tmux:") {
             let target = String(sid.dropFirst("local:tmux:".count))
@@ -662,5 +698,114 @@ final class SessionControlBus {
     private func onMainSync<T>(_ work: () -> T) -> T {
         if Thread.isMainThread { return work() }
         return DispatchQueue.main.sync(execute: work)
+    }
+
+    // MARK: - Remote Fleet Cache (OpenAgents Cloud /api/v2/control/sessions)
+
+    private static let remoteLock = NSLock()
+    private static var remoteMachinesCache: [[String: Any]] = []
+    private static var remoteSessionsCache: [[String: Any]] = []
+    private static var lastRemoteFetchAt: TimeInterval = 0
+    private static var remoteFetchInFlight = false
+
+    private static func cachedRemoteMachines() -> [[String: Any]] {
+        remoteLock.lock()
+        defer { remoteLock.unlock() }
+        return remoteMachinesCache
+    }
+
+    private static func cachedRemoteSessions() -> [[String: Any]] {
+        remoteLock.lock()
+        defer { remoteLock.unlock() }
+        return remoteSessionsCache
+    }
+
+    private static func forwardRemoteControl(action: String, payload: [String: Any]) -> (Int, [String: Any]) {
+        guard let token = MacAccount.shared.store.load()?.access, !token.isEmpty else {
+            return (401, ["ok": false, "error": "Sign in to OpenAgents Cloud to command remote machines."])
+        }
+        let base = (ProcessInfo.processInfo.environment["OA_API_BASE"] ?? "https://openagents.com")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let url = URL(string: "\(base)/api/v2/control/sessions/\(action)"),
+              let body = try? JSONSerialization.data(withJSONObject: payload)
+        else {
+            return (400, ["ok": false, "error": "Invalid remote control request"])
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 10.0
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.httpBody = body
+        let sem = DispatchSemaphore(value: 0)
+        var status = 502
+        var result: [String: Any] = ["ok": false, "error": "Remote control request timed out"]
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            defer { sem.signal() }
+            if let http = resp as? HTTPURLResponse { status = http.statusCode }
+            if let data, let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                result = obj
+            } else if let err {
+                result = ["ok": false, "error": err.localizedDescription]
+            }
+        }.resume()
+        _ = sem.wait(timeout: .now() + 10.5)
+        return (status, result)
+    }
+
+    private static func refreshRemoteMachinesInBackground() {
+        let now = Date().timeIntervalSince1970
+        remoteLock.lock()
+        if remoteFetchInFlight || (now - lastRemoteFetchAt) < 15.0 {
+            remoteLock.unlock()
+            return
+        }
+        remoteFetchInFlight = true
+        lastRemoteFetchAt = now
+        remoteLock.unlock()
+
+        guard let token = MacAccount.shared.store.load()?.access, !token.isEmpty else {
+            remoteLock.lock()
+            remoteFetchInFlight = false
+            remoteLock.unlock()
+            return
+        }
+        let base = (ProcessInfo.processInfo.environment["OA_API_BASE"] ?? "https://openagents.com")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let url = URL(string: "\(base)/api/v2/control/sessions") else {
+            remoteLock.lock()
+            remoteFetchInFlight = false
+            remoteLock.unlock()
+            return
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 5.0
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        URLSession.shared.dataTask(with: req) { data, resp, _ in
+            defer {
+                remoteLock.lock()
+                remoteFetchInFlight = false
+                remoteLock.unlock()
+            }
+            guard let http = resp as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode),
+                  let data,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            else { return }
+            let machines = (obj["machines"] as? [[String: Any]]) ?? []
+            let sessions = (obj["sessions"] as? [[String: Any]]) ?? []
+            remoteLock.lock()
+            remoteMachinesCache = machines
+            remoteSessionsCache = sessions
+            remoteLock.unlock()
+            DispatchQueue.main.async {
+                SessionControlBus.shared.bridgeHost?.onPushEvent?("introspect.updated", [:])
+            }
+        }.resume()
     }
 }
