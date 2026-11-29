@@ -1,8 +1,8 @@
 {
   "schema": "oa.desktop.webui.lock.v1",
   "repo": "OpenAgentsInc/openagents.com",
-  "commit": "4f5a783d752532e4ae869935f18928ab534fc29d",
+  "commit": "69eae69b657626b121ae113fd669ec20b5223b6e",
   "archive": "web-ui.tar.gz",
-  "sha256": "29bb0222d7f1561448833288ffd3645b0b0b3dabe08c740d5ee75a501cf28c62",
-  "bytes": 461536
+  "sha256": "da472a52f582ae2a98faf8984ddf4d1e9b0e1a91ceae896fb7456589e4c5e5c4",
+  "bytes": 875384
 }
