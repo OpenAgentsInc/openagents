@@ -9,7 +9,7 @@ The repository's invariants are partitioned by context (#13845) so agents and hu
 | [bitcoin/INVARIANTS.md](bitcoin/INVARIANTS.md) | 11 | Bitcoin protocol, explorer, P2P, chainstate, script, PSBT |
 | [pay/INVARIANTS.md](pay/INVARIANTS.md) | 3 | Payments, Spark wallet, Lightning, LNURL, tips, voice-meter, capability economy payouts |
 | [nostr/INVARIANTS.md](nostr/INVARIANTS.md) | 5 | Nostr relays, NIPs, events, signing, NIP-44 |
-| [psionic/INVARIANTS.md](psionic/INVARIANTS.md) | 82 | Psionic ML, tensors, kernels, models, serving, Pylon, robotics, ASR |
+| [psionic/INVARIANTS.md](psionic/INVARIANTS.md) | 84 | Psionic ML, tensors, kernels, models, serving, Pylon, robotics, ASR |
 | [everglade/INVARIANTS.md](everglade/INVARIANTS.md) | 63 | Everglade realm, SRD 5.2.1 combat, NPCs, mounts, world edits |
 | [metaverse-engine/INVARIANTS.md](metaverse-engine/INVARIANTS.md) | 37 | Metaverse Engine, render, physics, audio, anim, editor, scripts, net, session |
 | [coax/web/api/INVARIANTS.md](coax/web/api/INVARIANTS.md) | 2 | HTTP API, auth, NIP-98, Postgres schema/migrations, room-session API |

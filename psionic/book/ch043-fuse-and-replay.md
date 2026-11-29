@@ -40,22 +40,69 @@ whether its output is needed after the step:
 
 <!-- source: psionic/lib/device/fuse.coax types -->
 ```jai
-// count f32 values of buffer `buffer`, from element `offset`.
-FuSpan :: struct {buffer:int;offset:int;count:int;}
-// One launch of kernel `kind` (the numbers in fuse-kernels.coax), reading
-// the spans a, b and c it uses and writing out. keep: out is read after the
-// step, so it may not be removed.
-FuOp :: struct {kind:int;a:FuSpan;b:FuSpan;c:FuSpan;out:FuSpan;keep:bool;}
-FU_RMS :: 0;FU_SCALE :: 1;FU_BIAS :: 2;FU_RELU :: 3;FU_ADD :: 4;
-FU_NORM_SCALE :: 5;FU_BIAS_RELU_ADD :: 6;
+// Kernel numbers: 0..4 and 7..11 are unfused; 5..6 and 12..18 are fused.
+FU_RMS :: 0;
+FU_SCALE :: 1;
+FU_BIAS :: 2;
+FU_RELU :: 3;
+FU_ADD :: 4;
+FU_NORM_SCALE :: 5;
+FU_BIAS_RELU_ADD :: 6;
+FU_SILU :: 7;
+FU_GELU :: 8;
+FU_MUL :: 9;
+FU_TRANSPOSE :: 10;
+FU_BROADCAST :: 11;
+FU_BIAS_SILU_ADD :: 12;
+FU_BIAS_GELU_ADD :: 13;
+FU_SWIGLU :: 14;
+FU_TRANSPOSE_BIAS_RELU :: 15;
+FU_BROADCAST_ADD :: 16;
+FU_BROADCAST_MUL :: 17;
+FU_ADD_NORM_SCALE :: 18;
 FU_LIMIT :: 65536;
+FU_MAX_CHAIN :: 3;
+FU_RULE_COUNT :: 9;
+
+// A slice of one device buffer, in f32 elements: buffer[offset ..< offset+count].
+FuSpan :: struct {buffer:int;offset:int;count:int;}
+// One launch. Unused input spans are zeroed; keep marks a span the caller
+// still wants after the step, so fusion may not skip writing it.
+FuOp :: struct {kind:int;a:FuSpan;b:FuSpan;c:FuSpan;out:FuSpan;keep:bool;}
+// One bounded declarative rewrite rule: matches pat[0..<len] when each step
+// reads the prior op's output in link_slot[k-1] (and when same_a holds, the
+// final op shares input a with its predecessor), wiring the fused op's inputs
+// from ops[i + src_op[j]]'s slot src_slot[j].
+FuRule :: struct {
+    len:int;
+    pat:[3]int;
+    fused:int;
+    link_slot:[2]int;
+    same_a:bool;
+    src_op:[3]int;
+    src_slot:[3]int;
+}
+// Admission: the first fault wins, with the op index that tripped it (-1 for shape).
 FuStatus :: enum u8 {ok;shape;kind;span;alias;capacity;}
+// Why a matched rule fused or stayed apart.
 FuWhy :: enum u8 {fused;chain;overlap;live;}
-// One merge the pass considered: the ops first ..< first+ops, the fused
-// kernel it would become, and, when it was refused, the two spans that
-// decided it.
+// One decision per matched rule, naming the two spans that forced a refusal.
 FuDecision :: struct {first:int;ops:int;fused:int;why:FuWhy;p:FuSpan;q:FuSpan;}
+// The planner's summary: status, launches written to out, decisions recorded.
 FuPlan :: struct {status:FuStatus;op:int;launches:int;decisions:int;}
+
+// Bounded declarative fusion table in longest-match priority order.
+FU_RULES :: [FU_RULE_COUNT]FuRule.[
+    FuRule.{len=3,pat=[3]int.[FU_ADD,FU_RMS,FU_SCALE],fused=FU_ADD_NORM_SCALE,link_slot=[2]int.[0,1],same_a=true,src_op=[3]int.[0,0,2],src_slot=[3]int.[0,1,2]},
+    FuRule.{len=2,pat=[3]int.[FU_RMS,FU_SCALE,-1],fused=FU_NORM_SCALE,link_slot=[2]int.[1,0],same_a=true,src_op=[3]int.[0,1,0],src_slot=[3]int.[0,2,0]},
+    FuRule.{len=3,pat=[3]int.[FU_BIAS,FU_RELU,FU_ADD],fused=FU_BIAS_RELU_ADD,link_slot=[2]int.[0,0],same_a=false,src_op=[3]int.[0,0,2],src_slot=[3]int.[0,1,1]},
+    FuRule.{len=3,pat=[3]int.[FU_BIAS,FU_SILU,FU_ADD],fused=FU_BIAS_SILU_ADD,link_slot=[2]int.[0,0],same_a=false,src_op=[3]int.[0,0,2],src_slot=[3]int.[0,1,1]},
+    FuRule.{len=3,pat=[3]int.[FU_BIAS,FU_GELU,FU_ADD],fused=FU_BIAS_GELU_ADD,link_slot=[2]int.[0,0],same_a=false,src_op=[3]int.[0,0,2],src_slot=[3]int.[0,1,1]},
+    FuRule.{len=2,pat=[3]int.[FU_SILU,FU_MUL,-1],fused=FU_SWIGLU,link_slot=[2]int.[0,0],same_a=false,src_op=[3]int.[0,1,0],src_slot=[3]int.[0,1,0]},
+    FuRule.{len=3,pat=[3]int.[FU_TRANSPOSE,FU_BIAS,FU_RELU],fused=FU_TRANSPOSE_BIAS_RELU,link_slot=[2]int.[0,0],same_a=false,src_op=[3]int.[0,1,0],src_slot=[3]int.[0,1,0]},
+    FuRule.{len=2,pat=[3]int.[FU_BROADCAST,FU_ADD,-1],fused=FU_BROADCAST_ADD,link_slot=[2]int.[0,0],same_a=false,src_op=[3]int.[0,1,0],src_slot=[3]int.[0,1,0]},
+    FuRule.{len=2,pat=[3]int.[FU_BROADCAST,FU_MUL,-1],fused=FU_BROADCAST_MUL,link_slot=[2]int.[0,0],same_a=false,src_op=[3]int.[0,1,0],src_slot=[3]int.[0,1,0]},
+];
 ```
 
 The chapter's step puts x and the residual in buffer 0, the gain and bias in
@@ -223,32 +270,39 @@ this is refused whole; nothing is planned.
 
 <!-- source: psionic/lib/device/fuse.coax admit -->
 ```jai
+fu_is_unfused :: (kind:int)->bool #effects(all) {return (kind>=FU_RMS && kind<=FU_ADD) || (kind>=FU_SILU && kind<=FU_BROADCAST);}
+fu_is_row_kernel :: (kind:int)->bool #effects(all) {return kind==FU_RMS || kind==FU_NORM_SCALE || kind==FU_ADD_NORM_SCALE;}
+// Number of input spans a kernel reads.
 fu_inputs :: (kind:int)->int #effects(all) {
-    if kind==FU_RMS || kind==FU_RELU {return 1;}
-    if kind==FU_SCALE || kind==FU_BIAS_RELU_ADD {return 3;}
+    if kind==FU_RMS || kind==FU_RELU || kind==FU_SILU || kind==FU_GELU || kind==FU_TRANSPOSE || kind==FU_BROADCAST {return 1;}
+    if kind==FU_SCALE || kind==FU_BIAS_RELU_ADD || kind==FU_BIAS_SILU_ADD || kind==FU_BIAS_GELU_ADD || kind==FU_ADD_NORM_SCALE {return 3;}
     return 2;
 }
 fu_input :: (op:FuOp,j:int)->FuSpan #effects(all) {if j==0 {return op.a;}if j==1 {return op.b;}return op.c;}
-// The values span j of a kernel holds; j = 3 is the output.
+// Expected element count of span j (0..2 = inputs a, b, c; 3 = output).
 fu_want :: (kind:int,j:int,rows:int,cols:int)->int #effects(all) {
     if j==3 {if kind==FU_RMS {return rows;}return rows*cols;}
-    if j==0 || kind==FU_ADD {return rows*cols;}
-    if kind==FU_SCALE && j==1 {return rows;}
-    return cols;
+    if j==0 {if kind==FU_BROADCAST || kind==FU_BROADCAST_ADD || kind==FU_BROADCAST_MUL {return cols;}return rows*cols;}
+    if j==1 {
+        if kind==FU_SCALE {return rows;}
+        if kind==FU_BIAS || kind==FU_NORM_SCALE || kind==FU_BIAS_RELU_ADD || kind==FU_BIAS_SILU_ADD || kind==FU_BIAS_GELU_ADD || kind==FU_TRANSPOSE_BIAS_RELU {return cols;}
+        return rows*cols;
+    }
+    if kind==FU_SCALE || kind==FU_ADD_NORM_SCALE {return cols;}
+    return rows*cols;
 }
-// Work items: one per row for the norms, one per element otherwise.
 fu_items :: (kind:int,rows:int,cols:int)->int #export_c #effects(all) {
-    if kind==FU_RMS || kind==FU_NORM_SCALE {return rows;}
+    if fu_is_row_kernel(kind) {return rows;}
     return rows*cols;
 }
 // On the device: threads per block, and threads in all. A norm runs one
 // group of FK_THREADS threads per row; the others one thread per element.
 fu_block :: (kind:int)->int #export_c #effects(all) {
-    if kind==FU_RMS || kind==FU_NORM_SCALE {return FK_THREADS;}
+    if fu_is_row_kernel(kind) {return FK_THREADS;}
     return 256;
 }
 fu_threads :: (kind:int,rows:int,cols:int)->int #export_c #effects(all) {
-    if kind==FU_RMS || kind==FU_NORM_SCALE {return rows*FK_THREADS;}
+    if fu_is_row_kernel(kind) {return rows*FK_THREADS;}
     return rows*cols;
 }
 fu_inside :: (s:FuSpan,want:int,buffers:[]int)->bool #effects(all) {
@@ -261,7 +315,7 @@ fu_same :: (p:FuSpan,q:FuSpan)->bool #effects(all) {return p.buffer==q.buffer &&
 // An unfused launch is admitted when its spans lie inside their buffers with
 // the right sizes and it writes none of its own inputs.
 fu_check :: (op:FuOp,rows:int,cols:int,buffers:[]int)->FuStatus #effects(all) {
-    if op.kind<FU_RMS || op.kind>FU_ADD {return FuStatus.kind;}
+    if !fu_is_unfused(op.kind) {return FuStatus.kind;}
     if !fu_inside(op.out,fu_want(op.kind,3,rows,cols),buffers) {return FuStatus.span;}
     for j:0..<fu_inputs(op.kind) {if !fu_inside(fu_input(op,j),fu_want(op.kind,j,rows,cols),buffers) {return FuStatus.span;}}
     for j:0..<fu_inputs(op.kind) {if fu_overlap(op.out,fu_input(op,j)) {return FuStatus.alias;}}
@@ -271,17 +325,37 @@ fu_check :: (op:FuOp,rows:int,cols:int,buffers:[]int)->FuStatus #effects(all) {
 
 <!-- source: psionic/lib/device/fuse.coax decide -->
 ```jai
-// The chain that starts at op i, by kernel: 2 for norm then scale, 3 for
-// bias, ReLU and add, 0 for none.
-fu_pattern :: (ops:[]FuOp,i:int)->int #effects(all) {
-    if i+1<ops.count && ops[i].kind==FU_RMS && ops[i+1].kind==FU_SCALE {return 2;}
-    if i+2<ops.count && ops[i].kind==FU_BIAS && ops[i+1].kind==FU_RELU && ops[i+2].kind==FU_ADD {return 3;}
-    return 0;
+// First matching rule index in FU_RULES at ops[i], or -1 if none matches.
+fu_match_rule :: (ops:[]FuOp,i:int)->int #effects(all) {
+    for r:0..<FU_RULE_COUNT {
+        rule:=FU_RULES[r];
+        if i+rule.len<=ops.count {
+            ok:=true;
+            for k:0..<rule.len {if ops[i+k].kind!=rule.pat[k] {ok=false;}}
+            if ok {return r;}
+        }
+    }
+    return -1;
 }
-// The one launch that replaces the chain.
+// Length of the rule matched at ops[i], or 0 when no rule matches.
+fu_pattern :: (ops:[]FuOp,i:int)->int #effects(all) {
+    r:=fu_match_rule(ops,i);
+    if r<0 {return 0;}
+    return FU_RULES[r].len;
+}
+// The one fused launch that replaces ops[i ..< i+rule.len] according to rule.
+fu_fuse_rule :: (ops:[]FuOp,i:int,rule:FuRule)->FuOp #effects(all) {
+    n:=rule.len;
+    a:=fu_input(ops[i],rule.src_slot[0]);
+    b:=fu_input(ops[i+rule.src_op[1]],rule.src_slot[1]);
+    c:FuSpan;
+    if fu_inputs(rule.fused)==3 {c=fu_input(ops[i+rule.src_op[2]],rule.src_slot[2]);}
+    return FuOp.{kind=rule.fused,a=a,b=b,c=c,out=ops[i+n-1].out,keep=ops[i+n-1].keep};
+}
 fu_fuse :: (ops:[]FuOp,i:int,n:int)->FuOp #effects(all) {
-    if n==2 {return FuOp.{kind=FU_NORM_SCALE,a=ops[i].a,b=ops[i+1].c,out=ops[i+1].out,keep=ops[i+1].keep};}
-    return FuOp.{kind=FU_BIAS_RELU_ADD,a=ops[i].a,b=ops[i].b,c=ops[i+2].b,out=ops[i+2].out,keep=ops[i+2].keep};
+    r:=fu_match_rule(ops,i);
+    if r>=0 && FU_RULES[r].len==n {return fu_fuse_rule(ops,i,FU_RULES[r]);}
+    return ops[i];
 }
 fu_refuse :: (i:int,n:int,f:FuOp,why:FuWhy,p:FuSpan,q:FuSpan)->FuDecision #effects(all) {
     return FuDecision.{first=i,ops=n,fused=f.kind,why=why,p=p,q=q};
@@ -291,16 +365,16 @@ fu_written :: (ops:[]FuOp,i:int,n:int,k:int)->FuSpan #effects(all) {
     if k==0 {return ops[i+n-1].out;}
     return ops[i+k-1].out;
 }
-fu_decide :: (ops:[]FuOp,i:int,n:int)->FuDecision #effects(all) {
-    f:=fu_fuse(ops,i,n);
-    // Each op must read what the one before it wrote: the scale reads the
-    // norm's x and its inverse RMS; the ReLU reads the bias's output and the
-    // add reads the ReLU's.
-    if n==2 {
-        if !fu_same(ops[i+1].b,ops[i].out) {return fu_refuse(i,n,f,FuWhy.chain,ops[i].out,ops[i+1].b);}
-        if !fu_same(ops[i+1].a,ops[i].a) {return fu_refuse(i,n,f,FuWhy.chain,ops[i].a,ops[i+1].a);}
-    } else {
-        for k:1..<n {if !fu_same(ops[i+k].a,ops[i+k-1].out) {return fu_refuse(i,n,f,FuWhy.chain,ops[i+k-1].out,ops[i+k].a);}}
+// Decide whether a matched rule can fuse safely: chain linkage, span
+// non-overlap, and intermediate deadness are proven uniformly for every rule.
+fu_decide_rule :: (ops:[]FuOp,i:int,rule:FuRule)->FuDecision #effects(all) {
+    n:=rule.len;f:=fu_fuse_rule(ops,i,rule);
+    for k:1..<n {
+        want:=ops[i+k-1].out;got:=fu_input(ops[i+k],rule.link_slot[k-1]);
+        if !fu_same(want,got) {return fu_refuse(i,n,f,FuWhy.chain,want,got);}
+    }
+    if rule.same_a && !fu_same(ops[i+n-2].a,ops[i+n-1].a) {
+        return fu_refuse(i,n,f,FuWhy.chain,ops[i+n-2].a,ops[i+n-1].a);
     }
     // No span the chain writes may overlap a span the fused kernel reads, or
     // another span the chain writes: one launch runs every item at once.
@@ -309,13 +383,13 @@ fu_decide :: (ops:[]FuOp,i:int,n:int)->FuDecision #effects(all) {
         for j:0..<fu_inputs(f.kind) {if fu_overlap(w,fu_input(f,j)) {return fu_refuse(i,n,f,FuWhy.overlap,w,fu_input(f,j));}}
         for m:k+1..<n {v:=fu_written(ops,i,n,m);if fu_overlap(w,v) {return fu_refuse(i,n,f,FuWhy.overlap,w,v);}}
     }
-    // The fused kernel never writes the intermediates, so nothing may need
-    // them: not the caller, and no later op.
+    // Every intermediate must be dead after the chain: neither kept nor read
+    // by a later op.
     for k:0..<n-1 {
         w:=ops[i+k].out;
         if ops[i+k].keep {return fu_refuse(i,n,f,FuWhy.live,w,w);}
-        for later:i+n..<ops.count {
-            for j:0..<fu_inputs(ops[later].kind) {if fu_overlap(w,fu_input(ops[later],j)) {return fu_refuse(i,n,f,FuWhy.live,w,fu_input(ops[later],j));}}
+        for m:i+n..<ops.count {
+            for j:0..<fu_inputs(ops[m].kind) {if fu_overlap(w,fu_input(ops[m],j)) {return fu_refuse(i,n,f,FuWhy.live,w,fu_input(ops[m],j));}}
         }
     }
     return FuDecision.{first=i,ops=n,fused=f.kind,why=FuWhy.fused};
@@ -333,27 +407,33 @@ otherwise its ops are copied unchanged.
 
 <!-- source: psionic/lib/device/fuse.coax plan -->
 ```jai
-// Admit every op, then copy the ops to `out`, replacing each chain the
-// decision admits by its fused launch. Every chain considered gets a
-// decision. Nothing is planned unless every op is admitted.
+// Admit every op, then walk the step from left to right. Wherever a rule in
+// FU_RULES matches, decide and record; on a refusal, keep ops[i] and advance
+// by one so a shorter rule or later match is still considered.
 fu_plan :: (ops:[]FuOp,rows:int,cols:int,buffers:[]int,out:[]FuOp,decisions:[]FuDecision)->FuPlan #export_c #effects(all) {
     if rows<1 || rows>FU_LIMIT || cols<1 || cols>FU_LIMIT {return FuPlan.{status=FuStatus.shape,op=-1};}
-    for i:0..<ops.count {s:=fu_check(ops[i],rows,cols,buffers);if s!=FuStatus.ok {return FuPlan.{status=s,op=i};}}
+    for i:0..<ops.count {
+        s:=fu_check(ops[i],rows,cols,buffers);
+        if s!=FuStatus.ok {return FuPlan.{status=s,op=i};}
+    }
     i:=0;n:=0;d:=0;
     while i<ops.count {
-        next:=ops[i];step:=1;chain:=fu_pattern(ops,i);
-        if chain==2 || chain==3 {
+        next:=ops[i];step:=1;r:=fu_match_rule(ops,i);
+        if r>=0 {
             if d>=decisions.count {return FuPlan.{status=FuStatus.capacity,op=i};}
-            decisions[d]=fu_decide(ops,i,chain);d+=1;
-            if decisions[d-1].why==FuWhy.fused {next=fu_fuse(ops,i,chain);step=chain;}
+            rule:=FU_RULES[r];
+            decisions[d]=fu_decide_rule(ops,i,rule);
+            if decisions[d].why==FuWhy.fused {next=fu_fuse_rule(ops,i,rule);step=rule.len;}
+            d+=1;
         }
         if n>=out.count {return FuPlan.{status=FuStatus.capacity,op=i};}
         out[n]=next;n+=1;i+=step;
     }
     return FuPlan.{status=FuStatus.ok,op=-1,launches=n,decisions=d};
 }
-// A recorded step can be replayed with new arguments when the new plan has
-// the same kernels in the same order; otherwise it is recorded again.
+// Two plans share a recorded replay graph when they launch the same sequence
+// of kernels. Buffer addresses and row counts can change between replays: a
+// recorded graph patches them on the device instead of re-recording.
 fu_same_kernels :: (a:[]FuOp,b:[]FuOp)->bool #export_c #effects(all) {
     if a.count!=b.count {return false;}
     for i:0..<a.count {if a[i].kind!=b[i].kind {return false;}}
