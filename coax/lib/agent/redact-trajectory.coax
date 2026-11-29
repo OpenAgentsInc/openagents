@@ -1,10 +1,15 @@
 // Deterministic #authority Secret & PII Redaction, Default-OFF Consent, and
-// Objective Verifier-Label Admission Gate for Coding Trajectories (GitHub #13926).
+// Objective Verifier-Label Admission Gate for Coding Trajectories (GitHub #13926, #14184).
 //
 // Hard invariants:
 // - Default consent is strictly OFF (global AND workspace opt-in required).
 // - Fail-closed secret gate: if any known secret signature survives redaction,
 //   admission is refused atomically with the offending byte offset reported.
+// - Word-bounded token prefixes prevent false positives on ordinary prose
+//   (e.g., `task-1`, `disk-space`, `ask-user`, `mask-id`, `desk-top`).
+// - JSON/JSONL-safe scanning: PEM blocks (raw or JSON-escaped `\n`) and `.env`
+//   assignments stop before JSON delimiters (`"`, `,`, `}`, `]`, `\`) so redacted
+//   `.atif.jsonl` logs remain valid JSON.
 // - Objective verifier-label gate: trajectories lacking machine-verified
 //   compiler, test, patch, or exact-replay outcomes are refused (never LLM summaries).
 // - Held-out decontamination: any task/repo hash flagged as held-out is refused.
@@ -28,12 +33,31 @@ RtAdmission :: struct {
   atif_verified: bool;
 }
 
+RtRedactCounts :: struct {
+  secrets: int;
+  home_paths: int;
+  total: int;
+}
+
+rt_is_ident_char :: (c: u8) -> bool #effects() {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
 rt_is_tok_char :: (c: u8) -> bool #effects() {
-  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == '/' || c == '+' || c == '=';
+  return rt_is_ident_char(c) || c == '-' || c == '.' || c == '/' || c == '+' || c == '=';
 }
 
 rt_is_path_char :: (c: u8) -> bool #effects() {
-  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+  return rt_is_ident_char(c) || c == '-' || c == '.';
+}
+
+rt_is_env_stop :: (c: u8) -> bool #effects() {
+  return c == '\n' || c == '\r' || c == ' ' || c == '\t' || c == '"' || c == '\'' || c == ',' || c == '}' || c == ']' || c == '\\' || c == ';';
+}
+
+rt_boundary_before :: (s: string, pos: int) -> bool #effects(reads, traps) {
+  if pos <= 0 { return true; }
+  return !rt_is_ident_char(s[pos - 1]);
 }
 
 rt_starts_at :: (s: string, pos: int, pat: string) -> bool #effects(reads, traps) {
@@ -50,74 +74,193 @@ rt_copy :: (dst: [] u8, used: int, src: string) -> int #effects(reads, writes, t
   return used + src.count;
 }
 
+rt_note_secret :: (counts: [] RtRedactCounts) #effects(reads, writes, traps) {
+  if counts.count == 0 { return; }
+  counts[0].secrets += 1;
+  counts[0].total += 1;
+}
+
+rt_note_home :: (counts: [] RtRedactCounts) #effects(reads, writes, traps) {
+  if counts.count == 0 { return; }
+  counts[0].home_paths += 1;
+  counts[0].total += 1;
+}
+
+// Matches a known word-bounded API/auth token prefix at s[pos..].
+// Returns end index (> pos) when matched, else -1.
+rt_match_secret_token :: (s: string, pos: int) -> int #effects(reads, traps) {
+  if !rt_boundary_before(s, pos) { return -1; }
+  min_len := -1;   // mutant: equivalent (every matched branch overwrites min_len; else returns -1)
+  if rt_starts_at(s, pos, "oa_pat_") || rt_starts_at(s, pos, "oa_at_") ||
+     rt_starts_at(s, pos, "oa_rt_") || rt_starts_at(s, pos, "oa_agent_") ||
+     rt_starts_at(s, pos, "oa_sk_") || rt_starts_at(s, pos, "oak_") ||
+     rt_starts_at(s, pos, "smct_") {
+    min_len = 8;
+  } else if rt_starts_at(s, pos, "sk-ant-") || rt_starts_at(s, pos, "sk-proj-") ||
+            rt_starts_at(s, pos, "sk-svcacct-") || rt_starts_at(s, pos, "sk-or-") {
+    min_len = 8;
+  } else if rt_starts_at(s, pos, "sk-") {
+    min_len = 16;
+  } else if rt_starts_at(s, pos, "AKIA") || rt_starts_at(s, pos, "ASIA") {
+    min_len = 5;
+  } else if rt_starts_at(s, pos, "ghp_") || rt_starts_at(s, pos, "gho_") ||
+            rt_starts_at(s, pos, "ghu_") || rt_starts_at(s, pos, "ghs_") ||
+            rt_starts_at(s, pos, "ghr_") || rt_starts_at(s, pos, "github_pat_") ||
+            rt_starts_at(s, pos, "glpat-") || rt_starts_at(s, pos, "AIza") ||
+            rt_starts_at(s, pos, "xoxb-") || rt_starts_at(s, pos, "xoxp-") ||
+            rt_starts_at(s, pos, "xoxa-") || rt_starts_at(s, pos, "xoxr-") ||
+            rt_starts_at(s, pos, "xoxs-") || rt_starts_at(s, pos, "nsec1") ||
+            rt_starts_at(s, pos, "xprv") {
+    min_len = 6;
+  } else {
+    return -1;
+  }
+  j := pos;
+  while j < s.count && rt_is_tok_char(s[j]) { j += 1; }
+  if j - pos < min_len { return -1; }
+  return j;
+}
+
+// Matches a compact 3-part JWT (`eyJ...eyJ...`) starting at s[pos..].
+rt_match_jwt :: (s: string, pos: int) -> int #effects(reads, traps) {
+  if !rt_boundary_before(s, pos) { return -1; }
+  if !rt_starts_at(s, pos, "eyJ") { return -1; }
+  j := pos;
+  dots := 0;
+  second_eyj := false;
+  while j < s.count && (rt_is_ident_char(s[j]) || s[j] == '-' || s[j] == '.') {
+    if s[j] == '.' {
+      dots += 1;
+      if dots == 1 && rt_starts_at(s, j + 1, "eyJ") { second_eyj = true; }
+    }
+    j += 1;
+  }
+  if dots != 2 || !second_eyj || j - pos < 24 { return -1; }
+  return j;
+}
+
+// Matches `Bearer <token>` / `bearer <token>` skipping already-redacted placeholders.
+rt_match_bearer :: (s: string, pos: int) -> int #effects(reads, traps) {
+  if !rt_boundary_before(s, pos) { return -1; }
+  if !rt_starts_at(s, pos, "Bearer ") && !rt_starts_at(s, pos, "bearer ") { return -1; }
+  if rt_starts_at(s, pos + 7, "[REDACTED") { return -1; }
+  j := pos + 7;
+  while j < s.count && rt_is_tok_char(s[j]) { j += 1; }
+  return j;
+}
+
+// Matches PEM block `-----BEGIN ...-----...-----END ...-----` safely inside both
+// raw multiline text and JSON-escaped strings (never consuming trailing JSON fields).
+rt_match_pem :: (s: string, pos: int) -> int #effects(reads, traps) {
+  if !rt_starts_at(s, pos, "-----BEGIN ") { return -1; }
+  j := pos + 11;
+  while j < s.count && !rt_starts_at(s, j, "-----END ") {
+    if s[j] == '"' { return j; }
+    j += 1;
+  }
+  if j == s.count { return s.count; }
+  j += 9;
+  while j < s.count && !rt_starts_at(s, j, "-----") && s[j] != '\n' && s[j] != '"' { j += 1; }
+  if rt_starts_at(s, j, "-----") { j += 5; }
+  return j;
+}
+
+// Matches `.env` secret assignments while stopping at JSON delimiters.
+rt_match_env_secret :: (s: string, pos: int) -> int #effects(reads, traps) {
+  pre := -1;   // mutant: equivalent (every matched branch overwrites pre; else returns -1)
+  if rt_starts_at(s, pos, "CLAUDE_CODE_OAUTH_TOKEN=") { pre = 24; }
+  else if rt_starts_at(s, pos, "API_KEY=") { pre = 8; }
+  else if rt_starts_at(s, pos, "PRIVATE_KEY=") { pre = 12; }
+  else if rt_starts_at(s, pos, "ACCESS_TOKEN=") { pre = 13; }
+  else if rt_starts_at(s, pos, "AUTH_TOKEN=") { pre = 11; }
+  else if rt_starts_at(s, pos, "SECRET=") { pre = 7; }
+  else if rt_starts_at(s, pos, "PASSWORD=") { pre = 9; }
+  else { return -1; }
+  if rt_starts_at(s, pos + pre, "[REDACTED") { return -1; }
+  j := pos + pre;
+  while j < s.count && !rt_is_env_stop(s[j]) { j += 1; }
+  return j;
+}
+
+// Matches `MNEMONIC=...` stopping cleanly before newlines or JSON delimiters.
+rt_match_mnemonic :: (s: string, pos: int) -> int #effects(reads, traps) {
+  if !rt_starts_at(s, pos, "MNEMONIC=") { return -1; }
+  if rt_starts_at(s, pos + 9, "[REDACTED") { return -1; }
+  j := pos + 9;
+  while j < s.count && s[j] != '\n' && s[j] != '\r' && s[j] != '"' && s[j] != '\'' && s[j] != '}' && s[j] != ']' && s[j] != '\\' {
+    j += 1;
+  }
+  return j;
+}
+
 // Returns the byte index of the first detected secret signature, or -1 if clean.
 rt_find_secret :: (s: string) -> int #effects(reads, traps) {
   for i: 0..<s.count {
-    if rt_starts_at(s, i, "AKIA") { return i; }
-    if rt_starts_at(s, i, "sk-") { return i; }
-    if rt_starts_at(s, i, "ghp_") { return i; }
-    if rt_starts_at(s, i, "gho_") { return i; }
-    if rt_starts_at(s, i, "github_pat_") { return i; }
-    if rt_starts_at(s, i, "nsec1") { return i; }
-    if rt_starts_at(s, i, "xprv") { return i; }
-    if rt_starts_at(s, i, "Bearer ") { return i; }
-    if rt_starts_at(s, i, "-----BEGIN ") { return i; }
-    if rt_starts_at(s, i, "API_KEY=") { return i; }
-    if rt_starts_at(s, i, "SECRET=") { return i; }
-    if rt_starts_at(s, i, "PASSWORD=") { return i; }
-    if rt_starts_at(s, i, "MNEMONIC=") { return i; }
+    if rt_match_pem(s, i) != -1 { return i; }
+    if rt_match_secret_token(s, i) != -1 { return i; }
+    if rt_match_jwt(s, i) != -1 { return i; }
+    if rt_match_bearer(s, i) != -1 { return i; }
+    if rt_match_mnemonic(s, i) != -1 { return i; }
+    if rt_match_env_secret(s, i) != -1 { return i; }
   }
   return -1;
 }
 
-// Deterministically redacts secret tokens, PEM blocks, .env secrets, and host
-// home paths (/Users/<user>/, /home/<user>/). Returns bytes written, or -1 on overflow.
-rt_redact :: (src: string, dst: [] u8) -> int #effects(reads, writes, traps) {
+// Deterministically redacts secret tokens, JWTs, PEM blocks, .env secrets,
+// BIP-39 MNEMONIC=, and host home paths (/Users/<user>/, /home/<user>/),
+// recording redaction counts in `counts` (optional empty slice allowed).
+// Returns bytes written, or -1 on buffer overflow.
+rt_redact_counted :: (src: string, dst: [] u8, counts: [] RtRedactCounts) -> int #effects(reads, writes, traps) {
+  if counts.count != 0 { counts[0] = RtRedactCounts.{}; }
   i := 0;
   used := 0;
   while i < src.count {
-    if rt_starts_at(src, i, "-----BEGIN ") {
-      j := i;
-      while j < src.count && !rt_starts_at(src, j, "-----END ") { j += 1; }   // mutant: equivalent (j == src.count exits on next check; rt_starts_at bounds-checks)
-      while j < src.count && src[j] != '\n' { j += 1; }
+    pem_end := rt_match_pem(src, i);
+    if pem_end != -1 {
       used = rt_copy(dst, used, "[REDACTED_PEM]");
       if used < 0 { return -1; }   // mutant: equivalent (rt_copy returns >= 1 for non-empty replacement, -1 on overflow)
-      i = j;
+      rt_note_secret(counts);
+      i = pem_end;
       continue;
     }
-    if rt_starts_at(src, i, "AKIA") || rt_starts_at(src, i, "sk-") ||
-       rt_starts_at(src, i, "ghp_") || rt_starts_at(src, i, "gho_") ||
-       rt_starts_at(src, i, "github_pat_") || rt_starts_at(src, i, "nsec1") ||
-       rt_starts_at(src, i, "xprv") {
-      j := i;
-      while j < src.count && rt_is_tok_char(src[j]) { j += 1; }
+    tok_end := rt_match_secret_token(src, i);
+    if tok_end != -1 {
       used = rt_copy(dst, used, "[REDACTED_SECRET]");
       if used < 0 { return -1; }   // mutant: equivalent (rt_copy returns >= 1 for non-empty replacement, -1 on overflow)
-      i = j;
+      rt_note_secret(counts);
+      i = tok_end;
       continue;
     }
-    if rt_starts_at(src, i, "Bearer ") {
-      j := i + 7;
-      while j < src.count && rt_is_tok_char(src[j]) { j += 1; }
+    jwt_end := rt_match_jwt(src, i);
+    if jwt_end != -1 {
+      used = rt_copy(dst, used, "[REDACTED_JWT]");
+      if used < 0 { return -1; }   // mutant: equivalent (rt_copy returns >= 1 for non-empty replacement, -1 on overflow)
+      rt_note_secret(counts);
+      i = jwt_end;
+      continue;
+    }
+    bear_end := rt_match_bearer(src, i);
+    if bear_end != -1 {
       used = rt_copy(dst, used, "[REDACTED_BEARER]");
       if used < 0 { return -1; }   // mutant: equivalent (rt_copy returns >= 1 for non-empty replacement, -1 on overflow)
-      i = j;
+      rt_note_secret(counts);
+      i = bear_end;
       continue;
     }
-    if rt_starts_at(src, i, "MNEMONIC=") {
-      j := i + 9;
-      while j < src.count && src[j] != '\n' && src[j] != '"' { j += 1; }
+    mn_end := rt_match_mnemonic(src, i);
+    if mn_end != -1 {
       used = rt_copy(dst, used, "[REDACTED_MNEMONIC]");
       if used < 0 { return -1; }   // mutant: equivalent (rt_copy returns >= 1 for non-empty replacement, -1 on overflow)
-      i = j;
+      rt_note_secret(counts);
+      i = mn_end;
       continue;
     }
-    if rt_starts_at(src, i, "API_KEY=") || rt_starts_at(src, i, "SECRET=") || rt_starts_at(src, i, "PASSWORD=") {
-      j := i;
-      while j < src.count && src[j] != '\n' && src[j] != ' ' && src[j] != '\t' { j += 1; }
+    env_end := rt_match_env_secret(src, i);
+    if env_end != -1 {
       used = rt_copy(dst, used, "[REDACTED_ENV]");
       if used < 0 { return -1; }   // mutant: equivalent (rt_copy returns >= 1 for non-empty replacement, -1 on overflow)
-      i = j;
+      rt_note_secret(counts);
+      i = env_end;
       continue;
     }
     if rt_starts_at(src, i, "/Users/") || rt_starts_at(src, i, "/home/") {
@@ -126,6 +269,7 @@ rt_redact :: (src: string, dst: [] u8) -> int #effects(reads, writes, traps) {
       while j < src.count && rt_is_path_char(src[j]) { j += 1; }
       used = rt_copy(dst, used, "~");
       if used < 0 { return -1; }   // mutant: equivalent (rt_copy returns >= 1 for non-empty replacement, -1 on overflow)
+      rt_note_home(counts);
       i = j;
       continue;
     }
@@ -135,6 +279,11 @@ rt_redact :: (src: string, dst: [] u8) -> int #effects(reads, writes, traps) {
     i += 1;
   }
   return used;
+}
+
+rt_redact :: (src: string, dst: [] u8) -> int #effects(reads, writes, traps) {
+  none: [1] RtRedactCounts;
+  return rt_redact_counted(src, dst, none[0..<0]);   // mutant: equivalent (none is unreturned stack scratch)
 }
 
 // #authority admission gate for redacted ATIF-v1.8 coding trajectories.
@@ -159,24 +308,79 @@ rt_verdict_label :: (code: int) -> string #effects() {
   return "REFUSED: unknown admission code";
 }
 
-#test "redact-trajectory: adversarial secret suite, fail-closed gate, and #authority admission (#13926)" {
-  // Adversarial secret-injection fixture covering AWS, OpenAI/Anthropic, GitHub, Nostr, Bitcoin, Bearer, PEM, .env, and host paths
+#test "redact-trajectory: adversarial secret suite, fail-closed gate, and #authority admission (#13926, #14184)" {
   raw := "aws=AKIAIOSFODNN7EXAMPLE oai=sk-ant-12345 gh=ghp_abc123 gho=gho_xyz987 pat=github_pat_11AA nostr=nsec1qqqqqqqq btc=xprv9s21ZrQH auth=Bearer tok_999 API_KEY=supersecret SECRET=top PASSWORD=pw123 path=/Users/alice/work/repo home=/home/bob/src\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0\n-----END PRIVATE KEY-----\ndone";
   #assert rt_find_secret(raw) == 4;
 
   out: [1024] u8;
-  n := rt_redact(raw, out[..]);
+  cnt: [1] RtRedactCounts;
+  n := rt_redact_counted(raw, out[..], cnt[..]);
   #assert n > 0;
   redacted := cast(string) out[0..<n];
-  // Fail-closed secret gate confirms ZERO secret signatures remain
   #assert rt_find_secret(redacted) == -1;
-
-  // Verify exact redacted outputs for every token, env, PEM, and path family
+  #assert cnt[0].secrets == 12 && cnt[0].home_paths == 2 && cnt[0].total == 14;
   #assert rt_starts_at(redacted, 0, "aws=[REDACTED_SECRET]");
-  #assert rt_starts_at("ab", 0, "ab");
-  #assert !rt_starts_at("xb", 0, "ab");
-  #assert !rt_starts_at(redacted, -1, "aws");
-  #assert !rt_starts_at("ab", 0, "abc");
+
+  // Prose with sk- substrings MUST NOT false-positive or be corrupted (#14184)
+  prose := "Check task-1 disk-space ask-user mask-id desk-top and risk-free";
+  #assert rt_find_secret(prose) == -1;
+  pb: [256] u8;
+  pn := rt_redact(prose, pb[..]);
+  #assert pn == prose.count && cast(string) pb[0..<pn] == prose;
+
+  // OpenAgents tokens, cloud tokens, JWTs, and lowercase bearer
+  oa_raw := "oa_pat_REAL12345 oa_at_tok12345 oa_rt_ref12345 oa_agent_abc12345 oa_sk_0123456789abcdef oak_k1.secret123 smct_mach-12345 AIzaSyD1234567890 xoxb-123456 glpat-abcdef12 ghu_abcdef ghs_abcdef ghr_abcdef ASIA1234567890123456 sk-proj-12345678 sk-svcacct-12345 sk-or-12345678 sk-0123456789abcdef eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig-1234 bearer tok_lower CLAUDE_CODE_OAUTH_TOKEN=cl_tok_999 PRIVATE_KEY=pk1 ACCESS_TOKEN=at1 AUTH_TOKEN=au1";
+  oa_out: [1024] u8;
+  oa_n := rt_redact_counted(oa_raw, oa_out[..], cnt[..]);
+  #assert oa_n > 0 && rt_find_secret(cast(string) oa_out[0..<oa_n]) == -1;
+  #assert cnt[0].secrets == 24 && cnt[0].home_paths == 0 && cnt[0].total == 24;
+
+  // Exact boundary lengths for every token class (including pos > 0 to test j - pos)
+  #assert rt_match_secret_token("x oa_pat_", 2) == -1;
+  #assert rt_match_secret_token("x oa_pat_1", 2) == 10;
+  #assert rt_match_secret_token("x sk-ant-", 2) == -1;
+  #assert rt_match_secret_token("x sk-ant-1", 2) == 10;
+  #assert rt_match_secret_token("x sk-0123456789ab", 2) == -1;
+  #assert rt_match_secret_token("x sk-0123456789abc", 2) == 18;
+  #assert rt_match_secret_token("x AKIA", 2) == -1 && rt_match_secret_token("x AKIA1", 2) == 7;
+  #assert rt_match_secret_token("x ghp_1", 2) == -1 && rt_match_secret_token("x ghp_12", 2) == 8;
+
+  // Exact JWT boundaries (word boundary, hyphen, dots, length 23 vs 24 at pos > 0)
+  #assert rt_match_jwt("aeyJhbGciOiJIUzI1NiJ9.eyJ1IjoxfQ.sig-1", 1) == -1;
+  #assert rt_match_jwt("x eyJhbGciOiJIUzI1NiJ9.notjwt.sig12345", 2) == -1;
+  #assert rt_match_jwt("x eyJ1234567.eyJ12345.1-3", 2) == -1;
+  #assert rt_match_jwt("x eyJ1234567.eyJ123456.1-3", 2) == 26;
+
+  // Exact PEM boundaries (immediate END, newline/quote/EOF after END, step by 1)
+  #assert rt_match_pem("-----BEGIN -----END -----ok", 0) == 25;
+  #assert rt_match_pem("-----BEGIN -----END X-----ok", 0) == 26;
+  #assert rt_match_pem("-----BEGIN -----END X\nok", 0) == 21;
+  #assert rt_match_pem("-----BEGIN -----END X\"ok", 0) == 21;
+  #assert rt_match_pem("-----BEGIN -----END X", 0) == 21;
+
+  // Exact env prefix [REDACTED skips (kills every pre assignment/off-by-one mutant)
+  #assert rt_match_env_secret("CLAUDE_CODE_OAUTH_TOKEN=[REDACTED]", 0) == -1;
+  #assert rt_match_env_secret("API_KEY=[REDACTED]", 0) == -1;
+  #assert rt_match_env_secret("PRIVATE_KEY=[REDACTED]", 0) == -1;
+  #assert rt_match_env_secret("ACCESS_TOKEN=[REDACTED]", 0) == -1;
+  #assert rt_match_env_secret("AUTH_TOKEN=[REDACTED]", 0) == -1;
+  #assert rt_match_env_secret("SECRET=[REDACTED]", 0) == -1;
+  #assert rt_match_env_secret("PASSWORD=[REDACTED]", 0) == -1;
+  #assert rt_match_bearer("Bearer [REDACTED]", 0) == -1;
+  #assert rt_match_mnemonic("MNEMONIC=[REDACTED]", 0) == -1;
+
+  // JSON-safe .env & JSON-escaped PEM redaction preserve closing JSON structure
+  jb: [512] u8;
+  j_env := "{\"msg\":\"API_KEY=secret123\",\"step_id\":1}";
+  jn1 := rt_redact(j_env, jb[..]);
+  #assert jn1 > 0 && cast(string) jb[0..<jn1] == "{\"msg\":\"[REDACTED_ENV]\",\"step_id\":1}";
+  j_pem := "{\"k\":\"-----BEGIN RSA PRIVATE KEY-----\\nMIIE\\n-----END RSA PRIVATE KEY-----\",\"ok\":true}";
+  jn2 := rt_redact(j_pem, jb[..]);
+  #assert jn2 > 0 && cast(string) jb[0..<jn2] == "{\"k\":\"[REDACTED_PEM]\",\"ok\":true}";
+
+  // Helper checks
+  #assert rt_starts_at("ab", 0, "ab") && !rt_starts_at("xb", 0, "ab") && !rt_starts_at(redacted, -1, "aws") && !rt_starts_at("ab", 0, "abc");
+  #assert rt_boundary_before("sk-0123456789abcdef", 0) && !rt_boundary_before("ask-0123456789abcdef", 1);
 
   b1: [128] u8;
   n1 := rt_redact("AKIA1 x", b1[..]);
@@ -197,11 +401,12 @@ rt_verdict_label :: (code: int) -> string #effects() {
   #assert n6 > 0 && cast(string) b1[0..<n6] == "[REDACTED_PEM]\nok";
   n7 := rt_redact("-----BEGIN KEY-----\nunterminated", b1[..]);
   #assert n7 > 0 && cast(string) b1[0..<n7] == "[REDACTED_PEM]";
+  n8 := rt_redact("{\"k\":\"-----BEGIN KEY-----unterminated\"}", b1[..]);
+  #assert n8 > 0 && cast(string) b1[0..<n8] == "{\"k\":\"[REDACTED_PEM]\"}";
 
   // rt_copy exact capacity and negative used boundaries
   exact2: [2] u8;
-  #assert rt_copy(exact2[..], 0, "ab") == 2;
-  #assert rt_copy(exact2[..], -1, "a") == -1;
+  #assert rt_copy(exact2[..], 0, "ab") == 2 && rt_copy(exact2[..], -1, "a") == -1;
 
   // Buffer overflow fails closed (-1)
   tiny: [4] u8;
@@ -209,16 +414,19 @@ rt_verdict_label :: (code: int) -> string #effects() {
   #assert rt_redact("Bearer abc", tiny[..]) == -1;
   #assert rt_redact("API_KEY=1", tiny[..]) == -1;
   #assert rt_redact("-----BEGIN KEY-----\nx\n-----END KEY-----", tiny[..]) == -1;
+  #assert rt_redact("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig12345", tiny[..]) == -1;
   #assert rt_redact("/Users/a", tiny[0..<0]) == -1;
   #assert rt_redact("abcde", tiny[..]) == -1;
 
-  // rt_find_secret detects each secret family individually
-  #assert rt_find_secret("sk-123") == 0;
-  #assert rt_find_secret("ghp_123") == 0;
-  #assert rt_find_secret("gho_123") == 0;
+  // Individual secret family detection
+  #assert rt_find_secret("sk-0123456789abcdef") == 0;
+  #assert rt_find_secret("oa_pat_12345678") == 0;
+  #assert rt_find_secret("ghp_1234") == 0;
+  #assert rt_find_secret("gho_1234") == 0;
   #assert rt_find_secret("github_pat_123") == 0;
   #assert rt_find_secret("nsec1abc") == 0;
   #assert rt_find_secret("xprv123") == 0;
+  #assert rt_find_secret("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig12345") == 0;
   #assert rt_find_secret("Bearer tok") == 0;
   #assert rt_find_secret("-----BEGIN RSA") == 0;
   #assert rt_find_secret("API_KEY=x") == 0;
@@ -226,12 +434,13 @@ rt_verdict_label :: (code: int) -> string #effects() {
   #assert rt_find_secret("PASSWORD=x") == 0;
   #assert rt_find_secret("clean text") == -1;
 
-  // Token and path char boundaries
+  // Char classifiers
   #assert rt_is_tok_char('a') && rt_is_tok_char('z') && rt_is_tok_char('A') && rt_is_tok_char('Z') && rt_is_tok_char('0') && rt_is_tok_char('9');
   #assert rt_is_tok_char('_') && rt_is_tok_char('-') && rt_is_tok_char('.') && rt_is_tok_char('/') && rt_is_tok_char('+') && rt_is_tok_char('=');
   #assert !rt_is_tok_char(' ') && !rt_is_tok_char('!') && !rt_is_tok_char('{') && !rt_is_tok_char('[') && !rt_is_tok_char(':');
   #assert rt_is_path_char('a') && rt_is_path_char('z') && rt_is_path_char('A') && rt_is_path_char('Z') && rt_is_path_char('0') && rt_is_path_char('9');
   #assert rt_is_path_char('_') && rt_is_path_char('-') && rt_is_path_char('.') && !rt_is_path_char('/') && !rt_is_path_char(' ') && !rt_is_path_char('{') && !rt_is_path_char('[') && !rt_is_path_char(':');
+  #assert rt_is_env_stop('\n') && rt_is_env_stop('\r') && rt_is_env_stop(' ') && rt_is_env_stop('\t') && rt_is_env_stop('"') && rt_is_env_stop('\'') && rt_is_env_stop(',') && rt_is_env_stop('}') && rt_is_env_stop(']') && rt_is_env_stop('\\') && rt_is_env_stop(';') && !rt_is_env_stop('a');
 
   // #authority admission gate
   good := RtAdmission.{
@@ -246,49 +455,38 @@ rt_verdict_label :: (code: int) -> string #effects() {
   };
   #assert rt_admit_trajectory(good) == RT_ADMIT;
   #assert rt_verdict_label(RT_ADMIT) == "ADMITTED: opted-in, secret-clean, verifier-labeled, non-heldout";
-
-  // Alternative verifier verdicts (test or patch/replay) also admit
   t_only := good; t_only.has_compiler_verdict = false; t_only.has_test_verdict = true;
   #assert rt_admit_trajectory(t_only) == RT_ADMIT;
   p_only := good; p_only.has_compiler_verdict = false; p_only.has_patch_replay_verdict = true;
   #assert rt_admit_trajectory(p_only) == RT_ADMIT;
-
-  // Default-OFF opt-out refuses (both global and workspace)
   no_g := good; no_g.global_opt_in = false;
   #assert rt_admit_trajectory(no_g) == RT_REFUSE_OPT_OUT;
   no_w := good; no_w.workspace_opt_in = false;
   #assert rt_admit_trajectory(no_w) == RT_REFUSE_OPT_OUT;
   #assert rt_verdict_label(RT_REFUSE_OPT_OUT) == "REFUSED: contribution is OFF by default (explicit opt-in required)";
-
-  // Secret leak refuses
   leak := good; leak.secret_clean = false;
   #assert rt_admit_trajectory(leak) == RT_REFUSE_SECRET_LEAK;
   #assert rt_verdict_label(RT_REFUSE_SECRET_LEAK) == "REFUSED: fail-closed secret gate detected unredacted secret";
-
-  // Held-out contamination refuses
   ho := good; ho.held_out_contaminated = true;
   #assert rt_admit_trajectory(ho) == RT_REFUSE_HELD_OUT;
   #assert rt_verdict_label(RT_REFUSE_HELD_OUT) == "REFUSED: blocked by held-out benchmark exposure ledger";
-
-  // Unverified ATIF refuses
   ua := good; ua.atif_verified = false;
   #assert rt_admit_trajectory(ua) == RT_REFUSE_ATIF_UNVERIFIED;
   #assert rt_verdict_label(RT_REFUSE_ATIF_UNVERIFIED) == "REFUSED: ATIF-v1.8 steps_digest unverified";
-
-  // Missing objective verifier (LLM summary only) refuses
   nv := good; nv.has_compiler_verdict = false;
   #assert rt_admit_trajectory(nv) == RT_REFUSE_NO_VERIFIER;
   #assert rt_verdict_label(RT_REFUSE_NO_VERIFIER) == "REFUSED: missing objective compiler/test/replay verifier verdict";
-
   #assert rt_verdict_label(99) == "REFUSED: unknown admission code";
 }
 
 #test "rt_redact strips BIP-39 12-word mnemonics cleanly and fails closed on overflow" {
   buf: [128] u8;
+  cnt: [1] RtRedactCounts;
   s1 := "MNEMONIC=abandon ability able about above absent absorb abstract absurd abuse access accident\nok";
   #assert rt_find_secret(s1) == 0;
-  n1 := rt_redact(s1, buf[..]);
+  n1 := rt_redact_counted(s1, buf[..], cnt[..]);
   #assert n1 > 0 && cast(string) buf[0..<n1] == "[REDACTED_MNEMONIC]\nok" && rt_find_secret(cast(string) buf[0..<n1]) == -1;
+  #assert cnt[0].secrets == 1 && cnt[0].home_paths == 0 && cnt[0].total == 1;
 
   s2 := "{\"k\":\"MNEMONIC=zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong\"}";
   n2 := rt_redact(s2, buf[..]);
@@ -297,6 +495,13 @@ rt_verdict_label :: (code: int) -> string #effects() {
   s3 := "MNEMONIC=\nok";
   n3 := rt_redact(s3, buf[..]);
   #assert n3 > 0 && cast(string) buf[0..<n3] == "[REDACTED_MNEMONIC]\nok";
+
+  // Verify every JSON/shell delimiter terminates MNEMONIC= cleanly
+  #assert rt_match_mnemonic("MNEMONIC=a b\rc", 0) == 12;
+  #assert rt_match_mnemonic("MNEMONIC=a b'c", 0) == 12;
+  #assert rt_match_mnemonic("MNEMONIC=a b}c", 0) == 12;
+  #assert rt_match_mnemonic("MNEMONIC=a b]c", 0) == 12;
+  #assert rt_match_mnemonic("MNEMONIC=a b\\c", 0) == 12;
 
   tiny: [4] u8;
   #assert rt_redact("MNEMONIC=one two", tiny[..]) == -1;

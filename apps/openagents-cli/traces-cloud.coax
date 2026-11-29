@@ -1,0 +1,1218 @@
+// OpenAgents Account Historical ATIF-v1.8 Trace Archive uploader & data-mining CLI
+// (GitHub #14184). Converts local agent histories (Antigravity, Claude Code, Codex,
+// OpenAgents Desktop, OpenCode, or pre-existing `.atif.jsonl`) into canonical
+// ATIF-v1.8 logs with #authority secret/PII redaction ON by default, deduplicates
+// locally + against POST /api/v1/traces/check, uploads single-shot (<= 512 KiB)
+// or stateless chunked (> 512 KiB up to 16 MiB) to openagents.com, and exposes
+// account archive data-mining commands (`list`, `search`, `stats`, `show`).
+#load "../../coax/lib/agent/observe/atif-convert.coax";
+
+TRC_SINGLE_MAX :: 524288;      // 512 KiB single-shot POST /api/v1/traces
+TRC_CHUNK_BYTES :: 524288;     // 512 KiB per chunk (under HTTP_BODY_MAX = 1 MiB)
+TRC_MAX_BYTES :: 16777216;     // 16 MiB max archived trace artifact
+TRC_MAX_CANDS :: 1024;         // newest candidates inspected per harness per run
+TRC_HTTP_MS :: 60000;          // 60s per HTTP request
+TRC_ULEDGER_MAX :: 8192;       // local upload-ledger dedup slots
+
+// ---- pure URL / string / chunk helpers --------------------------------------
+
+trc_is_unreserved :: (c: u8) -> bool {
+  return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~';
+}
+
+trc_url_enc :: (out: [] u8, at: int, s: string) -> int {
+  if at < 0 { return -1; }
+  hex := "0123456789ABCDEF";
+  k := at;
+  for c: s {
+    if trc_is_unreserved(c) {
+      if k >= out.count { return -1; }
+      out[k] = c; k += 1;
+    } else {
+      if k + 3 > out.count { return -1; }
+      out[k] = '%';
+      out[k + 1] = hex[cast(int) (c >> 4)];
+      out[k + 2] = hex[cast(int) (c & 15)];
+      k += 3;
+    }
+  }
+  return k;
+}
+
+trc_add_qp :: (out: [] u8, at: int, has_q: [] bool, key: string, val: string) -> int {
+  if at < 0 { return -1; }
+  if val.count == 0 { return at; }
+  k := tr_put_byte(out, at, ifx has_q[0] then cast(u8) '&' else cast(u8) '?');
+  has_q[0] = true;
+  k = tr_put(out, k, key);
+  k = tr_put_byte(out, k, '=');
+  k = trc_url_enc(out, k, val);
+  return k;
+}
+
+trc_chunk_count :: (total_bytes: int, chunk_bytes: int) -> int {
+  if total_bytes <= 0 || chunk_bytes <= 0 { return 0; }
+  return (total_bytes + chunk_bytes - 1) / chunk_bytes;
+}
+
+trc_str_contains :: (hay: string, needle: string) -> bool {
+  if needle.count == 0 { return true; }
+  if needle.count > hay.count { return false; }
+  for i: 0..<(hay.count - needle.count + 1) {
+    if hay[i..<i + needle.count] == needle { return true; }
+  }
+  return false;
+}
+
+trc_resolve_file_id :: (path: string, out: [] u8) -> string {
+  base := fs_base(path);
+  // Antigravity: .../<uuid>/.system_generated/logs/transcript.jsonl -> extract <uuid>
+  if base == "transcript.jsonl" || base == "transcript_full.jsonl" {
+    needle := "/.system_generated/logs/";
+    if path.count > needle.count {
+      for i: 0..<(path.count - needle.count + 1) {
+        if path[i..<i + needle.count] == needle {
+          j := i - 1;
+          while j >= 0 && path[j] != '/' { j -= 1; }
+          if j + 1 < i {
+            n := tr_put(out, 0, path[j + 1..<i]);
+            return ifx n > 0 then cast(string) out[0..<n] else "trace";
+          }
+        }
+      }
+    }
+  }
+  stem := base;
+  if ing_ends_with(stem, ".atif.jsonl") { stem = stem[0..<stem.count - 11]; }
+  else if ing_ends_with(stem, ".jsonl") { stem = stem[0..<stem.count - 6]; }
+  else if ing_ends_with(stem, ".json") { stem = stem[0..<stem.count - 5]; }
+  else if ing_ends_with(stem, ".ajr") { stem = stem[0..<stem.count - 4]; }
+  n := tr_put(out, 0, stem);
+  return ifx n > 0 then cast(string) out[0..<n] else "trace";
+}
+
+// ---- upload ledger (~/.openagents/traces/upload-ledger.jsonl) ---------------
+
+TrcUploadLedger :: struct {
+  src_keys: [TRC_ULEDGER_MAX] [16] u8;
+  art_keys: [TRC_ULEDGER_MAX] [16] u8;
+  n: int;
+  full: bool;
+}
+
+trc_upload_ledger_path :: (out: [] u8) -> string {
+  p := proc_getenv("OPENAGENTS_TRACES_UPLOAD_LEDGER", out);
+  if p.count > 0 { return p; }
+  hb: [1024] u8;
+  return fs_join(tr_home(hb[..]), ".openagents/traces/upload-ledger.jsonl", out);
+}
+
+trc_hash_src_key :: (origin: string, source: string, session_id: string, src_bytes: int, src_sha: string, out16: [] u8) -> bool {
+  st: [SHA_STATE_BYTES] u8; digest: [32] u8; sep := [1] u8.['\t'];
+  nb: [24] u8; nn := tr_put_int(nb[..], 0, src_bytes);
+  if nn <= 0 || sha256_init(st[..]) != 0 { return false; }
+  if !tr_sha_str(st[..], origin) { return false; }
+  if sha256_update_checked(st[..], sep[..], false) != 0 { return false; }
+  if !tr_sha_str(st[..], source) { return false; }
+  if sha256_update_checked(st[..], sep[..], false) != 0 { return false; }
+  if !tr_sha_str(st[..], session_id) { return false; }
+  if sha256_update_checked(st[..], sep[..], false) != 0 { return false; }
+  if !tr_sha_str(st[..], src_sha) { return false; }
+  if sha256_update_checked(st[..], sep[..], false) != 0 { return false; }
+  if sha256_update_checked(st[..], nb[0..<nn], false) != 0 { return false; }
+  if sha256_final_checked(st[..], digest[..], false) != 0 { return false; }
+  for i: 0..<16 { out16[i] = digest[i]; }
+  return true;
+}
+
+trc_hash_art_key :: (origin: string, art_sha: string, out16: [] u8) -> bool {
+  st: [SHA_STATE_BYTES] u8; digest: [32] u8; sep := [1] u8.['\t'];
+  if sha256_init(st[..]) != 0 { return false; }
+  if !tr_sha_str(st[..], origin) { return false; }
+  if sha256_update_checked(st[..], sep[..], false) != 0 { return false; }
+  if !tr_sha_str(st[..], art_sha) { return false; }
+  if sha256_final_checked(st[..], digest[..], false) != 0 { return false; }
+  for i: 0..<16 { out16[i] = digest[i]; }
+  return true;
+}
+
+trc_uledger_put :: (l: [] TrcUploadLedger, origin: string, source: string, session_id: string, src_bytes: int, src_sha: string, art_sha: string) -> bool {
+  sk: [16] u8; ak: [16] u8;
+  if !trc_hash_src_key(origin, source, session_id, src_bytes, src_sha, sk[..]) { return false; }
+  if !trc_hash_art_key(origin, art_sha, ak[..]) { return false; }
+  for i: 0..<l[0].n {
+    if tr_eq16(l[0].art_keys[i][..], ak[..]) {
+      for j: 0..<16 { l[0].src_keys[i][j] = sk[j]; }
+      return true;
+    }
+  }
+  if l[0].n >= TRC_ULEDGER_MAX { l[0].full = true; return false; }
+  slot := l[0].n;
+  for j: 0..<16 { l[0].src_keys[slot][j] = sk[j]; l[0].art_keys[slot][j] = ak[j]; }
+  l[0].n += 1;
+  return true;
+}
+
+trc_uledger_has_src :: (l: [] TrcUploadLedger, origin: string, source: string, session_id: string, src_bytes: int, src_sha: string) -> bool {
+  sk: [16] u8;
+  if !trc_hash_src_key(origin, source, session_id, src_bytes, src_sha, sk[..]) { return false; }
+  for i: 0..<l[0].n {
+    if tr_eq16(l[0].src_keys[i][..], sk[..]) { return true; }
+  }
+  return false;
+}
+
+trc_uledger_has_art :: (l: [] TrcUploadLedger, origin: string, art_sha: string) -> bool {
+  ak: [16] u8;
+  if !trc_hash_art_key(origin, art_sha, ak[..]) { return false; }
+  for i: 0..<l[0].n {
+    if tr_eq16(l[0].art_keys[i][..], ak[..]) { return true; }
+  }
+  return false;
+}
+
+trc_uledger_format_line :: (origin: string, source: string, session_id: string, src_bytes: int, src_sha: string, art_sha: string, steps_dig: string, trace_id: string, steps: int, bytes: int, uploaded_at: int, out: [] u8) -> int {
+  k := 0;
+  k = tr_put(out, k, "{\"origin\":"); k = tr_put_json_str(out, k, origin);
+  k = tr_put(out, k, ",\"source\":"); k = tr_put_json_str(out, k, source);
+  k = tr_put(out, k, ",\"session_id\":"); k = tr_put_json_str(out, k, session_id);
+  k = tr_put(out, k, ",\"source_bytes\":"); k = tr_put_int(out, k, src_bytes);
+  k = tr_put(out, k, ",\"source_sha256\":"); k = tr_put_json_str(out, k, src_sha);
+  k = tr_put(out, k, ",\"artifact_sha256\":"); k = tr_put_json_str(out, k, art_sha);
+  k = tr_put(out, k, ",\"steps_digest\":"); k = tr_put_json_str(out, k, steps_dig);
+  k = tr_put(out, k, ",\"trace_id\":"); k = tr_put_json_str(out, k, trace_id);
+  k = tr_put(out, k, ",\"steps\":"); k = tr_put_int(out, k, steps);
+  k = tr_put(out, k, ",\"bytes\":"); k = tr_put_int(out, k, bytes);
+  k = tr_put(out, k, ",\"uploaded_at\":"); k = tr_put_int(out, k, uploaded_at);
+  k = tr_put(out, k, "}\n");
+  return k;
+}
+
+trc_uledger_feed_line :: (l: [] TrcUploadLedger, line: string) -> bool {
+  end := line.count;
+  while end > 0 && (line[end - 1] == '\n' || line[end - 1] == '\r' || line[end - 1] == ' ') { end -= 1; }
+  if end < 2 { return false; }
+  nodes: [64] JvNode; d: [1] Jv;
+  if !jv_parse(d[..], line[0..<end], nodes[..]) || jv_kind(d[0], 0) != JV_OBJECT { return false; }
+  ob: [300] u8; sb: [32] u8; idb: [320] u8; shb: [64] u8; ahb: [64] u8;
+  on := jv_str(d[0], jv_get(d[0], 0, "origin"), ob[..]);
+  sn := jv_str(d[0], jv_get(d[0], 0, "source"), sb[..]);
+  idn := jv_str(d[0], jv_get(d[0], 0, "session_id"), idb[..]);
+  shn := jv_str(d[0], jv_get(d[0], 0, "source_sha256"), shb[..]);
+  ahn := jv_str(d[0], jv_get(d[0], 0, "artifact_sha256"), ahb[..]);
+  sbytes := jv_int(d[0], jv_get(d[0], 0, "source_bytes"), -1);
+  if on <= 0 || sn <= 0 || idn <= 0 || shn != 64 || ahn != 64 || sbytes < 0 { return false; }
+  return trc_uledger_put(l, cast(string) ob[0..<on], cast(string) sb[0..<sn], cast(string) idb[0..<idn], sbytes, cast(string) shb[0..<64], cast(string) ahb[0..<64]);
+}
+
+trc_uledger_load :: (path: string, l: [] TrcUploadLedger) -> int {
+  l[0] = TrcUploadLedger.{};
+  size := fs_size(path);
+  if size <= 0 { return 0; }
+  chunk: [16384] u8;
+  line: [4096] u8;
+  line_n := 0;
+  loaded := 0;
+  off := 0;
+  while off < size {
+    got := fs_read_at(path, off, chunk[..]);
+    if got <= 0 { break; }
+    for i: 0..<got {
+      c := chunk[i];
+      if c == 10 {
+        if line_n > 0 && trc_uledger_feed_line(l, cast(string) line[0..<line_n]) { loaded += 1; }
+        line_n = 0;
+      } else if line_n < line.count {
+        line[line_n] = c; line_n += 1;
+      }
+    }
+    off += got;
+  }
+  if line_n > 0 && trc_uledger_feed_line(l, cast(string) line[0..<line_n]) { loaded += 1; }
+  return loaded;
+}
+
+// ---- auth & HTTP transport (isolated stack frames) --------------------------
+
+TrcHttpResp :: struct {
+  status: int;
+  err: int;
+  n: int;
+  used_bearer: bool;
+  keyed: bool;
+}
+
+trc_resolve_bearer :: (a: [] Args, r: [] Rep, profile: string, origin: string, out_tok: [] u8, out_n: [] int) -> int {
+  out_n[0] = 0;
+  flag_tok := args_value(a, "--token", "");
+  if flag_tok.count > 0 {
+    n := copy(flag_tok, out_tok);
+    if n <= 0 { return fail(r, EXIT_USAGE, "traces: --token is too long"); }
+    out_n[0] = n;
+    return EXIT_OK;
+  }
+  e1 := proc_getenv("OPENAGENTS_API_TOKEN", out_tok);
+  if e1.count > 0 { out_n[0] = e1.count; return EXIT_OK; }
+  e2 := proc_getenv("OA_API_TOKEN", out_tok);
+  if e2.count > 0 { out_n[0] = e2.count; return EXIT_OK; }
+
+  wt: [1] WosCliTokens;
+  if wos_load_tokens(profile, wt[..]) {
+    rc := wos_cli_ensure_fresh(origin, profile, wt[..], r);
+    if rc != EXIT_OK {
+      wipe(wt[0].access[..]); wipe(wt[0].refresh[..]);
+      return rc;
+    }
+    n := copy(cast(string) wt[0].access[0..<wt[0].access_n], out_tok);
+    wipe(wt[0].access[..]); wipe(wt[0].refresh[..]);
+    if n > 0 { out_n[0] = n; }
+  }
+  return EXIT_OK;
+}
+
+trc_http_do :: (a: [] Args, profile: string, origin: string, bearer: string, method: string, path: string, content_type: string, extra_hdr: string, body: string, out: [] u8) -> TrcHttpResp {
+  resp: TrcHttpResp;
+  if bearer.count > 0 {
+    resp.used_bearer = true;
+    url: [3072] u8;
+    u := copy(origin, url[..]);
+    v := ifx u >= 0 then copy(path, url[u..<url.count]) else -1;
+    if u < 0 || v < 0 { resp.err = HTTP_E_URL; return resp; }
+    full := cast(string) url[0..<u + v];
+
+    auth: [640] u8;
+    cth: [160] u8;
+    hs: [4] string; hn := 0;
+    hs[hn] = "Accept: application/json"; hn += 1;
+    pre := copy("Authorization: Bearer ", auth[..]);
+    bn := copy(bearer, auth[pre..<auth.count]);
+    if bn <= 0 { wipe(auth[..]); resp.err = HTTP_E_REQUEST; return resp; }
+    hs[hn] = cast(string) auth[0..<pre + bn]; hn += 1;
+    if body.count > 0 && content_type.count > 0 {
+      cp := copy("Content-Type: ", cth[..]);
+      cn := copy(content_type, cth[cp..<cth.count]);
+      if cn > 0 { hs[hn] = cast(string) cth[0..<cp + cn]; hn += 1; }
+    }
+    if extra_hdr.count > 0 { hs[hn] = extra_hdr; hn += 1; }
+
+    w: [1] HttpWork;
+    r := http_do(w[..], method, full, hs[0..<hn], body, TRC_HTTP_MS, 0, out);
+    wipe(auth[..]);
+    resp.err = r.error;
+    resp.status = r.code;
+    resp.n = r.n;
+    return resp;
+  }
+
+  cth: [160] u8; kind_hdr := "";
+  if content_type.count > 0 {
+    cp := copy("Content-Type: ", cth[..]);
+    cn := copy(content_type, cth[cp..<cth.count]);
+    if cn > 0 { kind_hdr = cast(string) cth[0..<cp + cn]; }
+  }
+  ans := api_send_wait(a, profile, method, path, body, kind_hdr, extra_hdr, TRC_HTTP_MS, out);
+  resp.err = ans.error;
+  resp.status = ans.status;
+  resp.n = ans.n;
+  resp.keyed = ans.keyed;
+  return resp;
+}
+
+trc_extract_error :: (body: string, out: [] u8) -> string {
+  nodes: [128] JvNode; d: [1] Jv;
+  if body.count > 0 && jv_parse(d[..], body, nodes[..]) && jv_kind(d[0], 0) == JV_OBJECT {
+    en := jv_str(d[0], jv_get(d[0], 0, "error"), out);
+    if en > 0 { return cast(string) out[0..<en]; }
+    mn := jv_str(d[0], jv_get(d[0], 0, "message"), out);
+    if mn > 0 { return cast(string) out[0..<mn]; }
+  }
+  w := api_why(body, out);
+  return w;
+}
+
+trc_fail_http :: (r: [] Rep, origin: string, resp: TrcHttpResp, body: string, what: string) -> int {
+  if resp.err != HTTP_OK {
+    return cli_fail_from(r, EXIT_FAIL, origin, http_error_text(resp.err));
+  }
+  if resp.status == 401 && !resp.used_bearer && !resp.keyed {
+    return fail(r, EXIT_AUTH, "not signed in: run `openagents login --workos`, pass --token, or set OPENAGENTS_API_TOKEN");
+  }
+  why: [512] u8;
+  w := trc_extract_error(body, why[..]);
+  if w.count == 0 { w = what; }
+  return cli_fail_from(r, cli_exit_of(resp.status), origin, w);
+}
+
+// ---- isolated ATIF conversion helper ----------------------------------------
+
+TrcConvResult :: struct {
+  ok: bool;
+  steps: int;
+  bytes: int;
+  red_secrets: int;
+  red_paths: int;
+  art_sha: [64] u8;
+  steps_dig: [64] u8;
+  session_id: [160] u8; sid_n: int;
+  project: [160] u8; proj_n: int;
+}
+
+trc_convert_oa_json :: (c: IngCandidate, sink: [] IngSink, meta: [] IngTrajMeta) -> bool {
+  chat_buf: [1048576] u8;
+  return ing_convert_openagents_chat_json(c, sink, meta, chat_buf[..]);
+}
+
+trc_convert_to_file :: (cand: IngCandidate, out_path: string, redact: bool, res: [] TrcConvResult) -> bool {
+  res[0] = TrcConvResult.{};
+  c := cand;
+  cpath := cast(string) c.path[0..<c.path_n];
+  meta: [1] IngTrajMeta;
+  meta[0].source = c.source;
+  meta[0].project_n = ing_copy(meta[0].project[..], cast(string) c.project[0..<c.project_n]);
+  sid_raw := cast(string) c.id[0..<c.id_n];
+  meta[0].session_id_n = ing_copy(meta[0].session_id[..], sid_raw);
+  tid_s := ing_sanitize_id(sid_raw, meta[0].trajectory_id[..]);
+  meta[0].trajectory_id_n = tid_s.count;
+
+  sink: [1] IngSink;
+  ing_sink_init_redacted(sink[..], out_path, redact);
+
+  converted := false;
+  if ing_is_atif_jsonl_file(cpath) {
+    converted = ing_convert_atif_jsonl(cpath, sink[..], meta[..]);
+  } else if c.source == SRC_CLAUDE {
+    converted = ing_convert_claude(c, sink[..], meta[..]);
+  } else if c.source == SRC_CODEX {
+    converted = ing_convert_codex(c, sink[..], meta[..]);
+  } else if c.source == SRC_OPENAGENTS {
+    if ing_ends_with(cpath, ".ajr") { converted = ing_convert_openagents_ajr(c, sink[..], meta[..]); }
+    else if ing_ends_with(cpath, ".json") { converted = trc_convert_oa_json(c, sink[..], meta[..]); }
+    else { converted = ing_convert_claude(c, sink[..], meta[..]); }
+  } else if c.source == SRC_ANTIGRAVITY {
+    converted = ing_convert_antigravity(c, sink[..], meta[..]);
+  } else if c.source == SRC_OPENCODE && ing_ends_with(cpath, ".jsonl") {
+    converted = ing_convert_claude(c, sink[..], meta[..]);
+  }
+
+  if !converted || sink[0].step_count == 0 {
+    _ := fs_remove(out_path);
+    return false;
+  }
+
+  art_dig: [71] u8; st_dig: [64] u8;
+  if !ing_sink_finish(sink[..], cast(string) meta[0].ended_at[0..<meta[0].ended_at_n], meta[0].ended, art_dig[..], st_dig[..]) {
+    _ := fs_remove(out_path);
+    return false;
+  }
+
+  res[0].ok = true;
+  res[0].steps = sink[0].step_count;
+  res[0].bytes = sink[0].art_size;
+  res[0].red_secrets = sink[0].redacted_secrets;
+  res[0].red_paths = sink[0].redacted_paths;
+  for i: 0..<64 { res[0].art_sha[i] = art_dig[7 + i]; res[0].steps_dig[i] = st_dig[i]; }
+  res[0].sid_n = ing_copy(res[0].session_id[..], cast(string) meta[0].session_id[0..<meta[0].session_id_n]);
+  res[0].proj_n = ing_copy(res[0].project[..], cast(string) meta[0].project[0..<meta[0].project_n]);
+  return true;
+}
+
+// ---- isolated server check, single-shot & chunked upload helpers ------------
+
+trc_server_check_digest :: (a: [] Args, profile: string, origin: string, bearer: string, art_sha: string, exists_out: [] bool, resp_out: [] TrcHttpResp, err_out: [] u8, err_n: [] int) -> bool {
+  exists_out[0] = false; err_n[0] = 0;
+  req_b: [256] u8; o: [1] Jo; jo_start(o[..], req_b[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "digests"); jo_arr(o[..]); jo_str(o[..], art_sha); jo_end(o[..]);
+  jo_end(o[..]);
+  if o[0].bad { return false; }
+  body_b: [16384] u8;
+  resp := trc_http_do(a, profile, origin, bearer, "POST", "/api/v1/traces/check", "application/json", "", cast(string) req_b[0..<o[0].n], body_b[..]);
+  resp_out[0] = resp;
+  body := cast(string) body_b[0..<resp.n];
+  if resp.err != HTTP_OK || resp.status != 200 {
+    w := trc_extract_error(body, err_out);
+    err_n[0] = w.count;
+    return false;
+  }
+  nodes: [128] JvNode; d: [1] Jv;
+  if jv_parse(d[..], body, nodes[..]) && jv_kind(d[0], 0) == JV_OBJECT {
+    ex := jv_get(d[0], 0, "existing");
+    if jv_kind(d[0], ex) == JV_OBJECT {
+      if jv_kind(d[0], jv_get(d[0], ex, art_sha)) == JV_STRING {
+        exists_out[0] = true;
+      }
+    } else if jv_kind(d[0], ex) == JV_ARRAY {
+      n := jv_len(d[0], ex);
+      sb: [80] u8;
+      for i: 0..<n {
+        sn := jv_str(d[0], jv_at(d[0], ex, i), sb[..]);
+        if sn == art_sha.count && cast(string) sb[0..<sn] == art_sha {
+          exists_out[0] = true;
+          break;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+trc_parse_upload_receipt :: (body: string, tid_out: [] u8, tid_n: [] int, created_out: [] bool) -> bool {
+  tid_n[0] = 0; created_out[0] = false;
+  nodes: [512] JvNode; d: [1] Jv;
+  if !jv_parse(d[..], body, nodes[..]) || jv_kind(d[0], 0) != JV_OBJECT { return false; }
+  created_out[0] = jv_bool(d[0], jv_get(d[0], 0, "created"));
+  tn := jv_str(d[0], jv_path(d[0], 0, "trace.id"), tid_out);
+  if tn > 0 { tid_n[0] = tn; return true; }
+  return false;
+}
+
+trc_read_exact :: (path: string, offset: int, size: int, dst: [] u8) -> bool {
+  if size < 0 || size > dst.count { return false; }
+  got_total := 0;
+  while got_total < size {
+    got := fs_read_at(path, offset + got_total, dst[got_total..<size]);
+    if got <= 0 { return false; }
+    got_total += got;
+  }
+  return true;
+}
+
+trc_sha256_bytes :: (data: [] u8, out_hex: [] u8) -> bool {
+  st: [SHA_STATE_BYTES] u8; dig: [32] u8;
+  if sha256_init(st[..]) != 0 { return false; }
+  off := 0;
+  while off < data.count {
+    k := ifx data.count - off < 65535 then data.count - off else 65535;
+    if sha256_update_checked(st[..], data[off..<off + k], false) != 0 { return false; }
+    off += k;
+  }
+  if sha256_final_checked(st[..], dig[..], false) != 0 { return false; }
+  return tr_hex_encode(dig[..], out_hex);
+}
+
+trc_upload_single :: (a: [] Args, profile: string, origin: string, bearer: string, atif_path: string, size: int,
+                      source: string, session_id: string, project: string, title: string, tags: string,
+                      art_sha: string, steps_dig: string,
+                      tid_out: [] u8, tid_n: [] int, created_out: [] bool,
+                      resp_out: [] TrcHttpResp, err_out: [] u8, err_n: [] int) -> bool {
+  err_n[0] = 0; tid_n[0] = 0; created_out[0] = false;
+  if size <= 0 || size > TRC_SINGLE_MAX { return false; }
+  payload: [TRC_SINGLE_MAX] u8;
+  if !trc_read_exact(atif_path, 0, size, payload[..]) { return false; }
+
+  pb: [2048] u8; has_q := [1] bool.[false];
+  k := tr_put(pb[..], 0, "/api/v1/traces");
+  k = trc_add_qp(pb[..], k, has_q[..], "source", source);
+  k = trc_add_qp(pb[..], k, has_q[..], "session_id", session_id);
+  k = trc_add_qp(pb[..], k, has_q[..], "project", project);
+  k = trc_add_qp(pb[..], k, has_q[..], "title", title);
+  k = trc_add_qp(pb[..], k, has_q[..], "tags", tags);
+  k = trc_add_qp(pb[..], k, has_q[..], "artifact_sha256", art_sha);
+  k = trc_add_qp(pb[..], k, has_q[..], "steps_digest", steps_dig);
+  if k <= 0 { return false; }
+
+  body_b: [32768] u8;
+  resp := trc_http_do(a, profile, origin, bearer, "POST", cast(string) pb[0..<k], "application/jsonl", "", cast(string) payload[0..<size], body_b[..]);
+  resp_out[0] = resp;
+  body := cast(string) body_b[0..<resp.n];
+  if resp.err != HTTP_OK || (resp.status != 200 && resp.status != 201) {
+    w := trc_extract_error(body, err_out);
+    err_n[0] = w.count;
+    return false;
+  }
+  return trc_parse_upload_receipt(body, tid_out, tid_n, created_out);
+}
+
+trc_upload_chunked :: (a: [] Args, profile: string, origin: string, bearer: string, atif_path: string, size: int,
+                       source: string, session_id: string, project: string, title: string, tags: string,
+                       art_sha: string, steps_dig: string,
+                       tid_out: [] u8, tid_n: [] int, created_out: [] bool,
+                       resp_out: [] TrcHttpResp, err_out: [] u8, err_n: [] int) -> bool {
+  err_n[0] = 0; tid_n[0] = 0; created_out[0] = false;
+  if size <= 0 || size > TRC_MAX_BYTES { return false; }
+  total_chunks := trc_chunk_count(size, TRC_CHUNK_BYTES);
+  if total_chunks <= 0 { return false; }
+
+  // 1. POST /api/v1/traces/uploads
+  init_b: [2048] u8; o: [1] Jo; jo_start(o[..], init_b[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "totalChunks"); jo_int(o[..], total_chunks);
+  jo_key(o[..], "totalBytes"); jo_int(o[..], size);
+  jo_key(o[..], "sha256"); jo_str(o[..], art_sha);
+  if source.count > 0 { jo_key(o[..], "source"); jo_str(o[..], source); }
+  if session_id.count > 0 { jo_key(o[..], "externalSessionId"); jo_str(o[..], session_id); }
+  if project.count > 0 { jo_key(o[..], "project"); jo_str(o[..], project); }
+  if title.count > 0 { jo_key(o[..], "title"); jo_str(o[..], title); }
+  if tags.count > 0 {
+    jo_key(o[..], "tags"); jo_arr(o[..]);
+    st := 0;
+    for i: 0..<tags.count + 1 {
+      if i == tags.count || tags[i] == ',' {
+        if i > st { jo_str(o[..], tags[st..<i]); }
+        st = i + 1;
+      }
+    }
+    jo_end(o[..]);
+  }
+  jo_end(o[..]);
+  if o[0].bad { return false; }
+
+  body_b: [32768] u8;
+  resp := trc_http_do(a, profile, origin, bearer, "POST", "/api/v1/traces/uploads", "application/json", "", cast(string) init_b[0..<o[0].n], body_b[..]);
+  resp_out[0] = resp;
+  body := cast(string) body_b[0..<resp.n];
+  if resp.err != HTTP_OK || (resp.status != 200 && resp.status != 201) {
+    w := trc_extract_error(body, err_out);
+    err_n[0] = w.count;
+    return false;
+  }
+  nodes: [128] JvNode; d: [1] Jv;
+  uid_b: [128] u8;
+  if !jv_parse(d[..], body, nodes[..]) || jv_kind(d[0], 0) != JV_OBJECT { return false; }
+  uid_n := jv_str(d[0], jv_get(d[0], 0, "uploadId"), uid_b[..]);
+  if uid_n <= 0 { return false; }
+  upload_id := cast(string) uid_b[0..<uid_n];
+
+  // 2. PUT /api/v1/traces/uploads/:uploadId/chunks/:index
+  chunk_buf: [TRC_CHUNK_BYTES] u8;
+  csha: [64] u8;
+  chdr: [96] u8;
+  cpath: [256] u8;
+  for ci: 0..<total_chunks {
+    off := ci * TRC_CHUNK_BYTES;
+    want := size - off;
+    if want > TRC_CHUNK_BYTES { want = TRC_CHUNK_BYTES; }
+    if !trc_read_exact(atif_path, off, want, chunk_buf[..]) { return false; }
+    if !trc_sha256_bytes(chunk_buf[0..<want], csha[..]) { return false; }
+    hk := tr_put(chdr[..], 0, "X-Chunk-Sha256: ");
+    hk = tr_put(chdr[..], hk, cast(string) csha[..]);
+    pk := tr_put(cpath[..], 0, "/api/v1/traces/uploads/");
+    pk = tr_put(cpath[..], pk, upload_id);
+    pk = tr_put(cpath[..], pk, "/chunks/");
+    pk = tr_put_int(cpath[..], pk, ci);
+    if hk <= 0 || pk <= 0 { return false; }
+    cresp := trc_http_do(a, profile, origin, bearer, "PUT", cast(string) cpath[0..<pk], "application/octet-stream", cast(string) chdr[0..<hk], cast(string) chunk_buf[0..<want], body_b[..]);
+    resp_out[0] = cresp;
+    cbody := cast(string) body_b[0..<cresp.n];
+    if cresp.err != HTTP_OK || cresp.status != 200 {
+      w := trc_extract_error(cbody, err_out);
+      err_n[0] = w.count;
+      return false;
+    }
+  }
+
+  // 3. POST /api/v1/traces/uploads/:uploadId/complete
+  fin_b: [256] u8; fo: [1] Jo; jo_start(fo[..], fin_b[..]);
+  jo_obj(fo[..]);
+  if steps_dig.count == 64 { jo_key(fo[..], "expectedStepsDigest"); jo_str(fo[..], steps_dig); }
+  jo_end(fo[..]);
+  pk := tr_put(cpath[..], 0, "/api/v1/traces/uploads/");
+  pk = tr_put(cpath[..], pk, upload_id);
+  pk = tr_put(cpath[..], pk, "/complete");
+  if pk <= 0 || fo[0].bad { return false; }
+  fresp := trc_http_do(a, profile, origin, bearer, "POST", cast(string) cpath[0..<pk], "application/json", "", cast(string) fin_b[0..<fo[0].n], body_b[..]);
+  resp_out[0] = fresp;
+  fbody := cast(string) body_b[0..<fresp.n];
+  if fresp.err != HTTP_OK || (fresp.status != 200 && fresp.status != 201) {
+    w := trc_extract_error(fbody, err_out);
+    err_n[0] = w.count;
+    return false;
+  }
+  return trc_parse_upload_receipt(fbody, tid_out, tid_n, created_out);
+}
+
+// ---- traces upload ----------------------------------------------------------
+
+traces_upload :: (a: [] Args, r: [] Rep, profile: string) -> int {
+  src_arg := args_value(a, "--source", "all");
+  only_src := -1;
+  if src_arg != "all" {
+    only_src = ing_source_by_name(src_arg);
+    if only_src < 0 {
+      return fail(r, EXIT_USAGE, "traces upload: --source must be all, antigravity, claude, codex, openagents or opencode");
+    }
+  }
+  file_arg := args_value(a, "--file", "");
+  id_filter := args_value(a, "--id", "");
+  proj_override := args_value(a, "--project", "");
+  title_override := args_value(a, "--title", "");
+  tag_arg := args_value(a, "--tag", "");
+  if tag_arg == "" { tag_arg = args_value(a, "--tags", ""); }
+  dry_run := args_has(a, "--dry-run");
+  redact := !args_has(a, "--no-redact");
+  force := args_has(a, "--force");
+
+  limit := 0;
+  if args_has(a, "--limit") {
+    limit = tr_uint(args_value(a, "--limit", ""));
+    if limit <= 0 { return fail(r, EXIT_USAGE, "traces upload: --limit N must be a positive integer"); }
+  }
+  since_cutoff := 0;
+  if args_has(a, "--since") {
+    days := tr_uint(args_value(a, "--since", ""));
+    if days <= 0 { return fail(r, EXIT_USAGE, "traces upload: --since DAYS must be a positive integer"); }
+    since_cutoff = cxcli_now_s() - days * 86400;
+  }
+
+  orig_b: [300] u8;
+  origin := acct_origin(a, profile, orig_b[..]);
+  if origin == "" { return fail(r, EXIT_USAGE, api_error_text(API_E_ORIGIN)); }
+
+  tok_b: [512] u8; tok_n: [1] int;
+  if !dry_run {
+    rc := trc_resolve_bearer(a, r, profile, origin, tok_b[..], tok_n[..]);
+    if rc != EXIT_OK { wipe(tok_b[..]); return rc; }
+  }
+  bearer := cast(string) tok_b[0..<tok_n[0]];
+
+  hb: [1024] u8; ulb: [1024] u8;
+  root := tr_home(hb[..]);
+  if root.count == 0 && file_arg == "" { wipe(tok_b[..]); return fail(r, EXIT_FAIL, "traces upload: HOME is not set"); }
+  ulpath := trc_upload_ledger_path(ulb[..]);
+  uledger: [1] TrcUploadLedger;
+  _ = trc_uledger_load(ulpath, uledger[..]);
+  if !dry_run && ulpath.count > 0 { _ := fs_mkdir_all(fs_dir(ulpath)); }
+
+  tb: [2048] u8;
+  tmp_dir := fs_temp("openagents-atif-upload", tb[..]);
+  if tmp_dir == "" { wipe(tok_b[..]); return fail(r, EXIT_FAIL, "traces upload: cannot create temporary folder"); }
+  tpb: [2100] u8;
+  tmp_atif := fs_join(tmp_dir, "trace.atif.jsonl", tpb[..]);
+
+  uploaded := 0;
+  uploaded_bytes := 0;
+  uploaded_steps := 0;
+  skipped := 0;
+  failed := 0;
+  red_secrets_total := 0;
+  red_paths_total := 0;
+  last_tid: [96] u8; last_tid_n := 0;
+  last_err: [512] u8; last_err_n := 0;
+  last_resp: [1] TrcHttpResp;
+  has_http_err := false;
+
+  names := SRC_NAMES;
+  cands: [TRC_MAX_CANDS] IngCandidate;
+
+  // Determine loop: single --file mode vs multi-source discovery
+  src_start := ifx file_arg.count > 0 then 0 else 0;
+  src_end := ifx file_arg.count > 0 then 1 else SRC_COUNT;
+
+  for sidx: src_start..<src_end {
+    if file_arg.count == 0 && only_src >= 0 && only_src != sidx { continue; }
+    nc: [1] int; tot: [1] int;
+    if file_arg.count > 0 {
+      if fs_kind(file_arg) != FS_FILE {
+        _ := fs_remove(tmp_dir); wipe(tok_b[..]);
+        return fail(r, EXIT_NOT_FOUND, "traces upload: --file not found");
+      }
+      c0: IngCandidate;
+      c0.path_n = ing_copy(c0.path[..], file_arg);
+      c0.source = ifx only_src >= 0 then only_src else ing_detect_source_from_path(file_arg);
+      id_b: [160] u8;
+      fid := ifx id_filter.count > 0 then id_filter else trc_resolve_file_id(file_arg, id_b[..]);
+      c0.id_n = ing_copy(c0.id[..], fid);
+      c0.project_n = ing_copy(c0.project[..], proj_override);
+      c0.size = fs_size(file_arg);
+      c0.mtime = fs_mtime_ns(file_arg) / 1000000000;
+      cands[0] = c0;
+      nc[0] = 1;
+      tot[0] = 1;
+    } else {
+      if sidx == SRC_CLAUDE { ing_discover_claude(root, cands[..], nc[..], tot[..]); }
+      else if sidx == SRC_CODEX { ing_discover_codex(root, cands[..], nc[..], tot[..]); }
+      else if sidx == SRC_OPENAGENTS { ing_discover_openagents(root, cands[..], nc[..], tot[..]); }
+      else if sidx == SRC_ANTIGRAVITY { ing_discover_antigravity(root, cands[..], nc[..], tot[..]); }
+      else if sidx == SRC_OPENCODE { ing_discover_opencode(root, cands[..], nc[..], tot[..]); }
+      if nc[0] > 1 { ing_sort_cands_newest(cands[..], nc[0]); }
+    }
+
+    for ci: 0..<nc[0] {
+      if limit > 0 && uploaded >= limit { break; }
+      c := cands[ci];
+      cpath := cast(string) c.path[0..<c.path_n];
+      cid := cast(string) c.id[0..<c.id_n];
+      cproj := cast(string) c.project[0..<c.project_n];
+      sname := ifx c.source >= 0 && c.source < SRC_COUNT then names[c.source] else "custom";
+
+      // Filters in discovery mode
+      if file_arg.count == 0 {
+        if since_cutoff > 0 && c.mtime < since_cutoff { continue; }
+        if id_filter.count > 0 && !trc_str_contains(cid, id_filter) { continue; }
+        if proj_override.count > 0 && !trc_str_contains(cproj, proj_override) { continue; }
+      }
+
+      // Compute source file SHA-256 for fast local dedup skip
+      src_sha_b: [64] u8;
+      src_sz := fs_size(cpath);
+      if src_sz <= 0 || !tr_file_sha256(cpath, src_sz, src_sha_b[..]) {
+        skipped += 1;
+        continue;
+      }
+      src_sha := cast(string) src_sha_b[..];
+
+      if !force && file_arg.count == 0 && redact && trc_uledger_has_src(uledger[..], origin, sname, cid, src_sz, src_sha) {
+        skipped += 1;
+        continue;
+      }
+
+      // Convert + redact (default ON) to temp .atif.jsonl
+      conv: [1] TrcConvResult;
+      if !trc_convert_to_file(c, tmp_atif, redact, conv[..]) || !conv[0].ok {
+        if file_arg.count > 0 {
+          _ := fs_remove(tmp_atif);
+          _ := fs_remove(tmp_dir);
+          wipe(tok_b[..]);
+          return fail(r, EXIT_FAIL, "traces upload: could not convert --file to ATIF-v1.8 (invalid format or 0 steps)");
+        }
+        skipped += 1;
+        continue;
+      }
+
+      art_sha := cast(string) conv[0].art_sha[..];
+      steps_dig := cast(string) conv[0].steps_dig[..];
+      eff_sid := ifx conv[0].sid_n > 0 then cast(string) conv[0].session_id[0..<conv[0].sid_n] else cid;
+      eff_proj := ifx proj_override.count > 0 then proj_override else cast(string) conv[0].project[0..<conv[0].proj_n];
+      red_secrets_total += conv[0].red_secrets;
+      red_paths_total += conv[0].red_paths;
+
+      if conv[0].bytes > TRC_MAX_BYTES {
+        _ := fs_remove(tmp_atif);
+        failed += 1;
+        n_e := tr_put(last_err[..], 0, "converted ATIF log exceeds 16 MiB server limit");
+        if n_e > 0 { last_err_n = n_e; }
+        continue;
+      }
+
+      if dry_run {
+        _ := fs_remove(tmp_atif);
+        uploaded += 1;
+        uploaded_bytes += conv[0].bytes;
+        uploaded_steps += conv[0].steps;
+        if !r[0].json && uploaded <= 50 {
+          print("would-upload % % (steps=% bytes=% redacted_secrets=% redacted_paths=%)\n",
+                sname, eff_sid, conv[0].steps, conv[0].bytes, conv[0].red_secrets, conv[0].red_paths);
+        }
+        continue;
+      }
+
+      // Check local artifact dedup & server /api/v1/traces/check (skip check on explicit --file --no-redact so fail-closed server gate is exercised)
+      if !force && !(file_arg.count > 0 && !redact) {
+        if trc_uledger_has_art(uledger[..], origin, art_sha) {
+          _ := fs_remove(tmp_atif);
+          skipped += 1;
+          continue;
+        }
+        exists: [1] bool; chk_resp: [1] TrcHttpResp; chk_err: [512] u8; chk_en: [1] int;
+        if !trc_server_check_digest(a, profile, origin, bearer, art_sha, exists[..], chk_resp[..], chk_err[..], chk_en[..]) {
+          _ := fs_remove(tmp_atif);
+          _ := fs_remove(tmp_dir);
+          wipe(tok_b[..]);
+          return trc_fail_http(r, origin, chk_resp[0], cast(string) chk_err[0..<chk_en[0]], "checking trace digests");
+        }
+        if exists[0] {
+          _ := fs_remove(tmp_atif);
+          if ulpath.count > 0 {
+            ll: [4096] u8;
+            ln := trc_uledger_format_line(origin, sname, eff_sid, src_sz, src_sha, art_sha, steps_dig, "existing", conv[0].steps, conv[0].bytes, cxcli_now_s(), ll[..]);
+            if ln > 0 { _ := fs_append_durable(ulpath, cast(string) ll[0..<ln]); }
+            _ = trc_uledger_put(uledger[..], origin, sname, eff_sid, src_sz, src_sha, art_sha);
+          }
+          skipped += 1;
+          continue;
+        }
+      }
+
+      // Upload single-shot (<= 512 KiB) or chunked (> 512 KiB)
+      tid_b: [96] u8; tid_n: [1] int; created: [1] bool;
+      up_resp: [1] TrcHttpResp; up_err: [512] u8; up_en: [1] int;
+      ok_up := false;
+      if conv[0].bytes <= TRC_SINGLE_MAX {
+        ok_up = trc_upload_single(a, profile, origin, bearer, tmp_atif, conv[0].bytes, sname, eff_sid, eff_proj, title_override, tag_arg, art_sha, steps_dig, tid_b[..], tid_n[..], created[..], up_resp[..], up_err[..], up_en[..]);
+      } else {
+        ok_up = trc_upload_chunked(a, profile, origin, bearer, tmp_atif, conv[0].bytes, sname, eff_sid, eff_proj, title_override, tag_arg, art_sha, steps_dig, tid_b[..], tid_n[..], created[..], up_resp[..], up_err[..], up_en[..]);
+      }
+      _ := fs_remove(tmp_atif);
+
+      if !ok_up {
+        failed += 1;
+        last_resp[0] = up_resp[0];
+        has_http_err = true;
+        if up_en[0] > 0 { last_err_n = ing_copy(last_err[..], cast(string) up_err[0..<up_en[0]]); }
+        // Auth failures or explicit --file uploads fail immediately with exact server status
+        if file_arg.count > 0 || up_resp[0].status == 401 || up_resp[0].status == 403 {
+          _ := fs_remove(tmp_dir);
+          wipe(tok_b[..]);
+          return trc_fail_http(r, origin, up_resp[0], cast(string) up_err[0..<up_en[0]], "uploading ATIF trace");
+        }
+        if !r[0].json {
+          tool_err("traces upload: failed "); tool_err(sname); tool_err(" "); tool_err(eff_sid);
+          if up_en[0] > 0 { tool_err(": "); tool_errln(cast(string) up_err[0..<up_en[0]]); }
+          else { tool_errln(""); }
+        }
+        continue;
+      }
+
+      tid_s := cast(string) tid_b[0..<tid_n[0]];
+      last_tid_n = ing_copy(last_tid[..], tid_s);
+      if ulpath.count > 0 {
+        ll: [4096] u8;
+        ln := trc_uledger_format_line(origin, sname, eff_sid, src_sz, src_sha, art_sha, steps_dig, tid_s, conv[0].steps, conv[0].bytes, cxcli_now_s(), ll[..]);
+        if ln > 0 { _ := fs_append_durable(ulpath, cast(string) ll[0..<ln]); }
+        _ = trc_uledger_put(uledger[..], origin, sname, eff_sid, src_sz, src_sha, art_sha);
+      }
+
+      if created[0] {
+        uploaded += 1;
+        uploaded_bytes += conv[0].bytes;
+        uploaded_steps += conv[0].steps;
+        if !r[0].json && uploaded <= 50 {
+          mode_s := ifx conv[0].bytes > TRC_SINGLE_MAX then "chunked" else "single";
+          print("uploaded % % -> % (steps=% bytes=% %)\n", sname, eff_sid, tid_s, conv[0].steps, conv[0].bytes, mode_s);
+        }
+      } else {
+        skipped += 1;
+      }
+    }
+    if limit > 0 && uploaded >= limit { break; }
+  }
+
+  _ := fs_remove(tmp_atif);
+  _ := fs_remove(tmp_dir);
+  wipe(tok_b[..]);
+
+  if r[0].json {
+    rep_str(r, "origin", origin);
+    rep_str(r, "source", src_arg);
+    rep_bool(r, "dry_run", dry_run);
+    rep_bool(r, "redacted", redact);
+    rep_int(r, ifx dry_run then "would_upload" else "uploaded", uploaded);
+    rep_int(r, ifx dry_run then "would_upload_bytes" else "uploaded_bytes", uploaded_bytes);
+    rep_int(r, ifx dry_run then "would_upload_steps" else "uploaded_steps", uploaded_steps);
+    rep_int(r, "skipped", skipped);
+    rep_int(r, "failed", failed);
+    rep_int(r, "redacted_secrets", red_secrets_total);
+    rep_int(r, "redacted_paths", red_paths_total);
+    if last_tid_n > 0 { rep_str(r, "last_trace_id", cast(string) last_tid[0..<last_tid_n]); }
+    if last_err_n > 0 { rep_str(r, "last_error", cast(string) last_err[0..<last_err_n]); }
+    rep_str(r, "ledger", ulpath);
+    return rep_done(r, ifx failed > 0 && uploaded == 0 then EXIT_FAIL else EXIT_OK);
+  }
+
+  if dry_run {
+    if uploaded > 50 { print("... (% more)\n", uploaded - 50); }
+    print("dry-run: would upload % trace(s) (% steps, % bytes), skipped %, redacted_secrets=%, redacted_paths=%\n",
+          uploaded, uploaded_steps, uploaded_bytes, skipped, red_secrets_total, red_paths_total);
+    return EXIT_OK;
+  }
+
+  print("uploaded % trace(s) (% steps, % bytes), skipped %, failed %, redacted_secrets=%, redacted_paths=%\n",
+        uploaded, uploaded_steps, uploaded_bytes, skipped, failed, red_secrets_total, red_paths_total);
+  if last_tid_n > 0 { print("last_trace_id %\n", cast(string) last_tid[0..<last_tid_n]); }
+  if failed > 0 && uploaded == 0 {
+    if has_http_err { return trc_fail_http(r, origin, last_resp[0], cast(string) last_err[0..<last_err_n], "uploading ATIF traces"); }
+    return fail(r, EXIT_FAIL, ifx last_err_n > 0 then cast(string) last_err[0..<last_err_n] else "traces upload failed");
+  }
+  return ifx failed > 0 then EXIT_FAIL else EXIT_OK;
+}
+
+// ---- traces list / search / stats / show (account archive mining) -----------
+
+trc_print_json_raw :: (body: string) -> int {
+  print("%\n", body);
+  return EXIT_OK;
+}
+
+traces_list :: (a: [] Args, r: [] Rep, profile: string) -> int {
+  orig_b: [300] u8;
+  origin := acct_origin(a, profile, orig_b[..]);
+  if origin == "" { return fail(r, EXIT_USAGE, api_error_text(API_E_ORIGIN)); }
+  tok_b: [512] u8; tok_n: [1] int;
+  rc := trc_resolve_bearer(a, r, profile, origin, tok_b[..], tok_n[..]);
+  if rc != EXIT_OK { wipe(tok_b[..]); return rc; }
+
+  pb: [2048] u8; has_q := [1] bool.[false];
+  k := tr_put(pb[..], 0, "/api/v1/traces");
+  src := args_value(a, "--source", "");
+  if src != "" && src != "all" { k = trc_add_qp(pb[..], k, has_q[..], "source", src); }
+  k = trc_add_qp(pb[..], k, has_q[..], "project", args_value(a, "--project", ""));
+  k = trc_add_qp(pb[..], k, has_q[..], "model", args_value(a, "--model", ""));
+  k = trc_add_qp(pb[..], k, has_q[..], "tool", args_value(a, "--tool", ""));
+  k = trc_add_qp(pb[..], k, has_q[..], "tag", args_value(a, "--tag", ""));
+  if args_has(a, "--errors-only") { k = trc_add_qp(pb[..], k, has_q[..], "has_errors", "true"); }
+  k = trc_add_qp(pb[..], k, has_q[..], "limit", args_value(a, "--limit", ""));
+  if k <= 0 { wipe(tok_b[..]); return fail(r, EXIT_USAGE, "traces list: query too long"); }
+
+  body_b: [262144] u8;
+  resp := trc_http_do(a, profile, origin, cast(string) tok_b[0..<tok_n[0]], "GET", cast(string) pb[0..<k], "", "", "", body_b[..]);
+  wipe(tok_b[..]);
+  body := cast(string) body_b[0..<resp.n];
+  if resp.err != HTTP_OK || resp.status != 200 {
+    return trc_fail_http(r, origin, resp, body, "listing archived traces");
+  }
+  if r[0].json { return trc_print_json_raw(body); }
+
+  nodes: [8192] JvNode; d: [1] Jv;
+  if !jv_parse(d[..], body, nodes[..]) { return trc_print_json_raw(body); }
+  arr := jv_get(d[0], 0, "traces");
+  n := jv_len(d[0], arr);
+  idb: [96] u8; sb: [32] u8; mb: [96] u8; prb: [96] u8; tb: [160] u8;
+  for i: 0..<n {
+    item := jv_at(d[0], arr, i);
+    idn := jv_str(d[0], jv_get(d[0], item, "id"), idb[..]);
+    sn := jv_str(d[0], jv_get(d[0], item, "sourceHarness"), sb[..]);
+    marr := jv_get(d[0], item, "modelNames");
+    mn := ifx jv_kind(d[0], marr) == JV_ARRAY && jv_len(d[0], marr) > 0 then jv_str(d[0], jv_at(d[0], marr, 0), mb[..]) else 0;
+    pn := jv_str(d[0], jv_get(d[0], item, "project"), prb[..]);
+    tn := jv_str(d[0], jv_get(d[0], item, "title"), tb[..]);
+    sc := jv_int(d[0], jv_get(d[0], item, "stepCount"), 0);
+    fc := jv_int(d[0], jv_get(d[0], item, "failedToolCallCount"), 0);
+    print("%  %  % steps", ifx idn > 0 then cast(string) idb[0..<idn] else "-", ifx sn > 0 then cast(string) sb[0..<sn] else "-", sc);
+    if fc > 0 { print(" (% err)", fc); }
+    if mn > 0 { print("  %", cast(string) mb[0..<mn]); }
+    if pn > 0 { print("  [%]", cast(string) prb[0..<pn]); }
+    if tn > 0 { print("  %", cast(string) tb[0..<tn]); }
+    print("\n");
+  }
+  print("total % trace(s)\n", n);
+  return EXIT_OK;
+}
+
+traces_search :: (a: [] Args, r: [] Rep, profile: string) -> int {
+  q := positional(a, 2);
+  if q == "" { return fail(r, EXIT_USAGE, "traces search QUERY [--source ...] [--project ...] [--model ...] [--tool ...] [--tag ...] [--errors-only] [--limit N]"); }
+  orig_b: [300] u8;
+  origin := acct_origin(a, profile, orig_b[..]);
+  if origin == "" { return fail(r, EXIT_USAGE, api_error_text(API_E_ORIGIN)); }
+  tok_b: [512] u8; tok_n: [1] int;
+  rc := trc_resolve_bearer(a, r, profile, origin, tok_b[..], tok_n[..]);
+  if rc != EXIT_OK { wipe(tok_b[..]); return rc; }
+
+  pb: [2048] u8; has_q := [1] bool.[false];
+  k := tr_put(pb[..], 0, "/api/v1/traces/search");
+  k = trc_add_qp(pb[..], k, has_q[..], "q", q);
+  src := args_value(a, "--source", "");
+  if src != "" && src != "all" { k = trc_add_qp(pb[..], k, has_q[..], "source", src); }
+  k = trc_add_qp(pb[..], k, has_q[..], "project", args_value(a, "--project", ""));
+  k = trc_add_qp(pb[..], k, has_q[..], "model", args_value(a, "--model", ""));
+  k = trc_add_qp(pb[..], k, has_q[..], "tool", args_value(a, "--tool", ""));
+  k = trc_add_qp(pb[..], k, has_q[..], "tag", args_value(a, "--tag", ""));
+  if args_has(a, "--errors-only") { k = trc_add_qp(pb[..], k, has_q[..], "errors_only", "true"); }
+  k = trc_add_qp(pb[..], k, has_q[..], "limit", args_value(a, "--limit", ""));
+  if k <= 0 { wipe(tok_b[..]); return fail(r, EXIT_USAGE, "traces search: query too long"); }
+
+  body_b: [262144] u8;
+  resp := trc_http_do(a, profile, origin, cast(string) tok_b[0..<tok_n[0]], "GET", cast(string) pb[0..<k], "", "", "", body_b[..]);
+  wipe(tok_b[..]);
+  body := cast(string) body_b[0..<resp.n];
+  if resp.err != HTTP_OK || resp.status != 200 {
+    return trc_fail_http(r, origin, resp, body, "searching archived traces");
+  }
+  if r[0].json { return trc_print_json_raw(body); }
+
+  nodes: [8192] JvNode; d: [1] Jv;
+  if !jv_parse(d[..], body, nodes[..]) { return trc_print_json_raw(body); }
+  hits := jv_get(d[0], 0, "hits");
+  nh := jv_len(d[0], hits);
+  scanned := jv_int(d[0], jv_get(d[0], 0, "scanned"), 0);
+  idb: [96] u8; sb: [32] u8; tb: [160] u8; snb: [256] u8; msrcb: [24] u8;
+  for i: 0..<nh {
+    h := jv_at(d[0], hits, i);
+    tr := jv_get(d[0], h, "trace");
+    idn := jv_str(d[0], jv_get(d[0], tr, "id"), idb[..]);
+    sn := jv_str(d[0], jv_get(d[0], tr, "sourceHarness"), sb[..]);
+    tn := jv_str(d[0], jv_get(d[0], tr, "title"), tb[..]);
+    score := jv_int(d[0], jv_get(d[0], h, "score"), 0);
+    print("%  %  score=%  %\n",
+          ifx idn > 0 then cast(string) idb[0..<idn] else "-",
+          ifx sn > 0 then cast(string) sb[0..<sn] else "-",
+          score,
+          ifx tn > 0 then cast(string) tb[0..<tn] else "");
+    ms := jv_get(d[0], h, "matches");
+    nm := jv_len(d[0], ms);
+    for j: 0..<nm {
+      m := jv_at(d[0], ms, j);
+      sid := jv_int(d[0], jv_get(d[0], m, "stepId"), 0);
+      msn := jv_str(d[0], jv_get(d[0], m, "source"), msrcb[..]);
+      snn := jv_str(d[0], jv_get(d[0], m, "snippet"), snb[..]);
+      print("  step #% [%]: %\n", sid, ifx msn > 0 then cast(string) msrcb[0..<msn] else "?", ifx snn > 0 then cast(string) snb[0..<snn] else "");
+    }
+  }
+  print("% hit(s) across % scanned trace(s)\n", nh, scanned);
+  return EXIT_OK;
+}
+
+traces_stats :: (a: [] Args, r: [] Rep, profile: string) -> int {
+  orig_b: [300] u8;
+  origin := acct_origin(a, profile, orig_b[..]);
+  if origin == "" { return fail(r, EXIT_USAGE, api_error_text(API_E_ORIGIN)); }
+  tok_b: [512] u8; tok_n: [1] int;
+  rc := trc_resolve_bearer(a, r, profile, origin, tok_b[..], tok_n[..]);
+  if rc != EXIT_OK { wipe(tok_b[..]); return rc; }
+
+  pb: [1024] u8; has_q := [1] bool.[false];
+  k := tr_put(pb[..], 0, "/api/v1/traces/stats");
+  src := args_value(a, "--source", "");
+  if src != "" && src != "all" { k = trc_add_qp(pb[..], k, has_q[..], "source", src); }
+  k = trc_add_qp(pb[..], k, has_q[..], "project", args_value(a, "--project", ""));
+  if k <= 0 { wipe(tok_b[..]); return fail(r, EXIT_USAGE, "traces stats: query too long"); }
+
+  body_b: [65536] u8;
+  resp := trc_http_do(a, profile, origin, cast(string) tok_b[0..<tok_n[0]], "GET", cast(string) pb[0..<k], "", "", "", body_b[..]);
+  wipe(tok_b[..]);
+  body := cast(string) body_b[0..<resp.n];
+  if resp.err != HTTP_OK || resp.status != 200 {
+    return trc_fail_http(r, origin, resp, body, "fetching trace archive stats");
+  }
+  if r[0].json { return trc_print_json_raw(body); }
+
+  nodes: [4096] JvNode; d: [1] Jv;
+  if !jv_parse(d[..], body, nodes[..]) { return trc_print_json_raw(body); }
+  st := jv_get(d[0], 0, "stats");
+  print("traces %\n", jv_int(d[0], jv_get(d[0], st, "totalTraces"), 0));
+  print("steps %\n", jv_int(d[0], jv_get(d[0], st, "totalSteps"), 0));
+  print("bytes %\n", jv_int(d[0], jv_get(d[0], st, "totalBytes"), 0));
+  print("failed_tool_calls %\n", jv_int(d[0], jv_get(d[0], st, "totalFailedToolCalls"), 0));
+  bs := jv_get(d[0], st, "bySource");
+  if jv_kind(d[0], bs) == JV_ARRAY {
+    nb := jv_len(d[0], bs);
+    knb: [64] u8;
+    for i: 0..<nb {
+      e := jv_at(d[0], bs, i);
+      kn := jv_str(d[0], jv_get(d[0], e, "name"), knb[..]);
+      cnt := jv_int(d[0], jv_get(d[0], e, "count"), 0);
+      if kn > 0 { print("  source %: % traces\n", cast(string) knb[0..<kn], cnt); }
+    }
+  }
+  tm := jv_get(d[0], st, "topModels");
+  if jv_kind(d[0], tm) == JV_ARRAY {
+    nm := jv_len(d[0], tm);
+    knb: [96] u8;
+    for i: 0..<nm {
+      e := jv_at(d[0], tm, i);
+      kn := jv_str(d[0], jv_get(d[0], e, "name"), knb[..]);
+      cnt := jv_int(d[0], jv_get(d[0], e, "count"), 0);
+      if kn > 0 { print("  model %: % traces\n", cast(string) knb[0..<kn], cnt); }
+    }
+  }
+  return EXIT_OK;
+}
+
+traces_show :: (a: [] Args, r: [] Rep, profile: string) -> int {
+  id := positional(a, 2);
+  if id == "" { return fail(r, EXIT_USAGE, "traces show TRACE_ID [--steps] [--offset N] [--limit N] [--errors-only] [--tool NAME]"); }
+  orig_b: [300] u8;
+  origin := acct_origin(a, profile, orig_b[..]);
+  if origin == "" { return fail(r, EXIT_USAGE, api_error_text(API_E_ORIGIN)); }
+  tok_b: [512] u8; tok_n: [1] int;
+  rc := trc_resolve_bearer(a, r, profile, origin, tok_b[..], tok_n[..]);
+  if rc != EXIT_OK { wipe(tok_b[..]); return rc; }
+
+  want_steps := args_has(a, "--steps") || args_has(a, "--offset") || args_has(a, "--errors-only") || args_has(a, "--tool");
+  pb: [2048] u8; has_q := [1] bool.[false];
+  k := tr_put(pb[..], 0, "/api/v1/traces/");
+  k = trc_url_enc(pb[..], k, id);
+  if want_steps {
+    k = tr_put(pb[..], k, "/steps");
+    k = trc_add_qp(pb[..], k, has_q[..], "offset", args_value(a, "--offset", ""));
+    k = trc_add_qp(pb[..], k, has_q[..], "limit", args_value(a, "--limit", ""));
+    k = trc_add_qp(pb[..], k, has_q[..], "tool", args_value(a, "--tool", ""));
+    if args_has(a, "--errors-only") { k = trc_add_qp(pb[..], k, has_q[..], "errors_only", "true"); }
+  }
+  if k <= 0 { wipe(tok_b[..]); return fail(r, EXIT_USAGE, "traces show: path too long"); }
+
+  body_b: [262144] u8;
+  resp := trc_http_do(a, profile, origin, cast(string) tok_b[0..<tok_n[0]], "GET", cast(string) pb[0..<k], "", "", "", body_b[..]);
+  wipe(tok_b[..]);
+  body := cast(string) body_b[0..<resp.n];
+  if resp.err != HTTP_OK || resp.status != 200 {
+    return trc_fail_http(r, origin, resp, body, "fetching archived trace");
+  }
+  if r[0].json { return trc_print_json_raw(body); }
+
+  nodes: [8192] JvNode; d: [1] Jv;
+  if !jv_parse(d[..], body, nodes[..]) { return trc_print_json_raw(body); }
+  if want_steps {
+    tot := jv_int(d[0], jv_get(d[0], 0, "totalSteps"), 0);
+    steps := jv_get(d[0], 0, "steps");
+    ns := jv_len(d[0], steps);
+    srcb: [24] u8; msgb: [256] u8;
+    print("trace % (% steps total, showing %)\n", id, tot, ns);
+    for i: 0..<ns {
+      st := jv_at(d[0], steps, i);
+      sid := jv_int(d[0], jv_get(d[0], st, "stepId"), 0);
+      sn := jv_str(d[0], jv_get(d[0], st, "source"), srcb[..]);
+      mn := jv_str(d[0], jv_get(d[0], st, "messagePreview"), msgb[..]);
+      has_err := jv_bool(d[0], jv_get(d[0], st, "hasError"));
+      print("#% [%]", sid, ifx sn > 0 then cast(string) srcb[0..<sn] else "?");
+      if has_err { print(" [ERR]"); }
+      if mn > 0 { print(" %", cast(string) msgb[0..<mn]); }
+      print("\n");
+    }
+    return EXIT_OK;
+  }
+
+  tr := jv_get(d[0], 0, "trace");
+  sb: [32] u8; mb: [96] u8; prb: [96] u8; tb: [160] u8; shb: [64] u8; sdb: [64] u8;
+  sn := jv_str(d[0], jv_get(d[0], tr, "sourceHarness"), sb[..]);
+  marr := jv_get(d[0], tr, "modelNames");
+  mn := ifx jv_kind(d[0], marr) == JV_ARRAY && jv_len(d[0], marr) > 0 then jv_str(d[0], jv_at(d[0], marr, 0), mb[..]) else 0;
+  pn := jv_str(d[0], jv_get(d[0], tr, "project"), prb[..]);
+  tn := jv_str(d[0], jv_get(d[0], tr, "title"), tb[..]);
+  shn := jv_str(d[0], jv_get(d[0], tr, "artifactSha256"), shb[..]);
+  sdn := jv_str(d[0], jv_get(d[0], tr, "stepsDigest"), sdb[..]);
+  print("id %\n", id);
+  if sn > 0 { print("source %\n", cast(string) sb[0..<sn]); }
+  if tn > 0 { print("title %\n", cast(string) tb[0..<tn]); }
+  if pn > 0 { print("project %\n", cast(string) prb[0..<pn]); }
+  if mn > 0 { print("model %\n", cast(string) mb[0..<mn]); }
+  print("steps %\n", jv_int(d[0], jv_get(d[0], tr, "stepCount"), 0));
+  print("bytes %\n", jv_int(d[0], jv_get(d[0], tr, "byteLength"), 0));
+  print("failed_tool_calls %\n", jv_int(d[0], jv_get(d[0], tr, "failedToolCallCount"), 0));
+  if shn > 0 { print("artifact_sha256 %\n", cast(string) shb[0..<shn]); }
+  if sdn > 0 { print("steps_digest %\n", cast(string) sdb[0..<sdn]); }
+  return EXIT_OK;
+}
+
+// ---- #test checks -----------------------------------------------------------
+
+#test "traces-cloud: URL percent encoding, query builder, chunk math, and file session ids" {
+  buf: [512] u8;
+  n := trc_url_enc(buf[..], 0, "hello world/a+b?c=1");
+  #assert n > 0 && cast(string) buf[0..<n] == "hello%20world%2Fa%2Bb%3Fc%3D1";
+
+  qbuf: [512] u8; hq := [1] bool.[false];
+  k := tr_put(qbuf[..], 0, "/api/v1/traces/search");
+  k = trc_add_qp(qbuf[..], k, hq[..], "q", "Metal timeout");
+  k = trc_add_qp(qbuf[..], k, hq[..], "project", "");
+  k = trc_add_qp(qbuf[..], k, hq[..], "source", "antigravity");
+  #assert k > 0 && cast(string) qbuf[0..<k] == "/api/v1/traces/search?q=Metal%20timeout&source=antigravity";
+
+  #assert trc_chunk_count(0, 524288) == 0;
+  #assert trc_chunk_count(1, 524288) == 1;
+  #assert trc_chunk_count(524288, 524288) == 1;
+  #assert trc_chunk_count(524289, 524288) == 2;
+  #assert trc_chunk_count(16777216, 524288) == 32;
+
+  ib: [160] u8;
+  #assert trc_resolve_file_id("/Users/u/.gemini/antigravity/brain/9b04f9e3-uuid/.system_generated/logs/transcript.jsonl", ib[..]) == "9b04f9e3-uuid";
+  #assert trc_resolve_file_id("/tmp/sample.atif.jsonl", ib[..]) == "sample";
+  #assert trc_resolve_file_id("/tmp/rollout-abc.jsonl", ib[..]) == "rollout-abc";
+}
+
+#test "traces-cloud: upload ledger format, parse, and origin-scoped deduplication" {
+  s1 := "1111111111111111111111111111111111111111111111111111111111111111";
+  a1 := "2222222222222222222222222222222222222222222222222222222222222222";
+  d1 := "3333333333333333333333333333333333333333333333333333333333333333";
+  line_b: [1024] u8;
+  n := trc_uledger_format_line("https://openagents.com", "antigravity", "uuid-1", 4096, s1, a1, d1, "trc_abc", 12, 3000, 1795200000, line_b[..]);
+  #assert n > 0;
+  l: [1] TrcUploadLedger;
+  #assert trc_uledger_feed_line(l[..], cast(string) line_b[0..<n]);
+  #assert l[0].n == 1;
+  #assert trc_uledger_has_src(l[..], "https://openagents.com", "antigravity", "uuid-1", 4096, s1);
+  #assert trc_uledger_has_art(l[..], "https://openagents.com", a1);
+  // Different origin is isolated
+  #assert !trc_uledger_has_src(l[..], "http://127.0.0.1:8787", "antigravity", "uuid-1", 4096, s1);
+  #assert !trc_uledger_has_art(l[..], "http://127.0.0.1:8787", a1);
+}

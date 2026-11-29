@@ -1,14 +1,11 @@
-// The traces domain: encrypted GCS backup & sync of local agent histories
-// (Claude Code, Codex, OpenAgents Desktop, Antigravity, OpenCode) built on
-// coax/lib/agent/observe/transcripts.coax and apps/openagents-cli/vault.coax.
-//
-//   traces inventory [--source all|claude|codex|openagents|antigravity|opencode]
-//   traces backup [--source ...] [--dry-run] [--limit N]
-//   traces status
-//   traces restore ID [--out PATH] [--force]
-//
-// Nothing but NIP-44 v2 ciphertext leaves this computer.
+// The traces domain:
+//  1) OpenAgents Account Historical ATIF-v1.8 Trace Archive & data mining (#14184):
+//       traces upload [--source all|antigravity|claude|codex|openagents|opencode] [--file PATH] [--id ID] [--project NAME] [--title TITLE] [--tag TAG] [--limit N] [--since DAYS] [--dry-run] [--no-redact]
+//       traces list | search QUERY | stats | show TRACE_ID [--steps]
+//  2) Encrypted GCS backup & sync of raw local agent histories (vault):
+//       traces inventory | backup | status | restore
 #load "../../coax/lib/agent/observe/transcripts.coax";
+#load "traces-cloud.coax";
 
 TR_CLAUDE_WARN_DAYS :: 25;
 TR_CLAUDE_WARN_S :: 2160000;   // 25 * 86400 seconds (5 days before Claude's 30-day cutoff)
@@ -18,20 +15,30 @@ TR_BATCH_MAX :: 16;
 TR_BATCH_BYTES :: 16777216;   // 16 MiB staging cap per gcloud storage cp batch
 
 traces_usage :: () {
-  print("%\n", "Traces (encrypted backup & sync of local agent histories to GCS via vault):");
+  print("%\n", "Traces (historical ATIF-v1.8 account archive + encrypted GCS backup):");
+  print("%\n", "  traces upload [--source all|antigravity|claude|codex|openagents|opencode] [--file PATH] [--id ID] [--project P] [--title T] [--tag TAG] [--limit N] [--since DAYS] [--dry-run] [--no-redact]");
+  print("%\n", "  traces list [--source ...] [--project P] [--model M] [--tool T] [--tag TAG] [--errors-only] [--limit N]");
+  print("%\n", "  traces search QUERY [--source ...] [--project P] [--model M] [--tool T] [--tag TAG] [--errors-only] [--limit N]");
+  print("%\n", "  traces stats [--source ...] [--project P]               aggregate harness/model/tool counts across archived chats");
+  print("%\n", "  traces show TRACE_ID [--steps] [--offset N] [--limit N] [--errors-only] [--tool T]");
   print("%\n", "  traces inventory [--source all|claude|codex|openagents|antigravity|opencode]  local session counts and bytes");
-  print("%\n", "  traces backup [--source ...] [--dry-run] [--limit N]  incrementally encrypt (NIP-44) and upload to GCS");
-  print("%\n", "  traces status                              local vs backed-up counts, last sync, Claude 30-day cutoff warning");
-  print("%\n", "  traces restore ID [--out PATH] [--force]   download, verify MAC + SHA-256, decrypt to mode 0600");
+  print("%\n", "  traces backup [--source ...] [--dry-run] [--limit N]    incrementally encrypt (NIP-44) and upload raw logs to GCS");
+  print("%\n", "  traces status                                           local vs backed-up counts, last sync, Claude 30-day cutoff warning");
+  print("%\n", "  traces restore ID [--out PATH] [--force]                download, verify MAC + SHA-256, decrypt to mode 0600");
   print("%\n", "");
 }
 
 traces_main :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
+  if verb == "upload" { return traces_upload(a, r, profile); }
+  if verb == "list" { return traces_list(a, r, profile); }
+  if verb == "search" { return traces_search(a, r, profile); }
+  if verb == "stats" { return traces_stats(a, r, profile); }
+  if verb == "show" { return traces_show(a, r, profile); }
   if verb == "inventory" { return traces_inventory(a, r); }
   if verb == "status" { return traces_status(a, r); }
   if verb == "backup" { return traces_backup(a, r, profile); }
   if verb == "restore" { return traces_restore(a, r, profile); }
-  return fail(r, EXIT_USAGE, "traces: inventory, backup, status or restore (openagents help)");
+  return fail(r, EXIT_USAGE, "traces: upload, list, search, stats, show, inventory, backup, status or restore (openagents help)");
 }
 
 // ---- pure rules & ledger helpers --------------------------------------------
@@ -159,6 +166,9 @@ tr_session_id :: (kind: int, sub: bool, sub_phase: int, project: string, parent:
     n = tr_put(out, n, base);
   } else if kind == OB_AGY {
     if sub_phase == 0 { n = tr_put(out, n, "cli/"); }
+    else if sub_phase == 2 { n = tr_put(out, n, "acp/"); }
+    else if sub_phase == 3 { n = tr_put(out, n, "managed-acp/"); }
+    else if sub_phase == 4 { n = tr_put(out, n, "managed/"); }
     if parent.count > 0 { n = tr_put(out, n, parent); } else { n = tr_put(out, n, base); }
   } else if kind == OB_OPENCODE {
     if sub_phase == 1 { n = tr_put(out, n, "session_diff/"); }
@@ -600,6 +610,7 @@ traces_status :: (a: [] Args, r: [] Rep) -> int {
     rep_int(r, "last_sync", ledger[0].last_sync);
     rep_int(r, "claude_at_risk_25d", claude_at_risk);
     rep_int(r, "claude_at_risk_unbacked", claude_at_risk_unbacked);
+    rep_bool(r, "ledger_full", ledger[0].full);
     rep_str(r, "ledger", lpath);
     return rep_done(r, EXIT_OK);
   }
@@ -612,6 +623,9 @@ traces_status :: (a: [] Args, r: [] Rep) -> int {
   if ledger[0].last_sync > 0 { print("last_sync %\n", ledger[0].last_sync); }
   else { print("last_sync never\n"); }
   print("ledger %\n", lpath);
+  if ledger[0].full {
+    print("WARNING: backup ledger reached capacity (% entries); older sessions may not be deduplicated.\n", TR_LEDGER_MAX);
+  }
   if claude_at_risk > 0 {
     print("WARNING: % Claude Code session(s) are >= 25 days old (% unbacked) — approaching Claude's 30-day auto-deletion cutoff! Run `openagents traces backup --source claude`.\n", claude_at_risk, claude_at_risk_unbacked);
   }
@@ -687,6 +701,9 @@ traces_backup :: (a: [] Args, r: [] Rep, profile: string) -> int {
 
   ledger: [1] TrLedger;
   _ = tr_ledger_load(lpath, ledger[..]);
+  if ledger[0].full && !r[0].json {
+    tool_errln("traces backup: WARNING: backup ledger reached capacity; older sessions may be re-uploaded");
+  }
 
   w: [1] ObWalk;
   tr_walk_init(w[..], root, mask);
@@ -752,6 +769,9 @@ traces_backup :: (a: [] Args, r: [] Rep, profile: string) -> int {
     batch[batch_n].kind = k;
     batch[batch_n].sid_n = tr_put(batch[batch_n].sid[..], 0, sid);
     batch[batch_n].path_n = tr_put(batch[batch_n].path[..], 0, p);
+    if batch[batch_n].sid_n <= 0 || batch[batch_n].path_n <= 0 {
+      vt_clear(dir); dir = ""; code = fail(r, EXIT_FAIL, "traces backup: session_id or path exceeds ledger buffer"); break;
+    }
     batch[batch_n].bytes = sz;
     for j: 0..<64 { batch[batch_n].sha[j] = sha_hex[j]; }
     for j: 0..<32 { batch[batch_n].vid[j] = vid[j]; last_vid[j] = vid[j]; }
@@ -861,6 +881,9 @@ traces_restore :: (a: [] Args, r: [] Rep, profile: string) -> int {
   #assert tr_session_id(OB_CODER, false, 0, "coder", "", "/h/.openagents/coder/sessions/worker-1.ajr", b[..]) == "worker-1.ajr";
   #assert tr_session_id(OB_AGY, false, 0, "antigravity", "uuid-1", "/h/.gemini/antigravity-cli/brain/uuid-1/.system_generated/logs/transcript.jsonl", b[..]) == "cli/uuid-1";
   #assert tr_session_id(OB_AGY, false, 1, "antigravity", "uuid-1", "/h/.gemini/antigravity/brain/uuid-1/.system_generated/logs/transcript.jsonl", b[..]) == "uuid-1";
+  #assert tr_session_id(OB_AGY, false, 2, "antigravity", "uuid-1", "/h/.gemini/antigravity-acp/brain/uuid-1/.system_generated/logs/transcript.jsonl", b[..]) == "acp/uuid-1";
+  #assert tr_session_id(OB_AGY, false, 3, "antigravity", "uuid-1", "/h/.openagents/runtimes/agy/profile/antigravity-acp/brain/uuid-1/.system_generated/logs/transcript.jsonl", b[..]) == "managed-acp/uuid-1";
+  #assert tr_session_id(OB_AGY, false, 4, "antigravity", "uuid-1", "/h/.openagents/runtimes/agy/profile/antigravity/brain/uuid-1/.system_generated/logs/transcript.jsonl", b[..]) == "managed/uuid-1";
   #assert tr_session_id(OB_OPENCODE, false, 0, "opencode", "opencode.db", "/h/.local/share/opencode/opencode.db", b[..]) == "opencode.db";
   #assert tr_session_id(OB_OPENCODE, false, 1, "opencode", "ses_1.json", "/h/.local/share/opencode/storage/session_diff/ses_1.json", b[..]) == "session_diff/ses_1.json";
 

@@ -345,10 +345,41 @@ openagents vault rm ID --yes
 
 ## Traces
 
+### Historical ATIF-v1.8 account archive & data mining (`#14184`)
+
+Convert and upload historical chats from Antigravity (all 5 brain roots), Claude
+Code, Codex, OpenAgents Desktop (`.ajr` & `.json`), OpenCode, or pre-existing
+`.atif.jsonl` logs to your OpenAgents account (`https://openagents.com/api/v1/traces*`),
+strictly separated from active chat threads so agents can mine them via CLI,
+REST, or MCP (`2026-07-28`):
+
+```sh
+openagents traces upload [--source all|antigravity|claude|codex|openagents|opencode] [--file PATH] [--id SESSION_ID] [--project NAME] [--title TITLE] [--tag TAG] [--limit N] [--since DAYS] [--dry-run] [--no-redact] [--token TOKEN]
+openagents traces list [--source ...] [--project NAME] [--model MODEL] [--tool TOOL] [--tag TAG] [--errors-only] [--limit N]
+openagents traces search QUERY [--source ...] [--project NAME] [--model MODEL] [--tool TOOL] [--tag TAG] [--errors-only] [--limit N]
+openagents traces stats [--source ...] [--project NAME]
+openagents traces show TRACE_ID [--steps] [--offset N] [--limit N] [--errors-only] [--tool TOOL]
+```
+
+- **Redaction ON by default:** Every converted ATIF-v1.8 log passes through the
+  `#authority` redactor (`coax/lib/agent/redact-trajectory.coax`), scrubbing API
+  tokens, JWTs, PEM blocks, `.env` secrets, BIP-39 mnemonics, and `/Users/<user>/`
+  home paths before upload. `openagents.com` also enforces a fail-closed
+  server-side secret tripwire (`422 secret_detected`), even if `--no-redact` is
+  passed.
+- **Idempotent & chunked:** Local uploads are tracked in
+  `~/.openagents/traces/upload-ledger.jsonl` (`OPENAGENTS_TRACES_UPLOAD_LEDGER`
+  overrides) and pre-checked against `POST /api/v1/traces/check`. Logs `<= 512 KiB`
+  upload single-shot; logs `> 512 KiB` (up to `16 MiB`) automatically stream via
+  SHA-256-verified 512 KiB chunks.
+- **Auth:** Uses `--token` / `OPENAGENTS_API_TOKEN`, an active WorkOS login
+  (`openagents login --workos`), or your NIP-98 profile key.
+
+### Encrypted raw GCS backup (vault)
+
 Encrypted backup and incremental sync of local agent histories across Claude
 Code (`~/.claude/projects/`), Codex (`~/.codex/sessions/`), OpenAgents Desktop
-(`~/.openagents/coder/sessions/`), Antigravity (`~/.gemini/antigravity/brain/`
-and `~/.gemini/antigravity-cli/brain/`), and OpenCode
+(`~/.openagents/coder/sessions/`), Antigravity (all 5 brain roots), and OpenCode
 (`~/.local/share/opencode/`). Reuses `vault.coax` (NIP-44 v2 local encryption
 to your Nostr key, ciphertext-only upload to GCS) and
 `coax/lib/agent/observe/transcripts.coax`.
