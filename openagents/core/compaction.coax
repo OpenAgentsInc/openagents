@@ -18,6 +18,7 @@ FLAWED_POST_COMPACT_FILE_TOK_CAP :: 5000;
 FLAWED_POST_COMPACT_TOTAL_TOK_BUDGET :: 50000;
 FLAWED_POST_COMPACT_SKILL_TOK_CAP :: 5000;
 FLAWED_POST_COMPACT_SKILLS_BUDGET :: 25000;
+FLAWED_RESTORE_MAX_CANDS :: 64;
 
 // Query source categories for recursion & isolation guards.
 FLAWED_QSRC_MAIN_OR_SDK :: 1;
@@ -53,6 +54,15 @@ FlawedPostCompactCleanupPlan :: struct {
 FlawedRestoreFileCand :: struct {
   tokens: int;
   excluded: bool; // plan/memory path or already-preserved non-stub Read
+}
+
+FlawedWorkingSetCand :: struct {
+  tokens: int;       // estimated tokens on disk (> 0 to be eligible)
+  dirty_git: bool;   // currently modified/untracked in `git status --porcelain`
+  edited: bool;      // edited/written in this session (`trace_files`)
+  edit_count: int;   // number of edits/writes to this path in this session
+  recency_seq: int;  // monotonic sequence number (higher = more recent)
+  excluded: bool;    // deleted / binary / oversized / plan / memory / already-preserved
 }
 
 // Effective context window reserves min(model_max_out, 20_000) for summary output (autoCompact.ts:28-49).
@@ -231,6 +241,95 @@ flawed_count_post_compact_items :: (
   return restored;
 }
 
+// Priority score for selective post-compact working-set restoration:
+// dirty git paths (+100000) > session-edited files (+50000) > edit count (+100*min(edit_count,100)) > recency (+min(seq,9999)).
+flawed_restore_cand_score :: (c: FlawedWorkingSetCand) -> int #effects(traps) {
+  score := 0;
+  if c.dirty_git { score += 100000; }
+  if c.edited { score += 50000; }
+  ec := c.edit_count;
+  if ec < 0 { ec = 0; } // mutant: equivalent // when ec == 0 assigning 0 is a no-op
+  if ec > 100 { ec = 100; } // mutant: equivalent // when ec == 100 assigning 100 is a no-op
+  score += ec * 100;
+  rs := c.recency_seq;
+  if rs < 0 { rs = 0; } // mutant: equivalent // when rs == 0 assigning 0 is a no-op
+  if rs > 9999 { rs = 9999; } // mutant: equivalent // when rs == 9999 assigning 9999 is a no-op
+  score += rs;
+  return score;
+}
+
+// Window-scaled post-compact token budget: full 50k files / 25k skills on cloud windows (>= 200k),
+// proportionally scaled (ctx_win / 4 files, ctx_win / 8 skills) on constrained/local windows.
+flawed_restore_budget_for_window :: (ctx_win: int, is_skills: bool) -> int #effects(traps) {
+  full := ifx is_skills then FLAWED_POST_COMPACT_SKILLS_BUDGET else FLAWED_POST_COMPACT_TOTAL_TOK_BUDGET;
+  if ctx_win <= 0 { return full; }
+  div := ifx is_skills then 8 else 4;
+  scaled := ctx_win / div;
+  if scaled < full { return scaled; } // mutant: equivalent // when equal both return full
+  return full;
+}
+
+// Effective per-item token cap so constrained windows still restore up to max_items working-set files.
+flawed_restore_item_cap :: (total_budget: int, max_items: int, base_cap: int) -> int #effects(traps) {
+  if total_budget <= 0 || max_items <= 0 { return 0; }
+  if base_cap < 0 { return 0; } // mutant: equivalent // when base_cap == 0 both return 0
+  share := total_budget / max_items;
+  if share < 1 { share = 1; } // mutant: equivalent // when share == 1 assigning 1 is a no-op
+  if share < base_cap { return share; } // mutant: equivalent // when equal both return base_cap
+  return base_cap;
+}
+
+// Deterministic selective post-compact working-set restoration planner (#14176):
+// Ranks eligible candidates by flawed_restore_cand_score (ties broken stably by lower index),
+// caps oversized items gracefully to per_item_cap, and selects up to max_items within total_budget.
+flawed_plan_post_compact_restore :: (
+  cands: [] const FlawedWorkingSetCand,
+  count: int,
+  max_items: int,
+  per_item_cap: int,
+  total_budget: int,
+  out_indices: [] int,
+  out_alloc_tokens: [] int
+) -> int #effects(reads, writes, traps) {
+  if per_item_cap <= 0 { return 0; }
+  if count < 0 { return 0; } // mutant: equivalent // when count == 0 loop runs 0 times and returns 0
+  n := count;
+  if n > cands.count { n = cands.count; } // mutant: equivalent // when equal assigning is a no-op
+  if n > FLAWED_RESTORE_MAX_CANDS { n = FLAWED_RESTORE_MAX_CANDS; } // mutant: equivalent // when equal assigning is a no-op
+  cap_out := max_items;
+  if cap_out > out_indices.count { cap_out = out_indices.count; } // mutant: equivalent // when equal assigning is a no-op
+  if cap_out > out_alloc_tokens.count { cap_out = out_alloc_tokens.count; } // mutant: equivalent // when equal assigning is a no-op
+
+  picked: [FLAWED_RESTORE_MAX_CANDS] bool;
+  selected := 0;
+  budget_used := 0;
+
+  while selected < cap_out {
+    best := -1;
+    best_score := -1;
+    for i: 0..<n {
+      if picked[i] { continue; }
+      c := cands[i];
+      if c.excluded || c.tokens <= 0 { continue; }
+      sc := flawed_restore_cand_score(c);
+      if sc > best_score {
+        best_score = sc;
+        best = i;
+      }
+    }
+    if best < 0 { break; }
+    picked[best] = true;
+    alloc := cands[best].tokens;
+    if alloc > per_item_cap { alloc = per_item_cap; } // mutant: equivalent // when equal assigning is a no-op
+    if budget_used + alloc > total_budget { continue; }
+    out_indices[selected] = best;
+    out_alloc_tokens[selected] = alloc;
+    budget_used += alloc;
+    selected += 1;
+  }
+  return selected;
+}
+
 // Centralized subagent-isolated post-compact cleanup plan (postCompactCleanup.ts:31-77):
 // Only main thread (REPL/SDK) resets context collapse, getUserContext, and memory files!
 flawed_post_compact_cleanup_plan :: (qsrc: u8) -> FlawedPostCompactCleanupPlan #effects(traps) {
@@ -366,4 +465,95 @@ flawed_subtract_task_budget :: (has_prev: bool, prev_remaining: int, total_budge
   #assert flawed_subtract_task_budget(false, 0, 100000, 35000) == 65000;
   #assert flawed_subtract_task_budget(true, 65000, 100000, 20000) == 45000;
   #assert flawed_subtract_task_budget(true, 45000, 100000, 50000) == 0;
+}
+
+#test "compaction: selective working-set restoration ranking, window budgets, item caps, and planning (#14176)" {
+  // 1. Score ranking: dirty_git (+100000) > edited (+50000) > edit_count*100 (clamped [0,100]) > recency (clamped [0,9999])
+  #assert flawed_restore_cand_score(FlawedWorkingSetCand.{}) == 0;
+  #assert flawed_restore_cand_score(FlawedWorkingSetCand.{dirty_git = true}) == 100000;
+  #assert flawed_restore_cand_score(FlawedWorkingSetCand.{edited = true}) == 50000;
+  #assert flawed_restore_cand_score(FlawedWorkingSetCand.{dirty_git = true, edited = true, edit_count = 1, recency_seq = 1}) == 150101;
+  #assert flawed_restore_cand_score(FlawedWorkingSetCand.{edit_count = -5, recency_seq = -3}) == 0;
+  #assert flawed_restore_cand_score(FlawedWorkingSetCand.{edit_count = 99, recency_seq = 9998}) == 19898;
+  #assert flawed_restore_cand_score(FlawedWorkingSetCand.{edit_count = 150, recency_seq = 12345}) == 19999;
+
+  // 2. Window-scaled budgets (cloud >= 200k uses full 50k/25k; constrained windows scale ctx_win/4 & ctx_win/8)
+  #assert flawed_restore_budget_for_window(0, false) == FLAWED_POST_COMPACT_TOTAL_TOK_BUDGET;
+  #assert flawed_restore_budget_for_window(-8, true) == FLAWED_POST_COMPACT_SKILLS_BUDGET;
+  #assert flawed_restore_budget_for_window(1, false) == 0;
+  #assert flawed_restore_budget_for_window(4, false) == 1;
+  #assert flawed_restore_budget_for_window(8, true) == 1;
+  #assert flawed_restore_budget_for_window(32768, false) == 8192;
+  #assert flawed_restore_budget_for_window(32768, true) == 4096;
+  #assert flawed_restore_budget_for_window(200000, false) == 50000;
+  #assert flawed_restore_budget_for_window(200000, true) == 25000;
+  #assert flawed_restore_budget_for_window(1048576, false) == 50000;
+  #assert flawed_restore_budget_for_window(1048576, true) == 25000;
+
+  // 3. Per-item cap scaling
+  #assert flawed_restore_item_cap(0, 5, 5000) == 0 && flawed_restore_item_cap(100, 0, 5000) == 0 && flawed_restore_item_cap(100, 5, 0) == 0 && flawed_restore_item_cap(100, 5, -1) == 0;
+  #assert flawed_restore_item_cap(1, 1, 1) == 1;
+  #assert flawed_restore_item_cap(3, 5, 5000) == 1;
+  #assert flawed_restore_item_cap(8192, 5, 5000) == 1638;
+  #assert flawed_restore_item_cap(50000, 5, 5000) == 5000;
+
+  // 4. Planner guardrails, ranking order, tie stability, graceful per-item truncation, and budget skipping
+  cs: [8] FlawedWorkingSetCand;
+  // idx 0: read-only stale (score=0, tokens=1) — kills best_score=-1 vs 0, i=0 vs 1, tokens<=0 vs <0/<=1
+  cs[0] = FlawedWorkingSetCand.{tokens = 1};
+  // idx 1: excluded dirty+edited (must be skipped)
+  cs[1] = FlawedWorkingSetCand.{tokens = 500, dirty_git = true, edited = true, excluded = true};
+  // idx 2: zero-token dirty (must be skipped)
+  cs[2] = FlawedWorkingSetCand.{tokens = 0, dirty_git = true};
+  // idx 3: edited only, recency 10, oversized 9000 -> truncated to per_item_cap (5000)
+  cs[3] = FlawedWorkingSetCand.{tokens = 9000, edited = true, edit_count = 2, recency_seq = 10};
+  // idx 4: dirty + edited, recency 5 -> highest score (150105), tokens=3000
+  cs[4] = FlawedWorkingSetCand.{tokens = 3000, dirty_git = true, edited = true, edit_count = 1, recency_seq = 5};
+  // idx 5: dirty only, recency 20 -> second highest (100020), tokens=2500
+  cs[5] = FlawedWorkingSetCand.{tokens = 2500, dirty_git = true, recency_seq = 20};
+  // idx 6: edited only, exact same score as idx 3? No, recency 12 > 10 (50212 > 50210), tokens=4000
+  cs[6] = FlawedWorkingSetCand.{tokens = 4000, edited = true, edit_count = 2, recency_seq = 12};
+  // idx 7: tie with idx 0 (score=0, tokens=100) — idx 0 MUST win tie before idx 7!
+  cs[7] = FlawedWorkingSetCand.{tokens = 100};
+
+  oi: [6] int; oa: [6] int;
+  // Invalid/zero/negative parameter guards
+  #assert flawed_plan_post_compact_restore(cs[..], -1, 5, 5000, 10000, oi[..], oa[..]) == 0;
+  #assert flawed_plan_post_compact_restore(cs[..], 0, 5, 5000, 10000, oi[..], oa[..]) == 0;
+  #assert flawed_plan_post_compact_restore(cs[..], 8, 0, 5000, 10000, oi[..], oa[..]) == 0;
+  #assert flawed_plan_post_compact_restore(cs[..], 8, 5, 0, 10000, oi[..], oa[..]) == 0;
+  #assert flawed_plan_post_compact_restore(cs[..], 8, 5, -1, 10000, oi[..], oa[..]) == 0;
+  #assert flawed_plan_post_compact_restore(cs[..], 8, 5, 5000, 0, oi[..], oa[..]) == 0;
+  #assert flawed_plan_post_compact_restore(cs[..], 8, 5, 5000, 10000, oi[0..<0], oa[..]) == 0;
+  #assert flawed_plan_post_compact_restore(cs[..], 8, 5, 5000, 10000, oi[..], oa[0..<0]) == 0;
+  // Minimal 1-slot output & exact per_item_cap=1, total_budget=1 (kills 0->1 mutations!)
+  #assert flawed_plan_post_compact_restore(cs[..], 1, 1, 1, 1, oi[0..<1], oa[0..<1]) == 1 && oi[0] == 0 && oa[0] == 1;
+
+  // Full ranking with budget=10000 and per_item_cap=5000:
+  // Order by score: idx 4 (150105, 3000 -> used 3000), idx 5 (100020, 2500 -> used 5500),
+  // idx 6 (50212, 4000 -> used 9500), idx 3 (50210, capped 5000 -> 9500+5000>10000 SKIPPED!),
+  // idx 0 (0, 1 -> used 9501), idx 7 (0, 100 -> used 9601). All 5 max_items filled!
+  n1 := flawed_plan_post_compact_restore(cs[..], 8, FLAWED_POST_COMPACT_MAX_FILES, FLAWED_POST_COMPACT_FILE_TOK_CAP, 10000, oi[..], oa[..]);
+  #assert n1 == 5;
+  #assert oi[0] == 4 && oa[0] == 3000;
+  #assert oi[1] == 5 && oa[1] == 2500;
+  #assert oi[2] == 6 && oa[2] == 4000;
+  #assert oi[3] == 0 && oa[3] == 1;
+  #assert oi[4] == 7 && oa[4] == 100;
+
+  // Ample budget=50000 includes oversized idx 3 truncated cleanly to 5000 (instead of dropping it!)
+  n2 := flawed_plan_post_compact_restore(cs[..], 8, FLAWED_POST_COMPACT_MAX_FILES, FLAWED_POST_COMPACT_FILE_TOK_CAP, FLAWED_POST_COMPACT_TOTAL_TOK_BUDGET, oi[..], oa[..]);
+  #assert n2 == 5 && oi[3] == 3 && oa[3] == 5000 && oi[4] == 0 && oa[4] == 1;
+
+  // Count exceeding slice length and FLAWED_RESTORE_MAX_CANDS clamps cleanly
+  #assert flawed_plan_post_compact_restore(cs[..], 999, 2, 5000, 50000, oi[0..<2], oa[0..<2]) == 2 && oi[0] == 4 && oi[1] == 5;
+  big: [70] FlawedWorkingSetCand;
+  for k: 0..<70 { big[k] = FlawedWorkingSetCand.{tokens = 10, recency_seq = k}; }
+  // Only first 64 candidates considered -> highest recency is index 63 (not 69)
+  #assert flawed_plan_post_compact_restore(big[..], 70, 1, 5000, 50000, oi[..], oa[..]) == 1 && oi[0] == 63;
+  // Exact total_budget boundary: idx 4 (3000) + idx 5 (2500) = 5500 exact fit
+  #assert flawed_plan_post_compact_restore(cs[..], 8, 5, 5000, 5500, oi[..], oa[..]) == 2 && oi[0] == 4 && oi[1] == 5;
+  // Tight output slice clamping (out_indices smaller than max_items, and out_alloc_tokens smaller than max_items)
+  #assert flawed_plan_post_compact_restore(cs[..], 8, 5, 5000, 50000, oi[0..<3], oa[..]) == 3;
+  #assert flawed_plan_post_compact_restore(cs[..], 8, 5, 5000, 50000, oi[..], oa[0..<2]) == 2;
 }

@@ -27,6 +27,8 @@ KB_KIND_EDGE_CASE  :: 4;
 KB_KIND_SLIP       :: 5;
 KB_KIND_ENV        :: 6;
 KB_KIND_TOOL       :: 7;
+KB_KIND_LIBRARY    :: 8;
+KB_KIND_HANDOFF    :: 9;
 
 // Trust status matching coax/lib/nostr/kb/entry.coax (KS_WITHDRAWN=0, KS_CANDIDATE=1, KS_ADMITTED=2)
 KB_TRUST_WITHDRAWN :: 0;
@@ -49,6 +51,8 @@ KbRecHit :: struct {
   score_milli: int;
   lexical_milli: int;
   semantic_milli: int;
+  thread_id: string;
+  title: string;
 }
 
 kb_rec_kind_name :: (k: int) -> string #effects(reads, traps) {
@@ -59,6 +63,8 @@ kb_rec_kind_name :: (k: int) -> string #effects(reads, traps) {
   if k == KB_KIND_SLIP       { return "slip"; }
   if k == KB_KIND_ENV        { return "environment"; }
   if k == KB_KIND_TOOL       { return "tool"; }
+  if k == KB_KIND_LIBRARY    { return "library"; }
+  if k == KB_KIND_HANDOFF    { return "handoff"; }
   return "doc";
 }
 
@@ -110,8 +116,14 @@ kb_rec_contains :: (s: string, sub: string) -> bool #effects(reads, traps) {
   return false;
 }
 
-// Classify a repository-relative markdown path into transcript, book, or doc.
+// Classify a repository-relative markdown path into handoff, library, transcript, book, or doc.
 kb_rec_classify_source :: (path: string) -> int #effects(reads, traps) {
+  if kb_rec_starts(path, "handoffs/") || kb_rec_contains(path, "/handoffs/") {
+    return KB_KIND_HANDOFF;
+  }
+  if kb_rec_starts(path, ".library/") || kb_rec_contains(path, "/.library/") {
+    return KB_KIND_LIBRARY;
+  }
   if kb_rec_starts(path, "docs/transcripts/") { return KB_KIND_TRANSCRIPT; }
   if kb_rec_contains(path, "/book/") || kb_rec_starts(path, "book/") { return KB_KIND_BOOK; }
   return KB_KIND_DOC;
@@ -215,7 +227,11 @@ kb_rec_write_hit_json :: (o: [] Jo, h: KbRecHit) #effects(all) {
   jo_key(o, "start_line");     jo_int(o, h.start_line);
   jo_key(o, "end_line");       jo_int(o, h.end_line);
   jo_key(o, "heading");        jo_str(o, h.heading);
-  jo_key(o, "kind");           jo_str(o, kb_rec_kind_name(h.kind));
+  kname := kb_rec_kind_name(h.kind);
+  jo_key(o, "kind");           jo_str(o, kname);
+  jo_key(o, "source_kind");    jo_str(o, kname);
+  if h.thread_id.count > 0 { jo_key(o, "thread_id"); jo_str(o, h.thread_id); }
+  if h.title.count > 0     { jo_key(o, "title");     jo_str(o, h.title); }
   jo_key(o, "doc_status");     jo_str(o, bs_status_name(h.doc_status));
   jo_key(o, "trust_status");   jo_str(o, kb_rec_trust_name(h.trust_status));
   jo_key(o, "digest");         jo_str(o, h.digest);
@@ -299,6 +315,8 @@ kb_rec_write_nipkb_frontmatter :: (out: [] u8, entry_id: string, version: int, k
   #assert kb_rec_kind_name(KB_KIND_SLIP) == "slip";
   #assert kb_rec_kind_name(KB_KIND_ENV) == "environment";
   #assert kb_rec_kind_name(KB_KIND_TOOL) == "tool";
+  #assert kb_rec_kind_name(KB_KIND_LIBRARY) == "library";
+  #assert kb_rec_kind_name(KB_KIND_HANDOFF) == "handoff";
   #assert kb_rec_kind_name(99) == "doc";
 
   #assert kb_rec_trust_name(KB_TRUST_ADMITTED) == "admitted";
@@ -317,6 +335,12 @@ kb_rec_write_nipkb_frontmatter :: (out: [] u8, entry_id: string, version: int, k
   #assert kb_rec_contains("abc", "") && kb_rec_contains("abc", "bc") && kb_rec_contains("abc", "ab") && kb_rec_contains("ab", "ab");
   #assert !kb_rec_contains("ab", "abc") && !kb_rec_contains("ab", "bc") && !kb_rec_contains("b", "a") && !kb_rec_contains("abc", "bd") && !kb_rec_contains("xb", "ab") && !kb_rec_contains("a", "ab") && kb_rec_contains("a", "a");
 
+  #assert kb_rec_classify_source("handoffs/t0.md") == KB_KIND_HANDOFF;
+  #assert kb_rec_classify_source(".openagents/handoffs/thread-1.md") == KB_KIND_HANDOFF;
+  #assert kb_rec_classify_source(".library/handoffs/t2.md") == KB_KIND_HANDOFF;
+  #assert kb_rec_classify_source("ext/handoffs/summary.md") == KB_KIND_HANDOFF;
+  #assert kb_rec_classify_source(".library/architecture.md") == KB_KIND_LIBRARY;
+  #assert kb_rec_classify_source("sub/.library/ports.md") == KB_KIND_LIBRARY;
   #assert kb_rec_classify_source("docs/transcripts/289.md") == KB_KIND_TRANSCRIPT;
   #assert kb_rec_classify_source("coax/book/ch11-writing-checks.md") == KB_KIND_BOOK;
   #assert kb_rec_classify_source("book/intro.md") == KB_KIND_BOOK;
@@ -431,10 +455,48 @@ kb_rec_write_nipkb_frontmatter :: (out: [] u8, entry_id: string, version: int, k
   h0 := jv_at(d[0], jv_get(d[0], 0, "hits"), 0);
   #assert jv_str(d[0], jv_get(d[0], h0, "entry_id"), sb[..]) == 20 && cast(string) sb[0..<20] == "docs.transcripts.289";
   #assert jv_str(d[0], jv_get(d[0], h0, "kind"), sb[..]) == 10 && cast(string) sb[0..<10] == "transcript";
+  #assert jv_str(d[0], jv_get(d[0], h0, "source_kind"), sb[..]) == 10 && cast(string) sb[0..<10] == "transcript";
+  #assert jv_get(d[0], h0, "thread_id") < 0 && jv_get(d[0], h0, "title") < 0;
   #assert jv_str(d[0], jv_get(d[0], h0, "doc_status"), sb[..]) == 11 && cast(string) sb[0..<11] == "implemented";
   #assert jv_str(d[0], jv_get(d[0], h0, "trust_status"), sb[..]) == 8 && cast(string) sb[0..<8] == "admitted";
   #assert jv_int(d[0], jv_get(d[0], h0, "start_line"), 0) == 12 && jv_int(d[0], jv_get(d[0], h0, "end_line"), 0) == 48;
   #assert jv_int(d[0], jv_get(d[0], h0, "score"), 0) == 32 && jv_int(d[0], jv_get(d[0], h0, "lexical_score"), 0) == 4200 && jv_int(d[0], jv_get(d[0], h0, "semantic_score"), 0) == 710;
+
+  // Handoff hit serializes source_kind="handoff", thread_id, and title provenance
+  hhits := [1] KbRecHit.[KbRecHit.{
+    entry_id = "openagents.handoffs.t1",
+    source_path = ".openagents/handoffs/t1.md",
+    start_line = 1,
+    end_line = 10,
+    heading = "Thread 1 Handoff",
+    kind = KB_KIND_HANDOFF,
+    doc_status = BsStatus.implemented,
+    trust_status = KB_TRUST_ADMITTED,
+    digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    snippet = "HANDOFF_TOKEN_T1_ALPHA",
+    score_milli = 50,
+    lexical_milli = 5000,
+    semantic_milli = 800,
+    thread_id = "thread-1",
+    title = "Thread 1 Handoff",
+  }];
+  jo_start(o[..], buf[..]);
+  kb_rec_write_reply_json(o[..], "handoff", 2, 1, 1, hhits[..]);
+  #assert !o[0].bad && jv_parse(d[..], jo_text(o[..]), nodes[..]);
+  hh0 := jv_at(d[0], jv_get(d[0], 0, "hits"), 0);
+  #assert jv_str(d[0], jv_get(d[0], hh0, "source_kind"), sb[..]) == 7 && cast(string) sb[0..<7] == "handoff";
+  #assert jv_str(d[0], jv_get(d[0], hh0, "thread_id"), sb[..]) == 8 && cast(string) sb[0..<8] == "thread-1";
+  #assert jv_str(d[0], jv_get(d[0], hh0, "title"), sb[..]) == 16 && cast(string) sb[0..<16] == "Thread 1 Handoff";
+  // 1-char thread_id & title kill count > 0 -> > 1 mutants
+  hhits1 := [1] KbRecHit.[hhits[0]];
+  hhits1[0].thread_id = "t";
+  hhits1[0].title = "T";
+  jo_start(o[..], buf[..]);
+  kb_rec_write_reply_json(o[..], "h", 1, 1, 1, hhits1[..]);
+  #assert !o[0].bad && jv_parse(d[..], jo_text(o[..]), nodes[..]);
+  hh1 := jv_at(d[0], jv_get(d[0], 0, "hits"), 0);
+  #assert jv_str(d[0], jv_get(d[0], hh1, "thread_id"), sb[..]) == 1 && sb[0] == 't';
+  #assert jv_str(d[0], jv_get(d[0], hh1, "title"), sb[..]) == 1 && sb[0] == 'T';
 
   // Refused empty reply
   jo_start(o[..], buf[..]);

@@ -641,11 +641,11 @@ flawed_wire_write_tools_entries :: (
   ];
   kb_names := [OA_MEMBER_NKNOWLEDGE] string.["KnowledgeSearch", "KnowledgeGet"];
   kb_descs := [OA_MEMBER_NKNOWLEDGE] string.[
-    "Hybrid lexical (BM25) + dense semantic search over the OpenAgents shared knowledge base (docs/, */book/, docs/transcripts/, NIP-KB, and workspace docs). Returns versioned knowledge citations (source_path, start_line..end_line, entry_id, SHA-256 digest, snippet) locally in <50ms. Prefer this over repo-wide Grep/Bash loops for questions about episodes, books, architecture, or decisions.",
-    "Read an exact cited excerpt from the OpenAgents shared knowledge base by source_path (e.g. docs/transcripts/289.md) or NIP-KB entry_id (e.g. docs.transcripts.289) with optional start_line and max_lines.",
+    "Hybrid lexical (BM25) + dense semantic search over the OpenAgents shared knowledge base (.library/ project docs, predecessor thread handoffs in .openagents/handoffs/ & .library/handoffs/, docs/, */book/, docs/transcripts/, NIP-KB, and workspace docs). Returns versioned knowledge citations (source_kind, source_path, start_line..end_line, thread_id, title, entry_id, SHA-256 digest, snippet) locally in <50ms. Prefer this over repo-wide Grep/Bash loops for questions about project library docs, predecessor handoffs, episodes, books, architecture, or decisions.",
+    "Read an exact cited excerpt from the OpenAgents shared knowledge base by source_path (e.g. .library/architecture.md, .openagents/handoffs/thread-1.md, or docs/transcripts/289.md) or NIP-KB entry_id with optional start_line and max_lines.",
   ];
   kb_schemas := [OA_MEMBER_NKNOWLEDGE] string.[
-    "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"Natural-language or keyword question\"},\"limit\":{\"type\":\"integer\",\"description\":\"Max citations to return (1-16, default 5)\"},\"kind\":{\"type\":\"string\",\"enum\":[\"all\",\"doc\",\"book\",\"transcript\"],\"description\":\"Optional source kind filter\"}},\"required\":[\"query\"]}",
+    "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"Natural-language or keyword question\"},\"limit\":{\"type\":\"integer\",\"description\":\"Max citations to return (1-16, default 5)\"},\"kind\":{\"type\":\"string\",\"enum\":[\"all\",\"doc\",\"book\",\"transcript\",\"library\",\"handoff\"],\"description\":\"Optional source kind filter\"}},\"required\":[\"query\"]}",
     "{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\",\"description\":\"source_path or NIP-KB entry_id from KnowledgeSearch\"},\"start_line\":{\"type\":\"integer\"},\"max_lines\":{\"type\":\"integer\"}},\"required\":[\"target\"]}",
   ];
   cap_names := [OA_MEMBER_NCAPABILITY] string.["CapabilityDraft", "CapabilityEval", "CapabilityList"];
@@ -1255,14 +1255,14 @@ flawed_wire_write_tools :: (o: [] Jo, gemini_fmt: bool, allowed_csv: string, dis
   sub_buf: [65536] u8;
   sub_nodes: [2048] JvNode;
   all_packs := OA_PACK_COAX_INTEL | OA_PACK_WALLET | OA_PACK_CLI | OA_PACK_METAVERSE | OA_PACK_AGENTS | OA_PACK_KNOWLEDGE | OA_PACK_CAPABILITY | OA_PACK_SESSIONS;
-  // Async general-purpose subagent across all packs -> strictly async allowlist (8 base + 12 coax + 2 wallet + 1 cli + 2 mv = 25)
+  // Async general-purpose subagent across all packs -> strictly async allowlist (8 base + 12 coax + 2 wallet + 1 cli + 2 mv + 2 kb = 27)
   jo_start(o[..], sub_buf[..]);
   na := flawed_wire_write_tools_packs_for_agent(o[..], false, "", "", all_packs, true, gen_def, true, false);
-  #assert !o[0].bad && na == 25 && jv_parse(d[..], jo_text(o[..]), sub_nodes[..]) && jv_len(d[0], 0) == 25;
-  // Read-only async Explore subagent across all packs -> strips Edit/Write/CoaxReplace (25 - 3 = 22)
+  #assert !o[0].bad && na == 27 && jv_parse(d[..], jo_text(o[..]), sub_nodes[..]) && jv_len(d[0], 0) == 27;
+  // Read-only async Explore subagent across all packs -> strips Edit/Write/CoaxReplace (27 - 3 = 24)
   jo_start(o[..], sub_buf[..]);
   ne := flawed_wire_write_tools_packs_for_agent(o[..], false, "", "", all_packs, true, ex_def, true, false);
-  #assert !o[0].bad && ne == 22 && jv_parse(d[..], jo_text(o[..]), sub_nodes[..]) && jv_len(d[0], 0) == 22;
+  #assert !o[0].bad && ne == 24 && jv_parse(d[..], jo_text(o[..]), sub_nodes[..]) && jv_len(d[0], 0) == 24;
   // Non-async read-only Explore across Capability + Knowledge + Sessions + Agents + Wallet: strips WalletPay/WalletReceive/Agent/EnterWorktree/ExitWorktree/CapabilityDraft/CapabilityEval
   jo_start(o[..], sub_buf[..]);
   nr := flawed_wire_write_tools_packs_for_agent(o[..], false, "", "", OA_PACK_WALLET | OA_PACK_AGENTS | OA_PACK_KNOWLEDGE | OA_PACK_CAPABILITY | OA_PACK_SESSIONS, true, ex_def, false, false);

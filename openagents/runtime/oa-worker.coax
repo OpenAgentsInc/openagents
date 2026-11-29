@@ -33,6 +33,7 @@
 #load "../core/core.coax";
 #load "../knowledge/index.coax";
 #load "oa-mcp.coax";
+#load "oa-context.coax";
 
 cxterm_byte :: (timeout_ms: int) -> int #foreign #effects(all);
 cxterm_write :: (s: [] u8) -> int #foreign #effects(all);
@@ -367,6 +368,9 @@ FwConfig :: struct {
   exp_dep_sync: bool;          // Paper-Lab OA_EXP_DEP_SYNC: post-Edit consumer impact hint (Edit-Induced Dependency Mismatch 2611.29242)
   exp_toolpulse: bool;         // Paper-Lab OA_EXP_TOOLPULSE: deterministic Blind-Edit / Failure-Inertia / Repetition cueing (ToolPulse 2611.19275)
   exp_faith_check: bool;       // Paper-Lab OA_EXP_FAITH_CHECK: end-of-turn receipt grounding check (2611.25760 + Epistemic Guard 2611.27095)
+  post_compact_restore: bool;  // Default On (OA_POST_COMPACT_RESTORE=0 disables): selective post-compact working-set restoration via core/compaction.coax (#14176)
+  knowledge_recall: bool;      // Default On (OA_KNOWLEDGE_RECALL=0 disables): bounded query-scoped .library/ & handoff recall on turn start (#14176)
+  compact_window_override: int; // Optional context-window override (OA_COMPACT_WINDOW_OVERRIDE) for compaction thresholds/budgets
   max_turns: int;             // 0 = unlimited (capped at 64 safety)
   max_budget_micros: int;     // 0 = unlimited
   budget_s: int;              // 0 = no wall-clock pacing budget (set via FLAWED_BUDGET_S)
@@ -415,6 +419,8 @@ FWW_DEFAULT_EXP_OBS_MASK :: true;         // Shipped from Complexity Trap + Cont
 FWW_DEFAULT_EXP_EDIT_GROUND :: true;      // Shipped from PMCoder III-E syntax grounding (#14170)
 FWW_DEFAULT_EXP_TOOLPULSE :: true;        // Shipped from ToolPulse (2611.19275, #14170)
 FWW_DEFAULT_EXP_FAITH_CHECK :: true;      // Shipped from FaithCheck + Epistemic Guard (#14170)
+FWW_DEFAULT_POST_COMPACT_RESTORE :: true; // Shipped Working-Set Context Compiler (#14176)
+FWW_DEFAULT_KNOWLEDGE_RECALL :: true;     // Shipped bounded .library/ & handoff turn-start recall (#14176)
 
 fww_load_config :: (cfg: [] FwConfig) {
   cfg[0] = FwConfig.{};
@@ -495,6 +501,9 @@ fww_load_config :: (cfg: [] FwConfig) {
   cfg[0].exp_dep_sync = fww_env_bool("OA_EXP_DEP_SYNC", false);
   cfg[0].exp_toolpulse = fww_env_bool("OA_EXP_TOOLPULSE", FWW_DEFAULT_EXP_TOOLPULSE);
   cfg[0].exp_faith_check = fww_env_bool("OA_EXP_FAITH_CHECK", FWW_DEFAULT_EXP_FAITH_CHECK);
+  cfg[0].post_compact_restore = fww_env_bool("OA_POST_COMPACT_RESTORE", FWW_DEFAULT_POST_COMPACT_RESTORE);
+  cfg[0].knowledge_recall = fww_env_bool("OA_KNOWLEDGE_RECALL", FWW_DEFAULT_KNOWLEDGE_RECALL);
+  cfg[0].compact_window_override = fww_env_int("OA_COMPACT_WINDOW_OVERRIDE", 0);
   cfg[0].max_turns = fww_env_int2("OA_AGENT_MAX_TURNS", "FLAWED_MAX_TURNS", 0);
   cfg[0].max_budget_micros = fww_env_int2("OA_AGENT_MAX_BUDGET_MICROS", "FLAWED_MAX_BUDGET_MICROS", 0);
   cfg[0].budget_s = fww_env_int2("OA_AGENT_BUDGET_S", "FLAWED_BUDGET_S", 0);
@@ -1239,14 +1248,23 @@ FwMsg :: struct {
   nblocks: int;
 }
 
-FWW_TRACE_MAX_FILES :: 24;
-FWW_TRACE_MAX_CMDS  :: 16;
+FWW_TRACE_MAX_FILES  :: 24;
+FWW_TRACE_MAX_CMDS   :: 16;
+FWW_TRACE_MAX_SKILLS :: 8;
 
 FwTraceFile :: struct {
   path: [256] u8; npath: int;
   disk_hash: int;
   exists_then: bool;
   edited: bool;
+  edit_count: int;
+  edit_seq: int;
+  seq: int;
+}
+
+FwTraceSkill :: struct {
+  name: [128] u8; nname: int;
+  path: [256] u8; npath: int;
   seq: int;
 }
 
@@ -1276,8 +1294,15 @@ FwHist :: struct {
   exp_memtrace: bool;
   exp_obs_mask: bool;
   exp_obs_mask_c_pct: int;
+  post_compact_restore: bool;
+  restore_ctx_win: int;
+  compact_window_override: int;
+  last_restore_files: int;
+  last_restore_skills: int;
+  last_restore_bytes: int;
   trace_cwd: [FS_PATH_MAX] u8; ntrace_cwd: int;
   trace_files: [FWW_TRACE_MAX_FILES] FwTraceFile; ntrace_files: int;
+  trace_skills: [FWW_TRACE_MAX_SKILLS] FwTraceSkill; ntrace_skills: int;
   trace_cmds: [FWW_TRACE_MAX_CMDS] FwTraceCmd; ntrace_cmds: int;
   trace_seq: int;
   trace_edit_epoch: int;
@@ -1316,9 +1341,13 @@ fww_hist_clear :: (h: [] FwHist) {
 
 fww_hist_clear_traces :: (h: [] FwHist) {
   h[0].ntrace_files = 0;
+  h[0].ntrace_skills = 0;
   h[0].ntrace_cmds = 0;
   h[0].trace_seq = 0;
   h[0].trace_edit_epoch = 0;
+  h[0].last_restore_files = 0;
+  h[0].last_restore_skills = 0;
+  h[0].last_restore_bytes = 0;
 }
 
 // Fast FNV-1a hash of a byte slice (used by MemTrace state-consistent trace validation).
@@ -1357,31 +1386,75 @@ fww_trace_live_repo_hash :: (h: [] FwHist) -> int {
   return acc;
 }
 
+// Record a recently invoked skill/rule snippet path for post-compact restoration (#14176).
+fww_trace_record_skill :: (h: [] FwHist, name: string, path: string) {
+  if path.count == 0 { return; }
+  h[0].trace_seq += 1;
+  for i: 0..<h[0].ntrace_skills {
+    if cast(string) h[0].trace_skills[i].path[0..<h[0].trace_skills[i].npath] == path {
+      if name.count > 0 { h[0].trace_skills[i].nname = fww_keep(h[0].trace_skills[i].name[..], name); }
+      h[0].trace_skills[i].seq = h[0].trace_seq;
+      return;
+    }
+  }
+  idx := h[0].ntrace_skills;
+  if idx >= FWW_TRACE_MAX_SKILLS {
+    idx = FWW_TRACE_MAX_SKILLS - 1;
+    for k: 0..<FWW_TRACE_MAX_SKILLS - 1 { h[0].trace_skills[k] = h[0].trace_skills[k + 1]; }
+  } else {
+    h[0].ntrace_skills += 1;
+  }
+  h[0].trace_skills[idx] = FwTraceSkill.{seq = h[0].trace_seq};
+  h[0].trace_skills[idx].nname = fww_keep(h[0].trace_skills[idx].name[..], ifx name.count > 0 then name else fs_base(path));
+  h[0].trace_skills[idx].npath = fww_keep(h[0].trace_skills[idx].path[..], path);
+}
+
 // Record a file observation (Read) or mutation (Edit/Write) with its live on-disk hash.
 fww_trace_record_file :: (h: [] FwHist, cwd: string, path: string, edited: bool) {
   if path.count == 0 { return; }
   if cwd.count > 0 { h[0].ntrace_cwd = fww_keep(h[0].trace_cwd[..], cwd); }
+  if oac_is_skill_or_rule_path(path) {
+    fww_trace_record_skill(h, fs_base(path), path);
+  }
   h[0].trace_seq += 1;
   if edited { h[0].trace_edit_epoch += 1; }
   ex := [1] bool.[false];
-  dh := fww_trace_hash_file(cwd, path, ex[..]);
+  dh := ifx cwd.count > 0 then fww_trace_hash_file(cwd, path, ex[..]) else 0;
   for i: 0..<h[0].ntrace_files {
     if cast(string) h[0].trace_files[i].path[0..<h[0].trace_files[i].npath] == path {
       h[0].trace_files[i].disk_hash = dh;
       h[0].trace_files[i].exists_then = ex[0];
-      if edited { h[0].trace_files[i].edited = true; }
+      if edited {
+        h[0].trace_files[i].edited = true;
+        h[0].trace_files[i].edit_count += 1;
+        h[0].trace_files[i].edit_seq = h[0].trace_seq;
+      }
       h[0].trace_files[i].seq = h[0].trace_seq;
       return;
     }
   }
   idx := h[0].ntrace_files;
   if idx >= FWW_TRACE_MAX_FILES {
+    // Evict oldest read-only file first so actively edited working-set files are never displaced.
+    evict := 0;
+    found_ro := false;
+    for k: 0..<FWW_TRACE_MAX_FILES {
+      if !h[0].trace_files[k].edited { evict = k; found_ro = true; break; }
+    }
+    _ = found_ro;
+    for k: evict..<FWW_TRACE_MAX_FILES - 1 { h[0].trace_files[k] = h[0].trace_files[k + 1]; }
     idx = FWW_TRACE_MAX_FILES - 1;
-    for k: 0..<FWW_TRACE_MAX_FILES - 1 { h[0].trace_files[k] = h[0].trace_files[k + 1]; }
   } else {
     h[0].ntrace_files += 1;
   }
-  h[0].trace_files[idx] = FwTraceFile.{disk_hash = dh, exists_then = ex[0], edited = edited, seq = h[0].trace_seq};
+  h[0].trace_files[idx] = FwTraceFile.{
+    disk_hash = dh,
+    exists_then = ex[0],
+    edited = edited,
+    edit_count = ifx edited then 1 else 0,
+    edit_seq = ifx edited then h[0].trace_seq else 0,
+    seq = h[0].trace_seq,
+  };
   h[0].trace_files[idx].npath = fww_keep(h[0].trace_files[idx].path[..], path);
 }
 
@@ -1797,29 +1870,80 @@ fww_estimate_prompt_tokens :: (h: [] FwHist, sys_n: int, is_local: bool, no_tool
   return est;
 }
 
+fww_strip_after_marker :: (s: string, marker: string) -> string {
+  if marker.count == 0 || s.count < marker.count { return s; }
+  lim := s.count - marker.count + 1;
+  for p: 0..<lim {
+    ok := true;
+    for j: 0..<marker.count { if s[p + j] != marker[j] { ok = false; break; } }
+    if ok { return cast(string) s[0..<p]; }
+  }
+  return s;
+}
+
 // Finds active user request text inside msgs[0..<limit], unwrapping any prior compaction header so the goal is never lost.
 fww_find_active_user_goal :: (h: [] FwHist, limit: int) -> string {
   marker := "Current user request:\n";
+  recall_hdr := "\n\n# Relevant Project Knowledge & Predecessor Handoffs";
   i := limit - 1;
   while i >= 0 {
     if h[0].msgs[i].role == FWW_MROLE_USER && h[0].msgs[i].nblocks > 0 {
       txt := fww_slab_str(h, h[0].msgs[i].blocks[0].text_at, h[0].msgs[i].blocks[0].text_n);
       if txt.count > 0 {
-        if !flawed_aw_starts(txt, "[Compacted earlier") { return txt; }
+        if !flawed_aw_starts(txt, "[Compacted earlier") { return fww_strip_after_marker(txt, recall_hdr); }
         if txt.count > marker.count {
           mlim := txt.count - marker.count;
           for p: 0..<mlim {
             ok := true;
             for j: 0..<marker.count { if txt[p + j] != marker[j] { ok = false; break; } }
-            if ok { return cast(string) txt[p + marker.count..<txt.count]; }
+            if ok { return fww_strip_after_marker(cast(string) txt[p + marker.count..<txt.count], recall_hdr); }
           }
         }
-        return txt;
+        return fww_strip_after_marker(txt, recall_hdr);
       }
     }
     i -= 1;
   }
   return "";
+}
+
+// Adapter from FwHist traces -> Working-Set Context Compiler (#14176, openagents/core/compaction.coax #authority).
+fww_append_post_compact_working_set :: (h: [] FwHist, dst: [] u8, at: int, max_bytes: int, git_override: string) -> int {
+  h[0].last_restore_files = 0;
+  h[0].last_restore_skills = 0;
+  h[0].last_restore_bytes = 0;
+  if !h[0].post_compact_restore || h[0].ntrace_cwd <= 0 || max_bytes < 256 { return at; }
+  cwd := cast(string) h[0].trace_cwd[0..<h[0].ntrace_cwd];
+
+  fviews: [FWW_TRACE_MAX_FILES] OacTraceFileView;
+  nf := h[0].ntrace_files;
+  for i: 0..<nf {
+    fviews[i] = OacTraceFileView.{
+      path = cast(string) h[0].trace_files[i].path[0..<h[0].trace_files[i].npath],
+      edited = h[0].trace_files[i].edited,
+      edit_count = h[0].trace_files[i].edit_count,
+      seq = ifx h[0].trace_files[i].edit_seq > 0 then h[0].trace_files[i].edit_seq else h[0].trace_files[i].seq,
+    };
+  }
+  sviews: [FWW_TRACE_MAX_SKILLS] OacTraceSkillView;
+  ns := h[0].ntrace_skills;
+  for i: 0..<ns {
+    sviews[i] = OacTraceSkillView.{
+      name = cast(string) h[0].trace_skills[i].name[0..<h[0].trace_skills[i].nname],
+      path = cast(string) h[0].trace_skills[i].path[0..<h[0].trace_skills[i].npath],
+      seq = h[0].trace_skills[i].seq,
+    };
+  }
+  stats: [1] OacRestoreStats;
+  out_n := oac_emit_post_compact_working_set(
+    cwd, h[0].restore_ctx_win,
+    fviews[0..<nf], sviews[0..<ns],
+    git_override, dst, at, max_bytes, stats[..]
+  );
+  h[0].last_restore_files = stats[0].restored_files;
+  h[0].last_restore_skills = stats[0].restored_skills;
+  h[0].last_restore_bytes = stats[0].bytes_written;
+  return out_n;
 }
 
 // Unified multi-layer compaction engine (microcompact old tool results, intra-turn full compaction, & emergency trim).
@@ -1914,6 +2038,7 @@ fww_hist_compact_ex :: (h: [] FwHist, drop_to_tail: int, keep_recent_tools: int,
           bk := msg.blocks[b];
           if bk.kind == FWW_MB_TEXT && bk.text_n > 0 {
             txt := fww_slab_str(h, bk.text_at, bk.text_n);
+            txt = fww_strip_after_marker(txt, "\n# Restored Working Set (Post-Compaction)");
             if use_preserve { txt = fww_unwrap_slash_cmd(txt); }
             take := fww_utf8_cut(txt, user_cap);
             sum_n = fww_cat(tmp_buf, sum_n, cast(string) txt[0..<take]);
@@ -1969,9 +2094,26 @@ fww_hist_compact_ex :: (h: [] FwHist, drop_to_tail: int, keep_recent_tools: int,
         }
       }
     }
-    if goal.count > 0 && sum_n + 64 < sum_cap {
+    // Selective Post-Compact Working-Set Restoration (#14176, openagents/core/compaction.coax #authority):
+    // Placed BEFORE `Current user request:\n` so fww_find_active_user_goal stays clean across 4+ compactions
+    // and every compaction re-reads fresh on-disk contents without stacking stale snapshots.
+    goal_reserve := ifx goal.count > 0 then (ifx goal.count < goal_cap then goal.count else goal_cap) + 64 else 0;
+    if h[0].post_compact_restore && h[0].ntrace_cwd > 0 {
+      ws_tok := flawed_restore_budget_for_window(h[0].restore_ctx_win, false)
+              + flawed_restore_budget_for_window(h[0].restore_ctx_win, true);
+      ws_cap := ws_tok * 3;
+      if ws_cap > 180000 { ws_cap = 180000; }
+      if max_sum_bytes > 0 && max_sum_bytes <= 4096 && ws_cap > 4096 { ws_cap = 4096; }
+      max_hdr := tmp_buf.count / 2;
+      avail_ws := max_hdr - sum_n - goal_reserve;
+      if ws_cap > avail_ws { ws_cap = avail_ws; }
+      if ws_cap >= 256 {
+        sum_n = fww_append_post_compact_working_set(h, tmp_buf, sum_n, ws_cap, "");
+      }
+    }
+    if goal.count > 0 && sum_n + 64 < tmp_buf.count / 2 {
       sum_n = fww_cat(tmp_buf, sum_n, "\nCurrent user request:\n");
-      rem := sum_cap - sum_n;
+      rem := (tmp_buf.count / 2) - sum_n;
       take := fww_utf8_cut(goal, ifx rem < goal_cap then rem else goal_cap);
       sum_n = fww_cat(tmp_buf, sum_n, cast(string) goal[0..<take]);
     }
@@ -2146,6 +2288,7 @@ fww_hist_compact :: (h: [] FwHist, tmp_buf: [] u8) -> bool {
 // Progressive emergency compaction when approaching hard ceiling or recovering from HTTP 400 context overflow.
 fww_emergency_compact :: (h: [] FwHist, level: int, ctx_win: int, tmp_buf: [] u8) -> bool {
   cwin := ifx ctx_win > 0 then ctx_win else 32768;
+  if ctx_win > 0 { h[0].restore_ctx_win = ctx_win; }
   if level <= 1 {
     return fww_hist_compact_ex(h, 2, 1, 256, 3072, 6144, tmp_buf)
         || fww_hist_compact_ex(h, 0, 1, 256, 3072, 0, tmp_buf);
@@ -2273,12 +2416,21 @@ fww_obs_mask_epoch :: (h: [] FwHist, is_local: bool) -> bool {
 
 // Pre-flight context budget guard: guarantees prompt fits inside ctx_win BEFORE sending HTTP request.
 fww_ensure_context_fits :: (h: [] FwHist, sys_n: int, ctx_win: int, is_local: bool, no_tools: bool, auto_compact: bool, tmp_buf: [] u8) -> bool {
+  eff_ctx := ctx_win;
+  if h[0].compact_window_override > 0 && h[0].compact_window_override < eff_ctx {
+    eff_ctx = h[0].compact_window_override;
+  }
+  h[0].restore_ctx_win = eff_ctx;
   did := false;
   if h[0].exp_obs_mask && fww_obs_mask_epoch(h, is_local) {
     did = true;
   }
-  auto_th := ifx is_local then (ctx_win * 60) / 100 else flawed_auto_compact_threshold(flawed_effective_context_window(ctx_win, 32768, 0), 0);
-  hard_lim := ifx is_local then ctx_win - (ifx ctx_win >= 16384 then 3584 else ctx_win / 4) else ctx_win - 49152;
+  auto_th := ifx is_local || eff_ctx < 40000
+             then (eff_ctx * 60) / 100
+             else flawed_auto_compact_threshold(flawed_effective_context_window(ctx_win, 32768, h[0].compact_window_override), 0);
+  hard_lim := ifx is_local || eff_ctx < 65536
+              then eff_ctx - (ifx eff_ctx >= 16384 then 3584 else eff_ctx / 4)
+              else eff_ctx - 49152;
   if hard_lim < 1536 { hard_lim = 1536; }
   if auto_th > hard_lim { auto_th = hard_lim; }
 
@@ -2835,7 +2987,8 @@ fww_active_packs :: (cwd: string, include_coax_intel: bool) -> int {
     has_kb = cwd.count > 0 && (
       fs_exists(fs_join(cwd, "docs", kp1[..])) ||
       fs_exists(fs_join(cwd, "AGENTS.md", kp2[..])) ||
-      fs_exists(fs_join(cwd, "knowledge", kp3[..]))
+      fs_exists(fs_join(cwd, "knowledge", kp3[..])) ||
+      oac_has_project_knowledge(cwd)
     );
   }
   mask := oa_member_packs_from_flags(include_coax_intel, has_wallet, has_cli, has_mv);
@@ -3023,6 +3176,9 @@ fww_build_system_prompt :: (cfg: [] FwConfig, cwd: string, home: string, out: []
   sk_n := ce_build_skills_prompt(sk_u, sk_w, sk_budget, sk_p_b[..]);
   if sk_n > 0 {
     n = fww_cat(out, n, cast(string) sk_p_b[0..<sk_n]);
+  }
+  if oac_has_project_knowledge(cwd) {
+    n = fww_cat(out, n, "\n\n# Project Library & Predecessor Handoffs\nThis workspace contains `.library/` documentation and/or predecessor thread handoffs. Use `KnowledgeSearch` (with optional `kind`: `\"library\"` or `\"handoff\"`) and `KnowledgeGet` to retrieve long-tail project specs and prior thread context on demand.\n");
   }
   return n;
 }
@@ -8795,6 +8951,8 @@ fww_start_request :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
     has_mem_pref := ln_sys > ln_pre_mem;
     if r[0].nactive_pack > 0 && cast(string) r[0].active_pack[0..<r[0].nactive_pack] == "knowledge" {
       ln_sys = fww_cat(base_sys_b[..], ln_sys, "\n\n[Knowledge Pack Active] Answer questions about docs, books, transcripts, or past decisions using KnowledgeSearch (and KnowledgeGet for exact excerpts) in one fast turn with file:line citations instead of running repo-wide Grep/Bash loops.\n");
+    } else if oac_has_project_knowledge(cwd_now) {
+      ln_sys = fww_cat(base_sys_b[..], ln_sys, "\n\n[Project Knowledge Available] Use KnowledgeSearch (kind: \"library\"|\"handoff\") and KnowledgeGet to retrieve .library/ docs and predecessor handoffs on demand.\n");
     }
     is_cap_pack := r[0].nactive_pack > 0 && cast(string) r[0].active_pack[0..<r[0].nactive_pack] == "capability_author";
     mh_str := cast(string) r[0].missing_cap_hint[0..<r[0].nmissing_cap_hint];
@@ -9869,7 +10027,7 @@ fww_advance_tools :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
     tgt_ti := fww_tool_target(nm_ti, ar_ti, pt_b[..]);
     if err_ti { step_had_err = true; }
     if (nm_ti == "Edit" || nm_ti == "Write") && !err_ti {
-      if cfg[0].exp_memtrace || cfg[0].exp_compact_preserve {
+      if cfg[0].exp_memtrace || cfg[0].exp_compact_preserve || cfg[0].post_compact_restore {
         fww_trace_record_file(h, cast(string) r[0].cwd[0..<r[0].ncwd], tgt_ti, true);
       }
       if cfg[0].exp_pmcoder && tgt_ti.count > 0 {
@@ -9895,7 +10053,7 @@ fww_advance_tools :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
       if cfg[0].exp_faith_check && tgt_ti.count > 0 {
         r[0].nfaith_failed_edit_path = fww_keep(r[0].faith_failed_edit_path[..], tgt_ti);
       }
-    } else if nm_ti == "Read" && !err_ti && (cfg[0].exp_memtrace || cfg[0].exp_compact_preserve) {
+    } else if nm_ti == "Read" && !err_ti && (cfg[0].exp_memtrace || cfg[0].exp_compact_preserve || cfg[0].post_compact_restore) {
       fww_trace_record_file(h, cast(string) r[0].cwd[0..<r[0].ncwd], tgt_ti, false);
     }
     if nm_ti == "Bash" {
@@ -11056,9 +11214,17 @@ fww_headless_json_main :: (cfg: [] FwConfig, auth: [] FwAuth, home: string) -> i
   hist[0].exp_memtrace = cfg[0].exp_memtrace;
   hist[0].exp_obs_mask = cfg[0].exp_obs_mask;
   hist[0].exp_obs_mask_c_pct = cfg[0].exp_obs_mask_c_pct;
+  hist[0].post_compact_restore = cfg[0].post_compact_restore;
+  hist[0].compact_window_override = cfg[0].compact_window_override;
   hist[0].ntrace_cwd = fww_keep(hist[0].trace_cwd[..], cd);
 
-  fww_hist_push_user(hist[..], prompt);
+  if !cfg[0].bare_mode && cfg[0].knowledge_recall && oac_has_project_knowledge(cd) {
+    rn_p := fww_cat(bufs[0].compact_buf[..], 0, prompt);
+    rn_p = oac_append_query_knowledge_recall(cd, fww_unwrap_slash_cmd(prompt), bufs[0].kb_idx[..], bufs[0].compact_buf[..], rn_p, OAC_MAX_RECALL_BYTES);
+    fww_hist_push_user(hist[..], cast(string) bufs[0].compact_buf[0..<rn_p]);
+  } else {
+    fww_hist_push_user(hist[..], prompt);
+  }
   fww_hist_sanitize(hist[..], bufs[0].compact_buf[..]);
   run[0].nsys = fww_build_system_prompt(cfg[..], cd, home, run[0].sys_prompt[..]);
   repo_b: [128] u8;
@@ -12281,6 +12447,8 @@ tool_main :: () -> int #export_c #effects(all) {
     hist[0].exp_memtrace = cfg[0].exp_memtrace;
     hist[0].exp_obs_mask = cfg[0].exp_obs_mask;
     hist[0].exp_obs_mask_c_pct = cfg[0].exp_obs_mask_c_pct;
+    hist[0].post_compact_restore = cfg[0].post_compact_restore;
+    hist[0].compact_window_override = cfg[0].compact_window_override;
     if cd.count > 0 { hist[0].ntrace_cwd = fww_keep(hist[0].trace_cwd[..], cd); }
     for qi: 0..<run[0].query_dedup.count { run[0].query_dedup[qi] = 0; }
 
@@ -12320,7 +12488,13 @@ tool_main :: () -> int #export_c #effects(all) {
       _ = fww_subagent_load_jsonl(req[0].resume_transcript_path, hist[..], bufs[0].req_body[..], bufs[0].compact_buf[..], run[0].dag_head_uuid[..], leaf_n[..]);
       run[0].ndag_head_uuid = leaf_n[0];
     }
-    fww_hist_push_user(hist[..], tk);
+    if !cfg[0].bare_mode && cfg[0].knowledge_recall && !(run[0].is_fork_child && run[0].fork_frozen) && oac_has_project_knowledge(cd) {
+      rn_tk := fww_cat(bufs[0].compact_buf[..], 0, tk);
+      rn_tk = oac_append_query_knowledge_recall(cd, fww_unwrap_slash_cmd(tk), bufs[0].kb_idx[..], bufs[0].compact_buf[..], rn_tk, OAC_MAX_RECALL_BYTES);
+      fww_hist_push_user(hist[..], cast(string) bufs[0].compact_buf[0..<rn_tk]);
+    } else {
+      fww_hist_push_user(hist[..], tk);
+    }
     if req[0].attachments.count > 0 && hist[0].nmsgs > 0 {
       _ = fww_hist_push_user_attachments(hist[..], hist[0].nmsgs - 1, req[0].attachments);
     }
@@ -14693,5 +14867,88 @@ fww_find_bytes :: (hay: string, needle: string) -> int {
   #assert jm1 > 0 && fww_contains_ci(cast(string) jm_out[0..<jm1], "\"tool\":\"ToolSearch\"");
   jm2 := fww_session_translate_mww("{\"kind\":\"command\",\"command\":\"mcp__alpha__get_weather\",\"exit\":0,\"timed_out\":false,\"output\":\"72F\"}", jm_out[..]);
   #assert jm2 > 0 && fww_contains_ci(cast(string) jm_out[0..<jm2], "\"tool\":\"mcp__alpha__get_weather\"");
+}
+
+#test "oa-worker: Working-Set Context Compiler porcelain parser, trace eviction, goal stability & 4x compaction pinned+memory survival (#14176)" {
+  // 1. Git porcelain parser: modified, untracked, renamed, quoted; skips deleted/ignored/dirs and deduplicates
+  slab: [1024] u8; offs: [8] int; lens: [8] int;
+  porc := " M src/core.py\n?? ./src/new.py\nR  old/a.py -> src/renamed.py\n D src/deleted.py\n!! ignored.log\n M \"src/spaced file.py\"\n M src/core.py\n?? empty_dir/\n";
+  ng := oac_parse_git_porcelain(porc, slab[..], offs[..], lens[..], 8);
+  #assert ng == 4;
+  #assert cast(string) slab[offs[0]..<offs[0] + lens[0]] == "src/core.py";
+  #assert cast(string) slab[offs[1]..<offs[1] + lens[1]] == "src/new.py";
+  #assert cast(string) slab[offs[2]..<offs[2] + lens[2]] == "src/renamed.py";
+  #assert cast(string) slab[offs[3]..<offs[3] + lens[3]] == "src/spaced file.py";
+
+  // 2. Path normalization, binary/NUL detection, skill/rule routing, and line-boundary truncation
+  rb: [256] u8;
+  #assert oac_rel_path("/repo/app/", "/repo/app/src/main.py", rb[..]) == "src/main.py";
+  #assert oac_rel_path("/repo/app", "./src/main.py", rb[..]) == "src/main.py";
+  #assert oac_is_binary_ext("logo.PNG") && oac_is_binary_ext("model.gguf") && !oac_is_binary_ext("src/main.coax");
+  nul_b := [4] u8.['a', 'b', 0, 'c'];
+  #assert oac_has_nul_bytes(cast(string) nul_b[..]) && !oac_has_nul_bytes("plain utf8 text\n");
+  #assert oac_is_skill_or_rule_path(".claude/skills/deploy/SKILL.md") && oac_is_skill_or_rule_path(".claude/rules/sec.md");
+  #assert oac_is_excluded_working_file(".git/HEAD") && oac_is_excluded_working_file("MEMORY.md") && oac_is_excluded_working_file(".claude/skills/x/SKILL.md");
+  #assert !oac_is_excluded_working_file("src/service.py");
+  #assert oac_line_cut("line1\nline2\nline3\n", 14) == 14;
+
+  // 3. Read-only-first eviction keeps actively edited working-set files across >24 read-only reads
+  h: [1] FwHist;
+  h[0].post_compact_restore = true;
+  fww_trace_record_file(h[..], "", "src/edited_first.py", true);
+  fww_trace_record_file(h[..], "", "src/edited_first.py", true);
+  #assert h[0].trace_files[0].edited && h[0].trace_files[0].edit_count == 2;
+  for k: 0..<30 {
+    pb: [64] u8;
+    pn := fww_cat(pb[..], 0, "src/ro_");
+    pn = fww_put_int(pb[..], pn, k);
+    pn = fww_cat(pb[..], pn, ".py");
+    fww_trace_record_file(h[..], "", cast(string) pb[0..<pn], false);
+  }
+  #assert h[0].ntrace_files == FWW_TRACE_MAX_FILES;
+  kept_edited := false;
+  for i: 0..<h[0].ntrace_files {
+    if cast(string) h[0].trace_files[i].path[0..<h[0].trace_files[i].npath] == "src/edited_first.py" {
+      kept_edited = true;
+    }
+  }
+  #assert kept_edited;
+  fww_trace_record_file(h[..], "", ".claude/skills/db-check/SKILL.md", false);
+  #assert h[0].ntrace_skills == 1;
+
+  // 4. Active user goal unwrapping strips query-scoped recall & prior working-set blocks cleanly across 4+ compactions
+  h[0].exp_compact_preserve = true;
+  fww_hist_push_user(h[..], "Refactor db pool port handling\n\n# Relevant Project Knowledge & Predecessor Handoffs (Query-Scoped Recall)\n- [library] .library/db.md:1-5: INVARIANT_DB_PORT_9432\n");
+  #assert fww_find_active_user_goal(h[..], h[0].nmsgs) == "Refactor db pool port handling";
+
+  // 5. MWW_PINNED + # Active Verified Memory Facts survive 4+ consecutive compactions without clobbering
+  st: [1] FwwMemStore;
+  disk: [8192] u8; next_n := [1] int.[0]; changed := [1] bool.[false];
+  lbl: [128] u8; lbl_n := [1] int.[0]; res: [1024] u8; is_err := [1] bool.[false];
+  _ = fww_tool_memory_buf("", disk[..], next_n[..], changed[..], "/repo/ctx", "sess-1", "MemoryRemember", "{\"key\":\"db_port\",\"text\":\"INVARIANT_DB_PORT_9432\",\"scope\":\"project\"}", 1000, st[..], res[..], is_err[..], lbl[..], lbl_n[..]);
+  #assert !is_err[0] && changed[0];
+
+  r: [1] FwRun; cfg: [1] FwConfig; tmp_c: [65536] u8; body: [65536] u8;
+  r[0].npinned_ctx = fww_keep(r[0].pinned_ctx[..], "PINNED_CONSTRAINT_CTX_4X_OK");
+  r[0].nsys = fww_cat(r[0].sys_prompt[..], 0, "Base system prompt.");
+  r[0].nsys = fww_append_pinned_context(r[..], r[0].sys_prompt[..], r[0].nsys, 0);
+  r[0].nsys = fww_append_verified_memory_prefetch_buf(cast(string) disk[0..<next_n[0]], "/repo/ctx", "sess-1", true, false, 1100, FWW_MEM_PREFETCH_CLOUD_MAX, st[..], r[0].sys_prompt[..], r[0].nsys);
+
+  for round: 0..<4 {
+    for step: 0..<4 {
+      fww_hist_push_user(h[..], "Continue refactoring step and check tests.");
+      fww_hist_push_assistant_text(h[..], "Updated module and checked invariants.");
+    }
+    #assert fww_hist_compact(h[..], tmp_c[..]);
+  }
+  #assert h[0].compact_count >= 4;
+  sys_now := cast(string) r[0].sys_prompt[0..<r[0].nsys];
+  gn := fww_build_gemini_body_packs(cfg[..], h[..], "low", sys_now, false, OA_PACK_KNOWLEDGE | OA_PACK_MEMORY, body[..]);
+  gs := cast(string) body[0..<gn];
+  #assert gn > 0 && fww_contains_ci(gs, "PINNED_CONSTRAINT_CTX_4X_OK") && fww_contains_ci(gs, "INVARIANT_DB_PORT_9432") && fww_contains_ci(gs, "\"KnowledgeSearch\"") && fww_contains_ci(gs, "\"handoff\"");
+
+  on := fww_build_openai_body_packs(cfg[..], h[..], "inkling-2-mini", "low", sys_now, true, 32768, false, false, OA_PACK_KNOWLEDGE | OA_PACK_MEMORY, body[..]);
+  os := cast(string) body[0..<on];
+  #assert on > 0 && fww_contains_ci(os, "PINNED_CONSTRAINT_CTX_4X_OK") && fww_contains_ci(os, "INVARIANT_DB_PORT_9432") && fww_contains_ci(os, "\"KnowledgeSearch\"") && fww_contains_ci(os, "\"library\"");
 }
 

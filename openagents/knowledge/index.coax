@@ -28,7 +28,7 @@ KB_READ_BUF       :: 524288;
 KB_MAX_HITS       :: 16;
 KB_TOP_CANDS      :: 48;
 KB_CACHE_MAGIC    :: 0x4F414B42;
-KB_CACHE_VER      :: 4;
+KB_CACHE_VER      :: 5;
 KB_CACHE_BUF_MAX  :: 40000000;
 
 KbFileEntry :: struct {
@@ -38,6 +38,10 @@ KbFileEntry :: struct {
   doc_status: u8;
   mtime_ns: int;
   size: s32;
+  title_off: s32;
+  title_len: u16;
+  tid_off: s32;
+  tid_len: u16;
 }
 
 KbChunkEntry :: struct {
@@ -109,6 +113,9 @@ KbScanWork :: struct {
   q_spans: [1024] KbDirSpan;
   q_slab: [131072] u8;
   q_used: int;
+  seen_h1: [KB_MAX_FILES] u32;
+  seen_h2: [KB_MAX_FILES] u32;
+  nseen: int;
 }
 
 // Secondary hash for collision-free vocabulary slots.
@@ -161,6 +168,142 @@ kb_file_path :: (idx: [] KbIndex, fi: int) -> string {
   return cast(string) idx[0].path_slab[off..<off + ln];
 }
 
+kb_file_title :: (idx: [] KbIndex, fi: int) -> string {
+  if fi < 0 || fi >= idx[0].nfiles { return ""; }
+  f := idx[0].files[fi];
+  off := cast(int) f.title_off;
+  ln := cast(int) f.title_len;
+  if ln <= 0 || off < 0 || off + ln > idx[0].head_slab.count { return ""; }
+  return cast(string) idx[0].head_slab[off..<off + ln];
+}
+
+kb_file_thread_id :: (idx: [] KbIndex, fi: int) -> string {
+  if fi < 0 || fi >= idx[0].nfiles { return ""; }
+  f := idx[0].files[fi];
+  off := cast(int) f.tid_off;
+  ln := cast(int) f.tid_len;
+  if ln <= 0 || off < 0 || off + ln > idx[0].head_slab.count { return ""; }
+  return cast(string) idx[0].head_slab[off..<off + ln];
+}
+
+kb_resolve_path :: (root: string, path: string, out: [] u8) -> string {
+  if path.count == 0 { return ""; }
+  if path[0] == '/' {
+    n := kb_copy(out, path);
+    return cast(string) out[0..<n];
+  }
+  return fs_join(root, path, out);
+}
+
+kb_trim_ws :: (s: string) -> string {
+  a := 0;
+  b := s.count;
+  while a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n') { a += 1; }
+  while b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n') { b -= 1; }
+  return cast(string) s[a..<b];
+}
+
+kb_trim_val :: (s: string) -> string {
+  t := kb_trim_ws(s);
+  if t.count >= 2 && ((t[0] == '"' && t[t.count - 1] == '"') || (t[0] == '\'' && t[t.count - 1] == '\'')) {
+    return kb_trim_ws(cast(string) t[1..<t.count - 1]);
+  }
+  return t;
+}
+
+kb_eq_ci :: (a: string, b: string) -> bool {
+  if a.count != b.count { return false; }
+  for i: 0..<a.count {
+    if kb_rec_lower(a[i]) != kb_rec_lower(b[i]) { return false; }
+  }
+  return true;
+}
+
+kb_is_indexed_ext :: (name: string, allow_extra: bool) -> bool {
+  if kb_rec_ends(name, ".md") || kb_rec_ends(name, ".MD") { return true; }
+  if !allow_extra { return false; }
+  return kb_rec_ends(name, ".txt") || kb_rec_ends(name, ".TXT") ||
+         kb_rec_ends(name, ".json") || kb_rec_ends(name, ".JSON");
+}
+
+kb_filename_stem :: (name: string) -> string {
+  b := fs_base(name);
+  if kb_rec_ends(b, ".md") || kb_rec_ends(b, ".MD") { return cast(string) b[0..<b.count - 3]; }
+  if kb_rec_ends(b, ".txt") || kb_rec_ends(b, ".TXT") { return cast(string) b[0..<b.count - 4]; }
+  if kb_rec_ends(b, ".json") || kb_rec_ends(b, ".JSON") { return cast(string) b[0..<b.count - 5]; }
+  return b;
+}
+
+// Extract structured provenance (title & thread_id) from YAML frontmatter, key: value header lines,
+// JSON top-level fields, or Markdown `# Heading` + filename stem fallback for handoffs.
+kb_extract_provenance :: (
+  fpath: string, fkind: int, text: string,
+  title_out: [] u8, tid_out: [] u8,
+  title_n: [] int, tid_n: [] int
+) {
+  title_n[0] = 0;
+  tid_n[0] = 0;
+  trimmed := kb_trim_ws(text);
+  // JSON handoff / library document support (`{"thread_id":"...","title":"..."}`)
+  if trimmed.count > 2 && trimmed[0] == '{' {
+    nodes: [256] JvNode; d: [1] Jv;
+    if jv_parse(d[..], trimmed, nodes[..]) && jv_kind(d[0], 0) == JV_OBJECT {
+      tb := jv_get(d[0], 0, "title");
+      if tb >= 0 { title_n[0] = jv_str(d[0], tb, title_out); }
+      tid_node := jv_get(d[0], 0, "thread_id");
+      if tid_node < 0 { tid_node = jv_get(d[0], 0, "session_id"); }
+      if tid_node >= 0 { tid_n[0] = jv_str(d[0], tid_node, tid_out); }
+    }
+  }
+  // Scan top lines (YAML frontmatter `---` or leading header lines) and first `# ` heading
+  i := 0;
+  line_no := 0;
+  in_fm := false;
+  while i < text.count && line_no < 40 {
+    ls := i;
+    while i < text.count && text[i] != '\n' { i += 1; }
+    le := i;
+    if i < text.count && text[i] == '\n' { i += 1; }
+    line_no += 1;
+    line := kb_trim_ws(cast(string) text[ls..<le]);
+    if line_no == 1 && line == "---" { in_fm = true; continue; }
+    if in_fm && line == "---" { in_fm = false; continue; }
+    if line.count == 0 { continue; }
+    if !in_fm && title_n[0] == 0 && kb_heading_level(line) == 1 {
+      ht := kb_trim_heading(line);
+      if ht.count > 0 { title_n[0] = kb_copy(title_out, ht); }
+      continue;
+    }
+    if in_fm || line_no <= 20 {
+      colon := -1;
+      for ci: 0..<line.count {
+        if line[ci] == ':' { colon = ci; break; }
+      }
+      if colon > 0 && colon + 1 < line.count {
+        k := kb_trim_ws(cast(string) line[0..<colon]);
+        // Strip leading markdown bullet `- ` or `* ` if present
+        if k.count >= 2 && (k[0] == '-' || k[0] == '*') && k[1] == ' ' {
+          k = kb_trim_ws(cast(string) k[2..<k.count]);
+        }
+        v := kb_trim_val(cast(string) line[colon + 1..<line.count]);
+        if v.count > 0 {
+          if tid_n[0] == 0 && (kb_eq_ci(k, "thread_id") || kb_eq_ci(k, "thread-id") || kb_eq_ci(k, "thread id") || kb_eq_ci(k, "session_id")) {
+            tid_n[0] = kb_copy(tid_out, v);
+          } else if title_n[0] == 0 && kb_eq_ci(k, "title") {
+            title_n[0] = kb_copy(title_out, v);
+          }
+        }
+      }
+    }
+  }
+  if title_n[0] == 0 {
+    title_n[0] = kb_copy(title_out, fs_base(fpath));
+  }
+  if fkind == KB_KIND_HANDOFF && tid_n[0] == 0 {
+    tid_n[0] = kb_copy(tid_out, kb_filename_stem(fpath));
+  }
+}
+
 kb_chunk_heading :: (idx: [] KbIndex, ci: int) -> string {
   if ci < 0 || ci >= idx[0].nchunks { return ""; }
   c := idx[0].chunks[ci];
@@ -195,31 +338,53 @@ kb_skip_dir_name :: (name: string) -> bool {
          name == "archive";
 }
 
-kb_add_file :: (idx: [] KbIndex, root: string, rel: string, fp_lo: [] u64, fp_hi: [] u64) {
-  if idx[0].nfiles >= KB_MAX_FILES { return; }
-  if idx[0].path_used + rel.count > KB_PATH_SLAB { return; }
+kb_scan_mark_seen :: (w: [] KbScanWork, rel: string) -> bool {
+  h1 := kb_fnv32(rel);
+  h2 := kb_fnv32_alt(rel);
+  for i: 0..<w[0].nseen {
+    if w[0].seen_h1[i] == h1 && w[0].seen_h2[i] == h2 { return false; }
+  }
+  if w[0].nseen < KB_MAX_FILES {
+    w[0].seen_h1[w[0].nseen] = h1;
+    w[0].seen_h2[w[0].nseen] = h2;
+    w[0].nseen += 1;
+  }
+  return true;
+}
+
+kb_add_file_ex :: (
+  idx: [] KbIndex, root: string, rel: string, kind_override: int,
+  dry_run: bool, w: [] KbScanWork, nfiles_io: [] int, fp_lo: [] u64, fp_hi: [] u64
+) {
+  if nfiles_io[0] >= KB_MAX_FILES { return; }
+  if !dry_run && idx[0].path_used + rel.count > KB_PATH_SLAB { return; }
+  if !kb_scan_mark_seen(w, rel) { return; }
   full_b: [FS_PATH_MAX] u8;
-  full := fs_join(root, rel, full_b[..]);
+  full := kb_resolve_path(root, rel, full_b[..]);
   if full.count == 0 { return; }
   if fs_kind(full) != FS_FILE { return; }
   sz := fs_size(full);
   if sz <= 0 || sz > KB_READ_BUF { return; }
   mt := fs_mtime_ns(full);
 
-  fi := idx[0].nfiles;
-  off := idx[0].path_used;
-  for i: 0..<rel.count { idx[0].path_slab[off + i] = rel[i]; }
-  idx[0].path_used += rel.count;
-  idx[0].files[fi] = KbFileEntry.{
-    path_off = cast(s32) off,
-    path_len = cast(u16) rel.count,
-    kind = cast(u8) kb_rec_classify_source(rel),
-    doc_status = cast(u8) BsStatus.implemented,
-    mtime_ns = mt,
-    size = cast(s32) sz,
-  };
-  idx[0].nfiles += 1;
-  kb_mix_fp(fp_lo, fp_hi, rel, mt, sz);
+  eff_kind := ifx kind_override >= 0 then kind_override else kb_rec_classify_source(rel);
+  if !dry_run {
+    fi := idx[0].nfiles;
+    off := idx[0].path_used;
+    for i: 0..<rel.count { idx[0].path_slab[off + i] = rel[i]; }
+    idx[0].path_used += rel.count;
+    idx[0].files[fi] = KbFileEntry.{
+      path_off = cast(s32) off,
+      path_len = cast(u16) rel.count,
+      kind = cast(u8) eff_kind,
+      doc_status = cast(u8) BsStatus.implemented,
+      mtime_ns = mt,
+      size = cast(s32) sz,
+    };
+    idx[0].nfiles += 1;
+  }
+  nfiles_io[0] += 1;
+  kb_mix_fp(fp_lo, fp_hi, rel, mt, sz * 16 + eff_kind);
 }
 
 kb_queue_push :: (w: [] KbScanWork, qn: [] int, rel_dir: string) {
@@ -232,9 +397,12 @@ kb_queue_push :: (w: [] KbScanWork, qn: [] int, rel_dir: string) {
   qn[0] += 1;
 }
 
-kb_walk_subdir :: (idx: [] KbIndex, root: string, start_rel: string, w: [] KbScanWork, fp_lo: [] u64, fp_hi: [] u64) {
+kb_walk_subdir_ex :: (
+  idx: [] KbIndex, root: string, start_rel: string, kind_override: int, allow_extra: bool,
+  dry_run: bool, w: [] KbScanWork, nfiles_io: [] int, fp_lo: [] u64, fp_hi: [] u64
+) {
   full_b: [FS_PATH_MAX] u8;
-  start_full := fs_join(root, start_rel, full_b[..]);
+  start_full := kb_resolve_path(root, start_rel, full_b[..]);
   if start_full.count == 0 || fs_kind(start_full) != FS_DIR { return; }
 
   w[0].q_used = 0;
@@ -246,7 +414,7 @@ kb_walk_subdir :: (idx: [] KbIndex, root: string, start_rel: string, w: [] KbSca
     sp := w[0].q_spans[qi];
     qi += 1;
     cur_rel := cast(string) w[0].q_slab[cast(int) sp.off..<cast(int) sp.off + cast(int) sp.len];
-    cur_full := fs_join(root, cur_rel, full_b[..]);
+    cur_full := kb_resolve_path(root, cur_rel, full_b[..]);
     if cur_full.count == 0 { continue; }
     cnt := fs_list(cur_full, w[0].flist[..]);
     if cnt <= 0 { continue; }
@@ -255,7 +423,7 @@ kb_walk_subdir :: (idx: [] KbIndex, root: string, start_rel: string, w: [] KbSca
       if name.count == 0 { continue; }
       child_rel := fs_join(cur_rel, name, rel_b[..]);
       if child_rel.count == 0 { continue; }
-      child_full := fs_join(root, child_rel, full_b[..]);
+      child_full := kb_resolve_path(root, child_rel, full_b[..]);
       if child_full.count == 0 { continue; }
       k := fs_kind(child_full);
       if k == FS_DIR {
@@ -263,30 +431,32 @@ kb_walk_subdir :: (idx: [] KbIndex, root: string, start_rel: string, w: [] KbSca
           kb_queue_push(w, qn[..], child_rel);
         }
       } else if k == FS_FILE {
-        if kb_rec_ends(name, ".md") || kb_rec_ends(name, ".MD") {
-          kb_add_file(idx, root, child_rel, fp_lo, fp_hi);
+        if kb_is_indexed_ext(name, allow_extra) {
+          kb_add_file_ex(idx, root, child_rel, kind_override, dry_run, w, nfiles_io, fp_lo, fp_hi);
         }
       }
     }
   }
 }
 
-// Discover all Markdown files across primary canonical sources first:
+// Discover all Markdown/text/handoff files across primary canonical sources:
 //   1. Workspace root docs (`AGENTS.md`, `INVARIANTS.md`, `README.md`, ...)
 //   2. All `*/book/` directories (all 9+ repo books)
 //   3. `docs/transcripts/` (all podcast/session transcripts)
 //   4. `nostr/nips/openagents/` (NIP-KB and OpenAgents NIPs)
 //   5. Remaining `docs/` subtrees (skipping `docs/transcripts/` already added and `archive/`)
 //   6. Optional workspace `knowledge/` or `notes/` directories
-kb_scan_corpus :: (idx: [] KbIndex, root: string) {
+//   7. Project `.library/` docs, `.openagents/handoffs/`, `.library/handoffs/`, and `OA_HANDOFF_PATHS` (#14176)
+kb_scan_corpus_ex :: (idx: [] KbIndex, root: string, dry_run: bool, out_nfiles: [] int, out_lo: [] u64, out_hi: [] u64) {
   w: [1] KbScanWork;
+  nfiles_io := [1] int.[0];
   fp_lo := [1] u64.[14695981039346656037];
   fp_hi := [1] u64.[11400714819323198485];
 
   // 1. Workspace root architecture/contract docs.
   root_docs := [5] string.["AGENTS.md", "INVARIANTS.md", "README.md", "CONTRIBUTING.md", "CLAUDE.md"];
   for i: 0..<root_docs.count {
-    kb_add_file(idx, root, root_docs[i], fp_lo[..], fp_hi[..]);
+    kb_add_file_ex(idx, root, root_docs[i], -1, dry_run, w[..], nfiles_io[..], fp_lo[..], fp_hi[..]);
   }
 
   // 2. All top-level `*/book/` directories (dynamically discovers all 9+ repo books).
@@ -299,16 +469,16 @@ kb_scan_corpus :: (idx: [] KbIndex, root: string) {
       if kb_skip_dir_name(name) { continue; }
       bk_rel := fs_join(name, "book", sub_b[..]);
       if bk_rel.count > 0 {
-        kb_walk_subdir(idx, root, bk_rel, w[..], fp_lo[..], fp_hi[..]);
+        kb_walk_subdir_ex(idx, root, bk_rel, -1, false, dry_run, w[..], nfiles_io[..], fp_lo[..], fp_hi[..]);
       }
     }
   }
 
   // 3. `docs/transcripts/` first so transcripts are prioritized ahead of ephemeral verification/audit dumps.
-  kb_walk_subdir(idx, root, "docs/transcripts", w[..], fp_lo[..], fp_hi[..]);
+  kb_walk_subdir_ex(idx, root, "docs/transcripts", -1, false, dry_run, w[..], nfiles_io[..], fp_lo[..], fp_hi[..]);
 
   // 4. `nostr/nips/openagents/` (NIP-KB and OpenAgents NIPs).
-  kb_walk_subdir(idx, root, "nostr/nips/openagents", w[..], fp_lo[..], fp_hi[..]);
+  kb_walk_subdir_ex(idx, root, "nostr/nips/openagents", -1, false, dry_run, w[..], nfiles_io[..], fp_lo[..], fp_hi[..]);
 
   // 5. Remaining `docs/` files first (top-level `docs/*.md`), then subdirectories (avoiding duplicating `docs/transcripts`).
   docs_full_b: [FS_PATH_MAX] u8;
@@ -324,7 +494,7 @@ kb_scan_corpus :: (idx: [] KbIndex, root: string) {
       child_rel := fs_join("docs", name, rel_b[..]);
       child_full := fs_join(root, child_rel, cf_b[..]);
       if fs_kind(child_full) == FS_FILE && (kb_rec_ends(name, ".md") || kb_rec_ends(name, ".MD")) {
-        kb_add_file(idx, root, child_rel, fp_lo[..], fp_hi[..]);
+        kb_add_file_ex(idx, root, child_rel, -1, dry_run, w[..], nfiles_io[..], fp_lo[..], fp_hi[..]);
       }
     }
     for i: 0..<nd {
@@ -333,17 +503,55 @@ kb_scan_corpus :: (idx: [] KbIndex, root: string) {
       child_rel := fs_join("docs", name, rel_b[..]);
       child_full := fs_join(root, child_rel, cf_b[..]);
       if fs_kind(child_full) == FS_DIR {
-        kb_walk_subdir(idx, root, child_rel, w[..], fp_lo[..], fp_hi[..]);
+        kb_walk_subdir_ex(idx, root, child_rel, -1, false, dry_run, w[..], nfiles_io[..], fp_lo[..], fp_hi[..]);
       }
     }
   }
 
   // 6. Optional workspace knowledge/ or notes/ directory (also used by compact tests).
-  kb_walk_subdir(idx, root, "knowledge", w[..], fp_lo[..], fp_hi[..]);
-  kb_walk_subdir(idx, root, "notes", w[..], fp_lo[..], fp_hi[..]);
+  kb_walk_subdir_ex(idx, root, "knowledge", -1, false, dry_run, w[..], nfiles_io[..], fp_lo[..], fp_hi[..]);
+  kb_walk_subdir_ex(idx, root, "notes", -1, false, dry_run, w[..], nfiles_io[..], fp_lo[..], fp_hi[..]);
 
-  idx[0].fp_lo = fp_lo[0];
-  idx[0].fp_hi = fp_hi[0];
+  // 7. Project `.library/` docs (including `.library/handoffs/`), `.openagents/handoffs/`, and `OA_HANDOFF_PATHS` (#14176).
+  kb_walk_subdir_ex(idx, root, ".library", -1, true, dry_run, w[..], nfiles_io[..], fp_lo[..], fp_hi[..]);
+  kb_walk_subdir_ex(idx, root, ".openagents/handoffs", KB_KIND_HANDOFF, true, dry_run, w[..], nfiles_io[..], fp_lo[..], fp_hi[..]);
+
+  hp_env_b: [4096] u8;
+  hp_env := proc_getenv("OA_HANDOFF_PATHS", hp_env_b[..]);
+  if hp_env.count > 0 {
+    hi := 0;
+    hp_full_b: [FS_PATH_MAX] u8;
+    while hi < hp_env.count {
+      hs := hi;
+      while hi < hp_env.count && hp_env[hi] != ':' && hp_env[hi] != '\n' { hi += 1; }
+      entry := kb_trim_ws(cast(string) hp_env[hs..<hi]);
+      if hi < hp_env.count { hi += 1; }
+      if entry.count == 0 { continue; }
+      efull := kb_resolve_path(root, entry, hp_full_b[..]);
+      if efull.count == 0 { continue; }
+      ek := fs_kind(efull);
+      if ek == FS_FILE {
+        kb_add_file_ex(idx, root, entry, KB_KIND_HANDOFF, dry_run, w[..], nfiles_io[..], fp_lo[..], fp_hi[..]);
+      } else if ek == FS_DIR {
+        kb_walk_subdir_ex(idx, root, entry, KB_KIND_HANDOFF, true, dry_run, w[..], nfiles_io[..], fp_lo[..], fp_hi[..]);
+      }
+    }
+  }
+
+  out_nfiles[0] = nfiles_io[0];
+  out_lo[0] = fp_lo[0];
+  out_hi[0] = fp_hi[0];
+  if !dry_run {
+    idx[0].fp_lo = fp_lo[0];
+    idx[0].fp_hi = fp_hi[0];
+  }
+}
+
+kb_scan_corpus :: (idx: [] KbIndex, root: string) {
+  nf := [1] int.[0];
+  lo := [1] u64.[0];
+  hi := [1] u64.[0];
+  kb_scan_corpus_ex(idx, root, false, nf[..], lo[..], hi[..]);
 }
 
 // Find or insert a vocabulary slot for `(h1, h2)`. Returns slot index or -1 if table full.
@@ -421,18 +629,21 @@ kb_index_chunk :: (
   for i: 0..<hlen { idx[0].head_slab[hoff + i] = heading[i]; }
   idx[0].head_used += hlen;
 
-  // Collect per-chunk distinct term frequencies (heading boosted 4x, path boosted 5x, body 1x).
+  // Collect per-chunk distinct term frequencies (heading/title boosted 4x, path/thread_id boosted 5x, body 1x).
   t_h1: [KB_CHUNK_MAX_TERM] u32;
   t_h2: [KB_CHUNK_MAX_TERM] u32;
   t_tf: [KB_CHUNK_MAX_TERM] u16;
   nt := [1] int.[0];
   total_toks := 0;
 
-  fields := [3] string.[heading, fpath, text];
-  weights := [3] int.[4, 5, 1];
+  ftitle := kb_file_title(idx, fi);
+  ftid := kb_file_thread_id(idx, fi);
+  fields := [5] string.[heading, fpath, ftitle, ftid, text];
+  weights := [5] int.[4, 5, 4, 5, 1];
   tb: [48] u8;
-  for pass: 0..<3 {
+  for pass: 0..<5 {
     src := fields[pass];
+    if src.count == 0 { continue; }
     w := weights[pass];
     pos := [1] int.[0];
     while true {
@@ -455,10 +666,15 @@ kb_index_chunk :: (
     }
   }
 
-  // Boost transcript kind with implicit "episode" and "transcript" tokens so natural queries hit cleanly.
+  // Boost transcript, handoff, and library kinds with implicit domain tokens so natural queries hit cleanly.
   if fkind == KB_KIND_TRANSCRIPT {
     kb_add_chunk_term(t_h1[..], t_h2[..], t_tf[..], nt[..], "episode", 4);
     kb_add_chunk_term(t_h1[..], t_h2[..], t_tf[..], nt[..], "transcript", 3);
+  } else if fkind == KB_KIND_HANDOFF {
+    kb_add_chunk_term(t_h1[..], t_h2[..], t_tf[..], nt[..], "handoff", 4);
+    kb_add_chunk_term(t_h1[..], t_h2[..], t_tf[..], nt[..], "predecessor", 3);
+  } else if fkind == KB_KIND_LIBRARY {
+    kb_add_chunk_term(t_h1[..], t_h2[..], t_tf[..], nt[..], "library", 2);
   }
 
   // Append postings to inverted index.
@@ -538,6 +754,25 @@ kb_chunk_and_index_file :: (idx: [] KbIndex, fi: int, fpath: string, text: strin
   fstatus := bs_status(fs_base(fpath), text);
   idx[0].files[fi].doc_status = cast(u8) fstatus;
   fkind := cast(int) idx[0].files[fi].kind;
+
+  // Record structured provenance (title & thread_id) in head_slab for library/handoff/doc hits (#14176).
+  tb_meta: [160] u8; tid_meta: [96] u8;
+  tn_meta := [1] int.[0]; tidn_meta := [1] int.[0];
+  kb_extract_provenance(fpath, fkind, text, tb_meta[..], tid_meta[..], tn_meta[..], tidn_meta[..]);
+  if tn_meta[0] > 0 && idx[0].head_used + tn_meta[0] <= KB_HEAD_SLAB {
+    toff := idx[0].head_used;
+    for mi: 0..<tn_meta[0] { idx[0].head_slab[toff + mi] = tb_meta[mi]; }
+    idx[0].head_used += tn_meta[0];
+    idx[0].files[fi].title_off = cast(s32) toff;
+    idx[0].files[fi].title_len = cast(u16) tn_meta[0];
+  }
+  if tidn_meta[0] > 0 && idx[0].head_used + tidn_meta[0] <= KB_HEAD_SLAB {
+    idoff := idx[0].head_used;
+    for mi: 0..<tidn_meta[0] { idx[0].head_slab[idoff + mi] = tid_meta[mi]; }
+    idx[0].head_used += tidn_meta[0];
+    idx[0].files[fi].tid_off = cast(s32) idoff;
+    idx[0].files[fi].tid_len = cast(u16) tidn_meta[0];
+  }
 
   h1: [128] u8; h1_n := 0;
   h2: [128] u8; h2_n := 0;
@@ -660,7 +895,7 @@ kb_cache_path :: (root: string, out: [] u8) -> string {
 kb_cache_save :: (idx: [] KbIndex, cache_path: string) -> bool {
   if cache_path.count == 0 { return false; }
   // Estimate serialized size and ensure it fits within KB_CACHE_BUF_MAX.
-  need := 64 + idx[0].nfiles * 20 + idx[0].path_used +
+  need := 64 + idx[0].nfiles * 32 + idx[0].path_used +
           idx[0].nchunks * 28 + idx[0].head_used +
           idx[0].nchunks * KB_VEC_DIM * 2 +
           idx[0].nvocab * 20 + idx[0].nposts * 8;
@@ -686,6 +921,10 @@ kb_cache_save :: (idx: [] KbIndex, cache_path: string) -> bool {
     kb_put_u16(buf[..], at[..], cast(u16) f.kind | (cast(u16) f.doc_status << 8));
     kb_put_u64(buf[..], at[..], cast(u64) f.mtime_ns);
     kb_put_u32(buf[..], at[..], cast(u32) f.size);
+    kb_put_u32(buf[..], at[..], cast(u32) f.title_off);
+    kb_put_u16(buf[..], at[..], f.title_len);
+    kb_put_u32(buf[..], at[..], cast(u32) f.tid_off);
+    kb_put_u16(buf[..], at[..], f.tid_len);
   }
   for i: 0..<idx[0].path_used { buf[at[0]] = idx[0].path_slab[i]; at[0] += 1; }
 
@@ -781,6 +1020,10 @@ kb_cache_try_load :: (idx: [] KbIndex, cache_path: string, expect_files: int, ex
     kd := kb_get_u16(buf[0..<n], at[..]);
     mt := cast(int) kb_get_u64(buf[0..<n], at[..]);
     fsz := cast(s32) kb_get_u32(buf[0..<n], at[..]);
+    to := cast(s32) kb_get_u32(buf[0..<n], at[..]);
+    tl := kb_get_u16(buf[0..<n], at[..]);
+    io := cast(s32) kb_get_u32(buf[0..<n], at[..]);
+    il := kb_get_u16(buf[0..<n], at[..]);
     idx[0].files[i] = KbFileEntry.{
       path_off = po,
       path_len = pl,
@@ -788,6 +1031,10 @@ kb_cache_try_load :: (idx: [] KbIndex, cache_path: string, expect_files: int, ex
       doc_status = cast,trunc(u8) ((kd >> 8) & 255),
       mtime_ns = mt,
       size = fsz,
+      title_off = to,
+      title_len = tl,
+      tid_off = io,
+      tid_len = il,
     };
   }
   for i: 0..<path_used { idx[0].path_slab[i] = buf[at[0]]; at[0] += 1; }
@@ -842,10 +1089,17 @@ kb_cache_try_load :: (idx: [] KbIndex, cache_path: string, expect_files: int, ex
 // If `force_rebuild` is true, bypasses the disk cache and writes a fresh cache.
 kb_build_or_load :: (idx: [] KbIndex, root: string, force_rebuild: bool) -> bool {
   if root.count == 0 { return false; }
-  // Fast path: already loaded in memory for the exact same root.
+  // Fast path: already loaded in memory for the exact same root AND live corpus fingerprint matches
+  // (picks up edits/additions to .library/ or handoff files immediately without stale cache hits).
   if !force_rebuild && idx[0].ready && idx[0].root_len == root.count &&
      cast(string) idx[0].root_buf[0..<idx[0].root_len] == root {
-    return true;
+    nf_chk := [1] int.[0];
+    lo_chk := [1] u64.[0];
+    hi_chk := [1] u64.[0];
+    kb_scan_corpus_ex(idx, root, true, nf_chk[..], lo_chk[..], hi_chk[..]);
+    if nf_chk[0] == idx[0].nfiles && lo_chk[0] == idx[0].fp_lo && hi_chk[0] == idx[0].fp_hi {
+      return true;
+    }
   }
 
   kb_idx_clear(idx);
@@ -864,7 +1118,7 @@ kb_build_or_load :: (idx: [] KbIndex, root: string, force_rebuild: bool) -> bool
   full_b: [FS_PATH_MAX] u8;
   for fi: 0..<idx[0].nfiles {
     rel := kb_file_path(idx, fi);
-    full := fs_join(root, rel, full_b[..]);
+    full := kb_resolve_path(root, rel, full_b[..]);
     if full.count == 0 { continue; }
     nr := fs_read(full, rbuf[..]);
     if nr <= 0 { continue; }
@@ -1051,7 +1305,9 @@ kb_search :: (idx: [] KbIndex, query: string, limit: int, kind_filter: string, r
     }
     if kb_rec_starts(rel, "docs/audits/") || kb_rec_starts(rel, "docs/verification/") || kb_rec_starts(rel, "docs/books/audits/") {
       lex_scores[c] *= 0.65;
-    } else if idx[0].files[fi].kind == KB_KIND_BOOK || idx[0].files[fi].kind == KB_KIND_TRANSCRIPT || kb_rec_starts(rel, "nostr/nips/") {
+    } else if idx[0].files[fi].kind == KB_KIND_BOOK || idx[0].files[fi].kind == KB_KIND_TRANSCRIPT ||
+              idx[0].files[fi].kind == KB_KIND_LIBRARY || idx[0].files[fi].kind == KB_KIND_HANDOFF ||
+              kb_rec_starts(rel, "nostr/nips/") {
       lex_scores[c] *= 1.20;
     }
     if ep_file.count > 0 && rel == ep_file {
@@ -1079,7 +1335,7 @@ kb_search :: (idx: [] KbIndex, query: string, limit: int, kind_filter: string, r
     fi := cast(int) ch.file_idx;
     rel := kb_file_path(idx, fi);
     hd := kb_chunk_heading(idx, ci);
-    full := fs_join(root, rel, full_b[..]);
+    full := kb_resolve_path(root, rel, full_b[..]);
 
     cb_len := cast(int) (ch.end_byte - ch.start_byte);
     if cb_len > chunk_buf.count { cb_len = chunk_buf.count; }
@@ -1105,6 +1361,8 @@ kb_search :: (idx: [] KbIndex, query: string, limit: int, kind_filter: string, r
       score_milli = kb_rec_to_milli(top_fused[hi].score),
       lexical_milli = kb_rec_to_milli(lex_scores[ci]),
       semantic_milli = kb_rec_to_milli(den_scores[ci]),
+      thread_id = kb_file_thread_id(idx, fi),
+      title = kb_file_title(idx, fi),
     };
   }
   res[0].nhits = nf;
@@ -1139,7 +1397,7 @@ kb_get_entry_json :: (idx: [] KbIndex, target: string, start_line: int, max_line
   rel := kb_file_path(idx, match_fi);
   root := cast(string) idx[0].root_buf[0..<idx[0].root_len];
   full_b: [FS_PATH_MAX] u8;
-  full := fs_join(root, rel, full_b[..]);
+  full := kb_resolve_path(root, rel, full_b[..]);
   rbuf: [KB_READ_BUF] u8;
   nr := fs_read(full, rbuf[..]);
   if nr < 0 { return 0; }
@@ -1185,6 +1443,8 @@ kb_get_entry_json :: (idx: [] KbIndex, target: string, start_line: int, max_line
     score_milli = 1000,
     lexical_milli = 1000,
     semantic_milli = 1000,
+    thread_id = kb_file_thread_id(idx, match_fi),
+    title = kb_file_title(idx, match_fi),
   };
   o: [1] Jo;
   jo_start(o[..], out);
@@ -1202,6 +1462,8 @@ kb_selftest_fs :: () -> bool {
   p_b: [FS_PATH_MAX] u8;
   if !fs_mkdir_all(fs_join(tmp, "docs/transcripts", p_b[..])) { return false; }
   if !fs_mkdir_all(fs_join(tmp, "coax/book", p_b[..])) { return false; }
+  if !fs_mkdir_all(fs_join(tmp, ".library/handoffs", p_b[..])) { return false; }
+  if !fs_mkdir_all(fs_join(tmp, ".openagents/handoffs", p_b[..])) { return false; }
   if !fs_mkdir_all(fs_join(tmp, "cache", p_b[..])) { return false; }
 
   if !fs_write(fs_join(tmp, "docs/transcripts/289.md", p_b[..]),
@@ -1210,10 +1472,16 @@ kb_selftest_fs :: () -> bool {
     "# 11. Writing Checks\n\n## Authority\nFiles marked with #authority require zero surviving mutants under coax mutate.\n") { return false; }
   if !fs_write(fs_join(tmp, "AGENTS.md", p_b[..]),
     "# AGENTS\n\nWork in isolated git worktrees and keep Bitcoin-only money rules.\n") { return false; }
+  if !fs_write(fs_join(tmp, ".library/database-ports.md", p_b[..]),
+    "---\ntitle: Database Port Invariants\n---\n# Database Port Invariants\n\nProduction replicas must bind INVARIANT_DB_PORT_9432 exclusively.\n") { return false; }
+  if !fs_write(fs_join(tmp, ".openagents/handoffs/thread-1.md", p_b[..]),
+    "---\nthread_id: thread-1-alpha\ntitle: Thread 1 Database Handoff\n---\n# Thread 1 Handoff\n\nCompleted migration setup and verified HANDOFF_TOKEN_T1_ALPHA.\n") { return false; }
+  if !fs_write(fs_join(tmp, ".library/handoffs/thread-2.md", p_b[..]),
+    "# Thread 2 Auth Handoff\nthread_id: thread-2-beta\n\nRotated keys and recorded HANDOFF_TOKEN_T2_BETA.\n") { return false; }
 
   idx: [1] KbIndex;
   if !kb_build_or_load(idx[..], tmp, true) { return false; }
-  if idx[0].nfiles != 3 || idx[0].nchunks < 3 { return false; }
+  if idx[0].nfiles != 6 || idx[0].nchunks < 6 { return false; }
 
   res: [1] KbQueryResult;
   // 1. Transcript query hits docs/transcripts/289.md first with citation & SHA-256 digest.
@@ -1231,30 +1499,53 @@ kb_selftest_fs :: () -> bool {
   n3 := kb_search(idx[..], "git worktrees bitcoin", 3, "doc", res[..]);
   if n3 < 1 || res[0].hits[0].hit.source_path != "AGENTS.md" { return false; }
 
+  // 3b. Project .library/ retrieval with source_kind="library" & title provenance.
+  nl := kb_search(idx[..], "INVARIANT_DB_PORT_9432 production replicas", 3, "library", res[..]);
+  if nl < 1 || res[0].hits[0].hit.source_path != ".library/database-ports.md" { return false; }
+  if res[0].hits[0].hit.kind != KB_KIND_LIBRARY || res[0].hits[0].hit.title != "Database Port Invariants" { return false; }
+
+  // 3c. Predecessor thread handoffs from both .openagents/handoffs/ and .library/handoffs/ with thread_id & title provenance.
+  nh1 := kb_search(idx[..], "HANDOFF_TOKEN_T1_ALPHA thread 1 migration", 3, "handoff", res[..]);
+  if nh1 < 1 || res[0].hits[0].hit.source_path != ".openagents/handoffs/thread-1.md" { return false; }
+  if res[0].hits[0].hit.kind != KB_KIND_HANDOFF || res[0].hits[0].hit.thread_id != "thread-1-alpha" || res[0].hits[0].hit.title != "Thread 1 Database Handoff" { return false; }
+
+  nh2 := kb_search(idx[..], "HANDOFF_TOKEN_T2_BETA thread 2 auth", 3, "handoff", res[..]);
+  if nh2 < 1 || res[0].hits[0].hit.source_path != ".library/handoffs/thread-2.md" { return false; }
+  if res[0].hits[0].hit.kind != KB_KIND_HANDOFF || res[0].hits[0].hit.thread_id != "thread-2-beta" || res[0].hits[0].hit.title != "Thread 2 Auth Handoff" { return false; }
+
   // 4. Off-topic query is refused cleanly.
   n4 := kb_search(idx[..], "best sourdough pizza recipe in Rome", 3, "", res[..]);
   if n4 != 0 { return false; }
 
   // 5. Wire JSON round-trip & KnowledgeGet by NIP-KB entry_id.
   jb: [16384] u8;
-  jn := kb_format_result_json("episode 289", res[..], jb[..]);
-  if jn <= 0 { return false; }
+  _ = kb_search(idx[..], "HANDOFF_TOKEN_T1_ALPHA", 3, "handoff", res[..]);
+  jn := kb_format_result_json("HANDOFF_TOKEN_T1_ALPHA", res[..], jb[..]);
+  if jn <= 0 || !kb_rec_contains(cast(string) jb[0..<jn], "\"source_kind\":\"handoff\"") || !kb_rec_contains(cast(string) jb[0..<jn], "\"thread_id\":\"thread-1-alpha\"") { return false; }
   gn := kb_get_entry_json(idx[..], "docs.transcripts.289", 1, 20, jb[..]);
   if gn <= 0 || !kb_rec_contains(cast(string) jb[0..<gn], "System One Front") { return false; }
 
-  // 6. Disk cache save + reload round-trip.
+  // 6. Disk cache save + reload round-trip preserves library & handoff provenance.
   cp_b: [FS_PATH_MAX] u8;
   cp := fs_join(tmp, "cache/test.v1", cp_b[..]);
   if !kb_cache_save(idx[..], cp) { return false; }
   idx2: [1] KbIndex;
   if !kb_cache_try_load(idx2[..], cp, idx[0].nfiles, idx[0].fp_lo, idx[0].fp_hi) { return false; }
   idx2[0].root_len = kb_copy(idx2[0].root_buf[..], tmp);
-  n5 := kb_search(idx2[..], "how does Coax #authority work?", 3, "", res[..]);
-  if n5 < 1 || res[0].hits[0].hit.source_path != "coax/book/ch11-writing-checks.md" { return false; }
+  n5 := kb_search(idx2[..], "HANDOFF_TOKEN_T1_ALPHA thread 1", 3, "handoff", res[..]);
+  if n5 < 1 || res[0].hits[0].hit.source_path != ".openagents/handoffs/thread-1.md" || res[0].hits[0].hit.thread_id != "thread-1-alpha" { return false; }
+
+  // 7. Live additions to .library/ & handoffs invalidate in-memory fingerprint automatically!
+  if !fs_write(fs_join(tmp, ".openagents/handoffs/thread-3.md", p_b[..]),
+    "---\nthread_id: thread-3-gamma\ntitle: Thread 3 Final Handoff\n---\n# Thread 3\n\nVerified HANDOFF_TOKEN_T3_GAMMA.\n") { return false; }
+  if !kb_build_or_load(idx[..], tmp, false) { return false; }
+  if idx[0].nfiles != 7 { return false; }
+  n6 := kb_search(idx[..], "HANDOFF_TOKEN_T3_GAMMA thread 3", 3, "handoff", res[..]);
+  if n6 < 1 || res[0].hits[0].hit.thread_id != "thread-3-gamma" { return false; }
   return true;
 }
 
-#test "knowledge index: pure heading trails, snippet normalization, binary codecs, and dir filters" {
+#test "knowledge index: pure heading trails, snippet normalization, binary codecs, provenance, and dir filters" {
   #assert kb_heading_level("# Title") == 1 && kb_heading_level("## Sub") == 2 && kb_heading_level("### Leaf") == 3;
   #assert kb_heading_level("#### Deep") == 0 && kb_heading_level("#NoSpace") == 0 && kb_heading_level("plain") == 0;
   #assert kb_trim_heading("##  Authority  ##") == "Authority";
@@ -1269,6 +1560,23 @@ kb_selftest_fs :: () -> bool {
   #assert kb_skip_dir_name(".git") && kb_skip_dir_name("node_modules") && !kb_skip_dir_name("transcripts");
   #assert kb_kind_matches_filter(KB_KIND_TRANSCRIPT, "") && kb_kind_matches_filter(KB_KIND_TRANSCRIPT, "all");
   #assert kb_kind_matches_filter(KB_KIND_TRANSCRIPT, "transcript") && !kb_kind_matches_filter(KB_KIND_TRANSCRIPT, "book");
+  #assert kb_kind_matches_filter(KB_KIND_LIBRARY, "library") && kb_kind_matches_filter(KB_KIND_HANDOFF, "handoff");
+  #assert !kb_kind_matches_filter(KB_KIND_LIBRARY, "handoff");
+  #assert kb_is_indexed_ext("a.md", false) && !kb_is_indexed_ext("a.json", false) && kb_is_indexed_ext("a.json", true) && kb_is_indexed_ext("a.txt", true);
+
+  // Provenance extraction across YAML frontmatter, JSON handoffs, and filename stem fallback
+  pt: [128] u8; pid: [64] u8; ptn := [1] int.[0]; pidn := [1] int.[0];
+  kb_extract_provenance(".openagents/handoffs/t1.md", KB_KIND_HANDOFF, "---\nthread_id: \"thr-42\"\ntitle: 'DB Port Handoff'\n---\n# Ignored\nBody\n", pt[..], pid[..], ptn[..], pidn[..]);
+  #assert cast(string) pt[0..<ptn[0]] == "DB Port Handoff" && cast(string) pid[0..<pidn[0]] == "thr-42";
+
+  kb_extract_provenance(".openagents/handoffs/t2.json", KB_KIND_HANDOFF, "{\"thread_id\":\"thr-99\",\"title\":\"JSON Handoff\"}", pt[..], pid[..], ptn[..], pidn[..]);
+  #assert cast(string) pt[0..<ptn[0]] == "JSON Handoff" && cast(string) pid[0..<pidn[0]] == "thr-99";
+
+  kb_extract_provenance(".openagents/handoffs/fallback-thread.md", KB_KIND_HANDOFF, "# Heading Fallback\nDetails here.\n", pt[..], pid[..], ptn[..], pidn[..]);
+  #assert cast(string) pt[0..<ptn[0]] == "Heading Fallback" && cast(string) pid[0..<pidn[0]] == "fallback-thread";
+
+  kb_extract_provenance(".library/auth.md", KB_KIND_LIBRARY, "# Auth Key Rotation\nUse INVARIANT_AUTH_KID_V7.\n", pt[..], pid[..], ptn[..], pidn[..]);
+  #assert cast(string) pt[0..<ptn[0]] == "Auth Key Rotation" && pidn[0] == 0;
 
   bb: [32] u8;
   at := [1] int.[0];

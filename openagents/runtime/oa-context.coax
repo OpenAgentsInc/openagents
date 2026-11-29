@@ -1,0 +1,681 @@
+// OpenAgents Runtime — Working-Set Context Compiler (#14176).
+//
+// Wires two complementary long-horizon context systems into openagents/runtime/oa-worker.coax:
+//   1. Selective Post-Compact Working-Set Restoration backed by openagents/core/compaction.coax (#authority):
+//      - Combines session `trace_files` (edit counts + recency) with live `git status --porcelain` dirty paths
+//        and recently invoked skill/rule snippets (`trace_skills`).
+//      - Ranks and selects up to FLAWED_POST_COMPACT_MAX_FILES (5) active files + skills within
+//        window-scaled token budgets (50k files / 25k skills on cloud windows; scaled on constrained windows)
+//        via `#authority flawed_plan_post_compact_restore`.
+//      - Re-reads fresh contents from disk safely (skipping deleted, binary, or oversized blobs, truncating
+//        gracefully to per-file token budgets) and emits `# Restored Working Set (Post-Compaction)`.
+//   2. Project `.library/` & Predecessor Thread Handoff On-Demand Recall backed by openagents/knowledge/index.coax:
+//      - Detects `.library/`, `.openagents/handoffs/`, and `OA_HANDOFF_PATHS` workspaces.
+//      - Emits strictly bounded (<= OAC_MAX_RECALL_BYTES) query-scoped recall on turn start so long-tail
+//        project documentation is retrieved on demand rather than stuffed statically upfront.
+
+OAC_MAX_GIT_DIRTY      :: 32;
+OAC_MAX_FILE_DISK_CAP  :: 524288; // Skip >512 KiB single blobs; text files <=512 KiB truncate cleanly to per-file cap.
+OAC_FILE_READ_BUF      :: 24576;  // >= 5000 tokens * 3 bytes + headroom for clean UTF-8/line truncation.
+OAC_MAX_RECALL_BYTES   :: 2400;   // Strict cap on turn-start query-scoped project knowledge / handoff recall.
+
+OacTraceFileView :: struct {
+  path: string;
+  edited: bool;
+  edit_count: int;
+  seq: int;
+}
+
+OacTraceSkillView :: struct {
+  name: string;
+  path: string;
+  seq: int;
+}
+
+OacRestoreStats :: struct {
+  restored_files: int;
+  restored_skills: int;
+  bytes_written: int;
+  dirty_git_found: int;
+}
+
+oac_copy :: (dst: [] u8, src: string) -> int {
+  n := ifx src.count < dst.count then src.count else dst.count;
+  for i: 0..<n { dst[i] = src[i]; }
+  return n;
+}
+
+oac_cat :: (dst: [] u8, at: int, src: string) -> int {
+  n := at;
+  if n < 0 { n = 0; }
+  for i: 0..<src.count {
+    if n >= dst.count { break; }
+    dst[n] = src[i];
+    n += 1;
+  }
+  return n;
+}
+
+oac_put_int :: (dst: [] u8, at: int, v: int) -> int {
+  n := at;
+  if n < 0 || n >= dst.count { return n; }
+  x := v;
+  if x < 0 {
+    dst[n] = '-';
+    n += 1;
+    x = -x;
+  }
+  if x == 0 {
+    if n < dst.count { dst[n] = '0'; n += 1; }
+    return n;
+  }
+  tmp: [24] u8;
+  k := 0;
+  while x > 0 && k < 24 {
+    tmp[k] = cast(u8) ('0' + (x % 10));
+    x /= 10;
+    k += 1;
+  }
+  while k > 0 && n < dst.count {
+    k -= 1;
+    dst[n] = tmp[k];
+    n += 1;
+  }
+  return n;
+}
+
+oac_lower :: (c: u8) -> u8 {
+  return ifx c >= 'A' && c <= 'Z' then cast(u8) (c + 32) else c;
+}
+
+oac_trim :: (s: string) -> string {
+  a := 0;
+  b := s.count;
+  while a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n') { a += 1; }
+  while b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n') { b -= 1; }
+  return cast(string) s[a..<b];
+}
+
+oac_starts :: (s: string, pre: string) -> bool {
+  if s.count < pre.count { return false; }
+  for i: 0..<pre.count { if s[i] != pre[i] { return false; } }
+  return true;
+}
+
+oac_ends_ci :: (s: string, suf: string) -> bool {
+  if s.count < suf.count { return false; }
+  off := s.count - suf.count;
+  for i: 0..<suf.count {
+    if oac_lower(s[off + i]) != oac_lower(suf[i]) { return false; }
+  }
+  return true;
+}
+
+oac_contains_ci :: (hay: string, needle: string) -> bool {
+  if needle.count == 0 { return true; }
+  if hay.count < needle.count { return false; }
+  for i: 0..<(hay.count - needle.count + 1) {
+    ok := true;
+    for j: 0..<needle.count {
+      if oac_lower(hay[i + j]) != oac_lower(needle[j]) { ok = false; break; }
+    }
+    if ok { return true; }
+  }
+  return false;
+}
+
+oac_utf8_cut :: (s: string, cap: int) -> int {
+  if cap <= 0 { return 0; }
+  if s.count <= cap { return s.count; }
+  n := cap;
+  while n > 0 && (s[n] & 0xC0) == 0x80 { n -= 1; }
+  return n;
+}
+
+// Truncate text cleanly to <= cap bytes, preferring a newline boundary in the last 25% of the window.
+oac_line_cut :: (s: string, cap: int) -> int {
+  n := oac_utf8_cut(s, cap);
+  if n >= s.count || n <= 64 { return n; }
+  min_cut := (n * 3) / 4;
+  i := n - 1;
+  while i >= min_cut {
+    if s[i] == '\n' { return i + 1; }
+    i -= 1;
+  }
+  return n;
+}
+
+// Normalize path relative to `cwd` when inside `cwd`, stripping leading "./".
+oac_rel_path :: (cwd: string, raw_path: string, out: [] u8) -> string {
+  p := oac_trim(raw_path);
+  if p.count == 0 { return ""; }
+  c := cwd;
+  while c.count > 1 && c[c.count - 1] == '/' { c = cast(string) c[0..<c.count - 1]; }
+  if c.count > 0 && p.count > c.count + 1 && oac_starts(p, c) && p[c.count] == '/' {
+    p = cast(string) p[c.count + 1..<p.count];
+  }
+  while p.count >= 2 && p[0] == '.' && p[1] == '/' {
+    p = cast(string) p[2..<p.count];
+  }
+  n := oac_copy(out, p);
+  return cast(string) out[0..<n];
+}
+
+oac_full_path :: (cwd: string, rel_or_abs: string, out: [] u8) -> string {
+  if rel_or_abs.count == 0 { return ""; }
+  if rel_or_abs[0] == '/' {
+    n := oac_copy(out, rel_or_abs);
+    return cast(string) out[0..<n];
+  }
+  if cwd.count == 0 {
+    n := oac_copy(out, rel_or_abs);
+    return cast(string) out[0..<n];
+  }
+  return fs_join(cwd, rel_or_abs, out);
+}
+
+oac_is_binary_ext :: (path: string) -> bool {
+  return oac_ends_ci(path, ".png") || oac_ends_ci(path, ".jpg") || oac_ends_ci(path, ".jpeg") ||
+         oac_ends_ci(path, ".gif") || oac_ends_ci(path, ".webp") || oac_ends_ci(path, ".bmp") ||
+         oac_ends_ci(path, ".ico") || oac_ends_ci(path, ".pdf") || oac_ends_ci(path, ".zip") ||
+         oac_ends_ci(path, ".tar") || oac_ends_ci(path, ".gz") || oac_ends_ci(path, ".wasm") ||
+         oac_ends_ci(path, ".o") || oac_ends_ci(path, ".a") || oac_ends_ci(path, ".so") ||
+         oac_ends_ci(path, ".dylib") || oac_ends_ci(path, ".gguf") || oac_ends_ci(path, ".bin") ||
+         oac_ends_ci(path, ".mp3") || oac_ends_ci(path, ".mp4") || oac_ends_ci(path, ".mov") ||
+         oac_ends_ci(path, ".woff") || oac_ends_ci(path, ".woff2") || oac_ends_ci(path, ".ttf");
+}
+
+oac_has_nul_bytes :: (data: string) -> bool {
+  lim := ifx data.count < 4096 then data.count else 4096;
+  for i: 0..<lim {
+    if data[i] == 0 { return true; }
+  }
+  return false;
+}
+
+oac_is_skill_or_rule_path :: (path: string) -> bool {
+  return oac_ends_ci(path, "SKILL.md") ||
+         oac_contains_ci(path, ".claude/skills/") ||
+         oac_contains_ci(path, ".agents/skills/") ||
+         oac_contains_ci(path, ".claude/rules/");
+}
+
+oac_is_excluded_working_file :: (rel: string) -> bool {
+  if rel.count == 0 { return true; }
+  if oac_starts(rel, ".git/") || oac_contains_ci(rel, "/.git/") { return true; }
+  if oac_starts(rel, ".openagents/memory/") || oac_contains_ci(rel, "/.openagents/memory/") { return true; }
+  if oac_ends_ci(rel, "MEMORY.md") || oac_ends_ci(rel, "/events.jsonl") { return true; }
+  if oac_is_skill_or_rule_path(rel) { return true; }
+  return false;
+}
+
+oac_parent_dir :: (path: string) -> string {
+  end := path.count;
+  while end > 1 && path[end - 1] == '/' { end -= 1; }
+  if end <= 1 { return ""; }
+  i := end - 1;
+  while i > 0 && path[i] != '/' { i -= 1; }
+  if i == 0 { return ifx path[0] == '/' then "/" else ""; }
+  return cast(string) path[0..<i];
+}
+
+// Fast zero-subprocess check for whether `cwd` sits inside a git repository.
+oac_has_git_dir :: (cwd: string) -> bool {
+  if cwd.count == 0 { return false; }
+  cur := cwd;
+  pb: [FS_PATH_MAX] u8;
+  for depth: 0..<12 {
+    gp := fs_join(cur, ".git", pb[..]);
+    if gp.count > 0 && fs_exists(gp) { return true; }
+    par := oac_parent_dir(cur);
+    if par.count == 0 || par == cur { break; }
+    cur = par;
+  }
+  return false;
+}
+
+// Pure parser for `git status --porcelain` lines (`XY path` or `XY old -> new`), skipping deleted/ignored entries.
+oac_parse_git_porcelain :: (raw: string, slab: [] u8, offs: [] int, lens: [] int, max_paths: int) -> int {
+  if raw.count == 0 || max_paths <= 0 { return 0; }
+  lim := max_paths;
+  if lim > offs.count { lim = offs.count; }
+  if lim > lens.count { lim = lens.count; }
+  cnt := 0;
+  used := 0;
+  i := 0;
+  while i < raw.count && cnt < lim {
+    ls := i;
+    while i < raw.count && raw[i] != '\n' { i += 1; }
+    le := i;
+    if i < raw.count && raw[i] == '\n' { i += 1; }
+    while le > ls && raw[le - 1] == '\r' { le -= 1; }
+    if le - ls < 4 { continue; }
+    x := raw[ls];
+    y := raw[ls + 1];
+    // Skip deleted or ignored entries
+    if x == 'D' || y == 'D' || x == '!' { continue; }
+    if raw[ls + 2] != ' ' { continue; }
+    p := cast(string) raw[ls + 3..<le];
+    // Handle rename lines: `old -> new`
+    if p.count > 4 {
+      for k: 0..<(p.count - 3) {
+        if p[k] == ' ' && p[k + 1] == '-' && p[k + 2] == '>' && p[k + 3] == ' ' {
+          p = cast(string) p[k + 4..<p.count];
+          break;
+        }
+      }
+    }
+    if p.count >= 2 && p[0] == '"' && p[p.count - 1] == '"' {
+      p = cast(string) p[1..<p.count - 1];
+    }
+    while p.count >= 2 && p[0] == '.' && p[1] == '/' {
+      p = cast(string) p[2..<p.count];
+    }
+    if p.count == 0 || p[p.count - 1] == '/' { continue; }
+    dup := false;
+    for d: 0..<cnt {
+      if cast(string) slab[offs[d]..<offs[d] + lens[d]] == p { dup = true; break; }
+    }
+    if dup || used + p.count > slab.count { continue; }
+    offs[cnt] = used;
+    lens[cnt] = p.count;
+    for j: 0..<p.count { slab[used + j] = p[j]; }
+    used += p.count;
+    cnt += 1;
+  }
+  return cnt;
+}
+
+// Safely collect up to `max_paths` dirty workspace paths via bounded `git --no-optional-locks status --porcelain`.
+oac_collect_git_dirty_paths :: (cwd: string, slab: [] u8, offs: [] int, lens: [] int, max_paths: int) -> int {
+  if cwd.count == 0 || fs_kind(cwd) != FS_DIR || !oac_has_git_dir(cwd) { return 0; }
+  ph := proc_new();
+  if ph < 0 { return 0; }
+  ok := proc_arg(ph, "git") && proc_arg(ph, "--no-optional-locks") && proc_arg(ph, "status") && proc_arg(ph, "--porcelain") && proc_cwd(ph, cwd);
+  raw_b: [8192] u8;
+  rn := 0;
+  if ok && proc_start(ph) == 0 {
+    _ = proc_close_stdin(ph);
+    lbuf: [1024] u8;
+    deadline := proc_now_ms() + 1200;
+    while proc_now_ms() < deadline && rn + 1 < raw_b.count {
+      r := proc_line(ph, 100, lbuf[..]);
+      if r == PROC_EOF || r < 0 { break; }
+      if r == PROC_TIMEOUT { continue; }
+      rn = oac_cat(raw_b[..], rn, cast(string) lbuf[0..<r]);
+      rn = oac_cat(raw_b[..], rn, "\n");
+    }
+    ec := proc_wait(ph, 400);
+    if ec != 0 { rn = 0; }
+  }
+  _ = proc_release(ph);
+  if rn <= 0 { return 0; }
+  return oac_parse_git_porcelain(cast(string) raw_b[0..<rn], slab, offs, lens, max_paths);
+}
+
+// Probe one candidate file on disk: checks existence, regular file, size <= OAC_MAX_FILE_DISK_CAP,
+// non-binary extension, and NUL-byte free head. Returns estimated tokens (>0) or 0 if excluded/unreadable.
+oac_probe_text_file_tokens :: (full_path: string) -> int {
+  if full_path.count == 0 || oac_is_binary_ext(full_path) { return 0; }
+  if fs_kind(full_path) != FS_FILE { return 0; }
+  sz := fs_size(full_path);
+  if sz <= 0 || sz > OAC_MAX_FILE_DISK_CAP { return 0; }
+  head_b: [4096] u8;
+  want := ifx sz < head_b.count then sz else head_b.count;
+  nr := fs_read_at(full_path, 0, head_b[0..<want]);
+  if nr <= 0 { return 0; }
+  if oac_has_nul_bytes(cast(string) head_b[0..<nr]) { return 0; }
+  toks := (sz + 2) / 3;
+  return ifx toks < 1 then 1 else toks;
+}
+
+// Selective Post-Compact Working-Set Restoration (#14176):
+// Uses `#authority openagents/core/compaction.coax` (`flawed_plan_post_compact_restore`,
+// `flawed_restore_budget_for_window`, `flawed_restore_item_cap`) to rank dirty git paths &
+// session-edited files ahead of stale read-only files, re-reads fresh disk contents safely,
+// and appends `# Restored Working Set (Post-Compaction)` into `dst[at..<at+max_bytes]`.
+oac_emit_post_compact_working_set :: (
+  cwd: string,
+  ctx_win: int,
+  files: [] const OacTraceFileView,
+  skills: [] const OacTraceSkillView,
+  git_porcelain_override: string,
+  dst: [] u8,
+  at: int,
+  max_bytes: int,
+  stats_out: [] OacRestoreStats
+) -> int {
+  if stats_out.count > 0 { stats_out[0] = OacRestoreStats.{}; }
+  if cwd.count == 0 || max_bytes < 256 || at >= dst.count { return at; }
+  if fs_kind(cwd) != FS_DIR { return at; }
+
+  lim := at + max_bytes;
+  if lim > dst.count { lim = dst.count; }
+
+  // 1. Collect dirty git paths (live or deterministic override for unit tests).
+  dirty_slab: [8192] u8;
+  dirty_offs: [OAC_MAX_GIT_DIRTY] int;
+  dirty_lens: [OAC_MAX_GIT_DIRTY] int;
+  ndirty := ifx git_porcelain_override.count > 0
+            then oac_parse_git_porcelain(git_porcelain_override, dirty_slab[..], dirty_offs[..], dirty_lens[..], OAC_MAX_GIT_DIRTY)
+            else oac_collect_git_dirty_paths(cwd, dirty_slab[..], dirty_offs[..], dirty_lens[..], OAC_MAX_GIT_DIRTY);
+  if stats_out.count > 0 { stats_out[0].dirty_git_found = ndirty; }
+
+  // 2. Assemble deduplicated working-set file candidates from trace_files + dirty git paths.
+  cands: [FLAWED_RESTORE_MAX_CANDS] FlawedWorkingSetCand;
+  cp_slab: [16384] u8;
+  cp_offs: [FLAWED_RESTORE_MAX_CANDS] int;
+  cp_lens: [FLAWED_RESTORE_MAX_CANDS] int;
+  cp_used := 0;
+  ncands := 0;
+
+  rel_b: [FS_PATH_MAX] u8;
+  full_b: [FS_PATH_MAX] u8;
+
+  for i: 0..<files.count {
+    if ncands >= FLAWED_RESTORE_MAX_CANDS { break; }
+    rel := oac_rel_path(cwd, files[i].path, rel_b[..]);
+    if rel.count == 0 { continue; }
+    dup := false;
+    for k: 0..<ncands {
+      if cast(string) cp_slab[cp_offs[k]..<cp_offs[k] + cp_lens[k]] == rel { dup = true; break; }
+    }
+    if dup || cp_used + rel.count > cp_slab.count { continue; }
+
+    is_dirty := false;
+    for d: 0..<ndirty {
+      dp := cast(string) dirty_slab[dirty_offs[d]..<dirty_offs[d] + dirty_lens[d]];
+      if dp == rel { is_dirty = true; break; }
+    }
+    excl := oac_is_excluded_working_file(rel);
+    toks := 0;
+    if !excl {
+      full := oac_full_path(cwd, rel, full_b[..]);
+      toks = oac_probe_text_file_tokens(full);
+      if toks <= 0 { excl = true; }
+    }
+    cp_offs[ncands] = cp_used;
+    cp_lens[ncands] = rel.count;
+    for j: 0..<rel.count { cp_slab[cp_used + j] = rel[j]; }
+    cp_used += rel.count;
+    cands[ncands] = FlawedWorkingSetCand.{
+      tokens = toks,
+      dirty_git = is_dirty,
+      edited = files[i].edited,
+      edit_count = files[i].edit_count,
+      recency_seq = files[i].seq,
+      excluded = excl,
+    };
+    ncands += 1;
+  }
+
+  for d: 0..<ndirty {
+    if ncands >= FLAWED_RESTORE_MAX_CANDS { break; }
+    dp := cast(string) dirty_slab[dirty_offs[d]..<dirty_offs[d] + dirty_lens[d]];
+    rel := oac_rel_path(cwd, dp, rel_b[..]);
+    if rel.count == 0 { continue; }
+    dup := false;
+    for k: 0..<ncands {
+      if cast(string) cp_slab[cp_offs[k]..<cp_offs[k] + cp_lens[k]] == rel { dup = true; break; }
+    }
+    if dup || cp_used + rel.count > cp_slab.count { continue; }
+    excl := oac_is_excluded_working_file(rel);
+    toks := 0;
+    if !excl {
+      full := oac_full_path(cwd, rel, full_b[..]);
+      toks = oac_probe_text_file_tokens(full);
+      if toks <= 0 { excl = true; }
+    }
+    cp_offs[ncands] = cp_used;
+    cp_lens[ncands] = rel.count;
+    for j: 0..<rel.count { cp_slab[cp_used + j] = rel[j]; }
+    cp_used += rel.count;
+    cands[ncands] = FlawedWorkingSetCand.{
+      tokens = toks,
+      dirty_git = true,
+      edited = false,
+      edit_count = 0,
+      recency_seq = 0,
+      excluded = excl,
+    };
+    ncands += 1;
+  }
+
+  // 3. Plan file restoration via #authority openagents/core/compaction.coax.
+  file_tok_budget := flawed_restore_budget_for_window(ctx_win, false);
+  // Reserve headroom for section headers, fences, and optional skills within max_bytes.
+  avail_file_tok := ((lim - at) * 7) / 24;
+  if avail_file_tok < 64 { avail_file_tok = 64; }
+  if file_tok_budget > avail_file_tok { file_tok_budget = avail_file_tok; }
+  file_tok_cap := flawed_restore_item_cap(file_tok_budget, FLAWED_POST_COMPACT_MAX_FILES, FLAWED_POST_COMPACT_FILE_TOK_CAP);
+
+  sel_idx: [FLAWED_POST_COMPACT_MAX_FILES] int;
+  sel_tok: [FLAWED_POST_COMPACT_MAX_FILES] int;
+  nsel := flawed_plan_post_compact_restore(
+    cands[0..<ncands], ncands,
+    FLAWED_POST_COMPACT_MAX_FILES, file_tok_cap, file_tok_budget,
+    sel_idx[..], sel_tok[..]
+  );
+
+  // 4. Plan skill/rule restoration via #authority openagents/core/compaction.coax (separate 25k skills budget).
+  sk_cands: [FLAWED_RESTORE_MAX_CANDS] FlawedWorkingSetCand;
+  nsk := ifx skills.count < FLAWED_RESTORE_MAX_CANDS then skills.count else FLAWED_RESTORE_MAX_CANDS;
+  for i: 0..<nsk {
+    full := oac_full_path(cwd, skills[i].path, full_b[..]);
+    toks := oac_probe_text_file_tokens(full);
+    sk_cands[i] = FlawedWorkingSetCand.{
+      tokens = toks,
+      dirty_git = false,
+      edited = false,
+      edit_count = 0,
+      recency_seq = skills[i].seq,
+      excluded = toks <= 0,
+    };
+  }
+  sk_tok_budget := flawed_restore_budget_for_window(ctx_win, true);
+  avail_sk_tok := (lim - at) / 12;
+  if avail_sk_tok < 32 { avail_sk_tok = 32; }
+  if sk_tok_budget > avail_sk_tok { sk_tok_budget = avail_sk_tok; }
+  sk_tok_cap := flawed_restore_item_cap(sk_tok_budget, FLAWED_POST_COMPACT_MAX_FILES, FLAWED_POST_COMPACT_SKILL_TOK_CAP);
+
+  sel_sk_idx: [FLAWED_POST_COMPACT_MAX_FILES] int;
+  sel_sk_tok: [FLAWED_POST_COMPACT_MAX_FILES] int;
+  nsel_sk := flawed_plan_post_compact_restore(
+    sk_cands[0..<nsk], nsk,
+    FLAWED_POST_COMPACT_MAX_FILES, sk_tok_cap, sk_tok_budget,
+    sel_sk_idx[..], sel_sk_tok[..]
+  );
+
+  if nsel == 0 && nsel_sk == 0 { return at; }
+
+  // 5. Re-read fresh disk contents and emit structured `# Restored Working Set (Post-Compaction)` block.
+  n := at;
+  n = oac_cat(dst, n, "\n# Restored Working Set (Post-Compaction)\n");
+  n = oac_cat(dst, n, "Fresh on-disk contents of your highest-priority active files (dirty/edited ranked first via compaction.coax). Use these directly instead of re-reading unchanged files:\n");
+
+  rbuf: [OAC_FILE_READ_BUF] u8;
+  wrote_files := 0;
+  for si: 0..<nsel {
+    if n + 160 >= lim { break; }
+    ci := sel_idx[si];
+    rel := cast(string) cp_slab[cp_offs[ci]..<cp_offs[ci] + cp_lens[ci]];
+    full := oac_full_path(cwd, rel, full_b[..]);
+    sz := fs_size(full);
+    if sz <= 0 || sz > OAC_MAX_FILE_DISK_CAP { continue; }
+    want := sel_tok[si] * 3;
+    if want > rbuf.count { want = rbuf.count; }
+    rem_b := lim - n - 140;
+    if rem_b < 64 { break; }
+    if want > rem_b { want = rem_b; }
+    nr := fs_read_at(full, 0, rbuf[0..<want]);
+    if nr <= 0 { continue; }
+    body := cast(string) rbuf[0..<nr];
+    if oac_has_nul_bytes(body) { continue; }
+
+    truncated := sz > nr;
+    cut := ifx truncated then oac_line_cut(body, nr) else nr;
+
+    n = oac_cat(dst, n, "\n## File: ");
+    n = oac_cat(dst, n, rel);
+    n = oac_cat(dst, n, " [");
+    wrote_tag := false;
+    if cands[ci].dirty_git {
+      n = oac_cat(dst, n, "dirty");
+      wrote_tag = true;
+    }
+    if cands[ci].edited {
+      if wrote_tag { n = oac_cat(dst, n, ", "); }
+      n = oac_cat(dst, n, "edited");
+      if cands[ci].edit_count > 1 {
+        n = oac_cat(dst, n, " x");
+        n = oac_put_int(dst, n, cands[ci].edit_count);
+      }
+      wrote_tag = true;
+    }
+    if !wrote_tag { n = oac_cat(dst, n, "active"); }
+    n = oac_cat(dst, n, ", ~");
+    n = oac_put_int(dst, n, sel_tok[si]);
+    n = oac_cat(dst, n, " tok]\n```\n");
+    n = oac_cat(dst, n, cast(string) body[0..<cut]);
+    if cut > 0 && body[cut - 1] != '\n' { n = oac_cat(dst, n, "\n"); }
+    if truncated {
+      n = oac_cat(dst, n, "... [truncated to per-file post-compact budget; use Read with offset/limit for remaining lines]\n");
+    }
+    n = oac_cat(dst, n, "```\n");
+    wrote_files += 1;
+  }
+
+  wrote_skills := 0;
+  for si: 0..<nsel_sk {
+    if n + 140 >= lim { break; }
+    ki := sel_sk_idx[si];
+    sk := skills[ki];
+    full := oac_full_path(cwd, sk.path, full_b[..]);
+    sz := fs_size(full);
+    if sz <= 0 || sz > OAC_MAX_FILE_DISK_CAP { continue; }
+    want := sel_sk_tok[si] * 3;
+    if want > rbuf.count { want = rbuf.count; }
+    rem_b := lim - n - 120;
+    if rem_b < 64 { break; }
+    if want > rem_b { want = rem_b; }
+    nr := fs_read_at(full, 0, rbuf[0..<want]);
+    if nr <= 0 { continue; }
+    body := cast(string) rbuf[0..<nr];
+    if oac_has_nul_bytes(body) { continue; }
+    truncated := sz > nr;
+    cut := ifx truncated then oac_line_cut(body, nr) else nr;
+
+    n = oac_cat(dst, n, "\n## Skill: ");
+    n = oac_cat(dst, n, ifx sk.name.count > 0 then sk.name else fs_base(sk.path));
+    n = oac_cat(dst, n, " (");
+    n = oac_cat(dst, n, oac_rel_path(cwd, sk.path, rel_b[..]));
+    n = oac_cat(dst, n, ")\n");
+    n = oac_cat(dst, n, cast(string) body[0..<cut]);
+    if cut > 0 && body[cut - 1] != '\n' { n = oac_cat(dst, n, "\n"); }
+    if truncated {
+      n = oac_cat(dst, n, "... [truncated to post-compact skills budget]\n");
+    }
+    wrote_skills += 1;
+  }
+
+  if wrote_files == 0 && wrote_skills == 0 { return at; }
+  if stats_out.count > 0 {
+    stats_out[0].restored_files = wrote_files;
+    stats_out[0].restored_skills = wrote_skills;
+    stats_out[0].bytes_written = n - at;
+  }
+  return n;
+}
+
+// True when workspace has `.library/`, `.openagents/handoffs/`, or `OA_HANDOFF_PATHS` configured.
+oac_has_project_knowledge :: (cwd: string) -> bool {
+  if cwd.count == 0 { return false; }
+  pb1: [FS_PATH_MAX] u8;
+  if fs_exists(fs_join(cwd, ".library", pb1[..])) { return true; }
+  pb2: [FS_PATH_MAX] u8;
+  if fs_exists(fs_join(cwd, ".openagents/handoffs", pb2[..])) { return true; }
+  eb: [512] u8;
+  return oac_trim(proc_getenv("OA_HANDOFF_PATHS", eb[..])).count > 0;
+}
+
+// Compact, strictly bounded query-scoped recall from `.library/` and predecessor thread handoffs
+// on turn start (never dumps unmatched long-tail docs upfront; capped at <= OAC_MAX_RECALL_BYTES).
+oac_append_query_knowledge_recall :: (
+  cwd: string,
+  query: string,
+  kb_idx: [] KbIndex,
+  dst: [] u8,
+  at: int,
+  max_bytes: int
+) -> int {
+  if !oac_has_project_knowledge(cwd) || query.count < 4 || max_bytes < 320 || at >= dst.count { return at; }
+  if !kb_build_or_load(kb_idx, cwd, false) { return at; }
+
+  res_h: [1] KbQueryResult;
+  nh := kb_search(kb_idx, query, 2, "handoff", res_h[..]);
+  res_l: [1] KbQueryResult;
+  nl := kb_search(kb_idx, query, 2, "library", res_l[..]);
+  if nh <= 0 && nl <= 0 { return at; }
+
+  cap := ifx max_bytes < OAC_MAX_RECALL_BYTES then max_bytes else OAC_MAX_RECALL_BYTES;
+  lim := at + cap;
+  if lim > dst.count { lim = dst.count; }
+
+  n := at;
+  n = oac_cat(dst, n, "\n\n# Relevant Project Knowledge & Predecessor Handoffs (Query-Scoped Recall)\n");
+  n = oac_cat(dst, n, "(Bounded on-demand recall from `.library/` & handoffs; call `KnowledgeSearch`/`KnowledgeGet` for other docs.)\n");
+
+  for i: 0..<nh {
+    if n + 120 >= lim { break; }
+    h := res_h[0].hits[i].hit;
+    n = oac_cat(dst, n, "- [handoff");
+    if h.thread_id.count > 0 {
+      n = oac_cat(dst, n, " | thread_id=");
+      n = oac_cat(dst, n, h.thread_id);
+    }
+    if h.title.count > 0 {
+      n = oac_cat(dst, n, " | ");
+      n = oac_cat(dst, n, h.title);
+    }
+    n = oac_cat(dst, n, "] ");
+    n = oac_cat(dst, n, h.source_path);
+    n = oac_cat(dst, n, ":");
+    n = oac_put_int(dst, n, h.start_line);
+    n = oac_cat(dst, n, "-");
+    n = oac_put_int(dst, n, h.end_line);
+    n = oac_cat(dst, n, ": ");
+    rem := lim - n - 8;
+    snip_cap := ifx rem < 360 then rem else 360;
+    if snip_cap > 0 {
+      cut := oac_utf8_cut(h.snippet, snip_cap);
+      n = oac_cat(dst, n, cast(string) h.snippet[0..<cut]);
+    }
+    n = oac_cat(dst, n, "\n");
+  }
+
+  for i: 0..<nl {
+    if n + 120 >= lim { break; }
+    h := res_l[0].hits[i].hit;
+    n = oac_cat(dst, n, "- [library");
+    if h.title.count > 0 {
+      n = oac_cat(dst, n, " | ");
+      n = oac_cat(dst, n, h.title);
+    }
+    n = oac_cat(dst, n, "] ");
+    n = oac_cat(dst, n, h.source_path);
+    n = oac_cat(dst, n, ":");
+    n = oac_put_int(dst, n, h.start_line);
+    n = oac_cat(dst, n, "-");
+    n = oac_put_int(dst, n, h.end_line);
+    n = oac_cat(dst, n, ": ");
+    rem := lim - n - 8;
+    snip_cap := ifx rem < 360 then rem else 360;
+    if snip_cap > 0 {
+      cut := oac_utf8_cut(h.snippet, snip_cap);
+      n = oac_cat(dst, n, cast(string) h.snippet[0..<cut]);
+    }
+    n = oac_cat(dst, n, "\n");
+  }
+
+  return n;
+}
