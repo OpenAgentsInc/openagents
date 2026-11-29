@@ -2017,3 +2017,38 @@ grant no game-state authority or serving promotion. Fixed-prefix numerical
 equivalence, original parity, no-op/restoration and failures are recorded in
 `docs/verification/verse-villain-2026-11-02.md`.
 
+
+## Symbolic index and div/mod simplification for TvView, TiLaunch, and TgTemplate
+
+`psionic/lib/tensor-view.coax` classifies admitted rank 0–4 `TvView` layouts and
+broadcast-aligned operands (`tv_index_plan`, `tv_broadcast_index_plan`) into
+five mutually exclusive index kinds (`TvIndexKind`: `contiguous`,
+`broadcast_last`, `broadcast_row`, `pow2_strided`, `general_magic`) after
+folding size-1 axes.
+
+- **Exact 40-bit bounded magic division**: Because every admitted `TvView` and
+  `TiPlan` bounds element counts and extents to `TV_LIMIT = 2^20`, every linear
+  index `0 <= n < 2^20` and divisor `1 <= d <= 2^20` satisfies
+  `n * r <= (2^20 - 1)^2 < 2^40` and `n * M < 2^60 < 2^63 - 1` for
+  `M = ((1 << 40) + d - 1) / d` (`tv_magic`). Thus `(n * M) >> 40 == n / d` and
+  `n - q * d == n % d` are exact with zero signed 64-bit overflow and zero
+  runtime integer division or modulo instructions.
+- **Precomputed `TiLaunch.meta[52..62]` contract**: `ti_lower` populates
+  `meta[52..56]` with the output coordinate mode (`1` = pow2 bit-shifts,
+  `2` = 40-bit magic multipliers) and per-axis constants, and populates
+  `meta[57..59]` (operand A) and `meta[60..62]` (operand B) with fast-path tags
+  (`1` contiguous, `2`/`3` broadcast-last pow2/magic, `4`/`5` broadcast-row
+  pow2/magic, `6` pow2 strided, `7` general magic) while keeping `meta[63] = 0`
+  and preserving `TiLaunch` C ABI layout.
+- **Zero runtime integer div/mod in device kernels**: `tik_run` in
+  `psionic/lib/tensor-ir-kernels.coax` dispatches fast operand reads via
+  `tik_read_fast` (skipping coordinate decomposition completely for tags `1..5`)
+  and decomposes coordinates via `tik_coords_fast` using shifts/masks or 40-bit
+  magic multiplies only, emitting zero integer `/` or `%` instructions in
+  generated C, CUDA PTX, and Metal compute code.
+- **Synchronized template index caching**: `TgIndexCache` in
+  `psionic/lib/tensor-template.coax` caches precomputed `meta[52..62]` index
+  plans per 4-slot LRU `TgCache` specialization (`tg_index_cache_install`,
+  `tg_index_cache_get`, `tg_apply_cached_index`), clearing evicted slots via
+  `tg_index_cache_evict` using `TgSelect.evict` so cached plans never outlive
+  their template binding.

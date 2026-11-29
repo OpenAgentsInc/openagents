@@ -1,3 +1,4 @@
+tic_view :: (v:[11]int)->TvView {r:=TvView.{shape=TvShape.{rank=v[2]}};for k:0..<r.shape.rank {r.shape.dims[k]=v[3+k];r.strides[k]=v[7+k];}return r;}
 // Chapter 38's check helpers, loaded by psionic/lib/tensor-ir.coax and owned
 // by its checks: shapes, small programs written out node by node, and a
 // launch record compared word by word against the layout the hosts read
@@ -14,7 +15,18 @@ tic_launch :: (l:TiLaunch,head:[8]int,a:[11]int,b:[11]int,inner:int,axis:int,ind
     if l.meta[30]!=inner {return false;}if l.meta[31]!=axis {return false;}if l.meta[48]!=count {return false;}
     for k:0..<16 {if l.meta[32+k]!=indices[k] {return false;}}
     for k:0..<3 {if l.meta[49+k]!=pool[k] {return false;}}
-    for k:52..<64 {if l.meta[k]!=0 {return false;}}
+    want:[64]int;
+    out_shape:=TvShape.{rank=head[3]};
+    for k:0..<head[3] {out_shape.dims[k]=head[4+k];}
+    ti_lower_coords(out_shape,want[..]);
+    op:=head[0];
+    if op==2 || op==3 {
+        ti_lower_index(tv_broadcast_index_plan(tic_view(a),out_shape),57,want[..]);
+        ti_lower_index(tv_broadcast_index_plan(tic_view(b),out_shape),60,want[..]);
+    }else if op==4 || op==10 {
+        ti_lower_index(tv_index_plan(tic_view(a)),57,want[..]);
+    }
+    for k:52..<64 {if l.meta[k]!=want[k] {return false;}}
     return true;
 }
 // A launch with no indices and no pooling.

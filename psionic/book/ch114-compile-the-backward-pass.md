@@ -338,6 +338,11 @@ cb_resolve :: (program:CbProgram)->CbProgram {
             cb_describe(cb_value_ref(f,from,n.a),8,m[..]);if binary {cb_describe(cb_value_ref(f,from,n.b),19,m[..]);}
             if n.op==TiOp.matmul {m[30]=a.dims[1];} else if n.op==TiOp.sum {m[30]=a.dims[n.axis];} else if n.op==TiOp.layernorm {m[30]=a.dims[a.rank-1];}
             m[31]=n.axis;m[48]=n.index_count;for j:0..<16 {m[32+j]=n.indices[j];}
+            ti_lower_coords(s,m[..]);
+            if n.op==TiOp.add || n.op==TiOp.multiply {
+                ti_lower_index(tv_broadcast_index_plan(f.views[n.a],s),57,m[..]);
+                ti_lower_index(tv_broadcast_index_plan(f.views[n.b],s),60,m[..]);
+            }else if n.op==TiOp.relu {ti_lower_index(tv_index_plan(f.views[n.a]),57,m[..]);}
             ins.meta=m;c.flag_items=cb_larger(c.flag_items,ins.items);
         } else if ins.kind==CbKind.clear {ins.ga=cb_grad_ref(f,c.grad_at,i);}
         else if ins.kind==CbKind.seed {ins.ga=cb_grad_ref(f,c.grad_at,i);}
