@@ -243,3 +243,131 @@ tik_run :: (item:int,m:[]int,epsilon:f32,input:[]f32,work:[]f32,out:[]f32,flags:
     if op==10 {out[item]=value;}else {work[m[1]+item]=value;}
 }
 // book:end kernel
+
+// Bounded fused elementwise & epilogue kernel for matched TiProgram subgraphs (#14154):
+//   15 = add + relu:       relu(a + b)
+//   16 = multiply + relu:  relu(a * b)
+//   17 = multiply + add:   a * b + c
+//   18 = add + relu + add: relu(a + b) + c
+// Operand C uses meta[32..42] with its precomputed index plan in meta[43..45].
+// All operands read via tik_read_fast (zero runtime integer div/mod) so
+// strided, transposed, and broadcast TiOp.view inputs fuse directly.
+tik_run_fused :: (item:int,m:[]int,epsilon:f32,input:[]f32,work:[]f32,out:[]f32,flags:[]u8) #export_c #effects(all) {
+    op:=m[0];
+    a:=tik_read_fast(m,8,57,item,input,work);
+    b:=tik_read_fast(m,19,60,item,input,work);
+    first:=a+b;if op==16 || op==17 {first=a*b;}
+    bad:=!tik_finite(first);value:f32=0;
+    if !bad {
+        if op==15 || op==16 {
+            value=first;if !(value>0) {value=0;}
+        } else {
+            c:=tik_read_fast(m,32,43,item,input,work);
+            mid:=first;if op==18 && !(mid>0) {mid=0;}
+            value=mid+c;
+            if !tik_finite(value) {bad=true;value=0;}
+        }
+    }
+    flag:u8=0;if bad {flag=2;}
+    flags[m[2]+item]=flag;work[m[1]+item]=value;
+}
+#forall "fused tensor-ir kernels equal their unfused chains bit for bit across views" seed:0..<4 {
+    // 2x3 output with a transposed 3x2 input A, row-broadcast 1x3 bias B, and 2x3 residual C.
+    input:[18]f32;
+    for i:0..<18 {input[i]=f32((i*13+seed*7)%19-9)*0.25f32;}
+    // Meta template: out shape [2,3] (magic 549755813888, 366503875926),
+    // A transposed [2,3] strides [1,2] at input[0] (tag 7),
+    // B broadcast [1,3] strides [3,1] at input[6] (tag 3 magic 366503875926, dim 3),
+    // C contiguous [2,3] strides [3,1] at input[9] (tag 1).
+    m_add:[64]int;m_add[0]=2;m_add[1]=0;m_add[2]=0;m_add[3]=2;m_add[4]=2;m_add[5]=3;
+    m_add[8]=0;m_add[9]=0;m_add[10]=2;m_add[11]=2;m_add[12]=3;m_add[15]=1;m_add[16]=2;
+    m_add[19]=0;m_add[20]=6;m_add[21]=2;m_add[22]=1;m_add[23]=3;m_add[26]=3;m_add[27]=1;
+    m_add[52]=2;m_add[53]=549755813888;m_add[54]=366503875926;
+    m_add[57]=7;m_add[60]=3;m_add[61]=366503875926;m_add[62]=3;
+
+    m_mul:=m_add;m_mul[0]=3;
+
+    m_relu:[64]int;m_relu[0]=4;m_relu[1]=6;m_relu[2]=6;m_relu[3]=2;m_relu[4]=2;m_relu[5]=3;
+    m_relu[8]=1;m_relu[9]=0;m_relu[10]=2;m_relu[11]=2;m_relu[12]=3;m_relu[15]=3;m_relu[16]=1;
+    m_relu[52]=2;m_relu[53]=549755813888;m_relu[54]=366503875926;m_relu[57]=1;
+
+    m_res:[64]int;m_res[0]=2;m_res[1]=12;m_res[2]=12;m_res[3]=2;m_res[4]=2;m_res[5]=3;
+    m_res[8]=1;m_res[9]=6;m_res[10]=2;m_res[11]=2;m_res[12]=3;m_res[15]=3;m_res[16]=1;
+    m_res[19]=0;m_res[20]=9;m_res[21]=2;m_res[22]=2;m_res[23]=3;m_res[26]=3;m_res[27]=1;
+    m_res[52]=2;m_res[53]=549755813888;m_res[54]=366503875926;m_res[57]=1;m_res[60]=1;
+
+    m_f:=m_add;m_f[1]=6;m_f[2]=6;
+    m_f[32]=0;m_f[33]=9;m_f[34]=2;m_f[35]=2;m_f[36]=3;m_f[39]=3;m_f[40]=1;m_f[43]=1;
+
+    w_u:[18]f32;w_f:[18]f32;out:[6]f32;fl_u:[18]u8;fl_f:[18]u8;
+    // op 15: add + relu
+    for i:0..<6 {tik_run(i,m_add[..],0,input[..],w_u[..],out[..],fl_u[..]);}
+    for i:0..<6 {tik_run(i,m_relu[..],0,input[..],w_u[..],out[..],fl_u[..]);}
+    m_f[0]=15;for i:0..<6 {tik_run_fused(i,m_f[..],0,input[..],w_f[..],out[..],fl_f[..]);}
+    for i:0..<6 {#assert f32_bits(w_u[6+i])==f32_bits(w_f[6+i]) && fl_f[6+i]==0;}
+
+    // op 16: multiply + relu
+    for i:0..<6 {tik_run(i,m_mul[..],0,input[..],w_u[..],out[..],fl_u[..]);}
+    for i:0..<6 {tik_run(i,m_relu[..],0,input[..],w_u[..],out[..],fl_u[..]);}
+    m_f[0]=16;for i:0..<6 {tik_run_fused(i,m_f[..],0,input[..],w_f[..],out[..],fl_f[..]);}
+    for i:0..<6 {#assert f32_bits(w_u[6+i])==f32_bits(w_f[6+i]) && fl_f[6+i]==0;}
+
+    // op 17: multiply + add
+    m_res_from0:=m_res;m_res_from0[9]=0;
+    for i:0..<6 {tik_run(i,m_mul[..],0,input[..],w_u[..],out[..],fl_u[..]);}
+    for i:0..<6 {tik_run(i,m_res_from0[..],0,input[..],w_u[..],out[..],fl_u[..]);}
+    m_f[0]=17;m_f[1]=12;m_f[2]=12;
+    for i:0..<6 {tik_run_fused(i,m_f[..],0,input[..],w_f[..],out[..],fl_f[..]);}
+    for i:0..<6 {#assert f32_bits(w_u[12+i])==f32_bits(w_f[12+i]) && fl_f[12+i]==0;}
+
+    // op 18: add + relu + add
+    for i:0..<6 {tik_run(i,m_add[..],0,input[..],w_u[..],out[..],fl_u[..]);}
+    for i:0..<6 {tik_run(i,m_relu[..],0,input[..],w_u[..],out[..],fl_u[..]);}
+    for i:0..<6 {tik_run(i,m_res[..],0,input[..],w_u[..],out[..],fl_u[..]);}
+    m_f[0]=18;
+    for i:0..<6 {tik_run_fused(i,m_f[..],0,input[..],w_f[..],out[..],fl_f[..]);}
+    for i:0..<6 {#assert f32_bits(w_u[12+i])==f32_bits(w_f[12+i]) && fl_f[12+i]==0;}
+}
+#test "fused tensor-ir kernels flag non-finite intermediate and final values and use fast index plans" {
+    big:=f32_from_bits(0x7f000000);
+    // Distinct workspace base (3), flag base (2), rank (1), and non-zero item (1).
+    input:=[10]f32.[0,big,0,big,0,big,10,20,30,40];work:[10]f32;out:[2]f32;flags:[10]u8;
+    m:[64]int;m[1]=3;m[2]=2;m[3]=1;m[4]=2;m[52]=1;m[53]=1;
+    m[8]=0;m[9]=0;m[10]=1;m[11]=2;m[15]=1;m[57]=1;
+    m[19]=0;m[20]=2;m[21]=1;m[22]=2;m[26]=1;m[60]=1;
+    m[32]=0;m[33]=4;m[34]=1;m[35]=2;m[39]=1;m[43]=1;
+    // Overflow in first op (big * big) sets flag=2 at m[2]+1 and writes 0 at m[1]+1.
+    m[0]=16;work[4]=7;flags[3]=0;
+    tik_run_fused(1,m[..],0,input[..],work[..],out[..],flags[..]);
+    #assert flags[3]==2 && flags[2]==0 && flags[1]==0 && work[4]==0;
+    // Overflow in second op (mul+add) sets flag=2 and writes 0.
+    input[1]=big;input[3]=0.5f32;input[5]=big;
+    m[0]=17;work[4]=7;flags[3]=0;
+    tik_run_fused(1,m[..],0,input[..],work[..],out[..],flags[..]);
+    #assert flags[3]==0 && work[4]>0;
+    input[3]=1.5f32;m[0]=17;work[4]=7;flags[3]=0;
+    tik_run_fused(1,m[..],0,input[..],work[..],out[..],flags[..]);
+    #assert flags[3]==2 && work[4]==0;
+    // Negative first value in op 18 clamps to 0 before adding C.
+    input[1]=-2.0f32;input[3]=1.0f32;input[5]=3.5f32;
+    m[0]=18;work[4]=7;flags[3]=0;
+    tik_run_fused(1,m[..],0,input[..],work[..],out[..],flags[..]);
+    #assert flags[3]==0 && work[4]==3.5f32;
+    // Zero boundary in op 15 and op 18 sends -0.0 to +0.0 (adding -0.0 distinguishes +0 from -0).
+    input[1]=-0.0f32;input[3]=-0.0f32;input[5]=-0.0f32;
+    m[0]=15;tik_run_fused(1,m[..],0,input[..],work[..],out[..],flags[..]);
+    #assert f32_bits(work[4])==0 && flags[3]==0;
+    m[0]=18;tik_run_fused(1,m[..],0,input[..],work[..],out[..],flags[..]);
+    #assert f32_bits(work[4])==0 && flags[3]==0;
+    // Verify fast-path tags on A (meta[57]=1), B (meta[60]=2), and C (meta[43]=4) without stride metadata.
+    // input[2..9] = [0, -0.0, 0, -0.0, 10, 20, 30, 40] -> set distinct values in input[0..9].
+    in_fast:=[10]f32.[1,2,3,4,5,6,7,8,10,100];
+    mf:[64]int;mf[0]=18;mf[3]=2;mf[4]=2;mf[5]=4;mf[52]=1;mf[53]=1;mf[54]=2;
+    mf[8]=0;mf[9]=0;mf[57]=1;
+    mf[19]=0;mf[20]=0;mf[60]=2;mf[61]=3;
+    mf[32]=0;mf[33]=8;mf[43]=4;mf[44]=2;mf[45]=1;
+    for i:0..<8 {tik_run_fused(i,mf[..],0,in_fast[..],work[..],out[..],flags[..]);#assert flags[i]==0;}
+    // row 0 (c=10): (1+1)+10=12, (2+2)+10=14, (3+3)+10=16, (4+4)+10=18
+    // row 1 (c=100): (5+1)+100=106, (6+2)+100=108, (7+3)+100=110, (8+4)+100=112
+    #assert work[0]==12 && work[3]==18 && work[4]==106 && work[7]==112;
+}

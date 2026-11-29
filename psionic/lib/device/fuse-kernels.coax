@@ -94,6 +94,92 @@ fk_bias_relu_add :: (item:int,cols:int,eps:f32,a:[]f32,b:[]f32,c:[]f32,out:[]f32
 }
 // book:end fused
 
+// ---- Additional unfused & fused kernels for the bounded rewrite table (#14154).
+// Pure-f32 exp/SiLU/GELU helpers stay bit-exact across CPU and CUDA (--fmad=false).
+fk_expf :: (x:f32)->f32 {
+    if x<-87 {return 0;}
+    if x>88 {return f32_from_bits(0x7f7fffff);}
+    t:=x*1.442695041f32;
+    bias:f32=-0.5f32;if t>=0.5f32 {bias=0.5f32;}
+    n:=cast(s32)(t+bias);
+    fn:=cast(f32)n;
+    r:=(x-fn*0.693145752f32)-fn*0.00000142860677f32;
+    p:=1.0f32+r*(1.0f32+r*(0.5f32+r*(0.1666666667f32+r*(0.04166666667f32+r*(0.008333333333f32+r*0.001388888889f32)))));
+    return p*f32_from_bits(cast(u32)(n+127)<<23);
+}
+fk_silu1 :: (v:f32)->f32 {return v/(1.0f32+fk_expf(-v));}
+fk_gelu1 :: (v:f32)->f32 {
+    u:=0.7978845608f32*(v+0.044715f32*v*v*v);
+    t:=1.0f32-2.0f32/(fk_expf(2.0f32*u)+1.0f32);
+    return 0.5f32*v*(1.0f32+t);
+}
+// 7: out = silu(a).
+fk_silu :: (item:int,cols:int,eps:f32,a:[]f32,b:[]f32,c:[]f32,out:[]f32) #export_c #effects(all) {
+    out[item]=fk_silu1(a[item]);
+}
+// 8: out = gelu(a) (tanh form).
+fk_gelu :: (item:int,cols:int,eps:f32,a:[]f32,b:[]f32,c:[]f32,out:[]f32) #export_c #effects(all) {
+    out[item]=fk_gelu1(a[item]);
+}
+// 9: out = a * b.
+fk_mul :: (item:int,cols:int,eps:f32,a:[]f32,b:[]f32,c:[]f32,out:[]f32) #export_c #effects(all) {
+    out[item]=a[item]*b[item];
+}
+// 10: movement transpose [cols, rows] -> [rows, cols].
+fk_transpose :: (item:int,cols:int,eps:f32,a:[]f32,b:[]f32,c:[]f32,out:[]f32) #export_c #effects(all) {
+    rows:=a.count/cols;out[item]=a[(item%cols)*rows+item/cols];
+}
+// 11: movement row-vector broadcast [cols] -> [rows, cols].
+fk_broadcast :: (item:int,cols:int,eps:f32,a:[]f32,b:[]f32,c:[]f32,out:[]f32) #export_c #effects(all) {
+    out[item]=a[item%cols];
+}
+// 12 = 2, 7 then 4: bias + silu + residual add epilogue.
+fk_bias_silu_add :: (item:int,cols:int,eps:f32,a:[]f32,b:[]f32,c:[]f32,out:[]f32) #export_c #effects(all) {
+    out[item]=fk_silu1(a[item]+b[item%cols])+c[item];
+}
+// 13 = 2, 8 then 4: bias + gelu + residual add epilogue.
+fk_bias_gelu_add :: (item:int,cols:int,eps:f32,a:[]f32,b:[]f32,c:[]f32,out:[]f32) #export_c #effects(all) {
+    out[item]=fk_gelu1(a[item]+b[item%cols])+c[item];
+}
+// 14 = 7 then 9: SwiGLU silu(a) * b.
+fk_swiglu :: (item:int,cols:int,eps:f32,a:[]f32,b:[]f32,c:[]f32,out:[]f32) #export_c #effects(all) {
+    out[item]=fk_silu1(a[item])*b[item];
+}
+// 15 = 10, 2 then 3: zero-copy transpose + bias + relu epilogue.
+fk_transpose_bias_relu :: (item:int,cols:int,eps:f32,a:[]f32,b:[]f32,c:[]f32,out:[]f32) #export_c #effects(all) {
+    rows:=a.count/cols;out[item]=fk_relu1(a[(item%cols)*rows+item/cols]+b[item%cols]);
+}
+// 16 = 11 then 4: zero-copy broadcast + add.
+fk_broadcast_add :: (item:int,cols:int,eps:f32,a:[]f32,b:[]f32,c:[]f32,out:[]f32) #export_c #effects(all) {
+    out[item]=a[item%cols]+b[item];
+}
+// 17 = 11 then 9: zero-copy broadcast + mul.
+fk_broadcast_mul :: (item:int,cols:int,eps:f32,a:[]f32,b:[]f32,c:[]f32,out:[]f32) #export_c #effects(all) {
+    out[item]=a[item%cols]*b[item];
+}
+// 18 = 4, 0 then 1: single-pass cooperative residual add + RMS norm + scale.
+fk_add_norm_scale :: (item:int,cols:int,eps:f32,a:[]f32,b:[]f32,c:[]f32,out:[]f32) #export_c #effects(all) {
+    p:[128]f32;q:[128]f32;
+    for thread:0..<FK_THREADS {
+        s:f32=0;
+        for k:0..<fk_count(thread,cols) {at:=item*cols+thread+k*FK_THREADS;v:=a[at]+b[at];s+=v*v;}
+        p[thread]=s;
+    }
+    for step:0..<7 {
+        half:=1<<(6-step);
+        if step%2==0 {
+            for thread:0..<FK_THREADS {s:=p[thread];if fk_live(thread,half) {q[thread]=s+p[thread+half];}}
+        } else {
+            for thread:0..<FK_THREADS {s:=q[thread];if fk_live(thread,half) {p[thread]=s+q[thread+half];}}
+        }
+    }
+    for thread:0..<FK_THREADS {p[thread]=q[0];}
+    for thread:0..<FK_THREADS {
+        inv:=fk_inv(p[thread],cols,eps);
+        for k:0..<fk_count(thread,cols) {col:=thread+k*FK_THREADS;at:=item*cols+col;out[at]=(a[at]+b[at])*inv*c[col];}
+    }
+}
+
 // ---- Checks. The oracle in each check is written out as plain loops here,
 // not by calling the kernels.
 fk_value :: (i:int,seed:int)->f32 {return f32((i*37+seed*11)%29-14)*0.0625+f32(i%3)*0.0078125;}
@@ -153,4 +239,66 @@ fk_value :: (i:int,seed:int)->f32 {return f32((i*37+seed*11)%29-14)*0.0625+f32(i
             #assert f32_bits(out[at])==f32_bits(v+res[at]) && f32_bits(fo[at])==f32_bits(v+res[at]);
         }
     }
+}
+
+#test "pure-f32 exp, silu and gelu match exact pinned bits across boundaries" {
+    #assert f32_bits(fk_expf(-88.0f32))==0 && f32_bits(fk_expf(-87.0f32))!=0;
+    #assert f32_bits(fk_expf(88.0f32))!=0x7f7fffff && f32_bits(fk_expf(89.0f32))==0x7f7fffff;
+    #assert fk_expf(0.0f32)==1.0f32;
+    // Exact half-integer boundary t == 0.5 (0.5 / log2(e)) distinguishes >= from >.
+    half_ln2:=0.5f32/1.442695041f32;
+    #assert f32_bits(fk_expf(half_ln2))==0x3fb504f5;
+    #assert abs(fk_expf(0.34f32)-1.4049476f32)<0.0000005f32;
+    #assert abs(fk_expf(0.75f32)-2.1170001f32)<0.000001f32;
+    #assert abs(fk_expf(-0.75f32)-0.47236654f32)<0.000001f32;
+    #assert abs(fk_expf(1.5f32)-4.481689f32)<0.000002f32;
+    #assert abs(fk_expf(-1.5f32)-0.22313016f32)<0.000001f32;
+    #assert abs(fk_silu1(1.0f32)-0.7310586f32)<0.000001f32;
+    #assert abs(fk_silu1(-1.0f32)+0.26894143f32)<0.000001f32;
+    #assert fk_gelu1(6.0f32)==6.0f32 && fk_gelu1(-6.0f32)==0.0f32;
+    #assert abs(fk_gelu1(1.0f32)-0.841192f32)<0.000002f32;
+    #assert abs(fk_gelu1(-1.0f32)+0.158808f32)<0.000002f32;
+}
+#forall "extended fused kernels equal their unfused chains bit for bit" seed:0..<6 {
+    rows:=1+seed;cols:=3+61*seed;n:=rows*cols;eps:f32=0.00001;none:[1]f32;
+    x:[1848]f32;res:[1848]f32;g:[308]f32;bias:[308]f32;
+    for i:0..<n {x[i]=fk_value(i,seed);res[i]=fk_value(i+7,seed+1);}
+    for i:0..<cols {g[i]=fk_value(i+3,seed+2);bias[i]=fk_value(i+5,seed+3);}
+    t1:[1848]f32;t2:[1848]f32;u:[1848]f32;f:[1848]f32;inv:[6]f32;
+    // bias + silu + add
+    for i:0..<n {fk_bias(i,cols,eps,x[0..<n],bias[0..<cols],none[0..<0],t1[0..<n]);}
+    for i:0..<n {fk_silu(i,cols,eps,t1[0..<n],none[0..<0],none[0..<0],t2[0..<n]);}
+    for i:0..<n {fk_add(i,cols,eps,t2[0..<n],res[0..<n],none[0..<0],u[0..<n]);}
+    for k:0..<n {fk_bias_silu_add(n-1-k,cols,eps,x[0..<n],bias[0..<cols],res[0..<n],f[0..<n]);}
+    for i:0..<n {#assert f32_bits(f[i])==f32_bits(u[i]);}
+    // bias + gelu + add
+    for i:0..<n {fk_gelu(i,cols,eps,t1[0..<n],none[0..<0],none[0..<0],t2[0..<n]);}
+    for i:0..<n {fk_add(i,cols,eps,t2[0..<n],res[0..<n],none[0..<0],u[0..<n]);}
+    for k:0..<n {fk_bias_gelu_add(n-1-k,cols,eps,x[0..<n],bias[0..<cols],res[0..<n],f[0..<n]);}
+    for i:0..<n {#assert f32_bits(f[i])==f32_bits(u[i]);}
+    // SwiGLU: silu(x) * res
+    for i:0..<n {fk_silu(i,cols,eps,x[0..<n],none[0..<0],none[0..<0],t1[0..<n]);}
+    for i:0..<n {fk_mul(i,cols,eps,t1[0..<n],res[0..<n],none[0..<0],u[0..<n]);}
+    for k:0..<n {fk_swiglu(n-1-k,cols,eps,x[0..<n],res[0..<n],none[0..<0],f[0..<n]);}
+    for i:0..<n {#assert f32_bits(f[i])==f32_bits(u[i]);}
+    // transpose + bias + relu
+    for i:0..<n {fk_transpose(i,cols,eps,x[0..<n],none[0..<0],none[0..<0],t1[0..<n]);}
+    for i:0..<n {fk_bias(i,cols,eps,t1[0..<n],bias[0..<cols],none[0..<0],t2[0..<n]);}
+    for i:0..<n {fk_relu(i,cols,eps,t2[0..<n],none[0..<0],none[0..<0],u[0..<n]);}
+    for k:0..<n {fk_transpose_bias_relu(n-1-k,cols,eps,x[0..<n],bias[0..<cols],none[0..<0],f[0..<n]);}
+    for i:0..<n {#assert f32_bits(f[i])==f32_bits(u[i]);}
+    // broadcast + add and broadcast + mul
+    for i:0..<n {fk_broadcast(i,cols,eps,bias[0..<cols],none[0..<0],none[0..<0],t1[0..<n]);}
+    for i:0..<n {fk_add(i,cols,eps,t1[0..<n],res[0..<n],none[0..<0],u[0..<n]);}
+    for k:0..<n {fk_broadcast_add(n-1-k,cols,eps,bias[0..<cols],res[0..<n],none[0..<0],f[0..<n]);}
+    for i:0..<n {#assert f32_bits(f[i])==f32_bits(u[i]);}
+    for i:0..<n {fk_mul(i,cols,eps,t1[0..<n],res[0..<n],none[0..<0],u[0..<n]);}
+    for k:0..<n {fk_broadcast_mul(n-1-k,cols,eps,bias[0..<cols],res[0..<n],none[0..<0],f[0..<n]);}
+    for i:0..<n {#assert f32_bits(f[i])==f32_bits(u[i]);}
+    // add + rms + scale
+    for i:0..<n {fk_add(i,cols,eps,x[0..<n],res[0..<n],none[0..<0],t1[0..<n]);}
+    for i:0..<rows {fk_rms(i,cols,eps,t1[0..<n],none[0..<0],none[0..<0],inv[0..<rows]);}
+    for i:0..<n {fk_scale(i,cols,eps,t1[0..<n],inv[0..<rows],g[0..<cols],u[0..<n]);}
+    for k:0..<rows {fk_add_norm_scale(rows-1-k,cols,eps,x[0..<n],res[0..<n],g[0..<cols],f[0..<n]);}
+    for i:0..<n {#assert f32_bits(f[i])==f32_bits(u[i]);}
 }

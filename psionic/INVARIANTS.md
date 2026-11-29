@@ -1,6 +1,6 @@
 # Invariants — psionic/INVARIANTS.md
 
-> Scope: Psionic ML, tensors, kernels, models, serving, Pylon, robotics, ASR (82 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Psionic ML, tensors, kernels, models, serving, Pylon, robotics, ASR (84 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## Inverse physics differentiates the owned solver and exposes ambiguity
 
@@ -2017,7 +2017,6 @@ grant no game-state authority or serving promotion. Fixed-prefix numerical
 equivalence, original parity, no-op/restoration and failures are recorded in
 `docs/verification/verse-villain-2026-11-02.md`.
 
-
 ## Symbolic index and div/mod simplification for TvView, TiLaunch, and TgTemplate
 
 `psionic/lib/tensor-view.coax` classifies admitted rank 0–4 `TvView` layouts and
@@ -2040,15 +2039,50 @@ folding size-1 axes.
   (`1` contiguous, `2`/`3` broadcast-last pow2/magic, `4`/`5` broadcast-row
   pow2/magic, `6` pow2 strided, `7` general magic) while keeping `meta[63] = 0`
   and preserving `TiLaunch` C ABI layout.
-- **Zero runtime integer div/mod in device kernels**: `tik_run` in
-  `psionic/lib/tensor-ir-kernels.coax` dispatches fast operand reads via
-  `tik_read_fast` (skipping coordinate decomposition completely for tags `1..5`)
-  and decomposes coordinates via `tik_coords_fast` using shifts/masks or 40-bit
-  magic multiplies only, emitting zero integer `/` or `%` instructions in
-  generated C, CUDA PTX, and Metal compute code.
+- **Zero runtime integer div/mod in device kernels**: `tik_run` and
+  `tik_run_fused` in `psionic/lib/tensor-ir-kernels.coax` dispatch fast operand
+  reads via `tik_read_fast` (skipping coordinate decomposition completely for
+  tags `1..5`) and decompose coordinates via `tik_coord` using shifts/masks or
+  40-bit magic multiplies only, emitting zero integer `/` or `%` instructions
+  in generated C, CUDA PTX, and Metal compute code.
 - **Synchronized template index caching**: `TgIndexCache` in
   `psionic/lib/tensor-template.coax` caches precomputed `meta[52..62]` index
   plans per 4-slot LRU `TgCache` specialization (`tg_index_cache_install`,
   `tg_index_cache_get`, `tg_apply_cached_index`), clearing evicted slots via
   `tg_index_cache_evict` using `TgSelect.evict` so cached plans never outlive
   their template binding.
+
+## Bounded rewrite & epilogue-fusion table (#14154)
+
+`psionic/lib/device/fuse.coax` plans device fusion through a fixed-size,
+priority-ordered declarative table (`FU_RULES`, `FU_RULE_COUNT = 9`, max chain
+length 3) with zero recursion or heap allocation. Admission (`fu_check`)
+accepts only unfused kernels (`0..4`, `7..11`), validates every buffer span
+against `rows, cols in 1..65536`, and refuses any op that overlaps its own
+inputs (`FuStatus.alias`). For every matched rule, `fu_decide_rule` uniformly
+proves chain dataflow linkage (`link_slot` and `same_a`), pairwise disjointness
+between all spans written by the chain and all inputs of the fused kernel
+(`FuWhy.overlap`), and intermediate deadness (`!keep` and no overlap with any
+later op input, `FuWhy.live`), emitting a deterministic `FuDecision` audit
+record. On refusal, `fu_plan` keeps `ops[i]` and advances by one so shorter
+overlapping rules (e.g. `FU_RMS + FU_SCALE` after refused `FU_ADD + FU_RMS +
+FU_SCALE`) still apply cleanly.
+
+`psionic/lib/device/fuse-kernels.coax` implements pure-f32 unfused and fused
+kernels (`fk_bias_silu_add`, `fk_bias_gelu_add`, `fk_swiglu`,
+`fk_transpose_bias_relu`, `fk_broadcast_add`, `fk_broadcast_mul`, and the
+single-pass 128-thread cooperative tree reduction `fk_add_norm_scale`) with no
+external libm calls so fused and unfused chains agree bit-for-bit on CPU and
+CUDA (`--fmad=false`).
+
+`psionic/lib/tensor-ir-fuse.coax` and `psionic/lib/tensor-ir-kernels.coax` preserve
+`psionic/lib/tensor-ir.coax` admission, memory-slot reuse, and `ti_lower` unchanged, and add
+`ti_fuse_plan` / `ti_lower_fused` / `tik_run_fused` over a 4-rule bounded table
+(`TI_FUSED_ADD_RELU_ADD`, `TI_FUSED_ADD_RELU`, `TI_FUSED_MUL_RELU`,
+`TI_FUSED_MUL_ADD`). Fusion requires exact single-use intermediate liveness
+(`plan.last[mid_id] == next_id`, non-output, and no second read in
+`last_node.b`) plus shape invariance across the fused span, lowering zero-copy
+strided/transposed/broadcast `TiOp.view` operands directly via precomputed
+zero-div/mod index plans (`meta[57..59]`, `meta[60..62]`, and `meta[43..45]`
+for operand C) and `tik_read_fast` with bit-exact value and non-finite flag
+parity.
