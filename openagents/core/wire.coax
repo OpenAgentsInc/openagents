@@ -475,7 +475,7 @@ flawed_wire_tool_is_concurrency_safe :: (name: string) -> bool #effects(reads, t
          name == "KnowledgeSearch" || name == "KnowledgeGet" ||
          name == "CapabilityList" ||
          name == "session_list" || name == "session_read" ||
-         name == "XSearch";
+         name == "XSearch" || name == "MemorySearch";
 }
 
 flawed_wire_write_tool_one :: (o: [] Jo, gemini_fmt: bool, name: string, desc: string, schema_raw: string) #effects(all) {
@@ -655,6 +655,19 @@ flawed_wire_write_tools_packs_for_agent :: (
   x_schemas := [OA_MEMBER_NX] string.[
     "{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"search\",\"user\",\"user_tweets\",\"post\"],\"description\":\"Read-only X API v2 operation\"},\"query\":{\"type\":\"string\",\"description\":\"X v2 search query for action=search (supports from:user, -is:retweet, lang:en, etc.)\"},\"username\":{\"type\":\"string\",\"description\":\"X handle with or without leading @ (for action=user or action=user_tweets)\"},\"user_id\":{\"type\":\"string\",\"description\":\"Numeric X user ID (optional alternative to username for action=user_tweets)\"},\"post_id\":{\"type\":\"string\",\"description\":\"Numeric tweet/post ID or x.com/twitter.com status URL (for action=post)\"},\"max_results\":{\"type\":\"integer\",\"description\":\"Number of posts to return (search: 10-100, user_tweets: 5-100, default 10)\"},\"next_token\":{\"type\":\"string\",\"description\":\"Pagination token from a previous response\"},\"exclude_replies\":{\"type\":\"boolean\",\"description\":\"Exclude replies when action=user_tweets\"},\"exclude_retweets\":{\"type\":\"boolean\",\"description\":\"Exclude retweets when action=user_tweets\"}},\"required\":[\"action\"]}",
   ];
+  mem_names := [OA_MEMBER_NMEMORY] string.["MemoryRemember", "MemoryRevise", "MemoryForget", "MemorySearch"];
+  mem_descs := [OA_MEMBER_NMEMORY] string.[
+    "Persist a verified fact to the hash-chained OpenAgents memory log across sessions (fail-closed secret scanner refuses API keys, tokens, and private keys). Returns a structured receipt, or reports state=conflict if another live value already exists for that key (resolve with MemoryRevise).",
+    "Supersede an existing live or conflicting fact in the hash-chained memory log with an explicit reason (correction, update, or resolve). Refuses secrets/credentials and returns a structured write receipt.",
+    "Cryptographically forget a fact by overwriting every logged version's text bytes with zero while preserving SHA-256 hash-chain verification.",
+    "Search active, non-expired, non-conflicting facts in the verified hash-chained memory log and flag any unresolved conflicting keys.",
+  ];
+  mem_schemas := [OA_MEMBER_NMEMORY] string.[
+    "{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\",\"description\":\"Short stable fact key (e.g. staging_port, deploy_cmd)\"},\"text\":{\"type\":\"string\",\"description\":\"Fact text to persist (never include API keys, tokens, or private keys)\"},\"scope\":{\"type\":\"string\",\"enum\":[\"user\",\"project\",\"session\"],\"description\":\"Memory scope: user (global default), project (current workspace), or session\"},\"ttl_s\":{\"type\":\"integer\",\"description\":\"Optional time-to-live in seconds (omit or 0 for permanent)\"}},\"required\":[\"key\",\"text\"]}",
+    "{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\",\"description\":\"Existing fact key to revise\"},\"text\":{\"type\":\"string\",\"description\":\"Replacement fact text (never include secrets)\"},\"reason\":{\"type\":\"string\",\"enum\":[\"correction\",\"update\",\"resolve\"],\"description\":\"Explicit reason for superseding the previous version\"},\"scope\":{\"type\":\"string\",\"enum\":[\"user\",\"project\",\"session\"],\"description\":\"Memory scope: user (default), project, or session\"},\"ttl_s\":{\"type\":\"integer\",\"description\":\"Optional time-to-live in seconds (omit or 0 for permanent)\"}},\"required\":[\"key\",\"text\",\"reason\"]}",
+    "{\"type\":\"object\",\"properties\":{\"key\":{\"type\":\"string\",\"description\":\"Fact key to cryptographically forget\"},\"scope\":{\"type\":\"string\",\"enum\":[\"user\",\"project\",\"session\"],\"description\":\"Memory scope: user (default), project, or session\"}},\"required\":[\"key\"]}",
+    "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"Optional keyword filter matching keys and text (omit or empty to list all active facts)\"},\"scope\":{\"type\":\"string\",\"enum\":[\"all\",\"user\",\"project\",\"session\"],\"description\":\"Scope filter: all (default), user, project, or session\"}}}",
+  ];
   if gemini_fmt {
     jo_arr(o);
     jo_obj(o);
@@ -729,6 +742,13 @@ flawed_wire_write_tools_packs_for_agent :: (
     for i: 0..<OA_MEMBER_NX {
       if !flawed_wire_tool_allowed_for_agent(x_names[i], allowed_csv, disallowed_csv, use_agent_def, agent_def, is_async, is_fork) { continue; }
       flawed_wire_write_tool_one(o, gemini_fmt, x_names[i], x_descs[i], x_schemas[i]);
+      emitted += 1;
+    }
+  }
+  if (packs_mask & OA_PACK_MEMORY) != 0 {
+    for i: 0..<OA_MEMBER_NMEMORY {
+      if !flawed_wire_tool_allowed_for_agent(mem_names[i], allowed_csv, disallowed_csv, use_agent_def, agent_def, is_async, is_fork) { continue; }
+      flawed_wire_write_tool_one(o, gemini_fmt, mem_names[i], mem_descs[i], mem_schemas[i]);
       emitted += 1;
     }
   }
@@ -1239,4 +1259,33 @@ flawed_wire_write_tools :: (o: [] Jo, gemini_fmt: bool, allowed_csv: string, dis
   #assert flawed_wire_tool_is_concurrency_safe("XSearch");
   #assert flawed_wire_tool_permission("XSearch", "search coax", FLAWED_PMODE_PLAN, false, false) == FLAWED_PBEH_ALLOW;
   #assert flawed_wire_tool_permission("XSearch", "delete 123", FLAWED_PMODE_BYPASS, true, true) == FLAWED_PBEH_DENY;
+
+  // Persistent Hash-Chained Memory pack (OA_PACK_MEMORY): MemoryRemember, MemoryRevise, MemoryForget, MemorySearch (#14172)
+  jo_start(o[..], all_buf[..]);
+  n17 := flawed_wire_write_tools_packs(o[..], true, "", "", OA_PACK_MEMORY);
+  #assert !o[0].bad && n17 == 13 && jv_parse(d[..], jo_text(o[..]), all_nodes[..]);
+  decls17 := jv_get(d[0], jv_at(d[0], 0, 0), "functionDeclarations");
+  #assert jv_len(d[0], decls17) == 13;
+  t_mr := jv_at(d[0], decls17, 9);
+  #assert jv_str(d[0], jv_get(d[0], t_mr, "name"), sb[..]) == 14 && cast(string) sb[0..<14] == "MemoryRemember";
+  #assert jv_kind(d[0], jv_get(d[0], t_mr, "parameters")) == JV_OBJECT;
+  t_mv := jv_at(d[0], decls17, 10);
+  #assert jv_str(d[0], jv_get(d[0], t_mv, "name"), sb[..]) == 12 && cast(string) sb[0..<12] == "MemoryRevise";
+  t_mf := jv_at(d[0], decls17, 11);
+  #assert jv_str(d[0], jv_get(d[0], t_mf, "name"), sb[..]) == 12 && cast(string) sb[0..<12] == "MemoryForget";
+  t_ms := jv_at(d[0], decls17, 12);
+  #assert jv_str(d[0], jv_get(d[0], t_ms, "name"), sb[..]) == 12 && cast(string) sb[0..<12] == "MemorySearch";
+  jo_start(o[..], all_buf[..]);
+  n18 := flawed_wire_write_tools_packs(o[..], false, "MemoryRemember,MemoryRevise,MemoryForget,MemorySearch", "MemoryForget", OA_PACK_MEMORY);
+  #assert !o[0].bad && n18 == 3 && jv_parse(d[..], jo_text(o[..]), all_nodes[..]) && jv_len(d[0], 0) == 3;
+  jo_start(o[..], all_buf[..]);
+  #assert flawed_wire_write_tools_packs(o[..], false, "MemoryRemember", "", 0) == 0 && !o[0].bad && jo_text(o[..]) == "[]";
+  #assert flawed_wire_tool_is_concurrency_safe("MemorySearch");
+  #assert !flawed_wire_tool_is_concurrency_safe("MemoryRemember") && !flawed_wire_tool_is_concurrency_safe("MemoryRevise") && !flawed_wire_tool_is_concurrency_safe("MemoryForget");
+  #assert flawed_wire_tool_permission("MemoryRemember", "staging_port", FLAWED_PMODE_DEFAULT, false, false) == FLAWED_PBEH_ALLOW;
+  #assert flawed_wire_tool_permission("MemorySearch", "staging", FLAWED_PMODE_PLAN, false, false) == FLAWED_PBEH_ALLOW;
+  jo_start(o[..], sub_buf[..]);
+  #assert flawed_wire_write_tools_packs_for_agent(o[..], false, "MemoryRemember,MemoryRevise,MemoryForget,MemorySearch", "", OA_PACK_MEMORY, true, ex_def, false, false) == 1;
+  jo_start(o[..], sub_buf[..]);
+  #assert flawed_wire_write_tools_packs_for_agent(o[..], false, "MemoryRemember,MemorySearch", "", OA_PACK_MEMORY, true, gen_def, true, false) == 1;
 }

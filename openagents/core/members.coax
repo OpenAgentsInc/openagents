@@ -28,6 +28,7 @@ OA_PACK_KNOWLEDGE  :: 32;
 OA_PACK_CAPABILITY :: 64;
 OA_PACK_SESSIONS   :: 128;
 OA_PACK_X          :: 256;
+OA_PACK_MEMORY     :: 512;
 
 OA_MEMBER_NWALLET     :: 4;
 OA_MEMBER_NCLI        :: 1;
@@ -37,6 +38,7 @@ OA_MEMBER_NKNOWLEDGE  :: 2;
 OA_MEMBER_NCAPABILITY :: 3;
 OA_MEMBER_NSESSIONS   :: 5;
 OA_MEMBER_NX          :: 1;
+OA_MEMBER_NMEMORY     :: 4;
 
 // Permission modes & behaviors (exact numeric values of openagents/core/permissions.coax;
 // lockstep-asserted in openagents/core/wire.coax).
@@ -95,6 +97,10 @@ oa_member_is_x_tool :: (name: string) -> bool #effects(reads, traps) {
   return name == "XSearch";
 }
 
+oa_member_is_memory_tool :: (name: string) -> bool #effects(reads, traps) {
+  return name == "MemoryRemember" || name == "MemoryRevise" || name == "MemoryForget" || name == "MemorySearch";
+}
+
 // Closed read-only action allowlist for the optional X API v2 pack (#14124).
 oa_x_action_allowed :: (action: string) -> bool #effects(reads, traps) {
   return action == "search" || action == "user" || action == "user_tweets" || action == "post";
@@ -137,7 +143,7 @@ oa_cap_slug_safe :: (slug: string) -> bool #effects(reads, traps) {
 }
 
 oa_member_is_member_tool :: (name: string) -> bool #effects(reads, traps) {
-  return oa_member_is_wallet_tool(name) || oa_member_is_cli_tool(name) || oa_member_is_metaverse_tool(name) || oa_member_is_knowledge_tool(name) || oa_member_is_capability_tool(name) || oa_member_is_session_tool(name) || oa_member_is_x_tool(name);
+  return oa_member_is_wallet_tool(name) || oa_member_is_cli_tool(name) || oa_member_is_metaverse_tool(name) || oa_member_is_knowledge_tool(name) || oa_member_is_capability_tool(name) || oa_member_is_session_tool(name) || oa_member_is_x_tool(name) || oa_member_is_memory_tool(name);
 }
 
 // Extract the whitespace-delimited token at index `want` (0 = first token, 1 = second token).
@@ -302,6 +308,11 @@ oa_member_tool_permission :: (tool_name: string, target: string, pmode: int, byp
   if oa_member_is_x_tool(tool_name) {
     act := oa_member_tok(target, 0);
     if !oa_x_action_allowed(act) || !oa_cli_arg_safe(target) { return OA_MP_PBEH_DENY; }
+    return OA_MP_PBEH_ALLOW;
+  }
+
+  // ---- Persistent Hash-Chained Memory pack (#14172) ----
+  if oa_member_is_memory_tool(tool_name) {
     return OA_MP_PBEH_ALLOW;
   }
 
@@ -498,6 +509,16 @@ oa_member_tool_permission :: (tool_name: string, target: string, pmode: int, byp
   #assert !oa_x_username_safe("`a") && !oa_x_username_safe("a{") && !oa_x_username_safe("a@") && !oa_x_username_safe("a[") && !oa_x_username_safe("a/") && !oa_x_username_safe("a:") && !oa_x_username_safe("a^") && !oa_x_username_safe("a-b");
   #assert oa_x_tweet_id_safe("0") && oa_x_tweet_id_safe("9") && oa_x_tweet_id_safe("1891234567890123456") && oa_x_tweet_id_safe("12345678901234567890");
   #assert !oa_x_tweet_id_safe("") && !oa_x_tweet_id_safe("123456789012345678901") && !oa_x_tweet_id_safe("/") && !oa_x_tweet_id_safe(":") && !oa_x_tweet_id_safe("123a");
+
+  // Persistent Hash-Chained Memory pack (#14172): MemoryRemember, MemoryRevise, MemoryForget, MemorySearch
+  #assert OA_PACK_MEMORY == 512 && OA_MEMBER_NMEMORY == 4;
+  #assert oa_member_is_memory_tool("MemoryRemember") && oa_member_is_memory_tool("MemoryRevise");
+  #assert oa_member_is_memory_tool("MemoryForget") && oa_member_is_memory_tool("MemorySearch");
+  #assert !oa_member_is_memory_tool("Read") && oa_member_is_member_tool("MemoryRemember") && oa_member_is_member_tool("MemorySearch");
+  #assert oa_member_tool_permission("MemoryRemember", "staging_port", OA_MP_PMODE_DEFAULT, false, false) == OA_MP_PBEH_ALLOW;
+  #assert oa_member_tool_permission("MemoryRevise", "staging_port", OA_MP_PMODE_DEFAULT, false, false) == OA_MP_PBEH_ALLOW;
+  #assert oa_member_tool_permission("MemoryForget", "staging_port", OA_MP_PMODE_DEFAULT, false, false) == OA_MP_PBEH_ALLOW;
+  #assert oa_member_tool_permission("MemorySearch", "staging", OA_MP_PMODE_PLAN, false, false) == OA_MP_PBEH_ALLOW;
 
   // Unknown non-member fallback
   #assert oa_member_tool_permission("SomethingElse", "", OA_MP_PMODE_BYPASS, true, true) == OA_MP_PBEH_ASK;

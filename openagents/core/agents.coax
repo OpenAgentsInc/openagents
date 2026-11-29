@@ -489,7 +489,7 @@ oa_agent_tool_in_async_allowlist :: (tool_name: string) -> bool #effects(reads, 
          tool_name == "CoaxExplain" || tool_name == "CoaxVocab" || tool_name == "CoaxEffects" ||
          tool_name == "CoaxDepends" || tool_name == "CoaxLoaders" || tool_name == "CoaxReplace" ||
          tool_name == "OpenAgentsCli" || tool_name == "MetaverseRoute" || tool_name == "GameBuilder" ||
-         tool_name == "WalletStatus" || tool_name == "WalletQuote";
+         tool_name == "WalletStatus" || tool_name == "WalletQuote" || tool_name == "MemorySearch";
 }
 
 // Runtime gate wired directly to flawed_agent_tool_allowed (#authority in subagent.coax).
@@ -500,7 +500,8 @@ oa_agent_tool_allowed_for_def :: (def: OaAgentDef, tool_name: string, is_async: 
     if tool_name == "Edit" || tool_name == "Write" || tool_name == "CoaxReplace" ||
        tool_name == "WalletPay" || tool_name == "WalletReceive" ||
        tool_name == "EnterWorktree" || tool_name == "ExitWorktree" ||
-       tool_name == "CapabilityDraft" || tool_name == "CapabilityEval" {
+       tool_name == "CapabilityDraft" || tool_name == "CapabilityEval" ||
+       tool_name == "MemoryRemember" || tool_name == "MemoryRevise" || tool_name == "MemoryForget" {
       return false;
     }
   }
@@ -1163,6 +1164,10 @@ oa_agent_build_fork_user_turn :: (tool_ids: [] string, directive: string, out: [
   #assert !oa_agent_tool_allowed_for_def(ro_bare, "ExitWorktree", false, false);
   #assert !oa_agent_tool_allowed_for_def(ro_bare, "CapabilityDraft", false, false);
   #assert !oa_agent_tool_allowed_for_def(ro_bare, "CapabilityEval", false, false);
+  #assert !oa_agent_tool_allowed_for_def(ro_bare, "MemoryRemember", false, false);
+  #assert !oa_agent_tool_allowed_for_def(ro_bare, "MemoryRevise", false, false);
+  #assert !oa_agent_tool_allowed_for_def(ro_bare, "MemoryForget", false, false);
+  #assert oa_agent_tool_allowed_for_def(ro_bare, "MemorySearch", false, false);
 
   one_d := OaAgentDef.{active = true};
   one_d.ndisallowed = oa_ag_copy(one_d.disallowed_tools[..], "X");
@@ -1177,4 +1182,7 @@ oa_agent_build_fork_user_turn :: (tool_ids: [] string, directive: string, out: [
   #assert oa_agent_tool_allowed_for_def(gen, "WebSearch", false, false);
   #assert !oa_agent_tool_allowed_for_def(gen, "WebSearch", true, false);
   #assert oa_agent_tool_allowed_for_def(gen, "WebFetch", true, false);
+  #assert oa_agent_tool_allowed_for_def(gen, "Read", true, false);
+  #assert oa_agent_tool_allowed_for_def(gen, "MemorySearch", true, false);
+  #assert !oa_agent_tool_allowed_for_def(gen, "MemoryRemember", true, false);
 }

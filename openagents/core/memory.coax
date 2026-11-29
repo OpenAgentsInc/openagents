@@ -226,14 +226,54 @@ flawed_str_contains :: (hay: string, needle: string) -> bool #effects(reads, tra
   return false;
 }
 
-// Fail-closed team memory secret scanner (PSR M22174, secretScanner.ts + teamMemSecretGuard.ts).
-// Assembles sensitive prefixes dynamically so source files never embed literal secret prefixes.
+flawed_is_alpha :: (c: u8) -> bool #effects(traps) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+flawed_is_tok_byte :: (c: u8) -> bool #effects(traps) {
+  return flawed_is_alpha(c) || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
+}
+
+flawed_has_prefixed_token :: (hay: string, pre: string, min_tail: int, word_boundary: bool) -> bool #effects(reads, traps) {
+  need := pre.count + min_tail;
+  if hay.count < need { return false; }
+  lim := hay.count - need + 1;
+  for i: 0..<lim {
+    if word_boundary && i > 0 && flawed_is_alpha(hay[i - 1]) { continue; }
+    ok := true;
+    for j: 0..<pre.count {
+      if hay[i + j] != pre[j] { ok = false; break; }
+    }
+    if !ok { continue; }
+    all_tok := true;
+    for k: 0..<min_tail {
+      if !flawed_is_tok_byte(hay[i + pre.count + k]) { all_tok = false; break; }
+    }
+    if all_tok { return true; }
+  }
+  return false;
+}
+
+// Fail-closed team memory secret scanner (PSR M22174, secretScanner.ts + teamMemSecretGuard.ts, #14172).
+// Refuses API keys, bearer tokens, AWS/GitHub/Stripe/Anthropic/OpenAI/Slack/Nostr nsec & PEM private keys.
 flawed_team_mem_has_secret :: (text: string) -> bool #effects(reads, traps) {
   if flawed_str_contains(text, "sk-ant-") { return true; }
   if flawed_str_contains(text, "sk-proj-") { return true; }
+  if flawed_str_contains(text, "sk-live-") { return true; }
+  if flawed_str_contains(text, "sk-or-") { return true; }
+  if flawed_str_contains(text, "sk_live_") { return true; }
+  if flawed_str_contains(text, "sk_test_") { return true; }
+  if flawed_has_prefixed_token(text, "sk-", 16, true) { return true; }
   if flawed_str_contains(text, "AKIA") { return true; }
   if flawed_str_contains(text, "ghp_") { return true; }
+  if flawed_str_contains(text, "gho_") { return true; }
+  if flawed_str_contains(text, "ghs_") { return true; }
+  if flawed_str_contains(text, "ghu_") { return true; }
+  if flawed_str_contains(text, "github_pat_") { return true; }
   if flawed_str_contains(text, "xoxb-") { return true; }
+  if flawed_str_contains(text, "xoxp-") { return true; }
+  if flawed_str_contains(text, "nsec1") { return true; }
+  if flawed_has_prefixed_token(text, "Bearer ", 16, false) { return true; }
   if flawed_str_contains(text, "-----BEGIN ") { return true; }
   return false;
 }
@@ -371,9 +411,41 @@ flawed_team_sync_is_permanent_failure :: (err_kind: u8, http_status: int) -> boo
   #assert flawed_team_mem_has_secret("AKIA"); // exact needle==hay length!
   #assert flawed_team_mem_has_secret("token sk-ant-xyz");
   #assert flawed_team_mem_has_secret("key=sk-proj-abc");
+  #assert flawed_team_mem_has_secret("key=sk-live-abc");
+  #assert flawed_team_mem_has_secret("key=sk-or-abc");
+  #assert flawed_team_mem_has_secret("stripe sk_live_abc");
+  #assert flawed_team_mem_has_secret("stripe sk_test_abc");
+  #assert flawed_team_mem_has_secret("sk-09azAZ-_.0123456"); // exact 16+ token bytes across all classes
+  #assert flawed_team_mem_has_secret("=sk-0123456789abcdef"); // non-alpha prefix boundary
+  #assert flawed_team_mem_has_secret("`sk-0123456789abcdef"); // byte 'a'-1
+  #assert flawed_team_mem_has_secret("{sk-0123456789abcdef"); // byte 'z'+1
+  #assert flawed_team_mem_has_secret("@sk-0123456789abcdef"); // byte 'A'-1
+  #assert flawed_team_mem_has_secret("[sk-0123456789abcdef"); // byte 'Z'+1
+  #assert flawed_team_mem_has_secret("sk-short sk-0123456789abcdef"); // later match after short miss
+  #assert !flawed_team_mem_has_secret("ask-0123456789abcdef"); // boundary 'a'
+  #assert !flawed_team_mem_has_secret("zsk-0123456789abcdef"); // boundary 'z'
+  #assert !flawed_team_mem_has_secret("Ask-0123456789abcdef"); // boundary 'A'
+  #assert !flawed_team_mem_has_secret("Zsk-0123456789abcdef"); // boundary 'Z'
+  #assert !flawed_team_mem_has_secret("sk-0123456789abcde"); // 15 tail bytes (< 16)
+  #assert !flawed_team_mem_has_secret(" sk-0123456789abcde"); // prefix at i=1 with only 15 tail bytes (kills lim +1 -> +2)
+  #assert !flawed_team_mem_has_secret("sk-!123456789012345"); // 1st tail byte non-token (kills k: 0 -> 1)
+  #assert !flawed_team_mem_has_secret("sk-0123456789abcde!"); // 16th byte non-token
+  #assert !flawed_team_mem_has_secret("sk-0123456789abcde/"); // byte '0'-1
+  #assert !flawed_team_mem_has_secret("sk-0123456789abcde:"); // byte '9'+1
+  #assert !flawed_team_mem_has_secret("xk-0123456789abcdef"); // first prefix byte mismatch
+  #assert !flawed_team_mem_has_secret("sk_0123456789abcdef"); // last prefix byte mismatch
   #assert flawed_team_mem_has_secret("aws AKIA1234567890123456");
   #assert flawed_team_mem_has_secret("ghp_12345");
+  #assert flawed_team_mem_has_secret("gho_12345");
+  #assert flawed_team_mem_has_secret("ghs_12345");
+  #assert flawed_team_mem_has_secret("ghu_12345");
+  #assert flawed_team_mem_has_secret("github_pat_12345");
   #assert flawed_team_mem_has_secret("slack xoxb-123");
+  #assert flawed_team_mem_has_secret("slack xoxp-123");
+  #assert flawed_team_mem_has_secret("nostr nsec1qqqqqqqqqqqq");
+  #assert flawed_team_mem_has_secret("Authorization: Bearer 0123456789abcdef");
+  #assert flawed_team_mem_has_secret("aBearer 0123456789abcdef"); // word_boundary=false allows alpha prefix
+  #assert !flawed_team_mem_has_secret("Use Bearer auth for API calls");
   #assert flawed_team_mem_has_secret("-----BEGIN PRIVATE KEY-----");
 
   #assert flawed_team_sync_is_permanent_failure(FLAWED_SYNC_ERR_NO_OAUTH, 0);

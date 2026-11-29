@@ -21,6 +21,7 @@
 #load "../../coax/lib/agent/engine/mcworker-wire.coax";
 #load "../../coax/lib/agent/engine/mcworker-queue.coax";
 #load "../../coax/lib/agent/engine/cache-policy.coax";
+#load "../../coax/lib/agent/engine/memory-log.coax";
 #load "../../coax/lib/agent/user-instructions.coax";
 #load "../../coax/lib/agent/custom-system-prompt.coax";
 #load "../../coax/lib/agent/router/decide.coax";
@@ -191,6 +192,10 @@ fww_session_translate_mww :: (raw: string, out: [] u8) -> int {
       else if flawed_aw_starts(cmd, "Grep ") { tname = "Grep"; }
       else if flawed_aw_starts(cmd, "WebFetch ") { tname = "WebFetch"; }
       else if flawed_aw_starts(cmd, "WebSearch ") { tname = "WebSearch"; }
+      else if flawed_aw_starts(cmd, "MemoryRemember") { tname = "MemoryRemember"; }
+      else if flawed_aw_starts(cmd, "MemoryRevise") { tname = "MemoryRevise"; }
+      else if flawed_aw_starts(cmd, "MemoryForget") { tname = "MemoryForget"; }
+      else if flawed_aw_starts(cmd, "MemorySearch") { tname = "MemorySearch"; }
       else { tname = "Bash"; }
     }
     if tid.count == 0 {
@@ -2843,6 +2848,10 @@ fww_active_packs :: (cwd: string, include_coax_intel: bool) -> int {
     }
     for xi: 0..<xtok.count { xtok[xi] = 0; }
   }
+  mem_env := fww_trim(cl_getenv("OA_MEMORY_TOOLS", eb[..]));
+  if mem_env != "0" && mem_env != "false" {
+    mask |= OA_PACK_MEMORY;
+  }
   return mask;
 }
 
@@ -2924,6 +2933,7 @@ fww_build_coding_system_prompt_core :: (cfg: [] FwConfig, cwd: string, platform:
   n = fww_cat(out, n, "- Answer conversational greetings or general questions directly without tools unless workspace inspection is needed.\n");
   n = fww_cat(out, n, "- For non-trivial math, algebra, combinatorics, geometry, or STEM calculations, run a concise python3 script via Bash to solve and cross-check instead of relying on mental arithmetic.\n");
   n = fww_cat(out, n, "- For transformation or coding tasks with input-output examples, write a python3 script that asserts exact match on every given example, iterate until 100% pass, then run on the target input.\n");
+  n = fww_cat(out, n, "- Persistent verified memory: use `MemoryRemember` (with short key and `user`/`project`/`session` scope), `MemoryRevise` (with reason `correction`|`update`|`resolve` when updating or settling a conflict), `MemoryForget` (cryptographic zero-overwrite), and `MemorySearch` for durable facts across sessions; never store API keys, tokens, or private keys.\n");
   n = fww_cat(out, n, "- Report outcomes faithfully based on observed tool output, using concise, well-structured Markdown.\n");
 
   if cfg[0].permission_mode == FLAWED_PMODE_PLAN && !cfg[0].bypass_danger {
@@ -7190,6 +7200,692 @@ fww_tool_knowledge :: (cwd: string, name: string, args_json: string, kb_idx: [] 
   return jn;
 }
 
+// ---------------------------------------------------------------- Persistent Hash-Chained Memory Engine (#14172)
+// Wires coax/lib/agent/engine/memory.coax (#authority, Ch 214) + memory-log.coax (Protocol C12)
+// + openagents/core/memory.coax (#authority, Ch 10: fail-closed secret guard & 60 KiB prefetch cap).
+
+FWW_MEM_EVENTS :: 512;
+FWW_MEM_BYTES  :: 262144;
+FWW_MEM_FOREVER :: 1000000000000;
+FWW_MEM_USER_OWNER :: 1;
+FWW_MEM_PREFETCH_CLOUD_MAX :: 8192;
+FWW_MEM_PREFETCH_LOCAL_MAX :: 1024;
+
+FwwMemStore :: struct {
+  events: [FWW_MEM_EVENTS] MmEvent;
+  bytes: [FWW_MEM_BYTES] u8;
+  facts: [FWW_MEM_EVENTS] MmFact;
+}
+
+fww_mem_status_name :: (s: MmStatus) -> string {
+  names := [13] string.["ok", "capacity", "shape", "reason", "source", "same", "missing", "sequence", "link", "content", "digest", "redacted", "exposed"];
+  return names[cast(int) s];
+}
+
+// 48-bit SHA-256 project/session owner IDs (matches coder/tui/memory.coax mem_project).
+fww_mem_owner_hash :: (raw: string) -> int {
+  if raw.count == 0 { return 1; }
+  n := raw.count;
+  while n > 1 && raw[n - 1] == '/' { n -= 1; }
+  db: [4096] u8;
+  dn := fww_keep(db[..], cast(string) raw[0..<n]);
+  d := mm_sha(db[0..<dn]);
+  v := 0;
+  for i: 0..<6 { v = v * 256 + cast(int) d[i]; }
+  return ifx v == 0 then 1 else v;
+}
+
+fww_mem_context :: (cwd: string, session_id: string) -> MmContext {
+  return MmContext.{
+    session = fww_mem_owner_hash(session_id),
+    user = FWW_MEM_USER_OWNER,
+    project = fww_mem_owner_hash(cwd),
+  };
+}
+
+// Default: ~/.openagents/memory/events.jsonl; overridable via OA_MEMORY_LOG_PATH for tests / isolation.
+fww_mem_log_path :: (home: string, out: [] u8) -> string {
+  eb: [FS_PATH_MAX] u8;
+  ovr := fww_trim(cl_getenv("OA_MEMORY_LOG_PATH", eb[..]));
+  if ovr.count > 0 {
+    n := fww_keep(out, ovr);
+    return cast(string) out[0..<n];
+  }
+  h := home;
+  hb: [FS_PATH_MAX] u8;
+  if h.count == 0 { h = fww_trim(cl_getenv("CODER_HOME", hb[..])); }
+  if h.count == 0 { h = fww_trim(cl_getenv("HOME", hb[..])); }
+  if h.count == 0 { return ""; }
+  n := fww_cat(out, 0, h);
+  n = fww_cat(out, n, "/.openagents/memory/events.jsonl");
+  return cast(string) out[0..<n];
+}
+
+fww_mem_mkdir_parents :: (path: string) {
+  for i: 1..<path.count {
+    if path[i] == '/' {
+      _ = fs_mkdir(cast(string) path[0..<i]);
+    }
+  }
+}
+
+// Parses JSONL lines (mem_unline) and verifies + replays (mm_replay) into (g, t).
+// Pure (zero host I/O): returns "" on verified replay (empty raw = empty log), or an error string.
+fww_mem_parse_jsonl :: (raw: string, st: [] FwwMemStore, g: [] MmLog, t: [] MmTable, err_buf: [] u8) -> string {
+  g[0] = MmLog.{events = st[0].events[..], bytes = st[0].bytes[..]};
+  t[0] = MmTable.{facts = st[0].facts[..]};
+  at := 0;
+  while at < raw.count {
+    e := at;
+    while e < raw.count && raw[e] != 10 { e += 1; }
+    le := e;
+    if le > at && raw[le - 1] == 13 { le -= 1; }
+    if le > at {
+      if !mem_unline(g, cast(string) raw[at..<le]) {
+        return "Memory log parse failed (corrupted or tampered line); refusing without modifying disk.";
+      }
+    }
+    at = e + 1;
+  }
+  v := mm_replay(g[0], t);
+  if v.status != MmStatus.ok {
+    en := fww_cat(err_buf, 0, "Memory log verification failed at event ");
+    en = fww_put_int(err_buf, en, v.index);
+    en = fww_cat(err_buf, en, " (");
+    en = fww_cat(err_buf, en, fww_mem_status_name(v.status));
+    en = fww_cat(err_buf, en, "); refusing tampered log without modifying disk.");
+    return cast(string) err_buf[0..<en];
+  }
+  return "";
+}
+
+// Serializes every event of g via Protocol C12 mem_line into out; returns bytes written or -1 on overflow.
+fww_mem_serialize_jsonl :: (g: MmLog, out: [] u8) -> int {
+  n := 0;
+  for i: 0..<g.count {
+    m := mem_line(g, i, out[n..<out.count]);
+    if m < 0 || n + m > out.count { return -1; }
+    n += m;
+  }
+  return n;
+}
+
+fww_mem_key_valid :: (key: string) -> bool {
+  if key.count < 1 || key.count > 128 { return false; }
+  for c: key {
+    if c < 32 || c >= 127 { return false; }
+  }
+  return true;
+}
+
+fww_mem_parse_scope :: (raw: string, out_scope: [] MmScope) -> bool {
+  if raw.count == 0 || raw == "user" { out_scope[0] = MmScope.user; return true; }
+  if raw == "project" { out_scope[0] = MmScope.project; return true; }
+  if raw == "session" { out_scope[0] = MmScope.session; return true; }
+  return false;
+}
+
+fww_mem_parse_reason :: (raw: string, out_reason: [] MmReason) -> bool {
+  if raw == "correction" { out_reason[0] = MmReason.correction; return true; }
+  if raw == "update" { out_reason[0] = MmReason.update; return true; }
+  if raw == "resolve" { out_reason[0] = MmReason.resolve; return true; }
+  return false;
+}
+
+fww_mem_digest_prefix :: (d: [32] u8, out: [] u8) -> string {
+  x := d;
+  n := mem_hex(out, 0, cast(string) x[0..<8]);
+  if n > out.count { n = out.count; }
+  return cast(string) out[0..<n];
+}
+
+fww_mem_err_json :: (code: string, msg: string, out_res: [] u8) -> int {
+  o: [1] Jo; jo_start(o[..], out_res);
+  jo_obj(o[..]);
+  jo_key(o[..], "ok"); jo_bool(o[..], false);
+  jo_key(o[..], "error"); jo_str(o[..], code);
+  jo_key(o[..], "message"); jo_str(o[..], msg);
+  jo_end(o[..]);
+  return ifx o[0].bad then fww_keep(out_res, "{\"ok\":false,\"error\":\"internal\"}") else o[0].n;
+}
+
+fww_mem_is_sep :: (c: u8) -> bool {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',' || c == ';' || c == ':' || c == '/';
+}
+
+fww_mem_score_query :: (key: string, text: string, query: string) -> int {
+  q := fww_trim(query);
+  if q.count == 0 { return 1; }
+  score := 0;
+  ntoks := 0;
+  i := 0;
+  while i < q.count {
+    while i < q.count && fww_mem_is_sep(q[i]) { i += 1; }
+    st := i;
+    while i < q.count && !fww_mem_is_sep(q[i]) { i += 1; }
+    if i <= st { continue; }
+    tok := cast(string) q[st..<i];
+    ntoks += 1;
+    if fww_contains_ci(key, tok) { score += 3; }
+    if fww_contains_ci(text, tok) { score += 1; }
+  }
+  if ntoks == 0 {
+    if fww_contains_ci(key, q) { score += 3; }
+    if fww_contains_ci(text, q) { score += 1; }
+  }
+  return score;
+}
+
+fww_mem_now_s :: (now_override: int) -> int {
+  if now_override > 0 { return now_override; }
+  now := cxproc_wall_us() / 1000000;
+  return ifx now > 0 then now else 1;
+}
+
+// Pure JSONL-buffer execution of MemoryRemember, MemoryRevise, MemoryForget, and MemorySearch (#14172).
+// Sets changed[0]=true and writes the verified serialized JSONL to raw_out[0..<raw_out_n[0]] ONLY on committed writes/forgets.
+fww_tool_memory_buf :: (
+  raw_in: string,
+  raw_out: [] u8,
+  raw_out_n: [] int,
+  changed: [] bool,
+  cwd: string,
+  session_id: string,
+  name: string,
+  args_json: string,
+  now_s: int,
+  st: [] FwwMemStore,
+  out_res: [] u8,
+  is_err: [] bool,
+  lbl_out: [] u8,
+  lbl_n: [] int
+) -> int {
+  is_err[0] = false;
+  changed[0] = false;
+  raw_out_n[0] = 0;
+  ln := fww_cat(lbl_out, 0, name);
+  lbl_n[0] = ln;
+
+  nodes: [256] JvNode; d: [1] Jv;
+  if !jv_parse(d[..], args_json, nodes[..]) || jv_kind(d[0], 0) != JV_OBJECT {
+    is_err[0] = true;
+    return fww_mem_err_json("invalid_args", "Invalid JSON arguments for memory tool.", out_res);
+  }
+  v := d[0];
+  ctx := fww_mem_context(cwd, session_id);
+  now := ifx now_s > 0 then now_s else 1;
+  pn: [1] string; ps := MmPassages.{ids = pn[0..<0], heads = pn[0..<0], texts = pn[0..<0]};
+
+  g: [1] MmLog;
+  t: [1] MmTable;
+  err_b: [256] u8;
+  rn := 0;
+
+  if name == "MemoryRemember" || name == "MemoryRevise" {
+    kb: [256] u8; tb: [4096] u8; sb: [32] u8; rb: [32] u8;
+    key := fww_trim(fww_jv_str_safe(v, 0, "key", kb[..]));
+    text := fww_trim(fww_jv_str_safe(v, 0, "text", tb[..]));
+    scope_s := fww_trim(fww_jv_str_safe(v, 0, "scope", sb[..]));
+    reason_s := fww_trim(fww_jv_str_safe(v, 0, "reason", rb[..]));
+    ttl_s := jv_int(v, jv_get(v, 0, "ttl_s"), 0);
+    if key.count > 0 { ln = fww_cat(lbl_out, ln, " "); ln = fww_cat(lbl_out, ln, key); lbl_n[0] = ln; }
+
+    if !fww_mem_key_valid(key) {
+      is_err[0] = true;
+      rn = fww_mem_err_json("invalid_key", "Memory key must be 1..128 printable ASCII characters with no control bytes.", out_res);
+    } else if text.count == 0 {
+      is_err[0] = true;
+      rn = fww_mem_err_json("invalid_text", "Memory text must be non-empty.", out_res);
+    } else if flawed_team_mem_has_secret(key) || flawed_team_mem_has_secret(text) {
+      // Fail-closed #authority secret scanner (openagents/core/memory.coax) refuses credentials BEFORE touching disk.
+      is_err[0] = true;
+      rn = fww_mem_err_json("secret_detected", "Refused: memory key or text matched a secret/credential pattern (API key, bearer token, Nostr nsec, or private key). Credentials must never be stored in memory.", out_res);
+    } else {
+      sc: [1] MmScope;
+      rr := [1] MmReason.[MmReason.none];
+      if !fww_mem_parse_scope(scope_s, sc[..]) {
+        is_err[0] = true;
+        rn = fww_mem_err_json("invalid_scope", "Memory scope must be one of: user, project, session.", out_res);
+      } else if name == "MemoryRevise" && !fww_mem_parse_reason(reason_s, rr[..]) {
+        is_err[0] = true;
+        rn = fww_mem_err_json("invalid_reason", "MemoryRevise requires reason in {correction, update, resolve}.", out_res);
+      } else {
+        open_err := fww_mem_parse_jsonl(raw_in, st, g[..], t[..], err_b[..]);
+        if open_err.count > 0 {
+          is_err[0] = true;
+          rn = fww_mem_err_json("log_integrity", open_err, out_res);
+        } else {
+          owner := mm_owner(ctx, sc[0]);
+          until_t := ifx ttl_s > 0 then now + ttl_s else FWW_MEM_FOREVER;
+          sid_cap := ifx session_id.count > 64 then cast(string) session_id[0..<64] else session_id;
+          w := MmWrite.{
+            key = key,
+            scope = sc[0],
+            owner = owner,
+            text = text,
+            source = MmSource.event,
+            cite = AnCite.{id = sid_cap},
+            start = now,
+            until = until_t,
+          };
+          s := ifx name == "MemoryRemember"
+               then mm_remember(g[..], t[..], w, ps)
+               else mm_revise(g[..], t[..], w, rr[0], ps);
+          if s != MmStatus.ok {
+            is_err[0] = true;
+            msg_b: [256] u8;
+            mn := 0;
+            if s == MmStatus.same { mn = fww_cat(msg_b[..], 0, "Key already holds this exact text."); }
+            else if s == MmStatus.missing { mn = fww_cat(msg_b[..], 0, "No live fact exists under this key to revise; use MemoryRemember first."); }
+            else if s == MmStatus.capacity { mn = fww_cat(msg_b[..], 0, "Memory log capacity reached; forget obsolete facts first."); }
+            else { mn = fww_cat(msg_b[..], 0, "Memory write refused."); }
+            rn = fww_mem_err_json(fww_mem_status_name(s), cast(string) msg_b[0..<mn], out_res);
+          } else {
+            ser_n := fww_mem_serialize_jsonl(g[0], raw_out);
+            if ser_n < 0 {
+              is_err[0] = true;
+              rn = fww_mem_err_json("capacity", "Serialized memory log exceeded buffer.", out_res);
+            } else {
+              raw_out_n[0] = ser_n;
+              changed[0] = true;
+              last := t[0].facts[t[0].count - 1];
+              dp_b: [16] u8;
+              dp := fww_mem_digest_prefix(g[0].events[last.event].digest, dp_b[..]);
+              is_conf := last.state == MmState.conflict;
+              o: [1] Jo; jo_start(o[..], out_res);
+              jo_obj(o[..]);
+              jo_key(o[..], "ok"); jo_bool(o[..], true);
+              jo_key(o[..], "key"); jo_str(o[..], last.key);
+              jo_key(o[..], "version"); jo_int(o[..], last.version);
+              jo_key(o[..], "scope"); jo_str(o[..], mem_scope_name(last.scope));
+              jo_key(o[..], "state"); jo_str(o[..], ifx is_conf then "conflict" else "current");
+              if name == "MemoryRevise" {
+                jo_key(o[..], "reason"); jo_str(o[..], mem_reason_name(rr[0]));
+              }
+              jo_key(o[..], "digest_prefix"); jo_str(o[..], dp);
+              jo_key(o[..], "sequence"); jo_int(o[..], last.event);
+              if is_conf {
+                jo_key(o[..], "conflict"); jo_bool(o[..], true);
+                jo_key(o[..], "instruction"); jo_str(o[..], "Conflict detected: another live value already exists for this key and neither will be served until settled. Call MemoryRevise with reason 'resolve', 'correction', or 'update' to pick the authoritative value.");
+              }
+              jo_end(o[..]);
+              rn = ifx o[0].bad then fww_keep(out_res, "{\"ok\":true}") else o[0].n;
+            }
+          }
+        }
+      }
+    }
+  } else if name == "MemoryForget" {
+    kb: [256] u8; sb: [32] u8;
+    key := fww_trim(fww_jv_str_safe(v, 0, "key", kb[..]));
+    scope_s := fww_trim(fww_jv_str_safe(v, 0, "scope", sb[..]));
+    if key.count > 0 { ln = fww_cat(lbl_out, ln, " "); ln = fww_cat(lbl_out, ln, key); lbl_n[0] = ln; }
+    sc: [1] MmScope;
+    if !fww_mem_key_valid(key) {
+      is_err[0] = true;
+      rn = fww_mem_err_json("invalid_key", "MemoryForget requires a valid non-empty key.", out_res);
+    } else if !fww_mem_parse_scope(scope_s, sc[..]) {
+      is_err[0] = true;
+      rn = fww_mem_err_json("invalid_scope", "Memory scope must be one of: user, project, session.", out_res);
+    } else {
+      open_err := fww_mem_parse_jsonl(raw_in, st, g[..], t[..], err_b[..]);
+      if open_err.count > 0 {
+        is_err[0] = true;
+        rn = fww_mem_err_json("log_integrity", open_err, out_res);
+      } else {
+        owner := mm_owner(ctx, sc[0]);
+        s := mm_forget(g[..], t[..], key, sc[0], owner, ps);
+        if s != MmStatus.ok {
+          is_err[0] = true;
+          rn = fww_mem_err_json(fww_mem_status_name(s), ifx s == MmStatus.missing then "No live fact exists under this key to forget." else "Memory forget refused.", out_res);
+        } else {
+          vc := mm_verify(g[0]);
+          if vc.status != MmStatus.ok {
+            is_err[0] = true;
+            rn = fww_mem_err_json("verify_failed", "Post-forget hash-chain verification failed; refusing to persist.", out_res);
+          } else {
+            ser_n := fww_mem_serialize_jsonl(g[0], raw_out);
+            if ser_n < 0 {
+              is_err[0] = true;
+              rn = fww_mem_err_json("capacity", "Serialized memory log exceeded buffer.", out_res);
+            } else {
+              raw_out_n[0] = ser_n;
+              changed[0] = true;
+              seq := g[0].count - 1;
+              dp_b: [16] u8;
+              dp := fww_mem_digest_prefix(g[0].events[seq].digest, dp_b[..]);
+              o: [1] Jo; jo_start(o[..], out_res);
+              jo_obj(o[..]);
+              jo_key(o[..], "ok"); jo_bool(o[..], true);
+              jo_key(o[..], "key"); jo_str(o[..], key);
+              jo_key(o[..], "scope"); jo_str(o[..], mem_scope_name(sc[0]));
+              jo_key(o[..], "state"); jo_str(o[..], "forgotten");
+              jo_key(o[..], "chain_verified"); jo_bool(o[..], true);
+              jo_key(o[..], "digest_prefix"); jo_str(o[..], dp);
+              jo_key(o[..], "sequence"); jo_int(o[..], seq);
+              jo_end(o[..]);
+              rn = ifx o[0].bad then fww_keep(out_res, "{\"ok\":true}") else o[0].n;
+            }
+          }
+        }
+      }
+    }
+  } else if name == "MemorySearch" {
+    qb: [512] u8; sb: [32] u8;
+    query := fww_trim(fww_jv_str_safe(v, 0, "query", qb[..]));
+    scope_s := fww_trim(fww_jv_str_safe(v, 0, "scope", sb[..]));
+    if query.count > 0 { ln = fww_cat(lbl_out, ln, " "); ln = fww_cat(lbl_out, ln, query); lbl_n[0] = ln; }
+    filter_all := scope_s.count == 0 || scope_s == "all";
+    fscope: [1] MmScope;
+    if !filter_all && !fww_mem_parse_scope(scope_s, fscope[..]) {
+      is_err[0] = true;
+      rn = fww_mem_err_json("invalid_scope", "MemorySearch scope must be one of: all, user, project, session.", out_res);
+    } else {
+      open_err := fww_mem_parse_jsonl(raw_in, st, g[..], t[..], err_b[..]);
+      if open_err.count > 0 {
+        is_err[0] = true;
+        rn = fww_mem_err_json("log_integrity", open_err, out_res);
+      } else {
+        ids: [FWW_MEM_EVENTS] int;
+        n := mm_read(t[0], ctx, now, ps, ids[..]);
+        if n < 0 { n = 0; }
+        matched: [FWW_MEM_EVENTS] int;
+        scores: [FWW_MEM_EVENTS] int;
+        nm := 0;
+        for i: 0..<n {
+          f := t[0].facts[ids[i]];
+          if !filter_all && f.scope != fscope[0] { continue; }
+          sc_val := fww_mem_score_query(f.key, f.text, query);
+          if sc_val <= 0 { continue; }
+          matched[nm] = ids[i];
+          scores[nm] = sc_val;
+          nm += 1;
+        }
+        // Stable descending sort by relevance score (ties keep write order)
+        for i: 1..<nm {
+          j := i;
+          while j > 0 && scores[j] > scores[j - 1] {
+            ts := scores[j]; scores[j] = scores[j - 1]; scores[j - 1] = ts;
+            tm := matched[j]; matched[j] = matched[j - 1]; matched[j - 1] = tm;
+            j -= 1;
+          }
+        }
+        o: [1] Jo; jo_start(o[..], out_res);
+        jo_obj(o[..]);
+        jo_key(o[..], "ok"); jo_bool(o[..], true);
+        jo_key(o[..], "chain_verified"); jo_bool(o[..], true);
+        jo_key(o[..], "events"); jo_int(o[..], g[0].count);
+        jo_key(o[..], "facts"); jo_arr(o[..]);
+        for i: 0..<nm {
+          f := t[0].facts[matched[i]];
+          dp_b: [16] u8;
+          dp := fww_mem_digest_prefix(g[0].events[f.event].digest, dp_b[..]);
+          jo_obj(o[..]);
+          jo_key(o[..], "key"); jo_str(o[..], f.key);
+          jo_key(o[..], "text"); jo_str(o[..], f.text);
+          jo_key(o[..], "scope"); jo_str(o[..], mem_scope_name(f.scope));
+          jo_key(o[..], "version"); jo_int(o[..], f.version);
+          jo_key(o[..], "event"); jo_int(o[..], f.event);
+          jo_key(o[..], "digest_prefix"); jo_str(o[..], dp);
+          jo_end(o[..]);
+        }
+        jo_end(o[..]);
+        // Explicitly surface any unresolved MmState.conflict keys visible to this reader!
+        jo_key(o[..], "conflicts"); jo_arr(o[..]);
+        conf_rep: [FWW_MEM_EVENTS] int;
+        nconf := 0;
+        for fi: 0..<t[0].count {
+          f := t[0].facts[fi];
+          if f.state != MmState.conflict || f.owner != mm_owner(ctx, f.scope) { continue; }
+          if !filter_all && f.scope != fscope[0] { continue; }
+          if query.count > 0 && fww_mem_score_query(f.key, f.text, query) <= 0 { continue; }
+          seen := false;
+          for ci: 0..<nconf {
+            pf := t[0].facts[conf_rep[ci]];
+            if pf.key == f.key && pf.scope == f.scope && pf.owner == f.owner { seen = true; break; }
+          }
+          if seen { continue; }
+          conf_rep[nconf] = fi;
+          nconf += 1;
+          jo_obj(o[..]);
+          jo_key(o[..], "key"); jo_str(o[..], f.key);
+          jo_key(o[..], "scope"); jo_str(o[..], mem_scope_name(f.scope));
+          jo_key(o[..], "values"); jo_arr(o[..]);
+          for fj: 0..<t[0].count {
+            g2 := t[0].facts[fj];
+            if g2.state == MmState.conflict && g2.key == f.key && g2.scope == f.scope && g2.owner == f.owner {
+              jo_str(o[..], g2.text);
+            }
+          }
+          jo_end(o[..]);
+          jo_end(o[..]);
+        }
+        jo_end(o[..]);
+        jo_end(o[..]);
+        rn = ifx o[0].bad then fww_mem_err_json("overflow", "MemorySearch output exceeded buffer.", out_res) else o[0].n;
+      }
+    }
+  } else {
+    is_err[0] = true;
+    rn = fww_mem_err_json("unknown_tool", "Unknown memory tool.", out_res);
+  }
+  return rn;
+}
+
+// Disk-backed wrapper for MemoryRemember, MemoryRevise, MemoryForget, and MemorySearch (#14172).
+fww_tool_memory_at :: (
+  log_path: string,
+  cwd: string,
+  session_id: string,
+  name: string,
+  args_json: string,
+  now_override: int,
+  st: [] FwwMemStore,
+  file_buf: [] u8,
+  out_res: [] u8,
+  is_err: [] bool,
+  wire_out: [] u8
+) -> int {
+  is_err[0] = false;
+  if log_path.count == 0 {
+    is_err[0] = true;
+    return fww_mem_err_json("io_error", "Memory log path could not be resolved ($HOME unset and OA_MEMORY_LOG_PATH empty).", out_res);
+  }
+  raw_n := 0;
+  if fs_exists(log_path) {
+    raw_n = fs_read(log_path, file_buf);
+    if raw_n < 0 || raw_n >= file_buf.count {
+      is_err[0] = true;
+      return fww_mem_err_json("io_error", "Memory log could not be read or exceeded read buffer.", out_res);
+    }
+  }
+  out_n := [1] int.[0];
+  changed := [1] bool.[false];
+  lbl_b: [256] u8; lbl_n := [1] int.[0];
+  now := fww_mem_now_s(now_override);
+  rn := fww_tool_memory_buf(
+    cast(string) file_buf[0..<raw_n], file_buf, out_n[..], changed[..],
+    cwd, session_id, name, args_json, now, st, out_res, is_err, lbl_b[..], lbl_n[..]
+  );
+  if !is_err[0] && changed[0] {
+    fww_mem_mkdir_parents(log_path);
+    if !fs_replace_durable(log_path, cast(string) file_buf[0..<out_n[0]]) {
+      is_err[0] = true;
+      rn = fww_mem_err_json("io_error", "Failed to persist hash-chained memory log atomically.", out_res);
+    }
+  }
+  if wire_out.count > 0 {
+    fww_send(wire_out, mww_command(wire_out, cast(string) lbl_b[0..<lbl_n[0]], ifx is_err[0] then 1 else 0, false, cast(string) out_res[0..<rn]));
+  }
+  return rn;
+}
+
+fww_tool_memory :: (
+  home: string,
+  cwd: string,
+  session_id: string,
+  name: string,
+  args_json: string,
+  st: [] FwwMemStore,
+  file_buf: [] u8,
+  out_res: [] u8,
+  is_err: [] bool,
+  wire_out: [] u8
+) -> int {
+  lp_b: [FS_PATH_MAX] u8;
+  lp := fww_mem_log_path(home, lp_b[..]);
+  return fww_tool_memory_at(lp, cwd, session_id, name, args_json, 0, st, file_buf, out_res, is_err, wire_out);
+}
+
+// Pure non-evictable relevant memory prefetch (#14172):
+// Replays & verifies raw JSONL, enforces core/memory.coax flawed_should_prefetch_memories +
+// FLAWED_MEM_PREFETCH_SESSION_BYTES (60 KiB) & caller budget, and appends active user+project facts
+// (plus conflict notices) into sys_prompt right alongside MWW_PINNED so compaction never drops them.
+fww_append_verified_memory_prefetch_buf :: (
+  raw_in: string,
+  cwd: string,
+  session_id: string,
+  auto_mem: bool,
+  bare_mode: bool,
+  now_s: int,
+  max_bytes: int,
+  st: [] FwwMemStore,
+  out: [] u8,
+  at: int
+) -> int {
+  if !flawed_should_prefetch_memories(auto_mem, !bare_mode, false, 2, 0) { return at; }
+  if raw_in.count == 0 || at < 0 || at + 128 >= out.count { return at; }
+
+  g: [1] MmLog;
+  t: [1] MmTable;
+  err_b: [256] u8;
+  // Fail-closed: tampered/unverified memory logs never inject unverified facts into sys_prompt.
+  if fww_mem_parse_jsonl(raw_in, st, g[..], t[..], err_b[..]).count > 0 { return at; }
+
+  ctx := fww_mem_context(cwd, session_id);
+  now := ifx now_s > 0 then now_s else 1;
+  pn: [1] string; ps := MmPassages.{ids = pn[0..<0], heads = pn[0..<0], texts = pn[0..<0]};
+  ids: [FWW_MEM_EVENTS] int;
+  nf := mm_read(t[0], ctx, now, ps, ids[..]);
+  if nf < 0 { nf = 0; }
+
+  // Check if any user/project active facts or unresolved conflicts exist before emitting the heading.
+  has_any := false;
+  for i: 0..<nf {
+    sc := t[0].facts[ids[i]].scope;
+    if sc == MmScope.user || sc == MmScope.project { has_any = true; break; }
+  }
+  if !has_any {
+    for fi: 0..<t[0].count {
+      f := t[0].facts[fi];
+      if f.state == MmState.conflict && (f.scope == MmScope.user || f.scope == MmScope.project) && f.owner == mm_owner(ctx, f.scope) {
+        has_any = true;
+        break;
+      }
+    }
+  }
+  if !has_any { return at; }
+
+  eff_cap := ifx max_bytes > 0 && max_bytes < FLAWED_MEM_PREFETCH_SESSION_BYTES then max_bytes else FLAWED_MEM_PREFETCH_SESSION_BYTES;
+  rem := out.count - at - 64;
+  if rem <= 64 { return at; }
+  if eff_cap > rem { eff_cap = rem; }
+
+  start := at;
+  n := fww_cat(out, at, "\n\n# Active Verified Memory Facts\n");
+  truncated := false;
+
+  for i: 0..<nf {
+    f := t[0].facts[ids[i]];
+    if f.scope != MmScope.user && f.scope != MmScope.project { continue; }
+    used := n - start;
+    if !flawed_should_prefetch_memories(auto_mem, !bare_mode, false, 2, used) { truncated = true; break; }
+    line_b: [4608] u8;
+    ln := fww_cat(line_b[..], 0, "- [");
+    ln = fww_cat(line_b[..], ln, mem_scope_name(f.scope));
+    ln = fww_cat(line_b[..], ln, "] ");
+    ln = fww_cat(line_b[..], ln, f.key);
+    ln = fww_cat(line_b[..], ln, " (v");
+    ln = fww_put_int(line_b[..], ln, f.version);
+    ln = fww_cat(line_b[..], ln, "): ");
+    ln = fww_cat(line_b[..], ln, f.text);
+    ln = fww_cat(line_b[..], ln, "\n");
+    if used + ln > eff_cap { truncated = true; break; }
+    n = fww_cat(out, n, cast(string) line_b[0..<ln]);
+  }
+
+  // Flag unresolved user/project conflicts explicitly so the model never guesses silently.
+  conf_rep: [FWW_MEM_EVENTS] int;
+  nconf := 0;
+  for fi: 0..<t[0].count {
+    f := t[0].facts[fi];
+    if f.state != MmState.conflict || (f.scope != MmScope.user && f.scope != MmScope.project) || f.owner != mm_owner(ctx, f.scope) { continue; }
+    seen := false;
+    for ci: 0..<nconf {
+      pf := t[0].facts[conf_rep[ci]];
+      if pf.key == f.key && pf.scope == f.scope && pf.owner == f.owner { seen = true; break; }
+    }
+    if seen { continue; }
+    conf_rep[nconf] = fi;
+    nconf += 1;
+    used := n - start;
+    if !flawed_should_prefetch_memories(auto_mem, !bare_mode, false, 2, used) { truncated = true; break; }
+    line_b: [512] u8;
+    ln := fww_cat(line_b[..], 0, "- [CONFLICT] [");
+    ln = fww_cat(line_b[..], ln, mem_scope_name(f.scope));
+    ln = fww_cat(line_b[..], ln, "] ");
+    ln = fww_cat(line_b[..], ln, f.key);
+    ln = fww_cat(line_b[..], ln, ": unresolved conflicting versions (call MemorySearch and MemoryRevise with reason='resolve')\n");
+    if used + ln > eff_cap { truncated = true; break; }
+    n = fww_cat(out, n, cast(string) line_b[0..<ln]);
+  }
+
+  if truncated {
+    n = fww_cat(out, n, "... [memory prefetch bounded]\n");
+  }
+  return n;
+}
+
+fww_append_verified_memory_prefetch_at :: (
+  log_path: string,
+  cwd: string,
+  session_id: string,
+  auto_mem: bool,
+  bare_mode: bool,
+  now_override: int,
+  max_bytes: int,
+  st: [] FwwMemStore,
+  file_buf: [] u8,
+  out: [] u8,
+  at: int
+) -> int {
+  if !flawed_should_prefetch_memories(auto_mem, !bare_mode, false, 2, 0) { return at; }
+  if log_path.count == 0 || !fs_exists(log_path) { return at; }
+  n := fs_read(log_path, file_buf);
+  if n <= 0 || n >= file_buf.count { return at; }
+  return fww_append_verified_memory_prefetch_buf(
+    cast(string) file_buf[0..<n], cwd, session_id, auto_mem, bare_mode,
+    fww_mem_now_s(now_override), max_bytes, st, out, at
+  );
+}
+
+fww_append_verified_memory_prefetch :: (
+  home: string,
+  cwd: string,
+  session_id: string,
+  auto_mem: bool,
+  bare_mode: bool,
+  max_bytes: int,
+  st: [] FwwMemStore,
+  file_buf: [] u8,
+  out: [] u8,
+  at: int
+) -> int {
+  lp_b: [FS_PATH_MAX] u8;
+  lp := fww_mem_log_path(home, lp_b[..]);
+  return fww_append_verified_memory_prefetch_at(lp, cwd, session_id, auto_mem, bare_mode, 0, max_bytes, st, file_buf, out, at);
+}
+
 // Metaverse / GameBuilder member tools (#14057):
 // - MetaverseRoute: in-process #authority mv_route_classify + mv_route_write_json
 // - GameBuilder: #authority allowlisted status/list/check-lease/build/playtest/etc.
@@ -7652,6 +8348,7 @@ FwBufs :: struct {
   fc_slab: [FWW_FC_SLAB] u8;
   fc_state: [1] FlawedFileCacheState;
   kb_idx: [1] KbIndex;
+  mem_store: [1] FwwMemStore;
 }
 
 fww_fc :: (b: [] FwBufs) -> FlawedFileCache {
@@ -8038,6 +8735,9 @@ fww_start_request :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
     platform := ifx tool_os() == TOOL_LINUX then "Linux" else "macOS";
     ln_sys := fww_build_local_coding_system_prompt_core(cfg, cwd_now, platform, base_sys_b[..]);
     ln_sys = fww_append_pinned_context(r, base_sys_b[..], ln_sys, 2048);
+    ln_pre_mem := ln_sys;
+    ln_sys = fww_append_verified_memory_prefetch(cast(string) r[0].home[0..<r[0].nhome], cwd_now, cast(string) r[0].session_id[0..<r[0].nsession_id], cfg[0].auto_memory, cfg[0].bare_mode, FWW_MEM_PREFETCH_LOCAL_MAX, b[0].mem_store[..], b[0].compact_buf[..], base_sys_b[..], ln_sys);
+    has_mem_pref := ln_sys > ln_pre_mem;
     if r[0].nactive_pack > 0 && cast(string) r[0].active_pack[0..<r[0].nactive_pack] == "knowledge" {
       ln_sys = fww_cat(base_sys_b[..], ln_sys, "\n\n[Knowledge Pack Active] Answer questions about docs, books, transcripts, or past decisions using KnowledgeSearch (and KnowledgeGet for exact excerpts) in one fast turn with file:line citations instead of running repo-wide Grep/Bash loops.\n");
     }
@@ -8050,7 +8750,7 @@ fww_start_request :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
     sk_ln := ce_build_skills_prompt(sk_lu, sk_lw, 1024, sk_lp_b[..]);
     if sk_ln > 0 { ln_sys = fww_cat(base_sys_b[..], ln_sys, cast(string) sk_lp_b[0..<sk_ln]); }
     sys = cast(string) base_sys_b[0..<ln_sys];
-    max_sys := ifx r[0].ctx_recoveries >= 2 then 2048 else ifx r[0].npinned_ctx > 0 then 6144 else 4096;
+    max_sys := ifx r[0].ctx_recoveries >= 2 then 2048 else ifx r[0].npinned_ctx > 0 || has_mem_pref then 6144 else 4096;
     if sys.count > max_sys {
       sc := fww_utf8_cut(sys, max_sys);
       sys = cast(string) sys[0..<sc];
@@ -8274,6 +8974,10 @@ fww_tool_target :: (name: string, args_json: string, out: [] u8) -> string {
     if tn <= 0 { tn = jv_str(d[0], jv_get(d[0], 0, "post_id"), tb[..]); }
     if tn <= 0 { tn = jv_str(d[0], jv_get(d[0], 0, "url"), tb[..]); }
     if tn > 0 { n = fww_cat(out, n, " "); n = fww_cat(out, n, cast(string) tb[0..<tn]); }
+  }
+  else if oa_member_is_memory_tool(name) {
+    if name == "MemorySearch" { n = jv_str(d[0], jv_get(d[0], 0, "query"), out); }
+    else { n = jv_str(d[0], jv_get(d[0], 0, "key"), out); }
   }
   else {
     n = jv_str(d[0], jv_get(d[0], 0, "file_path"), out);
@@ -8911,6 +9615,9 @@ fww_exec_tool_now :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
   }
   else if oa_member_is_x_tool(name) {
     rn = fww_tool_x_search(cast(string) r[0].home[0..<r[0].nhome], args, b[0].file_buf[..], r[0].acc[0].tools[idx].res[..], is_err[..], out);
+  }
+  else if oa_member_is_memory_tool(name) {
+    rn = fww_tool_memory(cast(string) r[0].home[0..<r[0].nhome], cwd, cast(string) r[0].session_id[0..<r[0].nsession_id], name, args, b[0].mem_store[..], b[0].compact_buf[..], r[0].acc[0].tools[idx].res[..], is_err[..], out);
   }
   else if name == "TaskStop" {
     rn = fww_tool_task_stop(r, args, r[0].acc[0].tools[idx].res[..], is_err[..], out);
@@ -10278,6 +10985,7 @@ fww_headless_json_main :: (cfg: [] FwConfig, auth: [] FwAuth, home: string) -> i
       run[0].nsys = fww_cat(run[0].sys_prompt[..], run[0].nsys, cast(string) run[0].git_snap[0..<run[0].ngit_snap]);
     }
   }
+  run[0].nsys = fww_append_verified_memory_prefetch(home, cd, "", cfg[0].auto_memory, cfg[0].bare_mode, FWW_MEM_PREFETCH_CLOUD_MAX, bufs[0].mem_store[..], bufs[0].compact_buf[..], run[0].sys_prompt[..], run[0].nsys);
 
   err := fww_start_request(run[..], cfg[..], auth[..], hist[..], bufs[..], out[..]);
   if err.count > 0 {
@@ -11553,6 +12261,7 @@ tool_main :: () -> int #export_c #effects(all) {
           }
         }
         run[0].nsys = fww_append_pinned_context(run[..], run[0].sys_prompt[..], run[0].nsys, 0);
+        run[0].nsys = fww_append_verified_memory_prefetch(home, cd, cast(string) run[0].session_id[0..<run[0].nsession_id], cfg[0].auto_memory, cfg[0].bare_mode, FWW_MEM_PREFETCH_CLOUD_MAX, bufs[0].mem_store[..], bufs[0].compact_buf[..], run[0].sys_prompt[..], run[0].nsys);
       }
       if run[0].is_subagent && run[0].nsubagent_type > 0 {
         pi := oa_agents_find(run[0].agent_reg[..], cast(string) run[0].subagent_type[0..<run[0].nsubagent_type]);
@@ -13647,5 +14356,144 @@ fww_find_bytes :: (hay: string, needle: string) -> int {
   ln := fww_append_pinned_context(r[..], loc_b[..], fww_cat(loc_b[..], 0, "Local base."), 2048);
   ls := cast(string) loc_b[0..<ln];
   #assert fww_contains_ci(ls, "PINNED_INVARIANT_ALPHA_9981");
+}
+
+#test "oa-worker: MemoryRemember/Revise/Forget/Search secret guard, conflict, cryptographic forget & tamper refusal (#14172)" {
+  st: [1] FwwMemStore;
+  disk: [16384] u8; disk_n := 0;
+  next_disk: [16384] u8; next_n := [1] int.[0];
+  changed := [1] bool.[false];
+  lbl: [256] u8; lbl_n := [1] int.[0];
+  res: [4096] u8;
+  is_err := [1] bool.[false];
+
+  // 1. Red-team secret scanner refuses credentials in MemoryRemember (text and key) BEFORE mutating log.
+  secrets := [6] string.[
+    "{\"key\":\"api\",\"text\":\"sk-0123456789abcdef1234\"}",
+    "{\"key\":\"gh\",\"text\":\"token ghp_1234567890abcdef\"}",
+    "{\"key\":\"aws\",\"text\":\"AKIA1234567890123456\"}",
+    "{\"key\":\"nostr\",\"text\":\"nsec1qqqqqqqqqqqqqqqqqqqq\"}",
+    "{\"key\":\"pem\",\"text\":\"-----BEGIN PRIVATE KEY-----\\nMII\"}",
+    "{\"key\":\"sk-live-abc\",\"text\":\"clean text\"}",
+  ];
+  for s_args: secrets {
+    rn := fww_tool_memory_buf(cast(string) disk[0..<disk_n], next_disk[..], next_n[..], changed[..], "/repo/alpha", "sess-1", "MemoryRemember", s_args, 1000, st[..], res[..], is_err[..], lbl[..], lbl_n[..]);
+    #assert is_err[0] && !changed[0] && fww_contains_ci(cast(string) res[0..<rn], "secret_detected");
+  }
+  #assert disk_n == 0;
+
+  // 2. Remember persists hash-chained Protocol C12 JSONL event and returns structured receipt.
+  rn1 := fww_tool_memory_buf(cast(string) disk[0..<disk_n], next_disk[..], next_n[..], changed[..], "/repo/alpha", "sess-1", "MemoryRemember", "{\"key\":\"staging_port\",\"text\":\"3220\",\"scope\":\"user\"}", 1000, st[..], res[..], is_err[..], lbl[..], lbl_n[..]);
+  s1 := cast(string) res[0..<rn1];
+  #assert !is_err[0] && changed[0] && next_n[0] > 0 && fww_contains_ci(s1, "\"ok\":true") && fww_contains_ci(s1, "\"key\":\"staging_port\"") && fww_contains_ci(s1, "\"version\":1") && fww_contains_ci(s1, "\"state\":\"current\"") && fww_contains_ci(s1, "\"digest_prefix\":");
+  disk_n = fww_keep(disk[..], cast(string) next_disk[0..<next_n[0]]);
+
+  // Also remember a project-scoped fact with TTL and verify fresh reload + TTL expiry.
+  rn1b := fww_tool_memory_buf(cast(string) disk[0..<disk_n], next_disk[..], next_n[..], changed[..], "/repo/alpha", "sess-1", "MemoryRemember", "{\"key\":\"build_cmd\",\"text\":\"pnpm verify\",\"scope\":\"project\",\"ttl_s\":600}", 1000, st[..], res[..], is_err[..], lbl[..], lbl_n[..]);
+  #assert !is_err[0] && changed[0] && fww_contains_ci(cast(string) res[0..<rn1b], "\"scope\":\"project\"");
+  disk_n = fww_keep(disk[..], cast(string) next_disk[0..<next_n[0]]);
+
+  rn_q := fww_tool_memory_buf(cast(string) disk[0..<disk_n], next_disk[..], next_n[..], changed[..], "/repo/alpha", "sess-2", "MemorySearch", "{\"query\":\"staging\"}", 1100, st[..], res[..], is_err[..], lbl[..], lbl_n[..]);
+  sq := cast(string) res[0..<rn_q];
+  #assert !is_err[0] && !changed[0] && fww_contains_ci(sq, "\"chain_verified\":true") && fww_contains_ci(sq, "\"staging_port\"") && fww_contains_ci(sq, "\"3220\"");
+
+  rn_exp := fww_tool_memory_buf(cast(string) disk[0..<disk_n], next_disk[..], next_n[..], changed[..], "/repo/alpha", "sess-2", "MemorySearch", "{\"query\":\"build_cmd\"}", 1700, st[..], res[..], is_err[..], lbl[..], lbl_n[..]);
+  #assert !is_err[0] && !fww_contains_ci(cast(string) res[0..<rn_exp], "pnpm verify");
+
+  // 3. Contradictory MemoryRemember triggers MmState.conflict and is NOT silently served until resolved via MemoryRevise.
+  rn_c := fww_tool_memory_buf(cast(string) disk[0..<disk_n], next_disk[..], next_n[..], changed[..], "/repo/alpha", "sess-2", "MemoryRemember", "{\"key\":\"staging_port\",\"text\":\"3299\",\"scope\":\"user\"}", 1200, st[..], res[..], is_err[..], lbl[..], lbl_n[..]);
+  sc := cast(string) res[0..<rn_c];
+  #assert !is_err[0] && changed[0] && fww_contains_ci(sc, "\"state\":\"conflict\"") && fww_contains_ci(sc, "\"conflict\":true") && fww_contains_ci(sc, "MemoryRevise");
+  disk_n = fww_keep(disk[..], cast(string) next_disk[0..<next_n[0]]);
+
+  rn_cs := fww_tool_memory_buf(cast(string) disk[0..<disk_n], next_disk[..], next_n[..], changed[..], "/repo/alpha", "sess-2", "MemorySearch", "{\"query\":\"staging_port\"}", 1205, st[..], res[..], is_err[..], lbl[..], lbl_n[..]);
+  scs := cast(string) res[0..<rn_cs];
+  #assert !is_err[0] && fww_contains_ci(scs, "\"facts\":[]") && fww_contains_ci(scs, "\"conflicts\":[{\"key\":\"staging_port\"");
+
+  pf_b: [2048] u8;
+  pfn := fww_append_verified_memory_prefetch_buf(cast(string) disk[0..<disk_n], "/repo/alpha", "sess-2", true, false, 1205, FWW_MEM_PREFETCH_CLOUD_MAX, st[..], pf_b[..], 0);
+  pfs := cast(string) pf_b[0..<pfn];
+  #assert fww_contains_ci(pfs, "[CONFLICT]") && fww_contains_ci(pfs, "staging_port") && !fww_contains_ci(pfs, "3220") && !fww_contains_ci(pfs, "3299");
+
+  // 4. MemoryRevise rejects secrets, requires valid reason, and settles conflicts cleanly (version 3 -> version 4).
+  rn_rs := fww_tool_memory_buf(cast(string) disk[0..<disk_n], next_disk[..], next_n[..], changed[..], "/repo/alpha", "sess-2", "MemoryRevise", "{\"key\":\"staging_port\",\"text\":\"Bearer 0123456789abcdef\",\"reason\":\"resolve\"}", 1210, st[..], res[..], is_err[..], lbl[..], lbl_n[..]);
+  #assert is_err[0] && !changed[0] && fww_contains_ci(cast(string) res[0..<rn_rs], "secret_detected");
+
+  rn_rb := fww_tool_memory_buf(cast(string) disk[0..<disk_n], next_disk[..], next_n[..], changed[..], "/repo/alpha", "sess-2", "MemoryRevise", "{\"key\":\"staging_port\",\"text\":\"3221\",\"reason\":\"bogus\"}", 1210, st[..], res[..], is_err[..], lbl[..], lbl_n[..]);
+  #assert is_err[0] && !changed[0] && fww_contains_ci(cast(string) res[0..<rn_rb], "invalid_reason");
+
+  rn_r := fww_tool_memory_buf(cast(string) disk[0..<disk_n], next_disk[..], next_n[..], changed[..], "/repo/alpha", "sess-2", "MemoryRevise", "{\"key\":\"staging_port\",\"text\":\"3221\",\"reason\":\"resolve\",\"scope\":\"user\"}", 1220, st[..], res[..], is_err[..], lbl[..], lbl_n[..]);
+  sr := cast(string) res[0..<rn_r];
+  #assert !is_err[0] && changed[0] && fww_contains_ci(sr, "\"ok\":true") && fww_contains_ci(sr, "\"version\":3") && fww_contains_ci(sr, "\"state\":\"current\"") && fww_contains_ci(sr, "\"reason\":\"resolve\"");
+  disk_n = fww_keep(disk[..], cast(string) next_disk[0..<next_n[0]]);
+
+  rn_r2 := fww_tool_memory_buf(cast(string) disk[0..<disk_n], next_disk[..], next_n[..], changed[..], "/repo/alpha", "sess-2", "MemoryRevise", "{\"key\":\"staging_port\",\"text\":\"3222\",\"reason\":\"update\",\"scope\":\"user\"}", 1230, st[..], res[..], is_err[..], lbl[..], lbl_n[..]);
+  #assert !is_err[0] && changed[0] && fww_contains_ci(cast(string) res[0..<rn_r2], "\"version\":4") && fww_contains_ci(cast(string) res[0..<rn_r2], "\"reason\":\"update\"");
+  disk_n = fww_keep(disk[..], cast(string) next_disk[0..<next_n[0]]);
+
+  // 5. Cryptographic MemoryForget overwrites bytes with 0 in JSONL, preserves chain verification, and removes fact from reads.
+  rn_f := fww_tool_memory_buf(cast(string) disk[0..<disk_n], next_disk[..], next_n[..], changed[..], "/repo/alpha", "sess-3", "MemoryForget", "{\"key\":\"staging_port\",\"scope\":\"user\"}", 1300, st[..], res[..], is_err[..], lbl[..], lbl_n[..]);
+  sf := cast(string) res[0..<rn_f];
+  #assert !is_err[0] && changed[0] && fww_contains_ci(sf, "\"state\":\"forgotten\"") && fww_contains_ci(sf, "\"chain_verified\":true");
+  disk_n = fww_keep(disk[..], cast(string) next_disk[0..<next_n[0]]);
+
+  raw_s := cast(string) disk[0..<disk_n];
+  #assert !fww_contains_ci(raw_s, "33323230") && !fww_contains_ci(raw_s, "33323939") && !fww_contains_ci(raw_s, "33323231") && !fww_contains_ci(raw_s, "33323232");
+  #assert fww_contains_ci(raw_s, "\"redacted\":true") && fww_contains_ci(raw_s, "00000000");
+
+  rn_after := fww_tool_memory_buf(raw_s, next_disk[..], next_n[..], changed[..], "/repo/alpha", "sess-4", "MemorySearch", "{\"query\":\"staging_port\"}", 1400, st[..], res[..], is_err[..], lbl[..], lbl_n[..]);
+  sa := cast(string) res[0..<rn_after];
+  #assert !is_err[0] && fww_contains_ci(sa, "\"chain_verified\":true") && fww_contains_ci(sa, "\"facts\":[]") && fww_contains_ci(sa, "\"conflicts\":[]");
+
+  // 6. Tampered JSONL is refused honestly (changed=false, no overwrite) and prefetch fails closed.
+  tampered := false;
+  for i: 0..<disk_n - 8 {
+    if cast(string) disk[i..<i + 7] == "\"from\":" { disk[i + 7] = '9'; tampered = true; break; }
+  }
+  #assert tampered;
+
+  rn_t := fww_tool_memory_buf(cast(string) disk[0..<disk_n], next_disk[..], next_n[..], changed[..], "/repo/alpha", "sess-4", "MemoryRemember", "{\"key\":\"new_key\",\"text\":\"val\"}", 1500, st[..], res[..], is_err[..], lbl[..], lbl_n[..]);
+  #assert is_err[0] && !changed[0] && fww_contains_ci(cast(string) res[0..<rn_t], "log_integrity");
+  #assert fww_append_verified_memory_prefetch_buf(cast(string) disk[0..<disk_n], "/repo/alpha", "sess-4", true, false, 1500, FWW_MEM_PREFETCH_CLOUD_MAX, st[..], pf_b[..], 0) == 0;
+}
+
+#test "oa-worker: verified memory prefetch survives 3x compactions in Gemini & OpenAI bodies and mounts OA_PACK_MEMORY (#14172)" {
+  st: [1] FwwMemStore;
+  disk: [8192] u8; next_n := [1] int.[0]; changed := [1] bool.[false];
+  lbl: [128] u8; lbl_n := [1] int.[0]; res: [1024] u8; is_err := [1] bool.[false];
+
+  _ = fww_tool_memory_buf("", disk[..], next_n[..], changed[..], "/repo/alpha", "sess-1", "MemoryRemember", "{\"key\":\"staging_port\",\"text\":\"3220\",\"scope\":\"user\"}", 1000, st[..], res[..], is_err[..], lbl[..], lbl_n[..]);
+  #assert !is_err[0] && changed[0] && next_n[0] > 0;
+
+  r: [1] FwRun; cfg: [1] FwConfig; h: [1] FwHist; tmp_c: [32768] u8; body: [65536] u8;
+  r[0].nsys = fww_cat(r[0].sys_prompt[..], 0, "Base system prompt.");
+  r[0].nsys = fww_append_verified_memory_prefetch_buf(cast(string) disk[0..<next_n[0]], "/repo/alpha", "sess-2", true, false, 1100, FWW_MEM_PREFETCH_CLOUD_MAX, st[..], r[0].sys_prompt[..], r[0].nsys);
+  sys_s := cast(string) r[0].sys_prompt[0..<r[0].nsys];
+  #assert fww_contains_ci(sys_s, "# Active Verified Memory Facts") && fww_contains_ci(sys_s, "staging_port (v1): 3220");
+
+  // Force 3 consecutive compactions (full + emergency levels 1 and 3); verified memory in sys_prompt is untouched.
+  for step: 0..<10 {
+    fww_hist_push_user(h[..], "Long running autonomous step inspecting memory.");
+    fww_hist_push_assistant_text(h[..], "Checked state and continuing.");
+  }
+  #assert fww_hist_compact(h[..], tmp_c[..]) && fww_emergency_compact(h[..], 1, 32768, tmp_c[..]) && fww_emergency_compact(h[..], 3, 16384, tmp_c[..]);
+
+  gn := fww_build_gemini_body_packs(cfg[..], h[..], "low", cast(string) r[0].sys_prompt[0..<r[0].nsys], false, OA_PACK_MEMORY, body[..]);
+  gs := cast(string) body[0..<gn];
+  #assert gn > 0 && fww_contains_ci(gs, "staging_port (v1): 3220") && fww_contains_ci(gs, "\"MemoryRemember\"") && fww_contains_ci(gs, "\"MemorySearch\"");
+
+  on := fww_build_openai_body_packs(cfg[..], h[..], "inkling-2-mini", "low", cast(string) r[0].sys_prompt[0..<r[0].nsys], true, 32768, false, false, OA_PACK_MEMORY, body[..]);
+  os := cast(string) body[0..<on];
+  #assert on > 0 && fww_contains_ci(os, "staging_port (v1): 3220") && fww_contains_ci(os, "\"MemoryRevise\"") && fww_contains_ci(os, "\"MemoryForget\"");
+
+  // fww_tool_target & --json translator map all 4 Memory* tools cleanly.
+  tb2: [128] u8;
+  #assert fww_tool_target("MemoryRemember", "{\"key\":\"staging_port\",\"text\":\"3220\"}", tb2[..]) == "staging_port";
+  #assert fww_tool_target("MemoryRevise", "{\"key\":\"staging_port\",\"text\":\"3221\",\"reason\":\"update\"}", tb2[..]) == "staging_port";
+  #assert fww_tool_target("MemoryForget", "{\"key\":\"staging_port\"}", tb2[..]) == "staging_port";
+  #assert fww_tool_target("MemorySearch", "{\"query\":\"staging\"}", tb2[..]) == "staging";
+  j_out: [4096] u8;
+  jn1 := fww_session_translate_mww("{\"kind\":\"command\",\"command\":\"MemoryRemember staging_port\",\"exit\":0,\"timed_out\":false,\"output\":\"{\\\"ok\\\":true}\"}", j_out[..]);
+  #assert jn1 > 0 && fww_contains_ci(cast(string) j_out[0..<jn1], "\"tool\":\"MemoryRemember\"");
 }
 
