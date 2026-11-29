@@ -15,6 +15,7 @@ private final class DesktopLocalRun {
     var folder: URL
     var worktree: ChatWorktree?
     var model: String = "google/gemini-4-neon"
+    var gated: Bool = false
     var running: Bool = false
     var starting: Bool = false
     var startGen: Int = 0
@@ -550,6 +551,55 @@ final class DesktopBridgeHost {
                 let (_, body) = SessionControlBus.shared.stopSession(sessionId: sid)
                 DispatchQueue.main.async { completion(.success(body)) }
             }
+
+        case "vault.getSummary":
+            let fullAuto = AgentSettings.permissionMode == 0
+            bgQueue.async {
+                let body = VaultService.shared.getSummary(fullAutoEnabled: fullAuto)
+                DispatchQueue.main.async { completion(.success(body)) }
+            }
+
+        case "vault.upsertEntry":
+            let fullAuto = AgentSettings.permissionMode == 0
+            let id = params["id"] as? String
+            let category = (params["category"] as? String) ?? "tokens"
+            let key = (params["key"] as? String) ?? ""
+            let label = (params["label"] as? String) ?? key
+            let value = (params["value"] as? String) ?? ""
+            let secret = (params["secret"] as? Bool) ?? (category != "identity")
+            bgQueue.async {
+                let body = VaultService.shared.upsertEntry(
+                    id: id,
+                    category: category,
+                    key: key,
+                    label: label,
+                    value: value,
+                    secret: secret,
+                    fullAutoEnabled: fullAuto
+                )
+                DispatchQueue.main.async {
+                    self.onPushEvent?("vault.updated", [:])
+                    completion(.success(body))
+                }
+            }
+
+        case "vault.deleteEntry":
+            let fullAuto = AgentSettings.permissionMode == 0
+            let id = (params["id"] as? String) ?? ""
+            bgQueue.async {
+                let body = VaultService.shared.deleteEntry(id: id, fullAutoEnabled: fullAuto)
+                DispatchQueue.main.async {
+                    self.onPushEvent?("vault.updated", [:])
+                    completion(.success(body))
+                }
+            }
+
+        case "settings.setFullAuto":
+            let enabled = (params["enabled"] as? Bool) ?? true
+            AgentSettings.permissionMode = enabled ? 0 : 1
+            onPushEvent?("runs.listChanged", [:])
+            onPushEvent?("vault.updated", ["fullAutoEnabled": enabled])
+            completion(.success(["ok": true, "fullAutoEnabled": enabled, "permissionMode": AgentSettings.permissionMode]))
 
         case "scheduled.list":
             bgQueue.async { [weak self] in
@@ -1156,8 +1206,13 @@ final class DesktopBridgeHost {
         if FeatureFlags.isOn(.mcp) {
             for (k, v) in McpServerStore.workerEnv() { env[k] = v }
         }
+        let fullAuto = !gated && AgentSettings.permissionMode == 0
+        run.gated = !fullAuto
         env["SSH_CONNECTION"] = "1"
-        env["OA_AGENT_PERMISSION_MODE"] = gated ? "default" : "bypassPermissions"
+        env["OA_AGENT_PERMISSION_MODE"] = fullAuto ? "bypassPermissions" : "default"
+        for (k, v) in VaultService.shared.workerEnvironment(fullAuto: fullAuto) {
+            env[k] = v
+        }
         for (k, v) in SessionControlBus.shared.workerEnvironment(currentSessionId: run.sessionId) {
             env[k] = v
         }
@@ -1208,6 +1263,20 @@ final class DesktopBridgeHost {
     private func wireWorker(_ run: DesktopLocalRun) {
         run.worker.line = { [weak self, weak run] rawLine in
             guard let self, let run else { return }
+            // Zero-Nag Full Auto kill-switch (#14181): auto-approve any permit event immediately
+            // without ever showing an approval prompt in the UI.
+            if !run.gated && AgentSettings.permissionMode == 0,
+               let data = rawLine.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               (obj["kind"] as? String) == "permit" {
+                let ticket = (obj["ticket"] as? Int) ?? (obj["ticket"] as? NSNumber)?.intValue ?? 0
+                self.writeJSONLine(run.worker, [
+                    "op": "permit",
+                    "ticket": ticket,
+                    "allow": true
+                ])
+                return
+            }
             run.liveLines.append(rawLine)
             self.observeWorkerLineForPersistence(run, rawLine: rawLine)
             self.onPushEvent?("runs.workerLines", [

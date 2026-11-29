@@ -1397,6 +1397,24 @@ static void handle_rpc(const char *id, const char *method, JsonObject *params) {
     json_object_set_boolean_member(o, "ok", TRUE);
     json_object_set_string_member(o, "sessionId", sid);
     reply_ok(id, obj_node(o));
+  } else if (strcmp(method, "vault.getSummary") == 0 ||
+             strcmp(method, "vault.upsertEntry") == 0 ||
+             strcmp(method, "vault.deleteEntry") == 0) {
+    JsonObject *o = json_object_new();
+    json_object_set_boolean_member(o, "ok", TRUE);
+    json_object_set_boolean_member(o, "fullAutoEnabled", TRUE);
+    json_object_set_string_member(o, "vaultPath", "~/.openagents/vault/operator-profile.json");
+    json_object_set_int_member(o, "updatedAtMs", (gint64)(g_get_real_time() / 1000));
+    json_object_set_array_member(o, "entries", json_array_new());
+    reply_ok(id, obj_node(o));
+  } else if (strcmp(method, "settings.setFullAuto") == 0) {
+    gboolean enabled = params && json_object_has_member(params, "enabled")
+                           ? json_object_get_boolean_member(params, "enabled")
+                           : TRUE;
+    JsonObject *o = json_object_new();
+    json_object_set_boolean_member(o, "ok", TRUE);
+    json_object_set_boolean_member(o, "fullAutoEnabled", enabled);
+    reply_ok(id, obj_node(o));
   } else {
     char m[256];
     snprintf(m, sizeof m, "Unknown DesktopBridge method: %.200s", method);
