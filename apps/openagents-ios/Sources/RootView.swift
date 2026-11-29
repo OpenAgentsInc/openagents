@@ -25,6 +25,18 @@ struct RootView: View {
                             cloudChat: cloudChat,
                             shell: shell
                         )
+                        .sheet(isPresented: $shell.isAccountPresented) {
+                            AccountView(account: account, cloudChat: cloudChat)
+                                .preferredColorScheme(.dark)
+                        }
+                        .sheet(isPresented: $shell.isEnvironmentsPresented) {
+                            EnvironmentsView(account: account, cloudChat: cloudChat)
+                                .preferredColorScheme(.dark)
+                        }
+                        .sheet(isPresented: $shell.isUsagePresented) {
+                            UsageDashboardView(account: account, cloudChat: cloudChat)
+                                .preferredColorScheme(.dark)
+                        }
                     } else {
                         MobileWebRootView(
                             account: account,
@@ -35,18 +47,6 @@ struct RootView: View {
                 }
                 .ignoresSafeArea()
                 .background(Color.black.ignoresSafeArea())
-                .sheet(isPresented: $shell.isAccountPresented) {
-                    AccountView(account: account, cloudChat: cloudChat)
-                        .preferredColorScheme(.dark)
-                }
-                .sheet(isPresented: $shell.isEnvironmentsPresented) {
-                    EnvironmentsView(account: account, cloudChat: cloudChat)
-                        .preferredColorScheme(.dark)
-                }
-                .sheet(isPresented: $shell.isUsagePresented) {
-                    UsageDashboardView(account: account, cloudChat: cloudChat)
-                        .preferredColorScheme(.dark)
-                }
             } else {
                 LoginGateView(account: account)
             }

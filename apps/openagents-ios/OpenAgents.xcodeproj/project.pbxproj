@@ -476,7 +476,9 @@
 				INFOPLIST_FILE = OpenAgents/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = OpenAgents;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_NSCameraUsageDescription = "OpenAgents uses your camera so you can take photos and attach them to your conversations.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "OpenAgents uses the microphone when you tap Voice Dictation or Live Voice to speak prompts to OpenAgents.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "OpenAgents uses your photo library so you can attach images and screenshots to your conversations.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "OpenAgents transcribes spoken prompts into the OpenAgents composer when you use Voice Dictation.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -573,7 +575,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1439;
+				CURRENT_PROJECT_VERSION = 1443;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = HQWSG26L43;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -619,7 +621,9 @@
 				INFOPLIST_FILE = OpenAgents/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = OpenAgents;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_NSCameraUsageDescription = "OpenAgents uses your camera so you can take photos and attach them to your conversations.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "OpenAgents uses the microphone when you tap Voice Dictation or Live Voice to speak prompts to OpenAgents.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "OpenAgents uses your photo library so you can attach images and screenshots to your conversations.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "OpenAgents transcribes spoken prompts into the OpenAgents composer when you use Voice Dictation.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -682,7 +686,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1439;
+				CURRENT_PROJECT_VERSION = 1443;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = HQWSG26L43;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;

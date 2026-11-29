@@ -214,14 +214,16 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             await account.connectGitHub()
             return ["ok": true]
         case "account.openSheet":
+            // Route all settings/environments/usage sheets directly into unified @effect/ui (#14182)
+            // instead of presenting duplicate legacy native Swift sheets.
             let sheet = (params["sheet"] as? String) ?? "account"
             switch sheet {
             case "environments":
-                shell.isEnvironmentsPresented = true
+                pushEvent(topic: "mobile.openEnvironments", payload: [:])
             case "usage":
-                shell.isUsagePresented = true
+                pushEvent(topic: "mobile.openUsage", payload: [:])
             default:
-                shell.isAccountPresented = true
+                pushEvent(topic: "mobile.openSettings", payload: [:])
             }
             return ["ok": true]
         case "mobile.haptic":
