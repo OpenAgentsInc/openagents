@@ -1,0 +1,23 @@
+{
+  "name": "@openagents/mcp-cli-example",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "openagents-mcp-cli": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "start": "node --experimental-strip-types src/cli.ts"
+  },
+  "dependencies": {
+    "effect": "^4.1.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^4.1.0"
+  }
+}
