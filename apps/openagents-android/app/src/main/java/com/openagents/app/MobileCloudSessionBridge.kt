@@ -1,0 +1,981 @@
+package com.openagents.app
+
+import android.content.Context
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.StandardCharsets
+import java.util.UUID
+
+/**
+ * 1:1 Android port of `apps/openagents-ios/Sources/MobileCloudSessionBridge.swift`.
+ * Drives live `openagents.com` `/api/v2/conversations` + `/api/sessions/:id/{turn,stream,stop,approve,snapshot}`
+ * SSE streaming, strict zero-unauthed-inference enforcement, WorkOS auth, and IDE telemetry events.
+ */
+class MobileCloudSessionBridge(
+    context: Context,
+    val auth: MobileAuthManager,
+    private val scope: CoroutineScope,
+    val apiOrigin: String = BuildConfig.OA_API_ORIGIN,
+) {
+    private data class CachedSyncGrant(
+        val token: String,
+        val expiresAtMs: Long,
+        val accountId: String,
+        val convexUrl: String,
+    )
+
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val origin = apiOrigin.trimEnd('/')
+
+    var onBareEvent: ((JSONObject) -> Unit)? = null
+    var onIdeEvent: ((JSONObject) -> Unit)? = null
+    var onLaunchOAuthUrl: ((String) -> Unit)? = null
+
+    @Volatile var authVerified: Boolean = false
+        private set
+    @Volatile var verifiedAccountId: String = ""
+        private set
+    @Volatile var verifiedEmail: String = ""
+        private set
+    @Volatile var verifiedLabel: String = ""
+        private set
+    @Volatile var activeConversationId: String? = null
+        private set
+    @Volatile var demoPreviewEnabled: Boolean = false
+
+    @Volatile var selectedModel: String = loadSelectedModel()
+        private set
+    @Volatile var interactiveApprovals: Boolean = prefs.getBoolean(KEY_INTERACTIVE_APPROVALS, false)
+        private set
+
+    @Volatile private var authCheckInFlight: Boolean = false
+    @Volatile private var activeTurnJob: Job? = null
+    @Volatile private var turnGeneration: Long = 0L
+    private val approvedTickets = mutableSetOf<Int>()
+    private val emittedPermitTickets = mutableSetOf<Int>()
+    private var pendingMagicToken: String = ""
+    private var pendingMagicEmail: String = ""
+    private var cachedSyncGrant: CachedSyncGrant? = null
+
+    @Volatile private var pendingOAuthPkce: WorkOSPKCE? = null
+    @Volatile private var pendingOAuthEmailHint: String = ""
+    @Volatile private var pendingOAuthReply: ((JSONObject) -> Unit)? = null
+
+    private fun loadSelectedModel(): String {
+        val stored = prefs.getString(KEY_SELECTED_MODEL, DEFAULT_MODEL_ID) ?: DEFAULT_MODEL_ID
+        return if (stored in ALLOWED_NEON_MODELS) stored else DEFAULT_MODEL_ID
+    }
+
+    fun setSelectedModel(rawModel: String) {
+        val trimmed = rawModel.trim()
+        if (trimmed !in ALLOWED_NEON_MODELS) return
+        selectedModel = trimmed
+        prefs.edit().putString(KEY_SELECTED_MODEL, trimmed).apply()
+    }
+
+    fun setInteractiveApprovals(enabled: Boolean) {
+        interactiveApprovals = enabled
+        prefs.edit().putBoolean(KEY_INTERACTIVE_APPROVALS, enabled).apply()
+    }
+
+    // ---- Auth Lifecycle & WorkOS RPCs ----
+
+    suspend fun verifyOrRefreshAuth() {
+        if (BuildConfig.DEBUG && demoPreviewEnabled && !auth.isLoggedIn) {
+            authVerified = false
+            verifiedAccountId = "acct_demo_preview"
+            verifiedEmail = "demo@openagents.com"
+            verifiedLabel = "Demo"
+            emitAuthEvent("signed_in", verifiedAccountId, verifiedEmail, verifiedLabel)
+            return
+        }
+
+        if (authCheckInFlight) return
+        authCheckInFlight = true
+        try {
+            if (!auth.isLoggedIn) {
+                markSignedOut(clearVault = false)
+                return
+            }
+            for (attempt in 0 until 2) {
+                when (val check = fetchLiveAccountProfile()) {
+                    is AccountCheckResult.Verified -> {
+                        markSignedIn(check.accountId, check.email, check.label)
+                        return
+                    }
+                    is AccountCheckResult.Unauthorized -> {
+                        if (attempt == 0) {
+                            try {
+                                auth.refreshed()
+                                continue
+                            } catch (_: Exception) {
+                                clearInvalidSessionAndSignOut()
+                                return
+                            }
+                        }
+                        clearInvalidSessionAndSignOut()
+                        return
+                    }
+                    is AccountCheckResult.Unreachable -> {
+                        authVerified = false
+                        emitAuthEvent("signed_out", "", "", "")
+                        return
+                    }
+                }
+            }
+        } finally {
+            authCheckInFlight = false
+        }
+    }
+
+    suspend fun startMagicAuth(email: String): JSONObject {
+        val clean = email.trim().lowercase()
+        if (clean.isEmpty()) {
+            return JSONObject().put("ok", false).put("message", "Enter a valid email address.")
+        }
+        return try {
+            pendingMagicToken = auth.workosMagicStart(clean)
+            pendingMagicEmail = clean
+            JSONObject().put("ok", true)
+        } catch (e: Exception) {
+            JSONObject().put("ok", false).put("message", e.message ?: "Could not send sign-in code.")
+        }
+    }
+
+    suspend fun verifyMagicAuth(email: String, code: String): JSONObject {
+        val cleanEmail = email.trim().lowercase().ifEmpty { pendingMagicEmail }
+        val digits = code.filter { it.isDigit() }
+        if (cleanEmail.isEmpty() || digits.length < 4) {
+            return JSONObject().put("ok", false).put("message", "Enter the 6-digit verification code from your email.")
+        }
+        if (pendingMagicToken.isEmpty()) {
+            return JSONObject().put("ok", false).put("message", "Request a fresh verification code and try again.")
+        }
+        return try {
+            when (val res = auth.workosMagicVerify(digits, pendingMagicToken)) {
+                is WorkOSAuthOutcome.LoggedIn -> {
+                    pendingMagicToken = ""
+                    pendingMagicEmail = ""
+                    val profile = resolveSignedInProfile(res.tokens.accountId, cleanEmail)
+                    markSignedIn(profile.first, profile.second, profile.third)
+                    JSONObject()
+                        .put("ok", true)
+                        .put("accountId", profile.first)
+                        .put("email", profile.second)
+                        .put("label", profile.third)
+                }
+                is WorkOSAuthOutcome.NeedOrg ->
+                    JSONObject().put("ok", false).put("message", "This account requires organization selection on openagents.com.")
+                is WorkOSAuthOutcome.VerifyEmail ->
+                    JSONObject().put("ok", false).put("message", "Check your email to finish verification.")
+            }
+        } catch (e: Exception) {
+            JSONObject().put("ok", false).put("message", e.message ?: "Verification failed.")
+        }
+    }
+
+    fun startOAuth(provider: String, emailHint: String?, onComplete: (JSONObject) -> Unit) {
+        scope.launch {
+            val cfg = try {
+                auth.workosConfig()
+            } catch (e: Exception) {
+                onComplete(JSONObject().put("ok", false).put("message", e.message ?: "Could not reach OpenAgents Cloud."))
+                return@launch
+            }
+            if (!cfg.enabled || cfg.clientId.isEmpty()) {
+                val label = when (provider) {
+                    "AppleOAuth" -> "Apple"
+                    "GoogleOAuth" -> "Google"
+                    else -> "OAuth"
+                }
+                onComplete(JSONObject().put("ok", false).put("message", "$label sign-in is temporarily unavailable. Use email to log in."))
+                return@launch
+            }
+            val pkce = try {
+                PkceHelper.createPkce(
+                    clientId = cfg.clientId,
+                    provider = provider,
+                    loginHint = emailHint?.trim()?.ifEmpty { null },
+                    redirectUri = OAUTH_REDIRECT_URI,
+                )
+            } catch (e: Exception) {
+                onComplete(JSONObject().put("ok", false).put("message", e.message ?: "Could not start sign-in."))
+                return@launch
+            }
+            pendingOAuthPkce = pkce
+            pendingOAuthEmailHint = emailHint?.trim().orEmpty()
+            pendingOAuthReply = onComplete
+            val launcher = onLaunchOAuthUrl
+            if (launcher == null) {
+                pendingOAuthPkce = null
+                pendingOAuthReply = null
+                onComplete(JSONObject().put("ok", false).put("message", "Browser sign-in is unavailable."))
+                return@launch
+            }
+            launcher(pkce.authorizeUrl)
+        }
+    }
+
+    fun handleOAuthCallbackUrl(callbackUrl: String): Boolean {
+        val pkce = pendingOAuthPkce ?: return false
+        val reply = pendingOAuthReply ?: return false
+        val hint = pendingOAuthEmailHint
+        pendingOAuthPkce = null
+        pendingOAuthReply = null
+        pendingOAuthEmailHint = ""
+
+        scope.launch {
+            val code = try {
+                PkceHelper.extractCallbackCode(callbackUrl, pkce.state)
+            } catch (e: Exception) {
+                reply(JSONObject().put("ok", false).put("message", e.message ?: "Sign-in was cancelled or denied."))
+                return@launch
+            }
+            try {
+                when (val result = auth.workosExchangePkce(code, pkce)) {
+                    is WorkOSAuthOutcome.LoggedIn -> {
+                        val profile = resolveSignedInProfile(result.tokens.accountId, hint)
+                        markSignedIn(profile.first, profile.second, profile.third)
+                        reply(
+                            JSONObject()
+                                .put("ok", true)
+                                .put("accountId", profile.first)
+                                .put("email", profile.second)
+                                .put("label", profile.third)
+                        )
+                    }
+                    is WorkOSAuthOutcome.NeedOrg ->
+                        reply(JSONObject().put("ok", false).put("message", "This account requires organization selection on openagents.com."))
+                    is WorkOSAuthOutcome.VerifyEmail ->
+                        reply(JSONObject().put("ok", false).put("message", "Check your email to finish verification."))
+                }
+            } catch (e: Exception) {
+                reply(JSONObject().put("ok", false).put("message", e.message ?: "Sign-in failed."))
+            }
+        }
+        return true
+    }
+
+    fun cancelPendingOAuthIfNeeded() {
+        val reply = pendingOAuthReply ?: return
+        pendingOAuthPkce = null
+        pendingOAuthReply = null
+        pendingOAuthEmailHint = ""
+        reply(JSONObject().put("ok", false).put("cancelled", true))
+    }
+
+    suspend fun getSyncToken(forceRefresh: Boolean): JSONObject {
+        val nowMs = System.currentTimeMillis()
+        val cached = cachedSyncGrant
+        if (!forceRefresh && cached != null && cached.expiresAtMs > nowMs + 60_000L) {
+            return JSONObject()
+                .put("ok", true)
+                .put("token", cached.token)
+                .put("expiresAtMs", cached.expiresAtMs)
+                .put("accountId", cached.accountId)
+                .put("convexUrl", cached.convexUrl)
+        }
+        if (!authVerified || !auth.isLoggedIn) {
+            return JSONObject().put("ok", false).put("message", "Not signed in.")
+        }
+        return withContext(Dispatchers.IO) {
+            for (attempt in 0 until 2) {
+                try {
+                    val token = auth.validAccessToken()
+                    val resp = authorizedRequest("POST", "/api/auth/sync-token", "{}", token, 20_000)
+                    if (resp.status in 200..299) {
+                        val obj = parseJson(resp.body)
+                        val tok = obj?.optString("token", "").orEmpty()
+                        val exp = obj?.optLong("expiresAtMs", 0L) ?: 0L
+                        val acct = obj?.optString("accountId", "").orEmpty()
+                        if (tok.isNotEmpty() && exp > 0L && acct.isNotEmpty()) {
+                            val convexUrl = obj?.optString("convexUrl", "").orEmpty().ifEmpty { DEFAULT_CONVEX_URL }
+                            val grant = CachedSyncGrant(tok, exp, acct, convexUrl)
+                            cachedSyncGrant = grant
+                            return@withContext JSONObject()
+                                .put("ok", true)
+                                .put("token", grant.token)
+                                .put("expiresAtMs", grant.expiresAtMs)
+                                .put("accountId", grant.accountId)
+                                .put("convexUrl", grant.convexUrl)
+                        }
+                    }
+                    if (attempt == 0 && (resp.status == 401 || resp.status == 403)) {
+                        runCatching { auth.refreshed() }
+                        continue
+                    }
+                } catch (_: Exception) {
+                    if (attempt == 0) continue
+                }
+                break
+            }
+            JSONObject().put("ok", false).put("message", "Could not mint Convex sync token.")
+        }
+    }
+
+    suspend fun logout(): JSONObject {
+        cancelOnTeardown()
+        activeConversationId = null
+        cachedSyncGrant = null
+        pendingMagicToken = ""
+        pendingMagicEmail = ""
+        authVerified = false
+        verifiedAccountId = ""
+        verifiedEmail = ""
+        verifiedLabel = ""
+        auth.logout()
+        emitAuthEvent("signed_out", "", "", "")
+        return JSONObject().put("ok", true)
+    }
+
+    // ---- Bare Chat Turn Execution ----
+
+    fun setConversation(rawId: String) {
+        val trimmed = rawId.trim()
+        if (activeTurnJob?.isActive == true) return
+        if (trimmed.isEmpty()) {
+            activeConversationId = null
+            onIdeEvent?.invoke(JSONObject().put("kind", "session").put("sessionId", ""))
+            return
+        }
+        if (!ApiSecurity.isSafeSessionId(trimmed)) return
+        activeConversationId = trimmed
+        onIdeEvent?.invoke(JSONObject().put("kind", "session").put("sessionId", trimmed))
+    }
+
+    fun submitPrompt(rawPrompt: String): Boolean {
+        val prompt = rawPrompt.trim()
+        if (prompt.isEmpty()) return false
+        if (!authVerified || !auth.isLoggedIn) {
+            authVerified = false
+            emitAuthEvent("signed_out", "", "", "")
+            return false
+        }
+
+        activeTurnJob?.cancel()
+        turnGeneration += 1L
+        val gen = turnGeneration
+        approvedTickets.clear()
+        emittedPermitTickets.clear()
+
+        activeTurnJob = scope.launch {
+            try {
+                runCloudTurn(prompt, gen)
+            } finally {
+                if (turnGeneration == gen) {
+                    activeTurnJob = null
+                }
+            }
+        }
+        return true
+    }
+
+    fun interruptTurn() {
+        turnGeneration += 1L
+        activeTurnJob?.cancel()
+        activeTurnJob = null
+        approvedTickets.clear()
+
+        val convId = activeConversationId
+        if (!convId.isNullOrEmpty() && authVerified && auth.isLoggedIn) {
+            scope.launch(Dispatchers.IO) {
+                sendStopRequest(convId)
+            }
+        }
+        onBareEvent?.invoke(
+            JSONObject()
+                .put("kind", "ended")
+                .put("ending", "interrupted")
+                .put("text", "")
+        )
+    }
+
+    fun cancelOnTeardown() {
+        turnGeneration += 1L
+        activeTurnJob?.cancel()
+        activeTurnJob = null
+        approvedTickets.clear()
+        emittedPermitTickets.clear()
+        pendingOAuthPkce = null
+        pendingOAuthReply = null
+    }
+
+    private suspend fun runCloudTurn(prompt: String, generation: Long) {
+        if (turnGeneration != generation) return
+
+        var convId: String
+        val existing = activeConversationId
+        if (existing != null && ApiSecurity.isSafeSessionId(existing)) {
+            convId = existing
+        } else {
+            when (val created = createCloudConversation()) {
+                is CreateConversationResult.Success -> {
+                    convId = created.id
+                    activeConversationId = convId
+                    onIdeEvent?.invoke(JSONObject().put("kind", "session").put("sessionId", convId))
+                }
+                is CreateConversationResult.Unauthorized -> {
+                    handleAuthExpiredDuringTurn(generation)
+                    return
+                }
+                is CreateConversationResult.Failure -> {
+                    emitTurnErrorIfCurrent(created.message, generation)
+                    return
+                }
+            }
+        }
+
+        if (turnGeneration != generation) return
+
+        val startSnapshot: BareSessionSnapshot = when (val started = startCloudTurn(convId, prompt)) {
+            is StartTurnResult.Success -> started.snapshot
+            is StartTurnResult.NotFound -> {
+                activeConversationId = null
+                when (val recreated = createCloudConversation()) {
+                    is CreateConversationResult.Success -> {
+                        convId = recreated.id
+                        activeConversationId = convId
+                        onIdeEvent?.invoke(JSONObject().put("kind", "session").put("sessionId", convId))
+                    }
+                    is CreateConversationResult.Unauthorized -> {
+                        handleAuthExpiredDuringTurn(generation)
+                        return
+                    }
+                    is CreateConversationResult.Failure -> {
+                        emitTurnErrorIfCurrent(recreated.message, generation)
+                        return
+                    }
+                }
+                when (val retryStart = startCloudTurn(convId, prompt)) {
+                    is StartTurnResult.Success -> retryStart.snapshot
+                    is StartTurnResult.Unauthorized -> {
+                        handleAuthExpiredDuringTurn(generation)
+                        return
+                    }
+                    is StartTurnResult.NotFound -> {
+                        emitTurnErrorIfCurrent("OpenAgents Cloud session could not be created.", generation)
+                        return
+                    }
+                    is StartTurnResult.Failure -> {
+                        emitTurnErrorIfCurrent(retryStart.message, generation)
+                        return
+                    }
+                }
+            }
+            is StartTurnResult.Unauthorized -> {
+                handleAuthExpiredDuringTurn(generation)
+                return
+            }
+            is StartTurnResult.Failure -> {
+                emitTurnErrorIfCurrent(started.message, generation)
+                return
+            }
+        }
+
+        if (turnGeneration != generation) return
+
+        val differ = BareSessionSnapshotDiffer.fromTurnStartSnapshot(startSnapshot)
+        val maxAttempts = 6
+        var lastStreamError: String? = null
+
+        for (attempt in 0 until maxAttempts) {
+            if (turnGeneration != generation || differ.isFinished) return
+
+            when (val outcome = consumeSnapshotStream(convId, generation, differ)) {
+                is StreamOutcome.Finished -> return
+                is StreamOutcome.Unauthorized -> {
+                    handleAuthExpiredDuringTurn(generation)
+                    return
+                }
+                is StreamOutcome.Dropped -> {
+                    lastStreamError = outcome.reason
+                }
+            }
+
+            if (differ.isFinished || turnGeneration != generation) return
+
+            val snap = fetchSessionSnapshot(convId)
+            if (snap != null && turnGeneration == generation) {
+                applySnapshotAndEmit(snap, convId, differ)
+                if (differ.isFinished) return
+            }
+
+            if (attempt + 1 < maxAttempts) {
+                delay(minOf(2500L, 500L * (attempt + 1)))
+            }
+        }
+
+        if (turnGeneration != generation || differ.isFinished) return
+
+        val finalSnap = fetchSessionSnapshot(convId)
+        if (finalSnap != null) {
+            applySnapshotAndEmit(finalSnap, convId, differ)
+            if (differ.isFinished) return
+        }
+
+        emitTurnErrorIfCurrent(
+            lastStreamError ?: "Connection to OpenAgents Cloud was interrupted.",
+            generation,
+        )
+    }
+
+    private sealed class CreateConversationResult {
+        data class Success(val id: String) : CreateConversationResult()
+        data object Unauthorized : CreateConversationResult()
+        data class Failure(val message: String) : CreateConversationResult()
+    }
+
+    private suspend fun createCloudConversation(): CreateConversationResult = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("sourceDevice", "android")
+            .put("executionTarget", "cloud")
+            .toString()
+        for (attempt in 0 until 2) {
+            try {
+                val token = auth.validAccessToken()
+                val resp = authorizedRequest("POST", "/api/v2/conversations", body, token, 25_000)
+                if (resp.status in 200..299) {
+                    val obj = parseJson(resp.body)
+                    val convObj = obj?.optJSONObject("conversation")
+                    val id = convObj?.optString("id", "").orEmpty().ifEmpty { obj?.optString("id", "").orEmpty() }
+                    return@withContext if (ApiSecurity.isSafeSessionId(id)) {
+                        CreateConversationResult.Success(id)
+                    } else {
+                        CreateConversationResult.Failure("OpenAgents Cloud returned an invalid conversation ID.")
+                    }
+                }
+                if (resp.status == 401) {
+                    if (attempt == 0 && runCatching { auth.refreshed() }.isSuccess) continue
+                    return@withContext CreateConversationResult.Unauthorized
+                }
+                return@withContext CreateConversationResult.Failure(extractErrorMessage(resp.body, resp.status))
+            } catch (e: AuthFailure) {
+                return@withContext if (e.unauthorized) {
+                    CreateConversationResult.Unauthorized
+                } else {
+                    CreateConversationResult.Failure(e.message ?: "Authentication error.")
+                }
+            } catch (_: Exception) {
+                return@withContext CreateConversationResult.Failure("Could not reach OpenAgents Cloud. Check your connection and try again.")
+            }
+        }
+        CreateConversationResult.Unauthorized
+    }
+
+    private sealed class StartTurnResult {
+        data class Success(val snapshot: BareSessionSnapshot) : StartTurnResult()
+        data object NotFound : StartTurnResult()
+        data object Unauthorized : StartTurnResult()
+        data class Failure(val message: String) : StartTurnResult()
+    }
+
+    private suspend fun startCloudTurn(conversationId: String, prompt: String): StartTurnResult = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("task", prompt)
+            .put("executionTarget", "cloud")
+            .put("model", selectedModel)
+            .put("gated", interactiveApprovals)
+            .toString()
+        val idemKey = "android-turn-${UUID.randomUUID().toString().lowercase()}"
+        val extraHeaders = mapOf("Idempotency-Key" to idemKey)
+        for (attempt in 0 until 2) {
+            try {
+                val token = auth.validAccessToken()
+                val resp = authorizedRequest(
+                    "POST",
+                    "/api/sessions/$conversationId/turn",
+                    body,
+                    token,
+                    35_000,
+                    extraHeaders,
+                )
+                if (resp.status in 200..299) {
+                    val snap = BareSessionSnapshot.parseJson(resp.body)
+                    if (snap != null) return@withContext StartTurnResult.Success(snap)
+                }
+                if (resp.status == 404) return@withContext StartTurnResult.NotFound
+                if (resp.status == 401) {
+                    if (attempt == 0 && runCatching { auth.refreshed() }.isSuccess) continue
+                    return@withContext StartTurnResult.Unauthorized
+                }
+                return@withContext StartTurnResult.Failure(extractErrorMessage(resp.body, resp.status))
+            } catch (e: AuthFailure) {
+                return@withContext if (e.unauthorized) {
+                    StartTurnResult.Unauthorized
+                } else {
+                    StartTurnResult.Failure(e.message ?: "Authentication error.")
+                }
+            } catch (_: Exception) {
+                return@withContext StartTurnResult.Failure("Could not reach OpenAgents Cloud. Check your connection and try again.")
+            }
+        }
+        StartTurnResult.Unauthorized
+    }
+
+    private sealed class StreamOutcome {
+        data object Finished : StreamOutcome()
+        data object Unauthorized : StreamOutcome()
+        data class Dropped(val reason: String?) : StreamOutcome()
+    }
+
+    private suspend fun consumeSnapshotStream(
+        conversationId: String,
+        generation: Long,
+        differ: BareSessionSnapshotDiffer,
+    ): StreamOutcome = withContext(Dispatchers.IO) {
+        for (attempt in 0 until 2) {
+            var conn: HttpURLConnection? = null
+            try {
+                val token = auth.validAccessToken()
+                val url = URL("$origin/api/sessions/$conversationId/stream")
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 20_000
+                    readTimeout = 300_000
+                    useCaches = false
+                    setRequestProperty("Accept", "text/event-stream")
+                    setRequestProperty("Cache-Control", "no-cache")
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+                val status = conn.responseCode
+                if (status == 401) {
+                    conn.disconnect()
+                    if (attempt == 0 && runCatching { auth.refreshed() }.isSuccess) continue
+                    return@withContext StreamOutcome.Unauthorized
+                }
+                if (status !in 200..299) {
+                    conn.disconnect()
+                    return@withContext StreamOutcome.Dropped("OpenAgents Cloud stream error (HTTP $status).")
+                }
+
+                val parser = BareSSEFrameParser()
+                val buf = ByteArray(1024)
+                conn.inputStream.use { input ->
+                    while (isActive && turnGeneration == generation) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        if (n == 0) continue
+                        val frames = parser.append(buf, n)
+                        for (frame in frames) {
+                            handleSseFrame(frame, conversationId, differ)
+                            if (differ.isFinished) return@withContext StreamOutcome.Finished
+                        }
+                    }
+                }
+                if (isActive && turnGeneration == generation) {
+                    parser.finish()?.let { trailing ->
+                        handleSseFrame(trailing, conversationId, differ)
+                        if (differ.isFinished) return@withContext StreamOutcome.Finished
+                    }
+                }
+                return@withContext if (turnGeneration != generation) {
+                    StreamOutcome.Finished
+                } else {
+                    StreamOutcome.Dropped(null)
+                }
+            } catch (_: CancellationException) {
+                return@withContext StreamOutcome.Finished
+            } catch (e: AuthFailure) {
+                return@withContext if (e.unauthorized) {
+                    StreamOutcome.Unauthorized
+                } else {
+                    StreamOutcome.Dropped(e.message)
+                }
+            } catch (e: Exception) {
+                if (turnGeneration != generation) return@withContext StreamOutcome.Finished
+                return@withContext StreamOutcome.Dropped(e.message)
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        StreamOutcome.Unauthorized
+    }
+
+    private fun handleSseFrame(
+        frame: BareSSEFrame,
+        conversationId: String,
+        differ: BareSessionSnapshotDiffer,
+    ) {
+        if (frame.event.isNotEmpty() && frame.event != "snapshot") return
+        val snap = BareSessionSnapshot.parseJson(frame.data) ?: return
+        applySnapshotAndEmit(snap, conversationId, differ)
+    }
+
+    private fun applySnapshotAndEmit(
+        snap: BareSessionSnapshot,
+        conversationId: String,
+        differ: BareSessionSnapshotDiffer,
+    ) {
+        if (snap.cwd.isNotEmpty()) {
+            onIdeEvent?.invoke(JSONObject().put("kind", "cwd").put("cwd", snap.cwd))
+        }
+        snap.stats?.let { stats ->
+            onIdeEvent?.invoke(
+                JSONObject()
+                    .put("kind", "usage")
+                    .put(
+                        "usage",
+                        JSONObject()
+                            .put("sessionId", conversationId)
+                            .put("model", snap.model.ifEmpty { selectedModel })
+                            .put("inputTokens", stats.inputTokens)
+                            .put("outputTokens", stats.outputTokens)
+                            .put("reasoningTokens", stats.reasoningTokens)
+                            .put("cacheReadTokens", stats.cacheReadTokens)
+                            .put("cacheWriteTokens", stats.cacheWriteTokens)
+                            .put("costUsd", stats.costUsd)
+                    )
+            )
+        }
+        snap.pendingPermit?.let { permit ->
+            if (!interactiveApprovals && !permit.question) {
+                if (approvedTickets.add(permit.ticket)) {
+                    scope.launch(Dispatchers.IO) {
+                        sendAutoApprove(conversationId, permit.ticket)
+                    }
+                }
+            } else if (emittedPermitTickets.add(permit.ticket)) {
+                val resources = JSONArray()
+                if (permit.command.isNotEmpty()) resources.put(permit.command)
+                onIdeEvent?.invoke(
+                    JSONObject()
+                        .put("kind", "permission_asked")
+                        .put(
+                            "request",
+                            JSONObject()
+                                .put("id", "ticket-${permit.ticket}")
+                                .put("sessionId", conversationId)
+                                .put("action", permit.kind)
+                                .put("resources", resources)
+                                .put("message", permit.title.ifEmpty { permit.command })
+                        )
+                )
+            }
+        }
+        val events = differ.apply(snap)
+        for (ev in events) {
+            onBareEvent?.invoke(ev)
+        }
+    }
+
+    private suspend fun fetchSessionSnapshot(conversationId: String): BareSessionSnapshot? = withContext(Dispatchers.IO) {
+        try {
+            val token = auth.validAccessToken()
+            val resp = authorizedRequest("GET", "/api/sessions/$conversationId/snapshot", null, token, 20_000)
+            if (resp.status in 200..299) BareSessionSnapshot.parseJson(resp.body) else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun sendStopRequest(conversationId: String) {
+        runCatching {
+            val token = auth.validAccessToken()
+            authorizedRequest("POST", "/api/sessions/$conversationId/stop", "{\"interrupt\":true}", token, 15_000)
+        }
+    }
+
+    private suspend fun sendAutoApprove(conversationId: String, ticket: Int) {
+        runCatching {
+            val token = auth.validAccessToken()
+            val body = JSONObject()
+                .put("answer", true)
+                .put("ticket", ticket)
+                .put("option", "allow_once")
+                .toString()
+            authorizedRequest("POST", "/api/sessions/$conversationId/approve", body, token, 15_000)
+        }
+    }
+
+    // ---- Account Profile Helpers ----
+
+    private sealed class AccountCheckResult {
+        data class Verified(val accountId: String, val email: String, val label: String) : AccountCheckResult()
+        data object Unauthorized : AccountCheckResult()
+        data object Unreachable : AccountCheckResult()
+    }
+
+    private suspend fun fetchLiveAccountProfile(): AccountCheckResult = withContext(Dispatchers.IO) {
+        try {
+            val token = auth.validAccessToken()
+            val resp = authorizedRequest("GET", "/api/auth/account", null, token, 15_000)
+            if (resp.status == 401 || resp.status == 403) return@withContext AccountCheckResult.Unauthorized
+            if (resp.status !in 200..299) return@withContext AccountCheckResult.Unreachable
+            val obj = parseJson(resp.body) ?: return@withContext AccountCheckResult.Unreachable
+            val loggedIn = obj.optBoolean("logged_in", false)
+            val acct = obj.optString("account", "")
+            if (!loggedIn || acct.isEmpty()) return@withContext AccountCheckResult.Unauthorized
+            val email = obj.optString("email", "").ifEmpty {
+                obj.optJSONArray("emails")?.optString(0, "").orEmpty()
+            }
+            val label = obj.optString("label", "").ifEmpty { email }
+            AccountCheckResult.Verified(acct, email, label)
+        } catch (e: AuthFailure) {
+            if (e.unauthorized) AccountCheckResult.Unauthorized else AccountCheckResult.Unreachable
+        } catch (_: Exception) {
+            AccountCheckResult.Unreachable
+        }
+    }
+
+    private suspend fun resolveSignedInProfile(
+        fallbackAccount: String,
+        fallbackEmail: String,
+    ): Triple<String, String, String> {
+        val live = fetchLiveAccountProfile()
+        if (live is AccountCheckResult.Verified) {
+            return Triple(
+                live.accountId,
+                live.email.ifEmpty { fallbackEmail },
+                live.label.ifEmpty { fallbackEmail },
+            )
+        }
+        val acct = fallbackAccount.ifEmpty { auth.currentAccountId }
+        return Triple(acct, fallbackEmail, fallbackEmail)
+    }
+
+    private fun markSignedIn(accountId: String, email: String, label: String) {
+        authVerified = true
+        verifiedAccountId = accountId
+        verifiedEmail = email
+        verifiedLabel = label.ifEmpty { email }
+        cachedSyncGrant = null
+        auth.updateProfile(verifiedAccountId, verifiedEmail, verifiedLabel)
+        emitAuthEvent("signed_in", verifiedAccountId, verifiedEmail, verifiedLabel)
+    }
+
+    private fun markSignedOut(clearVault: Boolean) {
+        authVerified = false
+        verifiedAccountId = ""
+        verifiedEmail = ""
+        verifiedLabel = ""
+        activeConversationId = null
+        cachedSyncGrant = null
+        if (clearVault) auth.clearVault()
+        emitAuthEvent("signed_out", "", "", "")
+    }
+
+    private suspend fun clearInvalidSessionAndSignOut() {
+        auth.logout()
+        markSignedOut(clearVault = true)
+    }
+
+    private suspend fun handleAuthExpiredDuringTurn(generation: Long) {
+        if (turnGeneration != generation) return
+        onBareEvent?.invoke(
+            JSONObject()
+                .put("kind", "ended")
+                .put("ending", "auth_required")
+                .put("text", "Your session expired. Please log in again.")
+        )
+        clearInvalidSessionAndSignOut()
+    }
+
+    private fun emitTurnErrorIfCurrent(message: String, generation: Long) {
+        if (turnGeneration != generation) return
+        onBareEvent?.invoke(
+            JSONObject()
+                .put("kind", "ended")
+                .put("ending", "error")
+                .put("text", message)
+        )
+    }
+
+    private fun emitAuthEvent(state: String, accountId: String, email: String, label: String) {
+        onBareEvent?.invoke(
+            JSONObject()
+                .put("kind", "auth")
+                .put("state", state)
+                .put("accountId", accountId)
+                .put("email", email)
+                .put("label", label)
+        )
+    }
+
+    private data class RawResponse(val status: Int, val body: String)
+
+    private fun authorizedRequest(
+        method: String,
+        path: String,
+        body: String?,
+        accessToken: String,
+        timeoutMs: Int,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): RawResponse {
+        val url = URL("$origin$path")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            useCaches = false
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Authorization", "Bearer $accessToken")
+            if (body != null) {
+                setRequestProperty("Content-Type", "application/json")
+            }
+            for ((k, v) in extraHeaders) {
+                setRequestProperty(k, v)
+            }
+        }
+        try {
+            if (body != null && method != "GET" && method != "HEAD") {
+                conn.doOutput = true
+                conn.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
+            }
+            val status = conn.responseCode
+            val stream = if (status in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            val text = stream?.use { BufferedReader(InputStreamReader(it, StandardCharsets.UTF_8)).readText() } ?: ""
+            return RawResponse(status, text)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "oa_mobile_session_prefs"
+        private const val KEY_SELECTED_MODEL = "OAMobileSelectedModel"
+        private const val KEY_INTERACTIVE_APPROVALS = "OAMobileInteractiveApprovals"
+        private const val DEFAULT_CONVEX_URL = "https://convex.openagents.com"
+        private const val OAUTH_REDIRECT_URI = "openagents://auth/callback"
+        private const val DEFAULT_MODEL_ID = "google/gemini-4-neon"
+
+        val ALLOWED_NEON_MODELS: Set<String> = setOf(
+            "google/gemini-4-neon",
+            "google/gemini-4-carbon",
+            "google/gemini-4-hydrogen",
+            "google/gemini-4-argon",
+            "google/gemini-3.8-flash",
+        )
+
+        private fun parseJson(raw: String): JSONObject? = try {
+            val t = raw.trim()
+            if (t.isEmpty()) null else JSONObject(t)
+        } catch (_: Exception) {
+            null
+        }
+
+        private fun extractErrorMessage(body: String, status: Int): String {
+            val obj = parseJson(body)
+            val err = obj?.optString("error", "").orEmpty()
+            if (err.isNotEmpty()) return err
+            val msg = obj?.optString("message", "").orEmpty()
+            if (msg.isNotEmpty()) return msg
+            return if (status == 0) {
+                "Could not reach OpenAgents Cloud. Check your connection and try again."
+            } else {
+                "OpenAgents Cloud error (HTTP $status)."
+            }
+        }
+    }
+}

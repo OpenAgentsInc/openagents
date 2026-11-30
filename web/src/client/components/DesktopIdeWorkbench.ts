@@ -32,7 +32,7 @@ import { Textarea } from "../../ui/Textarea.ts"
 
 export type DesktopIdeTab = "files" | "review" | "terminal" | "context"
 export type SettingsSection = "general" | "permissions" | "mcp" | "shortcuts" | "about"
-export type IdePlatform = "electron" | "ios" | "web"
+export type IdePlatform = "electron" | "ios" | "android" | "web"
 
 interface IdeBridge {
   readonly platform?: IdePlatform | undefined
@@ -202,7 +202,7 @@ const DesktopIdeProps = Schema.Struct({
 })
 
 const DesktopIdeModel = Schema.Struct({
-  platform: Schema.Literals(["electron", "ios", "web"]),
+  platform: Schema.Literals(["electron", "ios", "android", "web"]),
   cwd: Schema.String,
   panelOpen: Schema.Boolean,
   panelWidth: Schema.Number,
@@ -278,7 +278,7 @@ type DesktopIdeModel = typeof DesktopIdeModel.Type
 const DesktopIdeMsg = UiSchema.TaggedEnum({
   Noop: {},
   StateLoaded: {
-    platform: Schema.Literals(["electron", "ios", "web"]),
+    platform: Schema.Literals(["electron", "ios", "android", "web"]),
     cwd: Schema.String,
     panelOpen: Schema.Boolean,
     panelWidth: Schema.Number,
@@ -987,11 +987,13 @@ const ideEventsSubscription = Subscription.make(
         void invokeIde<Record<string, unknown>>("ideGetState").then((res) => {
           if (!res) return
           const platform: IdePlatform =
-            res["platform"] === "ios" || bridge?.platform === "ios"
-              ? "ios"
-              : res["platform"] === "web" || bridge?.platform === "web"
-                ? "web"
-                : "electron"
+            res["platform"] === "android" || bridge?.platform === "android"
+              ? "android"
+              : res["platform"] === "ios" || bridge?.platform === "ios"
+                ? "ios"
+                : res["platform"] === "web" || bridge?.platform === "web"
+                  ? "web"
+                  : "electron"
           const prefs = (res["prefs"] ?? {}) as Record<string, unknown>
           const diag = (res["diagnostics"] ?? {}) as Record<string, unknown>
           const versions = (res["versions"] ?? {}) as Record<string, unknown>
@@ -1249,7 +1251,7 @@ interface PaletteActionItem {
 }
 
 const buildPaletteActions = (model: DesktopIdeModel): ReadonlyArray<PaletteActionItem> => {
-  const isMobile = model.platform === "ios"
+  const isMobile = model.platform === "ios" || model.platform === "android"
   const isCloud = model.platform !== "electron"
   const preferredApp = model.externalApps.find((a) => a.id === model.preferredEditor) ?? model.externalApps[0]
   const base: Array<PaletteActionItem> = [
@@ -1282,7 +1284,7 @@ const buildPaletteActions = (model: DesktopIdeModel): ReadonlyArray<PaletteActio
       : []),
     { id: "toggle-panel", label: model.panelOpen ? "Hide Workspace Panel" : "Show Workspace Panel", subtitle: "Toggle workspace panel", icon: "panel-right", payload: "", shortcut: isMobile ? undefined : "⌘J" },
     { id: "export-diag", label: isMobile ? "Share Diagnostics…" : isCloud ? "Download Diagnostics…" : "Export Diagnostics…", subtitle: isMobile ? "Share sanitized JSON diagnostics bundle" : "Download sanitized JSON diagnostics bundle", icon: "download", payload: "" },
-    { id: "check-updates", label: isMobile ? "Check TestFlight Updates" : isCloud ? "Reload Web App" : "Check for Updates", subtitle: `Version ${model.version}`, icon: "refresh", payload: "" }
+    { id: "check-updates", label: model.platform === "android" ? "Check App Updates" : isMobile ? "Check TestFlight Updates" : isCloud ? "Reload Web App" : "Check for Updates", subtitle: `Version ${model.version}`, icon: "refresh", payload: "" }
   ]
 
   for (const m of model.models) {
@@ -1331,11 +1333,13 @@ export const DesktopIdeWorkbench = Html.component({
 }).make({
   init: ({ props }) => ({
     platform:
-      getIdeBridge()?.platform === "ios"
-        ? ("ios" as const)
-        : getIdeBridge()?.platform === "web"
-          ? ("web" as const)
-          : ("electron" as const),
+      getIdeBridge()?.platform === "android"
+        ? ("android" as const)
+        : getIdeBridge()?.platform === "ios"
+          ? ("ios" as const)
+          : getIdeBridge()?.platform === "web"
+            ? ("web" as const)
+            : ("electron" as const),
     cwd: props.cwd,
     panelOpen: false,
     panelWidth: 440,
@@ -2075,7 +2079,7 @@ export const DesktopIdeWorkbench = Html.component({
         a.subtitle.toLowerCase().includes(queryLower)
     )
 
-    const isMobile = model.platform === "ios"
+    const isMobile = model.platform === "ios" || model.platform === "android"
     const isCloud = model.platform !== "electron"
     const topbar = h.div
       .class("oa-ide-topbar")

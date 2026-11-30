@@ -1420,7 +1420,8 @@ export type BareModel = typeof BareModel.Type
 
 const defaultSidebarOpen = (): boolean => {
   if (typeof document !== "undefined") {
-    if (document.documentElement?.getAttribute("data-mobile-os") === "ios") return false
+    const mobileOs = document.documentElement?.getAttribute("data-mobile-os")
+    if (mobileOs === "ios" || mobileOs === "android") return false
   }
   if (typeof window !== "undefined" && typeof window.innerWidth === "number" && window.innerWidth > 0) {
     return window.innerWidth >= 768
@@ -1430,7 +1431,8 @@ const defaultSidebarOpen = (): boolean => {
 
 const isNarrowViewport = (): boolean => {
   if (typeof document !== "undefined") {
-    if (document.documentElement?.getAttribute("data-mobile-os") === "ios") return true
+    const mobileOs = document.documentElement?.getAttribute("data-mobile-os")
+    if (mobileOs === "ios" || mobileOs === "android") return true
   }
   if (typeof window !== "undefined" && typeof window.innerWidth === "number" && window.innerWidth > 0) {
     return window.innerWidth < 768

@@ -17,7 +17,7 @@ import {
 } from "./MobileBridge.ts"
 
 export interface MobileIdeBridgeHandle {
-  readonly platform: "ios"
+  readonly platform: "ios" | "android"
   readonly invokeIde: <T = Record<string, unknown>>(
     method: string,
     params?: Record<string, unknown>
@@ -748,9 +748,10 @@ export const createMobileIdeBridge = (deps: MobileIdeBridgeDeps = {}): MobileIde
       case "ideGetState": {
         const git = await refreshGitState()
         const tabs = serializeTermTabs()
+        const platform: "ios" | "android" = meta?.os === "android" ? "android" : "ios"
         return reply({
           ok: true,
-          platform: "ios",
+          platform,
           cwd: workspaceCwd,
           prefs,
           models: MOBILE_NEON_MODELS,
@@ -772,7 +773,7 @@ export const createMobileIdeBridge = (deps: MobileIdeBridgeDeps = {}): MobileIde
           activeTerminalId: activeTermId,
           version: meta?.appVersion ?? "1.0.0",
           buildNumber: meta?.buildNumber ?? "1",
-          channel: "testflight",
+          channel: platform === "android" ? "android" : "testflight",
           versions: {
             electron: "",
             node: "",
@@ -1283,21 +1284,25 @@ export const createMobileIdeBridge = (deps: MobileIdeBridgeDeps = {}): MobileIde
           prefs.selectedModel,
           transcriptMessages
         )
+        const isAndroid = meta?.os === "android"
+        const platformName = isAndroid ? "Android" : "iOS"
         const copied = await copyClipboard(markdown)
         if (!copied) {
           await rpc("mobile.shareText", {
             title: "OpenAgents Transcript.md",
             text: markdown
           }).catch(() => undefined)
-          return reply({ ok: true, notice: "Opened iOS Share Sheet for transcript Markdown." })
+          return reply({ ok: true, notice: `Opened ${platformName} Share Sheet for transcript Markdown.` })
         }
         triggerHaptic("light")
         return reply({ ok: true, notice: "Copied conversation Markdown to clipboard." })
       }
 
       case "ideExportDiagnostics": {
+        const isAndroid = meta?.os === "android"
+        const platformName = isAndroid ? "Android" : "iOS"
         const bundle = {
-          app: "OpenAgents iOS",
+          app: `OpenAgents ${platformName}`,
           version: meta?.appVersion ?? "1.0.0",
           build: meta?.buildNumber ?? "1",
           apiOrigin: meta?.apiOrigin ?? "https://openagents.com",
@@ -1312,11 +1317,11 @@ export const createMobileIdeBridge = (deps: MobileIdeBridgeDeps = {}): MobileIde
         const text = JSON.stringify(bundle, null, 2)
         try {
           await rpc("mobile.shareText", {
-            title: "OpenAgents iOS Diagnostics",
+            title: `OpenAgents ${platformName} Diagnostics`,
             text
           })
           triggerHaptic("light")
-          return reply({ ok: true, notice: "Opened iOS Share Sheet for diagnostics bundle." })
+          return reply({ ok: true, notice: `Opened ${platformName} Share Sheet for diagnostics bundle.` })
         } catch {
           const copied = await copyClipboard(text)
           return copied
@@ -1413,7 +1418,9 @@ export const createMobileIdeBridge = (deps: MobileIdeBridgeDeps = {}): MobileIde
   }
 
   return {
-    platform: "ios",
+    get platform(): "ios" | "android" {
+      return getMeta()?.os === "android" ? "android" : "ios"
+    },
     invokeIde,
     onIdeEvent: (listener) => {
       listeners.add(listener)

@@ -186,7 +186,7 @@ export const generateBareUuid = (): string => {
 export const detectBareSourceDevice = (): string => {
   if (typeof document !== "undefined") {
     const os = document.documentElement?.getAttribute("data-desktop-os")
-    if (os === "macos" || os === "linux" || os === "windows" || os === "ios") {
+    if (os === "macos" || os === "linux" || os === "windows" || os === "ios" || os === "android") {
       return `desktop-${os}`
     }
   }

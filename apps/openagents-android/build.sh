@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Firm reason: 5 (thin Android Gradle + @effect/ui mobile bundle staging build wrapper).
+# Builds the shared @effect/ui mobile SPA (web/dist/mobile/), stages it into
+# apps/openagents-android/app/src/main/assets/WebUI/ (zero .wasm), runs JVM unit tests,
+# and builds the Android APK (debug by default, or --release).
+set -euo pipefail
+
+APP_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$APP_DIR/../.." && pwd)"
+ASSETS_DIR="$APP_DIR/app/src/main/assets/WebUI"
+VARIANT="debug"
+SKIP_WEB_BUILD="${OA_WEB_UI_SKIP_BUILD:-0}"
+
+for arg in "$@"; do
+  case "$arg" in
+    --release) VARIANT="release" ;;
+    --debug) VARIANT="debug" ;;
+    --skip-web-build) SKIP_WEB_BUILD="1" ;;
+    -h|--help)
+      echo "Usage: apps/openagents-android/build.sh [--debug|--release] [--skip-web-build]"
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $arg" >&2
+      exit 2
+      ;;
+  esac
+done
+
+# Resolve Android SDK & JDK 17 cleanly.
+if [[ -z "${ANDROID_HOME:-}" && -d "$HOME/Library/Android/sdk" ]]; then
+  export ANDROID_HOME="$HOME/Library/Android/sdk"
+fi
+export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+if [[ -z "${ANDROID_HOME:-}" || ! -d "$ANDROID_HOME/platforms" ]]; then
+  echo "ERROR: Android SDK not found (set ANDROID_HOME or install ~/Library/Android/sdk)." >&2
+  exit 1
+fi
+
+if [[ -z "${JAVA_HOME:-}" ]]; then
+  if [[ -d "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" ]]; then
+    export JAVA_HOME="/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
+  elif [[ -d "/usr/lib/jvm/java-17-openjdk-amd64" ]]; then
+    export JAVA_HOME="/usr/lib/jvm/java-17-openjdk-amd64"
+  fi
+fi
+
+# 1. Build and stage shared @effect/ui mobile SPA bundle (zero .wasm).
+if [[ "$SKIP_WEB_BUILD" != "1" || ! -f "$REPO_ROOT/web/dist/mobile/index.html" ]]; then
+  if [[ ! -d "$REPO_ROOT/web/node_modules" ]]; then
+    pnpm --dir "$REPO_ROOT/web" install --offline || pnpm --dir "$REPO_ROOT/web" install
+  fi
+  pnpm --dir "$REPO_ROOT/web" build:mobile
+fi
+
+rm -rf "$ASSETS_DIR"
+mkdir -p "$ASSETS_DIR"
+cp -R "$REPO_ROOT/web/dist/mobile/." "$ASSETS_DIR/"
+if [[ ! -f "$ASSETS_DIR/index.html" || ! -f "$ASSETS_DIR/manifest.json" ]]; then
+  echo "ERROR: staged WebUI bundle missing index.html or manifest.json" >&2
+  exit 1
+fi
+if find "$ASSETS_DIR" -name "*.wasm" | grep -q .; then
+  echo "ERROR: .wasm assets are forbidden inside mobile WebUI bundle" >&2
+  exit 1
+fi
+
+# 2. Ensure Gradle wrapper or local Gradle 8.x is available.
+cd "$APP_DIR"
+GRADLE_BIN=""
+if [[ -x "$APP_DIR/gradlew" ]]; then
+  GRADLE_BIN="$APP_DIR/gradlew"
+else
+  GRADLE_BIN="gradle"
+fi
+
+if [[ "$VARIANT" == "release" ]]; then
+  "$GRADLE_BIN" --no-daemon testDebugUnitTest assembleRelease
+  APK="$APP_DIR/app/build/outputs/apk/release/app-release-unsigned.apk"
+else
+  "$GRADLE_BIN" --no-daemon testDebugUnitTest assembleDebug
+  APK="$APP_DIR/app/build/outputs/apk/debug/app-debug.apk"
+fi
+
+if [[ ! -f "$APK" ]]; then
+  echo "ERROR: Expected APK not found at $APK" >&2
+  exit 1
+fi
+echo "Built OpenAgents Android APK: $APK ($(du -h "$APK" | awk '{print $1}'))"

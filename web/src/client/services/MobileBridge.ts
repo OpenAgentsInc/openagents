@@ -47,9 +47,14 @@ interface NativeWebKitMessageHandler {
   postMessage(message: unknown): void
 }
 
+interface NativeAndroidBridge {
+  postMessage(jsonMessage: string): void
+}
+
 interface MobileWindowGlobals {
   __OA_MOBILE_INIT__?: MobileBridgeInitMeta
   __oaMobileRecv?: (raw: unknown) => void
+  __oaAndroidBridge?: NativeAndroidBridge
   webkit?: {
     messageHandlers?: {
       oaMobile?: NativeWebKitMessageHandler
@@ -141,7 +146,11 @@ export const isMobileHost = (): boolean => {
   if (testAdapter !== null) return true
   const g = getGlobals()
   if (!g) return false
-  return Boolean(g.__OA_MOBILE_INIT__ || g.webkit?.messageHandlers?.oaMobile)
+  return Boolean(
+    g.__OA_MOBILE_INIT__ ||
+      g.webkit?.messageHandlers?.oaMobile ||
+      g.__oaAndroidBridge
+  )
 }
 
 export const getInitialMobileMeta = (): MobileBridgeInitMeta | null => {
@@ -163,6 +172,10 @@ const postNativeMessage = (envelope: Record<string, unknown>): boolean => {
   if (!g) return false
   if (g.webkit?.messageHandlers?.oaMobile) {
     g.webkit.messageHandlers.oaMobile.postMessage(envelope)
+    return true
+  }
+  if (g.__oaAndroidBridge && typeof g.__oaAndroidBridge.postMessage === "function") {
+    g.__oaAndroidBridge.postMessage(JSON.stringify(envelope))
     return true
   }
   return false

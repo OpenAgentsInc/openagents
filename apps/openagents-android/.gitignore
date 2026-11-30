@@ -1,0 +1,7 @@
+.gradle/
+build/
+app/build/
+app/src/main/assets/WebUI/
+local.properties
+*.iml
+.idea/

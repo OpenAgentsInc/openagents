@@ -878,27 +878,27 @@
 }
 
 /* ---- iOS native WKWebView host (pure-black OLED + notch / Dynamic Island safe areas) ---- */
-:root[data-mobile-os="ios"][data-theme="dark"] {
+:root:is([data-mobile-os="ios"], [data-mobile-os="android"])[data-theme="dark"] {
   --oa-layout-ground: #000000;
   --oa-sidebar-bg: #0a0a0b;
   --oa-frame-bg: #000000;
 }
 
-:root[data-mobile-os="ios"] {
+:root:is([data-mobile-os="ios"], [data-mobile-os="android"]) {
   -webkit-tap-highlight-color: transparent;
 }
 
-:root[data-mobile-os="ios"] [data-slot="workspace-shell"] {
+:root:is([data-mobile-os="ios"], [data-mobile-os="android"]) [data-slot="workspace-shell"] {
   padding: 0;
 }
 
-:root[data-mobile-os="ios"] [data-slot="workspace-frame"] {
+:root:is([data-mobile-os="ios"], [data-mobile-os="android"]) [data-slot="workspace-frame"] {
   border: 0;
   border-radius: 0;
   box-shadow: none;
 }
 
-:root[data-mobile-os="ios"] [data-slot="workspace-header"] {
+:root:is([data-mobile-os="ios"], [data-mobile-os="android"]) [data-slot="workspace-header"] {
   padding-top: env(safe-area-inset-top);
   height: calc(var(--oa-window-header-h) + env(safe-area-inset-top));
   -webkit-user-select: none;
@@ -906,12 +906,12 @@
   -webkit-touch-callout: none;
 }
 
-:root[data-mobile-os="ios"] [data-slot="service-rail"] {
+:root:is([data-mobile-os="ios"], [data-mobile-os="android"]) [data-slot="service-rail"] {
   padding-top: max(6px, env(safe-area-inset-top));
   padding-bottom: max(6px, env(safe-area-inset-bottom));
 }
 
-:root[data-mobile-os="ios"] [data-slot="sidebar"] {
+:root:is([data-mobile-os="ios"], [data-mobile-os="android"]) [data-slot="sidebar"] {
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
 }

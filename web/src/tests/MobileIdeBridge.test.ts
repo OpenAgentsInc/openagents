@@ -271,4 +271,38 @@ describe("MobileIdeBridge", () => {
     unsub()
     bridge.dispose()
   })
+
+  it("exposes android platform metadata, channel, and diagnostics when hosted on Android", async () => {
+    const sharedPayloads: Array<Record<string, unknown>> = []
+    const bridge = createMobileIdeBridge({
+      storage: makeMemoryStorage(),
+      getMeta: () => ({
+        os: "android",
+        appVersion: "1.0.0",
+        buildNumber: "1",
+        apiOrigin: "https://openagents.com",
+        initialConversationId: "conv_android_1"
+      }),
+      subscribeEvents: () => () => {},
+      invokeRpc: async <T,>(method: string, params: Record<string, unknown> = {}): Promise<T> => {
+        if (method === "mobile.shareText") {
+          sharedPayloads.push(params)
+          return { ok: true } as T
+        }
+        return { ok: true } as T
+      }
+    })
+
+    expect(bridge.platform).toBe("android")
+    const state = await bridge.invokeIde<Record<string, unknown>>("ideGetState")
+    expect(state["platform"]).toBe("android")
+    expect(state["channel"]).toBe("android")
+
+    const diag = await bridge.invokeIde<Record<string, unknown>>("ideExportDiagnostics")
+    expect(diag["ok"]).toBe(true)
+    expect(String(sharedPayloads[0]?.["text"])).toContain("OpenAgents Android")
+    expect(String(sharedPayloads[0]?.["title"])).toBe("OpenAgents Android Diagnostics")
+
+    bridge.dispose()
+  })
 })

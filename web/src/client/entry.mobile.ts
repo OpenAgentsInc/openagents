@@ -34,13 +34,14 @@ import {
   DEFAULT_CONVEX_URL
 } from "./services/BareConvexSync.ts"
 import { dispatchDesktopIdeShortcut } from "./components/DesktopIdeWorkbench.ts"
-import { subscribeMobileEvents } from "./services/MobileBridge.ts"
+import { getInitialMobileMeta, subscribeMobileEvents } from "./services/MobileBridge.ts"
 import { installMobileIdeBridge } from "./services/MobileIdeBridge.ts"
 
 const applyMobileDocumentAttrs = (): void => {
   if (typeof document === "undefined" || !document.documentElement) return
-  document.documentElement.setAttribute("data-desktop-os", "ios")
-  document.documentElement.setAttribute("data-mobile-os", "ios")
+  const os = getInitialMobileMeta()?.os === "android" ? "android" : "ios"
+  document.documentElement.setAttribute("data-desktop-os", os)
+  document.documentElement.setAttribute("data-mobile-os", os)
   document.documentElement.setAttribute("data-theme", "dark")
 }
 
