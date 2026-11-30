@@ -1,0 +1,97 @@
+// Firm reason: 6 (Electron window-first lazy-boot entrypoint modeled on OpenCode packages/desktop/src/main/index.ts).
+import { app, ipcMain } from "electron"
+import { OA_IPC, type DesktopInitialState } from "../shared/ipc.ts"
+import { loadPersistedCwdState } from "./state.ts"
+import { currentDesktopOs } from "./windows/defaults.ts"
+import { createEarlyWindow, getEarlyWindow, isEarlyWindowClosed } from "./windows/early.ts"
+import { rendererAssetsServed } from "./windows/protocol.ts"
+import { registerRendererScheme } from "./windows/scheme.ts"
+
+const pendingDeepLinks: Array<string> = []
+let deepLinkHandler: ((url: string) => void) | null = null
+
+function extractOpenAgentsUrl(argv: ReadonlyArray<string>): string | null {
+  for (const arg of argv) {
+    if (arg.startsWith("openagents://")) return arg
+  }
+  return null
+}
+
+function recordDeepLink(url: string): void {
+  if (deepLinkHandler) {
+    deepLinkHandler(url)
+  } else {
+    pendingDeepLinks.push(url)
+  }
+}
+
+app.setName("OpenAgents")
+
+if (process.defaultApp && process.argv.length >= 2) {
+  app.setAsDefaultProtocolClient("openagents", process.execPath, [process.argv[1]!])
+} else {
+  app.setAsDefaultProtocolClient("openagents")
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+
+if (!gotSingleInstanceLock) {
+  app.quit()
+} else {
+  const initialLink = extractOpenAgentsUrl(process.argv)
+  if (initialLink) recordDeepLink(initialLink)
+
+  app.on("open-url", (event, url) => {
+    event.preventDefault()
+    recordDeepLink(url)
+  })
+
+  app.on("second-instance", (_event, argv) => {
+    const link = extractOpenAgentsUrl(argv)
+    if (link) recordDeepLink(link)
+    const win = getEarlyWindow()
+    if (win) {
+      if (win.isMinimized()) win.restore()
+      win.show()
+      win.focus()
+    }
+  })
+
+  registerRendererScheme()
+
+  void app.whenReady().then(async () => {
+    // Register initial-state IPC before creating the early window (matching OpenCode's registerStorageSnapshotHandler).
+    const initialCwd = loadPersistedCwdState()
+    ipcMain.handle(
+      OA_IPC.GET_INITIAL_STATE,
+      (): DesktopInitialState => ({
+        os: currentDesktopOs(),
+        cwd: initialCwd.cwd,
+        recentCwds: initialCwd.recentCwds,
+        version: app.getVersion(),
+        channel: String(import.meta.env.OA_CHANNEL ?? "prod")
+      })
+    )
+
+    createEarlyWindow()
+
+    // Let the renderer's initial HTML/CSS/JS burst finish before evaluating the main desktop graph.
+    if (!process.env["ELECTRON_RENDERER_URL"]) {
+      await rendererAssetsServed({ quietMs: 40, capMs: 400 })
+    }
+
+    if (isEarlyWindowClosed()) return
+
+    const desktop = await import("./desktop.ts")
+    deepLinkHandler = desktop.handleIncomingDeepLink
+    desktop.bootstrapDesktop(pendingDeepLinks.splice(0, pendingDeepLinks.length))
+  }).catch((err: unknown) => {
+    console.error(
+      "OpenAgents Desktop failed to boot:",
+      err instanceof Error ? (err.stack ?? err.message) : String(err)
+    )
+    if (process.env["OA_SMOKE_EXIT"] === "1") {
+      app.exit(1)
+    }
+  })
+}

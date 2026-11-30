@@ -93,6 +93,10 @@ import {
   WorkerProcessError,
   type OaWorkerHandle
 } from "./OaWorkerProcess.ts"
+import {
+  probeOpenCodeAuth,
+  spawnOpenCodeWorker
+} from "./OpenCodeWorkerProcess.ts"
 import { TerminalError } from "./TerminalService.ts"
 import { WorkspaceError } from "./WorkspaceService.ts"
 
@@ -465,11 +469,16 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
       mode: "local_worker",
       handoff: localHandoffClient,
       health: () =>
-        Effect.map(probeWorkerAuth(binary), (worker) => ({
-          mode: "local_worker" as const,
-          controlPlaneOk: true,
-          worker
-        })),
+        Effect.map(
+          process.env["OA_LEGACY_OA_WORKER"] === "1"
+            ? probeWorkerAuth(binary)
+            : probeOpenCodeAuth(),
+          (worker) => ({
+            mode: "local_worker" as const,
+            controlPlaneOk: true,
+            worker
+          })
+        ),
       attach: (opts) =>
         Effect.gen(function*() {
           if (opts.cwd) {
@@ -663,18 +672,35 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
                 yield* Scope.close(prevScope, Exit.void).pipe(Effect.ignore)
               }
               const childScope = yield* Scope.make()
-              const spawned = yield* spawnOaWorker({
-                binary,
-                cwd: opts.cwd,
-                ...(extraEnv ? { extraEnv } : {}),
-                ...(stripGoogleAppCredentials !== undefined ? { stripGoogleAppCredentials } : {}),
-                onEvent: opts.onEvent,
-                onExit: (code, signal, stderr) => {
-                  if (myToken === activeChildToken) {
-                    opts.onExit(code, signal, stderr)
-                  }
-                }
-              }).pipe(
+              const useLegacyWorker = process.env["OA_LEGACY_OA_WORKER"] === "1"
+              const spawned = yield* (
+                useLegacyWorker
+                  ? spawnOaWorker({
+                      binary,
+                      cwd: opts.cwd,
+                      ...(extraEnv ? { extraEnv } : {}),
+                      ...(stripGoogleAppCredentials !== undefined
+                        ? { stripGoogleAppCredentials }
+                        : {}),
+                      onEvent: opts.onEvent,
+                      onExit: (code, signal, stderr) => {
+                        if (myToken === activeChildToken) {
+                          opts.onExit(code, signal, stderr)
+                        }
+                      }
+                    })
+                  : spawnOpenCodeWorker({
+                      cwd: opts.cwd,
+                      sessionId: opts.sessionId,
+                      ...(extraEnv ? { extraEnv } : {}),
+                      onEvent: opts.onEvent,
+                      onExit: (code, signal, stderr) => {
+                        if (myToken === activeChildToken) {
+                          opts.onExit(code, signal, stderr)
+                        }
+                      }
+                    })
+              ).pipe(
                 Effect.provideService(Scope.Scope, childScope),
                 Effect.tapError(() => Scope.close(childScope, Exit.void).pipe(Effect.ignore)),
                 Effect.mapError((err: WorkerProcessError) => new SandboxBridgeError(err.message, 500))
@@ -1925,13 +1951,18 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
       })
     }
 
-    const localBin = resolveWorkerBin()
-    try {
-      accessSync(localBin, fsConstants.X_OK)
-      return WorkerBackend.makeLocal(localBin)
-    } catch {
-      return WorkerBackend.makeUnattached()
+    if (process.env["OA_LEGACY_OA_WORKER"] === "1") {
+      const localBin = resolveWorkerBin()
+      try {
+        accessSync(localBin, fsConstants.X_OK)
+        return WorkerBackend.makeLocal(localBin)
+      } catch {
+        return WorkerBackend.makeUnattached()
+      }
     }
+
+    // Default to embedded OpenCode v2 Effect SDK backend (no local oa-worker binary required).
+    return WorkerBackend.makeLocal(resolveWorkerBin())
   })
 
   static readonly layerUnattached = (hint?: string) =>

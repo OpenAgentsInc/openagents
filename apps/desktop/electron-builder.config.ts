@@ -1,0 +1,207 @@
+// Firm reason: 6 (Electron packager configuration — electron-builder exists only in Node/TS).
+import { copyFile } from "node:fs/promises"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { Arch, type Configuration } from "electron-builder"
+import { DESKTOP_TARGETS, getCurrentTarget, resolveChannel, type DesktopChannel } from "./script/utils.ts"
+
+const packageDir = path.dirname(fileURLToPath(import.meta.url))
+
+// Skip /usr/lib/.build-id debuginfo symlinks in RPMs so Electron ELF binaries never collide
+// with other Electron apps installed on Fedora/RHEL/openSUSE.
+const rpmNoBuildIdLinksFpm = "--rpm-rpmbuild-define=_build_id_links none"
+
+const metainfoFpm = (appId: string) =>
+  `${path.join(packageDir, "resources", "linux", "com.openagents.desktop.metainfo.xml")}=/usr/share/metainfo/${appId}.metainfo.xml`
+
+const previewCompressionFpm = (target: "deb" | "rpm") => [`--${target}-compression-level`, "1"]
+
+const APP_IDS: Record<DesktopChannel, string> = {
+  dev: "com.openagents.desktop.dev",
+  beta: "com.openagents.desktop.beta",
+  prod: "com.openagents.desktop"
+}
+
+// Strip trailing `.desktop` from the Linux ELF executable name so libappimage's
+// `*.desktop` glob at the squashfs root never matches the binary itself.
+function linuxExecutableName(appId: string): string {
+  return appId.replace(/\.desktop$/, "")
+}
+
+function getBase(appId: string, channel: DesktopChannel): Configuration {
+  const target = getCurrentTarget()
+  const desktopName = `${appId}.desktop`
+
+  return {
+    artifactName: "openagents-desktop-${os}-${arch}.${ext}",
+    directories: {
+      output: "dist",
+      buildResources: "resources"
+    },
+    extraMetadata: process.env["OA_VERSION"]
+      ? { desktopName, version: process.env["OA_VERSION"] }
+      : { desktopName },
+    files: [
+      "out/**/*",
+      "resources/icons/**/*",
+      // Strip unused cross-platform prebuilds and declaration/source-map bloat for fast ASAR header parse.
+      ...DESKTOP_TARGETS.filter((item) => item.os !== target.os || item.cpu !== target.cpu).map(
+        (item) => `!**/node_modules/@lydell/node-pty-${item.os}-${item.cpu}{,/**/*}`
+      ),
+      "!**/node_modules/**/*.d.{ts,cts,mts}",
+      "!**/node_modules/**/*.d.{ts,cts,mts}.map",
+      "!**/node_modules/**/*.{js,cjs,mjs}.map"
+    ],
+    asarUnpack: [
+      "**/node_modules/@lydell/node-pty*/**/*",
+      "**/node_modules/@parcel/watcher*/**/*",
+      "**/node_modules/@ff-labs/fff-*/**/*",
+      "**/node_modules/@silvia-odwyer/photon-node/**/*",
+      "**/node_modules/@opencode/pty*/**/*"
+    ],
+    // Mirror OpenCode's Electron security fuses: OS keychain cookie encryption,
+    // disable ELECTRON_RUN_AS_NODE, disable --inspect outside beta, and re-sign ad-hoc on Apple Silicon.
+    electronFuses: {
+      enableCookieEncryption: true,
+      runAsNode: false,
+      enableNodeCliInspectArguments: channel === "beta",
+      resetAdHocDarwinSignature: true
+    },
+    afterPack: async (context) => {
+      const arch = Arch[context.arch]
+      if (arch !== "x64" && arch !== "arm64") {
+        throw new Error(`Unsupported desktop architecture: ${arch}`)
+      }
+      if (arch !== target.cpu) {
+        throw new Error(`Packaging ${arch} Electron with target ${target.target}`)
+      }
+
+      const resources = context.packager.getResourcesDir(context.appOutDir)
+      // Preserve our custom OpenAgents ICNS on macOS so no actool fallback alters the squircle.
+      if (context.electronPlatformName === "darwin") {
+        await copyFile(
+          path.join(packageDir, "resources", "icons", "icon.icns"),
+          path.join(resources, "icon.icns")
+        )
+      }
+    },
+    mac: {
+      category: "public.app-category.developer-tools",
+      icon: "resources/icons/icon.icns",
+      extendInfo: {
+        NSMicrophoneUsageDescription: "OpenAgents uses the microphone for optional voice input.",
+        NSCameraUsageDescription: "OpenAgents uses the camera only when explicitly requested.",
+        NSDocumentsFolderUsageDescription:
+          "OpenAgents needs access to Documents when you open a project stored there.",
+        NSDesktopFolderUsageDescription:
+          "OpenAgents needs access to Desktop when you open a project stored there.",
+        NSDownloadsFolderUsageDescription:
+          "OpenAgents needs access to Downloads when you open a project stored there.",
+        NSNetworkVolumesUsageDescription:
+          "OpenAgents needs access to network volumes when you open a project stored there.",
+        NSRemovableVolumesUsageDescription:
+          "OpenAgents needs access to removable volumes when you open a project stored there.",
+        NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true
+      },
+      target: ["dmg", "zip"]
+    },
+    dmg: {
+      icon: "resources/icons/icon.icns"
+    },
+    protocols: {
+      name: "OpenAgents",
+      schemes: ["openagents"]
+    },
+    win: {
+      icon: "resources/icons/icon.ico",
+      target: ["nsis"],
+      verifyUpdateCodeSignature: false
+    },
+    nsis: {
+      include: path.join(packageDir, "resources", "windows", "installer.nsh"),
+      oneClick: true,
+      perMachine: false,
+      installerIcon: "resources/icons/icon.ico",
+      installerHeaderIcon: "resources/icons/icon.ico"
+    },
+    linux: {
+      icon: "resources/icons",
+      category: "Development",
+      executableName: linuxExecutableName(appId),
+      syncDesktopName: true,
+      desktop: {
+        entry: {
+          Name: "OpenAgents",
+          Comment: "OpenAgents Desktop coding agent",
+          StartupWMClass: appId,
+          MimeType: "x-scheme-handler/openagents;"
+        }
+      },
+      target: ["AppImage", "deb", "rpm"]
+    }
+  }
+}
+
+export function getConfig(): Configuration {
+  const channel = resolveChannel()
+  const appId = APP_IDS[channel]
+  const base = getBase(appId, channel)
+
+  switch (channel) {
+    case "dev":
+      return {
+        ...base,
+        appId,
+        productName: "OpenAgents Dev",
+        protocols: { name: "OpenAgents Dev", schemes: ["openagents"] },
+        publish: {
+          provider: "generic",
+          url: "https://openagents.com/update/api/dev/desktop/openagents/",
+          channel: "latest"
+        },
+        deb: { fpm: [...previewCompressionFpm("deb"), metainfoFpm(appId)] },
+        rpm: {
+          packageName: "openagents-dev",
+          fpm: [rpmNoBuildIdLinksFpm, ...previewCompressionFpm("rpm"), metainfoFpm(appId)]
+        }
+      }
+
+    case "beta":
+      return {
+        ...base,
+        appId,
+        productName: "OpenAgents Beta",
+        protocols: { name: "OpenAgents Beta", schemes: ["openagents"] },
+        publish: {
+          provider: "generic",
+          url: "https://openagents.com/update/api/beta/desktop/openagents/",
+          channel: "latest"
+        },
+        deb: { fpm: [...previewCompressionFpm("deb"), metainfoFpm(appId)] },
+        rpm: {
+          packageName: "openagents-beta",
+          fpm: [rpmNoBuildIdLinksFpm, ...previewCompressionFpm("rpm"), metainfoFpm(appId)]
+        }
+      }
+
+    case "prod":
+      return {
+        ...base,
+        appId,
+        productName: "OpenAgents",
+        protocols: { name: "OpenAgents", schemes: ["openagents"] },
+        publish: {
+          provider: "generic",
+          url: "https://openagents.com/update/api/latest/desktop/openagents/",
+          channel: "latest"
+        },
+        deb: { fpm: [metainfoFpm(appId)] },
+        rpm: {
+          packageName: "openagents",
+          fpm: [rpmNoBuildIdLinksFpm, metainfoFpm(appId)]
+        }
+      }
+  }
+}
+
+export default getConfig()

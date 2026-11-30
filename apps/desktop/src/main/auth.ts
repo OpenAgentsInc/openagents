@@ -1,0 +1,585 @@
+// Firm reason: 6 (Electron unified WorkOS Account Auth + Convex Sync Token Manager replacing Swift/C host auth implementations).
+import { shell } from "electron"
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
+import fs from "node:fs"
+import http from "node:http"
+import type { AddressInfo } from "node:net"
+import path from "node:path"
+import { openagentsConfigDir } from "./state.ts"
+
+export interface BareAuthSession {
+  readonly origin: string
+  readonly accountId: string
+  readonly email: string
+  readonly label: string
+  readonly workosUserId?: string | undefined
+  readonly accessToken: string
+  readonly refreshToken: string
+  readonly expiresAtMs: number
+}
+
+interface BareSyncGrant {
+  readonly token: string
+  readonly expiresAtMs: number
+  readonly accountId: string
+  readonly convexUrl: string
+}
+
+const WORKOS_ORIGIN = "https://api.workos.com"
+const DEFAULT_CONVEX_URL = "https://convex.openagents.com"
+const OAUTH_TIMEOUT_MS = 5 * 60 * 1000
+
+function base64Url(buf: Buffer): string {
+  return buf.toString("base64").replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "")
+}
+
+function constantTimeStringEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a, "utf8")
+  const bb = Buffer.from(b, "utf8")
+  return ab.length > 0 && ab.length === bb.length && timingSafeEqual(ab, bb)
+}
+
+function resolveApiOrigin(): string {
+  const envOrigin = (process.env["OPENAGENTS_API_ORIGIN"] ?? "").trim().replace(/\/+$/, "")
+  if (
+    envOrigin === "https://staging.openagents.com" ||
+    envOrigin.startsWith("http://127.0.0.1:") ||
+    envOrigin.startsWith("http://localhost:")
+  ) {
+    return envOrigin
+  }
+  return "https://openagents.com"
+}
+
+function extractErrorMessage(json: Record<string, unknown> | null, fallback: string): string {
+  if (json) {
+    if (typeof json["error"] === "string" && json["error"].trim().length > 0) return json["error"].trim()
+    if (typeof json["message"] === "string" && json["message"].trim().length > 0) return json["message"].trim()
+  }
+  return fallback
+}
+
+const OAUTH_HTML_DONE = `<!doctype html>
+<html lang="en" style="background:#09090a;color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,Inter,sans-serif">
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center">
+  <div style="text-align:center;max-width:360px;padding:32px">
+    <h1 style="font-size:18px;font-weight:500;margin:0 0 8px">Signed in to OpenAgents</h1>
+    <p style="font-size:13px;color:#a1a1aa;margin:0">You can close this tab and return to OpenAgents Desktop.</p>
+  </div>
+</body>
+</html>`
+
+export class BareAuthManager {
+  readonly apiOrigin: string
+  private session: BareAuthSession | null
+  private cachedSyncGrant: BareSyncGrant | null = null
+  private pendingMagicToken = ""
+  private pendingMagicEmail = ""
+  private pendingOAuthResolve: ((callbackUrl: URL | null) => void) | null = null
+  private activeOAuthServer: http.Server | null = null
+
+  constructor(apiOrigin?: string) {
+    this.apiOrigin = (apiOrigin ?? resolveApiOrigin()).replace(/\/+$/, "")
+    this.session = this.loadStoredSession()
+  }
+
+  get currentSession(): BareAuthSession | null {
+    return this.session
+  }
+
+  get isAuthenticated(): boolean {
+    return Boolean(this.session && this.session.accountId.length > 0 && this.session.accessToken.length > 0)
+  }
+
+  private authFilePath(): string {
+    return path.join(openagentsConfigDir(), "desktop-auth.json")
+  }
+
+  private loadStoredSession(): BareAuthSession | null {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.authFilePath(), "utf8")) as Record<string, unknown>
+      if (parsed["origin"] !== this.apiOrigin) return null
+      const accountId = typeof parsed["accountId"] === "string" ? parsed["accountId"] : ""
+      const accessToken = typeof parsed["accessToken"] === "string" ? parsed["accessToken"] : ""
+      if (!accountId || !accessToken) return null
+      return {
+        origin: this.apiOrigin,
+        accountId,
+        email: typeof parsed["email"] === "string" ? parsed["email"] : "",
+        label: typeof parsed["label"] === "string" ? parsed["label"] : "",
+        workosUserId: typeof parsed["workosUserId"] === "string" ? parsed["workosUserId"] : undefined,
+        accessToken,
+        refreshToken: typeof parsed["refreshToken"] === "string" ? parsed["refreshToken"] : "",
+        expiresAtMs: typeof parsed["expiresAtMs"] === "number" ? parsed["expiresAtMs"] : 0
+      }
+    } catch {
+      return null
+    }
+  }
+
+  private persistSession(next: BareAuthSession): void {
+    this.session = next
+    this.cachedSyncGrant = null
+    const filePath = this.authFilePath()
+    try {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true })
+      const payload = JSON.stringify(next, null, 2)
+      const tmp = `${filePath}.${process.pid}.tmp`
+      fs.writeFileSync(tmp, payload, { encoding: "utf8", mode: 0o600 })
+      fs.renameSync(tmp, filePath)
+      if (process.platform !== "win32") {
+        fs.chmodSync(filePath, 0o600)
+      }
+    } catch {
+      try {
+        fs.writeFileSync(filePath, JSON.stringify(next, null, 2), { encoding: "utf8", mode: 0o600 })
+      } catch {
+        // ignore write errors
+      }
+    }
+  }
+
+  clearSession(): void {
+    this.session = null
+    this.cachedSyncGrant = null
+    this.pendingMagicToken = ""
+    this.pendingMagicEmail = ""
+    try {
+      fs.rmSync(this.authFilePath(), { force: true })
+    } catch {
+      // ignore missing file
+    }
+  }
+
+  private async httpJson(
+    method: string,
+    routePath: string,
+    body?: Record<string, unknown>,
+    bearerToken?: string
+  ): Promise<{ readonly status: number; readonly json: Record<string, unknown> | null }> {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 25_000)
+    try {
+      const headers: Record<string, string> = { accept: "application/json" }
+      if (bearerToken && bearerToken.length > 0) {
+        headers["authorization"] = `Bearer ${bearerToken}`
+      }
+      if (body) {
+        headers["content-type"] = "application/json"
+      }
+      const res = await fetch(`${this.apiOrigin}${routePath}`, {
+        method,
+        headers,
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        cache: "no-store",
+        signal: controller.signal
+      })
+      const text = await res.text()
+      let json: Record<string, unknown> | null = null
+      try {
+        const parsed = JSON.parse(text) as unknown
+        if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+          json = parsed as Record<string, unknown>
+        }
+      } catch {
+        json = null
+      }
+      return { status: res.status, json }
+    } catch {
+      return { status: 0, json: null }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  private decodeSession(
+    obj: Record<string, unknown>,
+    fallbackEmail: string
+  ): BareAuthSession | null {
+    const accessToken = typeof obj["access_token"] === "string" ? obj["access_token"] : ""
+    const accountId = typeof obj["account"] === "string" ? obj["account"] : ""
+    if (!accessToken || !accountId) return null
+    const refreshToken = typeof obj["refresh_token"] === "string" ? obj["refresh_token"] : ""
+    const expiresIn = typeof obj["expires_in"] === "number" ? obj["expires_in"] : 3600
+    const userObj =
+      typeof obj["user"] === "object" && obj["user"] !== null
+        ? (obj["user"] as Record<string, unknown>)
+        : null
+    const email = typeof userObj?.["email"] === "string" ? userObj["email"] : fallbackEmail
+    const label = typeof userObj?.["label"] === "string" && userObj["label"].length > 0 ? userObj["label"] : email
+    const workosUserId = typeof userObj?.["id"] === "string" ? userObj["id"] : undefined
+    return {
+      origin: this.apiOrigin,
+      accountId,
+      email,
+      label,
+      workosUserId,
+      accessToken,
+      refreshToken,
+      expiresAtMs: Date.now() + expiresIn * 1000
+    }
+  }
+
+  private async refreshTokens(current: BareAuthSession): Promise<BareAuthSession | null> {
+    if (!current.refreshToken) return null
+    const res = await this.httpJson("POST", "/api/auth/refresh", {
+      refresh_token: current.refreshToken
+    })
+    if (res.status < 200 || res.status >= 300 || !res.json) return null
+    const nextAccess = typeof res.json["access_token"] === "string" ? res.json["access_token"] : ""
+    if (!nextAccess) return null
+    const nextRefresh =
+      typeof res.json["refresh_token"] === "string" && res.json["refresh_token"].length > 0
+        ? res.json["refresh_token"]
+        : current.refreshToken
+    const expiresIn = typeof res.json["expires_in"] === "number" ? res.json["expires_in"] : 3600
+    const updated: BareAuthSession = {
+      origin: this.apiOrigin,
+      accountId:
+        typeof res.json["account"] === "string" && res.json["account"].length > 0
+          ? res.json["account"]
+          : current.accountId,
+      email: current.email,
+      label: current.label,
+      workosUserId: current.workosUserId,
+      accessToken: nextAccess,
+      refreshToken: nextRefresh,
+      expiresAtMs: Date.now() + expiresIn * 1000
+    }
+    this.persistSession(updated)
+    return updated
+  }
+
+  async verifyOrRefreshSession(): Promise<BareAuthSession | null> {
+    let candidate = this.session
+    if (!candidate) return null
+    if (candidate.expiresAtMs <= Date.now() + 90_000) {
+      const refreshed = await this.refreshTokens(candidate)
+      if (refreshed) candidate = refreshed
+    }
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await this.httpJson("GET", "/api/auth/account", undefined, candidate.accessToken)
+      if (
+        res.status >= 200 &&
+        res.status < 300 &&
+        res.json &&
+        res.json["logged_in"] === true &&
+        typeof res.json["account"] === "string" &&
+        res.json["account"].length > 0
+      ) {
+        const email = typeof res.json["email"] === "string" ? res.json["email"] : candidate.email
+        const rawLabel = typeof res.json["label"] === "string" ? res.json["label"] : candidate.label
+        const workosUserId =
+          typeof res.json["workos_user_id"] === "string"
+            ? res.json["workos_user_id"]
+            : candidate.workosUserId
+        const verified: BareAuthSession = {
+          origin: this.apiOrigin,
+          accountId: res.json["account"],
+          email,
+          label: rawLabel.length > 0 ? rawLabel : email,
+          workosUserId,
+          accessToken: candidate.accessToken,
+          refreshToken: candidate.refreshToken,
+          expiresAtMs: candidate.expiresAtMs
+        }
+        this.persistSession(verified)
+        return verified
+      }
+      if (attempt === 0) {
+        const refreshed = await this.refreshTokens(candidate)
+        if (refreshed) {
+          candidate = refreshed
+          continue
+        }
+      }
+      break
+    }
+
+    this.clearSession()
+    return null
+  }
+
+  async startMagicAuth(email: string): Promise<Record<string, unknown>> {
+    const clean = email.trim().toLowerCase()
+    if (!clean) return { ok: false, message: "Enter a valid email address." }
+    const res = await this.httpJson("POST", "/api/auth/workos/magic/start", { email: clean })
+    if (res.status < 200 || res.status >= 300 || !res.json || res.json["ok"] !== true) {
+      const message =
+        res.status === 0
+          ? "Could not reach openagents.com. Check your connection and try again."
+          : extractErrorMessage(res.json, "Could not send log-in code. Try again.")
+      return { ok: false, message }
+    }
+    this.pendingMagicToken = typeof res.json["pending"] === "string" ? res.json["pending"] : ""
+    this.pendingMagicEmail = clean
+    return { ok: true }
+  }
+
+  async verifyMagicAuth(
+    email: string,
+    code: string
+  ): Promise<{ readonly ack: Record<string, unknown>; readonly session: BareAuthSession | null }> {
+    const cleanEmail = email.trim().toLowerCase() || this.pendingMagicEmail
+    const digits = code.replace(/\D+/g, "")
+    if (!cleanEmail || digits.length < 4) {
+      return {
+        ack: { ok: false, message: "Enter the 6-digit verification code from your email." },
+        session: null
+      }
+    }
+    const body: Record<string, unknown> = { email: cleanEmail, code: digits }
+    if (this.pendingMagicToken) body["pending"] = this.pendingMagicToken
+    const res = await this.httpJson("POST", "/api/auth/workos/magic/verify", body)
+    const sess =
+      res.status >= 200 && res.status < 300 && res.json
+        ? this.decodeSession(res.json, cleanEmail)
+        : null
+    if (!sess) {
+      const message =
+        res.status === 0
+          ? "Could not reach openagents.com. Check your connection and try again."
+          : extractErrorMessage(res.json, "That code didn't work. Check it and try again.")
+      return { ack: { ok: false, message }, session: null }
+    }
+    this.pendingMagicToken = ""
+    this.pendingMagicEmail = ""
+    this.persistSession(sess)
+    return {
+      ack: { ok: true, accountId: sess.accountId, email: sess.email, label: sess.label },
+      session: sess
+    }
+  }
+
+  /** Receives an `openagents://auth/callback?...` deep link if the OS routes it directly. */
+  handleDeepLink(rawUrl: string): void {
+    try {
+      const parsed = new URL(rawUrl)
+      if (parsed.protocol === "openagents:" && parsed.host === "auth" && this.pendingOAuthResolve) {
+        const resolve = this.pendingOAuthResolve
+        this.pendingOAuthResolve = null
+        resolve(parsed)
+      }
+    } catch {
+      // ignore invalid deep link
+    }
+  }
+
+  private cleanupOAuth(): void {
+    if (this.activeOAuthServer) {
+      try {
+        this.activeOAuthServer.close()
+      } catch {
+        // ignore close error
+      }
+      this.activeOAuthServer = null
+    }
+    if (this.pendingOAuthResolve) {
+      const resolve = this.pendingOAuthResolve
+      this.pendingOAuthResolve = null
+      resolve(null)
+    }
+  }
+
+  async startOAuth(
+    provider: string,
+    emailHint?: string
+  ): Promise<{ readonly ack: Record<string, unknown>; readonly session: BareAuthSession | null }> {
+    this.cleanupOAuth()
+
+    const cfgRes = await this.httpJson("GET", "/api/auth/workos/config")
+    const clientId =
+      cfgRes.status >= 200 &&
+      cfgRes.status < 300 &&
+      cfgRes.json &&
+      cfgRes.json["enabled"] === true &&
+      typeof cfgRes.json["client_id"] === "string"
+        ? cfgRes.json["client_id"]
+        : ""
+    if (!clientId) {
+      return {
+        ack: { ok: false, message: "WorkOS sign-in is not available right now." },
+        session: null
+      }
+    }
+
+    const verifier = base64Url(randomBytes(32))
+    const challenge = base64Url(createHash("sha256").update(verifier).digest())
+    const nonce = base64Url(randomBytes(24))
+
+    let callbackUrl: URL | null = null
+    let port = 0
+    const server = http.createServer((req, res) => {
+      const reqUrl = new URL(req.url ?? "/", `http://127.0.0.1:${port}`)
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" })
+      res.end(OAUTH_HTML_DONE)
+      if (this.pendingOAuthResolve) {
+        const resolve = this.pendingOAuthResolve
+        this.pendingOAuthResolve = null
+        resolve(reqUrl)
+      }
+    })
+    this.activeOAuthServer = server
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject)
+        server.listen(0, "127.0.0.1", () => {
+          server.removeListener("error", reject)
+          resolve()
+        })
+      })
+      port = (server.address() as AddressInfo).port
+    } catch {
+      this.cleanupOAuth()
+      return {
+        ack: { ok: false, message: "Could not start local OAuth callback server." },
+        session: null
+      }
+    }
+
+    const state = `oa_loopback:${port}:${nonce}`
+    const redirectUri = `${this.apiOrigin}/api/auth/workos/callback`
+    const authorizeUrl = new URL(`${WORKOS_ORIGIN}/user_management/authorize`)
+    authorizeUrl.searchParams.set("client_id", clientId)
+    authorizeUrl.searchParams.set("redirect_uri", redirectUri)
+    authorizeUrl.searchParams.set("response_type", "code")
+    authorizeUrl.searchParams.set("code_challenge", challenge)
+    authorizeUrl.searchParams.set("code_challenge_method", "S256")
+    authorizeUrl.searchParams.set("state", state)
+    authorizeUrl.searchParams.set("provider", provider)
+    const hint = emailHint?.trim() ?? ""
+    if (hint.length > 0) authorizeUrl.searchParams.set("login_hint", hint)
+
+    callbackUrl = await new Promise<URL | null>((resolve) => {
+      const timeout = setTimeout(() => {
+        if (this.pendingOAuthResolve) {
+          this.pendingOAuthResolve = null
+          resolve(null)
+        }
+      }, OAUTH_TIMEOUT_MS)
+
+      this.pendingOAuthResolve = (url) => {
+        clearTimeout(timeout)
+        resolve(url)
+      }
+
+      void shell.openExternal(authorizeUrl.toString()).catch(() => {
+        clearTimeout(timeout)
+        this.pendingOAuthResolve = null
+        resolve(null)
+      })
+    })
+
+    try {
+      server.close()
+    } catch {
+      // ignore
+    }
+    if (this.activeOAuthServer === server) {
+      this.activeOAuthServer = null
+    }
+
+    if (!callbackUrl) {
+      return { ack: { ok: false, cancelled: true }, session: null }
+    }
+
+    const errParam = callbackUrl.searchParams.get("error")
+    if (errParam) {
+      return {
+        ack: {
+          ok: false,
+          message: callbackUrl.searchParams.get("error_description") ?? "Sign-in was denied."
+        },
+        session: null
+      }
+    }
+
+    const gotState = callbackUrl.searchParams.get("state") ?? ""
+    if (!constantTimeStringEqual(gotState, state)) {
+      return { ack: { ok: false, message: "Sign-in state did not match. Try again." }, session: null }
+    }
+
+    const code = callbackUrl.searchParams.get("code") ?? ""
+    if (!code) {
+      return {
+        ack: { ok: false, message: "Sign-in did not return an authorization code." },
+        session: null
+      }
+    }
+
+    const exRes = await this.httpJson("POST", "/api/auth/workos/exchange", {
+      client: "app",
+      code,
+      code_verifier: verifier,
+      redirect_uri: redirectUri
+    })
+    const sess =
+      exRes.status >= 200 && exRes.status < 300 && exRes.json
+        ? this.decodeSession(exRes.json, hint)
+        : null
+    if (!sess) {
+      const message =
+        exRes.status === 0
+          ? "Could not reach openagents.com. Try again."
+          : extractErrorMessage(exRes.json, "Log-in did not finish. Try again.")
+      return { ack: { ok: false, message }, session: null }
+    }
+
+    this.persistSession(sess)
+    return {
+      ack: { ok: true, accountId: sess.accountId, email: sess.email, label: sess.label },
+      session: sess
+    }
+  }
+
+  async getSyncToken(forceRefresh: boolean): Promise<Record<string, unknown>> {
+    if (!forceRefresh && this.cachedSyncGrant && this.cachedSyncGrant.expiresAtMs > Date.now() + 60_000) {
+      return { ok: true, ...this.cachedSyncGrant }
+    }
+
+    let sess = this.session
+    if (!sess) return { ok: false, message: "Not signed in." }
+    if (sess.expiresAtMs <= Date.now() + 90_000) {
+      const refreshed = await this.refreshTokens(sess)
+      if (refreshed) sess = refreshed
+    }
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await this.httpJson("POST", "/api/auth/sync-token", undefined, sess.accessToken)
+      if (res.status >= 200 && res.status < 300 && res.json) {
+        const token = typeof res.json["token"] === "string" ? res.json["token"] : ""
+        const expiresAtMs = typeof res.json["expiresAtMs"] === "number" ? res.json["expiresAtMs"] : 0
+        const accountId = typeof res.json["accountId"] === "string" ? res.json["accountId"] : ""
+        if (token && accountId) {
+          const convexUrl =
+            typeof res.json["convexUrl"] === "string" && res.json["convexUrl"].length > 0
+              ? res.json["convexUrl"]
+              : DEFAULT_CONVEX_URL
+          this.cachedSyncGrant = { token, expiresAtMs, accountId, convexUrl }
+          return { ok: true, ...this.cachedSyncGrant }
+        }
+      }
+      if (attempt === 0 && (res.status === 401 || res.status === 403)) {
+        const refreshed = await this.refreshTokens(sess)
+        if (refreshed) {
+          sess = refreshed
+          continue
+        }
+      }
+      break
+    }
+
+    return { ok: false, message: "Could not mint Convex sync token." }
+  }
+
+  async logout(): Promise<void> {
+    const token = this.session?.accessToken
+    if (token) {
+      await this.httpJson("POST", "/api/auth/logout", undefined, token)
+    }
+    this.cleanupOAuth()
+    this.clearSession()
+  }
+}

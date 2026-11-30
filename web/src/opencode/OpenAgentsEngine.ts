@@ -1,0 +1,862 @@
+/**
+ * OpenAgents OpenCode v2 Effect Engine (`web/src/opencode/OpenAgentsEngine.ts`).
+ *
+ * Built natively on `@opencode/sdk/effect` (`OpenCode.create`, `OpenCode.layer`,
+ * `OpenCode.Service`, Effect `Stream`, `Scope`, `ManagedRuntime`) and
+ * `@opencode/plugin/effect` (`openagents.provider.neon` + `openagents.convex-sync`),
+ * using OpenCode's native security and permission handling directly.
+ *
+ * Shared by:
+ *   - OpenAgents Electron Desktop (`apps/desktop/src/main/`)
+ *   - OpenAgents Cloud Control Plane (`web/src/server/OpenCodeWorkerProcess.ts` -> Web + iOS)
+ */
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import type { Plugin } from "@opencode/plugin/effect"
+import { AbsolutePath, Location, OpenCode } from "@opencode/sdk/effect"
+import { Model, Provider, Session } from "@opencode/schema"
+import { Context, Deferred, Duration, Effect, Exit, Layer, Scope, Stream } from "effect"
+import {
+  createConvexSyncPlugin,
+  type ConvexTurnProjection
+} from "./convexSyncPlugin.ts"
+import {
+  createNeonProviderPlugin,
+  DEFAULT_NEON_MODEL_ID,
+  OPENAGENTS_PROVIDER_ID
+} from "./neonProviderPlugin.ts"
+
+export interface EngineImageAttachment {
+  readonly mimeType: string
+  readonly data: string
+  readonly name?: string | undefined
+}
+
+export interface EngineRecallPair {
+  readonly task: string
+  readonly reply: string
+}
+
+export type OpenAgentsEngineEvent =
+  | { readonly kind: "ready" }
+  | { readonly kind: "thought"; readonly text: string }
+  | { readonly kind: "ask"; readonly command: string; readonly ticket: number }
+  | {
+      readonly kind: "command"
+      readonly command: string
+      readonly exit: number
+      readonly timed_out: boolean
+      readonly output: string
+    }
+  | { readonly kind: "view"; readonly path: string; readonly found: boolean }
+  | { readonly kind: "reply"; readonly text: string }
+  | { readonly kind: "ended"; readonly ending: string; readonly text: string }
+
+export interface OpenAgentsEngineOptions {
+  /** Initial workspace working directory. */
+  readonly cwd: string
+  /** OpenAgents API origin (default: `https://openagents.com`). */
+  readonly apiOrigin?: string | undefined
+  /** Explicit inference URL override (for local tests or loopback proxies). */
+  readonly inferenceUrl?: string | undefined
+  /** SQLite DB path (defaults to `~/.config/openagents/opencode.db`; pass `:memory:` for tests). */
+  readonly databasePath?: string | undefined
+  /** Isolated OpenCode config directory (defaults to `~/.config/openagents/opencode`). */
+  readonly configDir?: string | undefined
+  /** Require a non-empty auth header before running inference (default: true). */
+  readonly requireAuth?: boolean | undefined
+  /** Initial authorization header value (`Bearer oa_at_...` or `Nostr ...`). */
+  readonly initialAuthHeader?: string | null | undefined
+  /** Event sink receiving normalized OpenAgents turn/tool/streaming events. */
+  readonly onEvent?: ((event: OpenAgentsEngineEvent) => void) | undefined
+  /** Optional terminal turn hook for Convex persistence. */
+  readonly onTurnComplete?: ((turn: ConvexTurnProjection) => Promise<void> | void) | undefined
+  /** Optional streaming delta hook for Convex live sync. */
+  readonly onStreamDelta?: ((delta: {
+    readonly conversationId: string
+    readonly sessionId: string
+    readonly kind: "text" | "reasoning"
+    readonly text: string
+  }) => void) | undefined
+  /** Optional extra OpenCode Effect plugins (e.g. MCP, custom tools, providers). */
+  readonly extraPlugins?: ReadonlyArray<Plugin.Plugin> | undefined
+}
+
+interface TrackedToolCall {
+  readonly id: string
+  readonly name: string
+  readonly ticket: number
+  command: string
+  filePath: string
+}
+
+const MAX_TOOL_OUTPUT_CHARS = 32_768
+
+const defaultConfigBaseDir = (): string => {
+  const xdg = process.env["XDG_CONFIG_HOME"]?.trim() ?? ""
+  if (xdg.length > 0) return path.join(xdg, "openagents")
+  return path.join(os.homedir(), ".config", "openagents")
+}
+
+const canonicalDir = (raw: string): string => {
+  const resolved = path.resolve(raw)
+  try {
+    return fs.realpathSync(resolved)
+  } catch {
+    return resolved
+  }
+}
+
+const formatToolCommandLabel = (name: string, input: Record<string, unknown>): {
+  readonly command: string
+  readonly filePath: string
+} => {
+  const str = (key: string): string => {
+    const val = input[key]
+    return typeof val === "string" ? val.trim() : ""
+  }
+  if (name === "shell" || name === "bash") {
+    const cmd = str("command")
+    return { command: cmd || "shell", filePath: "" }
+  }
+  const fp = str("filePath") || str("file_path") || str("path") || str("directory")
+  if (name === "read") return { command: fp ? `Read ${fp}` : "Read", filePath: fp }
+  if (name === "edit") return { command: fp ? `Edit ${fp}` : "Edit", filePath: fp }
+  if (name === "write") return { command: fp ? `Write ${fp}` : "Write", filePath: fp }
+  if (name === "patch") return { command: fp ? `Patch ${fp}` : "Apply patch", filePath: fp }
+  if (name === "glob") {
+    const pat = str("pattern")
+    return { command: pat ? `Glob ${pat}` : "Glob", filePath: fp }
+  }
+  if (name === "grep") {
+    const pat = str("pattern")
+    return { command: pat ? `Grep ${pat}` : "Grep", filePath: fp }
+  }
+  const summary = fp || str("query") || str("url") || str("description")
+  return { command: summary ? `${name} ${summary}` : name, filePath: fp }
+}
+
+const extractToolContentText = (content: unknown): string => {
+  if (!Array.isArray(content)) return ""
+  const chunks: Array<string> = []
+  for (const part of content) {
+    if (typeof part !== "object" || part === null) continue
+    const rec = part as Record<string, unknown>
+    if (rec["type"] === "text" && typeof rec["text"] === "string") {
+      chunks.push(rec["text"])
+    }
+  }
+  const joined = chunks.join("\n")
+  return joined.length > MAX_TOOL_OUTPUT_CHARS
+    ? `${joined.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n…(truncated)`
+    : joined
+}
+
+export const parseModelRef = (
+  rawModel?: string | undefined
+): Model.Ref => {
+  const clean = rawModel?.trim() ?? ""
+  if (
+    clean.length === 0 ||
+    clean === "default" ||
+    clean === "auto" ||
+    clean === "cloud" ||
+    clean === "neon" ||
+    clean === "gemini-4-neon" ||
+    clean === "oa:gemini-4-neon" ||
+    clean === "google/gemini-4-neon" ||
+    clean === "openagents/google/gemini-4-neon"
+  ) {
+    return Model.Ref.make({
+      providerID: Provider.ID.make(OPENAGENTS_PROVIDER_ID),
+      id: Model.ID.make(DEFAULT_NEON_MODEL_ID)
+    })
+  }
+  if (clean.startsWith(`${OPENAGENTS_PROVIDER_ID}/`)) {
+    return Model.Ref.make({
+      providerID: Provider.ID.make(OPENAGENTS_PROVIDER_ID),
+      id: Model.ID.make(clean.slice(OPENAGENTS_PROVIDER_ID.length + 1))
+    })
+  }
+  if (clean.startsWith("google/gemini-")) {
+    return Model.Ref.make({
+      providerID: Provider.ID.make(OPENAGENTS_PROVIDER_ID),
+      id: Model.ID.make(clean)
+    })
+  }
+  if (clean.startsWith("gemini-")) {
+    return Model.Ref.make({
+      providerID: Provider.ID.make(OPENAGENTS_PROVIDER_ID),
+      id: Model.ID.make(`google/${clean}`)
+    })
+  }
+  const slash = clean.indexOf("/")
+  if (slash > 0 && slash < clean.length - 1) {
+    return Model.Ref.make({
+      providerID: Provider.ID.make(clean.slice(0, slash)),
+      id: Model.ID.make(clean.slice(slash + 1))
+    })
+  }
+  return Model.Ref.make({
+    providerID: Provider.ID.make(OPENAGENTS_PROVIDER_ID),
+    id: Model.ID.make(clean)
+  })
+}
+
+const normalizeBase64ForAttachment = (raw: string): string => {
+  let cleaned = raw.trim()
+  if (cleaned.startsWith("data:")) {
+    const comma = cleaned.indexOf(",")
+    if (comma >= 0) cleaned = cleaned.slice(comma + 1)
+  }
+  cleaned = cleaned.replace(/\s+/g, "")
+  const rem = cleaned.length % 4
+  if (rem > 0) cleaned += "=".repeat(4 - rem)
+  return cleaned
+}
+
+/**
+ * Creates a scoped Effect `Layer` providing `OpenCode.Service` preconfigured with
+ * OpenAgents' Neon provider and Convex sync Effect plugins (zero custom sandbox overlays;
+ * uses OpenCode's native security and permission handling).
+ */
+export const makeOpenAgentsOpenCodeLayer = (
+  options: OpenAgentsEngineOptions & {
+    readonly resolveConversationId: (sessionId: string) => string | null
+    readonly getAuthHeader: () => string | null
+    readonly getPinnedContext?: (() => string) | undefined
+  }
+) => {
+  const baseCfg = defaultConfigBaseDir()
+  const databasePath = options.databasePath ?? path.join(baseCfg, "opencode.db")
+  const configDir = options.configDir ?? path.join(baseCfg, "opencode")
+  const apiOrigin = (options.apiOrigin?.trim() || "https://openagents.com").replace(/\/+$/, "")
+
+  fs.mkdirSync(configDir, { recursive: true })
+  if (databasePath !== ":memory:") {
+    fs.mkdirSync(path.dirname(databasePath), { recursive: true })
+  }
+
+  const neonPlugin = createNeonProviderPlugin({
+    getApiOrigin: () => apiOrigin,
+    ...(options.inferenceUrl !== undefined ? { getInferenceUrl: () => options.inferenceUrl ?? "" } : {}),
+    getAuthHeader: options.getAuthHeader,
+    requireAuth: options.requireAuth,
+    ...(options.getPinnedContext !== undefined ? { getPinnedContext: options.getPinnedContext } : {})
+  })
+
+  const convexPlugin = createConvexSyncPlugin({
+    resolveConversationId: options.resolveConversationId,
+    ...(options.onStreamDelta !== undefined ? { onStreamDelta: options.onStreamDelta } : {}),
+    ...(options.onTurnComplete !== undefined ? { onTurnComplete: options.onTurnComplete } : {})
+  })
+
+  return OpenCode.layer({
+    app: { name: "openagents", version: "1.0.0" },
+    database: { path: databasePath },
+    config: {
+      directory: configDir,
+      project: false,
+      claude: false,
+      content: JSON.stringify({
+        model: `${OPENAGENTS_PROVIDER_ID}/${DEFAULT_NEON_MODEL_ID}`
+      })
+    },
+    instructions: { claude: false },
+    fs: { filewatcher: false, fff: false },
+    plugins: [neonPlugin, convexPlugin, ...(options.extraPlugins ?? [])]
+  })
+}
+
+export class OpenAgentsEngine {
+  private readonly options: OpenAgentsEngineOptions
+  private readonly apiOrigin: string
+  private readonly databasePath: string
+  private readonly configDir: string
+  private readonly requireAuth: boolean
+
+  private cwd: string
+  private authHeader: string | null
+  private pinnedContext = ""
+
+  private hostScope: Scope.Closeable | null = null
+  private opencode: OpenCode.Interface | null = null
+  private bootPromise: Promise<OpenCode.Interface> | null = null
+  private closed = false
+
+  private activeConversationId = ""
+  private activeSessionId: Session.ID | null = null
+  private turnActive = false
+  private activeTurnDone: Promise<void> | null = null
+  private resolveActiveTurnDone: (() => void) | null = null
+  private nextTicket = 1
+
+  private readonly convToSession = new Map<string, Session.ID>()
+  private readonly sessionToConv = new Map<string, string>()
+  private readonly seededRecallConversations = new Set<string>()
+  private readonly trackedTools = new Map<string, TrackedToolCall>()
+
+  constructor(options: OpenAgentsEngineOptions) {
+    this.options = options
+    const baseCfg = defaultConfigBaseDir()
+    this.cwd = options.cwd.trim().length > 0 ? canonicalDir(options.cwd) : process.cwd()
+    this.apiOrigin = (options.apiOrigin?.trim() || "https://openagents.com").replace(/\/+$/, "")
+    this.databasePath = options.databasePath ?? path.join(baseCfg, "opencode.db")
+    this.configDir = options.configDir ?? path.join(baseCfg, "opencode")
+    this.requireAuth = options.requireAuth !== false
+    this.authHeader = options.initialAuthHeader?.trim() || null
+  }
+
+  getCwd(): string {
+    return this.cwd
+  }
+
+  isTurnActive(): boolean {
+    return this.turnActive
+  }
+
+  setAuthHeader(header: string | null): void {
+    const clean = header?.trim() ?? ""
+    this.authHeader = clean.length > 0 ? clean : null
+  }
+
+  setAccessToken(token: string | null): void {
+    const clean = token?.trim() ?? ""
+    this.authHeader = clean.length > 0 ? `Bearer ${clean}` : null
+  }
+
+  setPinnedContext(pinned: string): void {
+    this.pinnedContext = pinned
+  }
+
+  setCwd(nextCwd: string): boolean {
+    if (this.turnActive) return false
+    const trimmed = nextCwd.trim()
+    if (trimmed.length === 0) return false
+    const canonical = canonicalDir(trimmed)
+    try {
+      if (!fs.statSync(canonical).isDirectory()) return false
+    } catch {
+      return false
+    }
+    if (canonical === this.cwd) return true
+    this.cwd = canonical
+    this.activeSessionId = null
+    return true
+  }
+
+  setConversation(conversationId: string): void {
+    if (this.turnActive) return
+    const clean = conversationId.trim()
+    this.activeConversationId = clean
+    this.activeSessionId = clean.length > 0 ? (this.convToSession.get(clean) ?? null) : null
+  }
+
+  private emit(event: OpenAgentsEngineEvent): void {
+    this.options.onEvent?.(event)
+  }
+
+  /** Effect-native start using `@opencode/sdk/effect` `OpenCode.create` inside an owned `Scope`. */
+  readonly startEffect: Effect.Effect<OpenCode.Interface, Error> = Effect.tryPromise({
+    try: () => this.start(),
+    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause)))
+  })
+
+  async start(): Promise<OpenCode.Interface> {
+    if (this.closed) throw new Error("OpenAgentsEngine is closed.")
+    if (this.opencode) return this.opencode
+    if (this.bootPromise) return this.bootPromise
+
+    this.bootPromise = Effect.runPromise(this.bootEffect())
+    try {
+      const oc = await this.bootPromise
+      this.opencode = oc
+      this.emit({ kind: "ready" })
+      return oc
+    } catch (err) {
+      this.bootPromise = null
+      throw err
+    }
+  }
+
+  private bootEffect(): Effect.Effect<OpenCode.Interface, Error> {
+    const self = this
+    return Effect.gen(function* () {
+      const scope = yield* Scope.make()
+      self.hostScope = scope
+
+      const layer = makeOpenAgentsOpenCodeLayer({
+        ...self.options,
+        apiOrigin: self.apiOrigin,
+        databasePath: self.databasePath,
+        configDir: self.configDir,
+        requireAuth: self.requireAuth,
+        resolveConversationId: (sessionId) => self.sessionToConv.get(sessionId) ?? null,
+        getAuthHeader: () => self.authHeader,
+        getPinnedContext: () => self.pinnedContext
+      })
+
+      const services = yield* Layer.buildWithScope(layer, scope).pipe(
+        Effect.mapError((err) => (err instanceof Error ? err : new Error(String(err))))
+      )
+      const oc = Context.get(services, OpenCode.Service)
+
+      yield* self.waitForProviderReady(oc)
+
+      // Subscribe to OpenCode's Effect Stream of live server events in the host Scope,
+      // and wait for the initial `server.connected` handshake before accepting prompts.
+      const streamConnected = yield* Deferred.make<void>()
+      yield* oc.events.subscribe().pipe(
+        Stream.runForEach((event) =>
+          Effect.gen(function* () {
+            const ev = event as { readonly type: string; readonly data: unknown }
+            if (ev.type === "server.connected") {
+              yield* Deferred.succeed(streamConnected, undefined)
+              return
+            }
+            self.handleOpenCodeEvent(ev)
+          })
+        ),
+        Effect.ignore,
+        Effect.forkIn(scope)
+      )
+      yield* Deferred.await(streamConnected).pipe(
+        Effect.timeoutOption(Duration.seconds(5))
+      )
+
+      return oc
+    }).pipe(
+      Effect.onError(() =>
+        Effect.suspend(() => {
+          const scope = self.hostScope
+          self.hostScope = null
+          return scope ? Scope.close(scope, Exit.void).pipe(Effect.ignore) : Effect.void
+        })
+      )
+    )
+  }
+
+  private waitForProviderReady(oc: OpenCode.Interface): Effect.Effect<void> {
+    const self = this
+    return Effect.gen(function* () {
+      const deadline = Date.now() + 15_000
+      while (Date.now() < deadline && !self.closed) {
+        const ready = yield* oc.model.list().pipe(
+          Effect.map((res) => {
+            const models = Array.isArray(res.data) ? res.data : []
+            return models.some((m) => m.providerID === OPENAGENTS_PROVIDER_ID)
+          }),
+          Effect.catch(() => Effect.succeed(false))
+        )
+        if (ready) return
+        yield* Effect.sleep(Duration.millis(40))
+      }
+    })
+  }
+
+  private beginActiveTurn(): void {
+    this.turnActive = true
+    this.activeTurnDone = new Promise<void>((resolve) => {
+      this.resolveActiveTurnDone = resolve
+    })
+  }
+
+  private finishActiveTurn(): void {
+    this.turnActive = false
+    this.trackedTools.clear()
+    const resolve = this.resolveActiveTurnDone
+    this.resolveActiveTurnDone = null
+    this.activeTurnDone = null
+    resolve?.()
+  }
+
+  private handleOpenCodeEvent(event: { readonly type: string; readonly data: unknown }): void {
+    const data =
+      typeof event.data === "object" && event.data !== null
+        ? (event.data as Record<string, unknown>)
+        : null
+    if (!data) return
+
+    const sessionID = typeof data["sessionID"] === "string" ? data["sessionID"] : ""
+    if (this.activeSessionId && sessionID.length > 0 && sessionID !== this.activeSessionId) {
+      return
+    }
+
+    switch (event.type) {
+      case "session.reasoning.delta": {
+        const delta = typeof data["delta"] === "string" ? data["delta"] : ""
+        if (delta.length > 0) this.emit({ kind: "thought", text: delta })
+        break
+      }
+
+      case "session.text.delta": {
+        const delta = typeof data["delta"] === "string" ? data["delta"] : ""
+        if (delta.length > 0) this.emit({ kind: "reply", text: delta })
+        break
+      }
+
+      case "session.tool.input.started": {
+        const id = typeof data["id"] === "string" ? data["id"] : ""
+        const name = typeof data["name"] === "string" ? data["name"] : "tool"
+        if (id.length > 0) {
+          this.trackedTools.set(id, {
+            id,
+            name,
+            ticket: this.nextTicket++,
+            command: name,
+            filePath: ""
+          })
+        }
+        break
+      }
+
+      case "session.tool.called": {
+        const id = typeof data["id"] === "string" ? data["id"] : ""
+        const input =
+          typeof data["input"] === "object" && data["input"] !== null
+            ? (data["input"] as Record<string, unknown>)
+            : {}
+        const tracked = this.trackedTools.get(id) ?? {
+          id,
+          name: "tool",
+          ticket: this.nextTicket++,
+          command: "tool",
+          filePath: ""
+        }
+        const formatted = formatToolCommandLabel(tracked.name, input)
+        tracked.command = formatted.command
+        tracked.filePath = formatted.filePath
+        if (id.length > 0) this.trackedTools.set(id, tracked)
+        if (tracked.name !== "read") {
+          this.emit({ kind: "ask", command: tracked.command, ticket: tracked.ticket })
+        }
+        break
+      }
+
+      case "session.tool.success": {
+        const id = typeof data["id"] === "string" ? data["id"] : ""
+        const tracked = this.trackedTools.get(id)
+        this.trackedTools.delete(id)
+        const name = tracked?.name ?? "tool"
+        const output = extractToolContentText(data["content"])
+        if (name === "read") {
+          this.emit({ kind: "view", path: tracked?.filePath || "file", found: true })
+        } else {
+          const meta =
+            typeof data["metadata"] === "object" && data["metadata"] !== null
+              ? (data["metadata"] as Record<string, unknown>)
+              : null
+          const exitCode = typeof meta?.["exit"] === "number" ? meta["exit"] : 0
+          const timedOut = meta?.["timeout"] === true
+          this.emit({
+            kind: "command",
+            command: tracked?.command || name,
+            exit: exitCode,
+            timed_out: timedOut,
+            output
+          })
+        }
+        break
+      }
+
+      case "session.tool.failed": {
+        const id = typeof data["id"] === "string" ? data["id"] : ""
+        const tracked = this.trackedTools.get(id)
+        this.trackedTools.delete(id)
+        const name = tracked?.name ?? "tool"
+        const errObj =
+          typeof data["error"] === "object" && data["error"] !== null
+            ? (data["error"] as Record<string, unknown>)
+            : null
+        const errMsg = typeof errObj?.["message"] === "string" ? errObj["message"] : "Tool failed."
+        const contentOut = extractToolContentText(data["content"])
+        if (name === "read") {
+          this.emit({ kind: "view", path: tracked?.filePath || "file", found: false })
+        } else {
+          this.emit({
+            kind: "command",
+            command: tracked?.command || name,
+            exit: 1,
+            timed_out: false,
+            output: contentOut || errMsg
+          })
+        }
+        break
+      }
+
+      case "session.execution.succeeded": {
+        this.emit({ kind: "ended", ending: "finished", text: "" })
+        this.finishActiveTurn()
+        break
+      }
+
+      case "session.execution.interrupted": {
+        this.emit({ kind: "ended", ending: "interrupted", text: "" })
+        this.finishActiveTurn()
+        break
+      }
+
+      case "session.execution.failed": {
+        const errObj =
+          typeof data["error"] === "object" && data["error"] !== null
+            ? (data["error"] as Record<string, unknown>)
+            : null
+        const message =
+          typeof errObj?.["message"] === "string" && errObj["message"].trim().length > 0
+            ? errObj["message"].trim()
+            : "Gemini 4 Neon request failed."
+        this.emit({ kind: "ended", ending: "error", text: message })
+        this.finishActiveTurn()
+        break
+      }
+
+      default:
+        break
+    }
+  }
+
+  private ensureSessionEffect(
+    oc: OpenCode.Interface,
+    opts?: {
+      readonly conversationId?: string | undefined
+      readonly model?: string | undefined
+      readonly recall?: ReadonlyArray<EngineRecallPair> | undefined
+    }
+  ): Effect.Effect<Session.ID, unknown> {
+    const self = this
+    return Effect.gen(function* () {
+      const convId = opts?.conversationId?.trim() || self.activeConversationId
+      if (convId.length > 0) {
+        self.activeConversationId = convId
+      }
+
+      let sessionId: Session.ID | null =
+        (convId.length > 0 ? self.convToSession.get(convId) : null) ?? self.activeSessionId
+
+      if (!sessionId && convId.length > 0) {
+        const listed = yield* oc.sessions
+          .list({ directory: AbsolutePath.make(self.cwd), limit: 50 })
+          .pipe(Effect.catch(() => Effect.succeed(null)))
+        const sessions = listed && Array.isArray(listed.data) ? listed.data : []
+        const matched = sessions.find((item) => {
+          const meta = item.metadata as Record<string, unknown> | undefined
+          return meta?.["openagentsConversationId"] === convId
+        })
+        if (matched && typeof matched.id === "string") {
+          sessionId = Session.ID.make(matched.id)
+          self.convToSession.set(convId, sessionId)
+          self.sessionToConv.set(sessionId, convId)
+        }
+      }
+
+      const modelRef = parseModelRef(opts?.model)
+
+      if (!sessionId) {
+        const created = yield* oc.sessions.create({
+          location: Location.Ref.make({ directory: AbsolutePath.make(self.cwd) }),
+          title: convId ? `OpenAgents ${convId.slice(0, 12)}` : "OpenAgents",
+          ...(convId ? { metadata: { openagentsConversationId: convId } } : {}),
+          model: modelRef
+        })
+        sessionId = created.id
+        if (convId.length > 0) {
+          self.convToSession.set(convId, sessionId)
+          self.sessionToConv.set(sessionId, convId)
+        }
+      }
+
+      self.activeSessionId = sessionId
+
+      yield* oc.sessions.switchModel({
+        sessionID: sessionId,
+        model: modelRef
+      })
+
+      const recall = opts?.recall ?? []
+      if (recall.length > 0 && (!convId || !self.seededRecallConversations.has(convId))) {
+        const existingCtx = yield* oc.sessions
+          .context({ sessionID: sessionId })
+          .pipe(Effect.catch(() => Effect.succeed([])))
+        const hasUserTurns = Array.isArray(existingCtx)
+          ? existingCtx.some((m) => (m as { type?: string }).type === "user")
+          : false
+        if (!hasUserTurns) {
+          const transcriptLines: Array<string> = [
+            "Prior conversation history synced from OpenAgents Cloud:"
+          ]
+          for (const pair of recall) {
+            if (pair.task.trim().length > 0) {
+              transcriptLines.push(`User: ${pair.task.trim()}`)
+            }
+            if (pair.reply.trim().length > 0) {
+              transcriptLines.push(`Assistant: ${pair.reply.trim()}`)
+            }
+          }
+          yield* oc.sessions.synthetic({
+            sessionID: sessionId,
+            text: transcriptLines.join("\n\n"),
+            resume: false
+          })
+        }
+        if (convId) self.seededRecallConversations.add(convId)
+      }
+
+      return sessionId
+    })
+  }
+
+  sendPromptEffect(
+    prompt: string,
+    opts?: {
+      readonly conversationId?: string | undefined
+      readonly model?: string | undefined
+      readonly attachments?: ReadonlyArray<EngineImageAttachment> | undefined
+      readonly recall?: ReadonlyArray<EngineRecallPair> | undefined
+      readonly delivery?: "steer" | "queue" | undefined
+    }
+  ): Effect.Effect<void> {
+    const self = this
+    return Effect.gen(function* () {
+      if (self.requireAuth && !self.authHeader) {
+        self.emit({
+          kind: "ended",
+          ending: "auth_required",
+          text: "Sign in to OpenAgents to send messages."
+        })
+        return
+      }
+
+      const oc = yield* self.startEffect
+      const sessionID = yield* self.ensureSessionEffect(oc, {
+        conversationId: opts?.conversationId,
+        model: opts?.model,
+        recall: opts?.recall
+      })
+
+      const files = (opts?.attachments ?? [])
+        .filter((att) => att.data.trim().length > 0 && att.mimeType.trim().length > 0)
+        .slice(0, 4)
+        .map((att, idx) => {
+          const mime = att.mimeType.trim().toLowerCase()
+          const b64 = normalizeBase64ForAttachment(att.data)
+          return {
+            uri: `data:${mime};base64,${b64}`,
+            source: { type: "inline" as const },
+            name: att.name?.trim() || `image-${idx + 1}.png`
+          }
+        })
+
+      self.beginActiveTurn()
+      yield* oc.sessions.prompt({
+        sessionID,
+        text: prompt,
+        delivery: opts?.delivery ?? "steer",
+        ...(files.length > 0 ? { files } : {})
+      })
+    }).pipe(
+      Effect.catch((err) =>
+        Effect.sync(() => {
+          self.emit({
+            kind: "ended",
+            ending: "error",
+            text: err instanceof Error ? err.message : String(err)
+          })
+          self.finishActiveTurn()
+        })
+      )
+    )
+  }
+
+  async sendPrompt(
+    prompt: string,
+    opts?: {
+      readonly conversationId?: string | undefined
+      readonly model?: string | undefined
+      readonly attachments?: ReadonlyArray<EngineImageAttachment> | undefined
+      readonly recall?: ReadonlyArray<EngineRecallPair> | undefined
+      readonly delivery?: "steer" | "queue" | undefined
+    }
+  ): Promise<void> {
+    await Effect.runPromise(this.sendPromptEffect(prompt, opts))
+  }
+
+  steerEffect(text: string): Effect.Effect<void, unknown> {
+    const self = this
+    return Effect.gen(function* () {
+      if (!self.opencode || !self.activeSessionId) return
+      yield* self.opencode.sessions.prompt({
+        sessionID: self.activeSessionId,
+        text,
+        delivery: "steer"
+      })
+    })
+  }
+
+  async steer(text: string): Promise<void> {
+    await Effect.runPromise(this.steerEffect(text))
+  }
+
+  interruptEffect(): Effect.Effect<void> {
+    const self = this
+    return Effect.gen(function* () {
+      if (!self.opencode || !self.activeSessionId) return
+      yield* self.opencode.sessions
+        .interrupt({ sessionID: self.activeSessionId, resume: false })
+        .pipe(Effect.ignore)
+    })
+  }
+
+  async interrupt(): Promise<void> {
+    await Effect.runPromise(this.interruptEffect())
+  }
+
+  waitForIdleEffect(): Effect.Effect<void, unknown> {
+    const self = this
+    return Effect.gen(function* () {
+      if (!self.opencode || !self.activeSessionId) return
+      yield* self.opencode.sessions.wait({ sessionID: self.activeSessionId })
+      const pending = self.activeTurnDone
+      if (pending) {
+        yield* Effect.promise(() => pending).pipe(
+          Effect.timeoutOption(Duration.seconds(10))
+        )
+      }
+    })
+  }
+
+  async waitForIdle(): Promise<void> {
+    await Effect.runPromise(this.waitForIdleEffect())
+  }
+
+  async getSessionContext(sessionId?: Session.ID): Promise<ReadonlyArray<unknown>> {
+    const oc = await this.start()
+    const target = sessionId ?? this.activeSessionId
+    if (!target) return []
+    const res = await Effect.runPromise(oc.sessions.context({ sessionID: target }))
+    return Array.isArray(res) ? res : []
+  }
+
+  getClient(): OpenCode.Interface | null {
+    return this.opencode
+  }
+
+  closeEffect(): Effect.Effect<void> {
+    const self = this
+    return Effect.gen(function* () {
+      self.closed = true
+      self.finishActiveTurn()
+      self.opencode = null
+      self.bootPromise = null
+      const scope = self.hostScope
+      self.hostScope = null
+      if (scope) {
+        yield* Scope.close(scope, Exit.void).pipe(Effect.ignore)
+      }
+    })
+  }
+
+  async close(): Promise<void> {
+    await Effect.runPromise(this.closeEffect())
+  }
+}

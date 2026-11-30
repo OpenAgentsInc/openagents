@@ -60,6 +60,10 @@
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9d672abe",
     "@effect/ui-devtools": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@9d672abe",
     "@effect/ui-kit": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@9d672abe",
+    "@opencode/client": "2.4.3",
+    "@opencode/plugin": "2.4.3",
+    "@opencode/schema": "2.4.3",
+    "@opencode/sdk": "2.4.3",
     "convex": "^1.51.0",
     "convex-helpers": "^0.1.137",
     "effect": "^4.1.7"

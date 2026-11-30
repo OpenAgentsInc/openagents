@@ -1,0 +1,27 @@
+/* Electron native window drag regions preserving OpenAgents Institute Noir monochrome aesthetic */
+html[data-desktop-host="electron"] [data-slot="sidebar-header"],
+html[data-desktop-host="electron"] .oa-bare-main::before {
+  -webkit-app-region: drag;
+}
+
+html[data-desktop-host="electron"] .oa-bare-main::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 36px;
+  pointer-events: none;
+  z-index: 5;
+}
+
+html[data-desktop-host="electron"] button,
+html[data-desktop-host="electron"] a,
+html[data-desktop-host="electron"] input,
+html[data-desktop-host="electron"] textarea,
+html[data-desktop-host="electron"] [role="button"],
+html[data-desktop-host="electron"] [role="listbox"],
+html[data-desktop-host="electron"] [data-slot="sidebar-icon-btn"],
+html[data-desktop-host="electron"] [data-slot="sidebar-menu"] {
+  -webkit-app-region: no-drag;
+}

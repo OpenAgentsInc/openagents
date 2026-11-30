@@ -1,0 +1,79 @@
+// Firm reason: 6 (Electron renderer bootstrap gluing preload IPC bridge to OpenAgents @effect/ui BareApp).
+import "../../../../web/src/styles.bare.css"
+import "./electron.css"
+import {
+  dispatchBareNewChat,
+  dispatchBareToggleSidebar,
+  ensureNativeDispatchers
+} from "../../../../web/src/client/BareApp.ts"
+import type { DesktopAckPayload, DesktopInitialState, DesktopRpcPayload } from "../shared/ipc.ts"
+
+interface ElectronBridgeApi {
+  readonly platform: string
+  readonly initialState: Promise<DesktopInitialState>
+  readonly postMessage: (payload: unknown) => void
+  readonly onEvent: (listener: (event: unknown) => void) => () => void
+  readonly onAck: (listener: (payload: DesktopAckPayload) => void) => () => void
+  readonly onRpc: (listener: (payload: DesktopRpcPayload) => void) => () => void
+  readonly onFocus: (listener: () => void) => () => void
+  readonly onShortcut: (listener: (action: string) => void) => () => void
+}
+
+interface ElectronRendererWindow extends Window {
+  readonly electron?: ElectronBridgeApi
+  __oaDesktopPostMessage?: (payload: unknown) => void
+  __oaBareEvent?: (raw: unknown) => void
+  __oaBareAck?: (id: string, accepted: boolean) => void
+  __oaBareRpc?: (id: string, result: unknown) => void
+  __oaBareFocus?: () => void
+  __oaBareInitialCwd?: unknown
+}
+
+const win = window as unknown as ElectronRendererWindow
+const electronApi = win.electron
+
+if (electronApi) {
+  const osAttr =
+    electronApi.platform === "darwin"
+      ? "macos"
+      : electronApi.platform === "win32"
+        ? "windows"
+        : "linux"
+  document.documentElement.setAttribute("data-desktop-os", osAttr)
+  document.documentElement.setAttribute("data-desktop-host", "electron")
+
+  win.__oaDesktopPostMessage = (payload: unknown) => {
+    electronApi.postMessage(payload)
+  }
+
+  ensureNativeDispatchers()
+
+  electronApi.onEvent((event) => {
+    win.__oaBareEvent?.(event)
+  })
+  electronApi.onAck(({ id, accepted }) => {
+    win.__oaBareAck?.(id, accepted)
+  })
+  electronApi.onRpc(({ id, result }) => {
+    win.__oaBareRpc?.(id, result)
+  })
+  electronApi.onFocus(() => {
+    win.__oaBareFocus?.()
+  })
+  electronApi.onShortcut((action) => {
+    if (action === "new-chat") dispatchBareNewChat()
+    if (action === "toggle-sidebar") dispatchBareToggleSidebar()
+  })
+
+  void electronApi.initialState.then((state) => {
+    document.documentElement.setAttribute("data-desktop-os", state.os)
+    if (state.cwd) {
+      const payload = { kind: "cwd", cwd: state.cwd, recentCwds: state.recentCwds }
+      win.__oaBareInitialCwd = payload
+      win.__oaBareEvent?.(payload)
+    }
+  })
+}
+
+// Mount the canonical @effect/ui Institute Noir BareApp after the Electron bridge is installed.
+void import("../../../../web/src/client/entry.bare.ts")

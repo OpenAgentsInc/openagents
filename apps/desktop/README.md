@@ -1,19 +1,26 @@
-# OpenAgents Desktop (Cross-Platform Coax + `@effect/ui` + WorkOS + Convex)
+# OpenAgents Desktop (Electron + `@effect/ui` + OpenCode v2 Effect SDK + Neon + WorkOS + Convex)
 
-Clean-slate cross-platform Desktop coding-agent foundation combining:
-- **Shared Coax core & runtime (`apps/desktop/core.coax`, `apps/desktop/Bridge.h`, bundled `openagents/runtime/oa-worker.coax`):** compiled to native binaries running `google/gemini-4-neon` with full permissions (`bypass`), minimal basic toolset (`Read`, `Edit`, `Write`, `Bash`, `Glob`, `Grep`), strict file-tool working-directory confinement, OS workspace-write `Bash` sandboxing (macOS Seatbelt `sandbox-exec`, Linux `bwrap`), and `OA_AGENT_REQUIRE_AUTH=1` server-verified account gating (refuses inference without a valid WorkOS account session).
-- **WorkOS Auth & Convex Account Persistence:** forces WorkOS login/sign-up (Google OAuth, Apple OAuth, or 6-digit Magic Auth email code) before any chat or inference runs, stores `0600` session tokens in `~/.config/openagents/desktop-auth.json` beside `~/.config/openagents/desktop-state.json`, mints short-lived RS256 Sync JWTs via `POST /api/auth/sync-token`, and saves/hydrates conversations & turns to the user's account in Convex (`sync:applySync`, `conversations:list`, `events:listEvents`).
-- **Native macOS host (`apps/desktop/macos/`):** AppKit `NSWindow` + `WKWebView` + `ASWebAuthenticationSession` over custom `openagents://app/` scheme.
-- **Native Linux host (`apps/desktop/linux/`):** GTK 4 + WebKitGTK 6.0 + `libsoup-3.0` + `openagents://auth/callback` scheme handler with CoderOS / NixOS Wayland support.
-- **Shared `@effect/ui` UI (`web/src/client/BareApp.ts`, `web/src/client/services/BareConvexSync.ts`):** canonical WorkOS Login Gate, Institute Noir monochrome chat, bottom-anchored composer + working directory picker, block-paced streaming Markdown, unified activity tree, and cross-platform native bridge (`window.webkit.messageHandlers.oaDesktop` on macOS/Linux, `window.chrome.webview` ready for Windows WebView2).
+Cross-platform Electron desktop coding agent modeled on OpenCode's Electron setup (`electron-vite`, `electron-builder`, `electron-updater`, window-first lazy boot, privileged custom `openagents://` protocol, and Electron security fuses), preserving OpenAgents' Institute Noir monochrome aesthetic (`#09090a`), logo/icon set, WorkOS authentication, and Convex live sync:
 
-## Build & Run
+- **Unified Agent Backend (`@opencode/sdk/effect` + `@opencode/plugin/effect` in `web/src/opencode/`):** replaces `oa-worker` with OpenCode v2's Effect-native embedded engine (`OpenCode.layer`, durable SQLite event store via `node:sqlite`, `steer`/`queue` inbox, restart recovery, MCP, skills, subagents, worktrees, and OpenCode's native security/permission handling).
+- **Gemini 4 Neon Provider Plugin (`openagents.provider.neon`):** routes default inference (`google/gemini-4-neon`) to OpenAgents Cloud `POST /api/v1/inference` with live WorkOS Bearer auth (strictly refusing unauthenticated inference).
+- **Convex Sync & Conversation Mapping (`openagents.convex-sync` + `web/src/client/services/BareConvexSync.ts`):** preserves WorkOS login gate, Team/Project scoping, recent chats sidebar, image attachments, and cross-device conversation hydration across Desktop, Web, and iOS TestFlight.
+- **Single Cross-Platform Electron Host (`apps/desktop/src/`):** replaces separate Swift (`macos/`), GTK4 C (`linux/`), and Win32 C (`windows/`) WebView hosts with one TypeScript Electron shell compiling `web/src/client/entry.bare.ts` + `web/src/styles.bare.css` directly into `out/renderer/`.
+- **Multi-Channel Packaging (`electron-builder.config.ts`):** supports `dev` (`com.openagents.desktop.dev`), `beta` (`com.openagents.desktop.beta`), and `prod` (`com.openagents.desktop`) channels with macOS `.dmg`/`.zip` (`OpenAgents.icns`), Windows NSIS (`icon.ico` + `installer.nsh`), and Linux `AppImage`/`.deb`/`.rpm` (hicolor PNGs + AppStream metainfo).
+
+## Build, Run & Package
 
 ```sh
-coax/bin/coax test apps/desktop/core.coax
+# Development with Vite HMR:
+pnpm --dir apps/desktop dev
+
+# Typecheck & test:
+pnpm --dir apps/desktop typecheck
+pnpm --dir apps/desktop test
+
+# Build & package unpacked app for current OS (+ launch):
 apps/desktop/build.sh --open
-# Linux (CoderOS / desktop launcher + openagents:// URI handler install):
-apps/desktop/build.sh --install --open
-# Windows, cross-built with zig from Linux / WSL / macOS (pinned WebView2 SDK is fetched once):
-apps/desktop/windows/build.sh --out /mnt/c/Users/$USER/OpenAgents --open   # from WSL
+
+# Package installers (DMG/ZIP on macOS, NSIS on Windows, AppImage/deb/rpm on Linux):
+OA_CHANNEL=prod apps/desktop/build.sh --installer
 ```

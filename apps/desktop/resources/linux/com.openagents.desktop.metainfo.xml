@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.openagents.desktop</id>
+  <name>OpenAgents</name>
+  <summary>OpenAgents Desktop coding agent</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <description>
+    <p>OpenAgents Desktop coding agent powered by Gemini 4 Neon, @effect/ui, WorkOS, and Convex.</p>
+  </description>
+  <launchable type="desktop-id">com.openagents.desktop.desktop</launchable>
+  <url type="homepage">https://openagents.com</url>
+  <developer id="com.openagents">
+    <name>OpenAgents, Inc.</name>
+  </developer>
+</component>

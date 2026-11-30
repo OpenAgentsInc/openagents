@@ -1,0 +1,219 @@
+/**
+ * OpenAgents Gemini 4 Neon Effect Plugin for OpenCode v2 (`openagents.provider.neon`).
+ *
+ * Uses `@opencode/plugin/effect` (`Plugin.define({ id, effect })`) to register the
+ * `openagents` provider backed by OpenAgents Cloud (`POST /api/v1/inference`, Vertex AI
+ * Gemini 4 Neon), enforce server-verified WorkOS Bearer auth (refusing inference when
+ * signed out), inject Neon coding instructions, and prevent retry loops on 401/402/403.
+ */
+import { Model, Plugin, Provider } from "@opencode/plugin/effect"
+import { Effect } from "effect"
+
+export const OPENAGENTS_PROVIDER_ID = "openagents"
+export const DEFAULT_NEON_MODEL_ID = "google/gemini-4-neon"
+
+export interface NeonProviderModelSpec {
+  readonly id: string
+  readonly name: string
+  readonly contextLimit: number
+  readonly outputLimit: number
+}
+
+export const OPENAGENTS_NEON_MODELS: ReadonlyArray<NeonProviderModelSpec> = [
+  {
+    id: "google/gemini-4-neon",
+    name: "Gemini 4 Neon",
+    contextLimit: 1_000_000,
+    outputLimit: 65_536
+  },
+  {
+    id: "google/gemini-4-carbon",
+    name: "Gemini 4 Carbon",
+    contextLimit: 1_000_000,
+    outputLimit: 65_536
+  },
+  {
+    id: "google/gemini-4-hydrogen",
+    name: "Gemini 4 Hydrogen",
+    contextLimit: 1_000_000,
+    outputLimit: 65_536
+  },
+  {
+    id: "google/gemini-4-argon",
+    name: "Gemini 4 Argon",
+    contextLimit: 1_000_000,
+    outputLimit: 65_536
+  },
+  {
+    id: "google/gemini-3.8-flash",
+    name: "Gemini 3.8 Flash",
+    contextLimit: 1_000_000,
+    outputLimit: 65_536
+  }
+]
+
+export interface NeonProviderPluginOptions {
+  /** Base OpenAgents API origin (e.g. `https://openagents.com` or `http://127.0.0.1:7024`). */
+  readonly getApiOrigin: () => string
+  /**
+   * Returns the active authorization header value (`Bearer oa_at_...` or `Nostr ...`),
+   * or `null` when signed out. When `requireAuth` is true (default), returning `null`
+   * strictly refuses outbound inference.
+   */
+  readonly getAuthHeader: () => string | null
+  /** Enforce authentication before any inference request is sent (default: true). */
+  readonly requireAuth?: boolean | undefined
+  /** Optional dynamic pinned context appended to system instructions (used by Cloud sessions). */
+  readonly getPinnedContext?: (() => string) | undefined
+  /** Optional explicit inference endpoint override (defaults to `${apiOrigin}/api/v1/inference`). */
+  readonly getInferenceUrl?: (() => string) | undefined
+}
+
+export const resolveInferenceEndpointUrl = (
+  apiOrigin: string,
+  explicitUrl?: string | undefined
+): string => {
+  const override = explicitUrl?.trim() ?? ""
+  if (override.length > 0) return override
+  const trimmed = apiOrigin.trim().replace(/\/+$/, "")
+  const base = trimmed.length > 0 ? trimmed : "https://openagents.com"
+  return base.endsWith("/api/v1/inference") ? base : `${base}/api/v1/inference`
+}
+
+export const buildOpenAgentsSystemNotice = (opts?: {
+  readonly pinnedContext?: string | undefined
+}): string => {
+  const sections: Array<string> = [
+    "# OpenAgents Runtime",
+    "You are running inside OpenAgents powered by Gemini 4 Neon.",
+    "- Answer conversational greetings or general questions directly without tools unless workspace inspection is needed.",
+    "- Keep exploration tightly bounded to the target files and direct callers/tests needed for the task.",
+    "- Never display third-party or retired product branding; refer to the workspace as OpenAgents."
+  ]
+  const pinned = opts?.pinnedContext?.trim() ?? ""
+  if (pinned.length > 0) {
+    sections.push("", "# Pinned Workspace Context", pinned)
+  }
+  return sections.join("\n")
+}
+
+export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Plugin.Plugin => {
+  const requireAuth = options.requireAuth !== false
+
+  return Plugin.define({
+    id: "openagents.provider.neon",
+    effect: (ctx) =>
+      Effect.gen(function* () {
+        const providerID = Provider.ID.make(OPENAGENTS_PROVIDER_ID)
+        const models = OPENAGENTS_NEON_MODELS.map((spec) => {
+          const base = Model.Info.default(providerID, Model.ID.make(spec.id))
+          return {
+            ...base,
+            name: spec.name,
+            enabled: true,
+            capabilities: {
+              ...base.capabilities,
+              tools: true,
+              input: ["text", "image"] as const,
+              output: ["text"] as const
+            },
+            limit: {
+              context: spec.contextLimit,
+              output: spec.outputLimit
+            }
+          }
+        })
+
+        yield* ctx.provider.transform((editor) => {
+          const endpointUrl = resolveInferenceEndpointUrl(
+            options.getApiOrigin(),
+            options.getInferenceUrl?.()
+          )
+          editor.add({
+            info: {
+              ...Provider.Info.empty(providerID),
+              name: "OpenAgents Cloud",
+              activation: "enabled",
+              package: "@opencode/ai/providers/openai-compatible",
+              settings: {
+                baseURL: endpointUrl,
+                // Placeholder satisfies provider activation; live WorkOS auth is injected in http.request.
+                apiKey: "openagents-session-managed"
+              }
+            },
+            models
+          })
+        })
+
+        yield* ctx.model.transform((editor) => {
+          editor.default.set(OPENAGENTS_PROVIDER_ID, DEFAULT_NEON_MODEL_ID)
+        })
+
+        yield* ctx.session.hook(
+          "context",
+          (event) =>
+            Effect.sync(() => {
+              const notice = buildOpenAgentsSystemNotice({
+                pinnedContext: options.getPinnedContext?.()
+              })
+              event.system.push({ type: "text", text: notice })
+            }),
+          { providerID: OPENAGENTS_PROVIDER_ID }
+        )
+
+        yield* ctx.session.hook(
+          "http.request",
+          (event) =>
+            Effect.gen(function* () {
+              const authHeader = options.getAuthHeader()?.trim() ?? ""
+              if (requireAuth && authHeader.length === 0) {
+                return yield* Effect.die(
+                  new Error("Sign in to OpenAgents to run Gemini 4 Neon inference.")
+                )
+              }
+
+              const targetUrl = resolveInferenceEndpointUrl(
+                options.getApiOrigin(),
+                options.getInferenceUrl?.()
+              )
+              const headers = new Headers(event.request.headers)
+              if (authHeader.length > 0) {
+                headers.set("authorization", authHeader)
+              } else {
+                headers.delete("authorization")
+              }
+              headers.set("x-openagents-client", "opencode-v2-effect")
+
+              const bodyText =
+                event.request.method === "GET" || event.request.method === "HEAD"
+                  ? undefined
+                  : yield* Effect.promise(() => event.request.clone().text())
+
+              event.request = new Request(targetUrl, {
+                method: event.request.method,
+                headers,
+                ...(bodyText !== undefined ? { body: bodyText } : {})
+              })
+            }),
+          { providerID: OPENAGENTS_PROVIDER_ID }
+        )
+
+        yield* ctx.session.hook(
+          "retry",
+          (event) =>
+            Effect.sync(() => {
+              const status = event.error.status
+              // Never spin retries on unauthenticated, insufficient credit, or forbidden responses.
+              if (status === 401 || status === 402 || status === 403) {
+                event.decision = { retry: false }
+                return
+              }
+              if (event.attempt >= 4) {
+                event.decision = { retry: false }
+              }
+            }),
+          { providerID: OPENAGENTS_PROVIDER_ID }
+        )
+      })
+  })
+}

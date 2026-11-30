@@ -7971,9 +7971,8 @@
       "step": "new",
       "files": [
         "apps/desktop/core.coax",
-        "apps/desktop/macos/main.swift",
-        "apps/desktop/linux/main.c",
-        "apps/desktop/windows/main.c",
+        "apps/desktop/src/main/updater.ts",
+        "apps/desktop/src/main/desktop.ts",
         "apps/openagents-ios/Sources/MobileBridgeHost.swift",
         "web/src/server/routes/updateRoutes.ts",
         "web/src/shared/app-update.ts",
@@ -7994,12 +7993,10 @@
       "check": "coax/bin/coax test coax/lib/agent/desktop/app-update.coax --library",
       "step": "new",
       "files": [
-        "apps/desktop/macos/build.sh",
-        "apps/desktop/linux/build.sh",
-        "apps/desktop/windows/build.sh",
-        "apps/desktop/macos/main.swift",
-        "apps/desktop/linux/main.c",
-        "apps/desktop/windows/main.c"
+        "apps/desktop/build.sh",
+        "apps/desktop/electron-builder.config.ts",
+        "apps/desktop/src/main/updater.ts",
+        "apps/desktop/src/main/desktop.ts"
       ],
       "tests": [
         "coax/lib/agent/desktop/app-update.coax"

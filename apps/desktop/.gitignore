@@ -1,1 +1,9 @@
 build/
+dist/
+out/
+node_modules/
+*.tsbuildinfo
+*.tgz
+resources/oa-worker
+resources/oa-worker.exe
+resources/oa-worker.version

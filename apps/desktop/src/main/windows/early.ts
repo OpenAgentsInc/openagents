@@ -1,0 +1,116 @@
+// Firm reason: 6 (Electron window-first early BrowserWindow creation — Electron API exists only in JS/TS).
+import { app, BrowserWindow, nativeImage, screen, shell } from "electron"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { INSTITUTE_NOIR_BG, platformWindowFrame } from "./defaults.ts"
+import { cancelRendererAssetsServed, registerRendererProtocol } from "./protocol.ts"
+import { isRendererUrl, loadRendererWindow } from "./scheme.ts"
+import { manageWindowState, readWindowState, resolveWindowState } from "./window-state.ts"
+
+let earlyWindow: BrowserWindow | null = null
+let earlyClosed = false
+
+function resolveIconPath(mainDir: string): string {
+  const iconName = process.platform === "win32" ? "icon.ico" : "icon.png"
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, "app.asar", "resources", "icons", iconName)
+  }
+  return path.join(mainDir, "../../resources/icons", iconName)
+}
+
+function safeOpenExternal(rawUrl: string): void {
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol === "https:" || parsed.protocol === "http:" || parsed.protocol === "mailto:") {
+      void shell.openExternal(parsed.toString())
+    }
+  } catch {
+    // ignore malformed URLs
+  }
+}
+
+/**
+ * Creates and displays the first OpenAgents window immediately upon `app.whenReady()`
+ * with Institute Noir `#09090a` background so first paint occurs before heavy services load.
+ */
+export function createEarlyWindow(): BrowserWindow {
+  const mainDir = path.dirname(fileURLToPath(import.meta.url))
+  const stateFile = path.join(app.getPath("userData"), "window-state.json")
+  const state = resolveWindowState(readWindowState(stateFile), {
+    all: () => screen.getAllDisplays().map((d) => d.workArea),
+    primary: () => screen.getPrimaryDisplay().workArea,
+    matching: (bounds) => screen.getDisplayMatching(bounds).workArea
+  })
+
+  const iconPath = resolveIconPath(mainDir)
+  const icon = nativeImage.createFromPath(iconPath)
+
+  const smokeMode = process.env["OA_SMOKE_EXIT"] === "1"
+  const deferReveal = smokeMode || (process.platform === "win32" && state.isMaximized)
+
+  const win = new BrowserWindow({
+    ...(state.x !== undefined ? { x: state.x } : {}),
+    ...(state.y !== undefined ? { y: state.y } : {}),
+    width: state.width,
+    height: state.height,
+    minWidth: 680,
+    minHeight: 500,
+    show: !deferReveal,
+    autoHideMenuBar: true,
+    title: "OpenAgents",
+    backgroundColor: INSTITUTE_NOIR_BG,
+    ...(icon.isEmpty() ? {} : { icon }),
+    ...platformWindowFrame(),
+    webPreferences: {
+      preload: path.join(mainDir, "../preload/index.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: true
+    }
+  })
+
+  if (state.isMaximized && !smokeMode) {
+    win.maximize()
+    if (deferReveal) win.show()
+  }
+
+  manageWindowState(win, stateFile)
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (!isRendererUrl(url)) {
+      safeOpenExternal(url)
+    }
+    return { action: "deny" }
+  })
+
+  win.webContents.on("will-navigate", (event, url) => {
+    if (!isRendererUrl(url)) {
+      event.preventDefault()
+      safeOpenExternal(url)
+    }
+  })
+
+  win.once("closed", () => {
+    if (earlyWindow === win) {
+      earlyWindow = null
+      earlyClosed = true
+      cancelRendererAssetsServed()
+    }
+  })
+
+  earlyWindow = win
+  earlyClosed = false
+
+  registerRendererProtocol(path.join(mainDir, "../renderer"))
+  loadRendererWindow(win, "index.html")
+  return win
+}
+
+export function getEarlyWindow(): BrowserWindow | null {
+  return earlyWindow && !earlyWindow.isDestroyed() ? earlyWindow : null
+}
+
+export function isEarlyWindowClosed(): boolean {
+  return earlyClosed
+}

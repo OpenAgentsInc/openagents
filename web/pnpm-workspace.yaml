@@ -2,3 +2,23 @@ packages:
   - 'packages/*'
 allowBuilds:
   esbuild: true
+overrides:
+  effect: 4.1.7
+  "@effect/platform-node": 4.1.7
+  "@effect/platform-node-shared": 4.1.7
+  "@effect/sql-sqlite-node": 4.1.7
+  "@effect/sql-sqlite-bun": 4.1.7
+  "@effect/opentelemetry": 4.1.7
+minimumReleaseAgeExclude:
+  - '@opencode/ai@2.4.3'
+  - '@opencode/client@2.4.3'
+  - '@opencode/codemode@2.4.3'
+  - '@opencode/core@2.4.3'
+  - '@opencode/plugin-browser@2.4.3'
+  - '@opencode/plugin@2.4.3'
+  - '@opencode/protocol@2.4.3'
+  - '@opencode/schema@2.4.3'
+  - '@opencode/sdk@2.4.3'
+  - '@opencode/server@2.4.3'
+  - '@opencode/simulation@2.4.3'
+  - '@opencode/util@2.4.3'
