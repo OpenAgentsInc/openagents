@@ -416,12 +416,27 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
         return (active, recent)
     }
 
+    private static func initialWindowFrame() -> (frame: NSRect, hasScreenOrigin: Bool) {
+        let fallback = NSRect(x: 0, y: 0, width: 1480, height: 960)
+        guard let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame,
+              visible.width > 0, visible.height > 0 else {
+            return (fallback, false)
+        }
+        let targetWidth = min(1680, max(1280, (visible.width * 0.88).rounded()))
+        let targetHeight = min(1120, max(860, (visible.height * 0.90).rounded()))
+        let width = min(visible.width, targetWidth)
+        let height = min(visible.height, targetHeight)
+        let originX = (visible.minX + (visible.width - width) / 2.0).rounded()
+        let originY = (visible.minY + (visible.height - height) / 2.0).rounded()
+        return (NSRect(x: originX, y: originY, width: width, height: height), true)
+    }
+
     init(webUIRoot: URL, workerPath: String) {
         self.schemeHandler = BareSchemeHandler(rootURL: webUIRoot)
 
-        let frame = NSRect(x: 0, y: 0, width: 960, height: 680)
+        let initialWindow = Self.initialWindowFrame()
         let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-        let win = NSWindow(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
+        let win = NSWindow(contentRect: initialWindow.frame, styleMask: style, backing: .buffered, defer: false)
         win.title = "OpenAgents"
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
@@ -430,7 +445,11 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
         win.appearance = NSAppearance(named: .darkAqua)
         win.minSize = NSSize(width: 520, height: 360)
         win.tabbingMode = .disallowed
-        win.center()
+        if initialWindow.hasScreenOrigin {
+            win.setFrame(initialWindow.frame, display: false)
+        } else {
+            win.center()
+        }
         self.window = win
 
         let cfg = WKWebViewConfiguration()
@@ -439,7 +458,10 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
         let ucc = WKUserContentController()
         cfg.userContentController = ucc
 
-        let wv = WKWebView(frame: win.contentView?.bounds ?? frame, configuration: cfg)
+        let wv = WKWebView(
+            frame: win.contentView?.bounds ?? NSRect(origin: .zero, size: initialWindow.frame.size),
+            configuration: cfg
+        )
         wv.autoresizingMask = [.width, .height]
         wv.setValue(false, forKey: "drawsBackground")
         if #available(macOS 13.3, *) {
