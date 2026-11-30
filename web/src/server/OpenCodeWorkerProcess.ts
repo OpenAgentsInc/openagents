@@ -9,10 +9,9 @@
 import os from "node:os"
 import path from "node:path"
 import { Effect, Scope } from "effect"
-import {
-  OpenAgentsEngine,
-  type EngineImageAttachment,
-  type OpenAgentsEngineEvent
+import type {
+  EngineImageAttachment,
+  OpenAgentsEngineEvent
 } from "../opencode/index.ts"
 import type { WorkerAuthStatus } from "../shared/api.ts"
 import type { TaskWireOptions, WorkerEvent } from "../shared/wire.ts"
@@ -133,6 +132,14 @@ export const spawnOpenCodeWorker = (
     const apiOrigin = resolveCloudApiOrigin(opts.extraEnv)
     const inferenceUrl = resolveCloudInferenceUrl(opts.extraEnv)
     const cfgDir = path.join(os.tmpdir(), "openagents-opencode-cloud")
+
+    const { OpenAgentsEngine } = yield* Effect.tryPromise({
+      try: () => import("../opencode/index.ts"),
+      catch: (err) =>
+        new WorkerProcessError(
+          `Failed to load OpenCode v2 Effect engine: ${err instanceof Error ? err.message : String(err)}`
+        )
+    })
 
     const engine = new OpenAgentsEngine({
       cwd: opts.cwd,
