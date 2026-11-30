@@ -1,9 +1,12 @@
 import { Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Effect, Schema, Stream } from "effect"
+import { Schema, Stream } from "effect"
+import { Button } from "../../ui/Button.ts"
 
-// Monday, November 30, 2026 at 1:00:00 PM CST (UTC-06:00)
+// Kept for backwards-compatible imports across tests and utilities.
 export const LAUNCH_TARGET_MS = Date.parse("2026-11-30T13:00:00-06:00")
+export const HOME_RELEASE_VERSION = "1.0.0-rc2"
+export const HOME_RELEASE_TAG = "v1.0.0-rc2"
 
 export interface CountdownParts {
   readonly days: string
@@ -27,314 +30,252 @@ export const computeCountdown = (nowMs: number): CountdownParts => {
   }
 }
 
-/**
- * Mounts the OpenAgents infinite monochrome 3D perspective Grid floor on
- * `#oa-grid-bg` (WebGL2 -> WebGL1 + OES_standard_derivatives -> 2D fallback)
- * and returns a clean stop callback when the countdown page unmounts.
- */
-const mountGridCanvas = (): (() => void) => {
-  if (typeof window === "undefined" || typeof document === "undefined") {
-    return () => undefined
-  }
-  const canvas = document.getElementById("oa-grid-bg") as HTMLCanvasElement | null
-  if (!canvas) return () => undefined
+export const HomePlatform = Schema.Literals(["macos", "windows", "linux", "mobile", "web"])
+export type HomePlatform = typeof HomePlatform.Type
 
-  const reduced =
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-
-  let stopped = false
-  let rafId = 0
-  let onResize: (() => void) | null = null
-
-  const stop = () => {
-    stopped = true
-    if (rafId !== 0) cancelAnimationFrame(rafId)
-    if (onResize) window.removeEventListener("resize", onResize)
-  }
-
-  const start2DFallback = () => {
-    const ctx = canvas.getContext("2d")
-    if (!ctx) return
-    let w = 0
-    let h = 0
-    const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2)
-      w = window.innerWidth
-      h = window.innerHeight
-      canvas.width = Math.max(1, Math.floor(w * dpr))
-      canvas.height = Math.max(1, Math.floor(h * dpr))
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    }
-    const start = performance.now()
-    const draw = (now: number) => {
-      if (stopped) return
-      const t = reduced ? 0 : (now - start) * 0.001
-      ctx.fillStyle = "#000000"
-      ctx.fillRect(0, 0, w, h)
-      const yaw = 0.785398 + 0.06 * Math.sin(t * 0.07)
-      const pitch = 0.44
-      const sp = 0.55 * t
-      const rox = -0.70710678 * sp
-      const roy = 4.6
-      const roz = -0.70710678 * sp
-      const fx = -Math.sin(yaw) * Math.cos(pitch)
-      const fy = -Math.sin(pitch)
-      const fz = -Math.cos(yaw) * Math.cos(pitch)
-      const rx = -fz
-      const rz = fx
-      const rl = Math.hypot(rx, rz) || 1
-      const R: [number, number, number] = [rx / rl, 0, rz / rl]
-      const U: [number, number, number] = [
-        R[1] * fz - R[2] * fy,
-        R[2] * fx - R[0] * fz,
-        R[0] * fy - R[1] * fx
-      ]
-      const focal = h * 1.45
-      const cx = w * 0.5
-      const cy = h * 0.5
-      const proj = (x: number, z: number): [number, number, number] | null => {
-        const vx = x - rox
-        const vy = -roy
-        const vz = z - roz
-        const cz = vx * fx + vy * fy + vz * fz
-        if (cz < 0.8) return null
-        return [
-          cx + ((vx * R[0] + vz * R[2]) / cz) * focal,
-          cy - ((vx * U[0] + vy * U[1] + vz * U[2]) / cz) * focal,
-          cz
-        ]
-      }
-      const ox = Math.floor(rox - 10)
-      const oz = Math.floor(roz - 10)
-      const N = 30
-      ctx.lineWidth = 1
-      for (let i = -N; i <= N; i++) {
-        const major = (ox + i) % 4 === 0
-        for (let axis = 0; axis < 2; axis++) {
-          const p0 = axis === 0 ? proj(ox + i, oz - N) : proj(ox - N, oz + i)
-          const p1 = axis === 0 ? proj(ox + i, oz + N) : proj(ox + N, oz + i)
-          if (!p0 || !p1) continue
-          const d = 0.5 * (p0[2] + p1[2])
-          const a = Math.min(0.4, (major ? 0.34 : 0.22) * Math.exp(-d * 0.032))
-          if (a < 0.01) continue
-          ctx.strokeStyle = `rgba(194,196,204,${a.toFixed(3)})`
-          ctx.beginPath()
-          ctx.moveTo(p0[0], p0[1])
-          ctx.lineTo(p1[0], p1[1])
-          ctx.stroke()
-        }
-      }
-      if (!reduced && !stopped) rafId = requestAnimationFrame(draw)
-    }
-    onResize = () => {
-      resize()
-      if (reduced) draw(start)
-    }
-    window.addEventListener("resize", onResize)
-    resize()
-    rafId = requestAnimationFrame(draw)
-  }
-
-  let gl: WebGL2RenderingContext | WebGLRenderingContext | null = null
-  try {
-    const attrs: WebGLContextAttributes = {
-      alpha: false,
-      antialias: false,
-      depth: false,
-      stencil: false,
-      powerPreference: "low-power"
-    }
-    gl =
-      (canvas.getContext("webgl2", attrs) as WebGL2RenderingContext | null) ||
-      (canvas.getContext("webgl", attrs) as WebGLRenderingContext | null)
-  } catch {
-    gl = null
-  }
-
-  if (!gl) {
-    start2DFallback()
-    return stop
-  }
-
-  const isGL2 = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext
-  if (!isGL2 && !gl.getExtension("OES_standard_derivatives")) {
-    start2DFallback()
-    return stop
-  }
-
-  const vsSrc = isGL2
-    ? `#version 300 es
-       in vec2 p;
-       void main(){ gl_Position = vec4(p, 0.0, 1.0); }`
-    : `attribute vec2 p;
-       void main(){ gl_Position = vec4(p, 0.0, 1.0); }`
-
-  const fsSrc = isGL2
-    ? `#version 300 es
-       precision highp float;
-       uniform vec2 u_res;
-       uniform float u_time;
-       out vec4 fragColor;
-       float gridBand(vec2 p, float scale, float lineWidth) {
-         vec2 c = p / scale;
-         vec2 deriv = max(fwidth(c), vec2(0.0005));
-         vec2 g = abs(fract(c - 0.5) - 0.5) / deriv;
-         float d = min(g.x, g.y);
-         return 1.0 - clamp((d - lineWidth) / 1.15, 0.0, 1.0);
-       }
-       void main() {
-         vec2 uv = (gl_FragCoord.xy - 0.5 * u_res) / u_res.y;
-         float t = u_time;
-         float yaw = 0.785398 + 0.06 * sin(t * 0.07);
-         float pitch = 0.44;
-         float speed = 0.55;
-         vec3 fwd = normalize(vec3(-sin(yaw) * cos(pitch), -sin(pitch), -cos(yaw) * cos(pitch)));
-         vec3 right = normalize(cross(fwd, vec3(0.0, 1.0, 0.0)));
-         vec3 up = cross(right, fwd);
-         vec3 ro = vec3(-0.70710678 * t * speed, 4.6, -0.70710678 * t * speed);
-         vec3 rd = normalize(fwd * 1.45 + right * uv.x + up * uv.y);
-         if (rd.y >= -0.002) { fragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
-         float dist = -ro.y / rd.y;
-         if (dist > 140.0) { fragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
-         vec2 p = ro.xz + rd.xz * dist;
-         float fine = gridBand(p, 1.0, 0.18);
-         float major = gridBand(p, 4.0, 0.25);
-         vec2 d1 = abs(fract(p - 0.5) - 0.5);
-         float glow = exp(-min(d1.x, d1.y) * 26.0) * 0.14;
-         float fog = exp(-dist * 0.040) * smoothstep(130.0, 22.0, dist);
-         float nearFade = smoothstep(1.2, 5.0, dist);
-         vec2 ndc = (gl_FragCoord.xy / u_res) * 2.0 - 1.0;
-         float vig = clamp(1.08 - 0.38 * dot(ndc, ndc), 0.15, 1.0);
-         float intensity = (fine * 0.34 + major * 0.18 + glow) * fog * nearFade * vig;
-         vec3 col = vec3(0.76, 0.77, 0.80) * intensity;
-         fragColor = vec4(col, 1.0);
-       }`
-    : `#extension GL_OES_standard_derivatives : enable
-       precision highp float;
-       uniform vec2 u_res;
-       uniform float u_time;
-       float gridBand(vec2 p, float scale, float lineWidth) {
-         vec2 c = p / scale;
-         vec2 deriv = max(fwidth(c), vec2(0.0005));
-         vec2 g = abs(fract(c - 0.5) - 0.5) / deriv;
-         float d = min(g.x, g.y);
-         return 1.0 - clamp((d - lineWidth) / 1.15, 0.0, 1.0);
-       }
-       void main() {
-         vec2 uv = (gl_FragCoord.xy - 0.5 * u_res) / u_res.y;
-         float t = u_time;
-         float yaw = 0.785398 + 0.06 * sin(t * 0.07);
-         float pitch = 0.44;
-         float speed = 0.55;
-         vec3 fwd = normalize(vec3(-sin(yaw) * cos(pitch), -sin(pitch), -cos(yaw) * cos(pitch)));
-         vec3 right = normalize(cross(fwd, vec3(0.0, 1.0, 0.0)));
-         vec3 up = cross(right, fwd);
-         vec3 ro = vec3(-0.70710678 * t * speed, 4.6, -0.70710678 * t * speed);
-         vec3 rd = normalize(fwd * 1.45 + right * uv.x + up * uv.y);
-         if (rd.y >= -0.002) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
-         float dist = -ro.y / rd.y;
-         if (dist > 140.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
-         vec2 p = ro.xz + rd.xz * dist;
-         float fine = gridBand(p, 1.0, 0.18);
-         float major = gridBand(p, 4.0, 0.25);
-         vec2 d1 = abs(fract(p - 0.5) - 0.5);
-         float glow = exp(-min(d1.x, d1.y) * 26.0) * 0.14;
-         float fog = exp(-dist * 0.040) * smoothstep(130.0, 22.0, dist);
-         float nearFade = smoothstep(1.2, 5.0, dist);
-         vec2 ndc = (gl_FragCoord.xy / u_res) * 2.0 - 1.0;
-         float vig = clamp(1.08 - 0.38 * dot(ndc, ndc), 0.15, 1.0);
-         float intensity = (fine * 0.34 + major * 0.18 + glow) * fog * nearFade * vig;
-         vec3 col = vec3(0.76, 0.77, 0.80) * intensity;
-         gl_FragColor = vec4(col, 1.0);
-       }`
-
-  const compile = (type: number, src: string) => {
-    const sh = gl!.createShader(type)
-    if (!sh) return null
-    gl!.shaderSource(sh, src)
-    gl!.compileShader(sh)
-    return gl!.getShaderParameter(sh, gl!.COMPILE_STATUS) ? sh : null
-  }
-
-  const vs = compile(gl.VERTEX_SHADER, vsSrc)
-  const fs = compile(gl.FRAGMENT_SHADER, fsSrc)
-  const prog = vs && fs ? gl.createProgram() : null
-  if (prog && vs && fs) {
-    gl.attachShader(prog, vs)
-    gl.attachShader(prog, fs)
-    gl.linkProgram(prog)
-  }
-  if (!prog || !gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-    start2DFallback()
-    return stop
-  }
-
-  const buf = gl.createBuffer()
-  gl.bindBuffer(gl.ARRAY_BUFFER, buf)
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
-  gl.useProgram(prog)
-  const locP = gl.getAttribLocation(prog, "p")
-  gl.enableVertexAttribArray(locP)
-  gl.vertexAttribPointer(locP, 2, gl.FLOAT, false, 0, 0)
-  const locRes = gl.getUniformLocation(prog, "u_res")
-  const locTime = gl.getUniformLocation(prog, "u_time")
-
-  const resize = () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
-    const w = Math.max(1, Math.floor(window.innerWidth * dpr))
-    const h = Math.max(1, Math.floor(window.innerHeight * dpr))
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w
-      canvas.height = h
-    }
-    gl!.viewport(0, 0, w, h)
-  }
-
-  const start = performance.now()
-  const render = (now: number) => {
-    if (stopped) return
-    resize()
-    gl!.uniform2f(locRes, canvas.width, canvas.height)
-    gl!.uniform1f(locTime, reduced ? 0.0 : (now - start) * 0.001)
-    gl!.drawArrays(gl!.TRIANGLES, 0, 3)
-    if (!reduced && !stopped) rafId = requestAnimationFrame(render)
-  }
-
-  onResize = () => {
-    resize()
-    if (reduced) render(start)
-  }
-  window.addEventListener("resize", onResize)
-  rafId = requestAnimationFrame(render)
-  return stop
+interface DownloadRowSpec {
+  readonly label: string
+  readonly detail: string
+  readonly mono?: boolean | undefined
+  readonly href: string
+  readonly external?: boolean | undefined
+  readonly kind: "download" | "external" | "arrow"
+  readonly primary?: boolean | undefined
+  readonly ariaLabel: string
+  readonly testId: string
 }
 
-const HomePageModel = Schema.Struct({})
+interface PlatformConfig {
+  readonly id: HomePlatform
+  readonly label: string
+  readonly rows: readonly [DownloadRowSpec, DownloadRowSpec]
+  readonly closingCtaLabel: string
+  readonly closingCtaHref: string
+  readonly closingCtaExternal?: boolean | undefined
+}
 
-const HomePageMessage = UiSchema.TaggedEnum({
-  Noop: {}
+const PLATFORM_CONFIGS: Record<HomePlatform, PlatformConfig> = {
+  macos: {
+    id: "macos",
+    label: "macOS",
+    rows: [
+      {
+        label: "Download",
+        detail: `Version ${HOME_RELEASE_VERSION} · Apple Silicon (M1–M5), macOS 14+ · Notarized`,
+        href: "/download/latest/openagents-desktop-mac-arm64.dmg",
+        kind: "download",
+        primary: true,
+        ariaLabel: "Download OpenAgents for macOS Apple Silicon DMG",
+        testId: "home-download-primary"
+      },
+      {
+        label: "Releases",
+        detail: "github.com/OpenAgentsInc/openagents/releases",
+        mono: true,
+        href: `https://github.com/OpenAgentsInc/openagents/releases/tag/${HOME_RELEASE_TAG}`,
+        external: true,
+        kind: "external",
+        ariaLabel: "View OpenAgents releases on GitHub",
+        testId: "home-download-secondary"
+      }
+    ],
+    closingCtaLabel: "Download for macOS",
+    closingCtaHref: "/download/latest/openagents-desktop-mac-arm64.dmg"
+  },
+  windows: {
+    id: "windows",
+    label: "Windows",
+    rows: [
+      {
+        label: "Download",
+        detail: `Version ${HOME_RELEASE_VERSION} · Windows 10+ · x64 (Intel / AMD)`,
+        href: "/download/latest/openagents-desktop-win-x64.exe",
+        kind: "download",
+        primary: true,
+        ariaLabel: "Download OpenAgents for Windows x64",
+        testId: "home-download-primary"
+      },
+      {
+        label: "ARM64",
+        detail: `Version ${HOME_RELEASE_VERSION} · Windows 10+ · Snapdragon ARM64`,
+        href: "/download/latest/openagents-desktop-win-arm64.exe",
+        kind: "download",
+        ariaLabel: "Download OpenAgents for Windows ARM64",
+        testId: "home-download-secondary"
+      }
+    ],
+    closingCtaLabel: "Download for Windows",
+    closingCtaHref: "/download/latest/openagents-desktop-win-x64.exe"
+  },
+  linux: {
+    id: "linux",
+    label: "Linux",
+    rows: [
+      {
+        label: "AppImage",
+        detail: `Version ${HOME_RELEASE_VERSION} · Linux x86_64 universal bundle`,
+        href: "/download/latest/openagents-desktop-linux-x86_64.AppImage",
+        kind: "download",
+        primary: true,
+        ariaLabel: "Download OpenAgents Linux x86_64 AppImage",
+        testId: "home-download-primary"
+      },
+      {
+        label: ".deb & ARM64",
+        detail: "Debian packages, ARM64 builds & SHA-256 checksums",
+        href: "/download",
+        kind: "arrow",
+        ariaLabel: "View all Linux packages on /download",
+        testId: "home-download-secondary"
+      }
+    ],
+    closingCtaLabel: "Download for Linux",
+    closingCtaHref: "/download/latest/openagents-desktop-linux-x86_64.AppImage"
+  },
+  mobile: {
+    id: "mobile",
+    label: "iOS & Android",
+    rows: [
+      {
+        label: "iOS",
+        detail: "TestFlight Beta (Build 1450) · iOS 18 or later",
+        href: "https://testflight.openagents.com",
+        external: true,
+        kind: "external",
+        primary: true,
+        ariaLabel: "Install OpenAgents iOS via TestFlight",
+        testId: "home-download-primary"
+      },
+      {
+        label: "Android",
+        detail: `Version ${HOME_RELEASE_VERSION} · Signed APK · Android 8+`,
+        href: "/download/latest/openagents-android-latest.apk",
+        kind: "download",
+        ariaLabel: "Download OpenAgents Android signed APK",
+        testId: "home-download-secondary"
+      }
+    ],
+    closingCtaLabel: "All Downloads",
+    closingCtaHref: "/download"
+  },
+  web: {
+    id: "web",
+    label: "Web",
+    rows: [
+      {
+        label: "Web App",
+        detail: "Launch immediately in your browser — zero install",
+        href: "/chat",
+        kind: "arrow",
+        primary: true,
+        ariaLabel: "Launch OpenAgents Web Workspace",
+        testId: "home-download-primary"
+      },
+      {
+        label: "Starter Credits",
+        detail: "Sign in & connect GitHub to claim $50 in credits",
+        href: "/login?next=%2Fchat",
+        kind: "arrow",
+        ariaLabel: "Sign in to claim $50 in starter credits",
+        testId: "home-download-secondary"
+      }
+    ],
+    closingCtaLabel: "Open Web Workspace",
+    closingCtaHref: "/chat"
+  }
+}
+
+const PLATFORM_ORDER: ReadonlyArray<HomePlatform> = [
+  "macos",
+  "windows",
+  "linux",
+  "mobile",
+  "web"
+]
+
+interface FeatureSectionSpec {
+  readonly index: string
+  readonly title: string
+  readonly copy: string
+  readonly imageSrc: string
+  readonly imageAlt: string
+}
+
+const FEATURE_SECTIONS: ReadonlyArray<FeatureSectionSpec> = [
+  {
+    index: "01",
+    title: "Chat & Tools",
+    copy: "Stream live reasoning and compacted tool activity without a wall of noise. Run autonomously or approve commands step by step.",
+    imageSrc: "/landing/01-chat-tools.webp",
+    imageAlt: "OpenAgents chat showing live reasoning thoughts, compacted tool call batches, and a clean single-row composer"
+  },
+  {
+    index: "02",
+    title: "Every Device",
+    copy: "Start a task on your Mac, check progress from iOS or Android, and finish in the browser. Every session stays synced live.",
+    imageSrc: "/landing/02-every-device.webp",
+    imageAlt: "OpenAgents Desktop macOS app and iOS mobile app synced on the same live coding session"
+  },
+  {
+    index: "03",
+    title: "Local & Cloud",
+    copy: "Work directly inside local folders on your machine, or spin up isolated Linux cloud sandboxes with your GitHub repositories pre-cloned.",
+    imageSrc: "/landing/03-local-cloud.webp",
+    imageAlt: "OpenAgents Environments & Machines showing connected local MacBook workstation and isolated Linux cloud sandboxes"
+  },
+  {
+    index: "04",
+    title: "Clear Usage",
+    copy: "Connect GitHub to claim $50 in starter credits. Track real-time USD balance and per-model token spend right inside the app.",
+    imageSrc: "/landing/04-usage-credits.webp",
+    imageAlt: "OpenAgents Usage & Credits settings showing $48.72 remaining USD balance and per-model spend breakdown"
+  },
+  {
+    index: "05",
+    title: "Open Source",
+    copy: "Apache-2.0 workspace UI built with Effect, native desktop and mobile shells, and built-in MCP and REST APIs.",
+    imageSrc: "/landing/05-open-source.webp",
+    imageAlt: "OpenAgentsInc/openagents open-source architecture and MCP 2026-07-28 configuration"
+  }
+]
+
+const detectBrowserPlatform = (): HomePlatform => {
+  if (typeof navigator === "undefined") return "macos"
+  const ua = (navigator.userAgent || "").toLowerCase()
+  if (ua.includes("iphone") || ua.includes("ipad") || ua.includes("android")) {
+    return "mobile"
+  }
+  if (ua.includes("windows")) return "windows"
+  if (ua.includes("linux") && !ua.includes("android")) return "linux"
+  return "macos"
+}
+
+const HomePageModel = Schema.Struct({
+  platform: HomePlatform
 })
 
-const gridSubscription = Subscription.make(
-  "openagents/HomePageGrid",
-  Stream.callback<typeof HomePageMessage.Type>(() =>
-    Effect.gen(function*() {
-      if (typeof window === "undefined") return
-      const stopGrid = mountGridCanvas()
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          stopGrid()
-        })
-      )
-    })
-  )
+const HomePageMessage = UiSchema.TaggedEnum({
+  SelectedPlatform: { platform: HomePlatform },
+  DetectedPlatform: { platform: HomePlatform }
+})
+
+const platformDetectSubscription = Subscription.make(
+  "openagents/HomePlatformDetect",
+  Stream.suspend(() => {
+    if (typeof window === "undefined") return Stream.empty
+    const detected = detectBrowserPlatform()
+    return detected === "macos"
+      ? Stream.empty
+      : Stream.make(HomePageMessage.DetectedPlatform({ platform: detected }))
+  })
 )
 
-const OpenAgentsMark = <Msg>(h: Html.H<Msg>) =>
+const OpenAgentsMark = <Msg>(h: Html.H<Msg>, size = 20) =>
   h.svg
     .attrs({
       viewBox: "0 0 64 64",
+      width: String(size),
+      height: String(size),
       fill: "none",
       stroke: "currentColor",
       "stroke-width": "5.5",
@@ -346,39 +287,175 @@ const OpenAgentsMark = <Msg>(h: Html.H<Msg>) =>
       h.path.attr("d", "M32 8v24")
     )
 
-const GoogleIcon = <Msg>(h: Html.H<Msg>) =>
+const AppleGlyph = <Msg>(h: Html.H<Msg>) =>
   h.svg
-    .attrs({ viewBox: "0 0 24 24", width: "16", height: "16", "aria-hidden": "true" })
-    .children(
-      h.path.attrs({
-        fill: "#4285F4",
-        d: "M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
-      }),
-      h.path.attrs({
-        fill: "#34A853",
-        d: "M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"
-      }),
-      h.path.attrs({
-        fill: "#FBBC05",
-        d: "M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 0 0 0 10.76l3.98-3.09z"
-      }),
-      h.path.attrs({
-        fill: "#EA4335",
-        d: "M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
-      })
-    )
-
-const AppleIcon = <Msg>(h: Html.H<Msg>) =>
-  h.svg
-    .attrs({ viewBox: "0 0 24 24", width: "16", height: "16", fill: "currentColor", "aria-hidden": "true" })
+    .attrs({ viewBox: "0 0 24 24", width: "14", height: "14", fill: "currentColor", "aria-hidden": "true" })
     .children(
       h.path.attrs({
         d: "M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"
       })
     )
 
+const WindowsGlyph = <Msg>(h: Html.H<Msg>) =>
+  h.svg
+    .attrs({ viewBox: "0 0 24 24", width: "13", height: "13", fill: "currentColor", "aria-hidden": "true" })
+    .children(
+      h.path.attrs({
+        d: "M3 5.55 10.35 4.5v7.05H3V5.55zm8.25-1.2L21 3v8.55h-9.75V4.35zM3 12.45h7.35v7.05L3 18.45v-6zm8.25 0H21V21l-9.75-1.35v-7.2z"
+      })
+    )
+
+const LinuxGlyph = <Msg>(h: Html.H<Msg>) =>
+  h.svg
+    .attrs({
+      viewBox: "0 0 24 24",
+      width: "14",
+      height: "14",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "1.9",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    })
+    .children(
+      h.rect.attrs({ x: "3", y: "4", width: "18", height: "16", rx: "2.5" }),
+      h.path.attr("d", "m7 9 3 3-3 3"),
+      h.path.attr("d", "M12.5 15H17")
+    )
+
+const MobileGlyph = <Msg>(h: Html.H<Msg>) =>
+  h.svg
+    .attrs({
+      viewBox: "0 0 24 24",
+      width: "14",
+      height: "14",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "1.9",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    })
+    .children(
+      h.rect.attrs({ x: "7", y: "2.5", width: "10", height: "19", rx: "2.2" }),
+      h.path.attr("d", "M11 18h2")
+    )
+
+const WebGlyph = <Msg>(h: Html.H<Msg>) =>
+  h.svg
+    .attrs({
+      viewBox: "0 0 24 24",
+      width: "14",
+      height: "14",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "1.9",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    })
+    .children(
+      h.circle.attrs({ cx: "12", cy: "12", r: "9" }),
+      h.path.attr("d", "M3.6 9h16.8"),
+      h.path.attr("d", "M3.6 15h16.8"),
+      h.path.attr("d", "M12 3a13.5 13.5 0 0 0 0 18"),
+      h.path.attr("d", "M12 3a13.5 13.5 0 0 1 0 18")
+    )
+
+const GitHubGlyph = <Msg>(h: Html.H<Msg>, size = 15) =>
+  h.svg
+    .attrs({ viewBox: "0 0 24 24", width: String(size), height: String(size), fill: "currentColor", "aria-hidden": "true" })
+    .children(
+      h.path.attrs({
+        d: "M12 2C6.48 2 2 6.58 2 12.23c0 4.52 2.87 8.35 6.84 9.7.5.1.68-.22.68-.49 0-.24-.01-1.04-.01-1.88-2.78.62-3.37-1.21-3.37-1.21-.45-1.19-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.9 1.57 2.35 1.12 2.92.85.09-.66.35-1.12.64-1.38-2.22-.26-4.56-1.14-4.56-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.27 2.75 1.05a9.35 9.35 0 0 1 5 0c1.91-1.32 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.8-4.57 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.22 10.22 0 0 0 22 12.23C22 6.58 17.52 2 12 2z"
+      })
+    )
+
+const DownloadGlyph = <Msg>(h: Html.H<Msg>, size = 16) =>
+  h.svg
+    .attrs({
+      viewBox: "0 0 24 24",
+      width: String(size),
+      height: String(size),
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "2",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    })
+    .children(
+      h.path.attr("d", "M12 4v11"),
+      h.path.attr("d", "m7.5 11.5 4.5 4.5 4.5-4.5"),
+      h.path.attr("d", "M5 19.5h14")
+    )
+
+const ExternalGlyph = <Msg>(h: Html.H<Msg>, size = 15) =>
+  h.svg
+    .attrs({
+      viewBox: "0 0 24 24",
+      width: String(size),
+      height: String(size),
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "2",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    })
+    .children(
+      h.path.attr("d", "M7 17 17 7"),
+      h.path.attr("d", "M9 7h8v8")
+    )
+
+const ArrowRightGlyph = <Msg>(h: Html.H<Msg>, size = 15) =>
+  h.svg
+    .attrs({
+      viewBox: "0 0 24 24",
+      width: String(size),
+      height: String(size),
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "2",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    })
+    .children(
+      h.path.attr("d", "M5 12h14"),
+      h.path.attr("d", "m13 6 6 6-6 6")
+    )
+
+const platformGlyph = <Msg>(h: Html.H<Msg>, id: HomePlatform) => {
+  switch (id) {
+    case "macos":
+      return AppleGlyph(h)
+    case "windows":
+      return WindowsGlyph(h)
+    case "linux":
+      return LinuxGlyph(h)
+    case "mobile":
+      return MobileGlyph(h)
+    case "web":
+      return WebGlyph(h)
+  }
+}
+
+const rowActionGlyph = <Msg>(h: Html.H<Msg>, kind: DownloadRowSpec["kind"]) => {
+  switch (kind) {
+    case "download":
+      return DownloadGlyph(h, 16)
+    case "external":
+      return ExternalGlyph(h, 15)
+    case "arrow":
+      return ArrowRightGlyph(h, 15)
+  }
+}
+
 /**
- * OpenAgents v1.0.0 Launch Homepage — Institute Noir #000000 + 3D Grid + direct sign-up.
+ * OpenAgents Product-First Landing Page — clear download instructions at top,
+ * numbered product features with real screenshots, zero forced sign-in gate.
  */
 export const HomePage = Html.component({
   name: "HomePage",
@@ -386,104 +463,221 @@ export const HomePage = Html.component({
   model: HomePageModel,
   message: HomePageMessage
 }).make({
-  init: () => ({}),
-  subscriptions: () => [gridSubscription],
+  init: () => ({ platform: "macos" as HomePlatform }),
+  subscriptions: () => [platformDetectSubscription],
   update: {
-    Noop: ($) => $.model
+    SelectedPlatform: ($, { platform }) => ({ ...$.model, platform }),
+    DetectedPlatform: ($, { platform }) => ({ ...$.model, platform })
   },
-  view: (h) => {
-    const chatNext = encodeURIComponent("/chat")
+  view: (h, model) => {
+    const active = PLATFORM_CONFIGS[model.platform]
 
     return h.div
       .attrs({ "data-testid": "launch-homepage" })
-      .class("oa-home-shell")
+      .class("oa-lp-shell")
       .children(
-        h.canvas.attrs({ id: "oa-grid-bg", "aria-hidden": "true" }).class("oa-grid-bg"),
-        h.div.attrs({ "aria-hidden": "true" }).class("oa-grid-veil"),
-        h.div.class("oa-launch-frame").children(
-          h.main.class("oa-launch-hero").children(
-            h.div.class("oa-launch-brand").children(
-              OpenAgentsMark(h),
-              h.h1.class("oa-launch-title").children("OpenAgents")
+        // Top navigation bar (whisper-quiet, no forced sign-in gate)
+        h.header.class("oa-lp-nav").children(
+          h.a
+            .attrs({ href: "/", "data-native-nav": "true", "aria-label": "OpenAgents Home" })
+            .class("oa-lp-nav-brand")
+            .children(
+              OpenAgentsMark(h, 20),
+              h.span("OpenAgents")
             ),
-            h.p.class("oa-launch-subtitle").children(
-              "One agent workspace for web, mobile & desktop"
+          h.nav.attrs({ "aria-label": "Primary navigation" }).class("oa-lp-nav-links").children(
+            h.a.attrs({ href: "/docs", "data-native-nav": "true" }).class("oa-lp-nav-link").children("Docs"),
+            h.a.attrs({ href: "/download", "data-native-nav": "true" }).class("oa-lp-nav-link").children("Download"),
+            h.a
+              .attrs({
+                href: "https://github.com/OpenAgentsInc/openagents",
+                target: "_blank",
+                rel: "noopener noreferrer"
+              })
+              .class("oa-lp-nav-link oa-lp-nav-gh")
+              .children(GitHubGlyph(h, 15), h.span("GitHub")),
+            h.a
+              .attrs({ href: "/login", "data-native-nav": "true", "data-testid": "home-signin-link" })
+              .class("oa-lp-nav-link")
+              .children("Sign in"),
+            h.a
+              .attrs({ href: "/chat", "data-native-nav": "true", "data-testid": "home-open-web-nav" })
+              .class("oa-lp-nav-cta")
+              .children("Open Web")
+          )
+        ),
+
+        // Main content column
+        h.main.class("oa-lp-main").children(
+          // Hero + OS Download Switcher
+          h.section.attrs({ "aria-label": "Download OpenAgents" }).class("oa-lp-hero").children(
+            h.div.attrs({ "aria-hidden": "true" }).class("oa-lp-hero-mark").children(
+              OpenAgentsMark(h, 52)
             ),
-            h.section
-              .attrs({ "aria-label": "Get started with OpenAgents v1.0.0" })
-              .class("oa-launch-card")
+            h.h1.class("oa-lp-hero-title").children("One coding agent. Every device."),
+            h.p.class("oa-lp-hero-subtitle").children(
+              "OpenAgents is a minimal coding workspace for Desktop, Web, iOS, and Android. Connect GitHub for $50 in starter credits."
+            ),
+
+            // Segmented OS switcher
+            h.div
+              .attrs({ role: "tablist", "aria-label": "Select platform", "data-testid": "home-platform-tabs" })
+              .class("oa-lp-os-switcher")
               .children(
-                h.div.class("oa-launch-head").children(
-                  h.span.attrs({ "aria-hidden": "true" }).class("oa-launch-sq"),
-                  h.span.attrs({ "data-testid": "launch-status" }).children("v1.0.0 Now Live")
-                ),
-                h.div.class("oa-launch-auth").children(
-                  h.a
-                    .attrs({
-                      href: `/api/auth/workos/oauth/start?provider=GoogleOAuth&next=${chatNext}`,
-                      "data-native-nav": "true",
-                      "data-testid": "home-signup-google"
-                    })
-                    .class("oa-launch-btn oa-launch-btn-primary")
-                    .children(GoogleIcon(h), h.span("Continue with Google")),
-                  h.a
-                    .attrs({
-                      href: `/api/auth/workos/oauth/start?provider=AppleOAuth&next=${chatNext}`,
-                      "data-native-nav": "true",
-                      "data-testid": "home-signup-apple"
-                    })
-                    .class("oa-launch-btn")
-                    .children(AppleIcon(h), h.span("Continue with Apple")),
-                  h.a
-                    .attrs({
-                      href: `/login?next=${chatNext}`,
-                      "data-native-nav": "true",
-                      "data-testid": "home-signup-email"
-                    })
-                    .class("oa-launch-btn")
-                    .children("Continue with email")
-                ),
-                h.div.class("oa-launch-foot").children(
-                  h.p.class("oa-launch-date").children(
-                    "Connect GitHub after signing up to claim $50 in starter credits."
-                  ),
-                  h.p.class("oa-launch-signin-row").children(
-                    "Already have an account? ",
+                ...PLATFORM_ORDER.map((platformId) => {
+                  const cfg = PLATFORM_CONFIGS[platformId]
+                  const isActive = model.platform === platformId
+                  return Button(h, {
+                    key: platformId,
+                    color: "secondary",
+                    variant: "ghost",
+                    size: "sm",
+                    selected: isActive,
+                    className: isActive ? "oa-lp-os-tab is-active" : "oa-lp-os-tab",
+                    attrs: {
+                      role: "tab",
+                      "aria-selected": isActive ? "true" : "false",
+                      "data-testid": `home-os-tab-${platformId}`
+                    },
+                    onClick: HomePageMessage.SelectedPlatform({ platform: platformId }),
+                    children: [platformGlyph(h, platformId), h.span(cfg.label)]
+                  })
+                })
+              ),
+
+            // 2-row direct download & releases box
+            h.div
+              .attrs({ "data-testid": "home-download-box", "data-platform": active.id })
+              .class("oa-lp-dl-box")
+              .children(
+                ...active.rows.map((row) =>
+                  h.div.class("oa-lp-dl-row").children(
+                    h.span.class("oa-lp-dl-label").children(row.label),
+                    h.span
+                      .class(row.mono ? "oa-lp-dl-detail is-mono" : "oa-lp-dl-detail")
+                      .children(row.detail),
                     h.a
                       .attrs({
-                        href: "/login",
-                        "data-native-nav": "true",
-                        "data-testid": "home-signin-link"
+                        href: row.href,
+                        "data-native-nav": row.external ? undefined : "true",
+                        target: row.external ? "_blank" : undefined,
+                        rel: row.external ? "noopener noreferrer" : undefined,
+                        "aria-label": row.ariaLabel,
+                        "data-testid": row.testId
                       })
-                      .class("oa-launch-signin-link")
-                      .children("Sign in")
+                      .class(row.primary ? "oa-lp-dl-action is-primary" : "oa-lp-dl-action")
+                      .children(rowActionGlyph(h, row.kind))
                   )
                 )
               ),
-            h.p.class("oa-launch-summary").children(
-              "Isolated Linux cloud sandboxes, multi-repo coordination, connected workstation delegation, and an MCP control plane in one workspace."
+
+            // Quiet secondary strip below download box
+            h.div.class("oa-lp-hero-links").children(
+              h.a
+                .attrs({ href: "/chat", "data-native-nav": "true", "data-testid": "home-launch-web-link" })
+                .class("oa-lp-subtle-link")
+                .children("Launch in browser →"),
+              h.span.attrs({ "aria-hidden": "true" }).class("oa-lp-dot").children("·"),
+              h.a
+                .attrs({ href: "/download", "data-native-nav": "true", "data-testid": "home-all-downloads-link" })
+                .class("oa-lp-subtle-link")
+                .children("All platforms & SHA-256 checksums →")
             )
           ),
-          h.footer.class("oa-launch-bottombar").children(
-            h.span.class("oa-launch-copy").children("© 2026 OpenAgents, Inc."),
-            h.nav
-              .attrs({ "aria-label": "OpenAgents links" })
-              .class("oa-launch-links")
-              .children(
-                h.a.attrs({ href: "/docs", "data-native-nav": "true" }).class("oa-launch-link").children("Docs"),
-                h.a.attrs({ href: "/docs/mcp", "data-native-nav": "true" }).class("oa-launch-link").children("MCP"),
-                h.a.attrs({ href: "/docs/api", "data-native-nav": "true" }).class("oa-launch-link").children("API"),
-                h.a.attrs({ href: "/pricing", "data-native-nav": "true" }).class("oa-launch-link").children("Pricing"),
-                h.a.attrs({ href: "/about", "data-native-nav": "true" }).class("oa-launch-link").children("About"),
-                h.a.attrs({ href: "/contact", "data-native-nav": "true" }).class("oa-launch-link").children("Contact"),
-                h.a.attrs({ href: "/privacy", "data-native-nav": "true" }).class("oa-launch-link").children("Privacy"),
-                h.a.attrs({ href: "/terms", "data-native-nav": "true" }).class("oa-launch-link").children("Terms"),
-                h.a.attrs({ href: "/llms.txt", "data-native-nav": "true" }).class("oa-launch-link").children("llms.txt"),
-                h.a
-                  .attrs({ href: "https://github.com/OpenAgentsInc/openagents.com", rel: "noopener noreferrer" })
-                  .class("oa-launch-link")
-                  .children("GitHub")
-              )
+
+          // 5 Numbered Feature Sections (yoji.sh 3-column editorial rhythm)
+          h.div.attrs({ "data-testid": "home-feature-sections" }).class("oa-lp-features").children(
+            ...FEATURE_SECTIONS.map((sec) =>
+              h.section
+                .attrs({ "data-testid": `home-feature-${sec.index}` })
+                .class("oa-lp-feature")
+                .children(
+                  h.div.class("oa-lp-feature-head").children(
+                    h.div.class("oa-lp-feature-kicker").children(
+                      OpenAgentsMark(h, 13),
+                      h.span(sec.index)
+                    ),
+                    h.h2.class("oa-lp-feature-title").children(sec.title)
+                  ),
+                  h.p.class("oa-lp-feature-copy").children(sec.copy),
+                  h.div.class("oa-lp-feature-media").children(
+                    h.img.attrs({
+                      src: sec.imageSrc,
+                      alt: sec.imageAlt,
+                      width: "1200",
+                      height: "1280",
+                      loading: sec.index === "01" ? "eager" : "lazy",
+                      decoding: "async"
+                    })
+                  )
+                )
+            )
+          ),
+
+          // Closing Trust & Download Section
+          h.section.attrs({ "aria-label": "Get OpenAgents" }).class("oa-lp-closing").children(
+            h.h2.class("oa-lp-closing-title").children("Built in the open."),
+            h.p.class("oa-lp-closing-subtitle").children(
+              "Apache-2.0 workspace UI, native apps for every platform, and $50 in starter credits when you connect GitHub."
+            ),
+            h.div.class("oa-lp-closing-actions").children(
+              h.a
+                .attrs({
+                  href: active.closingCtaHref,
+                  "data-native-nav": active.closingCtaExternal ? undefined : "true",
+                  target: active.closingCtaExternal ? "_blank" : undefined,
+                  rel: active.closingCtaExternal ? "noopener noreferrer" : undefined,
+                  "data-testid": "home-closing-download"
+                })
+                .class("oa-lp-cta-primary")
+                .children(DownloadGlyph(h, 15), h.span(active.closingCtaLabel)),
+              h.a
+                .attrs({
+                  href: "/chat",
+                  "data-native-nav": "true",
+                  "data-testid": "home-closing-web"
+                })
+                .class("oa-lp-cta-secondary")
+                .children("Open Web App"),
+              h.a
+                .attrs({
+                  href: "https://github.com/OpenAgentsInc/openagents",
+                  target: "_blank",
+                  rel: "noopener noreferrer",
+                  "data-testid": "home-closing-github"
+                })
+                .class("oa-lp-cta-secondary")
+                .children(GitHubGlyph(h, 15), h.span("View on GitHub"))
+            ),
+            h.div.attrs({ "aria-hidden": "true" }).class("oa-lp-closing-glow").children(
+              OpenAgentsMark(h, 240)
+            )
+          )
+        ),
+
+        // Quiet 1-line Footer
+        h.footer.class("oa-lp-footer").children(
+          h.div.class("oa-lp-footer-brand").children(
+            OpenAgentsMark(h, 16),
+            h.span("OpenAgents")
+          ),
+          h.span.class("oa-lp-footer-copy").children("© 2026 OpenAgents, Inc."),
+          h.nav.attrs({ "aria-label": "Footer links" }).class("oa-lp-footer-links").children(
+            h.a.attrs({ href: "/download", "data-native-nav": "true" }).class("oa-lp-footer-link").children("Download"),
+            h.a.attrs({ href: "/docs", "data-native-nav": "true" }).class("oa-lp-footer-link").children("Docs"),
+            h.a.attrs({ href: "/docs/mcp", "data-native-nav": "true" }).class("oa-lp-footer-link").children("MCP"),
+            h.a.attrs({ href: "/docs/api", "data-native-nav": "true" }).class("oa-lp-footer-link").children("API"),
+            h.a.attrs({ href: "/pricing", "data-native-nav": "true" }).class("oa-lp-footer-link").children("Pricing"),
+            h.a.attrs({ href: "/privacy", "data-native-nav": "true" }).class("oa-lp-footer-link").children("Privacy"),
+            h.a.attrs({ href: "/terms", "data-native-nav": "true" }).class("oa-lp-footer-link").children("Terms"),
+            h.a
+              .attrs({
+                href: "https://github.com/OpenAgentsInc/openagents",
+                target: "_blank",
+                rel: "noopener noreferrer"
+              })
+              .class("oa-lp-footer-link")
+              .children("GitHub")
           )
         )
       )

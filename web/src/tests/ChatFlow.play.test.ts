@@ -258,7 +258,7 @@ describe("ChatFlow Play & SSR", () => {
       assert.include(result.adopted, "/App/Composer[composer-demo]")
     }))
 
-  it.effect("renders v1.0.0 Launch Homepage on / via SSR and hydrates cleanly", () =>
+  it.effect("renders product-first Landing Page on / via SSR with clear downloads, feature screenshots, and no forced sign-in", () =>
     Effect.gen(function*() {
       const ssrLayer = Layer.mergeAll(
         Router.memory({ routes: AppRoute, url: "/" }),
@@ -270,10 +270,16 @@ describe("ChatFlow Play & SSR", () => {
       const result = yield* ssr(App, Router.props(AppRoute)).pipe(
         Effect.provide(ssrLayer)
       )
-      assert.isTrue(result.html.includes("v1.0.0 Now Live"))
-      assert.isTrue(result.html.includes("One agent workspace for web, mobile &amp; desktop"))
-      assert.isTrue(result.html.includes("Continue with Google"))
-      assert.isTrue(result.html.includes("/login?next=%2Fchat"))
+      assert.isTrue(result.html.includes("One coding agent. Every device."))
+      assert.isTrue(result.html.includes("/download/latest/openagents-desktop-mac-arm64.dmg"))
+      assert.isTrue(result.html.includes("/landing/01-chat-tools.webp"))
+      assert.isTrue(result.html.includes("Chat &amp; Tools"))
+      assert.isTrue(result.html.includes("Every Device"))
+      assert.isTrue(result.html.includes("Local &amp; Cloud"))
+      assert.isTrue(result.html.includes("Clear Usage"))
+      assert.isTrue(result.html.includes("Open Source"))
+      // No forced OAuth sign-in wall on /
+      assert.isFalse(result.html.includes("Continue with Google"))
       assert.include(result.adopted, "/App")
       assert.include(result.adopted, "/App/HomePage[countdown-home]")
     }))
