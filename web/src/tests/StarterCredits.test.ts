@@ -1,6 +1,6 @@
 import { TestConfect as TestConfect_ } from "@confect/test"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Redacted } from "effect"
 import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http"
 import convexSchema from "../../confect/_generated/convexSchema"
 import refs from "../../confect/_generated/refs"
@@ -29,7 +29,7 @@ import { makeInferenceRoutes } from "../server/routes/inferenceRoutes.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
-import { WorkOSService } from "../server/WorkOSContract.ts"
+import { WorkOSService, type WorkOSServiceApi } from "../server/WorkOSContract.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
 
 const TEST_SECRET = "test-starter-credits-secret-0123456789abcdef"
@@ -1162,4 +1162,225 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
         expect(fiftyFirst.status.starterCapReached).toBe(true)
       }).pipe(Effect.provide(makeConfectTestLayer()))
   )
+
+  it("routes native POST /api/auth/github/connect through WorkOS Pipes PKCE when WorkOS is enabled (never direct github.com csrf_check_failed)", async () => {
+    const now = Date.now()
+    let pipesConnected = false
+    const authCalls: Array<{
+      readonly userId: string
+      readonly returnTo: string
+      readonly codeChallenge?: string | undefined
+      readonly codeChallengeMethod?: "S256" | undefined
+    }> = []
+    const finishCalls: Array<{
+      readonly connectCode: string
+      readonly codeVerifier: string
+      readonly state?: string | undefined
+      readonly userId?: string | undefined
+    }> = []
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      if (url === "https://api.github.com/user") {
+        return new Response(
+          JSON.stringify({
+            id: 888901,
+            login: "ios_beta_tester",
+            name: "iOS Beta Tester",
+            email: "ios@openagents.test",
+            created_at: new Date(now - 365 * 86_400_000).toISOString()
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      return new Response("not found", { status: 404 })
+    }
+
+    const authSvc = Auth.make({
+      mode: "required",
+      sessionSecret: TEST_SECRET,
+      apiTokens: new Map(),
+      defaultDevAccount: "acct_dev"
+    })
+    // Both WorkOS AND ghStore.oauthConfigured are enabled — identical to production Vercel!
+    const ghStore = GitHubConnectionStore.makeMemory({
+      clientId: "Ov23lirHI1DWTzZ1zT1u",
+      clientSecret: "gh_client_secret",
+      encryptionKey: TEST_SECRET,
+      fetchImpl: mockFetch
+    })
+    const creditLedger = CreditLedgerService.makeMemory({ enforceBalance: true })
+    const workosStub: WorkOSServiceApi = {
+      enabled: true,
+      clientId: "client_test_prod",
+      actionSecretConfigured: false,
+      webhookSecretConfigured: false,
+      getAuthKitUrl: () => Effect.succeed("https://auth.workos.test/authorize"),
+      authenticateWithCode: () => Effect.die("unused"),
+      startMagicAuth: () => Effect.die("unused"),
+      verifyMagicAuth: () => Effect.die("unused"),
+      handleAction: () => Effect.die("unused"),
+      verifyWebhook: () => Effect.die("unused"),
+      getGitHubAuthorizeUrl: (opts) => {
+        authCalls.push({
+          userId: opts.userId,
+          returnTo: opts.returnTo,
+          codeChallenge: opts.codeChallenge,
+          codeChallengeMethod: opts.codeChallengeMethod
+        })
+        return Effect.succeed("https://api.workos.com/data-integrations/github/authorize-redirect?token=wos_pipes_tok")
+      },
+      finishGitHubConnection: (opts) => {
+        finishCalls.push(opts)
+        pipesConnected = true
+        return Effect.void
+      },
+      getGitHubStatus: () =>
+        Effect.succeed({
+          connected: pipesConnected,
+          needsReauth: false,
+          scopes: pipesConnected ? ["read:user", "user:email"] : [],
+          missingScopes: [],
+          login: pipesConnected ? "ios_beta_tester" : null,
+          accountIdentifier: pipesConnected ? "ios_beta_tester" : null
+        }),
+      getGitHubCredentials: () =>
+        Effect.succeed(
+          pipesConnected
+            ? {
+                token: Redacted.make("gho_pipes_live_token"),
+                login: "ios_beta_tester",
+                name: "iOS Beta Tester",
+                email: "ios@openagents.test",
+                scopes: ["read:user", "user:email"],
+                missingScopes: []
+              }
+            : null
+        ),
+      disconnectGitHub: () => {
+        pipesConnected = false
+        return Effect.void
+      },
+      saveGitHubConnection: () => Effect.void
+    }
+
+    const baseLayer = Layer.mergeAll(
+      Layer.succeed(Auth, authSvc),
+      SessionEventStore.layerMemory,
+      Layer.succeed(GitHubConnectionStore, ghStore),
+      Layer.succeed(CreditLedgerService, creditLedger),
+      Layer.succeed(WorkOSService, workosStub),
+      Layer.succeed(
+        WorkerBackend,
+        WorkerBackend.makeRemote({
+          baseUrl: "https://sandbox.test",
+          token: "tok",
+          fetchImpl: mockFetch
+        })
+      ),
+      WorkspaceService.layerFromEnv
+    )
+    const fullLayer = SessionHub.layer.pipe(Layer.provideMerge(baseLayer))
+    const routes = Layer.mergeAll(ApiRoutes, HttpServer.layerServices).pipe(Layer.provide(fullLayer))
+    const { dispose, handler } = HttpRouter.toWebHandler(routes, { disableLogger: true })
+    try {
+      const nativeBearer = signNativeAccessToken(
+        {
+          accountId: "wos_ios_user",
+          kind: "person",
+          label: "iOS User",
+          workosUserId: "user_01IOS_TESTER",
+          email: "ios@openagents.test"
+        },
+        TEST_SECRET
+      )
+
+      // 1. Native app calls POST /api/auth/github/connect with Bearer token.
+      // Must return first-party /api/auth/github/native-start?token=... (NEVER direct github.com/login/oauth/authorize).
+      const connectRes = await handler(
+        new Request("https://openagents.com/api/auth/github/connect", {
+          method: "POST",
+          headers: {
+            host: "openagents.com",
+            "x-forwarded-proto": "https",
+            authorization: `Bearer ${nativeBearer}`,
+            "content-type": "application/json"
+          },
+          body: JSON.stringify({
+            returnTo: "/claim?auto_claim=1",
+            nativeRedirectUri: "openagents://github/callback"
+          })
+        })
+      )
+      expect(connectRes.status).toBe(200)
+      const connectJson = (await connectRes.json()) as {
+        readonly ok: boolean
+        readonly authorizeUrl: string
+      }
+      expect(connectJson.ok).toBe(true)
+      expect(connectJson.authorizeUrl).toMatch(
+        /^https:\/\/openagents\.com\/api\/auth\/github\/native-start\?token=/
+      )
+      expect(connectJson.authorizeUrl).not.toContain("github.com/login/oauth/authorize")
+
+      // 2. iOS Safari opens authorizeUrl (NO oa_session cookie!).
+      // Must start WorkOS Pipes PKCE with HTTPS callback (NEVER openagents://) and set oa_gh_pkce cookie.
+      const startRes = await handler(
+        new Request(connectJson.authorizeUrl, {
+          method: "GET",
+          headers: {
+            host: "openagents.com",
+            "x-forwarded-proto": "https"
+          }
+        })
+      )
+      expect(startRes.status).toBe(302)
+      expect(startRes.headers.get("location")).toBe(
+        "https://api.workos.com/data-integrations/github/authorize-redirect?token=wos_pipes_tok"
+      )
+      expect(authCalls).toHaveLength(1)
+      expect(authCalls[0]?.userId).toBe("user_01IOS_TESTER")
+      expect(authCalls[0]?.returnTo).toBe("https://openagents.com/api/auth/workos/callback")
+      expect(authCalls[0]?.codeChallengeMethod).toBe("S256")
+      expect((authCalls[0]?.codeChallenge ?? "").length).toBeGreaterThan(20)
+
+      const setCookie = startRes.headers.get("set-cookie") ?? ""
+      const pkceMatch = setCookie.match(/oa_gh_pkce=([^;]+)/)
+      expect(pkceMatch).not.toBeNull()
+      const pkceCookieHeader = `oa_gh_pkce=${pkceMatch![1]}`
+
+      // 3. WorkOS Pipes redirects Safari back to /api/auth/workos/callback?connect_code=...&state=...
+      // Still NO oa_session cookie in Safari — only oa_gh_pkce!
+      const callbackRes = await handler(
+        new Request(
+          "https://openagents.com/api/auth/workos/callback?connect_code=cc_ios_123&state=wos_st_456",
+          {
+            method: "GET",
+            headers: {
+              host: "openagents.com",
+              "x-forwarded-proto": "https",
+              cookie: pkceCookieHeader
+            }
+          }
+        )
+      )
+      expect(callbackRes.status).toBe(200)
+      const html = await callbackRes.text()
+      expect(finishCalls).toHaveLength(1)
+      expect(finishCalls[0]?.connectCode).toBe("cc_ios_123")
+      expect(finishCalls[0]?.state).toBe("wos_st_456")
+      expect(finishCalls[0]?.userId).toBe("user_01IOS_TESTER")
+      expect(finishCalls[0]?.codeVerifier.length).toBeGreaterThan(20)
+      expect(html).toContain("openagents://github/callback?connected=1&amp;claimed=1&amp;login=ios_beta_tester")
+
+      // 4. Starter $100 credits were auto-claimed for the native account!
+      const creditSummary = await Effect.runPromise(
+        creditLedger.getAccountSummary("wos_ios_user")
+      )
+      expect(creditSummary.starterClaimed).toBe(true)
+      expect(creditSummary.balanceUsdMicros).toBe(STARTER_CREDIT_MICROS)
+    } finally {
+      await dispose()
+    }
+  })
 })

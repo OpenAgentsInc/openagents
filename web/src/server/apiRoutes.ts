@@ -1000,6 +1000,107 @@ const CoreApiRoutes = HttpRouter.addAll(
       return null
     }
 
+    const escapeHtmlAttr = (value: string): string =>
+      value
+        .replace(/&/g, "&amp;")
+        .replace(/"/g, "&quot;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+
+    const nativeGitHubDoneResponse = (
+      nativeTarget: string,
+      opts: {
+        readonly connected: boolean
+        readonly claimed?: boolean
+        readonly login?: string | null
+        readonly error?: string | null
+        readonly cookies?: ReadonlyArray<CookieSpec>
+      }
+    ) => {
+      const cbUrl = new URL(nativeTarget)
+      if (opts.connected) {
+        cbUrl.searchParams.set("connected", "1")
+        if (opts.claimed) cbUrl.searchParams.set("claimed", "1")
+        if (opts.login) cbUrl.searchParams.set("login", opts.login)
+      } else {
+        cbUrl.searchParams.set("connected", "0")
+        cbUrl.searchParams.set("error", opts.error || "github_link_failed")
+      }
+      const deepLink = cbUrl.toString()
+      const escapedLink = escapeHtmlAttr(deepLink)
+      const heading = opts.connected
+        ? opts.claimed
+          ? "GitHub connected &amp; credits claimed"
+          : "GitHub connected"
+        : "Could not connect GitHub"
+      const subcopy = opts.connected
+        ? "Returning to OpenAgents. Tap below if the app does not open automatically."
+        : "Return to OpenAgents and try connecting GitHub again."
+      const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="0;url=${escapedLink}">
+<title>OpenAgents</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;background:#000;color:#ededed;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",system-ui,sans-serif}
+main{width:100%;max-width:380px;border:1px solid #262626;background:#0a0a0a;padding:28px 24px;text-align:center}
+h1{margin:0 0 10px;font-size:18px;font-weight:600;letter-spacing:-0.01em}
+p{margin:0 0 22px;font-size:14px;line-height:1.5;color:#a1a1aa}
+a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;text-decoration:none;font-size:14px;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>${heading}</h1>
+<p>${subcopy}</p>
+<a href="${escapedLink}">Open OpenAgents</a>
+</main>
+<script>try{window.location.replace(${JSON.stringify(deepLink).replace(/</g, "\\u003c")})}catch(_){}</script>
+</body>
+</html>`
+      const base = HttpServerResponse.text(html, {
+        status: 200,
+        contentType: "text/html; charset=utf-8",
+        headers: {
+          "cache-control": "no-store",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff"
+        }
+      })
+      return opts.cookies && opts.cookies.length > 0 ? applyCookies(base, opts.cookies) : base
+    }
+
+    const autoClaimStarterForNative = (principal: {
+      readonly accountId: string
+      readonly workosUserId?: string | undefined
+      readonly organizationId?: string | undefined
+      readonly label?: string | undefined
+      readonly email?: string | undefined
+    }) =>
+      Effect.gen(function*() {
+        const identity = yield* resolveVerifiedGitHubIdentity(principal).pipe(
+          Effect.catch(() => Effect.succeed(null))
+        )
+        if (!identity || !identity.id || identity.createdAtMs === null || identity.createdAtMs <= 0) {
+          return { claimed: false, login: identity?.login ?? null }
+        }
+        const claimRes = yield* creditLedger
+          .claimGitHubStarter({
+            accountId: principal.accountId,
+            githubUserId: identity.id,
+            githubLogin: identity.login,
+            githubCreatedAtMs: identity.createdAtMs
+          })
+          .pipe(Effect.catch(() => Effect.succeed({ ok: false, alreadyClaimedBySelf: false })))
+        return {
+          claimed: Boolean(claimRes.ok),
+          login: identity.login || null
+        }
+      })
+
     const handleGitHubConnectJson = (req: HttpServerRequest.HttpServerRequest) =>
       Effect.gen(function*() {
         if (!ghStore.oauthConfigured && !workos.enabled) {
@@ -1028,9 +1129,50 @@ const CoreApiRoutes = HttpRouter.addAll(
         )
         const origin = resolveRequestOrigin(req)
 
-        // For native apps (Bearer token, no browser cookie), prefer direct GitHub OAuth with
-        // an HMAC-signed state carrying the authenticated account identity so callback works
-        // cleanly without requiring an existing openagents.com browser cookie.
+        // When WorkOS Pipes is enabled (production openagents.com), always initiate GitHub OAuth
+        // through WorkOS Pipes — never send clients directly to github.com/login/oauth/authorize
+        // using the WorkOS-owned GitHub OAuth app (whose callback points to WorkOS Pipes and will
+        // fail with `Error: csrf_check_failed` when WorkOS's CSRF state cookie is absent).
+        //
+        // For native apps (iOS, Desktop, Android), return a short-lived signed browser handoff URL
+        // on our own origin (`/api/auth/github/native-start?token=...`) so the system browser sets
+        // the `oa_gh_pkce` cookie cleanly before redirecting into WorkOS Pipes PKCE, with zero
+        // WorkOS interstitial and zero `openagents://` custom-scheme rejection by WorkOS Pipes.
+        if (workos.enabled && principal.workosUserId) {
+          if (nativeRedirectUri && auth.sessionSecret.length > 0) {
+            const handoffToken = signOAuthState(
+              {
+                nonce: randomBytes(16).toString("hex"),
+                returnTo,
+                nativeRedirectUri,
+                accountId: principal.accountId,
+                workosUserId: principal.workosUserId,
+                organizationId: principal.organizationId,
+                email: principal.email,
+                label: principal.label
+              },
+              auth.sessionSecret
+            )
+            const authorizeUrl = `${origin}/api/auth/github/native-start?token=${encodeURIComponent(handoffToken)}`
+            return yield* jsonResponse({
+              ok: true,
+              authorizeUrl,
+              url: authorizeUrl
+            })
+          }
+          const authorizeUrl = yield* workos.getGitHubAuthorizeUrl({
+            userId: principal.workosUserId,
+            organizationId: principal.organizationId,
+            returnTo: `${origin}${returnTo}`
+          })
+          return yield* jsonResponse({
+            ok: true,
+            authorizeUrl,
+            url: authorizeUrl
+          })
+        }
+
+        // Self-hosted / non-WorkOS fallback: direct GitHub OAuth app pointing to /auth/github/callback.
         if (ghStore.oauthConfigured) {
           const state = signOAuthState(
             {
@@ -1046,19 +1188,6 @@ const CoreApiRoutes = HttpRouter.addAll(
             auth.sessionSecret
           )
           const authorizeUrl = yield* ghStore.buildAuthorizeUrl({ state })
-          return yield* jsonResponse({
-            ok: true,
-            authorizeUrl,
-            url: authorizeUrl
-          })
-        }
-
-        if (workos.enabled && principal.workosUserId) {
-          const authorizeUrl = yield* workos.getGitHubAuthorizeUrl({
-            userId: principal.workosUserId,
-            organizationId: principal.organizationId,
-            returnTo: nativeRedirectUri ?? `${origin}${returnTo}`
-          })
           return yield* jsonResponse({
             ok: true,
             authorizeUrl,
@@ -1385,9 +1514,17 @@ const CoreApiRoutes = HttpRouter.addAll(
             const loginHint = (url.searchParams.get("login_hint") ?? "").trim() || undefined
             const origin = resolveRequestOrigin(req)
             const secure = origin.startsWith("https://")
-            const redirectUri =
-              (process.env["WORKOS_REDIRECT_URI"] ?? "").trim() ||
-              `${origin}/api/auth/workos/callback`
+            const configuredRedirectUri = (process.env["WORKOS_REDIRECT_URI"] ?? "").trim()
+            let redirectUri = `${origin}/api/auth/workos/callback`
+            if (configuredRedirectUri) {
+              try {
+                if (new URL(configuredRedirectUri).origin === origin) {
+                  redirectUri = configuredRedirectUri
+                }
+              } catch {
+                // ignore malformed WORKOS_REDIRECT_URI and keep same-origin callback
+              }
+            }
             const nonce = randomBytes(16).toString("hex")
             const state = signOAuthState({ nonce, returnTo }, auth.sessionSecret)
             const authorizeUrl = yield* workos.getAuthKitUrl({
@@ -1671,9 +1808,17 @@ const CoreApiRoutes = HttpRouter.addAll(
                 : undefined
             const origin = resolveRequestOrigin(req)
             const secure = origin.startsWith("https://")
-            const redirectUri =
-              (process.env["WORKOS_REDIRECT_URI"] ?? "").trim() ||
-              `${origin}/api/auth/workos/callback`
+            const configuredRedirectUri = (process.env["WORKOS_REDIRECT_URI"] ?? "").trim()
+            let redirectUri = `${origin}/api/auth/workos/callback`
+            if (configuredRedirectUri) {
+              try {
+                if (new URL(configuredRedirectUri).origin === origin) {
+                  redirectUri = configuredRedirectUri
+                }
+              } catch {
+                // ignore malformed WORKOS_REDIRECT_URI and keep same-origin callback
+              }
+            }
             const nonce = randomBytes(16).toString("hex")
             const state = signOAuthState({ nonce, returnTo }, auth.sessionSecret)
             const authorizeUrl = yield* workos.getAuthKitUrl({
@@ -1775,13 +1920,22 @@ const CoreApiRoutes = HttpRouter.addAll(
             if (connectCode.length > 0 || (pkceCookie && !url.searchParams.get("code"))) {
               const verifiedPkce = pkceCookie ? verifyOAuthState(pkceCookie, auth.sessionSecret) : null
               const targetNext = sanitizeReturnTo(verifiedPkce?.returnTo, "/chat")
+              const nativeTarget = isAllowedNativeGitHubCallback(verifiedPkce?.nativeRedirectUri)
               if (errMsg || !connectCode || !verifiedPkce) {
                 yield* Effect.logWarning(
                   `workos.pipes_callback failed err=${errMsg ?? "missing_code_or_pkce"}`
                 )
+                if (nativeTarget) {
+                  return nativeGitHubDoneResponse(nativeTarget, {
+                    connected: false,
+                    error: "github_link_failed",
+                    cookies: [clearGhPkce]
+                  })
+                }
                 return redirectResponse(targetNext, [clearGhPkce])
               }
               const principal = yield* authenticate(req).pipe(Effect.orElseSucceed(() => null))
+              const resolvedWorkosUserId = verifiedPkce.workosUserId ?? principal?.workosUserId
               const pipesState = (url.searchParams.get("state") ?? "").trim() || undefined
               if (workos.finishGitHubConnection) {
                 const finished = yield* workos
@@ -1789,7 +1943,7 @@ const CoreApiRoutes = HttpRouter.addAll(
                     connectCode,
                     codeVerifier: verifiedPkce.nonce,
                     state: pipesState,
-                    userId: principal?.workosUserId
+                    userId: resolvedWorkosUserId
                   })
                   .pipe(
                     Effect.as(true),
@@ -1801,10 +1955,44 @@ const CoreApiRoutes = HttpRouter.addAll(
                     Effect.catch(() => Effect.succeed(false))
                   )
                 if (!finished) {
+                  if (nativeTarget) {
+                    return nativeGitHubDoneResponse(nativeTarget, {
+                      connected: false,
+                      error: "github_link_failed",
+                      cookies: [clearGhPkce]
+                    })
+                  }
                   return redirectResponse("/login?error=github_link_failed", [clearGhPkce])
                 }
               }
-              yield* Effect.logInfo(`workos.pipes_callback ok next=${targetNext}`)
+              yield* Effect.logInfo(
+                `workos.pipes_callback ok next=${targetNext} native=${Boolean(nativeTarget)}`
+              )
+              if (nativeTarget) {
+                let claimed = false
+                let login: string | null = null
+                if (
+                  targetNext.includes("auto_claim=1") &&
+                  verifiedPkce.accountId &&
+                  resolvedWorkosUserId
+                ) {
+                  const res = yield* autoClaimStarterForNative({
+                    accountId: verifiedPkce.accountId,
+                    workosUserId: resolvedWorkosUserId,
+                    organizationId: verifiedPkce.organizationId ?? principal?.organizationId,
+                    label: verifiedPkce.label ?? principal?.label,
+                    email: verifiedPkce.email ?? principal?.email
+                  })
+                  claimed = res.claimed
+                  login = res.login
+                }
+                return nativeGitHubDoneResponse(nativeTarget, {
+                  connected: true,
+                  claimed,
+                  login,
+                  cookies: [clearGhPkce]
+                })
+              }
               return redirectResponse(targetNext, [clearGhPkce])
             }
 
@@ -1979,6 +2167,128 @@ const CoreApiRoutes = HttpRouter.addAll(
 
       HttpRouter.route("POST", "/api/auth/github/connect", handleGitHubConnectJson),
       HttpRouter.route("POST", "/api/integrations/github/connect", handleGitHubConnectJson),
+      HttpRouter.route(
+        "GET",
+        "/api/auth/github/native-start",
+        (req) =>
+          Effect.gen(function*() {
+            const url = new URL(req.url, "http://localhost")
+            const rawToken = (url.searchParams.get("token") ?? "").trim()
+            const verified =
+              rawToken.length > 0 && auth.sessionSecret.length > 0
+                ? verifyOAuthState(rawToken, auth.sessionSecret)
+                : null
+            const nativeTarget = isAllowedNativeGitHubCallback(verified?.nativeRedirectUri)
+            if (!verified || !verified.workosUserId || !nativeTarget || !workos.enabled) {
+              if (nativeTarget) {
+                return nativeGitHubDoneResponse(nativeTarget, {
+                  connected: false,
+                  error: "github_handoff_expired"
+                })
+              }
+              return redirectResponse("/login?error=github_link_failed")
+            }
+            const origin = resolveRequestOrigin(req)
+            const secure = origin.startsWith("https://")
+            const returnTo = sanitizeReturnTo(verified.returnTo, "/claim?auto_claim=1")
+            const configuredRedirectUri = (process.env["WORKOS_REDIRECT_URI"] ?? "").trim()
+            let redirectUri = `${origin}/api/auth/workos/callback`
+            if (configuredRedirectUri) {
+              try {
+                if (new URL(configuredRedirectUri).origin === origin) {
+                  redirectUri = configuredRedirectUri
+                }
+              } catch {
+                // ignore malformed WORKOS_REDIRECT_URI and keep same-origin callback
+              }
+            }
+            const verifier = randomBytes(32).toString("base64url")
+            const challenge = createHash("sha256").update(verifier).digest("base64url")
+            const pkceAuthorizeUrl = yield* workos
+              .getGitHubAuthorizeUrl({
+                userId: verified.workosUserId,
+                organizationId: verified.organizationId,
+                returnTo: redirectUri,
+                codeChallenge: challenge,
+                codeChallengeMethod: "S256"
+              })
+              .pipe(Effect.catch(() => Effect.succeed(null)))
+            if (pkceAuthorizeUrl !== null) {
+              const pkceToken = signOAuthState(
+                {
+                  nonce: verifier,
+                  returnTo,
+                  nativeRedirectUri: nativeTarget,
+                  accountId: verified.accountId,
+                  workosUserId: verified.workosUserId,
+                  organizationId: verified.organizationId,
+                  email: verified.email,
+                  label: verified.label
+                },
+                auth.sessionSecret
+              )
+              return redirectResponse(pkceAuthorizeUrl, [ghPkceCookieSpec(pkceToken, secure)])
+            }
+            // Fallback for non-registered preview/localhost origins where PKCE returnTo is rejected:
+            // use non-PKCE WorkOS Pipes returning to our HTTPS native-complete trampoline.
+            const completeToken = signOAuthState(
+              {
+                nonce: randomBytes(16).toString("hex"),
+                returnTo,
+                nativeRedirectUri: nativeTarget,
+                accountId: verified.accountId,
+                workosUserId: verified.workosUserId,
+                organizationId: verified.organizationId,
+                email: verified.email,
+                label: verified.label
+              },
+              auth.sessionSecret
+            )
+            const fallbackReturnTo = `${origin}/api/auth/github/native-complete?token=${encodeURIComponent(completeToken)}`
+            const authorizeUrl = yield* workos.getGitHubAuthorizeUrl({
+              userId: verified.workosUserId,
+              organizationId: verified.organizationId,
+              returnTo: fallbackReturnTo
+            })
+            return redirectResponse(authorizeUrl)
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+      HttpRouter.route(
+        "GET",
+        "/api/auth/github/native-complete",
+        (req) =>
+          Effect.gen(function*() {
+            const url = new URL(req.url, "http://localhost")
+            const rawToken = (url.searchParams.get("token") ?? "").trim()
+            const verified =
+              rawToken.length > 0 && auth.sessionSecret.length > 0
+                ? verifyOAuthState(rawToken, auth.sessionSecret)
+                : null
+            const nativeTarget = isAllowedNativeGitHubCallback(verified?.nativeRedirectUri)
+            if (!verified || !nativeTarget) {
+              return redirectResponse("/login?error=github_link_failed")
+            }
+            const returnTo = sanitizeReturnTo(verified.returnTo, "/claim?auto_claim=1")
+            let claimed = false
+            let login: string | null = null
+            if (returnTo.includes("auto_claim=1") && verified.accountId && verified.workosUserId) {
+              const res = yield* autoClaimStarterForNative({
+                accountId: verified.accountId,
+                workosUserId: verified.workosUserId,
+                organizationId: verified.organizationId,
+                label: verified.label,
+                email: verified.email
+              })
+              claimed = res.claimed
+              login = res.login
+            }
+            return nativeGitHubDoneResponse(nativeTarget, {
+              connected: true,
+              claimed,
+              login
+            })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
       HttpRouter.route("GET", "/auth/github/callback", handleGitHubOAuthCallback),
       HttpRouter.route("GET", "/api/auth/github/callback", handleGitHubOAuthCallback),
 

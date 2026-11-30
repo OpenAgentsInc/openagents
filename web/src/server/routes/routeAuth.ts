@@ -364,6 +364,8 @@ export const API_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
   "GET /api/auth/github/connect": "authenticated",
   "POST /api/auth/github/connect": "authenticated",
   "POST /api/integrations/github/connect": "authenticated",
+  "GET /api/auth/github/native-start": "oauth_scoped",
+  "GET /api/auth/github/native-complete": "oauth_scoped",
   "GET /auth/github/callback": "oauth_scoped",
   "GET /api/auth/github/callback": "oauth_scoped",
   "POST /api/auth/github/disconnect": "authenticated",
