@@ -23,6 +23,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
     private let account: MobileAccountController
     private let cloudChat: MobileCloudChat
     private let shell: MobileShellState
+    let sessionBridge: MobileCloudSessionBridge
     private var eventSeq: Int = 0
     private var activeSseTasks: [String: Task<Void, Never>] = [:]
 
@@ -32,18 +33,31 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
     private let voice = VoiceDictationController()
     private var voiceRateMultiplier: Double = 1.0
 
-    init(account: MobileAccountController, cloudChat: MobileCloudChat, shell: MobileShellState) {
+    init(
+        account: MobileAccountController,
+        cloudChat: MobileCloudChat,
+        shell: MobileShellState,
+        sessionBridge: MobileCloudSessionBridge? = nil
+    ) {
         self.account = account
         self.cloudChat = cloudChat
         self.shell = shell
+        self.sessionBridge = sessionBridge ?? MobileCloudSessionBridge(account: account)
         super.init()
         setupVoiceBridge()
     }
 
     func attach(to webView: WKWebView) {
         self.webView = webView
-        cloudChat.onBareEvent = { [weak self] event in
+        sessionBridge.onBareEvent = { [weak self] event in
             self?.pushBareEvent(event)
+        }
+    }
+
+    func syncBareAuthIfUnverified() {
+        guard !sessionBridge.authVerified else { return }
+        Task { @MainActor [weak self] in
+            await self?.sessionBridge.verifyOrRefreshAuth()
         }
     }
 
@@ -112,6 +126,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             task.cancel()
         }
         activeSseTasks.removeAll()
+        sessionBridge.cancelOnTeardown()
         cloudChat.cancelBareStreamOnTeardown()
         voice.stopLiveVoice()
         voice.stop()
@@ -136,6 +151,26 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
         }
         let js = "window.__oaBareAck && window.__oaBareAck(\(idList)[0], \(accepted ? "true" : "false"));"
         webView.evaluateJavaScript(js) { _, _ in }
+    }
+
+    private func sendBareRpcReply(id: String, payload: [String: Any]) {
+        guard let webView,
+              JSONSerialization.isValidJSONObject(payload),
+              let idData = try? JSONSerialization.data(withJSONObject: [id]),
+              let idList = String(data: idData, encoding: .utf8),
+              let payloadData = try? JSONSerialization.data(withJSONObject: payload),
+              let payloadStr = String(data: payloadData, encoding: .utf8) else {
+            return
+        }
+        let js = "window.__oaBareRpc && window.__oaBareRpc(\(idList)[0], \(payloadStr));"
+        webView.evaluateJavaScript(js) { _, _ in }
+    }
+
+    private static func keyWindow() -> UIWindow? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow }
     }
 
     func pushEvent(topic: String, payload: [String: Any]) {
@@ -181,17 +216,73 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
     private func handleIncomingBare(_ msg: [String: Any]) {
         guard let method = msg["method"] as? String else { return }
         switch method {
+        case "getAuth":
+            Task { @MainActor [weak self] in
+                await self?.sessionBridge.verifyOrRefreshAuth()
+            }
+        case "authMagicStart":
+            let id = (msg["id"] as? String) ?? ""
+            let email = (msg["email"] as? String) ?? ""
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let res = await self.sessionBridge.startMagicAuth(email: email)
+                self.sendBareRpcReply(id: id, payload: res)
+            }
+        case "authMagicVerify":
+            let id = (msg["id"] as? String) ?? ""
+            let email = (msg["email"] as? String) ?? ""
+            let code = (msg["code"] as? String) ?? ""
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let res = await self.sessionBridge.verifyMagicAuth(email: email, code: code)
+                self.sendBareRpcReply(id: id, payload: res)
+            }
+        case "authOAuth":
+            let id = (msg["id"] as? String) ?? ""
+            let provider = (msg["provider"] as? String) ?? "GoogleOAuth"
+            let emailHint = msg["emailHint"] as? String
+            let anchorWindow = webView?.window ?? Self.keyWindow()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let res = await self.sessionBridge.startOAuth(
+                    provider: provider,
+                    emailHint: emailHint,
+                    anchorWindow: anchorWindow
+                )
+                self.sendBareRpcReply(id: id, payload: res)
+            }
+        case "authSyncToken":
+            let id = (msg["id"] as? String) ?? ""
+            let forceRefresh = (msg["forceRefresh"] as? Bool) ?? false
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let res = await self.sessionBridge.getSyncToken(forceRefresh: forceRefresh)
+                self.sendBareRpcReply(id: id, payload: res)
+            }
+        case "authLogout":
+            let id = (msg["id"] as? String) ?? ""
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let res = await self.sessionBridge.logout()
+                self.sendBareRpcReply(id: id, payload: res)
+            }
+        case "setConversation":
+            if let conversationId = msg["conversationId"] as? String {
+                sessionBridge.setConversation(conversationId)
+            }
         case "submit":
             let id = (msg["id"] as? String) ?? ""
             let text = (msg["text"] as? String) ?? ""
-            let accepted = cloudChat.submitBarePrompt(text)
+            let accepted = sessionBridge.submitPrompt(text)
             if accepted {
                 lightHaptic.impactOccurred()
             }
             sendBareAck(id: id, accepted: accepted)
         case "interrupt":
-            mediumHaptic.impactOccurred()
-            cloudChat.interruptBareTurn()
+            if sessionBridge.authVerified {
+                mediumHaptic.impactOccurred()
+            }
+            sessionBridge.interruptTurn()
         case "getCwd", "pickCwd", "setCwd", "drag":
             break
         default:

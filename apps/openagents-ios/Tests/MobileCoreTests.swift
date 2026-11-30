@@ -1012,6 +1012,233 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertEqual(bareEvents.last?["kind"] as? String, "ended")
         XCTAssertEqual(bareEvents.last?["ending"] as? String, "interrupted")
     }
+
+    func testBareSSEFrameParserAndSessionSnapshotDiffer() throws {
+        // 1. Byte-safe SSE parser preserves frame boundaries, ignores pings, and handles split UTF-8.
+        var sse = BareSSEFrameParser()
+        let rawSSE = ": ping\r\n\r\nevent: snapshot\r\nid: 1\r\ndata: {\"ok\":true,\r\ndata: \"emoji\":\"🚀\"}\r\n\r\n"
+        var frames: [BareSSEFrame] = []
+        for byte in Data(rawSSE.utf8) {
+            if let f = sse.append(byte: byte) { frames.append(f) }
+        }
+        XCTAssertEqual(frames.count, 1)
+        XCTAssertEqual(frames[0].event, "snapshot")
+        XCTAssertEqual(frames[0].data, "{\"ok\":true,\n\"emoji\":\"🚀\"}")
+
+        // 2. Streaming thought deltas -> incremental reply deltas -> finished with zero duplication.
+        let startSnap = try XCTUnwrap(BareSessionSnapshot.parse([
+            "sessionId": "conv-1",
+            "seq": 1,
+            "status": "running",
+            "activeTurn": 1,
+            "messages": [
+                ["id": "m1", "role": "user", "turn": 1, "thinking": "", "text": "Who are you", "tools": [], "ending": NSNull(), "streaming": false],
+            ],
+        ]))
+        var differ = BareSessionSnapshotDiffer.fromTurnStartSnapshot(startSnap)
+
+        let snap1 = try XCTUnwrap(BareSessionSnapshot.parse([
+            "sessionId": "conv-1",
+            "seq": 2,
+            "status": "running",
+            "activeTurn": 1,
+            "messages": [
+                ["id": "m1", "role": "user", "turn": 1, "thinking": "", "text": "Who are you", "tools": [], "ending": NSNull(), "streaming": false],
+                [
+                    "id": "m2", "role": "assistant", "turn": 1, "thinking": "Thinking...", "text": "",
+                    "tools": [],
+                    "activity": [
+                        ["id": "a1", "kind": "thought", "text": "Thinking", "running": true],
+                    ],
+                    "ending": NSNull(), "streaming": true,
+                ],
+            ],
+        ]))
+        let ev1 = differ.apply(snap1)
+        XCTAssertEqual(ev1.count, 1)
+        XCTAssertEqual(ev1[0]["kind"] as? String, "thought")
+        XCTAssertEqual(ev1[0]["text"] as? String, "Thinking")
+
+        let snap2 = try XCTUnwrap(BareSessionSnapshot.parse([
+            "sessionId": "conv-1",
+            "seq": 3,
+            "status": "running",
+            "activeTurn": 1,
+            "messages": [
+                ["id": "m1", "role": "user", "turn": 1, "thinking": "", "text": "Who are you", "tools": [], "ending": NSNull(), "streaming": false],
+                [
+                    "id": "m2", "role": "assistant", "turn": 1, "thinking": "Thinking more.", "text": "I'm OpenAgents",
+                    "tools": [],
+                    "activity": [
+                        ["id": "a1", "kind": "thought", "text": "Thinking more.", "running": false],
+                    ],
+                    "ending": NSNull(), "streaming": true,
+                ],
+            ],
+        ]))
+        let ev2 = differ.apply(snap2)
+        XCTAssertEqual(ev2.map { $0["kind"] as? String }, ["thought", "reply"])
+        XCTAssertEqual(ev2[0]["text"] as? String, " more.")
+        XCTAssertEqual(ev2[1]["text"] as? String, "I'm OpenAgents")
+
+        // Re-applying identical snapshot emits zero duplicate events (idempotent on reconnect).
+        XCTAssertTrue(differ.apply(snap2).isEmpty)
+
+        let snap3 = try XCTUnwrap(BareSessionSnapshot.parse([
+            "sessionId": "conv-1",
+            "seq": 4,
+            "status": "ready",
+            "activeTurn": 1,
+            "messages": [
+                ["id": "m1", "role": "user", "turn": 1, "thinking": "", "text": "Who are you", "tools": [], "ending": NSNull(), "streaming": false],
+                [
+                    "id": "m2", "role": "assistant", "turn": 1, "thinking": "Thinking more.", "text": "I'm OpenAgents!",
+                    "tools": [],
+                    "activity": [
+                        ["id": "a1", "kind": "thought", "text": "Thinking more.", "running": false],
+                    ],
+                    "ending": "finished", "streaming": false,
+                ],
+            ],
+        ]))
+        let ev3 = differ.apply(snap3)
+        XCTAssertEqual(ev3.map { $0["kind"] as? String }, ["reply", "ended"])
+        XCTAssertEqual(ev3[0]["text"] as? String, "!")
+        XCTAssertEqual(ev3[1]["ending"] as? String, "finished")
+        XCTAssertTrue(differ.isFinished)
+
+        // 3. Follow-up turn #2 ignores turn #1 assistant message and diffs multi-step tools cleanly.
+        let turn2Start = try XCTUnwrap(BareSessionSnapshot.parse([
+            "sessionId": "conv-1",
+            "seq": 5,
+            "status": "running",
+            "activeTurn": 2,
+            "messages": [
+                ["id": "m1", "role": "user", "turn": 1, "thinking": "", "text": "Who are you", "tools": [], "ending": NSNull(), "streaming": false],
+                ["id": "m2", "role": "assistant", "turn": 1, "thinking": "", "text": "I'm OpenAgents!", "tools": [], "ending": "finished", "streaming": false],
+                ["id": "m3", "role": "user", "turn": 2, "thinking": "", "text": "List files", "tools": [], "ending": NSNull(), "streaming": false],
+            ],
+        ]))
+        var differ2 = BareSessionSnapshotDiffer.fromTurnStartSnapshot(turn2Start)
+        XCTAssertTrue(differ2.apply(turn2Start).isEmpty)
+
+        let turn2Running = try XCTUnwrap(BareSessionSnapshot.parse([
+            "sessionId": "conv-1",
+            "seq": 6,
+            "status": "running",
+            "activeTurn": 2,
+            "messages": [
+                ["id": "m1", "role": "user", "turn": 1, "thinking": "", "text": "Who are you", "tools": [], "ending": NSNull(), "streaming": false],
+                ["id": "m2", "role": "assistant", "turn": 1, "thinking": "", "text": "I'm OpenAgents!", "tools": [], "ending": "finished", "streaming": false],
+                ["id": "m3", "role": "user", "turn": 2, "thinking": "", "text": "List files", "tools": [], "ending": NSNull(), "streaming": false],
+                [
+                    "id": "m4", "role": "assistant", "turn": 2, "thinking": "", "text": "",
+                    "tools": [],
+                    "activity": [
+                        ["id": "s1", "kind": "said", "text": "Checking files.", "running": false],
+                        ["id": "c1", "kind": "command", "command": "ls -la", "running": true],
+                    ],
+                    "ending": NSNull(), "streaming": true,
+                ],
+            ],
+        ]))
+        let t2Ev1 = differ2.apply(turn2Running)
+        XCTAssertEqual(t2Ev1.map { $0["kind"] as? String }, ["reply", "ask"])
+        XCTAssertEqual(t2Ev1[0]["text"] as? String, "Checking files.")
+        XCTAssertEqual(t2Ev1[1]["command"] as? String, "ls -la")
+
+        let turn2Done = try XCTUnwrap(BareSessionSnapshot.parse([
+            "sessionId": "conv-1",
+            "seq": 7,
+            "status": "ready",
+            "activeTurn": 2,
+            "messages": [
+                ["id": "m1", "role": "user", "turn": 1, "thinking": "", "text": "Who are you", "tools": [], "ending": NSNull(), "streaming": false],
+                ["id": "m2", "role": "assistant", "turn": 1, "thinking": "", "text": "I'm OpenAgents!", "tools": [], "ending": "finished", "streaming": false],
+                ["id": "m3", "role": "user", "turn": 2, "thinking": "", "text": "List files", "tools": [], "ending": NSNull(), "streaming": false],
+                [
+                    "id": "m4", "role": "assistant", "turn": 2, "thinking": "", "text": "Found README.md.",
+                    "tools": [],
+                    "activity": [
+                        ["id": "s1", "kind": "said", "text": "Checking files.", "running": false],
+                        ["id": "c1", "kind": "command", "command": "ls -la", "exit": 0, "timedOut": false, "output": "README.md", "running": false],
+                        ["id": "v1", "kind": "view", "path": "README.md", "found": true, "running": false],
+                    ],
+                    "ending": "finished", "streaming": false,
+                ],
+            ],
+        ]))
+        let t2Ev2 = differ2.apply(turn2Done)
+        XCTAssertEqual(t2Ev2.map { $0["kind"] as? String }, ["command", "view", "reply", "ended"])
+        XCTAssertEqual(t2Ev2[0]["output"] as? String, "README.md")
+        XCTAssertEqual(t2Ev2[1]["path"] as? String, "README.md")
+        XCTAssertEqual(t2Ev2[2]["text"] as? String, "Found README.md.")
+        XCTAssertEqual(t2Ev2[3]["ending"] as? String, "finished")
+
+        // 4. Fallback synthesis from thinking + tools when `activity` is absent.
+        let legacySnap = try XCTUnwrap(BareSessionSnapshot.parse([
+            "sessionId": "conv-legacy",
+            "seq": 2,
+            "status": "ready",
+            "activeTurn": 1,
+            "messages": [
+                [
+                    "id": "m-legacy", "role": "assistant", "turn": 1,
+                    "thinking": "Reasoning text", "text": "Final answer",
+                    "tools": [
+                        ["id": "t1", "kind": "command", "command": "pwd", "path": "", "found": true, "exit": 0, "timedOut": false, "output": "/workspace"],
+                    ],
+                    "ending": "finished", "streaming": false,
+                ],
+            ],
+        ]))
+        var legacyDiffer = BareSessionSnapshotDiffer(targetTurn: 1, baselineAssistantCount: 0)
+        let legacyEvs = legacyDiffer.apply(legacySnap)
+        XCTAssertEqual(legacyEvs.map { $0["kind"] as? String }, ["thought", "command", "reply", "ended"])
+
+        // 5. Error turn does not duplicate lastError into reply prose.
+        let errSnap = try XCTUnwrap(BareSessionSnapshot.parse([
+            "sessionId": "conv-err",
+            "seq": 2,
+            "status": "error",
+            "activeTurn": 1,
+            "lastError": "Sandbox unavailable",
+            "messages": [
+                [
+                    "id": "m-err", "role": "assistant", "turn": 1,
+                    "thinking": "", "text": "Sandbox unavailable", "tools": [],
+                    "ending": "failed", "streaming": false,
+                ],
+            ],
+        ]))
+        var errDiffer = BareSessionSnapshotDiffer(targetTurn: 1, baselineAssistantCount: 0)
+        let errEvs = errDiffer.apply(errSnap)
+        XCTAssertEqual(errEvs.map { $0["kind"] as? String }, ["ended"])
+        XCTAssertEqual(errEvs[0]["ending"] as? String, "error")
+        XCTAssertEqual(errEvs[0]["text"] as? String, "Sandbox unavailable")
+    }
+
+    func testMobileCloudSessionBridgeBlocksUnauthedInference() {
+        let unauthedAuth = AppAuth(
+            origin: "https://openagents.com",
+            store: InMemoryTokenStore(tokens: nil),
+            device: nil
+        )
+        let acct = MobileAccountController(auth: unauthedAuth)
+        let bridge = MobileCloudSessionBridge(account: acct)
+        var events: [[String: Any]] = []
+        bridge.onBareEvent = { events.append($0) }
+
+        // Strict zero-unauthed-inference: submitPrompt MUST refuse and emit signed_out.
+        XCTAssertFalse(bridge.submitPrompt("Who are you"))
+        XCTAssertEqual(events.last?["kind"] as? String, "auth")
+        XCTAssertEqual(events.last?["state"] as? String, "signed_out")
+
+        // Safe session ID validation rejects traversal/whitespace.
+        XCTAssertTrue(MobileCloudSessionBridge.isSafeSessionId("550e8400-e29b-41d4-a716-446655440000"))
+        XCTAssertFalse(MobileCloudSessionBridge.isSafeSessionId("../etc/passwd"))
+        XCTAssertFalse(MobileCloudSessionBridge.isSafeSessionId(""))
+    }
 }
 
 private final class InMemoryTokenStore: TokenStore, @unchecked Sendable {

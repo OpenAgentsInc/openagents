@@ -1,0 +1,1441 @@
+// Firm reason: 6 (iOS WKWebView bare Cloud Session & WorkOS Auth bridge driving live openagents.com /api/v2/conversations + /api/sessions/:id/{turn,stream,stop,approve,snapshot} SSE streaming, strict zero-unauthed-inference enforcement, and Keychain WorkOS authentication).
+import AuthenticationServices
+import Foundation
+import UIKit
+
+// MARK: - Live openagents.com SessionSnapshot Wire Models
+
+struct BareSnapshotActivityItem: Equatable {
+    let id: String
+    let kind: String // "thought" | "said" | "command" | "view"
+    let text: String
+    let command: String
+    let path: String
+    let found: Bool
+    let exit: Int?
+    let timedOut: Bool
+    let output: String
+    let running: Bool
+    let interrupted: Bool
+
+    static func parse(_ obj: [String: Any], fallbackIndex: Int) -> BareSnapshotActivityItem? {
+        guard let rawKind = obj["kind"] as? String else { return nil }
+        let kind = rawKind.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard kind == "thought" || kind == "said" || kind == "command" || kind == "view" else {
+            return nil
+        }
+        let id = (obj["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "act-\(fallbackIndex)"
+        let text = (obj["text"] as? String) ?? ""
+        let command = (obj["command"] as? String) ?? ""
+        let path = (obj["path"] as? String) ?? ""
+        let found = (obj["found"] as? Bool) ?? true
+        let exit = (obj["exit"] as? NSNumber)?.intValue
+        let timedOut = (obj["timedOut"] as? Bool) ?? (obj["timed_out"] as? Bool) ?? false
+        let output = (obj["output"] as? String) ?? ""
+        let running = (obj["running"] as? Bool) ?? false
+        let interrupted = (obj["interrupted"] as? Bool) ?? false
+        return BareSnapshotActivityItem(
+            id: id,
+            kind: kind,
+            text: text,
+            command: command,
+            path: path,
+            found: found,
+            exit: exit,
+            timedOut: timedOut,
+            output: output,
+            running: running,
+            interrupted: interrupted
+        )
+    }
+}
+
+struct BareSnapshotMessage: Equatable {
+    let id: String
+    let role: String
+    let turn: Int
+    let thinking: String
+    let text: String
+    let activity: [BareSnapshotActivityItem]
+    let ending: String?
+    let streaming: Bool
+
+    static func parse(_ obj: [String: Any], fallbackIndex: Int) -> BareSnapshotMessage? {
+        guard let role = obj["role"] as? String, role == "user" || role == "assistant" else {
+            return nil
+        }
+        let id = (obj["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "msg-\(fallbackIndex)"
+        let turn = (obj["turn"] as? NSNumber)?.intValue ?? 0
+        let thinking = (obj["thinking"] as? String) ?? ""
+        let text = (obj["text"] as? String) ?? ""
+        let ending = (obj["ending"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let streaming = (obj["streaming"] as? Bool) ?? false
+
+        var activity: [BareSnapshotActivityItem] = []
+        if let rawActivity = obj["activity"] as? [[String: Any]], !rawActivity.isEmpty {
+            for (idx, row) in rawActivity.enumerated() {
+                if let parsed = BareSnapshotActivityItem.parse(row, fallbackIndex: idx + 1) {
+                    activity.append(parsed)
+                }
+            }
+        } else if role == "assistant" {
+            // Synthesize fallback timeline when a snapshot only carries thinking + tools.
+            if !thinking.isEmpty {
+                activity.append(BareSnapshotActivityItem(
+                    id: "\(id)-thought-1",
+                    kind: "thought",
+                    text: thinking,
+                    command: "",
+                    path: "",
+                    found: true,
+                    exit: nil,
+                    timedOut: false,
+                    output: "",
+                    running: streaming && text.isEmpty,
+                    interrupted: false
+                ))
+            }
+            if let rawTools = obj["tools"] as? [[String: Any]] {
+                for (idx, row) in rawTools.enumerated() {
+                    let tKind = (row["kind"] as? String) ?? "command"
+                    let tid = (row["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "\(id)-tool-\(idx + 1)"
+                    if tKind == "view" {
+                        activity.append(BareSnapshotActivityItem(
+                            id: tid,
+                            kind: "view",
+                            text: "",
+                            command: "",
+                            path: (row["path"] as? String) ?? "",
+                            found: (row["found"] as? Bool) ?? true,
+                            exit: nil,
+                            timedOut: false,
+                            output: "",
+                            running: false,
+                            interrupted: false
+                        ))
+                    } else {
+                        let exitVal = (row["exit"] as? NSNumber)?.intValue
+                        let timedOut = (row["timedOut"] as? Bool) ?? (row["timed_out"] as? Bool) ?? false
+                        activity.append(BareSnapshotActivityItem(
+                            id: tid,
+                            kind: "command",
+                            text: "",
+                            command: (row["command"] as? String) ?? "command",
+                            path: "",
+                            found: true,
+                            exit: exitVal,
+                            timedOut: timedOut,
+                            output: (row["output"] as? String) ?? "",
+                            running: exitVal == nil && !timedOut && streaming,
+                            interrupted: false
+                        ))
+                    }
+                }
+            }
+        }
+
+        return BareSnapshotMessage(
+            id: id,
+            role: role,
+            turn: turn,
+            thinking: thinking,
+            text: text,
+            activity: activity,
+            ending: ending,
+            streaming: streaming
+        )
+    }
+}
+
+struct BareSnapshotPendingPermit: Equatable {
+    let ticket: Int
+    let kind: String
+    let question: Bool
+    let title: String
+    let command: String
+    let options: [String]
+
+    static func parse(_ obj: [String: Any]) -> BareSnapshotPendingPermit? {
+        guard let ticket = (obj["ticket"] as? NSNumber)?.intValue else { return nil }
+        return BareSnapshotPendingPermit(
+            ticket: ticket,
+            kind: (obj["kind"] as? String) ?? "permit",
+            question: (obj["question"] as? Bool) ?? false,
+            title: (obj["title"] as? String) ?? "",
+            command: (obj["command"] as? String) ?? "",
+            options: (obj["options"] as? [String]) ?? []
+        )
+    }
+}
+
+struct BareSessionSnapshot: Equatable {
+    let sessionId: String
+    let seq: Int
+    let status: String
+    let activeTurn: Int
+    let messages: [BareSnapshotMessage]
+    let pendingPermit: BareSnapshotPendingPermit?
+    let lastError: String?
+
+    static func parse(_ obj: [String: Any]) -> BareSessionSnapshot? {
+        guard let sessionId = obj["sessionId"] as? String, !sessionId.isEmpty else {
+            return nil
+        }
+        let seq = (obj["seq"] as? NSNumber)?.intValue ?? 0
+        let status = (obj["status"] as? String) ?? "ready"
+        let activeTurn = (obj["activeTurn"] as? NSNumber)?.intValue ?? 0
+        let rawMessages = (obj["messages"] as? [[String: Any]]) ?? []
+        var messages: [BareSnapshotMessage] = []
+        messages.reserveCapacity(rawMessages.count)
+        for (idx, row) in rawMessages.enumerated() {
+            if let parsed = BareSnapshotMessage.parse(row, fallbackIndex: idx + 1) {
+                messages.append(parsed)
+            }
+        }
+        let pendingPermit = (obj["pendingPermit"] as? [String: Any]).flatMap { BareSnapshotPendingPermit.parse($0) }
+        let lastError = (obj["lastError"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return BareSessionSnapshot(
+            sessionId: sessionId,
+            seq: seq,
+            status: status,
+            activeTurn: activeTurn,
+            messages: messages,
+            pendingPermit: pendingPermit,
+            lastError: lastError
+        )
+    }
+
+    static func parse(data: Data) -> BareSessionSnapshot? {
+        guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return nil
+        }
+        return parse(obj)
+    }
+}
+
+// MARK: - Incremental SessionSnapshot -> BareApp Event Differ
+
+/// Translates live `SessionSnapshot` frames from `openagents.com` into idempotent,
+/// zero-duplication incremental events consumed by `BareApp.ts` (`window.__oaBareEvent`).
+struct BareSessionSnapshotDiffer {
+    let targetTurn: Int
+    let baselineAssistantCount: Int
+
+    private var matchedAssistantID: String?
+    private var thoughtEmitted: [Int: String] = [:]
+    private var saidCompleted: Set<Int> = []
+    private var commandAskEmitted: Set<Int> = []
+    private var commandSettled: Set<Int> = []
+    private var viewEmitted: Set<Int> = []
+    private var emittedReplyText: String = ""
+    private(set) var isFinished: Bool = false
+
+    init(targetTurn: Int, baselineAssistantCount: Int) {
+        self.targetTurn = max(1, targetTurn)
+        self.baselineAssistantCount = max(0, baselineAssistantCount)
+    }
+
+    static func fromTurnStartSnapshot(_ snapshot: BareSessionSnapshot) -> BareSessionSnapshotDiffer {
+        let priorAssistants = snapshot.messages.filter { $0.role == "assistant" }.count
+        return BareSessionSnapshotDiffer(
+            targetTurn: max(1, snapshot.activeTurn),
+            baselineAssistantCount: priorAssistants
+        )
+    }
+
+    mutating func apply(_ snapshot: BareSessionSnapshot) -> [[String: Any]] {
+        guard !isFinished else { return [] }
+
+        let targetMessage = resolveTargetAssistant(in: snapshot)
+        guard let msg = targetMessage else {
+            let trimmedErr = (snapshot.lastError ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if snapshot.status == "error" || snapshot.status == "exited" || (snapshot.status == "ready" && !trimmedErr.isEmpty) {
+                isFinished = true
+                return [[
+                    "kind": "ended",
+                    "ending": "error",
+                    "text": trimmedErr.isEmpty ? "OpenAgents Cloud turn failed." : trimmedErr,
+                ]]
+            }
+            return []
+        }
+
+        matchedAssistantID = msg.id
+        var events: [[String: Any]] = []
+
+        let rawEnding = (msg.ending ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let isTerminal = !msg.streaming || !rawEnding.isEmpty || snapshot.status == "error" || snapshot.status == "exited"
+        let normalizedEnding = Self.normalizeEnding(rawEnding: rawEnding, snapshotStatus: snapshot.status)
+        let isErrorEnding = normalizedEnding == "error" || normalizedEnding == "usage_limit" || normalizedEnding == "auth_required"
+        let trimmedLastError = (snapshot.lastError ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedErrorText: String = {
+            if !trimmedLastError.isEmpty { return trimmedLastError }
+            if isErrorEnding {
+                let fallback = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return fallback.isEmpty ? "OpenAgents Cloud turn failed." : fallback
+            }
+            return ""
+        }()
+
+        // 1. Diff chronological activity items append-only by index.
+        for (idx, item) in msg.activity.enumerated() {
+            switch item.kind {
+            case "thought":
+                let current = item.text
+                if let prev = thoughtEmitted[idx] {
+                    if current.count > prev.count, current.hasPrefix(prev) {
+                        let delta = String(current.dropFirst(prev.count))
+                        if !delta.isEmpty {
+                            events.append(["kind": "thought", "text": delta])
+                            thoughtEmitted[idx] = current
+                        }
+                    }
+                } else if !current.isEmpty {
+                    events.append(["kind": "thought", "text": current])
+                    thoughtEmitted[idx] = current
+                    // BareApp promotes any open replyRawText into `said` when a new thought starts.
+                    emittedReplyText = ""
+                }
+
+            case "said":
+                if !saidCompleted.contains(idx) {
+                    let saidText = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !saidText.isEmpty {
+                        let emittedTrim = emittedReplyText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if saidText == emittedTrim || emittedReplyText.hasPrefix(saidText) {
+                            // Already streamed as reply text; BareApp promotes it on the next tool/thought event.
+                        } else if !emittedReplyText.isEmpty, saidText.hasPrefix(emittedReplyText) {
+                            let suffix = String(saidText.dropFirst(emittedReplyText.count))
+                            if !suffix.isEmpty {
+                                events.append(["kind": "reply", "text": suffix])
+                            }
+                            emittedReplyText = saidText
+                        } else if !emittedTrim.isEmpty, saidText.hasPrefix(emittedTrim) {
+                            let suffix = String(saidText.dropFirst(emittedTrim.count))
+                            if !suffix.isEmpty {
+                                events.append(["kind": "reply", "text": suffix])
+                            }
+                            emittedReplyText = saidText
+                        } else {
+                            events.append(["kind": "reply", "text": saidText])
+                            emittedReplyText = saidText
+                        }
+                    }
+                    saidCompleted.insert(idx)
+                }
+
+            case "command":
+                let cmd = item.command.isEmpty ? "command" : item.command
+                if item.running && !isTerminal {
+                    if !commandAskEmitted.contains(idx) {
+                        commandAskEmitted.insert(idx)
+                        events.append([
+                            "kind": "ask",
+                            "command": cmd,
+                            "ticket": idx + 1,
+                        ])
+                        emittedReplyText = ""
+                    }
+                } else if !commandSettled.contains(idx) {
+                    commandAskEmitted.insert(idx)
+                    commandSettled.insert(idx)
+                    events.append([
+                        "kind": "command",
+                        "command": cmd,
+                        "exit": item.exit ?? 0,
+                        "timed_out": item.timedOut,
+                        "output": item.output,
+                    ])
+                    emittedReplyText = ""
+                }
+
+            case "view":
+                if (!item.running || isTerminal) && !viewEmitted.contains(idx) {
+                    viewEmitted.insert(idx)
+                    events.append([
+                        "kind": "view",
+                        "path": item.path,
+                        "found": item.found,
+                    ])
+                    emittedReplyText = ""
+                }
+
+            default:
+                break
+            }
+        }
+
+        // 2. Diff current reply text strictly by prefix delta (avoiding duplicate error echo).
+        let msgTrimmed = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isPureErrorEcho = isTerminal && isErrorEnding && emittedReplyText.isEmpty && !resolvedErrorText.isEmpty && msgTrimmed == resolvedErrorText
+        if !isPureErrorEcho, !msg.text.isEmpty {
+            if emittedReplyText.isEmpty {
+                events.append(["kind": "reply", "text": msg.text])
+                emittedReplyText = msg.text
+            } else if msg.text.count > emittedReplyText.count, msg.text.hasPrefix(emittedReplyText) {
+                let delta = String(msg.text.dropFirst(emittedReplyText.count))
+                if !delta.isEmpty {
+                    events.append(["kind": "reply", "text": delta])
+                    emittedReplyText = msg.text
+                }
+            }
+        }
+
+        // 3. Emit terminal `ended` event exactly once.
+        if isTerminal {
+            isFinished = true
+            events.append([
+                "kind": "ended",
+                "ending": normalizedEnding,
+                "text": isErrorEnding ? resolvedErrorText : "",
+            ])
+        }
+
+        return events
+    }
+
+    private func resolveTargetAssistant(in snapshot: BareSessionSnapshot) -> BareSnapshotMessage? {
+        if let matchedID = matchedAssistantID,
+           let exact = snapshot.messages.first(where: { $0.id == matchedID && $0.role == "assistant" }) {
+            return exact
+        }
+        let assistants = snapshot.messages.filter { $0.role == "assistant" }
+        if let byTurn = assistants.last(where: { $0.turn >= targetTurn }) {
+            return byTurn
+        }
+        if assistants.count > baselineAssistantCount {
+            return assistants.last
+        }
+        return nil
+    }
+
+    private static func normalizeEnding(rawEnding: String, snapshotStatus: String) -> String {
+        let lower = rawEnding.lowercased()
+        switch lower {
+        case "":
+            return (snapshotStatus == "error" || snapshotStatus == "exited") ? "error" : "finished"
+        case "finished", "completed", "end_turn", "done":
+            return "finished"
+        case "interrupted", "stopped", "cancelled", "canceled":
+            return "interrupted"
+        case "usage_limit":
+            return "usage_limit"
+        case "auth_required":
+            return "auth_required"
+        case "failed", "error":
+            return "error"
+        default:
+            return lower
+        }
+    }
+}
+
+// MARK: - Byte-Safe SSE Frame Parser
+
+struct BareSSEFrame: Equatable {
+    let event: String
+    let data: String
+}
+
+/// Parses Server-Sent Events frames across arbitrary UTF-8 byte boundaries while preserving
+/// empty-line frame delimiters (which Swift's `AsyncBytes.lines` discards).
+struct BareSSEFrameParser {
+    private var lineBuffer = Data()
+    private var currentEvent: String = ""
+    private var currentDataLines: [String] = []
+
+    mutating func append(byte: UInt8) -> BareSSEFrame? {
+        if byte == 0x0A { // '\n'
+            if lineBuffer.last == 0x0D { // strip '\r'
+                lineBuffer.removeLast()
+            }
+            let line = String(decoding: lineBuffer, as: UTF8.self)
+            lineBuffer.removeAll(keepingCapacity: true)
+            return processLine(line)
+        }
+        lineBuffer.append(byte)
+        return nil
+    }
+
+    mutating func append(data: Data) -> [BareSSEFrame] {
+        var frames: [BareSSEFrame] = []
+        for b in data {
+            if let frame = append(byte: b) {
+                frames.append(frame)
+            }
+        }
+        return frames
+    }
+
+    mutating func finish() -> BareSSEFrame? {
+        if !lineBuffer.isEmpty {
+            if lineBuffer.last == 0x0D {
+                lineBuffer.removeLast()
+            }
+            let line = String(decoding: lineBuffer, as: UTF8.self)
+            lineBuffer.removeAll(keepingCapacity: true)
+            _ = processLine(line)
+        }
+        return flushFrame()
+    }
+
+    private mutating func processLine(_ line: String) -> BareSSEFrame? {
+        if line.isEmpty {
+            return flushFrame()
+        }
+        if line.hasPrefix(":") {
+            return nil
+        }
+        if line.hasPrefix("event:") {
+            var val = String(line.dropFirst("event:".count))
+            if val.hasPrefix(" ") { val.removeFirst() }
+            currentEvent = val
+            return nil
+        }
+        if line.hasPrefix("data:") {
+            var val = String(line.dropFirst("data:".count))
+            if val.hasPrefix(" ") { val.removeFirst() }
+            currentDataLines.append(val)
+            return nil
+        }
+        return nil
+    }
+
+    private mutating func flushFrame() -> BareSSEFrame? {
+        guard !currentDataLines.isEmpty else {
+            currentEvent = ""
+            return nil
+        }
+        let frame = BareSSEFrame(
+            event: currentEvent,
+            data: currentDataLines.joined(separator: "\n")
+        )
+        currentEvent = ""
+        currentDataLines.removeAll(keepingCapacity: true)
+        return frame
+    }
+}
+
+// MARK: - ASWebAuthenticationSession Presentation Anchor
+
+@MainActor
+private final class BareIOSWebAuthAnchor: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private weak var window: UIWindow?
+
+    init(window: UIWindow?) {
+        self.window = window
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        if let window { return window }
+        let sceneWindow = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow }
+        return sceneWindow ?? ASPresentationAnchor()
+    }
+}
+
+// MARK: - MobileCloudSessionBridge
+
+@MainActor
+final class MobileCloudSessionBridge {
+    private struct CachedSyncGrant {
+        let token: String
+        let expiresAtMs: Int64
+        let accountId: String
+        let convexUrl: String
+    }
+
+    let account: MobileAccountController
+    private let urlSession: URLSession
+    private let apiOrigin: String
+
+    var onBareEvent: (([String: Any]) -> Void)?
+
+    private(set) var authVerified: Bool = false
+    private(set) var verifiedAccountId: String = ""
+    private(set) var verifiedEmail: String = ""
+    private(set) var verifiedLabel: String = ""
+    private(set) var activeConversationID: String?
+
+    private var authCheckInFlight: Bool = false
+    private var activeTurnTask: Task<Void, Never>?
+    private var turnGeneration: UInt64 = 0
+    private var approvedTickets: Set<Int> = []
+    private var pendingMagicToken: String = ""
+    private var pendingMagicEmail: String = ""
+    private var cachedSyncGrant: CachedSyncGrant?
+    private var activeOAuthSession: ASWebAuthenticationSession?
+    private var activeOAuthAnchor: BareIOSWebAuthAnchor?
+
+    private static let defaultConvexUrl = "https://convex.openagents.com"
+    private static let oauthRedirectURI = "openagents://auth/callback"
+
+    init(
+        account: MobileAccountController,
+        urlSession: URLSession = .shared,
+        apiOrigin: String = CloudAPIBase.origin
+    ) {
+        self.account = account
+        self.urlSession = urlSession
+        self.apiOrigin = apiOrigin.hasSuffix("/") ? String(apiOrigin.dropLast()) : apiOrigin
+    }
+
+    // MARK: - Auth Lifecycle & WorkOS RPCs
+
+    func verifyOrRefreshAuth() async {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "OADemoPreview"), !account.auth.loggedIn {
+            authVerified = false
+            verifiedAccountId = "acct_demo_preview"
+            verifiedEmail = "demo@openagents.com"
+            verifiedLabel = "Demo"
+            emitAuthEvent(state: "signed_in", accountId: verifiedAccountId, email: verifiedEmail, label: verifiedLabel)
+            return
+        }
+        #endif
+
+        if authCheckInFlight { return }
+        authCheckInFlight = true
+        defer { authCheckInFlight = false }
+
+        guard account.auth.loggedIn else {
+            markSignedOut(clearKeychain: false)
+            return
+        }
+
+        // Verify stored Keychain tokens live against /api/auth/account (refreshing once on expiry/401).
+        for attempt in 0..<2 {
+            let check = await fetchLiveAccountProfile()
+            switch check {
+            case .verified(let acctId, let email, let label):
+                markSignedIn(accountId: acctId, email: email, label: label)
+                return
+            case .unauthorized:
+                if attempt == 0 {
+                    do {
+                        _ = try await account.auth.refreshed()
+                        continue
+                    } catch {
+                        // Refresh failed or server revoked session -> wipe stale Keychain tokens.
+                        await clearInvalidSessionAndSignOut()
+                        return
+                    }
+                }
+                await clearInvalidSessionAndSignOut()
+                return
+            case .unreachable:
+                // Network error: stay strictly locked (zero unauthed inference), preserve Keychain tokens.
+                authVerified = false
+                emitAuthEvent(state: "signed_out", accountId: "", email: "", label: "")
+                return
+            }
+        }
+    }
+
+    func startMagicAuth(email: String) async -> [String: Any] {
+        let clean = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !clean.isEmpty else {
+            return ["ok": false, "message": "Enter a valid email address."]
+        }
+        do {
+            let pending = try await account.auth.workosMagicStart(clean)
+            pendingMagicToken = pending
+            pendingMagicEmail = clean
+            return ["ok": true]
+        } catch {
+            return ["ok": false, "message": AppAccount.words(error)]
+        }
+    }
+
+    func verifyMagicAuth(email: String, code: String) async -> [String: Any] {
+        let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let resolvedEmail = cleanEmail.isEmpty ? pendingMagicEmail : cleanEmail
+        let digits = code.filter(\.isNumber)
+        guard !resolvedEmail.isEmpty, digits.count >= 4 else {
+            return ["ok": false, "message": "Enter the 6-digit verification code from your email."]
+        }
+        guard !pendingMagicToken.isEmpty else {
+            return ["ok": false, "message": "Request a fresh verification code and try again."]
+        }
+        do {
+            let result = try await account.auth.workosMagicVerify(code: digits, pending: pendingMagicToken)
+            switch result {
+            case .loggedIn(let tokens):
+                pendingMagicToken = ""
+                pendingMagicEmail = ""
+                let profile = await resolveSignedInProfile(fallbackAccount: tokens.account, fallbackEmail: resolvedEmail)
+                markSignedIn(accountId: profile.accountId, email: profile.email, label: profile.label)
+                return [
+                    "ok": true,
+                    "accountId": profile.accountId,
+                    "email": profile.email,
+                    "label": profile.label,
+                ]
+            case .needOrg:
+                return ["ok": false, "message": "This account requires organization selection on openagents.com."]
+            case .verifyEmail:
+                return ["ok": false, "message": "Check your email to finish verification."]
+            }
+        } catch {
+            return ["ok": false, "message": AppAccount.words(error)]
+        }
+    }
+
+    func startOAuth(provider: String, emailHint: String?, anchorWindow: UIWindow?) async -> [String: Any] {
+        let cfg: AppAuth.WorkOSConfig
+        do {
+            cfg = try await account.auth.workosConfig()
+        } catch {
+            return ["ok": false, "message": AppAccount.words(error)]
+        }
+        guard cfg.enabled, !cfg.clientID.isEmpty else {
+            let label = provider == "AppleOAuth" ? "Apple" : provider == "GoogleOAuth" ? "Google" : "OAuth"
+            return ["ok": false, "message": "\(label) sign-in is temporarily unavailable. Use email to log in."]
+        }
+
+        let pkce: AppAuth.WorkOSPKCE
+        do {
+            let trimmedHint = emailHint?.trimmingCharacters(in: .whitespacesAndNewlines)
+            pkce = try AppAuth.workosPKCEStart(
+                clientID: cfg.clientID,
+                provider: provider,
+                loginHint: (trimmedHint?.isEmpty == false) ? trimmedHint : nil,
+                redirectURI: Self.oauthRedirectURI
+            )
+        } catch {
+            return ["ok": false, "message": AppAccount.words(error)]
+        }
+
+        let callbackResult: Result<URL, Error> = await withCheckedContinuation { cont in
+            let anchor = BareIOSWebAuthAnchor(window: anchorWindow)
+            self.activeOAuthAnchor = anchor
+            let session = ASWebAuthenticationSession(
+                url: pkce.authorizeURL,
+                callbackURLScheme: "openagents"
+            ) { [weak self] callbackURL, error in
+                Task { @MainActor [weak self] in
+                    self?.activeOAuthSession = nil
+                    self?.activeOAuthAnchor = nil
+                }
+                if let callbackURL {
+                    cont.resume(returning: .success(callbackURL))
+                } else {
+                    cont.resume(returning: .failure(error ?? NSError(domain: "OpenAgents", code: -1)))
+                }
+            }
+            session.presentationContextProvider = anchor
+            session.prefersEphemeralWebBrowserSession = false
+            self.activeOAuthSession = session
+            if !session.start() {
+                self.activeOAuthSession = nil
+                self.activeOAuthAnchor = nil
+                cont.resume(returning: .failure(NSError(domain: "OpenAgents", code: -2)))
+            }
+        }
+
+        let callbackURL: URL
+        switch callbackResult {
+        case .success(let u):
+            callbackURL = u
+        case .failure(let err):
+            let nsErr = err as NSError
+            if nsErr.domain == ASWebAuthenticationSessionErrorDomain &&
+                nsErr.code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
+                return ["ok": false, "cancelled": true]
+            }
+            return ["ok": false, "message": "Sign-in was cancelled or did not finish."]
+        }
+
+        let code: String
+        do {
+            code = try AppAuth.workosCallbackCode(callbackURL: callbackURL, expectedState: pkce.state)
+        } catch {
+            return ["ok": false, "message": AppAccount.words(error)]
+        }
+
+        do {
+            let result = try await account.auth.workosExchangePKCE(code: code, pkce: pkce)
+            switch result {
+            case .loggedIn(let tokens):
+                let profile = await resolveSignedInProfile(
+                    fallbackAccount: tokens.account,
+                    fallbackEmail: emailHint ?? ""
+                )
+                markSignedIn(accountId: profile.accountId, email: profile.email, label: profile.label)
+                return [
+                    "ok": true,
+                    "accountId": profile.accountId,
+                    "email": profile.email,
+                    "label": profile.label,
+                ]
+            case .needOrg:
+                return ["ok": false, "message": "This account requires organization selection on openagents.com."]
+            case .verifyEmail:
+                return ["ok": false, "message": "Check your email to finish verification."]
+            }
+        } catch {
+            return ["ok": false, "message": AppAccount.words(error)]
+        }
+    }
+
+    func getSyncToken(forceRefresh: Bool) async -> [String: Any] {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        if !forceRefresh, let cached = cachedSyncGrant, cached.expiresAtMs > nowMs + 60_000 {
+            return [
+                "ok": true,
+                "token": cached.token,
+                "expiresAtMs": cached.expiresAtMs,
+                "accountId": cached.accountId,
+                "convexUrl": cached.convexUrl,
+            ]
+        }
+
+        guard authVerified, account.auth.loggedIn else {
+            return ["ok": false, "message": "Not signed in."]
+        }
+
+        guard let url = URL(string: apiOrigin + "/api/auth/sync-token") else {
+            return ["ok": false, "message": "Invalid sync token URL."]
+        }
+
+        for attempt in 0..<2 {
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 20)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = Data("{}".utf8)
+            do {
+                let authed = try await account.auth.authorize(req)
+                let (data, resp) = try await urlSession.data(for: authed)
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if (200..<300).contains(status),
+                   let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                   let tok = obj["token"] as? String, !tok.isEmpty,
+                   let exp = (obj["expiresAtMs"] as? NSNumber)?.int64Value,
+                   let acct = obj["accountId"] as? String, !acct.isEmpty {
+                    let convexUrl = (obj["convexUrl"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? Self.defaultConvexUrl
+                    let grant = CachedSyncGrant(token: tok, expiresAtMs: exp, accountId: acct, convexUrl: convexUrl)
+                    cachedSyncGrant = grant
+                    return [
+                        "ok": true,
+                        "token": grant.token,
+                        "expiresAtMs": grant.expiresAtMs,
+                        "accountId": grant.accountId,
+                        "convexUrl": grant.convexUrl,
+                    ]
+                }
+                if attempt == 0 && (status == 401 || status == 403) {
+                    _ = try? await account.auth.refreshed()
+                    continue
+                }
+            } catch {
+                if attempt == 0 {
+                    continue
+                }
+            }
+            break
+        }
+
+        return ["ok": false, "message": "Could not mint Convex sync token."]
+    }
+
+    func logout() async -> [String: Any] {
+        cancelOnTeardown()
+        activeConversationID = nil
+        cachedSyncGrant = nil
+        pendingMagicToken = ""
+        pendingMagicEmail = ""
+        authVerified = false
+        verifiedAccountId = ""
+        verifiedEmail = ""
+        verifiedLabel = ""
+        await account.signOut()
+        emitAuthEvent(state: "signed_out", accountId: "", email: "", label: "")
+        return ["ok": true]
+    }
+
+    // MARK: - Bare Chat Turn Execution (Live openagents.com Cloud Session API)
+
+    func setConversation(_ rawId: String) {
+        let trimmed = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard activeTurnTask == nil else { return }
+        guard Self.isSafeSessionId(trimmed) else { return }
+        activeConversationID = trimmed
+    }
+
+    /// Strict zero-unauthed-inference gate: refuses prompts unless the account is live-verified.
+    func submitPrompt(_ rawPrompt: String) -> Bool {
+        let prompt = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { return false }
+
+        guard authVerified, account.auth.loggedIn else {
+            authVerified = false
+            emitAuthEvent(state: "signed_out", accountId: "", email: "", label: "")
+            return false
+        }
+
+        activeTurnTask?.cancel()
+        turnGeneration &+= 1
+        let gen = turnGeneration
+        approvedTickets.removeAll()
+
+        activeTurnTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.runCloudTurn(prompt: prompt, generation: gen)
+            if self.turnGeneration == gen {
+                self.activeTurnTask = nil
+            }
+        }
+        return true
+    }
+
+    func interruptTurn() {
+        turnGeneration &+= 1
+        activeTurnTask?.cancel()
+        activeTurnTask = nil
+        approvedTickets.removeAll()
+
+        if let convId = activeConversationID, !convId.isEmpty, authVerified, account.auth.loggedIn {
+            Task { [weak self] in
+                await self?.sendStopRequest(conversationId: convId)
+            }
+        }
+        onBareEvent?([
+            "kind": "ended",
+            "ending": "interrupted",
+            "text": "",
+        ])
+    }
+
+    func cancelOnTeardown() {
+        turnGeneration &+= 1
+        activeTurnTask?.cancel()
+        activeTurnTask = nil
+        approvedTickets.removeAll()
+        activeOAuthSession?.cancel()
+        activeOAuthSession = nil
+        activeOAuthAnchor = nil
+    }
+
+    // MARK: - Cloud Turn Pipeline
+
+    private func runCloudTurn(prompt: String, generation: UInt64) async {
+        guard !Task.isCancelled, turnGeneration == generation else { return }
+
+        // 1. Ensure a cloud conversation ID exists.
+        var convId: String
+        if let existing = activeConversationID, Self.isSafeSessionId(existing) {
+            convId = existing
+        } else {
+            switch await createCloudConversation() {
+            case .success(let newId):
+                convId = newId
+                activeConversationID = newId
+            case .unauthorized:
+                await handleAuthExpiredDuringTurn(generation: generation)
+                return
+            case .failure(let message):
+                emitTurnErrorIfCurrent(message, generation: generation)
+                return
+            }
+        }
+
+        guard !Task.isCancelled, turnGeneration == generation else { return }
+
+        // 2. Start turn via POST /api/sessions/:id/turn (recreating conversation once on stale 404).
+        let startResult = await startCloudTurn(conversationId: convId, prompt: prompt)
+        let startSnapshot: BareSessionSnapshot
+        switch startResult {
+        case .success(let snap):
+            startSnapshot = snap
+        case .notFound:
+            // Hydrated conversation ID no longer exists on server: mint a fresh conversation and retry once.
+            activeConversationID = nil
+            switch await createCloudConversation() {
+            case .success(let freshId):
+                convId = freshId
+                activeConversationID = freshId
+            case .unauthorized:
+                await handleAuthExpiredDuringTurn(generation: generation)
+                return
+            case .failure(let message):
+                emitTurnErrorIfCurrent(message, generation: generation)
+                return
+            }
+            switch await startCloudTurn(conversationId: convId, prompt: prompt) {
+            case .success(let snap):
+                startSnapshot = snap
+            case .unauthorized:
+                await handleAuthExpiredDuringTurn(generation: generation)
+                return
+            case .notFound:
+                emitTurnErrorIfCurrent("OpenAgents Cloud session could not be created.", generation: generation)
+                return
+            case .failure(let message):
+                emitTurnErrorIfCurrent(message, generation: generation)
+                return
+            }
+        case .unauthorized:
+            await handleAuthExpiredDuringTurn(generation: generation)
+            return
+        case .failure(let message):
+            emitTurnErrorIfCurrent(message, generation: generation)
+            return
+        }
+
+        guard !Task.isCancelled, turnGeneration == generation else { return }
+
+        var differ = BareSessionSnapshotDiffer.fromTurnStartSnapshot(startSnapshot)
+
+        // 3. Stream live snapshots from GET /api/sessions/:id/stream with seamless reconnects.
+        let maxAttempts = 6
+        var lastStreamError: String?
+
+        for attempt in 0..<maxAttempts {
+            guard !Task.isCancelled, turnGeneration == generation, !differ.isFinished else { return }
+
+            let outcome = await consumeSnapshotStream(
+                conversationId: convId,
+                generation: generation,
+                differ: &differ
+            )
+            if differ.isFinished || Task.isCancelled || turnGeneration != generation {
+                return
+            }
+            switch outcome {
+            case .finished:
+                return
+            case .unauthorized:
+                await handleAuthExpiredDuringTurn(generation: generation)
+                return
+            case .dropped(let reason):
+                lastStreamError = reason
+            }
+
+            // Immediately probe /snapshot on stream drop in case the turn already finished.
+            if let snap = await fetchSessionSnapshot(conversationId: convId),
+               !Task.isCancelled, turnGeneration == generation {
+                applySnapshotAndEmit(snap, conversationId: convId, differ: &differ)
+                if differ.isFinished { return }
+            }
+
+            if attempt + 1 < maxAttempts {
+                let backoffNs = UInt64(min(2_500_000_000, 500_000_000 * (attempt + 1)))
+                try? await Task.sleep(nanoseconds: backoffNs)
+            }
+        }
+
+        guard !Task.isCancelled, turnGeneration == generation, !differ.isFinished else { return }
+
+        // Final snapshot check before reporting connection drop.
+        if let finalSnap = await fetchSessionSnapshot(conversationId: convId) {
+            applySnapshotAndEmit(finalSnap, conversationId: convId, differ: &differ)
+            if differ.isFinished { return }
+        }
+
+        emitTurnErrorIfCurrent(
+            lastStreamError ?? "Connection to OpenAgents Cloud was interrupted.",
+            generation: generation
+        )
+    }
+
+    private enum CreateConversationResult {
+        case success(String)
+        case unauthorized
+        case failure(String)
+    }
+
+    private func createCloudConversation() async -> CreateConversationResult {
+        guard let url = URL(string: apiOrigin + "/api/v2/conversations") else {
+            return .failure("Invalid OpenAgents Cloud URL.")
+        }
+        let bodyDict: [String: Any] = [
+            "sourceDevice": "ios",
+            "executionTarget": "cloud",
+        ]
+        let bodyData = (try? JSONSerialization.data(withJSONObject: bodyDict)) ?? Data("{}".utf8)
+
+        for attempt in 0..<2 {
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 25)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = bodyData
+            do {
+                let authed = try await account.auth.authorize(req)
+                let (data, resp) = try await urlSession.data(for: authed)
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if (200..<300).contains(status),
+                   let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                    let convObj = obj["conversation"] as? [String: Any]
+                    let id = (convObj?["id"] as? String) ?? (obj["id"] as? String) ?? ""
+                    if Self.isSafeSessionId(id) {
+                        return .success(id)
+                    }
+                    return .failure("OpenAgents Cloud returned an invalid conversation ID.")
+                }
+                if status == 401 {
+                    if attempt == 0, (try? await account.auth.refreshed()) != nil {
+                        continue
+                    }
+                    return .unauthorized
+                }
+                return .failure(Self.extractErrorMessage(data, status: status))
+            } catch let fail as AppAuth.Failure {
+                if case .said(let words) = fail, words.lowercased().contains("log in") {
+                    return .unauthorized
+                }
+                return .failure(AppAccount.words(fail))
+            } catch {
+                return .failure("Could not reach OpenAgents Cloud. Check your connection and try again.")
+            }
+        }
+        return .unauthorized
+    }
+
+    private enum StartTurnResult {
+        case success(BareSessionSnapshot)
+        case notFound
+        case unauthorized
+        case failure(String)
+    }
+
+    private func startCloudTurn(conversationId: String, prompt: String) async -> StartTurnResult {
+        guard let url = URL(string: apiOrigin + "/api/sessions/\(conversationId)/turn") else {
+            return .failure("Invalid OpenAgents Cloud turn URL.")
+        }
+        let payload: [String: Any] = [
+            "task": prompt,
+            "executionTarget": "cloud",
+            "gated": false,
+        ]
+        guard let bodyData = try? JSONSerialization.data(withJSONObject: payload) else {
+            return .failure("Could not encode prompt.")
+        }
+        let idemKey = "ios-turn-\(UUID().uuidString.lowercased())"
+
+        for attempt in 0..<2 {
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 35)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(idemKey, forHTTPHeaderField: "Idempotency-Key")
+            req.httpBody = bodyData
+            do {
+                let authed = try await account.auth.authorize(req)
+                let (data, resp) = try await urlSession.data(for: authed)
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if (200..<300).contains(status), let snap = BareSessionSnapshot.parse(data: data) {
+                    return .success(snap)
+                }
+                if status == 404 {
+                    return .notFound
+                }
+                if status == 401 {
+                    if attempt == 0, (try? await account.auth.refreshed()) != nil {
+                        continue
+                    }
+                    return .unauthorized
+                }
+                return .failure(Self.extractErrorMessage(data, status: status))
+            } catch let fail as AppAuth.Failure {
+                if case .said(let words) = fail, words.lowercased().contains("log in") {
+                    return .unauthorized
+                }
+                return .failure(AppAccount.words(fail))
+            } catch {
+                return .failure("Could not reach OpenAgents Cloud. Check your connection and try again.")
+            }
+        }
+        return .unauthorized
+    }
+
+    private enum StreamOutcome {
+        case finished
+        case unauthorized
+        case dropped(String?)
+    }
+
+    private func consumeSnapshotStream(
+        conversationId: String,
+        generation: UInt64,
+        differ: inout BareSessionSnapshotDiffer
+    ) async -> StreamOutcome {
+        // Deliberately omit Last-Event-ID / afterSeq so reconnects across serverless instances
+        // always deliver the current full SessionSnapshot immediately (differ is idempotent).
+        guard let url = URL(string: apiOrigin + "/api/sessions/\(conversationId)/stream") else {
+            return .dropped("Invalid OpenAgents Cloud stream URL.")
+        }
+
+        for authAttempt in 0..<2 {
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 300)
+            req.httpMethod = "GET"
+            req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+            req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+            do {
+                let authed = try await account.auth.authorize(req)
+                let (bytes, resp) = try await urlSession.bytes(for: authed)
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if status == 401 {
+                    if authAttempt == 0, (try? await account.auth.refreshed()) != nil {
+                        continue
+                    }
+                    return .unauthorized
+                }
+                guard (200..<300).contains(status) else {
+                    return .dropped("OpenAgents Cloud stream error (HTTP \(status)).")
+                }
+
+                var parser = BareSSEFrameParser()
+                for try await byte in bytes {
+                    if Task.isCancelled || turnGeneration != generation {
+                        return .finished
+                    }
+                    if let frame = parser.append(byte: byte) {
+                        handleSSEFrame(frame, conversationId: conversationId, differ: &differ)
+                        if differ.isFinished {
+                            return .finished
+                        }
+                    }
+                }
+                if !Task.isCancelled, turnGeneration == generation, let trailing = parser.finish() {
+                    handleSSEFrame(trailing, conversationId: conversationId, differ: &differ)
+                    if differ.isFinished {
+                        return .finished
+                    }
+                }
+                return .dropped(nil)
+            } catch is CancellationError {
+                return .finished
+            } catch let fail as AppAuth.Failure {
+                if case .said(let words) = fail, words.lowercased().contains("log in") {
+                    return .unauthorized
+                }
+                return .dropped(AppAccount.words(fail))
+            } catch {
+                if Task.isCancelled || turnGeneration != generation {
+                    return .finished
+                }
+                return .dropped(error.localizedDescription)
+            }
+        }
+        return .unauthorized
+    }
+
+    private func handleSSEFrame(
+        _ frame: BareSSEFrame,
+        conversationId: String,
+        differ: inout BareSessionSnapshotDiffer
+    ) {
+        guard frame.event.isEmpty || frame.event == "snapshot" else { return }
+        guard !frame.data.isEmpty,
+              let snap = BareSessionSnapshot.parse(data: Data(frame.data.utf8)) else {
+            return
+        }
+        applySnapshotAndEmit(snap, conversationId: conversationId, differ: &differ)
+    }
+
+    private func applySnapshotAndEmit(
+        _ snap: BareSessionSnapshot,
+        conversationId: String,
+        differ: inout BareSessionSnapshotDiffer
+    ) {
+        if let permit = snap.pendingPermit,
+           !permit.question,
+           !approvedTickets.contains(permit.ticket) {
+            approvedTickets.insert(permit.ticket)
+            Task { [weak self] in
+                await self?.sendAutoApprove(conversationId: conversationId, ticket: permit.ticket)
+            }
+        }
+        let events = differ.apply(snap)
+        for ev in events {
+            onBareEvent?(ev)
+        }
+    }
+
+    private func fetchSessionSnapshot(conversationId: String) async -> BareSessionSnapshot? {
+        guard let url = URL(string: apiOrigin + "/api/sessions/\(conversationId)/snapshot") else {
+            return nil
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 20)
+        req.httpMethod = "GET"
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let authed = try? await account.auth.authorize(req),
+              let (data, resp) = try? await urlSession.data(for: authed),
+              let status = (resp as? HTTPURLResponse)?.statusCode,
+              (200..<300).contains(status) else {
+            return nil
+        }
+        return BareSessionSnapshot.parse(data: data)
+    }
+
+    private func sendStopRequest(conversationId: String) async {
+        guard let url = URL(string: apiOrigin + "/api/sessions/\(conversationId)/stop") else { return }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data("{\"interrupt\":true}".utf8)
+        guard let authed = try? await account.auth.authorize(req) else { return }
+        _ = try? await urlSession.data(for: authed)
+    }
+
+    private func sendAutoApprove(conversationId: String, ticket: Int) async {
+        guard let url = URL(string: apiOrigin + "/api/sessions/\(conversationId)/approve") else { return }
+        let body: [String: Any] = [
+            "answer": true,
+            "ticket": ticket,
+            "option": "allow_once",
+        ]
+        guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else { return }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = bodyData
+        guard let authed = try? await account.auth.authorize(req) else { return }
+        _ = try? await urlSession.data(for: authed)
+    }
+
+    // MARK: - Helpers
+
+    private enum AccountCheckResult {
+        case verified(accountId: String, email: String, label: String)
+        case unauthorized
+        case unreachable
+    }
+
+    private func fetchLiveAccountProfile() async -> AccountCheckResult {
+        guard let url = URL(string: apiOrigin + "/api/auth/account") else {
+            return .unreachable
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
+        req.httpMethod = "GET"
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        do {
+            let authed = try await account.auth.authorize(req)
+            let (data, resp) = try await urlSession.data(for: authed)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 401 || status == 403 {
+                return .unauthorized
+            }
+            guard (200..<300).contains(status),
+                  let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                return .unreachable
+            }
+            guard (obj["logged_in"] as? Bool) == true,
+                  let acct = obj["account"] as? String, !acct.isEmpty else {
+                return .unauthorized
+            }
+            let email = (obj["email"] as? String)
+                ?? (obj["emails"] as? [String])?.first
+                ?? ""
+            let rawLabel = (obj["label"] as? String) ?? ""
+            let label = rawLabel.isEmpty ? email : rawLabel
+            return .verified(accountId: acct, email: email, label: label)
+        } catch let fail as AppAuth.Failure {
+            switch fail {
+            case .unreachable:
+                return .unreachable
+            case .said:
+                return .unauthorized
+            }
+        } catch {
+            return .unreachable
+        }
+    }
+
+    private func resolveSignedInProfile(
+        fallbackAccount: String,
+        fallbackEmail: String
+    ) async -> (accountId: String, email: String, label: String) {
+        if case .verified(let acctId, let email, let label) = await fetchLiveAccountProfile() {
+            return (acctId, email.isEmpty ? fallbackEmail : email, label.isEmpty ? fallbackEmail : label)
+        }
+        let acctId = fallbackAccount.isEmpty ? (account.auth.tokens?.account ?? "") : fallbackAccount
+        return (acctId, fallbackEmail, fallbackEmail)
+    }
+
+    private func markSignedIn(accountId: String, email: String, label: String) {
+        authVerified = true
+        verifiedAccountId = accountId
+        verifiedEmail = email
+        verifiedLabel = label.isEmpty ? email : label
+        cachedSyncGrant = nil
+        account.isLoggedIn = true
+        if !accountId.isEmpty { account.accountID = accountId }
+        if !email.isEmpty { account.email = email }
+        emitAuthEvent(state: "signed_in", accountId: verifiedAccountId, email: verifiedEmail, label: verifiedLabel)
+    }
+
+    private func markSignedOut(clearKeychain: Bool) {
+        authVerified = false
+        verifiedAccountId = ""
+        verifiedEmail = ""
+        verifiedLabel = ""
+        activeConversationID = nil
+        cachedSyncGrant = nil
+        if clearKeychain {
+            account.isLoggedIn = false
+            account.accountID = ""
+            account.email = ""
+        }
+        emitAuthEvent(state: "signed_out", accountId: "", email: "", label: "")
+    }
+
+    private func clearInvalidSessionAndSignOut() async {
+        await account.auth.logout()
+        markSignedOut(clearKeychain: true)
+    }
+
+    private func handleAuthExpiredDuringTurn(generation: UInt64) async {
+        guard turnGeneration == generation else { return }
+        onBareEvent?([
+            "kind": "ended",
+            "ending": "auth_required",
+            "text": "Your session expired. Please log in again.",
+        ])
+        await clearInvalidSessionAndSignOut()
+    }
+
+    private func emitTurnErrorIfCurrent(_ message: String, generation: UInt64) {
+        guard !Task.isCancelled, turnGeneration == generation else { return }
+        onBareEvent?([
+            "kind": "ended",
+            "ending": "error",
+            "text": message,
+        ])
+    }
+
+    private func emitAuthEvent(state: String, accountId: String, email: String, label: String) {
+        onBareEvent?([
+            "kind": "auth",
+            "state": state,
+            "accountId": accountId,
+            "email": email,
+            "label": label,
+        ])
+    }
+
+    static func isSafeSessionId(_ id: String) -> Bool {
+        guard !id.isEmpty, id.count <= 64 else { return false }
+        return id.unicodeScalars.allSatisfy { scalar in
+            (scalar >= "a" && scalar <= "z")
+                || (scalar >= "A" && scalar <= "Z")
+                || (scalar >= "0" && scalar <= "9")
+                || scalar == "." || scalar == "_" || scalar == "-"
+        }
+    }
+
+    private static func extractErrorMessage(_ data: Data, status: Int) -> String {
+        if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            if let err = obj["error"] as? String, !err.isEmpty { return err }
+            if let msg = obj["message"] as? String, !msg.isEmpty { return msg }
+        }
+        if status == 0 {
+            return "Could not reach OpenAgents Cloud. Check your connection and try again."
+        }
+        return "OpenAgents Cloud error (HTTP \(status))."
+    }
+}

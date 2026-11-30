@@ -209,13 +209,18 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
         ])
 
         self.webView = wv
-        cloudChat.prepareFreshBareSession()
         bridge.attach(to: wv)
 
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleDeepLinkNotification(_:)),
             name: .oaMobileDeepLink,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleWillEnterForegroundNotification),
+            name: UIApplication.willEnterForegroundNotification,
             object: nil
         )
 
@@ -301,6 +306,10 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
         })();
         """
         return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+    }
+
+    @objc private func handleWillEnterForegroundNotification() {
+        bridge.syncBareAuthIfUnverified()
     }
 
     @objc private func handleDeepLinkNotification(_ note: Notification) {

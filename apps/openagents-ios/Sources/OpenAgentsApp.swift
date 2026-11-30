@@ -31,7 +31,9 @@ struct OpenAgentsApp: App {
                 }
                 account.onAuthChanged = { loggedIn in
                     if loggedIn {
-                        cloudChat.start()
+                        if MobileUIHostMode.useLegacyGpuUI {
+                            cloudChat.start()
+                        }
                     } else {
                         shell.isAccountPresented = false
                         shell.isEnvironmentsPresented = false
@@ -44,7 +46,7 @@ struct OpenAgentsApp: App {
                     account.enableDebugDemoSignedIn()
                 }
                 #endif
-                if scenePhase != .background {
+                if MobileUIHostMode.useLegacyGpuUI, scenePhase != .background {
                     Task {
                         await account.refresh()
                         if account.isLoggedIn {
@@ -55,7 +57,7 @@ struct OpenAgentsApp: App {
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
                 TurnNotifications.shared.endBackgroundGracePeriod()
-                if account.isLoggedIn { cloudChat.start() }
+                if MobileUIHostMode.useLegacyGpuUI, account.isLoggedIn { cloudChat.start() }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 TurnNotifications.shared.endBackgroundGracePeriod()
@@ -68,9 +70,11 @@ struct OpenAgentsApp: App {
                 switch phase {
                 case .active:
                     TurnNotifications.shared.endBackgroundGracePeriod()
-                    if account.isLoggedIn { cloudChat.start() }
+                    if MobileUIHostMode.useLegacyGpuUI, account.isLoggedIn { cloudChat.start() }
                 case .background:
-                    TurnNotifications.shared.beginBackgroundGracePeriod(activeTurnRunning: cloudChat.isSending)
+                    TurnNotifications.shared.beginBackgroundGracePeriod(
+                        activeTurnRunning: MobileUIHostMode.useLegacyGpuUI ? cloudChat.isSending : false
+                    )
                 default:
                     break
                 }

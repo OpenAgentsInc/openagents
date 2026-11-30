@@ -17,38 +17,40 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if account.isLoggedIn {
-                Group {
-                    if MobileUIHostMode.useLegacyGpuUI {
-                        GpuRootHostView(
-                            account: account,
-                            cloudChat: cloudChat,
-                            shell: shell
-                        )
-                        .sheet(isPresented: $shell.isAccountPresented) {
-                            AccountView(account: account, cloudChat: cloudChat)
-                                .preferredColorScheme(.dark)
-                        }
-                        .sheet(isPresented: $shell.isEnvironmentsPresented) {
-                            EnvironmentsView(account: account, cloudChat: cloudChat)
-                                .preferredColorScheme(.dark)
-                        }
-                        .sheet(isPresented: $shell.isUsagePresented) {
-                            UsageDashboardView(account: account, cloudChat: cloudChat)
-                                .preferredColorScheme(.dark)
-                        }
-                    } else {
-                        MobileWebRootView(
-                            account: account,
-                            cloudChat: cloudChat,
-                            shell: shell
-                        )
+            if MobileUIHostMode.useLegacyGpuUI {
+                if account.isLoggedIn {
+                    GpuRootHostView(
+                        account: account,
+                        cloudChat: cloudChat,
+                        shell: shell
+                    )
+                    .sheet(isPresented: $shell.isAccountPresented) {
+                        AccountView(account: account, cloudChat: cloudChat)
+                            .preferredColorScheme(.dark)
                     }
+                    .sheet(isPresented: $shell.isEnvironmentsPresented) {
+                        EnvironmentsView(account: account, cloudChat: cloudChat)
+                            .preferredColorScheme(.dark)
+                    }
+                    .sheet(isPresented: $shell.isUsagePresented) {
+                        UsageDashboardView(account: account, cloudChat: cloudChat)
+                            .preferredColorScheme(.dark)
+                    }
+                    .ignoresSafeArea()
+                    .background(Color(red: 9.0 / 255.0, green: 9.0 / 255.0, blue: 10.0 / 255.0).ignoresSafeArea())
+                } else {
+                    LoginGateView(account: account)
                 }
+            } else {
+                // Unified WorkOS Login Gate + Bare Cloud Chat rendered inside @effect/ui WKWebView
+                // (1:1 parity with Bare Desktop; avoids double login gates).
+                MobileWebRootView(
+                    account: account,
+                    cloudChat: cloudChat,
+                    shell: shell
+                )
                 .ignoresSafeArea()
                 .background(Color(red: 9.0 / 255.0, green: 9.0 / 255.0, blue: 10.0 / 255.0).ignoresSafeArea())
-            } else {
-                LoginGateView(account: account)
             }
         }
         .background(Color.black.ignoresSafeArea())

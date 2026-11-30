@@ -75,3 +75,55 @@ html[data-desktop-os="ios"] .oa-bare-submit {
   min-width: 34px;
   min-height: 34px;
 }
+
+/* Unified WorkOS Login Gate ergonomics inside iOS WKWebView */
+html[data-desktop-os="ios"] .lw-page {
+  position: relative;
+  inset: auto;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  box-sizing: border-box;
+  justify-content: flex-start;
+  padding-top: max(24px, calc(16px + env(safe-area-inset-top)));
+  padding-right: max(20px, env(safe-area-inset-right));
+  padding-bottom: max(24px, calc(16px + env(safe-area-inset-bottom)));
+  padding-left: max(20px, env(safe-area-inset-left));
+}
+
+html[data-desktop-os="ios"] .lw-page[data-testid="bare-auth-checking"] {
+  justify-content: center;
+}
+
+html[data-desktop-os="ios"] .lw-box {
+  width: 100%;
+  max-width: 340px;
+  margin: auto 0;
+}
+
+html[data-desktop-os="ios"] .lw-oauth .oa-btn.lw-oauth-btn,
+html[data-desktop-os="ios"] .lw-box .oa-btn.lw-primary {
+  height: 46px;
+  --button-size: 46px;
+  font-size: 15px;
+  --button-font-size: 15px;
+}
+
+html[data-desktop-os="ios"] .lw-box .oa-input-container.lw-input {
+  height: 46px;
+  --input-size: 46px;
+}
+
+/* 16px prevents iOS WKWebView automatic zoom when focusing email/code inputs */
+html[data-desktop-os="ios"] .lw-box .oa-input-container.lw-input .oa-input {
+  height: 46px;
+  font-size: 16px;
+}
+
+html[data-desktop-os="ios"] .lw-aux .oa-btn.lw-ghost-btn {
+  min-height: 40px;
+  font-size: 14px;
+}

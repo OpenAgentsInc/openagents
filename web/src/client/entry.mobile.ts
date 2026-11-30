@@ -2,11 +2,15 @@ import { BrowserHost } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
 import {
   BareApp,
+  type BareMessage,
+  BareMsg,
   ensureNativeDispatchers,
   HydrateBareConvex,
   installThreadScrollTracking,
   InterruptBareTurn,
+  invokeNativeRpc,
   PickBareCwd,
+  postNativeMessage,
   SaveBareAssistantTurn,
   SaveBareUserMessage,
   ScheduleBareFadeSettle,
@@ -18,6 +22,11 @@ import {
   SubmitBarePrompt,
   VerifyBareMagicAuth
 } from "./BareApp.ts"
+import {
+  BareConvexSyncClient,
+  type BareConvexSyncToken,
+  DEFAULT_CONVEX_URL
+} from "./services/BareConvexSync.ts"
 
 const applyMobileDocumentAttrs = (): void => {
   if (typeof document === "undefined" || !document.documentElement) return
@@ -79,7 +88,13 @@ const installMobileKeyboardDismiss = (): void => {
   if (typeof document === "undefined") return
   document.addEventListener("click", (event) => {
     const active = document.activeElement
-    if (!(active instanceof HTMLTextAreaElement) || active.dataset.testid !== "bare-input") {
+    const isBareComposer =
+      active instanceof HTMLTextAreaElement && active.dataset.testid === "bare-input"
+    const isLoginInput =
+      active instanceof HTMLInputElement &&
+      (active.dataset.testid === "login-email-input" ||
+        active.dataset.testid === "login-code-input")
+    if (!isBareComposer && !isLoginInput) {
       return
     }
     const target = event.target
@@ -88,19 +103,96 @@ const installMobileKeyboardDismiss = (): void => {
     if (target.closest("button, a, input, textarea, summary")) return
     const sel = typeof window !== "undefined" ? window.getSelection() : null
     if (sel && sel.toString().length > 0) return
-    if (target.closest(".oa-bare-thread") || target.classList.contains("oa-bare-shell")) {
+    if (
+      target.closest(".oa-bare-thread") ||
+      target.classList.contains("oa-bare-shell") ||
+      target.closest(".lw-page")
+    ) {
       active.blur()
     }
   })
 }
 
+let lastHydratedAccountId = ""
+
+const mobileConvexSync = new BareConvexSyncClient({
+  getSyncToken: async (forceRefresh): Promise<BareConvexSyncToken | null> => {
+    const res = await invokeNativeRpc<Record<string, unknown>>(
+      "authSyncToken",
+      { forceRefresh },
+      20_000
+    )
+    if (!res || res["ok"] !== true) return null
+    const token = typeof res["token"] === "string" ? res["token"] : ""
+    const accountId = typeof res["accountId"] === "string" ? res["accountId"] : ""
+    const expiresAtMs =
+      typeof res["expiresAtMs"] === "number" && Number.isFinite(res["expiresAtMs"])
+        ? res["expiresAtMs"]
+        : 0
+    const convexUrl =
+      typeof res["convexUrl"] === "string" && res["convexUrl"].length > 0
+        ? res["convexUrl"]
+        : DEFAULT_CONVEX_URL
+    if (token.length === 0 || accountId.length === 0 || expiresAtMs <= 0) return null
+    return { token, expiresAtMs, accountId, convexUrl }
+  }
+})
+
+/**
+ * Hydrate the user's latest saved conversation from Convex on sign-in and notify the native iOS
+ * Cloud Session bridge so follow-up turns continue the exact same conversation without creating
+ * a duplicate thread.
+ */
+const MobileHydrateBareConvexLayer = HydrateBareConvex.toLayer(({ accountId }) =>
+  Effect.promise<BareMsg>(async () => {
+    if (accountId !== lastHydratedAccountId) {
+      mobileConvexSync.clearToken()
+      lastHydratedAccountId = accountId
+    }
+    const loaded = await mobileConvexSync.loadLatestConversation()
+    if (!loaded) {
+      return BareMsg.ConvexHydrated({
+        result: { accountId, conversationId: "", messages: [] }
+      })
+    }
+    postNativeMessage({ method: "setConversation", conversationId: loaded.conversationId })
+    const messages: ReadonlyArray<BareMessage> = loaded.messages.map((m) => ({
+      id: m.id,
+      role: m.role,
+      text: m.text,
+      rawText: m.text,
+      activity: [...m.activity],
+      errorText: m.errorText,
+      startedAtMs: m.createdMs,
+      durationMs: null,
+      streaming: false,
+      fadeActive: false
+    }))
+    return BareMsg.ConvexHydrated({
+      result: {
+        accountId,
+        conversationId: loaded.conversationId,
+        messages
+      }
+    })
+  })
+)
+
+/**
+ * On iOS, turns execute through `openagents.com` Cloud Session API (`/api/sessions/:id/turn`),
+ * which persists every user message, reasoning burst, tool call, and assistant reply to Convex
+ * server-side. Suppress duplicate client-side `sync:applySync` writes from the mobile WebView.
+ */
+const MobileNoopSaveUserMessageLayer = SaveBareUserMessage.toLayer(() => Effect.void)
+const MobileNoopSaveAssistantTurnLayer = SaveBareAssistantTurn.toLayer(() => Effect.void)
+
 const BareMobileServices = Layer.mergeAll(
   StartBareMagicAuth.layer,
   VerifyBareMagicAuth.layer,
   StartBareOAuth.layer,
-  HydrateBareConvex.layer,
-  SaveBareUserMessage.layer,
-  SaveBareAssistantTurn.layer,
+  MobileHydrateBareConvexLayer,
+  MobileNoopSaveUserMessageLayer,
+  MobileNoopSaveAssistantTurnLayer,
   SubmitBarePrompt.layer,
   InterruptBareTurn.layer,
   PickBareCwd.layer,
