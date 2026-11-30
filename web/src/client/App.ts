@@ -36,6 +36,14 @@ import {
 import { AppRoute } from "../shared/routes.ts"
 import { AppUpdateState } from "../shared/app-update.ts"
 import { startWebUpdateWatcher } from "./services/WebUpdateWatcher.ts"
+import {
+  askWebBtwInference,
+  compactWebConversation,
+  copyTextToClipboard,
+  downloadJsonFile,
+  formatWebTranscriptMarkdown,
+  type WebTranscriptMessage
+} from "./services/WebIdeBridge.ts"
 import { parseOpenAgentsDeepLink } from "../shared/mobile-notifications.ts"
 import { IntrospectSessionRecord } from "../shared/introspect.ts"
 import {
@@ -89,9 +97,12 @@ import {
   Button,
   ButtonLink,
   CopyButton,
+  Dialog,
   dispatchComposerContextChip,
+  dispatchComposerPrefill,
   EmptyMessage,
   Icon,
+  Input,
   KeybindingOverrideEntry,
   LazyTerminalWorkspace,
   LoadingIndicator,
@@ -330,7 +341,13 @@ export const AppModel = Schema.Struct({
   mruSwitcherIndex: Schema.Number,
   pinnedReferenceTabs: Schema.Array(PinnedReferenceTab),
   activePinnedRefId: Schema.NullOr(Schema.String),
-  splitThreadId: Schema.NullOr(Schema.String)
+  splitThreadId: Schema.NullOr(Schema.String),
+  // Quick Side Question (/btw) modal parity with Desktop & Mobile
+  btwOpen: Schema.Boolean,
+  btwQuestion: Schema.String,
+  btwAnswer: Schema.String,
+  btwError: Schema.String,
+  btwLoading: Schema.Boolean
 })
 export type AppModel = typeof AppModel.Type
 
@@ -597,7 +614,15 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledSplitThreadCompare: {},
   SelectedSplitThread: { threadId: Schema.String },
   SwappedSplitThreads: {},
-  ClosedSplitThread: {}
+  ClosedSplitThread: {},
+  // Quick Side Question (/btw) & Desktop-parity session utilities
+  OpenedBtw: {},
+  ClosedBtw: {},
+  ChangedBtwQuestion: { value: Schema.String },
+  RequestedSubmitBtw: {},
+  SettledBtw: { ok: Schema.Boolean, answer: Schema.String, error: Schema.String },
+  InsertedBtwAnswer: {},
+  SettledSessionUtility: { ok: Schema.Boolean, message: Schema.String }
 })
 export type AppMessage = typeof AppMessage.Type
 
@@ -1396,6 +1421,122 @@ const ToggleMiniPlayerControlCommand = Command.make(
     })
 )
 
+const AskWebBtwCmd = Command.make(
+  "openagents/AskWebBtw",
+  { args: { question: Schema.String, model: Schema.String }, mode: "switch" },
+  ({ question, model }) =>
+    Effect.promise(async () => {
+      const res = await askWebBtwInference(question, model)
+      return res.ok
+        ? AppMessage.SettledBtw({ ok: true, answer: res.answer, error: "" })
+        : AppMessage.SettledBtw({ ok: false, answer: "", error: res.error })
+    })
+)
+
+const WebTranscriptMsgArg = Schema.Struct({
+  id: Schema.String,
+  role: Schema.String,
+  text: Schema.String
+})
+
+const CompactWebSessionCmd = Command.make(
+  "openagents/CompactWebSession",
+  {
+    args: {
+      model: Schema.String,
+      messages: Schema.Array(WebTranscriptMsgArg)
+    },
+    mode: "switch"
+  },
+  ({ model, messages }) =>
+    Effect.promise(async () => {
+      const res = await compactWebConversation(messages as ReadonlyArray<WebTranscriptMessage>, model)
+      if (!res.ok) {
+        return AppMessage.SettledSessionUtility({ ok: false, message: res.error })
+      }
+      const copied = await copyTextToClipboard(res.summary)
+      return AppMessage.SettledSessionUtility({
+        ok: true,
+        message: copied
+          ? "Compacted session context — handoff summary copied to clipboard."
+          : "Compacted session context."
+      })
+    })
+)
+
+const ExportWebTranscriptCmd = Command.make(
+  "openagents/ExportWebTranscript",
+  {
+    args: {
+      sessionId: Schema.String,
+      model: Schema.String,
+      messages: Schema.Array(WebTranscriptMsgArg)
+    },
+    mode: "switch"
+  },
+  ({ sessionId, model, messages }) =>
+    Effect.promise(async () => {
+      if (messages.length === 0) {
+        return AppMessage.SettledSessionUtility({
+          ok: false,
+          message: "No messages in this conversation to copy yet."
+        })
+      }
+      const md = formatWebTranscriptMarkdown(
+        sessionId,
+        model,
+        messages as ReadonlyArray<WebTranscriptMessage>
+      )
+      const copied = await copyTextToClipboard(md)
+      return AppMessage.SettledSessionUtility({
+        ok: copied,
+        message: copied
+          ? "Copied conversation transcript Markdown to clipboard."
+          : "Clipboard permission unavailable."
+      })
+    })
+)
+
+const ExportWebDiagnosticsCmd = Command.make(
+  "openagents/ExportWebDiagnostics",
+  {
+    args: {
+      sessionId: Schema.String,
+      model: Schema.String,
+      executionMode: Schema.String,
+      messageCount: Schema.Number
+    },
+    mode: "switch"
+  },
+  ({ sessionId, model, executionMode, messageCount }) =>
+    Effect.promise(async () => {
+      const payload = JSON.stringify(
+        {
+          app: "OpenAgents Web",
+          origin: typeof window !== "undefined" ? window.location.origin : "",
+          sessionId,
+          model,
+          executionMode,
+          messageCount,
+          exportedAt: new Date().toISOString()
+        },
+        null,
+        2
+      )
+      if (downloadJsonFile("openagents-web-diagnostics.json", payload)) {
+        return AppMessage.SettledSessionUtility({
+          ok: true,
+          message: "Downloaded openagents-web-diagnostics.json."
+        })
+      }
+      const copied = await copyTextToClipboard(payload)
+      return AppMessage.SettledSessionUtility({
+        ok: copied,
+        message: copied ? "Copied diagnostics JSON to clipboard." : "Could not export diagnostics."
+      })
+    })
+)
+
 const AttachTerminalDrawerResize = Mount.makeStream(
   "AttachTerminalDrawerResize",
   { args: { currentHeight: Schema.Number } },
@@ -1805,7 +1946,12 @@ export const App = Html.component({
     mruSwitcherIndex: 0,
     pinnedReferenceTabs: [],
     activePinnedRefId: null,
-    splitThreadId: null
+    splitThreadId: null,
+    btwOpen: false,
+    btwQuestion: "",
+    btwAnswer: "",
+    btwError: "",
+    btwLoading: false
   }),
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
@@ -1820,6 +1966,15 @@ export const App = Html.component({
       "keydown",
       ({ key, meta, ctrl, alt, shift, composing }) => {
         if (composing) return undefined
+        if ((meta || ctrl) && shift && !alt && key.toLowerCase() === "k") {
+          return AppMessage.OpenedBtw()
+        }
+        if (model.btwOpen) {
+          if (key === "Escape") {
+            return AppMessage.ClosedBtw()
+          }
+          return undefined
+        }
         if (model.mruSwitcherOpen) {
           if (key === "Escape") {
             return AppMessage.CancelledMruSwitcher()
@@ -1844,7 +1999,7 @@ export const App = Html.component({
           threadOpen: isChatWorkspaceRoute(model.route),
           rightPanelOpen: model.inspectorOpen,
           paletteOpen: model.paletteOpen,
-          modalOpen: model.paletteOpen || model.mruSwitcherOpen,
+          modalOpen: model.paletteOpen || model.mruSwitcherOpen || model.btwOpen,
           findBarOpen: model.findOpen,
           zenMode: model.activityLogMode === "zen",
           undoAvailable: model.undoToast !== null
@@ -3307,6 +3462,12 @@ export const App = Html.component({
             rightPanelOpenRequest: { nonce: nextNonce, kind: "pull-request" }
           })
         }
+        case "open-btw":
+          return $.evolve({
+            paletteOpen: false,
+            btwOpen: true,
+            btwError: ""
+          })
         case "tab-side-chat":
         case "open-side-chat": {
           const nextNonce = $.model.rightPanelRequestSeq + 1
@@ -3316,6 +3477,46 @@ export const App = Html.component({
             rightPanelRequestSeq: nextNonce,
             rightPanelOpenRequest: { nonce: nextNonce, kind: "side-chat" }
           })
+        }
+        case "compact-session": {
+          const snap = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value : null
+          const msgs = (snap?.messages ?? []).map((m) => ({
+            id: m.id,
+            role: m.role,
+            text: m.text
+          }))
+          return $.evolve({ paletteOpen: false, announcerPolite: "Compacting session context…" }).run(
+            CompactWebSessionCmd.make({
+              model: $.model.model || "google/gemini-4-neon",
+              messages: msgs
+            })
+          )
+        }
+        case "export-transcript": {
+          const snap = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value : null
+          const msgs = (snap?.messages ?? []).map((m) => ({
+            id: m.id,
+            role: m.role,
+            text: m.text
+          }))
+          return $.evolve({ paletteOpen: false }).run(
+            ExportWebTranscriptCmd.make({
+              sessionId: $.model.sessionId,
+              model: $.model.model || "google/gemini-4-neon",
+              messages: msgs
+            })
+          )
+        }
+        case "export-diagnostics": {
+          const snap = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value : null
+          return $.evolve({ paletteOpen: false }).run(
+            ExportWebDiagnosticsCmd.make({
+              sessionId: $.model.sessionId,
+              model: $.model.model || "google/gemini-4-neon",
+              executionMode: $.model.executionMode,
+              messageCount: snap?.messages.length ?? 0
+            })
+          )
         }
         case "toggle-split-compare": {
           if ($.model.splitThreadId !== null) {
@@ -3551,6 +3752,46 @@ export const App = Html.component({
           return $.evolve({ paletteOpen: false, executionMode: "plan", gated: true })
         case "mode-auto":
           return $.evolve({ paletteOpen: false, executionMode: "auto", gated: false })
+        case "model-neon":
+          return $.evolve({
+            paletteOpen: false,
+            model: "google/gemini-4-neon",
+            providerAccountId: MANAGED_PROVIDER_ACCOUNT_ID,
+            harness: "oa-worker",
+            announcerPolite: "Switched model to Gemini 4 Neon."
+          })
+        case "model-carbon":
+          return $.evolve({
+            paletteOpen: false,
+            model: "google/gemini-4-carbon",
+            providerAccountId: MANAGED_PROVIDER_ACCOUNT_ID,
+            harness: "oa-worker",
+            announcerPolite: "Switched model to Gemini 4 Carbon."
+          })
+        case "model-hydrogen":
+          return $.evolve({
+            paletteOpen: false,
+            model: "google/gemini-4-hydrogen",
+            providerAccountId: MANAGED_PROVIDER_ACCOUNT_ID,
+            harness: "oa-worker",
+            announcerPolite: "Switched model to Gemini 4 Hydrogen."
+          })
+        case "model-argon":
+          return $.evolve({
+            paletteOpen: false,
+            model: "google/gemini-4-argon",
+            providerAccountId: MANAGED_PROVIDER_ACCOUNT_ID,
+            harness: "oa-worker",
+            announcerPolite: "Switched model to Gemini 4 Argon."
+          })
+        case "model-flash":
+          return $.evolve({
+            paletteOpen: false,
+            model: "google/gemini-3.8-flash",
+            providerAccountId: MANAGED_PROVIDER_ACCOUNT_ID,
+            harness: "oa-worker",
+            announcerPolite: "Switched model to Gemini 3.8 Flash."
+          })
         case "toggle-dictation":
           return $.evolve({ paletteOpen: false }).run(ToggleDictationCommand.make())
         case "toggle-live-voice":
@@ -4341,6 +4582,38 @@ export const App = Html.component({
         splitThreadId: null,
         announcerPolite: "Closed split-thread compare."
       }),
+    OpenedBtw: ($) =>
+      $.evolve({ paletteOpen: false, btwOpen: true, btwError: "" }),
+    ClosedBtw: ($) =>
+      $.evolve({ btwOpen: false, btwLoading: false }),
+    ChangedBtwQuestion: ($, { value }) =>
+      $.evolve({ btwQuestion: value, btwError: "" }),
+    RequestedSubmitBtw: ($) => {
+      const q = $.model.btwQuestion.trim()
+      if (!q || $.model.btwLoading) return $.model
+      return $.evolve({ btwLoading: true, btwError: "" }).run(
+        AskWebBtwCmd.make({
+          question: q,
+          model: $.model.model || "google/gemini-4-neon"
+        })
+      )
+    },
+    SettledBtw: ($, { ok, answer, error }) =>
+      $.evolve({
+        btwLoading: false,
+        btwAnswer: ok ? answer : $.model.btwAnswer,
+        btwError: ok ? "" : error
+      }),
+    InsertedBtwAnswer: ($) => {
+      const ans = $.model.btwAnswer.trim()
+      if (!ans) return $.model
+      dispatchComposerPrefill(`${ans}\n`, true)
+      return $.evolve({ btwOpen: false, announcerPolite: "Inserted side answer into composer." })
+    },
+    SettledSessionUtility: ($, { ok, message }) =>
+      ok
+        ? $.evolve({ announcerPolite: message })
+        : $.evolve({ announcerAssertive: message }),
     AnnouncedPolite: ($, { text }) => $.evolve({ announcerPolite: text }),
     AnnouncedAssertive: ($, { text }) => $.evolve({ announcerAssertive: text })
   },
@@ -5419,6 +5692,21 @@ export const App = Html.component({
                       },
                       onClick: AppMessage.ToggledSplitThreadCompare(),
                       children: Icon(h, { name: "columns", size: 14 })
+                    })
+                    : null,
+                  onChatScreen
+                    ? Button(h, {
+                      color: "secondary",
+                      variant: model.btwOpen ? "soft" : "ghost",
+                      size: "xs",
+                      uniform: true,
+                      attrs: {
+                        "aria-label": "Quick Side Question (/btw)",
+                        title: "Quick Side Question (/btw, ⌘⇧K)",
+                        "data-testid": "header-btw-btn"
+                      },
+                      onClick: AppMessage.OpenedBtw(),
+                      children: Icon(h, { name: "message-square", size: 14 })
                     })
                     : null,
                   onChatScreen
@@ -6562,6 +6850,61 @@ export const App = Html.component({
                 ? `Error: ${snapshot.lastError}`
                 : "")
         }
+      }),
+
+      Dialog(h, {
+        key: "web-btw-dialog",
+        open: model.btwOpen,
+        onClose: AppMessage.ClosedBtw(),
+        title: "Quick Side Question (/btw)",
+        description:
+          "Ask Gemini 4 Neon in an isolated side session without adding turns to this conversation.",
+        size: "md",
+        testId: "web-btw-dialog",
+        children: h.div.class("flex flex-col gap-3").children(
+          h.div.class("flex items-center gap-2").children(
+            Input(h, {
+              value: model.btwQuestion,
+              placeholder: "Ask a quick question about this repo or concept…",
+              size: "md",
+              className: "flex-1",
+              ariaLabel: "Quick side question",
+              onInput: (value) => AppMessage.ChangedBtwQuestion({ value }),
+              onKeyDown: (evt) =>
+                evt.key === "Enter" && !evt.composing ? AppMessage.RequestedSubmitBtw() : undefined
+            }),
+            Button(h, {
+              size: "md",
+              variant: "solid",
+              color: "primary",
+              loading: model.btwLoading,
+              onClick: AppMessage.RequestedSubmitBtw(),
+              children: "Ask"
+            })
+          ),
+          model.btwError
+            ? Alert(h, {
+                color: "danger",
+                variant: "soft",
+                title: "Side question failed",
+                description: model.btwError
+              })
+            : null,
+          model.btwAnswer
+            ? h.div.class("flex flex-col gap-2").children(
+                h.pre.class("oa-ide-btw-answer").children(model.btwAnswer),
+                h.div.class("flex justify-end").children(
+                  Button(h, {
+                    size: "xs",
+                    variant: "soft",
+                    color: "secondary",
+                    onClick: AppMessage.InsertedBtwAnswer(),
+                    children: "Insert into Prompt"
+                  })
+                )
+              )
+            : null
+        )
       }),
 
       CommandPalette(h, {

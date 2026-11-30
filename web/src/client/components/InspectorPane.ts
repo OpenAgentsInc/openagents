@@ -270,6 +270,7 @@ export const InspectorPaneMessage = UiSchema.TaggedEnum({
   CompletedSaveFile: { ok: Schema.Boolean, message: Schema.String },
   RequestedOpenInEditor: { path: Schema.String },
   CompletedOpenInEditor: { ok: Schema.Boolean, message: Schema.String },
+  ClickedMentionFileLine: { path: Schema.String, line: Schema.Number },
   // GitActionsBar events
   RequestedGitStatus: {},
   CompletedGitStatus: { sessionId: Schema.String, status: Schema.NullOr(WorkspaceGitStatus) },
@@ -1621,6 +1622,10 @@ export const InspectorPane = Html.component({
         saveError: ok ? null : message,
         saveNotice: ok ? message : null
       }),
+    ClickedMentionFileLine: ($, { path, line }) => {
+      dispatchComposerPrefill(`@${path}:L${line} `, true)
+      return $.model
+    },
 
     // GitActionsBar
     RequestedGitStatus: ($) => {
@@ -2110,7 +2115,9 @@ export const InspectorPane = Html.component({
                       RequestedSave: ({ path, content }) =>
                         InspectorPaneMessage.RequestedSaveFile({ path, content }),
                       RequestedOpenInEditor: ({ path }) =>
-                        InspectorPaneMessage.RequestedOpenInEditor({ path })
+                        InspectorPaneMessage.RequestedOpenInEditor({ path }),
+                      RequestedMentionLine: ({ path, line }) =>
+                        InspectorPaneMessage.ClickedMentionFileLine({ path, line })
                     }
                   })
                 ]
@@ -2661,7 +2668,9 @@ export const InspectorPane = Html.component({
                     RequestedSave: ({ path, content }) =>
                       InspectorPaneMessage.RequestedSaveFile({ path, content }),
                     RequestedOpenInEditor: ({ path }) =>
-                      InspectorPaneMessage.RequestedOpenInEditor({ path })
+                      InspectorPaneMessage.RequestedOpenInEditor({ path }),
+                    RequestedMentionLine: ({ path, line }) =>
+                      InspectorPaneMessage.ClickedMentionFileLine({ path, line })
                   }
                 })
               ]

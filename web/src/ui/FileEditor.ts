@@ -29,7 +29,8 @@ export type FileEditorProps = typeof FileEditorProps.Type
 
 export const FileEditorEvents = UiSchema.TaggedEnum({
   RequestedSave: { path: Schema.String, content: Schema.String },
-  RequestedOpenInEditor: { path: Schema.String }
+  RequestedOpenInEditor: { path: Schema.String },
+  RequestedMentionLine: { path: Schema.String, line: Schema.Number }
 })
 export type FileEditorEvents = typeof FileEditorEvents.Type
 
@@ -38,6 +39,7 @@ const FileEditorModel = Schema.Struct({
   draftPath: Schema.String,
   draftContent: Schema.String,
   dirty: Schema.Boolean,
+  codeFindQuery: Schema.String,
   tableFilter: Schema.String,
   tablePage: Schema.Number
 })
@@ -47,6 +49,8 @@ const FileEditorMessage = UiSchema.TaggedEnum({
   UpdatedDraft: { value: Schema.String },
   DiscardedDraft: {},
   RequestedSave: {},
+  UpdatedCodeFind: { value: Schema.String },
+  ClickedMentionLine: { line: Schema.Number },
   UpdatedTableFilter: { value: Schema.String },
   ChangedTablePage: { page: Schema.Number },
   ClickedOpenInEditor: {}
@@ -116,6 +120,7 @@ export const FileEditor = Html.component({
     draftPath: $.props.path,
     draftContent: $.props.content,
     dirty: false,
+    codeFindQuery: "",
     tableFilter: "",
     tablePage: 0
   }),
@@ -159,6 +164,9 @@ export const FileEditor = Html.component({
         })
       )
     },
+    UpdatedCodeFind: ($, { value }) => $.evolve({ codeFindQuery: value }),
+    ClickedMentionLine: ($, { line }) =>
+      $.emit(FileEditorEvents.RequestedMentionLine({ path: $.props.path, line })),
     UpdatedTableFilter: ($, { value }) => $.evolve({ tableFilter: value, tablePage: 0 }),
     ChangedTablePage: ($, { page }) => $.evolve({ tablePage: Math.max(0, page) }),
     ClickedOpenInEditor: ($) =>
@@ -407,6 +415,14 @@ export const FileEditor = Html.component({
                 const codeLines = props.content.split("\n")
                 const langHint = props.language || props.path
                 const displayPath = middleTruncateFilePath(props.path, 42)
+                const findLower = model.codeFindQuery.trim().toLowerCase()
+                const matchCount =
+                  findLower.length > 0
+                    ? codeLines.reduce(
+                        (acc, line) => (line.toLowerCase().includes(findLower) ? acc + 1 : acc),
+                        0
+                      )
+                    : 0
                 return h.div
                   .class("oa-file-code-viewer")
                   .attrs({
@@ -419,32 +435,63 @@ export const FileEditor = Html.component({
                         .class("truncate font-mono text-xs text-secondary")
                         .attrs({ title: props.path })
                         .children(displayPath),
-                      CopyButton(h, {
-                        key: `file-view-${props.path}-copy`,
-                        props: {
-                          copyValue: props.content,
-                          size: "2xs",
-                          variant: "ghost",
-                          color: "secondary",
-                          uniform: true,
-                          ariaLabel: `Copy ${props.path}`
-                        }
-                      })
+                      h.div.class("flex items-center gap-1.5").children(
+                        h.input
+                          .class("oa-diff-find-input")
+                          .attrs({
+                            type: "text",
+                            placeholder: "Find in file…",
+                            "aria-label": "Find in file",
+                            "data-testid": "file-code-find"
+                          })
+                          .value(model.codeFindQuery)
+                          .on("input", ({ value }) => FileEditorMessage.UpdatedCodeFind({ value })),
+                        findLower.length > 0
+                          ? h.span
+                              .class("text-[11px] font-mono text-tertiary shrink-0")
+                              .attrs({ "data-testid": "file-code-find-count" })
+                              .children(`${matchCount}`)
+                          : null,
+                        CopyButton(h, {
+                          key: `file-view-${props.path}-copy`,
+                          props: {
+                            copyValue: props.content,
+                            size: "2xs",
+                            variant: "ghost",
+                            color: "secondary",
+                            uniform: true,
+                            ariaLabel: `Copy ${props.path}`
+                          }
+                        })
+                      )
                     ),
                     h.div.class("oa-file-code-body").children(
-                      ...codeLines.map((line, idx) =>
-                        h.div
+                      ...codeLines.map((line, idx) => {
+                        const isMatch =
+                          findLower.length > 0 && line.toLowerCase().includes(findLower)
+                        return h.div
                           .key(`fl-${idx}`)
                           .class("oa-file-code-line")
+                          .attrs({ "data-match": isMatch ? "true" : undefined })
                           .children(
-                            h.span.class("oa-file-code-ln").children(String(idx + 1)),
+                            h.button
+                              .class("oa-file-code-ln")
+                              .attrs({
+                                type: "button",
+                                title: `Mention @${props.path}:L${idx + 1} in composer`,
+                                "aria-label": `Mention line ${idx + 1}`
+                              })
+                              .on("click", () =>
+                                FileEditorMessage.ClickedMentionLine({ line: idx + 1 })
+                              )
+                              .children(String(idx + 1)),
                             h.span.class("oa-file-code-text").children(
                               ...(idx < 1500
                                 ? renderHighlightedCodeLine(h, line, langHint)
                                 : [line])
                             )
                           )
-                      )
+                      })
                     )
                   )
               })()

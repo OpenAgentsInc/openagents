@@ -14,6 +14,7 @@ import {
   InterruptBareTurn,
   LoadBareConversation,
   PickBareCwd,
+  postNativeMessage,
   ProcessBareImages,
   SaveBareAssistantTurn,
   SaveBareUserMessage,
@@ -27,6 +28,7 @@ import {
   SubmitBarePrompt,
   VerifyBareMagicAuth
 } from "./BareApp.ts"
+import { installWebIdeBridgeIfBrowser } from "./services/WebIdeBridge.ts"
 
 const installBackgroundWindowDrag = () => {
   if (typeof document === "undefined") return
@@ -86,13 +88,30 @@ const installKeyboardShortcuts = () => {
   )
 }
 
+const webIdeBridge = installWebIdeBridgeIfBrowser({
+  postBareNative: (msg) => postNativeMessage(msg)
+})
+
+const BareSetConversationLayer = SetBareConversation.toLayer(({ conversationId }) =>
+  Effect.sync(() => {
+    ensureNativeDispatchers()
+    postNativeMessage({ method: "setConversation", conversationId })
+    if (webIdeBridge) {
+      webIdeBridge.setActiveConversation(conversationId)
+      if (conversationId.trim().length === 0) {
+        webIdeBridge.setTranscriptMessages([])
+      }
+    }
+  })
+)
+
 const BareServices = Layer.mergeAll(
   StartBareMagicAuth.layer,
   VerifyBareMagicAuth.layer,
   StartBareOAuth.layer,
   HydrateBareConvex.layer,
   LoadBareConversation.layer,
-  SetBareConversation.layer,
+  BareSetConversationLayer,
   SaveBareUserMessage.layer,
   SaveBareAssistantTurn.layer,
   SubmitBarePrompt.layer,

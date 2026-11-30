@@ -32,7 +32,7 @@ import { Textarea } from "../../ui/Textarea.ts"
 
 export type DesktopIdeTab = "files" | "review" | "terminal" | "context"
 export type SettingsSection = "general" | "permissions" | "mcp" | "shortcuts" | "about"
-export type IdePlatform = "electron" | "ios"
+export type IdePlatform = "electron" | "ios" | "web"
 
 interface IdeBridge {
   readonly platform?: IdePlatform | undefined
@@ -202,7 +202,7 @@ const DesktopIdeProps = Schema.Struct({
 })
 
 const DesktopIdeModel = Schema.Struct({
-  platform: Schema.Literals(["electron", "ios"]),
+  platform: Schema.Literals(["electron", "ios", "web"]),
   cwd: Schema.String,
   panelOpen: Schema.Boolean,
   panelWidth: Schema.Number,
@@ -278,7 +278,7 @@ type DesktopIdeModel = typeof DesktopIdeModel.Type
 const DesktopIdeMsg = UiSchema.TaggedEnum({
   Noop: {},
   StateLoaded: {
-    platform: Schema.Literals(["electron", "ios"]),
+    platform: Schema.Literals(["electron", "ios", "web"]),
     cwd: Schema.String,
     panelOpen: Schema.Boolean,
     panelWidth: Schema.Number,
@@ -987,7 +987,11 @@ const ideEventsSubscription = Subscription.make(
         void invokeIde<Record<string, unknown>>("ideGetState").then((res) => {
           if (!res) return
           const platform: IdePlatform =
-            res["platform"] === "ios" || bridge?.platform === "ios" ? "ios" : "electron"
+            res["platform"] === "ios" || bridge?.platform === "ios"
+              ? "ios"
+              : res["platform"] === "web" || bridge?.platform === "web"
+                ? "web"
+                : "electron"
           const prefs = (res["prefs"] ?? {}) as Record<string, unknown>
           const diag = (res["diagnostics"] ?? {}) as Record<string, unknown>
           const versions = (res["versions"] ?? {}) as Record<string, unknown>
@@ -1246,15 +1250,16 @@ interface PaletteActionItem {
 
 const buildPaletteActions = (model: DesktopIdeModel): ReadonlyArray<PaletteActionItem> => {
   const isMobile = model.platform === "ios"
+  const isCloud = model.platform !== "electron"
   const preferredApp = model.externalApps.find((a) => a.id === model.preferredEditor) ?? model.externalApps[0]
   const base: Array<PaletteActionItem> = [
     { id: "new-chat", label: "New Chat", subtitle: "Start a fresh conversation", icon: "square-pen", payload: "", shortcut: isMobile ? undefined : "⌘N" },
-    ...(!isMobile
+    ...(!isCloud
       ? [{ id: "new-window", label: "New Window", subtitle: "Open an additional OpenAgents window", icon: "maximize-2" as IconName, payload: "", shortcut: "⌘⇧N" }]
       : []),
     { id: "btw", label: "Quick Side Question (/btw)", subtitle: "Ask Neon a side question without polluting this chat", icon: "message-square", payload: "", shortcut: isMobile ? undefined : "⌘⇧K" },
     { id: "settings", label: "Open Settings", subtitle: "Model, permissions, MCP, shortcuts & diagnostics", icon: "settings", payload: "", shortcut: isMobile ? undefined : "⌘," },
-    ...(!isMobile
+    ...(!isCloud
       ? [
           { id: "pick-folder", label: "Open Folder…", subtitle: model.cwd || "Choose workspace directory", icon: "folder" as IconName, payload: "", shortcut: "⌘O" },
           ...(preferredApp
@@ -1268,16 +1273,16 @@ const buildPaletteActions = (model: DesktopIdeModel): ReadonlyArray<PaletteActio
     { id: "tab", label: "Open Terminal", subtitle: "Interactive multi-tab workspace shell", icon: "terminal", payload: "terminal", shortcut: isMobile ? undefined : "⌘3" },
     { id: "new-term", label: "New Terminal Tab", subtitle: "Spawn another shell tab in this workspace", icon: "plus", payload: "" },
     { id: "tab", label: "Open Context & Usage", subtitle: "Model, tokens, session actions & MCP", icon: "activity", payload: "context", shortcut: isMobile ? undefined : "⌘4" },
-    { id: "compact", label: "Compact Session Context", subtitle: isMobile ? "Generate handoff summary via Gemini 4 Neon" : "Summarize history via OpenCode compaction", icon: "layers", payload: "" },
+    { id: "compact", label: "Compact Session Context", subtitle: isCloud ? "Generate handoff summary via Gemini 4 Neon" : "Summarize history via OpenCode compaction", icon: "layers", payload: "" },
     { id: "fork", label: "Fork Current Session", subtitle: "Branch the session from here", icon: "git-fork", payload: "" },
     { id: "revert", label: "Revert Last Turn", subtitle: "Undo the latest turn", icon: "undo-2", payload: "" },
     { id: "export-md", label: "Copy Transcript Markdown", subtitle: "Copy full session transcript to clipboard", icon: "copy", payload: "" },
-    ...(!isMobile
+    ...(!isCloud
       ? [{ id: "open-config", label: "Open opencode.json Config", subtitle: "Edit OpenCode MCP and provider config", icon: "code" as IconName, payload: "" }]
       : []),
     { id: "toggle-panel", label: model.panelOpen ? "Hide Workspace Panel" : "Show Workspace Panel", subtitle: "Toggle workspace panel", icon: "panel-right", payload: "", shortcut: isMobile ? undefined : "⌘J" },
-    { id: "export-diag", label: isMobile ? "Share Diagnostics…" : "Export Diagnostics…", subtitle: isMobile ? "Share sanitized JSON diagnostics bundle" : "Save JSON diagnostics & logs bundle", icon: "download", payload: "" },
-    { id: "check-updates", label: isMobile ? "Check TestFlight Updates" : "Check for Updates", subtitle: `Version ${model.version}`, icon: "refresh", payload: "" }
+    { id: "export-diag", label: isMobile ? "Share Diagnostics…" : isCloud ? "Download Diagnostics…" : "Export Diagnostics…", subtitle: isMobile ? "Share sanitized JSON diagnostics bundle" : "Download sanitized JSON diagnostics bundle", icon: "download", payload: "" },
+    { id: "check-updates", label: isMobile ? "Check TestFlight Updates" : isCloud ? "Reload Web App" : "Check for Updates", subtitle: `Version ${model.version}`, icon: "refresh", payload: "" }
   ]
 
   for (const m of model.models) {
@@ -1325,7 +1330,12 @@ export const DesktopIdeWorkbench = Html.component({
   restore: false
 }).make({
   init: ({ props }) => ({
-    platform: getIdeBridge()?.platform === "ios" ? ("ios" as const) : ("electron" as const),
+    platform:
+      getIdeBridge()?.platform === "ios"
+        ? ("ios" as const)
+        : getIdeBridge()?.platform === "web"
+          ? ("web" as const)
+          : ("electron" as const),
     cwd: props.cwd,
     panelOpen: false,
     panelWidth: 440,
@@ -2066,6 +2076,7 @@ export const DesktopIdeWorkbench = Html.component({
     )
 
     const isMobile = model.platform === "ios"
+    const isCloud = model.platform !== "electron"
     const topbar = h.div
       .class("oa-ide-topbar")
       .attrs({
@@ -2246,7 +2257,7 @@ export const DesktopIdeWorkbench = Html.component({
             .children(model.currentRelDir ? `/${model.currentRelDir}` : "/")
         ),
         h.div.class("flex items-center gap-1").children(
-          !isMobile && preferredApp
+          !isCloud && preferredApp
             ? Button(h, {
                 size: "xs",
                 variant: "ghost",
@@ -2259,7 +2270,7 @@ export const DesktopIdeWorkbench = Html.component({
                 children: preferredApp.name
               })
             : null,
-          !isMobile
+          !isCloud
             ? Button(h, {
                 size: "xs",
                 variant: "ghost",
@@ -2578,11 +2589,11 @@ export const DesktopIdeWorkbench = Html.component({
       !model.git.isGitRepo
         ? h.div.class("p-4 flex flex-col gap-2").children(
             h.div.class("text-xs text-tertiary").children(
-              isMobile
+              isCloud
                 ? "Connect or start a Cloud workspace with a Git repo to inspect diffs."
                 : "This folder is not a Git repository."
             ),
-            !isMobile
+            !isCloud
               ? Button(h, {
                   size: "xs",
                   variant: "soft",
@@ -2599,7 +2610,7 @@ export const DesktopIdeWorkbench = Html.component({
                 h.div.class("flex items-center gap-1.5").children(
                   Input(h, {
                     value: model.commitMessage,
-                    placeholder: isMobile
+                    placeholder: isCloud
                       ? `Commit ${model.git.files.length} changed file(s)…`
                       : stagedCount > 0
                         ? `Commit ${stagedCount} staged file(s)…`
@@ -2615,12 +2626,12 @@ export const DesktopIdeWorkbench = Html.component({
                     size: "xs",
                     variant: "soft",
                     color: "primary",
-                    disabled: (isMobile ? model.git.files.length === 0 : stagedCount === 0) || !model.commitMessage.trim(),
+                    disabled: (isCloud ? model.git.files.length === 0 : stagedCount === 0) || !model.commitMessage.trim(),
                     onClick: DesktopIdeMsg.RequestedCommit(),
                     children: "Commit"
                   })
                 ),
-                !isMobile
+                !isCloud
                   ? h.div.class("flex items-center gap-1 pt-1").children(
                       Button(h, {
                         size: "xs",
@@ -2663,7 +2674,7 @@ export const DesktopIdeWorkbench = Html.component({
                             .children(`+${file.additions} -${file.deletions}`)
                         )
                       }),
-                      !isMobile
+                      !isCloud
                         ? Button(h, {
                             size: "xs",
                             variant: "ghost",
@@ -2683,7 +2694,7 @@ export const DesktopIdeWorkbench = Html.component({
                             })
                           })
                         : null,
-                      !isMobile
+                      !isCloud
                         ? Button(h, {
                             size: "xs",
                             variant: "ghost",
@@ -3000,7 +3011,7 @@ export const DesktopIdeWorkbench = Html.component({
           color: "secondary",
           block: true,
           onClick: DesktopIdeMsg.OpenedSettings({}),
-          children: isMobile ? "Open Settings" : "Open Desktop Settings (⌘,)"
+          children: isMobile ? "Open Settings" : isCloud ? "Open Settings (⌘,)" : "Open Desktop Settings (⌘,)"
         }),
         Button(h, {
           size: "xs",
@@ -3008,7 +3019,7 @@ export const DesktopIdeWorkbench = Html.component({
           color: "secondary",
           block: true,
           onClick: DesktopIdeMsg.RequestedExportDiagnostics(),
-          children: isMobile ? "Share Diagnostics Bundle…" : "Export Diagnostics Bundle…"
+          children: isMobile ? "Share Diagnostics Bundle…" : isCloud ? "Download Diagnostics Bundle…" : "Export Diagnostics Bundle…"
         }),
         model.diagnosticsNotice
           ? h.div.class("text-[11px] text-tertiary break-words").children(model.diagnosticsNotice)
@@ -3264,7 +3275,7 @@ export const DesktopIdeWorkbench = Html.component({
                       ? "Background Notifications: Enabled"
                       : "Background Notifications: Disabled"
                   }),
-                  !isMobile
+                  !isCloud
                     ? Button(h, {
                         size: "xs",
                         variant: "soft",
@@ -3277,10 +3288,10 @@ export const DesktopIdeWorkbench = Html.component({
               )
             : model.settingsSection === "permissions"
               ? h.div.class("flex flex-col gap-2").children(
-                  isMobile
+                  isCloud
                     ? h.div.class("flex flex-col gap-2 pb-2 border-b border-subtle").children(
                         h.div.class("text-xs text-secondary").children(
-                          "Control whether Cloud tool actions prompt for per-step approval on mobile."
+                          "Control whether Cloud tool actions prompt for per-step approval."
                         ),
                         Button(h, {
                           size: "xs",
@@ -3294,8 +3305,8 @@ export const DesktopIdeWorkbench = Html.component({
                       )
                     : null,
                   h.div.class("text-xs text-secondary").children(
-                    isMobile
-                      ? "Saved \"Always Allow\" rules remembered on this device."
+                    isCloud
+                      ? "Saved \"Always Allow\" rules remembered in this browser/device."
                       : "Saved \"Always Allow\" rules managed by OpenCode's native permission system."
                   ),
                   model.savedPermissions.length === 0
@@ -3325,9 +3336,9 @@ export const DesktopIdeWorkbench = Html.component({
                 ? h.div.class("flex flex-col gap-3").children(
                     h.div.class("flex items-center justify-between gap-2").children(
                       h.span.class("text-xs text-secondary").children(
-                        isMobile ? "Connected OpenAgents Cloud MCP & Runtimes" : "Connected OpenCode MCP servers"
+                        isCloud ? "Connected OpenAgents Cloud MCP & Runtimes" : "Connected OpenCode MCP servers"
                       ),
-                      !isMobile
+                      !isCloud
                         ? Button(h, {
                             size: "xs",
                             variant: "soft",
@@ -3353,7 +3364,7 @@ export const DesktopIdeWorkbench = Html.component({
                                   h.div.class("text-xs font-mono text-primary truncate").children(srv.name),
                                   h.div.class("text-[11px] text-tertiary truncate").children(srv.error || srv.status)
                                 ),
-                                !isMobile
+                                !isCloud
                                   ? Button(h, {
                                       size: "xs",
                                       variant: "soft",
@@ -3391,15 +3402,19 @@ export const DesktopIdeWorkbench = Html.component({
                         h.div.class("text-primary font-medium").children(
                           isMobile
                             ? `OpenAgents iOS v${model.version}${model.buildNumber ? ` (${model.buildNumber})` : ""}`
-                            : `OpenAgents Desktop v${model.version}`
+                            : isCloud
+                              ? `OpenAgents Web v${model.version}`
+                              : `OpenAgents Desktop v${model.version}`
                         ),
                         h.div.class("text-tertiary font-mono").children(
                           isMobile
                             ? `Channel: ${model.channel} • Native WKWebView + Cloud Session API`
-                            : `Channel: ${model.channel} • Electron ${model.electronVersion} • Node ${model.nodeVersion}`
+                            : isCloud
+                              ? `Channel: ${model.channel} • Effect UI + OpenAgents Cloud Session API`
+                              : `Channel: ${model.channel} • Electron ${model.electronVersion} • Node ${model.nodeVersion}`
                         ),
                         h.div.class("text-tertiary font-mono").children(
-                          isMobile
+                          isCloud
                             ? `Runtime: OpenAgents Cloud • Model: ${modelName}`
                             : `Runtime: @opencode/sdk/effect • Model: ${modelName}`
                         )
@@ -3410,14 +3425,14 @@ export const DesktopIdeWorkbench = Html.component({
                           variant: "soft",
                           color: "secondary",
                           onClick: DesktopIdeMsg.RequestedCheckUpdates(),
-                          children: isMobile ? "Check TestFlight Updates" : "Check for Updates"
+                          children: isMobile ? "Check TestFlight Updates" : isCloud ? "Reload Web App" : "Check for Updates"
                         }),
                         Button(h, {
                           size: "xs",
                           variant: "soft",
                           color: "secondary",
                           onClick: DesktopIdeMsg.RequestedExportDiagnostics(),
-                          children: isMobile ? "Share Diagnostics…" : "Export Diagnostics…"
+                          children: isMobile ? "Share Diagnostics…" : isCloud ? "Download Diagnostics…" : "Export Diagnostics…"
                         })
                       ),
                       model.diagnosticsNotice

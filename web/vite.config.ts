@@ -3,17 +3,33 @@ import { plugin as htmlServer } from "@effect/ui/html/HtmlServerVite"
 import tailwindcss from "@tailwindcss/vite"
 import { defineConfig } from "vite"
 
+const SSR_NATIVE_EXTERNALS = [
+  "ffi-rs",
+  "@parcel/watcher",
+  /^@yuuang\/ffi-rs/,
+  /^@parcel\/watcher-/,
+  /^@opencode\//,
+  /\.node$/
+]
+
 export default defineConfig({
   build: {
     outDir: "dist/client"
   },
   ssr: {
-    noExternal: true
+    noExternal: true,
+    external: ["ffi-rs", "@parcel/watcher", "@opencode/sdk", "@opencode/plugin", "@opencode/client", "@opencode/schema"]
   },
   environments: {
     ssr: {
       resolve: {
-        noExternal: true
+        noExternal: true,
+        external: ["ffi-rs", "@parcel/watcher", "@opencode/sdk", "@opencode/plugin", "@opencode/client", "@opencode/schema"]
+      },
+      build: {
+        rolldownOptions: {
+          external: SSR_NATIVE_EXTERNALS
+        }
       }
     }
   },
