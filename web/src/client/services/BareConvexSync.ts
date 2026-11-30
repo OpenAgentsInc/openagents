@@ -38,8 +38,53 @@ export interface ConvexTurnEventWire {
 export interface ConvexConversationSummary {
   readonly externalId?: string | undefined
   readonly title?: string | undefined
+  readonly workspace?: string | undefined
+  readonly sourceDevice?: string | undefined
   readonly lastEventSeq?: number | undefined
   readonly updatedMs?: number | undefined
+  readonly createdMs?: number | undefined
+  readonly archived?: boolean | undefined
+  readonly isSideChat?: boolean | undefined
+  readonly deleting?: boolean | undefined
+}
+
+export interface BareConversationSummary {
+  readonly id: string
+  readonly title: string
+  readonly workspace: string
+  readonly sourceDevice: string
+  readonly updatedMs: number
+}
+
+export const normalizeConvexConversations = (
+  raw: ReadonlyArray<ConvexConversationSummary>
+): ReadonlyArray<BareConversationSummary> => {
+  const byId = new Map<string, BareConversationSummary>()
+  for (const item of raw) {
+    if (item.archived === true || item.deleting === true || item.isSideChat === true) continue
+    const id = typeof item.externalId === "string" ? item.externalId.trim() : ""
+    if (id.length === 0) continue
+    const seq = typeof item.lastEventSeq === "number" && Number.isFinite(item.lastEventSeq) ? item.lastEventSeq : 0
+    if (seq <= 0) continue
+    const updatedMs =
+      typeof item.updatedMs === "number" && Number.isFinite(item.updatedMs) && item.updatedMs > 0
+        ? item.updatedMs
+        : typeof item.createdMs === "number" && Number.isFinite(item.createdMs) && item.createdMs > 0
+          ? item.createdMs
+          : 0
+    const next: BareConversationSummary = {
+      id,
+      title: typeof item.title === "string" ? item.title.trim() : "",
+      workspace: typeof item.workspace === "string" ? item.workspace.trim() : "",
+      sourceDevice: typeof item.sourceDevice === "string" ? item.sourceDevice.trim() : "",
+      updatedMs
+    }
+    const existing = byId.get(id)
+    if (!existing || next.updatedMs >= existing.updatedMs) {
+      byId.set(id, next)
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => b.updatedMs - a.updatedMs)
 }
 
 const encoder = new TextEncoder()
@@ -521,30 +566,69 @@ export class BareConvexSyncClient {
     return res !== null
   }
 
-  async loadLatestConversation(): Promise<{
-    readonly conversationId: string
-    readonly messages: ReadonlyArray<BareSavedMessage>
-  } | null> {
+  async listConversations(limit = 50): Promise<ReadonlyArray<BareConversationSummary> | null> {
     const list = await this.callConvex<ReadonlyArray<ConvexConversationSummary>>(
       "query",
       "conversations:list",
-      { archived: false, limit: 10 }
+      { archived: false, limit }
     )
-    if (!Array.isArray(list) || list.length === 0) return null
-    const latest = list.find(
-      (item) => typeof item.externalId === "string" && item.externalId.length > 0 && (item.lastEventSeq ?? 0) > 0
-    )
-    if (!latest?.externalId) return null
-    const events = await this.callConvex<ReadonlyArray<ConvexTurnEventWire>>(
-      "query",
-      "events:listEvents",
-      { conversationId: latest.externalId, limit: 200 }
-    )
-    if (!Array.isArray(events) || events.length === 0) return null
-    const messages = mapConvexEventsToBareMessages(events)
+    if (!Array.isArray(list)) return null
+    return normalizeConvexConversations(list)
+  }
+
+  async loadConversation(conversationId: string): Promise<ReadonlyArray<BareSavedMessage> | null> {
+    const id = conversationId.trim()
+    if (id.length === 0) return []
+    const pageLimit = 250
+    const maxPages = 5
+    const allEvents: Array<ConvexTurnEventWire> = []
+    let afterSeq: number | undefined = undefined
+
+    for (let page = 0; page < maxPages; page += 1) {
+      const args: Record<string, unknown> = { conversationId: id, limit: pageLimit }
+      if (afterSeq !== undefined) {
+        args["afterSeq"] = afterSeq
+      }
+      const chunk = await this.callConvex<ReadonlyArray<ConvexTurnEventWire>>(
+        "query",
+        "events:listEvents",
+        args
+      )
+      if (!Array.isArray(chunk)) {
+        return page === 0 ? null : mapConvexEventsToBareMessages(allEvents)
+      }
+      if (chunk.length === 0) break
+      allEvents.push(...chunk)
+      if (chunk.length < pageLimit) break
+      const last = chunk[chunk.length - 1]
+      const lastSeq = typeof last?.sequence === "number" ? last.sequence : undefined
+      if (lastSeq === undefined || (afterSeq !== undefined && lastSeq <= afterSeq)) break
+      afterSeq = lastSeq
+    }
+
+    return mapConvexEventsToBareMessages(allEvents)
+  }
+
+  async loadLatestConversation(): Promise<{
+    readonly conversations: ReadonlyArray<BareConversationSummary>
+    readonly conversationId: string
+    readonly messages: ReadonlyArray<BareSavedMessage>
+  } | null> {
+    const conversations = await this.listConversations(50)
+    if (conversations === null) return null
+    const latest = conversations[0]
+    if (!latest) {
+      return {
+        conversations: [],
+        conversationId: "",
+        messages: []
+      }
+    }
+    const messages = await this.loadConversation(latest.id)
     return {
-      conversationId: latest.externalId,
-      messages
+      conversations,
+      conversationId: latest.id,
+      messages: messages ?? []
     }
   }
 }

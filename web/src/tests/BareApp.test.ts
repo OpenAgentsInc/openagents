@@ -6,11 +6,13 @@ import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import {
   BareApp,
+  type BareConversationItem,
   type BareMessage,
   BareMsg,
   dispatchBareWorkerEvent,
   HydrateBareConvex,
   InterruptBareTurn,
+  LoadBareConversation,
   PickBareCwd,
   postNativeMessage,
   resetBareNativeBridgeForTests,
@@ -18,6 +20,7 @@ import {
   SaveBareUserMessage,
   ScheduleBareFadeSettle,
   ScheduleBareStreamFlush,
+  SetBareConversation,
   SetBareCwd,
   StartBareMagicAuth,
   StartBareOAuth,
@@ -26,7 +29,8 @@ import {
 } from "../client/BareApp.ts"
 import {
   BareConvexSyncClient,
-  mapConvexEventsToBareMessages
+  mapConvexEventsToBareMessages,
+  normalizeConvexConversations
 } from "../client/services/BareConvexSync.ts"
 import {
   advanceAssistantTextScan,
@@ -66,11 +70,14 @@ const makeBareTestLayer = (
   opts?: {
     readonly onPickCwd?: () => void
     readonly onSetCwd?: (path: string) => void
+    readonly onSetConversation?: (conversationId: string) => void
     readonly spy?: BareTestSpy
     readonly hydratedConversation?: {
       readonly conversationId: string
+      readonly conversations?: ReadonlyArray<BareConversationItem>
       readonly messages: ReadonlyArray<BareMessage>
     }
+    readonly conversationsById?: Readonly<Record<string, ReadonlyArray<BareMessage>>>
   }
 ) =>
   Layer.mergeAll(
@@ -119,9 +126,28 @@ const makeBareTestLayer = (
           result: {
             accountId,
             conversationId: opts?.hydratedConversation?.conversationId ?? "",
+            conversations: opts?.hydratedConversation?.conversations ?? [],
             messages: opts?.hydratedConversation?.messages ?? []
           }
         })
+      })
+    ),
+    LoadBareConversation.toLayer(({ accountId, conversationId, gen }) =>
+      Effect.sync(() =>
+        BareMsg.ConversationLoaded({
+          result: {
+            accountId,
+            conversationId,
+            gen,
+            ok: true,
+            messages: opts?.conversationsById?.[conversationId] ?? []
+          }
+        })
+      )
+    ),
+    SetBareConversation.toLayer(({ conversationId }) =>
+      Effect.sync(() => {
+        opts?.onSetConversation?.(conversationId)
       })
     ),
     SaveBareUserMessage.toLayer((args) =>
@@ -845,10 +871,18 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           HydrateBareConvex.toLayer(({ accountId }) =>
             Effect.succeed(
               BareMsg.ConvexHydrated({
-                result: { accountId, conversationId: "", messages: [] }
+                result: { accountId, conversationId: "", conversations: [], messages: [] }
               })
             )
           ),
+          LoadBareConversation.toLayer(({ accountId, conversationId, gen }) =>
+            Effect.succeed(
+              BareMsg.ConversationLoaded({
+                result: { accountId, conversationId, gen, ok: true, messages: [] }
+              })
+            )
+          ),
+          SetBareConversation.toLayer(() => Effect.void),
           SaveBareUserMessage.toLayer(() => Effect.void),
           SaveBareAssistantTurn.toLayer(() => Effect.void),
           SubmitBarePrompt.toLayer(({ text }) => {
@@ -876,6 +910,153 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* play.expect(Locator.testId("login-submit-email")).toHaveText("Continue")
             yield* play.expect(Locator.text("Sending code…")).toBeAbsent()
           }).pipe(Effect.provide(pendingOAuthLayer))
+        } finally {
+          resetBareNativeBridgeForTests()
+        }
+      })
+  )
+
+  it("normalizes and sorts Convex conversations strictly chronologically descending", () => {
+    const normalized = normalizeConvexConversations([
+      { externalId: "conv-old", title: "Older chat", workspace: "/work/a", lastEventSeq: 4, updatedMs: 1_760_000_001_000 },
+      { externalId: "conv-empty", title: "Empty", lastEventSeq: 0, updatedMs: 1_760_000_009_000 },
+      { externalId: "conv-archived", title: "Archived", lastEventSeq: 3, archived: true, updatedMs: 1_760_000_008_000 },
+      { externalId: "conv-side", title: "Side", lastEventSeq: 3, isSideChat: true, updatedMs: 1_760_000_007_000 },
+      { externalId: "conv-newest", title: "Newest chat", workspace: "/work/openagents", lastEventSeq: 6, updatedMs: 1_760_000_005_000 },
+      { externalId: "conv-mid", title: "Middle chat", workspace: "/work/b", lastEventSeq: 2, updatedMs: 1_760_000_003_000 }
+    ])
+    assert.deepStrictEqual(
+      normalized.map((c) => c.id),
+      ["conv-newest", "conv-mid", "conv-old"]
+    )
+    assert.strictEqual(normalized[0]!.title, "Newest chat")
+    assert.strictEqual(normalized[0]!.workspace, "/work/openagents")
+  })
+
+  it.effect(
+    "renders chronological Convex sidebar chats, rehydrates clicked chat, starts new chat, and toggles sidebar",
+    () =>
+      Effect.gen(function* () {
+        const submitted: Array<string> = []
+        const switchedConversations: Array<string> = []
+        const now = Date.now()
+        const testLayer = makeBareTestLayer(submitted, {
+          onSetConversation: (id) => switchedConversations.push(id),
+          hydratedConversation: {
+            conversationId: "conv-2",
+            conversations: [
+              // Deliberately unsorted input to verify BareApp enforces strict chronological ordering
+              {
+                id: "conv-1",
+                title: "Earlier architecture thread",
+                workspace: "/Users/alice/work/openagents",
+                sourceDevice: "desktop-macos",
+                updatedMs: now - 3_600_000
+              },
+              {
+                id: "conv-2",
+                title: "Latest debugging session",
+                workspace: "/Users/alice/work/openagents",
+                sourceDevice: "desktop-linux",
+                updatedMs: now - 60_000
+              }
+            ],
+            messages: [
+              {
+                id: "c2-u1",
+                role: "user",
+                text: "Debug latest issue",
+                rawText: "Debug latest issue",
+                activity: [],
+                errorText: "",
+                startedAtMs: now - 60_000,
+                durationMs: null,
+                streaming: false,
+                fadeActive: false
+              },
+              {
+                id: "c2-a1",
+                role: "assistant",
+                text: "Latest answer hydrated",
+                rawText: "Latest answer hydrated",
+                activity: [],
+                errorText: "",
+                startedAtMs: now - 59_000,
+                durationMs: null,
+                streaming: false,
+                fadeActive: false
+              }
+            ]
+          },
+          conversationsById: {
+            "conv-1": [
+              {
+                id: "c1-u1",
+                role: "user",
+                text: "Explain the architecture",
+                rawText: "Explain the architecture",
+                activity: [],
+                errorText: "",
+                startedAtMs: now - 3_600_000,
+                durationMs: null,
+                streaming: false,
+                fadeActive: false
+              },
+              {
+                id: "c1-a1",
+                role: "assistant",
+                text: "Rehydrated earlier architecture reply",
+                rawText: "Rehydrated earlier architecture reply",
+                activity: [
+                  { id: "c1-t1", kind: "thought", text: "Reviewing modules", running: false }
+                ],
+                errorText: "",
+                startedAtMs: now - 3_599_000,
+                durationMs: null,
+                streaming: false,
+                fadeActive: false
+              }
+            ]
+          }
+        })
+
+        resetBareNativeBridgeForTests()
+        try {
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            signInTestAccount()
+            yield* TestHost.settle
+
+            // Sidebar renders with both Convex conversations in chronological order (newest first).
+            yield* play.expect(Locator.testId("bare-sidebar")).toExist()
+            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-2")).toExist()
+            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-1")).toExist()
+            yield* play.expect(Locator.text("Latest answer hydrated")).toExist()
+
+            // Click earlier chat -> switches native conversation and rehydrates its Convex messages.
+            yield* play.click(Locator.testId("bare-sidebar-conv-conv-1-hit"))
+            yield* TestHost.settle
+            assert.deepStrictEqual(switchedConversations, ["conv-1"])
+            yield* play.expect(Locator.text("Explain the architecture")).toExist()
+            yield* play.expect(Locator.text("Rehydrated earlier architecture reply")).toExist()
+            yield* play.expect(Locator.text("Latest answer hydrated")).toBeAbsent()
+
+            // Click New chat -> clears thread and resets native conversation session.
+            yield* play.click(Locator.testId("bare-new-chat"))
+            yield* TestHost.settle
+            assert.deepStrictEqual(switchedConversations, ["conv-1", ""])
+            yield* play.expect(Locator.text("Rehydrated earlier architecture reply")).toBeAbsent()
+
+            // Toggle sidebar closed and open cleanly.
+            yield* play.click(Locator.testId("bare-sidebar-toggle"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-sidebar")).toBeAbsent()
+            yield* play.expect(Locator.testId("bare-sidebar-open-btn")).toExist()
+
+            yield* play.click(Locator.testId("bare-sidebar-open-btn"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-sidebar")).toExist()
+          }).pipe(Effect.provide(testLayer))
         } finally {
           resetBareNativeBridgeForTests()
         }

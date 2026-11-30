@@ -2,16 +2,20 @@ import { BrowserHost } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
 import {
   BareApp,
+  dispatchBareNewChat,
+  dispatchBareToggleSidebar,
   ensureNativeDispatchers,
   focusBareInput,
   HydrateBareConvex,
   installThreadScrollTracking,
   InterruptBareTurn,
+  LoadBareConversation,
   PickBareCwd,
   SaveBareAssistantTurn,
   SaveBareUserMessage,
   ScheduleBareFadeSettle,
   ScheduleBareStreamFlush,
+  SetBareConversation,
   SetBareCwd,
   StartBareMagicAuth,
   StartBareOAuth,
@@ -36,6 +40,10 @@ const installBackgroundWindowDrag = () => {
         target.closest(".oa-bare-context-strip") ||
         target.closest(".oa-menu-popup") ||
         target.closest(".oa-bare-thread-inner") ||
+        target.closest('[data-slot="sidebar-content-wrapper"]') ||
+        target.closest('[data-slot="sidebar-menu"]') ||
+        target.closest('[data-slot="sidebar-icon-btn"]') ||
+        target.closest("button, a, input, textarea") ||
         target.closest(".lw-box"))
     ) {
       return
@@ -44,12 +52,26 @@ const installBackgroundWindowDrag = () => {
   })
 }
 
-const installEnterSubmitGuard = () => {
+const installKeyboardShortcuts = () => {
   if (typeof document === "undefined") return
   document.addEventListener(
     "keydown",
     (event) => {
-      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
+      if (event.isComposing) return
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
+        const lower = event.key.toLowerCase()
+        if (lower === "b") {
+          event.preventDefault()
+          dispatchBareToggleSidebar()
+          return
+        }
+        if (lower === "n") {
+          event.preventDefault()
+          dispatchBareNewChat()
+          return
+        }
+      }
+      if (event.key !== "Enter" || event.shiftKey) return
       const target = event.target
       if (target instanceof HTMLTextAreaElement && target.dataset.testid === "bare-input") {
         event.preventDefault()
@@ -64,6 +86,8 @@ const BareServices = Layer.mergeAll(
   VerifyBareMagicAuth.layer,
   StartBareOAuth.layer,
   HydrateBareConvex.layer,
+  LoadBareConversation.layer,
+  SetBareConversation.layer,
   SaveBareUserMessage.layer,
   SaveBareAssistantTurn.layer,
   SubmitBarePrompt.layer,
@@ -78,7 +102,7 @@ const Main = Layer.effectDiscard(
   Effect.gen(function* () {
     ensureNativeDispatchers()
     installBackgroundWindowDrag()
-    installEnterSubmitGuard()
+    installKeyboardShortcuts()
     installThreadScrollTracking()
     if (typeof window !== "undefined") {
       window.addEventListener("focus", () => focusBareInput(false))

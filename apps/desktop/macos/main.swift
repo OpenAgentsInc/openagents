@@ -645,6 +645,28 @@ private final class NeonWorkerSession {
         }
     }
 
+    func setConversation(_ rawId: String) {
+        let trimmed = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
+        queue.sync {
+            if turnActive {
+                return
+            }
+            let nextSession = trimmed.isEmpty
+                ? "bare-\(UUID().uuidString.lowercased().prefix(12))"
+                : String(trimmed.prefix(60))
+            if !trimmed.isEmpty && nextSession == sessionID {
+                return
+            }
+            restarting = true
+            stopProcessLocked()
+            sessionID = nextSession
+            restarting = false
+            if accessToken != nil {
+                _ = ensureStartedLocked()
+            }
+        }
+    }
+
     func sendPrompt(_ prompt: String) {
         queue.async { [weak self] in
             guard let self else { return }
@@ -1391,6 +1413,13 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
             if let path = body["path"] as? String {
                 applyWorkingDirectory(path)
             }
+            return
+        }
+
+        if method == "setConversation" {
+            guard authVerified else { return }
+            let conversationId = body["conversationId"] as? String ?? ""
+            worker.setConversation(conversationId)
             return
         }
 

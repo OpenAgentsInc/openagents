@@ -1851,6 +1851,36 @@ static gboolean worker_set_cwd(const char *next_cwd) {
   return TRUE;
 }
 
+static void worker_set_conversation(const char *raw_id) {
+  if (g.turn_active) return;
+  char next_id[sizeof(g.session_id)];
+  next_id[0] = '\0';
+  if (raw_id && raw_id[0] != '\0') {
+    char *copy = g_strdup(raw_id);
+    g_strstrip(copy);
+    if (copy[0] != '\0') {
+      g_strlcpy(next_id, copy, sizeof(next_id));
+    }
+    g_free(copy);
+  }
+  if (next_id[0] != '\0' && strcmp(next_id, g.session_id) == 0) {
+    return;
+  }
+
+  g.restarting = TRUE;
+  g.worker_gen += 1;
+  worker_stop_process();
+  if (next_id[0] != '\0') {
+    g_strlcpy(g.session_id, next_id, sizeof(g.session_id));
+  } else {
+    generate_session_id();
+  }
+  g.restarting = FALSE;
+  if (g.auth_verified) {
+    (void)worker_ensure_started();
+  }
+}
+
 static void worker_shutdown(void) {
   g.shutting_down = TRUE;
   g.worker_gen += 1;
@@ -2033,6 +2063,11 @@ static void on_script_message(WebKitUserContentManager *ucm, JSCValue *value, gp
           if (g.auth_verified) {
             const char *path = jobj_str(body, "path", NULL);
             if (path) apply_working_directory(path);
+          }
+        } else if (strcmp(method, "setConversation") == 0) {
+          if (g.auth_verified) {
+            const char *conv_id = jobj_str(body, "conversationId", "");
+            worker_set_conversation(conv_id);
           }
         } else if (strcmp(method, "submit") == 0) {
           // Strict auth gate: never process inference for unauthenticated users.

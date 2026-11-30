@@ -6,10 +6,18 @@ import { ActivityGroup } from "../ui/ai/ActivityGroup.ts"
 import { WorkingRow } from "../ui/ai/Message.ts"
 import { Alert } from "../ui/Alert.ts"
 import { Button } from "../ui/Button.ts"
+import { EmptyMessage } from "../ui/EmptyMessage.ts"
 import { Icon } from "../ui/Icon.ts"
 import { LoadingIndicator } from "../ui/Indicator.ts"
 import { Input } from "../ui/Input.ts"
 import { MarkdownView } from "../ui/Markdown.ts"
+import {
+  SidebarBackdrop,
+  SidebarGroup,
+  SidebarIconButton,
+  SidebarPrimaryAction,
+  SidebarSessionRow
+} from "../ui/Sidebar.ts"
 import {
   advanceAssistantTextScan,
   ASSISTANT_DELIVERY_THROTTLE_MS,
@@ -25,6 +33,8 @@ import {
   BareConvexSyncClient,
   type BareConvexSyncToken,
   DEFAULT_CONVEX_URL,
+  deriveBareTitle,
+  detectBareSourceDevice,
   generateBareUuid
 } from "./services/BareConvexSync.ts"
 
@@ -85,7 +95,21 @@ const focusLoginField = (testId: "login-email-input" | "login-code-input"): void
 const pendingAcks = new Map<string, (accepted: boolean) => void>()
 const pendingRpcs = new Map<string, (result: unknown) => void>()
 const eventListeners = new Set<(event: BareWorkerEvent, at: number) => void>()
+const sidebarToggleListeners = new Set<() => void>()
+const newChatListeners = new Set<() => void>()
 const scanByMessageId = new Map<string, AssistantTextScan>()
+
+export const dispatchBareToggleSidebar = (): void => {
+  for (const listener of sidebarToggleListeners) {
+    listener()
+  }
+}
+
+export const dispatchBareNewChat = (): void => {
+  for (const listener of newChatListeners) {
+    listener()
+  }
+}
 type BareAuthEvent = Extract<BareWorkerEvent, { readonly kind: "auth" }>
 type BareCwdEvent = Extract<BareWorkerEvent, { readonly kind: "cwd" }>
 let lastAuthEvent: { readonly event: BareAuthEvent; readonly at: number } | null = null
@@ -384,12 +408,31 @@ export const BareAuthRpcAck = Schema.Struct({
 })
 export type BareAuthRpcAck = typeof BareAuthRpcAck.Type
 
+export const BareConversationItem = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  workspace: Schema.String,
+  sourceDevice: Schema.String,
+  updatedMs: Schema.Number
+})
+export type BareConversationItem = typeof BareConversationItem.Type
+
 export const BareConvexHydrateResult = Schema.Struct({
   accountId: Schema.String,
   conversationId: Schema.String,
+  conversations: Schema.optional(Schema.Array(BareConversationItem)),
   messages: Schema.Array(BareMessage)
 })
 export type BareConvexHydrateResult = typeof BareConvexHydrateResult.Type
+
+export const BareConversationLoadResult = Schema.Struct({
+  accountId: Schema.String,
+  conversationId: Schema.String,
+  gen: Schema.Number,
+  ok: Schema.Boolean,
+  messages: Schema.Array(BareMessage)
+})
+export type BareConversationLoadResult = typeof BareConversationLoadResult.Type
 
 export const BareMsg = UiSchema.TaggedEnum({
   LoginEmailChanged: { value: Schema.String },
@@ -402,6 +445,12 @@ export const BareMsg = UiSchema.TaggedEnum({
   LoginClickedOAuth: { provider: BareOAuthProvider },
   LoginAuthSettled: { result: BareAuthRpcAck },
   ConvexHydrated: { result: BareConvexHydrateResult },
+  SelectedConversation: { id: Schema.String },
+  ConversationLoaded: { result: BareConversationLoadResult },
+  StartedNewConversation: {},
+  ToggledSidebar: {},
+  ClosedSidebar: {},
+  ToggledRecentGroup: {},
   DraftChanged: { value: Schema.String },
   Submit: {},
   SubmitAck: { accepted: Schema.Boolean },
@@ -504,6 +553,29 @@ export class StartBareOAuth extends Command.Service<StartBareOAuth>()(
   )
 }
 
+const toBareMessages = (
+  saved: ReadonlyArray<{
+    readonly id: string
+    readonly role: "user" | "assistant"
+    readonly text: string
+    readonly activity: ReadonlyArray<ActivityItem>
+    readonly errorText: string
+    readonly createdMs: number
+  }>
+): ReadonlyArray<BareMessage> =>
+  saved.map((m) => ({
+    id: m.id,
+    role: m.role,
+    text: m.text,
+    rawText: m.text,
+    activity: [...m.activity],
+    errorText: m.errorText,
+    startedAtMs: m.createdMs,
+    durationMs: null,
+    streaming: false,
+    fadeActive: false
+  }))
+
 export class HydrateBareConvex extends Command.Service<HydrateBareConvex>()(
   "openagents/HydrateBareConvex",
   {
@@ -516,28 +588,66 @@ export class HydrateBareConvex extends Command.Service<HydrateBareConvex>()(
       const loaded = await defaultConvexSync.loadLatestConversation()
       if (!loaded) {
         return BareMsg.ConvexHydrated({
-          result: { accountId, conversationId: "", messages: [] }
+          result: { accountId, conversationId: "", conversations: [], messages: [] }
         })
       }
-      const messages: ReadonlyArray<BareMessage> = loaded.messages.map((m) => ({
-        id: m.id,
-        role: m.role,
-        text: m.text,
-        rawText: m.text,
-        activity: [...m.activity],
-        errorText: m.errorText,
-        startedAtMs: m.createdMs,
-        durationMs: null,
-        streaming: false,
-        fadeActive: false
-      }))
+      if (loaded.conversationId.length > 0) {
+        postNativeMessage({ method: "setConversation", conversationId: loaded.conversationId })
+      }
       return BareMsg.ConvexHydrated({
         result: {
           accountId,
           conversationId: loaded.conversationId,
-          messages
+          conversations: [...loaded.conversations],
+          messages: toBareMessages(loaded.messages)
         }
       })
+    })
+  )
+}
+
+export class LoadBareConversation extends Command.Service<LoadBareConversation>()(
+  "openagents/LoadBareConversation",
+  {
+    args: {
+      accountId: Schema.String,
+      conversationId: Schema.String,
+      gen: Schema.Number
+    },
+    success: BareMsg
+  }
+) {
+  static readonly layer = this.toLayer(({ accountId, conversationId, gen }) =>
+    Effect.promise<BareMsg>(async () => {
+      const loaded = await defaultConvexSync.loadConversation(conversationId)
+      if (loaded === null) {
+        return BareMsg.ConversationLoaded({
+          result: { accountId, conversationId, gen, ok: false, messages: [] }
+        })
+      }
+      return BareMsg.ConversationLoaded({
+        result: {
+          accountId,
+          conversationId,
+          gen,
+          ok: true,
+          messages: toBareMessages(loaded)
+        }
+      })
+    })
+  )
+}
+
+export class SetBareConversation extends Command.Service<SetBareConversation>()(
+  "openagents/SetBareConversation",
+  {
+    args: { conversationId: Schema.String }
+  }
+) {
+  static readonly layer = this.toLayer(({ conversationId }) =>
+    Effect.sync(() => {
+      ensureNativeDispatchers()
+      postNativeMessage({ method: "setConversation", conversationId })
     })
   )
 }
@@ -679,7 +789,15 @@ const bareWorkerEventsSubscription = Subscription.make(
         const listener = (event: BareWorkerEvent, at: number) => {
           Queue.offerUnsafe(queue, BareMsg.WorkerEvent({ event, at }))
         }
+        const onToggleSidebar = () => {
+          Queue.offerUnsafe(queue, BareMsg.ToggledSidebar())
+        }
+        const onNewChat = () => {
+          Queue.offerUnsafe(queue, BareMsg.StartedNewConversation())
+        }
         eventListeners.add(listener)
+        sidebarToggleListeners.add(onToggleSidebar)
+        newChatListeners.add(onNewChat)
         if (lastAuthEvent !== null) {
           Queue.offerUnsafe(
             queue,
@@ -694,11 +812,13 @@ const bareWorkerEventsSubscription = Subscription.make(
         }
         requestNativeAuth()
         requestNativeCwd()
-        return listener
+        return { listener, onToggleSidebar, onNewChat }
       }),
-      (listener) =>
+      ({ listener, onToggleSidebar, onNewChat }) =>
         Effect.sync(() => {
           eventListeners.delete(listener)
+          sidebarToggleListeners.delete(onToggleSidebar)
+          newChatListeners.delete(onNewChat)
         })
     )
   )
@@ -729,6 +849,12 @@ export const BareModel = Schema.Struct({
   conversationId: Schema.String,
   activeTurnId: Schema.String,
   hydratedAccountId: Schema.String,
+  conversations: Schema.Array(BareConversationItem),
+  conversationsLoading: Schema.Boolean,
+  loadingConversationId: Schema.String,
+  conversationLoadGen: Schema.Number,
+  sidebarOpen: Schema.Boolean,
+  recentCollapsed: Schema.Boolean,
   draft: Schema.String,
   submitting: Schema.Boolean,
   streaming: Schema.Boolean,
@@ -742,6 +868,106 @@ export const BareModel = Schema.Struct({
   messages: Schema.Array(BareMessage)
 })
 export type BareModel = typeof BareModel.Type
+
+const defaultSidebarOpen = (): boolean => {
+  if (typeof document !== "undefined") {
+    if (document.documentElement?.getAttribute("data-mobile-os") === "ios") return false
+  }
+  if (typeof window !== "undefined" && typeof window.innerWidth === "number" && window.innerWidth > 0) {
+    return window.innerWidth >= 768
+  }
+  return true
+}
+
+const isNarrowViewport = (): boolean => {
+  if (typeof document !== "undefined") {
+    if (document.documentElement?.getAttribute("data-mobile-os") === "ios") return true
+  }
+  if (typeof window !== "undefined" && typeof window.innerWidth === "number" && window.innerWidth > 0) {
+    return window.innerWidth < 768
+  }
+  return false
+}
+
+const UUID_SEG_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const OPAQUE_ID_SEG_RE = /^(?:cnv|conv|ses|sess|trn|s)[_-][a-z0-9_-]{6,}$/i
+const HEX_HASH_SEG_RE = /^[0-9a-f]{16,}$/i
+
+const meaningfulWorkspaceLabel = (workspace: string, convId: string): string => {
+  const cleaned = workspace.trim().replace(/[\\/]+$/, "")
+  if (cleaned.length === 0) return ""
+  const parts = cleaned.split(/[\\/]/).filter((part) => part.length > 0)
+  const leaf = parts[parts.length - 1] ?? ""
+  const lower = leaf.toLowerCase()
+  if (
+    leaf.length === 0 ||
+    leaf === convId ||
+    lower === "workspace" ||
+    lower === "tmp" ||
+    lower === "cloud" ||
+    UUID_SEG_RE.test(leaf) ||
+    OPAQUE_ID_SEG_RE.test(leaf) ||
+    HEX_HASH_SEG_RE.test(leaf)
+  ) {
+    return ""
+  }
+  return leaf
+}
+
+const formatRelativeAge = (updatedMs: number): string => {
+  if (updatedMs < 1_700_000_000_000) return ""
+  const minuteBucketNow = Math.floor(Date.now() / 60_000) * 60_000
+  const diffMs = Math.max(0, minuteBucketNow - updatedMs)
+  const mins = Math.floor(diffMs / 60_000)
+  if (mins < 1) return "now"
+  if (mins < 60) return `${mins}m`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours}h`
+  const days = Math.floor(hours / 24)
+  if (days < 30) return `${days}d`
+  const months = Math.floor(days / 30)
+  return `${months}mo`
+}
+
+const formatBareConversationTitle = (conv: BareConversationItem): string => {
+  const trimmed = conv.title.trim()
+  if (trimmed.length > 0) return trimmed
+  return "New chat"
+}
+
+const formatBareConversationMeta = (conv: BareConversationItem): string => {
+  const parts: Array<string> = []
+  const age = formatRelativeAge(conv.updatedMs)
+  if (age.length > 0) parts.push(age)
+  const ws = meaningfulWorkspaceLabel(conv.workspace, conv.id)
+  if (ws.length > 0) parts.push(ws)
+  return parts.join(" · ")
+}
+
+const upsertConversationChronological = (
+  list: ReadonlyArray<BareConversationItem>,
+  item: BareConversationItem
+): ReadonlyArray<BareConversationItem> => {
+  const rest = list.filter((c) => c.id !== item.id)
+  return [item, ...rest].sort((a, b) => b.updatedMs - a.updatedMs)
+}
+
+const mergeConversationsChronological = (
+  remote: ReadonlyArray<BareConversationItem>,
+  local: ReadonlyArray<BareConversationItem>
+): ReadonlyArray<BareConversationItem> => {
+  const byId = new Map<string, BareConversationItem>()
+  for (const item of remote) {
+    byId.set(item.id, item)
+  }
+  for (const item of local) {
+    const existing = byId.get(item.id)
+    if (!existing || item.updatedMs > existing.updatedMs) {
+      byId.set(item.id, item)
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => b.updatedMs - a.updatedMs)
+}
 
 const isValidEmail = (raw: string): boolean => {
   const em = raw.trim()
@@ -877,7 +1103,12 @@ const applyWorkerEvent = (
         loginError: null,
         loginInfo: null,
         loginCode: "",
-        ...(changedAccount ? { hydratedAccountId: event.accountId } : {})
+        ...(changedAccount
+          ? {
+              hydratedAccountId: event.accountId,
+              conversationsLoading: shouldHydrate
+            }
+          : {})
       }
       queueMicrotask(() => focusBareInput(true))
       return {
@@ -912,6 +1143,10 @@ const applyWorkerEvent = (
         conversationId: "",
         activeTurnId: "",
         hydratedAccountId: "",
+        conversations: [],
+        conversationsLoading: false,
+        loadingConversationId: "",
+        conversationLoadGen: model.conversationLoadGen + 1,
         draft: "",
         submitting: false,
         streaming: false,
@@ -1203,9 +1438,22 @@ const applyWorkerEvent = (
     scrollThreadToBottom(false, smoothScroll)
   }
 
+  const nextConversations =
+    event.kind === "ended" && model.conversationId.length > 0
+      ? (() => {
+          const existing = model.conversations.find((c) => c.id === model.conversationId)
+          if (!existing) return model.conversations
+          return upsertConversationChronological(model.conversations, {
+            ...existing,
+            updatedMs: at > 0 ? at : Date.now()
+          })
+        })()
+      : model.conversations
+
   return {
     model: {
       ...model,
+      conversations: nextConversations,
       nextSeq,
       lastDeliveryAt,
       flushGen,
@@ -1504,6 +1752,12 @@ export const BareApp = Html.component({
       conversationId: "",
       activeTurnId: "",
       hydratedAccountId: "",
+      conversations: [],
+      conversationsLoading: false,
+      loadingConversationId: "",
+      conversationLoadGen: 0,
+      sidebarOpen: defaultSidebarOpen(),
+      recentCollapsed: false,
       draft: "",
       submitting: false,
       streaming: false,
@@ -1635,7 +1889,12 @@ export const BareApp = Html.component({
           loginError: null,
           loginInfo: null,
           loginCode: "",
-          ...(accountId.length > 0 ? { hydratedAccountId: accountId } : {})
+          ...(accountId.length > 0
+            ? {
+                hydratedAccountId: accountId,
+                conversationsLoading: shouldHydrate
+              }
+            : {})
         })
         return shouldHydrate ? next.run(HydrateBareConvex.make({ accountId })) : next
       }
@@ -1656,19 +1915,128 @@ export const BareApp = Html.component({
     ConvexHydrated: ($, { result }) => {
       if ($.model.authState !== "signed_in") return $.model
       if (result.accountId !== $.model.authAccountId) return $.model
-      if ($.model.messages.length > 0 || result.messages.length === 0) {
-        return result.conversationId.length > 0 && $.model.conversationId.length === 0
-          ? $.evolve({ conversationId: result.conversationId })
-          : $.model
+      const mergedConversations = mergeConversationsChronological(
+        result.conversations ?? [],
+        $.model.conversations
+      )
+      if ($.model.messages.length > 0 || $.model.loadingConversationId.length > 0) {
+        return $.evolve({
+          conversations: mergedConversations,
+          conversationsLoading: false,
+          ...(result.conversationId.length > 0 && $.model.conversationId.length === 0
+            ? { conversationId: result.conversationId }
+            : {})
+        })
+      }
+      if (result.messages.length === 0) {
+        return $.evolve({
+          conversations: mergedConversations,
+          conversationsLoading: false,
+          ...(result.conversationId.length > 0 && $.model.conversationId.length === 0
+            ? { conversationId: result.conversationId }
+            : {})
+        })
       }
       scrollThreadToBottom(true)
       queueMicrotask(() => scrollThreadToBottom(true))
       return $.evolve({
+        conversations: mergedConversations,
+        conversationsLoading: false,
         conversationId: result.conversationId,
         nextSeq: Math.max($.model.nextSeq, result.messages.length + 1),
         messages: result.messages
       })
     },
+
+    SelectedConversation: ($, { id }) => {
+      const targetId = id.trim()
+      if (
+        targetId.length === 0 ||
+        $.model.authState !== "signed_in" ||
+        $.model.submitting ||
+        $.model.streaming
+      ) {
+        return $.model
+      }
+      const closeAfter = isNarrowViewport()
+      if (targetId === $.model.conversationId && $.model.loadingConversationId.length === 0) {
+        queueMicrotask(() => focusBareInput(true))
+        return closeAfter ? $.evolve({ sidebarOpen: false }) : $.model
+      }
+      const nextGen = $.model.conversationLoadGen + 1
+      scanByMessageId.clear()
+      return $.evolve({
+        conversationId: targetId,
+        activeTurnId: "",
+        loadingConversationId: targetId,
+        conversationLoadGen: nextGen,
+        lastDeliveryAt: -1,
+        idleTimerArmed: false,
+        idleFlushDueAt: 0,
+        flushGen: $.model.flushGen + 1,
+        messages: [],
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      }).run(
+        SetBareConversation.make({ conversationId: targetId }),
+        LoadBareConversation.make({
+          accountId: $.model.authAccountId,
+          conversationId: targetId,
+          gen: nextGen
+        })
+      )
+    },
+
+    ConversationLoaded: ($, { result }) => {
+      if ($.model.authState !== "signed_in") return $.model
+      if (
+        result.accountId !== $.model.authAccountId ||
+        result.gen !== $.model.conversationLoadGen ||
+        result.conversationId !== $.model.conversationId
+      ) {
+        return $.model
+      }
+      scrollThreadToBottom(true)
+      queueMicrotask(() => {
+        scrollThreadToBottom(true)
+        focusBareInput(true)
+      })
+      return $.evolve({
+        loadingConversationId: "",
+        nextSeq: Math.max($.model.nextSeq, result.messages.length + 1),
+        messages: result.messages
+      })
+    },
+
+    StartedNewConversation: ($) => {
+      if ($.model.authState !== "signed_in" || $.model.submitting || $.model.streaming) {
+        return $.model
+      }
+      const closeAfter = isNarrowViewport()
+      scanByMessageId.clear()
+      queueMicrotask(() => focusBareInput(true))
+      return $.evolve({
+        conversationId: "",
+        activeTurnId: "",
+        loadingConversationId: "",
+        conversationLoadGen: $.model.conversationLoadGen + 1,
+        lastDeliveryAt: -1,
+        idleTimerArmed: false,
+        idleFlushDueAt: 0,
+        flushGen: $.model.flushGen + 1,
+        messages: [],
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      }).run(SetBareConversation.make({ conversationId: "" }))
+    },
+
+    ToggledSidebar: ($) => {
+      if ($.model.authState !== "signed_in") return $.model
+      return $.evolve({ sidebarOpen: !$.model.sidebarOpen })
+    },
+
+    ClosedSidebar: ($) =>
+      $.model.sidebarOpen ? $.evolve({ sidebarOpen: false }) : $.model,
+
+    ToggledRecentGroup: ($) => $.evolve({ recentCollapsed: !$.model.recentCollapsed }),
 
     DraftChanged: ($, msg) =>
       $.model.authState !== "signed_in" || $.model.submitting
@@ -1677,7 +2045,12 @@ export const BareApp = Html.component({
 
     Submit: ($) => {
       // Strict client-side guard: never allow submitting prompts unless authenticated.
-      if ($.model.authState !== "signed_in" || $.model.submitting || $.model.streaming) {
+      if (
+        $.model.authState !== "signed_in" ||
+        $.model.submitting ||
+        $.model.streaming ||
+        $.model.loadingConversationId.length > 0
+      ) {
         return $.model
       }
       const trimmed = $.model.draft.trim()
@@ -1688,6 +2061,18 @@ export const BareApp = Html.component({
       const conversationId =
         $.model.conversationId.length > 0 ? $.model.conversationId : generateBareUuid()
       const turnId = generateBareUuid()
+      const now = Date.now()
+      const existingConv = $.model.conversations.find((c) => c.id === conversationId)
+      const nextConversations = upsertConversationChronological($.model.conversations, {
+        id: conversationId,
+        title:
+          existingConv && existingConv.title.trim().length > 0
+            ? existingConv.title
+            : deriveBareTitle(trimmed),
+        workspace: $.model.cwd || existingConv?.workspace || "",
+        sourceDevice: existingConv?.sourceDevice || detectBareSourceDevice(),
+        updatedMs: now
+      })
       const userSeq = $.model.nextSeq + 1
       const assistantSeq = userSeq + 1
       const nextMessages: ReadonlyArray<BareMessage> = [
@@ -1724,6 +2109,7 @@ export const BareApp = Html.component({
       })
       return $.evolve({
         conversationId,
+        conversations: nextConversations,
         activeTurnId: turnId,
         draft: "",
         submitting: true,
@@ -1870,168 +2256,283 @@ export const BareApp = Html.component({
     }
 
     const hasMessages = model.messages.length > 0
+    const isLoadingConv = model.loadingConversationId.length > 0
     const isBusy = model.submitting || model.streaming
-    const canSubmit = !isBusy && model.draft.trim().length > 0
+    const canSubmit = !isBusy && !isLoadingConv && model.draft.trim().length > 0
 
-    return h.main
-      .class("oa-bare-shell")
-      .attrs({ "data-has-messages": hasMessages ? "true" : "false" })
+    return h.div
+      .class("oa-bare-workspace")
+      .attrs({ "data-sidebar-open": model.sidebarOpen ? "true" : "false" })
       .children(
-        hasMessages
-          ? h.div
-              .key("bare-thread")
-              .class("oa-bare-thread")
-              .attrs({ "data-testid": "bare-thread" })
+        model.sidebarOpen
+          ? SidebarBackdrop(h, {
+              testId: "bare-sidebar-backdrop",
+              onClose: BareMsg.ClosedSidebar()
+            })
+          : null,
+        model.sidebarOpen
+          ? h.aside
+              .key("bare-sidebar")
+              .class("overflow-x-hidden")
+              .attrs({
+                "data-slot": "sidebar",
+                "aria-label": "Chats",
+                "data-testid": "bare-sidebar"
+              })
               .children(
-                h.div.class("oa-bare-thread-inner").children(
-                  ...model.messages.map((msg) => {
-                    if (msg.role === "user") {
-                      return h.div
-                        .key(msg.id)
-                        .class("oa-bare-msg")
-                        .attrs({ "data-role": "user", "data-testid": "bare-user-msg" })
-                        .children(h.div.class("oa-bare-user-bubble").children(msg.text))
-                    }
-                    const hasActivity = msg.activity.length > 0
-                    const hasReply = msg.text.length > 0
-                    const hasRunningTool = msg.activity.some(
-                      (item) =>
-                        item.running === true &&
-                        (item.kind === "command" || item.kind === "view")
+                h.div.attrs({ "data-slot": "sidebar-header" }).children(
+                  h.div.attrs({ "data-slot": "sidebar-title-bar" }).children(
+                    h.span
+                      .class("oa-text-13")
+                      .attrs({ "data-slot": "sidebar-title" })
+                      .children("OpenAgents"),
+                    SidebarIconButton(h, {
+                      icon: "panel-left",
+                      label: "Hide sidebar",
+                      title: "Toggle sidebar (⌘B)",
+                      testId: "bare-sidebar-toggle",
+                      onClick: BareMsg.ToggledSidebar()
+                    })
+                  ),
+                  h.ul
+                    .attrs({ "data-slot": "sidebar-menu", "data-density": "primary" })
+                    .children(
+                      SidebarPrimaryAction(h, {
+                        icon: "square-pen",
+                        label: "New chat",
+                        shortcut: "⌃N",
+                        disabled: isBusy,
+                        testId: "bare-new-chat",
+                        onClick: BareMsg.StartedNewConversation()
+                      })
                     )
-                    const hasRunningThought = msg.activity.some(
-                      (item) => item.running === true && item.kind === "thought"
-                    )
-                    const workingLabel = hasReply
-                      ? "Responding…"
-                      : hasRunningTool
-                        ? "Working…"
-                        : hasRunningThought
-                          ? "Thinking…"
-                          : "Working…"
-
-                    return h.div
-                      .key(msg.id)
-                      .class("oa-bare-msg")
-                      .attrs({ "data-role": "assistant", "data-testid": "bare-assistant-msg" })
-                      .children(
-                        h.div.class("oa-bare-assistant").children(
-                          hasActivity
-                            ? ActivityGroup(h, {
-                                key: `act-${msg.id}`,
-                                props: {
-                                  items: [...msg.activity],
-                                  streaming: msg.streaming,
-                                  ...(msg.durationMs !== null
-                                    ? { durationMs: msg.durationMs }
-                                    : {})
-                                }
+                ),
+                h.div.attrs({ "data-slot": "sidebar-content-wrapper" }).children(
+                  h.div.attrs({ "data-slot": "sidebar-fade-top", "aria-hidden": "true" }),
+                  h.div.attrs({ "data-slot": "sidebar-content" }).children(
+                    model.conversationsLoading && model.conversations.length === 0
+                      ? h.div
+                          .attrs({ "data-testid": "bare-sidebar-loading" })
+                          .class("flex items-center justify-center gap-2 py-6 text-xs text-tertiary")
+                          .children(
+                            LoadingIndicator(h, { size: 14, label: "Loading chats" }),
+                            h.span("Loading chats…")
+                          )
+                      : model.conversations.length === 0
+                        ? h.div.class("px-1 py-4").children(
+                            EmptyMessage(h, {
+                              icon: "inbox",
+                              title: "No chats yet",
+                              description: "Send a message to start a chat."
+                            })
+                          )
+                        : SidebarGroup(h, {
+                            key: "group-recent",
+                            label: "Recent",
+                            count: model.conversations.length,
+                            collapsed: model.recentCollapsed,
+                            onToggle: BareMsg.ToggledRecentGroup(),
+                            children: model.conversations.map((conv) =>
+                              SidebarSessionRow(h, {
+                                key: conv.id,
+                                title: formatBareConversationTitle(conv),
+                                meta: formatBareConversationMeta(conv),
+                                active: conv.id === model.conversationId,
+                                state:
+                                  conv.id === model.conversationId && isBusy
+                                    ? "running"
+                                    : "idle",
+                                testId: `bare-sidebar-conv-${conv.id}`,
+                                onSelect: BareMsg.SelectedConversation({ id: conv.id })
                               })
-                            : null,
-                          hasReply
-                            ? h.div
-                                .key(`reply-${msg.id}`)
-                                .attrs({ "data-testid": "bare-reply" })
-                                .children(
-                                  MarkdownView(h, {
-                                    content: msg.text,
-                                    className: "oa-bare-reply",
-                                    streaming: msg.fadeActive
-                                  })
-                                )
-                            : null,
-                          msg.errorText.length > 0
-                            ? h.div
-                                .key(`err-${msg.id}`)
-                                .class("oa-bare-error")
-                                .attrs({ "data-testid": "bare-error" })
-                                .children(msg.errorText)
-                            : null,
-                          msg.streaming ? WorkingRow(h, { label: workingLabel }) : null
-                        )
-                      )
-                  })
+                            )
+                          })
+                  ),
+                  h.div.attrs({ "data-slot": "sidebar-fade-bottom", "aria-hidden": "true" })
                 )
               )
           : null,
-        h.div.key("bare-composer").class("oa-bare-composer-wrap").children(
-          h.form
-            .class("oa-bare-form")
-            .on("submit", () => (isBusy ? BareMsg.Interrupt() : BareMsg.Submit()), {
-              preventDefault: true
-            })
+        h.div.class("oa-bare-main").children(
+          !model.sidebarOpen
+            ? SidebarIconButton(h, {
+                icon: "panel-left",
+                label: "Show sidebar",
+                title: "Show sidebar (⌘B)",
+                className: "oa-bare-sidebar-reopen",
+                testId: "bare-sidebar-open-btn",
+                onClick: BareMsg.ToggledSidebar()
+              })
+            : null,
+          h.main
+            .class("oa-bare-shell")
+            .attrs({ "data-has-messages": hasMessages ? "true" : "false" })
             .children(
-              h.div.class("oa-bare-bar").children(
-                Textarea(h, {
-                  value: model.draft,
-                  placeholder: "Message OpenAgents",
-                  rows: 1,
-                  maxRows: 6,
-                  autoResize: true,
-                  autoFocus: true,
-                  variant: "outline",
-                  attrs: {
-                    "aria-label": "Message",
-                    "data-testid": "bare-input"
-                  },
-                  onInput: (value): BareMsg => BareMsg.DraftChanged({ value }),
-                  onKeyDown: (evt): BareMsg | undefined => {
-                    if (evt.key === "Enter" && !evt.shift && !evt.composing) {
-                      return BareMsg.Submit()
-                    }
-                    return undefined
-                  }
-                }),
-                isBusy
-                  ? Button(h, {
-                      type: "button",
-                      color: "primary",
-                      variant: "solid",
-                      size: "sm",
-                      pill: true,
-                      uniform: true,
-                      className: "oa-bare-submit",
-                      onClick: BareMsg.Interrupt() as BareMsg,
-                      attrs: {
-                        "aria-label": "Stop",
-                        "data-testid": "bare-stop"
-                      },
-                      children: Icon(h, { name: "stop", size: 14 })
-                    })
-                  : Button(h, {
-                      type: "submit",
-                      color: "primary",
-                      variant: "solid",
-                      size: "sm",
-                      pill: true,
-                      uniform: true,
-                      disabled: !canSubmit,
-                      className: "oa-bare-submit",
-                      attrs: {
-                        "aria-label": "Submit",
-                        "data-testid": "bare-submit"
-                      },
-                      children: Icon(h, { name: "arrow-up", size: 16 })
-                    })
-              ),
-              h.div
-                .class("oa-bare-context-strip")
-                .attrs({ "data-testid": "bare-context-strip" })
-                .children(
-                  WorkingDirPicker(h, {
-                    key: "bare-cwd-picker",
-                    props: {
-                      cwd: model.cwd,
-                      recentCwds: [...model.recentCwds],
-                      disabled: isBusy,
-                      testId: "bare-cwd-trigger"
-                    },
-                    onEmit: {
-                      RequestedBrowse: () => BareMsg.RequestedPickCwd(),
-                      SelectedDirectory: ({ path }) => BareMsg.SelectedCwd({ path })
-                    }
+              isLoadingConv && !hasMessages
+                ? h.div
+                    .key("bare-conv-loading")
+                    .class("oa-bare-conv-loading")
+                    .attrs({ "data-testid": "bare-conv-loading" })
+                    .children(LoadingIndicator(h, { size: 16, label: "Loading chat" }))
+                : hasMessages
+                  ? h.div
+                      .key("bare-thread")
+                      .class("oa-bare-thread")
+                      .attrs({ "data-testid": "bare-thread" })
+                      .children(
+                        h.div.class("oa-bare-thread-inner").children(
+                          ...model.messages.map((msg) => {
+                            if (msg.role === "user") {
+                              return h.div
+                                .key(msg.id)
+                                .class("oa-bare-msg")
+                                .attrs({ "data-role": "user", "data-testid": "bare-user-msg" })
+                                .children(h.div.class("oa-bare-user-bubble").children(msg.text))
+                            }
+                            const hasActivity = msg.activity.length > 0
+                            const hasReply = msg.text.length > 0
+                            const hasRunningTool = msg.activity.some(
+                              (item) =>
+                                item.running === true &&
+                                (item.kind === "command" || item.kind === "view")
+                            )
+                            const hasRunningThought = msg.activity.some(
+                              (item) => item.running === true && item.kind === "thought"
+                            )
+                            const workingLabel = hasReply
+                              ? "Responding…"
+                              : hasRunningTool
+                                ? "Working…"
+                                : hasRunningThought
+                                  ? "Thinking…"
+                                  : "Working…"
+
+                            return h.div
+                              .key(msg.id)
+                              .class("oa-bare-msg")
+                              .attrs({
+                                "data-role": "assistant",
+                                "data-testid": "bare-assistant-msg"
+                              })
+                              .children(
+                                h.div.class("oa-bare-assistant").children(
+                                  hasActivity
+                                    ? ActivityGroup(h, {
+                                        key: `act-${msg.id}`,
+                                        props: {
+                                          items: [...msg.activity],
+                                          streaming: msg.streaming,
+                                          ...(msg.durationMs !== null
+                                            ? { durationMs: msg.durationMs }
+                                            : {})
+                                        }
+                                      })
+                                    : null,
+                                  hasReply
+                                    ? h.div
+                                        .key(`reply-${msg.id}`)
+                                        .attrs({ "data-testid": "bare-reply" })
+                                        .children(
+                                          MarkdownView(h, {
+                                            content: msg.text,
+                                            className: "oa-bare-reply",
+                                            streaming: msg.fadeActive
+                                          })
+                                        )
+                                    : null,
+                                  msg.errorText.length > 0
+                                    ? h.div
+                                        .key(`err-${msg.id}`)
+                                        .class("oa-bare-error")
+                                        .attrs({ "data-testid": "bare-error" })
+                                        .children(msg.errorText)
+                                    : null,
+                                  msg.streaming ? WorkingRow(h, { label: workingLabel }) : null
+                                )
+                              )
+                          })
+                        )
+                      )
+                  : null,
+              h.div.key("bare-composer").class("oa-bare-composer-wrap").children(
+                h.form
+                  .class("oa-bare-form")
+                  .on("submit", () => (isBusy ? BareMsg.Interrupt() : BareMsg.Submit()), {
+                    preventDefault: true
                   })
-                )
+                  .children(
+                    h.div.class("oa-bare-bar").children(
+                      Textarea(h, {
+                        value: model.draft,
+                        placeholder: "Message OpenAgents",
+                        rows: 1,
+                        maxRows: 6,
+                        autoResize: true,
+                        autoFocus: true,
+                        variant: "outline",
+                        attrs: {
+                          "aria-label": "Message",
+                          "data-testid": "bare-input"
+                        },
+                        onInput: (value): BareMsg => BareMsg.DraftChanged({ value }),
+                        onKeyDown: (evt): BareMsg | undefined => {
+                          if (evt.key === "Enter" && !evt.shift && !evt.composing) {
+                            return BareMsg.Submit()
+                          }
+                          return undefined
+                        }
+                      }),
+                      isBusy
+                        ? Button(h, {
+                            type: "button",
+                            color: "primary",
+                            variant: "solid",
+                            size: "sm",
+                            pill: true,
+                            uniform: true,
+                            className: "oa-bare-submit",
+                            onClick: BareMsg.Interrupt() as BareMsg,
+                            attrs: {
+                              "aria-label": "Stop",
+                              "data-testid": "bare-stop"
+                            },
+                            children: Icon(h, { name: "stop", size: 14 })
+                          })
+                        : Button(h, {
+                            type: "submit",
+                            color: "primary",
+                            variant: "solid",
+                            size: "sm",
+                            pill: true,
+                            uniform: true,
+                            disabled: !canSubmit,
+                            className: "oa-bare-submit",
+                            attrs: {
+                              "aria-label": "Submit",
+                              "data-testid": "bare-submit"
+                            },
+                            children: Icon(h, { name: "arrow-up", size: 16 })
+                          })
+                    ),
+                    h.div
+                      .class("oa-bare-context-strip")
+                      .attrs({ "data-testid": "bare-context-strip" })
+                      .children(
+                        WorkingDirPicker(h, {
+                          key: "bare-cwd-picker",
+                          props: {
+                            cwd: model.cwd,
+                            recentCwds: [...model.recentCwds],
+                            disabled: isBusy,
+                            testId: "bare-cwd-trigger"
+                          },
+                          onEmit: {
+                            RequestedBrowse: () => BareMsg.RequestedPickCwd(),
+                            SelectedDirectory: ({ path }) => BareMsg.SelectedCwd({ path })
+                          }
+                        })
+                      )
+                  )
+              )
             )
         )
       )

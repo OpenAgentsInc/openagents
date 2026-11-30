@@ -9,6 +9,7 @@ import {
   installThreadScrollTracking,
   InterruptBareTurn,
   invokeNativeRpc,
+  LoadBareConversation,
   PickBareCwd,
   postNativeMessage,
   SaveBareAssistantTurn,
@@ -16,6 +17,7 @@ import {
   ScheduleBareFadeSettle,
   ScheduleBareStreamFlush,
   scrollThreadToBottom,
+  SetBareConversation,
   SetBareCwd,
   StartBareMagicAuth,
   StartBareOAuth,
@@ -152,10 +154,12 @@ const MobileHydrateBareConvexLayer = HydrateBareConvex.toLayer(({ accountId }) =
     const loaded = await mobileConvexSync.loadLatestConversation()
     if (!loaded) {
       return BareMsg.ConvexHydrated({
-        result: { accountId, conversationId: "", messages: [] }
+        result: { accountId, conversationId: "", conversations: [], messages: [] }
       })
     }
-    postNativeMessage({ method: "setConversation", conversationId: loaded.conversationId })
+    if (loaded.conversationId.length > 0) {
+      postNativeMessage({ method: "setConversation", conversationId: loaded.conversationId })
+    }
     const messages: ReadonlyArray<BareMessage> = loaded.messages.map((m) => ({
       id: m.id,
       role: m.role,
@@ -172,10 +176,42 @@ const MobileHydrateBareConvexLayer = HydrateBareConvex.toLayer(({ accountId }) =
       result: {
         accountId,
         conversationId: loaded.conversationId,
+        conversations: [...loaded.conversations],
         messages
       }
     })
   })
+)
+
+const MobileLoadBareConversationLayer = LoadBareConversation.toLayer(
+  ({ accountId, conversationId, gen }) =>
+    Effect.promise<BareMsg>(async () => {
+      if (accountId !== lastHydratedAccountId) {
+        mobileConvexSync.clearToken()
+        lastHydratedAccountId = accountId
+      }
+      const loaded = await mobileConvexSync.loadConversation(conversationId)
+      if (loaded === null) {
+        return BareMsg.ConversationLoaded({
+          result: { accountId, conversationId, gen, ok: false, messages: [] }
+        })
+      }
+      const messages: ReadonlyArray<BareMessage> = loaded.map((m) => ({
+        id: m.id,
+        role: m.role,
+        text: m.text,
+        rawText: m.text,
+        activity: [...m.activity],
+        errorText: m.errorText,
+        startedAtMs: m.createdMs,
+        durationMs: null,
+        streaming: false,
+        fadeActive: false
+      }))
+      return BareMsg.ConversationLoaded({
+        result: { accountId, conversationId, gen, ok: true, messages }
+      })
+    })
 )
 
 /**
@@ -191,6 +227,8 @@ const BareMobileServices = Layer.mergeAll(
   VerifyBareMagicAuth.layer,
   StartBareOAuth.layer,
   MobileHydrateBareConvexLayer,
+  MobileLoadBareConversationLayer,
+  SetBareConversation.layer,
   MobileNoopSaveUserMessageLayer,
   MobileNoopSaveAssistantTurnLayer,
   SubmitBarePrompt.layer,
