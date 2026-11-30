@@ -415,6 +415,14 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
           // Sidebar auto-closes on mobile after hydration so chat takes full width
           yield* play.expect(Locator.testId("workspace-sidebar")).toBeAbsent()
           yield* play.expect(Locator.testId("mobile-toggle-sidebar-btn")).toExist()
+          yield* play.expect(Locator.testId("workspace-header-title")).toExist()
+          yield* play.expect(Locator.testId("header-new-chat-btn")).toExist()
+
+          // Mobile header hides desktop-only toolbar clutter (usage pill, /btw, IDE inspector, details)
+          yield* play.expect(Locator.testId("header-usage-pill")).toBeAbsent()
+          yield* play.expect(Locator.testId("header-btw-btn")).toBeAbsent()
+          yield* play.expect(Locator.testId("toggle-inspector-btn")).toBeAbsent()
+          yield* play.expect(Locator.testId("toggle-thread-details-btn")).toBeAbsent()
 
           // Tapping header drawer toggle opens sidebar + backdrop
           yield* play.click(Locator.testId("mobile-toggle-sidebar-btn"))

@@ -5456,6 +5456,7 @@ export const App = Html.component({
             h.header
               .attrs({
                 "data-slot": "workspace-header",
+                "data-mobile": model.isMobile ? "true" : undefined,
                 "data-quiet": onChatScreen && isEmptyChat ? "true" : undefined
               })
               .children(
@@ -5463,7 +5464,7 @@ export const App = Html.component({
                   Button(h, {
                     color: "secondary",
                     variant: "ghost",
-                    size: "xs",
+                    size: model.isMobile ? "sm" : "xs",
                     uniform: true,
                     className: "md:hidden shrink-0",
                     attrs: {
@@ -5471,7 +5472,7 @@ export const App = Html.component({
                       "data-testid": "mobile-toggle-sidebar-btn"
                     },
                     onClick: AppMessage.ToggledSidebar(),
-                    children: Icon(h, { name: "panel-left", size: 15 })
+                    children: Icon(h, { name: "panel-left", size: model.isMobile ? 17 : 15 })
                   }),
                   onProjectsScreen || onProjectWorkspaceScreen
                     ? Icon(h, { name: "briefcase", size: 15 })
@@ -5497,7 +5498,9 @@ export const App = Html.component({
                                           : "settings",
                                 size: 15
                               })
-                              : StatusDot(h, { status }),
+                              : !model.isMobile || status === "running"
+                                ? StatusDot(h, { status })
+                                : null,
                   onProjectsScreen
                     ? h.h1
                       .attrs({ "data-testid": "workspace-header-title" })
@@ -5614,6 +5617,7 @@ export const App = Html.component({
                     })
                     : null,
                   !isDesktop &&
+                  !model.isMobile &&
                   onChatScreen &&
                   authStatus?.workosEnabled &&
                   authStatus.checked &&
@@ -5628,6 +5632,7 @@ export const App = Html.component({
                       variant: "soft",
                       size: "xs",
                       pill: true,
+                      className: "hidden md:inline-flex",
                       attrs: { "data-testid": "header-connect-github" },
                       children: [
                         Icon(h, { name: "git-branch", size: 12 }),
@@ -5635,25 +5640,28 @@ export const App = Html.component({
                       ]
                     })
                     : null,
-                  onChatScreen && !isEmptyChat && !isLoadingConversation
-                    ? CopyButton(h, {
-                      key: `copy-chat-${model.sessionId}`,
-                      props: {
-                        copyValue: fullChatCopyText,
-                        size: "xs",
-                        variant: "ghost",
-                        color: "secondary",
-                        uniform: true,
-                        ariaLabel: "Copy chat"
-                      }
-                    })
+                  onChatScreen && !model.isMobile && !isEmptyChat && !isLoadingConversation
+                    ? h.span.class("hidden md:inline-flex").children(
+                      CopyButton(h, {
+                        key: `copy-chat-${model.sessionId}`,
+                        props: {
+                          copyValue: fullChatCopyText,
+                          size: "xs",
+                          variant: "ghost",
+                          color: "secondary",
+                          uniform: true,
+                          ariaLabel: "Copy chat"
+                        }
+                      })
+                    )
                     : null,
-                  onChatScreen && !model.sidebarOpen
+                  onChatScreen && !model.isMobile && !model.sidebarOpen
                     ? Button(h, {
                       color: "secondary",
                       variant: "soft",
                       size: "xs",
                       pill: true,
+                      className: "hidden md:inline-flex",
                       attrs: {
                         "aria-label": "Open live usage and credits",
                         title: "Live usage & USD credits",
@@ -5670,22 +5678,23 @@ export const App = Html.component({
                       ]
                     })
                     : null,
-                  onChatScreen && !model.sidebarOpen
+                  onChatScreen && (!model.sidebarOpen || model.isMobile)
                     ? Button(h, {
                       color: "secondary",
                       variant: "ghost",
-                      size: "xs",
+                      size: model.isMobile ? "sm" : "xs",
                       uniform: true,
                       attrs: {
                         "aria-label": "New chat",
-                        title: "New chat (⌃N)",
+                        title: model.isMobile ? "New chat" : "New chat (⌃N)",
                         "data-testid": "header-new-chat-btn"
                       },
                       onClick: AppMessage.ExecutedPaletteAction({ action: "new-chat" }),
-                      children: Icon(h, { name: "square-pen", size: 14 })
+                      children: Icon(h, { name: "square-pen", size: model.isMobile ? 16 : 14 })
                     })
                     : null,
                   onChatScreen &&
+                  !model.isMobile &&
                   !isEmptyChat &&
                   !isLoadingConversation &&
                   !model.inspectorOpen &&
@@ -5707,6 +5716,7 @@ export const App = Html.component({
                     })
                     : null,
                   onChatScreen &&
+                  !model.isMobile &&
                   (model.isUltrawide || model.splitThreadId !== null) &&
                   !isEmptyChat &&
                   !isLoadingConversation &&
@@ -5716,6 +5726,7 @@ export const App = Html.component({
                       variant: model.splitThreadId !== null ? "soft" : "ghost",
                       size: "xs",
                       uniform: true,
+                      className: "hidden xl:inline-flex",
                       attrs: {
                         "aria-label":
                           model.splitThreadId !== null
@@ -5729,12 +5740,13 @@ export const App = Html.component({
                       children: Icon(h, { name: "columns", size: 14 })
                     })
                     : null,
-                  onChatScreen
+                  onChatScreen && !model.isMobile
                     ? Button(h, {
                       color: "secondary",
                       variant: model.btwOpen ? "soft" : "ghost",
                       size: "xs",
                       uniform: true,
+                      className: "hidden md:inline-flex",
                       attrs: {
                         "aria-label": "Quick Side Question (/btw)",
                         title: "Quick Side Question (/btw, ⌘⇧K)",
@@ -5744,12 +5756,13 @@ export const App = Html.component({
                       children: Icon(h, { name: "message-square", size: 14 })
                     })
                     : null,
-                  onChatScreen
+                  onChatScreen && !model.isMobile
                     ? Button(h, {
                       color: "secondary",
                       variant: model.inspectorOpen ? "soft" : "ghost",
                       size: "xs",
                       uniform: true,
+                      className: "hidden md:inline-flex",
                       attrs: {
                         "aria-label": "Toggle inspector",
                         title: "Toggle IDE Inspector (⌘\\)",
