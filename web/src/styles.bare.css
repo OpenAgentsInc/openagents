@@ -10,6 +10,7 @@
 @import "./styles/sidebar.css";
 @import "./styles/ai-elements.css";
 @import "./styles/login.css";
+@import "./styles/ide-workbench.css";
 
 html,
 body,

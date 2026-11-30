@@ -32,8 +32,10 @@ import { Textarea } from "../../ui/Textarea.ts"
 
 export type DesktopIdeTab = "files" | "review" | "terminal" | "context"
 export type SettingsSection = "general" | "permissions" | "mcp" | "shortcuts" | "about"
+export type IdePlatform = "electron" | "ios"
 
-interface ElectronIdeBridge {
+interface IdeBridge {
+  readonly platform?: IdePlatform | undefined
   readonly invokeIde?: <T = Record<string, unknown>>(
     method: string,
     params?: Record<string, unknown>
@@ -41,18 +43,21 @@ interface ElectronIdeBridge {
   readonly onIdeEvent?: (listener: (event: unknown) => void) => () => void
 }
 
-interface ElectronIdeWindow extends Window {
-  readonly electron?: ElectronIdeBridge
+interface IdeHostWindow extends Window {
+  readonly electron?: IdeBridge
+  readonly __oaIdeBridge?: IdeBridge
 }
 
-const getElectronIdeBridge = (): ElectronIdeBridge | null => {
+const getIdeBridge = (): IdeBridge | null => {
   if (typeof window === "undefined") return null
-  const bridge = (window as unknown as ElectronIdeWindow).electron
+  const w = window as unknown as IdeHostWindow
+  const bridge = w.__oaIdeBridge ?? w.electron
   if (!bridge || typeof bridge.invokeIde !== "function") return null
   return bridge
 }
 
-export const hasElectronIdeBridge = (): boolean => getElectronIdeBridge() !== null
+export const hasIdeBridge = (): boolean => getIdeBridge() !== null
+export const hasElectronIdeBridge = (): boolean => hasIdeBridge()
 
 export type IdeShortcutAction =
   | "toggle-panel"
@@ -76,7 +81,7 @@ const invokeIde = async <T = Record<string, unknown>>(
   method: string,
   params?: Record<string, unknown>
 ): Promise<T | null> => {
-  const bridge = getElectronIdeBridge()
+  const bridge = getIdeBridge()
   if (!bridge?.invokeIde) return null
   try {
     return await bridge.invokeIde<T>(method, params)
@@ -197,17 +202,20 @@ const DesktopIdeProps = Schema.Struct({
 })
 
 const DesktopIdeModel = Schema.Struct({
+  platform: Schema.Literals(["electron", "ios"]),
   cwd: Schema.String,
   panelOpen: Schema.Boolean,
   panelWidth: Schema.Number,
   activeTab: Schema.Literals(["files", "review", "terminal", "context"]),
   selectedModel: Schema.String,
   notificationsEnabled: Schema.Boolean,
+  interactiveApprovals: Schema.Boolean,
   preferredEditor: Schema.String,
   fontSize: Schema.Number,
   models: Schema.Array(NeonModelOption),
   externalApps: Schema.Array(ExternalAppSchema),
   version: Schema.String,
+  buildNumber: Schema.String,
   channel: Schema.String,
   electronVersion: Schema.String,
   nodeVersion: Schema.String,
@@ -270,12 +278,14 @@ type DesktopIdeModel = typeof DesktopIdeModel.Type
 const DesktopIdeMsg = UiSchema.TaggedEnum({
   Noop: {},
   StateLoaded: {
+    platform: Schema.Literals(["electron", "ios"]),
     cwd: Schema.String,
     panelOpen: Schema.Boolean,
     panelWidth: Schema.Number,
     activeTab: Schema.Literals(["files", "review", "terminal", "context"]),
     selectedModel: Schema.String,
     notificationsEnabled: Schema.Boolean,
+    interactiveApprovals: Schema.Boolean,
     preferredEditor: Schema.String,
     fontSize: Schema.Number,
     models: Schema.Array(NeonModelOption),
@@ -288,6 +298,7 @@ const DesktopIdeMsg = UiSchema.TaggedEnum({
     termTabs: Schema.Array(TerminalTabSchema),
     activeTermId: Schema.String,
     version: Schema.String,
+    buildNumber: Schema.String,
     channel: Schema.String,
     electronVersion: Schema.String,
     nodeVersion: Schema.String,
@@ -301,6 +312,7 @@ const DesktopIdeMsg = UiSchema.TaggedEnum({
   SelectedEditor: { editorId: Schema.String },
   SelectedFontSize: { size: Schema.Number },
   ToggledNotifications: {},
+  ToggledInteractiveApprovals: {},
   RequestedNewWindow: {},
   // Files
   DirFilterChanged: { value: Schema.String },
@@ -548,6 +560,7 @@ const SaveIdePrefsCmd = Command.make(
       activePanelTab: Schema.optional(Schema.Literals(["files", "review", "terminal", "context"])),
       selectedModel: Schema.optional(Schema.String),
       notificationsEnabled: Schema.optional(Schema.Boolean),
+      interactiveApprovals: Schema.optional(Schema.Boolean),
       preferredEditor: Schema.optional(Schema.String),
       fontSize: Schema.optional(Schema.Number)
     }
@@ -877,7 +890,10 @@ const SessionActionCmd = Command.make(
       if (op === "compact") {
         const res = await invokeIde<Record<string, unknown>>("ideCompactSession")
         return DesktopIdeMsg.SessionActionFinished({
-          notice: res?.["ok"] === true ? "Compacted session context." : String(res?.["error"] ?? "Compact failed.")
+          notice:
+            res?.["ok"] === true
+              ? String(res["notice"] ?? "Compacted session context.")
+              : String(res?.["error"] ?? "Compact failed.")
         })
       }
       if (op === "fork") {
@@ -885,21 +901,24 @@ const SessionActionCmd = Command.make(
         return DesktopIdeMsg.SessionActionFinished({
           notice:
             res?.["ok"] === true
-              ? `Forked session (${String(res["sessionId"] ?? "").slice(0, 12)})`
+              ? String(res["notice"] ?? `Forked session (${String(res["sessionId"] ?? "").slice(0, 12)})`)
               : String(res?.["error"] ?? "Fork failed.")
         })
       }
       if (op === "revert") {
         const res = await invokeIde<Record<string, unknown>>("ideRevertSession", { files: true })
         return DesktopIdeMsg.SessionActionFinished({
-          notice: res?.["ok"] === true ? "Reverted last turn." : String(res?.["error"] ?? "Revert failed.")
+          notice:
+            res?.["ok"] === true
+              ? String(res["notice"] ?? "Reverted last turn.")
+              : String(res?.["error"] ?? "Revert failed.")
         })
       }
       const res = await invokeIde<Record<string, unknown>>("ideExportTranscript")
       return DesktopIdeMsg.SessionActionFinished({
         notice:
           res?.["ok"] === true
-            ? "Copied session transcript Markdown to clipboard."
+            ? String(res["notice"] ?? "Copied session transcript Markdown to clipboard.")
             : String(res?.["error"] ?? "Transcript export failed.")
       })
     })
@@ -939,7 +958,7 @@ const ExportDiagnosticsCmd = Command.make("desktopIde/ExportDiagnostics", { args
     const res = await invokeIde<Record<string, unknown>>("ideExportDiagnostics")
     if (res?.["ok"] === true) {
       return DesktopIdeMsg.DiagnosticsExported({
-        notice: `Saved diagnostics to ${String(res["path"] ?? "file")}`
+        notice: String(res["notice"] ?? `Saved diagnostics to ${String(res["path"] ?? "file")}`)
       })
     }
     if (res?.["canceled"] === true) {
@@ -963,10 +982,12 @@ const ideEventsSubscription = Subscription.make(
   Stream.callback<DesktopIdeMsg>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
-        const bridge = getElectronIdeBridge()
+        const bridge = getIdeBridge()
 
         void invokeIde<Record<string, unknown>>("ideGetState").then((res) => {
           if (!res) return
+          const platform: IdePlatform =
+            res["platform"] === "ios" || bridge?.platform === "ios" ? "ios" : "electron"
           const prefs = (res["prefs"] ?? {}) as Record<string, unknown>
           const diag = (res["diagnostics"] ?? {}) as Record<string, unknown>
           const versions = (res["versions"] ?? {}) as Record<string, unknown>
@@ -1006,12 +1027,14 @@ const ideEventsSubscription = Subscription.make(
           Queue.offerUnsafe(
             queue,
             DesktopIdeMsg.StateLoaded({
+              platform,
               cwd: String(res["cwd"] ?? ""),
               panelOpen: prefs["panelOpen"] === true,
               panelWidth,
               activeTab,
               selectedModel: String(prefs["selectedModel"] ?? "google/gemini-4-neon"),
               notificationsEnabled: prefs["notificationsEnabled"] !== false,
+              interactiveApprovals: prefs["interactiveApprovals"] === true,
               preferredEditor: String(prefs["preferredEditor"] ?? externalApps[0]?.id ?? "cursor"),
               fontSize,
               models,
@@ -1024,6 +1047,7 @@ const ideEventsSubscription = Subscription.make(
               termTabs,
               activeTermId,
               version: String(res["version"] ?? "1.0.0"),
+              buildNumber: String(res["buildNumber"] ?? ""),
               channel: String(res["channel"] ?? "prod"),
               electronVersion: String(versions["electron"] ?? ""),
               nodeVersion: String(versions["node"] ?? ""),
@@ -1217,34 +1241,43 @@ interface PaletteActionItem {
   readonly subtitle: string
   readonly icon: IconName
   readonly payload: string
-  readonly shortcut?: string
+  readonly shortcut?: string | undefined
 }
 
 const buildPaletteActions = (model: DesktopIdeModel): ReadonlyArray<PaletteActionItem> => {
+  const isMobile = model.platform === "ios"
   const preferredApp = model.externalApps.find((a) => a.id === model.preferredEditor) ?? model.externalApps[0]
   const base: Array<PaletteActionItem> = [
-    { id: "new-chat", label: "New Chat", subtitle: "Start a fresh conversation", icon: "square-pen", payload: "", shortcut: "⌘N" },
-    { id: "new-window", label: "New Window", subtitle: "Open an additional OpenAgents window", icon: "maximize-2", payload: "", shortcut: "⌘⇧N" },
-    { id: "btw", label: "Quick Side Question (/btw)", subtitle: "Ask Neon a side question without polluting this chat", icon: "message-square", payload: "", shortcut: "⌘⇧K" },
-    { id: "settings", label: "Open Settings", subtitle: "Model, permissions, MCP, shortcuts & diagnostics", icon: "settings", payload: "", shortcut: "⌘," },
-    { id: "pick-folder", label: "Open Folder…", subtitle: model.cwd || "Choose workspace directory", icon: "folder", payload: "", shortcut: "⌘O" },
-    ...(preferredApp
-      ? [{ id: "open-app", label: `Open Workspace in ${preferredApp.name}`, subtitle: model.cwd, icon: "external-link" as IconName, payload: preferredApp.id }]
+    { id: "new-chat", label: "New Chat", subtitle: "Start a fresh conversation", icon: "square-pen", payload: "", shortcut: isMobile ? undefined : "⌘N" },
+    ...(!isMobile
+      ? [{ id: "new-window", label: "New Window", subtitle: "Open an additional OpenAgents window", icon: "maximize-2" as IconName, payload: "", shortcut: "⌘⇧N" }]
       : []),
-    { id: "reveal-folder", label: "Reveal Workspace in Finder", subtitle: model.cwd || "Open in file manager", icon: "external-link", payload: "" },
-    { id: "tab", label: "Open Files", subtitle: "Browse, search & edit workspace files", icon: "file-code", payload: "files", shortcut: "⌘1" },
-    { id: "tab", label: "Open Review & Git Diff", subtitle: model.git.branch ? `Branch: ${model.git.branch}` : "Inspect workspace diffs & worktrees", icon: "git-diff", payload: "review", shortcut: "⌘2" },
-    { id: "tab", label: "Open Terminal", subtitle: "Interactive multi-tab workspace shell", icon: "terminal", payload: "terminal", shortcut: "⌘3" },
+    { id: "btw", label: "Quick Side Question (/btw)", subtitle: "Ask Neon a side question without polluting this chat", icon: "message-square", payload: "", shortcut: isMobile ? undefined : "⌘⇧K" },
+    { id: "settings", label: "Open Settings", subtitle: "Model, permissions, MCP, shortcuts & diagnostics", icon: "settings", payload: "", shortcut: isMobile ? undefined : "⌘," },
+    ...(!isMobile
+      ? [
+          { id: "pick-folder", label: "Open Folder…", subtitle: model.cwd || "Choose workspace directory", icon: "folder" as IconName, payload: "", shortcut: "⌘O" },
+          ...(preferredApp
+            ? [{ id: "open-app", label: `Open Workspace in ${preferredApp.name}`, subtitle: model.cwd, icon: "external-link" as IconName, payload: preferredApp.id }]
+            : []),
+          { id: "reveal-folder", label: "Reveal Workspace in Finder", subtitle: model.cwd || "Open in file manager", icon: "external-link" as IconName, payload: "" }
+        ]
+      : []),
+    { id: "tab", label: "Open Files", subtitle: "Browse, search & edit workspace files", icon: "file-code", payload: "files", shortcut: isMobile ? undefined : "⌘1" },
+    { id: "tab", label: "Open Review & Git Diff", subtitle: model.git.branch ? `Branch: ${model.git.branch}` : "Inspect workspace diffs & worktrees", icon: "git-diff", payload: "review", shortcut: isMobile ? undefined : "⌘2" },
+    { id: "tab", label: "Open Terminal", subtitle: "Interactive multi-tab workspace shell", icon: "terminal", payload: "terminal", shortcut: isMobile ? undefined : "⌘3" },
     { id: "new-term", label: "New Terminal Tab", subtitle: "Spawn another shell tab in this workspace", icon: "plus", payload: "" },
-    { id: "tab", label: "Open Context & Usage", subtitle: "Model, tokens, session actions & MCP", icon: "activity", payload: "context", shortcut: "⌘4" },
-    { id: "compact", label: "Compact Session Context", subtitle: "Summarize history via OpenCode compaction", icon: "layers", payload: "" },
-    { id: "fork", label: "Fork Current Session", subtitle: "Branch the OpenCode session from here", icon: "git-fork", payload: "" },
-    { id: "revert", label: "Revert Last Turn", subtitle: "Undo the latest turn and file edits", icon: "undo-2", payload: "" },
+    { id: "tab", label: "Open Context & Usage", subtitle: "Model, tokens, session actions & MCP", icon: "activity", payload: "context", shortcut: isMobile ? undefined : "⌘4" },
+    { id: "compact", label: "Compact Session Context", subtitle: isMobile ? "Generate handoff summary via Gemini 4 Neon" : "Summarize history via OpenCode compaction", icon: "layers", payload: "" },
+    { id: "fork", label: "Fork Current Session", subtitle: "Branch the session from here", icon: "git-fork", payload: "" },
+    { id: "revert", label: "Revert Last Turn", subtitle: "Undo the latest turn", icon: "undo-2", payload: "" },
     { id: "export-md", label: "Copy Transcript Markdown", subtitle: "Copy full session transcript to clipboard", icon: "copy", payload: "" },
-    { id: "open-config", label: "Open opencode.json Config", subtitle: "Edit OpenCode MCP and provider config", icon: "code", payload: "" },
-    { id: "toggle-panel", label: model.panelOpen ? "Hide Workspace Panel" : "Show Workspace Panel", subtitle: "Toggle right IDE dock", icon: "panel-right", payload: "", shortcut: "⌘J" },
-    { id: "export-diag", label: "Export Diagnostics…", subtitle: "Save JSON diagnostics & logs bundle", icon: "download", payload: "" },
-    { id: "check-updates", label: "Check for Updates", subtitle: `Version ${model.version}`, icon: "refresh", payload: "" }
+    ...(!isMobile
+      ? [{ id: "open-config", label: "Open opencode.json Config", subtitle: "Edit OpenCode MCP and provider config", icon: "code" as IconName, payload: "" }]
+      : []),
+    { id: "toggle-panel", label: model.panelOpen ? "Hide Workspace Panel" : "Show Workspace Panel", subtitle: "Toggle workspace panel", icon: "panel-right", payload: "", shortcut: isMobile ? undefined : "⌘J" },
+    { id: "export-diag", label: isMobile ? "Share Diagnostics…" : "Export Diagnostics…", subtitle: isMobile ? "Share sanitized JSON diagnostics bundle" : "Save JSON diagnostics & logs bundle", icon: "download", payload: "" },
+    { id: "check-updates", label: isMobile ? "Check TestFlight Updates" : "Check for Updates", subtitle: `Version ${model.version}`, icon: "refresh", payload: "" }
   ]
 
   for (const m of model.models) {
@@ -1292,12 +1325,14 @@ export const DesktopIdeWorkbench = Html.component({
   restore: false
 }).make({
   init: ({ props }) => ({
+    platform: getIdeBridge()?.platform === "ios" ? ("ios" as const) : ("electron" as const),
     cwd: props.cwd,
     panelOpen: false,
     panelWidth: 440,
     activeTab: "review" as const,
     selectedModel: "google/gemini-4-neon",
     notificationsEnabled: true,
+    interactiveApprovals: false,
     preferredEditor: "cursor",
     fontSize: 13,
     models: [
@@ -1310,6 +1345,7 @@ export const DesktopIdeWorkbench = Html.component({
     ],
     externalApps: [],
     version: "1.0.0",
+    buildNumber: "",
     channel: "prod",
     electronVersion: "",
     nodeVersion: "",
@@ -1365,12 +1401,14 @@ export const DesktopIdeWorkbench = Html.component({
 
     StateLoaded: ($, msg) => {
       const next = $.evolve({
+        platform: msg.platform,
         cwd: msg.cwd || $.model.cwd,
         panelOpen: msg.panelOpen,
         panelWidth: msg.panelWidth,
         activeTab: msg.activeTab,
         selectedModel: msg.selectedModel,
         notificationsEnabled: msg.notificationsEnabled,
+        interactiveApprovals: msg.interactiveApprovals,
         preferredEditor: msg.preferredEditor,
         fontSize: msg.fontSize,
         models: msg.models.length > 0 ? [...msg.models] : $.model.models,
@@ -1383,6 +1421,7 @@ export const DesktopIdeWorkbench = Html.component({
         termTabs: [...msg.termTabs],
         activeTermId: msg.activeTermId,
         version: msg.version,
+        buildNumber: msg.buildNumber,
         channel: msg.channel,
         electronVersion: msg.electronVersion,
         nodeVersion: msg.nodeVersion,
@@ -1443,6 +1482,13 @@ export const DesktopIdeWorkbench = Html.component({
       const notificationsEnabled = !$.model.notificationsEnabled
       return $.evolve({ notificationsEnabled }).run(
         SaveIdePrefsCmd.make({ notificationsEnabled })
+      )
+    },
+
+    ToggledInteractiveApprovals: ($) => {
+      const interactiveApprovals = !$.model.interactiveApprovals
+      return $.evolve({ interactiveApprovals }).run(
+        SaveIdePrefsCmd.make({ interactiveApprovals })
       )
     },
 
@@ -2019,6 +2065,7 @@ export const DesktopIdeWorkbench = Html.component({
         a.subtitle.toLowerCase().includes(queryLower)
     )
 
+    const isMobile = model.platform === "ios"
     const topbar = h.div
       .class("oa-ide-topbar")
       .attrs({
@@ -2031,7 +2078,7 @@ export const DesktopIdeWorkbench = Html.component({
               size: "xs",
               variant: "ghost",
               color: "secondary",
-              className: "oa-ide-pill-btn",
+              className: "oa-ide-pill-btn oa-ide-topbar-hide-narrow",
               attrs: { "data-testid": "desktop-ide-git-pill", title: "Review & Git Diff (⌘2)" },
               onClick: DesktopIdeMsg.SelectedTab({ tab: "review" }),
               children: h.span.class("inline-flex items-center gap-1.5").children(
@@ -2045,14 +2092,14 @@ export const DesktopIdeWorkbench = Html.component({
           : null,
         Button(h, {
           size: "xs",
-          variant: "ghost",
+          variant: model.panelOpen && model.activeTab === "context" ? "soft" : "ghost",
           color: "secondary",
           className: "oa-ide-pill-btn",
           attrs: { "data-testid": "desktop-ide-model-pill", title: "Context & Model (⌘4)" },
           onClick: DesktopIdeMsg.SelectedTab({ tab: "context" }),
           children: h.span.class("inline-flex items-center gap-1.5").children(
             Icon(h, { name: "sparkles", size: 12 }),
-            h.span.children(modelName)
+            h.span.class("oa-ide-topbar-hide-narrow").children(modelName)
           )
         }),
         Button(h, {
@@ -2104,13 +2151,16 @@ export const DesktopIdeWorkbench = Html.component({
           size: "xs",
           variant: "ghost",
           color: "secondary",
-          className: "oa-ide-pill-btn",
+          uniform: isMobile,
+          className: isMobile ? undefined : "oa-ide-pill-btn",
           attrs: { "aria-label": "Command Palette", title: "Command Palette (⌘K)", "data-testid": "desktop-ide-btn-palette" },
           onClick: DesktopIdeMsg.OpenedPalette(),
-          children: h.span.class("inline-flex items-center gap-1").children(
-            Icon(h, { name: "command", size: 12 }),
-            Kbd(h, "K")
-          )
+          children: isMobile
+            ? Icon(h, { name: "search", size: 14 })
+            : h.span.class("inline-flex items-center gap-1").children(
+                Icon(h, { name: "command", size: 12 }),
+                Kbd(h, "K")
+              )
         })
       )
 
@@ -2196,7 +2246,7 @@ export const DesktopIdeWorkbench = Html.component({
             .children(model.currentRelDir ? `/${model.currentRelDir}` : "/")
         ),
         h.div.class("flex items-center gap-1").children(
-          preferredApp
+          !isMobile && preferredApp
             ? Button(h, {
                 size: "xs",
                 variant: "ghost",
@@ -2209,17 +2259,19 @@ export const DesktopIdeWorkbench = Html.component({
                 children: preferredApp.name
               })
             : null,
-          Button(h, {
-            size: "xs",
-            variant: "ghost",
-            color: "secondary",
-            uniform: true,
-            attrs: { "aria-label": "Reveal in Finder", title: "Reveal in file manager" },
-            onClick: DesktopIdeMsg.RequestedRevealPath({
-              relPath: model.openFile?.relPath ?? model.currentRelDir
-            }),
-            children: Icon(h, { name: "external-link", size: 13 })
-          }),
+          !isMobile
+            ? Button(h, {
+                size: "xs",
+                variant: "ghost",
+                color: "secondary",
+                uniform: true,
+                attrs: { "aria-label": "Reveal in Finder", title: "Reveal in file manager" },
+                onClick: DesktopIdeMsg.RequestedRevealPath({
+                  relPath: model.openFile?.relPath ?? model.currentRelDir
+                }),
+                children: Icon(h, { name: "external-link", size: 13 })
+              })
+            : null,
           Button(h, {
             size: "xs",
             variant: "ghost",
@@ -2525,14 +2577,20 @@ export const DesktopIdeWorkbench = Html.component({
         : null,
       !model.git.isGitRepo
         ? h.div.class("p-4 flex flex-col gap-2").children(
-            h.div.class("text-xs text-tertiary").children("This folder is not a Git repository."),
-            Button(h, {
-              size: "xs",
-              variant: "soft",
-              color: "primary",
-              onClick: DesktopIdeMsg.RequestedInitGit(),
-              children: "Initialize Git Repository"
-            })
+            h.div.class("text-xs text-tertiary").children(
+              isMobile
+                ? "Connect or start a Cloud workspace with a Git repo to inspect diffs."
+                : "This folder is not a Git repository."
+            ),
+            !isMobile
+              ? Button(h, {
+                  size: "xs",
+                  variant: "soft",
+                  color: "primary",
+                  onClick: DesktopIdeMsg.RequestedInitGit(),
+                  children: "Initialize Git Repository"
+                })
+              : null
           )
         : model.git.files.length === 0
           ? h.div.class("p-4 text-xs text-tertiary").children("Working tree clean — no uncommitted changes.")
@@ -2541,7 +2599,11 @@ export const DesktopIdeWorkbench = Html.component({
                 h.div.class("flex items-center gap-1.5").children(
                   Input(h, {
                     value: model.commitMessage,
-                    placeholder: stagedCount > 0 ? `Commit ${stagedCount} staged file(s)…` : "Stage files to commit…",
+                    placeholder: isMobile
+                      ? `Commit ${model.git.files.length} changed file(s)…`
+                      : stagedCount > 0
+                        ? `Commit ${stagedCount} staged file(s)…`
+                        : "Stage files to commit…",
                     size: "xs",
                     className: "flex-1",
                     ariaLabel: "Git commit message",
@@ -2553,27 +2615,29 @@ export const DesktopIdeWorkbench = Html.component({
                     size: "xs",
                     variant: "soft",
                     color: "primary",
-                    disabled: stagedCount === 0 || !model.commitMessage.trim(),
+                    disabled: (isMobile ? model.git.files.length === 0 : stagedCount === 0) || !model.commitMessage.trim(),
                     onClick: DesktopIdeMsg.RequestedCommit(),
                     children: "Commit"
                   })
                 ),
-                h.div.class("flex items-center gap-1 pt-1").children(
-                  Button(h, {
-                    size: "xs",
-                    variant: "ghost",
-                    color: "secondary",
-                    onClick: DesktopIdeMsg.RequestedStageAll(),
-                    children: "Stage All"
-                  }),
-                  Button(h, {
-                    size: "xs",
-                    variant: "ghost",
-                    color: "secondary",
-                    onClick: DesktopIdeMsg.RequestedUnstageAll(),
-                    children: "Unstage All"
-                  })
-                )
+                !isMobile
+                  ? h.div.class("flex items-center gap-1 pt-1").children(
+                      Button(h, {
+                        size: "xs",
+                        variant: "ghost",
+                        color: "secondary",
+                        onClick: DesktopIdeMsg.RequestedStageAll(),
+                        children: "Stage All"
+                      }),
+                      Button(h, {
+                        size: "xs",
+                        variant: "ghost",
+                        color: "secondary",
+                        onClick: DesktopIdeMsg.RequestedUnstageAll(),
+                        children: "Unstage All"
+                      })
+                    )
+                  : null
               ),
               h.div.class("oa-ide-review-files").children(
                 ...model.git.files.map((file) =>
@@ -2599,33 +2663,37 @@ export const DesktopIdeWorkbench = Html.component({
                             .children(`+${file.additions} -${file.deletions}`)
                         )
                       }),
-                      Button(h, {
-                        size: "xs",
-                        variant: "ghost",
-                        color: "secondary",
-                        uniform: true,
-                        attrs: {
-                          "aria-label": file.staged && !file.unstaged ? "Unstage file" : "Stage file",
-                          title: file.staged && !file.unstaged ? "Unstage" : "Stage"
-                        },
-                        onClick:
-                          file.staged && !file.unstaged
-                            ? DesktopIdeMsg.RequestedUnstageFile({ path: file.path })
-                            : DesktopIdeMsg.RequestedStageFile({ path: file.path }),
-                        children: Icon(h, {
-                          name: file.staged && !file.unstaged ? "minus" : "plus",
-                          size: 12
-                        })
-                      }),
-                      Button(h, {
-                        size: "xs",
-                        variant: "ghost",
-                        color: "secondary",
-                        uniform: true,
-                        attrs: { "aria-label": "Discard changes", title: "Discard changes" },
-                        onClick: DesktopIdeMsg.RequestedDiscardFile({ path: file.path, status: file.status }),
-                        children: Icon(h, { name: "undo-2", size: 12 })
-                      })
+                      !isMobile
+                        ? Button(h, {
+                            size: "xs",
+                            variant: "ghost",
+                            color: "secondary",
+                            uniform: true,
+                            attrs: {
+                              "aria-label": file.staged && !file.unstaged ? "Unstage file" : "Stage file",
+                              title: file.staged && !file.unstaged ? "Unstage" : "Stage"
+                            },
+                            onClick:
+                              file.staged && !file.unstaged
+                                ? DesktopIdeMsg.RequestedUnstageFile({ path: file.path })
+                                : DesktopIdeMsg.RequestedStageFile({ path: file.path }),
+                            children: Icon(h, {
+                              name: file.staged && !file.unstaged ? "minus" : "plus",
+                              size: 12
+                            })
+                          })
+                        : null,
+                      !isMobile
+                        ? Button(h, {
+                            size: "xs",
+                            variant: "ghost",
+                            color: "secondary",
+                            uniform: true,
+                            attrs: { "aria-label": "Discard changes", title: "Discard changes" },
+                            onClick: DesktopIdeMsg.RequestedDiscardFile({ path: file.path, status: file.status }),
+                            children: Icon(h, { name: "undo-2", size: 12 })
+                          })
+                        : null
                     )
                 )
               ),
@@ -2932,7 +3000,7 @@ export const DesktopIdeWorkbench = Html.component({
           color: "secondary",
           block: true,
           onClick: DesktopIdeMsg.OpenedSettings({}),
-          children: "Open Desktop Settings (⌘,)"
+          children: isMobile ? "Open Settings" : "Open Desktop Settings (⌘,)"
         }),
         Button(h, {
           size: "xs",
@@ -2940,7 +3008,7 @@ export const DesktopIdeWorkbench = Html.component({
           color: "secondary",
           block: true,
           onClick: DesktopIdeMsg.RequestedExportDiagnostics(),
-          children: "Export Diagnostics Bundle…"
+          children: isMobile ? "Share Diagnostics Bundle…" : "Export Diagnostics Bundle…"
         }),
         model.diagnosticsNotice
           ? h.div.class("text-[11px] text-tertiary break-words").children(model.diagnosticsNotice)
@@ -3186,7 +3254,7 @@ export const DesktopIdeWorkbench = Html.component({
                     )
                   )
                 ),
-                h.div.class("flex items-center gap-2").children(
+                h.div.class("flex flex-wrap items-center gap-2").children(
                   Button(h, {
                     size: "xs",
                     variant: "soft",
@@ -3196,19 +3264,39 @@ export const DesktopIdeWorkbench = Html.component({
                       ? "Background Notifications: Enabled"
                       : "Background Notifications: Disabled"
                   }),
-                  Button(h, {
-                    size: "xs",
-                    variant: "soft",
-                    color: "secondary",
-                    onClick: DesktopIdeMsg.RequestedNewWindow(),
-                    children: "Open New Window"
-                  })
+                  !isMobile
+                    ? Button(h, {
+                        size: "xs",
+                        variant: "soft",
+                        color: "secondary",
+                        onClick: DesktopIdeMsg.RequestedNewWindow(),
+                        children: "Open New Window"
+                      })
+                    : null
                 )
               )
             : model.settingsSection === "permissions"
               ? h.div.class("flex flex-col gap-2").children(
+                  isMobile
+                    ? h.div.class("flex flex-col gap-2 pb-2 border-b border-subtle").children(
+                        h.div.class("text-xs text-secondary").children(
+                          "Control whether Cloud tool actions prompt for per-step approval on mobile."
+                        ),
+                        Button(h, {
+                          size: "xs",
+                          variant: model.interactiveApprovals ? "solid" : "soft",
+                          color: model.interactiveApprovals ? "primary" : "secondary",
+                          onClick: DesktopIdeMsg.ToggledInteractiveApprovals(),
+                          children: model.interactiveApprovals
+                            ? "Interactive Tool Approvals: On"
+                            : "Interactive Tool Approvals: Off (Auto-Approve)"
+                        })
+                      )
+                    : null,
                   h.div.class("text-xs text-secondary").children(
-                    "Saved \"Always Allow\" rules managed by OpenCode's native permission system."
+                    isMobile
+                      ? "Saved \"Always Allow\" rules remembered on this device."
+                      : "Saved \"Always Allow\" rules managed by OpenCode's native permission system."
                   ),
                   model.savedPermissions.length === 0
                     ? h.div.class("text-xs text-tertiary py-3").children("No saved permission rules.")
@@ -3236,14 +3324,18 @@ export const DesktopIdeWorkbench = Html.component({
               : model.settingsSection === "mcp"
                 ? h.div.class("flex flex-col gap-3").children(
                     h.div.class("flex items-center justify-between gap-2").children(
-                      h.span.class("text-xs text-secondary").children("Connected OpenCode MCP servers"),
-                      Button(h, {
-                        size: "xs",
-                        variant: "soft",
-                        color: "secondary",
-                        onClick: DesktopIdeMsg.RequestedOpenConfig(),
-                        children: "Open opencode.json"
-                      })
+                      h.span.class("text-xs text-secondary").children(
+                        isMobile ? "Connected OpenAgents Cloud MCP & Runtimes" : "Connected OpenCode MCP servers"
+                      ),
+                      !isMobile
+                        ? Button(h, {
+                            size: "xs",
+                            variant: "soft",
+                            color: "secondary",
+                            onClick: DesktopIdeMsg.RequestedOpenConfig(),
+                            children: "Open opencode.json"
+                          })
+                        : null
                     ),
                     model.mcpConfigPath
                       ? h.div.class("text-[11px] font-mono text-tertiary truncate").children(model.mcpConfigPath)
@@ -3261,16 +3353,23 @@ export const DesktopIdeWorkbench = Html.component({
                                   h.div.class("text-xs font-mono text-primary truncate").children(srv.name),
                                   h.div.class("text-[11px] text-tertiary truncate").children(srv.error || srv.status)
                                 ),
-                                Button(h, {
-                                  size: "xs",
-                                  variant: "soft",
-                                  color: connected ? "secondary" : "primary",
-                                  onClick: DesktopIdeMsg.RequestedToggleMcp({
-                                    name: srv.name,
-                                    connect: !connected
-                                  }),
-                                  children: connected ? "Disconnect" : "Connect"
-                                })
+                                !isMobile
+                                  ? Button(h, {
+                                      size: "xs",
+                                      variant: "soft",
+                                      color: connected ? "secondary" : "primary",
+                                      onClick: DesktopIdeMsg.RequestedToggleMcp({
+                                        name: srv.name,
+                                        connect: !connected
+                                      }),
+                                      children: connected ? "Disconnect" : "Connect"
+                                    })
+                                  : Badge(h, {
+                                      size: "sm",
+                                      variant: "soft",
+                                      color: connected ? "success" : "secondary",
+                                      children: srv.status
+                                    })
                               )
                           })
                         )
@@ -3289,28 +3388,36 @@ export const DesktopIdeWorkbench = Html.component({
                     )
                   : h.div.class("flex flex-col gap-3 text-xs").children(
                       h.div.class("flex flex-col gap-1").children(
-                        h.div.class("text-primary font-medium").children(`OpenAgents Desktop v${model.version}`),
-                        h.div.class("text-tertiary font-mono").children(
-                          `Channel: ${model.channel} • Electron ${model.electronVersion} • Node ${model.nodeVersion}`
+                        h.div.class("text-primary font-medium").children(
+                          isMobile
+                            ? `OpenAgents iOS v${model.version}${model.buildNumber ? ` (${model.buildNumber})` : ""}`
+                            : `OpenAgents Desktop v${model.version}`
                         ),
                         h.div.class("text-tertiary font-mono").children(
-                          `Runtime: @opencode/sdk/effect • Model: ${modelName}`
+                          isMobile
+                            ? `Channel: ${model.channel} • Native WKWebView + Cloud Session API`
+                            : `Channel: ${model.channel} • Electron ${model.electronVersion} • Node ${model.nodeVersion}`
+                        ),
+                        h.div.class("text-tertiary font-mono").children(
+                          isMobile
+                            ? `Runtime: OpenAgents Cloud • Model: ${modelName}`
+                            : `Runtime: @opencode/sdk/effect • Model: ${modelName}`
                         )
                       ),
-                      h.div.class("flex items-center gap-2").children(
+                      h.div.class("flex flex-wrap items-center gap-2").children(
                         Button(h, {
                           size: "xs",
                           variant: "soft",
                           color: "secondary",
                           onClick: DesktopIdeMsg.RequestedCheckUpdates(),
-                          children: "Check for Updates"
+                          children: isMobile ? "Check TestFlight Updates" : "Check for Updates"
                         }),
                         Button(h, {
                           size: "xs",
                           variant: "soft",
                           color: "secondary",
                           onClick: DesktopIdeMsg.RequestedExportDiagnostics(),
-                          children: "Export Diagnostics…"
+                          children: isMobile ? "Share Diagnostics…" : "Export Diagnostics…"
                         })
                       ),
                       model.diagnosticsNotice

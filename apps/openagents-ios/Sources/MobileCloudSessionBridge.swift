@@ -168,11 +168,57 @@ struct BareSnapshotPendingPermit: Equatable {
     }
 }
 
+struct BareSessionStats: Equatable {
+    let inputTokens: Int
+    let outputTokens: Int
+    let reasoningTokens: Int
+    let cacheReadTokens: Int
+    let cacheWriteTokens: Int
+    let costUsd: Double
+
+    static func parse(_ obj: [String: Any]) -> BareSessionStats? {
+        let inputTokens = (obj["inputTokens"] as? NSNumber)?.intValue
+            ?? (obj["input_tokens"] as? NSNumber)?.intValue
+            ?? (obj["promptTokens"] as? NSNumber)?.intValue
+            ?? 0
+        let outputTokens = (obj["outputTokens"] as? NSNumber)?.intValue
+            ?? (obj["output_tokens"] as? NSNumber)?.intValue
+            ?? (obj["completionTokens"] as? NSNumber)?.intValue
+            ?? 0
+        let reasoningTokens = (obj["reasoningTokens"] as? NSNumber)?.intValue
+            ?? (obj["reasoning_tokens"] as? NSNumber)?.intValue
+            ?? 0
+        let cacheReadTokens = (obj["cacheReadTokens"] as? NSNumber)?.intValue
+            ?? (obj["cache_read_tokens"] as? NSNumber)?.intValue
+            ?? 0
+        let cacheWriteTokens = (obj["cacheWriteTokens"] as? NSNumber)?.intValue
+            ?? (obj["cache_write_tokens"] as? NSNumber)?.intValue
+            ?? 0
+        let costUsd = (obj["costUsd"] as? NSNumber)?.doubleValue
+            ?? (obj["cost_usd"] as? NSNumber)?.doubleValue
+            ?? 0.0
+        if inputTokens == 0 && outputTokens == 0 && reasoningTokens == 0 && costUsd == 0.0 {
+            return nil
+        }
+        return BareSessionStats(
+            inputTokens: inputTokens,
+            outputTokens: outputTokens,
+            reasoningTokens: reasoningTokens,
+            cacheReadTokens: cacheReadTokens,
+            cacheWriteTokens: cacheWriteTokens,
+            costUsd: costUsd
+        )
+    }
+}
+
 struct BareSessionSnapshot: Equatable {
     let sessionId: String
     let seq: Int
     let status: String
     let activeTurn: Int
+    let cwd: String
+    let model: String
+    let stats: BareSessionStats?
     let messages: [BareSnapshotMessage]
     let pendingPermit: BareSnapshotPendingPermit?
     let lastError: String?
@@ -184,6 +230,9 @@ struct BareSessionSnapshot: Equatable {
         let seq = (obj["seq"] as? NSNumber)?.intValue ?? 0
         let status = (obj["status"] as? String) ?? "ready"
         let activeTurn = (obj["activeTurn"] as? NSNumber)?.intValue ?? 0
+        let cwd = (obj["cwd"] as? String) ?? ""
+        let model = (obj["model"] as? String) ?? ""
+        let stats = (obj["stats"] as? [String: Any]).flatMap { BareSessionStats.parse($0) }
         let rawMessages = (obj["messages"] as? [[String: Any]]) ?? []
         var messages: [BareSnapshotMessage] = []
         messages.reserveCapacity(rawMessages.count)
@@ -199,6 +248,9 @@ struct BareSessionSnapshot: Equatable {
             seq: seq,
             status: status,
             activeTurn: activeTurn,
+            cwd: cwd,
+            model: model,
+            stats: stats,
             messages: messages,
             pendingPermit: pendingPermit,
             lastError: lastError
@@ -552,17 +604,21 @@ final class MobileCloudSessionBridge {
     private let apiOrigin: String
 
     var onBareEvent: (([String: Any]) -> Void)?
+    var onIdeEvent: (([String: Any]) -> Void)?
 
     private(set) var authVerified: Bool = false
     private(set) var verifiedAccountId: String = ""
     private(set) var verifiedEmail: String = ""
     private(set) var verifiedLabel: String = ""
     private(set) var activeConversationID: String?
+    private(set) var selectedModel: String
+    private(set) var interactiveApprovals: Bool
 
     private var authCheckInFlight: Bool = false
     private var activeTurnTask: Task<Void, Never>?
     private var turnGeneration: UInt64 = 0
     private var approvedTickets: Set<Int> = []
+    private var emittedPermitTickets: Set<Int> = []
     private var pendingMagicToken: String = ""
     private var pendingMagicEmail: String = ""
     private var cachedSyncGrant: CachedSyncGrant?
@@ -571,6 +627,16 @@ final class MobileCloudSessionBridge {
 
     private static let defaultConvexUrl = "https://convex.openagents.com"
     private static let oauthRedirectURI = "openagents://auth/callback"
+    private static let defaultModelId = "google/gemini-4-neon"
+    private static let selectedModelDefaultsKey = "OAMobileSelectedModel"
+    private static let interactiveApprovalsDefaultsKey = "OAMobileInteractiveApprovals"
+    static let allowedNeonModels: Set<String> = [
+        "google/gemini-4-neon",
+        "google/gemini-4-carbon",
+        "google/gemini-4-hydrogen",
+        "google/gemini-4-argon",
+        "google/gemini-3.8-flash",
+    ]
 
     init(
         account: MobileAccountController,
@@ -580,6 +646,21 @@ final class MobileCloudSessionBridge {
         self.account = account
         self.urlSession = urlSession
         self.apiOrigin = apiOrigin.hasSuffix("/") ? String(apiOrigin.dropLast()) : apiOrigin
+        let storedModel = UserDefaults.standard.string(forKey: Self.selectedModelDefaultsKey) ?? Self.defaultModelId
+        self.selectedModel = Self.allowedNeonModels.contains(storedModel) ? storedModel : Self.defaultModelId
+        self.interactiveApprovals = UserDefaults.standard.bool(forKey: Self.interactiveApprovalsDefaultsKey)
+    }
+
+    func setSelectedModel(_ rawModel: String) {
+        let trimmed = rawModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.allowedNeonModels.contains(trimmed) else { return }
+        selectedModel = trimmed
+        UserDefaults.standard.set(trimmed, forKey: Self.selectedModelDefaultsKey)
+    }
+
+    func setInteractiveApprovals(_ enabled: Bool) {
+        interactiveApprovals = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.interactiveApprovalsDefaultsKey)
     }
 
     // MARK: - Auth Lifecycle & WorkOS RPCs
@@ -861,8 +942,14 @@ final class MobileCloudSessionBridge {
     func setConversation(_ rawId: String) {
         let trimmed = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard activeTurnTask == nil else { return }
+        if trimmed.isEmpty {
+            activeConversationID = nil
+            onIdeEvent?(["kind": "session", "sessionId": ""])
+            return
+        }
         guard Self.isSafeSessionId(trimmed) else { return }
         activeConversationID = trimmed
+        onIdeEvent?(["kind": "session", "sessionId": trimmed])
     }
 
     /// Strict zero-unauthed-inference gate: refuses prompts unless the account is live-verified.
@@ -880,6 +967,7 @@ final class MobileCloudSessionBridge {
         turnGeneration &+= 1
         let gen = turnGeneration
         approvedTickets.removeAll()
+        emittedPermitTickets.removeAll()
 
         activeTurnTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -933,6 +1021,7 @@ final class MobileCloudSessionBridge {
             case .success(let newId):
                 convId = newId
                 activeConversationID = newId
+                onIdeEvent?(["kind": "session", "sessionId": newId])
             case .unauthorized:
                 await handleAuthExpiredDuringTurn(generation: generation)
                 return
@@ -957,6 +1046,7 @@ final class MobileCloudSessionBridge {
             case .success(let freshId):
                 convId = freshId
                 activeConversationID = freshId
+                onIdeEvent?(["kind": "session", "sessionId": freshId])
             case .unauthorized:
                 await handleAuthExpiredDuringTurn(generation: generation)
                 return
@@ -1109,7 +1199,8 @@ final class MobileCloudSessionBridge {
         let payload: [String: Any] = [
             "task": prompt,
             "executionTarget": "cloud",
-            "gated": false,
+            "model": selectedModel,
+            "gated": interactiveApprovals,
         ]
         guard let bodyData = try? JSONSerialization.data(withJSONObject: payload) else {
             return .failure("Could not encode prompt.")
@@ -1242,12 +1333,44 @@ final class MobileCloudSessionBridge {
         conversationId: String,
         differ: inout BareSessionSnapshotDiffer
     ) {
-        if let permit = snap.pendingPermit,
-           !permit.question,
-           !approvedTickets.contains(permit.ticket) {
-            approvedTickets.insert(permit.ticket)
-            Task { [weak self] in
-                await self?.sendAutoApprove(conversationId: conversationId, ticket: permit.ticket)
+        if !snap.cwd.isEmpty {
+            onIdeEvent?(["kind": "cwd", "cwd": snap.cwd])
+        }
+        if let stats = snap.stats {
+            onIdeEvent?([
+                "kind": "usage",
+                "usage": [
+                    "sessionId": conversationId,
+                    "model": snap.model.isEmpty ? selectedModel : snap.model,
+                    "inputTokens": stats.inputTokens,
+                    "outputTokens": stats.outputTokens,
+                    "reasoningTokens": stats.reasoningTokens,
+                    "cacheReadTokens": stats.cacheReadTokens,
+                    "cacheWriteTokens": stats.cacheWriteTokens,
+                    "costUsd": stats.costUsd,
+                ],
+            ])
+        }
+        if let permit = snap.pendingPermit {
+            if !interactiveApprovals && !permit.question {
+                if !approvedTickets.contains(permit.ticket) {
+                    approvedTickets.insert(permit.ticket)
+                    Task { [weak self] in
+                        await self?.sendAutoApprove(conversationId: conversationId, ticket: permit.ticket)
+                    }
+                }
+            } else if !emittedPermitTickets.contains(permit.ticket) {
+                emittedPermitTickets.insert(permit.ticket)
+                onIdeEvent?([
+                    "kind": "permission_asked",
+                    "request": [
+                        "id": "ticket-\(permit.ticket)",
+                        "sessionId": conversationId,
+                        "action": permit.kind,
+                        "resources": permit.command.isEmpty ? [] : [permit.command],
+                        "message": permit.title.isEmpty ? permit.command : permit.title,
+                    ],
+                ])
             }
         }
         let events = differ.apply(snap)

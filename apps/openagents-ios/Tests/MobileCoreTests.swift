@@ -1239,6 +1239,65 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertFalse(MobileCloudSessionBridge.isSafeSessionId("../etc/passwd"))
         XCTAssertFalse(MobileCloudSessionBridge.isSafeSessionId(""))
     }
+
+    func testMobileIdeModelStatsAndApprovalBridge() throws {
+        let snap = try XCTUnwrap(BareSessionSnapshot.parse([
+            "sessionId": "550e8400-e29b-41d4-a716-446655440000",
+            "seq": 4,
+            "status": "ready",
+            "activeTurn": 2,
+            "cwd": "/workspace/openagents",
+            "model": "google/gemini-4-carbon",
+            "stats": [
+                "inputTokens": 4200,
+                "outputTokens": 1100,
+                "reasoningTokens": 300,
+                "cacheReadTokens": 800,
+                "costUsd": 0.0125,
+            ],
+            "messages": [],
+        ]))
+        XCTAssertEqual(snap.cwd, "/workspace/openagents")
+        XCTAssertEqual(snap.model, "google/gemini-4-carbon")
+        XCTAssertEqual(snap.stats?.inputTokens, 4200)
+        XCTAssertEqual(snap.stats?.outputTokens, 1100)
+        XCTAssertEqual(snap.stats?.reasoningTokens, 300)
+        XCTAssertEqual(snap.stats?.cacheReadTokens, 800)
+        XCTAssertEqual(snap.stats?.costUsd ?? 0, 0.0125, accuracy: 0.0001)
+
+        let unauthedAuth = AppAuth(
+            origin: "https://openagents.com",
+            store: InMemoryTokenStore(tokens: nil),
+            device: nil
+        )
+        let acct = MobileAccountController(auth: unauthedAuth)
+        let bridge = MobileCloudSessionBridge(account: acct)
+        var ideEvents: [[String: Any]] = []
+        bridge.onIdeEvent = { ideEvents.append($0) }
+
+        let origModel = bridge.selectedModel
+        let origApprovals = bridge.interactiveApprovals
+        defer {
+            bridge.setSelectedModel(origModel)
+            bridge.setInteractiveApprovals(origApprovals)
+        }
+
+        bridge.setSelectedModel("google/gemini-4-hydrogen")
+        XCTAssertEqual(bridge.selectedModel, "google/gemini-4-hydrogen")
+        // Unknown model IDs are ignored safely.
+        bridge.setSelectedModel("invalid/model")
+        XCTAssertEqual(bridge.selectedModel, "google/gemini-4-hydrogen")
+
+        bridge.setInteractiveApprovals(true)
+        XCTAssertTrue(bridge.interactiveApprovals)
+
+        bridge.setConversation("550e8400-e29b-41d4-a716-446655440000")
+        XCTAssertEqual(bridge.activeConversationID, "550e8400-e29b-41d4-a716-446655440000")
+        bridge.setConversation("")
+        XCTAssertNil(bridge.activeConversationID)
+        XCTAssertEqual(ideEvents.last?["kind"] as? String, "session")
+        XCTAssertEqual(ideEvents.last?["sessionId"] as? String, "")
+    }
 }
 
 private final class InMemoryTokenStore: TokenStore, @unchecked Sendable {

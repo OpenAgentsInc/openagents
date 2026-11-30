@@ -55,6 +55,9 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
         sessionBridge.onBareEvent = { [weak self] event in
             self?.pushBareEvent(event)
         }
+        sessionBridge.onIdeEvent = { [weak self] event in
+            self?.pushEvent(topic: "ide.event", payload: event)
+        }
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             await self?.checkForIosUpdate(force: false)
@@ -180,6 +183,28 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             .first { $0.isKeyWindow }
     }
 
+    private func presentShareSheet(text: String) {
+        guard let window = webView?.window ?? Self.keyWindow(),
+              var presenter = window.rootViewController else {
+            return
+        }
+        while let presented = presenter.presentedViewController {
+            presenter = presented
+        }
+        let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(
+                x: presenter.view.bounds.midX,
+                y: presenter.view.bounds.midY,
+                width: 1,
+                height: 1
+            )
+            popover.permittedArrowDirections = []
+        }
+        presenter.present(sheet, animated: true)
+    }
+
     func pushEvent(topic: String, payload: [String: Any]) {
         eventSeq += 1
         let envelope: [String: Any] = [
@@ -276,6 +301,14 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
         case "setConversation":
             if let conversationId = msg["conversationId"] as? String {
                 sessionBridge.setConversation(conversationId)
+            }
+        case "setModel":
+            if let model = msg["model"] as? String {
+                sessionBridge.setSelectedModel(model)
+            }
+        case "setGated":
+            if let gated = msg["gated"] as? Bool {
+                sessionBridge.setInteractiveApprovals(gated)
             }
         case "submit":
             let id = (msg["id"] as? String) ?? ""
@@ -410,6 +443,11 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
                scheme == "https" || scheme == "http" {
                 await UIApplication.shared.open(url)
             }
+            return ["ok": true]
+        case "mobile.shareText":
+            let text = (params["text"] as? String) ?? ""
+            guard !text.isEmpty else { return ["ok": false] }
+            presentShareSheet(text: text)
             return ["ok": true]
         case "app.logError":
             let text = (params["message"] as? String) ?? "Unknown JS error"

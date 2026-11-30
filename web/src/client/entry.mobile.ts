@@ -33,6 +33,9 @@ import {
   type BareConvexSyncToken,
   DEFAULT_CONVEX_URL
 } from "./services/BareConvexSync.ts"
+import { dispatchDesktopIdeShortcut } from "./components/DesktopIdeWorkbench.ts"
+import { subscribeMobileEvents } from "./services/MobileBridge.ts"
+import { installMobileIdeBridge } from "./services/MobileIdeBridge.ts"
 
 const applyMobileDocumentAttrs = (): void => {
   if (typeof document === "undefined" || !document.documentElement) return
@@ -120,6 +123,17 @@ const installMobileKeyboardDismiss = (): void => {
 }
 
 let lastHydratedAccountId = ""
+const mobileIdeBridge = installMobileIdeBridge({
+  postBareNative: (msg) => postNativeMessage(msg)
+})
+
+subscribeMobileEvents((ev) => {
+  if (ev.topic === "mobile.openSettings") {
+    dispatchDesktopIdeShortcut("open-settings")
+  } else if (ev.topic === "mobile.openUsage" || ev.topic === "mobile.openEnvironments") {
+    dispatchDesktopIdeShortcut("panel-context")
+  }
+})
 
 const mobileConvexSync = new BareConvexSyncClient({
   getSyncToken: async (forceRefresh): Promise<BareConvexSyncToken | null> => {
@@ -163,6 +177,7 @@ const MobileHydrateBareConvexLayer = HydrateBareConvex.toLayer(({ accountId }) =
     }
     if (loaded.conversationId.length > 0) {
       postNativeMessage({ method: "setConversation", conversationId: loaded.conversationId })
+      mobileIdeBridge.setActiveConversation(loaded.conversationId)
     }
     const messages: ReadonlyArray<BareMessage> = loaded.messages.map((m) => ({
       id: m.id,
@@ -177,6 +192,7 @@ const MobileHydrateBareConvexLayer = HydrateBareConvex.toLayer(({ accountId }) =
       streaming: m.streaming === true,
       fadeActive: false
     }))
+    mobileIdeBridge.setTranscriptMessages(messages)
     return BareMsg.ConvexHydrated({
       result: {
         accountId,
@@ -215,6 +231,8 @@ const MobileLoadBareConversationLayer = LoadBareConversation.toLayer(
         streaming: m.streaming === true,
         fadeActive: false
       }))
+      mobileIdeBridge.setActiveConversation(conversationId)
+      mobileIdeBridge.setTranscriptMessages(messages)
       return BareMsg.ConversationLoaded({
         result: {
           accountId,
@@ -228,13 +246,63 @@ const MobileLoadBareConversationLayer = LoadBareConversation.toLayer(
     })
 )
 
+const MobileSetBareConversationLayer = SetBareConversation.toLayer(({ conversationId }) =>
+  Effect.sync(() => {
+    ensureNativeDispatchers()
+    postNativeMessage({ method: "setConversation", conversationId })
+    mobileIdeBridge.setActiveConversation(conversationId)
+    if (conversationId.trim().length === 0) {
+      mobileIdeBridge.setTranscriptMessages([])
+    }
+  })
+)
+
 /**
  * On iOS, turns execute through `openagents.com` Cloud Session API (`/api/sessions/:id/turn`),
  * which persists every user message, reasoning burst, tool call, and assistant reply to Convex
- * server-side. Suppress duplicate client-side `sync:applySync` writes from the mobile WebView.
+ * server-side. Suppress duplicate client-side `sync:applySync` writes from the mobile WebView
+ * while keeping the Mobile IDE workbench transcript & recent tools up to date.
  */
-const MobileNoopSaveUserMessageLayer = SaveBareUserMessage.toLayer(() => Effect.void)
-const MobileNoopSaveAssistantTurnLayer = SaveBareAssistantTurn.toLayer(() => Effect.void)
+const MobileTrackUserMessageLayer = SaveBareUserMessage.toLayer((args) =>
+  Effect.sync(() => {
+    if (args.conversationId) {
+      mobileIdeBridge.setActiveConversation(args.conversationId)
+    }
+    mobileIdeBridge.appendTranscriptMessage({
+      id: `u-${args.turnId}`,
+      role: "user",
+      text: args.text,
+      rawText: args.text,
+      ...(args.attachments && args.attachments.length > 0 ? { attachments: [...args.attachments] } : {}),
+      activity: [],
+      errorText: "",
+      startedAtMs: Date.now(),
+      durationMs: null,
+      streaming: false,
+      fadeActive: false
+    })
+  })
+)
+
+const MobileTrackAssistantTurnLayer = SaveBareAssistantTurn.toLayer((args) =>
+  Effect.sync(() => {
+    if (args.conversationId) {
+      mobileIdeBridge.setActiveConversation(args.conversationId)
+    }
+    mobileIdeBridge.appendTranscriptMessage({
+      id: `a-${args.turnId}`,
+      role: "assistant",
+      text: args.text,
+      rawText: args.text,
+      activity: [...args.activity],
+      errorText: args.errorText,
+      startedAtMs: Date.now(),
+      durationMs: null,
+      streaming: false,
+      fadeActive: false
+    })
+  })
+)
 
 const BareMobileServices = Layer.mergeAll(
   StartBareMagicAuth.layer,
@@ -242,9 +310,9 @@ const BareMobileServices = Layer.mergeAll(
   StartBareOAuth.layer,
   MobileHydrateBareConvexLayer,
   MobileLoadBareConversationLayer,
-  SetBareConversation.layer,
-  MobileNoopSaveUserMessageLayer,
-  MobileNoopSaveAssistantTurnLayer,
+  MobileSetBareConversationLayer,
+  MobileTrackUserMessageLayer,
+  MobileTrackAssistantTurnLayer,
   SubmitBarePrompt.layer,
   InterruptBareTurn.layer,
   PickBareCwd.layer,
