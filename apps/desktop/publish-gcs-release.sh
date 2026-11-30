@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Firm reason: 5 (thin Electron macOS release packager, Apple notarytool wrapper, and GCS release uploader).
 # Builds, Developer ID signs, notarizes, staples, checksums, and uploads OpenAgents Electron Desktop
-# installers (DMG + ZIP) to the public GCP release bucket `gs://openagentsgemini-cli-releases/desktop/<tag>/`.
+# installers (DMG + ZIP) to the public GCP release bucket `gs://openagentsgemini-cli-releases/desktop/<tag>/`
+# and mirrors the active channel pointer (`desktop/latest/`, `desktop/beta/`, or `desktop/dev/`) for auto-updates.
 #
 # Usage:
-#   apps/desktop/publish-gcs-release.sh --version 1.0.0-rc1 [--arch arm64|x64] [--bucket gs://openagentsgemini-cli-releases/desktop] [--skip-notarize] [--dry-run]
+#   apps/desktop/publish-gcs-release.sh --version 1.0.0-rc1 [--arch arm64|x64] [--channel prod|beta|dev] [--bucket gs://openagentsgemini-cli-releases/desktop] [--no-sync-channel] [--skip-notarize] [--dry-run]
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -15,6 +16,7 @@ ARCH="$(uname -m)"
 [[ "$ARCH" == "arm64" || "$ARCH" == "aarch64" ]] && ARCH="arm64" || ARCH="x64"
 BUCKET="${OA_DESKTOP_RELEASE_BUCKET:-gs://openagentsgemini-cli-releases/desktop}"
 CHANNEL="prod"
+SYNC_CHANNEL=1
 SKIP_NOTARIZE=0
 DRY_RUN=0
 
@@ -24,6 +26,8 @@ while [[ $# -gt 0 ]]; do
     --arch) shift; ARCH="${1:-}" ;;
     --bucket) shift; BUCKET="${1:-}" ;;
     --channel) shift; CHANNEL="${1:-prod}" ;;
+    --sync-channel) SYNC_CHANNEL=1 ;;
+    --no-sync-channel) SYNC_CHANNEL=0 ;;
     --skip-notarize) SKIP_NOTARIZE=1 ;;
     --dry-run) DRY_RUN=1 ;;
     -h|--help)
@@ -42,6 +46,13 @@ fi
 VERSION="${VERSION#v}"
 TAG="v${VERSION}"
 BUCKET="${BUCKET%/}"
+
+case "$CHANNEL" in
+  prod|latest) CHANNEL="prod"; CHANNEL_DIR="latest" ;;
+  beta) CHANNEL_DIR="beta" ;;
+  dev) CHANNEL_DIR="dev" ;;
+  *) echo "ERROR: unsupported --channel '$CHANNEL' (expected prod, beta, or dev)" >&2; exit 2 ;;
+esac
 
 if [[ "$ARCH" != "arm64" && "$ARCH" != "x64" ]]; then
   echo "ERROR: unsupported --arch '$ARCH' (expected arm64 or x64)" >&2
@@ -103,9 +114,13 @@ for f in "$DMG_PATH" "$ZIP_PATH"; do
   fi
 done
 
-# 2. Verify code signature on the signed .app bundle.
+# 2. Verify code signature and embedded auto-updater config on the signed .app bundle.
 APP_DIR="$HERE/dist/$([[ "$ARCH" == "arm64" ]] && echo "mac-arm64" || echo "mac")/OpenAgents.app"
 if [[ -d "$APP_DIR" ]]; then
+  if [[ ! -f "$APP_DIR/Contents/Resources/app-update.yml" ]]; then
+    echo "ERROR: missing embedded auto-updater config: $APP_DIR/Contents/Resources/app-update.yml" >&2
+    exit 1
+  fi
   codesign --verify --deep --strict --verbose=2 "$APP_DIR"
 fi
 
@@ -191,12 +206,14 @@ echo "DMG: ${DMG_SIZE} bytes  sha256=${DMG_SHA}"
 echo "ZIP: ${ZIP_SIZE} bytes  sha256=${ZIP_SHA}"
 cat "$STAGE/release-manifest.json"
 
+GCS_CHANNEL_PREFIX="${BUCKET}/${CHANNEL_DIR}"
+
 if [[ "$DRY_RUN" == "1" ]]; then
-  echo "[dry-run] Skipping GCS upload to ${GCS_PREFIX}"
+  echo "[dry-run] Skipping GCS upload to ${GCS_PREFIX} (channel pointer: ${GCS_CHANNEL_PREFIX}, sync=${SYNC_CHANNEL})"
   exit 0
 fi
 
-# 5. Upload artifacts to public GCS release bucket.
+# 5. Upload versioned artifacts to public GCS release bucket.
 gcloud storage cp \
   --cache-control="public, max-age=31536000, immutable" \
   "$STAGE/openagents-desktop-mac-${ARCH}.dmg" \
@@ -214,6 +231,26 @@ if [[ -f "$STAGE/latest-mac.yml" ]]; then
     --cache-control="public, max-age=60" \
     "$STAGE/latest-mac.yml" \
     "${GCS_PREFIX}/"
+fi
+
+# 6. Mirror release artifacts + updater metadata into the mutable channel pointer (`desktop/latest/`, etc.)
+#    using a short cache-control TTL (never immutable) so openagents.com `/update/api/<channel>/desktop/openagents/*`
+#    serves updates immediately without redeploying the web app.
+if [[ "$SYNC_CHANNEL" == "1" ]]; then
+  CHANNEL_FILES=(
+    "${GCS_PREFIX}/openagents-desktop-mac-${ARCH}.dmg"
+    "${GCS_PREFIX}/openagents-desktop-mac-${ARCH}.zip"
+    "${GCS_PREFIX}/SHA256SUMS"
+    "${GCS_PREFIX}/release-manifest.json"
+  )
+  if [[ -f "$STAGE/latest-mac.yml" ]]; then
+    CHANNEL_FILES+=("${GCS_PREFIX}/latest-mac.yml")
+  fi
+  gcloud storage cp \
+    --cache-control="public, max-age=60" \
+    "${CHANNEL_FILES[@]}" \
+    "${GCS_CHANNEL_PREFIX}/"
+  echo "SYNCED channel pointer (${CHANNEL_DIR}) => ${GCS_CHANNEL_PREFIX}/"
 fi
 
 echo "PUBLISHED ${TAG} (darwin-${ARCH}) => ${PUBLIC_BASE}/"

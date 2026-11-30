@@ -1,11 +1,73 @@
 // Firm reason: 6 (Electron packager configuration — electron-builder exists only in Node/TS).
-import { copyFile } from "node:fs/promises"
+import { copyFile, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { Arch, type Configuration } from "electron-builder"
 import { DESKTOP_TARGETS, getCurrentTarget, resolveChannel, type DesktopChannel } from "./script/utils.ts"
 
 const packageDir = path.dirname(fileURLToPath(import.meta.url))
+
+export interface DesktopPublishConfig {
+  readonly provider: "generic"
+  readonly url: string
+  readonly channel: string
+}
+
+const PUBLISH_URLS: Record<DesktopChannel, string> = {
+  dev: "https://openagents.com/update/api/dev/desktop/openagents/",
+  beta: "https://openagents.com/update/api/beta/desktop/openagents/",
+  prod: "https://openagents.com/update/api/latest/desktop/openagents/"
+}
+
+export function getPublishConfig(channel: DesktopChannel): DesktopPublishConfig {
+  return {
+    provider: "generic",
+    url: PUBLISH_URLS[channel],
+    channel: "latest"
+  }
+}
+
+export function resolveUpdaterCacheDirName(packageName: string): string {
+  return `${packageName.replace(/[/\\:*?"<>|]/g, "").toLowerCase()}-updater`
+}
+
+export function formatAppUpdateYml(
+  publish: DesktopPublishConfig,
+  updaterCacheDirName: string
+): string {
+  const quotedCacheDir = /^[@%&*!|>'"`#?,[\]{}]/.test(updaterCacheDirName)
+    ? `'${updaterCacheDirName.replace(/'/g, "''")}'`
+    : updaterCacheDirName
+  return (
+    [
+      `provider: ${publish.provider}`,
+      `url: ${publish.url}`,
+      `channel: ${publish.channel}`,
+      `updaterCacheDirName: ${quotedCacheDir}`
+    ].join("\n") + "\n"
+  )
+}
+
+export async function writeAppUpdateYml(
+  resourcesDir: string,
+  channel: DesktopChannel,
+  packageName?: string
+): Promise<string> {
+  let resolvedPackageName = packageName
+  if (!resolvedPackageName) {
+    const pkg = JSON.parse(await readFile(path.join(packageDir, "package.json"), "utf8")) as {
+      name: string
+    }
+    resolvedPackageName = pkg.name
+  }
+  const content = formatAppUpdateYml(
+    getPublishConfig(channel),
+    resolveUpdaterCacheDirName(resolvedPackageName)
+  )
+  const targetPath = path.join(resourcesDir, "app-update.yml")
+  await writeFile(targetPath, content, "utf8")
+  return targetPath
+}
 
 // Skip /usr/lib/.build-id debuginfo symlinks in RPMs so Electron ELF binaries never collide
 // with other Electron apps installed on Fedora/RHEL/openSUSE.
@@ -78,6 +140,9 @@ function getBase(appId: string, channel: DesktopChannel): Configuration {
       }
 
       const resources = context.packager.getResourcesDir(context.appOutDir)
+      // Embed app-update.yml BEFORE macOS codesign and BEFORE DMG/ZIP/NSIS/AppImage/deb packaging
+      // so electron-updater works across all platforms without post-sign bundle mutation.
+      await writeAppUpdateYml(resources, channel)
       // Preserve our custom OpenAgents ICNS on macOS so no actool fallback alters the squircle.
       if (context.electronPlatformName === "darwin") {
         await copyFile(
@@ -159,11 +224,7 @@ export function getConfig(): Configuration {
         appId,
         productName: "OpenAgents Dev",
         protocols: { name: "OpenAgents Dev", schemes: ["openagents"] },
-        publish: {
-          provider: "generic",
-          url: "https://openagents.com/update/api/dev/desktop/openagents/",
-          channel: "latest"
-        },
+        publish: getPublishConfig(channel),
         deb: { fpm: [...previewCompressionFpm("deb"), metainfoFpm(appId)] },
         rpm: {
           packageName: "openagents-dev",
@@ -177,11 +238,7 @@ export function getConfig(): Configuration {
         appId,
         productName: "OpenAgents Beta",
         protocols: { name: "OpenAgents Beta", schemes: ["openagents"] },
-        publish: {
-          provider: "generic",
-          url: "https://openagents.com/update/api/beta/desktop/openagents/",
-          channel: "latest"
-        },
+        publish: getPublishConfig(channel),
         deb: { fpm: [...previewCompressionFpm("deb"), metainfoFpm(appId)] },
         rpm: {
           packageName: "openagents-beta",
@@ -195,11 +252,7 @@ export function getConfig(): Configuration {
         appId,
         productName: "OpenAgents",
         protocols: { name: "OpenAgents", schemes: ["openagents"] },
-        publish: {
-          provider: "generic",
-          url: "https://openagents.com/update/api/latest/desktop/openagents/",
-          channel: "latest"
-        },
+        publish: getPublishConfig(channel),
         deb: { fpm: [metainfoFpm(appId)] },
         rpm: {
           packageName: "openagents",

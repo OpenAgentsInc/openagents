@@ -4,7 +4,14 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { getConfig } from "../../electron-builder.config.ts"
+import { Arch, type AfterPackContext } from "electron-builder"
+import {
+  formatAppUpdateYml,
+  getConfig,
+  getPublishConfig,
+  resolveUpdaterCacheDirName,
+  writeAppUpdateYml
+} from "../../electron-builder.config.ts"
 import { detectInstalledExternalApps } from "./files/apps.ts"
 import {
   listWorkspaceDirectory,
@@ -65,6 +72,105 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
     process.env["OA_CHANNEL"] = "dev"
     const dev = getConfig()
     expect(dev.appId).toBe("com.openagents.desktop.dev")
+  })
+
+  it("embeds app-update.yml in afterPack before signing/packaging across macOS, Windows, and Linux", async () => {
+    expect(getPublishConfig("prod")).toEqual({
+      provider: "generic",
+      url: "https://openagents.com/update/api/latest/desktop/openagents/",
+      channel: "latest"
+    })
+    expect(getPublishConfig("beta")).toEqual({
+      provider: "generic",
+      url: "https://openagents.com/update/api/beta/desktop/openagents/",
+      channel: "latest"
+    })
+    expect(getPublishConfig("dev")).toEqual({
+      provider: "generic",
+      url: "https://openagents.com/update/api/dev/desktop/openagents/",
+      channel: "latest"
+    })
+
+    expect(resolveUpdaterCacheDirName("@openagents/desktop")).toBe("@openagentsdesktop-updater")
+    expect(formatAppUpdateYml(getPublishConfig("prod"), "@openagentsdesktop-updater")).toBe(
+      [
+        "provider: generic",
+        "url: https://openagents.com/update/api/latest/desktop/openagents/",
+        "channel: latest",
+        "updaterCacheDirName: '@openagentsdesktop-updater'"
+      ].join("\n") + "\n"
+    )
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-afterpack-"))
+    try {
+      const directPath = await writeAppUpdateYml(tmp, "beta", "@openagents/desktop")
+      expect(fs.readFileSync(directPath, "utf8")).toContain(
+        "url: https://openagents.com/update/api/beta/desktop/openagents/"
+      )
+
+      const cases = [
+        {
+          channel: "prod" as const,
+          target: "darwin-arm64",
+          platform: "darwin",
+          arch: Arch.arm64,
+          expectedUrl: "https://openagents.com/update/api/latest/desktop/openagents/"
+        },
+        {
+          channel: "beta" as const,
+          target: "win32-x64",
+          platform: "win32",
+          arch: Arch.x64,
+          expectedUrl: "https://openagents.com/update/api/beta/desktop/openagents/"
+        },
+        {
+          channel: "dev" as const,
+          target: "linux-x64",
+          platform: "linux",
+          arch: Arch.x64,
+          expectedUrl: "https://openagents.com/update/api/dev/desktop/openagents/"
+        }
+      ]
+
+      for (const tc of cases) {
+        process.env["OA_CHANNEL"] = tc.channel
+        process.env["OA_TARGET"] = tc.target
+        const cfg = getConfig()
+        expect(cfg.publish).toEqual(getPublishConfig(tc.channel))
+        const afterPack = cfg.afterPack
+        expect(typeof afterPack).toBe("function")
+        if (typeof afterPack !== "function") {
+          throw new Error("Expected cfg.afterPack to be a function")
+        }
+
+        const resourcesDir = path.join(tmp, tc.target, "resources")
+        fs.mkdirSync(resourcesDir, { recursive: true })
+
+        const mockContext = {
+          appOutDir: path.join(tmp, tc.target),
+          outDir: tmp,
+          arch: tc.arch,
+          electronPlatformName: tc.platform,
+          targets: [],
+          packager: {
+            getResourcesDir: () => resourcesDir
+          }
+        } as unknown as AfterPackContext
+
+        await afterPack(mockContext)
+
+        const yml = fs.readFileSync(path.join(resourcesDir, "app-update.yml"), "utf8")
+        expect(yml).toBe(
+          formatAppUpdateYml(getPublishConfig(tc.channel), "@openagentsdesktop-updater")
+        )
+        expect(yml).toContain(`url: ${tc.expectedUrl}`)
+        if (tc.platform === "darwin") {
+          expect(fs.existsSync(path.join(resourcesDir, "icon.icns"))).toBe(true)
+        }
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
   })
 
   it("uses OpenAgents Institute Noir background color and clamps off-screen window bounds", () => {

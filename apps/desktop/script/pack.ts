@@ -1,9 +1,8 @@
 // Firm reason: 5 (thin Electron packaging script wrapping electron-builder modeled on OpenCode packages/desktop/script/pack.ts).
 import { execFileSync } from "node:child_process"
-import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { access, cp, mkdir, readdir, rm } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { getConfig } from "../electron-builder.config.ts"
 import { getCurrentTarget } from "./utils.ts"
 
 const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
@@ -26,21 +25,18 @@ const flags = [`--${osFlag}`, `--${target.cpu}`, "--publish", "never", "--config
 await rm("dist", { recursive: true, force: true })
 await mkdir(out, { recursive: true })
 
-async function writeUpdateConfig(resourcesDir: string): Promise<void> {
-  const cfg = getConfig()
-  const publish = cfg.publish as { provider: string; url: string; channel: string }
-  const pkg = JSON.parse(await readFile(path.join(dir, "package.json"), "utf8")) as { name: string }
-  const cacheDirName = `${pkg.name.replace(/[/\\:*?"<>|]/g, "").toLowerCase()}-updater`
-  await writeFile(
-    path.join(resourcesDir, "app-update.yml"),
-    [
-      `provider: ${publish.provider}`,
-      `url: ${publish.url}`,
-      `channel: ${publish.channel}`,
-      `updaterCacheDirName: '${cacheDirName}'`
-    ].join("\n") + "\n",
-    "utf8"
-  )
+// `electron-builder.config.ts` embeds `app-update.yml` during `afterPack` (BEFORE macOS codesign
+// and BEFORE DMG/ZIP/NSIS/AppImage/deb packaging). Only verify its presence here so signed bundles
+// are never mutated post-sign.
+async function assertUpdateConfigPresent(resourcesDir: string): Promise<void> {
+  const updateConfigPath = path.join(resourcesDir, "app-update.yml")
+  try {
+    await access(updateConfigPath)
+  } catch {
+    throw new Error(
+      `Expected electron-builder afterPack to embed app-update.yml at ${updateConfigPath}, but it was missing.`
+    )
+  }
 }
 
 if (osFlag === "mac") {
@@ -52,7 +48,7 @@ if (osFlag === "mac") {
     throw new Error(`Expected one .app bundle in ${parent}, found: ${bundles.join(", ")}`)
   }
   const srcApp = path.join(parent, bundles[0]!)
-  await writeUpdateConfig(path.join(srcApp, "Contents", "Resources"))
+  await assertUpdateConfigPresent(path.join(srcApp, "Contents", "Resources"))
   const destApp = path.join(out, bundles[0]!)
   await rm(destApp, { recursive: true, force: true })
   await cp(srcApp, destApp, { recursive: true, verbatimSymlinks: true })
@@ -65,7 +61,7 @@ if (osFlag === "mac") {
     "dist",
     target.cpu === "arm64" ? "win-arm64-unpacked" : "win-unpacked"
   )
-  await writeUpdateConfig(path.join(unpacked, "resources"))
+  await assertUpdateConfigPresent(path.join(unpacked, "resources"))
   const destWin = path.join(out, `windows-${target.cpu}`)
   await rm(destWin, { recursive: true, force: true })
   await cp(unpacked, destWin, { recursive: true })
@@ -84,12 +80,13 @@ if (osFlag === "mac") {
     target.cpu === "arm64" ? "linux-arm64-unpacked" : "linux-unpacked"
   )
   try {
-    await writeUpdateConfig(path.join(unpacked, "resources"))
+    await assertUpdateConfigPresent(path.join(unpacked, "resources"))
     const destLinux = path.join(out, `linux-${target.cpu}`)
     await rm(destLinux, { recursive: true, force: true })
     await cp(unpacked, destLinux, { recursive: true })
     console.log(`Packaged Linux Electron app: ${destLinux}`)
-  } catch {
+  } catch (err) {
+    if (installers.length === 0) throw err
     console.log(`Packaged Linux installers into ${out}: ${installers.join(", ")}`)
   }
 }
