@@ -947,6 +947,74 @@ export class PsionicModelStore extends EventEmitter {
   }
 
   /**
+   * Verifies an existing downloaded weights file on disk via streaming SHA-256
+   * (and GGUF/overlay header validation when SHA-256 is unpinned) and refreshes `manifest.json`.
+   */
+  async verifyVariant(variantId: string): Promise<PsionicManifest> {
+    if (this.isBusy()) {
+      throw new Error("Cannot verify local model while another download or verification is active.");
+    }
+    const target = this.getVariant(variantId);
+
+    if (isOverlayVariant(target)) {
+      const base = getBaseVariant(target, this.catalog);
+      if (this.readVerifiedManifest(base) === null) {
+        const basePath = this.weightsPath(base);
+        if (!fs.existsSync(basePath)) {
+          throw new Error(`Base checkpoint "${base.id}" is not downloaded yet.`);
+        }
+        await this.verifySingleVariantOnDisk(base);
+      }
+    }
+
+    return await this.verifySingleVariantOnDisk(target);
+  }
+
+  private async verifySingleVariantOnDisk(variant: PsionicModelVariant): Promise<PsionicManifest> {
+    const wPath = this.weightsPath(variant);
+    try {
+      const st = await fsp.stat(wPath);
+      if (!st.isFile() || st.size <= 0) {
+        throw new Error(`Model weights file "${variant.fileName}" is missing or empty.`);
+      }
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") {
+        throw new Error(`Model weights file "${variant.fileName}" is not downloaded yet.`);
+      }
+      throw err;
+    }
+
+    this.activeVerifyVariantId = variant.id;
+    this.variantErrors.delete(variant.id);
+    this.emit("status-change", this.getStatus(variant.id));
+
+    try {
+      if (!variant.sha256) {
+        const headerErr = await validateGGUFHeader(wPath, isOverlayVariant(variant));
+        if (headerErr) {
+          throw new Error(headerErr);
+        }
+      }
+      const verified = await this.verifyFileSha256(wPath, variant.sha256, variant.id);
+      if (!verified.ok) {
+        throw new Error(verified.error ?? `Verification failed for ${variant.fileName}.`);
+      }
+      const manifest = await this.writeVerifiedManifest(variant, verified.sha256);
+      this.activeVerifyVariantId = null;
+      this.variantErrors.delete(variant.id);
+      this.emit("status-change", this.getStatus(variant.id));
+      return manifest;
+    } catch (err) {
+      this.activeVerifyVariantId = null;
+      const msg = err instanceof Error ? err.message : String(err);
+      this.variantErrors.set(variant.id, msg);
+      this.emit("status-change", this.getStatus(variant.id));
+      throw err;
+    }
+  }
+
+  /**
    * Imports a user-supplied custom `.gguf` checkpoint after validating GGUF v3 magic,
    * version 3, and `inkling2_loop` architecture metadata.
    */

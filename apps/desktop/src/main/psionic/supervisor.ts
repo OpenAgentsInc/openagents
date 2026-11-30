@@ -30,6 +30,7 @@ export interface PsionicSupervisorSnapshot {
   modelFile: string | null;
   loraFile: string;
   engine: string | null;
+  ctx: number | null;
   error: string | null;
 }
 
@@ -162,6 +163,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
   private modelFile: string | null = null;
   private loraFile = "";
   private engine: string | null = null;
+  private ctx: number | null = null;
   private error: string | null = null;
 
   private inFlightBoot: Promise<PsionicSupervisorSnapshot> | null = null;
@@ -205,6 +207,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
       modelFile: this.modelFile,
       loraFile: this.loraFile,
       engine: this.engine,
+      ctx: this.ctx,
       error: this.error,
     };
   }
@@ -218,6 +221,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
       modelFile: string | null;
       loraFile: string;
       engine: string | null;
+      ctx: number | null;
       error: string | null;
     }> = {},
   ): PsionicSupervisorSnapshot {
@@ -228,6 +232,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
     if ("modelFile" in patch) this.modelFile = patch.modelFile ?? null;
     if ("loraFile" in patch) this.loraFile = patch.loraFile ?? "";
     if ("engine" in patch) this.engine = patch.engine ?? null;
+    if ("ctx" in patch) this.ctx = patch.ctx ?? null;
     if ("error" in patch) this.error = patch.error ?? null;
     const snap = this.getSnapshot();
     this.emit("state", snap);
@@ -419,6 +424,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
           modelFile: wantModelFile,
           loraFile: wantLoraFile,
           engine: health.engine,
+          ctx: health.ctx ?? request.ctxTokens,
           error: null,
         });
       }
@@ -471,6 +477,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
       modelFile: wantModelFile,
       loraFile: wantLoraFile,
       engine: null,
+      ctx: request.ctxTokens,
       error: null,
     });
 
@@ -535,6 +542,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
             port: null,
             pid: null,
             engine: null,
+            ctx: null,
             error: null,
           });
         } else {
@@ -542,6 +550,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
             port: null,
             pid: null,
             engine: null,
+            ctx: null,
             error: `psionic-inkling-serve exited unexpectedly (code=${code ?? "null"}, signal=${sig ?? "none"}).`,
           });
         }
@@ -558,7 +567,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
           `exited with code=${exitCode ?? "null"}, signal=${exitSignal ?? "none"}`;
         const logSummary = tail.length > 0 ? `\nLast log lines:\n${tail.join("\n")}` : "";
         const msg = `psionic-inkling-serve failed during startup (${detail}).${logSummary}`;
-        this.setState("failed", { port: null, pid: null, engine: null, error: msg });
+        this.setState("failed", { port: null, pid: null, engine: null, ctx: null, error: msg });
         throw new Error(msg);
       }
 
@@ -571,6 +580,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
           modelFile: wantModelFile,
           loraFile: wantLoraFile,
           engine: health.engine,
+          ctx: health.ctx ?? request.ctxTokens,
           error: null,
         });
       }
@@ -583,7 +593,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
     const tail = await readLogTail(this.logFilePath, 5);
     const logSummary = tail.length > 0 ? `\nLast log lines:\n${tail.join("\n")}` : "";
     const msg = `psionic-inkling-serve did not become healthy within ${this.bootTimeoutMs} ms.${logSummary}`;
-    this.setState("failed", { port: null, pid: null, engine: null, error: msg });
+    this.setState("failed", { port: null, pid: null, engine: null, ctx: null, error: msg });
     throw new Error(msg);
   }
 
@@ -644,6 +654,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
         port: null,
         pid: null,
         engine: null,
+        ctx: null,
         error: null,
       });
     } finally {

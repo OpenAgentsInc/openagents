@@ -1231,9 +1231,379 @@ const parseBareCreditsPayload = (raw: unknown): BareCreditsSnapshot | null => {
   }
 }
 
+const LOCAL_MODEL_TEXT_ONLY_TOOLTIP =
+  "Inkling 2 Mini is text-only. Switch to Gemini 4 Neon to attach images."
+
+const isLocalPsionicModel = (modelId: string): boolean => {
+  const lower = modelId.trim().toLowerCase()
+  return (
+    lower === "local" ||
+    lower === "oa:local" ||
+    lower === "inkling" ||
+    lower === "inkling-2-mini" ||
+    lower.startsWith("inkling-2-mini-") ||
+    lower.startsWith("psionic/")
+  )
+}
+
+interface BareIdeBridgeApi {
+  readonly platform?: string | undefined
+  readonly invokeIde?: <T = Record<string, unknown>>(
+    method: string,
+    params?: Record<string, unknown>
+  ) => Promise<T>
+  readonly onIdeEvent?: (listener: (event: unknown) => void) => () => void
+}
+
+const getBareIdeBridge = (): BareIdeBridgeApi | null => {
+  if (typeof window === "undefined") return null
+  const w = window as unknown as {
+    readonly electron?: BareIdeBridgeApi | undefined
+    readonly __oaIdeBridge?: BareIdeBridgeApi | undefined
+  }
+  const bridge = w.__oaIdeBridge ?? w.electron
+  if (!bridge || typeof bridge.invokeIde !== "function") return null
+  return bridge
+}
+
+const isElectronLocalModelHost = (): boolean => {
+  if (typeof window === "undefined") return false
+  const w = window as unknown as {
+    readonly electron?: BareIdeBridgeApi | undefined
+    readonly __oaIdeBridge?: BareIdeBridgeApi | undefined
+  }
+  const bridge = getBareIdeBridge()
+  if (!bridge) return false
+  if (
+    bridge.platform === "web" ||
+    bridge.platform === "ios" ||
+    bridge.platform === "android"
+  ) {
+    return false
+  }
+  if (typeof document !== "undefined") {
+    const mobileOs = document.documentElement?.getAttribute("data-mobile-os")
+    if (mobileOs === "ios" || mobileOs === "android") return false
+    const desktopOs = document.documentElement?.getAttribute("data-desktop-os")
+    if (desktopOs === "ios" || desktopOs === "android") return false
+    if (document.documentElement?.getAttribute("data-desktop-host") === "electron") return true
+  }
+  if (bridge.platform === "electron") return true
+  if (w.electron && bridge === w.electron) return true
+  return false
+}
+
+const BareLocalModelHardware = Schema.Struct({
+  probed: Schema.Boolean,
+  supported: Schema.Boolean,
+  verdict: Schema.String,
+  reason: Schema.String,
+  backend: Schema.Literals(["metal", "cuda", "none"]),
+  deviceName: Schema.String,
+  unifiedMemory: Schema.Boolean,
+  systemRamGB: Schema.Number,
+  gpuVramTotalGB: Schema.Number,
+  appleFamily: Schema.Number,
+  smMajor: Schema.Number,
+  smMinor: Schema.Number,
+  recommendedCtx: Schema.Number,
+  recommendedVariantId: Schema.String,
+  freeDiskBytes: Schema.Number,
+  binaryAvailable: Schema.Boolean,
+  probeError: Schema.NullOr(Schema.String)
+})
+type BareLocalModelHardware = typeof BareLocalModelHardware.Type
+
+const BareLocalModelVariant = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  shortLabel: Schema.String,
+  quantization: Schema.String,
+  fileName: Schema.String,
+  expectedBytes: Schema.Number,
+  minRamGB: Schema.Number,
+  minVramGB: Schema.Number,
+  isCustom: Schema.Boolean,
+  baseVariantId: Schema.NullOr(Schema.String),
+  requiresHFToken: Schema.Boolean,
+  overlayKind: Schema.NullOr(Schema.Literals(["lora", "maple"])),
+  state: Schema.Literals([
+    "not_installed",
+    "downloading",
+    "paused",
+    "verifying",
+    "ready",
+    "error"
+  ]),
+  installed: Schema.Boolean,
+  supportedOnHardware: Schema.Boolean,
+  hardwareReason: Schema.String,
+  downloadedBytes: Schema.Number,
+  totalBytes: Schema.Number,
+  verifyPct: Schema.Number,
+  error: Schema.NullOr(Schema.String)
+})
+type BareLocalModelVariant = typeof BareLocalModelVariant.Type
+
+const BareLocalModelDownload = Schema.Struct({
+  active: Schema.Boolean,
+  variantId: Schema.NullOr(Schema.String),
+  phase: Schema.Literals(["idle", "downloading", "verifying", "paused"]),
+  downloadedBytes: Schema.Number,
+  totalBytes: Schema.Number,
+  pct: Schema.Number,
+  bytesPerSec: Schema.Number,
+  etaSeconds: Schema.NullOr(Schema.Number),
+  verifyPct: Schema.Number
+})
+
+const BareLocalModelDspark = Schema.Struct({
+  enabled: Schema.Boolean,
+  installed: Schema.Boolean,
+  fileName: Schema.String,
+  description: Schema.String
+})
+
+const BareLocalModelServer = Schema.Struct({
+  state: Schema.Literals(["idle", "starting", "ready", "failed"]),
+  port: Schema.NullOr(Schema.Number),
+  baseUrl: Schema.NullOr(Schema.String),
+  engine: Schema.NullOr(Schema.String),
+  ctx: Schema.NullOr(Schema.Number),
+  modelId: Schema.NullOr(Schema.String),
+  modelFile: Schema.NullOr(Schema.String),
+  loraFile: Schema.String,
+  error: Schema.NullOr(Schema.String)
+})
+
+export const BareLocalModelSnapshot = Schema.Struct({
+  hardware: BareLocalModelHardware,
+  activeVariantId: Schema.String,
+  selectedVariantId: Schema.String,
+  contextTokens: Schema.Number,
+  effectiveContextTokens: Schema.Number,
+  reasoningEffort: Schema.Literals(["low", "medium", "high"]),
+  prewarm: Schema.Boolean,
+  variants: Schema.Array(BareLocalModelVariant),
+  download: BareLocalModelDownload,
+  verifyPct: Schema.Number,
+  dspark: BareLocalModelDspark,
+  server: BareLocalModelServer,
+  logPath: Schema.String,
+  modelsRootDir: Schema.String,
+  hfTokenConfigured: Schema.Boolean
+})
+export type BareLocalModelSnapshot = typeof BareLocalModelSnapshot.Type
+
+const parseLocalModelSnapshot = (raw: unknown): BareLocalModelSnapshot | null => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const outer = raw as Record<string, unknown>
+  const src =
+    typeof outer["snapshot"] === "object" &&
+    outer["snapshot"] !== null &&
+    !Array.isArray(outer["snapshot"])
+      ? (outer["snapshot"] as Record<string, unknown>)
+      : outer
+  if (
+    typeof src["hardware"] !== "object" ||
+    src["hardware"] === null ||
+    !Array.isArray(src["variants"])
+  ) {
+    return null
+  }
+  const hw = src["hardware"] as Record<string, unknown>
+  const rawBackend = String(hw["backend"] ?? "none")
+  const backend: "metal" | "cuda" | "none" =
+    rawBackend === "metal" || rawBackend === "cuda" ? rawBackend : "none"
+  const variants: Array<BareLocalModelVariant> = src["variants"]
+    .filter((v): v is Record<string, unknown> => typeof v === "object" && v !== null)
+    .map((v) => {
+      const rawState = String(v["state"] ?? "not_installed")
+      const state: BareLocalModelVariant["state"] =
+        rawState === "downloading" ||
+        rawState === "paused" ||
+        rawState === "verifying" ||
+        rawState === "ready" ||
+        rawState === "error"
+          ? rawState
+          : "not_installed"
+      const rawOverlay = v["overlayKind"]
+      const overlayKind: "lora" | "maple" | null =
+        rawOverlay === "lora" || rawOverlay === "maple" ? rawOverlay : null
+      return {
+        id: String(v["id"] ?? ""),
+        name: String(v["name"] ?? ""),
+        shortLabel: String(v["shortLabel"] ?? v["name"] ?? ""),
+        quantization: String(v["quantization"] ?? ""),
+        fileName: String(v["fileName"] ?? ""),
+        expectedBytes: Number(v["expectedBytes"] ?? 0) || 0,
+        minRamGB: Number(v["minRamGB"] ?? 12) || 12,
+        minVramGB: Number(v["minVramGB"] ?? 8) || 8,
+        isCustom: v["isCustom"] === true,
+        baseVariantId: typeof v["baseVariantId"] === "string" ? v["baseVariantId"] : null,
+        requiresHFToken: v["requiresHFToken"] === true,
+        overlayKind,
+        state,
+        installed: v["installed"] === true,
+        supportedOnHardware: v["supportedOnHardware"] !== false,
+        hardwareReason: String(v["hardwareReason"] ?? ""),
+        downloadedBytes: Number(v["downloadedBytes"] ?? 0) || 0,
+        totalBytes: Number(v["totalBytes"] ?? 0) || 0,
+        verifyPct: Number(v["verifyPct"] ?? 0) || 0,
+        error: typeof v["error"] === "string" && v["error"].length > 0 ? v["error"] : null
+      }
+    })
+    .filter((v) => v.id.length > 0)
+
+  const dl = (typeof src["download"] === "object" && src["download"] !== null
+    ? src["download"]
+    : {}) as Record<string, unknown>
+  const rawPhase = String(dl["phase"] ?? "idle")
+  const phase: "idle" | "downloading" | "verifying" | "paused" =
+    rawPhase === "downloading" || rawPhase === "verifying" || rawPhase === "paused"
+      ? rawPhase
+      : "idle"
+
+  const dspark = (typeof src["dspark"] === "object" && src["dspark"] !== null
+    ? src["dspark"]
+    : {}) as Record<string, unknown>
+  const srv = (typeof src["server"] === "object" && src["server"] !== null
+    ? src["server"]
+    : {}) as Record<string, unknown>
+  const rawSrvState = String(srv["state"] ?? "idle")
+  const srvState: "idle" | "starting" | "ready" | "failed" =
+    rawSrvState === "starting" || rawSrvState === "ready" || rawSrvState === "failed"
+      ? rawSrvState
+      : "idle"
+  const rawEffort = String(src["reasoningEffort"] ?? "medium")
+  const reasoningEffort: "low" | "medium" | "high" =
+    rawEffort === "low" || rawEffort === "high" ? rawEffort : "medium"
+
+  return {
+    hardware: {
+      probed: hw["probed"] !== false,
+      supported: hw["supported"] === true,
+      verdict: String(hw["verdict"] ?? "LM_HW_NO_GPU"),
+      reason: String(hw["reason"] ?? ""),
+      backend,
+      deviceName: String(hw["deviceName"] ?? ""),
+      unifiedMemory: hw["unifiedMemory"] === true,
+      systemRamGB: Number(hw["systemRamGB"] ?? 0) || 0,
+      gpuVramTotalGB: Number(hw["gpuVramTotalGB"] ?? 0) || 0,
+      appleFamily: Number(hw["appleFamily"] ?? 0) || 0,
+      smMajor: Number(hw["smMajor"] ?? 0) || 0,
+      smMinor: Number(hw["smMinor"] ?? 0) || 0,
+      recommendedCtx: Number(hw["recommendedCtx"] ?? 32768) || 32768,
+      recommendedVariantId: String(hw["recommendedVariantId"] ?? variants[0]?.id ?? "inkling-2-mini"),
+      freeDiskBytes: Number(hw["freeDiskBytes"] ?? 0) || 0,
+      binaryAvailable: hw["binaryAvailable"] !== false,
+      probeError:
+        typeof hw["probeError"] === "string" && hw["probeError"].length > 0
+          ? hw["probeError"]
+          : null
+    },
+    activeVariantId: String(src["activeVariantId"] ?? variants[0]?.id ?? "inkling-2-mini"),
+    selectedVariantId: String(src["selectedVariantId"] ?? ""),
+    contextTokens: Number(src["contextTokens"] ?? 0) || 0,
+    effectiveContextTokens: Number(src["effectiveContextTokens"] ?? 32768) || 32768,
+    reasoningEffort,
+    prewarm: src["prewarm"] !== false,
+    variants,
+    download: {
+      active: dl["active"] === true,
+      variantId: typeof dl["variantId"] === "string" ? dl["variantId"] : null,
+      phase,
+      downloadedBytes: Number(dl["downloadedBytes"] ?? 0) || 0,
+      totalBytes: Number(dl["totalBytes"] ?? 0) || 0,
+      pct: Math.max(0, Math.min(100, Number(dl["pct"] ?? 0) || 0)),
+      bytesPerSec: Number(dl["bytesPerSec"] ?? 0) || 0,
+      etaSeconds:
+        typeof dl["etaSeconds"] === "number" && Number.isFinite(dl["etaSeconds"])
+          ? Math.max(0, Math.round(dl["etaSeconds"]))
+          : null,
+      verifyPct: Math.max(0, Math.min(100, Number(dl["verifyPct"] ?? 0) || 0))
+    },
+    verifyPct: Math.max(0, Math.min(100, Number(src["verifyPct"] ?? dl["verifyPct"] ?? 0) || 0)),
+    dspark: {
+      enabled: dspark["enabled"] !== false,
+      installed: dspark["installed"] === true,
+      fileName: String(dspark["fileName"] ?? "mtp.safetensors"),
+      description: String(
+        dspark["description"] ?? "Optional DSpark MTP speculative draft head for Inkling 2 Mini"
+      )
+    },
+    server: {
+      state: srvState,
+      port: typeof srv["port"] === "number" && Number.isFinite(srv["port"]) ? srv["port"] : null,
+      baseUrl: typeof srv["baseUrl"] === "string" ? srv["baseUrl"] : null,
+      engine: typeof srv["engine"] === "string" ? srv["engine"] : null,
+      ctx: typeof srv["ctx"] === "number" && Number.isFinite(srv["ctx"]) ? srv["ctx"] : null,
+      modelId: typeof srv["modelId"] === "string" ? srv["modelId"] : null,
+      modelFile: typeof srv["modelFile"] === "string" ? srv["modelFile"] : null,
+      loraFile: String(srv["loraFile"] ?? ""),
+      error: typeof srv["error"] === "string" && srv["error"].length > 0 ? srv["error"] : null
+    },
+    logPath: String(src["logPath"] ?? ""),
+    modelsRootDir: String(src["modelsRootDir"] ?? ""),
+    hfTokenConfigured: src["hfTokenConfigured"] === true
+  }
+}
+
+const formatLocalBytes = (bytes: number): string => {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B"
+  if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(2)} GB`
+  if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`
+  if (bytes >= 1_000) return `${(bytes / 1_000).toFixed(0)} KB`
+  return `${Math.round(bytes)} B`
+}
+
+const formatLocalSpeed = (bytesPerSec: number): string => {
+  if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return "0 MB/s"
+  if (bytesPerSec >= 1_000_000) return `${(bytesPerSec / 1_000_000).toFixed(1)} MB/s`
+  return `${Math.round(bytesPerSec / 1_000)} KB/s`
+}
+
+const formatLocalEta = (etaSeconds: number | null): string => {
+  if (etaSeconds === null || !Number.isFinite(etaSeconds) || etaSeconds <= 0) return ""
+  const total = Math.ceil(etaSeconds)
+  const hours = Math.floor(total / 3600)
+  const mins = Math.floor((total % 3600) / 60)
+  const secs = total % 60
+  if (hours > 0) return `${hours}h ${mins}m`
+  if (mins > 0) return `${mins}m ${secs}s`
+  return `${secs}s`
+}
+
+const formatLocalHardwareSummary = (hw: BareLocalModelHardware): string => {
+  if (hw.backend === "metal") {
+    const dev = hw.deviceName || "Apple Silicon"
+    const mem = hw.systemRamGB > 0 ? `${hw.systemRamGB} GB unified` : "Unified memory"
+    return `${dev} · ${mem} · Psionic Metal`
+  }
+  if (hw.backend === "cuda") {
+    const dev = hw.deviceName || "NVIDIA GPU"
+    const vram = hw.gpuVramTotalGB > 0 ? `${hw.gpuVramTotalGB} GB VRAM` : "CUDA GPU"
+    return `${dev} · ${vram} · Psionic CUDA`
+  }
+  return hw.reason || "No supported local GPU detected."
+}
+
+const formatServerEngineLabel = (engine: string | null, backend: string): string => {
+  if (engine === "psionic-metal" || backend === "metal") return "Psionic Metal"
+  if (engine === "psionic-cuda" || backend === "cuda") return "Psionic CUDA"
+  return "Psionic"
+}
+
+const formatContextK = (ctx: number | null): string => {
+  if (!ctx || !Number.isFinite(ctx) || ctx <= 0) return ""
+  return `${Math.round(ctx / 1024)}K ctx`
+}
+
 const BareModelOption = Schema.Struct({
   id: Schema.String,
-  name: Schema.String
+  name: Schema.String,
+  local: Schema.optional(Schema.Boolean),
+  ready: Schema.optional(Schema.Boolean)
 })
 type BareModelOption = typeof BareModelOption.Type
 
@@ -1429,7 +1799,38 @@ export const BareMsg = UiSchema.TaggedEnum({
   SubagentDraftChanged: { value: Schema.String },
   SubmittedSubagentMessage: {},
   SubagentMessageSettled: { id: Schema.String, ok: Schema.Boolean },
-  SubagentClockTick: { now: Schema.Number }
+  SubagentClockTick: { now: Schema.Number },
+
+  // Electron-only Psionic Local Models management
+  LocalModelSnapshotReceived: { snapshot: BareLocalModelSnapshot },
+  LocalModelActionSettled: {
+    ok: Schema.Boolean,
+    snapshot: Schema.NullOr(BareLocalModelSnapshot),
+    error: Schema.NullOr(Schema.String),
+    clearHfDraft: Schema.optional(Schema.Boolean)
+  },
+  LocalModelSelectedVariant: { variantId: Schema.String },
+  LocalModelClickedDownload: { variantId: Schema.optional(Schema.String) },
+  LocalModelClickedPause: {},
+  LocalModelClickedResume: { variantId: Schema.optional(Schema.String) },
+  LocalModelClickedCancel: {},
+  LocalModelClickedVerify: { variantId: Schema.optional(Schema.String) },
+  LocalModelClickedDelete: { variantId: Schema.String },
+  LocalModelClickedImportGguf: {},
+  LocalModelClickedServerStart: {},
+  LocalModelClickedServerStop: {},
+  LocalModelClickedServerRestart: {},
+  LocalModelClickedRevealDir: {},
+  LocalModelClickedOpenLog: {},
+  LocalModelToggledAdvanced: {},
+  LocalModelSelectedContext: { value: Schema.String },
+  LocalModelSelectedReasoningEffort: { value: Schema.String },
+  LocalModelToggledPrewarm: { enabled: Schema.Boolean },
+  LocalModelToggledDspark: { enabled: Schema.Boolean },
+  LocalModelHfTokenDraftChanged: { value: Schema.String },
+  LocalModelClickedSaveHfToken: {},
+  LocalModelClickedClearHfToken: {},
+  LocalModelDismissedError: {}
 })
 export type BareMsg = typeof BareMsg.Type
 
@@ -1507,6 +1908,88 @@ const sendBareSubagentMessageCmd = Command.make(
         15_000
       )
       return BareMsg.SubagentMessageSettled({ id: subagentId, ok: res?.["ok"] === true })
+    })
+)
+
+const fetchLocalModelStateCmd = Command.make("openagents/FetchLocalModelState", {}, () =>
+  Effect.promise<BareMsg>(async () => {
+    if (!isElectronLocalModelHost()) {
+      return BareMsg.LocalModelActionSettled({ ok: true, snapshot: null, error: null })
+    }
+    const bridge = getBareIdeBridge()
+    if (!bridge?.invokeIde) {
+      return BareMsg.LocalModelActionSettled({ ok: true, snapshot: null, error: null })
+    }
+    try {
+      const res = await bridge.invokeIde<Record<string, unknown>>("localModelGetState")
+      const direct = parseLocalModelSnapshot(res)
+      if (direct) {
+        return BareMsg.LocalModelActionSettled({ ok: true, snapshot: direct, error: null })
+      }
+      const ideRes = await bridge.invokeIde<Record<string, unknown>>("ideGetState")
+      const fromIde = parseLocalModelSnapshot(ideRes?.["localModel"])
+      return BareMsg.LocalModelActionSettled({ ok: true, snapshot: fromIde, error: null })
+    } catch (err) {
+      return BareMsg.LocalModelActionSettled({
+        ok: false,
+        snapshot: null,
+        error: err instanceof Error ? err.message : String(err)
+      })
+    }
+  })
+)
+
+const runLocalModelActionCmd = Command.make(
+  "openagents/RunLocalModelAction",
+  {
+    args: {
+      method: Schema.String,
+      paramsJson: Schema.String,
+      clearHfDraft: Schema.optional(Schema.Boolean)
+    }
+  },
+  ({ clearHfDraft, method, paramsJson }) =>
+    Effect.promise<BareMsg>(async () => {
+      if (!isElectronLocalModelHost()) {
+        return BareMsg.LocalModelActionSettled({ ok: false, snapshot: null, error: null })
+      }
+      const bridge = getBareIdeBridge()
+      if (!bridge?.invokeIde) {
+        return BareMsg.LocalModelActionSettled({
+          ok: false,
+          snapshot: null,
+          error: "Electron desktop bridge is not available."
+        })
+      }
+      try {
+        const parsedParams =
+          paramsJson.trim().length > 0
+            ? (JSON.parse(paramsJson) as Record<string, unknown>)
+            : undefined
+        const res = await bridge.invokeIde<Record<string, unknown>>(method, parsedParams)
+        const snapshot =
+          parseLocalModelSnapshot(res) ?? parseLocalModelSnapshot(res?.["localModel"])
+        const ok = res?.["ok"] !== false
+        const canceled = res?.["canceled"] === true
+        const error =
+          !ok && !canceled && typeof res?.["error"] === "string" && res["error"].trim().length > 0
+            ? res["error"].trim()
+            : !ok && !canceled
+              ? `Local model action "${method}" failed.`
+              : null
+        return BareMsg.LocalModelActionSettled({
+          ok: ok || canceled,
+          snapshot,
+          error,
+          ...(clearHfDraft && ok ? { clearHfDraft: true } : {})
+        })
+      } catch (err) {
+        return BareMsg.LocalModelActionSettled({
+          ok: false,
+          snapshot: null,
+          error: err instanceof Error ? err.message : String(err)
+        })
+      }
     })
 )
 
@@ -2549,6 +3032,59 @@ const bareSubagentClockSubscription = Subscription.make(
   )
 )
 
+const bareLocalModelSubscription = Subscription.make(
+  "openagents/BareLocalModelEvents",
+  Stream.callback<BareMsg>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        if (!isElectronLocalModelHost()) return () => {}
+        const bridge = getBareIdeBridge()
+        if (!bridge) return () => {}
+
+        let disposed = false
+        if (bridge.invokeIde) {
+          void bridge
+            .invokeIde<Record<string, unknown>>("localModelGetState")
+            .then(async (res) => {
+              if (disposed) return
+              const parsed = parseLocalModelSnapshot(res)
+              if (parsed) {
+                Queue.offerUnsafe(queue, BareMsg.LocalModelSnapshotReceived({ snapshot: parsed }))
+                return
+              }
+              const ideRes = await bridge
+                .invokeIde?.<Record<string, unknown>>("ideGetState")
+                .catch(() => null)
+              if (disposed || !ideRes) return
+              const fromIde = parseLocalModelSnapshot(ideRes["localModel"])
+              if (fromIde) {
+                Queue.offerUnsafe(queue, BareMsg.LocalModelSnapshotReceived({ snapshot: fromIde }))
+              }
+            })
+            .catch(() => undefined)
+        }
+
+        const unsub = bridge.onIdeEvent?.((raw) => {
+          if (disposed || typeof raw !== "object" || raw === null) return
+          const ev = raw as Record<string, unknown>
+          if (ev["kind"] === "local_model") {
+            const parsed = parseLocalModelSnapshot(ev["snapshot"])
+            if (parsed) {
+              Queue.offerUnsafe(queue, BareMsg.LocalModelSnapshotReceived({ snapshot: parsed }))
+            }
+          }
+        })
+
+        return () => {
+          disposed = true
+          unsub?.()
+        }
+      }),
+      (cleanup) => Effect.sync(cleanup)
+    )
+  )
+)
+
 export const BareLoginPendingAction = Schema.Literals([
   "none",
   "google",
@@ -2605,6 +3141,12 @@ export const BareModel = Schema.Struct({
   selectedModel: Schema.String,
   interactiveApprovals: Schema.Boolean,
   availableModels: Schema.Array(BareModelOption),
+  localModel: Schema.NullOr(BareLocalModelSnapshot),
+  localModelActionBusy: Schema.Boolean,
+  localModelError: Schema.NullOr(Schema.String),
+  localModelAdvancedOpen: Schema.Boolean,
+  localModelHighlight: Schema.Boolean,
+  localModelHfTokenDraft: Schema.String,
   draft: Schema.String,
   attachments: Schema.Array(ImageAttachment),
   processingImages: Schema.Boolean,
@@ -4801,6 +5343,663 @@ const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
     )
 }
 
+const renderLocalModelsSettingsCard = (
+  h: Html.H<BareMsg>,
+  model: BareModel,
+  lm: BareLocalModelSnapshot
+) => {
+  const hw = lm.hardware
+  const activeVariant =
+    lm.variants.find((v) => v.id === lm.activeVariantId) ?? lm.variants[0] ?? null
+  const isDownloading =
+    lm.download.phase === "downloading" || activeVariant?.state === "downloading"
+  const isVerifying = lm.download.phase === "verifying" || activeVariant?.state === "verifying"
+  const isPaused = lm.download.phase === "paused" || activeVariant?.state === "paused"
+  const showProgress = isDownloading || isVerifying || isPaused
+  const progressPct = isVerifying ? lm.download.verifyPct : lm.download.pct
+  const etaText = formatLocalEta(lm.download.etaSeconds)
+  const progressLabel = isVerifying
+    ? `Verifying SHA-256… ${lm.download.verifyPct}%`
+    : isPaused
+      ? `Paused · ${formatLocalBytes(lm.download.downloadedBytes)} / ${formatLocalBytes(lm.download.totalBytes)} (${lm.download.pct}%)`
+      : `${formatLocalBytes(lm.download.downloadedBytes)} / ${formatLocalBytes(lm.download.totalBytes)} · ${formatLocalSpeed(lm.download.bytesPerSec)}${etaText ? ` · ETA ${etaText}` : ""}`
+
+  const variantItems = lm.variants.map((v) => {
+    const sizeText = v.expectedBytes > 0 ? formatLocalBytes(v.expectedBytes) : "Local file"
+    const floorText = `${v.minRamGB} GB Mac / ${v.minVramGB} GB CUDA`
+    const readySuffix = v.installed ? " · Ready" : ""
+    return {
+      value: v.id,
+      label: `${v.name} · ${sizeText} · ${floorText}${readySuffix}`
+    }
+  })
+
+  const variantBadge: {
+    readonly label: string
+    readonly color: "secondary" | "success" | "warning" | "danger" | "info"
+  } =
+    activeVariant === null
+      ? { label: "Unavailable", color: "secondary" }
+      : activeVariant.state === "ready" || activeVariant.installed
+        ? { label: "Ready", color: "success" }
+        : activeVariant.state === "downloading"
+          ? { label: "Downloading", color: "info" }
+          : activeVariant.state === "verifying"
+            ? { label: "Verifying", color: "info" }
+            : activeVariant.state === "paused"
+              ? { label: "Paused", color: "warning" }
+              : activeVariant.state === "error"
+                ? { label: "Error", color: "danger" }
+                : { label: "Not downloaded", color: "secondary" }
+
+  const engineLabel = formatServerEngineLabel(lm.server.engine, hw.backend)
+  const ctxLabel = formatContextK(lm.server.ctx ?? lm.effectiveContextTokens)
+  const portSuffix = lm.server.port !== null ? ` · :${lm.server.port}` : ""
+  const serverBadge: {
+    readonly label: string
+    readonly color: "secondary" | "success" | "danger" | "info"
+  } =
+    lm.server.state === "ready"
+      ? {
+          label: `Running · ${engineLabel}${ctxLabel ? ` · ${ctxLabel}` : ""}${portSuffix}`,
+          color: "success"
+        }
+      : lm.server.state === "starting"
+        ? { label: "Loading model…", color: "info" }
+        : lm.server.state === "failed"
+          ? { label: "Error", color: "danger" }
+          : { label: "Idle", color: "secondary" }
+
+  const activeError = model.localModelError ?? activeVariant?.error ?? null
+  const downloadDisabled =
+    !hw.supported ||
+    !activeVariant ||
+    !activeVariant.supportedOnHardware ||
+    activeVariant.isCustom ||
+    model.localModelActionBusy
+  const serverStartDisabled =
+    !hw.supported ||
+    !activeVariant ||
+    !activeVariant.installed ||
+    !activeVariant.supportedOnHardware ||
+    model.localModelActionBusy
+
+  const ctxItems = [
+    { value: "0", label: `Auto (${Math.round(hw.recommendedCtx / 1024)}K)` },
+    { value: "8192", label: "8K" },
+    { value: "16384", label: "16K" },
+    { value: "32768", label: "32K" }
+  ]
+  const effortItems = [
+    { value: "low", label: "Low" },
+    { value: "medium", label: "Medium" },
+    { value: "high", label: "High" }
+  ]
+
+  const freeDiskHint =
+    hw.freeDiskBytes > 0 ? ` · ${formatLocalBytes(hw.freeDiskBytes)} free` : ""
+
+  return h.section
+    .key("bare-settings-local-models")
+    .class("oa-bare-local-card")
+    .attrs({
+      "data-testid": "bare-settings-local-models",
+      "data-highlighted": model.localModelHighlight ? "true" : "false"
+    })
+    .children(
+      // Header
+      h.div.class("oa-bare-local-header").children(
+        h.div.class("flex flex-col gap-0.5 min-w-0").children(
+          h.div.class("flex items-center gap-2").children(
+            h.h3.class("text-sm font-semibold text-primary").children("Local Models (Psionic)"),
+            Badge(h, {
+              color: "secondary",
+              variant: "soft",
+              size: "sm",
+              pill: true,
+              attrs: { "data-testid": "bare-local-model-cost-badge" },
+              children: "$0.00 (Local)"
+            })
+          ),
+          h.p
+            .class("text-xs text-secondary")
+            .children("Run Inkling 2 Mini locally on your GPU with zero cloud inference cost.")
+        )
+      ),
+
+      // Hardware row
+      !hw.probed
+        ? h.div
+            .class("oa-bare-local-hw-row")
+            .attrs({ "data-testid": "bare-local-model-hardware" })
+            .children(
+              LoadingIndicator(h, { size: 12, label: "Probing hardware" }),
+              h.span.class("text-xs text-secondary").children("Checking local GPU and memory…")
+            )
+        : hw.supported
+          ? h.div
+              .class("oa-bare-local-hw-row")
+              .attrs({ "data-testid": "bare-local-model-hardware" })
+              .children(
+                h.div.class("flex items-center gap-2 min-w-0").children(
+                  Icon(h, { name: "laptop", size: 14 }),
+                  h.span
+                    .class("text-xs text-primary truncate")
+                    .children(`${formatLocalHardwareSummary(hw)}${freeDiskHint}`)
+                ),
+                Badge(h, {
+                  color: "success",
+                  variant: "soft",
+                  size: "sm",
+                  pill: true,
+                  children: "Supported"
+                })
+              )
+          : Alert(h, {
+              color: "warning",
+              variant: "soft",
+              title: "Local inference unavailable on this device",
+              description:
+                "Requires Apple Silicon ≥ 12 GB RAM or NVIDIA GPU ≥ 8 GB VRAM. OpenAgents Cloud remains available.",
+              attrs: { "data-testid": "bare-local-model-unsupported" }
+            }),
+
+      // Highlight callout when user picks local model before weights are downloaded
+      model.localModelHighlight && activeVariant && !activeVariant.installed && hw.supported
+        ? Alert(h, {
+            color: "info",
+            variant: "soft",
+            title: "Download required for local inference",
+            description: `Download ${activeVariant.name} (${formatLocalBytes(activeVariant.expectedBytes)}) below to run Inkling 2 Mini locally at $0.00.`,
+            attrs: { "data-testid": "bare-local-model-download-callout" }
+          })
+        : null,
+
+      // Variant selector + primary action buttons
+      h.div
+        .class("oa-bare-local-section")
+        .attrs({ "data-testid": "bare-local-model-variant-row" })
+        .children(
+          h.div.class("flex items-center justify-between gap-2").children(
+            h.span.class("text-xs font-medium text-secondary").children("Model Variant"),
+            Badge(h, {
+              color: variantBadge.color,
+              variant: "soft",
+              size: "sm",
+              pill: true,
+              attrs: { "data-testid": "bare-local-model-variant-badge" },
+              children: variantBadge.label
+            })
+          ),
+          h.div.class("oa-bare-local-controls").children(
+            h.div.class("min-w-0 flex-1").children(
+              Select(h, {
+                key: "bare-local-model-variant-select",
+                props: {
+                  value: lm.activeVariantId,
+                  items: variantItems,
+                  size: "sm",
+                  variant: "outline",
+                  block: true,
+                  disabled: isDownloading || isVerifying,
+                  ariaLabel: "Local model variant",
+                  testId: "bare-local-model-variant-select"
+                },
+                onEmit: {
+                  Picked: ({ value }) => BareMsg.LocalModelSelectedVariant({ variantId: value })
+                }
+              })
+            ),
+            h.div.class("flex items-center gap-1.5 shrink-0").children(
+              isDownloading
+                ? [
+                    Button(h, {
+                      color: "secondary",
+                      variant: "outline",
+                      size: "xs",
+                      attrs: { "data-testid": "bare-local-model-pause-btn" },
+                      onClick: BareMsg.LocalModelClickedPause(),
+                      children: "Pause"
+                    }),
+                    Button(h, {
+                      color: "danger",
+                      variant: "ghost",
+                      size: "xs",
+                      attrs: { "data-testid": "bare-local-model-cancel-btn" },
+                      onClick: BareMsg.LocalModelClickedCancel(),
+                      children: "Cancel"
+                    })
+                  ]
+                : isVerifying
+                  ? [
+                      Button(h, {
+                        color: "secondary",
+                        variant: "outline",
+                        size: "xs",
+                        disabled: true,
+                        attrs: { "data-testid": "bare-local-model-verifying-btn" },
+                        children: [
+                          LoadingIndicator(h, { size: 12, label: "Verifying" }),
+                          h.span("Verifying…")
+                        ]
+                      })
+                    ]
+                  : isPaused
+                    ? [
+                        Button(h, {
+                          color: "primary",
+                          variant: "solid",
+                          size: "xs",
+                          attrs: { "data-testid": "bare-local-model-resume-btn" },
+                          onClick: BareMsg.LocalModelClickedResume({
+                            variantId: activeVariant?.id
+                          }),
+                          children: "Resume"
+                        }),
+                        Button(h, {
+                          color: "danger",
+                          variant: "ghost",
+                          size: "xs",
+                          attrs: { "data-testid": "bare-local-model-cancel-btn" },
+                          onClick: BareMsg.LocalModelClickedCancel(),
+                          children: "Cancel"
+                        })
+                      ]
+                    : activeVariant?.installed
+                      ? [
+                          Button(h, {
+                            color: "secondary",
+                            variant: "outline",
+                            size: "xs",
+                            disabled: model.localModelActionBusy,
+                            attrs: { "data-testid": "bare-local-model-verify-btn" },
+                            onClick: BareMsg.LocalModelClickedVerify({
+                              variantId: activeVariant.id
+                            }),
+                            children: "Verify SHA-256"
+                          }),
+                          Button(h, {
+                            color: "danger",
+                            variant: "ghost",
+                            size: "xs",
+                            disabled: model.localModelActionBusy,
+                            attrs: { "data-testid": "bare-local-model-delete-btn" },
+                            onClick: BareMsg.LocalModelClickedDelete({
+                              variantId: activeVariant.id
+                            }),
+                            children: "Delete"
+                          })
+                        ]
+                      : activeVariant?.isCustom
+                        ? [
+                            Button(h, {
+                              color: "primary",
+                              variant: "solid",
+                              size: "xs",
+                              disabled: !hw.supported || model.localModelActionBusy,
+                              attrs: { "data-testid": "bare-local-model-import-primary-btn" },
+                              onClick: BareMsg.LocalModelClickedImportGguf(),
+                              children: "Import .gguf…"
+                            })
+                          ]
+                        : [
+                            Button(h, {
+                              color: "primary",
+                              variant: "solid",
+                              size: "xs",
+                              disabled: downloadDisabled,
+                              attrs: { "data-testid": "bare-local-model-download-btn" },
+                              onClick: BareMsg.LocalModelClickedDownload({
+                                variantId: activeVariant?.id
+                              }),
+                              children: [
+                                Icon(h, { name: "download", size: 12 }),
+                                h.span(
+                                  activeVariant && activeVariant.expectedBytes > 0
+                                    ? `Download (${formatLocalBytes(activeVariant.expectedBytes)})`
+                                    : "Download"
+                                )
+                              ]
+                            })
+                          ]
+            )
+          ),
+
+          activeVariant &&
+          hw.supported &&
+          !activeVariant.supportedOnHardware &&
+          activeVariant.hardwareReason.length > 0
+            ? h.p.class("text-xs text-tertiary").children(activeVariant.hardwareReason)
+            : null,
+
+          activeVariant && activeVariant.requiresHFToken && !lm.hfTokenConfigured && !activeVariant.installed
+            ? Alert(h, {
+                color: "info",
+                variant: "soft",
+                title: "Hugging Face token required",
+                description:
+                  "This gated variant requires a Hugging Face read token. Open Advanced below to save your token.",
+                attrs: { "data-testid": "bare-local-model-hf-notice" }
+              })
+            : null,
+
+          // Live download / verify progress bar
+          showProgress
+            ? h.div
+                .class("oa-bare-local-progress")
+                .attrs({ "data-testid": "bare-local-model-progress" })
+                .children(
+                  h.div
+                    .class("oa-bare-local-progress-track")
+                    .attrs({
+                      role: "progressbar",
+                      "aria-valuemin": "0",
+                      "aria-valuemax": "100",
+                      "aria-valuenow": String(progressPct),
+                      "aria-label": isVerifying ? "Verification progress" : "Download progress"
+                    })
+                    .children(
+                      h.div
+                        .class("oa-bare-local-progress-fill")
+                        .style({ width: `${progressPct}%` })
+                    ),
+                  h.div
+                    .class("oa-bare-local-progress-meta")
+                    .attrs({ "data-testid": "bare-local-model-progress-text" })
+                    .children(progressLabel)
+                )
+            : null,
+
+          activeError !== null
+            ? Alert(h, {
+                color: "danger",
+                variant: "soft",
+                title: "Local model notice",
+                description: activeError,
+                actions: Button(h, {
+                  color: "secondary",
+                  variant: "ghost",
+                  size: "xs",
+                  onClick: BareMsg.LocalModelDismissedError(),
+                  children: "Dismiss"
+                }),
+                attrs: { "data-testid": "bare-local-model-error" }
+              })
+            : null
+        ),
+
+      // Server status row
+      h.div
+        .class("oa-bare-local-server-row")
+        .attrs({ "data-testid": "bare-local-model-server" })
+        .children(
+          h.div.class("flex flex-col gap-1 min-w-0").children(
+            h.div.class("flex items-center gap-2 flex-wrap").children(
+              h.span.class("text-xs font-medium text-primary").children("Inference Server"),
+              Badge(h, {
+                color: serverBadge.color,
+                variant: "soft",
+                size: "sm",
+                pill: true,
+                attrs: { "data-testid": "bare-local-model-server-badge" },
+                children: serverBadge.label
+              })
+            ),
+            lm.server.state === "failed" && lm.server.error
+              ? h.span
+                  .class("text-xs text-tertiary break-words")
+                  .attrs({ "data-testid": "bare-local-model-server-error" })
+                  .children(lm.server.error)
+              : null
+          ),
+          h.div.class("flex items-center gap-1.5 shrink-0").children(
+            lm.server.state === "ready" || lm.server.state === "starting"
+              ? [
+                  Button(h, {
+                    color: "secondary",
+                    variant: "outline",
+                    size: "xs",
+                    disabled: model.localModelActionBusy,
+                    attrs: { "data-testid": "bare-local-model-server-stop" },
+                    onClick: BareMsg.LocalModelClickedServerStop(),
+                    children: "Stop"
+                  }),
+                  Button(h, {
+                    color: "secondary",
+                    variant: "ghost",
+                    size: "xs",
+                    disabled: model.localModelActionBusy,
+                    attrs: { "data-testid": "bare-local-model-server-restart" },
+                    onClick: BareMsg.LocalModelClickedServerRestart(),
+                    children: "Restart"
+                  })
+                ]
+              : lm.server.state === "failed"
+                ? [
+                    Button(h, {
+                      color: "primary",
+                      variant: "solid",
+                      size: "xs",
+                      disabled: serverStartDisabled,
+                      attrs: { "data-testid": "bare-local-model-server-retry" },
+                      onClick: BareMsg.LocalModelClickedServerRestart(),
+                      children: "Retry"
+                    })
+                  ]
+                : [
+                    Button(h, {
+                      color: "secondary",
+                      variant: "outline",
+                      size: "xs",
+                      disabled: serverStartDisabled,
+                      attrs: { "data-testid": "bare-local-model-server-start" },
+                      onClick: BareMsg.LocalModelClickedServerStart(),
+                      children: "Start"
+                    })
+                  ],
+            Button(h, {
+              color: "secondary",
+              variant: "ghost",
+              size: "xs",
+              attrs: { "data-testid": "bare-local-model-open-log" },
+              onClick: BareMsg.LocalModelClickedOpenLog(),
+              children: "Open Log"
+            })
+          )
+        ),
+
+      // Collapsible Advanced drawer
+      h.div.class("oa-bare-local-advanced-wrap").children(
+        Button(h, {
+          color: "secondary",
+          variant: "ghost",
+          size: "xs",
+          attrs: {
+            "data-testid": "bare-local-model-advanced-toggle",
+            "aria-expanded": model.localModelAdvancedOpen ? "true" : "false"
+          },
+          onClick: BareMsg.LocalModelToggledAdvanced(),
+          children: [
+            Icon(h, {
+              name: model.localModelAdvancedOpen ? "chevron-up" : "chevron-down",
+              size: 13
+            }),
+            h.span("Advanced")
+          ]
+        }),
+        model.localModelAdvancedOpen
+          ? h.div
+              .class("oa-bare-local-advanced")
+              .attrs({ "data-testid": "bare-local-model-advanced" })
+              .children(
+                // Context window
+                h.div.class("oa-bare-local-adv-row").children(
+                  h.div.class("flex flex-col gap-0.5 min-w-0").children(
+                    h.span.class("text-xs font-medium text-primary").children("Context Window"),
+                    h.span
+                      .class("text-xs text-tertiary")
+                      .children("Tokens allocated to KV cache for local Inkling 2 Mini.")
+                  ),
+                  Select(h, {
+                    key: "bare-local-model-ctx-select",
+                    props: {
+                      value: String(lm.contextTokens),
+                      items: ctxItems,
+                      size: "xs",
+                      variant: "outline",
+                      ariaLabel: "Local context window",
+                      testId: "bare-local-model-ctx-select"
+                    },
+                    onEmit: {
+                      Picked: ({ value }) => BareMsg.LocalModelSelectedContext({ value })
+                    }
+                  })
+                ),
+
+                // Reasoning effort
+                h.div.class("oa-bare-local-adv-row").children(
+                  h.div.class("flex flex-col gap-0.5 min-w-0").children(
+                    h.span.class("text-xs font-medium text-primary").children("Reasoning Effort"),
+                    h.span
+                      .class("text-xs text-tertiary")
+                      .children("Controls thinking depth on local turns.")
+                  ),
+                  Select(h, {
+                    key: "bare-local-model-effort-select",
+                    props: {
+                      value: lm.reasoningEffort,
+                      items: effortItems,
+                      size: "xs",
+                      variant: "outline",
+                      ariaLabel: "Local reasoning effort",
+                      testId: "bare-local-model-effort-select"
+                    },
+                    onEmit: {
+                      Picked: ({ value }) => BareMsg.LocalModelSelectedReasoningEffort({ value })
+                    }
+                  })
+                ),
+
+                // Prewarm on startup
+                h.div.class("oa-bare-local-adv-row").children(
+                  h.div.class("flex flex-col gap-0.5 min-w-0").children(
+                    h.span.class("text-xs font-medium text-primary").children("Prewarm Server"),
+                    h.span
+                      .class("text-xs text-tertiary")
+                      .children("Warm Inkling 2 Mini in the background when local mode is selected.")
+                  ),
+                  Switch(h, {
+                    checked: lm.prewarm,
+                    ariaLabel: "Prewarm local model server",
+                    testId: "bare-local-model-prewarm-switch",
+                    onCheckedChange: (checked) =>
+                      BareMsg.LocalModelToggledPrewarm({ enabled: checked })
+                  })
+                ),
+
+                // Fast Decode (DSpark)
+                h.div.class("oa-bare-local-adv-row").children(
+                  h.div.class("flex flex-col gap-0.5 min-w-0").children(
+                    h.span
+                      .class("text-xs font-medium text-primary")
+                      .children("Fast Decode (DSpark)"),
+                    h.span
+                      .class("text-xs text-tertiary")
+                      .children(
+                        lm.dspark.installed
+                          ? `${lm.dspark.fileName} detected alongside base weights.`
+                          : `Uses optional ${lm.dspark.fileName} speculative draft head when present.`
+                      )
+                  ),
+                  Switch(h, {
+                    checked: lm.dspark.enabled,
+                    ariaLabel: "Enable DSpark fast decode",
+                    testId: "bare-local-model-dspark-switch",
+                    onCheckedChange: (checked) =>
+                      BareMsg.LocalModelToggledDspark({ enabled: checked })
+                  })
+                ),
+
+                // Hugging Face token
+                h.div.class("flex flex-col gap-1.5").children(
+                  h.div.class("flex items-center justify-between gap-2").children(
+                    h.span
+                      .class("text-xs font-medium text-primary")
+                      .children("Hugging Face Token"),
+                    lm.hfTokenConfigured
+                      ? Badge(h, {
+                          color: "success",
+                          variant: "soft",
+                          size: "sm",
+                          pill: true,
+                          attrs: { "data-testid": "bare-local-model-hf-saved-badge" },
+                          children: "Configured"
+                        })
+                      : null
+                  ),
+                  h.div.class("flex items-center gap-1.5").children(
+                    h.div.class("min-w-0 flex-1").children(
+                      Input(h, {
+                        type: "password",
+                        size: "xs",
+                        value: model.localModelHfTokenDraft,
+                        placeholder: lm.hfTokenConfigured
+                          ? "Token configured (paste new token to replace)"
+                          : "hf_… (optional, for gated variants)",
+                        ariaLabel: "Hugging Face token",
+                        testId: "bare-local-model-hf-input",
+                        onInput: (value) => BareMsg.LocalModelHfTokenDraftChanged({ value })
+                      })
+                    ),
+                    Button(h, {
+                      color: "primary",
+                      variant: "solid",
+                      size: "xs",
+                      disabled:
+                        model.localModelHfTokenDraft.trim().length === 0 ||
+                        model.localModelActionBusy,
+                      attrs: { "data-testid": "bare-local-model-hf-save" },
+                      onClick: BareMsg.LocalModelClickedSaveHfToken(),
+                      children: "Save"
+                    }),
+                    Button(h, {
+                      color: "secondary",
+                      variant: "outline",
+                      size: "xs",
+                      disabled: !lm.hfTokenConfigured || model.localModelActionBusy,
+                      attrs: { "data-testid": "bare-local-model-hf-clear" },
+                      onClick: BareMsg.LocalModelClickedClearHfToken(),
+                      children: "Clear"
+                    })
+                  )
+                ),
+
+                // Import & Folder actions
+                h.div.class("flex items-center gap-2 flex-wrap pt-1").children(
+                  Button(h, {
+                    color: "secondary",
+                    variant: "outline",
+                    size: "xs",
+                    disabled: model.localModelActionBusy,
+                    attrs: { "data-testid": "bare-local-model-import-btn" },
+                    onClick: BareMsg.LocalModelClickedImportGguf(),
+                    children: [Icon(h, { name: "upload", size: 12 }), h.span("Import Local .gguf…")]
+                  }),
+                  Button(h, {
+                    color: "secondary",
+                    variant: "outline",
+                    size: "xs",
+                    attrs: { "data-testid": "bare-local-model-reveal-btn" },
+                    onClick: BareMsg.LocalModelClickedRevealDir(),
+                    children: [Icon(h, { name: "folder", size: 12 }), h.span("Reveal Models Folder")]
+                  })
+                )
+              )
+          : null
+      )
+    )
+}
+
 const renderBareSettingsPane = (
   h: Html.H<BareMsg>,
   model: BareModel,
@@ -4810,9 +6009,18 @@ const renderBareSettingsPane = (
     readonly accountInitials: string
   }
 ) => {
+  const activeModelIsLocal = isLocalPsionicModel(model.selectedModel)
+  const showLocalModelsCard = isElectronLocalModelHost() && model.localModel !== null
   const credits = model.credits
-  const balanceText = credits.loaded ? formatUsdCredits(credits.balanceUsdMicros) : "—"
+  const balanceText = activeModelIsLocal
+    ? credits.loaded && credits.balanceUsdMicros > 0
+      ? `${formatUsdCredits(credits.balanceUsdMicros)} · $0.00 (Local)`
+      : "$0.00 (Local)"
+    : credits.loaded
+      ? formatUsdCredits(credits.balanceUsdMicros)
+      : "—"
   const canClaim =
+    !activeModelIsLocal &&
     credits.loaded &&
     !credits.starterClaimed &&
     !credits.starterCapReached &&
@@ -4821,15 +6029,17 @@ const renderBareSettingsPane = (
     credits.loaded && credits.balanceUsdMicros > 0 && credits.nearestExpiryMs !== null
       ? formatCreditExpiryRemaining(credits.nearestExpiryMs)
       : null
-  const creditsDescription = !credits.loaded
-    ? "Live USD credit balance will appear once synced."
-    : credits.balanceUsdMicros > 0
-      ? expiryHint
-        ? `Available for cloud & desktop inference · ${expiryHint}`
-        : "Available for cloud & desktop inference."
-      : canClaim
-        ? `Connect GitHub to claim $${STARTER_CREDIT_DOLLARS} in starter credits.`
-        : "No USD credits currently remaining on this account."
+  const creditsDescription = activeModelIsLocal
+    ? "Local Inkling 2 Mini runs on your GPU at $0.00 per turn. Cloud credits apply only to OpenAgents Cloud models."
+    : !credits.loaded
+      ? "Live USD credit balance will appear once synced."
+      : credits.balanceUsdMicros > 0
+        ? expiryHint
+          ? `Available for cloud & desktop inference · ${expiryHint}`
+          : "Available for cloud & desktop inference."
+        : canClaim
+          ? `Connect GitHub to claim $${STARTER_CREDIT_DOLLARS} in starter credits.`
+          : "No USD credits currently remaining on this account."
 
   const modelItems = (model.availableModels.length > 0
     ? model.availableModels
@@ -4933,6 +6143,11 @@ const renderBareSettingsPane = (
               })
             ])
           ),
+
+          // 3b. Local Models (Psionic) — strictly Electron-only
+          showLocalModelsCard && model.localModel !== null
+            ? renderLocalModelsSettingsCard(h, model, model.localModel)
+            : null,
 
           // 4. Tool Approvals
           Item(h, { variant: "outline" }).children(
@@ -5469,6 +6684,12 @@ export const BareApp = Html.component({
       selectedModel: "google/gemini-4-neon",
       interactiveApprovals: false,
       availableModels: [...DEFAULT_BARE_MODELS],
+      localModel: null,
+      localModelActionBusy: false,
+      localModelError: null,
+      localModelAdvancedOpen: false,
+      localModelHighlight: false,
+      localModelHfTokenDraft: "",
       draft: "",
       attachments: [],
       processingImages: false,
@@ -5502,6 +6723,9 @@ export const BareApp = Html.component({
     bareImageEventsSubscription,
     ...(model.subagents.some((s) => s.status === "running")
       ? [bareSubagentClockSubscription]
+      : []),
+    ...(model.authState === "signed_in" && isElectronLocalModelHost()
+      ? [bareLocalModelSubscription]
       : []),
     ...(model.authState === "signed_in" && model.authAccountId.length > 0
       ? [
@@ -6081,6 +7305,12 @@ export const BareApp = Html.component({
       ) {
         return $.model.draggingImages ? $.evolve({ draggingImages: false }) : $.model
       }
+      if (isLocalPsionicModel($.model.selectedModel)) {
+        return $.evolve({
+          draggingImages: false,
+          attachmentError: LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+        })
+      }
       const nextGen = $.model.attachmentGen
       return $.evolve({
         processingImages: true,
@@ -6120,7 +7350,7 @@ export const BareApp = Html.component({
       $.model.attachmentError !== null ? $.evolve({ attachmentError: null }) : $.model,
 
     DraggingImagesChanged: ($, { dragging }) => {
-      if ($.model.authState !== "signed_in") {
+      if ($.model.authState !== "signed_in" || isLocalPsionicModel($.model.selectedModel)) {
         return $.model.draggingImages ? $.evolve({ draggingImages: false }) : $.model
       }
       return $.model.draggingImages === dragging
@@ -6491,7 +7721,10 @@ export const BareApp = Html.component({
         settingsOpen: true,
         activeView: "settings" as const,
         ...(closeAfter ? { sidebarOpen: false } : {})
-      }).run(fetchBareCreditsCmd.make({ autoClaim: false }))
+      }).run(
+        fetchBareCreditsCmd.make({ autoClaim: false }),
+        ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
+      )
     },
 
     ToggledSettings: ($) => {
@@ -6502,17 +7735,53 @@ export const BareApp = Html.component({
         activeView: nextOpen ? ("settings" as const) : ("chat" as const),
         ...(closeAfter ? { sidebarOpen: false } : {})
       })
-      return nextOpen ? tr.run(fetchBareCreditsCmd.make({ autoClaim: false })) : tr
+      return nextOpen
+        ? tr.run(
+            fetchBareCreditsCmd.make({ autoClaim: false }),
+            ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
+          )
+        : tr
     },
 
-    ClosedSettings: ($) => $.evolve({ settingsOpen: false, activeView: "chat" as const }),
+    ClosedSettings: ($) =>
+      $.evolve({
+        settingsOpen: false,
+        activeView: "chat" as const,
+        localModelHighlight: false
+      }),
 
     SettingsSelectedModel: ($, { model }) => {
       const next = model.trim()
       if (next.length === 0) return $.model
       syncDesktopIdePreferences({ selectedModel: next })
       postNativeMessage({ method: "setModel", model: next, id: `model_${Date.now()}` })
-      return $.evolve({ selectedModel: next })
+      const selectingLocal = isLocalPsionicModel(next)
+      const lm = $.model.localModel
+      const activeVariant = lm
+        ? lm.variants.find((v) => v.id === lm.activeVariantId) ?? null
+        : null
+      const needsDownloadHighlight =
+        selectingLocal && lm !== null && (!activeVariant || !activeVariant.installed)
+      if (needsDownloadHighlight && typeof document !== "undefined") {
+        queueMicrotask(() => {
+          const el = document.querySelector<HTMLElement>('[data-testid="bare-settings-local-models"]')
+          if (el && typeof el.scrollIntoView === "function") {
+            el.scrollIntoView({ behavior: "smooth", block: "nearest" })
+          }
+        })
+      }
+      return $.evolve({
+        selectedModel: next,
+        localModelHighlight: needsDownloadHighlight,
+        ...(selectingLocal
+          ? {
+              attachments: [],
+              draggingImages: false,
+              attachmentError: null,
+              attachmentGen: $.model.attachmentGen + 1
+            }
+          : {})
+      })
     },
 
     SettingsToggledApprovals: ($, { enabled }) => {
@@ -7444,7 +8713,207 @@ export const BareApp = Html.component({
       $.evolve({
         subagentClockMs: now,
         messages: syncSubagentsOntoMessages($.model.messages, $.model.subagents, now)
+      }),
+
+    // Electron-only Psionic Local Models update handlers
+    LocalModelSnapshotReceived: ($, { snapshot }) => {
+      const activeVar = snapshot.variants.find((v) => v.id === snapshot.activeVariantId) ?? null
+      return $.evolve({
+        localModel: snapshot,
+        ...(activeVar?.installed ? { localModelHighlight: false } : {})
       })
+    },
+
+    LocalModelActionSettled: ($, { clearHfDraft, error, snapshot }) => {
+      const nextLm = snapshot ?? $.model.localModel
+      const activeVar = nextLm
+        ? nextLm.variants.find((v) => v.id === nextLm.activeVariantId) ?? null
+        : null
+      return $.evolve({
+        localModelActionBusy: false,
+        ...(snapshot !== null ? { localModel: snapshot } : {}),
+        localModelError: error,
+        ...(activeVar?.installed ? { localModelHighlight: false } : {}),
+        ...(clearHfDraft ? { localModelHfTokenDraft: "" } : {})
+      })
+    },
+
+    LocalModelSelectedVariant: ($, { variantId }) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelSelectVariant",
+          paramsJson: JSON.stringify({ variantId })
+        })
+      ),
+
+    LocalModelClickedDownload: ($, { variantId }) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelStartDownload",
+          paramsJson: JSON.stringify({
+            ...(variantId ? { variantId } : {}),
+            includeDspark: $.model.localModel?.dspark.enabled ?? true
+          })
+        })
+      ),
+
+    LocalModelClickedPause: ($) =>
+      $.evolve({ localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelPauseDownload",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelClickedResume: ($, { variantId }) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelStartDownload",
+          paramsJson: JSON.stringify({
+            ...(variantId ? { variantId } : {})
+          })
+        })
+      ),
+
+    LocalModelClickedCancel: ($) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelCancelDownload",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelClickedVerify: ($, { variantId }) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelVerify",
+          paramsJson: JSON.stringify({
+            ...(variantId ? { variantId } : {})
+          })
+        })
+      ),
+
+    LocalModelClickedDelete: ($, { variantId }) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelDelete",
+          paramsJson: JSON.stringify({ variantId })
+        })
+      ),
+
+    LocalModelClickedImportGguf: ($) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelImportGguf",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelClickedServerStart: ($) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelServerStart",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelClickedServerStop: ($) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelServerStop",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelClickedServerRestart: ($) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelServerRestart",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelClickedRevealDir: ($) =>
+      $.run(
+        runLocalModelActionCmd.make({
+          method: "localModelRevealDir",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelClickedOpenLog: ($) =>
+      $.run(
+        runLocalModelActionCmd.make({
+          method: "localModelOpenLog",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelToggledAdvanced: ($) =>
+      $.evolve({ localModelAdvancedOpen: !$.model.localModelAdvancedOpen }),
+
+    LocalModelSelectedContext: ($, { value }) => {
+      const parsed = Number.parseInt(value, 10)
+      const tokens = Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+      return $.evolve({ localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "ideSetPrefs",
+          paramsJson: JSON.stringify({ localModelContextTokens: tokens })
+        })
+      )
+    },
+
+    LocalModelSelectedReasoningEffort: ($, { value }) => {
+      const effort = value === "low" || value === "high" ? value : "medium"
+      return $.evolve({ localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "ideSetPrefs",
+          paramsJson: JSON.stringify({ localModelReasoningEffort: effort })
+        })
+      )
+    },
+
+    LocalModelToggledPrewarm: ($, { enabled }) =>
+      $.evolve({ localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "ideSetPrefs",
+          paramsJson: JSON.stringify({ localModelPrewarm: enabled })
+        })
+      ),
+
+    LocalModelToggledDspark: ($, { enabled }) =>
+      $.evolve({ localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "ideSetPrefs",
+          paramsJson: JSON.stringify({ localModelDsparkEnabled: enabled })
+        })
+      ),
+
+    LocalModelHfTokenDraftChanged: ($, { value }) =>
+      $.evolve({ localModelHfTokenDraft: value }),
+
+    LocalModelClickedSaveHfToken: ($) => {
+      const token = $.model.localModelHfTokenDraft.trim()
+      if (token.length === 0) return $.model
+      return $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelSetHfToken",
+          paramsJson: JSON.stringify({ token }),
+          clearHfDraft: true
+        })
+      )
+    },
+
+    LocalModelClickedClearHfToken: ($) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelClearHfToken",
+          paramsJson: "",
+          clearHfDraft: true
+        })
+      ),
+
+    LocalModelDismissedError: ($) => $.evolve({ localModelError: null })
   },
   view: (h, model) => {
     if (model.authState === "checking") {
@@ -7458,9 +8927,11 @@ export const BareApp = Html.component({
       return renderLoginGate(h, model)
     }
 
+    const activeModelIsLocal = isLocalPsionicModel(model.selectedModel)
     const shouldShowClaimGate =
       model.creditsClaimModalOpen ||
-      (model.credits.loaded &&
+      (!activeModelIsLocal &&
+        model.credits.loaded &&
         !model.credits.starterClaimed &&
         !model.credits.starterCapReached &&
         model.credits.balanceUsdMicros <= 0 &&
@@ -7473,9 +8944,11 @@ export const BareApp = Html.component({
     const accountLabel = model.authLabel.trim() || model.authEmail.trim() || "Account"
     const accountEmail = model.authEmail.trim() || null
     const accountInitials = getBareAccountInitials(accountLabel)
-    const sidebarCreditsBadge = model.credits.loaded
-      ? formatUsdCredits(model.credits.balanceUsdMicros)
-      : null
+    const sidebarCreditsBadge = activeModelIsLocal
+      ? "$0.00 (Local)"
+      : model.credits.loaded
+        ? formatUsdCredits(model.credits.balanceUsdMicros)
+        : null
 
     const hasMessages = model.messages.length > 0
     const isLoadingConv = model.loadingConversationId.length > 0
@@ -7484,9 +8957,10 @@ export const BareApp = Html.component({
       !isBusy &&
       !isLoadingConv &&
       !model.processingImages &&
-      (model.draft.trim().length > 0 || model.attachments.length > 0)
+      (model.draft.trim().length > 0 || (!activeModelIsLocal && model.attachments.length > 0))
     const atAttachmentLimit = model.attachments.length >= MAX_IMAGE_ATTACHMENTS
-    const attachDisabled = isBusy || isLoadingConv || model.processingImages || atAttachmentLimit
+    const attachDisabled =
+      activeModelIsLocal || isBusy || isLoadingConv || model.processingImages || atAttachmentLimit
 
     return h.div
       .class("oa-bare-workspace")
@@ -7819,7 +9293,7 @@ export const BareApp = Html.component({
                     "data-testid": "bare-sidebar-account"
                   })
                   .children(
-                    model.credits.loaded
+                    activeModelIsLocal
                       ? h.div
                           .attrs({
                             "data-slot": "sidebar-credits",
@@ -7827,37 +9301,57 @@ export const BareApp = Html.component({
                           })
                           .class("flex items-center justify-between gap-2 pb-1")
                           .children(
-                            model.credits.balanceUsdMicros > 0
-                              ? h.div
-                                  .class("flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md border border-subtle px-2.5 py-1.5 text-xs")
-                                  .children(
-                                    h.span.class("text-tertiary").children("Credits"),
-                                    h.span
-                                      .class("font-mono font-medium text-primary tabular-nums")
-                                      .attrs({ "data-testid": "bare-sidebar-credits-amount" })
-                                      .children(formatUsdCredits(model.credits.balanceUsdMicros))
-                                  )
-                              : !model.credits.starterClaimed && !model.credits.starterCapReached
-                                ? Button(h, {
-                                    size: "xs",
-                                    variant: "solid",
-                                    color: "primary",
-                                    block: true,
-                                    attrs: { "data-testid": "bare-sidebar-claim-btn" },
-                                    onClick: BareMsg.CreditsClickedOpenClaim() as BareMsg,
-                                    children: `Claim $${STARTER_CREDIT_DOLLARS} of credits`
-                                  })
-                                : h.div
+                            h.div
+                              .class(
+                                "flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md border border-subtle px-2.5 py-1.5 text-xs"
+                              )
+                              .children(
+                                h.span.class("text-tertiary").children("Inference"),
+                                h.span
+                                  .class("font-mono font-medium text-primary tabular-nums")
+                                  .attrs({ "data-testid": "bare-sidebar-credits-amount" })
+                                  .children("$0.00 (Local)")
+                              )
+                          )
+                      : model.credits.loaded
+                        ? h.div
+                            .attrs({
+                              "data-slot": "sidebar-credits",
+                              "data-testid": "bare-sidebar-credits"
+                            })
+                            .class("flex items-center justify-between gap-2 pb-1")
+                            .children(
+                              model.credits.balanceUsdMicros > 0
+                                ? h.div
                                     .class("flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md border border-subtle px-2.5 py-1.5 text-xs")
                                     .children(
                                       h.span.class("text-tertiary").children("Credits"),
                                       h.span
-                                        .class("font-mono text-secondary tabular-nums")
+                                        .class("font-mono font-medium text-primary tabular-nums")
                                         .attrs({ "data-testid": "bare-sidebar-credits-amount" })
-                                        .children("$0.00")
+                                        .children(formatUsdCredits(model.credits.balanceUsdMicros))
                                     )
-                          )
-                      : null,
+                                : !model.credits.starterClaimed && !model.credits.starterCapReached
+                                  ? Button(h, {
+                                      size: "xs",
+                                      variant: "solid",
+                                      color: "primary",
+                                      block: true,
+                                      attrs: { "data-testid": "bare-sidebar-claim-btn" },
+                                      onClick: BareMsg.CreditsClickedOpenClaim() as BareMsg,
+                                      children: `Claim $${STARTER_CREDIT_DOLLARS} of credits`
+                                    })
+                                  : h.div
+                                      .class("flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md border border-subtle px-2.5 py-1.5 text-xs")
+                                      .children(
+                                        h.span.class("text-tertiary").children("Credits"),
+                                        h.span
+                                          .class("font-mono text-secondary tabular-nums")
+                                          .attrs({ "data-testid": "bare-sidebar-credits-amount" })
+                                          .children("$0.00")
+                                      )
+                            )
+                        : null,
                     SidebarAccountMenu(h, {
                       key: "bare-sidebar-account-menu",
                       props: {
@@ -8209,6 +9703,26 @@ export const BareApp = Html.component({
               h.div.key("bare-composer").class("oa-bare-composer-wrap").children(
                 h.div.class("oa-bare-composer-col").children(
                   renderSubagentsLiveStrip(h, model),
+                  activeModelIsLocal &&
+                  model.localModel !== null &&
+                  model.localModel.server.state === "starting"
+                    ? h.div
+                        .key("bare-local-warmup")
+                        .class("oa-bare-local-warmup")
+                        .attrs({
+                          role: "status",
+                          "data-testid": "bare-local-warmup-banner"
+                        })
+                        .children(
+                          LoadingIndicator(h, { size: 12, label: "Loading Inkling 2 Mini" }),
+                          h.span(
+                            `Loading Inkling 2 Mini on ${formatServerEngineLabel(
+                              model.localModel.server.engine,
+                              model.localModel.hardware.backend
+                            )}…`
+                          )
+                        )
+                    : null,
                   h.form
                     .class("oa-bare-form")
                     .on("submit", () => (isBusy ? BareMsg.Interrupt() : BareMsg.Submit()), {
@@ -8299,10 +9813,14 @@ export const BareApp = Html.component({
                             .attrs({
                               "data-disabled": attachDisabled ? "true" : "false",
                               "data-testid": "bare-attach-image-btn",
-                              title: atAttachmentLimit
-                                ? `Maximum ${MAX_IMAGE_ATTACHMENTS} images attached`
-                                : "Attach images (or paste / drag & drop)",
-                              "aria-label": "Attach image"
+                              title: activeModelIsLocal
+                                ? LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+                                : atAttachmentLimit
+                                  ? `Maximum ${MAX_IMAGE_ATTACHMENTS} images attached`
+                                  : "Attach images (or paste / drag & drop)",
+                              "aria-label": activeModelIsLocal
+                                ? LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+                                : "Attach image"
                             })
                             .children(
                               Icon(h, { name: "image", size: 16 }),

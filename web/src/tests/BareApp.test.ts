@@ -8,6 +8,7 @@ import {
   ApplyBareUpdate,
   BareApp,
   type BareConversationItem,
+  type BareLocalModelSnapshot,
   type BareMessage,
   BareMsg,
   CheckBareUpdate,
@@ -2729,6 +2730,607 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
           else win["__oaDesktopPostMessage"] = prevOverride
         }
+      })
+  )
+
+  it.effect(
+    "renders Electron-only Local Models (Psionic) Settings card, reacts to live progress/server events, selects psionic/inkling-2-mini, blocks image attach, suppresses $0 claim gate, and keeps corner model picker absent",
+    () =>
+      Effect.gen(function* () {
+        const makeLocalSnapshot = (
+          overrides: Partial<BareLocalModelSnapshot> = {}
+        ): BareLocalModelSnapshot => ({
+          hardware: {
+            probed: true,
+            supported: true,
+            verdict: "LM_HW_OK",
+            reason: "Apple Silicon Metal ready (128 GB unified memory).",
+            backend: "metal",
+            deviceName: "Apple M5 Max",
+            unifiedMemory: true,
+            systemRamGB: 128,
+            gpuVramTotalGB: 0,
+            appleFamily: 10,
+            smMajor: 0,
+            smMinor: 0,
+            recommendedCtx: 32768,
+            recommendedVariantId: "inkling-2-mini",
+            freeDiskBytes: 250_000_000_000,
+            binaryAvailable: true,
+            probeError: null
+          },
+          activeVariantId: "inkling-2-mini",
+          selectedVariantId: "",
+          contextTokens: 0,
+          effectiveContextTokens: 32768,
+          reasoningEffort: "medium",
+          prewarm: true,
+          variants: [
+            {
+              id: "inkling-2-mini",
+              name: "Inkling 2 Mini (IQ4_NL)",
+              shortLabel: "IQ4_NL (32 GB Mac / 8 GB CUDA)",
+              quantization: "IQ4_NL",
+              fileName: "Inkling-2-Mini-IQ4_NL.gguf",
+              expectedBytes: 17_627_940_768,
+              minRamGB: 32,
+              minVramGB: 8,
+              isCustom: false,
+              baseVariantId: null,
+              requiresHFToken: false,
+              overlayKind: null,
+              state: "not_installed",
+              installed: false,
+              supportedOnHardware: true,
+              hardwareReason: "Apple Silicon Metal ready (128 GB unified memory).",
+              downloadedBytes: 0,
+              totalBytes: 17_627_940_768,
+              verifyPct: 0,
+              error: null
+            }
+          ],
+          download: {
+            active: false,
+            variantId: null,
+            phase: "idle",
+            downloadedBytes: 0,
+            totalBytes: 0,
+            pct: 0,
+            bytesPerSec: 0,
+            etaSeconds: null,
+            verifyPct: 0
+          },
+          verifyPct: 0,
+          dspark: {
+            enabled: true,
+            installed: false,
+            fileName: "mtp.safetensors",
+            description: "Optional DSpark MTP speculative draft head for Inkling 2 Mini"
+          },
+          server: {
+            state: "idle",
+            port: null,
+            baseUrl: null,
+            engine: null,
+            ctx: null,
+            modelId: null,
+            modelFile: null,
+            loraFile: "",
+            error: null
+          },
+          logPath: "/tmp/psionic-inkling-serve.log",
+          modelsRootDir: "/tmp/models",
+          hfTokenConfigured: false,
+          ...overrides
+        })
+
+        const testLayer = makeBareTestLayer([])
+        resetBareNativeBridgeForTests()
+        const win = window as unknown as Record<string, unknown>
+        const prevOverride = win["__oaDesktopPostMessage"]
+        const prevIdeBridge = win["__oaIdeBridge"]
+        const prevHostAttr = document.documentElement.getAttribute("data-desktop-host")
+
+        let currentSnap = makeLocalSnapshot()
+        let simulateZeroUnclaimedCredits = false
+        const ideCalls: Array<{ readonly method: string; readonly params?: Record<string, unknown> | undefined }> = []
+        const ideListeners = new Set<(event: unknown) => void>()
+        const emitIdeEvent = (ev: unknown) => {
+          for (const listener of ideListeners) listener(ev)
+        }
+
+        document.documentElement.setAttribute("data-desktop-host", "electron")
+        win["__oaDesktopPostMessage"] = (payload: unknown) => {
+          const msg = payload as Record<string, unknown>
+          if (msg["method"] === "creditsStatus" && typeof msg["id"] === "string") {
+            const rpcId = msg["id"]
+            queueMicrotask(() => {
+              const rpc = win["__oaBareRpc"] as ((id: string, result: unknown) => void) | undefined
+              if (simulateZeroUnclaimedCredits) {
+                rpc?.(rpcId, {
+                  ok: true,
+                  balanceUsdMicros: 0,
+                  starterClaimed: false,
+                  eligibleToClaim: true,
+                  starterCapReached: false,
+                  githubConnected: false
+                })
+              } else {
+                rpc?.(rpcId, {
+                  ok: true,
+                  balanceUsdMicros: 25_000_000,
+                  starterClaimed: true,
+                  eligibleToClaim: false,
+                  starterCapReached: false,
+                  githubConnected: true
+                })
+              }
+            })
+          }
+        }
+        win["__oaIdeBridge"] = {
+          platform: "electron",
+          invokeIde: async (method: string, params?: Record<string, unknown>) => {
+            ideCalls.push({ method, params })
+            if (method === "ideGetState") {
+              return {
+                ok: true,
+                platform: "electron",
+                cwd: "/workspace/openagents",
+                prefs: {
+                  selectedModel: "google/gemini-4-neon",
+                  panelOpen: false,
+                  activePanelTab: "review",
+                  panelWidth: 440,
+                  notificationsEnabled: true,
+                  interactiveApprovals: false
+                },
+                models: [
+                  { id: "google/gemini-4-neon", name: "Gemini 4 Neon", contextLimit: 1_000_000, outputLimit: 65_536 },
+                  {
+                    id: "psionic/inkling-2-mini",
+                    name: "Inkling 2 Mini (Local · $0)",
+                    contextLimit: 32768,
+                    outputLimit: 8192,
+                    local: true,
+                    ready: currentSnap.variants[0]?.installed ?? false
+                  }
+                ],
+                localModel: currentSnap,
+                git: { isGitRepo: true, branch: "main", totalAdditions: 0, totalDeletions: 0, files: [] }
+              }
+            }
+            if (method === "localModelGetState") {
+              return { ok: true, snapshot: currentSnap }
+            }
+            if (method === "localModelStartDownload") {
+              return { ok: true, started: true, snapshot: currentSnap }
+            }
+            if (method === "localModelSetHfToken") {
+              currentSnap = { ...currentSnap, hfTokenConfigured: true }
+              return { ok: true, snapshot: currentSnap }
+            }
+            return { ok: true, snapshot: currentSnap }
+          },
+          onIdeEvent: (listener: (event: unknown) => void) => {
+            ideListeners.add(listener)
+            return () => ideListeners.delete(listener)
+          }
+        }
+
+        yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            signInTestAccount()
+            yield* TestHost.settle
+
+            // Corner model dropdown MUST remain absent on Electron (0d3319c192)
+            yield* play.expect(Locator.testId("desktop-ide-model-select")).toBeAbsent()
+
+            // Open Settings via Account menu
+            yield* play.click(Locator.testId("bare-account-menu-trigger"))
+            yield* TestHost.settle
+            yield* play.click(Locator.testId("account-menu-item-settings"))
+            yield* TestHost.settle
+
+            // Local Models (Psionic) card renders with Apple Silicon hardware row and $0.00 (Local) badge
+            yield* play.expect(Locator.testId("bare-settings-local-models")).toExist()
+            yield* play.expect(Locator.testId("bare-local-model-hardware")).toHaveText(
+              "Apple M5 Max · 128 GB unified · Psionic Metal · 250.00 GB freeSupported"
+            )
+            yield* play.expect(Locator.testId("bare-local-model-server-badge")).toHaveText("Idle")
+
+            // Pick Inkling 2 Mini (Local · $0) in Default Model before weights are downloaded -> highlights card
+            yield* play.click(Locator.testId("bare-settings-model-select"))
+            yield* TestHost.settle
+            yield* play.click(Locator.text("Inkling 2 Mini (Local · $0)"))
+            yield* TestHost.settle
+
+            yield* play
+              .expect(Locator.testId("bare-settings-local-models"))
+              .toHaveAttribute("data-highlighted", "true")
+            yield* play.expect(Locator.testId("bare-local-model-download-callout")).toExist()
+            yield* play.expect(Locator.testId("bare-local-model-download-btn")).toExist()
+
+            // Simulate $0.00 unclaimed credits refresh while local model is selected:
+            // starter-credit claim gate MUST stay suppressed and Settings shows $0.00 (Local).
+            simulateZeroUnclaimedCredits = true
+            dispatchBareWorkerEvent({ kind: "creditsRefresh", autoClaim: false })
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-claim-credits-gate")).toBeAbsent()
+            yield* play.expect(Locator.testId("bare-settings-credits-amount")).toHaveText("$0.00 (Local)")
+
+            // Click Download -> calls localModelStartDownload
+            yield* play.click(Locator.testId("bare-local-model-download-btn"))
+            yield* TestHost.settle
+            assert.ok(ideCalls.some((c) => c.method === "localModelStartDownload"))
+
+            // Stream live download progress event via OA_IPC.IDE_EVENT
+            currentSnap = makeLocalSnapshot({
+              variants: [
+                {
+                  ...currentSnap.variants[0]!,
+                  state: "downloading",
+                  downloadedBytes: 8_420_000_000
+                }
+              ],
+              download: {
+                active: true,
+                variantId: "inkling-2-mini",
+                phase: "downloading",
+                downloadedBytes: 8_420_000_000,
+                totalBytes: 17_627_940_768,
+                pct: 48,
+                bytesPerSec: 68_400_000,
+                etaSeconds: 134,
+                verifyPct: 0
+              }
+            })
+            emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.testId("bare-local-model-progress")).toExist()
+            yield* play
+              .expect(Locator.testId("bare-local-model-progress-text"))
+              .toHaveText("8.42 GB / 17.63 GB · 68.4 MB/s · ETA 2m 14s")
+            yield* play.expect(Locator.testId("bare-local-model-pause-btn")).toExist()
+            yield* play.expect(Locator.testId("bare-local-model-cancel-btn")).toExist()
+
+            // Stream live SHA-256 verification progress event
+            currentSnap = makeLocalSnapshot({
+              variants: [
+                {
+                  ...currentSnap.variants[0]!,
+                  state: "verifying",
+                  downloadedBytes: 17_627_940_768,
+                  verifyPct: 64
+                }
+              ],
+              download: {
+                active: true,
+                variantId: "inkling-2-mini",
+                phase: "verifying",
+                downloadedBytes: 11_281_882_091,
+                totalBytes: 17_627_940_768,
+                pct: 64,
+                bytesPerSec: 0,
+                etaSeconds: null,
+                verifyPct: 64
+              },
+              verifyPct: 64
+            })
+            emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
+            yield* TestHost.settle
+            yield* play
+              .expect(Locator.testId("bare-local-model-progress-text"))
+              .toHaveText("Verifying SHA-256… 64%")
+
+            // Finish verification + server starting -> highlight clears, Verify/Delete show, server Loading model…
+            currentSnap = makeLocalSnapshot({
+              variants: [
+                {
+                  ...currentSnap.variants[0]!,
+                  state: "ready",
+                  installed: true,
+                  downloadedBytes: 17_627_940_768,
+                  verifyPct: 100
+                }
+              ],
+              server: {
+                state: "starting",
+                port: 18794,
+                baseUrl: "http://127.0.0.1:18794",
+                engine: "psionic-metal",
+                ctx: 32768,
+                modelId: "inkling-2-mini",
+                modelFile: "Inkling-2-Mini-IQ4_NL.gguf",
+                loraFile: "",
+                error: null
+              }
+            })
+            emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
+            yield* TestHost.settle
+            yield* play
+              .expect(Locator.testId("bare-settings-local-models"))
+              .toHaveAttribute("data-highlighted", "false")
+            yield* play.expect(Locator.testId("bare-local-model-verify-btn")).toExist()
+            yield* play.expect(Locator.testId("bare-local-model-delete-btn")).toExist()
+            yield* play.expect(Locator.testId("bare-local-model-server-badge")).toHaveText("Loading model…")
+
+            // Open collapsible Advanced drawer and save HF token
+            yield* play.click(Locator.testId("bare-local-model-advanced-toggle"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-local-model-advanced")).toExist()
+            yield* play.expect(Locator.testId("bare-local-model-ctx-select")).toExist()
+            yield* play.expect(Locator.testId("bare-local-model-effort-select")).toExist()
+            yield* play.expect(Locator.testId("bare-local-model-import-btn")).toExist()
+            yield* play.expect(Locator.testId("bare-local-model-reveal-btn")).toExist()
+
+            yield* play.type(Locator.testId("bare-local-model-hf-input"), "hf_demo_token")
+            yield* play.click(Locator.testId("bare-local-model-hf-save"))
+            yield* TestHost.settle
+            assert.ok(
+              ideCalls.some(
+                (c) => c.method === "localModelSetHfToken" && c.params?.["token"] === "hf_demo_token"
+              )
+            )
+            yield* play.expect(Locator.testId("bare-local-model-hf-saved-badge")).toExist()
+
+            // Return to Chat: $0.00 credits claim gate is suppressed, sidebar shows $0.00 (Local),
+            // warmup banner renders above composer, and image attach is disabled with text-only tooltip!
+            yield* play.click(Locator.testId("bare-settings-back"))
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.testId("bare-claim-credits-gate")).toBeAbsent()
+            yield* play.expect(Locator.testId("bare-sidebar-credits-amount")).toHaveText("$0.00 (Local)")
+            yield* play.expect(Locator.testId("bare-local-warmup-banner")).toHaveText(
+              "Loading Inkling 2 Mini on Psionic Metal…"
+            )
+            yield* play.expect(Locator.testId("desktop-ide-model-select")).toBeAbsent()
+            yield* play
+              .expect(Locator.testId("bare-attach-image-btn"))
+              .toHaveAttribute("data-disabled", "true")
+            yield* play
+              .expect(Locator.testId("bare-attach-image-btn"))
+              .toHaveAttribute(
+                "title",
+                "Inkling 2 Mini is text-only. Switch to Gemini 4 Neon to attach images."
+              )
+
+            // Pasting an image while Inkling 2 Mini is active shows non-blocking notice without attaching
+            const fakePng = new File([new Uint8Array([137, 80, 78, 71])], "shot.png", {
+              type: "image/png"
+            })
+            const pasteEvt = new Event("paste", { bubbles: true, cancelable: true }) as unknown as Record<string, unknown>
+            pasteEvt["clipboardData"] = {
+              items: [{ kind: "file", type: "image/png", getAsFile: () => fakePng }],
+              files: [fakePng]
+            }
+            window.dispatchEvent(pasteEvt as unknown as Event)
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.testId("bare-composer-thumb")).toBeAbsent()
+            yield* play
+              .expect(Locator.testId("bare-attachment-error"))
+              .toHaveText("Inkling 2 Mini is text-only. Switch to Gemini 4 Neon to attach images.")
+
+            // Transition server to ready -> warmup banner disappears cleanly
+            currentSnap = {
+              ...currentSnap,
+              server: { ...currentSnap.server, state: "ready" }
+            }
+            emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-local-warmup-banner")).toBeAbsent()
+          }).pipe(
+            Effect.provide(testLayer),
+            Effect.ensuring(
+              Effect.sync(() => {
+                resetBareNativeBridgeForTests()
+                if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
+                else win["__oaDesktopPostMessage"] = prevOverride
+                if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]
+                else win["__oaIdeBridge"] = prevIdeBridge
+                if (prevHostAttr === null) document.documentElement.removeAttribute("data-desktop-host")
+                else document.documentElement.setAttribute("data-desktop-host", prevHostAttr)
+              })
+            )
+          )
+      })
+  )
+
+  it.effect(
+    "renders honest hardware decline notice on unsupported Electron device and renders ZERO Psionic controls on Web, iOS, and Android hosts",
+    () =>
+      Effect.gen(function* () {
+        const testLayer = makeBareTestLayer([])
+        const win = window as unknown as Record<string, unknown>
+        const prevIdeBridge = win["__oaIdeBridge"]
+        const prevHostAttr = document.documentElement.getAttribute("data-desktop-host")
+        const prevMobileAttr = document.documentElement.getAttribute("data-mobile-os")
+
+        yield* Effect.gen(function* () {
+          // Part 1: Unsupported Electron device (e.g. Intel Mac / no NVIDIA GPU)
+          resetBareNativeBridgeForTests()
+          document.documentElement.setAttribute("data-desktop-host", "electron")
+          document.documentElement.removeAttribute("data-mobile-os")
+          win["__oaIdeBridge"] = {
+            platform: "electron",
+            invokeIde: async (method: string) => {
+              if (method === "localModelGetState") {
+                return {
+                  ok: true,
+                  snapshot: {
+                    hardware: {
+                      probed: true,
+                      supported: false,
+                      verdict: "LM_HW_NO_GPU",
+                      reason: "No supported GPU detected.",
+                      backend: "none",
+                      deviceName: "",
+                      unifiedMemory: false,
+                      systemRamGB: 16,
+                      gpuVramTotalGB: 0,
+                      appleFamily: 0,
+                      smMajor: 0,
+                      smMinor: 0,
+                      recommendedCtx: 8192,
+                      recommendedVariantId: "inkling-2-mini",
+                      freeDiskBytes: 0,
+                      binaryAvailable: false,
+                      probeError: "no NVIDIA GPU"
+                    },
+                    activeVariantId: "inkling-2-mini",
+                    selectedVariantId: "",
+                    contextTokens: 0,
+                    effectiveContextTokens: 8192,
+                    reasoningEffort: "medium",
+                    prewarm: true,
+                    variants: [
+                      {
+                        id: "inkling-2-mini",
+                        name: "Inkling 2 Mini (IQ4_NL)",
+                        shortLabel: "IQ4_NL",
+                        quantization: "IQ4_NL",
+                        fileName: "Inkling-2-Mini-IQ4_NL.gguf",
+                        expectedBytes: 17_627_940_768,
+                        minRamGB: 32,
+                        minVramGB: 8,
+                        isCustom: false,
+                        baseVariantId: null,
+                        requiresHFToken: false,
+                        overlayKind: null,
+                        state: "not_installed",
+                        installed: false,
+                        supportedOnHardware: false,
+                        hardwareReason: "No supported GPU detected.",
+                        downloadedBytes: 0,
+                        totalBytes: 17_627_940_768,
+                        verifyPct: 0,
+                        error: null
+                      }
+                    ],
+                    download: {
+                      active: false,
+                      variantId: null,
+                      phase: "idle",
+                      downloadedBytes: 0,
+                      totalBytes: 0,
+                      pct: 0,
+                      bytesPerSec: 0,
+                      etaSeconds: null,
+                      verifyPct: 0
+                    },
+                    verifyPct: 0,
+                    dspark: { enabled: true, installed: false, fileName: "mtp.safetensors", description: "" },
+                    server: {
+                      state: "idle",
+                      port: null,
+                      baseUrl: null,
+                      engine: null,
+                      ctx: null,
+                      modelId: null,
+                      modelFile: null,
+                      loraFile: "",
+                      error: null
+                    },
+                    logPath: "",
+                    modelsRootDir: "",
+                    hfTokenConfigured: false
+                  }
+                }
+              }
+              return { ok: true, platform: "electron", models: [], git: { isGitRepo: false, branch: "", totalAdditions: 0, totalDeletions: 0, files: [] } }
+            },
+            onIdeEvent: () => () => {}
+          }
+
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            signInTestAccount()
+            yield* TestHost.settle
+            yield* play.click(Locator.testId("bare-account-menu-trigger"))
+            yield* TestHost.settle
+            yield* play.click(Locator.testId("account-menu-item-settings"))
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.testId("bare-local-model-unsupported")).toExist()
+            yield* play
+              .expect(
+                Locator.text(
+                  "Requires Apple Silicon ≥ 12 GB RAM or NVIDIA GPU ≥ 8 GB VRAM. OpenAgents Cloud remains available."
+                )
+              )
+              .toExist()
+            yield* play
+              .expect(Locator.testId("bare-local-model-download-btn"))
+              .toHaveAttribute("aria-disabled", "true")
+          }).pipe(Effect.provide(testLayer))
+
+          // Part 2: Web, iOS, and Android hosts render ZERO Psionic download/local-model controls
+          for (const host of ["web", "ios", "android"] as const) {
+            resetBareNativeBridgeForTests()
+            document.documentElement.removeAttribute("data-desktop-host")
+            if (host === "ios" || host === "android") {
+              document.documentElement.setAttribute("data-mobile-os", host)
+            } else {
+              document.documentElement.removeAttribute("data-mobile-os")
+            }
+            const invokedMethods: Array<string> = []
+            win["__oaIdeBridge"] = {
+              platform: host,
+              invokeIde: async (method: string) => {
+                invokedMethods.push(method)
+                return {
+                  ok: true,
+                  platform: host,
+                  models: [
+                    { id: "google/gemini-4-neon", name: "Gemini 4 Neon", contextLimit: 1_000_000, outputLimit: 65_536 }
+                  ],
+                  git: { isGitRepo: false, branch: "", totalAdditions: 0, totalDeletions: 0, files: [] }
+                }
+              },
+              onIdeEvent: () => () => {}
+            }
+
+            yield* Effect.gen(function* () {
+              const play = yield* HtmlPlay.make(BareApp, {})
+              signInTestAccount()
+              yield* TestHost.settle
+              // Ensure sidebar is open on mobile narrow mode before clicking account menu
+              if (play.root.all(Locator.testId("bare-sidebar-open-btn")).length > 0) {
+                yield* play.click(Locator.testId("bare-sidebar-open-btn"))
+                yield* TestHost.settle
+              }
+              yield* play.click(Locator.testId("bare-account-menu-trigger"))
+              yield* TestHost.settle
+              yield* play.click(Locator.testId("account-menu-item-settings"))
+              yield* TestHost.settle
+
+              yield* play.expect(Locator.testId("bare-settings-view")).toExist()
+              yield* play.expect(Locator.testId("bare-settings-local-models")).toBeAbsent()
+              yield* play.expect(Locator.testId("bare-local-model-download-btn")).toBeAbsent()
+              yield* play.expect(Locator.testId("bare-local-model-variant-select")).toBeAbsent()
+              yield* play.expect(Locator.text("Local Models (Psionic)")).toBeAbsent()
+              assert.strictEqual(
+                invokedMethods.some((m) => m.startsWith("localModel")),
+                false,
+                `Host "${host}" must never invoke localModel* IPC methods`
+              )
+            }).pipe(Effect.provide(testLayer))
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              resetBareNativeBridgeForTests()
+              if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]
+              else win["__oaIdeBridge"] = prevIdeBridge
+              if (prevHostAttr === null) document.documentElement.removeAttribute("data-desktop-host")
+              else document.documentElement.setAttribute("data-desktop-host", prevHostAttr)
+              if (prevMobileAttr === null) document.documentElement.removeAttribute("data-mobile-os")
+              else document.documentElement.setAttribute("data-mobile-os", prevMobileAttr)
+            })
+          )
+        )
       })
   )
 })

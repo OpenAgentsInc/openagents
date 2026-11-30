@@ -1,14 +1,26 @@
-// Firm reason: 6 (Electron main desktop controller wiring WorkOS Auth, OpenCode v2 Effect SDK, SQLite store, multi-window, dock progress, and full IDE panels).
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from "electron"
+// Firm reason: 6 (Electron main desktop controller wiring WorkOS Auth, OpenCode v2 Effect SDK, Psionic local inference, SQLite store, multi-window, dock progress, and full IDE panels).
+import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell } from "electron"
+import fs from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
 import {
+  DEFAULT_PSIONIC_MODEL_ID,
   OPENAGENTS_NEON_MODELS,
   OpenAgentsEngine,
+  PSIONIC_PROVIDER_ID,
+  parseModelRef,
   type EngineImageAttachment
 } from "../../../../web/src/opencode/index.ts"
 import {
   OA_IPC,
   type DesktopIdeInvokeRequest,
-  type DesktopInitialState
+  type DesktopInitialState,
+  type DesktopModelOption,
+  type LocalModelDownloadSnapshot,
+  type LocalModelHardwareSnapshot,
+  type LocalModelReasoningEffort,
+  type LocalModelSnapshot,
+  type LocalModelVariantSnapshot
 } from "../shared/ipc.ts"
 import { BareAuthManager, type BareAuthSession } from "./auth.ts"
 import { detectInstalledExternalApps, openPathInExternalApp } from "./files/apps.ts"
@@ -42,6 +54,17 @@ import {
   revealInFileManager,
   showBackgroundNotification
 } from "./native.ts"
+import {
+  DSPARK_MTP_COMPANION,
+  INKLING_2_MINI_CUSTOM,
+  PsionicLocalModelManager,
+  evaluateHardwarePolicy,
+  getVariantById,
+  readLogTail,
+  selectDefaultVariant,
+  type PsionicDownloadProgress,
+  type PsionicHardwareProbeResult
+} from "./psionic/index.ts"
 import { resolveLoginShellEnv } from "./shell-env.ts"
 import {
   canonicalExistingDirectory,
@@ -49,6 +72,7 @@ import {
   savePersistedCwdState
 } from "./state.ts"
 import {
+  createDesktopSecretStorage,
   getSharedDesktopStore,
   type DesktopPanelTab,
   type DesktopPrefs
@@ -71,6 +95,8 @@ import {
   getEarlyWindow
 } from "./windows/early.ts"
 import { DesktopWindowRegistry } from "./windows/registry.ts"
+
+export const LOCAL_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${DEFAULT_PSIONIC_MODEL_ID}`
 
 const ALLOWED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"])
 
@@ -100,30 +126,1101 @@ function sanitizeImageAttachments(raw: unknown): ReadonlyArray<EngineImageAttach
   return out
 }
 
-const logger = getDesktopLogger()
-const store = getSharedDesktopStore()
-const windows = new DesktopWindowRegistry()
-let prefs: DesktopPrefs = store.getPrefs()
+export function isLocalModelSelection(modelId: string): boolean {
+  return parseModelRef(modelId).providerID === PSIONIC_PROVIDER_ID
+}
 
-const authManager = new BareAuthManager()
-let authVerified = false
-let authCheckInFlight = false
+export function shouldBypassCloudAuthForSubmit(selectedModel: string): boolean {
+  return isLocalModelSelection(selectedModel)
+}
 
-const persistedCwd = loadPersistedCwdState()
-let activeCwd = persistedCwd.cwd
-let recentCwds: ReadonlyArray<string> = persistedCwd.recentCwds
-let lastGitSnapshot: GitReviewSnapshot | null = null
-const replyPreviewByConv = new Map<string, string>()
-const pendingApprovalIds = new Set<string>()
+export function buildDesktopModelsList(
+  localSnapshot: LocalModelSnapshot | null
+): ReadonlyArray<DesktopModelOption> {
+  const cloud: Array<DesktopModelOption> = OPENAGENTS_NEON_MODELS.map((m) => ({
+    id: m.id,
+    name: m.name,
+    contextLimit: m.contextLimit,
+    outputLimit: m.outputLimit
+  }))
+  const activeCtx = Math.max(4096, localSnapshot?.effectiveContextTokens ?? 32768)
+  const activeVariant = localSnapshot
+    ? localSnapshot.variants.find((v) => v.id === localSnapshot.activeVariantId) ?? null
+    : null
+  const ready = Boolean(
+    localSnapshot &&
+      localSnapshot.hardware.supported &&
+      activeVariant &&
+      activeVariant.installed &&
+      activeVariant.supportedOnHardware
+  )
+  cloud.push({
+    id: LOCAL_MODEL_OPTION_ID,
+    name: "Inkling 2 Mini (Local · $0)",
+    contextLimit: activeCtx,
+    outputLimit: Math.min(8192, Math.floor(activeCtx / 4)),
+    local: true,
+    ready
+  })
+  return cloud
+}
+
+export interface LocalModelControllerDeps {
+  readonly psionic: PsionicLocalModelManager
+  readonly getPrefs: () => DesktopPrefs
+  readonly savePrefs: (patch: Partial<DesktopPrefs>) => DesktopPrefs
+  readonly isTurnActive: () => boolean
+  readonly broadcastLocalModel: (snapshot: LocalModelSnapshot) => void
+  readonly broadcastPrefs?: ((prefs: DesktopPrefs) => void) | undefined
+  readonly pickGgufFile: () => Promise<string | null>
+  readonly revealDir: (dirPath: string) => boolean
+  readonly openLog: (logPath: string) => Promise<boolean>
+  readonly throttleMs?: number | undefined
+  readonly logInfo?: ((message: string) => void) | undefined
+  readonly logWarn?: ((message: string) => void) | undefined
+}
+
+export interface LocalModelController {
+  readonly resolveActiveVariantId: () => string
+  readonly getEffectiveContextTokens: () => number
+  readonly getModelDisplayName: () => string
+  readonly ensureServerBaseUrl: () => Promise<string>
+  readonly restartServerBaseUrl: () => Promise<string>
+  readonly ensureProbed: () => Promise<PsionicHardwareProbeResult | null>
+  readonly buildSnapshot: () => LocalModelSnapshot
+  readonly getSnapshotAsync: () => Promise<LocalModelSnapshot>
+  readonly broadcastNow: () => void
+  readonly probeAndPrewarmIfConfigured: () => Promise<void>
+  readonly prewarmIfConfigured: () => void
+  readonly handlePrefsChanged: (prev: DesktopPrefs, next: DesktopPrefs) => void
+  readonly handleInvoke: (
+    method: string,
+    params: Record<string, unknown>
+  ) => Promise<Record<string, unknown> | null>
+  readonly getDiagnostics: () => Promise<Record<string, unknown>>
+  readonly dispose: () => Promise<void>
+}
+
+export function createLocalModelController(deps: LocalModelControllerDeps): LocalModelController {
+  const { psionic } = deps
+  const throttleMs = deps.throttleMs ?? 250
+
+  let lastProbe: PsionicHardwareProbeResult | null = null
+  let probeInFlight: Promise<PsionicHardwareProbeResult | null> | null = null
+  let lastProgress: PsionicDownloadProgress | null = null
+  let hfTokenConfigured = false
+  let lastBroadcastAt = 0
+  let throttleTimer: ReturnType<typeof setTimeout> | null = null
+  let disposed = false
+
+  const resolveActiveVariantId = (): string => {
+    const configured = deps.getPrefs().localModelVariantId.trim()
+    if (configured.length > 0 && getVariantById(configured, psionic.getCatalog())) {
+      return configured
+    }
+    if (lastProbe && getVariantById(lastProbe.recommendedVariant.id, psionic.getCatalog())) {
+      return lastProbe.recommendedVariant.id
+    }
+    return psionic.getActiveVariantId()
+  }
+
+  const getEffectiveContextTokens = (): number => {
+    const activeId = resolveActiveVariantId()
+    const override = deps.getPrefs().localModelContextTokens
+    if (Number.isFinite(override) && override > 0) {
+      return Math.max(4096, Math.min(65536, Math.round(override)))
+    }
+    const hw = lastProbe?.report ?? psionic.getLastHardwareReport()
+    if (hw) {
+      const variant = getVariantById(activeId, psionic.getCatalog())
+      return evaluateHardwarePolicy(hw, variant).recommendedCtx
+    }
+    return 32768
+  }
+
+  const getModelDisplayName = (): string => {
+    const activeId = resolveActiveVariantId()
+    const variant = getVariantById(activeId, psionic.getCatalog())
+    if (!variant) return "Inkling 2 Mini (Local)"
+    return `Inkling 2 Mini (Local · ${variant.quantization})`
+  }
+
+  const buildHardwareSnapshot = (): LocalModelHardwareSnapshot => {
+    const report = lastProbe?.report ?? psionic.getLastHardwareReport()
+    if (!report) {
+      return {
+        probed: false,
+        supported: false,
+        verdict: "LM_HW_NO_GPU",
+        reason: "Checking local GPU and memory capabilities…",
+        backend: "none",
+        deviceName: "",
+        unifiedMemory: false,
+        systemRamGB: 0,
+        gpuVramTotalGB: 0,
+        appleFamily: 0,
+        smMajor: 0,
+        smMinor: 0,
+        recommendedCtx: 32768,
+        recommendedVariantId: psionic.getActiveVariantId(),
+        freeDiskBytes: 0,
+        binaryAvailable: false,
+        probeError: null
+      }
+    }
+    const policy = evaluateHardwarePolicy(report)
+    const recommended =
+      lastProbe?.recommendedVariant ??
+      selectDefaultVariant({
+        platform: report.platform,
+        ramGB: report.systemRamGB,
+        cudaVramGB: report.gpuVramTotalGB
+      })
+    return {
+      probed: true,
+      supported: policy.supported,
+      verdict: policy.verdict,
+      reason: policy.reason,
+      backend: report.backend,
+      deviceName: report.deviceName,
+      unifiedMemory: report.unifiedMemory,
+      systemRamGB: report.systemRamGB,
+      gpuVramTotalGB: report.gpuVramTotalGB,
+      appleFamily: report.appleFamily,
+      smMajor: report.smMajor,
+      smMinor: report.smMinor,
+      recommendedCtx: policy.recommendedCtx,
+      recommendedVariantId: recommended.id,
+      freeDiskBytes: report.freeDiskBytes,
+      binaryAvailable: report.binaryPath !== null,
+      probeError: report.probeError
+    }
+  }
+
+  const buildSnapshot = (): LocalModelSnapshot => {
+    const currentPrefs = deps.getPrefs()
+    const activeVariantId = resolveActiveVariantId()
+    const hardware = buildHardwareSnapshot()
+    const hwReport = lastProbe?.report ?? psionic.getLastHardwareReport()
+
+    const variants: Array<LocalModelVariantSnapshot> = psionic.getCatalog().map((variant) => {
+      const status = psionic.getStatus(variant.id)
+      const variantPolicy = hwReport ? evaluateHardwarePolicy(hwReport, variant) : null
+      return {
+        id: variant.id,
+        name: variant.name,
+        shortLabel: variant.shortLabel,
+        quantization: variant.quantization,
+        fileName: variant.fileName,
+        expectedBytes: variant.expectedBytes,
+        minRamGB: variant.minRamGB,
+        minVramGB: variant.minVramGB,
+        isCustom: variant.isCustom,
+        baseVariantId: variant.baseVariantId,
+        requiresHFToken: variant.requiresHFToken,
+        overlayKind: variant.overlayKind,
+        state: status.state,
+        installed: status.installed,
+        supportedOnHardware: variantPolicy ? variantPolicy.supported : false,
+        hardwareReason: variantPolicy ? variantPolicy.reason : hardware.reason,
+        downloadedBytes: status.downloadedBytes,
+        totalBytes: status.totalBytes,
+        verifyPct: status.verifyPct,
+        error: status.error
+      }
+    })
+
+    const activeDownloading = variants.find(
+      (v) => v.state === "downloading" || v.state === "verifying"
+    )
+    const activePaused = variants.find((v) => v.state === "paused")
+    const activeVariantSnap = variants.find((v) => v.id === activeVariantId) ?? variants[0] ?? null
+
+    let download: LocalModelDownloadSnapshot
+    if (activeDownloading) {
+      const prog =
+        lastProgress && lastProgress.variantId === activeDownloading.id ? lastProgress : null
+      const downloadedBytes = prog ? prog.downloadedBytes : activeDownloading.downloadedBytes
+      const totalBytes = prog ? prog.totalBytes : activeDownloading.totalBytes
+      const pct =
+        activeDownloading.state === "verifying"
+          ? prog?.verifyPct ?? activeDownloading.verifyPct
+          : totalBytes > 0
+            ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100))
+            : 0
+      download = {
+        active: true,
+        variantId: activeDownloading.id,
+        phase: activeDownloading.state === "verifying" ? "verifying" : "downloading",
+        downloadedBytes,
+        totalBytes,
+        pct,
+        bytesPerSec: prog?.bytesPerSec ?? 0,
+        etaSeconds: prog?.etaSeconds ?? null,
+        verifyPct: prog?.verifyPct ?? activeDownloading.verifyPct
+      }
+    } else if (activePaused) {
+      const pct =
+        activePaused.totalBytes > 0
+          ? Math.min(100, Math.round((activePaused.downloadedBytes / activePaused.totalBytes) * 100))
+          : 0
+      download = {
+        active: false,
+        variantId: activePaused.id,
+        phase: "paused",
+        downloadedBytes: activePaused.downloadedBytes,
+        totalBytes: activePaused.totalBytes,
+        pct,
+        bytesPerSec: 0,
+        etaSeconds: null,
+        verifyPct: activePaused.verifyPct
+      }
+    } else {
+      download = {
+        active: false,
+        variantId: null,
+        phase: "idle",
+        downloadedBytes: 0,
+        totalBytes: 0,
+        pct: 0,
+        bytesPerSec: 0,
+        etaSeconds: null,
+        verifyPct: activeVariantSnap?.verifyPct ?? 0
+      }
+    }
+
+    const sup = psionic.getSupervisorSnapshot()
+    return {
+      hardware,
+      activeVariantId,
+      selectedVariantId: currentPrefs.localModelVariantId,
+      contextTokens: currentPrefs.localModelContextTokens,
+      effectiveContextTokens: getEffectiveContextTokens(),
+      reasoningEffort: currentPrefs.localModelReasoningEffort,
+      prewarm: currentPrefs.localModelPrewarm,
+      variants,
+      download,
+      verifyPct: download.verifyPct,
+      dspark: {
+        enabled: currentPrefs.localModelDsparkEnabled,
+        installed: psionic.store.hasCompanionFile(DSPARK_MTP_COMPANION),
+        fileName: DSPARK_MTP_COMPANION.fileName,
+        description: DSPARK_MTP_COMPANION.description
+      },
+      server: {
+        state: sup.state,
+        port: sup.port,
+        baseUrl: sup.baseUrl,
+        engine: sup.engine,
+        ctx: sup.ctx,
+        modelId: sup.modelId,
+        modelFile: sup.modelFile,
+        loraFile: sup.loraFile,
+        error: sup.error
+      },
+      logPath: psionic.supervisor.logFilePath,
+      modelsRootDir: psionic.store.rootDir,
+      hfTokenConfigured
+    }
+  }
+
+  const broadcastNow = (): void => {
+    if (disposed) return
+    if (throttleTimer !== null) {
+      clearTimeout(throttleTimer)
+      throttleTimer = null
+    }
+    lastBroadcastAt = Date.now()
+    deps.broadcastLocalModel(buildSnapshot())
+  }
+
+  const broadcastThrottled = (): void => {
+    if (disposed) return
+    const elapsed = Date.now() - lastBroadcastAt
+    if (elapsed >= throttleMs) {
+      broadcastNow()
+      return
+    }
+    if (throttleTimer === null) {
+      throttleTimer = setTimeout(() => {
+        throttleTimer = null
+        if (!disposed) {
+          lastBroadcastAt = Date.now()
+          deps.broadcastLocalModel(buildSnapshot())
+        }
+      }, Math.max(10, throttleMs - elapsed))
+    }
+  }
+
+  const onProgress = (progress: PsionicDownloadProgress): void => {
+    lastProgress = progress
+    broadcastThrottled()
+  }
+
+  const onStatusChange = (): void => {
+    if (!psionic.store.isBusy()) {
+      lastProgress = null
+    }
+    broadcastNow()
+  }
+
+  const onSupervisorState = (): void => {
+    broadcastNow()
+  }
+
+  psionic.on("download-progress", onProgress)
+  psionic.on("status-change", onStatusChange)
+  psionic.on("supervisor-state", onSupervisorState)
+
+  const ensureProbed = async (): Promise<PsionicHardwareProbeResult | null> => {
+    if (lastProbe) return lastProbe
+    if (probeInFlight) return probeInFlight
+    probeInFlight = (async () => {
+      try {
+        const result = await psionic.probeHardware()
+        lastProbe = result
+        hfTokenConfigured = await psionic.hasHFToken().catch(() => false)
+        const configured = deps.getPrefs().localModelVariantId.trim()
+        if (!configured) {
+          try {
+            psionic.setActiveVariantId(result.recommendedVariant.id)
+          } catch {
+            // ignore if catalog overridden in tests
+          }
+        } else if (getVariantById(configured, psionic.getCatalog())) {
+          psionic.setActiveVariantId(configured)
+        }
+        broadcastNow()
+        return result
+      } catch (err) {
+        deps.logWarn?.(
+          `Hardware probe failed: ${err instanceof Error ? err.message : String(err)}`
+        )
+        return null
+      } finally {
+        probeInFlight = null
+      }
+    })()
+    return probeInFlight
+  }
+
+  const getSnapshotAsync = async (): Promise<LocalModelSnapshot> => {
+    await ensureProbed()
+    hfTokenConfigured = await psionic.hasHFToken().catch(() => false)
+    return buildSnapshot()
+  }
+
+  const prewarmIfConfigured = (): void => {
+    const current = deps.getPrefs()
+    if (!isLocalModelSelection(current.selectedModel) || !current.localModelPrewarm) {
+      return
+    }
+    const activeId = resolveActiveVariantId()
+    if (!psionic.store.isInstalled(activeId)) {
+      return
+    }
+    const hw = lastProbe?.report ?? psionic.getLastHardwareReport()
+    const variant = getVariantById(activeId, psionic.getCatalog())
+    if (hw && variant && !evaluateHardwarePolicy(hw, variant).supported) {
+      return
+    }
+    deps.logInfo?.(`Prewarming Psionic local server for ${activeId}`)
+    void psionic.prewarm(activeId)
+  }
+
+  const probeAndPrewarmIfConfigured = async (): Promise<void> => {
+    await ensureProbed()
+    prewarmIfConfigured()
+  }
+
+  const ensureServerBaseUrl = async (): Promise<string> => {
+    await ensureProbed()
+    const activeId = resolveActiveVariantId()
+    const snap = await psionic.ensureServerReady(activeId)
+    if (!snap.baseUrl) {
+      throw new Error(snap.error ?? "Psionic local server failed to start.")
+    }
+    return `${snap.baseUrl}/v1`
+  }
+
+  const restartServerBaseUrl = async (): Promise<string> => {
+    await ensureProbed()
+    const activeId = resolveActiveVariantId()
+    const snap = await psionic.restartForVariant(activeId)
+    if (!snap.baseUrl) {
+      throw new Error(snap.error ?? "Psionic local server failed to restart.")
+    }
+    return `${snap.baseUrl}/v1`
+  }
+
+  const handlePrefsChanged = (prev: DesktopPrefs, next: DesktopPrefs): void => {
+    const localPrefsChanged =
+      prev.localModelVariantId !== next.localModelVariantId ||
+      prev.localModelContextTokens !== next.localModelContextTokens ||
+      prev.localModelReasoningEffort !== next.localModelReasoningEffort ||
+      prev.localModelPrewarm !== next.localModelPrewarm ||
+      prev.localModelDsparkEnabled !== next.localModelDsparkEnabled
+
+    if (prev.localModelVariantId !== next.localModelVariantId) {
+      const resolved = resolveActiveVariantId()
+      if (getVariantById(resolved, psionic.getCatalog())) {
+        psionic.setActiveVariantId(resolved)
+      }
+    }
+
+    if (prev.localModelContextTokens !== next.localModelContextTokens) {
+      const sup = psionic.getSupervisorSnapshot()
+      if (sup.state === "ready" || sup.state === "starting") {
+        const activeId = resolveActiveVariantId()
+        if (psionic.store.isInstalled(activeId)) {
+          void psionic.restartForVariant(activeId).catch((err: unknown) => {
+            deps.logWarn?.(
+              `Restart after context change failed: ${err instanceof Error ? err.message : String(err)}`
+            )
+          })
+        }
+      }
+    }
+
+    const switchedToLocal =
+      !isLocalModelSelection(prev.selectedModel) && isLocalModelSelection(next.selectedModel)
+    const enabledPrewarmOnLocal =
+      isLocalModelSelection(next.selectedModel) && !prev.localModelPrewarm && next.localModelPrewarm
+
+    if (switchedToLocal || enabledPrewarmOnLocal) {
+      prewarmIfConfigured()
+    }
+
+    if (localPrefsChanged) {
+      broadcastNow()
+    }
+  }
+
+  const handleInvoke = async (
+    method: string,
+    params: Record<string, unknown>
+  ): Promise<Record<string, unknown> | null> => {
+    switch (method) {
+      case "localModelGetState": {
+        const snapshot = await getSnapshotAsync()
+        return { ok: true, snapshot, ...snapshot }
+      }
+
+      case "localModelSelectVariant": {
+        await ensureProbed()
+        const rawVariantId = typeof params["variantId"] === "string" ? params["variantId"].trim() : ""
+        let targetId: string
+        if (rawVariantId.length === 0) {
+          targetId = lastProbe?.recommendedVariant.id ?? psionic.getActiveVariantId()
+        } else {
+          const found = getVariantById(rawVariantId, psionic.getCatalog())
+          if (!found) {
+            return {
+              ok: false,
+              error: `Unknown local model variant: ${rawVariantId}`,
+              snapshot: buildSnapshot()
+            }
+          }
+          targetId = found.id
+        }
+
+        const prevActive = resolveActiveVariantId()
+        psionic.setActiveVariantId(targetId)
+        const nextPrefs = deps.savePrefs({ localModelVariantId: rawVariantId })
+        deps.broadcastPrefs?.(nextPrefs)
+
+        const sup = psionic.getSupervisorSnapshot()
+        if (prevActive !== targetId && (sup.state === "ready" || sup.state === "starting")) {
+          if (psionic.store.isInstalled(targetId)) {
+            await psionic.restartForVariant(targetId).catch((err: unknown) => {
+              deps.logWarn?.(
+                `Failed to restart local server for ${targetId}: ${err instanceof Error ? err.message : String(err)}`
+              )
+            })
+          } else {
+            await psionic.stopServer().catch(() => undefined)
+          }
+        }
+
+        const snapshot = buildSnapshot()
+        broadcastNow()
+        return { ok: true, snapshot, prefs: nextPrefs }
+      }
+
+      case "localModelStartDownload": {
+        await ensureProbed()
+        if (typeof params["includeDspark"] === "boolean") {
+          const nextPrefs = deps.savePrefs({ localModelDsparkEnabled: params["includeDspark"] })
+          deps.broadcastPrefs?.(nextPrefs)
+        }
+        const requestedId =
+          typeof params["variantId"] === "string" && params["variantId"].trim().length > 0
+            ? params["variantId"].trim()
+            : resolveActiveVariantId()
+        const variant = getVariantById(requestedId, psionic.getCatalog())
+        if (!variant) {
+          return {
+            ok: false,
+            error: `Unknown local model variant: ${requestedId}`,
+            snapshot: buildSnapshot()
+          }
+        }
+        if (variant.isCustom || !variant.downloadURL) {
+          return {
+            ok: false,
+            error: "Custom GGUF variants must be imported from a local file.",
+            snapshot: buildSnapshot()
+          }
+        }
+        if (psionic.store.isBusy()) {
+          return {
+            ok: false,
+            error: "A local model download or verification is already in progress.",
+            snapshot: buildSnapshot()
+          }
+        }
+        const hw = lastProbe?.report ?? psionic.getLastHardwareReport()
+        if (hw) {
+          const policy = evaluateHardwarePolicy(hw, variant)
+          if (!policy.supported) {
+            return { ok: false, error: policy.reason, snapshot: buildSnapshot() }
+          }
+        }
+        if (variant.requiresHFToken) {
+          const hasToken = await psionic.hasHFToken()
+          hfTokenConfigured = hasToken
+          if (!hasToken) {
+            return {
+              ok: false,
+              error: `${variant.name} requires a Hugging Face token. Save a token in Advanced settings first.`,
+              snapshot: buildSnapshot()
+            }
+          }
+        }
+
+        psionic.setActiveVariantId(variant.id)
+        if (deps.getPrefs().localModelVariantId !== variant.id) {
+          const nextPrefs = deps.savePrefs({ localModelVariantId: variant.id })
+          deps.broadcastPrefs?.(nextPrefs)
+        }
+
+        void psionic
+          .download(variant.id)
+          .then(() => {
+            deps.logInfo?.(`Downloaded and verified local model ${variant.id}`)
+            broadcastNow()
+            prewarmIfConfigured()
+          })
+          .catch((err: unknown) => {
+            const msg = err instanceof Error ? err.message : String(err)
+            if (!/paused|canceled/i.test(msg)) {
+              deps.logWarn?.(`Download failed for ${variant.id}: ${msg}`)
+            }
+            broadcastNow()
+          })
+
+        const snapshot = buildSnapshot()
+        broadcastNow()
+        return { ok: true, started: true, variantId: variant.id, snapshot }
+      }
+
+      case "localModelPauseDownload": {
+        psionic.pauseDownload()
+        const snapshot = buildSnapshot()
+        broadcastNow()
+        return { ok: true, snapshot }
+      }
+
+      case "localModelCancelDownload": {
+        await psionic.cancelDownload()
+        lastProgress = null
+        const snapshot = buildSnapshot()
+        broadcastNow()
+        return { ok: true, snapshot }
+      }
+
+      case "localModelVerify": {
+        await ensureProbed()
+        const requestedId =
+          typeof params["variantId"] === "string" && params["variantId"].trim().length > 0
+            ? params["variantId"].trim()
+            : resolveActiveVariantId()
+        try {
+          const manifest = await psionic.verify(requestedId)
+          const snapshot = buildSnapshot()
+          broadcastNow()
+          return { ok: true, manifest, snapshot }
+        } catch (err) {
+          const snapshot = buildSnapshot()
+          broadcastNow()
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+            snapshot
+          }
+        }
+      }
+
+      case "localModelImportGguf": {
+        await ensureProbed()
+        const filePath = await deps.pickGgufFile()
+        if (!filePath) {
+          return { ok: false, canceled: true, snapshot: buildSnapshot() }
+        }
+        try {
+          const manifest = await psionic.importCustomModel(filePath)
+          psionic.setActiveVariantId(INKLING_2_MINI_CUSTOM.id)
+          const nextPrefs = deps.savePrefs({ localModelVariantId: INKLING_2_MINI_CUSTOM.id })
+          deps.broadcastPrefs?.(nextPrefs)
+          const snapshot = buildSnapshot()
+          broadcastNow()
+          return { ok: true, manifest, snapshot, prefs: nextPrefs }
+        } catch (err) {
+          const snapshot = buildSnapshot()
+          broadcastNow()
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+            snapshot
+          }
+        }
+      }
+
+      case "localModelDelete": {
+        const requestedId =
+          typeof params["variantId"] === "string" && params["variantId"].trim().length > 0
+            ? params["variantId"].trim()
+            : resolveActiveVariantId()
+        try {
+          await psionic.deleteVariant(requestedId, {
+            isTurnActive: deps.isTurnActive
+          })
+          const snapshot = buildSnapshot()
+          broadcastNow()
+          return { ok: true, snapshot }
+        } catch (err) {
+          const snapshot = buildSnapshot()
+          broadcastNow()
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+            snapshot
+          }
+        }
+      }
+
+      case "localModelSetHfToken": {
+        const token = typeof params["token"] === "string" ? params["token"] : ""
+        try {
+          await psionic.setHFToken(token)
+          hfTokenConfigured = await psionic.hasHFToken()
+          const snapshot = buildSnapshot()
+          broadcastNow()
+          return { ok: true, snapshot }
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+            snapshot: buildSnapshot()
+          }
+        }
+      }
+
+      case "localModelClearHfToken": {
+        await psionic.clearHFToken()
+        hfTokenConfigured = await psionic.hasHFToken().catch(() => false)
+        const snapshot = buildSnapshot()
+        broadcastNow()
+        return { ok: true, snapshot }
+      }
+
+      case "localModelServerStart": {
+        await ensureProbed()
+        const activeId = resolveActiveVariantId()
+        try {
+          await psionic.ensureServerReady(activeId)
+          const snapshot = buildSnapshot()
+          broadcastNow()
+          return { ok: true, snapshot }
+        } catch (err) {
+          const snapshot = buildSnapshot()
+          broadcastNow()
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+            snapshot
+          }
+        }
+      }
+
+      case "localModelServerStop": {
+        await psionic.stopServer()
+        const snapshot = buildSnapshot()
+        broadcastNow()
+        return { ok: true, snapshot }
+      }
+
+      case "localModelServerRestart": {
+        await ensureProbed()
+        const activeId = resolveActiveVariantId()
+        try {
+          await psionic.restartForVariant(activeId)
+          const snapshot = buildSnapshot()
+          broadcastNow()
+          return { ok: true, snapshot }
+        } catch (err) {
+          const snapshot = buildSnapshot()
+          broadcastNow()
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+            snapshot
+          }
+        }
+      }
+
+      case "localModelRevealDir": {
+        const dir = psionic.store.rootDir
+        try {
+          fs.mkdirSync(dir, { recursive: true })
+        } catch {
+          // ignore mkdir errors
+        }
+        const ok = deps.revealDir(dir)
+        return { ok, path: dir }
+      }
+
+      case "localModelOpenLog": {
+        const logPath = psionic.supervisor.logFilePath
+        const ok = await deps.openLog(logPath)
+        return {
+          ok,
+          path: logPath,
+          ...(ok ? {} : { error: "Psionic server log file has not been created yet." })
+        }
+      }
+
+      default:
+        return null
+    }
+  }
+
+  const getDiagnostics = async (): Promise<Record<string, unknown>> => {
+    const snapshot = await getSnapshotAsync()
+    const logTail = await readLogTail(psionic.supervisor.logFilePath, 40)
+    return {
+      snapshot,
+      logPath: psionic.supervisor.logFilePath,
+      logTail
+    }
+  }
+
+  const dispose = async (): Promise<void> => {
+    disposed = true
+    if (throttleTimer !== null) {
+      clearTimeout(throttleTimer)
+      throttleTimer = null
+    }
+    psionic.off("download-progress", onProgress)
+    psionic.off("status-change", onStatusChange)
+    psionic.off("supervisor-state", onSupervisorState)
+    await psionic.dispose()
+  }
+
+  return {
+    resolveActiveVariantId,
+    getEffectiveContextTokens,
+    getModelDisplayName,
+    ensureServerBaseUrl,
+    restartServerBaseUrl,
+    ensureProbed,
+    buildSnapshot,
+    getSnapshotAsync,
+    broadcastNow,
+    probeAndPrewarmIfConfigured,
+    prewarmIfConfigured,
+    handlePrefsChanged,
+    handleInvoke,
+    getDiagnostics,
+    dispose
+  }
+}
+
+function resolveDevRepoRoot(): string {
+  try {
+    const here = path.dirname(fileURLToPath(import.meta.url))
+    let cur = here
+    for (let i = 0; i < 6; i += 1) {
+      if (fs.existsSync(path.join(cur, "psionic"))) {
+        return cur
+      }
+      const parent = path.dirname(cur)
+      if (parent === cur) break
+      cur = parent
+    }
+  } catch {
+    // fall back to cwd
+  }
+  return process.cwd()
+}
+
+interface DesktopRuntime {
+  readonly logger: ReturnType<typeof getDesktopLogger>
+  readonly store: ReturnType<typeof getSharedDesktopStore>
+  readonly windows: DesktopWindowRegistry
+  readonly authManager: BareAuthManager
+  readonly terminalManager: DesktopTerminalManager
+  readonly psionic: PsionicLocalModelManager
+  readonly localModels: LocalModelController
+  readonly engine: OpenAgentsEngine
+  prefs: DesktopPrefs
+  authVerified: boolean
+  authCheckInFlight: boolean
+  activeCwd: string
+  recentCwds: ReadonlyArray<string>
+  lastGitSnapshot: GitReviewSnapshot | null
+  readonly replyPreviewByConv: Map<string, string>
+  readonly pendingApprovalIds: Set<string>
+}
+
+let runtime: DesktopRuntime | null = null
+
+function ensureRuntime(): DesktopRuntime {
+  if (runtime) return runtime
+
+  const logger = getDesktopLogger()
+  const store = getSharedDesktopStore()
+  const windows = new DesktopWindowRegistry()
+  const initialPrefs = store.getPrefs()
+  const authManager = new BareAuthManager()
+  const persistedCwd = loadPersistedCwdState()
+  const repoRoot = resolveDevRepoRoot()
+
+  const primaryWindow = (): BrowserWindow | null => windows.getPrimary() ?? getEarlyWindow()
+
+  const sendToAllRenderers = (channel: string, payload?: unknown): void => {
+    const all = windows.all()
+    if (all.length > 0) {
+      windows.broadcast(channel, payload)
+      return
+    }
+    const fallback = getEarlyWindow()
+    if (fallback && !fallback.isDestroyed()) {
+      fallback.webContents.send(channel, payload)
+    }
+  }
+
+  const pushEventToWeb = (event: Record<string, unknown>): void => {
+    sendToAllRenderers(OA_IPC.EVENT, event)
+  }
+
+  const pushIdeEventToWeb = (event: Record<string, unknown>): void => {
+    sendToAllRenderers(OA_IPC.IDE_EVENT, event)
+  }
+
+  const hfSecretStorage = createDesktopSecretStorage(store, "psionic.hf_token", safeStorage)
+
+  let rt!: DesktopRuntime
+
+  const psionic = new PsionicLocalModelManager({
+    ...(initialPrefs.localModelVariantId ? { defaultVariantId: initialPrefs.localModelVariantId } : {}),
+    store: {
+      secretStorage: hfSecretStorage
+    },
+    hardware: {
+      resourcesPath: process.resourcesPath,
+      isPackaged: app.isPackaged,
+      repoRoot
+    },
+    supervisor: {
+      resourcesPath: process.resourcesPath,
+      isPackaged: app.isPackaged,
+      repoRoot
+    },
+    getContextOverride: () => rt.prefs.localModelContextTokens
+  })
+
+  const localModels = createLocalModelController({
+    psionic,
+    getPrefs: () => rt.prefs,
+    savePrefs: (patch) => {
+      rt.prefs = store.savePrefs(patch)
+      return rt.prefs
+    },
+    isTurnActive: () => rt.engine.isTurnActive(),
+    broadcastLocalModel: (snapshot) => {
+      pushIdeEventToWeb({ kind: "local_model", snapshot })
+    },
+    broadcastPrefs: (nextPrefs) => {
+      pushIdeEventToWeb({ kind: "prefs", prefs: nextPrefs })
+    },
+    pickGgufFile: async () => {
+      const win = primaryWindow()
+      const opts: Electron.OpenDialogOptions = {
+        title: "Import Inkling 2 Mini GGUF Checkpoint",
+        filters: [{ name: "GGUF Models", extensions: ["gguf"] }],
+        properties: ["openFile"]
+      }
+      const res = win
+        ? await dialog.showOpenDialog(win, opts)
+        : await dialog.showOpenDialog(opts)
+      if (res.canceled || !res.filePaths[0]) return null
+      return res.filePaths[0]
+    },
+    revealDir: (dirPath) => revealInFileManager(dirPath),
+    openLog: async (logPath) => {
+      if (!fs.existsSync(logPath)) return false
+      const errMsg = await shell.openPath(logPath)
+      return errMsg.length === 0
+    },
+    logInfo: (msg) => logger.info("psionic", msg),
+    logWarn: (msg) => logger.warn("psionic", msg)
+  })
+
+  const terminalManager = new DesktopTerminalManager(persistedCwd.cwd, {
+    onData: (chunk, tabId) => {
+      pushIdeEventToWeb({ kind: "term_data", tabId, chunk })
+    },
+    onStatus: (status) => {
+      pushIdeEventToWeb({ kind: "term_status", status })
+    }
+  })
+
+  const refreshGitStatusAndPush = async (): Promise<GitReviewSnapshot> => {
+    const snapshot = await getGitReviewSnapshot(rt.activeCwd)
+    rt.lastGitSnapshot = snapshot
+    pushIdeEventToWeb({ kind: "git", snapshot })
+    return snapshot
+  }
+
+  const engine = new OpenAgentsEngine({
+    cwd: persistedCwd.cwd,
+    apiOrigin: authManager.apiOrigin,
+    requireAuth: true,
+    initialAuthHeader: null,
+    psionic: {
+      ensureServerBaseUrl: () => localModels.ensureServerBaseUrl(),
+      restartServer: () => localModels.restartServerBaseUrl(),
+      getContextLimit: () => localModels.getEffectiveContextTokens(),
+      getReasoningEffort: () => rt.prefs.localModelReasoningEffort,
+      getModelDisplayName: () => localModels.getModelDisplayName()
+    },
+    onEvent: (event) => {
+      if (event.kind === "ready") {
+        logger.info("engine", "OpenCode v2 Effect SDK engine ready")
+        return
+      }
+      if (event.kind === "turn_started") {
+        rt.replyPreviewByConv.delete(event.conversationId || "__default__")
+        setDesktopStreamingProgress(windows.all(), true)
+        pushEventToWeb(event as unknown as Record<string, unknown>)
+        return
+      }
+      if (event.kind === "session_wakeups_sync") {
+        if (event.notify === true && event.wakeups.length > 0) {
+          const latest = event.wakeups[event.wakeups.length - 1]
+          const preview = (latest?.text || latest?.errorText || "Subagent update ready.").slice(0, 240)
+          showBackgroundNotification(
+            primaryWindow(),
+            rt.prefs.notificationsEnabled,
+            "OpenAgents finished",
+            preview
+          )
+        }
+        pushEventToWeb(event as unknown as Record<string, unknown>)
+        return
+      }
+      if (event.kind === "reply") {
+        const previewKey = event.conversationId || "__default__"
+        rt.replyPreviewByConv.set(
+          previewKey,
+          ((rt.replyPreviewByConv.get(previewKey) ?? "") + event.text).slice(0, 240)
+        )
+      }
+      if (event.kind === "permission_asked") {
+        rt.pendingApprovalIds.add(event.id)
+        setDesktopBadgeCount(rt.pendingApprovalIds.size)
+        requestWindowAttention(primaryWindow())
+        pushIdeEventToWeb({ kind: "permission_asked", request: event })
+        showBackgroundNotification(
+          primaryWindow(),
+          rt.prefs.notificationsEnabled,
+          "OpenAgents needs approval",
+          event.message || `${event.action}: ${event.resources.join(", ")}`
+        )
+        logger.info("permission", `Asked ${event.action} (${event.id})`)
+        return
+      }
+      if (event.kind === "permission_replied") {
+        rt.pendingApprovalIds.delete(event.id)
+        setDesktopBadgeCount(rt.pendingApprovalIds.size)
+        pushIdeEventToWeb({ kind: "permission_replied", id: event.id, reply: event.reply })
+        logger.info("permission", `Replied ${event.reply} (${event.id})`)
+        return
+      }
+      if (event.kind === "usage") {
+        pushIdeEventToWeb({ kind: "usage", usage: event })
+        return
+      }
+      if (event.kind === "ended") {
+        const previewKey = event.conversationId || "__default__"
+        const finishedPreview = rt.replyPreviewByConv.get(previewKey) ?? ""
+        rt.replyPreviewByConv.delete(previewKey)
+        if (!engine.isTurnActive()) {
+          setDesktopStreamingProgress(windows.all(), false)
+          rt.pendingApprovalIds.clear()
+          setDesktopBadgeCount(0)
+        }
+        if (event.ending === "finished") {
+          showBackgroundNotification(
+            primaryWindow(),
+            rt.prefs.notificationsEnabled,
+            "OpenAgents finished",
+            finishedPreview.trim() || "Turn completed."
+          )
+        }
+        logger.info("engine", `Turn ended (${event.ending})`)
+        void refreshGitStatusAndPush().catch(() => undefined)
+        pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
+      }
+      pushEventToWeb(event as unknown as Record<string, unknown>)
+    }
+  })
+
+  rt = {
+    logger,
+    store,
+    windows,
+    authManager,
+    terminalManager,
+    psionic,
+    localModels,
+    engine,
+    prefs: initialPrefs,
+    authVerified: false,
+    authCheckInFlight: false,
+    activeCwd: persistedCwd.cwd,
+    recentCwds: persistedCwd.recentCwds,
+    lastGitSnapshot: null,
+    replyPreviewByConv: new Map<string, string>(),
+    pendingApprovalIds: new Set<string>()
+  }
+
+  engine.setModel(rt.prefs.selectedModel)
+  runtime = rt
+  return rt
+}
 
 function primaryWindow(): BrowserWindow | null {
-  return windows.getPrimary() ?? getEarlyWindow()
+  const rt = ensureRuntime()
+  return rt.windows.getPrimary() ?? getEarlyWindow()
 }
 
 function sendToAllRenderers(channel: string, payload?: unknown): void {
-  const all = windows.all()
+  const rt = ensureRuntime()
+  const all = rt.windows.all()
   if (all.length > 0) {
-    windows.broadcast(channel, payload)
+    rt.windows.broadcast(channel, payload)
     return
   }
   const fallback = getEarlyWindow()
@@ -181,180 +1278,90 @@ function pushAuthStateToWeb(session: BareAuthSession | null): void {
 }
 
 function pushCwdStateToWeb(): void {
+  const rt = ensureRuntime()
   pushEventToWeb({
     kind: "cwd",
-    cwd: activeCwd,
-    recentCwds
+    cwd: rt.activeCwd,
+    recentCwds: rt.recentCwds
   })
   pushIdeEventToWeb({
     kind: "cwd",
-    cwd: activeCwd,
-    recentCwds
+    cwd: rt.activeCwd,
+    recentCwds: rt.recentCwds
   })
 }
 
 async function refreshGitStatusAndPush(): Promise<GitReviewSnapshot> {
-  const snapshot = await getGitReviewSnapshot(activeCwd)
-  lastGitSnapshot = snapshot
+  const rt = ensureRuntime()
+  const snapshot = await getGitReviewSnapshot(rt.activeCwd)
+  rt.lastGitSnapshot = snapshot
   pushIdeEventToWeb({ kind: "git", snapshot })
   return snapshot
 }
 
-const terminalManager = new DesktopTerminalManager(activeCwd, {
-  onData: (chunk, tabId) => {
-    pushIdeEventToWeb({ kind: "term_data", tabId, chunk })
-  },
-  onStatus: (status) => {
-    pushIdeEventToWeb({ kind: "term_status", status })
-  }
-})
-
-const engine = new OpenAgentsEngine({
-  cwd: activeCwd,
-  apiOrigin: authManager.apiOrigin,
-  requireAuth: true,
-  initialAuthHeader: null,
-  onEvent: (event) => {
-    if (event.kind === "ready") {
-      logger.info("engine", "OpenCode v2 Effect SDK engine ready")
-      return
-    }
-    if (event.kind === "turn_started") {
-      replyPreviewByConv.delete(event.conversationId || "__default__")
-      setDesktopStreamingProgress(windows.all(), true)
-      pushEventToWeb(event as unknown as Record<string, unknown>)
-      return
-    }
-    if (event.kind === "session_wakeups_sync") {
-      if (event.notify === true && event.wakeups.length > 0) {
-        const latest = event.wakeups[event.wakeups.length - 1]
-        const preview = (latest?.text || latest?.errorText || "Subagent update ready.").slice(0, 240)
-        showBackgroundNotification(
-          primaryWindow(),
-          prefs.notificationsEnabled,
-          "OpenAgents finished",
-          preview
-        )
-      }
-      pushEventToWeb(event as unknown as Record<string, unknown>)
-      return
-    }
-    if (event.kind === "reply") {
-      const previewKey = event.conversationId || "__default__"
-      replyPreviewByConv.set(
-        previewKey,
-        ((replyPreviewByConv.get(previewKey) ?? "") + event.text).slice(0, 240)
-      )
-    }
-    if (event.kind === "permission_asked") {
-      pendingApprovalIds.add(event.id)
-      setDesktopBadgeCount(pendingApprovalIds.size)
-      requestWindowAttention(primaryWindow())
-      pushIdeEventToWeb({ kind: "permission_asked", request: event })
-      showBackgroundNotification(
-        primaryWindow(),
-        prefs.notificationsEnabled,
-        "OpenAgents needs approval",
-        event.message || `${event.action}: ${event.resources.join(", ")}`
-      )
-      logger.info("permission", `Asked ${event.action} (${event.id})`)
-      return
-    }
-    if (event.kind === "permission_replied") {
-      pendingApprovalIds.delete(event.id)
-      setDesktopBadgeCount(pendingApprovalIds.size)
-      pushIdeEventToWeb({ kind: "permission_replied", id: event.id, reply: event.reply })
-      logger.info("permission", `Replied ${event.reply} (${event.id})`)
-      return
-    }
-    if (event.kind === "usage") {
-      pushIdeEventToWeb({ kind: "usage", usage: event })
-      return
-    }
-    if (event.kind === "ended") {
-      const previewKey = event.conversationId || "__default__"
-      const finishedPreview = replyPreviewByConv.get(previewKey) ?? ""
-      replyPreviewByConv.delete(previewKey)
-      if (!engine.isTurnActive()) {
-        setDesktopStreamingProgress(windows.all(), false)
-        pendingApprovalIds.clear()
-        setDesktopBadgeCount(0)
-      }
-      if (event.ending === "finished") {
-        showBackgroundNotification(
-          primaryWindow(),
-          prefs.notificationsEnabled,
-          "OpenAgents finished",
-          finishedPreview.trim() || "Turn completed."
-        )
-      }
-      logger.info("engine", `Turn ended (${event.ending})`)
-      void refreshGitStatusAndPush().catch(() => undefined)
-      pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
-    }
-    pushEventToWeb(event as unknown as Record<string, unknown>)
-  }
-})
-
-engine.setModel(prefs.selectedModel)
-
 async function verifyAuthStateAsync(): Promise<void> {
-  if (authCheckInFlight) return
-  authCheckInFlight = true
+  const rt = ensureRuntime()
+  if (rt.authCheckInFlight) return
+  rt.authCheckInFlight = true
   try {
-    const verified = await authManager.verifyOrRefreshSession()
+    const verified = await rt.authManager.verifyOrRefreshSession()
     if (verified) {
-      authVerified = true
-      engine.setAccessToken(verified.accessToken)
+      rt.authVerified = true
+      rt.engine.setAccessToken(verified.accessToken)
       pushAuthStateToWeb(verified)
-      logger.info("auth", `Session verified (${verified.email || verified.accountId})`)
-      void engine.start().catch((err: unknown) => {
-        logger.warn("engine", `Warm start failed: ${err instanceof Error ? err.message : String(err)}`)
+      rt.logger.info("auth", `Session verified (${verified.email || verified.accountId})`)
+      void rt.engine.start().catch((err: unknown) => {
+        rt.logger.warn(
+          "engine",
+          `Warm start failed: ${err instanceof Error ? err.message : String(err)}`
+        )
       })
     } else {
-      authVerified = false
-      engine.setAccessToken(null)
+      rt.authVerified = false
+      rt.engine.setAccessToken(null)
       pushAuthStateToWeb(null)
     }
     focusWebInput()
   } finally {
-    authCheckInFlight = false
+    rt.authCheckInFlight = false
   }
 }
 
 function applyWorkingDirectory(rawPath: string): void {
+  const rt = ensureRuntime()
   const canonical = canonicalExistingDirectory(rawPath)
   if (!canonical) {
     pushCwdStateToWeb()
     return
   }
-  if (!engine.setCwd(canonical)) {
+  if (!rt.engine.setCwd(canonical)) {
     pushCwdStateToWeb()
     return
   }
-  activeCwd = canonical
-  const updated = [canonical, ...recentCwds.filter((p) => p !== canonical)].slice(0, 8)
-  recentCwds = savePersistedCwdState(canonical, updated)
-  logger.info("workspace", `Switched cwd to ${canonical}`)
+  rt.activeCwd = canonical
+  const updated = [canonical, ...rt.recentCwds.filter((p) => p !== canonical)].slice(0, 8)
+  rt.recentCwds = savePersistedCwdState(canonical, updated)
+  rt.logger.info("workspace", `Switched cwd to ${canonical}`)
   pushCwdStateToWeb()
   void refreshGitStatusAndPush().catch(() => undefined)
-  if (terminalManager.isRunning()) {
-    void terminalManager.restart(canonical).catch(() => undefined)
+  if (rt.terminalManager.isRunning()) {
+    void rt.terminalManager.restart(canonical).catch(() => undefined)
   }
   focusWebInput()
 }
 
 async function pickWorkingDirectory(): Promise<void> {
+  const rt = ensureRuntime()
   const win = primaryWindow()
   const result = win
     ? await dialog.showOpenDialog(win, {
         title: "Choose a working directory for OpenAgents",
-        defaultPath: activeCwd,
+        defaultPath: rt.activeCwd,
         properties: ["openDirectory", "createDirectory"]
       })
     : await dialog.showOpenDialog({
         title: "Choose a working directory for OpenAgents",
-        defaultPath: activeCwd,
+        defaultPath: rt.activeCwd,
         properties: ["openDirectory", "createDirectory"]
       })
   if (!result.canceled && result.filePaths[0]) {
@@ -365,65 +1372,84 @@ async function pickWorkingDirectory(): Promise<void> {
 }
 
 async function performLogout(): Promise<void> {
-  authVerified = false
-  engine.setAccessToken(null)
-  await engine.interruptAll()
-  replyPreviewByConv.clear()
-  setDesktopStreamingProgress(windows.all(), false)
+  const rt = ensureRuntime()
+  rt.authVerified = false
+  rt.engine.setAccessToken(null)
+  await rt.engine.interruptAll()
+  rt.replyPreviewByConv.clear()
+  setDesktopStreamingProgress(rt.windows.all(), false)
   pushAuthStateToWeb(null)
-  await authManager.logout()
+  await rt.authManager.logout()
   pushAuthStateToWeb(null)
-  logger.info("auth", "Signed out")
+  rt.logger.info("auth", "Signed out")
   focusWebInput()
 }
 
 async function handleExportDiagnostics(): Promise<Record<string, unknown>> {
-  const git = lastGitSnapshot ?? (await getGitReviewSnapshot(activeCwd).catch(() => null))
+  const rt = ensureRuntime()
+  const [git, psionicDiag] = await Promise.all([
+    rt.lastGitSnapshot
+      ? Promise.resolve(rt.lastGitSnapshot)
+      : getGitReviewSnapshot(rt.activeCwd).catch(() => null),
+    rt.localModels.getDiagnostics().catch((err: unknown) => ({
+      error: err instanceof Error ? err.message : String(err)
+    }))
+  ])
   return exportDiagnosticsBundle(primaryWindow(), () => ({
     workspace: {
-      cwd: activeCwd,
-      recentCount: recentCwds.length,
+      cwd: rt.activeCwd,
+      recentCount: rt.recentCwds.length,
       gitBranch: git?.branch ?? "",
       gitChangedFiles: git?.files.length ?? 0
     },
-    prefs,
-    engine: engine.getDiagnostics(),
+    prefs: rt.prefs,
+    engine: rt.engine.getDiagnostics(),
+    psionic: psionicDiag,
     updater: getUpdateSnapshot(),
-    terminalTabs: terminalManager.listTabs().map((t) => ({
+    terminalTabs: rt.terminalManager.listTabs().map((t) => ({
       id: t.id,
       name: t.name,
       running: t.running,
       cwd: t.cwd,
       shell: t.shell
     })),
-    logs: logger.getRecentEntries()
+    logs: rt.logger.getRecentEntries()
   }))
 }
 
 async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<string, unknown>> {
+  const rt = ensureRuntime()
   const method = typeof req?.method === "string" ? req.method : ""
   const params = req?.params ?? {}
 
+  const localResult = await rt.localModels.handleInvoke(method, params)
+  if (localResult !== null) {
+    return localResult
+  }
+
   switch (method) {
     case "ideGetState": {
-      const [git, worktreeInfo] = await Promise.all([
+      const [git, worktreeInfo, localModel] = await Promise.all([
         refreshGitStatusAndPush(),
-        listGitWorktreesAndBranches(activeCwd)
+        listGitWorktreesAndBranches(rt.activeCwd),
+        rt.localModels.getSnapshotAsync()
       ])
       return {
-        cwd: activeCwd,
-        recentCwds,
-        prefs,
-        models: OPENAGENTS_NEON_MODELS,
+        platform: "electron",
+        cwd: rt.activeCwd,
+        recentCwds: rt.recentCwds,
+        prefs: rt.prefs,
+        models: buildDesktopModelsList(localModel),
+        localModel,
         git,
         worktrees: worktreeInfo.worktrees,
         branches: worktreeInfo.branches,
         externalApps: detectInstalledExternalApps(),
-        diagnostics: engine.getDiagnostics(),
-        terminalTabs: terminalManager.listTabs(),
-        activeTerminalId: terminalManager.getActiveTabId(),
-        terminalStatus: terminalManager.getStatus(),
-        terminalScrollback: terminalManager.getScrollback(),
+        diagnostics: rt.engine.getDiagnostics(),
+        terminalTabs: rt.terminalManager.listTabs(),
+        activeTerminalId: rt.terminalManager.getActiveTabId(),
+        terminalStatus: rt.terminalManager.getStatus(),
+        terminalScrollback: rt.terminalManager.getScrollback(),
         updater: getUpdateSnapshot(),
         version: app.getVersion(),
         channel: String(import.meta.env.OA_CHANNEL ?? "prod"),
@@ -433,11 +1459,14 @@ async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<str
           node: process.versions.node,
           chrome: process.versions.chrome
         },
-        windowCount: windows.all().length
+        windowCount: rt.windows.all().length
       }
     }
 
-    case "ideSetPrefs": {
+    case "ideSetPrefs":
+    case "ideSetPreferences": {
+      const prevPrefs = rt.prefs
+      const effort = params["localModelReasoningEffort"]
       const patch: Partial<DesktopPrefs> = {
         ...(typeof params["selectedModel"] === "string"
           ? { selectedModel: params["selectedModel"] }
@@ -462,34 +1491,51 @@ async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<str
           : {}),
         ...(typeof params["fontSize"] === "number"
           ? { fontSize: params["fontSize"] }
+          : {}),
+        ...(typeof params["localModelVariantId"] === "string"
+          ? { localModelVariantId: params["localModelVariantId"] }
+          : {}),
+        ...(typeof params["localModelContextTokens"] === "number"
+          ? { localModelContextTokens: params["localModelContextTokens"] }
+          : {}),
+        ...(effort === "low" || effort === "medium" || effort === "high"
+          ? { localModelReasoningEffort: effort as LocalModelReasoningEffort }
+          : {}),
+        ...(typeof params["localModelPrewarm"] === "boolean"
+          ? { localModelPrewarm: params["localModelPrewarm"] }
+          : {}),
+        ...(typeof params["localModelDsparkEnabled"] === "boolean"
+          ? { localModelDsparkEnabled: params["localModelDsparkEnabled"] }
           : {})
       }
-      prefs = store.savePrefs(patch)
-      engine.setModel(prefs.selectedModel)
-      pushIdeEventToWeb({ kind: "prefs", prefs })
-      return { ok: true, prefs }
+      rt.prefs = rt.store.savePrefs(patch)
+      rt.engine.setModel(rt.prefs.selectedModel)
+      rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
+      pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+      return { ok: true, prefs: rt.prefs, localModel: rt.localModels.buildSnapshot() }
     }
 
     case "ideListDir": {
       const relDir = typeof params["relDir"] === "string" ? params["relDir"] : ""
-      return listWorkspaceDirectory(activeCwd, relDir)
+      return listWorkspaceDirectory(rt.activeCwd, relDir)
     }
 
     case "ideSearchFiles": {
       const query = typeof params["query"] === "string" ? params["query"] : ""
-      const limit = typeof params["limit"] === "number" ? Math.max(1, Math.min(200, params["limit"])) : 60
-      return { ok: true, files: searchWorkspaceFiles(activeCwd, query, limit) }
+      const limit =
+        typeof params["limit"] === "number" ? Math.max(1, Math.min(200, params["limit"])) : 60
+      return { ok: true, files: searchWorkspaceFiles(rt.activeCwd, query, limit) }
     }
 
     case "ideReadFile": {
       const relPath = typeof params["relPath"] === "string" ? params["relPath"] : ""
-      return readWorkspaceFile(activeCwd, relPath) as unknown as Record<string, unknown>
+      return readWorkspaceFile(rt.activeCwd, relPath) as unknown as Record<string, unknown>
     }
 
     case "ideWriteFile": {
       const relPath = typeof params["relPath"] === "string" ? params["relPath"] : ""
       const content = typeof params["content"] === "string" ? params["content"] : ""
-      const res = writeWorkspaceFile(activeCwd, relPath, content)
+      const res = writeWorkspaceFile(rt.activeCwd, relPath, content)
       if (res.ok) {
         void refreshGitStatusAndPush().catch(() => undefined)
       }
@@ -498,7 +1544,7 @@ async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<str
 
     case "ideRevealPath": {
       const relPath = typeof params["relPath"] === "string" ? params["relPath"] : ""
-      const abs = relPath ? resolveWorkspaceAbsolutePath(activeCwd, relPath) : activeCwd
+      const abs = relPath ? resolveWorkspaceAbsolutePath(rt.activeCwd, relPath) : rt.activeCwd
       return { ok: abs ? revealInFileManager(abs) : false }
     }
 
@@ -507,9 +1553,10 @@ async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<str
     }
 
     case "ideOpenInApp": {
-      const appId = typeof params["appId"] === "string" ? params["appId"] : prefs.preferredEditor
+      const appId =
+        typeof params["appId"] === "string" ? params["appId"] : rt.prefs.preferredEditor
       const relPath = typeof params["relPath"] === "string" ? params["relPath"] : ""
-      const abs = relPath ? resolveWorkspaceAbsolutePath(activeCwd, relPath) : activeCwd
+      const abs = relPath ? resolveWorkspaceAbsolutePath(rt.activeCwd, relPath) : rt.activeCwd
       if (!abs) return { ok: false, error: "Path not found in workspace." }
       return openPathInExternalApp(appId, abs)
     }
@@ -522,31 +1569,31 @@ async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<str
     case "ideGitDiff": {
       const filePath = typeof params["path"] === "string" ? params["path"] : ""
       const mode = params["mode"] === "staged" ? "staged" : "working"
-      return getGitFileDiff(activeCwd, filePath, mode)
+      return getGitFileDiff(rt.activeCwd, filePath, mode)
     }
 
     case "ideGitStage": {
       const filePath = typeof params["path"] === "string" ? params["path"] : ""
-      const res = await stageGitFile(activeCwd, filePath)
+      const res = await stageGitFile(rt.activeCwd, filePath)
       const git = await refreshGitStatusAndPush()
       return { ...res, git }
     }
 
     case "ideGitUnstage": {
       const filePath = typeof params["path"] === "string" ? params["path"] : ""
-      const res = await unstageGitFile(activeCwd, filePath)
+      const res = await unstageGitFile(rt.activeCwd, filePath)
       const git = await refreshGitStatusAndPush()
       return { ...res, git }
     }
 
     case "ideGitStageAll": {
-      const res = await stageAllGitFiles(activeCwd)
+      const res = await stageAllGitFiles(rt.activeCwd)
       const git = await refreshGitStatusAndPush()
       return { ...res, git }
     }
 
     case "ideGitUnstageAll": {
-      const res = await unstageAllGitFiles(activeCwd)
+      const res = await unstageAllGitFiles(rt.activeCwd)
       const git = await refreshGitStatusAndPush()
       return { ...res, git }
     }
@@ -554,82 +1601,86 @@ async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<str
     case "ideGitDiscard": {
       const filePath = typeof params["path"] === "string" ? params["path"] : ""
       const status = typeof params["status"] === "string" ? params["status"] : "modified"
-      const res = await discardGitFile(activeCwd, filePath, status)
+      const res = await discardGitFile(rt.activeCwd, filePath, status)
       const git = await refreshGitStatusAndPush()
       return { ...res, git }
     }
 
     case "ideGitCommit": {
       const message = typeof params["message"] === "string" ? params["message"] : ""
-      const res = await commitGitChanges(activeCwd, message)
+      const res = await commitGitChanges(rt.activeCwd, message)
       const git = await refreshGitStatusAndPush()
       return { ...res, git }
     }
 
     case "ideGitInit": {
-      const res = await initGitRepository(activeCwd)
+      const res = await initGitRepository(rt.activeCwd)
       const git = await refreshGitStatusAndPush()
       return { ...res, git }
     }
 
     case "ideGitWorktrees": {
-      const info = await listGitWorktreesAndBranches(activeCwd)
+      const info = await listGitWorktreesAndBranches(rt.activeCwd)
       return { ok: true, ...info }
     }
 
     case "ideGitSwitchBranch": {
       const branch = typeof params["branch"] === "string" ? params["branch"] : ""
-      const res = await switchGitBranch(activeCwd, branch)
+      const res = await switchGitBranch(rt.activeCwd, branch)
       const git = await refreshGitStatusAndPush()
-      const info = await listGitWorktreesAndBranches(activeCwd)
+      const info = await listGitWorktreesAndBranches(rt.activeCwd)
       return { ...res, git, ...info }
     }
 
     case "ideGitCreateWorktree": {
       const branch = typeof params["branch"] === "string" ? params["branch"] : ""
-      const res = await createGitWorktree(activeCwd, branch)
+      const res = await createGitWorktree(rt.activeCwd, branch)
       if (res.ok && res.path) {
         applyWorkingDirectory(res.path)
       }
-      const info = await listGitWorktreesAndBranches(activeCwd)
+      const info = await listGitWorktreesAndBranches(rt.activeCwd)
       return { ...res, ...info }
     }
 
     case "ideTermList": {
       return {
         ok: true,
-        tabs: terminalManager.listTabs(),
-        activeTabId: terminalManager.getActiveTabId()
+        tabs: rt.terminalManager.listTabs(),
+        activeTabId: rt.terminalManager.getActiveTabId()
       }
     }
 
     case "ideTermCreate": {
       const name = typeof params["name"] === "string" ? params["name"] : undefined
-      const tab = await terminalManager.createTab(activeCwd, name)
-      return { ok: true, tab, tabs: terminalManager.listTabs() }
+      const tab = await rt.terminalManager.createTab(rt.activeCwd, name)
+      return { ok: true, tab, tabs: rt.terminalManager.listTabs() }
     }
 
     case "ideTermClose": {
       const tabId = typeof params["tabId"] === "string" ? params["tabId"] : ""
-      const ok = terminalManager.closeTab(tabId)
-      return { ok, tabs: terminalManager.listTabs(), activeTabId: terminalManager.getActiveTabId() }
+      const ok = rt.terminalManager.closeTab(tabId)
+      return {
+        ok,
+        tabs: rt.terminalManager.listTabs(),
+        activeTabId: rt.terminalManager.getActiveTabId()
+      }
     }
 
     case "ideTermRename": {
       const tabId = typeof params["tabId"] === "string" ? params["tabId"] : ""
       const name = typeof params["name"] === "string" ? params["name"] : ""
-      const ok = terminalManager.renameTab(tabId, name)
-      return { ok, tabs: terminalManager.listTabs() }
+      const ok = rt.terminalManager.renameTab(tabId, name)
+      return { ok, tabs: rt.terminalManager.listTabs() }
     }
 
     case "ideTermStart": {
       const tabId = typeof params["tabId"] === "string" ? params["tabId"] : undefined
-      const tab = await terminalManager.ensureStarted(activeCwd, tabId)
+      const tab = await rt.terminalManager.ensureStarted(rt.activeCwd, tabId)
       return {
         ok: true,
         tab,
-        tabs: terminalManager.listTabs(),
-        status: terminalManager.getStatus(tab.id),
+        tabs: rt.terminalManager.listTabs(),
+        status: rt.terminalManager.getStatus(tab.id),
         scrollback: tab.scrollback
       }
     }
@@ -638,86 +1689,87 @@ async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<str
       const data = typeof params["data"] === "string" ? params["data"] : ""
       const tabId = typeof params["tabId"] === "string" ? params["tabId"] : undefined
       if (data.length > 0) {
-        await terminalManager.write(data, tabId)
+        await rt.terminalManager.write(data, tabId)
       }
       return { ok: true }
     }
 
     case "ideTermInterrupt": {
       const tabId = typeof params["tabId"] === "string" ? params["tabId"] : undefined
-      terminalManager.interrupt(tabId)
+      rt.terminalManager.interrupt(tabId)
       return { ok: true }
     }
 
     case "ideTermClear": {
       const tabId = typeof params["tabId"] === "string" ? params["tabId"] : undefined
-      terminalManager.clear(tabId)
+      rt.terminalManager.clear(tabId)
       return { ok: true }
     }
 
     case "ideTermRestart": {
       const tabId = typeof params["tabId"] === "string" ? params["tabId"] : undefined
-      const tab = await terminalManager.restart(activeCwd, tabId)
-      return { ok: true, tab, tabs: terminalManager.listTabs() }
+      const tab = await rt.terminalManager.restart(rt.activeCwd, tabId)
+      return { ok: true, tab, tabs: rt.terminalManager.listTabs() }
     }
 
     case "ideReplyPermission": {
       const id = typeof params["id"] === "string" ? params["id"] : ""
-      const sessionId = typeof params["sessionId"] === "string" ? params["sessionId"] : undefined
+      const sessionId =
+        typeof params["sessionId"] === "string" ? params["sessionId"] : undefined
       const decision =
         params["decision"] === "always" || params["decision"] === "reject"
           ? params["decision"]
           : "once"
-      const ok = await engine.replyPermission(id, decision, sessionId)
+      const ok = await rt.engine.replyPermission(id, decision, sessionId)
       if (ok) {
-        pendingApprovalIds.delete(id)
-        setDesktopBadgeCount(pendingApprovalIds.size)
+        rt.pendingApprovalIds.delete(id)
+        setDesktopBadgeCount(rt.pendingApprovalIds.size)
       }
       return { ok }
     }
 
     case "ideSavedPermissions": {
-      const permissions = await engine.listSavedPermissions()
+      const permissions = await rt.engine.listSavedPermissions()
       return { ok: true, permissions }
     }
 
     case "ideRemovePermission": {
       const id = typeof params["id"] === "string" ? params["id"] : ""
-      const ok = await engine.removeSavedPermission(id)
-      const permissions = await engine.listSavedPermissions()
+      const ok = await rt.engine.removeSavedPermission(id)
+      const permissions = await rt.engine.listSavedPermissions()
       return { ok, permissions }
     }
 
     case "ideMcpStatus": {
-      const servers = await engine.listMcpServers()
-      return { ok: true, servers, configPath: engine.getConfigFilePath() }
+      const servers = await rt.engine.listMcpServers()
+      return { ok: true, servers, configPath: rt.engine.getConfigFilePath() }
     }
 
     case "ideMcpToggle": {
       const name = typeof params["name"] === "string" ? params["name"] : ""
       const connect = params["connect"] === true
-      const res = await engine.toggleMcpServer(name, connect)
-      const servers = await engine.listMcpServers()
+      const res = await rt.engine.toggleMcpServer(name, connect)
+      const servers = await rt.engine.listMcpServers()
       return { ...res, servers }
     }
 
     case "ideOpenConfig": {
-      const configPath = engine.getConfigFilePath()
+      const configPath = rt.engine.getConfigFilePath()
       await shell.openPath(configPath)
       return { ok: true, path: configPath }
     }
 
     case "ideCompactSession": {
-      return engine.compactSession()
+      return rt.engine.compactSession()
     }
 
     case "ideForkSession": {
-      return engine.forkSession()
+      return rt.engine.forkSession()
     }
 
     case "ideRevertSession": {
       const includeFiles = params["files"] !== false
-      const res = await engine.revertLastTurn(includeFiles)
+      const res = await rt.engine.revertLastTurn(includeFiles)
       if (res.ok) {
         void refreshGitStatusAndPush().catch(() => undefined)
       }
@@ -725,7 +1777,7 @@ async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<str
     }
 
     case "ideExportTranscript": {
-      const res = await engine.exportSessionMarkdown()
+      const res = await rt.engine.exportSessionMarkdown()
       if (res.ok && res.markdown) {
         clipboard.writeText(res.markdown)
       }
@@ -734,27 +1786,27 @@ async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<str
 
     case "ideAskBtw": {
       const question = typeof params["question"] === "string" ? params["question"] : ""
-      return engine.askSideQuestion(question)
+      return rt.engine.askSideQuestion(question)
     }
 
     case "ideNewWindow": {
       const extra = createAdditionalWindow()
       attachWindowListeners(extra)
-      logger.info("window", `Opened additional window (total: ${windows.all().length})`)
-      return { ok: true, windowCount: windows.all().length }
+      rt.logger.info("window", `Opened additional window (total: ${rt.windows.all().length})`)
+      return { ok: true, windowCount: rt.windows.all().length }
     }
 
     case "idePickFolder": {
-      if (authVerified) {
+      if (rt.authVerified || isLocalModelSelection(rt.prefs.selectedModel)) {
         await pickWorkingDirectory()
       }
-      return { ok: true, cwd: activeCwd }
+      return { ok: true, cwd: rt.activeCwd }
     }
 
     case "ideSwitchFolder": {
       const target = typeof params["path"] === "string" ? params["path"] : ""
       if (target) applyWorkingDirectory(target)
-      return { ok: true, cwd: activeCwd }
+      return { ok: true, cwd: rt.activeCwd }
     }
 
     case "ideCheckUpdate": {
@@ -767,7 +1819,7 @@ async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<str
     }
 
     case "ideLogs": {
-      return { ok: true, logPath: logger.getLogFilePath(), entries: logger.getRecentEntries() }
+      return { ok: true, logPath: rt.logger.getLogFilePath(), entries: rt.logger.getRecentEntries() }
     }
 
     default:
@@ -777,6 +1829,7 @@ async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<str
 
 function handleDesktopMessage(raw: unknown): void {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return
+  const rt = ensureRuntime()
   const body = raw as Record<string, unknown>
   const method = typeof body["method"] === "string" ? body["method"] : ""
   const id = typeof body["id"] === "string" ? body["id"] : ""
@@ -786,8 +1839,8 @@ function handleDesktopMessage(raw: unknown): void {
       return
 
     case "getAuth":
-      if (authVerified && authManager.currentSession) {
-        pushAuthStateToWeb(authManager.currentSession)
+      if (rt.authVerified && rt.authManager.currentSession) {
+        pushAuthStateToWeb(rt.authManager.currentSession)
       } else {
         void verifyAuthStateAsync()
       }
@@ -795,19 +1848,19 @@ function handleDesktopMessage(raw: unknown): void {
 
     case "authMagicStart": {
       const email = typeof body["email"] === "string" ? body["email"] : ""
-      void authManager.startMagicAuth(email).then((res) => pushRpcReplyToWeb(id, res))
+      void rt.authManager.startMagicAuth(email).then((res) => pushRpcReplyToWeb(id, res))
       return
     }
 
     case "authMagicVerify": {
       const email = typeof body["email"] === "string" ? body["email"] : ""
       const code = typeof body["code"] === "string" ? body["code"] : ""
-      void authManager.verifyMagicAuth(email, code).then(({ ack, session }) => {
+      void rt.authManager.verifyMagicAuth(email, code).then(({ ack, session }) => {
         if (session) {
-          authVerified = true
-          engine.setAccessToken(session.accessToken)
+          rt.authVerified = true
+          rt.engine.setAccessToken(session.accessToken)
           pushAuthStateToWeb(session)
-          void engine.start().catch(() => undefined)
+          void rt.engine.start().catch(() => undefined)
         }
         pushRpcReplyToWeb(id, ack)
       })
@@ -817,12 +1870,12 @@ function handleDesktopMessage(raw: unknown): void {
     case "authOAuth": {
       const provider = typeof body["provider"] === "string" ? body["provider"] : "GoogleOAuth"
       const emailHint = typeof body["emailHint"] === "string" ? body["emailHint"] : undefined
-      void authManager.startOAuth(provider, emailHint).then(({ ack, session }) => {
+      void rt.authManager.startOAuth(provider, emailHint).then(({ ack, session }) => {
         if (session) {
-          authVerified = true
-          engine.setAccessToken(session.accessToken)
+          rt.authVerified = true
+          rt.engine.setAccessToken(session.accessToken)
           pushAuthStateToWeb(session)
-          void engine.start().catch(() => undefined)
+          void rt.engine.start().catch(() => undefined)
         }
         primaryWindow()?.focus()
         pushRpcReplyToWeb(id, ack)
@@ -832,11 +1885,11 @@ function handleDesktopMessage(raw: unknown): void {
 
     case "authSyncToken": {
       const forceRefresh = body["forceRefresh"] === true
-      if (!authVerified) {
+      if (!rt.authVerified) {
         pushRpcReplyToWeb(id, { ok: false, message: "Not signed in." })
         return
       }
-      void authManager.getSyncToken(forceRefresh).then((res) => pushRpcReplyToWeb(id, res))
+      void rt.authManager.getSyncToken(forceRefresh).then((res) => pushRpcReplyToWeb(id, res))
       return
     }
 
@@ -847,31 +1900,31 @@ function handleDesktopMessage(raw: unknown): void {
       return
 
     case "creditsStatus":
-      if (!authVerified) {
+      if (!rt.authVerified) {
         pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
         return
       }
-      void authManager.getCreditsStatus().then((res) => pushRpcReplyToWeb(id, res))
+      void rt.authManager.getCreditsStatus().then((res) => pushRpcReplyToWeb(id, res))
       return
 
     case "creditsClaim":
-      if (!authVerified) {
+      if (!rt.authVerified) {
         pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
         return
       }
-      void authManager.claimStarterCredits().then((res) => pushRpcReplyToWeb(id, res))
+      void rt.authManager.claimStarterCredits().then((res) => pushRpcReplyToWeb(id, res))
       return
 
     case "connectGitHub":
-      if (!authVerified) {
+      if (!rt.authVerified) {
         pushRpcReplyToWeb(id, { ok: false, message: "Not signed in." })
         return
       }
-      void authManager.startGitHubConnect().then((res) => pushRpcReplyToWeb(id, res))
+      void rt.authManager.startGitHubConnect().then((res) => pushRpcReplyToWeb(id, res))
       return
 
     case "cloudApi": {
-      if (!authVerified) {
+      if (!rt.authVerified) {
         pushRpcReplyToWeb(id, { ok: false, status: 401, error: "Not signed in." })
         return
       }
@@ -882,7 +1935,9 @@ function handleDesktopMessage(raw: unknown): void {
         typeof rawPayload === "object" && rawPayload !== null && !Array.isArray(rawPayload)
           ? (rawPayload as Record<string, unknown>)
           : undefined
-      void authManager.cloudApiRequest(reqMethod, reqPath, reqBody).then((res) => pushRpcReplyToWeb(id, res))
+      void rt.authManager
+        .cloudApiRequest(reqMethod, reqPath, reqBody)
+        .then((res) => pushRpcReplyToWeb(id, res))
       return
     }
 
@@ -895,7 +1950,7 @@ function handleDesktopMessage(raw: unknown): void {
       return
 
     case "applyUpdate":
-      if (!engine.isTurnActive()) {
+      if (!rt.engine.isTurnActive()) {
         applyDownloadedUpdateNow()
       }
       return
@@ -905,30 +1960,48 @@ function handleDesktopMessage(raw: unknown): void {
       return
 
     case "pickCwd":
-      if (authVerified) void pickWorkingDirectory()
+      if (rt.authVerified || isLocalModelSelection(rt.prefs.selectedModel)) {
+        void pickWorkingDirectory()
+      }
       return
 
     case "setCwd":
-      if (authVerified && typeof body["path"] === "string") {
+      if (
+        (rt.authVerified || isLocalModelSelection(rt.prefs.selectedModel)) &&
+        typeof body["path"] === "string"
+      ) {
         applyWorkingDirectory(body["path"])
       }
       return
 
     case "setConversation":
-      if (authVerified) {
+      if (rt.authVerified || isLocalModelSelection(rt.prefs.selectedModel)) {
         const conversationId = typeof body["conversationId"] === "string" ? body["conversationId"] : ""
         const knownChildIds = Array.isArray(body["knownChildIds"])
           ? body["knownChildIds"].filter((v): v is string => typeof v === "string" && v.trim().length > 0)
           : undefined
-        engine.setConversation(conversationId)
+        rt.engine.setConversation(conversationId)
         if (conversationId.trim().length > 0 || (knownChildIds && knownChildIds.length > 0)) {
-          void engine.hydrateSubagentsForConversation(conversationId, knownChildIds).catch(() => undefined)
+          void rt.engine.hydrateSubagentsForConversation(conversationId, knownChildIds).catch(() => undefined)
         }
       }
       return
 
+    case "setModel": {
+      const nextModel = typeof body["model"] === "string" ? body["model"].trim() : ""
+      if (nextModel.length > 0) {
+        const prevPrefs = rt.prefs
+        rt.prefs = rt.store.savePrefs({ selectedModel: nextModel })
+        rt.engine.setModel(rt.prefs.selectedModel)
+        rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
+        pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+      }
+      if (id) pushRpcReplyToWeb(id, { ok: true, selectedModel: rt.prefs.selectedModel })
+      return
+    }
+
     case "getSubagents": {
-      if (!authVerified) {
+      if (!rt.authVerified && !isLocalModelSelection(rt.prefs.selectedModel)) {
         pushRpcReplyToWeb(id, { ok: false, subagents: [] })
         return
       }
@@ -936,7 +2009,7 @@ function handleDesktopMessage(raw: unknown): void {
       const knownChildIds = Array.isArray(body["knownChildIds"])
         ? body["knownChildIds"].filter((v): v is string => typeof v === "string" && v.trim().length > 0)
         : undefined
-      void engine
+      void rt.engine
         .hydrateSubagentsForConversation(conversationId, knownChildIds)
         .then((subagents) => pushRpcReplyToWeb(id, { ok: true, subagents }))
         .catch(() => pushRpcReplyToWeb(id, { ok: false, subagents: [] }))
@@ -944,12 +2017,12 @@ function handleDesktopMessage(raw: unknown): void {
     }
 
     case "getSubagentDetail": {
-      if (!authVerified) {
+      if (!rt.authVerified && !isLocalModelSelection(rt.prefs.selectedModel)) {
         pushRpcReplyToWeb(id, { ok: false, subagent: null })
         return
       }
       const subagentId = typeof body["subagentId"] === "string" ? body["subagentId"] : ""
-      void engine
+      void rt.engine
         .getSubagentDetail(subagentId)
         .then((subagent) => pushRpcReplyToWeb(id, { ok: subagent !== null, subagent }))
         .catch(() => pushRpcReplyToWeb(id, { ok: false, subagent: null }))
@@ -957,12 +2030,12 @@ function handleDesktopMessage(raw: unknown): void {
     }
 
     case "stopSubagent": {
-      if (!authVerified) {
+      if (!rt.authVerified && !isLocalModelSelection(rt.prefs.selectedModel)) {
         pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
         return
       }
       const subagentId = typeof body["subagentId"] === "string" ? body["subagentId"] : ""
-      void engine
+      void rt.engine
         .stopSubagent(subagentId)
         .then((res) => pushRpcReplyToWeb(id, res))
         .catch((err: unknown) =>
@@ -972,13 +2045,13 @@ function handleDesktopMessage(raw: unknown): void {
     }
 
     case "sendSubagentMessage": {
-      if (!authVerified) {
+      if (!rt.authVerified && !isLocalModelSelection(rt.prefs.selectedModel)) {
         pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
         return
       }
       const subagentId = typeof body["subagentId"] === "string" ? body["subagentId"] : ""
       const text = typeof body["text"] === "string" ? body["text"] : ""
-      void engine
+      void rt.engine
         .sendSubagentMessage(subagentId, text)
         .then((res) => pushRpcReplyToWeb(id, res))
         .catch((err: unknown) =>
@@ -988,19 +2061,20 @@ function handleDesktopMessage(raw: unknown): void {
     }
 
     case "interrupt":
-      if (authVerified) {
+      if (rt.authVerified || isLocalModelSelection(rt.prefs.selectedModel)) {
         const conversationId =
           typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
-        void engine.interrupt(conversationId || undefined).finally(() => {
-          if (!engine.isTurnActive()) {
-            setDesktopStreamingProgress(windows.all(), false)
+        void rt.engine.interrupt(conversationId || undefined).finally(() => {
+          if (!rt.engine.isTurnActive()) {
+            setDesktopStreamingProgress(rt.windows.all(), false)
           }
         })
       }
       return
 
     case "submit": {
-      if (!authVerified || !authManager.isAuthenticated) {
+      const localBypass = shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)
+      if (!localBypass && (!rt.authVerified || !rt.authManager.isAuthenticated)) {
         pushAuthStateToWeb(null)
         pushSubmitAckToWeb(id, false)
         return
@@ -1008,7 +2082,7 @@ function handleDesktopMessage(raw: unknown): void {
       const conversationId =
         typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
       const rawText = typeof body["text"] === "string" ? body["text"] : ""
-      const attachments = sanitizeImageAttachments(body["attachments"])
+      const attachments = localBypass ? [] : sanitizeImageAttachments(body["attachments"])
       const trimmed = rawText.trim()
       const candidateText =
         trimmed.length === 0 && attachments.length > 0
@@ -1020,13 +2094,13 @@ function handleDesktopMessage(raw: unknown): void {
         pushSubmitAckToWeb(id, false)
         return
       }
-      replyPreviewByConv.delete(conversationId || "__default__")
-      setDesktopStreamingProgress(windows.all(), true)
+      rt.replyPreviewByConv.delete(conversationId || "__default__")
+      setDesktopStreamingProgress(rt.windows.all(), true)
       pushSubmitAckToWeb(id, true)
-      void engine.sendPrompt(candidateText, {
+      void rt.engine.sendPrompt(candidateText, {
         ...(conversationId.length > 0 ? { conversationId } : {}),
         attachments,
-        model: prefs.selectedModel
+        model: rt.prefs.selectedModel
       })
       return
     }
@@ -1037,7 +2111,8 @@ function handleDesktopMessage(raw: unknown): void {
 }
 
 function attachWindowListeners(win: BrowserWindow): void {
-  windows.register(win)
+  const rt = ensureRuntime()
+  rt.windows.register(win)
   win.on("focus", () => {
     focusWebInput()
     void refreshGitStatusAndPush().catch(() => undefined)
@@ -1054,8 +2129,8 @@ function attachWindowListeners(win: BrowserWindow): void {
   })
   win.webContents.on("did-finish-load", () => {
     pushCwdStateToWeb()
-    if (authVerified && authManager.currentSession) {
-      pushAuthStateToWeb(authManager.currentSession)
+    if (rt.authVerified && rt.authManager.currentSession) {
+      pushAuthStateToWeb(rt.authManager.currentSession)
     } else {
       void verifyAuthStateAsync()
     }
@@ -1064,7 +2139,8 @@ function attachWindowListeners(win: BrowserWindow): void {
 }
 
 export function handleIncomingDeepLink(url: string): void {
-  authManager.handleDeepLink(url)
+  const rt = ensureRuntime()
+  rt.authManager.handleDeepLink(url)
   const win = primaryWindow()
   if (win && !win.isDestroyed()) {
     if (win.isMinimized()) win.restore()
@@ -1073,7 +2149,8 @@ export function handleIncomingDeepLink(url: string): void {
 }
 
 export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void {
-  logger.info("boot", `OpenAgents Desktop ${app.getVersion()} starting`)
+  const rt = ensureRuntime()
+  rt.logger.info("boot", `OpenAgents Desktop ${app.getVersion()} starting`)
   void resolveLoginShellEnv().catch(() => undefined)
 
   ipcMain.removeHandler(OA_IPC.GET_INITIAL_STATE)
@@ -1081,8 +2158,8 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     OA_IPC.GET_INITIAL_STATE,
     (): DesktopInitialState => ({
       os: currentDesktopOs(),
-      cwd: activeCwd,
-      recentCwds,
+      cwd: rt.activeCwd,
+      recentCwds: rt.recentCwds,
       version: app.getVersion(),
       channel: String(import.meta.env.OA_CHANNEL ?? "prod")
     })
@@ -1110,10 +2187,12 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     openPanelTab: (tab) => sendToFocusedRenderer(OA_IPC.SHORTCUT, `panel-${tab}`),
     openCommandPalette: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "command-palette"),
     pickFolder: () => {
-      if (authVerified) void pickWorkingDirectory()
+      if (rt.authVerified || isLocalModelSelection(rt.prefs.selectedModel)) {
+        void pickWorkingDirectory()
+      }
     },
     revealFolder: () => {
-      revealInFileManager(activeCwd)
+      revealInFileManager(rt.activeCwd)
     },
     exportDiagnostics: () => {
       void handleExportDiagnostics()
@@ -1124,7 +2203,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     }
   })
 
-  authManager.setGitHubCallbackHandler(() => {
+  rt.authManager.setGitHubCallbackHandler(() => {
     pushEventToWeb({ kind: "creditsRefresh", autoClaim: true })
   })
 
@@ -1140,6 +2219,11 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     void verifyAuthStateAsync()
     focusWebInput()
   }
+
+  // Non-blocking hardware probe and optional local-model prewarm strictly after renderer assets served.
+  setTimeout(() => {
+    void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
+  }, 0)
 
   app.on("activate", () => {
     const existing = primaryWindow()
@@ -1159,12 +2243,21 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     }
   })
 
-  app.on("before-quit", () => {
-    setDesktopStreamingProgress(windows.all(), false)
+  let quitCleanupDone = false
+  let quitCleanupInFlight = false
+  app.on("before-quit", (event) => {
+    if (quitCleanupDone) return
+    event.preventDefault()
+    if (quitCleanupInFlight) return
+    quitCleanupInFlight = true
+    setDesktopStreamingProgress(rt.windows.all(), false)
     setDesktopBadgeCount(0)
-    terminalManager.kill()
-    void engine.close()
-    store.close()
+    rt.terminalManager.kill()
+    void Promise.allSettled([rt.localModels.dispose(), rt.engine.close()]).finally(() => {
+      rt.store.close()
+      quitCleanupDone = true
+      app.quit()
+    })
   })
 
   initAutoUpdater((snapshot) => {
@@ -1177,6 +2270,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
 }
 
 async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
+  const rt = ensureRuntime()
   try {
     if (win.webContents.isLoadingMainFrame()) {
       await new Promise<void>((resolve) => {
@@ -1184,7 +2278,7 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
       })
     }
 
-    const oc = await engine.start()
+    const oc = await rt.engine.start()
     const clientReady = Boolean(oc)
 
     const domCheck = (await win.webContents.executeJavaScript(
@@ -1274,15 +2368,17 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
         clientReady
       })}`
     )
-    terminalManager.kill()
-    await engine.close()
-    store.close()
+    rt.terminalManager.kill()
+    await rt.localModels.dispose().catch(() => undefined)
+    await rt.engine.close()
+    rt.store.close()
     app.exit(ok ? 0 : 1)
   } catch (err) {
     console.error("OA_SMOKE_ERROR", err instanceof Error ? err.stack ?? err.message : String(err))
-    terminalManager.kill()
-    await engine.close().catch(() => undefined)
-    store.close()
+    rt.terminalManager.kill()
+    await rt.localModels.dispose().catch(() => undefined)
+    await rt.engine.close().catch(() => undefined)
+    rt.store.close()
     app.exit(1)
   }
 }

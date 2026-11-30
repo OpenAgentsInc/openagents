@@ -1,10 +1,53 @@
-// Firm reason: 6 (Electron desktop packaging, SQLite store, shell-env, Git/worktrees, Files/save, multi-tab Terminal, logger, apps, and updater tests).
+// Firm reason: 6 (Electron desktop packaging, SQLite store, Psionic local model IPC, shell-env, Git/worktrees, Files/save, multi-tab Terminal, logger, apps, and updater tests).
 import { execFileSync } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
+import http from "node:http"
+import net from "node:net"
 import os from "node:os"
 import path from "node:path"
-import { afterEach, describe, expect, it } from "vitest"
+import { DatabaseSync } from "node:sqlite"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { Arch, type AfterPackContext } from "electron-builder"
+
+vi.mock("electron", () => ({
+  app: {
+    isPackaged: false,
+    getVersion: () => "1.0.0",
+    getName: () => "OpenAgents",
+    getPath: () => os.tmpdir(),
+    on: () => {},
+    quit: () => {},
+    exit: () => {}
+  },
+  BrowserWindow: class {},
+  clipboard: { writeText: () => {} },
+  dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }), showSaveDialog: async () => ({ canceled: true }) },
+  ipcMain: { handle: () => {}, removeHandler: () => {}, on: () => {} },
+  Menu: { buildFromTemplate: () => ({ popup: () => {} }), setApplicationMenu: () => {} },
+  nativeImage: { createFromPath: () => ({ isEmpty: () => true }) },
+  Notification: { isSupported: () => false },
+  safeStorage: {
+    isEncryptionAvailable: () => false,
+    encryptString: (s: string) => Buffer.from(s, "utf8"),
+    decryptString: (b: Buffer) => b.toString("utf8")
+  },
+  screen: { getAllDisplays: () => [], getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }), getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }) },
+  shell: { openExternal: async () => {}, openPath: async () => "", showItemInFolder: () => {} }
+}))
+
+vi.mock("electron-updater", () => ({
+  default: {
+    autoUpdater: {
+      autoDownload: false,
+      autoInstallOnAppQuit: false,
+      on: () => {},
+      checkForUpdates: async () => null,
+      quitAndInstall: () => {}
+    }
+  }
+}))
+
 import {
   formatAppUpdateYml,
   getConfig,
@@ -13,6 +56,14 @@ import {
   writeAppUpdateYml,
   writeBuildInfoJson
 } from "../../electron-builder.config.ts"
+import type { LocalModelSnapshot } from "../shared/ipc.ts"
+import {
+  LOCAL_MODEL_OPTION_ID,
+  buildDesktopModelsList,
+  createLocalModelController,
+  isLocalModelSelection,
+  shouldBypassCloudAuthForSubmit
+} from "./desktop.ts"
 import { detectInstalledExternalApps } from "./files/apps.ts"
 import {
   listWorkspaceDirectory,
@@ -34,9 +85,20 @@ import {
 } from "./ide/git.ts"
 import { DesktopTerminalManager, stripTerminalAnsi } from "./ide/terminal.ts"
 import { DesktopLogger } from "./logging.ts"
+import {
+  INKLING_2_MINI_CUSTOM,
+  INKLING_2_MINI_IQ4_NL,
+  PsionicLocalModelManager,
+  type PsionicModelVariant
+} from "./psionic/index.ts"
 import { isNushell, parseShellEnv, resolveUserShell } from "./shell-env.ts"
 import { canonicalExistingDirectory, parseCliCwdArg } from "./state.ts"
-import { createDesktopStore } from "./storage.ts"
+import {
+  DEFAULT_DESKTOP_PREFS,
+  createDesktopSecretStorage,
+  createDesktopStore,
+  type DesktopSecretCipher
+} from "./storage.ts"
 import {
   evaluateDesktopManifestUpdate,
   formatUpdaterError,
@@ -445,6 +507,363 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
       expect(term.listTabs().length).toBe(1)
     } finally {
       term.kill()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("migrates legacy SQLite DesktopPrefs, round-trips localModel* prefs with clamping, and encrypts secrets", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-prefs-local-"))
+    const dbPath = path.join(tmp, "desktop.db")
+    try {
+      // Seed a legacy desktop.prefs row containing zero localModel* keys.
+      const rawDb = new DatabaseSync(dbPath)
+      rawDb.exec(`
+        CREATE TABLE IF NOT EXISTS kv (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          updated_ms INTEGER NOT NULL
+        );
+      `)
+      rawDb
+        .prepare("INSERT INTO kv (key, value, updated_ms) VALUES (?, ?, ?)")
+        .run(
+          "desktop.prefs",
+          JSON.stringify({
+            selectedModel: "google/gemini-4-carbon",
+            panelOpen: true,
+            activePanelTab: "files",
+            panelWidth: 500,
+            notificationsEnabled: false,
+            preferredEditor: "cursor",
+            fontSize: 14
+          }),
+          Date.now()
+        )
+      rawDb.close()
+
+      const store = createDesktopStore(dbPath)
+      try {
+        const migrated = store.getPrefs()
+        expect(migrated.selectedModel).toBe("google/gemini-4-carbon")
+        expect(migrated.localModelVariantId).toBe(DEFAULT_DESKTOP_PREFS.localModelVariantId)
+        expect(migrated.localModelContextTokens).toBe(0)
+        expect(migrated.localModelReasoningEffort).toBe("medium")
+        expect(migrated.localModelPrewarm).toBe(true)
+        expect(migrated.localModelDsparkEnabled).toBe(true)
+
+        // Round-trip explicit overrides + clamping
+        const saved = store.savePrefs({
+          selectedModel: LOCAL_MODEL_OPTION_ID,
+          localModelVariantId: "inkling-2-mini-uncensored-lora",
+          localModelContextTokens: 16384,
+          localModelReasoningEffort: "high",
+          localModelPrewarm: false,
+          localModelDsparkEnabled: false
+        })
+        expect(saved.localModelVariantId).toBe("inkling-2-mini-uncensored-lora")
+        expect(saved.localModelContextTokens).toBe(16384)
+        expect(saved.localModelReasoningEffort).toBe("high")
+        expect(saved.localModelPrewarm).toBe(false)
+        expect(saved.localModelDsparkEnabled).toBe(false)
+        expect(store.getPrefs()).toEqual(saved)
+
+        // Clamp negative -> 0 (auto), small positive -> 4096, oversized -> 65536, empty variantId -> ""
+        expect(store.savePrefs({ localModelContextTokens: -100 }).localModelContextTokens).toBe(0)
+        expect(store.savePrefs({ localModelContextTokens: 512 }).localModelContextTokens).toBe(4096)
+        expect(store.savePrefs({ localModelContextTokens: 999_999 }).localModelContextTokens).toBe(65536)
+        expect(store.savePrefs({ localModelVariantId: "" }).localModelVariantId).toBe("")
+
+        // Encrypted secret storage via DesktopSecretCipher (mirrors Electron safeStorage)
+        const mockCipher: DesktopSecretCipher = {
+          isEncryptionAvailable: () => true,
+          encryptString: (plain) => Buffer.from(`ENC:${plain}`, "utf8"),
+          decryptString: (buf) => buf.toString("utf8").replace(/^ENC:/, "")
+        }
+        const secretStore = createDesktopSecretStorage(store, "psionic.hf_token", mockCipher)
+        expect(await secretStore.load()).toBeNull()
+        await secretStore.save("hf_test_secret_123")
+        expect(store.hasSecret("psionic.hf_token")).toBe(true)
+        expect(await secretStore.load()).toBe("hf_test_secret_123")
+        await secretStore.clear()
+        expect(store.hasSecret("psionic.hf_token")).toBe(false)
+        expect(await secretStore.load()).toBeNull()
+      } finally {
+        store.close()
+      }
+
+      // Re-open SQLite file from disk to verify persistence across process restarts
+      const reopened = createDesktopStore(dbPath)
+      try {
+        expect(reopened.getPrefs().selectedModel).toBe(LOCAL_MODEL_OPTION_ID)
+        expect(reopened.getPrefs().localModelReasoningEffort).toBe("high")
+        expect(reopened.getPrefs().localModelPrewarm).toBe(false)
+        expect(reopened.getPrefs().localModelDsparkEnabled).toBe(false)
+      } finally {
+        reopened.close()
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("wires localModel* IPC handlers, model list enrichment, local auth bypass, download/verify/import/server lifecycle, and diagnostics", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-local-ipc-"))
+    const store = createDesktopStore(":memory:")
+
+    const makeGguf = (extra = 2048): Buffer => {
+      const buf = Buffer.alloc(128 + extra, 0x42)
+      buf.write("GGUF", 0, "ascii")
+      buf.writeUInt32LE(3, 4)
+      buf.write("general.architecture\0inkling2_loop", 24, "utf8")
+      return buf
+    }
+
+    const payload = makeGguf(8192)
+    const digest = crypto.createHash("sha256").update(payload).digest("hex")
+    const httpServer = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-length": String(payload.length) })
+      res.end(payload)
+    })
+    await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", () => resolve()))
+    const httpPort = (httpServer.address() as net.AddressInfo).port
+
+    const freePort = await new Promise<number>((resolve, reject) => {
+      const s = net.createServer()
+      s.once("error", reject)
+      s.listen(0, "127.0.0.1", () => {
+        const p = (s.address() as net.AddressInfo).port
+        s.close(() => resolve(p))
+      })
+    })
+
+    const mockServeScript = path.join(tmp, "mock-serve.mjs")
+    fs.writeFileSync(
+      mockServeScript,
+      `
+import http from "node:http";
+import path from "node:path";
+const args = process.argv.slice(2);
+const flag = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : ""; };
+const port = Number(flag("--port"));
+const model = path.basename(flag("--model"));
+const lora = flag("--lora") ? path.basename(flag("--lora")) : "";
+const ctx = Number(flag("--ctx") || "32768");
+console.log("mock psionic-inkling-serve booting ctx=" + ctx);
+const srv = http.createServer((req, res) => {
+  if (req.url === "/health") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ status: "ok", engine: "psionic-metal", ctx, lora: lora.length > 0, busy: false, model, lora_file: lora }));
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+srv.listen(port, "127.0.0.1");
+process.on("SIGTERM", () => srv.close(() => process.exit(0)));
+`,
+      "utf8"
+    )
+
+    const testVariant: PsionicModelVariant = {
+      ...INKLING_2_MINI_IQ4_NL,
+      downloadURL: `http://127.0.0.1:${httpPort}/model.gguf`,
+      expectedBytes: payload.length,
+      sha256: digest,
+      diskHeadroomBytes: 1024
+    }
+
+    const customGgufPath = path.join(tmp, "imported-inkling.gguf")
+    fs.writeFileSync(customGgufPath, makeGguf(1024))
+
+    let turnActive = false
+    let revealedDir = ""
+    let openedLogPath = ""
+    const broadcasts: Array<LocalModelSnapshot> = []
+    let currentPrefs = store.getPrefs()
+
+    const mockCipher: DesktopSecretCipher = {
+      isEncryptionAvailable: () => true,
+      encryptString: (s) => Buffer.from(`SEALED:${s}`, "utf8"),
+      decryptString: (b) => b.toString("utf8").replace(/^SEALED:/, "")
+    }
+
+    const psionic = new PsionicLocalModelManager({
+      defaultVariantId: testVariant.id,
+      store: {
+        homeDir: tmp,
+        env: {},
+        rootDir: path.join(tmp, "models"),
+        catalog: [testVariant, INKLING_2_MINI_CUSTOM],
+        secretStorage: createDesktopSecretStorage(store, "psionic.hf_token", mockCipher),
+        progressIntervalMs: 10
+      },
+      hardware: {
+        platform: "darwin",
+        arch: "arm64",
+        env: { OA_PSIONIC_BIN: mockServeScript },
+        existsSync: (p) => p === mockServeScript || fs.existsSync(p),
+        execFileFn: async () => ({
+          stdout: JSON.stringify({
+            ok: true,
+            backend: "metal",
+            device_name: "Apple M5 Max",
+            unified_memory: true,
+            system_ram_mb: 131072,
+            working_set_mb: 98304,
+            apple_family: 10,
+            gpu_vram_total_mb: 0,
+            gpu_vram_free_mb: 0,
+            sm_major: 0,
+            sm_minor: 0,
+            has_nvrtc: false,
+            has_ptx: false,
+            recommended_ctx: 32768,
+            error: null
+          }),
+          stderr: ""
+        })
+      },
+      supervisor: {
+        homeDir: tmp,
+        runDir: path.join(tmp, "run"),
+        logFilePath: path.join(tmp, "logs", "psionic-inkling-serve.log"),
+        defaultPort: freePort,
+        portRangeStart: freePort,
+        portRangeEnd: freePort + 15,
+        healthPollMs: 30,
+        bootTimeoutMs: 4000,
+        stopTimeoutMs: 1500,
+        spawnCommand: { command: process.execPath, prefixArgs: [mockServeScript] }
+      },
+      getContextOverride: () => currentPrefs.localModelContextTokens
+    })
+
+    const controller = createLocalModelController({
+      psionic,
+      getPrefs: () => currentPrefs,
+      savePrefs: (patch) => {
+        currentPrefs = store.savePrefs(patch)
+        return currentPrefs
+      },
+      isTurnActive: () => turnActive,
+      broadcastLocalModel: (snap) => broadcasts.push(snap),
+      pickGgufFile: async () => customGgufPath,
+      revealDir: (d) => {
+        revealedDir = d
+        return true
+      },
+      openLog: async (p) => {
+        openedLogPath = p
+        return fs.existsSync(p)
+      },
+      throttleMs: 10
+    })
+
+    try {
+      // Auth bypass contract
+      expect(isLocalModelSelection("psionic/inkling-2-mini")).toBe(true)
+      expect(shouldBypassCloudAuthForSubmit("psionic/inkling-2-mini")).toBe(true)
+      expect(shouldBypassCloudAuthForSubmit("google/gemini-4-neon")).toBe(false)
+
+      // 1. localModelGetState probes hardware and enriches models[]
+      const stateRes = await controller.handleInvoke("localModelGetState", {})
+      expect(stateRes?.["ok"]).toBe(true)
+      const initialSnap = stateRes?.["snapshot"] as LocalModelSnapshot
+      expect(initialSnap.hardware.supported).toBe(true)
+      expect(initialSnap.hardware.deviceName).toBe("Apple M5 Max")
+      expect(initialSnap.hardware.systemRamGB).toBe(128)
+      expect(initialSnap.variants).toHaveLength(2)
+
+      const modelsBefore = buildDesktopModelsList(initialSnap)
+      const localOptBefore = modelsBefore.find((m) => m.id === LOCAL_MODEL_OPTION_ID)
+      expect(localOptBefore?.name).toBe("Inkling 2 Mini (Local · $0)")
+      expect(localOptBefore?.local).toBe(true)
+      expect(localOptBefore?.ready).toBe(false)
+
+      // 2. HF token set / clear
+      const setTok = await controller.handleInvoke("localModelSetHfToken", { token: "hf_abc123" })
+      expect(setTok?.["ok"]).toBe(true)
+      expect((setTok?.["snapshot"] as LocalModelSnapshot).hfTokenConfigured).toBe(true)
+      const clearTok = await controller.handleInvoke("localModelClearHfToken", {})
+      expect(clearTok?.["ok"]).toBe(true)
+      expect((clearTok?.["snapshot"] as LocalModelSnapshot).hfTokenConfigured).toBe(false)
+
+      // 3. Start download and wait for verified completion broadcast
+      const dlRes = await controller.handleInvoke("localModelStartDownload", {
+        variantId: testVariant.id,
+        includeDspark: true
+      })
+      expect(dlRes?.["ok"]).toBe(true)
+      expect(dlRes?.["started"]).toBe(true)
+
+      const deadline = Date.now() + 5000
+      while (!psionic.store.isInstalled(testVariant.id) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25))
+      }
+      expect(psionic.store.isInstalled(testVariant.id)).toBe(true)
+      expect(broadcasts.length).toBeGreaterThan(0)
+
+      const modelsAfter = buildDesktopModelsList(controller.buildSnapshot())
+      expect(modelsAfter.find((m) => m.id === LOCAL_MODEL_OPTION_ID)?.ready).toBe(true)
+
+      // 4. Verify existing weights on disk via localModelVerify
+      const verifyRes = await controller.handleInvoke("localModelVerify", {
+        variantId: testVariant.id
+      })
+      expect(verifyRes?.["ok"]).toBe(true)
+
+      // 5. Override context to 16384 and start server -> verify /v1 baseUrl & live ctx
+      currentPrefs = store.savePrefs({ localModelContextTokens: 16384 })
+      const startRes = await controller.handleInvoke("localModelServerStart", {})
+      expect(startRes?.["ok"]).toBe(true)
+      const runningSnap = startRes?.["snapshot"] as LocalModelSnapshot
+      expect(runningSnap.server.state).toBe("ready")
+      expect(runningSnap.server.engine).toBe("psionic-metal")
+      expect(runningSnap.server.ctx).toBe(16384)
+      expect(await controller.ensureServerBaseUrl()).toBe(`http://127.0.0.1:${runningSnap.server.port}/v1`)
+
+      // 6. Diagnostics includes snapshot & log tail; revealDir & openLog work
+      const diag = await controller.getDiagnostics()
+      expect(Array.isArray(diag["logTail"])).toBe(true)
+      expect((diag["logTail"] as string[]).join("\n")).toContain("ctx=16384")
+      expect((await controller.handleInvoke("localModelRevealDir", {}))?.["ok"]).toBe(true)
+      expect(revealedDir).toBe(psionic.store.rootDir)
+      expect((await controller.handleInvoke("localModelOpenLog", {}))?.["ok"]).toBe(true)
+      expect(openedLogPath).toBe(psionic.supervisor.logFilePath)
+
+      // 7. Delete refused while turn is active, succeeds when idle & stops server
+      turnActive = true
+      const refusedDel = await controller.handleInvoke("localModelDelete", {
+        variantId: testVariant.id
+      })
+      expect(refusedDel?.["ok"]).toBe(false)
+      expect(String(refusedDel?.["error"])).toMatch(/turn is active/i)
+
+      turnActive = false
+      const okDel = await controller.handleInvoke("localModelDelete", {
+        variantId: testVariant.id
+      })
+      expect(okDel?.["ok"]).toBe(true)
+      expect(psionic.store.isInstalled(testVariant.id)).toBe(false)
+      expect(psionic.getSupervisorSnapshot().state).toBe("idle")
+
+      // 8. Import custom GGUF selects inkling-2-mini-custom and verifies it
+      const impRes = await controller.handleInvoke("localModelImportGguf", {})
+      expect(impRes?.["ok"]).toBe(true)
+      expect((impRes?.["snapshot"] as LocalModelSnapshot).activeVariantId).toBe(INKLING_2_MINI_CUSTOM.id)
+      expect(psionic.store.isInstalled(INKLING_2_MINI_CUSTOM.id)).toBe(true)
+
+      // 9. Select variant back & stop server
+      const selRes = await controller.handleInvoke("localModelSelectVariant", {
+        variantId: testVariant.id
+      })
+      expect(selRes?.["ok"]).toBe(true)
+      expect(currentPrefs.localModelVariantId).toBe(testVariant.id)
+      expect((await controller.handleInvoke("localModelServerStop", {}))?.["ok"]).toBe(true)
+    } finally {
+      await controller.dispose()
+      store.close()
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()))
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })

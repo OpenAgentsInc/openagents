@@ -42,6 +42,7 @@ export interface PsionicManagerOptions {
   supervisor?: PsionicSupervisorOptions;
   hardware?: ProbeHardwareOptions;
   defaultVariantId?: string;
+  getContextOverride?: () => number;
 }
 
 export interface PsionicHardwareProbeResult {
@@ -58,6 +59,7 @@ export class PsionicLocalModelManager extends EventEmitter {
   readonly store: PsionicModelStore;
   readonly supervisor: PsionicProcessSupervisor;
   private readonly hardwareOpts: ProbeHardwareOptions;
+  private readonly getContextOverride: (() => number) | undefined;
   private activeVariantId: string;
   private lastHardwareReport: PsionicHardwareReport | null = null;
 
@@ -66,6 +68,7 @@ export class PsionicLocalModelManager extends EventEmitter {
     this.store = new PsionicModelStore(opts.store);
     this.supervisor = new PsionicProcessSupervisor(opts.supervisor);
     this.hardwareOpts = opts.hardware ?? {};
+    this.getContextOverride = opts.getContextOverride;
     this.activeVariantId = opts.defaultVariantId ?? PSIONIC_MODEL_CATALOG[0].id;
 
     this.store.on("progress", (progress: PsionicDownloadProgress) => {
@@ -107,6 +110,27 @@ export class PsionicLocalModelManager extends EventEmitter {
 
   getSupervisorSnapshot(): PsionicSupervisorSnapshot {
     return this.supervisor.getSnapshot();
+  }
+
+  getLastHardwareReport(): PsionicHardwareReport | null {
+    return this.lastHardwareReport;
+  }
+
+  async verify(variantId: string = this.activeVariantId): Promise<PsionicManifest> {
+    return await this.store.verifyVariant(variantId);
+  }
+
+  getActiveContextTokens(variantId: string = this.activeVariantId): number {
+    const override = this.getContextOverride?.() ?? 0;
+    if (Number.isFinite(override) && override > 0) {
+      return Math.max(4096, Math.min(65536, Math.round(override)));
+    }
+    const hw = this.lastHardwareReport;
+    if (hw) {
+      const variant = getVariantById(variantId, this.store.catalog);
+      return evaluateHardwarePolicy(hw, variant).recommendedCtx;
+    }
+    return 32768;
   }
 
   async probeHardware(variantId?: string): Promise<PsionicHardwareProbeResult> {
@@ -188,11 +212,17 @@ export class PsionicLocalModelManager extends EventEmitter {
       ? getBaseVariant(variant, this.store.catalog)
       : variant;
 
+    const override = this.getContextOverride?.() ?? 0;
+    const ctxTokens =
+      Number.isFinite(override) && override > 0
+        ? Math.max(4096, Math.min(65536, Math.round(override)))
+        : policy.recommendedCtx;
+
     return {
       variantId: variant.id,
       modelPath: this.store.weightsPath(baseVariant),
       loraPath: isOverlayVariant(variant) ? this.store.weightsPath(variant) : null,
-      ctxTokens: policy.recommendedCtx,
+      ctxTokens,
     };
   }
 

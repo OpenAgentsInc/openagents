@@ -6,6 +6,13 @@ import { DatabaseSync } from "node:sqlite"
 import type { WindowState } from "./windows/window-state.ts"
 
 export type DesktopPanelTab = "files" | "review" | "terminal" | "context"
+export type LocalModelReasoningEffort = "low" | "medium" | "high"
+
+export interface DesktopSecretCipher {
+  readonly isEncryptionAvailable: () => boolean
+  readonly encryptString: (plainText: string) => Buffer
+  readonly decryptString: (encrypted: Buffer) => string
+}
 
 export interface DesktopPrefs {
   readonly selectedModel: string
@@ -15,6 +22,11 @@ export interface DesktopPrefs {
   readonly notificationsEnabled: boolean
   readonly preferredEditor: string
   readonly fontSize: number
+  readonly localModelVariantId: string
+  readonly localModelContextTokens: number
+  readonly localModelReasoningEffort: LocalModelReasoningEffort
+  readonly localModelPrewarm: boolean
+  readonly localModelDsparkEnabled: boolean
 }
 
 export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
@@ -24,7 +36,12 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   panelWidth: 440,
   notificationsEnabled: true,
   preferredEditor: "cursor",
-  fontSize: 13
+  fontSize: 13,
+  localModelVariantId: "",
+  localModelContextTokens: 0,
+  localModelReasoningEffort: "medium",
+  localModelPrewarm: true,
+  localModelDsparkEnabled: true
 }
 
 export interface DesktopStore {
@@ -35,10 +52,22 @@ export interface DesktopStore {
   readonly saveWorkspaceState: (cwd: string, recentCwds: ReadonlyArray<string>) => ReadonlyArray<string>
   readonly getPrefs: () => DesktopPrefs
   readonly savePrefs: (patch: Partial<DesktopPrefs>) => DesktopPrefs
+  readonly getSecret: (key: string, cipher?: DesktopSecretCipher) => string | null
+  readonly setSecret: (key: string, value: string, cipher?: DesktopSecretCipher) => void
+  readonly deleteSecret: (key: string) => void
+  readonly hasSecret: (key: string) => boolean
   readonly close: () => void
 }
 
 const VALID_TABS = new Set<DesktopPanelTab>(["files", "review", "terminal", "context"])
+const VALID_REASONING_EFFORTS = new Set<LocalModelReasoningEffort>(["low", "medium", "high"])
+
+function normalizeLocalModelContextTokens(raw: unknown, fallback: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return fallback
+  const rounded = Math.round(raw)
+  if (rounded <= 0) return 0
+  return Math.max(4096, Math.min(65536, rounded))
+}
 
 function defaultConfigDir(): string {
   const xdg = process.env["XDG_CONFIG_HOME"]?.trim() ?? ""
@@ -101,6 +130,7 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
 
   const getKvStmt = db.prepare("SELECT value FROM kv WHERE key = ?")
   const setKvStmt = db.prepare("INSERT OR REPLACE INTO kv (key, value, updated_ms) VALUES (?, ?, ?)")
+  const deleteKvStmt = db.prepare("DELETE FROM kv WHERE key = ?")
   const listRecentStmt = db.prepare(
     "SELECT path FROM recent_workspaces ORDER BY last_opened_ms DESC LIMIT 12"
   )
@@ -243,6 +273,19 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       typeof raw["preferredEditor"] === "string" && raw["preferredEditor"].trim().length > 0
         ? raw["preferredEditor"].trim()
         : DEFAULT_DESKTOP_PREFS.preferredEditor
+    const localModelVariantId =
+      typeof raw["localModelVariantId"] === "string"
+        ? raw["localModelVariantId"].trim()
+        : DEFAULT_DESKTOP_PREFS.localModelVariantId
+    const localModelContextTokens = normalizeLocalModelContextTokens(
+      raw["localModelContextTokens"],
+      DEFAULT_DESKTOP_PREFS.localModelContextTokens
+    )
+    const localModelReasoningEffort =
+      typeof raw["localModelReasoningEffort"] === "string" &&
+      VALID_REASONING_EFFORTS.has(raw["localModelReasoningEffort"] as LocalModelReasoningEffort)
+        ? (raw["localModelReasoningEffort"] as LocalModelReasoningEffort)
+        : DEFAULT_DESKTOP_PREFS.localModelReasoningEffort
     return {
       selectedModel: model,
       panelOpen: typeof raw["panelOpen"] === "boolean" ? raw["panelOpen"] : DEFAULT_DESKTOP_PREFS.panelOpen,
@@ -253,7 +296,18 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
           ? raw["notificationsEnabled"]
           : DEFAULT_DESKTOP_PREFS.notificationsEnabled,
       preferredEditor,
-      fontSize
+      fontSize,
+      localModelVariantId,
+      localModelContextTokens,
+      localModelReasoningEffort,
+      localModelPrewarm:
+        typeof raw["localModelPrewarm"] === "boolean"
+          ? raw["localModelPrewarm"]
+          : DEFAULT_DESKTOP_PREFS.localModelPrewarm,
+      localModelDsparkEnabled:
+        typeof raw["localModelDsparkEnabled"] === "boolean"
+          ? raw["localModelDsparkEnabled"]
+          : DEFAULT_DESKTOP_PREFS.localModelDsparkEnabled
     }
   }
 
@@ -284,10 +338,90 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       fontSize:
         typeof patch.fontSize === "number" && Number.isFinite(patch.fontSize)
           ? Math.max(11, Math.min(18, Math.round(patch.fontSize)))
-          : prev.fontSize
+          : prev.fontSize,
+      localModelVariantId:
+        typeof patch.localModelVariantId === "string"
+          ? patch.localModelVariantId.trim()
+          : prev.localModelVariantId,
+      localModelContextTokens:
+        patch.localModelContextTokens !== undefined
+          ? normalizeLocalModelContextTokens(
+              patch.localModelContextTokens,
+              prev.localModelContextTokens
+            )
+          : prev.localModelContextTokens,
+      localModelReasoningEffort:
+        patch.localModelReasoningEffort && VALID_REASONING_EFFORTS.has(patch.localModelReasoningEffort)
+          ? patch.localModelReasoningEffort
+          : prev.localModelReasoningEffort,
+      localModelPrewarm:
+        typeof patch.localModelPrewarm === "boolean"
+          ? patch.localModelPrewarm
+          : prev.localModelPrewarm,
+      localModelDsparkEnabled:
+        typeof patch.localModelDsparkEnabled === "boolean"
+          ? patch.localModelDsparkEnabled
+          : prev.localModelDsparkEnabled
     }
     setJson("desktop.prefs", next)
     return next
+  }
+
+  const secretKey = (key: string): string => `secret.${key.trim()}`
+
+  const setSecret = (key: string, value: string, cipher?: DesktopSecretCipher): void => {
+    const cleanKey = key.trim()
+    if (!cleanKey) return
+    const useEncrypted = Boolean(cipher && cipher.isEncryptionAvailable())
+    const payload = useEncrypted
+      ? cipher!.encryptString(value).toString("base64")
+      : Buffer.from(value, "utf8").toString("base64")
+    setJson(secretKey(cleanKey), {
+      v: 1,
+      mode: useEncrypted ? "encrypted" : "plain",
+      payload
+    })
+  }
+
+  const getSecret = (key: string, cipher?: DesktopSecretCipher): string | null => {
+    const cleanKey = key.trim()
+    if (!cleanKey) return null
+    const envelope = getJson<{ readonly mode?: unknown; readonly payload?: unknown }>(
+      secretKey(cleanKey)
+    )
+    if (!envelope || typeof envelope.payload !== "string" || envelope.payload.length === 0) {
+      return null
+    }
+    try {
+      const raw = Buffer.from(envelope.payload, "base64")
+      if (envelope.mode === "encrypted") {
+        if (!cipher || !cipher.isEncryptionAvailable()) return null
+        return cipher.decryptString(raw)
+      }
+      if (envelope.mode === "plain") {
+        return raw.toString("utf8")
+      }
+      return null
+    } catch {
+      return null
+    }
+  }
+
+  const deleteSecret = (key: string): void => {
+    const cleanKey = key.trim()
+    if (!cleanKey) return
+    try {
+      deleteKvStmt.run(secretKey(cleanKey))
+    } catch {
+      // ignore transient delete errors
+    }
+  }
+
+  const hasSecret = (key: string): boolean => {
+    const cleanKey = key.trim()
+    if (!cleanKey) return false
+    const envelope = getJson<{ readonly payload?: unknown }>(secretKey(cleanKey))
+    return Boolean(envelope && typeof envelope.payload === "string" && envelope.payload.length > 0)
   }
 
   return {
@@ -298,12 +432,36 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
     saveWorkspaceState,
     getPrefs,
     savePrefs,
+    getSecret,
+    setSecret,
+    deleteSecret,
+    hasSecret,
     close: () => {
       try {
         db.close()
       } catch {
         // ignore double-close
       }
+    }
+  }
+}
+
+export function createDesktopSecretStorage(
+  store: DesktopStore,
+  key: string,
+  cipher?: DesktopSecretCipher
+): {
+  readonly save: (token: string) => Promise<void>
+  readonly load: () => Promise<string | null>
+  readonly clear: () => Promise<void>
+} {
+  return {
+    save: async (token: string) => {
+      store.setSecret(key, token, cipher)
+    },
+    load: async () => store.getSecret(key, cipher),
+    clear: async () => {
+      store.deleteSecret(key)
     }
   }
 }

@@ -37,3 +37,128 @@ export interface DesktopIdeInvokeRequest {
   readonly method: string
   readonly params?: Record<string, unknown> | undefined
 }
+
+export type LocalModelReasoningEffort = "low" | "medium" | "high"
+export type LocalModelBackend = "metal" | "cuda" | "none"
+export type LocalModelHardwareVerdict =
+  | "LM_HW_OK"
+  | "LM_HW_INTEL_MAC"
+  | "LM_HW_LOW_RAM_MAC"
+  | "LM_HW_NO_GPU"
+  | "LM_HW_LOW_VRAM_CUDA"
+
+export type LocalModelVariantState =
+  | "not_installed"
+  | "downloading"
+  | "paused"
+  | "verifying"
+  | "ready"
+  | "error"
+
+export type LocalModelServerState = "idle" | "starting" | "ready" | "failed"
+
+export interface LocalModelHardwareSnapshot {
+  readonly probed: boolean
+  readonly supported: boolean
+  readonly verdict: LocalModelHardwareVerdict
+  readonly reason: string
+  readonly backend: LocalModelBackend
+  readonly deviceName: string
+  readonly unifiedMemory: boolean
+  readonly systemRamGB: number
+  readonly gpuVramTotalGB: number
+  readonly appleFamily: number
+  readonly smMajor: number
+  readonly smMinor: number
+  readonly recommendedCtx: number
+  readonly recommendedVariantId: string
+  readonly freeDiskBytes: number
+  readonly binaryAvailable: boolean
+  readonly probeError: string | null
+}
+
+export interface LocalModelVariantSnapshot {
+  readonly id: string
+  readonly name: string
+  readonly shortLabel: string
+  readonly quantization: string
+  readonly fileName: string
+  readonly expectedBytes: number
+  readonly minRamGB: number
+  readonly minVramGB: number
+  readonly isCustom: boolean
+  readonly baseVariantId: string | null
+  readonly requiresHFToken: boolean
+  readonly overlayKind: "lora" | "maple" | null
+  readonly state: LocalModelVariantState
+  readonly installed: boolean
+  readonly supportedOnHardware: boolean
+  readonly hardwareReason: string
+  readonly downloadedBytes: number
+  readonly totalBytes: number
+  readonly verifyPct: number
+  readonly error: string | null
+}
+
+export interface LocalModelDownloadSnapshot {
+  readonly active: boolean
+  readonly variantId: string | null
+  readonly phase: "idle" | "downloading" | "verifying" | "paused"
+  readonly downloadedBytes: number
+  readonly totalBytes: number
+  readonly pct: number
+  readonly bytesPerSec: number
+  readonly etaSeconds: number | null
+  readonly verifyPct: number
+}
+
+export interface LocalModelDsparkSnapshot {
+  readonly enabled: boolean
+  readonly installed: boolean
+  readonly fileName: string
+  readonly description: string
+}
+
+export interface LocalModelServerSnapshot {
+  readonly state: LocalModelServerState
+  readonly port: number | null
+  readonly baseUrl: string | null
+  readonly engine: string | null
+  readonly ctx: number | null
+  readonly modelId: string | null
+  readonly modelFile: string | null
+  readonly loraFile: string
+  readonly error: string | null
+}
+
+export interface LocalModelSnapshot {
+  readonly hardware: LocalModelHardwareSnapshot
+  readonly activeVariantId: string
+  readonly selectedVariantId: string
+  readonly contextTokens: number
+  readonly effectiveContextTokens: number
+  readonly reasoningEffort: LocalModelReasoningEffort
+  readonly prewarm: boolean
+  readonly variants: ReadonlyArray<LocalModelVariantSnapshot>
+  readonly download: LocalModelDownloadSnapshot
+  readonly verifyPct: number
+  readonly dspark: LocalModelDsparkSnapshot
+  readonly server: LocalModelServerSnapshot
+  readonly logPath: string
+  readonly modelsRootDir: string
+  readonly hfTokenConfigured: boolean
+}
+
+export interface DesktopModelOption {
+  readonly id: string
+  readonly name: string
+  readonly contextLimit: number
+  readonly outputLimit: number
+  readonly local?: boolean | undefined
+  readonly ready?: boolean | undefined
+}
+
+export interface DesktopLocalModelIdeEvent {
+  readonly kind: "local_model"
+  readonly snapshot: LocalModelSnapshot
+}
