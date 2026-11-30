@@ -11,6 +11,7 @@ import {
   InterruptBareTurn,
   PickBareCwd,
   postNativeMessage,
+  resetBareNativeBridgeForTests,
   ScheduleBareFadeSettle,
   ScheduleBareStreamFlush,
   SetBareCwd,
@@ -345,6 +346,7 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
         })
 
         yield* Effect.gen(function* () {
+          resetBareNativeBridgeForTests()
           const play = yield* HtmlPlay.make(BareApp, {})
           yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("Choose folder")
 
@@ -367,7 +369,85 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
           yield* play.click(Locator.testId("bare-cwd-trigger"))
           yield* play.click(Locator.testId("working-dir-browse"))
           assert.strictEqual(browseCount, 1)
+          resetBareNativeBridgeForTests()
         }).pipe(Effect.provide(testLayer))
+      })
+  )
+
+  it.effect(
+    "hydrates saved working directory synchronously from document-start bootstrap without flashing empty state",
+    () =>
+      Effect.gen(function* () {
+        const win = window as unknown as Record<string, unknown>
+        const submitted: Array<string> = []
+        const testLayer = makeBareTestLayer(submitted)
+        try {
+          resetBareNativeBridgeForTests()
+          win["__oaBareInitialCwd"] = {
+            kind: "cwd",
+            cwd: "/home/alice/repos/openagents",
+            recentCwds: ["/home/alice/repos/openagents", "/home/alice/repos/sidecar"]
+          }
+
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            // First render already shows the persisted directory before any async native message arrives.
+            yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("openagents")
+            yield* play.click(Locator.testId("bare-cwd-trigger"))
+            yield* play.expect(Locator.text("sidecar", { exact: true })).toExist()
+          }).pipe(Effect.provide(testLayer))
+        } finally {
+          resetBareNativeBridgeForTests()
+        }
+      })
+  )
+
+  it.effect(
+    "replays pre-mount native cwd events and receives synchronous getCwd replies after subscribing",
+    () =>
+      Effect.gen(function* () {
+        const win = window as unknown as Record<string, unknown>
+        const prevOverride = win["__oaDesktopPostMessage"]
+        const submitted: Array<string> = []
+        const testLayer = makeBareTestLayer(submitted)
+        try {
+          resetBareNativeBridgeForTests()
+          // Case 1: Native pushed cwd before BareApp mounted / subscribed.
+          dispatchBareWorkerEvent({
+            kind: "cwd",
+            cwd: "/Users/alice/work/persisted-early",
+            recentCwds: ["/Users/alice/work/persisted-early"]
+          })
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("persisted-early")
+          }).pipe(Effect.provide(testLayer))
+
+          // Case 2: Native replies synchronously to getCwd when the subscription attaches.
+          resetBareNativeBridgeForTests()
+          const posted: Array<unknown> = []
+          win["__oaDesktopPostMessage"] = (payload: unknown) => {
+            posted.push(payload)
+            if (typeof payload === "object" && payload !== null && (payload as Record<string, unknown>)["method"] === "getCwd") {
+              dispatchBareWorkerEvent({
+                kind: "cwd",
+                cwd: "C:\\Users\\alice\\work\\win-project",
+                recentCwds: ["C:\\Users\\alice\\work\\win-project"]
+              })
+            }
+          }
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            yield* TestHost.settle
+            assert.ok(posted.some((p) => typeof p === "object" && p !== null && (p as Record<string, unknown>)["method"] === "getCwd"))
+            yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("win-project")
+          }).pipe(Effect.provide(testLayer))
+        } finally {
+          resetBareNativeBridgeForTests()
+          if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
+          else win["__oaDesktopPostMessage"] = prevOverride
+        }
       })
   )
 })

@@ -157,7 +157,72 @@ static gboolean ptr_array_contains_str(GPtrArray *arr, const char *needle) {
   return FALSE;
 }
 
+static void load_persisted_state(char **out_cwd, GPtrArray *out_recent) {
+  if (out_cwd) *out_cwd = NULL;
+  char *state_path = desktop_state_file_path();
+  char *raw = NULL;
+  gsize raw_len = 0;
+  if (g_file_get_contents(state_path, &raw, &raw_len, NULL)) {
+    JsonParser *p = json_parser_new();
+    if (json_parser_load_from_data(p, raw, (gssize)raw_len, NULL)) {
+      JsonNode *root = json_parser_get_root(p);
+      if (root && JSON_NODE_HOLDS_OBJECT(root)) {
+        JsonObject *obj = json_node_get_object(root);
+        if (out_cwd) {
+          const char *c = jobj_str(obj, "cwd", NULL);
+          if (c) *out_cwd = canonical_existing_dir(c);
+        }
+        if (out_recent && json_object_has_member(obj, "recentCwds")) {
+          JsonNode *rn = json_object_get_member(obj, "recentCwds");
+          if (rn && JSON_NODE_HOLDS_ARRAY(rn)) {
+            JsonArray *arr = json_node_get_array(rn);
+            guint n = json_array_get_length(arr);
+            for (guint i = 0; i < n; i++) {
+              const char *entry = json_array_get_string_element(arr, i);
+              char *canon = canonical_existing_dir(entry);
+              if (canon && !ptr_array_contains_str(out_recent, canon)) {
+                g_ptr_array_add(out_recent, canon);
+              } else {
+                g_free(canon);
+              }
+            }
+          }
+        }
+      }
+    }
+    g_object_unref(p);
+    g_free(raw);
+  }
+  g_free(state_path);
+}
+
 static void save_desktop_state(void) {
+  // Merge existing on-disk recent directories so concurrent windows do not clobber each other.
+  GPtrArray *disk_recent = g_ptr_array_new_with_free_func(g_free);
+  load_persisted_state(NULL, disk_recent);
+
+  GPtrArray *merged = g_ptr_array_new_with_free_func(g_free);
+  if (g.cwd[0] != '\0') {
+    g_ptr_array_add(merged, g_strdup(g.cwd));
+  }
+  if (g.recent_cwds) {
+    for (guint i = 0; i < g.recent_cwds->len && merged->len < OA_MAX_RECENT_CWDS; i++) {
+      const char *entry = (const char *)g.recent_cwds->pdata[i];
+      if (!ptr_array_contains_str(merged, entry)) {
+        g_ptr_array_add(merged, g_strdup(entry));
+      }
+    }
+  }
+  for (guint i = 0; i < disk_recent->len && merged->len < OA_MAX_RECENT_CWDS; i++) {
+    const char *entry = (const char *)disk_recent->pdata[i];
+    if (!ptr_array_contains_str(merged, entry)) {
+      g_ptr_array_add(merged, g_strdup(entry));
+    }
+  }
+  g_ptr_array_unref(disk_recent);
+  if (g.recent_cwds) g_ptr_array_unref(g.recent_cwds);
+  g.recent_cwds = merged;
+
   char *path = desktop_state_file_path();
   char *dir = g_path_get_dirname(path);
   g_mkdir_with_parents(dir, 0700);
@@ -195,40 +260,12 @@ static void load_initial_directories(void) {
 
   char *saved_cwd = NULL;
   GPtrArray *saved_recent = g_ptr_array_new_with_free_func(g_free);
-
-  char *state_path = desktop_state_file_path();
-  char *raw = NULL;
-  gsize raw_len = 0;
-  if (g_file_get_contents(state_path, &raw, &raw_len, NULL)) {
-    JsonParser *p = json_parser_new();
-    if (json_parser_load_from_data(p, raw, (gssize)raw_len, NULL)) {
-      JsonNode *root = json_parser_get_root(p);
-      if (root && JSON_NODE_HOLDS_OBJECT(root)) {
-        JsonObject *obj = json_node_get_object(root);
-        const char *c = jobj_str(obj, "cwd", NULL);
-        if (c) saved_cwd = canonical_existing_dir(c);
-        if (json_object_has_member(obj, "recentCwds")) {
-          JsonNode *rn = json_object_get_member(obj, "recentCwds");
-          if (rn && JSON_NODE_HOLDS_ARRAY(rn)) {
-            JsonArray *arr = json_node_get_array(rn);
-            guint n = json_array_get_length(arr);
-            for (guint i = 0; i < n; i++) {
-              const char *entry = json_array_get_string_element(arr, i);
-              char *canon = canonical_existing_dir(entry);
-              if (canon) g_ptr_array_add(saved_recent, canon);
-            }
-          }
-        }
-      }
-    }
-    g_object_unref(p);
-    g_free(raw);
-  }
-  g_free(state_path);
+  load_persisted_state(&saved_cwd, saved_recent);
 
   char *cli_dir = g.cli_cwd ? canonical_existing_dir(g.cli_cwd) : NULL;
   char *env_dir = canonical_existing_dir(g_getenv("OA_DESKTOP_CWD"));
-  const char *active = cli_dir ? cli_dir : (env_dir ? env_dir : (saved_cwd ? saved_cwd : home));
+  const char *recent_fallback = saved_recent->len > 0 ? (const char *)saved_recent->pdata[0] : NULL;
+  const char *active = cli_dir ? cli_dir : (env_dir ? env_dir : (saved_cwd ? saved_cwd : (recent_fallback ? recent_fallback : home)));
   snprintf(g.cwd, sizeof(g.cwd), "%s", active);
 
   g_ptr_array_add(g.recent_cwds, g_strdup(g.cwd));
@@ -279,7 +316,7 @@ static void push_obj_event_to_web(JsonObject *obj) {
   json_node_unref(node);
 }
 
-static void push_cwd_state_to_web(void) {
+static char *build_cwd_state_json(void) {
   JsonObject *obj = json_object_new();
   json_object_set_string_member(obj, "kind", "cwd");
   json_object_set_string_member(obj, "cwd", g.cwd);
@@ -290,7 +327,17 @@ static void push_cwd_state_to_web(void) {
     }
   }
   json_object_set_array_member(obj, "recentCwds", arr);
-  push_obj_event_to_web(obj);
+  JsonNode *node = json_node_new(JSON_NODE_OBJECT);
+  json_node_take_object(node, obj);
+  char *json = json_node_to_string(node);
+  json_node_unref(node);
+  return json;
+}
+
+static void push_cwd_state_to_web(void) {
+  char *json = build_cwd_state_json();
+  push_raw_json_event_to_web(json);
+  g_free(json);
 }
 
 static void push_ack_to_web(const char *id, gboolean accepted) {
@@ -700,9 +747,13 @@ static void worker_shutdown(void) {
 
 static void apply_working_directory(const char *raw_path) {
   char *canon = canonical_existing_dir(raw_path);
-  if (!canon) return;
+  if (!canon) {
+    push_cwd_state_to_web();
+    return;
+  }
   if (!worker_set_cwd(canon)) {
     g_free(canon);
+    push_cwd_state_to_web();
     return;
   }
 
@@ -988,17 +1039,22 @@ static void on_activate(GtkApplication *app, gpointer unused) {
   webkit_security_manager_register_uri_scheme_as_cors_enabled(sec, "openagents");
 
   WebKitUserContentManager *ucm = webkit_user_content_manager_new();
-  const char *os_init =
+  char *initial_cwd_json = build_cwd_state_json();
+  char *os_init = g_strdup_printf(
+      "window.__oaBareInitialCwd = %s;\n"
       "if (document.documentElement) { document.documentElement.setAttribute('data-desktop-os', 'linux'); }\n"
       "document.addEventListener('DOMContentLoaded', function() {\n"
       "  if (document.documentElement) { document.documentElement.setAttribute('data-desktop-os', 'linux'); }\n"
-      "});\n";
+      "});\n",
+      initial_cwd_json);
+  g_free(initial_cwd_json);
   WebKitUserScript *script = webkit_user_script_new(
       os_init,
       WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
       WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
       NULL,
       NULL);
+  g_free(os_init);
   webkit_user_content_manager_add_script(ucm, script);
   webkit_user_script_unref(script);
 

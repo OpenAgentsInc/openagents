@@ -36,6 +36,7 @@ interface NativeDesktopWindow {
   __oaBareAck?: ((id: string, accepted: boolean) => void) | undefined
   __oaBareEvent?: ((raw: unknown) => void) | undefined
   __oaBareFocus?: (() => void) | undefined
+  __oaBareInitialCwd?: unknown
 }
 
 export const focusBareInput = (force = true): void => {
@@ -59,6 +60,8 @@ export const focusBareInput = (force = true): void => {
 const pendingAcks = new Map<string, (accepted: boolean) => void>()
 const eventListeners = new Set<(event: BareWorkerEvent, at: number) => void>()
 const scanByMessageId = new Map<string, AssistantTextScan>()
+type BareCwdEvent = Extract<BareWorkerEvent, { readonly kind: "cwd" }>
+let lastCwdEvent: { readonly event: BareCwdEvent; readonly at: number } | null = null
 let nextRequestSeq = 0
 
 export const postNativeMessage = (payload: unknown): boolean => {
@@ -151,9 +154,54 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
   }
 }
 
+const normalizeCwdPayload = (
+  event: BareCwdEvent
+): { readonly cwd: string; readonly recentCwds: ReadonlyArray<string> } => {
+  const cwd = event.cwd.trim()
+  const recentCwds: Array<string> = []
+  if (cwd.length > 0) {
+    recentCwds.push(cwd)
+  }
+  for (const entry of event.recentCwds) {
+    const trimmed = entry.trim()
+    if (trimmed.length > 0 && !recentCwds.includes(trimmed)) {
+      recentCwds.push(trimmed)
+    }
+  }
+  return { cwd, recentCwds }
+}
+
+const readInitialCwdState = (): { readonly cwd: string; readonly recentCwds: ReadonlyArray<string> } => {
+  if (typeof window !== "undefined") {
+    const win = window as unknown as NativeDesktopWindow
+    if (win.__oaBareInitialCwd !== undefined) {
+      const parsed = parseBareWorkerEvent(win.__oaBareInitialCwd)
+      if (parsed !== null && parsed.kind === "cwd") {
+        return normalizeCwdPayload(parsed)
+      }
+    }
+  }
+  if (lastCwdEvent !== null) {
+    return normalizeCwdPayload(lastCwdEvent.event)
+  }
+  return { cwd: "", recentCwds: [] }
+}
+
+export const resetBareNativeBridgeForTests = (): void => {
+  lastCwdEvent = null
+  pendingAcks.clear()
+  if (typeof window !== "undefined") {
+    const win = window as unknown as NativeDesktopWindow
+    delete win.__oaBareInitialCwd
+  }
+}
+
 export const dispatchBareWorkerEvent = (raw: unknown, at = Date.now()): void => {
   const ev = parseBareWorkerEvent(raw)
   if (ev === null) return
+  if (ev.kind === "cwd") {
+    lastCwdEvent = { event: ev, at }
+  }
   for (const listener of eventListeners) {
     listener(ev, at)
   }
@@ -316,6 +364,10 @@ const bareWorkerEventsSubscription = Subscription.make(
           Queue.offerUnsafe(queue, BareMsg.WorkerEvent({ event, at }))
         }
         eventListeners.add(listener)
+        if (lastCwdEvent !== null) {
+          Queue.offerUnsafe(queue, BareMsg.WorkerEvent({ event: lastCwdEvent.event, at: lastCwdEvent.at }))
+        }
+        requestNativeCwd()
         return listener
       }),
       (listener) =>
@@ -725,19 +777,22 @@ export const BareApp = Html.component({
   message: BareMsg,
   restore: false
 }).make({
-  init: () => ({
-    draft: "",
-    submitting: false,
-    streaming: false,
-    cwd: "",
-    recentCwds: [],
-    nextSeq: 0,
-    lastDeliveryAt: -1,
-    flushGen: 0,
-    idleTimerArmed: false,
-    idleFlushDueAt: 0,
-    messages: []
-  }),
+  init: () => {
+    const initialCwd = readInitialCwdState()
+    return {
+      draft: "",
+      submitting: false,
+      streaming: false,
+      cwd: initialCwd.cwd,
+      recentCwds: [...initialCwd.recentCwds],
+      nextSeq: 0,
+      lastDeliveryAt: -1,
+      flushGen: 0,
+      idleTimerArmed: false,
+      idleFlushDueAt: 0,
+      messages: []
+    }
+  },
   subscriptions: () => [bareWorkerEventsSubscription],
   update: {
     DraftChanged: ($, msg) =>

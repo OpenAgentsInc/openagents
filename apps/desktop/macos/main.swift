@@ -422,34 +422,67 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
         return (legacyCwd, legacyRecent)
     }
 
-    private static func savePersistedState(cwd: String, recent: [String]) {
+    private static func parseCliCwdArgument() -> String? {
+        let args = CommandLine.arguments
+        var i = 1
+        while i < args.count {
+            if (args[i] == "--cwd" || args[i] == "--folder"), i + 1 < args.count {
+                return args[i + 1]
+            }
+            i += 1
+        }
+        return nil
+    }
+
+    @discardableResult
+    private static func savePersistedState(cwd: String, recent: [String]) -> [String] {
+        // Merge existing on-disk recent directories so concurrent windows do not clobber each other.
+        let existing = loadPersistedState()
+        var merged: [String] = []
+        if let canonActive = canonicalExistingDirectory(cwd) {
+            merged.append(canonActive)
+        } else if !cwd.isEmpty {
+            merged.append(cwd)
+        }
+        for entry in recent + existing.recent {
+            if let canon = canonicalExistingDirectory(entry), !merged.contains(canon) {
+                merged.append(canon)
+                if merged.count >= maxRecentCwds { break }
+            }
+        }
+
         let url = desktopStateFileURL()
         let dir = url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let payload: [String: Any] = ["cwd": cwd, "recentCwds": recent]
+        let payload: [String: Any] = ["cwd": cwd, "recentCwds": merged]
         if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: url, options: .atomic)
         }
+        UserDefaults.standard.set(cwd, forKey: cwdDefaultsKey)
+        UserDefaults.standard.set(merged, forKey: recentCwdsDefaultsKey)
+        return merged
     }
 
     private static func loadInitialDirectories() -> (cwd: String, recent: [String]) {
         let home = canonicalExistingDirectory(FileManager.default.homeDirectoryForCurrentUser.path)
             ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let cliCwd = parseCliCwdArgument().flatMap(canonicalExistingDirectory)
         let envCwd = ProcessInfo.processInfo.environment["OA_DESKTOP_CWD"]
             .flatMap(canonicalExistingDirectory)
         let persisted = loadPersistedState()
         let savedCwd = persisted.cwd.flatMap(canonicalExistingDirectory)
-        let active = envCwd ?? savedCwd ?? home
+        let validSavedRecent = persisted.recent.compactMap(canonicalExistingDirectory)
+        let active = cliCwd ?? envCwd ?? savedCwd ?? validSavedRecent.first ?? home
 
         var recent: [String] = [active]
-        for entry in persisted.recent {
-            if let canon = canonicalExistingDirectory(entry), !recent.contains(canon) {
+        for canon in validSavedRecent {
+            if !recent.contains(canon) {
                 recent.append(canon)
                 if recent.count >= maxRecentCwds { break }
             }
         }
-        savePersistedState(cwd: active, recent: recent)
-        return (active, recent)
+        let merged = savePersistedState(cwd: active, recent: recent)
+        return (active, merged)
     }
 
     private static func initialWindowFrame() -> (frame: NSRect, hasScreenOrigin: Bool) {
@@ -492,8 +525,23 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
         cfg.websiteDataStore = .default()
         cfg.setURLSchemeHandler(self.schemeHandler, forURLScheme: "openagents")
         let ucc = WKUserContentController()
+        let initialCwdPayload: [String: Any] = [
+            "kind": "cwd",
+            "cwd": worker.currentCwd(),
+            "recentCwds": recentCwds
+        ]
+        let initialCwdJSON: String = {
+            guard let data = try? JSONSerialization.data(withJSONObject: initialCwdPayload, options: []),
+                  let json = String(data: data, encoding: .utf8) else {
+                return "{\"kind\":\"cwd\",\"cwd\":\"\",\"recentCwds\":[]}"
+            }
+            return json
+        }()
         let osScript = WKUserScript(
-            source: "if (document.documentElement) { document.documentElement.setAttribute('data-desktop-os', 'macos'); }",
+            source: """
+            window.__oaBareInitialCwd = \(initialCwdJSON);
+            if (document.documentElement) { document.documentElement.setAttribute('data-desktop-os', 'macos'); }
+            """,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         )
@@ -569,15 +617,20 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
     }
 
     private func applyWorkingDirectory(_ rawPath: String) {
-        guard let canonical = Self.canonicalExistingDirectory(rawPath) else { return }
-        guard worker.setCwd(canonical) else { return }
+        guard let canonical = Self.canonicalExistingDirectory(rawPath) else {
+            pushCwdStateToWeb()
+            return
+        }
+        guard worker.setCwd(canonical) else {
+            pushCwdStateToWeb()
+            return
+        }
         var updated = recentCwds.filter { $0 != canonical }
         updated.insert(canonical, at: 0)
         if updated.count > Self.maxRecentCwds {
             updated = Array(updated.prefix(Self.maxRecentCwds))
         }
-        recentCwds = updated
-        Self.savePersistedState(cwd: canonical, recent: updated)
+        recentCwds = Self.savePersistedState(cwd: canonical, recent: updated)
         pushCwdStateToWeb()
         focusWebInput()
     }
