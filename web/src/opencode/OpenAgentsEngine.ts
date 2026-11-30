@@ -27,6 +27,12 @@ import {
   OPENAGENTS_PROVIDER_ID
 } from "./neonProviderPlugin.ts"
 import {
+  createPsionicProviderPlugin,
+  DEFAULT_PSIONIC_MODEL_ID,
+  PSIONIC_PROVIDER_ID,
+  type PsionicProviderPluginOptions
+} from "./psionicProviderPlugin.ts"
+import {
   createEmptyHarnessDiagnostics,
   resolveOaWorkerHarnessConfig,
   type OaHarnessDiagnostics,
@@ -128,6 +134,8 @@ export interface OpenAgentsEngineOptions {
   }) => void) | undefined
   /** Optional extra OpenCode Effect plugins (e.g. MCP, custom tools, providers). */
   readonly extraPlugins?: ReadonlyArray<Plugin.Plugin> | undefined
+  /** Optional local Psionic inference provider plugin configuration (opt-in). */
+  readonly psionic?: PsionicProviderPluginOptions | undefined
   /** Optional hillclimbed `oa-worker` harness feature flags (default: all validated mechanisms enabled). */
   readonly harness?: Partial<OaWorkerHarnessConfig> | undefined
 }
@@ -206,6 +214,20 @@ export const parseModelRef = (
   rawModel?: string | undefined
 ): Model.Ref => {
   const clean = rawModel?.trim() ?? ""
+  const lower = clean.toLowerCase()
+  if (
+    lower === "local" ||
+    lower === "oa:local" ||
+    lower === "inkling" ||
+    lower === DEFAULT_PSIONIC_MODEL_ID ||
+    lower.startsWith(`${DEFAULT_PSIONIC_MODEL_ID}-`) ||
+    lower.startsWith(`${PSIONIC_PROVIDER_ID}/`)
+  ) {
+    return Model.Ref.make({
+      providerID: Provider.ID.make(PSIONIC_PROVIDER_ID),
+      id: Model.ID.make(DEFAULT_PSIONIC_MODEL_ID)
+    })
+  }
   if (
     clean.length === 0 ||
     clean === "default" ||
@@ -313,6 +335,10 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(options.onTurnComplete !== undefined ? { onTurnComplete: options.onTurnComplete } : {})
   })
 
+  const psionicPlugins = options.psionic
+    ? [createPsionicProviderPlugin(options.psionic)]
+    : []
+
   return OpenCode.layer({
     app: { name: "openagents", version: "1.0.0" },
     database: { path: databasePath },
@@ -326,7 +352,7 @@ export const makeOpenAgentsOpenCodeLayer = (
     },
     instructions: { claude: false },
     fs: { filewatcher: false, fff: false },
-    plugins: [neonPlugin, harnessPlugin, convexPlugin, ...(options.extraPlugins ?? [])]
+    plugins: [neonPlugin, ...psionicPlugins, harnessPlugin, convexPlugin, ...(options.extraPlugins ?? [])]
   })
 }
 
@@ -339,6 +365,7 @@ export class OpenAgentsEngine {
 
   private cwd: string
   private selectedModel: string = DEFAULT_NEON_MODEL_ID
+  private lastRequestedModel: string = DEFAULT_NEON_MODEL_ID
   private authHeader: string | null
   private pinnedContext = ""
 
@@ -360,6 +387,7 @@ export class OpenAgentsEngine {
   private readonly convToSession = new Map<string, Session.ID>()
   private readonly sessionToConv = new Map<string, string>()
   private readonly sessionCwd = new Map<string, string>()
+  private readonly sessionModel = new Map<string, string>()
   private readonly seededRecallConversations = new Set<string>()
   private readonly trackedToolsBySession = new Map<string, Map<string, TrackedToolCall>>()
   private readonly recentTools: Array<{ readonly name: string; readonly command: string; readonly ok: boolean; readonly atMs: number }> = []
@@ -563,7 +591,10 @@ export class OpenAgentsEngine {
         const ready = yield* oc.model.list().pipe(
           Effect.map((res) => {
             const models = Array.isArray(res.data) ? res.data : []
-            return models.some((m) => m.providerID === OPENAGENTS_PROVIDER_ID)
+            const hasNeon = models.some((m) => m.providerID === OPENAGENTS_PROVIDER_ID)
+            const hasPsionic =
+              !self.options.psionic || models.some((m) => m.providerID === PSIONIC_PROVIDER_ID)
+            return hasNeon && hasPsionic
           }),
           Effect.catch(() => Effect.succeed(false))
         )
@@ -827,10 +858,11 @@ export class OpenAgentsEngine {
         const cacheRead = num(cache?.["read"])
         const cacheWrite = num(cache?.["write"])
         const cost = num(data["cost"])
+        const usageModel = (sessionID ? this.sessionModel.get(sessionID) : undefined) ?? this.selectedModel
         if (event.type === "session.usage.recorded") {
           this.usage = {
             sessionId: sessionID || (this.activeSessionId ?? ""),
-            model: this.selectedModel,
+            model: usageModel,
             inputTokens: this.usage.inputTokens + input,
             outputTokens: this.usage.outputTokens + output,
             reasoningTokens: this.usage.reasoningTokens + reasoning,
@@ -841,7 +873,7 @@ export class OpenAgentsEngine {
         } else {
           this.usage = {
             sessionId: sessionID || (this.activeSessionId ?? ""),
-            model: this.selectedModel,
+            model: usageModel,
             inputTokens: Math.max(this.usage.inputTokens, input),
             outputTokens: Math.max(this.usage.outputTokens, output),
             reasoningTokens: Math.max(this.usage.reasoningTokens, reasoning),
@@ -873,10 +905,18 @@ export class OpenAgentsEngine {
           typeof data["error"] === "object" && data["error"] !== null
             ? (data["error"] as Record<string, unknown>)
             : null
+        const activeRef = parseModelRef(
+          (sessionID ? this.sessionModel.get(sessionID) : undefined) ??
+            (this.lastRequestedModel || this.selectedModel)
+        )
+        const providerLabel =
+          activeRef.providerID === PSIONIC_PROVIDER_ID
+            ? "Psionic Local"
+            : `${activeRef.providerID}/${activeRef.id}`
         const message =
           typeof errObj?.["message"] === "string" && errObj["message"].trim().length > 0
             ? errObj["message"].trim()
-            : "Gemini 4 Neon request failed."
+            : `${providerLabel} request failed.`
         this.markTurnInactive(sessionID)
         this.emit({ kind: "ended", ending: "error", text: message, ...convField })
         this.resolveTurnDone(sessionID)
@@ -924,7 +964,8 @@ export class OpenAgentsEngine {
         }
       }
 
-      const modelRef = parseModelRef(opts?.model ?? self.selectedModel)
+      const requestedModel = opts?.model ?? self.selectedModel
+      const modelRef = parseModelRef(requestedModel)
 
       if (!sessionId) {
         const created = yield* oc.sessions.create({
@@ -942,6 +983,7 @@ export class OpenAgentsEngine {
 
       self.managedSessions.add(sessionId)
       self.sessionCwd.set(sessionId, self.cwd)
+      self.sessionModel.set(sessionId, requestedModel)
       if (self.activeConversationId === "" || self.activeConversationId === convId) {
         if (convId.length > 0) {
           self.activeConversationId = convId
@@ -1002,7 +1044,13 @@ export class OpenAgentsEngine {
     const convField = targetConvId.length > 0 ? { conversationId: targetConvId } : {}
     let boundSessionId: Session.ID | null = null
     return Effect.gen(function* () {
-      if (self.requireAuth && !self.authHeader) {
+      const requestedModel = opts?.model ?? self.selectedModel
+      const targetRef = parseModelRef(requestedModel)
+      if (
+        self.requireAuth &&
+        !self.authHeader &&
+        targetRef.providerID !== PSIONIC_PROVIDER_ID
+      ) {
         self.emit({
           kind: "ended",
           ending: "auth_required",
@@ -1011,6 +1059,7 @@ export class OpenAgentsEngine {
         })
         return
       }
+      self.lastRequestedModel = requestedModel
 
       const oc = yield* self.startEffect
       const sessionID = yield* self.ensureSessionEffect(oc, {
@@ -1377,7 +1426,12 @@ export class OpenAgentsEngine {
   ): Promise<{ readonly ok: boolean; readonly answer: string; readonly error?: string }> {
     const clean = question.trim()
     if (!clean) return { ok: false, answer: "", error: "Question is empty." }
-    if (this.requireAuth && !this.authHeader) {
+    const targetRef = parseModelRef(this.selectedModel)
+    if (
+      this.requireAuth &&
+      !this.authHeader &&
+      targetRef.providerID !== PSIONIC_PROVIDER_ID
+    ) {
       return { ok: false, answer: "", error: "Sign in to OpenAgents to ask side questions." }
     }
     const oc = await this.start().catch((err) => {
@@ -1388,7 +1442,7 @@ export class OpenAgentsEngine {
         oc.sessions.create({
           location: Location.Ref.make({ directory: AbsolutePath.make(this.cwd) }),
           title: `BTW: ${clean.slice(0, 40)}`,
-          model: parseModelRef(this.selectedModel)
+          model: targetRef
         })
       )
       await Effect.runPromise(
@@ -1405,10 +1459,20 @@ export class OpenAgentsEngine {
       for (let i = items.length - 1; i >= 0; i--) {
         const entry = items[i] as Record<string, unknown> | undefined
         if (entry?.["type"] === "assistant") {
-          const parts = Array.isArray(entry["parts"]) ? entry["parts"] : []
+          const parts = Array.isArray(entry["content"])
+            ? entry["content"]
+            : Array.isArray(entry["parts"])
+              ? entry["parts"]
+              : []
           const chunks: Array<string> = []
           for (const p of parts) {
-            if (typeof p === "object" && p !== null && typeof (p as Record<string, unknown>)["text"] === "string") {
+            if (
+              typeof p === "object" &&
+              p !== null &&
+              typeof (p as Record<string, unknown>)["text"] === "string" &&
+              ((p as Record<string, unknown>)["type"] === undefined ||
+                (p as Record<string, unknown>)["type"] === "text")
+            ) {
               chunks.push(String((p as Record<string, unknown>)["text"]))
             }
           }

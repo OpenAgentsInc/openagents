@@ -9,6 +9,14 @@ export {
   type NeonProviderPluginOptions
 } from "./neonProviderPlugin.ts"
 export {
+  createPsionicProviderPlugin,
+  DEFAULT_PSIONIC_MODEL_ID,
+  normalizePsionicRequestBody,
+  PSIONIC_PROVIDER_ID,
+  resolvePsionicChatCompletionsUrl,
+  type PsionicProviderPluginOptions
+} from "./psionicProviderPlugin.ts"
+export {
   createConvexSyncPlugin,
   type ConvexSyncPluginOptions,
   type ConvexTurnProjection

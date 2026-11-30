@@ -1,0 +1,588 @@
+import http from "node:http"
+import type { AddressInfo } from "node:net"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { afterEach, describe, expect, it } from "vitest"
+import {
+  DEFAULT_PSIONIC_MODEL_ID,
+  normalizePsionicRequestBody,
+  OpenAgentsEngine,
+  parseModelRef,
+  PSIONIC_PROVIDER_ID,
+  resolvePsionicChatCompletionsUrl,
+  type OpenAgentsEngineEvent
+} from "../opencode/index.ts"
+
+const cleanupDirs: Array<string> = []
+
+afterEach(() => {
+  while (cleanupDirs.length > 0) {
+    const dir = cleanupDirs.pop()!
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+function makeTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  cleanupDirs.push(dir)
+  return dir
+}
+
+const ONE_BY_ONE_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+async function startMockServer(
+  handler: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void> | void
+): Promise<{
+  readonly server: http.Server
+  readonly port: number
+  readonly baseUrl: string
+  readonly close: () => Promise<void>
+}> {
+  const server = http.createServer((req, res) => {
+    void Promise.resolve(handler(req, res)).catch((err) => {
+      if (!res.headersSent) {
+        res.writeHead(500, { "content-type": "text/plain" })
+      }
+      res.end(err instanceof Error ? err.message : String(err))
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+  const port = (server.address() as AddressInfo).port
+  return {
+    server,
+    port,
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+}
+
+async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Array<Buffer> = []
+  for await (const chunk of req) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+}
+
+function writeSseFrame(
+  res: http.ServerResponse,
+  id: string,
+  model: string,
+  delta: Record<string, unknown>,
+  finishReason: string | null = null,
+  usage?: Record<string, unknown>
+): void {
+  res.write(
+    `data: ${JSON.stringify({
+      id,
+      object: "chat.completion.chunk",
+      created: 1,
+      model,
+      choices: [{ index: 0, delta, finish_reason: finishReason }],
+      ...(usage ? { usage } : {})
+    })}\n\n`
+  )
+}
+
+describe("Psionic Local Provider Plugin & OpenAgentsEngine routing", () => {
+  it("maps Psionic/Inkling model aliases in parseModelRef() and validates loopback URLs", () => {
+    const expected = {
+      providerID: PSIONIC_PROVIDER_ID,
+      id: DEFAULT_PSIONIC_MODEL_ID
+    }
+    for (const alias of [
+      "local",
+      "oa:local",
+      "inkling",
+      "inkling-2-mini",
+      "inkling-2-mini-q4",
+      "inkling-2-mini-fp16",
+      "psionic/inkling-2-mini",
+      "psionic/custom-quant"
+    ]) {
+      expect(parseModelRef(alias)).toEqual(expected)
+    }
+
+    expect(resolvePsionicChatCompletionsUrl("http://127.0.0.1:18794/v1")).toBe(
+      "http://127.0.0.1:18794/v1/chat/completions"
+    )
+    expect(resolvePsionicChatCompletionsUrl("http://localhost:18794/v1/")).toBe(
+      "http://localhost:18794/v1/chat/completions"
+    )
+    expect(() => resolvePsionicChatCompletionsUrl("https://127.0.0.1:18794/v1")).toThrow(
+      /http:\/\//i
+    )
+    expect(() => resolvePsionicChatCompletionsUrl("http://192.168.1.42:18794/v1")).toThrow(
+      /loopback/i
+    )
+    expect(() => resolvePsionicChatCompletionsUrl("https://openagents.com/v1")).toThrow()
+  })
+
+  it("normalizes sampling defaults, reasoning_effort, multimodal parts, reasoning_content, and tool is_error", () => {
+    const normalized = normalizePsionicRequestBody(
+      {
+        model: DEFAULT_PSIONIC_MODEL_ID,
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "Inspect this screenshot" },
+              { type: "image_url", image_url: { url: `data:image/png;base64,${ONE_BY_ONE_PNG_BASE64}` } },
+              { type: "audio", data: "abc" }
+            ]
+          },
+          {
+            role: "assistant",
+            reasoning_content: "Keep this chain-of-thought intact for SWA cache.",
+            content: "Checking file..."
+          },
+          {
+            role: "tool",
+            tool_call_id: "call_1",
+            is_error: true,
+            content: "ENOENT"
+          }
+        ]
+      },
+      { reasoningEffort: "high", deterministic: false }
+    )
+
+    expect(normalized["temperature"]).toBe(0.6)
+    expect(normalized["top_p"]).toBe(0.95)
+    expect(normalized["top_k"]).toBe(40)
+    expect(normalized["reasoning_effort"]).toBe("high")
+
+    const messages = normalized["messages"] as Array<Record<string, unknown>>
+    expect(messages[0]?.["content"]).toEqual([
+      { type: "text", text: "Inspect this screenshot" },
+      { type: "text", text: "[Attachment omitted: local Inkling 2 Mini is text-only]" },
+      { type: "text", text: "[Attachment omitted: local Inkling 2 Mini is text-only]" }
+    ])
+    expect(messages[1]?.["reasoning_content"]).toBe(
+      "Keep this chain-of-thought intact for SWA cache."
+    )
+    expect(messages[2]?.["is_error"]).toBe(true)
+
+    // Explicit positive temperature is respected.
+    const explicitTemp = normalizePsionicRequestBody(
+      { model: DEFAULT_PSIONIC_MODEL_ID, temperature: 0.25, messages: [] },
+      { reasoningEffort: "medium", deterministic: false }
+    )
+    expect(explicitTemp["temperature"]).toBe(0.25)
+    expect(explicitTemp["top_p"]).toBeUndefined()
+    expect(explicitTemp["top_k"]).toBeUndefined()
+
+    // Deterministic mode skips sampling defaults.
+    const deterministicBody = normalizePsionicRequestBody(
+      { model: DEFAULT_PSIONIC_MODEL_ID, messages: [] },
+      { reasoningEffort: "low", deterministic: true }
+    )
+    expect(deterministicBody["temperature"]).toBeUndefined()
+    expect(deterministicBody["top_p"]).toBeUndefined()
+    expect(deterministicBody["top_k"]).toBeUndefined()
+    expect(deterministicBody["reasoning_effort"]).toBe("low")
+  })
+
+  it("allows unauthenticated local Psionic turns while refusing cloud Gemini 4 Neon with auth_required", async () => {
+    const workspace = makeTempDir("oa-psionic-auth-ws-")
+    const cfgDir = makeTempDir("oa-psionic-auth-cfg-")
+    const receivedHeaders: Array<http.IncomingHttpHeaders> = []
+
+    const mock = await startMockServer(async (req, res) => {
+      receivedHeaders.push(req.headers)
+      await readJsonBody(req)
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      writeSseFrame(res, "ps-1", DEFAULT_PSIONIC_MODEL_ID, {
+        role: "assistant",
+        content: "Offline Psionic reply."
+      })
+      writeSseFrame(res, "ps-1", DEFAULT_PSIONIC_MODEL_ID, {}, "stop")
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    const events: Array<OpenAgentsEngineEvent> = []
+    const engine = new OpenAgentsEngine({
+      cwd: workspace,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: true,
+      initialAuthHeader: null,
+      psionic: {
+        ensureServerBaseUrl: async () => mock.baseUrl,
+        getContextLimit: () => 16_384
+      },
+      onEvent: (ev) => events.push(ev)
+    })
+
+    try {
+      // Cloud model is refused when signed out.
+      await engine.sendPrompt("Hello cloud", { model: "google/gemini-4-neon" })
+      expect(events).toContainEqual({
+        kind: "ended",
+        ending: "auth_required",
+        text: "Sign in to OpenAgents to send messages."
+      })
+
+      const cloudBtw = await engine.askSideQuestion("Quick cloud question")
+      expect(cloudBtw.ok).toBe(false)
+      expect(cloudBtw.error).toContain("Sign in")
+
+      // Local Psionic model succeeds with no auth header.
+      engine.setModel("psionic/inkling-2-mini")
+      await engine.sendPrompt("Hello local")
+      await engine.waitForIdle()
+
+      const replies = events
+        .filter((e): e is Extract<OpenAgentsEngineEvent, { kind: "reply" }> => e.kind === "reply")
+        .map((e) => e.text)
+        .join("")
+      expect(replies).toContain("Offline Psionic reply.")
+      expect(receivedHeaders.length).toBeGreaterThanOrEqual(1)
+      expect(receivedHeaders[0]?.["authorization"]).toBeUndefined()
+      expect(receivedHeaders[0]?.["x-openagents-client"]).toBe("opencode-v2-effect")
+
+      // `/btw` side question also works unauthenticated on Psionic.
+      const localBtw = await engine.askSideQuestion("Quick local question")
+      expect(localBtw.ok).toBe(true)
+      expect(localBtw.answer).toContain("Offline Psionic reply.")
+    } finally {
+      await engine.close()
+      await mock.close()
+    }
+  }, 30_000)
+
+  it("streams reasoning_content, executes tool calls with round-trip, enforces sampling defaults, strips images, and reports costUsd === 0", async () => {
+    const workspace = makeTempDir("oa-psionic-stream-ws-")
+    const cfgDir = makeTempDir("oa-psionic-stream-cfg-")
+    const targetFile = path.join(workspace, "hello.txt")
+    fs.writeFileSync(targetFile, "psionic-file-secret-42\n", "utf8")
+
+    const receivedBodies: Array<Record<string, unknown>> = []
+
+    const mock = await startMockServer(async (req, res) => {
+      const body = await readJsonBody(req)
+      receivedBodies.push(body)
+
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      if (receivedBodies.length === 1) {
+        // First response: stream reasoning_content and emit a read tool call.
+        writeSseFrame(res, "ps-turn-1", DEFAULT_PSIONIC_MODEL_ID, {
+          role: "assistant",
+          reasoning_content: "I should read hello.txt first."
+        })
+        writeSseFrame(res, "ps-turn-1", DEFAULT_PSIONIC_MODEL_ID, {
+          tool_calls: [
+            {
+              index: 0,
+              id: "call_read_hello",
+              type: "function",
+              function: {
+                name: "read",
+                arguments: JSON.stringify({ path: targetFile })
+              }
+            }
+          ]
+        })
+        writeSseFrame(res, "ps-turn-1", DEFAULT_PSIONIC_MODEL_ID, {}, "tool_calls", {
+          prompt_tokens: 120,
+          completion_tokens: 24,
+          total_tokens: 144
+        })
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+
+      // Second response (after tool execution): stream final reply.
+      writeSseFrame(res, "ps-turn-2", DEFAULT_PSIONIC_MODEL_ID, {
+        role: "assistant",
+        reasoning_content: "Now I have the file contents."
+      })
+      writeSseFrame(res, "ps-turn-2", DEFAULT_PSIONIC_MODEL_ID, {
+        content: "The file contains psionic-file-secret-42."
+      })
+      writeSseFrame(res, "ps-turn-2", DEFAULT_PSIONIC_MODEL_ID, {}, "stop", {
+        prompt_tokens: 220,
+        completion_tokens: 18,
+        total_tokens: 238
+      })
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    const events: Array<OpenAgentsEngineEvent> = []
+    const engine = new OpenAgentsEngine({
+      cwd: workspace,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: true,
+      initialAuthHeader: null,
+      psionic: {
+        ensureServerBaseUrl: async () => mock.baseUrl,
+        getContextLimit: () => 32_768,
+        getReasoningEffort: () => "medium"
+      },
+      onEvent: (ev) => events.push(ev)
+    })
+
+    try {
+      await engine.sendPrompt("Read hello.txt and tell me its contents.", {
+        model: "local",
+        attachments: [
+          {
+            mimeType: "image/png",
+            data: ONE_BY_ONE_PNG_BASE64,
+            name: "sample.png"
+          }
+        ]
+      })
+      await engine.waitForIdle()
+
+      expect(receivedBodies.length).toBe(2)
+
+      // Verify sampling defaults & image stripping on request #1.
+      const firstBody = receivedBodies[0]!
+      expect(firstBody["temperature"]).toBe(0.6)
+      expect(firstBody["top_p"]).toBe(0.95)
+      expect(firstBody["top_k"]).toBe(40)
+      expect(firstBody["reasoning_effort"]).toBe("medium")
+      const firstMessagesStr = JSON.stringify(firstBody["messages"] ?? [])
+      expect(firstMessagesStr).not.toContain("image_url")
+      expect(firstMessagesStr).not.toContain(ONE_BY_ONE_PNG_BASE64)
+
+      // Verify tool round-trip on request #2 includes file contents from `read`
+      // and preserves `reasoning_content` on the prior assistant message for SWA caching.
+      const secondMessagesStr = JSON.stringify(receivedBodies[1]?.["messages"] ?? [])
+      expect(secondMessagesStr).toContain("psionic-file-secret-42")
+      expect(secondMessagesStr).toContain("I should read hello.txt first.")
+
+      const thoughts = events
+        .filter((e): e is Extract<OpenAgentsEngineEvent, { kind: "thought" }> => e.kind === "thought")
+        .map((e) => e.text)
+        .join("")
+      const replies = events
+        .filter((e): e is Extract<OpenAgentsEngineEvent, { kind: "reply" }> => e.kind === "reply")
+        .map((e) => e.text)
+        .join("")
+
+      expect(thoughts).toContain("I should read hello.txt first.")
+      expect(replies).toContain("psionic-file-secret-42")
+      const usageEvents = events.filter(
+        (e): e is Extract<OpenAgentsEngineEvent, { kind: "usage" }> => e.kind === "usage"
+      )
+      expect(usageEvents.length).toBeGreaterThanOrEqual(1)
+      for (const u of usageEvents) {
+        expect(u.costUsd).toBe(0)
+      }
+    } finally {
+      await engine.close()
+      await mock.close()
+    }
+  }, 30_000)
+
+  it("never retries HTTP 400 and performs a single restart-and-retry on ECONNREFUSED", async () => {
+    const workspace = makeTempDir("oa-psionic-retry-ws-")
+    const cfgDir400 = makeTempDir("oa-psionic-retry-400-cfg-")
+    const cfgDirRefused = makeTempDir("oa-psionic-retry-refused-cfg-")
+
+    // 1. HTTP 400 must not retry and must not invoke restartServer.
+    let count400 = 0
+    let restartCalls400 = 0
+    const mock400 = await startMockServer(async (req, res) => {
+      count400 += 1
+      await readJsonBody(req)
+      res.writeHead(400, { "content-type": "application/json" })
+      res.end(JSON.stringify({ error: { message: "bad local prompt payload" } }))
+    })
+
+    const events400: Array<OpenAgentsEngineEvent> = []
+    const engine400 = new OpenAgentsEngine({
+      cwd: workspace,
+      configDir: cfgDir400,
+      databasePath: ":memory:",
+      requireAuth: false,
+      psionic: {
+        ensureServerBaseUrl: async () => mock400.baseUrl,
+        restartServer: async () => {
+          restartCalls400 += 1
+          return mock400.baseUrl
+        },
+        getContextLimit: () => 16_384
+      },
+      onEvent: (ev) => events400.push(ev)
+    })
+
+    try {
+      await engine400.sendPrompt("trigger 400", { model: "psionic/inkling-2-mini" })
+      await engine400.waitForIdle()
+      expect(count400).toBe(1)
+      expect(restartCalls400).toBe(0)
+      const ended400 = events400.find(
+        (e): e is Extract<OpenAgentsEngineEvent, { kind: "ended" }> => e.kind === "ended"
+      )
+      expect(ended400?.ending).toBe("error")
+    } finally {
+      await engine400.close()
+      await mock400.close()
+    }
+
+    // 2. ECONNREFUSED invokes restartServer() once, retries after 250ms, and succeeds.
+    // Acquire an ephemeral port and close it immediately to guarantee ECONNREFUSED.
+    const deadServer = await startMockServer((_req, res) => {
+      res.end()
+    })
+    const deadBaseUrl = deadServer.baseUrl
+    await deadServer.close()
+
+    const activeLiveMocks: Array<Awaited<ReturnType<typeof startMockServer>>> = []
+    let currentBaseUrl = deadBaseUrl
+    let restartCalls = 0
+    let liveHits = 0
+
+    const eventsRefused: Array<OpenAgentsEngineEvent> = []
+    const engineRefused = new OpenAgentsEngine({
+      cwd: workspace,
+      configDir: cfgDirRefused,
+      databasePath: ":memory:",
+      requireAuth: false,
+      psionic: {
+        ensureServerBaseUrl: async () => currentBaseUrl,
+        restartServer: async () => {
+          restartCalls += 1
+          const started = await startMockServer(async (req, res) => {
+            liveHits += 1
+            await readJsonBody(req)
+            res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+            writeSseFrame(res, "ps-recovered", DEFAULT_PSIONIC_MODEL_ID, {
+              role: "assistant",
+              content: "Recovered after single restart."
+            })
+            writeSseFrame(res, "ps-recovered", DEFAULT_PSIONIC_MODEL_ID, {}, "stop")
+            res.write("data: [DONE]\n\n")
+            res.end()
+          })
+          activeLiveMocks.push(started)
+          currentBaseUrl = started.baseUrl
+          return currentBaseUrl
+        },
+        getContextLimit: () => 16_384
+      },
+      onEvent: (ev) => eventsRefused.push(ev)
+    })
+
+    try {
+      await engineRefused.sendPrompt("recover from dead port", { model: "psionic/inkling-2-mini" })
+      await engineRefused.waitForIdle()
+
+      expect(restartCalls).toBe(1)
+      expect(liveHits).toBe(1)
+      const replies = eventsRefused
+        .filter((e): e is Extract<OpenAgentsEngineEvent, { kind: "reply" }> => e.kind === "reply")
+        .map((e) => e.text)
+        .join("")
+      expect(replies).toContain("Recovered after single restart.")
+    } finally {
+      await engineRefused.close()
+      for (const m of activeLiveMocks) {
+        await m.close()
+      }
+    }
+  }, 30_000)
+
+  it("switches mid-conversation from google/gemini-4-neon (with inline image) to psionic/inkling-2-mini and strips historical image parts", async () => {
+    const workspace = makeTempDir("oa-psionic-switch-ws-")
+    const cfgDir = makeTempDir("oa-psionic-switch-cfg-")
+
+    const neonRequests: Array<Record<string, unknown>> = []
+    const psionicRequests: Array<Record<string, unknown>> = []
+
+    const neonServer = await startMockServer(async (req, res) => {
+      neonRequests.push(await readJsonBody(req))
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      writeSseFrame(res, "neon-1", "google/gemini-4-neon", {
+        role: "assistant",
+        content: "I see your image in cloud Neon."
+      })
+      writeSseFrame(res, "neon-1", "google/gemini-4-neon", {}, "stop")
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    const psionicServer = await startMockServer(async (req, res) => {
+      psionicRequests.push(await readJsonBody(req))
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      writeSseFrame(res, "ps-2", DEFAULT_PSIONIC_MODEL_ID, {
+        role: "assistant",
+        content: "Continuing locally with Inkling 2 Mini."
+      })
+      writeSseFrame(res, "ps-2", DEFAULT_PSIONIC_MODEL_ID, {}, "stop")
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    const events: Array<OpenAgentsEngineEvent> = []
+    const engine = new OpenAgentsEngine({
+      cwd: workspace,
+      apiOrigin: `http://127.0.0.1:${neonServer.port}`,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: true,
+      initialAuthHeader: "Bearer oa_at_switch_test",
+      psionic: {
+        ensureServerBaseUrl: async () => psionicServer.baseUrl,
+        getContextLimit: () => 16_384
+      },
+      onEvent: (ev) => events.push(ev)
+    })
+
+    try {
+      const convId = "conv-switch-neon-to-psionic"
+      engine.setConversation(convId)
+
+      // Turn 1: Cloud Gemini 4 Neon with an inline PNG attachment.
+      await engine.sendPrompt("Describe this image", {
+        conversationId: convId,
+        model: "google/gemini-4-neon",
+        attachments: [
+          {
+            mimeType: "image/png",
+            data: ONE_BY_ONE_PNG_BASE64,
+            name: "diagram.png"
+          }
+        ]
+      })
+      await engine.waitForIdle()
+
+      // Turn 2: Switch same conversation to local Psionic Inkling 2 Mini.
+      await engine.sendPrompt("Now continue offline", {
+        conversationId: convId,
+        model: "psionic/inkling-2-mini"
+      })
+      await engine.waitForIdle()
+
+      expect(neonRequests.length).toBe(1)
+      expect(psionicRequests.length).toBe(1)
+
+      const psionicHistoryJson = JSON.stringify(psionicRequests[0]?.["messages"] ?? [])
+      expect(psionicHistoryJson).toContain("Describe this image")
+      expect(psionicHistoryJson).toContain("I see your image in cloud Neon.")
+      expect(psionicHistoryJson).toContain("Now continue offline")
+      expect(psionicHistoryJson).not.toContain("image_url")
+      expect(psionicHistoryJson).not.toContain(ONE_BY_ONE_PNG_BASE64)
+
+      const replies = events
+        .filter((e): e is Extract<OpenAgentsEngineEvent, { kind: "reply" }> => e.kind === "reply")
+        .map((e) => e.text)
+        .join("")
+      expect(replies).toContain("I see your image in cloud Neon.")
+      expect(replies).toContain("Continuing locally with Inkling 2 Mini.")
+    } finally {
+      await engine.close()
+      await neonServer.close()
+      await psionicServer.close()
+    }
+  }, 30_000)
+})
