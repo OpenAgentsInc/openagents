@@ -1,6 +1,6 @@
 import { Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Effect, Queue, Schema, Stream } from "effect"
+import { Effect, Schema, Stream } from "effect"
 
 // Monday, November 30, 2026 at 1:00:00 PM CST (UTC-06:00)
 export const LAUNCH_TARGET_MS = Date.parse("2026-11-30T13:00:00-06:00")
@@ -310,28 +310,20 @@ const mountGridCanvas = (): (() => void) => {
   return stop
 }
 
-const HomePageModel = Schema.Struct({
-  nowMs: Schema.NullOr(Schema.Number)
-})
+const HomePageModel = Schema.Struct({})
 
 const HomePageMessage = UiSchema.TaggedEnum({
-  Ticked: { nowMs: Schema.Number }
+  Noop: {}
 })
 
-const countdownAndGridSubscription = Subscription.make(
-  "openagents/HomePageCountdownAndGrid",
-  Stream.callback<typeof HomePageMessage.Type>((queue) =>
+const gridSubscription = Subscription.make(
+  "openagents/HomePageGrid",
+  Stream.callback<typeof HomePageMessage.Type>(() =>
     Effect.gen(function*() {
       if (typeof window === "undefined") return
-      const fire = () => {
-        Queue.offerUnsafe(queue, HomePageMessage.Ticked({ nowMs: Date.now() }))
-      }
-      fire()
-      const timer = setInterval(fire, 1000)
       const stopGrid = mountGridCanvas()
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
-          clearInterval(timer)
           stopGrid()
         })
       )
@@ -354,9 +346,39 @@ const OpenAgentsMark = <Msg>(h: Html.H<Msg>) =>
       h.path.attr("d", "M32 8v24")
     )
 
+const GoogleIcon = <Msg>(h: Html.H<Msg>) =>
+  h.svg
+    .attrs({ viewBox: "0 0 24 24", width: "16", height: "16", "aria-hidden": "true" })
+    .children(
+      h.path.attrs({
+        fill: "#4285F4",
+        d: "M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+      }),
+      h.path.attrs({
+        fill: "#34A853",
+        d: "M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"
+      }),
+      h.path.attrs({
+        fill: "#FBBC05",
+        d: "M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 0 0 0 10.76l3.98-3.09z"
+      }),
+      h.path.attrs({
+        fill: "#EA4335",
+        d: "M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+      })
+    )
+
+const AppleIcon = <Msg>(h: Html.H<Msg>) =>
+  h.svg
+    .attrs({ viewBox: "0 0 24 24", width: "16", height: "16", fill: "currentColor", "aria-hidden": "true" })
+    .children(
+      h.path.attrs({
+        d: "M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"
+      })
+    )
+
 /**
- * Pure Effect UI rebuild of the canonical OpenAgents v1.0.0 Countdown Homepage
- * (from `OpenAgentsInc/openagents` `apps/openagents-site/index.html`).
+ * OpenAgents v1.0.0 Launch Homepage — Institute Noir #000000 + 3D Grid + direct sign-up.
  */
 export const HomePage = Html.component({
   name: "HomePage",
@@ -364,21 +386,16 @@ export const HomePage = Html.component({
   model: HomePageModel,
   message: HomePageMessage
 }).make({
-  init: () => ({ nowMs: null }),
-  subscriptions: () => [countdownAndGridSubscription],
+  init: () => ({}),
+  subscriptions: () => [gridSubscription],
   update: {
-    Ticked: ($, { nowMs }) => $.evolve({ nowMs })
+    Noop: ($) => $.model
   },
-  view: (h, model) => {
-    const parts = model.nowMs !== null ? computeCountdown(model.nowMs) : null
-    const days = parts ? parts.days : "--"
-    const hours = parts ? parts.hours : "--"
-    const mins = parts ? parts.mins : "--"
-    const secs = parts ? parts.secs : "--"
-    const statusLabel = parts?.launched ? "v1.0.0 Launching Now" : "v1.0.0 Coming Soon"
+  view: (h) => {
+    const claimNext = encodeURIComponent("/claim")
 
     return h.div
-      .attrs({ "data-testid": "countdown-homepage" })
+      .attrs({ "data-testid": "launch-homepage" })
       .class("oa-home-shell")
       .children(
         h.canvas.attrs({ id: "oa-grid-bg", "aria-hidden": "true" }).class("oa-grid-bg"),
@@ -393,40 +410,58 @@ export const HomePage = Html.component({
               "One agent workspace for web, mobile & desktop"
             ),
             h.section
-              .attrs({ "aria-label": "OpenAgents v1.0.0 launch countdown" })
+              .attrs({ "aria-label": "Get started with OpenAgents v1.0.0" })
               .class("oa-launch-card")
               .children(
                 h.div.class("oa-launch-head").children(
                   h.span.attrs({ "aria-hidden": "true" }).class("oa-launch-sq"),
-                  h.span.attrs({ "data-testid": "launch-status" }).children(statusLabel)
+                  h.span.attrs({ "data-testid": "launch-status" }).children("v1.0.0 Now Live")
                 ),
-                h.div
-                  .attrs({ role: "timer", "aria-live": "off", "data-testid": "countdown-timer" })
-                  .class("oa-countdown-grid")
-                  .children(
-                    h.div.class("oa-countdown-unit").children(
-                      h.span.attrs({ "data-testid": "cd-days" }).class("oa-countdown-val").children(days),
-                      h.span.class("oa-countdown-label").children("Days")
-                    ),
-                    h.div.class("oa-countdown-unit").children(
-                      h.span.attrs({ "data-testid": "cd-hours" }).class("oa-countdown-val").children(hours),
-                      h.span.class("oa-countdown-label").children("Hours")
-                    ),
-                    h.div.class("oa-countdown-unit").children(
-                      h.span.attrs({ "data-testid": "cd-mins" }).class("oa-countdown-val").children(mins),
-                      h.span.class("oa-countdown-label").children("Min")
-                    ),
-                    h.div.class("oa-countdown-unit").children(
-                      h.span.attrs({ "data-testid": "cd-secs" }).class("oa-countdown-val").children(secs),
-                      h.span.class("oa-countdown-label").children("Sec")
-                    )
-                  ),
+                h.div.class("oa-launch-auth").children(
+                  h.a
+                    .attrs({
+                      href: `/api/auth/workos/oauth/start?provider=GoogleOAuth&next=${claimNext}`,
+                      "data-native-nav": "true",
+                      "data-testid": "home-signup-google"
+                    })
+                    .class("oa-launch-btn oa-launch-btn-primary")
+                    .children(GoogleIcon(h), h.span("Continue with Google")),
+                  h.a
+                    .attrs({
+                      href: `/api/auth/workos/oauth/start?provider=AppleOAuth&next=${claimNext}`,
+                      "data-native-nav": "true",
+                      "data-testid": "home-signup-apple"
+                    })
+                    .class("oa-launch-btn")
+                    .children(AppleIcon(h), h.span("Continue with Apple")),
+                  h.a
+                    .attrs({
+                      href: `/login?next=${claimNext}`,
+                      "data-native-nav": "true",
+                      "data-testid": "home-signup-email"
+                    })
+                    .class("oa-launch-btn")
+                    .children("Continue with email")
+                ),
                 h.div.class("oa-launch-foot").children(
-                  h.p.class("oa-launch-date").children("Monday, November 30 · 1:00 PM CT")
+                  h.p.class("oa-launch-date").children(
+                    "Connect GitHub after signing up to claim $50 in starter credits."
+                  ),
+                  h.p.class("oa-launch-signin-row").children(
+                    "Already have an account? ",
+                    h.a
+                      .attrs({
+                        href: "/login",
+                        "data-native-nav": "true",
+                        "data-testid": "home-signin-link"
+                      })
+                      .class("oa-launch-signin-link")
+                      .children("Sign in")
+                  )
                 )
               ),
             h.p.class("oa-launch-summary").children(
-              "OpenAgents unifies isolated Linux cloud sandboxes, multi-repo Projects v2 coordination, connected desktop workstation delegation, and an authenticated MCP 2026-07-28 control plane in one workspace shared across web, mobile, and desktop. Built on Effect v4 with OAuth 2.1, typed OpenAPI 3.1 endpoints, and real-time sync, you can run locally with open-source BYOK at $0 or scale on pay-as-you-go cloud USD credits."
+              "Isolated Linux cloud sandboxes, multi-repo coordination, connected workstation delegation, and an MCP control plane in one workspace."
             )
           ),
           h.footer.class("oa-launch-bottombar").children(

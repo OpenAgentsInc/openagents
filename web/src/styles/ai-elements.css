@@ -1296,6 +1296,29 @@ mark.oa-find-mark[data-find-active="true"] {
   color: #e8e8e8;
 }
 
+[data-slot="act-batch-preview"] {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.71875rem;
+  line-height: 1.125rem;
+  color: var(--color-text-tertiary);
+}
+
+[data-slot="act-row"][data-batch="true"] [data-slot="act-target"] {
+  flex: 0 1 auto;
+}
+
+[data-slot="act-batch-children"] {
+  display: flex;
+  flex-direction: column;
+  padding-top: 2px;
+  padding-bottom: 4px;
+}
+
 [data-slot="act-meta"] {
   display: inline-flex;
   flex-shrink: 0;

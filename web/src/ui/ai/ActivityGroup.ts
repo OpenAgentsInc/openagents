@@ -739,6 +739,284 @@ const ActivityToolRow = Html.component({
   }
 })
 
+// ---- Consecutive completed tool-call compaction ----
+
+export type ActivityBatchBucket = "read" | "edit" | "search" | "exec" | "web"
+
+export type GroupedActivityEntry =
+  | {
+    readonly kind: "single"
+    readonly item: ActivityItem
+  }
+  | {
+    readonly kind: "batch"
+    readonly id: string
+    readonly bucket: ActivityBatchBucket
+    readonly items: ReadonlyArray<ActivityItem>
+  }
+
+const batchBucketFor = (category: ActivityCategory): ActivityBatchBucket | null => {
+  switch (category) {
+    case "read":
+      return "read"
+    case "edit":
+    case "write":
+      return "edit"
+    case "search":
+    case "glob":
+      return "search"
+    case "exec":
+      return "exec"
+    case "web":
+      return "web"
+    default:
+      return null
+  }
+}
+
+/**
+ * Compacts consecutive runs of 2+ completed, non-failed tool calls in the same category
+ * into expandable batch entries while keeping thoughts, agent prose, currently running
+ * tools, and failed tools individually visible in exact chronological order.
+ */
+export const groupActivityItems = (
+  items: ReadonlyArray<ActivityItem>
+): ReadonlyArray<GroupedActivityEntry> => {
+  const result: Array<GroupedActivityEntry> = []
+  let pendingBucket: ActivityBatchBucket | null = null
+  let pendingItems: Array<ActivityItem> = []
+
+  const flushPending = () => {
+    if (pendingItems.length === 0) return
+    if (pendingItems.length === 1 || pendingBucket === null) {
+      for (const it of pendingItems) {
+        result.push({ kind: "single", item: it })
+      }
+    } else {
+      result.push({
+        kind: "batch",
+        id: pendingItems[0]!.id,
+        bucket: pendingBucket,
+        items: pendingItems
+      })
+    }
+    pendingBucket = null
+    pendingItems = []
+  }
+
+  for (const item of items) {
+    if (item.kind === "thought" || item.kind === "said") {
+      flushPending()
+      result.push({ kind: "single", item })
+      continue
+    }
+    const row = classifyActivityItem(item)
+    const bucket = !row.running && !row.failed ? batchBucketFor(row.category) : null
+    if (bucket === null) {
+      flushPending()
+      result.push({ kind: "single", item })
+      continue
+    }
+    if (pendingBucket === bucket) {
+      pendingItems.push(item)
+    } else {
+      flushPending()
+      pendingBucket = bucket
+      pendingItems = [item]
+    }
+  }
+  flushPending()
+  return result
+}
+
+const formatBatchSummary = (
+  bucket: ActivityBatchBucket,
+  items: ReadonlyArray<ActivityItem>
+): {
+  readonly icon: IconName
+  readonly verb: string
+  readonly target: string
+  readonly preview: string
+  readonly diffAdded: number
+  readonly diffRemoved: number
+} => {
+  const rows = items.map(classifyActivityItem)
+  const uniqueTargets: Array<string> = []
+  const seenTargets = new Set<string>()
+  let diffAdded = 0
+  let diffRemoved = 0
+
+  for (const r of rows) {
+    diffAdded += r.diffAdded
+    diffRemoved += r.diffRemoved
+    const t = r.target.trim()
+    if (t.length > 0 && !seenTargets.has(t)) {
+      seenTargets.add(t)
+      uniqueTargets.push(t)
+    }
+  }
+
+  const count = items.length
+  const sameSingleTarget = uniqueTargets.length === 1 ? uniqueTargets[0]! : null
+
+  const icon: IconName =
+    bucket === "read"
+      ? "file-text"
+      : bucket === "edit"
+        ? "square-pen"
+        : bucket === "search"
+          ? "search"
+          : bucket === "web"
+            ? "globe"
+            : "terminal"
+
+  const verb =
+    bucket === "read"
+      ? "Read"
+      : bucket === "edit"
+        ? "Edited"
+        : bucket === "search"
+          ? "Searched"
+          : bucket === "web"
+            ? "Fetched"
+            : "Ran"
+
+  if (sameSingleTarget && (bucket === "read" || bucket === "edit")) {
+    return {
+      icon,
+      verb,
+      target: `${sameSingleTarget} ×${count}`,
+      preview: "",
+      diffAdded,
+      diffRemoved
+    }
+  }
+
+  const target =
+    bucket === "read" || bucket === "edit"
+      ? `${uniqueTargets.length || count} ${(uniqueTargets.length || count) === 1 ? "file" : "files"}`
+      : bucket === "search"
+        ? `${count} searches`
+        : bucket === "web"
+          ? `${count} pages`
+          : `${count} commands`
+
+  let preview = ""
+  if (bucket === "read" || bucket === "edit") {
+    const shown = uniqueTargets.slice(0, 2)
+    const rest = uniqueTargets.length - shown.length
+    preview = shown.join(", ") + (rest > 0 ? ` +${rest}` : "")
+    if (count > uniqueTargets.length && uniqueTargets.length > 0) {
+      preview = `${preview} (${count}×)`
+    }
+  } else if (uniqueTargets.length > 0) {
+    const shown = uniqueTargets.slice(0, 2).map((t) => (t.length > 28 ? `${t.slice(0, 27)}…` : t))
+    const rest = uniqueTargets.length - shown.length
+    preview = shown.join(", ") + (rest > 0 ? ` +${rest}` : "")
+  }
+
+  return { icon, verb, target, preview, diffAdded, diffRemoved }
+}
+
+const ActivityToolBatchProps = Schema.Struct({
+  id: Schema.String,
+  bucket: Schema.Literals(["read", "edit", "search", "exec", "web"]),
+  items: Schema.Array(ActivityItem),
+  hasBelow: Schema.Boolean
+})
+
+const ActivityToolBatchModel = Schema.Struct({
+  open: Schema.Boolean
+})
+
+const ActivityToolBatchMessage = UiSchema.TaggedEnum({
+  Toggled: {}
+})
+
+const ActivityToolBatchRow = Html.component({
+  name: "ActivityToolBatchRow",
+  props: ActivityToolBatchProps,
+  model: ActivityToolBatchModel,
+  message: ActivityToolBatchMessage
+}).make({
+  init: () => ({ open: false }),
+  update: {
+    Toggled: ($) => $.evolve({ open: !$.model.open })
+  },
+  view: (h, model) => {
+    const { id, bucket, items, hasBelow } = h.props
+    const summary = formatBatchSummary(bucket, items)
+
+    return h.div
+      .attrs({
+        "data-slot": "act-row",
+        "data-kind": bucket,
+        "data-batch": "true",
+        "data-has-below": hasBelow ? "true" : "false",
+        "data-testid": `act-batch-${id}`
+      })
+      .children(
+        h.span
+          .attrs({ "data-slot": "act-glyph", "aria-hidden": "true" })
+          .children(Icon(h, { name: summary.icon, size: 13 })),
+        h.div.attrs({ "data-slot": "act-tool-body" }).children(
+          h.button
+            .attrs({
+              type: "button",
+              "data-slot": "act-row-trigger",
+              "aria-expanded": String(model.open),
+              "data-testid": `act-batch-trigger-${id}`
+            })
+            .on("click", ActivityToolBatchMessage.Toggled())
+            .children(
+              h.span.attrs({ "data-slot": "act-verb" }).children(summary.verb),
+              h.span.attrs({ "data-slot": "act-target" }).children(summary.target),
+              summary.preview.length > 0
+                ? h.span.attrs({ "data-slot": "act-batch-preview" }).children(summary.preview)
+                : null,
+              h.span.attrs({ "data-slot": "act-meta" }).children(
+                summary.diffAdded > 0 || summary.diffRemoved > 0
+                  ? h.span.attrs({ "data-slot": "act-diff-counts" }).children(
+                    summary.diffAdded > 0
+                      ? h.span.attrs({ "data-slot": "act-diff-add" }).children(`+${summary.diffAdded}`)
+                      : null,
+                    summary.diffRemoved > 0
+                      ? h.span.attrs({ "data-slot": "act-diff-del" }).children(`−${summary.diffRemoved}`)
+                      : null
+                  )
+                  : null,
+                h.span
+                  .attrs({
+                    "data-slot": "act-chevron",
+                    "data-open": model.open ? "true" : undefined,
+                    "aria-hidden": "true"
+                  })
+                  .children(Icon(h, { name: "chevron-right", size: 12 }))
+              )
+            ),
+          model.open
+            ? h.div
+              .attrs({
+                "data-slot": "act-batch-children",
+                "data-testid": `act-batch-children-${id}`
+              })
+              .children(
+                ...items.map((child, idx) =>
+                  ActivityToolRow(h, {
+                    key: `act-tl-${child.id}`,
+                    props: {
+                      item: child,
+                      hasBelow: idx + 1 < items.length
+                    }
+                  })
+                )
+              )
+            : null
+        )
+      )
+  }
+})
+
 // ---- Unified Desktop ActivityGroup component ----
 
 export const ActivityGroupProps = Schema.Struct({
@@ -832,28 +1110,43 @@ export const ActivityGroup = Html.component({
                   "data-testid": "ai-activity-tree"
                 })
                 .children(
-                  ...props.items.map((item, idx) => {
-                    const hasBelow = idx + 1 < props.items.length
-                    if (item.kind === "thought" || item.kind === "said") {
-                      return ActivityThoughtRow(h, {
-                        key: `act-th-${item.id}`,
+                  ...(() => {
+                    const grouped = groupActivityItems(props.items)
+                    return grouped.map((entry, idx) => {
+                      const hasBelow = idx + 1 < grouped.length
+                      if (entry.kind === "batch") {
+                        return ActivityToolBatchRow(h, {
+                          key: `act-batch-${entry.id}`,
+                          props: {
+                            id: entry.id,
+                            bucket: entry.bucket,
+                            items: entry.items,
+                            hasBelow
+                          }
+                        })
+                      }
+                      const item = entry.item
+                      if (item.kind === "thought" || item.kind === "said") {
+                        return ActivityThoughtRow(h, {
+                          key: `act-th-${item.id}`,
+                          props: {
+                            id: item.id,
+                            text: item.text ?? "",
+                            said: item.kind === "said",
+                            running: item.running === true,
+                            hasBelow
+                          }
+                        })
+                      }
+                      return ActivityToolRow(h, {
+                        key: `act-tl-${item.id}`,
                         props: {
-                          id: item.id,
-                          text: item.text ?? "",
-                          said: item.kind === "said",
-                          running: item.running === true,
+                          item,
                           hasBelow
                         }
                       })
-                    }
-                    return ActivityToolRow(h, {
-                      key: `act-tl-${item.id}`,
-                      props: {
-                        item,
-                        hasBelow
-                      }
                     })
-                  })
+                  })()
                 )
             )
           )

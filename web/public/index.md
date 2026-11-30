@@ -9,7 +9,7 @@ last-updated: 2026-11-28
 
 One agent workspace for web, mobile & desktop.
 
-**v1.0.0 Coming Soon** — Launching **Monday, November 30, 2026 at 1:00 PM CT** (`2026-11-30T13:00:00-06:00`).
+**v1.0.0 Now Live** — [Sign up](https://openagents.com/login?next=%2Fclaim) and connect GitHub to claim $50 in starter credits.
 
 OpenAgents unifies cloud coding sandboxes, local desktop host delegation, multi-repo project coordination, and a typed Model Context Protocol (`2026-07-28`) control plane in a single workspace shared across web, mobile, and desktop clients.
 

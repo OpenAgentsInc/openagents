@@ -20,7 +20,8 @@ import { parseWorkerLine, type ActivityItem, type SessionSnapshot } from "../sha
 import {
   classifyActivityItem,
   formatActivitySummary,
-  formatElapsedSeconds
+  formatElapsedSeconds,
+  groupActivityItems
 } from "../ui/ai/ActivityGroup.ts"
 import { formatTurnInfoText } from "../ui/ai/Message.ts"
 
@@ -783,6 +784,95 @@ describe("Desktop Activity Timeline Folding & Formatting", () => {
         yield* TestClock.adjust("50 millis")
         yield* play.expect(Locator.text("Thinking…")).toExist()
         yield* play.expect(Locator.text("Syncing latest commits from GitHub…")).toBeAbsent()
+      }).pipe(Effect.provide(testLayer))
+    }))
+
+  it.effect("compacts consecutive completed tool calls while keeping thoughts, running, and failed rows expanded", () =>
+    Effect.gen(function*() {
+      const items: ReadonlyArray<ActivityItem> = [
+        { id: "th-1", kind: "thought", text: "Checking layout files.", running: false },
+        { id: "r-1", kind: "view", path: "src/client/BareApp.ts", found: true, running: false },
+        { id: "r-2", kind: "view", path: "src/client/BareApp.ts", found: true, running: false },
+        { id: "r-3", kind: "view", path: "src/styles/bare.css", found: true, running: false },
+        { id: "e-1", kind: "command", command: "Edit src/client/BareApp.ts", exit: 0, output: "@@ -1,1 +1,2 @@\n-a\n+b\n+c", running: false },
+        { id: "e-2", kind: "command", command: "Edit src/client/BareApp.ts", exit: 0, output: "@@ -4,1 +4,1 @@\n-x\n+y", running: false },
+        { id: "c-fail", kind: "command", command: "pnpm test", exit: 1, output: "failed", running: false },
+        { id: "r-live", kind: "view", path: "src/client/App.ts", running: true }
+      ]
+
+      const grouped = groupActivityItems(items)
+      assert.strictEqual(grouped.length, 5)
+      assert.strictEqual(grouped[0]?.kind, "single")
+      assert.strictEqual(grouped[1]?.kind, "batch")
+      if (grouped[1]?.kind === "batch") {
+        assert.strictEqual(grouped[1].bucket, "read")
+        assert.strictEqual(grouped[1].items.length, 3)
+      }
+      assert.strictEqual(grouped[2]?.kind, "batch")
+      if (grouped[2]?.kind === "batch") {
+        assert.strictEqual(grouped[2].bucket, "edit")
+        assert.strictEqual(grouped[2].items.length, 2)
+      }
+      assert.strictEqual(grouped[3]?.kind, "single")
+      assert.strictEqual(grouped[4]?.kind, "single")
+
+      const pubsub = yield* PubSub.unbounded<SessionSnapshot>()
+      const testLayer = Layer.mergeAll(
+        Router.memory({ routes: AppRoute, url: "/chat" }),
+        TestHost.layer(),
+        WorkspaceQueriesSsr,
+        SessionCommandsNoop,
+        SessionStream.toLayer(() => Stream.fromPubSub(pubsub))
+      )
+
+      yield* Effect.gen(function*() {
+        const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
+        yield* PubSub.publish(
+          pubsub,
+          baseSnapshot({
+            seq: 1,
+            status: "running",
+            messages: [
+              {
+                id: "m1",
+                role: "user",
+                turn: 1,
+                thinking: "",
+                text: "Compact tool runs",
+                tools: [],
+                ending: null,
+                streaming: false
+              },
+              {
+                id: "m2",
+                role: "assistant",
+                turn: 1,
+                thinking: "Checking layout files.",
+                text: "",
+                tools: [],
+                activity: items,
+                ending: null,
+                streaming: true
+              }
+            ]
+          })
+        )
+        yield* TestClock.adjust("50 millis")
+
+        // Thought, failed command, and running read stay directly visible; read & edit runs compact
+        yield* play.expect(Locator.testId("act-thought-th-1")).toExist()
+        yield* play.expect(Locator.testId("act-batch-r-1")).toExist()
+        yield* play.expect(Locator.testId("act-batch-e-1")).toExist()
+        yield* play.expect(Locator.testId("act-tool-c-fail")).toExist()
+        yield* play.expect(Locator.testId("act-tool-r-live")).toExist()
+        yield* play.expect(Locator.text("BareApp.ts ×2")).toExist()
+        yield* play.expect(Locator.testId("act-tool-r-2")).toBeAbsent()
+
+        // Expanding the compacted read batch reveals all individual read rows
+        yield* play.click(Locator.testId("act-batch-trigger-r-1"))
+        yield* TestClock.adjust("20 millis")
+        yield* play.expect(Locator.testId("act-batch-children-r-1")).toExist()
+        yield* play.expect(Locator.testId("act-tool-r-2")).toExist()
       }).pipe(Effect.provide(testLayer))
     }))
 })

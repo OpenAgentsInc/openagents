@@ -8,6 +8,12 @@
  */
 import { Model, Plugin, Provider } from "@opencode/plugin/effect"
 import { Effect } from "effect"
+import {
+  applyVertexThinkingConfig,
+  createVertexThoughtSseTransformStream,
+  isDirectVertexInferenceUrl,
+  rewriteVertexThoughtJsonPayload
+} from "../shared/vertex-thoughts.ts"
 import { isTransientNeonError } from "./oaHarnessCore.ts"
 
 export const OPENAGENTS_PROVIDER_ID = "openagents"
@@ -192,16 +198,64 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
               }
               headers.set("x-openagents-client", "opencode-v2-effect")
 
-              const bodyText =
+              let bodyText =
                 event.request.method === "GET" || event.request.method === "HEAD"
                   ? undefined
                   : yield* Effect.promise(() => event.request.clone().text())
+
+              // Direct Vertex OpenAI-compatible endpoints (e.g. Cloud Sandbox / local dev
+              // bypassing /api/v1/inference) also need `google.thinking_config` and
+              // sanitized assistant replay messages so thought summaries stream cleanly.
+              if (bodyText !== undefined && isDirectVertexInferenceUrl(targetUrl)) {
+                try {
+                  const parsed = JSON.parse(bodyText) as unknown
+                  if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+                    const bodyObj = parsed as Record<string, unknown>
+                    applyVertexThinkingConfig(bodyObj, bodyObj)
+                    bodyText = JSON.stringify(bodyObj)
+                  }
+                } catch {
+                  // leave non-JSON bodies untouched
+                }
+              }
 
               event.request = new Request(targetUrl, {
                 method: event.request.method,
                 headers,
                 ...(bodyText !== undefined ? { body: bodyText } : {})
               })
+            }),
+          { providerID: OPENAGENTS_PROVIDER_ID }
+        )
+
+        yield* ctx.session.hook(
+          "http.response",
+          (event) =>
+            Effect.gen(function* () {
+              if (!event.response.ok || !isDirectVertexInferenceUrl(event.request.url)) return
+              const contentType = (event.response.headers.get("content-type") ?? "").toLowerCase()
+              if (contentType.includes("text/event-stream") && event.response.body) {
+                const transformed = event.response.body.pipeThrough(
+                  createVertexThoughtSseTransformStream()
+                )
+                event.response = new Response(transformed, {
+                  status: event.response.status,
+                  statusText: event.response.statusText,
+                  headers: event.response.headers
+                })
+                return
+              }
+              if (contentType.includes("application/json")) {
+                const raw = yield* Effect.promise(() => event.response.text())
+                const rewritten = rewriteVertexThoughtJsonPayload(raw)
+                const headers = new Headers(event.response.headers)
+                headers.delete("content-length")
+                event.response = new Response(rewritten, {
+                  status: event.response.status,
+                  statusText: event.response.statusText,
+                  headers
+                })
+              }
             }),
           { providerID: OPENAGENTS_PROVIDER_ID }
         )

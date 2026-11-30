@@ -92,8 +92,67 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
     expect(ok.value.upstreamBody["store"]).toBeUndefined()
     expect(ok.value.upstreamBody["max_completion_tokens"]).toBeUndefined()
     expect(ok.value.upstreamBody["user"]).toBeUndefined()
-    expect(ok.value.upstreamBody["reasoning_effort"]).toBe("high")
+    expect(ok.value.upstreamBody["reasoning_effort"]).toBeUndefined()
+    expect(ok.value.upstreamBody["google"]).toEqual({
+      thinking_config: {
+        include_thoughts: true,
+        thinking_level: "HIGH"
+      }
+    })
     expect(ok.value.upstreamBody["stream_options"]).toEqual({ include_usage: true })
+
+    const defaultThoughts = normalizeInferenceRequestBody({
+      model: "google/gemini-4-neon",
+      messages: [
+        { role: "user", content: "hi" },
+        {
+          role: "assistant",
+          content: "done",
+          reasoning_content: "internal thought from prior turn",
+          tool_calls: [
+            {
+              id: "call_1",
+              type: "function",
+              function: { name: "Read", arguments: "{}" },
+              extra_content: { google: { thought_signature: "sig_abc" } }
+            }
+          ]
+        },
+        { role: "user", content: "next" }
+      ]
+    })
+    expect(defaultThoughts.ok).toBe(true)
+    if (defaultThoughts.ok) {
+      expect(defaultThoughts.value.upstreamBody["google"]).toEqual({
+        thinking_config: {
+          include_thoughts: true,
+          thinking_level: "MEDIUM"
+        }
+      })
+      const msgs = defaultThoughts.value.upstreamBody["messages"] as Array<Record<string, unknown>>
+      expect(msgs[1]?.["reasoning_content"]).toBeUndefined()
+      expect(msgs[1]?.["tool_calls"]).toEqual([
+        {
+          id: "call_1",
+          type: "function",
+          function: { name: "Read", arguments: "{}" },
+          extra_content: { google: { thought_signature: "sig_abc" } }
+        }
+      ])
+    }
+
+    const disabledThoughts = normalizeInferenceRequestBody({
+      model: "google/gemini-4-neon",
+      reasoning_effort: "none",
+      messages: [{ role: "user", content: "hi" }]
+    })
+    expect(disabledThoughts.ok).toBe(true)
+    if (disabledThoughts.ok) {
+      expect(disabledThoughts.value.upstreamBody["reasoning_effort"]).toBeUndefined()
+      expect(disabledThoughts.value.upstreamBody["google"]).toEqual({
+        thinking_config: { include_thoughts: false }
+      })
+    }
 
     const badModel = normalizeInferenceRequestBody({
       model: "unknown/model",
@@ -308,6 +367,94 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
         "https://oauth2.test/token",
         "https://aiplatform.us.rep.googleapis.com/v1/projects/example-project/locations/us/endpoints/openapi/chat/completions"
       ])
+    } finally {
+      await dispose()
+    }
+  })
+
+  it("rewrites Vertex SSE extra_content.google.thought chunks to delta.reasoning_content while preserving thought_signature", async () => {
+    let seenUpstreamBody = ""
+    const fetchMock: typeof fetch = async (_input, init) => {
+      seenUpstreamBody = typeof init?.body === "string" ? init.body : ""
+      const enc = new TextEncoder()
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            enc.encode(
+              'data: {"choices":[{"delta":{"content":"**Planning**\\n\\nChecking files.","extra_content":{"google":{"thought":true}},"role":"assistant"},"index":0}]}\n\n'
+            )
+          )
+          controller.enqueue(
+            enc.encode(
+              'data: {"choices":[{"delta":{"content":"Continuing thought.","extra_content":{"google":{"thought":true,"thought_signature":"sig_123"}},"role":"assistant"},"index":0}]}\n\n'
+            )
+          )
+          controller.enqueue(
+            enc.encode(
+              'data: {"choices":[{"delta":{"content":"Final answer.","extra_content":{"google":{"thought_signature":"sig_456"}},"role":"assistant"},"index":0}]}\n\n'
+            )
+          )
+          controller.enqueue(enc.encode("data: [DONE]\n\n"))
+          controller.close()
+        }
+      })
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8" }
+      })
+    }
+
+    const { handler, dispose } = makeTestHandler({
+      env: {
+        OA_INFERENCE_TOKEN: "vx_tok_thoughts",
+        OA_INFERENCE_URL: "https://vertex.test/us"
+      },
+      fetchImpl: fetchMock
+    })
+    try {
+      const res = await handler(
+        new Request("https://openagents.test/api/v1/inference", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: makeWorkOsBearer()
+          },
+          body: JSON.stringify({
+            model: "google/gemini-4-neon",
+            stream: true,
+            messages: [{ role: "user", content: "think and answer" }]
+          })
+        })
+      )
+      expect(res.status).toBe(200)
+      const upstreamJson = JSON.parse(seenUpstreamBody) as Record<string, unknown>
+      expect(upstreamJson["reasoning_effort"]).toBeUndefined()
+      expect(upstreamJson["google"]).toEqual({
+        thinking_config: { include_thoughts: true, thinking_level: "MEDIUM" }
+      })
+
+      const text = await res.text()
+      const events = text
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith("data:") && line !== "data: [DONE]")
+        .map((line) => JSON.parse(line.slice(5).trim()) as { choices: Array<{ delta: Record<string, unknown> }> })
+
+      expect(events).toHaveLength(3)
+      expect(events[0]?.choices[0]?.delta).toEqual({
+        reasoning_content: "**Planning**\n\nChecking files.",
+        role: "assistant"
+      })
+      expect(events[1]?.choices[0]?.delta).toEqual({
+        reasoning_content: "Continuing thought.",
+        extra_content: { google: { thought_signature: "sig_123" } },
+        role: "assistant"
+      })
+      expect(events[2]?.choices[0]?.delta).toEqual({
+        content: "Final answer.",
+        extra_content: { google: { thought_signature: "sig_456" } },
+        role: "assistant"
+      })
     } finally {
       await dispose()
     }

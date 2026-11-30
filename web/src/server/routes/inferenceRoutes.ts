@@ -16,6 +16,11 @@ import { Effect, Queue, Stream } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import { resolveRequestOrigin } from "../../mcp/OAuthServer.ts"
 import { computeInferenceCostMicros } from "../../shared/credits.ts"
+import {
+  applyVertexThinkingConfig,
+  rewriteVertexThoughtJsonPayload,
+  rewriteVertexThoughtSseLine
+} from "../../shared/vertex-thoughts.ts"
 import { Auth, AuthError, type AuthPrincipal } from "../Auth.ts"
 import { CreditLedgerService } from "../CreditLedgerService.ts"
 import {
@@ -181,6 +186,7 @@ export const normalizeInferenceRequestBody = (
   }
   upstreamBody["model"] = upstreamModel
   upstreamBody["max_tokens"] = maxTokens
+  applyVertexThinkingConfig(upstreamBody, rec)
   if (stream) {
     const existingOpts =
       typeof rec["stream_options"] === "object" &&
@@ -644,6 +650,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             if (normalized.value.stream && upstream.ok && upstream.body) {
               const reader = upstream.body.getReader()
               const decoder = new TextDecoder()
+              const encoder = new TextEncoder()
               const bytesStream = Stream.callback<Uint8Array>((queue) =>
                 Effect.acquireRelease(
                   Effect.sync(() => {
@@ -656,19 +663,28 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                       deducted = true
                       recordUsageDeduction(latestUsage)
                     }
-                    const inspectSseText = (chunkText: string) => {
+                    const processSseChunk = (chunkText: string, flushTail: boolean): string => {
                       sseCarry += chunkText
                       const lines = sseCarry.split("\n")
-                      sseCarry = lines.pop() ?? ""
-                      for (const rawLine of lines) {
-                        const line = rawLine.trim()
-                        if (!line.startsWith("data:")) continue
-                        const payload = line.slice(5).trim()
-                        if (!payload || payload === "[DONE]") continue
-                        if (!payload.includes("usage")) continue
-                        const found = extractUsageFromJsonBody(payload)
-                        if (found) latestUsage = found
+                      sseCarry = flushTail ? "" : (lines.pop() ?? "")
+                      let out = ""
+                      for (let i = 0; i < lines.length; i++) {
+                        const rawLine = lines[i]!
+                        if (meterCredits) {
+                          const trimmed = rawLine.trim()
+                          if (trimmed.startsWith("data:")) {
+                            const payload = trimmed.slice(5).trim()
+                            if (payload && payload !== "[DONE]" && payload.includes("usage")) {
+                              const found = extractUsageFromJsonBody(payload)
+                              if (found) latestUsage = found
+                            }
+                          }
+                        }
+                        const rewritten = rewriteVertexThoughtSseLine(rawLine)
+                        const isTrailingFinalLine = flushTail && i === lines.length - 1
+                        out += isTrailingFinalLine ? rewritten : `${rewritten}\n`
                       }
+                      return out
                     }
                     const pump = async () => {
                       try {
@@ -676,14 +692,19 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                           const { done, value } = await reader.read()
                           if (done) break
                           if (value && value.byteLength > 0) {
-                            if (meterCredits) {
-                              inspectSseText(decoder.decode(value, { stream: true }))
+                            const decoded = decoder.decode(value, { stream: true })
+                            const rewrittenText = processSseChunk(decoded, false)
+                            if (rewrittenText.length > 0) {
+                              Queue.offerUnsafe(queue, encoder.encode(rewrittenText))
                             }
-                            Queue.offerUnsafe(queue, value)
                           }
                         }
-                        if (meterCredits && sseCarry.trim().length > 0) {
-                          inspectSseText("\n")
+                        const finalTail = decoder.decode()
+                        if (finalTail.length > 0 || sseCarry.length > 0) {
+                          const flushedText = processSseChunk(finalTail, true)
+                          if (flushedText.length > 0) {
+                            Queue.offerUnsafe(queue, encoder.encode(flushedText))
+                          }
                         }
                       } catch {
                         // upstream or client closed stream
@@ -714,10 +735,11 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               })
             }
 
-            const bodyText = yield* Effect.tryPromise({
+            const rawBodyText = yield* Effect.tryPromise({
               try: () => upstream.text(),
               catch: () => new Error("Failed reading upstream inference response.")
             })
+            const bodyText = upstream.ok ? rewriteVertexThoughtJsonPayload(rawBodyText) : rawBodyText
             if (upstream.ok && meterCredits) {
               const usage = extractUsageFromJsonBody(bodyText)
               if (usage) {
