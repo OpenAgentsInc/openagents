@@ -585,7 +585,7 @@ export class BareAuthManager {
   }
 
   private async authorizedJson(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
     urlPath: string,
     body?: Record<string, unknown>
   ): Promise<{ readonly status: number; readonly json: Record<string, unknown> | null }> {
@@ -656,6 +656,58 @@ export class BareAuthManager {
           ? res.json["error"]
           : "Could not start GitHub connection."
     }
+  }
+
+  async cloudApiRequest(
+    rawMethod: string,
+    rawPath: string,
+    body?: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const method = rawMethod.trim().toUpperCase()
+    if (
+      method !== "GET" &&
+      method !== "POST" &&
+      method !== "PATCH" &&
+      method !== "PUT" &&
+      method !== "DELETE"
+    ) {
+      return { ok: false, status: 400, error: "Unsupported HTTP method." }
+    }
+    const cleanPath = rawPath.trim()
+    const allowedPrefix =
+      cleanPath === "/api/teams" ||
+      cleanPath.startsWith("/api/teams/") ||
+      cleanPath.startsWith("/api/teams?") ||
+      cleanPath === "/api/projects" ||
+      cleanPath.startsWith("/api/projects/") ||
+      cleanPath.startsWith("/api/projects?") ||
+      cleanPath === "/api/environments" ||
+      cleanPath.startsWith("/api/environments/") ||
+      cleanPath.startsWith("/api/environments?") ||
+      cleanPath === "/api/sessions" ||
+      cleanPath.startsWith("/api/sessions/") ||
+      cleanPath.startsWith("/api/sessions?")
+    if (
+      !allowedPrefix ||
+      cleanPath.includes("..") ||
+      cleanPath.includes("//") ||
+      /[\s\r\n]/.test(cleanPath)
+    ) {
+      return { ok: false, status: 400, error: "Disallowed API path." }
+    }
+    const res = await this.authorizedJson(method, cleanPath, body)
+    if (res.status >= 200 && res.status < 300) {
+      return { ok: true, status: res.status, data: res.json ?? {} }
+    }
+    const errMsg =
+      typeof res.json?.["error"] === "string" && res.json["error"].trim().length > 0
+        ? res.json["error"].trim()
+        : typeof res.json?.["message"] === "string" && res.json["message"].trim().length > 0
+          ? res.json["message"].trim()
+          : res.status === 0
+            ? "Could not reach openagents.com."
+            : `Request failed (HTTP ${res.status}).`
+    return { ok: false, status: res.status, data: res.json, error: errMsg }
   }
 
   async logout(): Promise<void> {

@@ -850,6 +850,22 @@ function handleDesktopMessage(raw: unknown): void {
       void authManager.startGitHubConnect().then((res) => pushRpcReplyToWeb(id, res))
       return
 
+    case "cloudApi": {
+      if (!authVerified) {
+        pushRpcReplyToWeb(id, { ok: false, status: 401, error: "Not signed in." })
+        return
+      }
+      const reqMethod = typeof body["httpMethod"] === "string" ? body["httpMethod"] : "GET"
+      const reqPath = typeof body["path"] === "string" ? body["path"] : ""
+      const rawPayload = body["payload"]
+      const reqBody =
+        typeof rawPayload === "object" && rawPayload !== null && !Array.isArray(rawPayload)
+          ? (rawPayload as Record<string, unknown>)
+          : undefined
+      void authManager.cloudApiRequest(reqMethod, reqPath, reqBody).then((res) => pushRpcReplyToWeb(id, res))
+      return
+    }
+
     case "getUpdateState":
       pushEventToWeb(getUpdateSnapshot() as unknown as Record<string, unknown>)
       return

@@ -1016,6 +1016,51 @@ final class MobileCloudSessionBridge {
         }
     }
 
+    func cloudApiRequest(method rawMethod: String, path rawPath: String, body: Any?) async -> [String: Any] {
+        guard authVerified, account.auth.loggedIn else {
+            return ["ok": false, "status": 401, "error": "Not signed in."]
+        }
+        let method = rawMethod.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard ["GET", "POST", "PATCH", "PUT", "DELETE"].contains(method) else {
+            return ["ok": false, "status": 400, "error": "Unsupported HTTP method."]
+        }
+        let cleanPath = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let allowedPrefixes = ["/api/teams", "/api/projects", "/api/environments", "/api/sessions"]
+        let isAllowed = allowedPrefixes.contains { prefix in
+            cleanPath == prefix || cleanPath.hasPrefix(prefix + "/") || cleanPath.hasPrefix(prefix + "?")
+        }
+        if !isAllowed || cleanPath.contains("..") || cleanPath.contains("//") || cleanPath.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
+            return ["ok": false, "status": 400, "error": "Disallowed API path."]
+        }
+        guard let url = URL(string: apiOrigin + cleanPath) else {
+            return ["ok": false, "status": 400, "error": "Invalid API URL."]
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 25)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body, method != "GET", method != "HEAD", JSONSerialization.isValidJSONObject(body) {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        do {
+            let authed = try await account.auth.authorize(req)
+            let (data, resp) = try await urlSession.data(for: authed)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            if (200..<300).contains(status) {
+                return ["ok": true, "status": status, "data": parsed ?? [:]]
+            }
+            let errMsg = (parsed?["error"] as? String)
+                ?? (parsed?["message"] as? String)
+                ?? "Request failed (HTTP \(status))."
+            var out: [String: Any] = ["ok": false, "status": status, "error": errMsg]
+            if let parsed { out["data"] = parsed }
+            return out
+        } catch {
+            return ["ok": false, "status": 0, "error": error.localizedDescription]
+        }
+    }
+
     func logout() async -> [String: Any] {
         cancelOnTeardown()
         activeConversationID = nil

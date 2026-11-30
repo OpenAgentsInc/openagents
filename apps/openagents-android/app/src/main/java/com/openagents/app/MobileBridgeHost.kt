@@ -216,6 +216,16 @@ class MobileBridgeHost(
                     sendBareRpcReply(id, res)
                 }
             }
+            "cloudApi" -> {
+                val id = msg.optString("id", "")
+                val httpMethod = msg.optString("httpMethod", "GET")
+                val path = msg.optString("path", "")
+                val reqBody = if (msg.has("payload") && !msg.isNull("payload")) msg.opt("payload") else null
+                scope.launch {
+                    val res = sessionBridge.cloudApiRequest(httpMethod, path, reqBody)
+                    sendBareRpcReply(id, res)
+                }
+            }
             "setConversation" -> {
                 if (msg.has("conversationId")) {
                     sessionBridge.setConversation(msg.optString("conversationId", ""))

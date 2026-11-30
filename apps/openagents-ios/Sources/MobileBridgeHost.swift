@@ -323,6 +323,16 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
                 let res = await self.sessionBridge.connectGitHub()
                 self.sendBareRpcReply(id: id, payload: res)
             }
+        case "cloudApi":
+            let id = (msg["id"] as? String) ?? ""
+            let httpMethod = (msg["httpMethod"] as? String) ?? "GET"
+            let path = (msg["path"] as? String) ?? ""
+            let reqBody = msg["payload"]
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let res = await self.sessionBridge.cloudApiRequest(method: httpMethod, path: path, body: reqBody)
+                self.sendBareRpcReply(id: id, payload: res)
+            }
         case "setConversation":
             if let conversationId = msg["conversationId"] as? String {
                 sessionBridge.setConversation(conversationId)

@@ -34,6 +34,7 @@ import {
 } from "../ui/ai/ImageAttachments.ts"
 import { WorkingRow } from "../ui/ai/Message.ts"
 import { Alert } from "../ui/Alert.ts"
+import { Badge } from "../ui/Badge.ts"
 import { Button } from "../ui/Button.ts"
 import { EmptyMessage } from "../ui/EmptyMessage.ts"
 import { Icon } from "../ui/Icon.ts"
@@ -75,6 +76,27 @@ import {
   hasElectronIdeBridge,
   syncDesktopIdePreferences
 } from "./components/DesktopIdeWorkbench.ts"
+import {
+  BARE_PERSONAL_TEAM_VALUE,
+  BareProjectItem,
+  BareProjectWorkspaceData,
+  BareTeamDetails,
+  BareTeamInvitationItem,
+  BareTeamItem,
+  BareTeamsProjectsState,
+  BareWorkspaceView,
+  callBareCloudApi,
+  INITIAL_BARE_TEAMS_PROJECTS_STATE,
+  normalizeRepoSlug,
+  parseBareInvitationItem,
+  parseBareProjectItem,
+  parseBareProjectWorkspace,
+  parseBareTeamItem,
+  parseBareTeamMemberItem,
+  renderBareProjectsPane,
+  renderBareProjectWorkspacePane,
+  renderBareTeamsPane
+} from "./components/BareTeamsProjects.ts"
 import {
   BareConvexLiveConnection,
   BareConvexSyncClient,
@@ -949,7 +971,108 @@ export const BareMsg = UiSchema.TaggedEnum({
     models: Schema.Array(BareModelOption)
   },
   RequestedLogout: {},
-  InsertedMentionText: { text: Schema.String }
+  InsertedMentionText: { text: Schema.String },
+
+  // Teams & Projects navigation and CRUD
+  TpOpenedTeams: {},
+  TpOpenedProjects: {},
+  TpOpenedProject: { projectId: Schema.String },
+  TpBackToChat: {},
+  TpToggledProjectsGroup: {},
+  TpPickedTeamContext: { value: Schema.String },
+  TpRefreshedAll: {},
+  TpWorkspaceDataLoaded: {
+    teams: Schema.Array(BareTeamItem),
+    pendingInvitations: Schema.Array(BareTeamInvitationItem),
+    projects: Schema.Array(BareProjectItem),
+    cachedRepos: Schema.Array(Schema.String),
+    activeTeamId: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(Schema.String)
+  },
+  TpTeamsTabSelected: { tab: Schema.Literals(["teams", "members", "invitations"]) },
+  TpInspectedTeam: { teamId: Schema.String },
+  TpTeamDetailsLoaded: {
+    details: Schema.NullOr(BareTeamDetails),
+    error: Schema.NullOr(Schema.String)
+  },
+  TpStartedCreateTeam: {},
+  TpStartedEditTeam: { teamId: Schema.String },
+  TpCancelledTeamForm: {},
+  TpTeamDraftChanged: {
+    field: Schema.Literals(["name", "description", "plan"]),
+    value: Schema.String
+  },
+  TpSubmittedTeamForm: {},
+  TpArchivedTeam: { teamId: Schema.String },
+  TpInviteFieldChanged: {
+    field: Schema.Literals(["email", "role"]),
+    value: Schema.String
+  },
+  TpSentTeamInvite: {},
+  TpChangedMemberRole: { memberAccountId: Schema.String, role: Schema.String },
+  TpRemovedMember: { memberAccountId: Schema.String },
+  TpAcceptedInvite: { inviteId: Schema.String },
+  TpRevokedInvite: { inviteId: Schema.String },
+  TpTeamMutationSettled: {
+    ok: Schema.Boolean,
+    notice: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(Schema.String),
+    selectTeamId: Schema.optional(Schema.NullOr(Schema.String)),
+    reloadTeamId: Schema.optional(Schema.String)
+  },
+  TpProjectSearchChanged: { value: Schema.String },
+  TpToggledShowArchived: { checked: Schema.Boolean },
+  TpStartedNewProject: {},
+  TpStartedEditProject: { projectId: Schema.String },
+  TpCancelledProjectForm: {},
+  TpProjectDraftChanged: {
+    field: Schema.Literals([
+      "name",
+      "goal",
+      "description",
+      "instructions",
+      "repoInput",
+      "visibility"
+    ]),
+    value: Schema.String
+  },
+  TpProjectPinnedToggled: { checked: Schema.Boolean },
+  TpProjectRepoAdded: { slug: Schema.optional(Schema.String) },
+  TpProjectRepoRemoved: { slug: Schema.String },
+  TpSavedProject: {},
+  TpToggledArchiveProject: { projectId: Schema.String, archived: Schema.Boolean },
+  TpDeletedProject: { projectId: Schema.String },
+  TpProjectMutationSettled: {
+    ok: Schema.Boolean,
+    notice: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(Schema.String),
+    openProjectId: Schema.optional(Schema.String),
+    closedProject: Schema.optional(Schema.Boolean)
+  },
+  TpWorkspaceTabSelected: { tab: Schema.Literals(["coordinator", "threads", "settings"]) },
+  TpRefreshedProjectWorkspace: {},
+  TpProjectWorkspaceLoaded: {
+    workspace: Schema.NullOr(BareProjectWorkspaceData),
+    error: Schema.NullOr(Schema.String)
+  },
+  TpCoordinatorDraftChanged: { value: Schema.String },
+  TpSentCoordinatorMessage: {},
+  TpCoordinatorMessageSettled: {
+    ok: Schema.Boolean,
+    summary: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(Schema.String),
+    openConversationId: Schema.optional(Schema.String)
+  },
+  TpThreadDraftChanged: {
+    field: Schema.Literals(["title", "prompt"]),
+    value: Schema.String
+  },
+  TpSpawnedProjectThread: {},
+  TpSpawnedThreadSettled: {
+    ok: Schema.Boolean,
+    conversationId: Schema.optional(Schema.String),
+    error: Schema.NullOr(Schema.String)
+  }
 })
 export type BareMsg = typeof BareMsg.Type
 
@@ -1009,6 +1132,321 @@ const connectBareGitHubCmd = Command.make(
       return BareMsg.CreditsGitHubConnectSettled({
         ok: true,
         message: "Finish connecting GitHub in your browser, then return here."
+      })
+    })
+)
+
+const ACTIVE_TEAM_STORAGE_KEY = "oa_bare_active_team_id"
+
+const readStoredBareTeamId = (): string | null => {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return null
+    const raw = window.localStorage.getItem(ACTIVE_TEAM_STORAGE_KEY)
+    return raw && raw.trim().length > 0 ? raw.trim() : null
+  } catch {
+    return null
+  }
+}
+
+const persistBareTeamId = (teamId: string | null): void => {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return
+    if (teamId && teamId.trim().length > 0) {
+      window.localStorage.setItem(ACTIVE_TEAM_STORAGE_KEY, teamId.trim())
+    } else {
+      window.localStorage.removeItem(ACTIVE_TEAM_STORAGE_KEY)
+    }
+  } catch {
+    // ignore storage failures
+  }
+}
+
+const fetchBareTeamsProjectsCmd = Command.make(
+  "openagents/FetchBareTeamsProjects",
+  {
+    args: {
+      teamId: Schema.NullOr(Schema.String),
+      initialAutoPick: Schema.Boolean
+    }
+  },
+  ({ initialAutoPick, teamId }) =>
+    Effect.promise<BareMsg>(async () => {
+      const [teamsRes, envsRes] = await Promise.all([
+        callBareCloudApi(invokeNativeRpc, "GET", "/api/teams"),
+        callBareCloudApi(invokeNativeRpc, "GET", "/api/environments")
+      ])
+      if (!teamsRes.ok) {
+        return BareMsg.TpWorkspaceDataLoaded({
+          teams: [],
+          pendingInvitations: [],
+          projects: [],
+          cachedRepos: [],
+          activeTeamId: teamId,
+          error: teamsRes.error
+        })
+      }
+      const rawTeams = Array.isArray(teamsRes.data?.["teams"])
+        ? (teamsRes.data?.["teams"] as ReadonlyArray<unknown>)
+        : []
+      const teams = rawTeams
+        .map(parseBareTeamItem)
+        .filter((t): t is BareTeamItem => t !== null)
+      const rawInvites = Array.isArray(teamsRes.data?.["pendingInvitations"])
+        ? (teamsRes.data?.["pendingInvitations"] as ReadonlyArray<unknown>)
+        : []
+      const pendingInvitations = rawInvites
+        .map(parseBareInvitationItem)
+        .filter((i): i is BareTeamInvitationItem => i !== null)
+      const rawCachedRepos = Array.isArray(envsRes.data?.["cachedRepos"])
+        ? (envsRes.data?.["cachedRepos"] as ReadonlyArray<unknown>)
+        : []
+      const cachedRepos = rawCachedRepos.filter(
+        (r): r is string => typeof r === "string" && r.trim().length > 0
+      )
+
+      const activeTeams = teams.filter((t) => t.status !== "archived")
+      let resolvedTeamId = teamId
+      if (initialAutoPick) {
+        const stored = readStoredBareTeamId()
+        if (stored && activeTeams.some((t) => t.id === stored)) {
+          resolvedTeamId = stored
+        } else if (resolvedTeamId === null) {
+          const teamWithProjects = activeTeams.find((t) => t.projectCount > 0)
+          if (teamWithProjects) {
+            resolvedTeamId = teamWithProjects.id
+          }
+        }
+      } else if (resolvedTeamId !== null && !activeTeams.some((t) => t.id === resolvedTeamId)) {
+        resolvedTeamId = null
+      }
+
+      const projQuery =
+        resolvedTeamId !== null
+          ? `/api/projects?teamId=${encodeURIComponent(resolvedTeamId)}&includeArchived=true`
+          : "/api/projects?includeArchived=true"
+      const projRes = await callBareCloudApi(invokeNativeRpc, "GET", projQuery)
+      const rawProjects = Array.isArray(projRes.data?.["projects"])
+        ? (projRes.data?.["projects"] as ReadonlyArray<unknown>)
+        : []
+      const projects = rawProjects
+        .map(parseBareProjectItem)
+        .filter((p): p is BareProjectItem => p !== null)
+
+      return BareMsg.TpWorkspaceDataLoaded({
+        teams,
+        pendingInvitations,
+        projects,
+        cachedRepos,
+        activeTeamId: resolvedTeamId,
+        error: projRes.ok ? null : projRes.error
+      })
+    })
+)
+
+const fetchBareTeamDetailsCmd = Command.make(
+  "openagents/FetchBareTeamDetails",
+  { args: { teamId: Schema.String } },
+  ({ teamId }) =>
+    Effect.promise<BareMsg>(async () => {
+      const res = await callBareCloudApi(
+        invokeNativeRpc,
+        "GET",
+        `/api/teams/${encodeURIComponent(teamId)}`
+      )
+      if (!res.ok || !res.data) {
+        return BareMsg.TpTeamDetailsLoaded({ details: null, error: res.error })
+      }
+      const rawMembers = Array.isArray(res.data["members"])
+        ? (res.data["members"] as ReadonlyArray<unknown>)
+        : []
+      const rawInvites = Array.isArray(res.data["invitations"])
+        ? (res.data["invitations"] as ReadonlyArray<unknown>)
+        : []
+      return BareMsg.TpTeamDetailsLoaded({
+        details: {
+          teamId,
+          members: rawMembers
+            .map(parseBareTeamMemberItem)
+            .filter((m): m is NonNullable<ReturnType<typeof parseBareTeamMemberItem>> => m !== null),
+          invitations: rawInvites
+            .map(parseBareInvitationItem)
+            .filter((i): i is BareTeamInvitationItem => i !== null)
+        },
+        error: null
+      })
+    })
+)
+
+const fetchBareProjectWorkspaceCmd = Command.make(
+  "openagents/FetchBareProjectWorkspace",
+  { args: { projectId: Schema.String } },
+  ({ projectId }) =>
+    Effect.promise<BareMsg>(async () => {
+      const res = await callBareCloudApi(
+        invokeNativeRpc,
+        "GET",
+        `/api/projects/${encodeURIComponent(projectId)}/workspace`
+      )
+      if (!res.ok || !res.data) {
+        return BareMsg.TpProjectWorkspaceLoaded({ workspace: null, error: res.error })
+      }
+      const workspace = parseBareProjectWorkspace(res.data)
+      return BareMsg.TpProjectWorkspaceLoaded({
+        workspace,
+        error: workspace ? null : "Could not load project workspace."
+      })
+    })
+)
+
+const runBareTeamMutationCmd = Command.make(
+  "openagents/RunBareTeamMutation",
+  {
+    args: {
+      method: Schema.Literals(["POST", "PATCH", "DELETE"]),
+      path: Schema.String,
+      bodyJson: Schema.String,
+      successNotice: Schema.String,
+      selectCreatedTeam: Schema.Boolean,
+      reloadTeamId: Schema.optional(Schema.String)
+    }
+  },
+  ({ bodyJson, method, path, reloadTeamId, selectCreatedTeam, successNotice }) =>
+    Effect.promise<BareMsg>(async () => {
+      const body =
+        bodyJson.length > 0 ? (JSON.parse(bodyJson) as Record<string, unknown>) : undefined
+      const res = await callBareCloudApi(invokeNativeRpc, method, path, body)
+      if (!res.ok) {
+        return BareMsg.TpTeamMutationSettled({
+          ok: false,
+          notice: null,
+          error: res.error ?? "Team action failed."
+        })
+      }
+      const createdTeam = parseBareTeamItem(res.data?.["team"])
+      return BareMsg.TpTeamMutationSettled({
+        ok: true,
+        notice: successNotice,
+        error: null,
+        ...(selectCreatedTeam && createdTeam ? { selectTeamId: createdTeam.id } : {}),
+        ...(reloadTeamId ? { reloadTeamId } : {})
+      })
+    })
+)
+
+const runBareProjectMutationCmd = Command.make(
+  "openagents/RunBareProjectMutation",
+  {
+    args: {
+      method: Schema.Literals(["POST", "PATCH", "DELETE"]),
+      path: Schema.String,
+      bodyJson: Schema.String,
+      successNotice: Schema.String,
+      openReturnedProject: Schema.Boolean,
+      closedProject: Schema.Boolean
+    }
+  },
+  ({ bodyJson, closedProject, method, openReturnedProject, path, successNotice }) =>
+    Effect.promise<BareMsg>(async () => {
+      const body =
+        bodyJson.length > 0 ? (JSON.parse(bodyJson) as Record<string, unknown>) : undefined
+      const res = await callBareCloudApi(invokeNativeRpc, method, path, body)
+      if (!res.ok) {
+        return BareMsg.TpProjectMutationSettled({
+          ok: false,
+          notice: null,
+          error: res.error ?? "Project action failed."
+        })
+      }
+      const savedProject = parseBareProjectItem(res.data?.["project"])
+      return BareMsg.TpProjectMutationSettled({
+        ok: true,
+        notice: successNotice,
+        error: null,
+        ...(openReturnedProject && savedProject ? { openProjectId: savedProject.id } : {}),
+        ...(closedProject ? { closedProject: true } : {})
+      })
+    })
+)
+
+const sendBareCoordinatorMessageCmd = Command.make(
+  "openagents/SendBareCoordinatorMessage",
+  { args: { projectId: Schema.String, text: Schema.String } },
+  ({ projectId, text }) =>
+    Effect.promise<BareMsg>(async () => {
+      const res = await callBareCloudApi(
+        invokeNativeRpc,
+        "POST",
+        `/api/projects/${encodeURIComponent(projectId)}/coordinator/message`,
+        { text }
+      )
+      if (!res.ok || !res.data) {
+        return BareMsg.TpCoordinatorMessageSettled({
+          ok: false,
+          summary: null,
+          error: res.error ?? "Could not send message to coordinator."
+        })
+      }
+      const summary =
+        typeof res.data["summary"] === "string" && res.data["summary"].trim().length > 0
+          ? res.data["summary"].trim()
+          : "Coordinator processed your request."
+      const spawned = Array.isArray(res.data["spawnedThreadIds"])
+        ? (res.data["spawnedThreadIds"] as ReadonlyArray<unknown>).filter(
+            (id): id is string => typeof id === "string" && id.trim().length > 0
+          )
+        : []
+      const coordId =
+        typeof res.data["coordinatorConversationId"] === "string"
+          ? res.data["coordinatorConversationId"].trim()
+          : ""
+      return BareMsg.TpCoordinatorMessageSettled({
+        ok: true,
+        summary,
+        error: null,
+        ...(spawned.length > 0
+          ? { openConversationId: spawned[0] }
+          : coordId.length > 0
+            ? { openConversationId: coordId }
+            : {})
+      })
+    })
+)
+
+const spawnBareProjectThreadCmd = Command.make(
+  "openagents/SpawnBareProjectThread",
+  { args: { projectId: Schema.String, title: Schema.String, prompt: Schema.String } },
+  ({ projectId, prompt, title }) =>
+    Effect.promise<BareMsg>(async () => {
+      const res = await callBareCloudApi(
+        invokeNativeRpc,
+        "POST",
+        `/api/projects/${encodeURIComponent(projectId)}/threads`,
+        {
+          title: title.trim() || prompt.trim().slice(0, 64) || "Project thread",
+          prompt: prompt.trim() || title.trim()
+        }
+      )
+      if (!res.ok || !res.data) {
+        return BareMsg.TpSpawnedThreadSettled({
+          ok: false,
+          error: res.error ?? "Could not start project thread."
+        })
+      }
+      const threadObj =
+        typeof res.data["thread"] === "object" && res.data["thread"] !== null
+          ? (res.data["thread"] as Record<string, unknown>)
+          : null
+      const convId =
+        (typeof threadObj?.["conversationId"] === "string"
+          ? threadObj["conversationId"].trim()
+          : "") ||
+        (typeof res.data["conversationId"] === "string"
+          ? res.data["conversationId"].trim()
+          : "")
+      return BareMsg.TpSpawnedThreadSettled({
+        ok: true,
+        ...(convId.length > 0 ? { conversationId: convId } : {}),
+        error: null
       })
     })
 )
@@ -1699,6 +2137,8 @@ export const BareModel = Schema.Struct({
   recentCollapsed: Schema.Boolean,
   olderConversationsRevealed: Schema.Number,
   settingsOpen: Schema.Boolean,
+  activeView: BareWorkspaceView,
+  tp: BareTeamsProjectsState,
   selectedModel: Schema.String,
   interactiveApprovals: Schema.Boolean,
   availableModels: Schema.Array(BareModelOption),
@@ -3371,6 +3811,8 @@ export const BareApp = Html.component({
       recentCollapsed: false,
       olderConversationsRevealed: 0,
       settingsOpen: false,
+      activeView: "chat" as const,
+      tp: INITIAL_BARE_TEAMS_PROJECTS_STATE,
       selectedModel: "google/gemini-4-neon",
       interactiveApprovals: false,
       availableModels: [...DEFAULT_BARE_MODELS],
@@ -3530,7 +3972,12 @@ export const BareApp = Html.component({
               }
             : {})
         })
-        return shouldHydrate ? next.run(HydrateBareConvex.make({ accountId })) : next
+        return shouldHydrate
+          ? next.run(
+              HydrateBareConvex.make({ accountId }),
+              fetchBareTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true })
+            )
+          : next.run(fetchBareTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true }))
       }
       if (result.cancelled === true) {
         return $.evolve({
@@ -3697,6 +4144,7 @@ export const BareApp = Html.component({
           queueMicrotask(() => focusBareInput(true))
           return $.evolve({
             settingsOpen: false,
+            activeView: "chat" as const,
             ...(closeAfter ? { sidebarOpen: false } : {})
           })
         }
@@ -3705,6 +4153,7 @@ export const BareApp = Html.component({
         queueMicrotask(() => focusBareInput(true))
         return $.evolve({
           settingsOpen: false,
+          activeView: "chat" as const,
           conversationLoadGen: nextGen,
           ...(closeAfter ? { sidebarOpen: false } : {})
         }).run(
@@ -3728,6 +4177,7 @@ export const BareApp = Html.component({
         })
         const next = $.evolve({
           settingsOpen: false,
+          activeView: "chat" as const,
           conversationId: targetId,
           activeTurnId: cached.activeTurnId,
           submitting: cached.submitting,
@@ -3761,6 +4211,7 @@ export const BareApp = Html.component({
       }
       return $.evolve({
         settingsOpen: false,
+        activeView: "chat" as const,
         conversationId: targetId,
         activeTurnId: "",
         submitting: false,
@@ -3847,6 +4298,7 @@ export const BareApp = Html.component({
       queueMicrotask(() => focusBareInput(true))
       return $.evolve({
         settingsOpen: false,
+        activeView: "chat" as const,
         conversationId: "",
         activeTurnId: "",
         submitting: false,
@@ -4140,14 +4592,20 @@ export const BareApp = Html.component({
       const prevAuthState = $.model.authState
       const prevAccountId = $.model.authAccountId
       const result = applyWorkerEvent($.model, msg.event, msg.at)
+      const justSignedIn =
+        msg.event.kind === "auth" &&
+        msg.event.state === "signed_in" &&
+        (prevAuthState !== "signed_in" || prevAccountId !== msg.event.accountId)
       const shouldFetchCredits =
-        (msg.event.kind === "auth" &&
-          msg.event.state === "signed_in" &&
-          (prevAuthState !== "signed_in" || prevAccountId !== msg.event.accountId)) ||
+        justSignedIn ||
         (msg.event.kind === "ended" && result.model.authState === "signed_in")
-      const nextCommands = shouldFetchCredits
-        ? [...result.commands, fetchBareCreditsCmd.make({ autoClaim: false })]
-        : result.commands
+      const nextCommands = [
+        ...result.commands,
+        ...(shouldFetchCredits ? [fetchBareCreditsCmd.make({ autoClaim: false })] : []),
+        ...(justSignedIn
+          ? [fetchBareTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true })]
+          : [])
+      ]
       return nextCommands.length > 0
         ? $.set(result.model).run(...nextCommands)
         : result.model
@@ -4301,21 +4759,23 @@ export const BareApp = Html.component({
       const closeAfter = isNarrowViewport()
       return $.evolve({
         settingsOpen: true,
+        activeView: "settings" as const,
         ...(closeAfter ? { sidebarOpen: false } : {})
       }).run(fetchBareCreditsCmd.make({ autoClaim: false }))
     },
 
     ToggledSettings: ($) => {
-      const nextOpen = !$.model.settingsOpen
+      const nextOpen = $.model.activeView !== "settings"
       const closeAfter = nextOpen && isNarrowViewport()
       const tr = $.evolve({
         settingsOpen: nextOpen,
+        activeView: nextOpen ? ("settings" as const) : ("chat" as const),
         ...(closeAfter ? { sidebarOpen: false } : {})
       })
       return nextOpen ? tr.run(fetchBareCreditsCmd.make({ autoClaim: false })) : tr
     },
 
-    ClosedSettings: ($) => $.evolve({ settingsOpen: false }),
+    ClosedSettings: ($) => $.evolve({ settingsOpen: false, activeView: "chat" as const }),
 
     SettingsSelectedModel: ($, { model }) => {
       const next = model.trim()
@@ -4354,6 +4814,784 @@ export const BareApp = Html.component({
       const sep = current.length > 0 && !current.endsWith(" ") && !current.endsWith("\n") ? " " : ""
       queueMicrotask(() => focusBareInput(true))
       return $.evolve({ draft: `${current}${sep}${text}` })
+    },
+
+    TpOpenedTeams: ($) => {
+      const closeAfter = isNarrowViewport()
+      const nextInspected =
+        $.model.tp.inspectedTeamId ??
+        $.model.tp.activeTeamId ??
+        $.model.tp.teams.find((t) => t.status !== "archived")?.id ??
+        null
+      const nextTp: BareTeamsProjectsState = {
+        ...$.model.tp,
+        loading: true,
+        error: null,
+        notice: null,
+        inspectedTeamId: nextInspected
+      }
+      const cmds = [
+        fetchBareTeamsProjectsCmd.make({
+          teamId: $.model.tp.activeTeamId,
+          initialAutoPick: !$.model.tp.loaded
+        }),
+        ...(nextInspected ? [fetchBareTeamDetailsCmd.make({ teamId: nextInspected })] : [])
+      ]
+      return $.evolve({
+        settingsOpen: false,
+        activeView: "teams" as const,
+        tp: nextTp,
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      }).run(...cmds)
+    },
+
+    TpOpenedProjects: ($) => {
+      const closeAfter = isNarrowViewport()
+      return $.evolve({
+        settingsOpen: false,
+        activeView: "projects" as const,
+        tp: {
+          ...$.model.tp,
+          loading: true,
+          error: null,
+          notice: null,
+          projectFormMode: "none" as const
+        },
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      }).run(
+        fetchBareTeamsProjectsCmd.make({
+          teamId: $.model.tp.activeTeamId,
+          initialAutoPick: !$.model.tp.loaded
+        })
+      )
+    },
+
+    TpOpenedProject: ($, { projectId }) => {
+      const pid = projectId.trim()
+      if (pid.length === 0) return $.model
+      const closeAfter = isNarrowViewport()
+      const proj = $.model.tp.projects.find((p) => p.id === pid) ?? null
+      return $.evolve({
+        settingsOpen: false,
+        activeView: "project" as const,
+        tp: {
+          ...$.model.tp,
+          activeProjectId: pid,
+          workspaceTab: "coordinator" as const,
+          workspaceLoading: true,
+          workspace: $.model.tp.workspace?.project.id === pid ? $.model.tp.workspace : null,
+          error: null,
+          notice: null,
+          coordinatorReply: null,
+          projectEditingId: pid,
+          projectDraftName: proj?.name ?? "",
+          projectDraftGoal: proj?.goal ?? "",
+          projectDraftDescription: proj?.description ?? "",
+          projectDraftInstructions: proj?.instructions ?? "",
+          projectDraftRepos: proj ? [...proj.repos] : [],
+          projectRepoInput: "",
+          projectDraftVisibility: proj?.visibility ?? "team",
+          projectDraftPinned: proj?.pinned ?? false
+        },
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      }).run(fetchBareProjectWorkspaceCmd.make({ projectId: pid }))
+    },
+
+    TpBackToChat: ($) =>
+      $.evolve({
+        settingsOpen: false,
+        activeView: "chat" as const
+      }),
+
+    TpToggledProjectsGroup: ($) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          projectsCollapsed: !$.model.tp.projectsCollapsed
+        }
+      }),
+
+    TpPickedTeamContext: ($, { value }) => {
+      const nextTeamId = value === BARE_PERSONAL_TEAM_VALUE ? null : value.trim() || null
+      persistBareTeamId(nextTeamId)
+      const nextView =
+        $.model.activeView === "project" ? ("projects" as const) : $.model.activeView
+      return $.evolve({
+        activeView: nextView,
+        tp: {
+          ...$.model.tp,
+          activeTeamId: nextTeamId,
+          activeProjectId: null,
+          workspace: null,
+          loading: true,
+          error: null,
+          notice: null
+        }
+      }).run(fetchBareTeamsProjectsCmd.make({ teamId: nextTeamId, initialAutoPick: false }))
+    },
+
+    TpRefreshedAll: ($) =>
+      $.evolve({
+        tp: { ...$.model.tp, loading: true, error: null, notice: null }
+      }).run(
+        fetchBareTeamsProjectsCmd.make({
+          teamId: $.model.tp.activeTeamId,
+          initialAutoPick: false
+        })
+      ),
+
+    TpWorkspaceDataLoaded: ($, msg) => {
+      persistBareTeamId(msg.activeTeamId)
+      const activeTeams = msg.teams.filter((t) => t.status !== "archived")
+      const nextInspected =
+        $.model.tp.inspectedTeamId &&
+        activeTeams.some((t) => t.id === $.model.tp.inspectedTeamId)
+          ? $.model.tp.inspectedTeamId
+          : msg.activeTeamId ?? activeTeams[0]?.id ?? null
+      return $.evolve({
+        tp: {
+          ...$.model.tp,
+          loaded: true,
+          loading: false,
+          teams: [...msg.teams],
+          pendingInvitations: [...msg.pendingInvitations],
+          projects: [...msg.projects],
+          cachedRepos: [...msg.cachedRepos],
+          activeTeamId: msg.activeTeamId,
+          inspectedTeamId: nextInspected,
+          ...(msg.error ? { error: msg.error } : {})
+        }
+      })
+    },
+
+    TpTeamsTabSelected: ($, { tab }) => {
+      const activeTeams = $.model.tp.teams.filter((t) => t.status !== "archived")
+      const targetTeamId =
+        $.model.tp.inspectedTeamId ?? $.model.tp.activeTeamId ?? activeTeams[0]?.id ?? null
+      const tr = $.evolve({
+        tp: {
+          ...$.model.tp,
+          teamsTab: tab,
+          inspectedTeamId: targetTeamId,
+          error: null,
+          notice: null
+        }
+      })
+      if (tab === "members" && targetTeamId) {
+        return tr.run(fetchBareTeamDetailsCmd.make({ teamId: targetTeamId }))
+      }
+      return tr
+    },
+
+    TpInspectedTeam: ($, { teamId }) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          teamsTab: "members" as const,
+          inspectedTeamId: teamId,
+          teamDetails: $.model.tp.teamDetails?.teamId === teamId ? $.model.tp.teamDetails : null,
+          error: null,
+          notice: null
+        }
+      }).run(fetchBareTeamDetailsCmd.make({ teamId })),
+
+    TpTeamDetailsLoaded: ($, { details, error }) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          ...(details ? { teamDetails: details } : {}),
+          ...(error ? { error } : {})
+        }
+      }),
+
+    TpStartedCreateTeam: ($) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          teamFormMode: "create" as const,
+          teamEditingId: null,
+          teamDraftName: "",
+          teamDraftDescription: "",
+          teamDraftPlan: "free",
+          error: null,
+          notice: null
+        }
+      }),
+
+    TpStartedEditTeam: ($, { teamId }) => {
+      const team = $.model.tp.teams.find((t) => t.id === teamId)
+      if (!team) return $.model
+      return $.evolve({
+        tp: {
+          ...$.model.tp,
+          teamFormMode: "edit" as const,
+          teamEditingId: team.id,
+          teamDraftName: team.name,
+          teamDraftDescription: team.description,
+          teamDraftPlan: team.plan || "free",
+          error: null,
+          notice: null
+        }
+      })
+    },
+
+    TpCancelledTeamForm: ($) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          teamFormMode: "none" as const,
+          teamEditingId: null,
+          error: null
+        }
+      }),
+
+    TpTeamDraftChanged: ($, { field, value }) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          ...(field === "name" ? { teamDraftName: value } : {}),
+          ...(field === "description" ? { teamDraftDescription: value } : {}),
+          ...(field === "plan" ? { teamDraftPlan: value } : {})
+        }
+      }),
+
+    TpSubmittedTeamForm: ($) => {
+      const name = $.model.tp.teamDraftName.trim()
+      if (name.length === 0 || $.model.tp.busy) return $.model
+      const isEdit = $.model.tp.teamFormMode === "edit" && $.model.tp.teamEditingId !== null
+      const method = isEdit ? ("PATCH" as const) : ("POST" as const)
+      const path = isEdit
+        ? `/api/teams/${encodeURIComponent($.model.tp.teamEditingId!)}`
+        : "/api/teams"
+      const body = {
+        name,
+        description: $.model.tp.teamDraftDescription.trim(),
+        plan: $.model.tp.teamDraftPlan || "free"
+      }
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareTeamMutationCmd.make({
+          method,
+          path,
+          bodyJson: JSON.stringify(body),
+          successNotice: isEdit ? `Updated team "${name}".` : `Created team "${name}".`,
+          selectCreatedTeam: !isEdit
+        })
+      )
+    },
+
+    TpArchivedTeam: ($, { teamId }) => {
+      if ($.model.tp.busy) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareTeamMutationCmd.make({
+          method: "PATCH",
+          path: `/api/teams/${encodeURIComponent(teamId)}`,
+          bodyJson: JSON.stringify({ status: "archived" }),
+          successNotice: "Team archived.",
+          selectCreatedTeam: false
+        })
+      )
+    },
+
+    TpInviteFieldChanged: ($, { field, value }) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          ...(field === "email" ? { teamInviteEmail: value } : {}),
+          ...(field === "role" ? { teamInviteRole: value } : {})
+        }
+      }),
+
+    TpSentTeamInvite: ($) => {
+      const email = $.model.tp.teamInviteEmail.trim()
+      const teamId = $.model.tp.inspectedTeamId
+      if (!teamId || !email.includes("@") || $.model.tp.busy) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareTeamMutationCmd.make({
+          method: "POST",
+          path: `/api/teams/${encodeURIComponent(teamId)}/members`,
+          bodyJson: JSON.stringify({ email, role: $.model.tp.teamInviteRole || "member" }),
+          successNotice: `Invited ${email}.`,
+          selectCreatedTeam: false,
+          reloadTeamId: teamId
+        })
+      )
+    },
+
+    TpChangedMemberRole: ($, { memberAccountId, role }) => {
+      const teamId = $.model.tp.inspectedTeamId
+      if (!teamId || $.model.tp.busy) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareTeamMutationCmd.make({
+          method: "PATCH",
+          path: `/api/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(memberAccountId)}`,
+          bodyJson: JSON.stringify({ role }),
+          successNotice: "Updated member role.",
+          selectCreatedTeam: false,
+          reloadTeamId: teamId
+        })
+      )
+    },
+
+    TpRemovedMember: ($, { memberAccountId }) => {
+      const teamId = $.model.tp.inspectedTeamId
+      if (!teamId || $.model.tp.busy) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareTeamMutationCmd.make({
+          method: "DELETE",
+          path: `/api/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(memberAccountId)}`,
+          bodyJson: "",
+          successNotice: "Member removed.",
+          selectCreatedTeam: false,
+          reloadTeamId: teamId
+        })
+      )
+    },
+
+    TpAcceptedInvite: ($, { inviteId }) => {
+      if ($.model.tp.busy) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareTeamMutationCmd.make({
+          method: "POST",
+          path: `/api/teams/invitations/${encodeURIComponent(inviteId)}/accept`,
+          bodyJson: "{}",
+          successNotice: "Invitation accepted.",
+          selectCreatedTeam: true
+        })
+      )
+    },
+
+    TpRevokedInvite: ($, { inviteId }) => {
+      const teamId = $.model.tp.inspectedTeamId
+      if ($.model.tp.busy) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareTeamMutationCmd.make({
+          method: "DELETE",
+          path: `/api/teams/invitations/${encodeURIComponent(inviteId)}`,
+          bodyJson: "",
+          successNotice: "Invitation revoked.",
+          selectCreatedTeam: false,
+          ...(teamId ? { reloadTeamId: teamId } : {})
+        })
+      )
+    },
+
+    TpTeamMutationSettled: ($, msg) => {
+      const nextTeamId =
+        msg.ok && msg.selectTeamId !== undefined ? msg.selectTeamId : $.model.tp.activeTeamId
+      if (msg.ok && msg.selectTeamId !== undefined) {
+        persistBareTeamId(nextTeamId)
+      }
+      const nextTp: BareTeamsProjectsState = {
+        ...$.model.tp,
+        busy: false,
+        error: msg.error,
+        notice: msg.notice,
+        ...(msg.ok
+          ? {
+              teamFormMode: "none" as const,
+              teamEditingId: null,
+              teamInviteEmail: "",
+              activeTeamId: nextTeamId
+            }
+          : {})
+      }
+      if (!msg.ok) {
+        return $.evolve({ tp: nextTp })
+      }
+      const cmds = [
+        fetchBareTeamsProjectsCmd.make({ teamId: nextTeamId, initialAutoPick: false }),
+        ...(msg.reloadTeamId ? [fetchBareTeamDetailsCmd.make({ teamId: msg.reloadTeamId })] : [])
+      ]
+      return $.evolve({ tp: nextTp }).run(...cmds)
+    },
+
+    TpProjectSearchChanged: ($, { value }) =>
+      $.evolve({ tp: { ...$.model.tp, projectSearch: value } }),
+
+    TpToggledShowArchived: ($, { checked }) =>
+      $.evolve({ tp: { ...$.model.tp, showArchivedProjects: checked } }),
+
+    TpStartedNewProject: ($) => {
+      const closeAfter = isNarrowViewport()
+      return $.evolve({
+        settingsOpen: false,
+        activeView: "projects" as const,
+        tp: {
+          ...$.model.tp,
+          projectFormMode: "create" as const,
+          projectEditingId: null,
+          projectDraftName: "",
+          projectDraftGoal: "",
+          projectDraftDescription: "",
+          projectDraftInstructions: "",
+          projectDraftRepos: [],
+          projectRepoInput: "",
+          projectDraftVisibility: $.model.tp.activeTeamId ? "team" : "private",
+          projectDraftPinned: false,
+          error: null,
+          notice: null
+        },
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      })
+    },
+
+    TpStartedEditProject: ($, { projectId }) => {
+      const proj = $.model.tp.projects.find((p) => p.id === projectId)
+      if (!proj) return $.model
+      return $.evolve({
+        tp: {
+          ...$.model.tp,
+          projectFormMode: "edit" as const,
+          projectEditingId: proj.id,
+          projectDraftName: proj.name,
+          projectDraftGoal: proj.goal,
+          projectDraftDescription: proj.description,
+          projectDraftInstructions: proj.instructions,
+          projectDraftRepos: [...proj.repos],
+          projectRepoInput: "",
+          projectDraftVisibility: proj.visibility,
+          projectDraftPinned: proj.pinned,
+          error: null,
+          notice: null
+        }
+      })
+    },
+
+    TpCancelledProjectForm: ($) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          projectFormMode: "none" as const,
+          projectEditingId: null,
+          error: null
+        }
+      }),
+
+    TpProjectDraftChanged: ($, { field, value }) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          ...(field === "name" ? { projectDraftName: value } : {}),
+          ...(field === "goal" ? { projectDraftGoal: value } : {}),
+          ...(field === "description" ? { projectDraftDescription: value } : {}),
+          ...(field === "instructions" ? { projectDraftInstructions: value } : {}),
+          ...(field === "repoInput" ? { projectRepoInput: value } : {}),
+          ...(field === "visibility" ? { projectDraftVisibility: value } : {})
+        }
+      }),
+
+    TpProjectPinnedToggled: ($, { checked }) =>
+      $.evolve({ tp: { ...$.model.tp, projectDraftPinned: checked } }),
+
+    TpProjectRepoAdded: ($, { slug }) => {
+      const raw = slug ?? $.model.tp.projectRepoInput
+      const normalized = normalizeRepoSlug(raw)
+      if (!normalized) {
+        return $.evolve({
+          tp: { ...$.model.tp, error: "Enter a GitHub repo like owner/repo." }
+        })
+      }
+      if ($.model.tp.projectDraftRepos.includes(normalized)) {
+        return $.evolve({ tp: { ...$.model.tp, projectRepoInput: "", error: null } })
+      }
+      return $.evolve({
+        tp: {
+          ...$.model.tp,
+          projectDraftRepos: [...$.model.tp.projectDraftRepos, normalized],
+          projectRepoInput: "",
+          error: null
+        }
+      })
+    },
+
+    TpProjectRepoRemoved: ($, { slug }) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          projectDraftRepos: $.model.tp.projectDraftRepos.filter((r) => r !== slug)
+        }
+      }),
+
+    TpSavedProject: ($) => {
+      const name = $.model.tp.projectDraftName.trim()
+      if (name.length === 0 || $.model.tp.busy) return $.model
+      const inWorkspace = $.model.activeView === "project" && $.model.tp.activeProjectId !== null
+      const editingId = inWorkspace
+        ? $.model.tp.activeProjectId
+        : $.model.tp.projectFormMode === "edit"
+          ? $.model.tp.projectEditingId
+          : null
+      const reposPayload = $.model.tp.projectDraftRepos.map((repo) => ({ repo }))
+      const method = editingId ? ("PATCH" as const) : ("POST" as const)
+      const path = editingId
+        ? `/api/projects/${encodeURIComponent(editingId)}`
+        : "/api/projects"
+      const body: Record<string, unknown> = {
+        name,
+        goal: $.model.tp.projectDraftGoal.trim(),
+        description: $.model.tp.projectDraftDescription.trim(),
+        instructions: $.model.tp.projectDraftInstructions.trim(),
+        repos: reposPayload,
+        ...(reposPayload.length > 0 ? { githubRepo: reposPayload[0]!.repo } : {}),
+        visibility: $.model.tp.projectDraftVisibility || "team",
+        pinned: $.model.tp.projectDraftPinned,
+        ...(!editingId ? { teamId: $.model.tp.activeTeamId } : {})
+      }
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareProjectMutationCmd.make({
+          method,
+          path,
+          bodyJson: JSON.stringify(body),
+          successNotice: editingId ? `Saved "${name}".` : `Created project "${name}".`,
+          openReturnedProject: !editingId,
+          closedProject: false
+        })
+      )
+    },
+
+    TpToggledArchiveProject: ($, { archived, projectId }) => {
+      if ($.model.tp.busy) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareProjectMutationCmd.make({
+          method: "PATCH",
+          path: `/api/projects/${encodeURIComponent(projectId)}`,
+          bodyJson: JSON.stringify({ archived }),
+          successNotice: archived ? "Project archived." : "Project restored.",
+          openReturnedProject: false,
+          closedProject: archived && $.model.activeView === "project"
+        })
+      )
+    },
+
+    TpDeletedProject: ($, { projectId }) => {
+      if ($.model.tp.busy) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareProjectMutationCmd.make({
+          method: "DELETE",
+          path: `/api/projects/${encodeURIComponent(projectId)}`,
+          bodyJson: "",
+          successNotice: "Project deleted.",
+          openReturnedProject: false,
+          closedProject: $.model.activeView === "project" && $.model.tp.activeProjectId === projectId
+        })
+      )
+    },
+
+    TpProjectMutationSettled: ($, msg) => {
+      if (!msg.ok) {
+        return $.evolve({
+          tp: { ...$.model.tp, busy: false, error: msg.error, notice: null }
+        })
+      }
+      const nextActiveProjectId = msg.closedProject
+        ? null
+        : msg.openProjectId ?? $.model.tp.activeProjectId
+      const nextView = msg.closedProject
+        ? ("projects" as const)
+        : msg.openProjectId
+          ? ("project" as const)
+          : $.model.activeView
+      const cmds = [
+        fetchBareTeamsProjectsCmd.make({
+          teamId: $.model.tp.activeTeamId,
+          initialAutoPick: false
+        }),
+        ...(nextView === "project" && nextActiveProjectId
+          ? [fetchBareProjectWorkspaceCmd.make({ projectId: nextActiveProjectId })]
+          : [])
+      ]
+      return $.evolve({
+        activeView: nextView,
+        tp: {
+          ...$.model.tp,
+          busy: false,
+          error: null,
+          notice: msg.notice,
+          projectFormMode: "none" as const,
+          projectEditingId: nextActiveProjectId,
+          activeProjectId: nextActiveProjectId,
+          ...(msg.closedProject ? { workspace: null } : {})
+        }
+      }).run(...cmds)
+    },
+
+    TpWorkspaceTabSelected: ($, { tab }) => {
+      const proj = $.model.tp.workspace?.project ?? null
+      return $.evolve({
+        tp: {
+          ...$.model.tp,
+          workspaceTab: tab,
+          error: null,
+          notice: null,
+          ...(tab === "settings" && proj
+            ? {
+                projectEditingId: proj.id,
+                projectDraftName: proj.name,
+                projectDraftGoal: proj.goal,
+                projectDraftDescription: proj.description,
+                projectDraftInstructions: proj.instructions,
+                projectDraftRepos: [...proj.repos],
+                projectRepoInput: "",
+                projectDraftVisibility: proj.visibility,
+                projectDraftPinned: proj.pinned
+              }
+            : {})
+        }
+      })
+    },
+
+    TpRefreshedProjectWorkspace: ($) => {
+      const pid = $.model.tp.activeProjectId
+      if (!pid) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, workspaceLoading: true, error: null }
+      }).run(fetchBareProjectWorkspaceCmd.make({ projectId: pid }))
+    },
+
+    TpProjectWorkspaceLoaded: ($, { error, workspace }) => {
+      const proj = workspace?.project ?? null
+      return $.evolve({
+        tp: {
+          ...$.model.tp,
+          workspaceLoading: false,
+          ...(workspace ? { workspace } : {}),
+          ...(error ? { error } : {}),
+          ...(proj
+            ? {
+                projectEditingId: proj.id,
+                projectDraftName: proj.name,
+                projectDraftGoal: proj.goal,
+                projectDraftDescription: proj.description,
+                projectDraftInstructions: proj.instructions,
+                projectDraftRepos: [...proj.repos],
+                projectDraftVisibility: proj.visibility,
+                projectDraftPinned: proj.pinned
+              }
+            : {})
+        }
+      })
+    },
+
+    TpCoordinatorDraftChanged: ($, { value }) =>
+      $.evolve({ tp: { ...$.model.tp, coordinatorDraft: value } }),
+
+    TpSentCoordinatorMessage: ($) => {
+      const pid = $.model.tp.activeProjectId
+      const text = $.model.tp.coordinatorDraft.trim()
+      if (!pid || text.length === 0 || $.model.tp.busy) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(sendBareCoordinatorMessageCmd.make({ projectId: pid, text }))
+    },
+
+    TpCoordinatorMessageSettled: ($, msg) => {
+      const pid = $.model.tp.activeProjectId
+      const tr = $.evolve({
+        tp: {
+          ...$.model.tp,
+          busy: false,
+          error: msg.error,
+          coordinatorReply: msg.summary,
+          ...(msg.ok ? { coordinatorDraft: "" } : {})
+        }
+      })
+      return msg.ok && pid
+        ? tr.run(fetchBareProjectWorkspaceCmd.make({ projectId: pid }))
+        : tr
+    },
+
+    TpThreadDraftChanged: ($, { field, value }) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          ...(field === "title" ? { threadDraftTitle: value } : {}),
+          ...(field === "prompt" ? { threadDraftPrompt: value } : {})
+        }
+      }),
+
+    TpSpawnedProjectThread: ($) => {
+      const pid = $.model.tp.activeProjectId
+      const title = $.model.tp.threadDraftTitle.trim()
+      const prompt = $.model.tp.threadDraftPrompt.trim()
+      if (!pid || (title.length === 0 && prompt.length === 0) || $.model.tp.busy) {
+        return $.model
+      }
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(spawnBareProjectThreadCmd.make({ projectId: pid, title, prompt }))
+    },
+
+    TpSpawnedThreadSettled: ($, msg) => {
+      if (!msg.ok) {
+        return $.evolve({
+          tp: { ...$.model.tp, busy: false, error: msg.error }
+        })
+      }
+      const nextGen = $.model.conversationLoadGen + 1
+      const convId = msg.conversationId?.trim() ?? ""
+      const pid = $.model.tp.activeProjectId
+      if (convId.length > 0) {
+        const stashed = stashForegroundIfBusy($.model)
+        return $.evolve({
+          settingsOpen: false,
+          activeView: "chat" as const,
+          conversationId: convId,
+          activeTurnId: "",
+          submitting: false,
+          streaming: false,
+          lastSyncedSeq: 0,
+          loadingConversationId: convId,
+          conversationLoadGen: nextGen,
+          messages: [],
+          backgroundThreads: stashed,
+          tp: {
+            ...$.model.tp,
+            busy: false,
+            error: null,
+            threadDraftTitle: "",
+            threadDraftPrompt: ""
+          }
+        }).run(
+          SetBareConversation.make({ conversationId: convId }),
+          LoadBareConversation.make({
+            accountId: $.model.authAccountId,
+            conversationId: convId,
+            gen: nextGen
+          }),
+          ...(pid ? [fetchBareProjectWorkspaceCmd.make({ projectId: pid })] : [])
+        )
+      }
+      const tr = $.evolve({
+        tp: {
+          ...$.model.tp,
+          busy: false,
+          error: null,
+          notice: "Thread started.",
+          threadDraftTitle: "",
+          threadDraftPrompt: ""
+        }
+      })
+      return pid ? tr.run(fetchBareProjectWorkspaceCmd.make({ projectId: pid })) : tr
     }
   },
   view: (h, model) => {
@@ -4420,17 +5658,56 @@ export const BareApp = Html.component({
               .children(
                 h.div.attrs({ "data-slot": "sidebar-header" }).children(
                   h.div.attrs({ "data-slot": "sidebar-title-bar" }).children(
-                    h.span
-                      .class("oa-text-13")
-                      .attrs({ "data-slot": "sidebar-title" })
-                      .children("OpenAgents"),
-                    SidebarIconButton(h, {
-                      icon: "panel-left",
-                      label: "Hide sidebar",
-                      title: "Toggle sidebar (⌘B)",
-                      testId: "bare-sidebar-toggle",
-                      onClick: BareMsg.ToggledSidebar()
-                    })
+                    (() => {
+                      const activeTeams = model.tp.teams.filter((t) => t.status !== "archived")
+                      const teamSwitcherItems = [
+                        { value: BARE_PERSONAL_TEAM_VALUE, label: "Personal" },
+                        ...activeTeams.map((t) => ({ value: t.id, label: t.name }))
+                      ]
+                      return h.div.class("min-w-0 flex-1 pr-1").children(
+                        Select(h, {
+                          key: "bare-team-switcher",
+                          props: {
+                            value: model.tp.activeTeamId ?? BARE_PERSONAL_TEAM_VALUE,
+                            items: teamSwitcherItems,
+                            variant: "ghost",
+                            size: "xs",
+                            block: true,
+                            ariaLabel: "Workspace context",
+                            testId: "bare-team-switcher"
+                          },
+                          onEmit: {
+                            Picked: ({ value }) => BareMsg.TpPickedTeamContext({ value })
+                          }
+                        })
+                      )
+                    })(),
+                    h.div.class("flex items-center gap-0.5 shrink-0").children(
+                      model.tp.pendingInvitations.length > 0
+                        ? Badge(h, {
+                            color: "info",
+                            variant: "soft",
+                            size: "sm",
+                            pill: true,
+                            children: String(model.tp.pendingInvitations.length)
+                          })
+                        : null,
+                      SidebarIconButton(h, {
+                        icon: "users",
+                        label: "Teams & Members",
+                        title: "Teams & Invitations",
+                        active: model.activeView === "teams",
+                        testId: "bare-sidebar-teams-btn",
+                        onClick: BareMsg.TpOpenedTeams()
+                      }),
+                      SidebarIconButton(h, {
+                        icon: "panel-left",
+                        label: "Hide sidebar",
+                        title: "Toggle sidebar (⌘B)",
+                        testId: "bare-sidebar-toggle",
+                        onClick: BareMsg.ToggledSidebar()
+                      })
+                    )
                   ),
                   h.ul
                     .attrs({ "data-slot": "sidebar-menu", "data-density": "primary" })
@@ -4439,14 +5716,77 @@ export const BareApp = Html.component({
                         icon: "square-pen",
                         label: "New chat",
                         shortcut: "⌃N",
+                        active: model.activeView === "chat" && model.conversationId.length === 0,
                         testId: "bare-new-chat",
                         onClick: BareMsg.StartedNewConversation()
-                      })
+                      }),
+                      (() => {
+                        const activeProjectsCount = model.tp.projects.filter(
+                          (p) => !p.archived
+                        ).length
+                        return SidebarPrimaryAction(h, {
+                          icon: "briefcase",
+                          label: "Projects",
+                          active:
+                            model.activeView === "projects" || model.activeView === "project",
+                          trailing:
+                            activeProjectsCount > 0
+                              ? h.span
+                                  .class("oa-text-12 font-mono text-tertiary")
+                                  .children(String(activeProjectsCount))
+                              : undefined,
+                          testId: "bare-sidebar-projects-btn",
+                          onClick: BareMsg.TpOpenedProjects()
+                        })
+                      })()
                     )
                 ),
                 h.div.attrs({ "data-slot": "sidebar-content-wrapper" }).children(
                   h.div.attrs({ "data-slot": "sidebar-fade-top", "aria-hidden": "true" }),
                   h.div.attrs({ "data-slot": "sidebar-content" }).children(
+                    (() => {
+                      const activeProjects = model.tp.projects
+                        .filter((p) => !p.archived)
+                        .slice()
+                        .sort((a, b) => {
+                          if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
+                          return b.updatedAtMs - a.updatedAtMs
+                        })
+                      if (activeProjects.length === 0) return null
+                      return SidebarGroup(h, {
+                        key: "group-bare-projects",
+                        label: "Projects",
+                        count: activeProjects.length,
+                        collapsed: model.tp.projectsCollapsed,
+                        onToggle: BareMsg.TpToggledProjectsGroup(),
+                        actions: [
+                          SidebarIconButton(h, {
+                            icon: "plus",
+                            size: "xs",
+                            label: "New project",
+                            title: "New project",
+                            testId: "bare-sidebar-new-project-btn",
+                            onClick: BareMsg.TpStartedNewProject()
+                          })
+                        ],
+                        children: activeProjects.map((project) =>
+                          SidebarSessionRow(h, {
+                            key: `bare-proj-${project.id}`,
+                            title: project.name,
+                            meta:
+                              project.repos.length > 0
+                                ? `${project.repos.length} repo${project.repos.length === 1 ? "" : "s"}`
+                                : project.visibility,
+                            active:
+                              model.activeView === "project" &&
+                              model.tp.activeProjectId === project.id,
+                            state: "idle",
+                            testId: `bare-sidebar-project-${project.id}`,
+                            onSelect: BareMsg.TpOpenedProject({ projectId: project.id })
+                          })
+                        )
+                      })
+                    })(),
                     model.conversationsLoading && model.conversations.length === 0
                       ? h.div
                           .attrs({ "data-testid": "bare-sidebar-loading" })
@@ -4676,7 +6016,7 @@ export const BareApp = Html.component({
                         showSettings: true,
                         showCredits: model.credits.loaded,
                         showEnvironments: false,
-                        showTeams: false,
+                        showTeams: true,
                         testId: "bare-account-menu-trigger"
                       },
                       onEmit: {
@@ -4684,6 +6024,7 @@ export const BareApp = Html.component({
                           if (action === "sign-out") return BareMsg.RequestedLogout()
                           if (action === "credits") return BareMsg.CreditsClickedOpenClaim()
                           if (action === "settings") return BareMsg.RequestedOpenSettings()
+                          if (action === "teams") return BareMsg.TpOpenedTeams()
                           return undefined
                         }
                       }
@@ -4692,7 +6033,7 @@ export const BareApp = Html.component({
               )
           : null,
         h.div.class("oa-bare-main").children(
-          model.settingsOpen || ideBridgeAvailable || !model.sidebarOpen
+          model.activeView !== "chat" || ideBridgeAvailable || !model.sidebarOpen
             ? h.header
                 .class("oa-bare-header")
                 .attrs({
@@ -4712,29 +6053,148 @@ export const BareApp = Html.component({
                           onClick: BareMsg.ToggledSidebar()
                         })
                       : null,
-                    model.settingsOpen
+                    model.activeView === "project"
                       ? Button(h, {
                           size: "xs",
                           variant: "ghost",
                           color: "secondary",
-                          attrs: { "data-testid": "bare-settings-back" },
-                          onClick: BareMsg.ClosedSettings(),
+                          attrs: { "data-testid": "bare-project-back" },
+                          onClick: BareMsg.TpOpenedProjects(),
                           children: [
                             Icon(h, { name: "arrow-left", size: 13 }),
-                            h.span("Back to chat")
+                            h.span("Projects")
                           ]
                         })
-                      : null
+                      : model.activeView !== "chat"
+                        ? Button(h, {
+                            size: "xs",
+                            variant: "ghost",
+                            color: "secondary",
+                            attrs: { "data-testid": "bare-settings-back" },
+                            onClick:
+                              model.activeView === "settings"
+                                ? BareMsg.ClosedSettings()
+                                : BareMsg.TpBackToChat(),
+                            children: [
+                              Icon(h, { name: "arrow-left", size: 13 }),
+                              h.span("Back to chat")
+                            ]
+                          })
+                        : null
                   )
                 )
             : null,
-          model.settingsOpen
+          model.activeView === "settings"
             ? renderBareSettingsPane(h, model, {
                 accountLabel,
                 accountEmail,
                 accountInitials
               })
-            : h.main
+            : model.activeView === "teams"
+              ? renderBareTeamsPane(h, model.tp, {
+                  onRefresh: () => BareMsg.TpRefreshedAll(),
+                  onSelectTab: (tab) => BareMsg.TpTeamsTabSelected({ tab }),
+                  onSelectActiveTeam: (teamId) =>
+                    BareMsg.TpPickedTeamContext({
+                      value: teamId ?? BARE_PERSONAL_TEAM_VALUE
+                    }),
+                  onInspectTeam: (teamId) => BareMsg.TpInspectedTeam({ teamId }),
+                  onStartCreateTeam: () => BareMsg.TpStartedCreateTeam(),
+                  onStartEditTeam: (teamId) => BareMsg.TpStartedEditTeam({ teamId }),
+                  onCancelTeamForm: () => BareMsg.TpCancelledTeamForm(),
+                  onChangeTeamName: (value) =>
+                    BareMsg.TpTeamDraftChanged({ field: "name", value }),
+                  onChangeTeamDescription: (value) =>
+                    BareMsg.TpTeamDraftChanged({ field: "description", value }),
+                  onChangeTeamPlan: (value) =>
+                    BareMsg.TpTeamDraftChanged({ field: "plan", value }),
+                  onSubmitTeamForm: () => BareMsg.TpSubmittedTeamForm(),
+                  onArchiveTeam: (teamId) => BareMsg.TpArchivedTeam({ teamId }),
+                  onChangeInviteEmail: (value) =>
+                    BareMsg.TpInviteFieldChanged({ field: "email", value }),
+                  onChangeInviteRole: (value) =>
+                    BareMsg.TpInviteFieldChanged({ field: "role", value }),
+                  onSendInvite: () => BareMsg.TpSentTeamInvite(),
+                  onChangeMemberRole: (memberAccountId, role) =>
+                    BareMsg.TpChangedMemberRole({ memberAccountId, role }),
+                  onRemoveMember: (memberAccountId) =>
+                    BareMsg.TpRemovedMember({ memberAccountId }),
+                  onAcceptInvite: (inviteId) => BareMsg.TpAcceptedInvite({ inviteId }),
+                  onRevokeInvite: (inviteId) => BareMsg.TpRevokedInvite({ inviteId })
+                })
+              : model.activeView === "projects"
+                ? renderBareProjectsPane(h, model.tp, {
+                    onRefresh: () => BareMsg.TpRefreshedAll(),
+                    onOpenTeams: () => BareMsg.TpOpenedTeams(),
+                    onSearchChange: (value) => BareMsg.TpProjectSearchChanged({ value }),
+                    onToggleShowArchived: (checked) =>
+                      BareMsg.TpToggledShowArchived({ checked }),
+                    onOpenProject: (projectId) => BareMsg.TpOpenedProject({ projectId }),
+                    onStartNewProject: () => BareMsg.TpStartedNewProject(),
+                    onStartEditProject: (projectId) =>
+                      BareMsg.TpStartedEditProject({ projectId }),
+                    onCancelProjectForm: () => BareMsg.TpCancelledProjectForm(),
+                    onChangeName: (value) =>
+                      BareMsg.TpProjectDraftChanged({ field: "name", value }),
+                    onChangeGoal: (value) =>
+                      BareMsg.TpProjectDraftChanged({ field: "goal", value }),
+                    onChangeDescription: (value) =>
+                      BareMsg.TpProjectDraftChanged({ field: "description", value }),
+                    onChangeInstructions: (value) =>
+                      BareMsg.TpProjectDraftChanged({ field: "instructions", value }),
+                    onChangeRepoInput: (value) =>
+                      BareMsg.TpProjectDraftChanged({ field: "repoInput", value }),
+                    onAddRepo: () => BareMsg.TpProjectRepoAdded({}),
+                    onQuickAddRepo: (slug) => BareMsg.TpProjectRepoAdded({ slug }),
+                    onRemoveRepo: (slug) => BareMsg.TpProjectRepoRemoved({ slug }),
+                    onChangeVisibility: (value) =>
+                      BareMsg.TpProjectDraftChanged({ field: "visibility", value }),
+                    onTogglePinned: (checked) =>
+                      BareMsg.TpProjectPinnedToggled({ checked }),
+                    onSaveProject: () => BareMsg.TpSavedProject(),
+                    onToggleArchiveProject: (projectId, archived) =>
+                      BareMsg.TpToggledArchiveProject({ projectId, archived }),
+                    onDeleteProject: (projectId) => BareMsg.TpDeletedProject({ projectId })
+                  })
+                : model.activeView === "project"
+                  ? renderBareProjectWorkspacePane(h, model.tp, {
+                      onBackToProjects: () => BareMsg.TpOpenedProjects(),
+                      onRefreshWorkspace: () => BareMsg.TpRefreshedProjectWorkspace(),
+                      onSelectTab: (tab) => BareMsg.TpWorkspaceTabSelected({ tab }),
+                      onOpenConversation: (conversationId) =>
+                        BareMsg.SelectedConversation({ id: conversationId }),
+                      onChangeCoordinatorDraft: (value) =>
+                        BareMsg.TpCoordinatorDraftChanged({ value }),
+                      onSendCoordinatorMessage: () => BareMsg.TpSentCoordinatorMessage(),
+                      onChangeThreadTitle: (value) =>
+                        BareMsg.TpThreadDraftChanged({ field: "title", value }),
+                      onChangeThreadPrompt: (value) =>
+                        BareMsg.TpThreadDraftChanged({ field: "prompt", value }),
+                      onSpawnThread: () => BareMsg.TpSpawnedProjectThread(),
+                      onChangeName: (value) =>
+                        BareMsg.TpProjectDraftChanged({ field: "name", value }),
+                      onChangeGoal: (value) =>
+                        BareMsg.TpProjectDraftChanged({ field: "goal", value }),
+                      onChangeDescription: (value) =>
+                        BareMsg.TpProjectDraftChanged({ field: "description", value }),
+                      onChangeInstructions: (value) =>
+                        BareMsg.TpProjectDraftChanged({ field: "instructions", value }),
+                      onChangeRepoInput: (value) =>
+                        BareMsg.TpProjectDraftChanged({ field: "repoInput", value }),
+                      onAddRepo: () => BareMsg.TpProjectRepoAdded({}),
+                      onQuickAddRepo: (slug) => BareMsg.TpProjectRepoAdded({ slug }),
+                      onRemoveRepo: (slug) => BareMsg.TpProjectRepoRemoved({ slug }),
+                      onChangeVisibility: (value) =>
+                        BareMsg.TpProjectDraftChanged({ field: "visibility", value }),
+                      onTogglePinned: (checked) =>
+                        BareMsg.TpProjectPinnedToggled({ checked }),
+                      onSaveProject: () => BareMsg.TpSavedProject(),
+                      onCancelProjectForm: () => BareMsg.TpCancelledProjectForm(),
+                      onToggleArchiveProject: (projectId, archived) =>
+                        BareMsg.TpToggledArchiveProject({ projectId, archived }),
+                      onDeleteProject: (projectId) => BareMsg.TpDeletedProject({ projectId })
+                    })
+                  : h.main
                 .class("oa-bare-shell")
                 .attrs({ "data-has-messages": hasMessages ? "true" : "false" })
             .children(

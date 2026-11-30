@@ -2226,4 +2226,213 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         }
       })
   )
+
+  it.effect(
+    "loads Teams & Projects via native cloudApi RPC, switches teams, creates a project, opens its workspace, and spawns a thread",
+    () =>
+      Effect.gen(function* () {
+        const win = window as unknown as Record<string, unknown>
+        const prevOverride = win["__oaDesktopPostMessage"]
+        const submitted: Array<string> = []
+        const switchedConversations: Array<string> = []
+        const apiCalls: Array<{ readonly method: string; readonly path: string }> = []
+        const projectsDb = [
+          {
+            id: "proj_core",
+            teamId: "team_oa",
+            name: "Core Product",
+            description: "Desktop & mobile coding agent",
+            goal: "Ship v1 everywhere",
+            instructions: "Use @effect/ui",
+            repos: [{ repo: "OpenAgentsInc/openagents" }],
+            visibility: "team",
+            pinned: true,
+            archived: false,
+            coordinatorConversationId: "conv_coord_core",
+            updatedAtMs: Date.now()
+          }
+        ]
+        const testLayer = makeBareTestLayer(submitted, {
+          onSetConversation: (id) => switchedConversations.push(id)
+        })
+        try {
+          resetBareNativeBridgeForTests()
+          window.localStorage.removeItem("oa_bare_active_team_id")
+          win["__oaDesktopPostMessage"] = (payload: unknown) => {
+            if (typeof payload !== "object" || payload === null) return
+            const rec = payload as Record<string, unknown>
+            const rpcId = typeof rec["id"] === "string" ? rec["id"] : ""
+            const reply = (result: unknown) => {
+              const fn = win["__oaBareRpc"]
+              if (typeof fn === "function") fn(rpcId, result)
+            }
+            if (rec["method"] === "creditsStatus") {
+              reply({
+                ok: true,
+                balanceUsdMicros: 100_000_000,
+                starterClaimed: true,
+                eligibleToClaim: false,
+                githubConnected: true
+              })
+              return
+            }
+            if (rec["method"] !== "cloudApi") return
+            const httpMethod = String(rec["httpMethod"] ?? "GET").toUpperCase()
+            const reqPath = String(rec["path"] ?? "")
+            const reqPayload =
+              typeof rec["payload"] === "object" && rec["payload"] !== null
+                ? (rec["payload"] as Record<string, unknown>)
+                : undefined
+            apiCalls.push({ method: httpMethod, path: reqPath })
+
+            if (httpMethod === "GET" && reqPath === "/api/teams") {
+              reply({
+                ok: true,
+                status: 200,
+                data: {
+                  teams: [
+                    {
+                      id: "team_oa",
+                      name: "OpenAgents",
+                      slug: "openagents",
+                      description: "Core org",
+                      plan: "pro",
+                      status: "active",
+                      role: "owner",
+                      memberCount: 3,
+                      projectCount: projectsDb.length,
+                      updatedAtMs: Date.now()
+                    }
+                  ],
+                  pendingInvitations: []
+                }
+              })
+              return
+            }
+            if (httpMethod === "GET" && reqPath === "/api/environments") {
+              reply({
+                ok: true,
+                status: 200,
+                data: { environments: [], cachedRepos: ["OpenAgentsInc/openagents"] }
+              })
+              return
+            }
+            if (httpMethod === "GET" && reqPath.startsWith("/api/projects?")) {
+              const filtered = reqPath.includes("teamId=team_oa") ? projectsDb : []
+              reply({ ok: true, status: 200, data: { projects: filtered } })
+              return
+            }
+            if (httpMethod === "POST" && reqPath === "/api/projects") {
+              const created = {
+                id: "proj_psionic",
+                teamId: "team_oa",
+                name: String(reqPayload?.["name"] ?? "Psionic"),
+                description: String(reqPayload?.["description"] ?? ""),
+                goal: String(reqPayload?.["goal"] ?? ""),
+                instructions: String(reqPayload?.["instructions"] ?? ""),
+                repos: Array.isArray(reqPayload?.["repos"]) ? reqPayload["repos"] : [],
+                visibility: String(reqPayload?.["visibility"] ?? "team"),
+                pinned: Boolean(reqPayload?.["pinned"]),
+                archived: false,
+                coordinatorConversationId: "conv_coord_psionic",
+                updatedAtMs: Date.now()
+              }
+              projectsDb.push(created as (typeof projectsDb)[number])
+              reply({ ok: true, status: 200, data: { project: created } })
+              return
+            }
+            if (httpMethod === "GET" && reqPath.startsWith("/api/projects/") && reqPath.endsWith("/workspace")) {
+              const pid = reqPath.split("/")[3] ?? ""
+              const proj = projectsDb.find((p) => p.id === pid) ?? projectsDb[0]!
+              reply({
+                ok: true,
+                status: 200,
+                data: {
+                  workspace: {
+                    project: proj,
+                    coordinatorConversationId: proj.coordinatorConversationId,
+                    threads: [
+                      {
+                        conversationId: "conv_thread_1",
+                        title: "Existing mobile thread",
+                        status: "idle",
+                        triageState: "ready_for_review",
+                        branchName: "feat/mobile",
+                        model: "google/gemini-4-neon",
+                        pendingQuestion: "",
+                        updatedAtMs: Date.now()
+                      }
+                    ],
+                    usage: { totalThreads: 1, workingThreads: 0, waitingThreads: 0, reviewThreads: 1 }
+                  }
+                }
+              })
+              return
+            }
+            if (httpMethod === "POST" && reqPath.endsWith("/threads")) {
+              reply({
+                ok: true,
+                status: 200,
+                data: { thread: { conversationId: "conv_spawned_99" } }
+              })
+              return
+            }
+            reply({ ok: true, status: 200, data: {} })
+          }
+
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            signInTestAccount()
+            yield* TestHost.settle
+
+            // 1. Auto-selected OpenAgents team and rendered Core Product in sidebar Projects group!
+            yield* play.expect(Locator.testId("bare-team-switcher")).toExist()
+            yield* play.expect(Locator.testId("bare-sidebar-projects-btn")).toExist()
+            yield* play.expect(Locator.testId("bare-sidebar-project-proj_core")).toExist()
+
+            // 2. Open Teams view via sidebar icon button and verify team row renders.
+            yield* play.click(Locator.testId("bare-sidebar-teams-btn"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-teams-view")).toExist()
+            yield* play.expect(Locator.testId("bare-team-row-team_oa")).toExist()
+
+            // 3. Open Projects view and create a new project ("Psionic").
+            yield* play.click(Locator.testId("bare-sidebar-projects-btn"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-projects-view")).toExist()
+            yield* play.expect(Locator.testId("bare-project-row-proj_core")).toExist()
+
+            yield* play.click(Locator.testId("bare-projects-new-btn"))
+            yield* TestHost.settle
+            yield* play.type(Locator.testId("bare-project-name-input"), "Psionic")
+            yield* play.type(Locator.testId("bare-project-goal-input"), "Ship Inkling 2 Mini")
+            yield* play.click(Locator.testId("bare-project-save-btn"))
+            yield* TestHost.settle
+
+            // 4. Creating a project opens its Project Workspace immediately!
+            yield* play.expect(Locator.testId("bare-project-workspace-view")).toExist()
+            yield* play.expect(Locator.text("Psionic")).toExist()
+            yield* play.expect(Locator.text("Ship Inkling 2 Mini")).toExist()
+
+            // 5. Switch to Threads tab and spawn a new project thread -> jumps directly into BareApp chat!
+            yield* play.click(Locator.testId("tab-threads"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-project-thread-conv_thread_1")).toExist()
+            yield* play.type(Locator.testId("bare-project-thread-title"), "Wire GPU kernels")
+            yield* play.type(Locator.testId("bare-project-thread-prompt"), "Add CUDA smoke check")
+            yield* play.click(Locator.testId("bare-project-thread-spawn-btn"))
+            yield* TestHost.settle
+
+            assert.ok(switchedConversations.includes("conv_spawned_99"))
+            assert.ok(apiCalls.some((c) => c.method === "POST" && c.path === "/api/projects"))
+            assert.ok(apiCalls.some((c) => c.method === "POST" && c.path === "/api/projects/proj_psionic/threads"))
+          }).pipe(Effect.provide(testLayer))
+        } finally {
+          window.localStorage.removeItem("oa_bare_active_team_id")
+          resetBareNativeBridgeForTests()
+          if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
+          else win["__oaDesktopPostMessage"] = prevOverride
+        }
+      })
+  )
 })

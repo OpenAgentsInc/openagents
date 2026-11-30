@@ -411,6 +411,56 @@ class MobileCloudSessionBridge(
         }
     }
 
+    suspend fun cloudApiRequest(rawMethod: String, rawPath: String, rawBody: Any?): JSONObject {
+        if (!authVerified || !auth.isLoggedIn) {
+            return JSONObject().put("ok", false).put("status", 401).put("error", "Not signed in.")
+        }
+        val method = rawMethod.trim().uppercase()
+        if (method !in setOf("GET", "POST", "PATCH", "PUT", "DELETE")) {
+            return JSONObject().put("ok", false).put("status", 400).put("error", "Unsupported HTTP method.")
+        }
+        val cleanPath = rawPath.trim()
+        val allowedPrefixes = listOf("/api/teams", "/api/projects", "/api/environments", "/api/sessions")
+        val isAllowed = allowedPrefixes.any { prefix ->
+            cleanPath == prefix || cleanPath.startsWith("$prefix/") || cleanPath.startsWith("$prefix?")
+        }
+        if (!isAllowed || cleanPath.contains("..") || cleanPath.contains("//") || cleanPath.any { it.isWhitespace() }) {
+            return JSONObject().put("ok", false).put("status", 400).put("error", "Disallowed API path.")
+        }
+        val bodyStr = when (rawBody) {
+            is JSONObject -> rawBody.toString()
+            is String -> rawBody.takeIf { it.isNotBlank() }
+            else -> null
+        }
+        return withContext(Dispatchers.IO) {
+            try {
+                val token = auth.validAccessToken()
+                val resp = authorizedRequest(method, cleanPath, bodyStr, token, 25_000)
+                val parsed = parseJson(resp.body)
+                if (resp.status in 200..299) {
+                    return@withContext JSONObject()
+                        .put("ok", true)
+                        .put("status", resp.status)
+                        .put("data", parsed ?: JSONObject())
+                }
+                val errMsg = parsed?.optString("error", "").orEmpty()
+                    .ifEmpty { parsed?.optString("message", "").orEmpty() }
+                    .ifEmpty { "Request failed (HTTP ${resp.status})." }
+                val out = JSONObject()
+                    .put("ok", false)
+                    .put("status", resp.status)
+                    .put("error", errMsg)
+                if (parsed != null) out.put("data", parsed)
+                out
+            } catch (e: Exception) {
+                JSONObject()
+                    .put("ok", false)
+                    .put("status", 0)
+                    .put("error", e.message ?: "Could not reach OpenAgents Cloud.")
+            }
+        }
+    }
+
     // ---- Bare Chat Turn Execution ----
 
     fun setConversation(rawId: String) {
