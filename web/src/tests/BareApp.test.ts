@@ -1971,8 +1971,8 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             })
             yield* TestHost.settle
 
-            // Minimal header keeps only Model selector; right IDE dock, branch pill, /btw, ⌘K, and modal are parked
-            yield* play.expect(Locator.testId("desktop-ide-model-select")).toExist()
+            // Desktop has no corner model selector (it lives in Settings); right IDE dock, branch pill, /btw, ⌘K, and modal are parked
+            yield* play.expect(Locator.testId("desktop-ide-model-select")).toBeAbsent()
             yield* play.expect(Locator.testId("desktop-ide-git-pill")).toBeAbsent()
             yield* play.expect(Locator.testId("desktop-ide-btn-files")).toBeAbsent()
             yield* play.expect(Locator.testId("desktop-ide-btn-review")).toBeAbsent()
@@ -2007,7 +2007,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* play.click(Locator.testId("bare-settings-back"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("bare-settings-view")).toBeAbsent()
-            yield* play.expect(Locator.testId("desktop-ide-model-select")).toExist()
+            yield* play.expect(Locator.testId("desktop-ide-model-select")).toBeAbsent()
 
             // 12-hour Recent chats cutoff + "Load 10 more" pagination
             const nowMs = Date.now()

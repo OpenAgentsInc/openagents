@@ -2236,7 +2236,11 @@ export const DesktopIdeWorkbench = Html.component({
       label: m.name
     }))
 
-    const minimalTopbar = h.div
+    // Desktop (Electron) shows no model picker in the corner: it sat under the native window
+    // controls, and the default model lives in Settings -> Default Model.
+    const minimalTopbar = model.platform === "electron"
+      ? null
+      : h.div
       .class("oa-ide-topbar")
       .attrs({
         "data-panel-open": "false",
