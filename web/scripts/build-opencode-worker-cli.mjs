@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Firm reason: 5 (Vite/Rolldown bundler producing standalone opencode-worker-cli.mjs for Cloud Run Linux sandboxes)
 /**
  * Bundles `src/sandbox/opencode-worker-cli.ts` into a single standalone Node ESM
  * file (`opencode-worker-cli.mjs`) for Cloud Run sandboxes (`/opt/openagents-bridge`).

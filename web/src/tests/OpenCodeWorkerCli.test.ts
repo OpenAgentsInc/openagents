@@ -64,6 +64,26 @@ describe("opencode-worker-cli", () => {
       steer: "focus",
       id: "s1"
     })
+    expect(parseInboundWireLine('{"answer":true,"ticket":4,"option":"allow_session"}')).toEqual({
+      kind: "answer",
+      answer: true,
+      ticket: 4,
+      option: "allow_session"
+    })
+    expect(parseInboundWireLine('{"op":"permit","ticket":7,"allow":true}')).toEqual({
+      kind: "answer",
+      answer: true,
+      ticket: 7,
+      option: undefined
+    })
+    expect(
+      parseInboundWireLine(
+        JSON.stringify({ recall: [{ task: "prior q", reply: "prior a" }] })
+      )
+    ).toEqual({
+      kind: "recall",
+      recall: [{ task: "prior q", reply: "prior a" }]
+    })
     expect(
       parseInboundWireLine(
         JSON.stringify({
@@ -71,7 +91,10 @@ describe("opencode-worker-cli", () => {
           cwd: "/workspace/abc",
           session: "sess-1",
           model: "google/gemini-4-neon",
-          attachments: [{ mimeType: "image/png", data: "AAAA", name: "shot.png" }]
+          attachments: [
+            { mimeType: "image/png", data: "AAAA", name: "shot.png" },
+            { mime_type: "image/jpeg", data: "BBBB", name: "photo.jpg" }
+          ]
         })
       )
     ).toEqual({
@@ -80,7 +103,10 @@ describe("opencode-worker-cli", () => {
       cwd: "/workspace/abc",
       session: "sess-1",
       model: "google/gemini-4-neon",
-      attachments: [{ mimeType: "image/png", data: "AAAA", name: "shot.png" }]
+      attachments: [
+        { mimeType: "image/png", data: "AAAA", name: "shot.png" },
+        { mimeType: "image/jpeg", data: "BBBB", name: "photo.jpg" }
+      ]
     })
   })
 

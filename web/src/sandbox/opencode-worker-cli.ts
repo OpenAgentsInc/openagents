@@ -22,7 +22,7 @@ import path from "node:path"
 import readline from "node:readline"
 import { pathToFileURL } from "node:url"
 import { Effect } from "effect"
-import type { EngineImageAttachment } from "../opencode/index.ts"
+import type { EngineImageAttachment, EngineRecallPair } from "../opencode/index.ts"
 import {
   mapEngineEventToWorkerEvent,
   resolveCloudApiOrigin,
@@ -232,6 +232,7 @@ export const mintGcpAccessToken = async (opts: {
 
 export type InboundWireMessage =
   | { readonly kind: "pinned"; readonly pinned: string }
+  | { readonly kind: "recall"; readonly recall: ReadonlyArray<EngineRecallPair> }
   | {
       readonly kind: "task"
       readonly task: string
@@ -243,7 +244,12 @@ export type InboundWireMessage =
   | { readonly kind: "steer"; readonly steer: string; readonly id?: string | undefined }
   | { readonly kind: "interrupt"; readonly resubmit: boolean }
   | { readonly kind: "stop" }
-  | { readonly kind: "answer"; readonly answer: boolean; readonly ticket: number }
+  | {
+      readonly kind: "answer"
+      readonly answer: boolean
+      readonly ticket: number
+      readonly option?: string | undefined
+    }
   | { readonly kind: "unknown" }
 
 export const parseInboundWireLine = (rawLine: string): InboundWireMessage | null => {
@@ -266,6 +272,19 @@ export const parseInboundWireLine = (rawLine: string): InboundWireMessage | null
   if (typeof parsed["pinned"] === "string") {
     return { kind: "pinned", pinned: parsed["pinned"] }
   }
+  if (Array.isArray(parsed["recall"])) {
+    const recall: Array<EngineRecallPair> = []
+    for (const item of parsed["recall"]) {
+      if (!item || typeof item !== "object") continue
+      const rec = item as Record<string, unknown>
+      const task = typeof rec["task"] === "string" ? rec["task"] : ""
+      const reply = typeof rec["reply"] === "string" ? rec["reply"] : ""
+      if (task.length > 0 || reply.length > 0) {
+        recall.push({ task, reply })
+      }
+    }
+    return { kind: "recall", recall }
+  }
   if (typeof parsed["steer"] === "string") {
     return {
       kind: "steer",
@@ -274,7 +293,24 @@ export const parseInboundWireLine = (rawLine: string): InboundWireMessage | null
     }
   }
   if (typeof parsed["answer"] === "boolean" && typeof parsed["ticket"] === "number") {
-    return { kind: "answer", answer: parsed["answer"], ticket: parsed["ticket"] }
+    return {
+      kind: "answer",
+      answer: parsed["answer"],
+      ticket: parsed["ticket"],
+      option: typeof parsed["option"] === "string" ? parsed["option"] : undefined
+    }
+  }
+  if (
+    parsed["op"] === "permit" &&
+    typeof parsed["allow"] === "boolean" &&
+    typeof parsed["ticket"] === "number"
+  ) {
+    return {
+      kind: "answer",
+      answer: parsed["allow"],
+      ticket: parsed["ticket"],
+      option: typeof parsed["option"] === "string" ? parsed["option"] : undefined
+    }
   }
   if (typeof parsed["task"] === "string") {
     const rawAttachments = Array.isArray(parsed["attachments"]) ? parsed["attachments"] : []
@@ -282,9 +318,15 @@ export const parseInboundWireLine = (rawLine: string): InboundWireMessage | null
     for (const item of rawAttachments) {
       if (!item || typeof item !== "object") continue
       const rec = item as Record<string, unknown>
-      if (typeof rec["mimeType"] === "string" && typeof rec["data"] === "string") {
+      const mimeType =
+        typeof rec["mimeType"] === "string"
+          ? rec["mimeType"]
+          : typeof rec["mime_type"] === "string"
+            ? rec["mime_type"]
+            : ""
+      if (mimeType.length > 0 && typeof rec["data"] === "string") {
         attachments.push({
-          mimeType: rec["mimeType"],
+          mimeType,
           data: rec["data"],
           name: typeof rec["name"] === "string" ? rec["name"] : undefined
         })
@@ -342,6 +384,12 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
 
   const { OpenAgentsEngine } = await import("../opencode/index.ts")
   let readyEmitted = false
+  const autoApprovePermissions =
+    process.env["OA_FULL_AUTO"] === "1" ||
+    (process.env["OA_AGENT_PERMISSION_MODE"] ?? "bypass").trim().toLowerCase() === "bypass"
+  let nextPermitTicket = 1
+  const pendingPermissions = new Map<number, { readonly id: string; readonly sessionId: string }>()
+  let pendingRecall: ReadonlyArray<EngineRecallPair> | undefined
 
   const engine = new OpenAgentsEngine({
     cwd,
@@ -352,6 +400,38 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
     requireAuth: config.mode === "vertex_adc" || initialAuthHeader !== null,
     initialAuthHeader,
     onEvent: (ev) => {
+      if (ev.kind === "permission_asked") {
+        if (autoApprovePermissions) {
+          void engine.replyPermission(ev.id, "always", ev.sessionId)
+          return
+        }
+        const ticket = nextPermitTicket++
+        pendingPermissions.set(ticket, { id: ev.id, sessionId: ev.sessionId })
+        writeEventLine({
+          kind: "permit",
+          ticket,
+          title: ev.message || ev.action,
+          command: ev.resources.length > 0 ? `${ev.action} ${ev.resources.join(" ")}` : ev.action,
+          question: false,
+          options: [
+            { id: "allow_once", label: "Allow once" },
+            { id: "allow_session", label: "Allow for session" }
+          ]
+        })
+        return
+      }
+      if (ev.kind === "usage") {
+        writeEventLine({
+          kind: "stats",
+          model: ev.model,
+          input_tokens: ev.inputTokens,
+          output_tokens: ev.outputTokens,
+          cached_tokens: ev.cacheReadTokens,
+          reasoning_tokens: ev.reasoningTokens,
+          cost_usd_micros: Math.round(ev.costUsd * 1_000_000)
+        })
+        return
+      }
       const mapped = mapEngineEventToWorkerEvent(ev)
       if (!mapped) return
       if (mapped.kind === "ready") {
@@ -410,7 +490,12 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
       case "pinned":
         engine.setPinnedContext(msg.pinned)
         break
+      case "recall":
+        pendingRecall = msg.recall
+        break
       case "task": {
+        const recallToSeed = pendingRecall
+        pendingRecall = undefined
         void (async () => {
           try {
             await refreshVertexTokenIfNeeded((h) => engine.setAuthHeader(h))
@@ -421,7 +506,8 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
               engine.sendPromptEffect(msg.task, {
                 conversationId: msg.session,
                 model: msg.model,
-                attachments: msg.attachments
+                attachments: msg.attachments,
+                ...(recallToSeed && recallToSeed.length > 0 ? { recall: recallToSeed } : {})
               })
             )
           } catch (err) {
@@ -448,7 +534,19 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
         void shutdown(0)
         break
       }
-      case "answer":
+      case "answer": {
+        const pending = pendingPermissions.get(msg.ticket)
+        if (pending) {
+          pendingPermissions.delete(msg.ticket)
+          const decision = msg.answer
+            ? msg.option === "allow_session"
+              ? "always"
+              : "once"
+            : "reject"
+          void engine.replyPermission(pending.id, decision, pending.sessionId)
+        }
+        break
+      }
       case "unknown":
         break
     }
@@ -459,12 +557,16 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
   })
 }
 
-// Run when executed directly (supports both `.ts` via Node strip-types and bundled `.mjs`).
+// Run when executed directly (supports both `.ts` via Node strip-types and bundled `.mjs`,
+// including symlinked paths such as `/tmp` -> `/private/tmp`).
 const isMain = (() => {
   const argv1 = process.argv[1]
   if (!argv1) return false
   try {
-    return import.meta.url === pathToFileURL(path.resolve(argv1)).href
+    const resolved = path.resolve(argv1)
+    if (import.meta.url === pathToFileURL(resolved).href) return true
+    const real = fs.realpathSync(resolved)
+    return import.meta.url === pathToFileURL(real).href
   } catch {
     return false
   }
