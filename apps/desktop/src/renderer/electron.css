@@ -1,19 +1,8 @@
 /* Electron native window drag regions (shared IDE workbench chrome lives in web/src/styles/ide-workbench.css) */
 html[data-desktop-host="electron"] [data-slot="sidebar-header"],
-html[data-desktop-host="electron"] .oa-bare-main::before,
+html[data-desktop-host="electron"] .oa-bare-header,
 html[data-desktop-host="electron"] .oa-ide-dock-header {
   -webkit-app-region: drag;
-}
-
-html[data-desktop-host="electron"] .oa-bare-main::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 36px;
-  pointer-events: none;
-  z-index: 5;
 }
 
 html[data-desktop-host="electron"] button,

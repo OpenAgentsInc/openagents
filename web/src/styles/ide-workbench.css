@@ -4,21 +4,20 @@
   --oa-ide-code-size: 12px;
 }
 
-/* Top-right Institute Noir IDE toolbar */
+/* Top-right Institute Noir IDE toolbar docked inside .oa-bare-header */
 .oa-ide-topbar {
   position: fixed;
-  top: 8px;
+  top: 0;
   right: 12px;
+  height: var(--oa-bare-header-height, 44px);
   z-index: 25;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 2px 4px;
-  border-radius: 8px;
-  background-color: color-mix(in srgb, var(--color-surface) 84%, transparent);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border: 1px solid var(--color-border-subtle);
+  gap: 4px;
+  padding: 0;
+  border-radius: 0;
+  background-color: transparent;
+  border: 0;
   transition: right 120ms ease;
 }
 
@@ -63,13 +62,14 @@
 
 .oa-ide-dock-header {
   flex: 0 0 auto;
-  height: 40px;
+  height: var(--oa-bare-header-height, 44px);
   padding: 0 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   border-bottom: 1px solid var(--color-border-subtle);
+  box-sizing: border-box;
 }
 
 .oa-ide-tab-body {

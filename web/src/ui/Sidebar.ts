@@ -474,6 +474,10 @@ export const SidebarAccountMenuProps = Schema.Struct({
   theme: Schema.optional(Schema.Literals(["dark", "light"])),
   creditsBadge: Schema.optional(Schema.NullOr(Schema.String)),
   envCount: Schema.optional(Schema.Number),
+  showSettings: Schema.optional(Schema.Boolean),
+  showCredits: Schema.optional(Schema.Boolean),
+  showEnvironments: Schema.optional(Schema.Boolean),
+  showTeams: Schema.optional(Schema.Boolean),
   testId: Schema.optional(Schema.String)
 })
 export type SidebarAccountMenuProps = typeof SidebarAccountMenuProps.Type
@@ -531,32 +535,51 @@ export const SidebarAccountMenu = Html.component({
       props.userEmail && props.userEmail.trim().length > 0 && props.userEmail.trim() !== displayName
         ? props.userEmail.trim()
         : null
-    const menuItems: ReadonlyArray<{
+    const rawMenuItems: Array<{
       readonly value: AccountMenuAction
       readonly label: string
       readonly icon: IconName
       readonly trailing?: string | null | undefined
       readonly separatorBefore?: boolean | undefined
       readonly danger?: boolean | undefined
-    }> = [
-      { value: "settings", label: "Settings", icon: "settings" },
-      {
+    }> = []
+    if (props.showSettings !== false) {
+      rawMenuItems.push({ value: "settings", label: "Settings", icon: "settings" })
+    }
+    if (props.showCredits !== false) {
+      rawMenuItems.push({
         value: "credits",
         label: "Credits",
         icon: "credit-card",
         trailing: props.creditsBadge ?? null
-      },
-      {
+      })
+    }
+    if (props.showEnvironments !== false) {
+      rawMenuItems.push({
         value: "environments",
         label: "Environments & Machines",
         icon: "git-branch",
         trailing:
           props.envCount !== undefined && props.envCount > 0 ? String(props.envCount) : null,
-        separatorBefore: true
-      },
-      { value: "teams", label: "Teams", icon: "users" },
-      { value: "sign-out", label: "Sign out", icon: "log-out", separatorBefore: true, danger: true }
-    ]
+        separatorBefore: rawMenuItems.length > 0
+      })
+    }
+    if (props.showTeams !== false) {
+      rawMenuItems.push({
+        value: "teams",
+        label: "Teams",
+        icon: "users",
+        separatorBefore: props.showEnvironments === false && rawMenuItems.length > 0
+      })
+    }
+    rawMenuItems.push({
+      value: "sign-out",
+      label: "Sign out",
+      icon: "log-out",
+      separatorBefore: rawMenuItems.length > 0,
+      danger: true
+    })
+    const menuItems = rawMenuItems
 
     return KitMenu(h, {
       props: {

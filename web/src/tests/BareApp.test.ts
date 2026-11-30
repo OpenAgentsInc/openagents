@@ -1822,4 +1822,80 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
       }
     })
   )
+
+  it.effect(
+    "renders credits only in the sidebar without expiry countdown, uses the account flyout menu, and reserves a header bar",
+    () =>
+      Effect.gen(function* () {
+        const win = window as unknown as Record<string, unknown>
+        const prevOverride = win["__oaDesktopPostMessage"]
+        const posted: Array<Record<string, unknown>> = []
+        const submitted: Array<string> = []
+        const testLayer = makeBareTestLayer(submitted)
+        resetBareNativeBridgeForTests()
+        win["__oaDesktopPostMessage"] = (payload: unknown) => {
+          if (typeof payload === "object" && payload !== null) {
+            const msg = payload as Record<string, unknown>
+            posted.push(msg)
+            if (msg["method"] === "creditsStatus") {
+              const id = String(msg["id"] ?? "")
+              const onResponse = win["__oaBareRpc"] as
+                | ((id: string, result: Record<string, unknown>) => void)
+                | undefined
+              onResponse?.(id, {
+                ok: true,
+                balanceUsdMicros: 50_000_000,
+                starterClaimed: true,
+                githubConnected: true,
+                nearestExpiryMs: Date.now() + 3 * 86_400_000,
+                expired: false
+              })
+            }
+          }
+        }
+        try {
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            dispatchBareWorkerEvent({
+              kind: "auth",
+              state: "signed_in",
+              accountId: "wos_user_chris",
+              email: "chris@openagents.com",
+              label: "chris@openagents.com"
+            })
+            yield* TestHost.settle
+
+            // Credits appear in the sidebar only, without any "3d left" expiry countdown.
+            yield* play.expect(Locator.testId("bare-sidebar-credits")).toExist()
+            yield* play.expect(Locator.testId("bare-sidebar-credits-amount")).toHaveText("$50.00")
+            yield* play.expect(Locator.testId("bare-composer-credits")).toBeAbsent()
+            yield* play.expect(Locator.text("3d left")).toBeAbsent()
+
+            // Collapsing sidebar renders the dedicated top header bar holding the reopen button.
+            yield* play.click(Locator.testId("bare-sidebar-toggle"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-header")).toExist()
+            yield* play.expect(Locator.testId("bare-sidebar-open-btn")).toExist()
+            yield* play.click(Locator.testId("bare-sidebar-open-btn"))
+            yield* TestHost.settle
+
+            // Bottom-left account row opens the flyout popover and Sign out posts authLogout.
+            yield* play.expect(Locator.testId("bare-account-menu-trigger")).toExist()
+            yield* play.expect(Locator.testId("bare-logout-btn")).toBeAbsent()
+            yield* play.click(Locator.testId("bare-account-menu-trigger"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("sidebar-account-menu-popup")).toExist()
+            yield* play.expect(Locator.testId("account-menu-item-sign-out")).toExist()
+
+            yield* play.click(Locator.testId("account-menu-item-sign-out"))
+            yield* TestHost.settle
+            assert.ok(posted.some((m) => m["method"] === "authLogout"))
+          }).pipe(Effect.provide(testLayer))
+        } finally {
+          resetBareNativeBridgeForTests()
+          if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
+          else win["__oaDesktopPostMessage"] = prevOverride
+        }
+      })
+  )
 })

@@ -39,6 +39,7 @@ import { LoadingIndicator } from "../ui/Indicator.ts"
 import { Input } from "../ui/Input.ts"
 import { MarkdownView } from "../ui/Markdown.ts"
 import {
+  SidebarAccountMenu,
   SidebarBackdrop,
   SidebarGroup,
   SidebarIconButton,
@@ -60,6 +61,7 @@ const IMAGE_ACCEPT_ATTR = IMAGE_ATTACHMENT_MIME_TYPES.join(",")
 import { WorkingDirPicker } from "../ui/WorkingDirPicker.ts"
 import {
   DesktopIdeWorkbench,
+  dispatchDesktopIdeShortcut,
   hasElectronIdeBridge
 } from "./components/DesktopIdeWorkbench.ts"
 import {
@@ -844,6 +846,7 @@ export const BareMsg = UiSchema.TaggedEnum({
   SelectedCwd: { path: Schema.String },
   RequestedCheckForUpdate: {},
   RequestedApplyUpdate: {},
+  RequestedOpenSettings: {},
   RequestedLogout: {},
   InsertedMentionText: { text: Schema.String }
 })
@@ -2304,6 +2307,16 @@ const AppleMark = <Msg>(h: Html.H<Msg>) =>
       )
     )
 
+const getBareAccountInitials = (who: string): string => {
+  const cleaned = who.trim()
+  if (cleaned.length === 0) return "OA"
+  const parts = cleaned.split(/[\s@._-]+/).filter((p) => p.length > 0)
+  if (parts.length >= 2) {
+    return `${parts[0]![0] ?? ""}${parts[1]![0] ?? ""}`.toUpperCase()
+  }
+  return cleaned.slice(0, 2).toUpperCase()
+}
+
 const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => {
   const cr = model.credits
   const expiryText = formatCreditExpiryRemaining(cr.nearestExpiryMs)
@@ -3551,6 +3564,11 @@ export const BareApp = Html.component({
 
     RequestedApplyUpdate: ($) => $.run(ApplyBareUpdate.make()),
 
+    RequestedOpenSettings: ($) => {
+      dispatchDesktopIdeShortcut("open-settings")
+      return $.model
+    },
+
     RequestedLogout: ($) => {
       const sent = postNativeMessage({ method: "authLogout", id: `logout_${Date.now()}` })
       if (!sent && typeof fetch === "function") {
@@ -3592,7 +3610,13 @@ export const BareApp = Html.component({
       return renderClaimCreditsGate(h, model)
     }
 
-    const creditsExpiryLabel = formatCreditExpiryRemaining(model.credits.nearestExpiryMs)
+    const ideBridgeAvailable = hasElectronIdeBridge()
+    const accountLabel = model.authLabel.trim() || model.authEmail.trim() || "Account"
+    const accountEmail = model.authEmail.trim() || null
+    const accountInitials = getBareAccountInitials(accountLabel)
+    const sidebarCreditsBadge = model.credits.loaded
+      ? formatUsdCredits(model.credits.balanceUsdMicros)
+      : null
 
     const hasMessages = model.messages.length > 0
     const isLoadingConv = model.loadingConversationId.length > 0
@@ -3786,83 +3810,99 @@ export const BareApp = Html.component({
                         )
                     )
                 })(),
-                model.credits.loaded
-                  ? h.div
-                      .attrs({
-                        "data-slot": "sidebar-credits",
-                        "data-testid": "bare-sidebar-credits"
-                      })
-                      .class("flex items-center justify-between gap-2 pb-2")
-                      .children(
-                        model.credits.balanceUsdMicros > 0
-                          ? h.div.class("flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md border border-subtle px-2.5 py-1.5 text-xs").children(
-                              h.span.class("text-tertiary").children("Credits"),
-                              h.span.class("flex items-center gap-1.5 font-mono tabular-nums").children(
-                                h.span
-                                  .class("font-medium text-primary")
-                                  .attrs({ "data-testid": "bare-sidebar-credits-amount" })
-                                  .children(formatUsdCredits(model.credits.balanceUsdMicros)),
-                                creditsExpiryLabel
-                                  ? h.span.class("text-[10px] text-tertiary").children(creditsExpiryLabel)
-                                  : null
-                              )
-                            )
-                          : !model.credits.starterClaimed
-                            ? Button(h, {
-                                size: "xs",
-                                variant: "solid",
-                                color: "primary",
-                                block: true,
-                                attrs: { "data-testid": "bare-sidebar-claim-btn" },
-                                onClick: BareMsg.CreditsClickedOpenClaim() as BareMsg,
-                                children: `Claim $${STARTER_CREDIT_DOLLARS} of credits`
-                              })
-                            : h.div.class("flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md border border-subtle px-2.5 py-1.5 text-xs").children(
-                                h.span.class("text-tertiary").children("Credits"),
-                                h.span
-                                  .class("font-mono text-secondary tabular-nums")
-                                  .attrs({ "data-testid": "bare-sidebar-credits-amount" })
-                                  .children(
-                                    model.credits.expired ? "$0.00 · Expired" : "$0.00"
-                                  )
-                              )
-                      )
-                  : null,
                 h.div
                   .attrs({
                     "data-slot": "sidebar-footer",
                     "data-testid": "bare-sidebar-account"
                   })
-                  .class("flex items-center justify-between gap-2 pt-2 border-t border-subtle")
                   .children(
-                    h.span
-                      .class("min-w-0 flex-1 truncate text-xs text-tertiary")
-                      .attrs({ title: model.authEmail || model.authLabel || "Signed in" })
-                      .children(model.authEmail || model.authLabel || "Account"),
-                    Button(h, {
-                      size: "xs",
-                      variant: "ghost",
-                      color: "secondary",
-                      attrs: { "data-testid": "bare-logout-btn", title: "Log out" },
-                      onClick: BareMsg.RequestedLogout() as BareMsg,
-                      children: h.span.class("inline-flex items-center gap-1.5").children(
-                        Icon(h, { name: "log-out", size: 13 }),
-                        h.span.children("Log out")
-                      )
+                    model.credits.loaded
+                      ? h.div
+                          .attrs({
+                            "data-slot": "sidebar-credits",
+                            "data-testid": "bare-sidebar-credits"
+                          })
+                          .class("flex items-center justify-between gap-2 pb-1")
+                          .children(
+                            model.credits.balanceUsdMicros > 0
+                              ? h.div
+                                  .class("flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md border border-subtle px-2.5 py-1.5 text-xs")
+                                  .children(
+                                    h.span.class("text-tertiary").children("Credits"),
+                                    h.span
+                                      .class("font-mono font-medium text-primary tabular-nums")
+                                      .attrs({ "data-testid": "bare-sidebar-credits-amount" })
+                                      .children(formatUsdCredits(model.credits.balanceUsdMicros))
+                                  )
+                              : !model.credits.starterClaimed
+                                ? Button(h, {
+                                    size: "xs",
+                                    variant: "solid",
+                                    color: "primary",
+                                    block: true,
+                                    attrs: { "data-testid": "bare-sidebar-claim-btn" },
+                                    onClick: BareMsg.CreditsClickedOpenClaim() as BareMsg,
+                                    children: `Claim $${STARTER_CREDIT_DOLLARS} of credits`
+                                  })
+                                : h.div
+                                    .class("flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md border border-subtle px-2.5 py-1.5 text-xs")
+                                    .children(
+                                      h.span.class("text-tertiary").children("Credits"),
+                                      h.span
+                                        .class("font-mono text-secondary tabular-nums")
+                                        .attrs({ "data-testid": "bare-sidebar-credits-amount" })
+                                        .children("$0.00")
+                                    )
+                          )
+                      : null,
+                    SidebarAccountMenu(h, {
+                      key: "bare-sidebar-account-menu",
+                      props: {
+                        userLabel: accountLabel,
+                        userEmail: accountEmail,
+                        initials: accountInitials,
+                        creditsBadge: sidebarCreditsBadge,
+                        showSettings: ideBridgeAvailable,
+                        showCredits: model.credits.loaded,
+                        showEnvironments: false,
+                        showTeams: false,
+                        testId: "bare-account-menu-trigger"
+                      },
+                      onEmit: {
+                        Picked: ({ action }) => {
+                          if (action === "sign-out") return BareMsg.RequestedLogout()
+                          if (action === "credits") return BareMsg.CreditsClickedOpenClaim()
+                          if (action === "settings") return BareMsg.RequestedOpenSettings()
+                          return undefined
+                        }
+                      }
                     })
                   )
               )
           : null,
         h.div.class("oa-bare-main").children(
-          !model.sidebarOpen
-            ? SidebarIconButton(h, {
-                icon: "panel-left",
-                label: "Show sidebar",
-                title: "Show sidebar (⌘B)",
-                className: "oa-bare-sidebar-reopen",
-                testId: "bare-sidebar-open-btn",
-                onClick: BareMsg.ToggledSidebar()
-              })
+          ideBridgeAvailable || !model.sidebarOpen
+            ? h.header
+                .class("oa-bare-header")
+                .attrs({
+                  "data-slot": "bare-header",
+                  "data-testid": "bare-header",
+                  "data-sidebar-open": model.sidebarOpen ? "true" : "false"
+                })
+                .children(
+                  h.div.class("oa-bare-header-left").children(
+                    !model.sidebarOpen
+                      ? SidebarIconButton(h, {
+                          icon: "panel-left",
+                          label: "Show sidebar",
+                          title: "Show sidebar (⌘B)",
+                          className: "oa-bare-sidebar-reopen",
+                          testId: "bare-sidebar-open-btn",
+                          onClick: BareMsg.ToggledSidebar()
+                        })
+                      : null
+                  )
+                )
             : null,
           h.main
             .class("oa-bare-shell")
@@ -4149,45 +4189,13 @@ export const BareApp = Html.component({
                             RequestedBrowse: () => BareMsg.RequestedPickCwd(),
                             SelectedDirectory: ({ path }) => BareMsg.SelectedCwd({ path })
                           }
-                        }),
-                        model.credits.loaded
-                          ? model.credits.balanceUsdMicros > 0
-                            ? h.span
-                                .class("ml-auto inline-flex items-center gap-1.5 font-mono text-[11px] text-tertiary tabular-nums")
-                                .attrs({ "data-testid": "bare-composer-credits" })
-                                .children(
-                                  h.span.class("text-secondary").children(
-                                    `${formatUsdCredits(model.credits.balanceUsdMicros)} credits`
-                                  ),
-                                  creditsExpiryLabel
-                                    ? h.span.children(`· ${creditsExpiryLabel}`)
-                                    : null
-                                )
-                            : !model.credits.starterClaimed
-                              ? Button(h, {
-                                  size: "2xs",
-                                  variant: "ghost",
-                                  color: "primary",
-                                  className: "ml-auto font-mono text-[11px]",
-                                  attrs: { "data-testid": "bare-composer-claim-btn" },
-                                  onClick: BareMsg.CreditsClickedOpenClaim() as BareMsg,
-                                  children: `Claim $${STARTER_CREDIT_DOLLARS} credits →`
-                                })
-                              : h.span
-                                  .class("ml-auto font-mono text-[11px] text-tertiary tabular-nums")
-                                  .attrs({ "data-testid": "bare-composer-credits" })
-                                  .children(
-                                    model.credits.expired
-                                      ? "$0.00 credits · Expired"
-                                      : "$0.00 credits"
-                                  )
-                          : null
+                        })
                       )
                   )
               )
             )
         ),
-        hasElectronIdeBridge()
+        ideBridgeAvailable
           ? DesktopIdeWorkbench(h, {
               key: "desktop-ide-workbench",
               props: { cwd: model.cwd },

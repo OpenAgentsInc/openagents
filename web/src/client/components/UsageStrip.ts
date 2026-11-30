@@ -1,6 +1,5 @@
 import type { Html } from "@effect/ui/html"
 import {
-  formatCreditExpiryRemaining,
   formatUsdCredits,
   STARTER_CREDIT_DOLLARS
 } from "../../shared/credits.ts"
@@ -75,12 +74,7 @@ export const UsageStrip = <Msg>(
     options.creditsMicros !== undefined && options.creditsMicros !== null
       ? Math.max(options.creditsMicros, summary?.usdCreditsMicros ?? 0)
       : (summary?.usdCreditsMicros ?? 0)
-  const expiresAtMs =
-    options.creditsExpiresAtMs !== undefined
-      ? options.creditsExpiresAtMs
-      : (summary?.creditsExpiresAtMs ?? null)
   const starterClaimed = options.starterClaimed ?? summary?.starterClaimed ?? false
-  const expiryText = formatCreditExpiryRemaining(expiresAtMs)
   const showClaimCta =
     options.signedIn === true &&
     creditsMicros <= 0 &&
@@ -97,12 +91,8 @@ export const UsageStrip = <Msg>(
   const hasTodayActivity = todayTokensRaw > 0 || todayUsdMicros > 0 || activeRuns > 0
   const primaryLabel =
     creditsMicros > 0
-      ? expiryText && expiryText !== "Expired"
-        ? `${formatUsdCredits(creditsMicros)} · ${expiryText}`
-        : `${formatUsdCredits(creditsMicros)} cr`
-      : expiryText === "Expired"
-        ? "$0.00 · Expired"
-        : todaySpend
+      ? `${formatUsdCredits(creditsMicros)} cr`
+      : todaySpend
 
   return h.div
     .attrs({
