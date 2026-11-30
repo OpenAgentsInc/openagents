@@ -303,6 +303,9 @@ describe("MobileIdeBridge", () => {
     expect(String(sharedPayloads[0]?.["text"])).toContain("OpenAgents Android")
     expect(String(sharedPayloads[0]?.["title"])).toBe("OpenAgents Android Diagnostics")
 
+    const logoutRes = await bridge.invokeIde<Record<string, unknown>>("ideLogout")
+    expect(logoutRes["ok"]).toBe(true)
+
     bridge.dispose()
   })
 })

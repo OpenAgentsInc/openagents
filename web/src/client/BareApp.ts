@@ -739,6 +739,7 @@ export const BareMsg = UiSchema.TaggedEnum({
   SelectedCwd: { path: Schema.String },
   RequestedCheckForUpdate: {},
   RequestedApplyUpdate: {},
+  RequestedLogout: {},
   InsertedMentionText: { text: Schema.String }
 })
 export type BareMsg = typeof BareMsg.Type
@@ -3095,6 +3096,18 @@ export const BareApp = Html.component({
 
     RequestedApplyUpdate: ($) => $.run(ApplyBareUpdate.make()),
 
+    RequestedLogout: ($) => {
+      const sent = postNativeMessage({ method: "authLogout", id: `logout_${Date.now()}` })
+      if (!sent && typeof fetch === "function") {
+        void fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" })
+          .catch(() => undefined)
+          .finally(() => {
+            if (typeof window !== "undefined") window.location.reload()
+          })
+      }
+      return $.model
+    },
+
     InsertedMentionText: ($, { text }) => {
       const current = $.model.draft
       const sep = current.length > 0 && !current.endsWith(" ") && !current.endsWith("\n") ? " " : ""
@@ -3305,7 +3318,30 @@ export const BareApp = Html.component({
                               : null
                         )
                     )
-                })()
+                })(),
+                h.div
+                  .attrs({
+                    "data-slot": "sidebar-footer",
+                    "data-testid": "bare-sidebar-account"
+                  })
+                  .class("flex items-center justify-between gap-2 pt-2 border-t border-subtle")
+                  .children(
+                    h.span
+                      .class("min-w-0 flex-1 truncate text-xs text-tertiary")
+                      .attrs({ title: model.authEmail || model.authLabel || "Signed in" })
+                      .children(model.authEmail || model.authLabel || "Account"),
+                    Button(h, {
+                      size: "xs",
+                      variant: "ghost",
+                      color: "secondary",
+                      attrs: { "data-testid": "bare-logout-btn", title: "Log out" },
+                      onClick: BareMsg.RequestedLogout() as BareMsg,
+                      children: h.span.class("inline-flex items-center gap-1.5").children(
+                        Icon(h, { name: "log-out", size: 13 }),
+                        h.span.children("Log out")
+                      )
+                    })
+                  )
               )
           : null,
         h.div.class("oa-bare-main").children(

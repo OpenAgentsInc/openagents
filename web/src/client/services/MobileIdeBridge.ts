@@ -1404,6 +1404,13 @@ export const createMobileIdeBridge = (deps: MobileIdeBridgeDeps = {}): MobileIde
         return reply({ ok: true })
       }
 
+      case "ideLogout": {
+        triggerHaptic("medium")
+        postBareNative({ method: "authLogout", id: `logout_${Date.now()}` })
+        await rpc("account.logout", {}).catch(() => undefined)
+        return reply({ ok: true })
+      }
+
       case "ideNewWindow":
       case "ideOpenConfig":
       case "ideRevealPath":

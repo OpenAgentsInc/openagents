@@ -400,6 +400,7 @@ const DesktopIdeMsg = UiSchema.TaggedEnum({
   OpenedSettings: { section: Schema.optional(Schema.Literals(["general", "permissions", "mcp", "shortcuts", "about"])) },
   ClosedSettings: {},
   SelectedSettingsSection: { section: Schema.Literals(["general", "permissions", "mcp", "shortcuts", "about"]) },
+  RequestedLogout: {},
   // /btw Side Question
   OpenedBtw: {},
   ClosedBtw: {},
@@ -977,6 +978,30 @@ const CheckUpdatesCmd = Command.make("desktopIde/CheckUpdates", { args: {} }, ()
   })
 )
 
+const LogoutCmd = Command.make("desktopIde/Logout", { args: {} }, () =>
+  Effect.promise(async () => {
+    const res = await invokeIde<Record<string, unknown>>("ideLogout")
+    if (res?.["ok"] !== true) {
+      // Fallback: invoke native bare authLogout directly or sign out web session.
+      const win = typeof window !== "undefined" ? (window as unknown as Record<string, unknown>) : null
+      const post = win?.["__oaDesktopPostMessage"]
+      const wk = (
+        win?.["webkit"] as { messageHandlers?: { oaDesktop?: { postMessage: (m: unknown) => void } } } | undefined
+      )?.messageHandlers?.oaDesktop
+      const msg = { method: "authLogout", id: `logout_${Date.now()}` }
+      if (typeof post === "function") {
+        ;(post as (m: unknown) => void)(msg)
+      } else if (wk) {
+        wk.postMessage(msg)
+      } else if (typeof fetch === "function") {
+        await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => undefined)
+        if (typeof window !== "undefined") window.location.reload()
+      }
+    }
+    return DesktopIdeMsg.ClosedSettings()
+  })
+)
+
 const ideEventsSubscription = Subscription.make(
   "openagents/DesktopIdeEvents",
   Stream.callback<DesktopIdeMsg>((queue) =>
@@ -1260,7 +1285,7 @@ const buildPaletteActions = (model: DesktopIdeModel): ReadonlyArray<PaletteActio
       ? [{ id: "new-window", label: "New Window", subtitle: "Open an additional OpenAgents window", icon: "maximize-2" as IconName, payload: "", shortcut: "⌘⇧N" }]
       : []),
     { id: "btw", label: "Quick Side Question (/btw)", subtitle: "Ask Neon a side question without polluting this chat", icon: "message-square", payload: "", shortcut: isMobile ? undefined : "⌘⇧K" },
-    { id: "settings", label: "Open Settings", subtitle: "Model, permissions, MCP, shortcuts & diagnostics", icon: "settings", payload: "", shortcut: isMobile ? undefined : "⌘," },
+    { id: "settings", label: "Open Settings", subtitle: isMobile ? "Model, permissions, MCP & account" : "Model, permissions, MCP, shortcuts & diagnostics", icon: "settings", payload: "", shortcut: isMobile ? undefined : "⌘," },
     ...(!isCloud
       ? [
           { id: "pick-folder", label: "Open Folder…", subtitle: model.cwd || "Choose workspace directory", icon: "folder" as IconName, payload: "", shortcut: "⌘O" },
@@ -1284,7 +1309,8 @@ const buildPaletteActions = (model: DesktopIdeModel): ReadonlyArray<PaletteActio
       : []),
     { id: "toggle-panel", label: model.panelOpen ? "Hide Workspace Panel" : "Show Workspace Panel", subtitle: "Toggle workspace panel", icon: "panel-right", payload: "", shortcut: isMobile ? undefined : "⌘J" },
     { id: "export-diag", label: isMobile ? "Share Diagnostics…" : isCloud ? "Download Diagnostics…" : "Export Diagnostics…", subtitle: isMobile ? "Share sanitized JSON diagnostics bundle" : "Download sanitized JSON diagnostics bundle", icon: "download", payload: "" },
-    { id: "check-updates", label: model.platform === "android" ? "Check App Updates" : isMobile ? "Check TestFlight Updates" : isCloud ? "Reload Web App" : "Check for Updates", subtitle: `Version ${model.version}`, icon: "refresh", payload: "" }
+    { id: "check-updates", label: model.platform === "android" ? "Check App Updates" : isMobile ? "Check TestFlight Updates" : isCloud ? "Reload Web App" : "Check for Updates", subtitle: `Version ${model.version}`, icon: "refresh", payload: "" },
+    { id: "logout", label: "Log Out", subtitle: "Sign out of your OpenAgents account on this device", icon: "log-out", payload: "" }
   ]
 
   for (const m of model.models) {
@@ -1951,26 +1977,35 @@ export const DesktopIdeWorkbench = Html.component({
       }
       if (action === "export-diag") return base.run(ExportDiagnosticsCmd.make({}))
       if (action === "check-updates") return base.run(CheckUpdatesCmd.make({}))
+      if (action === "logout") return base.run(LogoutCmd.make({}))
       return base
     },
 
     // Settings Modal
-    OpenedSettings: ($, { section }) =>
-      $.evolve({
+    OpenedSettings: ($, { section }) => {
+      const mobile = $.model.platform === "ios" || $.model.platform === "android"
+      const candidate = section ?? $.model.settingsSection
+      const safeSection = mobile && candidate === "shortcuts" ? ("general" as const) : candidate
+      return $.evolve({
         settingsOpen: true,
-        settingsSection: section ?? $.model.settingsSection
+        settingsSection: safeSection
       })
         .run(LoadSavedPermissionsCmd.make({}))
-        .run(LoadMcpCmd.make({})),
+        .run(LoadMcpCmd.make({}))
+    },
 
     ClosedSettings: ($) => $.evolve({ settingsOpen: false }),
 
     SelectedSettingsSection: ($, { section }) => {
-      let tr = $.evolve({ settingsSection: section })
-      if (section === "permissions") tr = tr.run(LoadSavedPermissionsCmd.make({}))
-      if (section === "mcp") tr = tr.run(LoadMcpCmd.make({}))
+      const mobile = $.model.platform === "ios" || $.model.platform === "android"
+      const safeSection = mobile && section === "shortcuts" ? ("general" as const) : section
+      let tr = $.evolve({ settingsSection: safeSection })
+      if (safeSection === "permissions") tr = tr.run(LoadSavedPermissionsCmd.make({}))
+      if (safeSection === "mcp") tr = tr.run(LoadMcpCmd.make({}))
       return tr
     },
+
+    RequestedLogout: ($) => $.evolve({ settingsOpen: false }).run(LogoutCmd.make({})),
 
     // /btw Side Question
     OpenedBtw: ($) => $.evolve({ btwOpen: true, btwError: "" }),
@@ -3186,6 +3221,20 @@ export const DesktopIdeWorkbench = Html.component({
     })
 
     // ---------------- SETTINGS MODAL (⌘,) ----------------
+    const settingsNavItems: ReadonlyArray<{
+      readonly id: SettingsSection
+      readonly label: string
+      readonly icon: IconName
+    }> = [
+      { id: "general", label: "General", icon: "sliders" },
+      { id: "permissions", label: "Permissions", icon: "shield" },
+      { id: "mcp", label: "MCP", icon: "layers" },
+      ...(!isMobile ? [{ id: "shortcuts" as const, label: "Shortcuts", icon: "keyboard" as IconName }] : []),
+      { id: "about", label: "About", icon: "info" }
+    ]
+    const activeSettingsSection: SettingsSection =
+      isMobile && model.settingsSection === "shortcuts" ? "general" : model.settingsSection
+
     const settingsDialog = Dialog(h, {
       key: "desktop-ide-settings",
       open: model.settingsOpen,
@@ -3195,20 +3244,12 @@ export const DesktopIdeWorkbench = Html.component({
       testId: "desktop-ide-settings",
       children: h.div.class("oa-ide-settings-layout").children(
         h.div.class("oa-ide-settings-nav").children(
-          ...(
-            [
-              { id: "general", label: "General", icon: "sliders" },
-              { id: "permissions", label: "Permissions", icon: "shield" },
-              { id: "mcp", label: "MCP", icon: "layers" },
-              { id: "shortcuts", label: "Shortcuts", icon: "keyboard" },
-              { id: "about", label: "About", icon: "info" }
-            ] as const
-          ).map((item) =>
+          ...settingsNavItems.map((item) =>
             Button(h, {
               key: item.id,
               size: "sm",
-              variant: model.settingsSection === item.id ? "soft" : "ghost",
-              color: model.settingsSection === item.id ? "primary" : "secondary",
+              variant: activeSettingsSection === item.id ? "soft" : "ghost",
+              color: activeSettingsSection === item.id ? "primary" : "secondary",
               block: true,
               className: "oa-ide-row-btn",
               onClick: DesktopIdeMsg.SelectedSettingsSection({ section: item.id }),
@@ -3220,7 +3261,7 @@ export const DesktopIdeWorkbench = Html.component({
           )
         ),
         h.div.class("oa-ide-settings-body").children(
-          model.settingsSection === "general"
+          activeSettingsSection === "general"
             ? h.div.class("flex flex-col gap-4").children(
                 h.div.class("flex flex-col gap-1.5").children(
                   h.div.class("text-xs font-medium text-primary").children("Default Model"),
@@ -3288,9 +3329,26 @@ export const DesktopIdeWorkbench = Html.component({
                         children: "Open New Window"
                       })
                     : null
+                ),
+                h.div.class("flex flex-col gap-2 pt-3 border-t border-subtle").children(
+                  h.div.class("text-xs font-medium text-primary").children("Account"),
+                  h.div.class("flex items-center justify-between gap-2").children(
+                    h.span.class("text-xs text-secondary").children("Sign out of OpenAgents on this device"),
+                    Button(h, {
+                      size: "xs",
+                      variant: "soft",
+                      color: "danger",
+                      attrs: { "data-testid": "desktop-ide-logout-btn" },
+                      onClick: DesktopIdeMsg.RequestedLogout(),
+                      children: h.span.class("inline-flex items-center gap-1.5").children(
+                        Icon(h, { name: "log-out", size: 12 }),
+                        h.span.children("Log out")
+                      )
+                    })
+                  )
                 )
               )
-            : model.settingsSection === "permissions"
+            : activeSettingsSection === "permissions"
               ? h.div.class("flex flex-col gap-2").children(
                   isCloud
                     ? h.div.class("flex flex-col gap-2 pb-2 border-b border-subtle").children(
@@ -3336,7 +3394,7 @@ export const DesktopIdeWorkbench = Html.component({
                         )
                       )
                 )
-              : model.settingsSection === "mcp"
+              : activeSettingsSection === "mcp"
                 ? h.div.class("flex flex-col gap-3").children(
                     h.div.class("flex items-center justify-between gap-2").children(
                       h.span.class("text-xs text-secondary").children(
@@ -3389,7 +3447,7 @@ export const DesktopIdeWorkbench = Html.component({
                           })
                         )
                   )
-                : model.settingsSection === "shortcuts"
+                : !isMobile && activeSettingsSection === "shortcuts"
                   ? h.div.class("flex flex-col gap-1.5").children(
                       ...KEYBOARD_SHORTCUTS.map((sc) =>
                         h.div
@@ -3404,18 +3462,22 @@ export const DesktopIdeWorkbench = Html.component({
                   : h.div.class("flex flex-col gap-3 text-xs").children(
                       h.div.class("flex flex-col gap-1").children(
                         h.div.class("text-primary font-medium").children(
-                          isMobile
-                            ? `OpenAgents iOS v${model.version}${model.buildNumber ? ` (${model.buildNumber})` : ""}`
-                            : isCloud
-                              ? `OpenAgents Web v${model.version}`
-                              : `OpenAgents Desktop v${model.version}`
+                          model.platform === "android"
+                            ? `OpenAgents Android v${model.version}${model.buildNumber ? ` (${model.buildNumber})` : ""}`
+                            : isMobile
+                              ? `OpenAgents iOS v${model.version}${model.buildNumber ? ` (${model.buildNumber})` : ""}`
+                              : isCloud
+                                ? `OpenAgents Web v${model.version}`
+                                : `OpenAgents Desktop v${model.version}`
                         ),
                         h.div.class("text-tertiary font-mono").children(
-                          isMobile
-                            ? `Channel: ${model.channel} • Native WKWebView + Cloud Session API`
-                            : isCloud
-                              ? `Channel: ${model.channel} • Effect UI + OpenAgents Cloud Session API`
-                              : `Channel: ${model.channel} • Electron ${model.electronVersion} • Node ${model.nodeVersion}`
+                          model.platform === "android"
+                            ? `Channel: ${model.channel} • Native WebView + Cloud Session API`
+                            : isMobile
+                              ? `Channel: ${model.channel} • Native WKWebView + Cloud Session API`
+                              : isCloud
+                                ? `Channel: ${model.channel} • Effect UI + OpenAgents Cloud Session API`
+                                : `Channel: ${model.channel} • Desktop Runtime`
                         ),
                         h.div.class("text-tertiary font-mono").children(
                           isCloud
@@ -3429,7 +3491,7 @@ export const DesktopIdeWorkbench = Html.component({
                           variant: "soft",
                           color: "secondary",
                           onClick: DesktopIdeMsg.RequestedCheckUpdates(),
-                          children: isMobile ? "Check TestFlight Updates" : isCloud ? "Reload Web App" : "Check for Updates"
+                          children: model.platform === "android" ? "Check App Updates" : isMobile ? "Check TestFlight Updates" : isCloud ? "Reload Web App" : "Check for Updates"
                         }),
                         Button(h, {
                           size: "xs",
