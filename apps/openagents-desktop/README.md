@@ -1,6 +1,12 @@
 # OpenAgents Desktop
 
-OpenAgents Desktop is a Coax Native desktop app targeting macOS first (with shared Coax core and Linux/Windows hosts). In its first release, it is a single-model local coding assistant running **Inkling 2 Mini** on **Psionic Metal** (`psionic-inkling-serve`, 32,768-token context, zero cloud keys or logins required, Apple Silicon Mac with ≥32 GB unified memory).
+> **v1 Direction (Desktop Coding Agent First):** OpenAgents v1 rolls out piecemeal starting with **OpenAgents Desktop** focused on the **coding agent**, built on **`@effect/ui`** ([`web/`](../../web/README.md), embedded into `Contents/Resources/WebUI/` via `pnpm --dir web build:desktop` inside OS-native WebViews, zero Electron) paired with compiled **Coax** agent runtimes (`openagents/runtime/oa-worker.coax`, `openagents/core/`, `openagents/daemon/host.coax`, `openagents/workers/gitguard.coax`, `claudeworker.coax`, and local **Psionic Metal** Inkling).
+>
+> **Deprecated:** The previous Coax-drawn Desktop UI canvas (`components/app/` / `app.coax` UI path) and the standalone SwiftUI prototype [`apps/openagents-macos/`](../openagents-macos/README.md) are deprecated in favor of this unified `@effect/ui` + Coax Desktop coding-agent app.
+
+OpenAgents Desktop targets macOS first (with shared Coax core and Linux/Windows hosts). Below is the legacy Coax-drawn v1 notes archive preserved for reference while transitioning cleanly to the `@effect/ui` + Coax coding-agent shell:
+
+> *Legacy notes:* In its initial local-only prototype, it ran **Inkling 2 Mini** on **Psionic Metal** (`psionic-inkling-serve`, 32,768-token context, zero cloud keys or logins required, Apple Silicon Mac with ≥32 GB unified memory).
 
 Every part of the screen is the shared app set (`components/app/`): the composer, your message, the reply as Markdown with code blocks and Copy, the typing mark and notices. The page draws and edits its own text fields (`page/editor.coax` on `components/zeron/editor.coax`): the composer, settings' search and a dialog's fields, with the Mac's input method through the shared host.
 

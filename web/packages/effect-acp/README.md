@@ -1,5 +1,41 @@
 # `@openagents/effect-acp`
 
-Pure **Effect v4** implementation of the **Agent Client Protocol (ACP)** v1 & v2 — zero Zod dependency, deterministic JSON-Schema codegen (`Schema`), Stdio / Streamable HTTP / WebSocket transports, and full client capabilities (`elicitation/create`, Terminal Auth, MCP-over-ACP, policy-gated `fs/*` + `terminal/*`, and `prompt_suggestions_update`).
+Pure **Effect v4** implementation of the **Agent Client Protocol (ACP)** v1 & v2 — zero Zod dependency, deterministic Effect `Schema` codecs, typed error hierarchy, Scope-managed bidirectional JSON-RPC 2.0, and Stdio / Streamable HTTP / WebSocket / In-Memory transports.
 
 Licensed under Apache 2.0 as part of [`OpenAgentsInc/openagents`](https://github.com/OpenAgentsInc/openagents).
+
+## Quickstart
+
+```ts
+import * as Effect from "effect/Effect"
+import { makeAcpClient, makeAcpStdioTransport } from "@openagents/effect-acp"
+
+const program = Effect.scoped(
+  Effect.gen(function* () {
+    const transport = yield* makeAcpStdioTransport({
+      command: "gemini",
+      args: ["--experimental-acp"]
+    })
+    const client = yield* makeAcpClient(transport)
+    const init = yield* client.initialize({
+      protocolVersion: 1,
+      clientInfo: { name: "my-ade", version: "0.1.0" }
+    })
+    return init
+  })
+)
+```
+
+## Subpaths
+
+- `@openagents/effect-acp`: Full protocol core (`AcpSchemaV1`, `AcpSchemaV2`, method constants, `compat`, typed errors, `makeAcpRpcConnection`, `makeAcpClient`, and all transports).
+- `@openagents/effect-acp/transports`: Standalone Stdio, Streamable HTTP, WebSocket, and In-Memory transports.
+
+## Build & Verify (Standalone TCK)
+
+```sh
+pnpm --dir web/packages/effect-acp check       # strict tsc --noEmit
+pnpm --dir web/packages/effect-acp build       # ESM bundle (dist/*.js) + .d.ts declarations
+pnpm --dir web/packages/effect-acp test        # builds dist/ and runs standalone ACP TCK suite
+pnpm --dir web/packages/effect-acp pack:check  # verifies npm tarball layout (dry-run)
+```

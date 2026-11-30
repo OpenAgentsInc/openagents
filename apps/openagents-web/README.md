@@ -1,6 +1,10 @@
-# openagents.com on Coax Web
+# openagents.com on Coax Web (Legacy / Quarantined)
 
-The website runs on **Coax Web** (formerly Coax Native Web / Coaxial), Coax's
+> **Status (Consolidation Epic `#72`):** `apps/openagents-web/` is quarantined to legacy Coax Web / WebGPU pages still actively used by **Everglade**, **Metaverse**, static Coax books, and `coax/web/api/`.
+> - **Canonical OpenAgents ADE frontend (Web + Desktop + iOS):** [`web/`](../../web/README.md) (TypeScript / Effect v4 / `@effect/ui`, Apache 2.0). Do not add new OpenAgents chat, control-plane, or settings UI here.
+> - **Private hosted marketing site:** moved from `apps/openagents-site/` into private `OpenAgentsInc/openagents.com/site/`.
+
+The legacy pages below run on **Coax Web** (formerly Coax Native Web / Coaxial), Coax's
 full-stack web framework alongside [Coax Native](../../coax/native.md). Worlds
 use WebGPU and text surfaces can use the shared DOM backend. The web framework
 is specified in [coax/web.md](../../coax/web.md) and

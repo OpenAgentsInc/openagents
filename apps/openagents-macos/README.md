@@ -1,4 +1,8 @@
-# OpenAgents macOS
+# OpenAgents macOS (Deprecated — Superseded by `apps/openagents-desktop/`)
+
+> **DEPRECATED:** OpenAgents v1 rolls out piecemeal starting with **OpenAgents Desktop** ([`apps/openagents-desktop/`](../openagents-desktop/README.md), `/Applications/OpenAgents.app`) focused on the coding agent on **`@effect/ui` (`web/`) + Coax (`oa-worker` / `openagents/daemon/host.coax`)**.
+>
+> This standalone SwiftUI prototype (`/Applications/OpenAgentsMac.app` by default — never clobbering `/Applications/OpenAgents.app`) is deprecated; do not add new features here. Any reusable Tailscale host transport (`port 47109`, `tailscale whois`, `apps/shared/antigravity/`) moves into `apps/openagents-desktop/` + `openagents/daemon/host.coax` when needed.
 
 Clean-sheet native SwiftUI macOS client and Tailscale Host companion for **Antigravity over Tailscale** (GitHub [#13993](https://github.com/OpenAgentsInc/openagents/issues/13993)).
 
