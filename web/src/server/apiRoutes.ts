@@ -107,6 +107,10 @@ import {
   type MergeQueuePrItem
 } from "./AutonomousOrchestrator.ts"
 import { buildPublicCreditStatus, CreditLedgerService } from "./CreditLedgerService.ts"
+import {
+  computeCloudTurnCostMicros,
+  isManagedProviderAccountId
+} from "../shared/credits.ts"
 import { DesktopHostError, DesktopHostHub } from "./DesktopHostHub.ts"
 import { EnvironmentStore, EnvironmentStoreError } from "./EnvironmentStore.ts"
 import { GitHubConnectionError, GitHubConnectionStore } from "./GitHubConnectionStore.ts"
@@ -508,6 +512,7 @@ const SandboxEventsIngestRequest = Schema.Struct({
   operation: Schema.String,
   model: Schema.optional(Schema.String),
   workspace: Schema.optional(Schema.String),
+  providerAccountId: Schema.optional(Schema.String),
   title: Schema.optional(Schema.String),
   events: Schema.Array(CloudSyncEventInput)
 })
@@ -2191,6 +2196,65 @@ const CoreApiRoutes = HttpRouter.addAll(
               title: payload.title,
               events: [...payload.events]
             })
+            // In Convex mode, snapshots:applySyncInternal already deducts managed cloud turn credits
+            // atomically inside the same ACID mutation. In memory mode (tests / non-Convex deployments),
+            // mirror that deduction here on non-replayed terminal callbacks.
+            if (
+              !reply.replayed &&
+              creditLedger.mode === "memory" &&
+              isManagedProviderAccountId(payload.providerAccountId)
+            ) {
+              const terminalEv = payload.events.find(
+                (ev) =>
+                  (ev.kind === "completed" && ev.failed !== true) ||
+                  ev.kind === "cancelled"
+              )
+              if (terminalEv) {
+                const convHistory = yield* store
+                  .listEvents(accountId, conversation, 0, 500)
+                  .pipe(Effect.orElseSucceed(() => []))
+                const turnRows = convHistory.filter((row) => row.turn === turn)
+                const usageEvents: Array<{
+                  readonly input: number
+                  readonly output: number
+                  readonly cacheRead?: number | undefined
+                  readonly reasoning?: number | undefined
+                }> = []
+                let streamedTextChars = 0
+                let completionText = ""
+                let userPromptChars = 0
+                for (const row of turnRows.length > 0 ? turnRows : payload.events) {
+                  if (row.usage) {
+                    usageEvents.push(row.usage)
+                  }
+                  const rowText = row.text ?? ""
+                  if (row.kind === "user_message" && rowText.length > userPromptChars) {
+                    userPromptChars = rowText.length
+                  } else if (row.kind === "text_delta" || row.kind === "thinking_delta") {
+                    streamedTextChars += rowText.length
+                  } else if (row.kind === "completed" && rowText.length > completionText.length) {
+                    completionText = rowText
+                  }
+                }
+                const costMicros = computeCloudTurnCostMicros({
+                  model: payload.model || "google/gemini-4-neon",
+                  usageEvents,
+                  completionText,
+                  streamedTextChars,
+                  userPromptChars,
+                  isCancelled: terminalEv.kind === "cancelled"
+                })
+                if (costMicros > 0) {
+                  yield* creditLedger
+                    .deduct({
+                      accountId,
+                      amountMicros: costMicros,
+                      reason: `sandbox_turn:${turn}`
+                    })
+                    .pipe(Effect.ignore)
+                }
+              }
+            }
             if (providerAccountServiceOpt._tag === "Some") {
               for (const ev of payload.events) {
                 if (ev.kind !== "failed") continue
@@ -2768,10 +2832,7 @@ const CoreApiRoutes = HttpRouter.addAll(
               }
             }
             const payload = yield* decodeJsonBody(StartTurnRequest, req)
-            const usesByoProvider =
-              typeof payload.providerAccountId === "string" &&
-              payload.providerAccountId.trim().length > 0 &&
-              payload.providerAccountId.trim() !== "managed_credits"
+            const usesByoProvider = !isManagedProviderAccountId(payload.providerAccountId)
             if (
               creditLedger.enforceBalance &&
               principal.authMethod !== "dev_local" &&

@@ -14,6 +14,16 @@ export const STARTER_GITHUB_MIN_AGE_DAYS = 30
 export const STARTER_GITHUB_MIN_AGE_MS = STARTER_GITHUB_MIN_AGE_DAYS * 24 * 60 * 60 * 1000
 export const STARTER_GRANT_TYPE = "github_starter_50" as const
 
+export const MANAGED_CREDITS_PROVIDER_IDS: ReadonlySet<string> = new Set([
+  "",
+  "managed_openagents_default",
+  "managed_credits"
+])
+
+export const isManagedProviderAccountId = (
+  providerAccountId: string | null | undefined
+): boolean => MANAGED_CREDITS_PROVIDER_IDS.has((providerAccountId ?? "").trim())
+
 export const evaluateGitHubAccountAge = (
   createdAtMs: number | null | undefined,
   nowMs: number = Date.now()
@@ -276,4 +286,67 @@ export const computeInferenceCostMicros = (input: {
     1_000_000
 
   return Math.max(1, Math.ceil(rawMicros))
+}
+
+export interface CloudTurnUsageSample {
+  readonly input: number
+  readonly output: number
+  readonly cacheRead?: number | undefined
+  readonly reasoning?: number | undefined
+}
+
+export const computeCloudTurnCostMicros = (input: {
+  readonly model?: string | undefined
+  readonly usageEvents?: ReadonlyArray<CloudTurnUsageSample> | undefined
+  readonly completionText?: string | undefined
+  readonly streamedTextChars?: number | undefined
+  readonly userPromptChars?: number | undefined
+  readonly isCancelled?: boolean | undefined
+}): number => {
+  let sumInput = 0
+  let sumOutput = 0
+  let sumCacheRead = 0
+  let sumReasoning = 0
+
+  for (const u of input.usageEvents ?? []) {
+    if (Number.isFinite(u.input) && u.input > 0) sumInput += Math.trunc(u.input)
+    if (Number.isFinite(u.output) && u.output > 0) sumOutput += Math.trunc(u.output)
+    if (typeof u.cacheRead === "number" && Number.isFinite(u.cacheRead) && u.cacheRead > 0) {
+      sumCacheRead += Math.trunc(u.cacheRead)
+    }
+    if (typeof u.reasoning === "number" && Number.isFinite(u.reasoning) && u.reasoning > 0) {
+      sumReasoning += Math.trunc(u.reasoning)
+    }
+  }
+
+  const reportedOutput = sumOutput + sumReasoning
+  const trimmedCompletion = (input.completionText ?? "").trim()
+  const completionChars = Math.max(
+    trimmedCompletion.length,
+    Math.max(0, Math.trunc(input.streamedTextChars ?? 0))
+  )
+  const estimatedOutputFromText =
+    completionChars > 0 ? Math.max(1, Math.ceil(completionChars / 4)) : 0
+
+  if (input.isCancelled && sumInput === 0 && reportedOutput === 0 && completionChars === 0) {
+    return 0
+  }
+
+  const effectiveOutput = Math.max(reportedOutput, estimatedOutputFromText)
+  if (sumInput === 0 && effectiveOutput === 0) {
+    return 0
+  }
+
+  const promptTokensEst = Math.ceil(
+    Math.max(0, Math.trunc(input.userPromptChars ?? 0)) / 4
+  )
+  const effectiveInput =
+    sumInput > 0 ? sumInput : Math.max(128, promptTokensEst + effectiveOutput * 2)
+
+  return computeInferenceCostMicros({
+    model: input.model,
+    inputTokens: effectiveInput,
+    outputTokens: effectiveOutput,
+    cachedInputTokens: sumInput > 0 ? sumCacheRead : 0
+  })
 }

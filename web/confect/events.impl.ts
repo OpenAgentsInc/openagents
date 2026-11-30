@@ -15,6 +15,7 @@ import {
   findAccessibleConversationDoc,
   findAccessibleTurnDoc,
 } from "./shared/conversationAccess";
+import { deductManagedCloudTurnCreditsInTx } from "./shared/credits";
 import { scheduleNotificationTransition } from "./shared/notificationTrigger";
 import {
   EVENTS_DEFAULT_PAGE_LIMIT,
@@ -170,6 +171,21 @@ const appendEvent = FunctionImpl.make(
       const resolvedApprovalStatus = approvalStatus ?? "";
       const resolvedStopReason = stopReason ?? "";
 
+      const shouldDeductManagedTurn =
+        (kind === "completed" && failed !== true) || kind === "cancelled";
+      const priorTurnEventsForBilling =
+        shouldDeductManagedTurn &&
+        (resolvedCompute === "sandbox" || resolvedCompute === "cloud") &&
+        turnId.trim().length > 0
+          ? yield* reader
+              .table("turnEvents")
+              .index("by_turn_seq", (q) =>
+                q.eq("accountId", ownerAccountId).eq("turnId", turnId),
+              )
+              .collect()
+              .pipe(Effect.orDie)
+          : [];
+
       const eventDocId = yield* writer
         .table("turnEvents")
         .insert({
@@ -238,6 +254,45 @@ const appendEvent = FunctionImpl.make(
         )
         .first()
         .pipe(Effect.orDie);
+
+      const turnAlreadyTerminal =
+        Option.isSome(turn) &&
+        (turn.value.state === TURN_STATE_COMPLETED ||
+          turn.value.state === TURN_STATE_CANCELLED);
+
+      if (shouldDeductManagedTurn) {
+        const effectiveProviderAccountId =
+          (Option.isSome(turn) ? turn.value.request.providerAccountId : undefined) ??
+          conv.providerAccountId;
+        const effectiveModel =
+          (model && model.trim().length > 0 ? model.trim() : undefined) ??
+          (Option.isSome(turn) && turn.value.model.trim().length > 0
+            ? turn.value.model.trim()
+            : undefined) ??
+          conv.threadModel ??
+          "google/gemini-4-neon";
+        const userPromptChars = Option.isSome(turn)
+          ? turn.value.request.task.length
+          : 0;
+        yield* deductManagedCloudTurnCreditsInTx({
+          accountId: ownerAccountId,
+          compute: resolvedCompute,
+          providerAccountId: effectiveProviderAccountId,
+          model: effectiveModel,
+          turnAlreadyTerminal,
+          priorTurnEvents: priorTurnEventsForBilling,
+          currentEvents: [
+            {
+              kind,
+              text: inlineText,
+              failed: failed ?? false,
+              usage: usage ?? null,
+            },
+          ],
+          userPromptChars,
+          nowMs: now,
+        });
+      }
 
       if (Option.isSome(turn)) {
         if (kind === "approval") {

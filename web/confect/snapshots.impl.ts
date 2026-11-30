@@ -13,6 +13,7 @@ import {
   findAccessibleTurnDoc,
   resolveEffectiveTeamId,
 } from "./shared/conversationAccess";
+import { deductManagedCloudTurnCreditsInTx } from "./shared/credits";
 import { scheduleNotificationTransition } from "./shared/notificationTrigger";
 import {
   DESKTOP_CONTROL_LOGS_MAX_BYTES,
@@ -1131,6 +1132,23 @@ const applySyncInternal = FunctionImpl.make(
       const insertedEvents = [];
 
       const ownerAccountId = conv.accountId;
+      const batchHasBillableTerminal = items.some(
+        (ev) =>
+          (ev.kind === "completed" && ev.failed !== true) ||
+          ev.kind === "cancelled",
+      );
+      const priorTurnEventsForBilling =
+        batchHasBillableTerminal &&
+        (compute === "sandbox" || compute === "cloud") &&
+        turnId.length > 0
+          ? yield* reader
+              .table("turnEvents")
+              .index("by_turn_seq", (q) =>
+                q.eq("accountId", ownerAccountId).eq("turnId", turnId),
+              )
+              .collect()
+              .pipe(Effect.orDie)
+          : [];
 
       for (const ev of items) {
         lastEventSeq += 1;
@@ -1189,6 +1207,11 @@ const applySyncInternal = FunctionImpl.make(
         insertedEvents.push(doc);
       }
 
+      let turnAlreadyTerminalForBilling = false;
+      let turnProviderAccountIdForBilling: string | undefined;
+      let turnModelForBilling: string | undefined;
+      let turnUserPromptCharsForBilling = 0;
+
       if (turnId.length > 0) {
         const existingTurn = yield* reader
           .table("turns")
@@ -1200,6 +1223,15 @@ const applySyncInternal = FunctionImpl.make(
 
         if (Option.isSome(existingTurn)) {
           const curState = existingTurn.value.state;
+          turnAlreadyTerminalForBilling =
+            curState === TURN_STATE_COMPLETED ||
+            curState === TURN_STATE_CANCELLED;
+          turnProviderAccountIdForBilling =
+            existingTurn.value.request.providerAccountId;
+          if (existingTurn.value.model.trim().length > 0) {
+            turnModelForBilling = existingTurn.value.model.trim();
+          }
+          turnUserPromptCharsForBilling = existingTurn.value.request.task.length;
           const alreadyTerminal =
             curState === TURN_STATE_COMPLETED ||
             curState === TURN_STATE_FAILED ||
@@ -1231,6 +1263,25 @@ const applySyncInternal = FunctionImpl.make(
             })
             .pipe(Effect.orDie);
         }
+      }
+
+      if (batchHasBillableTerminal) {
+        yield* deductManagedCloudTurnCreditsInTx({
+          accountId: ownerAccountId,
+          compute,
+          providerAccountId:
+            turnProviderAccountIdForBilling ?? conv.providerAccountId,
+          model:
+            (model.trim().length > 0 ? model.trim() : undefined) ??
+            turnModelForBilling ??
+            conv.threadModel ??
+            "google/gemini-4-neon",
+          turnAlreadyTerminal: turnAlreadyTerminalForBilling,
+          priorTurnEvents: priorTurnEventsForBilling,
+          currentEvents: items,
+          userPromptChars: turnUserPromptCharsForBilling,
+          nowMs: now,
+        });
       }
 
       const endedTurn =

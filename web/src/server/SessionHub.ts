@@ -86,7 +86,8 @@ import {
 } from "../shared/provider-accounts.ts"
 import type { EffortLevel } from "../shared/teams-projects.ts"
 import {
-  computeInferenceCostMicros
+  computeInferenceCostMicros,
+  isManagedProviderAccountId
 } from "../shared/credits.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
 import {
@@ -2539,18 +2540,26 @@ export class SessionHub extends Context.Service<SessionHub, {
                       )
                     }
                   }
-                  if (
+                  const shouldDeductInHub =
                     ev.kind === "ended" &&
                     creditLedgerOpt._tag === "Some" &&
                     managed.accountId.trim().length > 0 &&
-                    managed.activeProviderAccountId.trim().length === 0
-                  ) {
+                    isManagedProviderAccountId(managed.activeProviderAccountId) &&
+                    managed.worker?.bridgePersists !== true &&
+                    (creditLedgerOpt.value.mode !== "convex" ||
+                      managed.worker?.persistEvents === false)
+                  if (shouldDeductInHub) {
                     const outTok = Math.max(0, next.stats?.outputTokens ?? 0)
                     const estInputTok = Math.max(
                       128,
                       Math.round((managed.snapshot.messages.length * 320) + outTok * 2)
                     )
-                    if (outTok > 0 || (ev.ending === "completed" && ev.text.trim().length > 0)) {
+                    const isCleanEnd =
+                      ev.ending !== "failed" &&
+                      ev.ending !== "bad_replies" &&
+                      ev.ending !== "no_capacity" &&
+                      ev.ending !== "usage_limit"
+                    if (outTok > 0 || (isCleanEnd && ev.text.trim().length > 0)) {
                       const costMicros = computeInferenceCostMicros({
                         model: managed.snapshot.model || "google/gemini-4-neon",
                         inputTokens: estInputTok,
@@ -3189,6 +3198,29 @@ export class SessionHub extends Context.Service<SessionHub, {
               req.local === true ||
               effectiveExecutionTarget === "desktop" ||
               Boolean(effectiveDesktopHostId && effectiveDesktopHostId.length > 0)
+            if (
+              creditLedgerOpt._tag === "Some" &&
+              creditLedgerOpt.value.enforceBalance &&
+              isManagedProviderAccountId(requestedProviderAccountId) &&
+              accountId.trim().length > 0 &&
+              accountId !== "dev-local" &&
+              accountId !== "local"
+            ) {
+              const summary = yield* creditLedgerOpt.value.getAccountSummary(accountId)
+              if (summary.balanceUsdMicros <= 0) {
+                const expired = Boolean(summary.starterGrant?.expired)
+                return yield* Effect.fail(
+                  new SessionHubError(
+                    summary.starterClaimed
+                      ? expired
+                        ? "Your $50 starter credits have expired."
+                        : "Your OpenAgents credit balance is $0.00."
+                      : "Claim your $50 of credits (connect GitHub) to start using OpenAgents.",
+                    402
+                  )
+                )
+              }
+            }
             const providerExecution = yield* resolveProviderExecutionForTurn({
               accountId,
               providerAccountId: requestedProviderAccountId,

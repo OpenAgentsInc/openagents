@@ -7,6 +7,10 @@ import { DatabaseReader, DatabaseWriter } from "./_generated/services";
 import accountsSpec, { InvalidSessionRevocationError } from "./accounts.spec";
 import RequireAccount from "./middleware/RequireAccount.impl";
 import { CurrentAccount } from "./middleware/RequireAccount.spec";
+import {
+  deductAccountCreditsInTx,
+  syncAccountBalanceFromGrantsInTx,
+} from "./shared/credits";
 
 const me = FunctionImpl.make(schema, accountsSpec, "me", () =>
   Effect.gen(function* () {
@@ -323,62 +327,7 @@ const readAccountCreditStatus = (accountId: string, nowMs: number) =>
     );
   });
 
-const syncAccountBalanceFromGrants = (accountId: string, nowMs: number) =>
-  Effect.gen(function* () {
-    const reader = yield* DatabaseReader;
-    const writer = yield* DatabaseWriter;
-    const grants = yield* reader
-      .table("creditGrants")
-      .index("by_accountId", (q) => q.eq("accountId", accountId))
-      .collect()
-      .pipe(Effect.orDie);
-
-    let activePromo = 0;
-    let nearestExpiryMs: number | null = null;
-    for (const grant of grants) {
-      if (nowMs >= grant.expiresAtMs) continue;
-      const rem = Math.max(0, Math.trunc(grant.remainingMicros));
-      if (rem > 0) {
-        activePromo += rem;
-        if (nearestExpiryMs === null || grant.expiresAtMs < nearestExpiryMs) {
-          nearestExpiryMs = grant.expiresAtMs;
-        }
-      }
-    }
-    if (nearestExpiryMs === null && grants.length > 0) {
-      nearestExpiryMs = grants[0]!.expiresAtMs;
-    }
-
-    const existing = yield* reader
-      .table("accountBalances")
-      .index("by_accountId", (q) => q.eq("accountId", accountId))
-      .first()
-      .pipe(Effect.orDie);
-
-    if (Option.isSome(existing)) {
-      yield* writer
-        .table("accountBalances")
-        .patch(existing.value._id, {
-          promoMicros: activePromo,
-          promoNearestExpiryMs: nearestExpiryMs,
-          updatedMs: Math.max(nowMs, existing.value.updatedMs + 1),
-        })
-        .pipe(Effect.orDie);
-    } else {
-      yield* writer
-        .table("accountBalances")
-        .insert({
-          accountId,
-          paidMsat: 0,
-          promoMicros: activePromo,
-          promoNearestExpiryMs: nearestExpiryMs,
-          updatedMs: nowMs,
-        })
-        .pipe(Effect.orDie);
-    }
-
-    return { activePromo, nearestExpiryMs };
-  });
+const syncAccountBalanceFromGrants = syncAccountBalanceFromGrantsInTx;
 
 const getBalance = FunctionImpl.make(schema, accountsSpec, "getBalance", () =>
   Effect.gen(function* () {
@@ -562,90 +511,7 @@ const deductCreditsInternal = FunctionImpl.make(
   accountsSpec,
   "deductCreditsInternal",
   ({ accountId, amountMicros, nowMs }) =>
-    Effect.gen(function* () {
-      const reader = yield* DatabaseReader;
-      const writer = yield* DatabaseWriter;
-      const now = nowMs ?? Date.now();
-      const requested = Math.max(0, Math.trunc(Number.isFinite(amountMicros) ? amountMicros : 0));
-
-      const grants = yield* reader
-        .table("creditGrants")
-        .index("by_accountId", (q) => q.eq("accountId", accountId))
-        .collect()
-        .pipe(Effect.orDie);
-
-      // Spend soonest-expiring active grants first.
-      const activeGrants = grants
-        .filter((g) => now < g.expiresAtMs && g.remainingMicros > 0)
-        .sort((a, b) => a.expiresAtMs - b.expiresAtMs);
-
-      let toDeduct = requested;
-      let deducted = 0;
-
-      for (const grant of activeGrants) {
-        if (toDeduct <= 0) break;
-        const available = Math.max(0, Math.trunc(grant.remainingMicros));
-        const take = Math.min(available, toDeduct);
-        if (take > 0) {
-          yield* writer
-            .table("creditGrants")
-            .patch(grant._id, {
-              remainingMicros: available - take,
-              updatedMs: now,
-            })
-            .pipe(Effect.orDie);
-          toDeduct -= take;
-          deducted += take;
-        }
-      }
-
-      if (grants.length > 0) {
-        const synced = yield* syncAccountBalanceFromGrants(accountId, now);
-        return {
-          ok: true,
-          deductedMicros: deducted,
-          balanceUsdMicros: synced.activePromo,
-          nearestExpiryMs: synced.nearestExpiryMs,
-        };
-      }
-
-      // Legacy fallback: deduct directly from accountBalances if no grant rows exist.
-      const existing = yield* reader
-        .table("accountBalances")
-        .index("by_accountId", (q) => q.eq("accountId", accountId))
-        .first()
-        .pipe(Effect.orDie);
-
-      if (Option.isNone(existing)) {
-        return {
-          ok: true,
-          deductedMicros: 0,
-          balanceUsdMicros: 0,
-          nearestExpiryMs: null,
-        };
-      }
-
-      const expiry = existing.value.promoNearestExpiryMs;
-      const expired = expiry !== null && now >= expiry;
-      const currentPromo = expired ? 0 : Math.max(0, Math.trunc(existing.value.promoMicros));
-      const take = Math.min(currentPromo, requested);
-      const nextPromo = Math.max(0, currentPromo - take);
-
-      yield* writer
-        .table("accountBalances")
-        .patch(existing.value._id, {
-          promoMicros: nextPromo,
-          updatedMs: Math.max(now, existing.value.updatedMs + 1),
-        })
-        .pipe(Effect.orDie);
-
-      return {
-        ok: true,
-        deductedMicros: take,
-        balanceUsdMicros: nextPromo,
-        nearestExpiryMs: expiry,
-      };
-    }),
+    deductAccountCreditsInTx(accountId, amountMicros, nowMs ?? Date.now()),
 );
 
 const getReferralStats = FunctionImpl.make(

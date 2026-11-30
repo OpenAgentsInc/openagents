@@ -1,15 +1,22 @@
+import { TestConfect as TestConfect_ } from "@confect/test"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
+import convexSchema from "../../confect/_generated/convexSchema"
+import refs from "../../confect/_generated/refs"
+import confectSchema from "../../confect/_generated/schema"
 import {
+  computeCloudTurnCostMicros,
   computeInferenceCostMicros,
   evaluateGitHubAccountAge,
   formatCreditExpiryRemaining,
   formatUsdCredits,
+  isManagedProviderAccountId,
   STARTER_CREDIT_EXPIRY_MS,
   STARTER_CREDIT_MICROS,
   STARTER_GITHUB_MIN_AGE_MS
 } from "../shared/credits.ts"
+import { MANAGED_PROVIDER_ACCOUNT_ID } from "../shared/provider-accounts.ts"
 import { Auth, signNativeAccessToken } from "../server/Auth.ts"
 import { ApiRoutes } from "../server/apiRoutes.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
@@ -271,6 +278,25 @@ describe("$50 GitHub starter credits (30-day age gate, 1x per GitHub account, 3-
       const blockedBody = (await blockedInf.json()) as Record<string, unknown>
       expect(blockedBody["code"]).toBe("credits_claim_required")
 
+      // 1b. Before claiming, POST /api/sessions/:id/turn with MANAGED_PROVIDER_ACCOUNT_ID also returns 402
+      const blockedTurn = await handler(
+        new Request("https://openagents.test/api/sessions/sess-credits-1/turn", {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${tokenUser1}`,
+            "content-type": "application/json"
+          },
+          body: JSON.stringify({
+            task: "say hi",
+            model: "google/gemini-4-neon",
+            providerAccountId: MANAGED_PROVIDER_ACCOUNT_ID
+          })
+        })
+      )
+      expect(blockedTurn.status).toBe(402)
+      const blockedTurnBody = (await blockedTurn.json()) as Record<string, unknown>
+      expect(blockedTurnBody["code"]).toBe("credits_claim_required")
+
       // 2. Claiming without GitHub connected returns 400 github_required
       const noGhRes = await handler(
         new Request("https://openagents.test/api/credits/claim", {
@@ -397,8 +423,374 @@ describe("$50 GitHub starter credits (30-day age gate, 1x per GitHub account, 3-
       const ghConnectBody = (await ghConnectRes.json()) as { ok: boolean; authorizeUrl: string }
       expect(ghConnectBody.ok).toBe(true)
       expect(ghConnectBody.authorizeUrl).toContain("https://github.com/login/oauth/authorize")
+
+      // 8. POST /api/internal/sandbox/events deducts exact USD micros on completed turn (once, idempotent on replay)
+      const prevBridgeToken = process.env["OA_SANDBOX_BRIDGE_TOKEN"]
+      process.env["OA_SANDBOX_BRIDGE_TOKEN"] = "sandbox-credits-test-token"
+      try {
+        const sandboxEventsPayload = {
+          accountId: "wos_u1",
+          conversation: "sess-sandbox-1",
+          turn: "turn-sandbox-1",
+          operation: "op-sandbox-complete-1",
+          model: "google/gemini-4-neon",
+          providerAccountId: MANAGED_PROVIDER_ACCOUNT_ID,
+          events: [
+            {
+              kind: "usage",
+              usage: {
+                input: 100_000,
+                output: 10_000,
+                cacheRead: 0,
+                cacheWrite: 0,
+                reasoning: 0
+              }
+            },
+            {
+              kind: "completed",
+              text: "Done implementing the feature.",
+              stopReason: "finished"
+            }
+          ]
+        }
+        const ingestRes = await handler(
+          new Request("https://openagents.test/api/internal/sandbox/events", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-oa-sandbox-token": "sandbox-credits-test-token"
+            },
+            body: JSON.stringify(sandboxEventsPayload)
+          })
+        )
+        expect(ingestRes.status).toBe(200)
+
+        // 100k * $2.50/M = 250_000 + 10k * $10/M = 100_000 => 350_000 micros deducted ($49.00 -> $48.65)
+        const afterSandboxRes = await handler(
+          new Request("https://openagents.test/api/credits/status", {
+            method: "GET",
+            headers: { authorization: `Bearer ${tokenUser1}` }
+          })
+        )
+        const afterSandbox = (await afterSandboxRes.json()) as { balanceUsdMicros: number }
+        expect(afterSandbox.balanceUsdMicros).toBe(48_650_000)
+
+        // Replaying exact same operation must NOT double-deduct
+        const replayRes = await handler(
+          new Request("https://openagents.test/api/internal/sandbox/events", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-oa-sandbox-token": "sandbox-credits-test-token"
+            },
+            body: JSON.stringify(sandboxEventsPayload)
+          })
+        )
+        expect(replayRes.status).toBe(200)
+        const afterReplayRes = await handler(
+          new Request("https://openagents.test/api/credits/status", {
+            method: "GET",
+            headers: { authorization: `Bearer ${tokenUser1}` }
+          })
+        )
+        const afterReplay = (await afterReplayRes.json()) as { balanceUsdMicros: number }
+        expect(afterReplay.balanceUsdMicros).toBe(48_650_000)
+
+        // BYO provider sandbox turn must deduct $0
+        const byoRes = await handler(
+          new Request("https://openagents.test/api/internal/sandbox/events", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-oa-sandbox-token": "sandbox-credits-test-token"
+            },
+            body: JSON.stringify({
+              ...sandboxEventsPayload,
+              turn: "turn-sandbox-byo-1",
+              operation: "op-sandbox-byo-1",
+              providerAccountId: "pa_claude_byo"
+            })
+          })
+        )
+        expect(byoRes.status).toBe(200)
+        const afterByoRes = await handler(
+          new Request("https://openagents.test/api/credits/status", {
+            method: "GET",
+            headers: { authorization: `Bearer ${tokenUser1}` }
+          })
+        )
+        const afterByo = (await afterByoRes.json()) as { balanceUsdMicros: number }
+        expect(afterByo.balanceUsdMicros).toBe(48_650_000)
+      } finally {
+        if (prevBridgeToken === undefined) delete process.env["OA_SANDBOX_BRIDGE_TOKEN"]
+        else process.env["OA_SANDBOX_BRIDGE_TOKEN"] = prevBridgeToken
+      }
     } finally {
       await dispose()
     }
   })
+})
+
+const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
+
+const convexModules: Record<string, () => Promise<unknown>> = {
+  ...import.meta.glob([
+    "../../convex/**/*.ts",
+    "../../convex/**/*.js",
+    "!../../convex/**/*.*.*"
+  ]),
+  "../../convex/_generated/api.js": async () => ({})
+}
+
+const makeConfectTestLayer = () =>
+  TestConfect_.layer(confectSchema, convexSchema, convexModules)
+
+describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & snapshots:applySyncInternal)", () => {
+  it("recognizes managed provider IDs and computes turn costs accurately", () => {
+    expect(isManagedProviderAccountId(undefined)).toBe(true)
+    expect(isManagedProviderAccountId("")).toBe(true)
+    expect(isManagedProviderAccountId(MANAGED_PROVIDER_ACCOUNT_ID)).toBe(true)
+    expect(isManagedProviderAccountId("managed_credits")).toBe(true)
+    expect(isManagedProviderAccountId("pa_claude_personal")).toBe(false)
+
+    // Output-only stats (input: 0) conservatively estimates input context
+    const outOnlyCost = computeCloudTurnCostMicros({
+      model: "google/gemini-4-neon",
+      usageEvents: [{ input: 0, output: 10_000 }],
+      userPromptChars: 400
+    })
+    // estInput = max(128, 100 + 20_000) = 20_100 => 20_100 * 2.5 + 10_000 * 10 = 50_250 + 100_000 = 150_250 micros
+    expect(outOnlyCost).toBe(150_250)
+  })
+
+  it.effect(
+    "deducts credits atomically in Convex on events:appendEvent and snapshots:applySyncInternal without double-charging",
+    () =>
+      Effect.gen(function*() {
+        const testConfect = yield* TestConfect
+        const now = 1_800_000_000_000
+        const aliceIdentity = {
+          subject: "wos_convex_alice",
+          issuer: "https://openagents.com",
+          email: "alice@openagents.test",
+          sid: "sid_alice_credits",
+          trust: "L2"
+        }
+
+        // 1. Claim $50 starter credits in Convex
+        const claimed = yield* testConfect.mutation(
+          refs.internal.accounts.claimGitHubStarterCreditsInternal,
+          {
+            accountId: aliceIdentity.subject,
+            githubUserId: "55512345",
+            githubLogin: "alice-dev",
+            githubCreatedAtMs: now - 120 * 86_400_000,
+            nowMs: now
+          }
+        )
+        expect(claimed.ok).toBe(true)
+        expect(claimed.status.balanceUsdMicros).toBe(50_000_000)
+
+        // 2. Create a managed cloud conversation and run direct oa-sandbox-bridge events:appendEvent flow
+        const asAlice = testConfect.withIdentity(aliceIdentity)
+        yield* asAlice.mutation(refs.public.conversations.ensure, {
+          externalId: "conv_sandbox_managed",
+          title: "Managed Cloud Chat",
+          sourceDevice: "web",
+          workspace: "/workspace"
+        })
+
+        // Append usage event (200k input + 50k output on gemini-4-neon = $1.00 = 1_000_000 micros)
+        yield* asAlice.mutation(refs.public.events.appendEvent, {
+          conversationId: "conv_sandbox_managed",
+          turnId: "turn_direct_1",
+          kind: "usage",
+          compute: "sandbox",
+          model: "google/gemini-4-neon",
+          usage: {
+            input: 200_000,
+            output: 50_000,
+            cacheRead: 0,
+            cacheWrite: 0,
+            reasoning: 0
+          },
+          createdMs: now + 1000
+        })
+
+        // Balance not deducted yet until terminal event
+        const beforeEnd = yield* testConfect.query(refs.internal.accounts.getCreditStatusInternal, {
+          accountId: aliceIdentity.subject,
+          nowMs: now + 1500
+        })
+        expect(beforeEnd.balanceUsdMicros).toBe(50_000_000)
+
+        // Append completed event -> atomically deducts $1.00 (1_000_000 micros)
+        yield* asAlice.mutation(refs.public.events.appendEvent, {
+          conversationId: "conv_sandbox_managed",
+          turnId: "turn_direct_1",
+          kind: "completed",
+          text: "Finished the cloud sandbox task.",
+          compute: "sandbox",
+          model: "google/gemini-4-neon",
+          stopReason: "finished",
+          createdMs: now + 2000
+        })
+
+        const afterDirect = yield* testConfect.query(
+          refs.internal.accounts.getCreditStatusInternal,
+          {
+            accountId: aliceIdentity.subject,
+            nowMs: now + 2500
+          }
+        )
+        expect(afterDirect.balanceUsdMicros).toBe(49_000_000)
+
+        // Duplicate completed event for the SAME turnId must NOT double-deduct
+        yield* asAlice.mutation(refs.public.events.appendEvent, {
+          conversationId: "conv_sandbox_managed",
+          turnId: "turn_direct_1",
+          kind: "completed",
+          text: "Finished the cloud sandbox task.",
+          compute: "sandbox",
+          model: "google/gemini-4-neon",
+          stopReason: "finished",
+          createdMs: now + 2600
+        })
+        const afterDupDirect = yield* testConfect.query(
+          refs.internal.accounts.getCreditStatusInternal,
+          { accountId: aliceIdentity.subject, nowMs: now + 2700 }
+        )
+        expect(afterDupDirect.balanceUsdMicros).toBe(49_000_000)
+
+        // 3. Local compute turn via events:appendEvent must NOT deduct in Convex (Desktop meters via /api/v1/inference)
+        yield* asAlice.mutation(refs.public.events.appendEvent, {
+          conversationId: "conv_sandbox_managed",
+          turnId: "turn_local_1",
+          kind: "usage",
+          compute: "local",
+          model: "google/gemini-4-neon",
+          usage: { input: 200_000, output: 50_000, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+          createdMs: now + 3000
+        })
+        yield* asAlice.mutation(refs.public.events.appendEvent, {
+          conversationId: "conv_sandbox_managed",
+          turnId: "turn_local_1",
+          kind: "completed",
+          text: "Local turn completed.",
+          compute: "local",
+          model: "google/gemini-4-neon",
+          createdMs: now + 3100
+        })
+        const afterLocal = yield* testConfect.query(
+          refs.internal.accounts.getCreditStatusInternal,
+          {
+            accountId: aliceIdentity.subject,
+            nowMs: now + 3200
+          }
+        )
+        expect(afterLocal.balanceUsdMicros).toBe(49_000_000)
+
+        // 4. BYO provider conversation must NOT deduct managed credits
+        yield* asAlice.mutation(refs.public.conversations.ensure, {
+          externalId: "conv_byo_claude",
+          title: "BYO Claude Chat",
+          sourceDevice: "web",
+          workspace: "/workspace",
+          providerAccountId: "pa_anthropic_personal"
+        })
+        yield* asAlice.mutation(refs.public.events.appendEvent, {
+          conversationId: "conv_byo_claude",
+          turnId: "turn_byo_1",
+          kind: "usage",
+          compute: "sandbox",
+          model: "claude-opus-5-5",
+          usage: { input: 200_000, output: 50_000, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+          createdMs: now + 4000
+        })
+        yield* asAlice.mutation(refs.public.events.appendEvent, {
+          conversationId: "conv_byo_claude",
+          turnId: "turn_byo_1",
+          kind: "completed",
+          text: "BYO response.",
+          compute: "sandbox",
+          model: "claude-opus-5-5",
+          createdMs: now + 4100
+        })
+        const afterByo = yield* testConfect.query(refs.internal.accounts.getCreditStatusInternal, {
+          accountId: aliceIdentity.subject,
+          nowMs: now + 4200
+        })
+        expect(afterByo.balanceUsdMicros).toBe(49_000_000)
+
+        // 5. Fallback snapshots:applySyncInternal path deducts once and is idempotent on replay
+        const syncRes = yield* testConfect.mutation(refs.internal.snapshots.applySyncInternal, {
+          accountId: aliceIdentity.subject,
+          operation: "op_sync_credits_1",
+          conversation: "conv_sandbox_managed",
+          turn: "turn_sync_2",
+          compute: "sandbox",
+          costMsat: 0,
+          model: "google/gemini-4-neon",
+          events: [
+            {
+              kind: "usage",
+              usage: {
+                input: 100_000,
+                output: 10_000,
+                cacheRead: 0,
+                cacheWrite: 0,
+                reasoning: 0
+              }
+            },
+            {
+              kind: "completed",
+              text: "Synced turn finished.",
+              stopReason: "finished"
+            }
+          ]
+        })
+        expect(syncRes.ok).toBe(true)
+        // 100k * $2.50/M + 10k * $10/M = 350_000 micros ($49.00 -> $48.65)
+        const afterSync = yield* testConfect.query(refs.internal.accounts.getCreditStatusInternal, {
+          accountId: aliceIdentity.subject,
+          nowMs: now + 5000
+        })
+        expect(afterSync.balanceUsdMicros).toBe(48_650_000)
+
+        // Replaying exact same operation does NOT double-deduct
+        const replaySync = yield* testConfect.mutation(refs.internal.snapshots.applySyncInternal, {
+          accountId: aliceIdentity.subject,
+          operation: "op_sync_credits_1",
+          conversation: "conv_sandbox_managed",
+          turn: "turn_sync_2",
+          compute: "sandbox",
+          costMsat: 0,
+          model: "google/gemini-4-neon",
+          events: [
+            {
+              kind: "usage",
+              usage: {
+                input: 100_000,
+                output: 10_000,
+                cacheRead: 0,
+                cacheWrite: 0,
+                reasoning: 0
+              }
+            },
+            {
+              kind: "completed",
+              text: "Synced turn finished.",
+              stopReason: "finished"
+            }
+          ]
+        })
+        expect(replaySync.ok).toBe(true)
+        expect(replaySync.reply?.replayed).toBe(true)
+        const afterReplaySync = yield* testConfect.query(
+          refs.internal.accounts.getCreditStatusInternal,
+          { accountId: aliceIdentity.subject, nowMs: now + 5100 }
+        )
+        expect(afterReplaySync.balanceUsdMicros).toBe(48_650_000)
+      }).pipe(Effect.provide(makeConfectTestLayer()))
+  )
 })

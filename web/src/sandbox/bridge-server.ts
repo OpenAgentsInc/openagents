@@ -392,11 +392,11 @@ const parseWorkerLineForPersistence = (rawLine: string, nowMs = Date.now()): Par
         event: {
           kind: "usage",
           usage: {
-            input: 0,
-            output: asNumber(obj["output_tokens"]),
-            cacheRead: 0,
-            cacheWrite: 0,
-            reasoning: 0,
+            input: asNumber(obj["input_tokens"] ?? obj["inputTokens"]),
+            output: asNumber(obj["output_tokens"] ?? obj["outputTokens"]),
+            cacheRead: asNumber(obj["cache_read_tokens"] ?? obj["cacheReadTokens"]),
+            cacheWrite: asNumber(obj["cache_write_tokens"] ?? obj["cacheWriteTokens"]),
+            reasoning: asNumber(obj["reasoning_tokens"] ?? obj["reasoningTokens"]),
             ttftMs: asNumber(obj["ttft_ms"]),
             decodeMs: asNumber(obj["decode_ms"])
           },
@@ -2684,6 +2684,7 @@ const flushPersistQueue = async (live: LiveSandboxWorker): Promise<void> => {
     operation,
     model: head.model,
     workspace: head.workspace,
+    ...(live.providerAccountId ? { providerAccountId: live.providerAccountId } : {}),
     ...(title !== undefined ? { title } : {}),
     events
   }
