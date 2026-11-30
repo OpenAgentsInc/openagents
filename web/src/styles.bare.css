@@ -1,0 +1,87 @@
+@import "tailwindcss";
+@import "./styles/base.css";
+@import "./styles/variables-primitive.css";
+@import "./styles/variables-semantic.css";
+@import "./styles/variables-components.css";
+@import "./styles/tailwind-utilities.css";
+@import "./styles/globals.css";
+@import "./styles/components.css";
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
+.oa-bare-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.oa-bare-form {
+  width: 100%;
+  max-width: 640px;
+}
+
+.oa-bare-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 10px 10px 14px;
+  border-radius: 16px;
+  background-color: var(--color-surface-elevated);
+  border: 1px solid var(--color-border);
+  box-shadow: var(--shadow);
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.oa-bare-bar:focus-within {
+  border-color: var(--color-border-strong);
+}
+
+.oa-bare-bar .oa-textarea-container {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+
+.oa-bare-bar .oa-textarea-container[data-variant="outline"],
+.oa-bare-bar .oa-textarea-container[data-variant="outline"]:hover,
+.oa-bare-bar .oa-textarea-container[data-variant="outline"]:focus-within {
+  box-shadow: none;
+}
+
+.oa-bare-bar .oa-textarea {
+  padding: 6px 2px;
+  min-height: 24px;
+  line-height: 24px;
+  font-size: 15px;
+  color: var(--color-text);
+  background: transparent;
+  outline: none;
+}
+
+.oa-bare-submit {
+  flex: 0 0 auto;
+}

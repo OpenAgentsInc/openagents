@@ -1,0 +1,88 @@
+// Bare v1 Desktop coding-agent Coax core (`apps/desktop/core.coax`).
+// Pure, I/O-free, zero heap allocation; exported over C ABI to the thin macOS host.
+//
+// Checks: coax/bin/coax test apps/desktop/core.coax
+// Mutate: coax/bin/coax mutate apps/desktop/core.coax --root-only
+#authority;
+
+oa_bare_is_ws :: (b: u8) -> bool #effects() {
+  return b == 32 || b == 9 || b == 10 || b == 13;
+}
+
+// Trims leading/trailing ASCII whitespace and writes a NUL-terminated UTF-8
+// prompt into `out_trimmed`. Returns 0 when empty/whitespace-only or capacity
+// is too small to store at least 1 byte plus NUL; otherwise returns byte count.
+oa_bare_accept_prompt :: (input: string, out_trimmed: [] u8) -> int #export_c #effects(reads, writes, traps) {
+  if out_trimmed.count <= 0 { return 0; }
+  start := 0;
+  while start < input.count && oa_bare_is_ws(input[start]) {
+    start += 1;
+  }
+  end := input.count;
+  while end > start && oa_bare_is_ws(input[end - 1]) {
+    end -= 1;
+  }
+  span := end - start;
+  cap := out_trimmed.count - 1;
+  n := 0;
+  while n < span && n < cap {
+    out_trimmed[n] = input[start + n];
+    n += 1;
+  }
+  out_trimmed[n] = 0;
+  return n;
+}
+
+#test "bare_rejects_empty_and_whitespace" {
+  buf: [32] u8;
+  buf[0] = 65;
+  #assert oa_bare_accept_prompt("", buf[..]) == 0;
+  #assert buf[0] == 0;
+  buf[0] = 66;
+  #assert oa_bare_accept_prompt(" \t\r\n ", buf[..]) == 0;
+  #assert buf[0] == 0;
+  #assert !oa_bare_is_ws(65);
+  #assert oa_bare_is_ws(32);
+  #assert oa_bare_is_ws(9);
+  #assert oa_bare_is_ws(10);
+  #assert oa_bare_is_ws(13);
+}
+
+#test "bare_trims_and_copies_prompt" {
+  buf: [32] u8;
+  for i: 0..<32 { buf[i] = 90; }
+  n := oa_bare_accept_prompt("  \thello world\r\n ", buf[..]);
+  #assert n == 11;
+  #assert cast(string) buf[0..<n] == "hello world";
+  #assert buf[n] == 0;
+
+  two: [2] u8;
+  two[0] = 90;
+  two[1] = 90;
+  k := oa_bare_accept_prompt("a", two[..]);
+  #assert k == 1;
+  #assert cast(string) two[0..<k] == "a";
+  #assert two[1] == 0;
+}
+
+#test "bare_clamps_to_output_capacity" {
+  small: [6] u8;
+  for i: 0..<6 { small[i] = 88; }
+  n := oa_bare_accept_prompt("abcdefghi", small[..]);
+  #assert n == 5;
+  #assert cast(string) small[0..<n] == "abcde";
+  #assert small[5] == 0;
+
+  exact: [4] u8;
+  for i: 0..<4 { exact[i] = 88; }
+  m := oa_bare_accept_prompt("abc", exact[..]);
+  #assert m == 3;
+  #assert cast(string) exact[0..<m] == "abc";
+  #assert exact[3] == 0;
+
+  tiny: [1] u8;
+  tiny[0] = 88;
+  #assert oa_bare_accept_prompt("x", tiny[..]) == 0;
+  #assert tiny[0] == 0;
+  #assert oa_bare_accept_prompt("x", tiny[0..<0]) == 0;
+}
