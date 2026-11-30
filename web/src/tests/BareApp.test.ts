@@ -29,6 +29,10 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
       yield* Effect.gen(function* () {
         const play = yield* HtmlPlay.make(BareApp, {})
         yield* play.expect(Locator.testId("bare-input")).toExist()
+        yield* play.expect(Locator.testId("bare-input")).toHaveAttribute(
+          "placeholder",
+          "Message OpenAgents"
+        )
         yield* play.expect(Locator.testId("bare-submit")).toHaveAttribute("aria-disabled", "true")
 
         // Type prompt and submit

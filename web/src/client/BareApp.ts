@@ -18,6 +18,25 @@ interface NativeDesktopWindow {
   } | undefined
   __oaBareAck?: ((id: string, accepted: boolean) => void) | undefined
   __oaBareEvent?: ((raw: unknown) => void) | undefined
+  __oaBareFocus?: (() => void) | undefined
+}
+
+export const focusBareInput = (force = true): void => {
+  if (typeof document === "undefined") return
+  const focusNow = () => {
+    if (!force && typeof window !== "undefined") {
+      const sel = window.getSelection()
+      if (sel && sel.toString().length > 0) return
+    }
+    const el = document.querySelector<HTMLTextAreaElement>('[data-testid="bare-input"]')
+    if (el && document.activeElement !== el) {
+      el.focus({ preventScroll: true })
+    }
+  }
+  focusNow()
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(focusNow)
+  }
 }
 
 const pendingAcks = new Map<string, (accepted: boolean) => void>()
@@ -108,6 +127,11 @@ const ensureNativeDispatchers = (): void => {
   if (win.__oaBareEvent === undefined) {
     win.__oaBareEvent = (raw: unknown) => {
       dispatchBareWorkerEvent(raw)
+    }
+  }
+  if (win.__oaBareFocus === undefined) {
+    win.__oaBareFocus = () => {
+      focusBareInput(false)
     }
   }
 }
@@ -419,7 +443,10 @@ export const BareApp = Html.component({
           streaming: true
         }
       ]
-      queueMicrotask(scrollThreadToBottom)
+      queueMicrotask(() => {
+        scrollThreadToBottom()
+        focusBareInput()
+      })
       return $.evolve({
         draft: "",
         submitting: true,
@@ -429,6 +456,7 @@ export const BareApp = Html.component({
       }).run(SubmitBarePrompt.make({ text: trimmed }))
     },
     SubmitAck: ($, msg) => {
+      queueMicrotask(focusBareInput)
       if (msg.accepted) {
         return $.evolve({ submitting: false })
       }
@@ -468,6 +496,7 @@ export const BareApp = Html.component({
       .children(
         hasMessages
           ? h.div
+              .key("bare-thread")
               .class("oa-bare-thread")
               .attrs({ "data-testid": "bare-thread" })
               .children(
@@ -601,7 +630,7 @@ export const BareApp = Html.component({
                 )
               )
           : null,
-        h.div.class("oa-bare-composer-wrap").children(
+        h.div.key("bare-composer").class("oa-bare-composer-wrap").children(
           h.form
             .class("oa-bare-form")
             .on("submit", () => (isBusy ? BareMsg.Interrupt() : BareMsg.Submit()), {
@@ -611,6 +640,7 @@ export const BareApp = Html.component({
               h.div.class("oa-bare-bar").children(
                 Textarea(h, {
                   value: model.draft,
+                  placeholder: "Message OpenAgents",
                   rows: 1,
                   maxRows: 6,
                   autoResize: true,

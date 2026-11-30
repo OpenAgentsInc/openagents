@@ -2,6 +2,7 @@ import { BrowserHost } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
 import {
   BareApp,
+  focusBareInput,
   InterruptBareTurn,
   startNativeWindowDrag,
   SubmitBarePrompt
@@ -12,6 +13,11 @@ const installBackgroundWindowDrag = () => {
   document.addEventListener("mousedown", (event) => {
     if (event.button !== 0) return
     const target = event.target
+    if (target instanceof Element && target.closest(".oa-bare-submit")) {
+      // Keep focus in the textarea when clicking the submit/stop button.
+      event.preventDefault()
+      return
+    }
     if (
       target instanceof Element &&
       (target.closest(".oa-bare-bar") || target.closest(".oa-bare-thread-inner"))
@@ -37,22 +43,19 @@ const installEnterSubmitGuard = () => {
   )
 }
 
-const focusInput = () => {
-  if (typeof document === "undefined") return
-  const el = document.querySelector<HTMLTextAreaElement>('[data-testid="bare-input"]')
-  el?.focus()
-}
-
 const BareServices = Layer.mergeAll(SubmitBarePrompt.layer, InterruptBareTurn.layer)
 
 const Main = Layer.effectDiscard(
   Effect.gen(function* () {
     installBackgroundWindowDrag()
     installEnterSubmitGuard()
+    if (typeof window !== "undefined") {
+      window.addEventListener("focus", () => focusBareInput(false))
+    }
     const rootEl = document.getElementById("app")
     if (!rootEl) return
     yield* BrowserHost.mountEffect(BareApp, {}, rootEl)
-    focusInput()
+    focusBareInput()
   })
 ).pipe(Layer.provide(BareServices))
 

@@ -330,7 +330,7 @@ private final class NeonWorkerSession {
     }
 }
 
-private final class BareWindowController: NSObject, NSWindowDelegate, WKScriptMessageHandler {
+private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     let window: NSWindow
     let webView: WKWebView
     private let schemeHandler: BareSchemeHandler
@@ -383,19 +383,36 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKScriptMe
         }
 
         win.delegate = self
+        wv.navigationDelegate = self
         ucc.add(self, name: "oaDesktop")
         win.contentView?.addSubview(wv)
+        win.initialFirstResponder = wv
 
         if let url = URL(string: "openagents://app/index.html") {
             wv.load(URLRequest(url: url))
         }
         win.makeKeyAndOrderFront(nil)
+        win.makeFirstResponder(wv)
         worker.warmStart()
     }
 
     func show() {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        focusWebInput()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        focusWebInput()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        focusWebInput()
+    }
+
+    private func focusWebInput() {
+        window.makeFirstResponder(webView)
+        webView.evaluateJavaScript("window.__oaBareFocus && window.__oaBareFocus();", completionHandler: nil)
     }
 
     func shutdown() {

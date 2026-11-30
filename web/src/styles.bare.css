@@ -20,23 +20,25 @@ body,
   font-family: var(--font-sans);
 }
 
+*::selection,
+textarea::selection,
+input::selection {
+  background-color: color-mix(in srgb, var(--color-background-primary-solid) 24%, transparent);
+  color: var(--color-text);
+}
+
 .oa-bare-shell {
   width: 100%;
   height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 24px;
+  justify-content: flex-end;
+  padding: 0;
   background-color: var(--color-surface);
   color: var(--color-text);
   -webkit-user-select: none;
   user-select: none;
-}
-
-.oa-bare-shell[data-has-messages="true"] {
-  justify-content: flex-end;
-  padding: 0;
 }
 
 .oa-bare-thread {
@@ -255,19 +257,11 @@ body,
   width: 100%;
   display: flex;
   justify-content: center;
-  padding: 0;
-}
-
-.oa-bare-shell[data-has-messages="true"] .oa-bare-composer-wrap {
-  padding: 12px 24px 20px;
+  padding: 12px 24px 24px;
 }
 
 .oa-bare-form {
   width: 100%;
-  max-width: 640px;
-}
-
-.oa-bare-shell[data-has-messages="true"] .oa-bare-form {
   max-width: 720px;
 }
 
@@ -312,8 +306,13 @@ body,
   line-height: 24px;
   font-size: 15px;
   color: var(--color-text);
+  caret-color: var(--color-text);
   background: transparent;
   outline: none;
+}
+
+.oa-bare-bar .oa-textarea::placeholder {
+  color: var(--color-text-tertiary);
 }
 
 .oa-bare-submit {
