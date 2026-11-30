@@ -24,7 +24,7 @@ import {
   STARTER_MAX_CLAIMS
 } from "../shared/credits.ts"
 import { OLDER_CHATS_PAGE_SIZE, partitionRecentChats } from "../shared/workspace-flags.ts"
-import { ActivityGroup } from "../ui/ai/ActivityGroup.ts"
+import { ActivityGroup, formatElapsedSeconds } from "../ui/ai/ActivityGroup.ts"
 import {
   attachmentPreviewUrl,
   ImageAttachmentActionButton,
@@ -387,6 +387,252 @@ export type BareAuthState = typeof BareAuthState.Type
 export const BareOAuthProvider = Schema.Literals(["GoogleOAuth", "AppleOAuth"])
 export type BareOAuthProvider = typeof BareOAuthProvider.Type
 
+export const BareSubagentStatus = Schema.Literals(["running", "completed", "failed", "stopped"])
+export type BareSubagentStatus = typeof BareSubagentStatus.Type
+
+export const BareSubagentState = Schema.Struct({
+  id: Schema.String,
+  parentSessionId: Schema.String,
+  agent: Schema.String,
+  title: Schema.String,
+  description: Schema.String,
+  prompt: Schema.String,
+  directory: Schema.String,
+  status: BareSubagentStatus,
+  startedAtMs: Schema.Number,
+  endedAtMs: Schema.NullOr(Schema.Number),
+  toolCount: Schema.Number,
+  currentAction: Schema.String,
+  waitingPermission: Schema.Boolean,
+  reply: Schema.String,
+  errorText: Schema.String,
+  activity: Schema.Array(ActivityItem)
+})
+export type BareSubagentState = typeof BareSubagentState.Type
+
+export const BareSubagentSnapshot = Schema.Struct({
+  id: Schema.String,
+  parentSessionId: Schema.String,
+  agent: Schema.String,
+  title: Schema.String,
+  description: Schema.String,
+  prompt: Schema.String,
+  directory: Schema.String,
+  status: BareSubagentStatus,
+  startedAtMs: Schema.Number,
+  endedAtMs: Schema.NullOr(Schema.Number),
+  toolCount: Schema.Number,
+  currentAction: Schema.String,
+  waitingPermission: Schema.Boolean,
+  reply: Schema.String,
+  errorText: Schema.String
+})
+export type BareSubagentSnapshot = typeof BareSubagentSnapshot.Type
+
+export const BareSubagentActivityDelta = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("thought"), text: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("ask"),
+    id: Schema.String,
+    command: Schema.String,
+    filePath: Schema.String
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("command"),
+    id: Schema.String,
+    command: Schema.String,
+    exit: Schema.Number,
+    timedOut: Schema.Boolean,
+    output: Schema.String
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("view"),
+    id: Schema.String,
+    path: Schema.String,
+    found: Schema.Boolean
+  }),
+  Schema.Struct({ kind: Schema.Literal("reply"), text: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("moved"), directory: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("status"),
+    status: BareSubagentStatus,
+    errorText: Schema.optional(Schema.String)
+  })
+])
+export type BareSubagentActivityDelta = typeof BareSubagentActivityDelta.Type
+
+const parseBareSubagentStatus = (raw: unknown): BareSubagentStatus => {
+  if (raw === "completed" || raw === "failed" || raw === "stopped") return raw
+  if (raw === "error") return "failed"
+  if (raw === "cancelled" || raw === "interrupted") return "stopped"
+  return "running"
+}
+
+const parseBareActivityItem = (raw: unknown, fallbackId: string): ActivityItem | null => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  const kind = r["kind"]
+  if (
+    kind !== "thought" &&
+    kind !== "said" &&
+    kind !== "command" &&
+    kind !== "view" &&
+    kind !== "subagent"
+  ) {
+    return null
+  }
+  const id = asString(r["id"], fallbackId) || fallbackId
+  return {
+    id,
+    kind,
+    ...(typeof r["text"] === "string" ? { text: r["text"] } : {}),
+    ...(typeof r["command"] === "string" ? { command: r["command"] } : {}),
+    ...(typeof r["path"] === "string" ? { path: r["path"] } : {}),
+    ...(typeof r["found"] === "boolean" ? { found: r["found"] } : {}),
+    ...(typeof r["exit"] === "number" || r["exit"] === null ? { exit: r["exit"] as number | null } : {}),
+    ...(typeof r["timedOut"] === "boolean" ? { timedOut: r["timedOut"] } : {}),
+    ...(typeof r["output"] === "string" ? { output: r["output"] } : {}),
+    ...(typeof r["running"] === "boolean" ? { running: r["running"] } : {}),
+    ...(typeof r["interrupted"] === "boolean" ? { interrupted: r["interrupted"] } : {}),
+    ...(typeof r["startedAtMs"] === "number" ? { startedAtMs: r["startedAtMs"] } : {}),
+    ...(typeof r["durationMs"] === "number" ? { durationMs: r["durationMs"] } : {}),
+    ...(typeof r["subagentId"] === "string" ? { subagentId: r["subagentId"] } : {}),
+    ...(typeof r["agent"] === "string" ? { agent: r["agent"] } : {}),
+    ...(typeof r["description"] === "string" ? { description: r["description"] } : {}),
+    ...(typeof r["directory"] === "string" ? { directory: r["directory"] } : {}),
+    ...(typeof r["status"] === "string" ? { status: r["status"] } : {}),
+    ...(typeof r["toolCount"] === "number" ? { toolCount: r["toolCount"] } : {}),
+    ...(typeof r["currentAction"] === "string" ? { currentAction: r["currentAction"] } : {}),
+    ...(typeof r["waitingPermission"] === "boolean"
+      ? { waitingPermission: r["waitingPermission"] }
+      : {})
+  }
+}
+
+const parseBareSubagentSnapshot = (raw: unknown): BareSubagentSnapshot | null => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  const id = asString(r["id"]).trim()
+  if (id.length === 0) return null
+  const endedRaw = r["endedAtMs"]
+  const endedAtMs =
+    typeof endedRaw === "number" && Number.isFinite(endedRaw) && endedRaw > 0 ? endedRaw : null
+  const title = asString(r["title"]).trim()
+  const description = asString(r["description"]).trim() || title || "Subagent"
+  return {
+    id,
+    parentSessionId: asString(r["parentSessionId"]).trim(),
+    agent: asString(r["agent"], "general").trim() || "general",
+    title: title || description,
+    description,
+    prompt: asString(r["prompt"]),
+    directory: asString(r["directory"]),
+    status: parseBareSubagentStatus(r["status"]),
+    startedAtMs: asNumber(r["startedAtMs"], 0),
+    endedAtMs,
+    toolCount: Math.max(0, Math.trunc(asNumber(r["toolCount"], 0))),
+    currentAction: asString(r["currentAction"]),
+    waitingPermission: asBool(r["waitingPermission"]),
+    reply: asString(r["reply"]),
+    errorText: asString(r["errorText"])
+  }
+}
+
+const parseBareSubagentDetail = (raw: unknown): BareSubagentState | null => {
+  const snap = parseBareSubagentSnapshot(raw)
+  if (!snap) return null
+  const r = raw as Record<string, unknown>
+  const rawActivity = Array.isArray(r["activity"]) ? r["activity"] : []
+  const activity: Array<ActivityItem> = []
+  for (let i = 0; i < rawActivity.length; i += 1) {
+    const parsed = parseBareActivityItem(rawActivity[i], `${snap.id}-act-${i + 1}`)
+    if (parsed) activity.push(parsed)
+  }
+  return { ...snap, activity }
+}
+
+const BareAutonomousWakeup = Schema.Struct({
+  id: Schema.String,
+  text: Schema.String,
+  activity: Schema.Array(ActivityItem),
+  errorText: Schema.String,
+  ending: Schema.String,
+  createdMs: Schema.Number,
+  durationMs: Schema.NullOr(Schema.Number)
+})
+type BareAutonomousWakeup = typeof BareAutonomousWakeup.Type
+
+const parseBareAutonomousWakeup = (raw: unknown): BareAutonomousWakeup | null => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  const id = asString(r["id"]).trim()
+  if (id.length === 0) return null
+  const rawActivity = Array.isArray(r["activity"]) ? r["activity"] : []
+  const activity: Array<ActivityItem> = []
+  for (let i = 0; i < rawActivity.length; i += 1) {
+    const parsed = parseBareActivityItem(rawActivity[i], `wakeup-${id}-act-${i + 1}`)
+    if (parsed) activity.push(parsed)
+  }
+  const durRaw = r["durationMs"]
+  const durationMs =
+    typeof durRaw === "number" && Number.isFinite(durRaw) && durRaw >= 0 ? durRaw : null
+  return {
+    id,
+    text: asString(r["text"]),
+    activity,
+    errorText: asString(r["errorText"]),
+    ending: asString(r["ending"], "finished"),
+    createdMs: asNumber(r["createdMs"], 0),
+    durationMs
+  }
+}
+
+const parseBareSubagentDelta = (raw: unknown): BareSubagentActivityDelta | null => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  switch (r["kind"]) {
+    case "thought":
+      return { kind: "thought", text: asString(r["text"]) }
+    case "ask":
+      return {
+        kind: "ask",
+        id: asString(r["id"]),
+        command: asString(r["command"]),
+        filePath: asString(r["filePath"])
+      }
+    case "command":
+      return {
+        kind: "command",
+        id: asString(r["id"]),
+        command: asString(r["command"]),
+        exit: asNumber(r["exit"]),
+        timedOut: asBool(r["timed_out"] ?? r["timedOut"]),
+        output: asString(r["output"])
+      }
+    case "view":
+      return {
+        kind: "view",
+        id: asString(r["id"]),
+        path: asString(r["path"]),
+        found: asBool(r["found"])
+      }
+    case "reply":
+      return { kind: "reply", text: asString(r["text"]) }
+    case "moved":
+      return { kind: "moved", directory: asString(r["directory"]) }
+    case "status": {
+      const err = asString(r["errorText"])
+      return {
+        kind: "status",
+        status: parseBareSubagentStatus(r["status"]),
+        ...(err.length > 0 ? { errorText: err } : {})
+      }
+    }
+    default:
+      return null
+  }
+}
+
 export const BareWorkerEvent = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("auth"),
@@ -394,6 +640,12 @@ export const BareWorkerEvent = Schema.Union([
     accountId: Schema.String,
     email: Schema.String,
     label: Schema.String
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("turn_started"),
+    sessionId: Schema.String,
+    autonomous: Schema.Boolean,
+    conversationId: Schema.optional(Schema.String)
   }),
   Schema.Struct({
     kind: Schema.Literal("thought"),
@@ -432,6 +684,40 @@ export const BareWorkerEvent = Schema.Union([
     conversationId: Schema.optional(Schema.String)
   }),
   Schema.Struct({
+    kind: Schema.Literal("subagent_spawned"),
+    ticket: Schema.Number,
+    id: Schema.String,
+    parentSessionId: Schema.String,
+    agent: Schema.String,
+    description: Schema.String,
+    prompt: Schema.String,
+    directory: Schema.String,
+    status: BareSubagentStatus,
+    output: Schema.String,
+    conversationId: Schema.optional(Schema.String)
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("subagent_update"),
+    subagent: BareSubagentSnapshot
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("subagent_activity"),
+    subagentId: Schema.String,
+    delta: BareSubagentActivityDelta
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("subagents_sync"),
+    parentSessionId: Schema.String,
+    subagents: Schema.Array(BareSubagentState)
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("session_wakeups_sync"),
+    conversationId: Schema.String,
+    sessionId: Schema.String,
+    wakeups: Schema.Array(BareAutonomousWakeup),
+    notify: Schema.Boolean
+  }),
+  Schema.Struct({
     kind: Schema.Literal("cwd"),
     cwd: Schema.String,
     recentCwds: Schema.Array(Schema.String)
@@ -465,6 +751,13 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
         label: asString(obj["label"])
       }
     }
+    case "turn_started":
+      return {
+        kind: "turn_started",
+        sessionId: asString(obj["sessionId"]),
+        autonomous: asBool(obj["autonomous"]),
+        ...convField
+      }
     case "thought":
       return { kind: "thought", text: asString(obj["text"]), ...convField }
     case "ask":
@@ -494,6 +787,59 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
         text: asString(obj["text"]),
         ...convField
       }
+    case "subagent_spawned":
+      return {
+        kind: "subagent_spawned",
+        ticket: asNumber(obj["ticket"]),
+        id: asString(obj["id"]),
+        parentSessionId: asString(obj["parentSessionId"]),
+        agent: asString(obj["agent"], "general"),
+        description: asString(obj["description"], "Subagent"),
+        prompt: asString(obj["prompt"]),
+        directory: asString(obj["directory"]),
+        status: parseBareSubagentStatus(obj["status"]),
+        output: asString(obj["output"]),
+        ...convField
+      }
+    case "subagent_update": {
+      const subagent = parseBareSubagentSnapshot(obj["subagent"])
+      if (!subagent) return null
+      return { kind: "subagent_update", subagent }
+    }
+    case "subagent_activity": {
+      const subagentId = asString(obj["subagentId"]).trim()
+      const delta = parseBareSubagentDelta(obj["delta"])
+      if (subagentId.length === 0 || !delta) return null
+      return { kind: "subagent_activity", subagentId, delta }
+    }
+    case "subagents_sync": {
+      const rawList = Array.isArray(obj["subagents"]) ? obj["subagents"] : []
+      const subagents: Array<BareSubagentState> = []
+      for (const item of rawList) {
+        const parsed = parseBareSubagentDetail(item)
+        if (parsed) subagents.push(parsed)
+      }
+      return {
+        kind: "subagents_sync",
+        parentSessionId: asString(obj["parentSessionId"]),
+        subagents
+      }
+    }
+    case "session_wakeups_sync": {
+      const rawList = Array.isArray(obj["wakeups"]) ? obj["wakeups"] : []
+      const wakeups: Array<BareAutonomousWakeup> = []
+      for (const item of rawList) {
+        const parsed = parseBareAutonomousWakeup(item)
+        if (parsed) wakeups.push(parsed)
+      }
+      return {
+        kind: "session_wakeups_sync",
+        conversationId: asString(obj["conversationId"]),
+        sessionId: asString(obj["sessionId"]),
+        wakeups,
+        notify: asBool(obj["notify"])
+      }
+    }
     case "cwd": {
       const rawRecent = Array.isArray(obj["recentCwds"]) ? obj["recentCwds"] : []
       const recentCwds = rawRecent.filter((item): item is string => typeof item === "string")
@@ -1072,9 +1418,97 @@ export const BareMsg = UiSchema.TaggedEnum({
     ok: Schema.Boolean,
     conversationId: Schema.optional(Schema.String),
     error: Schema.NullOr(Schema.String)
-  }
+  },
+  OpenedSubagent: { id: Schema.String },
+  ClosedSubagentPane: {},
+  ToggledSubagentPane: {},
+  ToggledSubagentsStrip: {},
+  SubagentDetailLoaded: { subagent: Schema.NullOr(BareSubagentState) },
+  RequestedStopSubagent: { id: Schema.String },
+  StopSubagentSettled: { id: Schema.String, ok: Schema.Boolean },
+  SubagentDraftChanged: { value: Schema.String },
+  SubmittedSubagentMessage: {},
+  SubagentMessageSettled: { id: Schema.String, ok: Schema.Boolean },
+  SubagentClockTick: { now: Schema.Number }
 })
 export type BareMsg = typeof BareMsg.Type
+
+const extractKnownSubagentIdsFromMessages = (
+  messages: ReadonlyArray<{
+    readonly text: string
+    readonly activity: ReadonlyArray<ActivityItem>
+  }>
+): ReadonlyArray<string> => {
+  const ids: Array<string> = []
+  const seen = new Set<string>()
+  const add = (raw: string) => {
+    const clean = raw.trim()
+    if (clean.startsWith("ses_") && !seen.has(clean)) {
+      seen.add(clean)
+      ids.push(clean)
+    }
+  }
+  const sessionRe = /\bses_[a-zA-Z0-9_-]{8,}\b/g
+  for (const msg of messages) {
+    for (const item of msg.activity) {
+      if (item.subagentId) add(item.subagentId)
+      if (item.output) {
+        for (const m of item.output.matchAll(sessionRe)) {
+          if (m[0]) add(m[0])
+        }
+      }
+    }
+    if (msg.text) {
+      for (const m of msg.text.matchAll(sessionRe)) {
+        if (m[0]) add(m[0])
+      }
+    }
+  }
+  return ids
+}
+
+const fetchBareSubagentDetailCmd = Command.make(
+  "openagents/FetchBareSubagentDetail",
+  { args: { subagentId: Schema.String } },
+  ({ subagentId }) =>
+    Effect.promise<BareMsg>(async () => {
+      const res = await invokeNativeRpc<Record<string, unknown>>(
+        "getSubagentDetail",
+        { subagentId },
+        15_000
+      )
+      const parsed = res?.["ok"] === true ? parseBareSubagentDetail(res["subagent"]) : null
+      return BareMsg.SubagentDetailLoaded({ subagent: parsed })
+    })
+)
+
+const stopBareSubagentCmd = Command.make(
+  "openagents/StopBareSubagent",
+  { args: { subagentId: Schema.String } },
+  ({ subagentId }) =>
+    Effect.promise<BareMsg>(async () => {
+      const res = await invokeNativeRpc<Record<string, unknown>>(
+        "stopSubagent",
+        { subagentId },
+        15_000
+      )
+      return BareMsg.StopSubagentSettled({ id: subagentId, ok: res?.["ok"] === true })
+    })
+)
+
+const sendBareSubagentMessageCmd = Command.make(
+  "openagents/SendBareSubagentMessage",
+  { args: { subagentId: Schema.String, text: Schema.String } },
+  ({ subagentId, text }) =>
+    Effect.promise<BareMsg>(async () => {
+      const res = await invokeNativeRpc<Record<string, unknown>>(
+        "sendSubagentMessage",
+        { subagentId, text },
+        15_000
+      )
+      return BareMsg.SubagentMessageSettled({ id: subagentId, ok: res?.["ok"] === true })
+    })
+)
 
 const fetchBareCreditsCmd = Command.make(
   "openagents/FetchBareCredits",
@@ -1582,8 +2016,14 @@ export class HydrateBareConvex extends Command.Service<HydrateBareConvex>()(
           result: { accountId, conversationId: "", lastEventSeq: 0, conversations: [], messages: [] }
         })
       }
+      const bareMessages = toBareMessages(loaded.messages)
       if (loaded.conversationId.length > 0) {
-        postNativeMessage({ method: "setConversation", conversationId: loaded.conversationId })
+        const knownChildIds = extractKnownSubagentIdsFromMessages(bareMessages)
+        postNativeMessage({
+          method: "setConversation",
+          conversationId: loaded.conversationId,
+          ...(knownChildIds.length > 0 ? { knownChildIds } : {})
+        })
       }
       return BareMsg.ConvexHydrated({
         result: {
@@ -1591,7 +2031,7 @@ export class HydrateBareConvex extends Command.Service<HydrateBareConvex>()(
           conversationId: loaded.conversationId,
           lastEventSeq: loaded.lastEventSeq,
           conversations: [...loaded.conversations],
-          messages: toBareMessages(loaded.messages)
+          messages: bareMessages
         }
       })
     })
@@ -1634,13 +2074,20 @@ export class LoadBareConversation extends Command.Service<LoadBareConversation>(
 export class SetBareConversation extends Command.Service<SetBareConversation>()(
   "openagents/SetBareConversation",
   {
-    args: { conversationId: Schema.String }
+    args: {
+      conversationId: Schema.String,
+      knownChildIds: Schema.optional(Schema.Array(Schema.String))
+    }
   }
 ) {
-  static readonly layer = this.toLayer(({ conversationId }) =>
+  static readonly layer = this.toLayer(({ conversationId, knownChildIds }) =>
     Effect.sync(() => {
       ensureNativeDispatchers()
-      postNativeMessage({ method: "setConversation", conversationId })
+      postNativeMessage({
+        method: "setConversation",
+        conversationId,
+        ...(knownChildIds && knownChildIds.length > 0 ? { knownChildIds: [...knownChildIds] } : {})
+      })
     })
   )
 }
@@ -2086,6 +2533,22 @@ const bareImageEventsSubscription = Subscription.make(
   )
 )
 
+const bareSubagentClockSubscription = Subscription.make(
+  "openagents/BareSubagentClock",
+  Stream.callback<BareMsg>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        if (typeof setInterval !== "function") return () => {}
+        const timer = setInterval(() => {
+          Queue.offerUnsafe(queue, BareMsg.SubagentClockTick({ now: Date.now() }))
+        }, 1000)
+        return () => clearInterval(timer)
+      }),
+      (cleanup) => Effect.sync(cleanup)
+    )
+  )
+)
+
 export const BareLoginPendingAction = Schema.Literals([
   "none",
   "google",
@@ -2159,7 +2622,20 @@ export const BareModel = Schema.Struct({
   idleTimerArmed: Schema.Boolean,
   idleFlushDueAt: Schema.Number,
   messages: Schema.Array(BareMessage),
-  backgroundThreads: Schema.Record(Schema.String, BareThreadSnapshot)
+  backgroundThreads: Schema.Record(Schema.String, BareThreadSnapshot),
+  subagents: Schema.Array(BareSubagentState),
+  activeSubagentId: Schema.NullOr(Schema.String),
+  subagentsStripExpanded: Schema.NullOr(Schema.Boolean),
+  subagentDraft: Schema.String,
+  subagentSubmitting: Schema.Boolean,
+  subagentStoppingId: Schema.NullOr(Schema.String),
+  subagentClockMs: Schema.Number,
+  pendingWakeups: Schema.NullOr(
+    Schema.Struct({
+      conversationId: Schema.String,
+      wakeups: Schema.Array(BareAutonomousWakeup)
+    })
+  )
 })
 export type BareModel = typeof BareModel.Type
 
@@ -2364,6 +2840,304 @@ const durationBetween = (
   return endedAtMs - startedAtMs
 }
 
+const scrollSubagentPaneToBottom = (): void => {
+  if (typeof document === "undefined") return
+  const run = () => {
+    const el = document.querySelector<HTMLElement>('[data-testid="bare-subagent-scroll"]')
+    if (!el) return
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight
+    if (dist < 140) {
+      el.scrollTop = el.scrollHeight
+    }
+  }
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(run)
+  } else {
+    run()
+  }
+}
+
+const upsertBareSubagentSnapshot = (
+  list: ReadonlyArray<BareSubagentState>,
+  snap: BareSubagentSnapshot
+): ReadonlyArray<BareSubagentState> => {
+  const idx = list.findIndex((s) => s.id === snap.id)
+  if (idx === -1) {
+    return [
+      ...list,
+      {
+        ...snap,
+        activity: []
+      }
+    ].sort((a, b) => a.startedAtMs - b.startedAtMs)
+  }
+  const existing = list[idx]!
+  const merged: BareSubagentState = {
+    ...existing,
+    ...snap,
+    prompt: snap.prompt.length > 0 ? snap.prompt : existing.prompt,
+    reply: snap.reply.length > 0 ? snap.reply : existing.reply,
+    directory: snap.directory.length > 0 ? snap.directory : existing.directory,
+    startedAtMs:
+      existing.startedAtMs > 0 && snap.startedAtMs > 0
+        ? Math.min(existing.startedAtMs, snap.startedAtMs)
+        : snap.startedAtMs || existing.startedAtMs,
+    toolCount: Math.max(existing.toolCount, snap.toolCount),
+    activity: existing.activity
+  }
+  const next = [...list]
+  next[idx] = merged
+  return next
+}
+
+const upsertBareSubagentDetail = (
+  list: ReadonlyArray<BareSubagentState>,
+  detail: BareSubagentState
+): ReadonlyArray<BareSubagentState> => {
+  const idx = list.findIndex((s) => s.id === detail.id)
+  if (idx === -1) {
+    return [...list, detail].sort((a, b) => a.startedAtMs - b.startedAtMs)
+  }
+  const existing = list[idx]!
+  const next = [...list]
+  next[idx] = {
+    ...existing,
+    ...detail,
+    prompt: detail.prompt.length > 0 ? detail.prompt : existing.prompt,
+    reply: detail.reply.length > 0 ? detail.reply : existing.reply,
+    activity: detail.activity.length > 0 ? [...detail.activity] : existing.activity
+  }
+  return next
+}
+
+const applyDeltaToSubagent = (
+  sub: BareSubagentState,
+  delta: BareSubagentActivityDelta,
+  at: number
+): BareSubagentState => {
+  const activity = [...sub.activity]
+  let reply = sub.reply
+  let directory = sub.directory
+  let status = sub.status
+  let errorText = sub.errorText
+  let currentAction = sub.currentAction
+  let toolCount = sub.toolCount
+  let endedAtMs = sub.endedAtMs
+  let waitingPermission = sub.waitingPermission
+
+  const promoteSubReply = () => {
+    const trimmed = reply.trim()
+    if (trimmed.length > 0) {
+      activity.push({
+        id: `${sub.id}-said-${activity.length + 1}`,
+        kind: "said",
+        text: trimmed,
+        running: false
+      })
+    }
+    reply = ""
+  }
+
+  switch (delta.kind) {
+    case "thought": {
+      if (delta.text.length === 0) return sub
+      if (reply.length > 0) promoteSubReply()
+      const tail = activity[activity.length - 1]
+      if (tail && tail.kind === "thought" && tail.running === true) {
+        activity[activity.length - 1] = {
+          ...tail,
+          text: `${tail.text ?? ""}${delta.text}`
+        }
+      } else {
+        activity.push({
+          id: `${sub.id}-th-${activity.length + 1}`,
+          kind: "thought",
+          text: delta.text,
+          running: true,
+          ...(at > 0 ? { startedAtMs: at } : {})
+        })
+      }
+      currentAction = "Thinking…"
+      break
+    }
+    case "ask": {
+      closeRunningThoughts(activity, at)
+      if (reply.length > 0) promoteSubReply()
+      const id = delta.id || `${sub.id}-cmd-${activity.length + 1}`
+      activity.push({
+        id,
+        kind: "command",
+        command: delta.command || "command",
+        output: "",
+        running: true,
+        ...(at > 0 ? { startedAtMs: at } : {})
+      })
+      toolCount += 1
+      currentAction = delta.command || "Working…"
+      break
+    }
+    case "command": {
+      closeRunningThoughts(activity, at)
+      const id = delta.id
+      let matched = id.length > 0 ? activity.findIndex((it) => it.id === id) : -1
+      if (matched === -1) {
+        for (let i = activity.length - 1; i >= 0; i -= 1) {
+          const it = activity[i]
+          if (it && it.kind === "command" && it.running === true) {
+            matched = i
+            if (it.command === delta.command) break
+          }
+        }
+      }
+      if (matched >= 0) {
+        const cur = activity[matched]!
+        const dur = durationBetween(cur.startedAtMs, at)
+        activity[matched] = {
+          ...cur,
+          command: delta.command || cur.command || "command",
+          exit: delta.exit,
+          timedOut: delta.timedOut,
+          output: delta.output,
+          running: false,
+          ...(dur !== undefined ? { durationMs: dur } : {})
+        }
+      } else {
+        activity.push({
+          id: id || `${sub.id}-cmd-${activity.length + 1}`,
+          kind: "command",
+          command: delta.command || "command",
+          exit: delta.exit,
+          timedOut: delta.timedOut,
+          output: delta.output,
+          running: false
+        })
+      }
+      break
+    }
+    case "view": {
+      closeRunningThoughts(activity, at)
+      if (reply.length > 0) promoteSubReply()
+      activity.push({
+        id: delta.id || `${sub.id}-view-${activity.length + 1}`,
+        kind: "view",
+        path: delta.path,
+        found: delta.found,
+        running: false
+      })
+      toolCount += 1
+      break
+    }
+    case "reply": {
+      if (delta.text.length === 0) return sub
+      closeRunningThoughts(activity, at)
+      reply += delta.text
+      currentAction = "Responding…"
+      break
+    }
+    case "moved": {
+      if (delta.directory.length > 0) directory = delta.directory
+      break
+    }
+    case "status": {
+      status = delta.status
+      if (delta.status === "running") {
+        endedAtMs = null
+        if (!currentAction) currentAction = "Working…"
+      } else {
+        closeRunningThoughts(activity, at)
+        const interrupted = delta.status === "stopped"
+        for (let i = 0; i < activity.length; i += 1) {
+          const it = activity[i]
+          if (it && it.running === true) {
+            activity[i] = {
+              ...it,
+              running: false,
+              ...(interrupted ? { interrupted: true } : {})
+            }
+          }
+        }
+        endedAtMs = at > 0 ? at : Date.now()
+        currentAction = ""
+        waitingPermission = false
+        if (delta.errorText && delta.errorText.length > 0) {
+          errorText = delta.errorText
+        }
+      }
+      break
+    }
+  }
+
+  return {
+    ...sub,
+    directory,
+    status,
+    errorText,
+    currentAction,
+    toolCount,
+    endedAtMs,
+    waitingPermission,
+    reply,
+    activity
+  }
+}
+
+const syncSubagentsOntoMessages = (
+  messages: ReadonlyArray<BareMessage>,
+  subagents: ReadonlyArray<BareSubagentState>,
+  nowMs: number
+): ReadonlyArray<BareMessage> => {
+  if (subagents.length === 0 || messages.length === 0) return messages
+  const byId = new Map<string, BareSubagentState>()
+  for (const s of subagents) byId.set(s.id, s)
+
+  let anyChanged = false
+  const nextMessages = messages.map((msg) => {
+    if (msg.role !== "assistant" || msg.activity.length === 0) return msg
+    let msgChanged = false
+    const nextActivity = msg.activity.map((item) => {
+      if (item.kind !== "subagent" || !item.subagentId) return item
+      const live = byId.get(item.subagentId)
+      if (!live) return item
+      const isRunning = live.status === "running"
+      const endRef = live.endedAtMs ?? (isRunning ? nowMs : null)
+      const dur =
+        live.startedAtMs > 0 && endRef !== null && endRef >= live.startedAtMs
+          ? endRef - live.startedAtMs
+          : item.durationMs
+      if (
+        item.running === isRunning &&
+        item.status === live.status &&
+        item.directory === live.directory &&
+        item.toolCount === live.toolCount &&
+        item.currentAction === live.currentAction &&
+        item.waitingPermission === live.waitingPermission &&
+        item.durationMs === dur
+      ) {
+        return item
+      }
+      msgChanged = true
+      return {
+        ...item,
+        agent: live.agent || item.agent,
+        description: live.description || item.description,
+        directory: live.directory || item.directory,
+        status: live.status,
+        running: isRunning,
+        interrupted: live.status === "stopped",
+        toolCount: live.toolCount,
+        currentAction: live.currentAction,
+        waitingPermission: live.waitingPermission,
+        ...(live.startedAtMs > 0 ? { startedAtMs: live.startedAtMs } : {}),
+        ...(dur !== undefined ? { durationMs: dur } : {})
+      }
+    })
+    if (!msgChanged) return msg
+    anyChanged = true
+    return { ...msg, activity: nextActivity }
+  })
+  return anyChanged ? nextMessages : messages
+}
+
 const closeRunningThoughts = (items: Array<ActivityItem>, at: number): void => {
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i]
@@ -2426,7 +3200,17 @@ const omitBackgroundThread = (
 
 type BareTurnWorkerEvent = Extract<
   BareWorkerEvent,
-  { readonly kind: "thought" | "ask" | "command" | "view" | "reply" | "ended" }
+  {
+    readonly kind:
+      | "turn_started"
+      | "thought"
+      | "ask"
+      | "command"
+      | "view"
+      | "reply"
+      | "subagent_spawned"
+      | "ended"
+  }
 >
 
 const applyBackgroundWorkerEvent = (
@@ -2435,7 +3219,47 @@ const applyBackgroundWorkerEvent = (
   event: BareTurnWorkerEvent,
   at: number
 ): WorkerUpdateResult => {
-  const bg = model.backgroundThreads[targetConvId]
+  let bg = model.backgroundThreads[targetConvId]
+  if (event.kind === "turn_started") {
+    if (bg?.streaming) return { model, commands: [] }
+    const assistantSeq = model.nextSeq + 1
+    const turnId = generateBareUuid()
+    const baseMessages = bg ? bg.messages : []
+    const nextBg: BareThreadSnapshot = {
+      conversationId: targetConvId,
+      activeTurnId: turnId,
+      submitting: false,
+      streaming: true,
+      cwd: bg?.cwd ?? model.cwd,
+      lastSyncedSeq: bg?.lastSyncedSeq ?? 0,
+      messages: [
+        ...baseMessages,
+        {
+          id: `msg-${assistantSeq}`,
+          role: "assistant",
+          text: "",
+          rawText: "",
+          activity: [],
+          errorText: "",
+          startedAtMs: at > 0 ? at : Date.now(),
+          durationMs: null,
+          streaming: true,
+          fadeActive: false
+        }
+      ]
+    }
+    return {
+      model: {
+        ...model,
+        nextSeq: assistantSeq,
+        backgroundThreads: {
+          ...model.backgroundThreads,
+          [targetConvId]: nextBg
+        }
+      },
+      commands: []
+    }
+  }
   if (!bg || bg.messages.length === 0) return { model, commands: [] }
   const lastIdx = bg.messages.length - 1
   const last = bg.messages[lastIdx]
@@ -2565,6 +3389,45 @@ const applyBackgroundWorkerEvent = (
       })
       break
     }
+    case "subagent_spawned": {
+      closeRunningThoughts(activity, at)
+      if (replyRawText.length > 0) {
+        promoteInterimReply()
+      }
+      const ticketItemId = `act-sub-t${event.ticket}`
+      const isRealSession = event.id.startsWith("ses_")
+      const isRunning = event.status === "running"
+      let existingIdx = activity.findIndex(
+        (it) =>
+          it.kind === "subagent" &&
+          (it.id === ticketItemId || (isRealSession && it.subagentId === event.id))
+      )
+      const nextItem: ActivityItem = {
+        id: existingIdx >= 0 ? activity[existingIdx]!.id : ticketItemId,
+        kind: "subagent",
+        ...(isRealSession ? { subagentId: event.id } : {}),
+        agent: event.agent,
+        description: event.description,
+        directory: event.directory,
+        status: event.status,
+        running: isRunning,
+        ...(event.output.length > 0 ? { output: event.output } : {}),
+        ...(at > 0
+          ? {
+              startedAtMs:
+                existingIdx >= 0 && activity[existingIdx]!.startedAtMs
+                  ? activity[existingIdx]!.startedAtMs
+                  : at
+            }
+          : {})
+      }
+      if (existingIdx >= 0) {
+        activity[existingIdx] = { ...activity[existingIdx]!, ...nextItem }
+      } else {
+        activity.push(nextItem)
+      }
+      break
+    }
     case "reply": {
       if (event.text.length === 0) return { model, commands: [] }
       queueBareStreamDelta(bg.conversationId, bg.activeTurnId, "text_delta", event.text)
@@ -2582,7 +3445,7 @@ const applyBackgroundWorkerEvent = (
       const interrupted = event.ending === "interrupted" || event.ending === "stopped"
       for (let i = 0; i < activity.length; i += 1) {
         const item = activity[i]
-        if (item && item.running === true) {
+        if (item && item.running === true && item.kind !== "subagent") {
           const itemDuration = durationBetween(item.startedAtMs, at)
           activity[i] = {
             ...item,
@@ -2667,6 +3530,136 @@ const applyBackgroundWorkerEvent = (
   }
 }
 
+const normalizeWakeupTextForMatch = (raw: string): string =>
+  raw.replace(/\s+/g, " ").trim()
+
+const reconcileAutonomousWakeups = (
+  model: BareModel,
+  conversationId: string,
+  wakeups: ReadonlyArray<BareAutonomousWakeup>,
+  at: number
+): WorkerUpdateResult => {
+  if (wakeups.length === 0) {
+    return { model, commands: [] }
+  }
+  const nextMessages = [...model.messages]
+  const commands: Array<BareStreamCommand> = []
+  let addedAny = false
+  let latestMs = 0
+
+  for (const w of wakeups) {
+    const turnId = `oc-wakeup-${w.id}`
+    const convexMsgId = `convex-a-${turnId}`
+    const localMsgId = `msg-wakeup-${w.id}`
+    const normText = normalizeWakeupTextForMatch(w.text)
+    const normErr = normalizeWakeupTextForMatch(w.errorText)
+    const alreadyPresent = nextMessages.some((m) => {
+      if (m.role !== "assistant") return false
+      if (m.id === convexMsgId || m.id === localMsgId) return true
+      if (normText.length > 0 && normalizeWakeupTextForMatch(m.text) === normText) return true
+      if (
+        normText.length === 0 &&
+        normErr.length > 0 &&
+        normalizeWakeupTextForMatch(m.errorText) === normErr
+      ) {
+        return true
+      }
+      return false
+    })
+    if (alreadyPresent) continue
+
+    nextMessages.push({
+      id: localMsgId,
+      role: "assistant",
+      text: w.text,
+      rawText: w.text,
+      activity: [...w.activity],
+      errorText: w.errorText,
+      startedAtMs: w.createdMs > 0 ? w.createdMs : at > 0 ? at : Date.now(),
+      durationMs: w.durationMs,
+      streaming: false,
+      fadeActive: false
+    })
+    addedAny = true
+    if (w.createdMs > latestMs) latestMs = w.createdMs
+
+    if (conversationId.length > 0) {
+      commands.push(
+        SaveBareAssistantTurn.make({
+          conversationId,
+          turnId,
+          text: w.text,
+          activity: w.activity,
+          errorText: w.errorText,
+          ending: w.ending || "finished",
+          cwd: model.cwd
+        })
+      )
+    }
+  }
+
+  if (!addedAny) {
+    return { model: { ...model, pendingWakeups: null }, commands: [] }
+  }
+
+  scrollThreadToBottom(false, true)
+  const nextConversations =
+    conversationId.length > 0
+      ? (() => {
+          const existing = model.conversations.find((c) => c.id === conversationId)
+          if (!existing) return model.conversations
+          const nextUpdated = Math.max(existing.updatedMs, latestMs > 0 ? latestMs : at > 0 ? at : Date.now())
+          if (nextUpdated <= existing.updatedMs) return model.conversations
+          return upsertConversationChronological(model.conversations, {
+            ...existing,
+            updatedMs: nextUpdated
+          })
+        })()
+      : model.conversations
+
+  return {
+    model: {
+      ...model,
+      messages: syncSubagentsOntoMessages(nextMessages, model.subagents, at),
+      nextSeq: Math.max(model.nextSeq, nextMessages.length + 1),
+      conversations: nextConversations,
+      pendingWakeups: null
+    },
+    commands
+  }
+}
+
+const openAutonomousAssistantTurn = (model: BareModel, at: number): BareModel => {
+  const assistantSeq = model.nextSeq + 1
+  const turnId = generateBareUuid()
+  const nextMessages: ReadonlyArray<BareMessage> = [
+    ...model.messages,
+    {
+      id: `msg-${assistantSeq}`,
+      role: "assistant",
+      text: "",
+      rawText: "",
+      activity: [],
+      errorText: "",
+      startedAtMs: at > 0 ? at : Date.now(),
+      durationMs: null,
+      streaming: true,
+      fadeActive: true
+    }
+  ]
+  scrollThreadToBottom(false, true)
+  return {
+    ...model,
+    activeTurnId: turnId,
+    streaming: true,
+    nextSeq: assistantSeq,
+    lastDeliveryAt: -1,
+    idleTimerArmed: false,
+    idleFlushDueAt: 0,
+    flushGen: model.flushGen + 1,
+    messages: nextMessages
+  }
+}
 const applyWorkerEvent = (
   model: BareModel,
   event: BareWorkerEvent,
@@ -2756,7 +3749,15 @@ const applyWorkerEvent = (
         idleFlushDueAt: 0,
         flushGen: model.flushGen + 1,
         messages: [],
-        backgroundThreads: {}
+        backgroundThreads: {},
+        subagents: [],
+        activeSubagentId: null,
+        subagentsStripExpanded: null,
+        subagentDraft: "",
+        subagentSubmitting: false,
+        subagentStoppingId: null,
+        subagentClockMs: 0,
+        pendingWakeups: null
       },
       commands: []
     }
@@ -2795,11 +3796,128 @@ const applyWorkerEvent = (
     return { model, commands: [] }
   }
 
+  if (event.kind === "subagent_update") {
+    const nextSubagents = upsertBareSubagentSnapshot(model.subagents, event.subagent)
+    const nextMessages = syncSubagentsOntoMessages(model.messages, nextSubagents, at > 0 ? at : Date.now())
+    return {
+      model: {
+        ...model,
+        subagents: nextSubagents,
+        messages: nextMessages,
+        ...(model.subagentStoppingId === event.subagent.id && event.subagent.status !== "running"
+          ? { subagentStoppingId: null }
+          : {})
+      },
+      commands: []
+    }
+  }
+
+  if (event.kind === "subagent_activity") {
+    const idx = model.subagents.findIndex((s) => s.id === event.subagentId)
+    if (idx === -1) return { model, commands: [] }
+    const updated = applyDeltaToSubagent(model.subagents[idx]!, event.delta, at)
+    const nextSubagents = [...model.subagents]
+    nextSubagents[idx] = updated
+    const nextMessages = syncSubagentsOntoMessages(model.messages, nextSubagents, at > 0 ? at : Date.now())
+    if (model.activeSubagentId === event.subagentId) {
+      scrollSubagentPaneToBottom()
+    }
+    return {
+      model: {
+        ...model,
+        subagents: nextSubagents,
+        messages: nextMessages
+      },
+      commands: []
+    }
+  }
+
+  if (event.kind === "subagents_sync") {
+    const nextSubagents = [...event.subagents].sort((a, b) => a.startedAtMs - b.startedAtMs)
+    const nextMessages = syncSubagentsOntoMessages(model.messages, nextSubagents, at > 0 ? at : Date.now())
+    const activeStillPresent =
+      model.activeSubagentId !== null &&
+      nextSubagents.some((s) => s.id === model.activeSubagentId)
+    return {
+      model: {
+        ...model,
+        subagents: nextSubagents,
+        activeSubagentId: activeStillPresent ? model.activeSubagentId : null,
+        messages: nextMessages
+      },
+      commands: []
+    }
+  }
+
+  if (event.kind === "session_wakeups_sync") {
+    if (event.wakeups.length === 0) {
+      return { model, commands: [] }
+    }
+    const targetConvId = event.conversationId.trim()
+    // Background wakeup for a different conversation: persist to Convex without touching the visible thread.
+    if (
+      targetConvId.length > 0 &&
+      model.conversationId.length > 0 &&
+      targetConvId !== model.conversationId
+    ) {
+      const commands: Array<BareStreamCommand> = event.wakeups.map((w) =>
+        SaveBareAssistantTurn.make({
+          conversationId: targetConvId,
+          turnId: `oc-wakeup-${w.id}`,
+          text: w.text,
+          activity: w.activity,
+          errorText: w.errorText,
+          ending: w.ending || "finished",
+          cwd: model.cwd
+        })
+      )
+      const latestMs = event.wakeups.reduce((acc, w) => Math.max(acc, w.createdMs), 0)
+      const existing = model.conversations.find((c) => c.id === targetConvId)
+      const nextConversations =
+        existing !== undefined
+          ? upsertConversationChronological(model.conversations, {
+              ...existing,
+              updatedMs: Math.max(existing.updatedMs, latestMs > 0 ? latestMs : at > 0 ? at : Date.now())
+            })
+          : model.conversations
+      return {
+        model: { ...model, conversations: nextConversations },
+        commands
+      }
+    }
+    const activeConvId = targetConvId || model.conversationId
+    // Wait until Convex history finishes loading so we deduplicate accurately against saved messages.
+    if (
+      model.loadingConversationId.length > 0 ||
+      (model.messages.length === 0 && activeConvId.length > 0)
+    ) {
+      return {
+        model: {
+          ...model,
+          pendingWakeups: {
+            conversationId: activeConvId,
+            wakeups: [...event.wakeups]
+          }
+        },
+        commands: []
+      }
+    }
+    if (model.streaming || model.submitting) {
+      return { model, commands: [] }
+    }
+    return reconcileAutonomousWakeups(model, activeConvId, event.wakeups, at)
+  }
+
   const evConvId = event.conversationId?.trim() ?? ""
   if (evConvId.length > 0 && evConvId !== model.conversationId) {
     return applyBackgroundWorkerEvent(model, evConvId, event, at)
   }
-  if (evConvId.length === 0 && !model.streaming && !model.submitting) {
+  if (
+    evConvId.length === 0 &&
+    event.kind !== "turn_started" &&
+    !model.streaming &&
+    !model.submitting
+  ) {
     const activeBg = Object.values(model.backgroundThreads).find(
       (thread) => thread.streaming || thread.submitting
     )
@@ -2808,17 +3926,40 @@ const applyWorkerEvent = (
     }
   }
 
-  if (model.messages.length === 0) return { model, commands: [] }
-  const lastIdx = model.messages.length - 1
-  const last = model.messages[lastIdx]
-  if (!last || last.role !== "assistant") return { model, commands: [] }
+  if (event.kind === "turn_started") {
+    if (model.streaming) {
+      return { model, commands: [] }
+    }
+    return {
+      model: openAutonomousAssistantTurn(model, at),
+      commands: []
+    }
+  }
 
-  let nextSeq = model.nextSeq
-  let lastDeliveryAt = model.lastDeliveryAt
-  let flushGen = model.flushGen
-  let idleTimerArmed = model.idleTimerArmed
-  let idleFlushDueAt = model.idleFlushDueAt
+  // Belt-and-suspenders: if an autonomous parent wakeup streams content without a preceding
+  // `turn_started` event, open a fresh streaming assistant turn with a fresh `activeTurnId` so it
+  // never mutates a finished message or skips Convex persistence on `ended`.
+  const workingModel =
+    !model.streaming &&
+    (event.kind === "thought" ||
+      event.kind === "reply" ||
+      event.kind === "ask" ||
+      event.kind === "subagent_spawned")
+      ? openAutonomousAssistantTurn(model, at)
+      : model
+
+  if (workingModel.messages.length === 0) return { model: workingModel, commands: [] }
+  const lastIdx = workingModel.messages.length - 1
+  const last = workingModel.messages[lastIdx]
+  if (!last || last.role !== "assistant") return { model: workingModel, commands: [] }
+
+  let nextSeq = workingModel.nextSeq
+  let lastDeliveryAt = workingModel.lastDeliveryAt
+  let flushGen = workingModel.flushGen
+  let idleTimerArmed = workingModel.idleTimerArmed
+  let idleFlushDueAt = workingModel.idleFlushDueAt
   const activity = [...last.activity]
+  let nextSubagents: ReadonlyArray<BareSubagentState> = workingModel.subagents
   let replyText = last.text
   let replyRawText = last.rawText
   let errorText = last.errorText
@@ -2850,8 +3991,13 @@ const applyWorkerEvent = (
 
   switch (event.kind) {
     case "thought": {
-      if (event.text.length === 0) return { model, commands: [] }
-      queueBareStreamDelta(model.conversationId, model.activeTurnId, "thinking_delta", event.text)
+      if (event.text.length === 0) return { model: workingModel, commands: [] }
+      queueBareStreamDelta(
+        workingModel.conversationId,
+        workingModel.activeTurnId,
+        "thinking_delta",
+        event.text
+      )
       if (replyRawText.length > 0) {
         promoteInterimReply()
       }
@@ -2950,8 +4096,13 @@ const applyWorkerEvent = (
       break
     }
     case "reply": {
-      if (event.text.length === 0) return { model, commands: [] }
-      queueBareStreamDelta(model.conversationId, model.activeTurnId, "text_delta", event.text)
+      if (event.text.length === 0) return { model: workingModel, commands: [] }
+      queueBareStreamDelta(
+        workingModel.conversationId,
+        workingModel.activeTurnId,
+        "text_delta",
+        event.text
+      )
       closeRunningThoughts(activity, at)
       replyRawText += event.text
 
@@ -2989,6 +4140,73 @@ const applyWorkerEvent = (
       }
       break
     }
+    case "subagent_spawned": {
+      closeRunningThoughts(activity, at)
+      if (replyRawText.length > 0) {
+        promoteInterimReply()
+      }
+      const ticketItemId = `act-sub-t${event.ticket}`
+      const isRealSession = event.id.startsWith("ses_")
+      const isRunning = event.status === "running"
+      let existingIdx = activity.findIndex(
+        (it) =>
+          it.kind === "subagent" &&
+          (it.id === ticketItemId || (isRealSession && it.subagentId === event.id))
+      )
+      if (existingIdx === -1 && isRealSession) {
+        existingIdx = activity.findIndex(
+          (it) =>
+            it.kind === "subagent" &&
+            (!it.subagentId || it.subagentId.startsWith("pending:")) &&
+            it.description === event.description
+        )
+      }
+      const nextItem: ActivityItem = {
+        id: existingIdx >= 0 ? activity[existingIdx]!.id : ticketItemId,
+        kind: "subagent",
+        ...(isRealSession ? { subagentId: event.id } : {}),
+        agent: event.agent,
+        description: event.description,
+        directory: event.directory,
+        status: event.status,
+        running: isRunning,
+        ...(event.output.length > 0 ? { output: event.output } : {}),
+        ...(at > 0
+          ? {
+              startedAtMs:
+                existingIdx >= 0 && activity[existingIdx]!.startedAtMs
+                  ? activity[existingIdx]!.startedAtMs
+                  : at
+            }
+          : {})
+      }
+      if (existingIdx >= 0) {
+        activity[existingIdx] = { ...activity[existingIdx]!, ...nextItem }
+      } else {
+        activity.push(nextItem)
+      }
+      if (isRealSession) {
+        nextSubagents = upsertBareSubagentSnapshot(nextSubagents, {
+          id: event.id,
+          parentSessionId: event.parentSessionId,
+          agent: event.agent,
+          title: event.description,
+          description: event.description,
+          prompt: event.prompt,
+          directory: event.directory,
+          status: event.status,
+          startedAtMs: at > 0 ? at : Date.now(),
+          endedAtMs: isRunning ? null : at > 0 ? at : Date.now(),
+          toolCount: 0,
+          currentAction: isRunning ? "Working…" : "",
+          waitingPermission: false,
+          reply: "",
+          errorText: event.status === "failed" ? event.output : ""
+        })
+      }
+      shouldScroll = true
+      break
+    }
     case "ended": {
       clearBareStreamDeltaBuffer(model.conversationId)
       closeRunningThoughts(activity, at)
@@ -3003,7 +4221,8 @@ const applyWorkerEvent = (
       const interrupted = event.ending === "interrupted" || event.ending === "stopped"
       for (let i = 0; i < activity.length; i += 1) {
         const item = activity[i]
-        if (item && item.running === true) {
+        // Background subagents continue running independently after the parent turn finishes.
+        if (item && item.running === true && item.kind !== "subagent") {
           const itemDuration = durationBetween(item.startedAtMs, at)
           activity[i] = {
             ...item,
@@ -3031,16 +4250,16 @@ const applyWorkerEvent = (
       } else {
         fadeActive = false
       }
-      if (model.conversationId.length > 0 && model.activeTurnId.length > 0) {
+      if (workingModel.conversationId.length > 0 && workingModel.activeTurnId.length > 0) {
         commands.push(
           SaveBareAssistantTurn.make({
-            conversationId: model.conversationId,
-            turnId: model.activeTurnId,
+            conversationId: workingModel.conversationId,
+            turnId: workingModel.activeTurnId,
             text: replyText,
             activity,
             errorText,
             ending: event.ending,
-            cwd: model.cwd
+            cwd: workingModel.cwd
           })
         )
       }
@@ -3050,7 +4269,7 @@ const applyWorkerEvent = (
     }
   }
 
-  const nextMessages = [...model.messages]
+  const nextMessages = [...workingModel.messages]
   nextMessages[lastIdx] = {
     ...last,
     text: replyText,
@@ -3067,20 +4286,22 @@ const applyWorkerEvent = (
   }
 
   const nextConversations =
-    event.kind === "ended" && model.conversationId.length > 0
+    event.kind === "ended" && workingModel.conversationId.length > 0
       ? (() => {
-          const existing = model.conversations.find((c) => c.id === model.conversationId)
-          if (!existing) return model.conversations
-          return upsertConversationChronological(model.conversations, {
+          const existing = workingModel.conversations.find(
+            (c) => c.id === workingModel.conversationId
+          )
+          if (!existing) return workingModel.conversations
+          return upsertConversationChronological(workingModel.conversations, {
             ...existing,
             updatedMs: at > 0 ? at : Date.now()
           })
         })()
-      : model.conversations
+      : workingModel.conversations
 
   return {
     model: {
-      ...model,
+      ...workingModel,
       conversations: nextConversations,
       nextSeq,
       lastDeliveryAt,
@@ -3088,8 +4309,9 @@ const applyWorkerEvent = (
       idleTimerArmed,
       idleFlushDueAt,
       streaming,
-      activeTurnId: streaming ? model.activeTurnId : "",
-      messages: nextMessages
+      activeTurnId: streaming ? workingModel.activeTurnId : "",
+      messages: nextMessages,
+      subagents: nextSubagents
     },
     commands
   }
@@ -3773,6 +4995,437 @@ const bareMessagesEquivalent = (
   return true
 }
 
+const subagentWorktreeLeaf = (dir: string): string => {
+  const clean = dir.trim().replace(/[\\/]+$/, "")
+  if (clean.length === 0) return ""
+  const parts = clean.split(/[\\/]/).filter((p) => p.length > 0)
+  return parts[parts.length - 1] ?? ""
+}
+
+const formatSubagentElapsed = (sub: BareSubagentState, nowMs: number): string => {
+  if (sub.startedAtMs <= 0) return ""
+  const end = sub.status === "running" ? Math.max(nowMs, sub.startedAtMs) : (sub.endedAtMs ?? sub.startedAtMs)
+  const secs = Math.floor(Math.max(0, end - sub.startedAtMs) / 1000)
+  if (secs < 1) return sub.status === "running" ? "0s" : ""
+  return formatElapsedSeconds(secs)
+}
+
+const formatSubagentStatusLabel = (sub: BareSubagentState): string => {
+  if (sub.waitingPermission) return "Waiting for approval"
+  switch (sub.status) {
+    case "running":
+      return "Running"
+    case "completed":
+      return "Done"
+    case "failed":
+      return "Failed"
+    case "stopped":
+      return "Stopped"
+  }
+}
+
+const renderSubagentGlyph = <Msg>(
+  h: Html.H<Msg>,
+  sub: BareSubagentState,
+  size = 13
+) => {
+  if (sub.status === "running") {
+    return Icon(h, { name: "loader", size, className: "oa-ai-spin" })
+  }
+  if (sub.status === "failed") {
+    return Icon(h, { name: "alert-circle", size })
+  }
+  if (sub.status === "stopped") {
+    return Icon(h, { name: "square", size: Math.max(10, size - 2) })
+  }
+  return Icon(h, { name: "check-circle", size })
+}
+
+const renderSubagentsLiveStrip = (h: Html.H<BareMsg>, model: BareModel) => {
+  if (model.subagents.length === 0) return null
+  const nowMs = model.subagentClockMs > 0 ? model.subagentClockMs : Date.now()
+  const runningCount = model.subagents.filter((s) => s.status === "running").length
+  const failedCount = model.subagents.filter((s) => s.status === "failed").length
+  const expanded =
+    model.subagentsStripExpanded !== null ? model.subagentsStripExpanded : runningCount > 0
+
+  const summaryText =
+    runningCount > 0
+      ? `${runningCount} of ${model.subagents.length} ${model.subagents.length === 1 ? "subagent" : "subagents"} running`
+      : failedCount > 0
+        ? `${model.subagents.length} ${model.subagents.length === 1 ? "subagent" : "subagents"} · ${failedCount} failed`
+        : `${model.subagents.length} ${model.subagents.length === 1 ? "subagent" : "subagents"} completed`
+
+  return h.section
+    .key("bare-subagents-strip")
+    .class("oa-subagents-strip")
+    .attrs({
+      "data-testid": "bare-subagents-strip",
+      "data-running": runningCount > 0 ? "true" : "false",
+      "data-expanded": expanded ? "true" : "false",
+      "aria-label": "Subagents"
+    })
+    .children(
+      h.div.class("oa-subagents-strip-head").children(
+        Button(h, {
+          color: "secondary",
+          variant: "ghost",
+          size: "sm",
+          className: "oa-subagents-strip-toggle",
+          attrs: {
+            "aria-expanded": String(expanded),
+            "data-testid": "bare-subagents-strip-toggle"
+          },
+          onClick: BareMsg.ToggledSubagentsStrip(),
+          children: [
+            h.span
+              .class("oa-subagents-strip-icon")
+              .attrs({ "aria-hidden": "true" })
+              .children(
+                runningCount > 0
+                  ? Icon(h, { name: "loader", size: 13, className: "oa-ai-spin" })
+                  : Icon(h, { name: "bot", size: 13 })
+              ),
+            h.span.class("oa-subagents-strip-title").children(summaryText),
+            h.span
+              .class("oa-subagents-strip-chevron")
+              .attrs({ "data-open": expanded ? "true" : undefined, "aria-hidden": "true" })
+              .children(Icon(h, { name: "chevron-right", size: 12 }))
+          ]
+        }),
+        Button(h, {
+          color: "secondary",
+          variant: "ghost",
+          size: "xs",
+          className: "oa-subagents-strip-inspect",
+          attrs: {
+            "data-testid": "bare-subagents-strip-open-pane"
+          },
+          onClick: BareMsg.ToggledSubagentPane(),
+          children: h.span(model.activeSubagentId !== null ? "Hide pane" : "Inspect")
+        })
+      ),
+      expanded
+        ? h.div.class("oa-subagents-strip-list").children(
+            ...model.subagents.map((sub) => {
+              const isSelected = model.activeSubagentId === sub.id
+              const wt = subagentWorktreeLeaf(sub.directory)
+              const showWt = wt.length > 0 && sub.directory !== model.cwd
+              const elapsed = formatSubagentElapsed(sub, nowMs)
+              const stopping = model.subagentStoppingId === sub.id
+              const liveAction = sub.waitingPermission
+                ? "Waiting for approval"
+                : sub.status === "running"
+                  ? sub.currentAction || "Working…"
+                  : sub.status === "failed"
+                    ? sub.errorText || "Failed"
+                    : sub.status === "stopped"
+                      ? "Stopped"
+                      : "Completed"
+
+              return h.div
+                .key(sub.id)
+                .class("oa-subagent-card")
+                .attrs({
+                  "data-testid": `bare-subagent-card-${sub.id}`,
+                  "data-status": sub.status,
+                  "data-selected": isSelected ? "true" : undefined
+                })
+                .children(
+                  Button(h, {
+                    color: "secondary",
+                    variant: "ghost",
+                    size: "sm",
+                    className: "oa-subagent-card-main",
+                    attrs: {
+                      "data-testid": `bare-subagent-open-${sub.id}`
+                    },
+                    onClick: BareMsg.OpenedSubagent({ id: sub.id }),
+                    children: [
+                      h.span
+                        .class("oa-subagent-card-glyph")
+                        .attrs({
+                          "data-status": sub.status,
+                          "aria-hidden": "true"
+                        })
+                        .children(renderSubagentGlyph(h, sub, 13)),
+                      h.div.class("oa-subagent-card-body").children(
+                        h.div.class("oa-subagent-card-top").children(
+                          h.span
+                            .class("oa-subagent-card-name")
+                            .attrs({ title: sub.description || sub.title })
+                            .children(sub.description || sub.title),
+                          showWt
+                            ? h.span
+                                .class("oa-subagent-card-wt")
+                                .attrs({ title: sub.directory })
+                                .children(wt)
+                            : null
+                        ),
+                        h.div.class("oa-subagent-card-meta").children(
+                          h.span
+                            .class("oa-subagent-card-action")
+                            .attrs({ title: liveAction })
+                            .children(liveAction),
+                          sub.toolCount > 0
+                            ? h.span.class("oa-subagent-card-stat").children(
+                                `${sub.toolCount} ${sub.toolCount === 1 ? "tool" : "tools"}`
+                              )
+                            : null,
+                          elapsed.length > 0
+                            ? h.span.class("oa-subagent-card-stat").children(elapsed)
+                            : null
+                        )
+                      )
+                    ]
+                  }),
+                  sub.status === "running"
+                    ? Button(h, {
+                        color: "danger",
+                        variant: "ghost",
+                        size: "xs",
+                        uniform: true,
+                        disabled: stopping,
+                        className: "oa-subagent-card-stop",
+                        attrs: {
+                          title: "Stop subagent",
+                          "aria-label": `Stop ${sub.description || sub.title}`,
+                          "data-testid": `bare-subagent-stop-${sub.id}`
+                        },
+                        onClick: BareMsg.RequestedStopSubagent({ id: sub.id }),
+                        children: Icon(h, { name: "square", size: 10 })
+                      })
+                    : null
+                )
+            })
+          )
+        : null
+    )
+}
+
+const renderSubagentTranscriptPane = (
+  h: Html.H<BareMsg>,
+  model: BareModel,
+  sub: BareSubagentState
+) => {
+  const nowMs = model.subagentClockMs > 0 ? model.subagentClockMs : Date.now()
+  const elapsed = formatSubagentElapsed(sub, nowMs)
+  const wt = subagentWorktreeLeaf(sub.directory)
+  const agentBadge =
+    sub.agent.length > 0 ? sub.agent[0]!.toUpperCase() + sub.agent.slice(1) : "Subagent"
+  const statusLabel = formatSubagentStatusLabel(sub)
+  const stopping = model.subagentStoppingId === sub.id
+  const canSendFollowUp = !model.subagentSubmitting && model.subagentDraft.trim().length > 0
+  const durationMs =
+    sub.startedAtMs > 0 && sub.endedAtMs !== null && sub.endedAtMs >= sub.startedAtMs
+      ? sub.endedAtMs - sub.startedAtMs
+      : undefined
+
+  return h.aside
+    .key("bare-subagent-pane")
+    .class("oa-subagent-pane")
+    .attrs({
+      "data-testid": "bare-subagent-pane",
+      "data-status": sub.status,
+      "aria-label": `Subagent ${sub.description || sub.title}`
+    })
+    .children(
+      model.subagents.length > 1
+        ? h.div
+            .class("oa-subagent-tabs")
+            .attrs({ "data-testid": "bare-subagent-tabs", role: "tablist" })
+            .children(
+              ...model.subagents.map((item) => {
+                const active = item.id === sub.id
+                return Button(h, {
+                  key: `tab-${item.id}`,
+                  color: "secondary",
+                  variant: "ghost",
+                  size: "xs",
+                  selected: active,
+                  className: "oa-subagent-tab",
+                  attrs: {
+                    role: "tab",
+                    "aria-selected": String(active),
+                    "data-active": active ? "true" : undefined,
+                    "data-status": item.status,
+                    "data-testid": `bare-subagent-tab-${item.id}`,
+                    title: item.description || item.title
+                  },
+                  onClick: BareMsg.OpenedSubagent({ id: item.id }),
+                  children: [
+                    h.span
+                      .class("oa-subagent-tab-glyph")
+                      .attrs({ "data-status": item.status, "aria-hidden": "true" })
+                      .children(renderSubagentGlyph(h, item, 11)),
+                    h.span.class("oa-subagent-tab-label").children(item.description || item.title)
+                  ]
+                })
+              })
+            )
+        : null,
+      h.header.class("oa-subagent-pane-head").children(
+        h.div.class("oa-subagent-pane-title-row").children(
+          h.span
+            .class("oa-subagent-pane-glyph")
+            .attrs({ "data-status": sub.status, "aria-hidden": "true" })
+            .children(renderSubagentGlyph(h, sub, 14)),
+          h.div
+            .class("oa-subagent-pane-title")
+            .attrs({ title: sub.description || sub.title })
+            .children(sub.description || sub.title),
+          h.div.class("oa-subagent-pane-actions").children(
+            sub.status === "running"
+              ? Button(h, {
+                  size: "xs",
+                  variant: "outline",
+                  color: "secondary",
+                  disabled: stopping,
+                  attrs: { "data-testid": "bare-subagent-pane-stop" },
+                  onClick: BareMsg.RequestedStopSubagent({ id: sub.id }),
+                  children: [
+                    Icon(h, { name: "square", size: 10 }),
+                    h.span(stopping ? "Stopping…" : "Stop")
+                  ]
+                })
+              : null,
+            Button(h, {
+              size: "xs",
+              variant: "ghost",
+              color: "secondary",
+              uniform: true,
+              attrs: {
+                "aria-label": "Close subagent pane",
+                "data-testid": "bare-subagent-pane-close"
+              },
+              onClick: BareMsg.ClosedSubagentPane(),
+              children: Icon(h, { name: "x", size: 14 })
+            })
+          )
+        ),
+        h.div.class("oa-subagent-pane-meta").children(
+          h.span
+            .class("oa-subagent-badge")
+            .attrs({ "data-status": sub.status })
+            .children(statusLabel),
+          h.span.class("oa-subagent-meta-chip").children(
+            Icon(h, { name: "bot", size: 11 }),
+            h.span(agentBadge)
+          ),
+          wt.length > 0
+            ? h.span
+                .class("oa-subagent-meta-chip")
+                .attrs({ title: sub.directory })
+                .children(Icon(h, { name: "git-branch", size: 11 }), h.span(wt))
+            : null,
+          sub.toolCount > 0
+            ? h.span.class("oa-subagent-meta-text").children(
+                `${sub.toolCount} ${sub.toolCount === 1 ? "tool" : "tools"}`
+              )
+            : null,
+          elapsed.length > 0
+            ? h.span.class("oa-subagent-meta-text").children(elapsed)
+            : null
+        )
+      ),
+      h.div
+        .key(`sub-scroll-${sub.id}`)
+        .class("oa-subagent-pane-scroll")
+        .attrs({ "data-testid": "bare-subagent-scroll" })
+        .children(
+          sub.prompt.trim().length > 0
+            ? h.div
+                .class("oa-subagent-prompt-bubble")
+                .attrs({ "data-testid": "bare-subagent-prompt" })
+                .children(sub.prompt)
+            : null,
+          sub.activity.length > 0
+            ? ActivityGroup(h, {
+                key: `sub-act-${sub.id}`,
+                props: {
+                  items: [...sub.activity],
+                  streaming: sub.status === "running",
+                  defaultOpen: true,
+                  openableSubagents: true,
+                  ...(durationMs !== undefined ? { durationMs } : {})
+                },
+                onEmit: {
+                  SelectedSubagent: ({ id }) => BareMsg.OpenedSubagent({ id }),
+                  StopSubagent: ({ id }) => BareMsg.RequestedStopSubagent({ id })
+                }
+              })
+            : null,
+          sub.reply.trim().length > 0
+            ? h.div
+                .key(`sub-reply-${sub.id}`)
+                .attrs({ "data-testid": "bare-subagent-reply" })
+                .children(
+                  MarkdownView(h, {
+                    content: sub.reply,
+                    className: "oa-bare-reply",
+                    streaming: sub.status === "running"
+                  })
+                )
+            : null,
+          sub.errorText.trim().length > 0
+            ? h.div
+                .class("oa-bare-error")
+                .attrs({ "data-testid": "bare-subagent-error" })
+                .children(sub.errorText)
+            : null,
+          sub.status === "running"
+            ? WorkingRow(h, { label: sub.currentAction || "Working…" })
+            : sub.status === "stopped"
+              ? h.div.class("oa-subagent-stopped-note").children("Subagent stopped.")
+              : sub.activity.length === 0 && sub.reply.trim().length === 0 && sub.errorText.trim().length === 0
+                ? h.div.class("oa-subagent-stopped-note").children("No activity recorded yet.")
+                : null
+        ),
+      h.form
+        .class("oa-subagent-composer")
+        .attrs({ "data-testid": "bare-subagent-composer" })
+        .on("submit", () => BareMsg.SubmittedSubagentMessage(), { preventDefault: true })
+        .children(
+          Textarea(h, {
+            value: model.subagentDraft,
+            placeholder:
+              sub.status === "running"
+                ? "Steer this subagent…"
+                : "Send a follow-up to this subagent…",
+            rows: 1,
+            maxRows: 4,
+            autoResize: true,
+            variant: "outline",
+            attrs: {
+              "aria-label": "Message subagent",
+              "data-testid": "bare-subagent-input"
+            },
+            onInput: (value): BareMsg => BareMsg.SubagentDraftChanged({ value }),
+            onKeyDown: (evt): BareMsg | undefined => {
+              if (evt.key === "Enter" && !evt.shift && !evt.composing) {
+                return BareMsg.SubmittedSubagentMessage()
+              }
+              return undefined
+            }
+          }),
+          Button(h, {
+            type: "submit",
+            color: "primary",
+            variant: "solid",
+            size: "xs",
+            pill: true,
+            uniform: true,
+            disabled: !canSendFollowUp,
+            attrs: {
+              "aria-label": "Send message to subagent",
+              "data-testid": "bare-subagent-send"
+            },
+            children: Icon(h, { name: "arrow-up", size: 13 })
+          })
+        )
+    )
+}
+
 export const BareApp = Html.component({
   name: "BareApp",
   model: BareModel,
@@ -3833,12 +5486,23 @@ export const BareApp = Html.component({
       idleTimerArmed: false,
       idleFlushDueAt: 0,
       messages: [],
-      backgroundThreads: {}
+      backgroundThreads: {},
+      subagents: [],
+      activeSubagentId: null,
+      subagentsStripExpanded: null,
+      subagentDraft: "",
+      subagentSubmitting: false,
+      subagentStoppingId: null,
+      subagentClockMs: 0,
+      pendingWakeups: null
     }
   },
   subscriptions: ({ model }) => [
     bareWorkerEventsSubscription,
     bareImageEventsSubscription,
+    ...(model.subagents.some((s) => s.status === "running")
+      ? [bareSubagentClockSubscription]
+      : []),
     ...(model.authState === "signed_in" && model.authAccountId.length > 0
       ? [
           makeBareConvexAccountLiveSubscription(model.authAccountId),
@@ -4027,14 +5691,31 @@ export const BareApp = Html.component({
       }
       scrollThreadToBottom(true)
       queueMicrotask(() => scrollThreadToBottom(true))
-      return $.evolve({
+      const hydratedModel: BareModel = {
+        ...$.model,
         conversations: mergedConversations,
         conversationsLoading: false,
         conversationId: result.conversationId,
         lastSyncedSeq: hydratedSeq,
         nextSeq: Math.max($.model.nextSeq, result.messages.length + 1),
-        messages: result.messages
-      })
+        messages: syncSubagentsOntoMessages(result.messages, $.model.subagents, Date.now())
+      }
+      if (
+        $.model.pendingWakeups &&
+        ($.model.pendingWakeups.conversationId === "" ||
+          $.model.pendingWakeups.conversationId === result.conversationId)
+      ) {
+        const reconciled = reconcileAutonomousWakeups(
+          hydratedModel,
+          result.conversationId,
+          $.model.pendingWakeups.wakeups,
+          Date.now()
+        )
+        return reconciled.commands.length > 0
+          ? $.set(reconciled.model).run(...reconciled.commands)
+          : $.set(reconciled.model)
+      }
+      return $.set(hydratedModel)
     },
 
     ConversationsSynced: ($, { accountId, conversations }) => {
@@ -4129,7 +5810,7 @@ export const BareApp = Html.component({
         lastSyncedSeq: nextSyncedSeq,
         conversations: nextConversations,
         nextSeq: Math.max($.model.nextSeq, snapshot.messages.length + 1),
-        messages: snapshot.messages
+        messages: syncSubagentsOntoMessages(snapshot.messages, $.model.subagents, Date.now())
       })
     },
 
@@ -4196,12 +5877,24 @@ export const BareApp = Html.component({
           flushGen: $.model.flushGen + 1,
           messages: cached.messages,
           backgroundThreads: nextBackgroundThreads,
+          subagents: [],
+          activeSubagentId: null,
+          subagentsStripExpanded: null,
+          subagentDraft: "",
+          subagentSubmitting: false,
+          subagentStoppingId: null,
+          pendingWakeups: null,
           ...(closeAfter ? { sidebarOpen: false } : {})
         })
+        const cachedKnownChildIds = extractKnownSubagentIdsFromMessages(cached.messages)
+        const setConvCmd = SetBareConversation.make({
+          conversationId: targetId,
+          ...(cachedKnownChildIds.length > 0 ? { knownChildIds: [...cachedKnownChildIds] } : {})
+        })
         return isCachedBusy
-          ? next.run(SetBareConversation.make({ conversationId: targetId }))
+          ? next.run(setConvCmd)
           : next.run(
-              SetBareConversation.make({ conversationId: targetId }),
+              setConvCmd,
               LoadBareConversation.make({
                 accountId: $.model.authAccountId,
                 conversationId: targetId,
@@ -4230,6 +5923,13 @@ export const BareApp = Html.component({
         flushGen: $.model.flushGen + 1,
         messages: [],
         backgroundThreads: stashed,
+        subagents: [],
+        activeSubagentId: null,
+        subagentsStripExpanded: null,
+        subagentDraft: "",
+        subagentSubmitting: false,
+        subagentStoppingId: null,
+        pendingWakeups: null,
         ...(closeAfter ? { sidebarOpen: false } : {})
       }).run(
         SetBareConversation.make({ conversationId: targetId }),
@@ -4253,6 +5953,7 @@ export const BareApp = Html.component({
         return $.model
       }
       const isBackgroundRefresh = $.model.loadingConversationId.length === 0
+      const knownChildIds = extractKnownSubagentIdsFromMessages(result.messages)
       if (isBackgroundRefresh) {
         if (!result.ok) return $.model
         const hasUnsavedLocal = $.model.messages.some((m) => m.id.startsWith("msg-"))
@@ -4270,7 +5971,7 @@ export const BareApp = Html.component({
         return $.evolve({
           lastSyncedSeq: nextSyncedSeq,
           nextSeq: Math.max($.model.nextSeq, result.messages.length + 1),
-          messages: result.messages
+          messages: syncSubagentsOntoMessages(result.messages, $.model.subagents, Date.now())
         })
       }
       scrollThreadToBottom(true)
@@ -4278,12 +5979,34 @@ export const BareApp = Html.component({
         scrollThreadToBottom(true)
         focusBareInput(true)
       })
-      return $.evolve({
+      const loadedModel: BareModel = {
+        ...$.model,
         loadingConversationId: "",
         lastSyncedSeq: Math.max($.model.lastSyncedSeq, result.lastEventSeq ?? 0),
         nextSeq: Math.max($.model.nextSeq, result.messages.length + 1),
-        messages: result.messages
-      })
+        messages: syncSubagentsOntoMessages(result.messages, $.model.subagents, Date.now())
+      }
+      const pending =
+        $.model.pendingWakeups &&
+        ($.model.pendingWakeups.conversationId === "" ||
+          $.model.pendingWakeups.conversationId === result.conversationId)
+          ? $.model.pendingWakeups.wakeups
+          : null
+      const reconciled = pending
+        ? reconcileAutonomousWakeups(loadedModel, result.conversationId, pending, Date.now())
+        : { model: loadedModel, commands: [] as ReadonlyArray<BareStreamCommand> }
+      const cmds: Array<
+        BareStreamCommand | Command.Command<Component.Noop, SetBareConversation>
+      > = [...reconciled.commands]
+      if (knownChildIds.length > 0) {
+        cmds.push(
+          SetBareConversation.make({
+            conversationId: result.conversationId,
+            knownChildIds: [...knownChildIds]
+          })
+        )
+      }
+      return cmds.length > 0 ? $.set(reconciled.model).run(...cmds) : $.set(reconciled.model)
     },
 
     StartedNewConversation: ($) => {
@@ -4317,6 +6040,13 @@ export const BareApp = Html.component({
         flushGen: $.model.flushGen + 1,
         messages: [],
         backgroundThreads: stashed,
+        subagents: [],
+        activeSubagentId: null,
+        subagentsStripExpanded: null,
+        subagentDraft: "",
+        subagentSubmitting: false,
+        subagentStoppingId: null,
+        pendingWakeups: null,
         ...(closeAfter ? { sidebarOpen: false } : {})
       }).run(SetBareConversation.make({ conversationId: "" }))
     },
@@ -5592,7 +7322,129 @@ export const BareApp = Html.component({
         }
       })
       return pid ? tr.run(fetchBareProjectWorkspaceCmd.make({ projectId: pid })) : tr
-    }
+    },
+
+    OpenedSubagent: ($, { id }) => {
+      const cleanId = id.trim()
+      if (cleanId.length === 0) return $.model
+      const hasExisting = $.model.subagents.some((s) => s.id === cleanId)
+      const nextSubagents = hasExisting
+        ? $.model.subagents
+        : upsertBareSubagentSnapshot($.model.subagents, {
+            id: cleanId,
+            parentSessionId: "",
+            agent: "general",
+            title: "Subagent",
+            description: "Loading subagent…",
+            prompt: "",
+            directory: $.model.cwd,
+            status: "running",
+            startedAtMs: Date.now(),
+            endedAtMs: null,
+            toolCount: 0,
+            currentAction: "Loading…",
+            waitingPermission: false,
+            reply: "",
+            errorText: ""
+          })
+      return $.evolve({
+        activeView: "chat" as const,
+        settingsOpen: false,
+        activeSubagentId: cleanId,
+        subagents: nextSubagents,
+        subagentDraft: ""
+      }).run(fetchBareSubagentDetailCmd.make({ subagentId: cleanId }))
+    },
+
+    ClosedSubagentPane: ($) =>
+      $.model.activeSubagentId !== null ? $.evolve({ activeSubagentId: null }) : $.model,
+
+    ToggledSubagentPane: ($) => {
+      if ($.model.activeSubagentId !== null) {
+        return $.evolve({ activeSubagentId: null })
+      }
+      const target =
+        $.model.subagents.find((s) => s.status === "running") ??
+        $.model.subagents[$.model.subagents.length - 1]
+      if (!target) return $.model
+      return $.evolve({
+        activeView: "chat" as const,
+        settingsOpen: false,
+        activeSubagentId: target.id,
+        subagentDraft: ""
+      }).run(fetchBareSubagentDetailCmd.make({ subagentId: target.id }))
+    },
+
+    ToggledSubagentsStrip: ($) => {
+      const runningCount = $.model.subagents.filter((s) => s.status === "running").length
+      const currentlyExpanded =
+        $.model.subagentsStripExpanded !== null
+          ? $.model.subagentsStripExpanded
+          : runningCount > 0
+      return $.evolve({ subagentsStripExpanded: !currentlyExpanded })
+    },
+
+    SubagentDetailLoaded: ($, { subagent }) => {
+      if (!subagent) return $.model
+      const nextSubagents = upsertBareSubagentDetail($.model.subagents, subagent)
+      const nextMessages = syncSubagentsOntoMessages($.model.messages, nextSubagents, Date.now())
+      if ($.model.activeSubagentId === subagent.id) {
+        scrollSubagentPaneToBottom()
+      }
+      return $.evolve({
+        subagents: nextSubagents,
+        messages: nextMessages
+      })
+    },
+
+    RequestedStopSubagent: ($, { id }) => {
+      const cleanId = id.trim()
+      if (cleanId.length === 0 || $.model.subagentStoppingId === cleanId) return $.model
+      return $.evolve({ subagentStoppingId: cleanId }).run(
+        stopBareSubagentCmd.make({ subagentId: cleanId })
+      )
+    },
+
+    StopSubagentSettled: ($, { id, ok }) => {
+      const nextSubagents = ok
+        ? $.model.subagents.map((s) =>
+            s.id === id
+              ? {
+                  ...s,
+                  status: "stopped" as const,
+                  endedAtMs: Date.now(),
+                  currentAction: "",
+                  waitingPermission: false
+                }
+              : s
+          )
+        : $.model.subagents
+      return $.evolve({
+        subagents: nextSubagents,
+        messages: syncSubagentsOntoMessages($.model.messages, nextSubagents, Date.now()),
+        subagentStoppingId: $.model.subagentStoppingId === id ? null : $.model.subagentStoppingId
+      })
+    },
+
+    SubagentDraftChanged: ($, { value }) => $.evolve({ subagentDraft: value }),
+
+    SubmittedSubagentMessage: ($) => {
+      const subId = $.model.activeSubagentId
+      const text = $.model.subagentDraft.trim()
+      if (!subId || text.length === 0 || $.model.subagentSubmitting) return $.model
+      return $.evolve({
+        subagentDraft: "",
+        subagentSubmitting: true
+      }).run(sendBareSubagentMessageCmd.make({ subagentId: subId, text }))
+    },
+
+    SubagentMessageSettled: ($) => $.evolve({ subagentSubmitting: false }),
+
+    SubagentClockTick: ($, { now }) =>
+      $.evolve({
+        subagentClockMs: now,
+        messages: syncSubagentsOntoMessages($.model.messages, $.model.subagents, now)
+      })
   },
   view: (h, model) => {
     if (model.authState === "checking") {
@@ -6033,57 +7885,91 @@ export const BareApp = Html.component({
               )
           : null,
         h.div.class("oa-bare-main").children(
-          model.activeView !== "chat" || ideBridgeAvailable || !model.sidebarOpen
-            ? h.header
-                .class("oa-bare-header")
-                .attrs({
-                  "data-slot": "bare-header",
-                  "data-testid": "bare-header",
-                  "data-sidebar-open": model.sidebarOpen ? "true" : "false"
-                })
-                .children(
-                  h.div.class("oa-bare-header-left").children(
-                    !model.sidebarOpen
-                      ? SidebarIconButton(h, {
-                          icon: "panel-left",
-                          label: "Show sidebar",
-                          title: "Show sidebar (⌘B)",
-                          className: "oa-bare-sidebar-reopen",
-                          testId: "bare-sidebar-open-btn",
-                          onClick: BareMsg.ToggledSidebar()
-                        })
-                      : null,
-                    model.activeView === "project"
+          (() => {
+            const runningSubagents = model.subagents.filter((s) => s.status === "running").length
+            const hasSubagents = model.subagents.length > 0
+            const showHeader =
+              model.activeView !== "chat" || ideBridgeAvailable || !model.sidebarOpen || hasSubagents
+            if (!showHeader) return null
+            return h.header
+              .class("oa-bare-header")
+              .attrs({
+                "data-slot": "bare-header",
+                "data-testid": "bare-header",
+                "data-sidebar-open": model.sidebarOpen ? "true" : "false"
+              })
+              .children(
+                h.div.class("oa-bare-header-left").children(
+                  !model.sidebarOpen
+                    ? SidebarIconButton(h, {
+                        icon: "panel-left",
+                        label: "Show sidebar",
+                        title: "Show sidebar (⌘B)",
+                        className: "oa-bare-sidebar-reopen",
+                        testId: "bare-sidebar-open-btn",
+                        onClick: BareMsg.ToggledSidebar()
+                      })
+                    : null,
+                  model.activeView === "project"
+                    ? Button(h, {
+                        size: "xs",
+                        variant: "ghost",
+                        color: "secondary",
+                        attrs: { "data-testid": "bare-project-back" },
+                        onClick: BareMsg.TpOpenedProjects(),
+                        children: [
+                          Icon(h, { name: "arrow-left", size: 13 }),
+                          h.span("Projects")
+                        ]
+                      })
+                    : model.activeView !== "chat"
                       ? Button(h, {
                           size: "xs",
                           variant: "ghost",
                           color: "secondary",
-                          attrs: { "data-testid": "bare-project-back" },
-                          onClick: BareMsg.TpOpenedProjects(),
+                          attrs: { "data-testid": "bare-settings-back" },
+                          onClick:
+                            model.activeView === "settings"
+                              ? BareMsg.ClosedSettings()
+                              : BareMsg.TpBackToChat(),
                           children: [
                             Icon(h, { name: "arrow-left", size: 13 }),
-                            h.span("Projects")
+                            h.span("Back to chat")
                           ]
                         })
-                      : model.activeView !== "chat"
-                        ? Button(h, {
-                            size: "xs",
-                            variant: "ghost",
-                            color: "secondary",
-                            attrs: { "data-testid": "bare-settings-back" },
-                            onClick:
-                              model.activeView === "settings"
-                                ? BareMsg.ClosedSettings()
-                                : BareMsg.TpBackToChat(),
-                            children: [
-                              Icon(h, { name: "arrow-left", size: 13 }),
-                              h.span("Back to chat")
-                            ]
-                          })
-                        : null
-                  )
-                )
-            : null,
+                      : null
+                ),
+                model.activeView === "chat" && hasSubagents
+                  ? h.div.class("oa-bare-header-right").children(
+                      Button(h, {
+                        color: "secondary",
+                        variant: "outline",
+                        size: "xs",
+                        pill: true,
+                        selected: model.activeSubagentId !== null,
+                        className: "oa-subagents-header-pill",
+                        attrs: {
+                          "data-active": model.activeSubagentId !== null ? "true" : undefined,
+                          "data-running": runningSubagents > 0 ? "true" : undefined,
+                          "data-testid": "bare-header-subagents-btn",
+                          title: "Toggle subagents transcript pane"
+                        },
+                        onClick: BareMsg.ToggledSubagentPane(),
+                        children: [
+                          runningSubagents > 0
+                            ? Icon(h, { name: "loader", size: 12, className: "oa-ai-spin" })
+                            : Icon(h, { name: "bot", size: 12 }),
+                          h.span(
+                            runningSubagents > 0
+                              ? `${runningSubagents} ${runningSubagents === 1 ? "subagent" : "subagents"} running`
+                              : `${model.subagents.length} ${model.subagents.length === 1 ? "subagent" : "subagents"}`
+                          )
+                        ]
+                      })
+                    )
+                  : null
+              )
+          })(),
           model.activeView === "settings"
             ? renderBareSettingsPane(h, model, {
                 accountLabel,
@@ -6194,10 +8080,21 @@ export const BareApp = Html.component({
                         BareMsg.TpToggledArchiveProject({ projectId, archived }),
                       onDeleteProject: (projectId) => BareMsg.TpDeletedProject({ projectId })
                     })
-                  : h.main
-                .class("oa-bare-shell")
-                .attrs({ "data-has-messages": hasMessages ? "true" : "false" })
-            .children(
+                  : (() => {
+                      const activeSubagent =
+                        model.activeSubagentId !== null
+                          ? (model.subagents.find((s) => s.id === model.activeSubagentId) ?? null)
+                          : null
+                      return h.div
+                        .class("oa-bare-content-split")
+                        .attrs({
+                          "data-subagent-pane-open": activeSubagent !== null ? "true" : "false"
+                        })
+                        .children(
+                          h.main
+                            .class("oa-bare-shell")
+                            .attrs({ "data-has-messages": hasMessages ? "true" : "false" })
+                            .children(
               isLoadingConv && !hasMessages
                 ? h.div
                     .key("bare-conv-loading")
@@ -6270,9 +8167,16 @@ export const BareApp = Html.component({
                                         props: {
                                           items: [...msg.activity],
                                           streaming: msg.streaming,
+                                          openableSubagents: true,
                                           ...(msg.durationMs !== null
                                             ? { durationMs: msg.durationMs }
                                             : {})
+                                        },
+                                        onEmit: {
+                                          SelectedSubagent: ({ id }) =>
+                                            BareMsg.OpenedSubagent({ id }),
+                                          StopSubagent: ({ id }) =>
+                                            BareMsg.RequestedStopSubagent({ id })
                                         }
                                       })
                                     : null,
@@ -6303,12 +8207,14 @@ export const BareApp = Html.component({
                       )
                   : null,
               h.div.key("bare-composer").class("oa-bare-composer-wrap").children(
-                h.form
-                  .class("oa-bare-form")
-                  .on("submit", () => (isBusy ? BareMsg.Interrupt() : BareMsg.Submit()), {
-                    preventDefault: true
-                  })
-                  .children(
+                h.div.class("oa-bare-composer-col").children(
+                  renderSubagentsLiveStrip(h, model),
+                  h.form
+                    .class("oa-bare-form")
+                    .on("submit", () => (isBusy ? BareMsg.Interrupt() : BareMsg.Submit()), {
+                      preventDefault: true
+                    })
+                    .children(
                     h.div
                       .class("oa-bare-bar")
                       .attrs({
@@ -6482,8 +8388,14 @@ export const BareApp = Html.component({
                         })
                       )
                   )
+                )
               )
-            )
+            ),
+            activeSubagent !== null
+              ? renderSubagentTranscriptPane(h, model, activeSubagent)
+              : null
+          )
+              })()
         ),
         ideBridgeAvailable
           ? DesktopIdeWorkbench(h, {

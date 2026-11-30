@@ -2257,7 +2257,11 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         })
         try {
           resetBareNativeBridgeForTests()
-          window.localStorage.removeItem("oa_bare_active_team_id")
+          try {
+            window.localStorage?.removeItem?.("oa_bare_active_team_id")
+          } catch {
+            // ignore in environments without localStorage
+          }
           win["__oaDesktopPostMessage"] = (payload: unknown) => {
             if (typeof payload !== "object" || payload === null) return
             const rec = payload as Record<string, unknown>
@@ -2428,7 +2432,299 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             assert.ok(apiCalls.some((c) => c.method === "POST" && c.path === "/api/projects/proj_psionic/threads"))
           }).pipe(Effect.provide(testLayer))
         } finally {
-          window.localStorage.removeItem("oa_bare_active_team_id")
+          try {
+            window.localStorage?.removeItem?.("oa_bare_active_team_id")
+          } catch {
+            // ignore in environments without localStorage
+          }
+          resetBareNativeBridgeForTests()
+          if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
+          else win["__oaDesktopPostMessage"] = prevOverride
+        }
+      })
+  )
+
+  it.effect(
+    "renders live subagents strip, activity rows, split-view transcript side pane, stop/steer controls, and autonomous wakeup turns",
+    () =>
+      Effect.gen(function* () {
+        resetBareNativeBridgeForTests()
+        const win = window as unknown as Record<string, unknown>
+        const prevOverride = win["__oaDesktopPostMessage"]
+        const stoppedIds: Array<string> = []
+        const steeredMessages: Array<{ readonly subagentId: string; readonly text: string }> = []
+        const detailRequests: Array<string> = []
+
+        win["__oaDesktopPostMessage"] = (payload: unknown) => {
+          const rec = payload as Record<string, unknown>
+          const method = String(rec["method"] ?? "")
+          const id = String(rec["id"] ?? "")
+          if (method === "getAuth") {
+            dispatchBareWorkerEvent({
+              kind: "auth",
+              state: "signed_in",
+              accountId: "wos_user_sub",
+              email: "chris@openagents.com",
+              label: "Christopher David"
+            })
+            return
+          }
+          if (method === "creditsStatus") {
+            queueMicrotask(() => {
+              const rpc = win["__oaBareRpc"] as ((id: string, res: unknown) => void) | undefined
+              rpc?.(id, { ok: true, balanceUsdMicros: 91_290_000, starterClaimed: true })
+            })
+            return
+          }
+          if (method === "getSubagentDetail") {
+            detailRequests.push(String(rec["subagentId"] ?? ""))
+            queueMicrotask(() => {
+              const rpc = win["__oaBareRpc"] as ((id: string, res: unknown) => void) | undefined
+              rpc?.(id, { ok: false, subagent: null })
+            })
+            return
+          }
+          if (method === "stopSubagent") {
+            const subId = String(rec["subagentId"] ?? "")
+            stoppedIds.push(subId)
+            queueMicrotask(() => {
+              const rpc = win["__oaBareRpc"] as ((id: string, res: unknown) => void) | undefined
+              rpc?.(id, { ok: true })
+            })
+            return
+          }
+          if (method === "sendSubagentMessage") {
+            steeredMessages.push({
+              subagentId: String(rec["subagentId"] ?? ""),
+              text: String(rec["text"] ?? "")
+            })
+            queueMicrotask(() => {
+              const rpc = win["__oaBareRpc"] as ((id: string, res: unknown) => void) | undefined
+              rpc?.(id, { ok: true })
+            })
+            return
+          }
+        }
+
+        const spy: BareTestSpy = {
+          savedUserMessages: [],
+          savedAssistantTurns: [],
+          magicStarts: [],
+          magicVerifies: [],
+          oauthStarts: [],
+          hydrateCalls: []
+        }
+        const testLayer = makeBareTestLayer([], { spy })
+
+        try {
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            yield* TestHost.settle
+
+            // Submit parent prompt launching 2 parallel background subagents
+            yield* play.type(Locator.testId("bare-input"), "Delegate Wave 1 to 2 parallel subagents")
+            yield* play.click(Locator.testId("bare-submit"))
+            yield* TestHost.settle
+
+            dispatchBareWorkerEvent({
+              kind: "subagent_spawned",
+              ticket: 1,
+              id: "ses_sub_alpha",
+              parentSessionId: "ses_parent_1",
+              agent: "general",
+              description: "Implement #14194 probe-hw",
+              prompt: "Implement --probe-hw in psionic/platform/",
+              directory: "/worktrees/psionic-14194-probe-hw",
+              status: "running",
+              output: "The subagent is working in the background (sessionID: ses_sub_alpha)."
+            }, 1000)
+            dispatchBareWorkerEvent({
+              kind: "subagent_spawned",
+              ticket: 2,
+              id: "ses_sub_beta",
+              parentSessionId: "ses_parent_1",
+              agent: "general",
+              description: "Implement #14195 node-store",
+              prompt: "Implement pure-Node store in apps/desktop/",
+              directory: "/worktrees/psionic-14195-node-store",
+              status: "running",
+              output: "The subagent is working in the background (sessionID: ses_sub_beta)."
+            }, 1050)
+            dispatchBareWorkerEvent({ kind: "reply", text: "Launched Wave 1 across 2 parallel subagents." }, 1100)
+            dispatchBareWorkerEvent({ kind: "ended", ending: "finished", text: "" }, 1200)
+            yield* TestHost.settle
+
+            // Even after parent turn ended, BOTH subagents stay visible & running in ActivityGroup, header pill, and live strip!
+            yield* play.expect(Locator.testId("bare-header-subagents-btn")).toHaveText("2 subagents running")
+            yield* play.expect(Locator.testId("bare-subagents-strip")).toExist()
+            yield* play.expect(Locator.testId("bare-subagent-card-ses_sub_alpha")).toExist()
+            yield* play.expect(Locator.testId("bare-subagent-card-ses_sub_beta")).toExist()
+            yield* play.expect(Locator.testId("act-subagent-ses_sub_alpha")).toExist()
+            yield* play.expect(Locator.testId("act-subagent-ses_sub_beta")).toExist()
+            // Because subagents are still running, ActivityGroup stays live-expanded with "Ran 2 subagents" header!
+            yield* play.expect(Locator.testId("ai-activity-summary")).toHaveText("Ran 2 subagents")
+
+            // Stream live thoughts + tools + worktree move + reply from subagent alpha
+            dispatchBareWorkerEvent({
+              kind: "subagent_activity",
+              subagentId: "ses_sub_alpha",
+              delta: { kind: "thought", text: "Inspecting inkling-metal.c for pm_open()." }
+            }, 2000)
+            dispatchBareWorkerEvent({
+              kind: "subagent_activity",
+              subagentId: "ses_sub_alpha",
+              delta: { kind: "view", id: "read-1", path: "psionic/platform/inkling-metal.c", found: true }
+            }, 2200)
+            dispatchBareWorkerEvent({
+              kind: "subagent_activity",
+              subagentId: "ses_sub_alpha",
+              delta: { kind: "ask", id: "cmd-1", command: "make probe-test", filePath: "" }
+            }, 2400)
+            dispatchBareWorkerEvent({
+              kind: "subagent_activity",
+              subagentId: "ses_sub_alpha",
+              delta: { kind: "command", id: "cmd-1", command: "make probe-test", exit: 0, timedOut: false, output: "OK" }
+            }, 2600)
+            yield* TestHost.settle
+
+            // Click subagent alpha card -> opens split-view Subagent Transcript Side Pane with live thoughts & tools
+            yield* play.click(Locator.testId("bare-subagent-open-ses_sub_alpha"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-subagent-pane")).toExist()
+            yield* play.expect(Locator.testId("bare-subagent-tabs")).toExist()
+            yield* play.expect(Locator.testId("bare-subagent-prompt")).toHaveText(
+              "Implement --probe-hw in psionic/platform/"
+            )
+            yield* play.expect(
+              Locator.inside(Locator.testId("bare-subagent-scroll"), Locator.text("Inspecting inkling-metal.c"))
+            ).toExist()
+            yield* play.expect(
+              Locator.inside(Locator.testId("bare-subagent-scroll"), Locator.text("make probe-test"))
+            ).toExist()
+            assert.ok(detailRequests.includes("ses_sub_alpha"))
+
+            // Send a live steer message to subagent alpha
+            yield* play.type(Locator.testId("bare-subagent-input"), "Also check CUDA fallback")
+            yield* play.click(Locator.testId("bare-subagent-send"))
+            yield* TestHost.settle
+            assert.deepStrictEqual(steeredMessages, [
+              { subagentId: "ses_sub_alpha", text: "Also check CUDA fallback" }
+            ])
+
+            // Switch to subagent beta tab and stop it
+            yield* play.click(Locator.testId("bare-subagent-tab-ses_sub_beta"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-subagent-prompt")).toHaveText(
+              "Implement pure-Node store in apps/desktop/"
+            )
+            yield* play.click(Locator.testId("bare-subagent-pane-stop"))
+            yield* TestHost.settle
+            assert.deepStrictEqual(stoppedIds, ["ses_sub_beta"])
+            yield* play.expect(Locator.testId("bare-header-subagents-btn")).toHaveText("1 subagent running")
+
+            // Complete subagent alpha, then simulate OpenCode autonomous parent wakeup (`turn_started`)
+            dispatchBareWorkerEvent({
+              kind: "subagent_activity",
+              subagentId: "ses_sub_alpha",
+              delta: { kind: "reply", text: "Finished #14194 with all checks passing." }
+            }, 3000)
+            dispatchBareWorkerEvent({
+              kind: "subagent_activity",
+              subagentId: "ses_sub_alpha",
+              delta: { kind: "status", status: "completed" }
+            }, 3100)
+            dispatchBareWorkerEvent({
+              kind: "turn_started",
+              sessionId: "ses_parent_1",
+              autonomous: true
+            }, 3200)
+            dispatchBareWorkerEvent({
+              kind: "reply",
+              text: "Subagent #14194 finished cleanly!"
+            }, 3300)
+            dispatchBareWorkerEvent({
+              kind: "ended",
+              ending: "finished",
+              text: ""
+            }, 3400)
+            yield* TestHost.settle
+
+            // Autonomous wakeup creates a distinct second assistant message AND persists it to Convex!
+            // Also once both subagents finish, Turn 1's ActivityGroup collapses to its summary mentioning "2 subagents".
+            yield* play.expect(
+              Locator.inside(Locator.testId("ai-activity-summary"), Locator.text("2 subagents"))
+            ).toExist()
+            yield* play.expect(Locator.text("Launched Wave 1 across 2 parallel subagents.")).toExist()
+            yield* play.expect(Locator.text("Subagent #14194 finished cleanly!")).toExist()
+            assert.equal(spy.savedAssistantTurns.length, 2)
+            assert.ok(spy.savedAssistantTurns[1]!.text.includes("Subagent #14194 finished cleanly!"))
+            assert.notStrictEqual(spy.savedAssistantTurns[0]!.turnId, spy.savedAssistantTurns[1]!.turnId)
+
+            // Reconciling local OpenCode wakeups deduplicates already-present messages and recovers missed wrap-up messages!
+            dispatchBareWorkerEvent({
+              kind: "session_wakeups_sync",
+              conversationId: spy.savedAssistantTurns[0]!.conversationId,
+              sessionId: "ses_parent_1",
+              notify: false,
+              wakeups: [
+                {
+                  id: "msg_wakeup_dup",
+                  text: "Subagent #14194 finished cleanly!",
+                  activity: [],
+                  errorText: "",
+                  ending: "finished",
+                  createdMs: 3300,
+                  durationMs: 100
+                },
+                {
+                  id: "msg_wrapup_2",
+                  text: "All Wave 1 subagents complete.",
+                  activity: [{ id: "wt-1", kind: "thought", text: "Summarizing Wave 1", running: false }],
+                  errorText: "",
+                  ending: "finished",
+                  createdMs: 4000,
+                  durationMs: 500
+                }
+              ]
+            }, 4100)
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.text("All Wave 1 subagents complete.")).toExist()
+            assert.equal(spy.savedAssistantTurns.length, 3)
+            assert.strictEqual(spy.savedAssistantTurns[2]!.turnId, "oc-wakeup-msg_wrapup_2")
+            assert.strictEqual(spy.savedAssistantTurns[2]!.text, "All Wave 1 subagents complete.")
+
+            // Background wakeup for a DIFFERENT conversation persists to Convex without mutating current thread!
+            dispatchBareWorkerEvent({
+              kind: "session_wakeups_sync",
+              conversationId: "conv_other_bg",
+              sessionId: "ses_other_parent",
+              notify: true,
+              wakeups: [
+                {
+                  id: "msg_bg_other",
+                  text: "Other chat finished in background.",
+                  activity: [],
+                  errorText: "",
+                  ending: "finished",
+                  createdMs: 4200,
+                  durationMs: 200
+                }
+              ]
+            }, 4300)
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.text("Other chat finished in background.")).toBeAbsent()
+            assert.equal(spy.savedAssistantTurns.length, 4)
+            assert.strictEqual(spy.savedAssistantTurns[3]!.conversationId, "conv_other_bg")
+            assert.strictEqual(spy.savedAssistantTurns[3]!.turnId, "oc-wakeup-msg_bg_other")
+
+            // Close side pane cleanly
+            yield* play.click(Locator.testId("bare-subagent-pane-close"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-subagent-pane")).toBeAbsent()
+          }).pipe(Effect.provide(testLayer))
+        } finally {
           resetBareNativeBridgeForTests()
           if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
           else win["__oaDesktopPostMessage"] = prevOverride

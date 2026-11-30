@@ -373,6 +373,36 @@ export const buildAssistantTurnSyncEvents = (params: {
         events.push(callEv, resultEv)
         usedBytes += pairBytes
       }
+    } else if (item.kind === "subagent") {
+      const toolId = item.id || `subagent-${seqIdx}`
+      const argsPayload = JSON.stringify({
+        ...(item.subagentId ? { sessionId: item.subagentId } : {}),
+        ...(item.agent ? { agent: item.agent } : {}),
+        ...(item.description ? { description: item.description } : {}),
+        ...(item.directory ? { directory: item.directory } : {}),
+        ...(item.status ? { status: item.status } : {})
+      })
+      const callEv: SyncEventPayload = {
+        kind: "tool_call",
+        toolId,
+        toolName: "subagent",
+        toolArgs: clipUtf8Bytes(argsPayload, 4 * 1024),
+        createdMs: params.createdMs + seqIdx
+      }
+      const outCap = Math.min(perCommandOutputCap, Math.max(512, remaining - 512))
+      const resultEv: SyncEventPayload = {
+        kind: "tool_result",
+        toolId,
+        toolName: "subagent",
+        text: clipUtf8Bytes(item.output ?? "", outCap),
+        failed: item.status === "failed" || item.status === "error",
+        createdMs: params.createdMs + seqIdx
+      }
+      const pairBytes = estimateSyncEventBytes(callEv) + estimateSyncEventBytes(resultEv)
+      if (usedBytes + pairBytes <= activityBudget) {
+        events.push(callEv, resultEv)
+        usedBytes += pairBytes
+      }
     }
   }
 
@@ -500,12 +530,50 @@ export const mapConvexEventsToBareMessages = (
         continue
       }
       const a = ensureAssistant(turnId, createdMs, seq)
-      if ((ev.toolName ?? "").toLowerCase() === "read") {
+      const lowerName = (ev.toolName ?? "").toLowerCase()
+      const rawArgs = (ev.toolArgs ?? "").trim()
+      if (lowerName === "read") {
         a.activity.push({
           id: toolId,
           kind: "view",
           path: ev.toolArgs ?? "",
           found: true,
+          running: false
+        })
+      } else if (lowerName === "subagent" || rawArgs.startsWith("subagent ")) {
+        let subagentId = ""
+        let agent = ""
+        let description = ""
+        let directory = ""
+        let status = "completed"
+        if (rawArgs.startsWith("{")) {
+          try {
+            const parsed = JSON.parse(rawArgs) as Record<string, unknown>
+            if (typeof parsed["sessionId"] === "string") subagentId = parsed["sessionId"].trim()
+            if (typeof parsed["agent"] === "string") agent = parsed["agent"].trim()
+            if (typeof parsed["description"] === "string") description = parsed["description"].trim()
+            if (typeof parsed["directory"] === "string") directory = parsed["directory"].trim()
+            if (typeof parsed["status"] === "string" && parsed["status"].trim().length > 0) {
+              status = parsed["status"].trim()
+            }
+          } catch {
+            // fall back to plain string description below
+          }
+        }
+        if (description.length === 0) {
+          description = rawArgs.startsWith("subagent ")
+            ? rawArgs.slice("subagent ".length).trim()
+            : rawArgs
+        }
+        a.activity.push({
+          id: toolId,
+          kind: "subagent",
+          ...(subagentId.length > 0 ? { subagentId } : {}),
+          ...(agent.length > 0 ? { agent } : {}),
+          ...(description.length > 0 ? { description } : {}),
+          ...(directory.length > 0 ? { directory } : {}),
+          status,
+          output: "",
           running: false
         })
       } else {
@@ -539,6 +607,16 @@ export const mapConvexEventsToBareMessages = (
           a.activity[idx] = {
             ...existing,
             found: !ev.failed,
+            running: false
+          }
+        } else if (existing.kind === "subagent") {
+          const sessionMatch = text.match(/sessionID:\s*(ses_[a-zA-Z0-9_-]+)/)
+          const extractedId = existing.subagentId || sessionMatch?.[1] || ""
+          a.activity[idx] = {
+            ...existing,
+            ...(extractedId.length > 0 ? { subagentId: extractedId } : {}),
+            output: text,
+            status: ev.failed ? "failed" : existing.status || "completed",
             running: false
           }
         }

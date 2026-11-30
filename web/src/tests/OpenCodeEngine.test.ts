@@ -311,4 +311,193 @@ describe("OpenAgents OpenCode v2 Effect Engine", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
   }, 30_000)
+
+  it("streams real @opencode/sdk/effect child subagent lifecycle, activity, autonomous parent wakeup, and SQLite hydration", async () => {
+    const workspace = makeTempDir("oa-oc-sub-ws-")
+    const cfgDir = makeTempDir("oa-oc-sub-cfg-")
+    const dbPath = path.join(makeTempDir("oa-oc-sub-db-"), "opencode.db")
+
+    let parentReqCount = 0
+    const server = http.createServer(async (req, res) => {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      }
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+      const rawMsgs = Array.isArray(body["messages"])
+        ? (body["messages"] as Array<Record<string, unknown>>)
+        : []
+      const msgsText = JSON.stringify(rawMsgs)
+      const isChild = msgsText.includes("You are a subagent spawned by another session.")
+      const hasBackgroundResult =
+        !isChild &&
+        rawMsgs.some(
+          (m) =>
+            m["role"] === "user" &&
+            typeof m["content"] === "string" &&
+            m["content"].includes("<background-result") &&
+            m["content"].includes("CHILD_VERIFIED_OK")
+        )
+
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (delta: Record<string, unknown>, finish: string | null = null) =>
+        `data: ${JSON.stringify({
+          id: `cmpl-${Date.now()}`,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, delta, finish_reason: finish }]
+        })}\n\n`
+
+      if (isChild) {
+        res.write(frame({ role: "assistant", reasoning_content: "Child inspecting task." }))
+        res.write(frame({ content: "CHILD_VERIFIED_OK" }))
+        res.write(frame({}, "stop"))
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+
+      parentReqCount += 1
+      if (parentReqCount === 1) {
+        // Parent turn 1: invoke OpenCode's native `subagent` tool!
+        res.write(frame({ role: "assistant", reasoning_content: "Spawning background subagent." }))
+        res.write(
+          frame({
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_sub_1",
+                type: "function",
+                function: {
+                  name: "subagent",
+                  arguments: JSON.stringify({
+                    agent: "general",
+                    description: "Verify child task",
+                    prompt: "Reply with CHILD_VERIFIED_OK"
+                  })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+
+      if (hasBackgroundResult) {
+        // Autonomous parent wakeup after child finishes!
+        res.write(frame({ role: "assistant", content: "Parent saw CHILD_VERIFIED_OK." }))
+        res.write(frame({}, "stop"))
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+
+      // Parent turn 1 completion immediately after launching background subagent
+      res.write(frame({ role: "assistant", content: "Launched background subagent." }))
+      res.write(frame({}, "stop"))
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const port = (server.address() as AddressInfo).port
+
+    const events: Array<OpenAgentsEngineEvent> = []
+    let resolveWakeupDone: (() => void) | null = null
+    const wakeupDone = new Promise<void>((resolve) => {
+      resolveWakeupDone = resolve
+    })
+    let endedCount = 0
+
+    const engine = new OpenAgentsEngine({
+      cwd: workspace,
+      apiOrigin: `http://127.0.0.1:${port}`,
+      configDir: cfgDir,
+      databasePath: dbPath,
+      requireAuth: true,
+      initialAuthHeader: "Bearer oa_at_subagent_test",
+      onEvent: (ev) => {
+        events.push(ev)
+        if (ev.kind === "ended") {
+          endedCount += 1
+          if (endedCount >= 2) resolveWakeupDone?.()
+        }
+      }
+    })
+
+    try {
+      engine.setConversation("conv-subagent-e2e")
+      await engine.sendPrompt("Launch a subagent now", { conversationId: "conv-subagent-e2e" })
+      await engine.waitForIdle()
+
+      // Wait for the child to finish and autonomously wake up the parent (bounded to 15s)
+      await Promise.race([
+        wakeupDone,
+        new Promise<void>((_, reject) =>
+          setTimeout(() => reject(new Error("Timed out waiting for subagent wakeup")), 15_000)
+        )
+      ])
+
+      const spawned = events.filter(
+        (e): e is Extract<OpenAgentsEngineEvent, { kind: "subagent_spawned" }> =>
+          e.kind === "subagent_spawned" && e.id.startsWith("ses_")
+      )
+      expect(spawned.length).toBeGreaterThanOrEqual(1)
+      const childId = spawned[0]!.id
+      expect(spawned[0]!.description).toBe("Verify child task")
+
+      const childActivities = events.filter(
+        (e): e is Extract<OpenAgentsEngineEvent, { kind: "subagent_activity" }> =>
+          e.kind === "subagent_activity" && e.subagentId === childId
+      )
+      expect(childActivities.some((e) => e.delta.kind === "thought")).toBe(true)
+      expect(
+        childActivities
+          .filter((e) => e.delta.kind === "reply")
+          .map((e) => (e.delta.kind === "reply" ? e.delta.text : ""))
+          .join("")
+      ).toContain("CHILD_VERIFIED_OK")
+
+      const turnStarts = events.filter(
+        (e): e is Extract<OpenAgentsEngineEvent, { kind: "turn_started" }> =>
+          e.kind === "turn_started" && e.autonomous === true
+      )
+      expect(turnStarts.length).toBeGreaterThanOrEqual(1)
+
+      const allReplies = events
+        .filter((e): e is Extract<OpenAgentsEngineEvent, { kind: "reply" }> => e.kind === "reply")
+        .map((e) => e.text)
+        .join("\n")
+      expect(allReplies).toContain("Launched background subagent.")
+      expect(allReplies).toContain("Parent saw CHILD_VERIFIED_OK.")
+
+      // Hydrate from OpenCode durable SQLite directly by conversationId and verify both subagents & autonomous wakeups emit
+      const wakeupsBefore = events.filter((e) => e.kind === "session_wakeups_sync").length
+      const hydrated = await engine.hydrateSubagentsForConversation("conv-subagent-e2e")
+      expect(hydrated.length).toBe(1)
+      expect(hydrated[0]!.id).toBe(childId)
+      expect(hydrated[0]!.status).toBe("completed")
+      expect(hydrated[0]!.prompt).toContain("Reply with CHILD_VERIFIED_OK")
+      expect(hydrated[0]!.reply).toContain("CHILD_VERIFIED_OK")
+      expect(hydrated[0]!.activity.some((a) => a.kind === "thought")).toBe(true)
+
+      const wakeupSyncs = events
+        .slice(wakeupsBefore)
+        .filter(
+          (e): e is Extract<OpenAgentsEngineEvent, { kind: "session_wakeups_sync" }> =>
+            e.kind === "session_wakeups_sync"
+        )
+      expect(wakeupSyncs.length).toBeGreaterThanOrEqual(1)
+      const latestWakeupSync = wakeupSyncs[wakeupSyncs.length - 1]!
+      expect(latestWakeupSync.conversationId).toBe("conv-subagent-e2e")
+      expect(latestWakeupSync.wakeups.some((w) => w.text.includes("Parent saw CHILD_VERIFIED_OK."))).toBe(true)
+    } finally {
+      await engine.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  }, 30_000)
 })

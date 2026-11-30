@@ -49,7 +49,7 @@ export type ToolCallEntry = typeof ToolCallEntry.Type
  */
 export const ActivityItem = Schema.Struct({
   id: Schema.String,
-  kind: Schema.Literals(["thought", "said", "command", "view"]),
+  kind: Schema.Literals(["thought", "said", "command", "view", "subagent"]),
   text: Schema.optional(Schema.String),
   command: Schema.optional(Schema.String),
   path: Schema.optional(Schema.String),
@@ -60,7 +60,15 @@ export const ActivityItem = Schema.Struct({
   running: Schema.optional(Schema.Boolean),
   interrupted: Schema.optional(Schema.Boolean),
   startedAtMs: Schema.optional(Schema.Number),
-  durationMs: Schema.optional(Schema.Number)
+  durationMs: Schema.optional(Schema.Number),
+  subagentId: Schema.optional(Schema.String),
+  agent: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
+  directory: Schema.optional(Schema.String),
+  status: Schema.optional(Schema.String),
+  toolCount: Schema.optional(Schema.Number),
+  currentAction: Schema.optional(Schema.String),
+  waitingPermission: Schema.optional(Schema.Boolean)
 })
 export type ActivityItem = typeof ActivityItem.Type
 

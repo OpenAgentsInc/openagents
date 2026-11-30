@@ -875,4 +875,69 @@ describe("Desktop Activity Timeline Folding & Formatting", () => {
         yield* play.expect(Locator.testId("act-tool-r-2")).toExist()
       }).pipe(Effect.provide(testLayer))
     }))
+
+  it("classifies subagent rows, counts them separately from commands, and never batch-compacts them", () => {
+    const items: ReadonlyArray<ActivityItem> = [
+      { id: "th-1", kind: "thought", text: "Setting up worktrees", running: false },
+      { id: "cmd-1", kind: "command", command: "git worktree add ../wt1", exit: 0, running: false },
+      { id: "th-2", kind: "thought", text: "Launching wave 1", running: false },
+      {
+        id: "sub-1",
+        kind: "subagent",
+        subagentId: "ses_14194",
+        agent: "general",
+        description: "Implement #14194 probe-hw",
+        directory: "/tmp/worktree/psionic-14194-probe-hw",
+        status: "running",
+        running: true,
+        toolCount: 4,
+        currentAction: "Reading inkling-metal.c"
+      },
+      {
+        id: "sub-2",
+        kind: "subagent",
+        subagentId: "ses_14195",
+        agent: "general",
+        description: "Implement #14195 node-store",
+        status: "completed",
+        running: false,
+        toolCount: 9,
+        durationMs: 12_000
+      },
+      {
+        id: "sub-3",
+        kind: "command",
+        command: "subagent Implement #14196 legacy row",
+        output: "The subagent is working in the background (sessionID: ses_14196).",
+        exit: 0,
+        running: false
+      }
+    ]
+
+    const r1 = classifyActivityItem(items[3]!)
+    assert.strictEqual(r1.category, "subagent")
+    assert.strictEqual(r1.verb, "Running subagent")
+    assert.strictEqual(r1.target, "General · Implement #14194 probe-hw")
+    assert.strictEqual(r1.subagentWorktree, "psionic-14194-probe-hw")
+    assert.strictEqual(r1.subagentToolCount, 4)
+    assert.strictEqual(r1.statusTag, "Reading inkling-metal.c")
+
+    const r2 = classifyActivityItem(items[4]!)
+    assert.strictEqual(r2.category, "subagent")
+    assert.strictEqual(r2.verb, "Ran a subagent")
+    assert.strictEqual(r2.timedLabel, "12s")
+
+    const r3 = classifyActivityItem(items[5]!)
+    assert.strictEqual(r3.category, "subagent")
+    assert.strictEqual(r3.subagentId, "ses_14196")
+
+    assert.strictEqual(
+      formatActivitySummary(items, { live: true }),
+      "Thought 2 times · ran 1 command · ran 3 subagents"
+    )
+
+    // Consecutive subagents must remain individual clickable rows (never compacted into a batch)
+    const grouped = groupActivityItems(items)
+    assert.strictEqual(grouped.every((g) => g.kind === "single"), true)
+  })
 })

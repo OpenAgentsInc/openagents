@@ -325,17 +325,21 @@ export const nextActivityLogMode = (current: ActivityLogDisplayMode): ActivityLo
 }
 
 export interface ActivityFilterableItem {
-  readonly kind: "thought" | "said" | "command" | "view"
+  readonly kind: "thought" | "said" | "command" | "view" | "subagent"
   readonly running?: boolean | undefined
   readonly interrupted?: boolean | undefined
   readonly timedOut?: boolean | undefined
   readonly exit?: number | null | undefined
   readonly found?: boolean | undefined
+  readonly status?: string | undefined
 }
 
 export const isActivityItemFailed = (item: ActivityFilterableItem): boolean => {
   if (item.interrupted === true && item.running !== true) return true
   if (item.kind === "view") return item.found === false
+  if (item.kind === "subagent") {
+    return item.status === "failed" || item.status === "error"
+  }
   if (item.kind === "command") {
     return item.timedOut === true || (item.exit !== undefined && item.exit !== null && item.exit !== 0)
   }

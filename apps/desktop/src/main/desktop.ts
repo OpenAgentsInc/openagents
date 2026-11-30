@@ -219,6 +219,26 @@ const engine = new OpenAgentsEngine({
       logger.info("engine", "OpenCode v2 Effect SDK engine ready")
       return
     }
+    if (event.kind === "turn_started") {
+      replyPreviewByConv.delete(event.conversationId || "__default__")
+      setDesktopStreamingProgress(windows.all(), true)
+      pushEventToWeb(event as unknown as Record<string, unknown>)
+      return
+    }
+    if (event.kind === "session_wakeups_sync") {
+      if (event.notify === true && event.wakeups.length > 0) {
+        const latest = event.wakeups[event.wakeups.length - 1]
+        const preview = (latest?.text || latest?.errorText || "Subagent update ready.").slice(0, 240)
+        showBackgroundNotification(
+          primaryWindow(),
+          prefs.notificationsEnabled,
+          "OpenAgents finished",
+          preview
+        )
+      }
+      pushEventToWeb(event as unknown as Record<string, unknown>)
+      return
+    }
     if (event.kind === "reply") {
       const previewKey = event.conversationId || "__default__"
       replyPreviewByConv.set(
@@ -897,9 +917,75 @@ function handleDesktopMessage(raw: unknown): void {
     case "setConversation":
       if (authVerified) {
         const conversationId = typeof body["conversationId"] === "string" ? body["conversationId"] : ""
+        const knownChildIds = Array.isArray(body["knownChildIds"])
+          ? body["knownChildIds"].filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+          : undefined
         engine.setConversation(conversationId)
+        if (conversationId.trim().length > 0 || (knownChildIds && knownChildIds.length > 0)) {
+          void engine.hydrateSubagentsForConversation(conversationId, knownChildIds).catch(() => undefined)
+        }
       }
       return
+
+    case "getSubagents": {
+      if (!authVerified) {
+        pushRpcReplyToWeb(id, { ok: false, subagents: [] })
+        return
+      }
+      const conversationId = typeof body["conversationId"] === "string" ? body["conversationId"] : undefined
+      const knownChildIds = Array.isArray(body["knownChildIds"])
+        ? body["knownChildIds"].filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+        : undefined
+      void engine
+        .hydrateSubagentsForConversation(conversationId, knownChildIds)
+        .then((subagents) => pushRpcReplyToWeb(id, { ok: true, subagents }))
+        .catch(() => pushRpcReplyToWeb(id, { ok: false, subagents: [] }))
+      return
+    }
+
+    case "getSubagentDetail": {
+      if (!authVerified) {
+        pushRpcReplyToWeb(id, { ok: false, subagent: null })
+        return
+      }
+      const subagentId = typeof body["subagentId"] === "string" ? body["subagentId"] : ""
+      void engine
+        .getSubagentDetail(subagentId)
+        .then((subagent) => pushRpcReplyToWeb(id, { ok: subagent !== null, subagent }))
+        .catch(() => pushRpcReplyToWeb(id, { ok: false, subagent: null }))
+      return
+    }
+
+    case "stopSubagent": {
+      if (!authVerified) {
+        pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
+        return
+      }
+      const subagentId = typeof body["subagentId"] === "string" ? body["subagentId"] : ""
+      void engine
+        .stopSubagent(subagentId)
+        .then((res) => pushRpcReplyToWeb(id, res))
+        .catch((err: unknown) =>
+          pushRpcReplyToWeb(id, { ok: false, error: err instanceof Error ? err.message : String(err) })
+        )
+      return
+    }
+
+    case "sendSubagentMessage": {
+      if (!authVerified) {
+        pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
+        return
+      }
+      const subagentId = typeof body["subagentId"] === "string" ? body["subagentId"] : ""
+      const text = typeof body["text"] === "string" ? body["text"] : ""
+      void engine
+        .sendSubagentMessage(subagentId, text)
+        .then((res) => pushRpcReplyToWeb(id, res))
+        .catch((err: unknown) =>
+          pushRpcReplyToWeb(id, { ok: false, error: err instanceof Error ? err.message : String(err) })
+        )
+      return
+    }
 
     case "interrupt":
       if (authVerified) {
@@ -938,7 +1024,7 @@ function handleDesktopMessage(raw: unknown): void {
       setDesktopStreamingProgress(windows.all(), true)
       pushSubmitAckToWeb(id, true)
       void engine.sendPrompt(candidateText, {
-        ...(conversationId ? { conversationId } : {}),
+        ...(conversationId.length > 0 ? { conversationId } : {}),
         attachments,
         model: prefs.selectedModel
       })

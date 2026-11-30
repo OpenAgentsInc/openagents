@@ -73,8 +73,88 @@ export interface EngineDiagnosticsSnapshot {
   readonly harness: OaHarnessDiagnostics
 }
 
+export type EngineSubagentStatus = "running" | "completed" | "failed" | "stopped"
+
+export interface EngineSubagentActivityItem {
+  readonly id: string
+  readonly kind: "thought" | "said" | "command" | "view" | "subagent"
+  readonly text?: string | undefined
+  readonly command?: string | undefined
+  readonly path?: string | undefined
+  readonly found?: boolean | undefined
+  readonly exit?: number | null | undefined
+  readonly timedOut?: boolean | undefined
+  readonly output?: string | undefined
+  readonly running?: boolean | undefined
+  readonly interrupted?: boolean | undefined
+  readonly startedAtMs?: number | undefined
+  readonly durationMs?: number | undefined
+  readonly subagentId?: string | undefined
+  readonly agent?: string | undefined
+  readonly description?: string | undefined
+  readonly directory?: string | undefined
+  readonly status?: string | undefined
+  readonly toolCount?: number | undefined
+  readonly currentAction?: string | undefined
+  readonly waitingPermission?: boolean | undefined
+}
+
+export interface EngineSubagentSnapshot {
+  readonly id: string
+  readonly parentSessionId: string
+  readonly agent: string
+  readonly title: string
+  readonly description: string
+  readonly prompt: string
+  readonly directory: string
+  readonly status: EngineSubagentStatus
+  readonly startedAtMs: number
+  readonly endedAtMs: number | null
+  readonly toolCount: number
+  readonly currentAction: string
+  readonly waitingPermission: boolean
+  readonly reply: string
+  readonly errorText: string
+}
+
+export interface EngineSubagentDetail extends EngineSubagentSnapshot {
+  readonly activity: ReadonlyArray<EngineSubagentActivityItem>
+}
+
+export interface EngineAutonomousWakeupTurn {
+  readonly id: string
+  readonly text: string
+  readonly activity: ReadonlyArray<EngineSubagentActivityItem>
+  readonly errorText: string
+  readonly ending: "finished" | "interrupted" | "error"
+  readonly createdMs: number
+  readonly durationMs: number | null
+}
+
+export type EngineSubagentActivityDelta =
+  | { readonly kind: "thought"; readonly text: string }
+  | { readonly kind: "ask"; readonly id: string; readonly command: string; readonly filePath: string }
+  | {
+      readonly kind: "command"
+      readonly id: string
+      readonly command: string
+      readonly exit: number
+      readonly timed_out: boolean
+      readonly output: string
+    }
+  | { readonly kind: "view"; readonly id: string; readonly path: string; readonly found: boolean }
+  | { readonly kind: "reply"; readonly text: string }
+  | { readonly kind: "moved"; readonly directory: string }
+  | { readonly kind: "status"; readonly status: EngineSubagentStatus; readonly errorText?: string | undefined }
+
 export type OpenAgentsEngineEvent =
   | { readonly kind: "ready" }
+  | {
+      readonly kind: "turn_started"
+      readonly sessionId: string
+      readonly autonomous: boolean
+      readonly conversationId?: string | undefined
+    }
   | { readonly kind: "thought"; readonly text: string; readonly conversationId?: string | undefined }
   | { readonly kind: "ask"; readonly command: string; readonly ticket: number; readonly conversationId?: string | undefined }
   | {
@@ -88,6 +168,37 @@ export type OpenAgentsEngineEvent =
   | { readonly kind: "view"; readonly path: string; readonly found: boolean; readonly conversationId?: string | undefined }
   | { readonly kind: "reply"; readonly text: string; readonly conversationId?: string | undefined }
   | { readonly kind: "ended"; readonly ending: string; readonly text: string; readonly conversationId?: string | undefined }
+  | {
+      readonly kind: "subagent_spawned"
+      readonly ticket: number
+      readonly id: string
+      readonly parentSessionId: string
+      readonly agent: string
+      readonly description: string
+      readonly prompt: string
+      readonly directory: string
+      readonly status: EngineSubagentStatus
+      readonly output?: string | undefined
+      readonly conversationId?: string | undefined
+    }
+  | { readonly kind: "subagent_update"; readonly subagent: EngineSubagentSnapshot }
+  | {
+      readonly kind: "subagent_activity"
+      readonly subagentId: string
+      readonly delta: EngineSubagentActivityDelta
+    }
+  | {
+      readonly kind: "subagents_sync"
+      readonly parentSessionId: string
+      readonly subagents: ReadonlyArray<EngineSubagentDetail>
+    }
+  | {
+      readonly kind: "session_wakeups_sync"
+      readonly conversationId: string
+      readonly sessionId: string
+      readonly wakeups: ReadonlyArray<EngineAutonomousWakeupTurn>
+      readonly notify?: boolean | undefined
+    }
   | {
       readonly kind: "permission_asked"
       readonly id: string
@@ -146,9 +257,588 @@ interface TrackedToolCall {
   readonly ticket: number
   command: string
   filePath: string
+  subagentInput?: {
+    readonly agent: string
+    readonly description: string
+    readonly prompt: string
+    readonly sessionId: string
+  } | undefined
+  subagentChildId?: string | undefined
+}
+
+interface TrackedSubagentState {
+  id: string
+  parentSessionId: string
+  agent: string
+  title: string
+  description: string
+  prompt: string
+  directory: string
+  status: EngineSubagentStatus
+  startedAtMs: number
+  endedAtMs: number | null
+  toolCount: number
+  currentAction: string
+  waitingPermission: boolean
+  reply: string
+  errorText: string
+  activity: Array<EngineSubagentActivityItem>
+  nextActSeq: number
 }
 
 const MAX_TOOL_OUTPUT_CHARS = 32_768
+const SUBAGENT_PROMPT_PREFIX = "You are a subagent spawned by another session.\n"
+
+const mapJobStatusToSubagentStatus = (raw: unknown): EngineSubagentStatus => {
+  if (raw === "running") return "running"
+  if (raw === "completed") return "completed"
+  if (raw === "cancelled") return "stopped"
+  if (raw === "error" || raw === "failed") return "failed"
+  return "running"
+}
+
+const stripSubagentPromptPrefix = (raw: string): string =>
+  raw.startsWith(SUBAGENT_PROMPT_PREFIX) ? raw.slice(SUBAGENT_PROMPT_PREFIX.length).trim() : raw.trim()
+
+const extractEpochMs = (val: unknown): number | null => {
+  if (typeof val === "number" && Number.isFinite(val) && val > 0) return val
+  if (typeof val === "string" && val.trim().length > 0) {
+    const parsed = Date.parse(val)
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+  }
+  if (typeof val === "object" && val !== null) {
+    const rec = val as Record<string, unknown>
+    if (typeof rec["epochMillis"] === "number" && Number.isFinite(rec["epochMillis"])) {
+      return rec["epochMillis"]
+    }
+    if (typeof (val as { toDate?: unknown }).toDate === "function") {
+      try {
+        const d = (val as { toDate: () => Date }).toDate()
+        const t = d.getTime()
+        if (Number.isFinite(t) && t > 0) return t
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return null
+}
+
+const extractSessionIdFromText = (text: string): string => {
+  const m = text.match(/sessionID:\s*(ses_[a-zA-Z0-9_-]+)/)
+  return m?.[1] ?? ""
+}
+
+const extractLocationDirectory = (raw: unknown): string => {
+  if (typeof raw !== "object" || raw === null) return ""
+  const rec = raw as Record<string, unknown>
+  if (typeof rec["directory"] === "string" && rec["directory"].trim().length > 0) {
+    return rec["directory"].trim()
+  }
+  const nested = rec["location"]
+  if (typeof nested === "object" && nested !== null) {
+    const dir = (nested as Record<string, unknown>)["directory"]
+    if (typeof dir === "string" && dir.trim().length > 0) return dir.trim()
+  }
+  return ""
+}
+
+export const parseSessionContextToSubagentTranscript = (
+  items: ReadonlyArray<unknown>,
+  fallbackDirectory: string
+): {
+  readonly prompt: string
+  readonly activity: ReadonlyArray<EngineSubagentActivityItem>
+  readonly reply: string
+  readonly directory: string
+  readonly toolCount: number
+  readonly currentAction: string
+  readonly errorText: string
+  readonly lastIdleOutcome: "succeeded" | "failed" | "interrupted" | null
+  readonly startedAtMs: number | null
+  readonly endedAtMs: number | null
+} => {
+  let prompt = ""
+  let directory = fallbackDirectory
+  const activity: Array<EngineSubagentActivityItem> = []
+  let reply = ""
+  let toolCount = 0
+  let currentAction = ""
+  let errorText = ""
+  let lastIdleOutcome: "succeeded" | "failed" | "interrupted" | null = null
+  let startedAtMs: number | null = null
+  let endedAtMs: number | null = null
+  let seq = 0
+
+  const promoteReplyIfNeeded = () => {
+    const trimmed = reply.trim()
+    if (trimmed.length > 0) {
+      seq += 1
+      activity.push({
+        id: `sub-said-${seq}`,
+        kind: "said",
+        text: trimmed,
+        running: false
+      })
+    }
+    reply = ""
+  }
+
+  for (const raw of items) {
+    if (typeof raw !== "object" || raw === null) continue
+    const msg = raw as Record<string, unknown>
+    const msgType = typeof msg["type"] === "string" ? msg["type"] : ""
+    const timeRec =
+      typeof msg["time"] === "object" && msg["time"] !== null
+        ? (msg["time"] as Record<string, unknown>)
+        : null
+    const createdMs = extractEpochMs(timeRec?.["created"])
+    if (createdMs !== null && startedAtMs === null) {
+      startedAtMs = createdMs
+    }
+
+    if (msgType === "user") {
+      const txt = typeof msg["text"] === "string" ? stripSubagentPromptPrefix(msg["text"]) : ""
+      if (txt.length > 0 && prompt.length === 0) {
+        prompt = txt
+      }
+      continue
+    }
+
+    if (msgType === "location-switched") {
+      const dir = extractLocationDirectory(msg)
+      if (dir.length > 0) directory = dir
+      continue
+    }
+
+    if (msgType === "idle") {
+      const outcome = msg["outcome"]
+      if (outcome === "succeeded" || outcome === "failed" || outcome === "interrupted") {
+        lastIdleOutcome = outcome
+      }
+      if (createdMs !== null) endedAtMs = createdMs
+      continue
+    }
+
+    if (msgType !== "assistant") continue
+
+    const msgErr =
+      typeof msg["error"] === "object" && msg["error"] !== null
+        ? (msg["error"] as Record<string, unknown>)
+        : null
+    if (typeof msgErr?.["message"] === "string" && msgErr["message"].trim().length > 0) {
+      errorText = msgErr["message"].trim()
+    }
+
+    const parts = Array.isArray(msg["content"])
+      ? msg["content"]
+      : Array.isArray(msg["parts"])
+        ? msg["parts"]
+        : []
+
+    for (const rawPart of parts) {
+      if (typeof rawPart !== "object" || rawPart === null) continue
+      const part = rawPart as Record<string, unknown>
+      const pType = typeof part["type"] === "string" ? part["type"] : ""
+
+      if (pType === "reasoning") {
+        const text = typeof part["text"] === "string" ? part["text"].trim() : ""
+        if (text.length === 0) continue
+        promoteReplyIfNeeded()
+        seq += 1
+        activity.push({
+          id: `sub-thought-${seq}`,
+          kind: "thought",
+          text,
+          running: false
+        })
+        continue
+      }
+
+      if (pType === "tool") {
+        promoteReplyIfNeeded()
+        const id = typeof part["id"] === "string" && part["id"].length > 0 ? part["id"] : `sub-tool-${++seq}`
+        const name = typeof part["name"] === "string" ? part["name"] : "tool"
+        const state =
+          typeof part["state"] === "object" && part["state"] !== null
+            ? (part["state"] as Record<string, unknown>)
+            : null
+        const status = typeof state?.["status"] === "string" ? state["status"] : "completed"
+        const input =
+          typeof state?.["input"] === "object" && state["input"] !== null
+            ? (state["input"] as Record<string, unknown>)
+            : {}
+        const formatted = formatToolCommandLabel(name, input)
+        const isRunning = status === "running" || status === "streaming"
+        const isFailed = status === "error"
+        const output = extractToolContentText(state?.["content"])
+        const meta =
+          typeof state?.["metadata"] === "object" && state["metadata"] !== null
+            ? (state["metadata"] as Record<string, unknown>)
+            : null
+        const partTime =
+          typeof part["time"] === "object" && part["time"] !== null
+            ? (part["time"] as Record<string, unknown>)
+            : null
+        const pStart = extractEpochMs(partTime?.["ran"] ?? partTime?.["created"])
+        const pEnd = extractEpochMs(partTime?.["completed"])
+        const durationMs =
+          pStart !== null && pEnd !== null && pEnd >= pStart ? pEnd - pStart : undefined
+
+        toolCount += 1
+        if (isRunning) {
+          currentAction = formatted.command
+        }
+
+        if (name === "read") {
+          activity.push({
+            id,
+            kind: "view",
+            path: formatted.filePath || "file",
+            found: !isFailed,
+            running: isRunning,
+            ...(pStart !== null ? { startedAtMs: pStart } : {}),
+            ...(durationMs !== undefined ? { durationMs } : {})
+          })
+        } else if (name === "subagent") {
+          const childId =
+            (typeof meta?.["sessionID"] === "string" ? meta["sessionID"] : "") ||
+            extractSessionIdFromText(output)
+          const subAgent = typeof input["agent"] === "string" ? input["agent"] : ""
+          const subDesc = typeof input["description"] === "string" ? input["description"] : formatted.command
+          activity.push({
+            id,
+            kind: "subagent",
+            ...(childId.length > 0 ? { subagentId: childId } : {}),
+            ...(subAgent.length > 0 ? { agent: subAgent } : {}),
+            description: subDesc,
+            status: isFailed ? "failed" : isRunning ? "running" : "completed",
+            output,
+            running: isRunning,
+            ...(pStart !== null ? { startedAtMs: pStart } : {}),
+            ...(durationMs !== undefined ? { durationMs } : {})
+          })
+        } else {
+          const exitCode = isFailed
+            ? 1
+            : typeof meta?.["exit"] === "number"
+              ? meta["exit"]
+              : 0
+          const timedOut = meta?.["timeout"] === true
+          const errRec =
+            typeof state?.["error"] === "object" && state["error"] !== null
+              ? (state["error"] as Record<string, unknown>)
+              : null
+          const errMsg = typeof errRec?.["message"] === "string" ? errRec["message"] : ""
+          activity.push({
+            id,
+            kind: "command",
+            command: formatted.command,
+            exit: isRunning ? null : exitCode,
+            timedOut,
+            output: output || errMsg,
+            running: isRunning,
+            ...(pStart !== null ? { startedAtMs: pStart } : {}),
+            ...(durationMs !== undefined ? { durationMs } : {})
+          })
+        }
+        continue
+      }
+
+      if (pType === "text") {
+        const text = typeof part["text"] === "string" ? part["text"] : ""
+        if (text.length > 0) {
+          reply += text
+        }
+      }
+    }
+  }
+
+  return {
+    prompt,
+    activity,
+    reply: reply.trim(),
+    directory,
+    toolCount,
+    currentAction,
+    errorText,
+    lastIdleOutcome,
+    startedAtMs,
+    endedAtMs
+  }
+}
+
+/**
+ * Extracts completed autonomous parent wakeup turns (triggered by synthetic `<background-result>`
+ * subagent completion notifications) from an OpenCode v2 parent session context.
+ * Used both to reconcile missed wakeups on hydration and to persist background chat wakeups.
+ */
+export const parseSessionContextToAutonomousWakeups = (
+  contextMessages: ReadonlyArray<unknown>,
+  skipTrailingUnfinished = false
+): ReadonlyArray<EngineAutonomousWakeupTurn> => {
+  const wakeups: Array<EngineAutonomousWakeupTurn> = []
+  let inWakeupSegment = false
+  let seq = 0
+  let current: {
+    id: string
+    createdMs: number
+    completedMs: number | null
+    activity: Array<EngineSubagentActivityItem>
+    reply: string
+    errorText: string
+  } | null = null
+
+  const promoteReplyIfNeeded = () => {
+    if (!current) return
+    const trimmed = current.reply.trim()
+    if (trimmed.length > 0) {
+      seq += 1
+      current.activity.push({
+        id: `wakeup-said-${seq}`,
+        kind: "said",
+        text: trimmed,
+        running: false
+      })
+      current.reply = ""
+    }
+  }
+
+  const finalizeCurrent = (
+    ending: "finished" | "interrupted" | "error",
+    endedAtMs: number | null
+  ) => {
+    if (!current) return
+    const text = current.reply.trim()
+    if (text.length > 0 || current.activity.length > 0 || current.errorText.length > 0) {
+      const effectiveEnd = endedAtMs ?? current.completedMs
+      const durationMs =
+        effectiveEnd !== null && effectiveEnd >= current.createdMs
+          ? effectiveEnd - current.createdMs
+          : null
+      wakeups.push({
+        id: current.id,
+        text,
+        activity: current.activity,
+        errorText: current.errorText,
+        ending: current.errorText.length > 0 && ending === "finished" ? "error" : ending,
+        createdMs: current.createdMs,
+        durationMs
+      })
+    }
+    current = null
+    inWakeupSegment = false
+  }
+
+  for (const raw of contextMessages) {
+    if (typeof raw !== "object" || raw === null) continue
+    const msg = raw as Record<string, unknown>
+    const msgType = typeof msg["type"] === "string" ? msg["type"] : ""
+    const timeRec =
+      typeof msg["time"] === "object" && msg["time"] !== null
+        ? (msg["time"] as Record<string, unknown>)
+        : null
+    const createdMs = extractEpochMs(timeRec?.["created"]) ?? Date.now()
+
+    if (msgType === "user") {
+      if (current && current.completedMs !== null) {
+        finalizeCurrent("finished", current.completedMs)
+      } else {
+        current = null
+        inWakeupSegment = false
+      }
+      continue
+    }
+
+    if (msgType === "synthetic") {
+      const meta =
+        typeof msg["metadata"] === "object" && msg["metadata"] !== null
+          ? (msg["metadata"] as Record<string, unknown>)
+          : null
+      const synthText = typeof msg["text"] === "string" ? msg["text"] : ""
+      const isSubagentTrigger =
+        meta?.["source"] === "subagent" || synthText.includes("<background-result")
+      if (isSubagentTrigger) {
+        if (current && current.completedMs !== null) {
+          finalizeCurrent("finished", current.completedMs)
+        }
+        inWakeupSegment = true
+      }
+      continue
+    }
+
+    if (msgType === "idle") {
+      if (current) {
+        const outcome = msg["outcome"]
+        const ending: "finished" | "interrupted" | "error" =
+          outcome === "failed"
+            ? "error"
+            : outcome === "interrupted"
+              ? "interrupted"
+              : "finished"
+        finalizeCurrent(ending, extractEpochMs(timeRec?.["created"]))
+      } else {
+        inWakeupSegment = false
+      }
+      continue
+    }
+
+    if (msgType !== "assistant" || !inWakeupSegment) continue
+
+    const rawId =
+      typeof msg["id"] === "string" && msg["id"].trim().length > 0
+        ? msg["id"].trim()
+        : `wakeup-${createdMs}-${++seq}`
+    const completedMs = extractEpochMs(timeRec?.["completed"])
+    if (!current) {
+      current = {
+        id: rawId,
+        createdMs,
+        completedMs,
+        activity: [],
+        reply: "",
+        errorText: ""
+      }
+    } else if (completedMs !== null) {
+      current.completedMs = completedMs
+    }
+
+    const msgErr =
+      typeof msg["error"] === "object" && msg["error"] !== null
+        ? (msg["error"] as Record<string, unknown>)
+        : null
+    if (typeof msgErr?.["message"] === "string" && msgErr["message"].trim().length > 0) {
+      current.errorText = msgErr["message"].trim()
+    }
+
+    const parts = Array.isArray(msg["content"])
+      ? msg["content"]
+      : Array.isArray(msg["parts"])
+        ? msg["parts"]
+        : []
+
+    for (const rawPart of parts) {
+      if (typeof rawPart !== "object" || rawPart === null) continue
+      const part = rawPart as Record<string, unknown>
+      const pType = typeof part["type"] === "string" ? part["type"] : ""
+
+      if (pType === "reasoning") {
+        const text = typeof part["text"] === "string" ? part["text"].trim() : ""
+        if (text.length === 0) continue
+        promoteReplyIfNeeded()
+        seq += 1
+        current.activity.push({
+          id: `wakeup-thought-${seq}`,
+          kind: "thought",
+          text,
+          running: false
+        })
+        continue
+      }
+
+      if (pType === "tool") {
+        promoteReplyIfNeeded()
+        const id =
+          typeof part["id"] === "string" && part["id"].length > 0
+            ? part["id"]
+            : `wakeup-tool-${++seq}`
+        const name = typeof part["name"] === "string" ? part["name"] : "tool"
+        const state =
+          typeof part["state"] === "object" && part["state"] !== null
+            ? (part["state"] as Record<string, unknown>)
+            : null
+        const status = typeof state?.["status"] === "string" ? state["status"] : "completed"
+        const input =
+          typeof state?.["input"] === "object" && state["input"] !== null
+            ? (state["input"] as Record<string, unknown>)
+            : {}
+        const formatted = formatToolCommandLabel(name, input)
+        const isRunning = status === "running" || status === "streaming"
+        const isFailed = status === "error"
+        const output = extractToolContentText(state?.["content"])
+        const meta =
+          typeof state?.["metadata"] === "object" && state["metadata"] !== null
+            ? (state["metadata"] as Record<string, unknown>)
+            : null
+        const partTime =
+          typeof part["time"] === "object" && part["time"] !== null
+            ? (part["time"] as Record<string, unknown>)
+            : null
+        const pStart = extractEpochMs(partTime?.["ran"] ?? partTime?.["created"])
+        const pEnd = extractEpochMs(partTime?.["completed"])
+        const durationMs =
+          pStart !== null && pEnd !== null && pEnd >= pStart ? pEnd - pStart : undefined
+
+        if (name === "read") {
+          current.activity.push({
+            id,
+            kind: "view",
+            path: formatted.filePath || "file",
+            found: !isFailed,
+            running: isRunning,
+            ...(pStart !== null ? { startedAtMs: pStart } : {}),
+            ...(durationMs !== undefined ? { durationMs } : {})
+          })
+        } else if (name === "subagent") {
+          const childId =
+            (typeof meta?.["sessionID"] === "string" ? meta["sessionID"].trim() : "") ||
+            (typeof input["sessionID"] === "string" ? input["sessionID"].trim() : "") ||
+            extractSessionIdFromText(output)
+          current.activity.push({
+            id,
+            kind: "subagent",
+            ...(childId.length > 0 ? { subagentId: childId } : {}),
+            agent: typeof input["agent"] === "string" ? input["agent"].trim() : "general",
+            description:
+              typeof input["description"] === "string" ? input["description"].trim() : "Subagent",
+            status: isFailed ? "failed" : isRunning ? "running" : "completed",
+            output,
+            running: isRunning,
+            ...(pStart !== null ? { startedAtMs: pStart } : {}),
+            ...(durationMs !== undefined ? { durationMs } : {})
+          })
+        } else {
+          const exitCode = isFailed
+            ? 1
+            : typeof meta?.["exit"] === "number"
+              ? meta["exit"]
+              : 0
+          const timedOut = meta?.["timeout"] === true
+          const errRec =
+            typeof state?.["error"] === "object" && state["error"] !== null
+              ? (state["error"] as Record<string, unknown>)
+              : null
+          const errMsg = typeof errRec?.["message"] === "string" ? errRec["message"] : ""
+          current.activity.push({
+            id,
+            kind: "command",
+            command: formatted.command,
+            exit: isRunning ? null : exitCode,
+            timedOut,
+            output: output || errMsg,
+            running: isRunning,
+            ...(pStart !== null ? { startedAtMs: pStart } : {}),
+            ...(durationMs !== undefined ? { durationMs } : {})
+          })
+        }
+        continue
+      }
+
+      if (pType === "text") {
+        const text = typeof part["text"] === "string" ? part["text"] : ""
+        if (text.length > 0) {
+          current.reply += text
+        }
+      }
+    }
+  }
+
+  if (current && !skipTrailingUnfinished && current.completedMs !== null) {
+    finalizeCurrent("finished", current.completedMs)
+  }
+
+  return wakeups
+}
 
 const defaultConfigBaseDir = (): string => {
   const xdg = process.env["XDG_CONFIG_HOME"]?.trim() ?? ""
@@ -390,6 +1080,8 @@ export class OpenAgentsEngine {
   private readonly sessionModel = new Map<string, string>()
   private readonly seededRecallConversations = new Set<string>()
   private readonly trackedToolsBySession = new Map<string, Map<string, TrackedToolCall>>()
+  private readonly subagents = new Map<string, TrackedSubagentState>()
+  private readonly subagentTrackedTools = new Map<string, Map<string, TrackedToolCall>>()
   private readonly recentTools: Array<{ readonly name: string; readonly command: string; readonly ok: boolean; readonly atMs: number }> = []
   private readonly harnessDiagnostics: OaHarnessDiagnostics = createEmptyHarnessDiagnostics()
   private usage: EngineUsageSnapshot = {
@@ -495,6 +1187,9 @@ export class OpenAgentsEngine {
     const clean = conversationId.trim()
     this.activeConversationId = clean
     this.activeSessionId = clean.length > 0 ? (this.convToSession.get(clean) ?? null) : null
+    if (clean.length === 0) {
+      this.emit({ kind: "subagents_sync", parentSessionId: "", subagents: [] })
+    }
   }
 
   private emit(event: OpenAgentsEngineEvent): void {
@@ -670,6 +1365,548 @@ export class OpenAgentsEngine {
     }
   }
 
+  private snapshotSubagent(sub: TrackedSubagentState): EngineSubagentSnapshot {
+    return {
+      id: sub.id,
+      parentSessionId: sub.parentSessionId,
+      agent: sub.agent,
+      title: sub.title,
+      description: sub.description,
+      prompt: sub.prompt,
+      directory: sub.directory,
+      status: sub.status,
+      startedAtMs: sub.startedAtMs,
+      endedAtMs: sub.endedAtMs,
+      toolCount: sub.toolCount,
+      currentAction: sub.currentAction,
+      waitingPermission: sub.waitingPermission,
+      reply: sub.reply,
+      errorText: sub.errorText
+    }
+  }
+
+  private detailSubagent(sub: TrackedSubagentState): EngineSubagentDetail {
+    return {
+      ...this.snapshotSubagent(sub),
+      activity: [...sub.activity]
+    }
+  }
+
+  private belongsToActiveSession(parentSessionId: string): boolean {
+    if (!this.activeSessionId) return true
+    if (parentSessionId === this.activeSessionId) return true
+    let cursor = parentSessionId
+    const seen = new Set<string>()
+    while (cursor.length > 0 && !seen.has(cursor)) {
+      seen.add(cursor)
+      const parentSub = this.subagents.get(cursor)
+      if (!parentSub) break
+      if (parentSub.parentSessionId === this.activeSessionId) return true
+      cursor = parentSub.parentSessionId
+    }
+    return false
+  }
+
+  private upsertSubagent(
+    id: string,
+    patch: Partial<{
+      readonly parentSessionId: string
+      readonly agent: string
+      readonly title: string
+      readonly description: string
+      readonly prompt: string
+      readonly directory: string
+      readonly status: EngineSubagentStatus
+      readonly startedAtMs: number
+      readonly endedAtMs: number | null
+      readonly toolCount: number
+      readonly currentAction: string
+      readonly waitingPermission: boolean
+      readonly reply: string
+      readonly errorText: string
+    }>
+  ): TrackedSubagentState {
+    const existing = this.subagents.get(id)
+    if (existing) {
+      if (patch.parentSessionId && patch.parentSessionId.length > 0) {
+        existing.parentSessionId = patch.parentSessionId
+      }
+      if (patch.agent && patch.agent.length > 0) existing.agent = patch.agent
+      if (patch.title && patch.title.length > 0) existing.title = patch.title
+      if (patch.description && patch.description.length > 0) existing.description = patch.description
+      if (patch.prompt && patch.prompt.length > 0) existing.prompt = patch.prompt
+      if (patch.directory && patch.directory.length > 0) existing.directory = patch.directory
+      if (patch.status !== undefined) existing.status = patch.status
+      if (patch.startedAtMs !== undefined && patch.startedAtMs > 0) {
+        existing.startedAtMs = existing.startedAtMs > 0 ? Math.min(existing.startedAtMs, patch.startedAtMs) : patch.startedAtMs
+      }
+      if (patch.endedAtMs !== undefined) existing.endedAtMs = patch.endedAtMs
+      if (patch.toolCount !== undefined) existing.toolCount = Math.max(existing.toolCount, patch.toolCount)
+      if (patch.currentAction !== undefined) existing.currentAction = patch.currentAction
+      if (patch.waitingPermission !== undefined) existing.waitingPermission = patch.waitingPermission
+      if (patch.reply !== undefined && patch.reply.length > 0) existing.reply = patch.reply
+      if (patch.errorText !== undefined) existing.errorText = patch.errorText
+      return existing
+    }
+    const created: TrackedSubagentState = {
+      id,
+      parentSessionId: patch.parentSessionId || (this.activeSessionId ?? ""),
+      agent: patch.agent || "general",
+      title: patch.title || patch.description || "Subagent",
+      description: patch.description || patch.title || "Subagent",
+      prompt: patch.prompt || "",
+      directory: patch.directory || this.cwd,
+      status: patch.status ?? "running",
+      startedAtMs: patch.startedAtMs && patch.startedAtMs > 0 ? patch.startedAtMs : Date.now(),
+      endedAtMs: patch.endedAtMs ?? null,
+      toolCount: patch.toolCount ?? 0,
+      currentAction: patch.currentAction ?? "Working…",
+      waitingPermission: patch.waitingPermission ?? false,
+      reply: patch.reply ?? "",
+      errorText: patch.errorText ?? "",
+      activity: [],
+      nextActSeq: 0
+    }
+    this.subagents.set(id, created)
+    return created
+  }
+
+  private emitSubagentUpdateIfActive(sub: TrackedSubagentState): void {
+    if (this.belongsToActiveSession(sub.parentSessionId)) {
+      this.emit({ kind: "subagent_update", subagent: this.snapshotSubagent(sub) })
+    }
+  }
+
+  private emitSubagentActivityIfActive(sub: TrackedSubagentState, delta: EngineSubagentActivityDelta): void {
+    if (this.belongsToActiveSession(sub.parentSessionId)) {
+      this.emit({ kind: "subagent_activity", subagentId: sub.id, delta })
+    }
+  }
+
+  private closeSubagentRunningThoughts(sub: TrackedSubagentState, nowMs: number): void {
+    for (let i = 0; i < sub.activity.length; i += 1) {
+      const item = sub.activity[i]
+      if (item && item.kind === "thought" && item.running === true) {
+        const dur =
+          item.startedAtMs !== undefined && item.startedAtMs > 0 && nowMs >= item.startedAtMs
+            ? nowMs - item.startedAtMs
+            : undefined
+        sub.activity[i] = {
+          ...item,
+          running: false,
+          ...(dur !== undefined ? { durationMs: dur } : {})
+        }
+      }
+    }
+  }
+
+  private promoteSubagentInterimReply(sub: TrackedSubagentState): void {
+    const trimmed = sub.reply.trim()
+    if (trimmed.length > 0) {
+      sub.nextActSeq += 1
+      sub.activity.push({
+        id: `sub-said-${sub.nextActSeq}`,
+        kind: "said",
+        text: trimmed,
+        running: false
+      })
+    }
+    sub.reply = ""
+  }
+
+  private handleSubagentEvent(
+    sub: TrackedSubagentState,
+    eventType: string,
+    data: Record<string, unknown>
+  ): void {
+    const now = Date.now()
+    let toolMap = this.subagentTrackedTools.get(sub.id)
+    if (!toolMap) {
+      toolMap = new Map<string, TrackedToolCall>()
+      this.subagentTrackedTools.set(sub.id, toolMap)
+    }
+
+    switch (eventType) {
+      case "session.execution.started": {
+        sub.status = "running"
+        sub.endedAtMs = null
+        sub.waitingPermission = false
+        if (!sub.currentAction) sub.currentAction = "Working…"
+        this.emitSubagentActivityIfActive(sub, { kind: "status", status: "running" })
+        this.emitSubagentUpdateIfActive(sub)
+        break
+      }
+
+      case "session.moved": {
+        const dir = extractLocationDirectory(data)
+        if (dir.length > 0 && dir !== sub.directory) {
+          sub.directory = dir
+          this.emitSubagentActivityIfActive(sub, { kind: "moved", directory: dir })
+          this.emitSubagentUpdateIfActive(sub)
+        }
+        break
+      }
+
+      case "session.renamed": {
+        const title = typeof data["title"] === "string" ? data["title"].trim() : ""
+        if (title.length > 0) {
+          sub.title = title
+          if (sub.description === "Subagent") sub.description = title
+          this.emitSubagentUpdateIfActive(sub)
+        }
+        break
+      }
+
+      case "session.reasoning.delta": {
+        const delta = typeof data["delta"] === "string" ? data["delta"] : ""
+        if (delta.length === 0) break
+        if (sub.reply.length > 0) this.promoteSubagentInterimReply(sub)
+        const tail = sub.activity[sub.activity.length - 1]
+        if (tail && tail.kind === "thought" && tail.running === true) {
+          sub.activity[sub.activity.length - 1] = {
+            ...tail,
+            text: `${tail.text ?? ""}${delta}`
+          }
+        } else {
+          sub.nextActSeq += 1
+          sub.activity.push({
+            id: `sub-thought-${sub.nextActSeq}`,
+            kind: "thought",
+            text: delta,
+            running: true,
+            startedAtMs: now
+          })
+        }
+        const actionChanged = sub.currentAction !== "Thinking…"
+        sub.currentAction = "Thinking…"
+        this.emitSubagentActivityIfActive(sub, { kind: "thought", text: delta })
+        if (actionChanged) this.emitSubagentUpdateIfActive(sub)
+        break
+      }
+
+      case "session.text.delta": {
+        const delta = typeof data["delta"] === "string" ? data["delta"] : ""
+        if (delta.length === 0) break
+        this.closeSubagentRunningThoughts(sub, now)
+        sub.reply += delta
+        const actionChanged = sub.currentAction !== "Responding…"
+        sub.currentAction = "Responding…"
+        this.emitSubagentActivityIfActive(sub, { kind: "reply", text: delta })
+        if (actionChanged) this.emitSubagentUpdateIfActive(sub)
+        break
+      }
+
+      case "session.tool.input.started": {
+        const id = typeof data["id"] === "string" ? data["id"] : ""
+        const name = typeof data["name"] === "string" ? data["name"] : "tool"
+        if (id.length > 0) {
+          toolMap.set(id, {
+            id,
+            name,
+            ticket: this.nextTicket++,
+            command: name,
+            filePath: ""
+          })
+        }
+        break
+      }
+
+      case "session.tool.called": {
+        const id = typeof data["id"] === "string" ? data["id"] : ""
+        const input =
+          typeof data["input"] === "object" && data["input"] !== null
+            ? (data["input"] as Record<string, unknown>)
+            : {}
+        const tracked = toolMap.get(id) ?? {
+          id: id || `sub-call-${++sub.nextActSeq}`,
+          name: "tool",
+          ticket: this.nextTicket++,
+          command: "tool",
+          filePath: ""
+        }
+        const formatted = formatToolCommandLabel(tracked.name, input)
+        tracked.command = formatted.command
+        tracked.filePath = formatted.filePath
+        if (id.length > 0) toolMap.set(id, tracked)
+
+        this.closeSubagentRunningThoughts(sub, now)
+        if (sub.reply.length > 0) this.promoteSubagentInterimReply(sub)
+        sub.toolCount += 1
+        sub.currentAction = formatted.command
+
+        if (tracked.name !== "read") {
+          sub.activity.push({
+            id: tracked.id,
+            kind: "command",
+            command: tracked.command,
+            output: "",
+            running: true,
+            startedAtMs: now
+          })
+          this.emitSubagentActivityIfActive(sub, {
+            kind: "ask",
+            id: tracked.id,
+            command: tracked.command,
+            filePath: tracked.filePath
+          })
+        }
+        this.emitSubagentUpdateIfActive(sub)
+        break
+      }
+
+      case "session.tool.success": {
+        const id = typeof data["id"] === "string" ? data["id"] : ""
+        const tracked = toolMap.get(id)
+        toolMap.delete(id)
+        const name = tracked?.name ?? "tool"
+        const output = extractToolContentText(data["content"])
+        this.closeSubagentRunningThoughts(sub, now)
+
+        if (name === "read") {
+          const readPath = tracked?.filePath || "file"
+          const itemId = id || `sub-view-${++sub.nextActSeq}`
+          sub.activity.push({
+            id: itemId,
+            kind: "view",
+            path: readPath,
+            found: true,
+            running: false
+          })
+          this.emitSubagentActivityIfActive(sub, {
+            kind: "view",
+            id: itemId,
+            path: readPath,
+            found: true
+          })
+        } else {
+          const meta =
+            typeof data["metadata"] === "object" && data["metadata"] !== null
+              ? (data["metadata"] as Record<string, unknown>)
+              : null
+          const exitCode = typeof meta?.["exit"] === "number" ? meta["exit"] : 0
+          const timedOut = meta?.["timeout"] === true
+          const cmd = tracked?.command || name
+          const idx = id.length > 0 ? sub.activity.findIndex((a) => a.id === id) : -1
+          if (idx >= 0) {
+            const cur = sub.activity[idx]!
+            const dur =
+              cur.startedAtMs !== undefined && cur.startedAtMs > 0 && now >= cur.startedAtMs
+                ? now - cur.startedAtMs
+                : undefined
+            sub.activity[idx] = {
+              ...cur,
+              command: cmd,
+              exit: exitCode,
+              timedOut,
+              output,
+              running: false,
+              ...(dur !== undefined ? { durationMs: dur } : {})
+            }
+          } else {
+            sub.activity.push({
+              id: id || `sub-cmd-${++sub.nextActSeq}`,
+              kind: "command",
+              command: cmd,
+              exit: exitCode,
+              timedOut,
+              output,
+              running: false
+            })
+          }
+          this.emitSubagentActivityIfActive(sub, {
+            kind: "command",
+            id: id || tracked?.id || `sub-cmd-${sub.nextActSeq}`,
+            command: cmd,
+            exit: exitCode,
+            timed_out: timedOut,
+            output
+          })
+        }
+        this.emitSubagentUpdateIfActive(sub)
+        break
+      }
+
+      case "session.tool.failed": {
+        const id = typeof data["id"] === "string" ? data["id"] : ""
+        const tracked = toolMap.get(id)
+        toolMap.delete(id)
+        const name = tracked?.name ?? "tool"
+        const errObj =
+          typeof data["error"] === "object" && data["error"] !== null
+            ? (data["error"] as Record<string, unknown>)
+            : null
+        const errMsg = typeof errObj?.["message"] === "string" ? errObj["message"] : "Tool failed."
+        const contentOut = extractToolContentText(data["content"])
+        this.closeSubagentRunningThoughts(sub, now)
+
+        if (name === "read") {
+          const readPath = tracked?.filePath || "file"
+          const itemId = id || `sub-view-${++sub.nextActSeq}`
+          sub.activity.push({
+            id: itemId,
+            kind: "view",
+            path: readPath,
+            found: false,
+            running: false
+          })
+          this.emitSubagentActivityIfActive(sub, {
+            kind: "view",
+            id: itemId,
+            path: readPath,
+            found: false
+          })
+        } else {
+          const cmd = tracked?.command || name
+          const out = contentOut || errMsg
+          const idx = id.length > 0 ? sub.activity.findIndex((a) => a.id === id) : -1
+          if (idx >= 0) {
+            const cur = sub.activity[idx]!
+            const dur =
+              cur.startedAtMs !== undefined && cur.startedAtMs > 0 && now >= cur.startedAtMs
+                ? now - cur.startedAtMs
+                : undefined
+            sub.activity[idx] = {
+              ...cur,
+              command: cmd,
+              exit: 1,
+              timedOut: false,
+              output: out,
+              running: false,
+              ...(dur !== undefined ? { durationMs: dur } : {})
+            }
+          } else {
+            sub.activity.push({
+              id: id || `sub-cmd-${++sub.nextActSeq}`,
+              kind: "command",
+              command: cmd,
+              exit: 1,
+              timedOut: false,
+              output: out,
+              running: false
+            })
+          }
+          this.emitSubagentActivityIfActive(sub, {
+            kind: "command",
+            id: id || tracked?.id || `sub-cmd-${sub.nextActSeq}`,
+            command: cmd,
+            exit: 1,
+            timed_out: false,
+            output: out
+          })
+        }
+        this.emitSubagentUpdateIfActive(sub)
+        break
+      }
+
+      case "permission.asked": {
+        const id = typeof data["id"] === "string" ? data["id"] : ""
+        const action = typeof data["action"] === "string" ? data["action"] : "tool"
+        const resources = Array.isArray(data["resources"])
+          ? data["resources"].filter((r): r is string => typeof r === "string")
+          : []
+        const message = typeof data["message"] === "string" ? data["message"] : ""
+        sub.waitingPermission = true
+        sub.currentAction = "Waiting for approval"
+        this.emitSubagentUpdateIfActive(sub)
+        if (id.length > 0) {
+          this.emit({
+            kind: "permission_asked",
+            id,
+            sessionId: sub.id,
+            action,
+            resources,
+            message: message || `[Subagent: ${sub.description}] ${action}`
+          })
+        }
+        break
+      }
+
+      case "permission.replied": {
+        const requestID = typeof data["requestID"] === "string" ? data["requestID"] : ""
+        const rawReply = data["reply"]
+        const reply = rawReply === "always" || rawReply === "reject" ? rawReply : "once"
+        sub.waitingPermission = false
+        if (sub.currentAction === "Waiting for approval") sub.currentAction = "Working…"
+        this.emitSubagentUpdateIfActive(sub)
+        if (requestID.length > 0) {
+          this.emit({
+            kind: "permission_replied",
+            id: requestID,
+            sessionId: sub.id,
+            reply
+          })
+        }
+        break
+      }
+
+      case "session.execution.succeeded": {
+        this.closeSubagentRunningThoughts(sub, now)
+        for (let i = 0; i < sub.activity.length; i += 1) {
+          const item = sub.activity[i]
+          if (item && item.running === true) {
+            sub.activity[i] = { ...item, running: false }
+          }
+        }
+        toolMap.clear()
+        sub.status = "completed"
+        sub.endedAtMs = now
+        sub.currentAction = ""
+        sub.waitingPermission = false
+        this.emitSubagentActivityIfActive(sub, { kind: "status", status: "completed" })
+        this.emitSubagentUpdateIfActive(sub)
+        break
+      }
+
+      case "session.execution.interrupted": {
+        this.closeSubagentRunningThoughts(sub, now)
+        for (let i = 0; i < sub.activity.length; i += 1) {
+          const item = sub.activity[i]
+          if (item && item.running === true) {
+            sub.activity[i] = { ...item, running: false, interrupted: true }
+          }
+        }
+        toolMap.clear()
+        sub.status = "stopped"
+        sub.endedAtMs = now
+        sub.currentAction = ""
+        sub.waitingPermission = false
+        this.emitSubagentActivityIfActive(sub, { kind: "status", status: "stopped" })
+        this.emitSubagentUpdateIfActive(sub)
+        break
+      }
+
+      case "session.execution.failed": {
+        this.closeSubagentRunningThoughts(sub, now)
+        for (let i = 0; i < sub.activity.length; i += 1) {
+          const item = sub.activity[i]
+          if (item && item.running === true) {
+            sub.activity[i] = { ...item, running: false }
+          }
+        }
+        toolMap.clear()
+        const errObj =
+          typeof data["error"] === "object" && data["error"] !== null
+            ? (data["error"] as Record<string, unknown>)
+            : null
+        const errMsg =
+          typeof errObj?.["message"] === "string" && errObj["message"].trim().length > 0
+            ? errObj["message"].trim()
+            : "Subagent failed."
+        sub.status = "failed"
+        sub.endedAtMs = now
+        sub.errorText = errMsg
+        sub.currentAction = ""
+        sub.waitingPermission = false
+        this.emitSubagentActivityIfActive(sub, { kind: "status", status: "failed", errorText: errMsg })
+        this.emitSubagentUpdateIfActive(sub)
+        break
+      }
+
+      default:
+        break
+    }
+  }
+
   private handleOpenCodeEvent(event: { readonly type: string; readonly data: unknown }): void {
     const data =
       typeof event.data === "object" && event.data !== null
@@ -677,8 +1914,113 @@ export class OpenAgentsEngine {
         : null
     if (!data) return
 
+    // 1. Track background subagent jobs globally before parent-session filtering.
+    if (event.type === "experimental.job.updated") {
+      const info =
+        typeof data["info"] === "object" && data["info"] !== null
+          ? (data["info"] as Record<string, unknown>)
+          : null
+      if (info && info["kind"] === "subagent") {
+        const parentSessionId = typeof info["sessionID"] === "string" ? info["sessionID"] : ""
+        const childSessionId =
+          typeof info["childSessionID"] === "string" && info["childSessionID"].length > 0
+            ? info["childSessionID"]
+            : typeof info["id"] === "string"
+              ? info["id"]
+              : ""
+        const knownParent =
+          parentSessionId.length > 0 &&
+          (this.managedSessions.has(parentSessionId) || this.belongsToActiveSession(parentSessionId))
+        if (childSessionId.length > 0 && knownParent) {
+          const timeRec =
+            typeof info["time"] === "object" && info["time"] !== null
+              ? (info["time"] as Record<string, unknown>)
+              : null
+          const startedAtMs = extractEpochMs(timeRec?.["started"]) ?? Date.now()
+          const endedAtMs = extractEpochMs(timeRec?.["completed"])
+          const status = mapJobStatusToSubagentStatus(info["status"])
+          const description =
+            typeof info["description"] === "string" && info["description"].trim().length > 0
+              ? info["description"].trim()
+              : typeof info["title"] === "string"
+                ? info["title"].trim()
+                : ""
+          const agent = typeof info["agent"] === "string" ? info["agent"].trim() : ""
+          const sub = this.upsertSubagent(childSessionId, {
+            parentSessionId,
+            ...(agent.length > 0 ? { agent } : {}),
+            ...(description.length > 0 ? { title: description, description } : {}),
+            status,
+            startedAtMs,
+            endedAtMs,
+            ...(status !== "running" ? { currentAction: "", waitingPermission: false } : {})
+          })
+          this.emitSubagentUpdateIfActive(sub)
+        }
+      }
+      return
+    }
+
     const sessionID = typeof data["sessionID"] === "string" ? data["sessionID"] : ""
+
+    // 2. Register child sessions as soon as OpenCode creates them.
+    if (event.type === "session.created") {
+      const parentID = typeof data["parentID"] === "string" ? data["parentID"] : ""
+      const knownParent =
+        parentID.length > 0 &&
+        (this.managedSessions.has(parentID) || this.belongsToActiveSession(parentID))
+      if (sessionID.length > 0 && knownParent) {
+        const title = typeof data["title"] === "string" ? data["title"].trim() : ""
+        const agent = typeof data["agent"] === "string" ? data["agent"].trim() : ""
+        const directory = extractLocationDirectory(data)
+        // Match any pending parent `subagent` tool call so the child immediately gets its full prompt.
+        let matchedPrompt = ""
+        const parentTools = this.getTrackedTools(parentID)
+        for (const tracked of parentTools.values()) {
+          if (
+            tracked.name === "subagent" &&
+            tracked.subagentInput &&
+            !tracked.subagentChildId &&
+            (tracked.subagentInput.description === title || tracked.subagentInput.sessionId === sessionID)
+          ) {
+            tracked.subagentChildId = sessionID
+            matchedPrompt = tracked.subagentInput.prompt
+            break
+          }
+        }
+        const sub = this.upsertSubagent(sessionID, {
+          parentSessionId: parentID,
+          ...(agent.length > 0 ? { agent } : {}),
+          ...(title.length > 0 ? { title, description: title } : {}),
+          ...(matchedPrompt.length > 0 ? { prompt: matchedPrompt } : {}),
+          ...(directory.length > 0 ? { directory } : {}),
+          status: "running",
+          startedAtMs: Date.now()
+        })
+        this.emitSubagentUpdateIfActive(sub)
+      }
+      return
+    }
+
+    // 3. Route child subagent events to the child tracker before parent-session filtering.
+    if (sessionID.length > 0) {
+      const childSub = this.subagents.get(sessionID)
+      if (childSub) {
+        this.handleSubagentEvent(childSub, event.type, data)
+        return
+      }
+    }
+
+    // 4. Filter unrelated sessions, but still capture terminal wakeups for known background parent sessions.
     if (sessionID.length > 0 && !this.managedSessions.has(sessionID) && sessionID !== this.activeSessionId) {
+      if (
+        event.type === "session.execution.succeeded" ||
+        event.type === "session.execution.failed" ||
+        event.type === "session.execution.interrupted"
+      ) {
+        const bgConvId = this.sessionToConv.get(sessionID) ?? ""
+        void this.syncBackgroundParentWakeups(sessionID, bgConvId, true).catch(() => undefined)
+      }
       return
     }
 
@@ -686,16 +2028,40 @@ export class OpenAgentsEngine {
     const convField = convId.length > 0 ? { conversationId: convId } : {}
     const trackedTools = this.getTrackedTools(sessionID)
 
+    const ensureActiveTurnStarted = () => {
+      const targetSid = sessionID || (this.activeSessionId ?? "")
+      if (targetSid.length > 0 && !this.activeSessions.has(targetSid)) {
+        this.beginActiveTurn(targetSid)
+        this.emit({
+          kind: "turn_started",
+          sessionId: targetSid,
+          autonomous: true,
+          ...convField
+        })
+      }
+    }
+
     switch (event.type) {
+      case "session.execution.started": {
+        ensureActiveTurnStarted()
+        break
+      }
+
       case "session.reasoning.delta": {
         const delta = typeof data["delta"] === "string" ? data["delta"] : ""
-        if (delta.length > 0) this.emit({ kind: "thought", text: delta, ...convField })
+        if (delta.length > 0) {
+          ensureActiveTurnStarted()
+          this.emit({ kind: "thought", text: delta, ...convField })
+        }
         break
       }
 
       case "session.text.delta": {
         const delta = typeof data["delta"] === "string" ? data["delta"] : ""
-        if (delta.length > 0) this.emit({ kind: "reply", text: delta, ...convField })
+        if (delta.length > 0) {
+          ensureActiveTurnStarted()
+          this.emit({ kind: "reply", text: delta, ...convField })
+        }
         break
       }
 
@@ -730,9 +2096,87 @@ export class OpenAgentsEngine {
         const formatted = formatToolCommandLabel(tracked.name, input)
         tracked.command = formatted.command
         tracked.filePath = formatted.filePath
+        if (tracked.name === "subagent") {
+          const agent = typeof input["agent"] === "string" ? input["agent"].trim() : "general"
+          const description =
+            typeof input["description"] === "string" && input["description"].trim().length > 0
+              ? input["description"].trim()
+              : "Subagent"
+          const prompt = typeof input["prompt"] === "string" ? input["prompt"] : ""
+          const existingChildId = typeof input["sessionID"] === "string" ? input["sessionID"].trim() : ""
+          const parentSid = sessionID || (this.activeSessionId ?? "")
+          tracked.subagentInput = { agent, description, prompt, sessionId: existingChildId }
+          if (existingChildId.length > 0) tracked.subagentChildId = existingChildId
+          if (id.length > 0) trackedTools.set(id, tracked)
+          const subId = existingChildId || `pending:${id || tracked.ticket}`
+          if (existingChildId.length > 0) {
+            const existingSub = this.upsertSubagent(existingChildId, {
+              parentSessionId: parentSid,
+              agent,
+              description,
+              title: description,
+              ...(prompt.length > 0 ? { prompt } : {}),
+              status: "running"
+            })
+            this.emitSubagentUpdateIfActive(existingSub)
+          }
+          this.emit({
+            kind: "subagent_spawned",
+            ticket: tracked.ticket,
+            id: subId,
+            parentSessionId: parentSid,
+            agent,
+            description,
+            prompt,
+            directory: this.sessionCwd.get(parentSid) ?? this.cwd,
+            status: "running",
+            ...convField
+          })
+          break
+        }
         if (id.length > 0) trackedTools.set(id, tracked)
         if (tracked.name !== "read") {
           this.emit({ kind: "ask", command: tracked.command, ticket: tracked.ticket, ...convField })
+        }
+        break
+      }
+
+      case "session.tool.progress": {
+        const id = typeof data["id"] === "string" ? data["id"] : ""
+        const tracked = trackedTools.get(id)
+        if (tracked && tracked.name === "subagent") {
+          const prog =
+            typeof data["progress"] === "object" && data["progress"] !== null
+              ? (data["progress"] as Record<string, unknown>)
+              : typeof data["metadata"] === "object" && data["metadata"] !== null
+                ? (data["metadata"] as Record<string, unknown>)
+                : data
+          const childId = typeof prog["sessionID"] === "string" ? prog["sessionID"].trim() : ""
+          if (childId.length > 0) {
+            const parentSid = sessionID || (this.activeSessionId ?? "")
+            tracked.subagentChildId = childId
+            const sub = this.upsertSubagent(childId, {
+              parentSessionId: parentSid,
+              agent: tracked.subagentInput?.agent || "general",
+              description: tracked.subagentInput?.description || "Subagent",
+              title: tracked.subagentInput?.description || "Subagent",
+              prompt: tracked.subagentInput?.prompt || "",
+              status: "running"
+            })
+            this.emit({
+              kind: "subagent_spawned",
+              ticket: tracked.ticket,
+              id: childId,
+              parentSessionId: sub.parentSessionId,
+              agent: sub.agent,
+              description: sub.description,
+              prompt: sub.prompt,
+              directory: sub.directory,
+              status: sub.status,
+              ...convField
+            })
+            this.emitSubagentUpdateIfActive(sub)
+          }
         }
         break
       }
@@ -752,6 +2196,52 @@ export class OpenAgentsEngine {
         if (this.recentTools.length > 24) this.recentTools.length = 24
         if (name === "read") {
           this.emit({ kind: "view", path: tracked?.filePath || "file", found: true, ...convField })
+        } else if (name === "subagent") {
+          const meta =
+            typeof data["metadata"] === "object" && data["metadata"] !== null
+              ? (data["metadata"] as Record<string, unknown>)
+              : null
+          const childId =
+            (typeof meta?.["sessionID"] === "string" ? meta["sessionID"].trim() : "") ||
+            tracked?.subagentChildId ||
+            extractSessionIdFromText(output)
+          const agent = tracked?.subagentInput?.agent || "general"
+          const description = tracked?.subagentInput?.description || "Subagent"
+          const prompt = tracked?.subagentInput?.prompt || ""
+          const parentSid = sessionID || (this.activeSessionId ?? "")
+          if (childId.length > 0) {
+            const sub = this.upsertSubagent(childId, {
+              parentSessionId: parentSid,
+              agent,
+              description,
+              title: description,
+              prompt,
+              status: "running"
+            })
+            this.emit({
+              kind: "subagent_spawned",
+              ticket: tracked?.ticket ?? this.nextTicket++,
+              id: childId,
+              parentSessionId: sub.parentSessionId,
+              agent: sub.agent,
+              description: sub.description,
+              prompt: sub.prompt,
+              directory: sub.directory,
+              status: sub.status,
+              output,
+              ...convField
+            })
+            this.emitSubagentUpdateIfActive(sub)
+          } else {
+            this.emit({
+              kind: "command",
+              command: tracked?.command || name,
+              exit: 0,
+              timed_out: false,
+              output,
+              ...convField
+            })
+          }
         } else {
           const meta =
             typeof data["metadata"] === "object" && data["metadata"] !== null
@@ -791,6 +2281,22 @@ export class OpenAgentsEngine {
         if (this.recentTools.length > 24) this.recentTools.length = 24
         if (name === "read") {
           this.emit({ kind: "view", path: tracked?.filePath || "file", found: false, ...convField })
+        } else if (name === "subagent") {
+          const parentSid = sessionID || (this.activeSessionId ?? "")
+          const childId = tracked?.subagentChildId || `pending:${id || tracked?.ticket || 0}`
+          this.emit({
+            kind: "subagent_spawned",
+            ticket: tracked?.ticket ?? this.nextTicket++,
+            id: childId,
+            parentSessionId: parentSid,
+            agent: tracked?.subagentInput?.agent || "general",
+            description: tracked?.subagentInput?.description || "Subagent",
+            prompt: tracked?.subagentInput?.prompt || "",
+            directory: this.sessionCwd.get(parentSid) ?? this.cwd,
+            status: "failed",
+            output: contentOut || errMsg,
+            ...convField
+          })
         } else {
           this.emit({
             kind: "command",
@@ -1528,6 +3034,409 @@ export class OpenAgentsEngine {
     if (!target) return []
     const res = await Effect.runPromise(oc.sessions.context({ sessionID: target }))
     return Array.isArray(res) ? res : []
+  }
+
+  private async resolveParentSessionId(
+    oc: OpenCode.Interface,
+    conversationId?: string,
+    knownChildIds?: ReadonlyArray<string>
+  ): Promise<Session.ID | null> {
+    const convId = conversationId?.trim() || this.activeConversationId
+    if (convId.length > 0) {
+      const mapped = this.convToSession.get(convId)
+      if (mapped) {
+        if (convId === this.activeConversationId) this.activeSessionId = mapped
+        return mapped
+      }
+      const listed = await Effect.runPromise(
+        oc.sessions
+          .list({ directory: AbsolutePath.make(this.cwd), limit: 50 })
+          .pipe(Effect.catch(() => Effect.succeed(null)))
+      )
+      const sessions = listed && Array.isArray(listed.data) ? listed.data : []
+      let matched = sessions.find((item) => {
+        const meta = item.metadata as Record<string, unknown> | undefined
+        return meta?.["openagentsConversationId"] === convId
+      })
+      if (!matched) {
+        const allListed = await Effect.runPromise(
+          oc.sessions
+            .list({ limit: 100 })
+            .pipe(Effect.catch(() => Effect.succeed(null)))
+        )
+        const allSessions = allListed && Array.isArray(allListed.data) ? allListed.data : []
+        matched = allSessions.find((item) => {
+          const meta = item.metadata as Record<string, unknown> | undefined
+          return meta?.["openagentsConversationId"] === convId
+        })
+      }
+      if (matched && typeof matched.id === "string") {
+        const sid = Session.ID.make(matched.id)
+        this.managedSessions.add(sid)
+        this.convToSession.set(convId, sid)
+        this.sessionToConv.set(sid, convId)
+        if (convId === this.activeConversationId) this.activeSessionId = sid
+        return sid
+      }
+    }
+
+    if (
+      this.activeSessionId &&
+      (convId.length === 0 ||
+        this.sessionToConv.get(this.activeSessionId) === convId ||
+        !this.sessionToConv.has(this.activeSessionId))
+    ) {
+      return this.activeSessionId
+    }
+
+    // Fallback for sessions created before `openagentsConversationId` metadata was attached:
+    // if the conversation references any known child subagent session ID, recover its parentID directly.
+    if (knownChildIds && knownChildIds.length > 0) {
+      for (const rawId of knownChildIds) {
+        const cid = rawId.trim()
+        if (!cid.startsWith("ses_")) continue
+        const info = await Effect.runPromise(
+          oc.sessions
+            .get({ sessionID: Session.ID.make(cid) })
+            .pipe(Effect.catch(() => Effect.succeed(null)))
+        )
+        if (info && typeof info.parentID === "string" && info.parentID.length > 0) {
+          const parentSid = Session.ID.make(info.parentID)
+          this.managedSessions.add(parentSid)
+          if (convId.length > 0) {
+            this.convToSession.set(convId, parentSid)
+            this.sessionToConv.set(parentSid, convId)
+          }
+          if (!convId || convId === this.activeConversationId) {
+            this.activeSessionId = parentSid
+          }
+          return parentSid
+        }
+      }
+    }
+
+    return null
+  }
+
+  async getSubagentDetail(childSessionId: string): Promise<EngineSubagentDetail | null> {
+    const cleanId = childSessionId.trim()
+    if (!cleanId.startsWith("ses_")) return null
+    const oc = await this.start().catch(() => null)
+    if (!oc) {
+      const cached = this.subagents.get(cleanId)
+      return cached ? this.detailSubagent(cached) : null
+    }
+    try {
+      const sid = Session.ID.make(cleanId)
+      const [info, ctx, activeMap] = await Promise.all([
+        Effect.runPromise(oc.sessions.get({ sessionID: sid }).pipe(Effect.catch(() => Effect.succeed(null)))),
+        Effect.runPromise(oc.sessions.context({ sessionID: sid }).pipe(Effect.catch(() => Effect.succeed([])))),
+        Effect.runPromise(oc.sessions.active().pipe(Effect.catch(() => Effect.succeed({} as Record<string, unknown>))))
+      ])
+      if (!info) {
+        const cached = this.subagents.get(cleanId)
+        return cached ? this.detailSubagent(cached) : null
+      }
+
+      const infoRec = info as unknown as Record<string, unknown>
+      const parentId =
+        typeof infoRec["parentID"] === "string"
+          ? infoRec["parentID"]
+          : (this.activeSessionId ?? "")
+      const jobs = parentId.length > 0
+        ? await Effect.runPromise(
+            oc.experimental.job
+              .list({ sessionID: Session.ID.make(parentId), kind: "subagent" })
+              .pipe(Effect.catch(() => Effect.succeed([])))
+          )
+        : []
+      const matchedJob = (Array.isArray(jobs) ? jobs : []).find((j) => {
+        const rec = j as unknown as Record<string, unknown>
+        return rec["childSessionID"] === cleanId || rec["id"] === cleanId
+      }) as Record<string, unknown> | undefined
+
+      const baseDir = extractLocationDirectory(infoRec) || this.cwd
+      const parsed = parseSessionContextToSubagentTranscript(Array.isArray(ctx) ? ctx : [], baseDir)
+      const isRunningActive = Boolean(
+        activeMap && typeof activeMap === "object" && cleanId in activeMap
+      )
+      const jobStatus = matchedJob ? mapJobStatusToSubagentStatus(matchedJob["status"]) : null
+      const status: EngineSubagentStatus =
+        isRunningActive || jobStatus === "running"
+          ? "running"
+          : jobStatus === "stopped" || parsed.lastIdleOutcome === "interrupted"
+            ? "stopped"
+            : jobStatus === "failed" || parsed.lastIdleOutcome === "failed" || parsed.errorText.length > 0
+              ? "failed"
+              : "completed"
+
+      const timeRec =
+        typeof infoRec["time"] === "object" && infoRec["time"] !== null
+          ? (infoRec["time"] as Record<string, unknown>)
+          : null
+      const startedAtMs =
+        parsed.startedAtMs ??
+        extractEpochMs(timeRec?.["created"]) ??
+        Date.now()
+      const endedAtMs =
+        status === "running"
+          ? null
+          : parsed.endedAtMs ?? extractEpochMs(timeRec?.["updated"]) ?? null
+      const title =
+        (typeof infoRec["title"] === "string" && infoRec["title"].trim().length > 0
+          ? infoRec["title"].trim()
+          : "") ||
+        (typeof matchedJob?.["description"] === "string" ? String(matchedJob["description"]).trim() : "") ||
+        "Subagent"
+      const agent =
+        (typeof infoRec["agent"] === "string" && infoRec["agent"].trim().length > 0
+          ? infoRec["agent"].trim()
+          : "") ||
+        (typeof matchedJob?.["agent"] === "string" ? String(matchedJob["agent"]).trim() : "") ||
+        "general"
+
+      const sub = this.upsertSubagent(cleanId, {
+        parentSessionId: parentId,
+        agent,
+        title,
+        description: title,
+        prompt: parsed.prompt,
+        directory: parsed.directory,
+        status,
+        startedAtMs,
+        endedAtMs,
+        toolCount: parsed.toolCount,
+        currentAction: status === "running" ? parsed.currentAction || "Working…" : "",
+        reply: parsed.reply,
+        errorText: parsed.errorText
+      })
+      sub.activity = [...parsed.activity]
+      sub.nextActSeq = Math.max(sub.nextActSeq, parsed.activity.length)
+      return this.detailSubagent(sub)
+    } catch {
+      const cached = this.subagents.get(cleanId)
+      return cached ? this.detailSubagent(cached) : null
+    }
+  }
+
+  async hydrateSubagentsForConversation(
+    conversationId?: string,
+    knownChildIds?: ReadonlyArray<string>
+  ): Promise<ReadonlyArray<EngineSubagentDetail>> {
+    const oc = await this.start().catch(() => null)
+    if (!oc) return []
+    const parentSid = await this.resolveParentSessionId(oc, conversationId, knownChildIds)
+    if (!parentSid) {
+      if (knownChildIds && knownChildIds.length > 0) {
+        const directDetails: Array<EngineSubagentDetail> = []
+        for (const id of knownChildIds) {
+          const detail = await this.getSubagentDetail(id)
+          if (detail) directDetails.push(detail)
+        }
+        if (directDetails.length > 0) {
+          this.emit({
+            kind: "subagents_sync",
+            parentSessionId: directDetails[0]!.parentSessionId,
+            subagents: directDetails
+          })
+          return directDetails
+        }
+      }
+      this.emit({ kind: "subagents_sync", parentSessionId: "", subagents: [] })
+      return []
+    }
+
+    const [listed, jobs, parentCtx] = await Promise.all([
+      Effect.runPromise(
+        oc.sessions
+          .list({ parentID: parentSid, limit: 50 })
+          .pipe(Effect.catch(() => Effect.succeed(null)))
+      ),
+      Effect.runPromise(
+        oc.experimental.job
+          .list({ sessionID: parentSid, kind: "subagent" })
+          .pipe(Effect.catch(() => Effect.succeed([])))
+      ),
+      Effect.runPromise(
+        oc.sessions
+          .context({ sessionID: parentSid })
+          .pipe(Effect.catch(() => Effect.succeed([])))
+      )
+    ])
+
+    const childIds = new Set<string>()
+    const listedSessions = listed && Array.isArray(listed.data) ? listed.data : []
+    for (const s of listedSessions) {
+      if (typeof s.id === "string" && s.id.length > 0) childIds.add(s.id)
+    }
+    for (const j of Array.isArray(jobs) ? jobs : []) {
+      const rec = j as unknown as Record<string, unknown>
+      const cid =
+        typeof rec["childSessionID"] === "string" && rec["childSessionID"].length > 0
+          ? rec["childSessionID"]
+          : typeof rec["id"] === "string"
+            ? rec["id"]
+            : ""
+      if (cid.length > 0) childIds.add(cid)
+    }
+    if (knownChildIds) {
+      for (const cid of knownChildIds) {
+        if (cid.trim().startsWith("ses_")) childIds.add(cid.trim())
+      }
+    }
+
+    const details: Array<EngineSubagentDetail> = []
+    for (const cid of childIds) {
+      const detail = await this.getSubagentDetail(cid)
+      if (detail) details.push(detail)
+    }
+    details.sort((a, b) => a.startedAtMs - b.startedAtMs)
+
+    this.emit({
+      kind: "subagents_sync",
+      parentSessionId: parentSid,
+      subagents: details
+    })
+
+    const wakeups = parseSessionContextToAutonomousWakeups(
+      Array.isArray(parentCtx) ? parentCtx : [],
+      this.activeSessions.has(parentSid)
+    )
+    if (wakeups.length > 0) {
+      const resolvedConvId =
+        conversationId?.trim() ||
+        this.sessionToConv.get(parentSid) ||
+        this.activeConversationId
+      this.emit({
+        kind: "session_wakeups_sync",
+        conversationId: resolvedConvId,
+        sessionId: parentSid,
+        wakeups,
+        notify: false
+      })
+    }
+
+    return details
+  }
+
+  private async syncBackgroundParentWakeups(
+    parentSessionId: string,
+    knownConversationId: string,
+    notify: boolean
+  ): Promise<void> {
+    const oc = this.opencode
+    if (!oc || !parentSessionId.startsWith("ses_")) return
+    const sid = Session.ID.make(parentSessionId)
+    const info = await Effect.runPromise(
+      oc.sessions.get({ sessionID: sid }).pipe(Effect.catch(() => Effect.succeed(null)))
+    )
+    if (!info) return
+    const infoRec = info as unknown as Record<string, unknown>
+    // Skip child subagent sessions; only parent sessions produce chat wakeup messages.
+    if (typeof infoRec["parentID"] === "string" && infoRec["parentID"].length > 0) return
+
+    const meta =
+      typeof infoRec["metadata"] === "object" && infoRec["metadata"] !== null
+        ? (infoRec["metadata"] as Record<string, unknown>)
+        : null
+    const resolvedConvId =
+      knownConversationId.trim() ||
+      (typeof meta?.["openagentsConversationId"] === "string"
+        ? meta["openagentsConversationId"].trim()
+        : "") ||
+      this.sessionToConv.get(parentSessionId) ||
+      ""
+    if (resolvedConvId.length === 0) return
+    this.sessionToConv.set(parentSessionId, resolvedConvId)
+    if (!this.convToSession.has(resolvedConvId)) {
+      this.convToSession.set(resolvedConvId, sid)
+    }
+
+    const parentCtx = await Effect.runPromise(
+      oc.sessions.context({ sessionID: sid }).pipe(Effect.catch(() => Effect.succeed([])))
+    )
+    const wakeups = parseSessionContextToAutonomousWakeups(
+      Array.isArray(parentCtx) ? parentCtx : [],
+      false
+    )
+    if (wakeups.length === 0) return
+    this.emit({
+      kind: "session_wakeups_sync",
+      conversationId: resolvedConvId,
+      sessionId: parentSessionId,
+      wakeups,
+      notify
+    })
+  }
+
+  async listSubagents(): Promise<ReadonlyArray<EngineSubagentDetail>> {
+    return this.hydrateSubagentsForConversation(this.activeConversationId)
+  }
+
+  async stopSubagent(
+    childSessionId: string
+  ): Promise<{ readonly ok: boolean; readonly error?: string }> {
+    const cleanId = childSessionId.trim()
+    if (!cleanId.startsWith("ses_")) {
+      return { ok: false, error: "Invalid subagent session ID." }
+    }
+    const oc = await this.start().catch(() => null)
+    if (!oc) return { ok: false, error: "Engine not started." }
+    try {
+      await Effect.runPromise(
+        oc.experimental.job.cancel({ id: cleanId }).pipe(Effect.ignore)
+      )
+      await Effect.runPromise(
+        oc.sessions
+          .interrupt({ sessionID: Session.ID.make(cleanId), resume: false })
+          .pipe(Effect.ignore)
+      )
+      const existing = this.subagents.get(cleanId)
+      if (existing) {
+        existing.status = "stopped"
+        existing.endedAtMs = Date.now()
+        existing.currentAction = ""
+        existing.waitingPermission = false
+        this.emitSubagentActivityIfActive(existing, { kind: "status", status: "stopped" })
+        this.emitSubagentUpdateIfActive(existing)
+      }
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  async sendSubagentMessage(
+    childSessionId: string,
+    text: string
+  ): Promise<{ readonly ok: boolean; readonly error?: string }> {
+    const cleanId = childSessionId.trim()
+    const cleanText = text.trim()
+    if (!cleanId.startsWith("ses_") || cleanText.length === 0) {
+      return { ok: false, error: "Subagent session ID and message are required." }
+    }
+    const oc = await this.start().catch(() => null)
+    if (!oc) return { ok: false, error: "Engine not started." }
+    try {
+      await Effect.runPromise(
+        oc.sessions.prompt({
+          sessionID: Session.ID.make(cleanId),
+          text: cleanText,
+          delivery: "steer"
+        })
+      )
+      const existing = this.subagents.get(cleanId)
+      if (existing) {
+        existing.status = "running"
+        existing.endedAtMs = null
+        existing.currentAction = "Working…"
+        this.emitSubagentActivityIfActive(existing, { kind: "status", status: "running" })
+        this.emitSubagentUpdateIfActive(existing)
+      }
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
   }
 
   getClient(): OpenCode.Interface | null {

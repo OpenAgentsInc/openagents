@@ -1375,6 +1375,82 @@ mark.oa-find-mark[data-find-active="true"] {
   color: var(--color-text-tertiary);
 }
 
+/* Subagent activity row inside ActivityGroup */
+[data-slot="act-subagent-line"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+}
+
+[data-slot="act-subagent-line"] > [data-slot="act-row-trigger"] {
+  flex: 1 1 auto;
+}
+
+[data-slot="act-subagent-wt"] {
+  display: inline-flex;
+  align-items: center;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-surface-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  color: var(--color-text-tertiary);
+}
+
+[data-slot="act-subagent-open-icon"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-tertiary);
+  opacity: 0.55;
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+[data-slot="act-row-trigger"][data-subagent-row="true"]:hover [data-slot="act-subagent-open-icon"] {
+  opacity: 1;
+  transform: translateX(1px);
+}
+
+[data-slot="act-subagent-stop"] {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.71875rem;
+  font-weight: 450;
+  line-height: 1;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+@media (any-hover: hover) {
+  [data-slot="act-subagent-stop"]:hover {
+    background: var(--color-background-danger-surface);
+    border-color: var(--color-border-danger-surface);
+    color: var(--color-text-danger);
+  }
+}
+
+[data-slot="act-subagent-stop"]:focus-visible {
+  outline: 1px solid var(--color-ring);
+}
+
 /* Inline thought & interim agent message prose */
 [data-slot="act-thought-body"] {
   padding: 4px 0 6px;

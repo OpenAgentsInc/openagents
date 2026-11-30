@@ -20,6 +20,7 @@ export type ActivityCategory =
   | "search"
   | "glob"
   | "web"
+  | "subagent"
 
 export interface ClassifiedActivityRow {
   readonly category: ActivityCategory
@@ -37,6 +38,10 @@ export interface ClassifiedActivityRow {
   readonly running: boolean
   readonly statusTag: string
   readonly timedLabel: string
+  readonly subagentId?: string | undefined
+  readonly subagentWorktree?: string | undefined
+  readonly subagentToolCount?: number | undefined
+  readonly subagentAction?: string | undefined
 }
 
 const THOUGHT_FOLD_LINES = 6
@@ -101,6 +106,104 @@ export const formatElapsedSeconds = (seconds: number): string => {
 const formatTimedLabel = (item: ActivityItem): string => {
   if (item.durationMs === undefined || item.durationMs < 1000) return ""
   return formatElapsedSeconds(Math.floor(item.durationMs / 1000))
+}
+
+const capitalizeBadge = (raw: string): string => {
+  const clean = raw.trim()
+  if (clean.length === 0) return ""
+  return clean[0]!.toUpperCase() + clean.slice(1)
+}
+
+const extractSubagentSessionId = (output: string): string => {
+  const m = output.match(/sessionID:\s*(ses_[a-zA-Z0-9_-]+)/)
+  return m?.[1] ?? ""
+}
+
+const compactActionSnippet = (raw: string, maxLen = 40): string => {
+  const one = singleLine(raw)
+  if (one.length <= maxLen) return one
+  return `${one.slice(0, maxLen - 1)}…`
+}
+
+const classifySubagentItem = (
+  item: ActivityItem,
+  running: boolean,
+  timedLabel: string
+): ClassifiedActivityRow => {
+  const rawOut = item.output ?? ""
+  const subagentId = (item.subagentId ?? "").trim() || extractSubagentSessionId(rawOut)
+  const normStatus = (item.status ?? "").trim().toLowerCase()
+  const isRunning = running || normStatus === "running"
+  const isWaiting = isRunning && item.waitingPermission === true
+  const isStopped =
+    !isRunning &&
+    (item.interrupted === true || normStatus === "stopped" || normStatus === "cancelled")
+  const isFailed =
+    !isRunning &&
+    (normStatus === "failed" ||
+      normStatus === "error" ||
+      (item.exit !== undefined && item.exit !== null && item.exit !== 0))
+
+  const verb = isWaiting
+    ? "Waiting for approval"
+    : isRunning
+      ? "Running subagent"
+      : isFailed
+        ? "Subagent failed"
+        : isStopped
+          ? "Stopped subagent"
+          : "Ran a subagent"
+
+  const badge = capitalizeBadge(item.agent ?? "")
+  const rawDesc =
+    (item.description ?? "").trim() ||
+    ((item.command ?? "").startsWith("subagent ")
+      ? (item.command ?? "").slice("subagent ".length).trim()
+      : (item.command ?? "").trim()) ||
+    "Subagent"
+  const desc = singleLine(rawDesc)
+  const target = badge.length > 0 && !desc.toLowerCase().startsWith(badge.toLowerCase())
+    ? `${badge} · ${desc}`
+    : desc
+
+  const dir = (item.directory ?? "").trim()
+  const worktree = dir.length > 0 ? pathBasename(dir) : ""
+  const toolCount =
+    typeof item.toolCount === "number" && Number.isFinite(item.toolCount) && item.toolCount > 0
+      ? Math.trunc(item.toolCount)
+      : 0
+  const currentAction = (item.currentAction ?? "").trim()
+  const statusTag = isFailed
+    ? "failed"
+    : isStopped
+      ? "stopped"
+      : isWaiting
+        ? "approval needed"
+        : isRunning && currentAction.length > 0
+          ? compactActionSnippet(currentAction)
+          : ""
+
+  return {
+    category: "subagent",
+    icon: "bot",
+    verb,
+    target,
+    fullTarget: rawDesc,
+    call: "",
+    path: dir,
+    output: rawOut,
+    diff: "",
+    diffAdded: 0,
+    diffRemoved: 0,
+    failed: isFailed,
+    running: isRunning,
+    statusTag,
+    timedLabel,
+    ...(subagentId.length > 0 ? { subagentId } : {}),
+    ...(worktree.length > 0 ? { subagentWorktree: worktree } : {}),
+    ...(toolCount > 0 ? { subagentToolCount: toolCount } : {}),
+    ...(currentAction.length > 0 ? { subagentAction: currentAction } : {})
+  }
 }
 
 /**
@@ -175,8 +278,15 @@ export const classifyActivityItem = (item: ActivityItem): ClassifiedActivityRow 
     }
   }
 
+  if (item.kind === "subagent") {
+    return classifySubagentItem(item, running, timedLabel)
+  }
+
   // item.kind === "command"
   const rawCmd = item.command ?? ""
+  if (rawCmd.startsWith("subagent ") && rawCmd.length > 9) {
+    return classifySubagentItem(item, running, timedLabel)
+  }
   const rawOut = item.output ?? ""
   const interrupted = !running && item.interrupted === true
   const timedOut = item.timedOut === true
@@ -363,6 +473,7 @@ export const formatActivitySummary = (
   let reads = 0
   let searches = 0
   let fetches = 0
+  let subagents = 0
   let failed = 0
   let interrupted = 0
 
@@ -378,6 +489,7 @@ export const formatActivitySummary = (
     else if (row.category === "read") reads += 1
     else if (row.category === "search" || row.category === "glob") searches += 1
     else if (row.category === "web") fetches += 1
+    else if (row.category === "subagent") subagents += 1
     if (item.interrupted === true && !row.running) interrupted += 1
     else if (row.failed) failed += 1
   }
@@ -402,6 +514,8 @@ export const formatActivitySummary = (
   if (reads > 0) parts.push(`read ${plural(reads, "file", "files")}`)
   if (searches > 0) parts.push(`searched ${plural(searches, "time", "times")}`)
   if (fetches > 0) parts.push(`fetched ${plural(fetches, "page", "pages")}`)
+  if (subagents === 1) parts.push("ran a subagent")
+  else if (subagents > 1) parts.push(`ran ${subagents} subagents`)
   if (failed > 0) parts.push(`${failed} failed`)
   if (interrupted > 0) parts.push(`${interrupted} interrupted`)
 
@@ -1017,13 +1131,192 @@ const ActivityToolBatchRow = Html.component({
   }
 })
 
+// ---- Subagent row component (mirrors Desktop `cp_act_agent`) ----
+
+const ActivitySubagentRowEvents = UiSchema.TaggedEnum({
+  Selected: { id: Schema.String },
+  Stopped: { id: Schema.String }
+})
+
+const ActivitySubagentRowProps = Schema.Struct({
+  item: ActivityItem,
+  hasBelow: Schema.Boolean,
+  openable: Schema.Boolean
+})
+
+const ActivitySubagentRowModel = Schema.Struct({
+  open: Schema.Boolean
+})
+
+const ActivitySubagentRowMessage = UiSchema.TaggedEnum({
+  ClickedRow: {},
+  ClickedStop: {}
+})
+
+const ActivitySubagentRow = Html.component({
+  name: "ActivitySubagentRow",
+  props: ActivitySubagentRowProps,
+  model: ActivitySubagentRowModel,
+  message: ActivitySubagentRowMessage,
+  events: ActivitySubagentRowEvents
+}).make({
+  init: () => ({ open: false }),
+  update: {
+    ClickedRow: ($) => {
+      const row = classifyActivityItem($.props.item)
+      const subId = row.subagentId ?? ""
+      if ($.props.openable && subId.length > 0) {
+        return $.emit(ActivitySubagentRowEvents.Selected({ id: subId }))
+      }
+      return $.evolve({ open: !$.model.open })
+    },
+    ClickedStop: ($) => {
+      const row = classifyActivityItem($.props.item)
+      const subId = row.subagentId ?? ""
+      if (subId.length > 0) {
+        return $.emit(ActivitySubagentRowEvents.Stopped({ id: subId }))
+      }
+      return $.model
+    }
+  },
+  view: (h, model) => {
+    const item = h.props.item
+    const row = classifyActivityItem(item)
+    const subId = row.subagentId ?? ""
+    const canOpenPane = h.props.openable && subId.length > 0
+    const hasInlineDetail = !canOpenPane && (row.output.length > 0 || row.failed)
+
+    const glyph = h.span
+      .attrs({
+        "data-slot": "act-glyph",
+        "data-tone": row.failed ? "danger" : row.running ? "primary" : "muted",
+        "aria-hidden": "true"
+      })
+      .children(
+        row.running
+          ? Icon(h, { name: "loader", size: 14, className: "oa-ai-spin" })
+          : Icon(h, { name: "bot", size: 14 })
+      )
+
+    const metaNodes = [
+      row.subagentWorktree && row.subagentWorktree.length > 0
+        ? h.span
+            .attrs({
+              "data-slot": "act-subagent-wt",
+              title: row.path || row.subagentWorktree
+            })
+            .children(row.subagentWorktree)
+        : null,
+      row.subagentToolCount && row.subagentToolCount > 0
+        ? h.span
+            .attrs({ "data-slot": "act-meta-tag" })
+            .children(plural(row.subagentToolCount, "tool", "tools"))
+        : null,
+      row.statusTag.length > 0
+        ? h.span
+            .attrs({
+              "data-slot": "act-meta-tag",
+              "data-tone": row.failed ? "danger" : "muted",
+              title: row.subagentAction || row.statusTag
+            })
+            .children(row.statusTag)
+        : null,
+      row.timedLabel.length > 0
+        ? h.span.attrs({ "data-slot": "act-timed" }).children(row.timedLabel)
+        : null,
+      canOpenPane
+        ? h.span
+            .attrs({ "data-slot": "act-subagent-open-icon", "aria-hidden": "true" })
+            .children(Icon(h, { name: "chevron-right", size: 12 }))
+        : null
+    ]
+
+    return h.div
+      .attrs({
+        "data-slot": "act-row",
+        "data-kind": "subagent",
+        "data-has-below": h.props.hasBelow ? "true" : "false",
+        "data-running": row.running ? "true" : undefined,
+        "data-failed": row.failed ? "true" : undefined,
+        "data-testid": subId.length > 0 ? `act-subagent-${subId}` : `act-tool-${item.id}`
+      })
+      .children(
+        glyph,
+        h.div.attrs({ "data-slot": "act-tool-body" }).children(
+          h.div.attrs({ "data-slot": "act-subagent-line" }).children(
+            h.button
+              .attrs({
+                type: "button",
+                "data-slot": "act-row-trigger",
+                "data-subagent-row": "true",
+                "aria-expanded": canOpenPane ? undefined : String(model.open),
+                "data-testid":
+                  subId.length > 0
+                    ? `act-subagent-trigger-${subId}`
+                    : `act-tool-trigger-${item.id}`
+              })
+              .on("click", ActivitySubagentRowMessage.ClickedRow())
+              .children(
+                h.span.attrs({ "data-slot": "act-verb" }).children(row.verb),
+                h.span
+                  .attrs({
+                    "data-slot": "act-target",
+                    title: row.fullTarget || row.target
+                  })
+                  .children(row.target),
+                h.span.attrs({ "data-slot": "act-meta" }).children(...metaNodes)
+              ),
+            canOpenPane && row.running
+              ? h.button
+                  .attrs({
+                    type: "button",
+                    "data-slot": "act-subagent-stop",
+                    "aria-label": `Stop ${row.target}`,
+                    title: "Stop subagent",
+                    "data-testid": `act-subagent-stop-${subId}`
+                  })
+                  .on("click", ActivitySubagentRowMessage.ClickedStop())
+                  .children(Icon(h, { name: "square", size: 10 }), h.span("Stop"))
+              : null
+          ),
+          hasInlineDetail && model.open
+            ? h.div
+                .attrs({
+                  "data-slot": "act-detail",
+                  "data-testid": `act-tool-detail-${item.id}`
+                })
+                .children(
+                  h.div
+                    .attrs({
+                      "data-slot": "act-detail-box",
+                      "data-failed": row.failed ? "true" : undefined
+                    })
+                    .children(
+                      h.pre
+                        .attrs({ "data-slot": "act-detail-pre" })
+                        .children(row.output || "(no output)")
+                    )
+                )
+            : null
+        )
+      )
+  }
+})
+
 // ---- Unified Desktop ActivityGroup component ----
+
+export const ActivityGroupEvents = UiSchema.TaggedEnum({
+  SelectedSubagent: { id: Schema.String },
+  StopSubagent: { id: Schema.String }
+})
+export type ActivityGroupEvents = typeof ActivityGroupEvents.Type
 
 export const ActivityGroupProps = Schema.Struct({
   items: Schema.Array(ActivityItem),
   streaming: Schema.Boolean,
   durationMs: Schema.optional(Schema.Number),
-  defaultOpen: Schema.optional(Schema.Boolean)
+  defaultOpen: Schema.optional(Schema.Boolean),
+  openableSubagents: Schema.optional(Schema.Boolean)
 })
 export type ActivityGroupProps = typeof ActivityGroupProps.Type
 
@@ -1032,40 +1325,49 @@ const ActivityGroupModel = Schema.Struct({
 })
 
 const ActivityGroupMessage = UiSchema.TaggedEnum({
-  Toggled: { open: Schema.Boolean }
+  Toggled: { open: Schema.Boolean },
+  SubagentSelected: { id: Schema.String },
+  SubagentStopped: { id: Schema.String }
 })
 
 /**
  * OpenAgents Desktop-aligned unified activity group (`components/app/activity.coax`):
  * - Single chronological tree interleaving thoughts, interim agent prose, file reads,
- *   edits/writes (with diff counts & inline DiffView), searches, and shell commands.
- * - Auto-opens while streaming and auto-collapses to a compact summary line
- *   ("Worked for 42s · ran 3 commands · edited 2 files") once settled, while
- *   honoring explicit user expand/collapse choices.
+ *   edits/writes (with diff counts & inline DiffView), searches, subagents, and shell commands.
+ * - Auto-opens while streaming (or while a subagent spawned in the turn is still running) and
+ *   auto-collapses to a compact summary line once settled, honoring explicit user expand/collapse.
  */
 export const ActivityGroup = Html.component({
   name: "ActivityGroup",
   props: ActivityGroupProps,
   model: ActivityGroupModel,
-  message: ActivityGroupMessage
+  message: ActivityGroupMessage,
+  events: ActivityGroupEvents
 }).make({
   init: ($) => ({
     userOpen: $.props.defaultOpen !== undefined ? $.props.defaultOpen : null
   }),
   update: {
-    Toggled: ($, { open }) => $.evolve({ userOpen: open })
+    Toggled: ($, { open }) => $.evolve({ userOpen: open }),
+    SubagentSelected: ($, { id }) => $.emit(ActivityGroupEvents.SelectedSubagent({ id })),
+    SubagentStopped: ($, { id }) => $.emit(ActivityGroupEvents.StopSubagent({ id }))
   },
   view: (h, model) => {
     const props = h.props
     if (props.items.length === 0) return h.div.class("hidden")
 
-    const live = props.streaming
+    const hasRunningSubagent = props.items.some((it) => {
+      if (it.kind !== "subagent") return false
+      return it.running === true || (it.status ?? "").toLowerCase() === "running"
+    })
+    const live = props.streaming || hasRunningSubagent
     const open = model.userOpen !== null ? model.userOpen : live
     const workedSeconds =
       !live && props.durationMs !== undefined && props.durationMs >= 0
         ? Math.round(props.durationMs / 1000)
         : null
     const summary = formatActivitySummary(props.items, { live, workedSeconds })
+    const openableSubagents = props.openableSubagents === true
 
     return KitCollapsible(h, {
       key: "activity-group-collapsible",
@@ -1135,6 +1437,20 @@ export const ActivityGroup = Html.component({
                             said: item.kind === "said",
                             running: item.running === true,
                             hasBelow
+                          }
+                        })
+                      }
+                      if (classifyActivityItem(item).category === "subagent") {
+                        return ActivitySubagentRow(h, {
+                          key: `act-sub-${item.subagentId || item.id}`,
+                          props: {
+                            item,
+                            hasBelow,
+                            openable: openableSubagents
+                          },
+                          onEmit: {
+                            Selected: ({ id }) => ActivityGroupMessage.SubagentSelected({ id }),
+                            Stopped: ({ id }) => ActivityGroupMessage.SubagentStopped({ id })
                           }
                         })
                       }
