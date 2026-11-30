@@ -60,12 +60,13 @@ function getBase(appId: string, channel: DesktopChannel): Configuration {
       "**/node_modules/@opencode/pty*/**/*"
     ],
     // Mirror OpenCode's Electron security fuses: OS keychain cookie encryption,
-    // disable ELECTRON_RUN_AS_NODE, disable --inspect outside beta, and re-sign ad-hoc on Apple Silicon.
+    // disable ELECTRON_RUN_AS_NODE, disable --inspect outside beta, and re-sign ad-hoc on Apple Silicon
+    // only when not Developer ID signing (Developer ID signing re-signs with hardened runtime).
     electronFuses: {
       enableCookieEncryption: true,
       runAsNode: false,
       enableNodeCliInspectArguments: channel === "beta",
-      resetAdHocDarwinSignature: true
+      resetAdHocDarwinSignature: !process.env["CSC_NAME"]
     },
     afterPack: async (context) => {
       const arch = Arch[context.arch]
@@ -88,6 +89,10 @@ function getBase(appId: string, channel: DesktopChannel): Configuration {
     mac: {
       category: "public.app-category.developer-tools",
       icon: "resources/icons/icon.icns",
+      hardenedRuntime: true,
+      gatekeeperAssess: false,
+      entitlements: "resources/mac/entitlements.mac.plist",
+      entitlementsInherit: "resources/mac/entitlements.mac.plist",
       extendInfo: {
         NSMicrophoneUsageDescription: "OpenAgents uses the microphone for optional voice input.",
         NSCameraUsageDescription: "OpenAgents uses the camera only when explicitly requested.",
