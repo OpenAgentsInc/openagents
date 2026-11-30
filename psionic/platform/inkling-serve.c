@@ -8,6 +8,9 @@
 
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#endif
 #endif
 
 #include "inkling-engine.h"
@@ -15,6 +18,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <signal.h>
 #include <stdint.h>
@@ -22,6 +26,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 static volatile sig_atomic_t g_stop = 0;
 
@@ -3774,6 +3781,19 @@ static const char *default_kernels(const char *argv0, char *out, size_t cap) {
 #ifdef _WIN32
     DWORD n = GetModuleFileNameA(NULL, exe, (DWORD)sizeof exe - 1);
     exe[n < sizeof exe ? n : sizeof exe - 1] = '\0';
+#elif defined(__APPLE__)
+    char raw[4096] = "";
+    uint32_t sz = (uint32_t)sizeof raw;
+    if (_NSGetExecutablePath(raw, &sz) == 0) {
+        char resolved[PATH_MAX];
+        if (realpath(raw, resolved)) {
+            snprintf(exe, sizeof exe, "%s", resolved);
+        } else {
+            snprintf(exe, sizeof exe, "%s", raw);
+        }
+    } else {
+        snprintf(exe, sizeof exe, "%s", argv0 ? argv0 : "");
+    }
 #else
     ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
     if (n > 0) exe[n] = '\0';
@@ -3792,6 +3812,43 @@ static const char *default_kernels(const char *argv0, char *out, size_t cap) {
     if (!f) return NULL;
     fclose(f);
     return out;
+}
+
+static int run_probe_hw(void) {
+    InkHwProbe p;
+    (void)ink_probe_hw(&p);
+    Buf b = {0};
+    char num[512];
+    snprintf(num, sizeof num, "{\"ok\":%s,\"backend\":\"", p.ok ? "true" : "false");
+    buf_adds(&b, num);
+    buf_add_json_escaped(&b, p.backend, strlen(p.backend));
+    buf_adds(&b, "\",\"device_name\":\"");
+    buf_add_json_escaped(&b, p.device_name, strlen(p.device_name));
+    snprintf(num, sizeof num,
+             "\",\"unified_memory\":%s,\"system_ram_mb\":%lld,\"working_set_mb\":%lld,"
+             "\"apple_family\":%d,\"gpu_vram_total_mb\":%lld,\"gpu_vram_free_mb\":%lld,"
+             "\"sm_major\":%d,\"sm_minor\":%d,\"has_nvrtc\":%s,\"has_ptx\":%s,"
+             "\"recommended_ctx\":%d,\"error\":\"",
+             p.unified_memory ? "true" : "false",
+             (long long)p.system_ram_mb,
+             (long long)p.working_set_mb,
+             p.apple_family,
+             (long long)p.gpu_vram_total_mb,
+             (long long)p.gpu_vram_free_mb,
+             p.sm_major,
+             p.sm_minor,
+             p.has_nvrtc ? "true" : "false",
+             p.has_ptx ? "true" : "false",
+             p.recommended_ctx);
+    buf_adds(&b, num);
+    buf_add_json_escaped(&b, p.error, strlen(p.error));
+    buf_adds(&b, "\"}\n");
+    if (b.data && b.len > 0) {
+        fwrite(b.data, 1, b.len, stdout);
+        fflush(stdout);
+    }
+    buf_free(&b);
+    return 0;
 }
 
 static const char *path_basename(const char *p) {
@@ -3813,6 +3870,7 @@ int main(int argc, char **argv) {
     int idle_exit_s = 0;
     int allow_docker_host = 0;
     int max_body_mb = 4;
+    int probe_hw = 0;
 
     for (int i = 1; i < argc; i++) {
         if ((!strcmp(argv[i], "--model") || !strcmp(argv[i], "-m")) && i + 1 < argc) gguf = argv[++i];
@@ -3825,6 +3883,10 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--idle-exit-s") && i + 1 < argc) idle_exit_s = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--allow-docker-host")) allow_docker_host = 1;
         else if (!strcmp(argv[i], "--max-body-mb") && i + 1 < argc) max_body_mb = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--probe-hw")) probe_hw = 1;
+    }
+    if (probe_hw) {
+        return run_probe_hw();
     }
     if (max_body_mb < 1) max_body_mb = 1;
     if (max_body_mb > 64) max_body_mb = 64;
@@ -3832,9 +3894,11 @@ int main(int argc, char **argv) {
     char kernels_beside[4200];
     if (!metal) metal = default_kernels(argv[0], kernels_beside, sizeof kernels_beside);
     if (!gguf || !metal) {
-        fprintf(stderr, "usage: %s --model PATH.gguf [--lora PATH.gguf] [--model-id NAME] [--kernels PATH] [--host 127.0.0.1] [--port 18794] [--ctx 32768] [--idle-exit-s 0] [--allow-docker-host] [--max-body-mb 4]\n"
+        fprintf(stderr, "usage: %s --probe-hw\n"
+                        "       %s --model PATH.gguf [--lora PATH.gguf] [--model-id NAME] [--kernels PATH] [--host 127.0.0.1] [--port 18794] [--ctx 32768] [--idle-exit-s 0] [--allow-docker-host] [--max-body-mb 4]\n"
+                        "  --probe-hw print hardware capability JSON to stdout and exit 0.\n"
                         "  --kernels  the engine's generated kernel source: inkling-kernels.metal or inkling-kernels-cuda.cu (--metal is the same option).\n"
-                        "             Default: that file in this program's directory.\n", argv[0]);
+                        "             Default: that file in this program's directory.\n", argv[0], argv[0]);
         return 2;
     }
 

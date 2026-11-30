@@ -5100,6 +5100,98 @@ static float cpu_iq4_val(uint32_t q) {
     return (float)t[q & 15u];
 }
 
+static int64_t ink_cuda_host_ram_mb(void) {
+    const char *ov = getenv("INK_TEST_RAM_MB");
+    if (ov && *ov) {
+        long long v = atoll(ov);
+        if (v > 0) return (int64_t)v;
+    }
+#ifdef _WIN32
+    MEMORYSTATUSEX ms;
+    memset(&ms, 0, sizeof ms);
+    ms.dwLength = sizeof ms;
+    if (GlobalMemoryStatusEx(&ms) && ms.ullTotalPhys > 0) {
+        return (int64_t)(ms.ullTotalPhys / (1024ULL * 1024ULL));
+    }
+#else
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (f) {
+        char line[256];
+        while (fgets(line, sizeof line, f)) {
+            if (strncmp(line, "MemTotal:", 9) == 0) {
+                unsigned long long kb = 0;
+                if (sscanf(line + 9, "%llu", &kb) == 1 && kb > 0) {
+                    fclose(f);
+                    return (int64_t)(kb / 1024ULL);
+                }
+            }
+        }
+        fclose(f);
+    }
+#endif
+    return 0;
+}
+
+static int ink_cuda_has_sibling_ptx(void) {
+    char exe[4096] = "";
+#ifdef _WIN32
+    DWORD n = GetModuleFileNameA(NULL, exe, (DWORD)sizeof exe - 1);
+    exe[n < sizeof exe ? n : sizeof exe - 1] = '\0';
+#else
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (n > 0) exe[n] = '\0';
+#endif
+    if (!exe[0]) return 0;
+    char *slash = strrchr(exe, '/');
+#ifdef _WIN32
+    char *back = strrchr(exe, '\\');
+    if (back && (!slash || back > slash)) slash = back;
+#endif
+    if (!slash) return 0;
+    slash[1] = '\0';
+    char ptx_path[4200];
+    snprintf(ptx_path, sizeof ptx_path, "%sinkling-kernels-cuda.ptxb", exe);
+    FILE *f = fopen(ptx_path, "rb");
+    if (!f) return 0;
+    fclose(f);
+    return 1;
+}
+
+int ink_probe_hw(InkHwProbe *out) {
+    if (!out) return 1;
+    memset(out, 0, sizeof *out);
+    out->system_ram_mb = ink_cuda_host_ram_mb();
+    out->has_ptx = ink_cuda_has_sibling_ptx();
+
+    PcDeviceInfo info;
+    PcStatus st = pc_open(&info);
+    if (st != PC_OK) {
+        out->ok = 0;
+        snprintf(out->backend, sizeof out->backend, "none");
+        out->recommended_ctx = 0;
+        const char *log = pc_log();
+        snprintf(out->error, sizeof out->error, "%s", (log && log[0]) ? log : "no NVIDIA CUDA device available");
+        return 1;
+    }
+
+    out->has_nvrtc = pc_has_nvrtc() ? 1 : 0;
+    out->ok = 1;
+    snprintf(out->backend, sizeof out->backend, "psionic-cuda");
+    snprintf(out->device_name, sizeof out->device_name, "%s", info.name);
+    out->unified_memory = 0;
+    out->gpu_vram_total_mb = (int64_t)(info.total_bytes / (1024ULL * 1024ULL));
+    out->gpu_vram_free_mb = (int64_t)(info.free_bytes / (1024ULL * 1024ULL));
+    out->sm_major = info.major;
+    out->sm_minor = info.minor;
+
+    /* Thresholds allow ~512 MiB driver/BIOS reservation on 12 GB (12288 MiB) and
+       8 GB (8192 MiB) NVIDIA GPUs while staying above 11 GB (11264) and 6 GB (6144). */
+    if (out->gpu_vram_total_mb >= 11776) out->recommended_ctx = 32768;
+    else if (out->gpu_vram_total_mb >= 7680) out->recommended_ctx = 16384;
+    else out->recommended_ctx = 0;
+    return 0;
+}
+
 int ink_test_quant_kernels(const char *kernel_path, char *err, size_t err_bytes) {
     enum { ROWS = 8, COLS = 64 }; /* 4 NVFP4 blocks a row, 2 MXFP8 blocks, 2 IQ4_NL blocks */
     PcDeviceInfo info;

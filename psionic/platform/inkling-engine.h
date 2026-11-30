@@ -130,4 +130,27 @@ int32_t     ink_sample(const InkSession *s, const InkSampleParams *p, uint64_t *
 const char *ink_error(const InkSession *s);
 double      ink_last_gpu_seconds(const InkSession *s);
 
+/* Fast hardware capability probe (no weight loading, no socket binding). */
+typedef struct {
+    int ok;                    /* 1 if a usable Psionic GPU backend is present, 0 otherwise */
+    char backend[32];          /* "psionic-metal", "psionic-cuda", or "none" */
+    char device_name[128];     /* GPU device name, or "" */
+    int unified_memory;        /* 1 on unified-memory Apple Silicon, 0 otherwise */
+    int64_t system_ram_mb;     /* host physical RAM in MiB */
+    int64_t working_set_mb;    /* Metal recommendedMaxWorkingSetSize in MiB (0 on CUDA) */
+    int apple_family;          /* highest MTLGPUFamilyAppleN (0 on CUDA / non-Apple) */
+    int64_t gpu_vram_total_mb; /* discrete GPU total VRAM in MiB (0 on Metal) */
+    int64_t gpu_vram_free_mb;  /* discrete GPU free VRAM in MiB (0 on Metal) */
+    int sm_major;              /* CUDA compute capability major (0 on Metal) */
+    int sm_minor;              /* CUDA compute capability minor (0 on Metal) */
+    int has_nvrtc;             /* 1 if NVRTC is loadable (CUDA), 0 otherwise */
+    int has_ptx;               /* 1 if sibling inkling-kernels-cuda.ptxb exists, 0 otherwise */
+    int recommended_ctx;       /* 32768, 16384, 8192, or 0 if unsupported/insufficient */
+    char error[256];           /* human-readable reason when !ok, or "" */
+} InkHwProbe;
+
+/* Probe the backend's native GPU device and host RAM. Always populates *out;
+   returns 0 when out->ok == 1, non-zero otherwise. */
+int ink_probe_hw(InkHwProbe *out);
+
 #endif

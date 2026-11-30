@@ -3936,6 +3936,40 @@ static int64_t ink_host_ram_mb(void) {
     return 0;
 }
 
+int ink_probe_hw(InkHwProbe *out) {
+    if (!out) return 1;
+    memset(out, 0, sizeof *out);
+    int64_t ram_mb = ink_host_ram_mb();
+    out->system_ram_mb = ram_mb;
+
+    PmDeviceInfo info;
+    if (pm_open(&info) != PM_OK) {
+        out->ok = 0;
+        snprintf(out->backend, sizeof out->backend, "none");
+        out->recommended_ctx = 0;
+        const char *log = pm_log();
+        snprintf(out->error, sizeof out->error, "%s", (log && log[0]) ? log : "no Metal device available");
+        return 1;
+    }
+
+    out->ok = 1;
+    snprintf(out->backend, sizeof out->backend, "psionic-metal");
+    snprintf(out->device_name, sizeof out->device_name, "%s", info.name);
+    out->unified_memory = info.unified_memory ? 1 : 0;
+    out->working_set_mb = (int64_t)(info.working_set_bytes / (1024ULL * 1024ULL));
+    out->apple_family = info.apple_family;
+
+    if (info.unified_memory && info.apple_family > 0) {
+        if (ram_mb >= 32 * 1024) out->recommended_ctx = 32768;
+        else if (ram_mb >= 24 * 1024) out->recommended_ctx = 16384;
+        else if (ram_mb >= 12 * 1024) out->recommended_ctx = 8192;
+        else out->recommended_ctx = 0;
+    } else {
+        out->recommended_ctx = 0;
+    }
+    return 0;
+}
+
 int ink_open(const char *gguf_path, const char *metal_path, int max_ctx, InkSession **out, char *err, size_t err_bytes) {
     return ink_open_lora(gguf_path, metal_path, NULL, max_ctx, 0, out, err, err_bytes);
 }

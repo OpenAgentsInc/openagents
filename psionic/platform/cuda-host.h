@@ -46,6 +46,7 @@ typedef struct {
 PcStatus pc_open(PcDeviceInfo *info);
 const char *pc_log(void); /* the last error or compiler log */
 PcStatus pc_memory(size_t *free_bytes, size_t *total_bytes);
+int pc_has_nvrtc(void); /* 1 if NVRTC runtime library is loadable, 0 otherwise */
 
 /* Compile generated CUDA C (coax cuda output) for this device and load it. */
 PcStatus pc_compile(const char *source, size_t length, const char *name, PcModule *module, double *seconds);

@@ -254,6 +254,10 @@ PcStatus pc_memory(size_t *free_bytes, size_t *total_bytes) {
     return check(g.cuMemGetInfo(free_bytes, total_bytes), "cuMemGetInfo");
 }
 
+int pc_has_nvrtc(void) {
+    return load_nvrtc();
+}
+
 static void pc_hash128(const char *data, size_t len, uint64_t *h1, uint64_t *h2) {
     uint64_t a = 14695981039346656037ULL, b = 0x9e3779b97f4a7c15ULL;
     for (size_t i = 0; i < len; i++) {
