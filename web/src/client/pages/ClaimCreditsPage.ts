@@ -334,6 +334,17 @@ export const ClaimCreditsPage = Html.component({
   subscriptions: () => [ClaimInitSubscription],
   update: {
     LoadedStatus: ($, { autoClaim, status }) => {
+      if (
+        status.signedIn &&
+        (status.starterClaimed || status.balanceUsdMicros > 0) &&
+        $.model.info === null
+      ) {
+        return $.evolve({
+          status,
+          autoClaimPending: false,
+          busy: false
+        }).emit(ClaimCreditsPageEmit.RequestedWorkspace())
+      }
       if (autoClaim && status.signedIn && status.eligibleToClaim && !status.starterClaimed) {
         return $.evolve({
           status,

@@ -1,7 +1,7 @@
 import { TestConfect as TestConfect_ } from "@confect/test"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
-import { HttpRouter, HttpServer } from "effect/http"
+import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http"
 import convexSchema from "../../confect/_generated/convexSchema"
 import refs from "../../confect/_generated/refs"
 import confectSchema from "../../confect/_generated/schema"
@@ -17,8 +17,9 @@ import {
   STARTER_GITHUB_MIN_AGE_MS
 } from "../shared/credits.ts"
 import { MANAGED_PROVIDER_ACCOUNT_ID } from "../shared/provider-accounts.ts"
-import { Auth, signNativeAccessToken } from "../server/Auth.ts"
+import { Auth, signNativeAccessToken, signSessionToken } from "../server/Auth.ts"
 import { ApiRoutes } from "../server/apiRoutes.ts"
+import { ChatAuthGuard } from "../server/chatAuthGuard.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
 import { GitHubConnectionStore } from "../server/GitHubConnectionStore.ts"
 import { makeInferenceRoutes } from "../server/routes/inferenceRoutes.ts"
@@ -793,4 +794,83 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
         expect(afterReplaySync.balanceUsdMicros).toBe(48_650_000)
       }).pipe(Effect.provide(makeConfectTestLayer()))
   )
+
+  it("redirects already-onboarded users past /claim straight to /chat/<uuid> while letting unclaimed users view /claim", async () => {
+    const authSvc = Auth.make({
+      mode: "required",
+      sessionSecret: TEST_SECRET,
+      apiTokens: new Map(),
+      defaultDevAccount: "dev_local"
+    })
+    const creditLedger = CreditLedgerService.makeMemory({ enforceBalance: true })
+    await Effect.runPromise(
+      creditLedger.claimGitHubStarter({
+        accountId: "wos_onboarded",
+        githubUserId: "gh_onboarded_1",
+        githubLogin: "onboarded_dev",
+        githubCreatedAtMs: Date.now() - 400 * 24 * 60 * 60 * 1000
+      })
+    )
+    const claimDummyRoute = HttpRouter.add(
+      "GET",
+      "/claim",
+      Effect.succeed(HttpServerResponse.text("claim-page", { status: 200 }))
+    )
+    const routes = Layer.mergeAll(
+      ChatAuthGuard,
+      claimDummyRoute,
+      HttpServer.layerServices
+    ).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(Auth, authSvc),
+          Layer.succeed(CreditLedgerService, creditLedger),
+          SessionEventStore.layerMemory
+        )
+      )
+    )
+    const { dispose, handler } = HttpRouter.toWebHandler(routes, { disableLogger: true })
+    try {
+      const onboardedCookie = `oa_session=${signSessionToken(
+        {
+          accountId: "wos_onboarded",
+          kind: "person",
+          label: "Onboarded",
+          workosUserId: "onboarded",
+          email: "onboarded@openagents.test"
+        },
+        TEST_SECRET
+      )}`
+      const newCookie = `oa_session=${signSessionToken(
+        {
+          accountId: "wos_new",
+          kind: "person",
+          label: "New User",
+          workosUserId: "new",
+          email: "new@openagents.test"
+        },
+        TEST_SECRET
+      )}`
+
+      const onboardedRes = await handler(
+        new Request("https://openagents.test/claim", {
+          method: "GET",
+          headers: { cookie: onboardedCookie }
+        })
+      )
+      expect(onboardedRes.status).toBe(302)
+      expect(onboardedRes.headers.get("location")).toMatch(/^\/chat\/[0-9a-f-]{36}$/i)
+
+      const newRes = await handler(
+        new Request("https://openagents.test/claim", {
+          method: "GET",
+          headers: { cookie: newCookie }
+        })
+      )
+      expect(newRes.status).toBe(200)
+      expect(await newRes.text()).toBe("claim-page")
+    } finally {
+      await dispose()
+    }
+  })
 })

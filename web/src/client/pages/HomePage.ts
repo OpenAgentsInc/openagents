@@ -392,7 +392,7 @@ export const HomePage = Html.component({
     Noop: ($) => $.model
   },
   view: (h) => {
-    const claimNext = encodeURIComponent("/claim")
+    const chatNext = encodeURIComponent("/chat")
 
     return h.div
       .attrs({ "data-testid": "launch-homepage" })
@@ -420,7 +420,7 @@ export const HomePage = Html.component({
                 h.div.class("oa-launch-auth").children(
                   h.a
                     .attrs({
-                      href: `/api/auth/workos/oauth/start?provider=GoogleOAuth&next=${claimNext}`,
+                      href: `/api/auth/workos/oauth/start?provider=GoogleOAuth&next=${chatNext}`,
                       "data-native-nav": "true",
                       "data-testid": "home-signup-google"
                     })
@@ -428,7 +428,7 @@ export const HomePage = Html.component({
                     .children(GoogleIcon(h), h.span("Continue with Google")),
                   h.a
                     .attrs({
-                      href: `/api/auth/workos/oauth/start?provider=AppleOAuth&next=${claimNext}`,
+                      href: `/api/auth/workos/oauth/start?provider=AppleOAuth&next=${chatNext}`,
                       "data-native-nav": "true",
                       "data-testid": "home-signup-apple"
                     })
@@ -436,7 +436,7 @@ export const HomePage = Html.component({
                     .children(AppleIcon(h), h.span("Continue with Apple")),
                   h.a
                     .attrs({
-                      href: `/login?next=${claimNext}`,
+                      href: `/login?next=${chatNext}`,
                       "data-native-nav": "true",
                       "data-testid": "home-signup-email"
                     })

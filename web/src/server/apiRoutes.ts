@@ -1490,12 +1490,15 @@ const CoreApiRoutes = HttpRouter.addAll(
             const creditSummary = yield* creditLedger.getAccountSummary(principalData.accountId)
             const creditsClaimRequired =
               !creditSummary.starterClaimed && creditSummary.balanceUsdMicros <= 0
+            const isClaimTarget = nextPath === "/claim" || nextPath.startsWith("/claim?")
             if (
               creditLedger.enforceBalance &&
               creditsClaimRequired &&
               (nextPath === "/chat" || nextPath === "/")
             ) {
               nextPath = "/claim"
+            } else if (isClaimTarget && !creditsClaimRequired) {
+              nextPath = "/chat"
             }
             const res = yield* jsonResponse(
               {
@@ -1874,13 +1877,19 @@ const CoreApiRoutes = HttpRouter.addAll(
               auth.sessionSecret
             )
             let redirectTarget = sanitizeReturnTo(verifiedState.returnTo)
+            const isClaimRedirect =
+              redirectTarget === "/claim" || redirectTarget.startsWith("/claim?")
             if (
               creditLedger.enforceBalance &&
-              (redirectTarget === "/chat" || redirectTarget === "/")
+              (redirectTarget === "/chat" || redirectTarget === "/" || isClaimRedirect)
             ) {
               const creditSummary = yield* creditLedger.getAccountSummary(accountId)
-              if (!creditSummary.starterClaimed && creditSummary.balanceUsdMicros <= 0) {
+              const creditsClaimRequired =
+                !creditSummary.starterClaimed && creditSummary.balanceUsdMicros <= 0
+              if (creditsClaimRequired) {
                 redirectTarget = "/claim"
+              } else if (isClaimRedirect) {
+                redirectTarget = "/chat"
               }
             }
             yield* Effect.logInfo(`workos.callback ok userId=${user.id} next=${redirectTarget}`)

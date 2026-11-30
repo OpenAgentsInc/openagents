@@ -3,6 +3,7 @@ import { Effect } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { isAdminEmail, isAdminUiPath } from "../shared/admin.ts"
 import { Auth, resolvePrincipalSessionId } from "./Auth.ts"
+import { CreditLedgerService } from "./CreditLedgerService.ts"
 import { SessionEventStore } from "./SessionEventStore.ts"
 import { SyncTokenService } from "./SyncTokenService.ts"
 
@@ -79,6 +80,7 @@ export const ChatAuthGuard = HttpRouter.use((router) =>
     const auth = yield* Auth
     const storeOpt = yield* Effect.serviceOption(SessionEventStore)
     const syncTokensOpt = yield* Effect.serviceOption(SyncTokenService)
+    const creditLedgerOpt = yield* Effect.serviceOption(CreditLedgerService)
     const resolveActivePrincipal = (
       headers: HttpServerRequest.HttpServerRequest["headers"],
       method: string
@@ -169,6 +171,26 @@ export const ChatAuthGuard = HttpRouter.use((router) =>
                   }
                   return randomUUID()
                 })
+
+              if (
+                (url.pathname === "/claim" || url.pathname === "/claim/") &&
+                url.searchParams.get("auto_claim") !== "1" &&
+                creditLedgerOpt._tag === "Some"
+              ) {
+                const summary = yield* creditLedgerOpt.value
+                  .getAccountSummary(principal.accountId)
+                  .pipe(Effect.orElseSucceed(() => null))
+                if (summary !== null && (summary.starterClaimed || summary.balanceUsdMicros > 0)) {
+                  const targetId = yield* resolveCanonicalUuid(false)
+                  return HttpServerResponse.empty({
+                    status: 302,
+                    headers: {
+                      location: `/chat/${encodeURIComponent(targetId)}`,
+                      "cache-control": "no-store"
+                    }
+                  })
+                }
+              }
 
               if (url.pathname === "/chat" || url.pathname === "/chat/") {
                 const targetId = yield* resolveCanonicalUuid(url.searchParams.get("new") === "1")

@@ -273,7 +273,7 @@ describe("ChatFlow Play & SSR", () => {
       assert.isTrue(result.html.includes("v1.0.0 Now Live"))
       assert.isTrue(result.html.includes("One agent workspace for web, mobile &amp; desktop"))
       assert.isTrue(result.html.includes("Continue with Google"))
-      assert.isTrue(result.html.includes("/login?next=%2Fclaim"))
+      assert.isTrue(result.html.includes("/login?next=%2Fchat"))
       assert.include(result.adopted, "/App")
       assert.include(result.adopted, "/App/HomePage[countdown-home]")
     }))
