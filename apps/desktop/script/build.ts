@@ -7,14 +7,11 @@ import { fileURLToPath } from "node:url"
 const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 process.chdir(dir)
 
-const bin = path.join(
-  dir,
-  "node_modules",
-  ".bin",
-  process.platform === "win32" ? "electron-vite.cmd" : "electron-vite"
-)
+// Run electron-vite's JS entry with this Node rather than the node_modules/.bin shim: on Windows the
+// shim is a .cmd, which Node refuses to spawn without a shell (EINVAL since the CVE-2024-27980 fix).
+const bin = path.join(dir, "node_modules", "electron-vite", "bin", "electron-vite.js")
 
-execFileSync(bin, ["build"], { stdio: "inherit" })
+execFileSync(process.execPath, [bin, "build"], { stdio: "inherit" })
 
 for (const rel of ["out/main/index.js", "out/preload/index.cjs", "out/renderer/index.html"]) {
   const full = path.join(dir, rel)

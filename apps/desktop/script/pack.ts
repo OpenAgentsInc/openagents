@@ -13,12 +13,12 @@ const createInstaller = process.argv.includes("--installer")
 
 process.chdir(dir)
 
-const builderBin = path.join(
-  dir,
-  "node_modules",
-  ".bin",
-  process.platform === "win32" ? "electron-builder.cmd" : "electron-builder"
-)
+// Run electron-builder's JS entry with this Node rather than the node_modules/.bin shim: on Windows the
+// shim is a .cmd, which Node refuses to spawn without a shell (EINVAL since the CVE-2024-27980 fix).
+const builderCli = path.join(dir, "node_modules", "electron-builder", "cli.js")
+const runBuilder = (args: ReadonlyArray<string>): void => {
+  execFileSync(process.execPath, [builderCli, ...args], { stdio: "inherit" })
+}
 
 const flags = [`--${osFlag}`, `--${target.cpu}`, "--publish", "never", "--config", "electron-builder.config.ts"]
 
@@ -41,7 +41,7 @@ async function assertUpdateConfigPresent(resourcesDir: string): Promise<void> {
 
 if (osFlag === "mac") {
   const args = createInstaller ? flags : [...flags, "--dir", "-c.mac.identity=null"]
-  execFileSync(builderBin, args, { stdio: "inherit" })
+  runBuilder(args)
   const parent = path.join(dir, "dist", target.cpu === "arm64" ? "mac-arm64" : "mac")
   const bundles = (await readdir(parent)).filter((f) => f.endsWith(".app"))
   if (bundles.length !== 1) {
@@ -55,7 +55,7 @@ if (osFlag === "mac") {
   console.log(`Packaged macOS Electron app: ${destApp}`)
 } else if (osFlag === "win") {
   const args = createInstaller ? flags : [...flags, "--dir"]
-  execFileSync(builderBin, args, { stdio: "inherit" })
+  runBuilder(args)
   const unpacked = path.join(
     dir,
     "dist",
@@ -68,7 +68,7 @@ if (osFlag === "mac") {
   console.log(`Packaged Windows Electron app: ${destWin}`)
 } else {
   const args = createInstaller ? flags : [...flags, "--dir"]
-  execFileSync(builderBin, args, { stdio: "inherit" })
+  runBuilder(args)
   const distEntries = await readdir(path.join(dir, "dist"))
   const installers = distEntries.filter((f) => /\.(AppImage|deb|rpm)$/.test(f))
   for (const file of installers) {
