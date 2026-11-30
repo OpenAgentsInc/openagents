@@ -1,0 +1,621 @@
+/**
+ * OpenAgents Cloud Hosted Inference Gateway (`POST /api/v1/inference`):
+ *
+ * Accepts OpenAI-compatible Chat Completions requests from authenticated OpenAgents
+ * Desktop, CLI, and Cloud clients (`Authorization: Bearer oa_at_...` WorkOS session,
+ * signed session cookie, or allowlisted NIP-98 Nostr HTTP auth) and relays streaming
+ * SSE or non-streaming JSON responses from Vertex AI (`us` multi-region first, with
+ * automatic `global` fallback on 429/5xx/network errors).
+ *
+ * Provider credentials stay strictly server-side (`OA_VERTEX_SERVICE_ACCOUNT_JSON` or
+ * `GOOGLE_APPLICATION_CREDENTIALS`) and are never exposed to clients.
+ */
+import crypto from "node:crypto"
+import fs from "node:fs"
+import { Effect, Queue, Stream } from "effect"
+import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
+import { resolveRequestOrigin } from "../../mcp/OAuthServer.ts"
+import { Auth, AuthError, type AuthPrincipal } from "../Auth.ts"
+import {
+  declareRoute,
+  INFERENCE_ROUTE_AUTH_SPECS,
+  INFERENCE_ROUTE_SPECS
+} from "./routeAuth.ts"
+
+export { INFERENCE_ROUTE_SPECS }
+
+export const INFERENCE_MODEL_MAP: Readonly<Record<string, string>> = {
+  "google/gemini-4-neon": "google/gemini-4-neon",
+  "gemini-4-neon": "google/gemini-4-neon",
+  "google/gemini-4-carbon": "google/gemini-4-carbon",
+  "gemini-4-carbon": "google/gemini-4-carbon",
+  "google/gemini-4-hydrogen": "google/gemini-4-hydrogen",
+  "gemini-4-hydrogen": "google/gemini-4-hydrogen",
+  "google/gemini-4-argon": "google/gemini-4-argon",
+  "gemini-4-argon": "google/gemini-4-argon",
+  "google/gemini-3.8-flash": "google/gemini-3.8-flash",
+  "gemini-3.8-flash": "google/gemini-3.8-flash"
+}
+
+const VERTEX_TOKEN_TTL_MS = 45 * 60 * 1000
+const DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
+const CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
+
+interface VertexServiceAccount {
+  readonly client_email: string
+  readonly private_key: string
+  readonly project_id?: string | undefined
+  readonly token_uri?: string | undefined
+}
+
+interface CachedVertexToken {
+  readonly cacheKey: string
+  readonly accessToken: string
+  readonly expiresAtMs: number
+}
+
+let cachedVertexToken: CachedVertexToken | null = null
+let inFlightTokenPromise: Promise<string> | null = null
+
+export const resetInferenceTokenCacheForTests = (): void => {
+  cachedVertexToken = null
+  inFlightTokenPromise = null
+}
+
+const jsonResponse = (
+  body: unknown,
+  status = 200
+): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+  HttpServerResponse.json(body, {
+    status,
+    headers: {
+      "cache-control": "no-store, private",
+      "x-content-type-options": "nosniff"
+    }
+  }).pipe(Effect.orDie)
+
+const buildExpectedRequestUrl = (req: HttpServerRequest.HttpServerRequest): string => {
+  const candidate =
+    typeof req.originalUrl === "string" &&
+    (req.originalUrl.startsWith("https://") || req.originalUrl.startsWith("http://"))
+      ? req.originalUrl
+      : req.url
+  if (candidate.startsWith("https://") || candidate.startsWith("http://")) {
+    return candidate
+  }
+  const origin = resolveRequestOrigin(req.headers)
+  const pathPart = candidate.startsWith("/") ? candidate : `/${candidate}`
+  return `${origin}${pathPart}`
+}
+
+const parseHexPubkeySet = (raw: string | undefined): ReadonlySet<string> => {
+  const out = new Set<string>()
+  if (!raw) return out
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim().toLowerCase()
+    if (/^[0-9a-f]{64}$/.test(trimmed)) {
+      out.add(trimmed)
+    }
+  }
+  return out
+}
+
+export const isPrincipalAuthorizedForInference = (
+  principal: AuthPrincipal,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): boolean => {
+  if (principal.authMethod === "dev_local") return true
+  if (principal.authMethod === "bearer" || principal.authMethod === "session_cookie") {
+    return Boolean(
+      (principal.workosUserId && principal.workosUserId.trim().length > 0) ||
+        (principal.accountId && principal.accountId.trim().length > 0)
+    )
+  }
+  if (principal.authMethod === "nip98") {
+    const pk = (principal.nostrPubkey ?? "").trim().toLowerCase()
+    if (!/^[0-9a-f]{64}$/.test(pk)) return false
+    const allowed = new Set<string>([
+      ...parseHexPubkeySet(env["OA_ADMIN_PUBKEYS"]),
+      ...parseHexPubkeySet(env["OA_INFERENCE_PUBKEYS"])
+    ])
+    return allowed.has(pk)
+  }
+  return false
+}
+
+export interface NormalizedInferenceRequest {
+  readonly upstreamBody: Record<string, unknown>
+  readonly model: string
+  readonly stream: boolean
+}
+
+export const normalizeInferenceRequestBody = (
+  raw: unknown
+):
+  | { readonly ok: true; readonly value: NormalizedInferenceRequest }
+  | { readonly ok: false; readonly status: number; readonly code: string; readonly error: string } => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return {
+      ok: false,
+      status: 400,
+      code: "invalid_request",
+      error: "a Chat Completions request needs a JSON object body"
+    }
+  }
+  const rec = raw as Record<string, unknown>
+  const messages = rec["messages"]
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return {
+      ok: false,
+      status: 400,
+      code: "invalid_request",
+      error: "a Chat Completions request needs messages"
+    }
+  }
+  const requestedModel = typeof rec["model"] === "string" ? rec["model"].trim() : ""
+  const upstreamModel = INFERENCE_MODEL_MAP[requestedModel]
+  if (!upstreamModel) {
+    return {
+      ok: false,
+      status: 400,
+      code: "unsupported_model",
+      error: "this route does not serve that model"
+    }
+  }
+  const stream = rec["stream"] === true
+  const rawCap =
+    typeof rec["max_tokens"] === "number" && Number.isFinite(rec["max_tokens"])
+      ? rec["max_tokens"]
+      : typeof rec["max_completion_tokens"] === "number" &&
+          Number.isFinite(rec["max_completion_tokens"])
+        ? rec["max_completion_tokens"]
+        : 8192
+  const maxTokens = Math.max(1, Math.min(65536, Math.trunc(rawCap)))
+
+  const upstreamBody: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(rec)) {
+    if (key === "store" || key === "max_completion_tokens" || key === "user") continue
+    upstreamBody[key] = value
+  }
+  upstreamBody["model"] = upstreamModel
+  upstreamBody["max_tokens"] = maxTokens
+  if (stream) {
+    const existingOpts =
+      typeof rec["stream_options"] === "object" &&
+      rec["stream_options"] !== null &&
+      !Array.isArray(rec["stream_options"])
+        ? (rec["stream_options"] as Record<string, unknown>)
+        : {}
+    upstreamBody["stream_options"] = {
+      ...existingOpts,
+      include_usage: true
+    }
+  }
+  return {
+    ok: true,
+    value: {
+      upstreamBody,
+      model: upstreamModel,
+      stream
+    }
+  }
+}
+
+const parseServiceAccountJson = (raw: string): VertexServiceAccount | null => {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return null
+  const candidates = trimmed.startsWith("{")
+    ? [trimmed]
+    : [Buffer.from(trimmed, "base64").toString("utf8").trim(), trimmed]
+  for (const candidate of candidates) {
+    if (!candidate.startsWith("{")) continue
+    try {
+      const parsed = JSON.parse(candidate) as Record<string, unknown>
+      const clientEmail =
+        typeof parsed["client_email"] === "string" ? parsed["client_email"].trim() : ""
+      const privateKey =
+        typeof parsed["private_key"] === "string" ? parsed["private_key"].trim() : ""
+      if (!clientEmail || !privateKey) continue
+      const projectId =
+        typeof parsed["project_id"] === "string" && parsed["project_id"].trim().length > 0
+          ? parsed["project_id"].trim()
+          : undefined
+      const tokenUri =
+        typeof parsed["token_uri"] === "string" && parsed["token_uri"].trim().length > 0
+          ? parsed["token_uri"].trim()
+          : undefined
+      return {
+        client_email: clientEmail,
+        private_key: privateKey,
+        ...(projectId !== undefined ? { project_id: projectId } : {}),
+        ...(tokenUri !== undefined ? { token_uri: tokenUri } : {})
+      }
+    } catch {
+      continue
+    }
+  }
+  return null
+}
+
+const loadVertexServiceAccount = (
+  env: Readonly<Record<string, string | undefined>>
+): VertexServiceAccount | null => {
+  const inlineRaw = env["OA_VERTEX_SERVICE_ACCOUNT_JSON"]
+  if (inlineRaw && inlineRaw.trim().length > 0) {
+    const parsed = parseServiceAccountJson(inlineRaw)
+    if (parsed) return parsed
+  }
+  const keyPath = (env["GOOGLE_APPLICATION_CREDENTIALS"] ?? "").trim()
+  if (keyPath.length > 0) {
+    try {
+      const content = fs.readFileSync(keyPath, "utf8")
+      const parsed = parseServiceAccountJson(content)
+      if (parsed) return parsed
+    } catch {
+      // ignore missing/unreadable credential path
+    }
+  }
+  return null
+}
+
+const signServiceAccountJwt = (sa: VertexServiceAccount, nowSec: number): string => {
+  const tokenUri = sa.token_uri ?? DEFAULT_TOKEN_URI
+  const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url")
+  const payload = Buffer.from(
+    JSON.stringify({
+      iss: sa.client_email,
+      scope: CLOUD_PLATFORM_SCOPE,
+      aud: tokenUri,
+      iat: nowSec,
+      exp: nowSec + 3600
+    })
+  ).toString("base64url")
+  const unsigned = `${header}.${payload}`
+  const signature = crypto
+    .sign("RSA-SHA256", Buffer.from(unsigned), sa.private_key)
+    .toString("base64url")
+  return `${unsigned}.${signature}`
+}
+
+const mintVertexAccessToken = async (
+  env: Readonly<Record<string, string | undefined>>,
+  fetchImpl: typeof fetch,
+  forceRefresh: boolean
+): Promise<{ readonly token: string; readonly fromServiceAccount: boolean } | null> => {
+  const staticToken = (env["OA_INFERENCE_TOKEN"] ?? "").trim()
+  if (staticToken.length > 0) {
+    return { token: staticToken, fromServiceAccount: false }
+  }
+  const sa = loadVertexServiceAccount(env)
+  if (!sa) return null
+
+  const cacheKey = `${sa.client_email}:${sa.project_id ?? ""}`
+  const nowMs = Date.now()
+  if (
+    !forceRefresh &&
+    cachedVertexToken !== null &&
+    cachedVertexToken.cacheKey === cacheKey &&
+    cachedVertexToken.expiresAtMs > nowMs
+  ) {
+    return { token: cachedVertexToken.accessToken, fromServiceAccount: true }
+  }
+
+  if (!forceRefresh && inFlightTokenPromise !== null) {
+    const token = await inFlightTokenPromise
+    return { token, fromServiceAccount: true }
+  }
+
+  const doMint = async (): Promise<string> => {
+    const assertion = signServiceAccountJwt(sa, Math.floor(Date.now() / 1000))
+    const tokenUri = sa.token_uri ?? DEFAULT_TOKEN_URI
+    const res = await fetchImpl(tokenUri, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        assertion
+      })
+    })
+    if (!res.ok) {
+      const detail = (await res.text().catch(() => "")).slice(0, 240)
+      throw new Error(`Vertex OAuth token exchange failed (HTTP ${res.status}): ${detail}`)
+    }
+    const data = (await res.json()) as Record<string, unknown>
+    const accessToken = typeof data["access_token"] === "string" ? data["access_token"].trim() : ""
+    if (accessToken.length === 0) {
+      throw new Error("Vertex OAuth token exchange returned an empty access_token.")
+    }
+    cachedVertexToken = {
+      cacheKey,
+      accessToken,
+      expiresAtMs: Date.now() + VERTEX_TOKEN_TTL_MS
+    }
+    return accessToken
+  }
+
+  const promise = doMint()
+  inFlightTokenPromise = promise
+  try {
+    const token = await promise
+    return { token, fromServiceAccount: true }
+  } finally {
+    if (inFlightTokenPromise === promise) {
+      inFlightTokenPromise = null
+    }
+  }
+}
+
+export const resolveInferenceUpstreamUrls = (
+  env: Readonly<Record<string, string | undefined>>
+): ReadonlyArray<string> => {
+  const configured = (env["OA_INFERENCE_URL"] ?? "").trim()
+  const fallback = (env["OA_INFERENCE_FALLBACK_URL"] ?? "").trim()
+  if (configured.length > 0) {
+    return fallback.length > 0 ? [configured, fallback] : [configured]
+  }
+  const sa = loadVertexServiceAccount(env)
+  const project = (
+    env["OA_VERTEX_PROJECT"] ??
+    env["GOOGLE_CLOUD_PROJECT"] ??
+    sa?.project_id ??
+    ""
+  ).trim()
+  if (project.length === 0) return []
+  const encodedProject = encodeURIComponent(project)
+  return [
+    `https://aiplatform.us.rep.googleapis.com/v1/projects/${encodedProject}/locations/us/endpoints/openapi/chat/completions`,
+    `https://aiplatform.googleapis.com/v1/projects/${encodedProject}/locations/global/endpoints/openapi/chat/completions`
+  ]
+}
+
+const shouldFallbackToNextEndpoint = (status: number): boolean =>
+  status === 429 || status === 500 || status === 502 || status === 503 || status === 504
+
+const performUpstreamFetch = async (
+  urls: ReadonlyArray<string>,
+  bodyText: string,
+  env: Readonly<Record<string, string | undefined>>,
+  fetchImpl: typeof fetch,
+  signal: AbortSignal
+): Promise<
+  | { readonly ok: true; readonly response: Response }
+  | { readonly ok: false; readonly status: number; readonly code: string; readonly error: string }
+> => {
+  const initialAuth = await mintVertexAccessToken(env, fetchImpl, false)
+  if (!initialAuth) {
+    return {
+      ok: false,
+      status: 503,
+      code: "inference_not_configured",
+      error: "Hosted inference credentials are not configured on this control plane."
+    }
+  }
+  let token = initialAuth.token
+  const canRefresh = initialAuth.fromServiceAccount
+  let refreshedOnce = false
+  let lastResponse: Response | null = null
+
+  for (let i = 0; i < urls.length; i++) {
+    const url = urls[i]!
+    const hasNext = i + 1 < urls.length
+    try {
+      let res = await fetchImpl(url, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json"
+        },
+        body: bodyText,
+        signal
+      })
+
+      if (res.status === 401 && canRefresh && !refreshedOnce) {
+        refreshedOnce = true
+        await res.body?.cancel().catch(() => undefined)
+        const refreshed = await mintVertexAccessToken(env, fetchImpl, true)
+        if (refreshed) {
+          token = refreshed.token
+          res = await fetchImpl(url, {
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${token}`,
+              "content-type": "application/json"
+            },
+            body: bodyText,
+            signal
+          })
+        }
+      }
+
+      if (hasNext && shouldFallbackToNextEndpoint(res.status)) {
+        await res.body?.cancel().catch(() => undefined)
+        lastResponse = res
+        continue
+      }
+      return { ok: true, response: res }
+    } catch (err) {
+      if (signal.aborted) {
+        return {
+          ok: false,
+          status: 499,
+          code: "client_closed",
+          error: "Inference request cancelled."
+        }
+      }
+      if (!hasNext) {
+        return {
+          ok: false,
+          status: 502,
+          code: "upstream_unreachable",
+          error:
+            err instanceof Error
+              ? `the model was not reached: ${err.message}`
+              : "the model was not reached"
+        }
+      }
+    }
+  }
+
+  if (lastResponse) {
+    return { ok: true, response: lastResponse }
+  }
+  return {
+    ok: false,
+    status: 502,
+    code: "upstream_unreachable",
+    error: "the model was not reached"
+  }
+}
+
+export interface InferenceRoutesOptions {
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}
+
+export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
+  HttpRouter.addAll(
+    Effect.gen(function*() {
+      const auth = yield* Auth
+      const env = options?.env ?? process.env
+      const fetchImpl = options?.fetchImpl ?? globalThis.fetch
+
+      return [
+        declareRoute(INFERENCE_ROUTE_AUTH_SPECS.chatCompletions, (req) =>
+          Effect.gen(function*() {
+            const expectedUrl = buildExpectedRequestUrl(req)
+            const principal = yield* auth.resolveHeaders(req.headers, req.method, expectedUrl)
+            if (!isPrincipalAuthorizedForInference(principal, env)) {
+              return yield* jsonResponse(
+                {
+                  error: "This account or key is not authorized for OpenAgents hosted inference.",
+                  code: "forbidden"
+                },
+                403
+              )
+            }
+
+            const rawText = yield* req.text.pipe(
+              Effect.mapError(() => new Error("Unable to read request body."))
+            )
+            let parsedJson: unknown
+            try {
+              parsedJson = JSON.parse(rawText)
+            } catch {
+              return yield* jsonResponse({ error: "not JSON", code: "invalid_json" }, 400)
+            }
+
+            const normalized = normalizeInferenceRequestBody(parsedJson)
+            if (!normalized.ok) {
+              return yield* jsonResponse(
+                { error: normalized.error, code: normalized.code },
+                normalized.status
+              )
+            }
+
+            const upstreamUrls = resolveInferenceUpstreamUrls(env)
+            if (upstreamUrls.length === 0) {
+              return yield* jsonResponse(
+                {
+                  error: "Hosted inference upstream project is not configured.",
+                  code: "inference_not_configured"
+                },
+                503
+              )
+            }
+
+            const controller = new AbortController()
+            const upstreamBodyText = JSON.stringify(normalized.value.upstreamBody)
+            const outcome = yield* Effect.tryPromise({
+              try: () =>
+                performUpstreamFetch(upstreamUrls, upstreamBodyText, env, fetchImpl, controller.signal),
+              catch: (err) =>
+                new Error(err instanceof Error ? err.message : "Inference upstream failed.")
+            })
+
+            if (!outcome.ok) {
+              controller.abort()
+              return yield* jsonResponse(
+                { error: outcome.error, code: outcome.code },
+                outcome.status
+              )
+            }
+
+            const upstream = outcome.response
+            const upstreamContentType =
+              upstream.headers.get("content-type") ??
+              (normalized.value.stream ? "text/event-stream; charset=utf-8" : "application/json")
+
+            if (normalized.value.stream && upstream.ok && upstream.body) {
+              const reader = upstream.body.getReader()
+              const bytesStream = Stream.callback<Uint8Array>((queue) =>
+                Effect.acquireRelease(
+                  Effect.sync(() => {
+                    let active = true
+                    const pump = async () => {
+                      try {
+                        while (active) {
+                          const { done, value } = await reader.read()
+                          if (done) break
+                          if (value && value.byteLength > 0) {
+                            Queue.offerUnsafe(queue, value)
+                          }
+                        }
+                      } catch {
+                        // upstream or client closed stream
+                      } finally {
+                        Queue.endUnsafe(queue)
+                      }
+                    }
+                    void pump()
+                    return () => {
+                      active = false
+                      controller.abort()
+                      void reader.cancel().catch(() => undefined)
+                    }
+                  }),
+                  (cleanup) => Effect.sync(cleanup)
+                )
+              )
+              return HttpServerResponse.stream(bytesStream, {
+                status: upstream.status,
+                headers: {
+                  "content-type": upstreamContentType,
+                  "cache-control": "no-store, private",
+                  "x-accel-buffering": "no",
+                  "x-content-type-options": "nosniff"
+                }
+              })
+            }
+
+            const bodyText = yield* Effect.tryPromise({
+              try: () => upstream.text(),
+              catch: () => new Error("Failed reading upstream inference response.")
+            })
+            return HttpServerResponse.text(bodyText, {
+              status: upstream.status,
+              contentType: upstreamContentType,
+              headers: {
+                "cache-control": "no-store, private",
+                "x-content-type-options": "nosniff"
+              }
+            })
+          }).pipe(
+            Effect.catch((err) => {
+              if (err instanceof AuthError) {
+                return jsonResponse({ error: err.message, code: "unauthenticated" }, err.status)
+              }
+              return jsonResponse(
+                {
+                  error: err instanceof Error ? err.message : "Inference gateway error.",
+                  code: "inference_error"
+                },
+                502
+              )
+            })
+          )
+        )
+      ]
+    })
+  )
+
+export const InferenceRoutes = makeInferenceRoutes()

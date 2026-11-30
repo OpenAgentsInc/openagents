@@ -884,8 +884,9 @@ fww_ours_should_reload_login :: (ours_is_header: bool, nours_login_path: int, ou
 // Discover OpenAgents Cloud (/api/v1/inference) credentials (#14070):
 // 1. OA_CLOUD_AUTH_HEADER (full "Bearer ..." or "Nostr ..." header value)
 // 2. OA_CLOUD_TOKEN (OpenAgents account Bearer access token; tracks login.json when matching at launch)
-// 3. ~/.openagents/desktop/login.json ("access" token written by Desktop account sign-in)
-// 4. OpenAgents CLI signer + Nostr key (OA_CLOUD_KEY_PATH or ~/.openagents/cli/keys/<profile>)
+// 3. OA_ACCOUNT_ACCESS_TOKEN (server-verified WorkOS account Bearer token from Desktop sign-in)
+// 4. ~/.openagents/desktop/login.json ("access" token written by Desktop account sign-in)
+// 5. OpenAgents CLI signer + Nostr key (OA_CLOUD_KEY_PATH or ~/.openagents/cli/keys/<profile>)
 fww_try_ours_auth :: (home: string, auth: [] FwAuth) -> bool {
   if home.count > 0 {
     ln := fww_cat(auth[0].ours_login_path[..], 0, home);
@@ -915,6 +916,15 @@ fww_try_ours_auth :: (home: string, auth: [] FwAuth) -> bool {
     auth[0].ours_is_header = false;
     auth[0].nsource = fww_keep(auth[0].source[..], "ours_token");
     auth[0].nlabel = fww_keep(auth[0].label[..], "OpenAgents Cloud");
+    return true;
+  }
+  acct := fww_trim(cl_getenv("OA_ACCOUNT_ACCESS_TOKEN", b[..]));
+  if fww_account_token_format_ok(acct) {
+    auth[0].nkey = fww_keep(auth[0].key[..], acct);
+    auth[0].ours_is_header = false;
+    auth[0].nsource = fww_keep(auth[0].source[..], "ours_account");
+    auth[0].nlabel = fww_keep(auth[0].label[..], "OpenAgents Cloud");
+    for i: 0..<b.count { b[i] = 0; }
     return true;
   }
   if login_path.count > 0 {

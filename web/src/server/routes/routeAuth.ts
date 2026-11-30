@@ -252,6 +252,24 @@ export const WEB_READER_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.v
 )
 
 /**
+ * Registered static authorization policy for OpenAgents Cloud hosted inference gateway
+ * (`src/server/routes/inferenceRoutes.ts`).
+ */
+export const INFERENCE_ROUTE_AUTH_SPECS = {
+  chatCompletions: {
+    method: "POST",
+    path: "/api/v1/inference",
+    authScope: "authenticated",
+    summary:
+      "Stream or run OpenAgents Cloud OpenAI-compatible Chat Completions via Vertex AI for signed-in accounts"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const INFERENCE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  INFERENCE_ROUTE_AUTH_SPECS
+)
+
+/**
  * Registered static authorization policy for Sovereign Portable Identity (NIP-98 /
  * NIP-AGENT kind 30187) & Owner-Encrypted NIP-ATIF export routes
  * (`src/server/routes/nostrIdentityRoutes.ts`).
@@ -574,7 +592,8 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "webReaderRoutes",
   "consumerOAuthRoutes",
   "briefingRoutes",
-  "nostrIdentityRoutes"
+  "nostrIdentityRoutes",
+  "inferenceRoutes"
 ]
 
 /**

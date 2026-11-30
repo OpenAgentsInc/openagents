@@ -91,6 +91,7 @@ import { ComposerRoutes } from "./routes/composerRoutes.ts"
 import { ConsumerOAuthRoutes } from "./routes/consumerOAuthRoutes.ts"
 import { DiagnosticsRoutes } from "./routes/diagnosticsRoutes.ts"
 import { HandoffRoutes } from "./routes/handoffRoutes.ts"
+import { InferenceRoutes } from "./routes/inferenceRoutes.ts"
 import { MobilePushRoutes } from "./routes/mobilePushRoutes.ts"
 import { NostrIdentityRoutes } from "./routes/nostrIdentityRoutes.ts"
 import { ProviderAccountRoutes } from "./routes/providerAccountRoutes.ts"
@@ -434,6 +435,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     DiagnosticsRoutes,
     CapabilityRoutes,
     WebReaderRoutes,
+    InferenceRoutes,
     McpHttpRoutes,
     McpGatewayRoutes,
     layerHttp(App, {
