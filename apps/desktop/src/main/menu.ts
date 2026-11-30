@@ -17,6 +17,9 @@ export interface DesktopMenuCallbacks {
   readonly logout: () => void
 }
 
+// Parked OpenCode IDE menu entries; mirrors `ENABLE_IDE_WORKBENCH_UI` in DesktopIdeWorkbench.ts.
+const ENABLE_IDE_WORKBENCH_MENU = false
+
 export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {
   const isMac = process.platform === "darwin"
 
@@ -70,11 +73,15 @@ export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {
           accelerator: "CmdOrCtrl+Shift+N",
           click: () => callbacks.newWindow()
         },
-        {
-          label: "Quick Side Question (/btw)…",
-          accelerator: "CmdOrCtrl+Shift+K",
-          click: () => callbacks.openBtw()
-        },
+        ...(ENABLE_IDE_WORKBENCH_MENU
+          ? [
+              {
+                label: "Quick Side Question (/btw)…",
+                accelerator: "CmdOrCtrl+Shift+K",
+                click: () => callbacks.openBtw()
+              }
+            ]
+          : []),
         {
           label: "Open Folder…",
           accelerator: "CmdOrCtrl+O",
@@ -118,43 +125,51 @@ export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {
     {
       label: "View",
       submenu: [
-        {
-          label: "Command Palette…",
-          accelerator: "CmdOrCtrl+K",
-          click: () => callbacks.openCommandPalette()
-        },
-        { type: "separator" },
+        ...(ENABLE_IDE_WORKBENCH_MENU
+          ? [
+              {
+                label: "Command Palette…",
+                accelerator: "CmdOrCtrl+K",
+                click: () => callbacks.openCommandPalette()
+              },
+              { type: "separator" as const }
+            ]
+          : []),
         {
           label: "Toggle Sidebar",
           accelerator: "CmdOrCtrl+B",
           click: () => callbacks.toggleSidebar()
         },
-        {
-          label: "Toggle Workspace Panel",
-          accelerator: "CmdOrCtrl+J",
-          click: () => callbacks.togglePanel()
-        },
-        { type: "separator" },
-        {
-          label: "Files",
-          accelerator: "CmdOrCtrl+1",
-          click: () => callbacks.openPanelTab("files")
-        },
-        {
-          label: "Review & Git Diff",
-          accelerator: "CmdOrCtrl+2",
-          click: () => callbacks.openPanelTab("review")
-        },
-        {
-          label: "Terminal",
-          accelerator: "CmdOrCtrl+3",
-          click: () => callbacks.openPanelTab("terminal")
-        },
-        {
-          label: "Context & Usage",
-          accelerator: "CmdOrCtrl+4",
-          click: () => callbacks.openPanelTab("context")
-        },
+        ...(ENABLE_IDE_WORKBENCH_MENU
+          ? [
+              {
+                label: "Toggle Workspace Panel",
+                accelerator: "CmdOrCtrl+J",
+                click: () => callbacks.togglePanel()
+              },
+              { type: "separator" as const },
+              {
+                label: "Files",
+                accelerator: "CmdOrCtrl+1",
+                click: () => callbacks.openPanelTab("files")
+              },
+              {
+                label: "Review & Git Diff",
+                accelerator: "CmdOrCtrl+2",
+                click: () => callbacks.openPanelTab("review")
+              },
+              {
+                label: "Terminal",
+                accelerator: "CmdOrCtrl+3",
+                click: () => callbacks.openPanelTab("terminal")
+              },
+              {
+                label: "Context & Usage",
+                accelerator: "CmdOrCtrl+4",
+                click: () => callbacks.openPanelTab("context")
+              }
+            ]
+          : []),
         { type: "separator" },
         { role: "resetZoom" },
         { role: "zoomIn" },

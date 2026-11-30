@@ -28,7 +28,16 @@ import { parseUnifiedDiffLines } from "../../ui/DiffView.ts"
 import { Icon, type IconName } from "../../ui/Icon.ts"
 import { Input } from "../../ui/Input.ts"
 import { Kbd } from "../../ui/Kbd.ts"
+import { Select } from "../../ui/Select.ts"
 import { Textarea } from "../../ui/Textarea.ts"
+
+/**
+ * Parked OpenCode IDE workbench UI flag.
+ * Keep false so Desktop & Mobile stay focused on rock-solid Chat + Tools + Model picker
+ * + Tool Approvals + full-pane Settings; set true (or pass `ideDockEnabled: true`) to
+ * re-activate the right IDE dock, Command Palette, and `/btw` side question piecemeal.
+ */
+export const ENABLE_IDE_WORKBENCH_UI = false
 
 export type DesktopIdeTab = "files" | "review" | "terminal" | "context"
 export type SettingsSection = "general" | "permissions" | "mcp" | "shortcuts" | "about"
@@ -74,6 +83,34 @@ const shortcutListeners = new Set<(action: IdeShortcutAction) => void>()
 export const dispatchDesktopIdeShortcut = (action: IdeShortcutAction): void => {
   for (const listener of shortcutListeners) {
     listener(action)
+  }
+}
+
+export interface DesktopIdeExternalPrefsPatch {
+  readonly selectedModel?: string | undefined
+  readonly interactiveApprovals?: boolean | undefined
+}
+
+const externalPrefsListeners = new Set<(patch: DesktopIdeExternalPrefsPatch) => void>()
+
+/**
+ * Syncs model / tool-approval changes made in BareApp's full-pane Settings view
+ * directly into DesktopIdeWorkbench and persists them via `ideSetPreferences`.
+ */
+export const syncDesktopIdePreferences = (patch: DesktopIdeExternalPrefsPatch): void => {
+  for (const listener of externalPrefsListeners) {
+    listener(patch)
+  }
+  const bridge = getIdeBridge()
+  if (bridge?.invokeIde) {
+    const params: Record<string, unknown> = {}
+    if (patch.selectedModel !== undefined) params["selectedModel"] = patch.selectedModel
+    if (patch.interactiveApprovals !== undefined) {
+      params["interactiveApprovals"] = patch.interactiveApprovals
+    }
+    if (Object.keys(params).length > 0) {
+      void bridge.invokeIde("ideSetPreferences", params).catch(() => undefined)
+    }
   }
 }
 
@@ -198,7 +235,9 @@ const McpServerSchema = Schema.Struct({
 })
 
 const DesktopIdeProps = Schema.Struct({
-  cwd: Schema.String
+  cwd: Schema.String,
+  ideDockEnabled: Schema.optional(Schema.Boolean),
+  hideTopbar: Schema.optional(Schema.Boolean)
 })
 
 const DesktopIdeModel = Schema.Struct({
@@ -409,6 +448,10 @@ const DesktopIdeMsg = UiSchema.TaggedEnum({
   BtwAnswered: { answer: Schema.String, error: Schema.String },
   // Host sync & shortcuts
   HostCwdChanged: { cwd: Schema.String },
+  ExternalPrefsSynced: {
+    selectedModel: Schema.optional(Schema.String),
+    interactiveApprovals: Schema.optional(Schema.Boolean)
+  },
   ShortcutReceived: {
     action: Schema.Literals([
       "toggle-panel",
@@ -427,7 +470,13 @@ type DesktopIdeMsg = typeof DesktopIdeMsg.Type
 export const DesktopIdeEvents = UiSchema.TaggedEnum({
   RequestedInsertMention: { text: Schema.String },
   RequestedNewChat: {},
-  RequestedPickFolder: {}
+  RequestedPickFolder: {},
+  RequestedOpenSettings: {},
+  PreferencesSynced: {
+    selectedModel: Schema.String,
+    interactiveApprovals: Schema.Boolean,
+    models: Schema.Array(NeonModelOption)
+  }
 })
 
 const EMPTY_GIT: typeof GitSnapshotSchema.Type = {
@@ -1153,6 +1202,19 @@ const ideEventsSubscription = Subscription.make(
         }
         shortcutListeners.add(onShortcut)
 
+        const onExternalPrefs = (patch: DesktopIdeExternalPrefsPatch) => {
+          Queue.offerUnsafe(
+            queue,
+            DesktopIdeMsg.ExternalPrefsSynced({
+              ...(patch.selectedModel !== undefined ? { selectedModel: patch.selectedModel } : {}),
+              ...(patch.interactiveApprovals !== undefined
+                ? { interactiveApprovals: patch.interactiveApprovals }
+                : {})
+            })
+          )
+        }
+        externalPrefsListeners.add(onExternalPrefs)
+
         // Drag-to-resize left edge of `.oa-ide-dock`
         let draggingResize = false
         let latestWidth = 440
@@ -1183,15 +1245,18 @@ const ideEventsSubscription = Subscription.make(
           const mod = e.metaKey || e.ctrlKey
           if (!mod || e.altKey) return
           const key = e.key.toLowerCase()
+          if (key === "," && !e.shiftKey) {
+            e.preventDefault()
+            Queue.offerUnsafe(queue, DesktopIdeMsg.ShortcutReceived({ action: "open-settings" }))
+            return
+          }
+          if (!ENABLE_IDE_WORKBENCH_UI) return
           if (key === "k" && e.shiftKey) {
             e.preventDefault()
             Queue.offerUnsafe(queue, DesktopIdeMsg.ShortcutReceived({ action: "open-btw" }))
           } else if (key === "k" && !e.shiftKey) {
             e.preventDefault()
             Queue.offerUnsafe(queue, DesktopIdeMsg.ShortcutReceived({ action: "command-palette" }))
-          } else if (key === "," && !e.shiftKey) {
-            e.preventDefault()
-            Queue.offerUnsafe(queue, DesktopIdeMsg.ShortcutReceived({ action: "open-settings" }))
           } else if (key === "j" && !e.shiftKey) {
             e.preventDefault()
             Queue.offerUnsafe(queue, DesktopIdeMsg.ShortcutReceived({ action: "toggle-panel" }))
@@ -1215,12 +1280,13 @@ const ideEventsSubscription = Subscription.make(
           window.addEventListener("mousemove", onMouseMove)
           window.addEventListener("mouseup", onMouseUp)
         }
-        return { unsubIpc, onShortcut, onKeyDown, onMouseDown, onMouseMove, onMouseUp }
+        return { unsubIpc, onShortcut, onExternalPrefs, onKeyDown, onMouseDown, onMouseMove, onMouseUp }
       }),
-      ({ unsubIpc, onShortcut, onKeyDown, onMouseDown, onMouseMove, onMouseUp }) =>
+      ({ unsubIpc, onShortcut, onExternalPrefs, onKeyDown, onMouseDown, onMouseMove, onMouseUp }) =>
         Effect.sync(() => {
           unsubIpc?.()
           shortcutListeners.delete(onShortcut)
+          externalPrefsListeners.delete(onExternalPrefs)
           if (typeof window !== "undefined") {
             window.removeEventListener("keydown", onKeyDown)
             window.removeEventListener("mousedown", onMouseDown)
@@ -1440,10 +1506,13 @@ export const DesktopIdeWorkbench = Html.component({
     Noop: ($) => $.model,
 
     StateLoaded: ($, msg) => {
+      const ideDockEnabled = $.props.ideDockEnabled ?? ENABLE_IDE_WORKBENCH_UI
+      const resolvedModels = msg.models.length > 0 ? [...msg.models] : [...$.model.models]
+      const nextPanelOpen = ideDockEnabled ? msg.panelOpen : false
       const next = $.evolve({
         platform: msg.platform,
         cwd: msg.cwd || $.model.cwd,
-        panelOpen: msg.panelOpen,
+        panelOpen: nextPanelOpen,
         panelWidth: msg.panelWidth,
         activeTab: msg.activeTab,
         selectedModel: msg.selectedModel,
@@ -1451,7 +1520,7 @@ export const DesktopIdeWorkbench = Html.component({
         interactiveApprovals: msg.interactiveApprovals,
         preferredEditor: msg.preferredEditor,
         fontSize: msg.fontSize,
-        models: msg.models.length > 0 ? [...msg.models] : $.model.models,
+        models: resolvedModels,
         externalApps: [...msg.externalApps],
         git: msg.git,
         branches: [...msg.branches],
@@ -1466,8 +1535,14 @@ export const DesktopIdeWorkbench = Html.component({
         electronVersion: msg.electronVersion,
         nodeVersion: msg.nodeVersion,
         chromeVersion: msg.chromeVersion
-      })
-      if (msg.panelOpen) {
+      }).emit(
+        DesktopIdeEvents.PreferencesSynced({
+          selectedModel: msg.selectedModel,
+          interactiveApprovals: msg.interactiveApprovals,
+          models: resolvedModels
+        })
+      )
+      if (nextPanelOpen) {
         const cmd = activationCommandForTab(msg.activeTab, $.model.currentRelDir)
         if (cmd) return next.run(cmd)
       }
@@ -1507,7 +1582,15 @@ export const DesktopIdeWorkbench = Html.component({
     },
 
     SelectedModel: ($, { model }) =>
-      $.evolve({ selectedModel: model }).run(SaveIdePrefsCmd.make({ selectedModel: model })),
+      $.evolve({ selectedModel: model })
+        .emit(
+          DesktopIdeEvents.PreferencesSynced({
+            selectedModel: model,
+            interactiveApprovals: $.model.interactiveApprovals,
+            models: [...$.model.models]
+          })
+        )
+        .run(SaveIdePrefsCmd.make({ selectedModel: model })),
 
     SelectedEditor: ($, { editorId }) =>
       $.evolve({ preferredEditor: editorId }).run(SaveIdePrefsCmd.make({ preferredEditor: editorId })),
@@ -1527,9 +1610,15 @@ export const DesktopIdeWorkbench = Html.component({
 
     ToggledInteractiveApprovals: ($) => {
       const interactiveApprovals = !$.model.interactiveApprovals
-      return $.evolve({ interactiveApprovals }).run(
-        SaveIdePrefsCmd.make({ interactiveApprovals })
-      )
+      return $.evolve({ interactiveApprovals })
+        .emit(
+          DesktopIdeEvents.PreferencesSynced({
+            selectedModel: $.model.selectedModel,
+            interactiveApprovals,
+            models: [...$.model.models]
+          })
+        )
+        .run(SaveIdePrefsCmd.make({ interactiveApprovals }))
     },
 
     RequestedNewWindow: ($) => $.run(NewWindowCmd.make({})),
@@ -2038,18 +2127,33 @@ export const DesktopIdeWorkbench = Html.component({
       return tr.run(RefreshGitCmd.make({})).run(LoadWorktreesCmd.make({}))
     },
 
+    ExternalPrefsSynced: ($, msg) =>
+      $.evolve({
+        ...(msg.selectedModel !== undefined ? { selectedModel: msg.selectedModel } : {}),
+        ...(msg.interactiveApprovals !== undefined
+          ? { interactiveApprovals: msg.interactiveApprovals }
+          : {})
+      }),
+
     ShortcutReceived: ($, { action }) => {
-      if (action === "command-palette") {
-        const paletteOpen = !$.model.paletteOpen
-        const tr = $.evolve({ paletteOpen, paletteQuery: "" })
-        return paletteOpen ? tr.run(SearchFilesCmd.make({ query: "" })) : tr
-      }
+      const ideDockEnabled = $.props.ideDockEnabled ?? ENABLE_IDE_WORKBENCH_UI
       if (action === "open-settings") {
+        if (!ideDockEnabled) {
+          return $.emit(DesktopIdeEvents.RequestedOpenSettings())
+        }
         const nextOpen = !$.model.settingsOpen
         const tr = $.evolve({ settingsOpen: nextOpen })
         return nextOpen
           ? tr.run(LoadSavedPermissionsCmd.make({})).run(LoadMcpCmd.make({}))
           : tr
+      }
+      if (!ideDockEnabled) {
+        return $.model
+      }
+      if (action === "command-palette") {
+        const paletteOpen = !$.model.paletteOpen
+        const tr = $.evolve({ paletteOpen, paletteQuery: "" })
+        return paletteOpen ? tr.run(SearchFilesCmd.make({ query: "" })) : tr
       }
       if (action === "open-btw") {
         return $.evolve({ btwOpen: !$.model.btwOpen, btwError: "" })
@@ -2114,9 +2218,50 @@ export const DesktopIdeWorkbench = Html.component({
         a.subtitle.toLowerCase().includes(queryLower)
     )
 
+    const ideDockEnabled = h.props.ideDockEnabled ?? ENABLE_IDE_WORKBENCH_UI
     const isMobile = model.platform === "ios" || model.platform === "android"
     const isCloud = model.platform !== "electron"
-    const topbar = h.div
+    const modelSelectItems = (model.models.length > 0
+      ? model.models
+      : [
+          {
+            id: "google/gemini-4-neon",
+            name: "Gemini 4 Neon",
+            contextLimit: 1_000_000,
+            outputLimit: 65_536
+          }
+        ]
+    ).map((m) => ({
+      value: m.id,
+      label: m.name
+    }))
+
+    const minimalTopbar = h.div
+      .class("oa-ide-topbar")
+      .attrs({
+        "data-panel-open": "false",
+        "data-testid": "desktop-ide-topbar"
+      })
+      .children(
+        Select(h, {
+          key: "desktop-ide-model-select",
+          props: {
+            value: model.selectedModel,
+            items: modelSelectItems,
+            size: "xs",
+            variant: "ghost",
+            ariaLabel: "Model",
+            testId: "desktop-ide-model-select",
+            className: "oa-ide-model-select"
+          },
+          onEmit: {
+            Picked: ({ value }) => DesktopIdeMsg.SelectedModel({ model: value })
+          }
+        })
+      )
+
+    const topbar = ideDockEnabled
+      ? h.div
       .class("oa-ide-topbar")
       .attrs({
         "data-panel-open": model.panelOpen ? "true" : "false",
@@ -2213,6 +2358,7 @@ export const DesktopIdeWorkbench = Html.component({
               )
         })
       )
+      : minimalTopbar
 
     const approvalTray =
       model.pendingPermissions.length > 0
@@ -3558,6 +3704,13 @@ export const DesktopIdeWorkbench = Html.component({
           : null
       )
     })
+
+    if (!ideDockEnabled) {
+      return h.span.class("contents").children(
+        h.props.hideTopbar ? null : topbar,
+        approvalTray
+      )
+    }
 
     return h.span.class("contents").children(
       topbar,

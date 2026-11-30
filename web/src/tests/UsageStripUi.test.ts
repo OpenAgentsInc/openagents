@@ -10,6 +10,7 @@ import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { DesktopHostStateQuery } from "../client/queries/DesktopQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import {
+  AccountBalancesQuery,
   UsageSummaryQuery,
   WorkspaceQueriesSsr
 } from "../client/queries/WorkspaceQueries.ts"
@@ -202,6 +203,42 @@ describe("Always-on Usage Strip UI & /settings/usage page breakdown", () => {
           yield* play.expect(Locator.testId("usage-strip-today")).toBeAbsent()
           yield* play.expect(Locator.testId("usage-strip-providers")).toBeAbsent()
         }).pipe(Effect.provide(idleLayer))
+
+        // 5. Live AccountBalancesQuery ($48.84) must win over stale higher UsageSummaryQuery ($48.99) in both Sidebar and Settings
+        const liveDeductedLayer = Layer.mergeAll(
+          Router.memory({ routes: AppRoute, url: "/chat/usage-test-session" }),
+          TestHost.layer(),
+          WorkspaceQueriesSsr,
+          SessionCommandsNoop,
+          SessionStream.toLayer(() => Stream.succeed(sampleSnapshot)),
+          DesktopHostStateQuery.toLayer(() => Effect.succeed(null)),
+          AccountBalancesQuery.toLayer(() =>
+            Stream.succeed({
+              balance: {
+                accountId: "wos_test",
+                promoMicros: 48_840_000,
+                promoNearestExpiryMs: Date.now() + 86_400_000,
+                paidMsat: 0,
+                pendingMsat: 0,
+                updatedAtMs: Date.now()
+              }
+            })
+          ),
+          UsageSummaryQuery.toLayer(() =>
+            Effect.succeed({
+              ...sampleUsage,
+              usdCreditsMicros: 48_990_000
+            })
+          )
+        )
+        yield* Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
+          yield* TestClock.adjust("100 millis")
+          yield* play.expect(Locator.testId("usage-strip-credits")).toHaveText("$48.84 cr")
+          yield* play.click(Locator.testId("usage-strip-open-btn"))
+          yield* TestClock.adjust("50 millis")
+          yield* play.expect(Locator.testId("account-credits-amount")).toHaveText("$48.84")
+        }).pipe(Effect.provide(liveDeductedLayer))
       })
   )
 })

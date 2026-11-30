@@ -1432,25 +1432,28 @@ export const SettingsPage = Html.component({
 
     const balance = props.balance
     const usage = props.usageSummary ?? null
-    const hasPromoUsd = balance !== null && balance.promoMicros > 0
+    const activeBalancePromoMicros =
+      balance !== null
+        ? balance.promoNearestExpiryMs === null || Date.now() < balance.promoNearestExpiryMs
+          ? Math.max(0, balance.promoMicros)
+          : 0
+        : null
+    const effectiveCreditsMicros =
+      activeBalancePromoMicros !== null
+        ? activeBalancePromoMicros
+        : Math.max(0, usage?.usdCreditsMicros ?? 0)
+    const hasPromoUsd = effectiveCreditsMicros > 0
     const hasActiveSyncedCredit = balance !== null && balance.paidMsat > 0
-    const effectiveCreditsMicros = Math.max(
-      balance?.promoMicros ?? 0,
-      usage?.usdCreditsMicros ?? 0
-    )
     const balanceDisplay = hasPromoUsd
-      ? formatUsdMicros(balance.promoMicros)
+      ? formatUsdMicros(effectiveCreditsMicros)
       : hasActiveSyncedCredit
         ? "Active"
         : balance !== null
           ? "$0.00"
           : "—"
-    const resolvedBalanceDisplay =
-      effectiveCreditsMicros > 0
-        ? formatUsdMicros(effectiveCreditsMicros)
-        : balanceDisplay
+    const resolvedBalanceDisplay = balanceDisplay
     const balanceDescription = hasPromoUsd
-      ? balance.promoNearestExpiryMs !== null
+      ? balance !== null && balance.promoNearestExpiryMs !== null
         ? `USD promotional credits available · expires ${formatExpiryDate(balance.promoNearestExpiryMs)}`
         : "USD credits available for cloud sandboxes and model turns."
       : hasActiveSyncedCredit
@@ -2676,7 +2679,7 @@ export const SettingsPage = Html.component({
                                 .class(
                                   "ml-auto font-mono text-[11px] text-secondary tabular-nums"
                                 )
-                                .children(formatUsdMicros(balance.promoMicros))
+                                .children(formatUsdMicros(effectiveCreditsMicros))
                             : null
                         ]
                       })

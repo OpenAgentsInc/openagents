@@ -4918,15 +4918,16 @@ export const App = Html.component({
       snapshot?.providerLabel ??
       (activeProviderAccount ? providerDisplayName(activeProviderAccount.provider) : undefined)
     const activeAccountPromoMicros =
-      accountBalance &&
-      (accountBalance.promoNearestExpiryMs === null ||
-        Date.now() < accountBalance.promoNearestExpiryMs)
-        ? Math.max(0, accountBalance.promoMicros)
-        : 0
-    const effectiveCreditsMicros = Math.max(
-      activeAccountPromoMicros,
-      usageSummary?.usdCreditsMicros ?? 0
-    )
+      accountBalance !== null
+        ? accountBalance.promoNearestExpiryMs === null ||
+            Date.now() < accountBalance.promoNearestExpiryMs
+          ? Math.max(0, accountBalance.promoMicros)
+          : 0
+        : null
+    const effectiveCreditsMicros =
+      activeAccountPromoMicros !== null
+        ? activeAccountPromoMicros
+        : Math.max(0, usageSummary?.usdCreditsMicros ?? 0)
     const creditsExpiresAtMs =
       accountBalance?.promoNearestExpiryMs ?? usageSummary?.creditsExpiresAtMs ?? null
     const starterClaimed = usageSummary?.starterClaimed === true

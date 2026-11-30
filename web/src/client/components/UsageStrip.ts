@@ -72,8 +72,8 @@ export const UsageStrip = <Msg>(
   const ctxTone = quotaToneForPct(ctxPct)
   const creditsMicros =
     options.creditsMicros !== undefined && options.creditsMicros !== null
-      ? Math.max(options.creditsMicros, summary?.usdCreditsMicros ?? 0)
-      : (summary?.usdCreditsMicros ?? 0)
+      ? Math.max(0, options.creditsMicros)
+      : Math.max(0, summary?.usdCreditsMicros ?? 0)
   const starterClaimed = options.starterClaimed ?? summary?.starterClaimed ?? false
   const showClaimCta =
     options.signedIn === true &&

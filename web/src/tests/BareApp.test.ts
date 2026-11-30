@@ -1898,4 +1898,123 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         }
       })
   )
+
+  it.effect(
+    "opens full-pane Settings view with only Account, Credits, Model, and Approvals while parking IDE dock bloat",
+    () =>
+      Effect.gen(function* () {
+        const testLayer = makeBareTestLayer([])
+        resetBareNativeBridgeForTests()
+        const win = window as unknown as Record<string, unknown>
+        const prevOverride = win["__oaDesktopPostMessage"]
+        const prevIdeBridge = win["__oaIdeBridge"]
+        const idePrefsCalls: Array<Record<string, unknown>> = []
+        win["__oaDesktopPostMessage"] = (payload: unknown) => {
+          const msg = payload as Record<string, unknown>
+          if (msg["method"] === "creditsStatus" && typeof msg["id"] === "string") {
+            const rpcId = msg["id"]
+            queueMicrotask(() => {
+              const rpc = win["__oaBareRpc"] as ((id: string, result: unknown) => void) | undefined
+              rpc?.(rpcId, {
+                ok: true,
+                balanceUsdMicros: 48_840_000,
+                starterClaimed: true,
+                eligibleToClaim: false,
+                githubConnected: true,
+                githubLogin: "chris",
+                nearestExpiryMs: Date.now() + 2 * 24 * 60 * 60 * 1000
+              })
+            })
+          }
+        }
+        win["__oaIdeBridge"] = {
+          platform: "electron",
+          invokeIde: async (method: string, params?: Record<string, unknown>) => {
+            if (method === "ideSetPreferences" && params) {
+              idePrefsCalls.push(params)
+              return { ok: true }
+            }
+            if (method === "ideGetState") {
+              return {
+                ok: true,
+                platform: "electron",
+                cwd: "/workspace/openagents",
+                panelOpen: true, // stale persisted true must stay parked when ENABLE_IDE_WORKBENCH_UI is false
+                panelWidth: 440,
+                activePanelTab: "files",
+                selectedModel: "google/gemini-4-neon",
+                notificationsEnabled: true,
+                interactiveApprovals: false,
+                preferredEditor: "cursor",
+                fontSize: 13,
+                models: [
+                  { id: "google/gemini-4-neon", name: "Gemini 4 Neon", contextLimit: 1_000_000, outputLimit: 65_536 },
+                  { id: "google/gemini-4-carbon", name: "Gemini 4 Carbon", contextLimit: 1_000_000, outputLimit: 65_536 }
+                ],
+                git: { isGitRepo: true, branch: "main", totalAdditions: 0, totalDeletions: 0, files: [] }
+              }
+            }
+            return { ok: true }
+          },
+          onIdeEvent: () => () => {}
+        }
+        try {
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            dispatchBareWorkerEvent({
+              kind: "auth",
+              state: "signed_in",
+              accountId: "wos_user_chris",
+              email: "chris@openagents.com",
+              label: "Christopher David"
+            })
+            yield* TestHost.settle
+
+            // Minimal header keeps only Model selector; right IDE dock, branch pill, /btw, ⌘K, and modal are parked
+            yield* play.expect(Locator.testId("desktop-ide-model-select")).toExist()
+            yield* play.expect(Locator.testId("desktop-ide-git-pill")).toBeAbsent()
+            yield* play.expect(Locator.testId("desktop-ide-btn-files")).toBeAbsent()
+            yield* play.expect(Locator.testId("desktop-ide-btn-review")).toBeAbsent()
+            yield* play.expect(Locator.testId("desktop-ide-btn-terminal")).toBeAbsent()
+            yield* play.expect(Locator.testId("desktop-ide-btn-btw")).toBeAbsent()
+            yield* play.expect(Locator.testId("desktop-ide-btn-palette")).toBeAbsent()
+            yield* play.expect(Locator.testId("desktop-ide-dock")).toBeAbsent()
+            yield* play.expect(Locator.testId("desktop-ide-settings")).toBeAbsent()
+
+            // Open full-pane Settings via Account menu
+            yield* play.click(Locator.testId("bare-account-menu-trigger"))
+            yield* TestHost.settle
+            yield* play.click(Locator.testId("account-menu-item-settings"))
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.testId("bare-settings-view")).toExist()
+            yield* play.expect(Locator.testId("bare-settings-signout")).toExist()
+            yield* play.expect(Locator.testId("bare-settings-credits-amount")).toHaveText("$48.84")
+            yield* play.expect(Locator.testId("bare-settings-model-select")).toExist()
+            yield* play.expect(Locator.testId("bare-settings-approvals-switch")).toExist()
+            // No cramped modal or parked sections
+            yield* play.expect(Locator.testId("desktop-ide-settings")).toBeAbsent()
+            yield* play.expect(Locator.text("Preferred External Editor")).toBeAbsent()
+            yield* play.expect(Locator.text("Code Font Size")).toBeAbsent()
+
+            // Toggle Tool Approvals switch -> persists via ideSetPreferences
+            yield* play.click(Locator.testId("bare-settings-approvals-switch"))
+            yield* TestHost.settle
+            assert.ok(idePrefsCalls.some((p) => p["interactiveApprovals"] === true))
+
+            // Back to chat closes Settings cleanly
+            yield* play.click(Locator.testId("bare-settings-back"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-settings-view")).toBeAbsent()
+            yield* play.expect(Locator.testId("desktop-ide-model-select")).toExist()
+          }).pipe(Effect.provide(testLayer))
+        } finally {
+          resetBareNativeBridgeForTests()
+          if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
+          else win["__oaDesktopPostMessage"] = prevOverride
+          if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]
+          else win["__oaIdeBridge"] = prevIdeBridge
+        }
+      })
+  )
 })

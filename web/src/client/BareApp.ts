@@ -36,6 +36,15 @@ import { Button } from "../ui/Button.ts"
 import { EmptyMessage } from "../ui/EmptyMessage.ts"
 import { Icon } from "../ui/Icon.ts"
 import { LoadingIndicator } from "../ui/Indicator.ts"
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemTitle
+} from "../ui/ai/Confirmation.ts"
+import { Select } from "../ui/Select.ts"
+import { Switch } from "../ui/Switch.ts"
 import { Input } from "../ui/Input.ts"
 import { MarkdownView } from "../ui/Markdown.ts"
 import {
@@ -61,8 +70,8 @@ const IMAGE_ACCEPT_ATTR = IMAGE_ATTACHMENT_MIME_TYPES.join(",")
 import { WorkingDirPicker } from "../ui/WorkingDirPicker.ts"
 import {
   DesktopIdeWorkbench,
-  dispatchDesktopIdeShortcut,
-  hasElectronIdeBridge
+  hasElectronIdeBridge,
+  syncDesktopIdePreferences
 } from "./components/DesktopIdeWorkbench.ts"
 import {
   BareConvexLiveConnection,
@@ -786,6 +795,20 @@ const parseBareCreditsPayload = (raw: unknown): BareCreditsSnapshot | null => {
   }
 }
 
+const BareModelOption = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String
+})
+type BareModelOption = typeof BareModelOption.Type
+
+const DEFAULT_BARE_MODELS: ReadonlyArray<BareModelOption> = [
+  { id: "google/gemini-4-neon", name: "Gemini 4 Neon" },
+  { id: "google/gemini-4-carbon", name: "Gemini 4 Carbon" },
+  { id: "google/gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
+  { id: "google/gemini-4-argon", name: "Gemini 4 Argon" },
+  { id: "google/gemini-3.8-flash", name: "Gemini 3.8 Flash" }
+]
+
 export const BareMsg = UiSchema.TaggedEnum({
   LoginEmailChanged: { value: Schema.String },
   LoginCodeChanged: { value: Schema.String },
@@ -847,6 +870,15 @@ export const BareMsg = UiSchema.TaggedEnum({
   RequestedCheckForUpdate: {},
   RequestedApplyUpdate: {},
   RequestedOpenSettings: {},
+  ToggledSettings: {},
+  ClosedSettings: {},
+  SettingsSelectedModel: { model: Schema.String },
+  SettingsToggledApprovals: { enabled: Schema.Boolean },
+  IdePreferencesSynced: {
+    selectedModel: Schema.String,
+    interactiveApprovals: Schema.Boolean,
+    models: Schema.Array(BareModelOption)
+  },
   RequestedLogout: {},
   InsertedMentionText: { text: Schema.String }
 })
@@ -1573,6 +1605,10 @@ export const BareModel = Schema.Struct({
   conversationLoadGen: Schema.Number,
   sidebarOpen: Schema.Boolean,
   recentCollapsed: Schema.Boolean,
+  settingsOpen: Schema.Boolean,
+  selectedModel: Schema.String,
+  interactiveApprovals: Schema.Boolean,
+  availableModels: Schema.Array(BareModelOption),
   draft: Schema.String,
   attachments: Schema.Array(ImageAttachment),
   processingImages: Schema.Boolean,
@@ -2673,6 +2709,162 @@ const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
     )
 }
 
+const renderBareSettingsPane = (
+  h: Html.H<BareMsg>,
+  model: BareModel,
+  opts: {
+    readonly accountLabel: string
+    readonly accountEmail: string | null
+    readonly accountInitials: string
+  }
+) => {
+  const credits = model.credits
+  const balanceText = credits.loaded ? formatUsdCredits(credits.balanceUsdMicros) : "—"
+  const canClaim =
+    credits.loaded && !credits.starterClaimed && credits.balanceUsdMicros <= 0
+  const expiryHint =
+    credits.loaded && credits.balanceUsdMicros > 0 && credits.nearestExpiryMs !== null
+      ? formatCreditExpiryRemaining(credits.nearestExpiryMs)
+      : null
+  const creditsDescription = !credits.loaded
+    ? "Live USD credit balance will appear once synced."
+    : credits.balanceUsdMicros > 0
+      ? expiryHint
+        ? `Available for cloud & desktop inference · ${expiryHint}`
+        : "Available for cloud & desktop inference."
+      : canClaim
+        ? `Connect GitHub to claim $${STARTER_CREDIT_DOLLARS} in starter credits.`
+        : "No USD credits currently remaining on this account."
+
+  const modelItems = (model.availableModels.length > 0
+    ? model.availableModels
+    : DEFAULT_BARE_MODELS
+  ).map((m) => ({
+    value: m.id,
+    label: m.name
+  }))
+
+  return h.main
+    .key("bare-settings-view")
+    .class("oa-bare-settings-scroll")
+    .attrs({ "data-testid": "bare-settings-view" })
+    .children(
+      h.div.class("oa-bare-settings-inner").children(
+        h.div.class("flex flex-col gap-1").children(
+          h.h2.class("text-lg font-semibold text-primary").children("Settings"),
+          h.p
+            .class("text-xs text-secondary")
+            .children("Manage your account, credits, default model, and tool approvals.")
+        ),
+
+        h.div.class("flex flex-col gap-3").children(
+          // 1. Account
+          Item(h, { variant: "outline" }).children(
+            h.span.class("oa-sidebar-avatar").children(opts.accountInitials),
+            ItemContent(h, [
+              ItemTitle(h, opts.accountLabel),
+              ItemDescription(
+                h,
+                opts.accountEmail ?? "Signed in to OpenAgents"
+              )
+            ]),
+            ItemActions(h, [
+              Button(h, {
+                color: "secondary",
+                variant: "outline",
+                size: "xs",
+                attrs: { "data-testid": "bare-settings-signout" },
+                onClick: BareMsg.RequestedLogout(),
+                children: [Icon(h, { name: "log-out", size: 12 }), h.span("Sign out")]
+              })
+            ])
+          ),
+
+          // 2. Usage & Credits (USD only)
+          Item(h, { variant: "outline" }).children(
+            ItemContent(h, [
+              ItemTitle(h, "Usage & Credits"),
+              ItemDescription(h, creditsDescription)
+            ]),
+            ItemActions(h, [
+              h.span
+                .class("font-mono text-sm font-semibold text-primary tabular-nums")
+                .attrs({ "data-testid": "bare-settings-credits-amount" })
+                .children(balanceText),
+              canClaim
+                ? Button(h, {
+                    color: "primary",
+                    variant: "solid",
+                    size: "xs",
+                    attrs: { "data-testid": "bare-settings-claim-btn" },
+                    onClick: BareMsg.CreditsClickedOpenClaim(),
+                    children: `Claim $${STARTER_CREDIT_DOLLARS}`
+                  })
+                : null,
+              Button(h, {
+                color: "secondary",
+                variant: "outline",
+                size: "xs",
+                attrs: {
+                  "data-testid": "bare-settings-credits-refresh",
+                  "aria-label": "Refresh credit balance"
+                },
+                onClick: BareMsg.CreditsClickedRefresh(),
+                children: "Refresh"
+              })
+            ])
+          ),
+
+          // 3. Default Model
+          Item(h, { variant: "outline" }).children(
+            ItemContent(h, [
+              ItemTitle(h, "Default Model"),
+              ItemDescription(h, "Model used for new prompts and edits.")
+            ]),
+            ItemActions(h, [
+              Select(h, {
+                key: "bare-settings-model-select",
+                props: {
+                  value: model.selectedModel,
+                  items: modelItems,
+                  size: "sm",
+                  variant: "outline",
+                  ariaLabel: "Default model",
+                  testId: "bare-settings-model-select"
+                },
+                onEmit: {
+                  Picked: ({ value }) => BareMsg.SettingsSelectedModel({ model: value })
+                }
+              })
+            ])
+          ),
+
+          // 4. Tool Approvals
+          Item(h, { variant: "outline" }).children(
+            ItemContent(h, [
+              ItemTitle(h, "Tool Approvals"),
+              ItemDescription(
+                h,
+                model.interactiveApprovals
+                  ? "Ask for confirmation before running shell commands or editing files."
+                  : "Run safe workspace tools automatically without interruption."
+              )
+            ]),
+            ItemActions(h, [
+              Switch(h, {
+                checked: model.interactiveApprovals,
+                ariaLabel: "Require tool approvals",
+                testId: "bare-settings-approvals-switch",
+                onCheckedChange: (checked) =>
+                  BareMsg.SettingsToggledApprovals({ enabled: checked })
+              })
+            ])
+          )
+        )
+      )
+    )
+}
+
 const bareMessagesEquivalent = (
   a: ReadonlyArray<BareMessage>,
   b: ReadonlyArray<BareMessage>
@@ -2744,6 +2936,10 @@ export const BareApp = Html.component({
       conversationLoadGen: 0,
       sidebarOpen: defaultSidebarOpen(),
       recentCollapsed: false,
+      settingsOpen: false,
+      selectedModel: "google/gemini-4-neon",
+      interactiveApprovals: false,
+      availableModels: [...DEFAULT_BARE_MODELS],
       draft: "",
       attachments: [],
       processingImages: false,
@@ -3065,6 +3261,7 @@ export const BareApp = Html.component({
         requestBareLiveRefresh(true)
         queueMicrotask(() => focusBareInput(true))
         return $.evolve({
+          settingsOpen: false,
           conversationLoadGen: nextGen,
           ...(closeAfter ? { sidebarOpen: false } : {})
         }).run(
@@ -3079,6 +3276,7 @@ export const BareApp = Html.component({
       clearBareStreamDeltaBuffer()
       scanByMessageId.clear()
       return $.evolve({
+        settingsOpen: false,
         conversationId: targetId,
         activeTurnId: "",
         lastSyncedSeq: 0,
@@ -3159,6 +3357,7 @@ export const BareApp = Html.component({
       scanByMessageId.clear()
       queueMicrotask(() => focusBareInput(true))
       return $.evolve({
+        settingsOpen: false,
         conversationId: "",
         activeTurnId: "",
         lastSyncedSeq: 0,
@@ -3565,9 +3764,44 @@ export const BareApp = Html.component({
     RequestedApplyUpdate: ($) => $.run(ApplyBareUpdate.make()),
 
     RequestedOpenSettings: ($) => {
-      dispatchDesktopIdeShortcut("open-settings")
-      return $.model
+      const closeAfter = isNarrowViewport()
+      return $.evolve({
+        settingsOpen: true,
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      }).run(fetchBareCreditsCmd.make({ autoClaim: false }))
     },
+
+    ToggledSettings: ($) => {
+      const nextOpen = !$.model.settingsOpen
+      const closeAfter = nextOpen && isNarrowViewport()
+      const tr = $.evolve({
+        settingsOpen: nextOpen,
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      })
+      return nextOpen ? tr.run(fetchBareCreditsCmd.make({ autoClaim: false })) : tr
+    },
+
+    ClosedSettings: ($) => $.evolve({ settingsOpen: false }),
+
+    SettingsSelectedModel: ($, { model }) => {
+      const next = model.trim()
+      if (next.length === 0) return $.model
+      syncDesktopIdePreferences({ selectedModel: next })
+      postNativeMessage({ method: "setModel", model: next, id: `model_${Date.now()}` })
+      return $.evolve({ selectedModel: next })
+    },
+
+    SettingsToggledApprovals: ($, { enabled }) => {
+      syncDesktopIdePreferences({ interactiveApprovals: enabled })
+      return $.evolve({ interactiveApprovals: enabled })
+    },
+
+    IdePreferencesSynced: ($, msg) =>
+      $.evolve({
+        selectedModel: msg.selectedModel || $.model.selectedModel,
+        interactiveApprovals: msg.interactiveApprovals,
+        ...(msg.models.length > 0 ? { availableModels: [...msg.models] } : {})
+      }),
 
     RequestedLogout: ($) => {
       const sent = postNativeMessage({ method: "authLogout", id: `logout_${Date.now()}` })
@@ -3862,7 +4096,7 @@ export const BareApp = Html.component({
                         userEmail: accountEmail,
                         initials: accountInitials,
                         creditsBadge: sidebarCreditsBadge,
-                        showSettings: ideBridgeAvailable,
+                        showSettings: true,
                         showCredits: model.credits.loaded,
                         showEnvironments: false,
                         showTeams: false,
@@ -3881,7 +4115,7 @@ export const BareApp = Html.component({
               )
           : null,
         h.div.class("oa-bare-main").children(
-          ideBridgeAvailable || !model.sidebarOpen
+          model.settingsOpen || ideBridgeAvailable || !model.sidebarOpen
             ? h.header
                 .class("oa-bare-header")
                 .attrs({
@@ -3900,13 +4134,32 @@ export const BareApp = Html.component({
                           testId: "bare-sidebar-open-btn",
                           onClick: BareMsg.ToggledSidebar()
                         })
+                      : null,
+                    model.settingsOpen
+                      ? Button(h, {
+                          size: "xs",
+                          variant: "ghost",
+                          color: "secondary",
+                          attrs: { "data-testid": "bare-settings-back" },
+                          onClick: BareMsg.ClosedSettings(),
+                          children: [
+                            Icon(h, { name: "arrow-left", size: 13 }),
+                            h.span("Back to chat")
+                          ]
+                        })
                       : null
                   )
                 )
             : null,
-          h.main
-            .class("oa-bare-shell")
-            .attrs({ "data-has-messages": hasMessages ? "true" : "false" })
+          model.settingsOpen
+            ? renderBareSettingsPane(h, model, {
+                accountLabel,
+                accountEmail,
+                accountInitials
+              })
+            : h.main
+                .class("oa-bare-shell")
+                .attrs({ "data-has-messages": hasMessages ? "true" : "false" })
             .children(
               isLoadingConv && !hasMessages
                 ? h.div
@@ -4198,11 +4451,21 @@ export const BareApp = Html.component({
         ideBridgeAvailable
           ? DesktopIdeWorkbench(h, {
               key: "desktop-ide-workbench",
-              props: { cwd: model.cwd },
+              props: {
+                cwd: model.cwd,
+                hideTopbar: model.settingsOpen
+              },
               onEmit: {
                 RequestedInsertMention: ({ text }) => BareMsg.InsertedMentionText({ text }),
                 RequestedNewChat: () => BareMsg.StartedNewConversation(),
-                RequestedPickFolder: () => BareMsg.RequestedPickCwd()
+                RequestedPickFolder: () => BareMsg.RequestedPickCwd(),
+                RequestedOpenSettings: () => BareMsg.ToggledSettings(),
+                PreferencesSynced: ({ selectedModel, interactiveApprovals, models }) =>
+                  BareMsg.IdePreferencesSynced({
+                    selectedModel,
+                    interactiveApprovals,
+                    models: models.map((m) => ({ id: m.id, name: m.name }))
+                  })
               }
             })
           : null
