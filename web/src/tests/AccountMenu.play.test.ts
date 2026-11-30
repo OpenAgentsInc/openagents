@@ -106,14 +106,17 @@ describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => 
           yield* play.expect(Locator.testId("account-menu-item-settings")).toExist()
           yield* play.expect(Locator.testId("account-menu-item-credits")).toExist()
           yield* play.expect(Locator.testId("account-menu-item-environments")).toExist()
-          yield* play.expect(Locator.testId("account-menu-item-teams")).toBeAbsent()
+          yield* play.expect(Locator.testId("account-menu-item-teams")).toExist()
           yield* play.expect(Locator.testId("account-menu-item-toggle-theme")).toBeAbsent()
           yield* play.expect(Locator.testId("account-menu-item-sign-out")).toExist()
 
-          // Pruned Web shell hides Pull Requests, Issues, Teams, lifecycle triage buckets, and noisy voice controls
+          // Teams & Projects are enabled cleanly in the Web workspace, while Pull Requests, Issues,
+          // lifecycle triage buckets, and noisy voice controls remain parked.
+          yield* play.expect(Locator.testId("rail-teams-btn")).toExist()
+          yield* play.expect(Locator.testId("sidebar-team-switcher")).toExist()
+          yield* play.expect(Locator.testId("sidebar-projects-btn")).toExist()
           yield* play.expect(Locator.testId("rail-pull-requests-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("rail-issues-btn")).toBeAbsent()
-          yield* play.expect(Locator.testId("rail-teams-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("sidebar-lifecycle-filter")).toBeAbsent()
           yield* play.expect(Locator.testId("composer-mic-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("composer-live-voice-btn")).toBeAbsent()
@@ -154,6 +157,14 @@ describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => 
           yield* play.click(Locator.testId("account-menu-item-environments"))
           yield* TestClock.adjust("40 millis")
           yield* play.expect(Locator.testId("environments-page")).toExist()
+
+          // 3c. Teams & Projects navigation works cleanly from rail and sidebar
+          yield* play.click(Locator.testId("rail-teams-btn"))
+          yield* TestClock.adjust("40 millis")
+          yield* play.expect(Locator.testId("teams-page")).toExist()
+          yield* play.click(Locator.testId("sidebar-projects-btn"))
+          yield* TestClock.adjust("40 millis")
+          yield* play.expect(Locator.testId("projects-page")).toExist()
 
           // 4. Open account menu again and pick Sign out -> triggers LogoutCommand once
           yield* play.click(Locator.testId("sidebar-account-menu-trigger"))

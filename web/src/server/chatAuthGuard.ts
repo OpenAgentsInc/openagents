@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto"
 import { Effect } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { isAdminEmail, isAdminUiPath } from "../shared/admin.ts"
-import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "../shared/workspace-flags.ts"
+import {
+  ENABLE_TEAMS_AND_PROJECTS_UI,
+  ENABLE_WEB_EXTENDED_WORKSPACE_UI
+} from "../shared/workspace-flags.ts"
 import { Auth, resolvePrincipalSessionId } from "./Auth.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
 import { SessionEventStore } from "./SessionEventStore.ts"
@@ -173,17 +176,21 @@ export const ChatAuthGuard = HttpRouter.use((router) =>
                   return randomUUID()
                 })
 
-              if (
+              const isParkedExtendedRoute =
                 !ENABLE_WEB_EXTENDED_WORKSPACE_UI &&
                 (url.pathname === "/pull-requests" ||
                   url.pathname.startsWith("/pull-requests/") ||
                   url.pathname === "/issues" ||
-                  url.pathname.startsWith("/issues/") ||
-                  url.pathname === "/teams" ||
+                  url.pathname.startsWith("/issues/"))
+              const isParkedTeamsProjectsRoute =
+                !ENABLE_TEAMS_AND_PROJECTS_UI &&
+                !ENABLE_WEB_EXTENDED_WORKSPACE_UI &&
+                (url.pathname === "/teams" ||
                   url.pathname.startsWith("/teams/") ||
                   url.pathname === "/projects" ||
                   url.pathname.startsWith("/projects/"))
-              ) {
+
+              if (isParkedExtendedRoute || isParkedTeamsProjectsRoute) {
                 const targetId = yield* resolveCanonicalUuid(false)
                 return HttpServerResponse.empty({
                   status: 302,

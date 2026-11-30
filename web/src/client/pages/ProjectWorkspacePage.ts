@@ -7,6 +7,7 @@ import {
   ProposedProjectPlan
 } from "../../shared/coordinator-planning.ts"
 import { SandboxEnvironment } from "../../shared/environments.ts"
+import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "../../shared/workspace-flags.ts"
 import {
   IssueListStateFilter,
   IssueTrackerKind
@@ -2575,7 +2576,8 @@ export const ProjectWorkspacePage = Html.component({
                     )
                     : null,
 
-                  workspace.threads.length > 0 || openPrs.length > 0 || mergedPrs.length > 0
+                  workspace.threads.length > 0 ||
+                  (ENABLE_WEB_EXTENDED_WORKSPACE_UI && (openPrs.length > 0 || mergedPrs.length > 0))
                     ? h.div
                       .attrs({ "data-testid": "coordinator-inline-strip" })
                       .class("mx-auto mb-1.5 flex w-full max-w-3xl flex-wrap items-center gap-1.5 px-3 text-xs sm:px-6")
@@ -2601,26 +2603,30 @@ export const ProjectWorkspacePage = Html.component({
                             ]
                           })
                         ),
-                        ...openPrs.slice(0, 2).map((pr) =>
-                          Button(h, {
-                            key: `inline-pr-merge-${pr.id}`,
-                            color: "primary",
-                            variant: "outline",
-                            size: "2xs",
-                            pill: true,
-                            onClick: ProjectWorkspacePageMessage.ClickedMergePr({ prId: pr.id }),
-                            children: `Merge #${pr.prNumber}`
-                          })
-                        ),
-                        ...mergedPrs.slice(0, 2).map((pr) =>
-                          Badge(h, {
-                            color: "discovery",
-                            variant: "soft",
-                            size: "sm",
-                            pill: true,
-                            children: `Merged #${pr.prNumber}`
-                          })
-                        )
+                        ...(ENABLE_WEB_EXTENDED_WORKSPACE_UI
+                          ? openPrs.slice(0, 2).map((pr) =>
+                              Button(h, {
+                                key: `inline-pr-merge-${pr.id}`,
+                                color: "primary",
+                                variant: "outline",
+                                size: "2xs",
+                                pill: true,
+                                onClick: ProjectWorkspacePageMessage.ClickedMergePr({ prId: pr.id }),
+                                children: `Merge #${pr.prNumber}`
+                              })
+                            )
+                          : []),
+                        ...(ENABLE_WEB_EXTENDED_WORKSPACE_UI
+                          ? mergedPrs.slice(0, 2).map((pr) =>
+                              Badge(h, {
+                                color: "discovery",
+                                variant: "soft",
+                                size: "sm",
+                                pill: true,
+                                children: `Merged #${pr.prNumber}`
+                              })
+                            )
+                          : [])
                       )
                     : null,
 
@@ -2802,7 +2808,7 @@ export const ProjectWorkspacePage = Html.component({
                 : h.div.class("flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden overflow-x-hidden px-3 pt-2").children(
                   Tabs(h, {
                     key: `overview-tabs-${project.id}`,
-                    value: model.overviewTab,
+                    value: ENABLE_WEB_EXTENDED_WORKSPACE_UI ? model.overviewTab : "threads",
                     size: "xs",
                     testId: "project-overview-tabs",
                     className: "flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden",
@@ -2969,6 +2975,8 @@ export const ProjectWorkspacePage = Html.component({
                               )
                           )
                       },
+                      ...(ENABLE_WEB_EXTENDED_WORKSPACE_UI
+                        ? [
                       {
                         value: "prs",
                         label: "PRs",
@@ -3640,6 +3648,8 @@ export const ProjectWorkspacePage = Html.component({
                             }
                           })
                       }
+                        ]
+                        : [])
                     ]
                   })
                 )

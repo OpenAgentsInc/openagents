@@ -18,7 +18,10 @@ import {
   normalizeCustomDictionary,
   parseCustomDictionaryInput
 } from "../../shared/voice.ts"
-import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "../../shared/workspace-flags.ts"
+import {
+  ENABLE_TEAMS_AND_PROJECTS_UI,
+  ENABLE_WEB_EXTENDED_WORKSPACE_UI
+} from "../../shared/workspace-flags.ts"
 import {
   Alert,
   Badge,
@@ -1464,6 +1467,7 @@ export const SettingsPage = Html.component({
           : "Live credit balance will appear here once synced for your account."
 
     const extendedUi = ENABLE_WEB_EXTENDED_WORKSPACE_UI
+    const teamsProjectsUi = ENABLE_TEAMS_AND_PROJECTS_UI || extendedUi
     const filteredNavItems = filterSettingsNavItems(model.navSearchQuery).filter(
       (item) => extendedUi || item.section === "general" || item.section === "usage"
     )
@@ -1723,7 +1727,7 @@ export const SettingsPage = Html.component({
 
           h.div.class("flex flex-col gap-2 pt-2").children(
             h.span.class("oa-text-12 font-medium text-secondary").children("Workspace"),
-            h.div.class(extendedUi ? "grid grid-cols-1 gap-2 sm:grid-cols-2" : "grid grid-cols-1 gap-2").children(
+            h.div.class(teamsProjectsUi ? "grid grid-cols-1 gap-2 sm:grid-cols-2" : "grid grid-cols-1 gap-2").children(
               Item(h, { variant: "muted" }).children(
                 ItemMedia(h, { icon: "git-branch", size: 15 }),
                 ItemContent(h, [
@@ -1744,7 +1748,7 @@ export const SettingsPage = Html.component({
                   })
                 ])
               ),
-              extendedUi
+              teamsProjectsUi
                 ? Item(h, { variant: "muted" }).children(
                   ItemMedia(h, { icon: "users", size: 15 }),
                   ItemContent(h, [

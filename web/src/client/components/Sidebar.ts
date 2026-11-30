@@ -22,6 +22,7 @@ import {
 } from "../../shared/thread-hygiene.ts"
 import { UsageSummary } from "../../shared/usage.ts"
 import {
+  ENABLE_TEAMS_AND_PROJECTS_UI,
   ENABLE_WEB_EXTENDED_WORKSPACE_UI,
   OLDER_CHATS_PAGE_SIZE,
   partitionRecentChats
@@ -757,6 +758,7 @@ export const Sidebar = Html.component({
   },
   view: (h, model) => {
     const extendedUi = h.props.extendedWorkspaceUi ?? ENABLE_WEB_EXTENDED_WORKSPACE_UI
+    const teamsProjectsUi = ENABLE_TEAMS_AND_PROJECTS_UI || extendedUi
     const activeId = h.props.activeSessionId
     const activeRunning = h.props.activeSessionRunning ?? null
     const activeTeamId = h.props.activeTeamId ?? null
@@ -1112,7 +1114,7 @@ export const Sidebar = Html.component({
       .children(
         h.div.attrs({ "data-slot": "sidebar-header" }).children(
           h.div.attrs({ "data-slot": "sidebar-title-bar" }).children(
-            extendedUi
+            teamsProjectsUi
               ? h.div.class("min-w-0 flex-1 pr-1").children(
                   Select(h, {
                     key: "sidebar-team-switcher",
@@ -1135,7 +1137,7 @@ export const Sidebar = Html.component({
                   .attrs({ "data-slot": "sidebar-title" })
                   .children("OpenAgents"),
             h.div.class("flex items-center gap-0.5 shrink-0").children(
-              extendedUi && pendingInviteCount > 0
+              teamsProjectsUi && pendingInviteCount > 0
                 ? Badge(h, {
                     color: "info",
                     variant: "soft",
@@ -1144,7 +1146,7 @@ export const Sidebar = Html.component({
                     children: String(pendingInviteCount)
                   })
                 : null,
-              extendedUi
+              teamsProjectsUi
                 ? SidebarIconButton(h, {
                     icon: "users",
                     label: "Manage Teams & Invitations",
@@ -1183,7 +1185,7 @@ export const Sidebar = Html.component({
                 testId: "sidebar-new-chat",
                 onClick: SidebarMessage.ClickedNew()
               }),
-              extendedUi && projects.length > 0
+              teamsProjectsUi && projects.length > 0
                 ? SidebarPrimaryAction(h, {
                     icon: "layers",
                     label: "All Sessions",
@@ -1211,7 +1213,7 @@ export const Sidebar = Html.component({
                     onClick: SidebarMessage.ClickedPickFolder()
                   })
                 : null,
-              extendedUi && h.props.showProjects !== false
+              teamsProjectsUi && h.props.showProjects !== false
                 ? SidebarPrimaryAction(h, {
                     icon: "briefcase",
                     label: "Projects",
@@ -1320,7 +1322,7 @@ export const Sidebar = Html.component({
                         ]
                       })
                     : null,
-                  extendedUi && projects.length > 0 && model.lifecycleFilter === "active"
+                  teamsProjectsUi && projects.length > 0 && model.lifecycleFilter === "active"
                     ? SidebarGroup(h, {
                         key: "group-projects",
                         label: "Projects",
@@ -1597,7 +1599,7 @@ export const Sidebar = Html.component({
                     initials: getInitials(h.props.userLabel || h.props.userEmail || "Account"),
                     theme: h.props.theme ?? "dark",
                     creditsBadge: h.props.creditsBadge ?? null,
-                    showTeams: extendedUi,
+                    showTeams: teamsProjectsUi,
                     ...(h.props.envCount !== undefined ? { envCount: h.props.envCount } : {}),
                     testId: "sidebar-account-menu-trigger"
                   },
