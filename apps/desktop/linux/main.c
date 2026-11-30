@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -17,6 +18,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <gtk/gtk.h>
@@ -100,6 +102,35 @@ typedef struct {
   gboolean restarting;
   gboolean picking_dir;
 
+  // Unified auto-updater state (#14189)
+  char update_origin[256];
+  char build_channel[16];
+  char build_version[64];
+  gint64 build_number;
+  char build_commit[64];
+  char build_short_commit[16];
+  char build_arch[16];
+  char build_repo_path[OA_PATH_MAX];
+
+  char update_status[24];
+  char update_latest_version[64];
+  gint64 update_latest_build;
+  char update_latest_commit[16];
+  char update_summary[256];
+  char update_artifact_url[512];
+  char update_artifact_sha256[80];
+  char update_artifact_format[24];
+  char update_apply_mode[24];
+  char update_detail[256];
+  gboolean update_can_auto_apply;
+  gboolean update_check_in_flight;
+  gboolean update_apply_in_flight;
+  gboolean update_deferred_until_turn_end;
+  guint update_poll_sec;
+  guint update_timer_id;
+  guint update_initial_timer_id;
+  gint64 update_last_check_ms;
+
   const char *cli_cwd;
   int exit_after_ms;
 } BareLinuxHost;
@@ -108,9 +139,15 @@ static BareLinuxHost g;
 
 static gboolean worker_ensure_started(void);
 static void worker_stop_process(void);
+static void worker_shutdown(void);
 static void push_auth_state_to_web(void);
 static void focus_web_input(void);
 static void verify_auth_state_async(void);
+static void push_update_state_to_web(void);
+static void updater_check_async(gboolean force);
+static void updater_apply(void);
+static void updater_check_if_stale(void);
+static void updater_on_turn_ended(void);
 
 // ---------------------------------------------------------------- Path, time & JSON helpers
 
@@ -231,6 +268,13 @@ static gboolean jobj_bool(JsonObject *obj, const char *key, gboolean fallback) {
   JsonNode *n = json_object_get_member(obj, key);
   if (!n || !JSON_NODE_HOLDS_VALUE(n) || json_node_get_value_type(n) != G_TYPE_BOOLEAN) return fallback;
   return json_node_get_boolean(n);
+}
+
+static JsonObject *jobj_obj(JsonObject *obj, const char *key) {
+  if (!obj || !json_object_has_member(obj, key)) return NULL;
+  JsonNode *n = json_object_get_member(obj, key);
+  if (!n || !JSON_NODE_HOLDS_OBJECT(n)) return NULL;
+  return json_node_get_object(n);
 }
 
 static gboolean ptr_array_contains_str(GPtrArray *arr, const char *needle) {
@@ -1606,6 +1650,7 @@ static void worker_handle_line(const char *line, gsize len) {
     char *copy = g_strndup(line, len);
     push_raw_json_event_to_web(copy);
     g_free(copy);
+    updater_on_turn_ended();
   }
 
   g_object_unref(p);
@@ -1710,6 +1755,7 @@ static void on_worker_exit(GPid pid, gint status, gpointer user_data) {
     g_free(msg);
   }
   g_free(detail);
+  updater_on_turn_ended();
 }
 
 static gboolean worker_ensure_started(void) {
@@ -2018,6 +2064,567 @@ static void pick_working_directory(void) {
   g_object_unref(dlg);
 }
 
+// ---------------------------------------------------------------- Unified Auto-Updater (#14189)
+
+static gboolean is_valid_git_repo_path(const char *path) {
+  if (!path || path[0] == '\0') return FALSE;
+  char *git_path = g_build_filename(path, ".git", NULL);
+  gboolean ok = g_file_test(git_path, G_FILE_TEST_EXISTS);
+  g_free(git_path);
+  return ok;
+}
+
+static gboolean is_sha256_hex_str(const char *s) {
+  if (!s || strlen(s) != 64) return FALSE;
+  for (size_t i = 0; i < 64; i++) {
+    unsigned char c = (unsigned char)s[i];
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return FALSE;
+  }
+  return TRUE;
+}
+
+static void load_build_info(void) {
+  const char *env_upd = g_getenv("OA_UPDATE_ORIGIN");
+  if (env_upd && (g_str_has_prefix(env_upd, "https://") ||
+                  g_str_has_prefix(env_upd, "http://127.0.0.1:") ||
+                  g_str_has_prefix(env_upd, "http://localhost:"))) {
+    snprintf(g.update_origin, sizeof(g.update_origin), "%s", env_upd);
+    size_t ulen = strlen(g.update_origin);
+    while (ulen > 0 && g.update_origin[ulen - 1] == '/') g.update_origin[--ulen] = '\0';
+  } else {
+    snprintf(g.update_origin, sizeof(g.update_origin), "%s", g.api_origin);
+  }
+
+  snprintf(g.build_channel, sizeof(g.build_channel), "%s", "dev");
+  snprintf(g.build_version, sizeof(g.build_version), "%s", "1.0.0");
+  g.build_number = 1;
+  g.build_commit[0] = '\0';
+  g.build_short_commit[0] = '\0';
+#if defined(__aarch64__)
+  snprintf(g.build_arch, sizeof(g.build_arch), "%s", "arm64");
+#else
+  snprintf(g.build_arch, sizeof(g.build_arch), "%s", "x64");
+#endif
+  g.build_repo_path[0] = '\0';
+
+  char info_path[OA_PATH_MAX + 64];
+  snprintf(info_path, sizeof(info_path), "%s/resources/build-info.json", g.exe_dir);
+  char *raw = NULL;
+  gsize raw_len = 0;
+  if (g_file_get_contents(info_path, &raw, &raw_len, NULL)) {
+    JsonParser *p = json_parser_new();
+    if (json_parser_load_from_data(p, raw, (gssize)raw_len, NULL)) {
+      JsonNode *root = json_parser_get_root(p);
+      if (root && JSON_NODE_HOLDS_OBJECT(root)) {
+        JsonObject *obj = json_node_get_object(root);
+        const char *ch = jobj_str(obj, "channel", "dev");
+        snprintf(g.build_channel, sizeof(g.build_channel), "%s",
+                 (ch && strcmp(ch, "production") == 0) ? "production" : "dev");
+        const char *ver = jobj_str(obj, "version", "1.0.0");
+        if (ver && ver[0] != '\0') snprintf(g.build_version, sizeof(g.build_version), "%s", ver);
+        gint64 bnum = 1;
+        if (jobj_int(obj, "build", &bnum) && bnum > 0) g.build_number = bnum;
+        const char *commit = jobj_str(obj, "commit", "");
+        if (commit && commit[0] != '\0') {
+          char *lc = g_ascii_strdown(commit, -1);
+          snprintf(g.build_commit, sizeof(g.build_commit), "%s", lc);
+          g_free(lc);
+        }
+        const char *short_c = jobj_str(obj, "shortCommit", "");
+        if (short_c && short_c[0] != '\0') {
+          char *lc = g_ascii_strdown(short_c, -1);
+          snprintf(g.build_short_commit, sizeof(g.build_short_commit), "%.10s", lc);
+          g_free(lc);
+        } else if (g.build_commit[0] != '\0') {
+          snprintf(g.build_short_commit, sizeof(g.build_short_commit), "%.10s", g.build_commit);
+        }
+        const char *arch = jobj_str(obj, "arch", "");
+        if (arch && arch[0] != '\0') snprintf(g.build_arch, sizeof(g.build_arch), "%s", arch);
+        const char *repo = jobj_str(obj, "repoPath", "");
+        if (repo && repo[0] != '\0') snprintf(g.build_repo_path, sizeof(g.build_repo_path), "%s", repo);
+      }
+    }
+    g_object_unref(p);
+    g_free(raw);
+  }
+
+  snprintf(g.update_status, sizeof(g.update_status), "%s", "idle");
+  snprintf(g.update_latest_version, sizeof(g.update_latest_version), "%s", g.build_version);
+  g.update_latest_build = g.build_number;
+  snprintf(g.update_latest_commit, sizeof(g.update_latest_commit), "%s", g.build_short_commit);
+  snprintf(g.update_apply_mode, sizeof(g.update_apply_mode), "%s", "none");
+  g.update_poll_sec = (strcmp(g.build_channel, "production") == 0) ? 300u : 60u;
+}
+
+static void push_update_state_to_web(void) {
+  JsonObject *obj = json_object_new();
+  json_object_set_string_member(obj, "kind", "update");
+  json_object_set_string_member(obj, "status", g.update_status[0] ? g.update_status : "idle");
+  json_object_set_string_member(obj, "channel", g.build_channel);
+  json_object_set_string_member(obj, "currentVersion", g.build_version);
+  json_object_set_int_member(obj, "currentBuild", g.build_number);
+  json_object_set_string_member(obj, "currentCommit", g.build_short_commit);
+  json_object_set_string_member(obj, "latestVersion", g.update_latest_version);
+  json_object_set_int_member(obj, "latestBuild", g.update_latest_build);
+  json_object_set_string_member(obj, "latestCommit", g.update_latest_commit);
+  json_object_set_string_member(obj, "summary", g.update_summary);
+  json_object_set_boolean_member(obj, "canAutoApply", g.update_can_auto_apply);
+  json_object_set_string_member(obj, "autoApplyMode", g.update_apply_mode[0] ? g.update_apply_mode : "none");
+  json_object_set_string_member(obj, "detail", g.update_detail);
+  push_obj_event_to_web(obj);
+}
+
+static void updater_compute_apply_capability(void) {
+  if (strcmp(g.build_channel, "dev") == 0 && is_valid_git_repo_path(g.build_repo_path)) {
+    g.update_can_auto_apply = TRUE;
+    snprintf(g.update_apply_mode, sizeof(g.update_apply_mode), "%s", "rebuild");
+    return;
+  }
+  if (g_str_has_prefix(g.update_artifact_url, "https://") &&
+      is_sha256_hex_str(g.update_artifact_sha256) &&
+      (strcmp(g.update_artifact_format, "tar.gz") == 0 ||
+       strcmp(g.update_artifact_format, "zip") == 0)) {
+    g.update_can_auto_apply = TRUE;
+    snprintf(g.update_apply_mode, sizeof(g.update_apply_mode), "%s", "download");
+    return;
+  }
+  g.update_can_auto_apply = FALSE;
+  snprintf(g.update_apply_mode, sizeof(g.update_apply_mode), "%s", "none");
+}
+
+static gboolean on_update_poll_timer(gpointer unused) {
+  (void)unused;
+  updater_check_async(FALSE);
+  return G_SOURCE_CONTINUE;
+}
+
+static void updater_reschedule_timer(guint seconds) {
+  if (seconds < 15u) seconds = 15u;
+  if (seconds > 3600u) seconds = 3600u;
+  g.update_poll_sec = seconds;
+  if (g.update_timer_id > 0) {
+    g_source_remove(g.update_timer_id);
+    g.update_timer_id = 0;
+  }
+  g.update_timer_id = g_timeout_add_seconds(g.update_poll_sec, on_update_poll_timer, NULL);
+}
+
+typedef struct {
+  char origin[256];
+  char channel[16];
+  char version[64];
+  gint64 build;
+  char commit[64];
+  char arch[16];
+} UpdateCheckJob;
+
+typedef struct {
+  gboolean ok;
+  int64_t decision;
+  char latest_version[64];
+  gint64 latest_build;
+  char latest_commit[16];
+  char summary[256];
+  char artifact_url[512];
+  char artifact_sha256[80];
+  char artifact_format[24];
+  guint poll_sec;
+} UpdateCheckResult;
+
+static gboolean on_update_check_done(gpointer data) {
+  UpdateCheckResult *res = (UpdateCheckResult *)data;
+  g.update_check_in_flight = FALSE;
+  if (!res->ok) {
+    if (strcmp(g.update_status, "checking") == 0) {
+      snprintf(g.update_status, sizeof(g.update_status), "%s", "idle");
+      push_update_state_to_web();
+    }
+    g_free(res);
+    return G_SOURCE_REMOVE;
+  }
+
+  if (res->poll_sec >= 15u && res->poll_sec <= 3600u && res->poll_sec != g.update_poll_sec) {
+    updater_reschedule_timer(res->poll_sec);
+  }
+  snprintf(g.update_latest_version, sizeof(g.update_latest_version), "%s", res->latest_version);
+  g.update_latest_build = res->latest_build;
+  snprintf(g.update_latest_commit, sizeof(g.update_latest_commit), "%s", res->latest_commit);
+  snprintf(g.update_summary, sizeof(g.update_summary), "%s", res->summary);
+  snprintf(g.update_artifact_url, sizeof(g.update_artifact_url), "%s", res->artifact_url);
+  snprintf(g.update_artifact_sha256, sizeof(g.update_artifact_sha256), "%s", res->artifact_sha256);
+  snprintf(g.update_artifact_format, sizeof(g.update_artifact_format), "%s", res->artifact_format);
+
+  if (res->decision == 1) {
+    updater_compute_apply_capability();
+    if (!g.update_apply_in_flight) {
+      snprintf(g.update_status, sizeof(g.update_status), "%s",
+               g.update_deferred_until_turn_end ? "ready" : "available");
+      if (!g.update_deferred_until_turn_end) g.update_detail[0] = '\0';
+    }
+    push_update_state_to_web();
+    const char *auto_apply = g_getenv("OA_AUTO_APPLY_UPDATE");
+    if (auto_apply && strcmp(auto_apply, "1") == 0 &&
+        g.update_can_auto_apply && !g.update_apply_in_flight && !g.update_deferred_until_turn_end) {
+      updater_apply();
+    }
+  } else if (res->decision == 0) {
+    g.update_can_auto_apply = FALSE;
+    snprintf(g.update_apply_mode, sizeof(g.update_apply_mode), "%s", "none");
+    g.update_deferred_until_turn_end = FALSE;
+    snprintf(g.update_status, sizeof(g.update_status), "%s", "up_to_date");
+    g.update_detail[0] = '\0';
+    push_update_state_to_web();
+  } else {
+    g.update_can_auto_apply = FALSE;
+    snprintf(g.update_apply_mode, sizeof(g.update_apply_mode), "%s", "none");
+    snprintf(g.update_status, sizeof(g.update_status), "%s", "error");
+    snprintf(g.update_detail, sizeof(g.update_detail), "%s", "Manifest validation failed");
+    push_update_state_to_web();
+  }
+
+  g_free(res);
+  return G_SOURCE_REMOVE;
+}
+
+static gpointer update_check_thread(gpointer data) {
+  UpdateCheckJob *job = (UpdateCheckJob *)data;
+  UpdateCheckResult *res = g_new0(UpdateCheckResult, 1);
+
+  char path[256];
+  snprintf(path, sizeof(path),
+           "/api/updates/manifest?app=desktop-bare&channel=%s&platform=linux&arch=%s",
+           job->channel, job->arch);
+
+  HttpJsonResp resp = http_json_request(job->origin, "GET", path, NULL, NULL);
+  if (resp.status >= 200 && resp.status < 300 && resp.json) {
+    const char *schema = jobj_str(resp.json, "schema", "");
+    coax_string schema_s = {schema ? schema : "", (int64_t)strlen(schema ? schema : "")};
+    JsonObject *latest = jobj_obj(resp.json, "latest");
+    if (oa_bare_is_update_manifest_schema(schema_s) == 1 && latest) {
+      const char *r_ver = jobj_str(latest, "version", job->version);
+      gint64 r_build = 0;
+      (void)jobj_int(latest, "build", &r_build);
+      const char *r_commit_raw = jobj_str(latest, "commit", "");
+      char *r_commit = g_ascii_strdown(r_commit_raw ? r_commit_raw : "", -1);
+      const char *r_short_raw = jobj_str(latest, "shortCommit", "");
+      char *r_short = (r_short_raw && r_short_raw[0] != '\0')
+                          ? g_ascii_strdown(r_short_raw, -1)
+                          : g_strndup(r_commit, 10);
+      const char *r_summary = jobj_str(latest, "summary", "");
+      gint64 poll_val = (strcmp(job->channel, "production") == 0) ? 300 : 60;
+      (void)jobj_int(resp.json, "pollIntervalSec", &poll_val);
+
+      JsonObject *art = jobj_obj(resp.json, "artifact");
+      if (art) {
+        const char *a_url = jobj_str(art, "url", "");
+        const char *a_sha = jobj_str(art, "sha256", "");
+        const char *a_fmt = jobj_str(art, "format", "none");
+        char *a_sha_lc = g_ascii_strdown(a_sha ? a_sha : "", -1);
+        snprintf(res->artifact_url, sizeof(res->artifact_url), "%s", a_url ? a_url : "");
+        snprintf(res->artifact_sha256, sizeof(res->artifact_sha256), "%s", a_sha_lc);
+        snprintf(res->artifact_format, sizeof(res->artifact_format), "%s", a_fmt ? a_fmt : "none");
+        g_free(a_sha_lc);
+      } else {
+        snprintf(res->artifact_format, sizeof(res->artifact_format), "%s", "none");
+      }
+
+      coax_string ch_s = {job->channel, (int64_t)strlen(job->channel)};
+      coax_string cv_s = {job->version, (int64_t)strlen(job->version)};
+      coax_string cc_s = {job->commit, (int64_t)strlen(job->commit)};
+      coax_string rv_s = {r_ver ? r_ver : "", (int64_t)strlen(r_ver ? r_ver : "")};
+      coax_string rc_s = {r_commit, (int64_t)strlen(r_commit)};
+      res->decision = oa_bare_check_update(ch_s, cv_s, job->build, cc_s, rv_s, r_build, rc_s);
+      res->ok = TRUE;
+      snprintf(res->latest_version, sizeof(res->latest_version), "%s", r_ver ? r_ver : job->version);
+      res->latest_build = r_build;
+      snprintf(res->latest_commit, sizeof(res->latest_commit), "%.10s", r_short);
+      snprintf(res->summary, sizeof(res->summary), "%s", r_summary ? r_summary : "");
+      res->poll_sec = (poll_val >= 15 && poll_val <= 3600) ? (guint)poll_val : 60u;
+
+      g_free(r_commit);
+      g_free(r_short);
+    }
+  }
+  http_json_resp_free(&resp);
+  g_free(job);
+  g_idle_add(on_update_check_done, res);
+  return NULL;
+}
+
+static void updater_check_async(gboolean force) {
+  if (g.update_check_in_flight || g.update_apply_in_flight) return;
+  gint64 now = now_ms();
+  if (!force && g.update_last_check_ms > 0 && (now - g.update_last_check_ms) < 15000) return;
+
+  g.update_check_in_flight = TRUE;
+  g.update_last_check_ms = now;
+  if (strcmp(g.update_status, "idle") == 0) {
+    snprintf(g.update_status, sizeof(g.update_status), "%s", "checking");
+    push_update_state_to_web();
+  }
+
+  UpdateCheckJob *job = g_new0(UpdateCheckJob, 1);
+  snprintf(job->origin, sizeof(job->origin), "%s", g.update_origin);
+  snprintf(job->channel, sizeof(job->channel), "%s", g.build_channel);
+  snprintf(job->version, sizeof(job->version), "%s", g.build_version);
+  job->build = g.build_number;
+  snprintf(job->commit, sizeof(job->commit), "%s", g.build_commit);
+  snprintf(job->arch, sizeof(job->arch), "%s", g.build_arch);
+  g_thread_unref(g_thread_new("oa-update-check", update_check_thread, job));
+}
+
+static void updater_check_if_stale(void) {
+  if (g.update_apply_in_flight) return;
+  gint64 now = now_ms();
+  if (g.update_last_check_ms > 0 && (now - g.update_last_check_ms) < 30000) return;
+  updater_check_async(FALSE);
+}
+
+static gboolean on_update_initial_timer(gpointer unused) {
+  (void)unused;
+  g.update_initial_timer_id = 0;
+  updater_check_async(TRUE);
+  return G_SOURCE_REMOVE;
+}
+
+static void updater_start(void) {
+  push_update_state_to_web();
+  guint delay_ms = 2000u;
+  const char *env_delay = g_getenv("OA_UPDATE_INITIAL_DELAY_MS");
+  if (env_delay && env_delay[0] != '\0') {
+    int parsed = atoi(env_delay);
+    if (parsed >= 0 && parsed <= 60000) delay_ms = (guint)parsed;
+  }
+  if (g.update_initial_timer_id > 0) g_source_remove(g.update_initial_timer_id);
+  g.update_initial_timer_id = g_timeout_add(delay_ms, on_update_initial_timer, NULL);
+  updater_reschedule_timer(g.update_poll_sec);
+}
+
+typedef struct {
+  char mode[24];
+  char repo_path[OA_PATH_MAX];
+  char exe_dir[OA_PATH_MAX];
+  char cur_commit[64];
+  char artifact_url[512];
+  char artifact_sha256[80];
+  char artifact_format[24];
+} UpdateApplyJob;
+
+typedef struct {
+  gboolean ok;
+  char error_msg[256];
+} UpdateApplyResult;
+
+static void spawn_detached_relaunch(const char *exe_dir) {
+  char bin_path[OA_PATH_MAX + 32];
+  snprintf(bin_path, sizeof(bin_path), "%s/OpenAgents", exe_dir);
+  char pid_str[32];
+  snprintf(pid_str, sizeof(pid_str), "%ld", (long)getpid());
+  const char *relaunch_script =
+      "pid=\"$1\"; bin=\"$2\"; "
+      "for _ in $(seq 1 50); do kill -0 \"$pid\" 2>/dev/null || break; sleep 0.1; done; "
+      "nohup \"$bin\" >/tmp/openagents-bare-linux.log 2>&1 </dev/null &";
+  char *argv[] = {"/usr/bin/env", "setsid", "bash", "-c", (char *)relaunch_script, "_", pid_str, bin_path, NULL};
+  (void)g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+}
+
+static gboolean on_update_apply_done(gpointer data) {
+  UpdateApplyResult *res = (UpdateApplyResult *)data;
+  if (res->ok) {
+    snprintf(g.update_status, sizeof(g.update_status), "%s", "ready");
+    snprintf(g.update_detail, sizeof(g.update_detail), "%s", "Restarting OpenAgents...");
+    push_update_state_to_web();
+    spawn_detached_relaunch(g.exe_dir);
+    if (g.update_timer_id > 0) {
+    g_source_remove(g.update_timer_id);
+    g.update_timer_id = 0;
+  }
+  if (g.update_initial_timer_id > 0) {
+    g_source_remove(g.update_initial_timer_id);
+    g.update_initial_timer_id = 0;
+  }
+  worker_shutdown();
+    if (g.app) g_application_quit(G_APPLICATION(g.app));
+  } else {
+    g.update_apply_in_flight = FALSE;
+    snprintf(g.update_status, sizeof(g.update_status), "%s", "error");
+    snprintf(g.update_detail, sizeof(g.update_detail), "%s",
+             res->error_msg[0] ? res->error_msg : "Update failed");
+    push_update_state_to_web();
+  }
+  g_free(res);
+  return G_SOURCE_REMOVE;
+}
+
+static gpointer update_apply_thread(gpointer data) {
+  UpdateApplyJob *job = (UpdateApplyJob *)data;
+  UpdateApplyResult *res = g_new0(UpdateApplyResult, 1);
+
+  if (strcmp(job->mode, "rebuild") == 0) {
+    const char *script =
+        "set -euo pipefail\n"
+        "git -C \"$OA_UPDATE_REPO\" fetch origin main\n"
+        "wt=\"$(mktemp -d /tmp/oa-updater-XXXXXX)\"\n"
+        "cleanup() { git -C \"$OA_UPDATE_REPO\" worktree remove --force \"$wt\" >/dev/null 2>&1 || rm -rf \"$wt\"; }\n"
+        "trap cleanup EXIT\n"
+        "git -C \"$OA_UPDATE_REPO\" worktree add --detach \"$wt\" origin/main >/dev/null\n"
+        "if [ -d \"$OA_UPDATE_REPO/web/node_modules\" ] && cmp -s \"$OA_UPDATE_REPO/web/pnpm-lock.yaml\" \"$wt/web/pnpm-lock.yaml\"; then\n"
+        "  ln -s \"$OA_UPDATE_REPO/web/node_modules\" \"$wt/web/node_modules\"\n"
+        "else\n"
+        "  pnpm --dir \"$wt/web\" install --frozen-lockfile\n"
+        "fi\n"
+        "if [ -x \"$OA_UPDATE_REPO/coax/bin/coax\" ] && git -C \"$OA_UPDATE_REPO\" diff --quiet \"$OA_UPDATE_CUR_COMMIT\" origin/main -- coax 2>/dev/null; then\n"
+        "  export COAX=\"$OA_UPDATE_REPO/coax/bin/coax\"\n"
+        "fi\n"
+        "OA_DESKTOP_BUILD=\"$OA_UPDATE_TARGET_DIR\" OA_BUILD_CHANNEL=dev OA_BUILD_REPO_PATH=\"$OA_UPDATE_REPO\" \"$wt/apps/desktop/linux/build.sh\" --install\n";
+    char **envp = g_get_environ();
+    envp = g_environ_setenv(envp, "OA_UPDATE_REPO", job->repo_path, TRUE);
+    envp = g_environ_setenv(envp, "OA_UPDATE_TARGET_DIR", job->exe_dir, TRUE);
+    envp = g_environ_setenv(envp, "OA_UPDATE_CUR_COMMIT", job->cur_commit, TRUE);
+
+    char *argv[] = {"/usr/bin/env", "bash", "-c", (char *)script, NULL};
+    char *err_out = NULL;
+    gint wait_status = 0;
+    GError *err = NULL;
+    gboolean spawned = g_spawn_sync(
+        NULL, argv, envp, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &err_out, &wait_status, &err);
+    g_strfreev(envp);
+    if (spawned && WIFEXITED(wait_status) && WEXITSTATUS(wait_status) == 0) {
+      res->ok = TRUE;
+    } else {
+      res->ok = FALSE;
+      if (err_out && err_out[0] != '\0') {
+        g_strstrip(err_out);
+        size_t elen = strlen(err_out);
+        const char *tail = elen > 200 ? err_out + (elen - 200) : err_out;
+        snprintf(res->error_msg, sizeof(res->error_msg), "%s", tail);
+      } else if (err && err->message) {
+        snprintf(res->error_msg, sizeof(res->error_msg), "%s", err->message);
+      } else {
+        snprintf(res->error_msg, sizeof(res->error_msg), "Rebuild failed");
+      }
+    }
+    if (err) g_error_free(err);
+    g_free(err_out);
+  } else if (strcmp(job->mode, "download") == 0) {
+    SoupSession *session = soup_session_new();
+    soup_session_set_timeout(session, 120);
+    SoupMessage *msg = soup_message_new("GET", job->artifact_url);
+    GError *err = NULL;
+    GBytes *bytes = msg ? soup_session_send_and_read(session, msg, NULL, &err) : NULL;
+    guint code = msg ? soup_message_get_status(msg) : 0;
+    if (!bytes || code < 200 || code >= 300) {
+      snprintf(res->error_msg, sizeof(res->error_msg), "%s",
+               (err && err->message) ? err->message : "Failed to download update archive");
+    } else {
+      gsize sz = 0;
+      const guchar *ptr = g_bytes_get_data(bytes, &sz);
+      char *digest = g_compute_checksum_for_data(G_CHECKSUM_SHA256, ptr, sz);
+      if (!digest || strcmp(digest, job->artifact_sha256) != 0) {
+        snprintf(res->error_msg, sizeof(res->error_msg), "Update checksum verification failed");
+      } else {
+        char *tmp_dir = g_dir_make_tmp("oa-update-XXXXXX", NULL);
+        if (!tmp_dir) {
+          snprintf(res->error_msg, sizeof(res->error_msg), "Failed to create staging directory");
+        } else {
+          char *archive_path = g_build_filename(tmp_dir, "archive.pkg", NULL);
+          if (g_file_set_contents(archive_path, (const char *)ptr, (gssize)sz, NULL)) {
+            const char *swap_script =
+                "set -euo pipefail\n"
+                "mkdir -p \"$OA_STAGE/out\"\n"
+                "if [ \"$OA_FMT\" = \"tar.gz\" ]; then tar -xzf \"$OA_ARC\" -C \"$OA_STAGE/out\"; else unzip -q \"$OA_ARC\" -d \"$OA_STAGE/out\"; fi\n"
+                "src=\"$OA_STAGE/out\"\n"
+                "if [ ! -f \"$src/OpenAgents\" ]; then\n"
+                "  sub=\"$(find \"$src\" -maxdepth 2 -name OpenAgents -type f | head -n 1)\"\n"
+                "  [ -n \"$sub\" ] && src=\"$(dirname \"$sub\")\"\n"
+                "fi\n"
+                "[ -f \"$src/OpenAgents\" ]\n"
+                "rm -rf \"${OA_TARGET}.old\"\n"
+                "mv \"$OA_TARGET\" \"${OA_TARGET}.old\"\n"
+                "mv \"$src\" \"$OA_TARGET\"\n"
+                "rm -rf \"${OA_TARGET}.old\" \"$OA_STAGE\"\n";
+            char **envp = g_get_environ();
+            envp = g_environ_setenv(envp, "OA_STAGE", tmp_dir, TRUE);
+            envp = g_environ_setenv(envp, "OA_ARC", archive_path, TRUE);
+            envp = g_environ_setenv(envp, "OA_FMT", job->artifact_format, TRUE);
+            envp = g_environ_setenv(envp, "OA_TARGET", job->exe_dir, TRUE);
+            char *argv[] = {"/usr/bin/env", "bash", "-c", (char *)swap_script, NULL};
+            gint wait_status = 0;
+            gboolean ok_swap = g_spawn_sync(NULL, argv, envp, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL, &wait_status, NULL);
+            g_strfreev(envp);
+            if (ok_swap && WIFEXITED(wait_status) && WEXITSTATUS(wait_status) == 0) {
+              res->ok = TRUE;
+            } else {
+              snprintf(res->error_msg, sizeof(res->error_msg), "Failed to install downloaded update");
+            }
+          } else {
+            snprintf(res->error_msg, sizeof(res->error_msg), "Failed to write update archive");
+          }
+          g_free(archive_path);
+          g_free(tmp_dir);
+        }
+      }
+      g_free(digest);
+    }
+    if (err) g_error_free(err);
+    if (bytes) g_bytes_unref(bytes);
+    if (msg) g_object_unref(msg);
+    g_object_unref(session);
+  } else {
+    snprintf(res->error_msg, sizeof(res->error_msg), "Automatic update is not available");
+  }
+
+  g_free(job);
+  g_idle_add(on_update_apply_done, res);
+  return NULL;
+}
+
+static void updater_apply(void) {
+  if (g.update_apply_in_flight) return;
+  if (strcmp(g.update_status, "available") != 0 &&
+      strcmp(g.update_status, "ready") != 0 &&
+      strcmp(g.update_status, "error") != 0) {
+    return;
+  }
+  updater_compute_apply_capability();
+  if (!g.update_can_auto_apply) {
+    snprintf(g.update_status, sizeof(g.update_status), "%s", "error");
+    snprintf(g.update_detail, sizeof(g.update_detail), "%s", "Automatic update is not available for this installation");
+    push_update_state_to_web();
+    return;
+  }
+  if (g.turn_active) {
+    g.update_deferred_until_turn_end = TRUE;
+    snprintf(g.update_status, sizeof(g.update_status), "%s", "ready");
+    snprintf(g.update_detail, sizeof(g.update_detail), "%s", "Will update once current turn finishes");
+    push_update_state_to_web();
+    return;
+  }
+
+  g.update_deferred_until_turn_end = FALSE;
+  g.update_apply_in_flight = TRUE;
+  snprintf(g.update_status, sizeof(g.update_status), "%s", "updating");
+  snprintf(g.update_detail, sizeof(g.update_detail), "%s",
+           strcmp(g.update_apply_mode, "rebuild") == 0 ? "Building latest main..." : "Downloading update...");
+  push_update_state_to_web();
+
+  UpdateApplyJob *job = g_new0(UpdateApplyJob, 1);
+  snprintf(job->mode, sizeof(job->mode), "%s", g.update_apply_mode);
+  snprintf(job->repo_path, sizeof(job->repo_path), "%s", g.build_repo_path);
+  snprintf(job->exe_dir, sizeof(job->exe_dir), "%s", g.exe_dir);
+  snprintf(job->cur_commit, sizeof(job->cur_commit), "%s", g.build_commit);
+  snprintf(job->artifact_url, sizeof(job->artifact_url), "%s", g.update_artifact_url);
+  snprintf(job->artifact_sha256, sizeof(job->artifact_sha256), "%s", g.update_artifact_sha256);
+  snprintf(job->artifact_format, sizeof(job->artifact_format), "%s", g.update_artifact_format);
+  g_thread_unref(g_thread_new("oa-update-apply", update_apply_thread, job));
+}
+
+static void updater_on_turn_ended(void) {
+  if (g.update_deferred_until_turn_end && !g.turn_active && !g.update_apply_in_flight) {
+    updater_apply();
+  }
+}
+
 // ---------------------------------------------------------------- Coax validation + JS message handler
 
 static char *validate_prompt_with_coax(const char *text) {
@@ -2124,6 +2731,12 @@ static void on_script_message(WebKitUserContentManager *ucm, JSCValue *value, gp
           if (g.auth_verified) worker_interrupt();
         } else if (strcmp(method, "getCwd") == 0) {
           push_cwd_state_to_web();
+        } else if (strcmp(method, "getUpdateState") == 0) {
+          push_update_state_to_web();
+        } else if (strcmp(method, "checkForUpdate") == 0) {
+          updater_check_async(TRUE);
+        } else if (strcmp(method, "applyUpdate") == 0) {
+          updater_apply();
         } else if (strcmp(method, "pickCwd") == 0) {
           if (g.auth_verified) pick_working_directory();
         } else if (strcmp(method, "setCwd") == 0) {
@@ -2259,6 +2872,7 @@ static void on_load_changed(WebKitWebView *view, WebKitLoadEvent ev, gpointer un
   (void)unused;
   if (ev != WEBKIT_LOAD_FINISHED) return;
   push_cwd_state_to_web();
+  push_update_state_to_web();
   if (g.auth_verified) {
     push_auth_state_to_web();
   } else {
@@ -2272,6 +2886,7 @@ static void on_window_active_changed(GObject *obj, GParamSpec *pspec, gpointer u
   (void)unused;
   if (gtk_window_is_active(GTK_WINDOW(obj))) {
     focus_web_input();
+    updater_check_if_stale();
   }
 }
 
@@ -2390,6 +3005,7 @@ static void on_activate(GtkApplication *app, gpointer unused) {
 
   // Do NOT warm-start oa-worker before authentication is verified.
   verify_auth_state_async();
+  updater_start();
 
   if (g.exit_after_ms > 0) {
     g_timeout_add((guint)g.exit_after_ms, on_exit_timer, NULL);
@@ -2408,6 +3024,7 @@ int main(int argc, char **argv) {
 
   resolve_api_origin();
   resolve_exe_dir(argc > 0 ? argv[0] : ".", g.exe_dir, sizeof(g.exe_dir));
+  load_build_info();
   snprintf(g.web_root, sizeof(g.web_root), "%s/resources/WebUI", g.exe_dir);
   snprintf(g.worker_path, sizeof(g.worker_path), "%s/resources/oa-worker", g.exe_dir);
 
@@ -2441,6 +3058,14 @@ int main(int argc, char **argv) {
   char *gtk_argv[] = {argv[0], NULL};
   int status = g_application_run(G_APPLICATION(g.app), 1, gtk_argv);
 
+  if (g.update_timer_id > 0) {
+    g_source_remove(g.update_timer_id);
+    g.update_timer_id = 0;
+  }
+  if (g.update_initial_timer_id > 0) {
+    g_source_remove(g.update_initial_timer_id);
+    g.update_initial_timer_id = 0;
+  }
   worker_shutdown();
   g_object_unref(g.app);
   if (g.recent_cwds) g_ptr_array_unref(g.recent_cwds);

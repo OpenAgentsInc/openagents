@@ -5,10 +5,12 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import {
+  ApplyBareUpdate,
   BareApp,
   type BareConversationItem,
   type BareMessage,
   BareMsg,
+  CheckBareUpdate,
   dispatchBareLiveConversations,
   dispatchBareLiveSnapshot,
   dispatchBareWorkerEvent,
@@ -88,6 +90,8 @@ const makeBareTestLayer = (
     readonly onPickCwd?: () => void
     readonly onSetCwd?: (path: string) => void
     readonly onSetConversation?: (conversationId: string) => void
+    readonly onCheckUpdate?: () => void
+    readonly onApplyUpdate?: () => void
     readonly spy?: BareTestSpy
     readonly hydratedConversation?: {
       readonly conversationId: string
@@ -205,6 +209,16 @@ const makeBareTestLayer = (
     SetBareCwd.toLayer(({ path }) =>
       Effect.sync(() => {
         opts?.onSetCwd?.(path)
+      })
+    ),
+    CheckBareUpdate.toLayer(() =>
+      Effect.sync(() => {
+        opts?.onCheckUpdate?.()
+      })
+    ),
+    ApplyBareUpdate.toLayer(() =>
+      Effect.sync(() => {
+        opts?.onApplyUpdate?.()
       })
     ),
     ScheduleBareStreamFlush.layer,
@@ -917,6 +931,8 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           PickBareCwd.toLayer(() => Effect.void),
           ProcessBareImages.layer,
           SetBareCwd.toLayer(() => Effect.void),
+          CheckBareUpdate.toLayer(() => Effect.void),
+          ApplyBareUpdate.toLayer(() => Effect.void),
           ScheduleBareStreamFlush.layer,
           ScheduleBareFadeSettle.layer
         )
@@ -1712,4 +1728,98 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     assert.strictEqual(loadedSnap.messages.length, 2)
     assert.strictEqual(loadedSnap.messages[1]?.text, "Tail answer past 4096!")
   })
+
+  it.effect("stays quiet when up_to_date and shows update action when update is available (#14189)", () =>
+    Effect.gen(function* () {
+      const submitted: Array<string> = []
+      let applyClicks = 0
+      let checkClicks = 0
+      resetBareNativeBridgeForTests()
+      try {
+        yield* Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(BareApp, {})
+          signInTestAccount()
+          yield* TestHost.settle
+
+          // Up-to-date state must render zero update chrome.
+          dispatchBareWorkerEvent({
+            kind: "update",
+            status: "up_to_date",
+            channel: "dev",
+            currentVersion: "1.0.0",
+            currentBuild: 100,
+            currentCommit: "abcdef1234",
+            latestVersion: "1.0.0",
+            latestBuild: 100,
+            latestCommit: "abcdef1234",
+            summary: "",
+            canAutoApply: false,
+            autoApplyMode: "none",
+            detail: ""
+          })
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("bare-update-banner")).toBeAbsent()
+
+          // Available update appears quietly in sidebar footer and dispatches applyUpdate.
+          dispatchBareWorkerEvent({
+            kind: "update",
+            status: "available",
+            channel: "dev",
+            currentVersion: "1.0.0",
+            currentBuild: 100,
+            currentCommit: "abcdef1234",
+            latestVersion: "1.0.0",
+            latestBuild: 101,
+            latestCommit: "9988776655",
+            summary: "feat(updater): unified auto-updater",
+            canAutoApply: true,
+            autoApplyMode: "rebuild",
+            detail: ""
+          })
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("bare-update-banner")).toExist()
+          yield* play.expect(Locator.testId("bare-update-apply")).toHaveText("Update & Restart")
+
+          yield* play.click(Locator.testId("bare-update-apply"))
+          yield* TestHost.settle
+          assert.strictEqual(applyClicks, 1)
+
+          // Error without auto-apply triggers Retry -> CheckBareUpdate.
+          dispatchBareWorkerEvent({
+            kind: "update",
+            status: "error",
+            channel: "production",
+            currentVersion: "1.0.0",
+            currentBuild: 100,
+            currentCommit: "abcdef1234",
+            latestVersion: "1.1.0",
+            latestBuild: 110,
+            latestCommit: "1122334455",
+            summary: "v1.1.0",
+            canAutoApply: false,
+            autoApplyMode: "none",
+            detail: "Checksum mismatch"
+          })
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("bare-update-retry")).toExist()
+          yield* play.click(Locator.testId("bare-update-retry"))
+          yield* TestHost.settle
+          assert.strictEqual(checkClicks, 1)
+        }).pipe(
+          Effect.provide(
+            makeBareTestLayer(submitted, {
+              onApplyUpdate: () => {
+                applyClicks += 1
+              },
+              onCheckUpdate: () => {
+                checkClicks += 1
+              }
+            })
+          )
+        )
+      } finally {
+        resetBareNativeBridgeForTests()
+      }
+    })
+  )
 })

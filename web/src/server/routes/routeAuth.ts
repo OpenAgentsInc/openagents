@@ -270,6 +270,24 @@ export const INFERENCE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.va
 )
 
 /**
+ * Registered static authorization policy for Unified Cross-Platform Auto-Updater manifest
+ * (`src/server/routes/updateRoutes.ts`).
+ */
+export const UPDATE_ROUTE_AUTH_SPECS = {
+  getManifest: {
+    method: "GET",
+    path: "/api/updates/manifest",
+    authScope: "public",
+    summary:
+      "Return latest OpenAgents update manifest (dev tracks main commits; production tracks SemVer version bumps)"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const UPDATE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  UPDATE_ROUTE_AUTH_SPECS
+)
+
+/**
  * Registered static authorization policy for Sovereign Portable Identity (NIP-98 /
  * NIP-AGENT kind 30187) & Owner-Encrypted NIP-ATIF export routes
  * (`src/server/routes/nostrIdentityRoutes.ts`).
@@ -593,7 +611,8 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "consumerOAuthRoutes",
   "briefingRoutes",
   "nostrIdentityRoutes",
-  "inferenceRoutes"
+  "inferenceRoutes",
+  "updateRoutes"
 ]
 
 /**

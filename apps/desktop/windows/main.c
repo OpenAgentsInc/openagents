@@ -52,6 +52,8 @@
 #define WM_OA_OAUTH_SOCK (WM_APP + 4)    // WSAAsyncSelect on the OAuth loopback listener
 #define WM_OA_EXIT_TIMER 1
 #define WM_OA_OAUTH_TIMER 2
+#define WM_OA_UPDATE_INITIAL_TIMER 3
+#define WM_OA_UPDATE_POLL_TIMER 4
 
 #define OA_DEFAULT_API_ORIGIN "https://openagents.com"
 #define OA_DEFAULT_CONVEX_URL "https://convex.openagents.com"
@@ -128,12 +130,44 @@ typedef struct {
   char stderr_tail[OA_STDERR_TAIL_MAX + 1];
   size_t stderr_len;
 
+  // Unified auto-updater state (#14189)
+  char update_origin[256];
+  char build_channel[16];
+  char build_version[64];
+  long long build_number;
+  char build_commit[64];
+  char build_short_commit[16];
+  char build_arch[16];
+  char update_status[24];
+  char update_latest_version[64];
+  long long update_latest_build;
+  char update_latest_commit[16];
+  char update_summary[256];
+  char update_artifact_url[512];
+  char update_artifact_sha256[80];
+  char update_artifact_format[24];
+  char update_apply_mode[24];
+  char update_detail[256];
+  BOOL update_can_auto_apply;
+  BOOL update_check_in_flight;
+  BOOL update_apply_in_flight;
+  BOOL update_deferred_until_turn_end;
+  UINT update_poll_sec;
+  long long update_last_check_ms;
+
   const char *cli_cwd;
   int exit_after_ms;
   FILE *log;
 } BareWinHost;
 
 static BareWinHost g;
+
+static void push_update_state_to_web(void);
+static void updater_check_async(BOOL force);
+static void updater_check_if_stale(void);
+static void updater_apply(void);
+static void updater_on_turn_ended(void);
+static void updater_start(void);
 
 // ---------------------------------------------------------------- Logging & strings
 
@@ -1899,6 +1933,7 @@ static void worker_handle_line(const char *line) {
   } else if (strcmp(kind, "ended") == 0) {
     g.turn_active = FALSE;
     push_raw_json_event_to_web(line);
+    updater_on_turn_ended();
   }
   free(kind);
 }
@@ -1926,6 +1961,7 @@ static void worker_on_exit(LONG gen, DWORD code) {
     snprintf(msg, sizeof(msg), "oa-worker exited (status %lu)", code);
     push_ended_error(n ? d : msg);
   }
+  updater_on_turn_ended();
 }
 
 static void worker_send_prompt(const char *prompt, const char *attachments_json) {
@@ -2032,6 +2068,666 @@ static void pick_working_directory(void) {
   focus_web_input();
 }
 
+// ---------------------------------------------------------------- Unified Auto-Updater (#14189)
+
+static void lowercase_ascii_inplace(char *s) {
+  if (!s) return;
+  for (; *s; s++) {
+    if (*s >= 'A' && *s <= 'Z') *s = (char)(*s - 'A' + 'a');
+  }
+}
+
+static BOOL is_sha256_hex_str(const char *s) {
+  if (!s || strlen(s) != 64) return FALSE;
+  for (size_t i = 0; i < 64; i++) {
+    char c = s[i];
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return FALSE;
+  }
+  return TRUE;
+}
+
+static void load_build_info(void) {
+  char env_upd[256];
+  DWORD un = GetEnvironmentVariableA("OA_UPDATE_ORIGIN", env_upd, sizeof(env_upd));
+  if (un > 0 && un < sizeof(env_upd) &&
+      (strncmp(env_upd, "https://", 8) == 0 ||
+       strncmp(env_upd, "http://127.0.0.1:", 17) == 0 ||
+       strncmp(env_upd, "http://localhost:", 17) == 0)) {
+    snprintf(g.update_origin, sizeof(g.update_origin), "%s", env_upd);
+    size_t ulen = strlen(g.update_origin);
+    while (ulen > 0 && g.update_origin[ulen - 1] == '/') g.update_origin[--ulen] = '\0';
+  } else {
+    snprintf(g.update_origin, sizeof(g.update_origin), "%s", g.api_origin);
+  }
+
+  snprintf(g.build_channel, sizeof(g.build_channel), "%s", "dev");
+  snprintf(g.build_version, sizeof(g.build_version), "%s", "1.0.0");
+  g.build_number = 1;
+  g.build_commit[0] = '\0';
+  g.build_short_commit[0] = '\0';
+#if defined(_M_ARM64) || defined(__aarch64__)
+  snprintf(g.build_arch, sizeof(g.build_arch), "%s", "arm64");
+#else
+  snprintf(g.build_arch, sizeof(g.build_arch), "%s", "x64");
+#endif
+
+  wchar_t info_path[OA_PATH_MAX + 64];
+  _snwprintf(info_path, OA_PATH_MAX + 63, L"%ls\\resources\\build-info.json", g.exe_dir);
+  HANDLE f = CreateFileW(info_path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (f != INVALID_HANDLE_VALUE) {
+    DWORD sz = GetFileSize(f, NULL);
+    if (sz > 0 && sz < 65536) {
+      char *raw = (char *)calloc((size_t)sz + 1, 1);
+      DWORD got = 0;
+      if (raw && ReadFile(f, raw, sz, &got, NULL) && got > 0) {
+        char ch[32];
+        if (json_copy_str(raw, got, "channel", ch, sizeof(ch), "dev")) {
+          lowercase_ascii_inplace(ch);
+          snprintf(g.build_channel, sizeof(g.build_channel), "%s",
+                   strcmp(ch, "production") == 0 ? "production" : "dev");
+        }
+        char ver[64];
+        if (json_copy_str(raw, got, "version", ver, sizeof(ver), "") && ver[0]) {
+          snprintf(g.build_version, sizeof(g.build_version), "%s", ver);
+        }
+        long long bnum = 1;
+        if (json_get_int(raw, got, "build", &bnum) && bnum > 0) g.build_number = bnum;
+        if (json_copy_str(raw, got, "commit", g.build_commit, sizeof(g.build_commit), "")) {
+          lowercase_ascii_inplace(g.build_commit);
+        }
+        char short_c[32];
+        if (json_copy_str(raw, got, "shortCommit", short_c, sizeof(short_c), "") && short_c[0]) {
+          lowercase_ascii_inplace(short_c);
+          snprintf(g.build_short_commit, sizeof(g.build_short_commit), "%.10s", short_c);
+        } else if (g.build_commit[0]) {
+          snprintf(g.build_short_commit, sizeof(g.build_short_commit), "%.10s", g.build_commit);
+        }
+        char arch[16];
+        if (json_copy_str(raw, got, "arch", arch, sizeof(arch), "") && arch[0]) {
+          snprintf(g.build_arch, sizeof(g.build_arch), "%s", arch);
+        }
+      }
+      free(raw);
+    }
+    CloseHandle(f);
+  }
+
+  snprintf(g.update_status, sizeof(g.update_status), "%s", "idle");
+  snprintf(g.update_latest_version, sizeof(g.update_latest_version), "%s", g.build_version);
+  g.update_latest_build = g.build_number;
+  snprintf(g.update_latest_commit, sizeof(g.update_latest_commit), "%s", g.build_short_commit);
+  snprintf(g.update_apply_mode, sizeof(g.update_apply_mode), "%s", "none");
+  g.update_poll_sec = (strcmp(g.build_channel, "production") == 0) ? 300u : 60u;
+  oa_log("build-info channel=%s version=%s build=%lld commit=%s arch=%s",
+         g.build_channel, g.build_version, g.build_number, g.build_short_commit, g.build_arch);
+}
+
+static void push_update_state_to_web(void) {
+  Buf b = {0};
+  char num[64];
+  buf_str(&b, "{\"kind\":\"update\",\"status\":");
+  buf_json_str(&b, g.update_status[0] ? g.update_status : "idle");
+  buf_str(&b, ",\"channel\":");
+  buf_json_str(&b, g.build_channel);
+  buf_str(&b, ",\"currentVersion\":");
+  buf_json_str(&b, g.build_version);
+  snprintf(num, sizeof(num), "%lld", g.build_number);
+  buf_str(&b, ",\"currentBuild\":");
+  buf_str(&b, num);
+  buf_str(&b, ",\"currentCommit\":");
+  buf_json_str(&b, g.build_short_commit);
+  buf_str(&b, ",\"latestVersion\":");
+  buf_json_str(&b, g.update_latest_version);
+  snprintf(num, sizeof(num), "%lld", g.update_latest_build);
+  buf_str(&b, ",\"latestBuild\":");
+  buf_str(&b, num);
+  buf_str(&b, ",\"latestCommit\":");
+  buf_json_str(&b, g.update_latest_commit);
+  buf_str(&b, ",\"summary\":");
+  buf_json_str(&b, g.update_summary);
+  buf_str(&b, ",\"canAutoApply\":");
+  buf_str(&b, g.update_can_auto_apply ? "true" : "false");
+  buf_str(&b, ",\"autoApplyMode\":");
+  buf_json_str(&b, g.update_apply_mode[0] ? g.update_apply_mode : "none");
+  buf_str(&b, ",\"detail\":");
+  buf_json_str(&b, g.update_detail);
+  buf_str(&b, "}");
+  push_raw_json_event_to_web(b.data);
+  free(b.data);
+}
+
+static void updater_compute_apply_capability(void) {
+  if (strncmp(g.update_artifact_url, "https://", 8) == 0 &&
+      is_sha256_hex_str(g.update_artifact_sha256) &&
+      strcmp(g.update_artifact_format, "zip") == 0) {
+    g.update_can_auto_apply = TRUE;
+    snprintf(g.update_apply_mode, sizeof(g.update_apply_mode), "%s", "download");
+    return;
+  }
+  g.update_can_auto_apply = FALSE;
+  snprintf(g.update_apply_mode, sizeof(g.update_apply_mode), "%s", "none");
+}
+
+static void updater_reschedule_timer(UINT seconds) {
+  if (seconds < 15u) seconds = 15u;
+  if (seconds > 3600u) seconds = 3600u;
+  g.update_poll_sec = seconds;
+  if (g.hwnd) {
+    KillTimer(g.hwnd, WM_OA_UPDATE_POLL_TIMER);
+    SetTimer(g.hwnd, WM_OA_UPDATE_POLL_TIMER, g.update_poll_sec * 1000u, NULL);
+  }
+}
+
+typedef struct {
+  char origin[256];
+  char channel[16];
+  char version[64];
+  long long build;
+  char commit[64];
+  char arch[16];
+  BOOL ok;
+  int64_t decision;
+  char latest_version[64];
+  long long latest_build;
+  char latest_commit[16];
+  char summary[256];
+  char artifact_url[512];
+  char artifact_sha256[80];
+  char artifact_format[24];
+  UINT poll_sec;
+} UpdateCheckJob;
+
+static void on_update_check_done(void *p) {
+  UpdateCheckJob *job = (UpdateCheckJob *)p;
+  g.update_check_in_flight = FALSE;
+  if (!job->ok) {
+    if (strcmp(g.update_status, "checking") == 0) {
+      snprintf(g.update_status, sizeof(g.update_status), "%s", "idle");
+      push_update_state_to_web();
+    }
+    free(job);
+    return;
+  }
+
+  if (job->poll_sec >= 15u && job->poll_sec <= 3600u && job->poll_sec != g.update_poll_sec) {
+    updater_reschedule_timer(job->poll_sec);
+  }
+  snprintf(g.update_latest_version, sizeof(g.update_latest_version), "%s", job->latest_version);
+  g.update_latest_build = job->latest_build;
+  snprintf(g.update_latest_commit, sizeof(g.update_latest_commit), "%s", job->latest_commit);
+  snprintf(g.update_summary, sizeof(g.update_summary), "%s", job->summary);
+  snprintf(g.update_artifact_url, sizeof(g.update_artifact_url), "%s", job->artifact_url);
+  snprintf(g.update_artifact_sha256, sizeof(g.update_artifact_sha256), "%s", job->artifact_sha256);
+  snprintf(g.update_artifact_format, sizeof(g.update_artifact_format), "%s", job->artifact_format);
+
+  if (job->decision == 1) {
+    updater_compute_apply_capability();
+    if (!g.update_apply_in_flight) {
+      snprintf(g.update_status, sizeof(g.update_status), "%s",
+               g.update_deferred_until_turn_end ? "ready" : "available");
+      if (!g.update_deferred_until_turn_end) g.update_detail[0] = '\0';
+    }
+    oa_log("update available: %s -> %s (%s) mode=%s",
+           g.build_short_commit, g.update_latest_commit, g.update_latest_version, g.update_apply_mode);
+    push_update_state_to_web();
+    char auto_env[16];
+    DWORD an = GetEnvironmentVariableA("OA_AUTO_APPLY_UPDATE", auto_env, sizeof(auto_env));
+    if (an > 0 && strcmp(auto_env, "1") == 0 &&
+        g.update_can_auto_apply && !g.update_apply_in_flight && !g.update_deferred_until_turn_end) {
+      updater_apply();
+    }
+  } else if (job->decision == 0) {
+    g.update_can_auto_apply = FALSE;
+    snprintf(g.update_apply_mode, sizeof(g.update_apply_mode), "%s", "none");
+    g.update_deferred_until_turn_end = FALSE;
+    snprintf(g.update_status, sizeof(g.update_status), "%s", "up_to_date");
+    g.update_detail[0] = '\0';
+    push_update_state_to_web();
+  } else {
+    g.update_can_auto_apply = FALSE;
+    snprintf(g.update_apply_mode, sizeof(g.update_apply_mode), "%s", "none");
+    snprintf(g.update_status, sizeof(g.update_status), "%s", "error");
+    snprintf(g.update_detail, sizeof(g.update_detail), "%s", "Manifest validation failed");
+    push_update_state_to_web();
+  }
+  free(job);
+}
+
+static DWORD WINAPI update_check_thread(LPVOID p) {
+  UpdateCheckJob *job = (UpdateCheckJob *)p;
+  char path[256];
+  snprintf(path, sizeof(path),
+           "/api/updates/manifest?app=desktop-bare&channel=%s&platform=windows&arch=%s",
+           job->channel, job->arch);
+
+  HttpResp r = http_request(job->origin, "GET", path, NULL, NULL);
+  if (http_ok(&r)) {
+    char schema[64];
+    json_copy_str(r.body, r.len, "schema", schema, sizeof(schema), "");
+    coax_string schema_s = {schema, (int64_t)strlen(schema)};
+    char *latest = json_get_obj(r.body, r.len, "latest");
+    if (oa_bare_is_update_manifest_schema(schema_s) == 1 && latest) {
+      size_t llen = strlen(latest);
+      char r_ver[64];
+      char r_commit[64];
+      char r_short[32];
+      char r_summary[256];
+      long long r_build = 0;
+      long long poll_val = (strcmp(job->channel, "production") == 0) ? 300 : 60;
+      json_copy_str(latest, llen, "version", r_ver, sizeof(r_ver), job->version);
+      (void)json_get_int(latest, llen, "build", &r_build);
+      json_copy_str(latest, llen, "commit", r_commit, sizeof(r_commit), "");
+      lowercase_ascii_inplace(r_commit);
+      json_copy_str(latest, llen, "shortCommit", r_short, sizeof(r_short), "");
+      lowercase_ascii_inplace(r_short);
+      if (!r_short[0]) snprintf(r_short, sizeof(r_short), "%.10s", r_commit);
+      json_copy_str(latest, llen, "summary", r_summary, sizeof(r_summary), "");
+      (void)json_get_int(r.body, r.len, "pollIntervalSec", &poll_val);
+
+      char *art = json_get_obj(r.body, r.len, "artifact");
+      if (art) {
+        size_t alen = strlen(art);
+        json_copy_str(art, alen, "url", job->artifact_url, sizeof(job->artifact_url), "");
+        json_copy_str(art, alen, "sha256", job->artifact_sha256, sizeof(job->artifact_sha256), "");
+        lowercase_ascii_inplace(job->artifact_sha256);
+        json_copy_str(art, alen, "format", job->artifact_format, sizeof(job->artifact_format), "none");
+        free(art);
+      } else {
+        snprintf(job->artifact_format, sizeof(job->artifact_format), "%s", "none");
+      }
+
+      coax_string ch_s = {job->channel, (int64_t)strlen(job->channel)};
+      coax_string cv_s = {job->version, (int64_t)strlen(job->version)};
+      coax_string cc_s = {job->commit, (int64_t)strlen(job->commit)};
+      coax_string rv_s = {r_ver, (int64_t)strlen(r_ver)};
+      coax_string rc_s = {r_commit, (int64_t)strlen(r_commit)};
+      job->decision = oa_bare_check_update(ch_s, cv_s, (int64_t)job->build, cc_s, rv_s, (int64_t)r_build, rc_s);
+      job->ok = TRUE;
+      snprintf(job->latest_version, sizeof(job->latest_version), "%s", r_ver);
+      job->latest_build = r_build;
+      snprintf(job->latest_commit, sizeof(job->latest_commit), "%.10s", r_short);
+      snprintf(job->summary, sizeof(job->summary), "%s", r_summary);
+      job->poll_sec = (poll_val >= 15 && poll_val <= 3600) ? (UINT)poll_val : 60u;
+    }
+    free(latest);
+  }
+  http_resp_free(&r);
+  post_to_ui(on_update_check_done, job);
+  return 0;
+}
+
+static void updater_check_async(BOOL force) {
+  if (g.update_check_in_flight || g.update_apply_in_flight) return;
+  long long now = now_ms();
+  if (!force && g.update_last_check_ms > 0 && (now - g.update_last_check_ms) < 15000) return;
+
+  UpdateCheckJob *job = (UpdateCheckJob *)calloc(1, sizeof(UpdateCheckJob));
+  if (!job) return;
+  g.update_check_in_flight = TRUE;
+  g.update_last_check_ms = now;
+  if (strcmp(g.update_status, "idle") == 0) {
+    snprintf(g.update_status, sizeof(g.update_status), "%s", "checking");
+    push_update_state_to_web();
+  }
+  snprintf(job->origin, sizeof(job->origin), "%s", g.update_origin);
+  snprintf(job->channel, sizeof(job->channel), "%s", g.build_channel);
+  snprintf(job->version, sizeof(job->version), "%s", g.build_version);
+  job->build = g.build_number;
+  snprintf(job->commit, sizeof(job->commit), "%s", g.build_commit);
+  snprintf(job->arch, sizeof(job->arch), "%s", g.build_arch);
+  run_background(update_check_thread, job);
+}
+
+static void updater_check_if_stale(void) {
+  if (g.update_apply_in_flight) return;
+  long long now = now_ms();
+  if (g.update_last_check_ms > 0 && (now - g.update_last_check_ms) < 30000) return;
+  updater_check_async(FALSE);
+}
+
+static void updater_start(void) {
+  if (!g.hwnd) return;
+  UINT delay_ms = 2000u;
+  char env_delay[32];
+  DWORD dn = GetEnvironmentVariableA("OA_UPDATE_INITIAL_DELAY_MS", env_delay, sizeof(env_delay));
+  if (dn > 0 && dn < sizeof(env_delay)) {
+    int parsed = atoi(env_delay);
+    if (parsed >= 0 && parsed <= 60000) delay_ms = (UINT)parsed;
+  }
+  SetTimer(g.hwnd, WM_OA_UPDATE_INITIAL_TIMER, delay_ms, NULL);
+  updater_reschedule_timer(g.update_poll_sec);
+}
+
+typedef struct {
+  char url[512];
+  char sha256[80];
+  wchar_t target_dir[OA_PATH_MAX];
+  BOOL ok;
+  wchar_t zip_path[OA_PATH_MAX];
+  wchar_t script_path[OA_PATH_MAX];
+  char error_msg[256];
+} UpdateApplyJob;
+
+static BOOL download_and_verify_https_file(const char *url, const char *expected_sha256, const wchar_t *dest_path,
+                                           char *err_out, size_t err_cap) {
+  if (strncmp(url, "https://", 8) != 0) {
+    snprintf(err_out, err_cap, "Refusing non-HTTPS update URL");
+    return FALSE;
+  }
+  wchar_t *wurl = utf8_to_wide(url);
+  if (!wurl) {
+    snprintf(err_out, err_cap, "Out of memory");
+    return FALSE;
+  }
+  URL_COMPONENTS uc;
+  memset(&uc, 0, sizeof(uc));
+  uc.dwStructSize = sizeof(uc);
+  wchar_t host[256], upath[2048], extra[2048];
+  uc.lpszHostName = host;
+  uc.dwHostNameLength = 256;
+  uc.lpszUrlPath = upath;
+  uc.dwUrlPathLength = 2048;
+  uc.lpszExtraInfo = extra;
+  uc.dwExtraInfoLength = 2048;
+  BOOL cracked = WinHttpCrackUrl(wurl, 0, 0, &uc);
+  free(wurl);
+  if (!cracked || uc.nScheme != INTERNET_SCHEME_HTTPS) {
+    snprintf(err_out, err_cap, "Invalid HTTPS update URL");
+    return FALSE;
+  }
+  wchar_t target[4096];
+  _snwprintf(target, 4095, L"%ls%ls", upath, extra);
+
+  HINTERNET ses = WinHttpOpen(L"OpenAgents-Updater/1.0 (Windows)", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!ses) ses = WinHttpOpen(L"OpenAgents-Updater/1.0 (Windows)", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!ses) {
+    snprintf(err_out, err_cap, "Could not initialize HTTP client");
+    return FALSE;
+  }
+  WinHttpSetTimeouts(ses, 25000, 25000, 30000, 120000);
+  HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
+  HINTERNET req = con ? WinHttpOpenRequest(con, L"GET", target, NULL, WINHTTP_NO_REFERER,
+                                           WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
+                      : NULL;
+  if (!req) {
+    if (con) WinHttpCloseHandle(con);
+    WinHttpCloseHandle(ses);
+    snprintf(err_out, err_cap, "Could not connect to update host");
+    return FALSE;
+  }
+
+  BOOL ok = FALSE;
+  if (WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+      WinHttpReceiveResponse(req, NULL)) {
+    DWORD status = 0, sz = sizeof(status);
+    WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
+                        &status, &sz, WINHTTP_NO_HEADER_INDEX);
+    if (status >= 200 && status < 300) {
+      BCRYPT_ALG_HANDLE alg = NULL;
+      BCRYPT_HASH_HANDLE hash = NULL;
+      PUCHAR hash_obj = NULL;
+      DWORD obj_len = 0, got_prop = 0;
+      if (BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, NULL, 0)) &&
+          BCRYPT_SUCCESS(BCryptGetProperty(alg, BCRYPT_OBJECT_LENGTH, (PUCHAR)&obj_len, sizeof(obj_len), &got_prop, 0)) &&
+          obj_len > 0) {
+        hash_obj = (PUCHAR)malloc(obj_len);
+        if (hash_obj && BCRYPT_SUCCESS(BCryptCreateHash(alg, &hash, hash_obj, obj_len, NULL, 0, 0))) {
+          HANDLE f = CreateFileW(dest_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+          if (f != INVALID_HANDLE_VALUE) {
+            BOOL stream_ok = TRUE;
+            unsigned char buf[16384];
+            for (;;) {
+              DWORD avail = 0;
+              if (!WinHttpQueryDataAvailable(req, &avail)) { stream_ok = FALSE; break; }
+              if (avail == 0) break;
+              while (avail > 0) {
+                DWORD want = avail > sizeof(buf) ? (DWORD)sizeof(buf) : avail;
+                DWORD got = 0;
+                if (!WinHttpReadData(req, buf, want, &got) || got == 0) { stream_ok = FALSE; break; }
+                DWORD wrote = 0;
+                if (!WriteFile(f, buf, got, &wrote, NULL) || wrote != got) { stream_ok = FALSE; break; }
+                if (!BCRYPT_SUCCESS(BCryptHashData(hash, buf, got, 0))) { stream_ok = FALSE; break; }
+                avail -= got;
+              }
+              if (!stream_ok) break;
+            }
+            CloseHandle(f);
+            if (stream_ok) {
+              uint8_t digest[32];
+              if (BCRYPT_SUCCESS(BCryptFinishHash(hash, digest, sizeof(digest), 0))) {
+                char hex[65];
+                static const char H[] = "0123456789abcdef";
+                for (int i = 0; i < 32; i++) {
+                  hex[i * 2] = H[digest[i] >> 4];
+                  hex[i * 2 + 1] = H[digest[i] & 15];
+                }
+                hex[64] = '\0';
+                if (constant_time_equal(hex, expected_sha256)) {
+                  ok = TRUE;
+                } else {
+                  snprintf(err_out, err_cap, "Update checksum verification failed");
+                }
+              } else {
+                snprintf(err_out, err_cap, "Failed to finalize update checksum");
+              }
+            } else {
+              snprintf(err_out, err_cap, "Download interrupted");
+            }
+            if (!ok) DeleteFileW(dest_path);
+          } else {
+            snprintf(err_out, err_cap, "Could not stage update archive");
+          }
+        } else {
+          snprintf(err_out, err_cap, "Could not initialize SHA-256 verifier");
+        }
+      } else {
+        snprintf(err_out, err_cap, "Could not open SHA-256 provider");
+      }
+      if (hash) BCryptDestroyHash(hash);
+      free(hash_obj);
+      if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+    } else {
+      snprintf(err_out, err_cap, "Download failed (HTTP %lu)", status);
+    }
+  } else {
+    snprintf(err_out, err_cap, "Could not download update archive");
+  }
+
+  WinHttpCloseHandle(req);
+  WinHttpCloseHandle(con);
+  WinHttpCloseHandle(ses);
+  return ok;
+}
+
+static void on_update_apply_done(void *p);
+
+static DWORD WINAPI update_apply_thread(LPVOID p) {
+  UpdateApplyJob *job = (UpdateApplyJob *)p;
+  wchar_t lad[OA_PATH_MAX];
+  DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", lad, OA_PATH_MAX);
+  if (n == 0 || n >= OA_PATH_MAX - 128) {
+    snprintf(job->error_msg, sizeof(job->error_msg), "LOCALAPPDATA is not set");
+    post_to_ui(on_update_apply_done, job);
+    return 0;
+  }
+  wchar_t upd_dir[OA_PATH_MAX];
+  _snwprintf(upd_dir, OA_PATH_MAX - 1, L"%ls\\OpenAgents\\updates", lad);
+  SHCreateDirectoryExW(NULL, upd_dir, NULL);
+  _snwprintf(job->zip_path, OA_PATH_MAX - 1, L"%ls\\OpenAgents-update.zip", upd_dir);
+  _snwprintf(job->script_path, OA_PATH_MAX - 1, L"%ls\\apply-update.ps1", upd_dir);
+
+  if (!download_and_verify_https_file(job->url, job->sha256, job->zip_path,
+                                      job->error_msg, sizeof(job->error_msg))) {
+    post_to_ui(on_update_apply_done, job);
+    return 0;
+  }
+
+  static const char PS_SCRIPT[] =
+      "param(\r\n"
+      "  [Parameter(Mandatory=$true)][string]$ZipPath,\r\n"
+      "  [Parameter(Mandatory=$true)][string]$TargetDir,\r\n"
+      "  [Parameter(Mandatory=$true)][int]$ParentPid\r\n"
+      ")\r\n"
+      "$ErrorActionPreference = 'Stop'\r\n"
+      "$logDir = Join-Path $env:LOCALAPPDATA 'OpenAgents\\logs'\r\n"
+      "New-Item -ItemType Directory -Force -Path $logDir | Out-Null\r\n"
+      "$logFile = Join-Path $logDir 'updater.log'\r\n"
+      "function Log([string]$m) { Add-Content -LiteralPath $logFile -Value \"$(Get-Date -Format o) $m\" }\r\n"
+      "try {\r\n"
+      "  Log \"Updater starting pid=$ParentPid target=$TargetDir\"\r\n"
+      "  Unblock-File -LiteralPath $ZipPath -ErrorAction SilentlyContinue\r\n"
+      "  $stage = Join-Path (Split-Path -Parent $ZipPath) ('stage-' + [Guid]::NewGuid().ToString('N'))\r\n"
+      "  New-Item -ItemType Directory -Force -Path $stage | Out-Null\r\n"
+      "  Expand-Archive -LiteralPath $ZipPath -DestinationPath $stage -Force\r\n"
+      "  $src = $stage\r\n"
+      "  if (-not (Test-Path -LiteralPath (Join-Path $src 'OpenAgents.exe'))) {\r\n"
+      "    $found = Get-ChildItem -LiteralPath $stage -Filter 'OpenAgents.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1\r\n"
+      "    if ($found) { $src = $found.Directory.FullName }\r\n"
+      "  }\r\n"
+      "  if (-not (Test-Path -LiteralPath (Join-Path $src 'OpenAgents.exe'))) {\r\n"
+      "    throw 'Update archive missing OpenAgents.exe'\r\n"
+      "  }\r\n"
+      "  for ($i = 0; $i -lt 150; $i++) {\r\n"
+      "    $p = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue\r\n"
+      "    if (-not $p) { break }\r\n"
+      "    Start-Sleep -Milliseconds 100\r\n"
+      "  }\r\n"
+      "  Start-Sleep -Milliseconds 400\r\n"
+      "  $backup = $TargetDir + '.old'\r\n"
+      "  if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue }\r\n"
+      "  $movedOld = $false\r\n"
+      "  if (Test-Path -LiteralPath $TargetDir) {\r\n"
+      "    Move-Item -LiteralPath $TargetDir -Destination $backup -Force\r\n"
+      "    $movedOld = $true\r\n"
+      "  }\r\n"
+      "  try {\r\n"
+      "    Move-Item -LiteralPath $src -Destination $TargetDir -Force\r\n"
+      "  } catch {\r\n"
+      "    if ($movedOld -and (Test-Path -LiteralPath $backup)) {\r\n"
+      "      Move-Item -LiteralPath $backup -Destination $TargetDir -Force -ErrorAction SilentlyContinue\r\n"
+      "    }\r\n"
+      "    throw\r\n"
+      "  }\r\n"
+      "  if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue }\r\n"
+      "  if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }\r\n"
+      "  Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue\r\n"
+      "  Get-ChildItem -LiteralPath $TargetDir -Recurse -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue\r\n"
+      "  $exe = Join-Path $TargetDir 'OpenAgents.exe'\r\n"
+      "  Log \"Launching $exe\"\r\n"
+      "  Start-Process -FilePath $exe -WorkingDirectory $TargetDir\r\n"
+      "} catch {\r\n"
+      "  Log \"Updater error: $_\"\r\n"
+      "  exit 1\r\n"
+      "}\r\n";
+
+  if (!write_file_atomic(job->script_path, PS_SCRIPT, sizeof(PS_SCRIPT) - 1)) {
+    snprintf(job->error_msg, sizeof(job->error_msg), "Could not write update helper script");
+    post_to_ui(on_update_apply_done, job);
+    return 0;
+  }
+
+  job->ok = TRUE;
+  post_to_ui(on_update_apply_done, job);
+  return 0;
+}
+
+static void on_update_apply_done(void *p) {
+  UpdateApplyJob *job = (UpdateApplyJob *)p;
+  if (!job->ok) {
+    g.update_apply_in_flight = FALSE;
+    snprintf(g.update_status, sizeof(g.update_status), "%s", "error");
+    snprintf(g.update_detail, sizeof(g.update_detail), "%s",
+             job->error_msg[0] ? job->error_msg : "Update failed");
+    oa_log("update apply failed: %s", g.update_detail);
+    push_update_state_to_web();
+    free(job);
+    return;
+  }
+
+  wchar_t cmd[OA_PATH_MAX * 3 + 256];
+  _snwprintf(cmd, (sizeof(cmd) / sizeof(cmd[0])) - 1,
+             L"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden "
+             L"-File \"%ls\" -ZipPath \"%ls\" -TargetDir \"%ls\" -ParentPid %lu",
+             job->script_path, job->zip_path, job->target_dir, (unsigned long)GetCurrentProcessId());
+  cmd[(sizeof(cmd) / sizeof(cmd[0])) - 1] = 0;
+
+  STARTUPINFOW si;
+  memset(&si, 0, sizeof(si));
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION pi;
+  memset(&pi, 0, sizeof(pi));
+
+  DWORD flags = CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS | CREATE_NO_WINDOW;
+  BOOL launched = CreateProcessW(NULL, cmd, NULL, NULL, FALSE, flags, NULL, NULL, &si, &pi);
+  if (!launched) {
+    // Fallback without breakaway in case current process is not in a breakaway-capable job.
+    launched = CreateProcessW(NULL, cmd, NULL, NULL, FALSE, DETACHED_PROCESS | CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+  }
+  if (!launched) {
+    g.update_apply_in_flight = FALSE;
+    snprintf(g.update_status, sizeof(g.update_status), "%s", "error");
+    snprintf(g.update_detail, sizeof(g.update_detail), "Could not start updater helper (%lu)", GetLastError());
+    oa_log("failed to launch updater helper: %lu", GetLastError());
+    push_update_state_to_web();
+    free(job);
+    return;
+  }
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+
+  snprintf(g.update_status, sizeof(g.update_status), "%s", "ready");
+  snprintf(g.update_detail, sizeof(g.update_detail), "%s", "Restarting OpenAgents...");
+  push_update_state_to_web();
+  free(job);
+
+  if (g.hwnd) DestroyWindow(g.hwnd);
+}
+
+static void updater_apply(void) {
+  if (g.update_apply_in_flight) return;
+  if (strcmp(g.update_status, "available") != 0 &&
+      strcmp(g.update_status, "ready") != 0 &&
+      strcmp(g.update_status, "error") != 0) {
+    return;
+  }
+  updater_compute_apply_capability();
+  if (!g.update_can_auto_apply) {
+    snprintf(g.update_status, sizeof(g.update_status), "%s", "error");
+    snprintf(g.update_detail, sizeof(g.update_detail), "%s", "Automatic update artifact is not available yet");
+    push_update_state_to_web();
+    return;
+  }
+  if (g.turn_active) {
+    g.update_deferred_until_turn_end = TRUE;
+    snprintf(g.update_status, sizeof(g.update_status), "%s", "ready");
+    snprintf(g.update_detail, sizeof(g.update_detail), "%s", "Will update once current turn finishes");
+    push_update_state_to_web();
+    return;
+  }
+
+  UpdateApplyJob *job = (UpdateApplyJob *)calloc(1, sizeof(UpdateApplyJob));
+  if (!job) return;
+  g.update_deferred_until_turn_end = FALSE;
+  g.update_apply_in_flight = TRUE;
+  snprintf(g.update_status, sizeof(g.update_status), "%s", "updating");
+  snprintf(g.update_detail, sizeof(g.update_detail), "%s", "Downloading and verifying update...");
+  push_update_state_to_web();
+
+  snprintf(job->url, sizeof(job->url), "%s", g.update_artifact_url);
+  snprintf(job->sha256, sizeof(job->sha256), "%s", g.update_artifact_sha256);
+  wcsncpy(job->target_dir, g.exe_dir, OA_PATH_MAX - 1);
+  job->target_dir[OA_PATH_MAX - 1] = 0;
+  run_background(update_apply_thread, job);
+}
+
+static void updater_on_turn_ended(void) {
+  if (g.update_deferred_until_turn_end && !g.turn_active && !g.update_apply_in_flight) {
+    updater_apply();
+  }
+}
+
 // ---------------------------------------------------------------- Coax validation + page messages
 
 static char *validate_prompt_with_coax(const char *text) {
@@ -2113,6 +2809,12 @@ static void handle_page_message(const char *json) {
     if (signed_in) worker_write_raw("{\"interrupt\":true}\n");
   } else if (strcmp(method, "getCwd") == 0) {
     push_cwd_state_to_web();
+  } else if (strcmp(method, "getUpdateState") == 0) {
+    push_update_state_to_web();
+  } else if (strcmp(method, "checkForUpdate") == 0) {
+    updater_check_async(TRUE);
+  } else if (strcmp(method, "applyUpdate") == 0) {
+    updater_apply();
   } else if (strcmp(method, "pickCwd") == 0) {
     if (signed_in) pick_working_directory();
   } else if (strcmp(method, "setCwd") == 0) {
@@ -2222,6 +2924,7 @@ static HRESULT STDMETHODCALLTYPE nav_done_invoke(ICoreWebView2NavigationComplete
   ICoreWebView2NavigationCompletedEventArgs_get_IsSuccess(args, &ok);
   oa_log("navigation completed success=%d", ok);
   push_cwd_state_to_web();
+  push_update_state_to_web();
   if (g.auth_verified) push_auth_state_to_web();
   else verify_auth_state_async();
   focus_web_input();
@@ -2419,7 +3122,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (g.controller) ICoreWebView2Controller_NotifyParentWindowPositionChanged(g.controller);
       break;
     case WM_ACTIVATE:
-      if (LOWORD(wp) != WA_INACTIVE && g.view) focus_web_input();
+      if (LOWORD(wp) != WA_INACTIVE && g.view) {
+        focus_web_input();
+        updater_check_if_stale();
+      }
       break;
     case WM_GETMINMAXINFO: {
       MINMAXINFO *mm = (MINMAXINFO *)lp;
@@ -2454,6 +3160,11 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         DestroyWindow(hwnd);
       } else if (wp == WM_OA_OAUTH_TIMER) {
         on_oauth_timeout();
+      } else if (wp == WM_OA_UPDATE_INITIAL_TIMER) {
+        KillTimer(hwnd, WM_OA_UPDATE_INITIAL_TIMER);
+        updater_check_async(TRUE);
+      } else if (wp == WM_OA_UPDATE_POLL_TIMER) {
+        updater_check_async(FALSE);
       }
       return 0;
     case WM_CLOSE:
@@ -2517,6 +3228,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show) {
   wchar_t *slash = wcsrchr(self, L'\\');
   if (slash) *slash = 0;
   wcscpy(g.exe_dir, self);
+  load_build_info();
   _snwprintf(g.web_root, OA_PATH_MAX - 1, L"%ls\\resources\\WebUI", g.exe_dir);
   _snwprintf(g.worker_path, OA_PATH_MAX - 1, L"%ls\\resources\\oa-worker.exe", g.exe_dir);
 
@@ -2567,6 +3279,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show) {
 
   if (!start_webview()) {
     DestroyWindow(g.hwnd);
+  } else {
+    updater_start();
   }
   if (g.exit_after_ms > 0) SetTimer(g.hwnd, WM_OA_EXIT_TIMER, (UINT)g.exit_after_ms, NULL);
 

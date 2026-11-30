@@ -32,6 +32,9 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
     private let selectionHaptic = UISelectionFeedbackGenerator()
     private let voice = VoiceDictationController()
     private var voiceRateMultiplier: Double = 1.0
+    private var updateStatePayload: [String: Any]?
+    private var updateCheckInFlight: Bool = false
+    private var lastUpdateCheckAt: Date?
 
     init(
         account: MobileAccountController,
@@ -51,6 +54,10 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
         self.webView = webView
         sessionBridge.onBareEvent = { [weak self] event in
             self?.pushBareEvent(event)
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            await self?.checkForIosUpdate(force: false)
         }
     }
 
@@ -283,6 +290,20 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
                 mediumHaptic.impactOccurred()
             }
             sessionBridge.interruptTurn()
+        case "getUpdateState":
+            if let payload = updateStatePayload {
+                pushBareEvent(payload)
+            } else {
+                Task { @MainActor [weak self] in
+                    await self?.checkForIosUpdate(force: false)
+                }
+            }
+        case "checkForUpdate":
+            Task { @MainActor [weak self] in
+                await self?.checkForIosUpdate(force: true)
+            }
+        case "applyUpdate":
+            applyIosUpdate()
         case "getCwd", "pickCwd", "setCwd", "drag":
             break
         default:
@@ -686,5 +707,140 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
         }
         activeSseTasks[streamId] = task
         return ["status": status]
+    }
+
+    // MARK: - Unified Auto-Updater (#14189)
+
+    private static func iosBuildMetadata() -> (channel: String, version: String, build: Int, commit: String) {
+        let info = Bundle.main.infoDictionary ?? [:]
+        #if DEBUG
+        let defaultChannel = "dev"
+        #else
+        let defaultChannel = "production"
+        #endif
+        let rawChannel = (info["OAChannel"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? defaultChannel
+        let channel = rawChannel == "production" ? "production" : "dev"
+        let version = (info["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+        let build = Int((info["CFBundleVersion"] as? String) ?? "1") ?? 1
+        let commit = ((info["OACommit"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return (channel, version, max(1, build), commit)
+    }
+
+    private static func parseIosSemVer(_ raw: String) -> (Int, Int, Int, String)? {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return nil }
+        if s.hasPrefix("v") || s.hasPrefix("V") { s.removeFirst() }
+        if let plus = s.firstIndex(of: "+") { s = String(s[..<plus]) }
+        let partsDash = s.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        let core = String(partsDash[0])
+        let pre = partsDash.count > 1 ? String(partsDash[1]) : ""
+        let segs = core.split(separator: ".", omittingEmptySubsequences: false)
+        guard segs.count == 2 || segs.count == 3,
+              let maj = Int(segs[0]), maj >= 0,
+              let min = Int(segs[1]), min >= 0 else { return nil }
+        let pat: Int
+        if segs.count == 3 {
+            guard let p = Int(segs[2]), p >= 0 else { return nil }
+            pat = p
+        } else {
+            pat = 0
+        }
+        return (maj, min, pat, pre)
+    }
+
+    private static func isIosUpdateAvailable(
+        channel: String,
+        curVersion: String,
+        curBuild: Int,
+        curCommit: String,
+        remVersion: String,
+        remBuild: Int,
+        remCommit: String
+    ) -> Bool {
+        if channel == "dev" {
+            let cur = curCommit.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let rem = remCommit.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard cur.count >= 7, rem.count >= 7 else { return false }
+            let n = min(cur.count, rem.count)
+            return cur.prefix(n) != rem.prefix(n)
+        }
+        guard let a = parseIosSemVer(curVersion), let b = parseIosSemVer(remVersion) else { return false }
+        if (a.0, a.1, a.2) != (b.0, b.1, b.2) {
+            return (b.0, b.1, b.2) > (a.0, a.1, a.2)
+        }
+        if a.3 != b.3 {
+            if a.3.isEmpty { return false }
+            if b.3.isEmpty { return true }
+            return b.3 > a.3
+        }
+        return curBuild > 0 && remBuild > curBuild
+    }
+
+    private func checkForIosUpdate(force: Bool) async {
+        guard !updateCheckInFlight else { return }
+        if !force, let last = lastUpdateCheckAt, Date().timeIntervalSince(last) < 60 {
+            return
+        }
+        updateCheckInFlight = true
+        lastUpdateCheckAt = Date()
+        defer { updateCheckInFlight = false }
+
+        let meta = Self.iosBuildMetadata()
+        guard let url = URL(string: "https://openagents.com/api/updates/manifest?app=ios&channel=\(meta.channel)&platform=ios&arch=arm64") else {
+            return
+        }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let schema = json["schema"] as? String, !schema.isEmpty,
+              let latest = json["latest"] as? [String: Any] else {
+            return
+        }
+
+        let remVersion = (latest["version"] as? String) ?? meta.version
+        let remBuild = (latest["build"] as? NSNumber)?.intValue ?? 0
+        let remCommit = ((latest["commit"] as? String) ?? "").lowercased()
+        let remShort = ((latest["shortCommit"] as? String) ?? String(remCommit.prefix(10))).lowercased()
+        let summary = (latest["summary"] as? String) ?? ""
+
+        let hasUpdate = Self.isIosUpdateAvailable(
+            channel: meta.channel,
+            curVersion: meta.version,
+            curBuild: meta.build,
+            curCommit: meta.commit,
+            remVersion: remVersion,
+            remBuild: remBuild,
+            remCommit: remCommit
+        )
+        let isProd = meta.channel == "production"
+        let payload: [String: Any] = [
+            "kind": "update",
+            "status": hasUpdate ? "available" : "up_to_date",
+            "channel": meta.channel,
+            "currentVersion": meta.version,
+            "currentBuild": meta.build,
+            "currentCommit": String(meta.commit.prefix(10)),
+            "latestVersion": remVersion,
+            "latestBuild": remBuild,
+            "latestCommit": remShort,
+            "summary": summary,
+            "canAutoApply": hasUpdate && isProd,
+            "autoApplyMode": (hasUpdate && isProd) ? "external_store" : "none",
+            "detail": ""
+        ]
+        updateStatePayload = payload
+        pushBareEvent(payload)
+    }
+
+    private func applyIosUpdate() {
+        let testFlightURL = URL(string: "itms-beta://")!
+        let fallbackURL = URL(string: "https://testflight.apple.com")!
+        if UIApplication.shared.canOpenURL(testFlightURL) {
+            UIApplication.shared.open(testFlightURL, options: [:], completionHandler: nil)
+        } else {
+            UIApplication.shared.open(fallbackURL, options: [:], completionHandler: nil)
+        }
     }
 }

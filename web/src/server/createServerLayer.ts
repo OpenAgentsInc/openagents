@@ -102,6 +102,7 @@ import { SecretRoutes } from "./routes/secretRoutes.ts"
 import { SourceControlRoutes } from "./routes/sourceControlRoutes.ts"
 import { TerminalRoutes } from "./routes/terminalRoutes.ts"
 import { ThreadHygieneRoutes } from "./routes/threadHygieneRoutes.ts"
+import { UpdateRoutes } from "./routes/updateRoutes.ts"
 import { WebReaderRoutes } from "./routes/webReaderRoutes.ts"
 import { WorkbenchRoutes } from "./routes/workbenchRoutes.ts"
 import { WorkflowRoutes } from "./routes/workflowRoutes.ts"
@@ -436,6 +437,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     CapabilityRoutes,
     WebReaderRoutes,
     InferenceRoutes,
+    UpdateRoutes,
     McpHttpRoutes,
     McpGatewayRoutes,
     layerHttp(App, {

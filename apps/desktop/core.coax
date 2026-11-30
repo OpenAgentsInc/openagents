@@ -1,9 +1,10 @@
 // Bare v1 Desktop coding-agent Coax core (`apps/desktop/core.coax`).
-// Pure, I/O-free, zero heap allocation; exported over C ABI to the thin macOS host.
+// Pure, I/O-free, zero heap allocation; exported over C ABI to macOS, Linux, and Windows hosts.
 //
 // Checks: coax/bin/coax test apps/desktop/core.coax
 // Mutate: coax/bin/coax mutate apps/desktop/core.coax --root-only
 #authority;
+#load "../../coax/lib/agent/desktop/app-update.coax";
 
 oa_bare_is_ws :: (b: u8) -> bool #effects() {
   return b == 32 || b == 9 || b == 10 || b == 13;

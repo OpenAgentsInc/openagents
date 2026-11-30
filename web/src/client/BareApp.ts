@@ -9,6 +9,12 @@ import {
   MAX_IMAGE_ATTACHMENTS,
   sanitizeImageAttachments
 } from "../shared/wire.ts"
+import {
+  type AppUpdateApplyMode,
+  type AppUpdateChannel,
+  AppUpdateState,
+  type AppUpdateStatus
+} from "../shared/app-update.ts"
 import { ActivityGroup } from "../ui/ai/ActivityGroup.ts"
 import {
   attachmentPreviewUrl,
@@ -290,8 +296,10 @@ export const dispatchBareNewChat = (): void => {
 }
 type BareAuthEvent = Extract<BareWorkerEvent, { readonly kind: "auth" }>
 type BareCwdEvent = Extract<BareWorkerEvent, { readonly kind: "cwd" }>
+type BareUpdateEvent = Extract<BareWorkerEvent, { readonly kind: "update" }>
 let lastAuthEvent: { readonly event: BareAuthEvent; readonly at: number } | null = null
 let lastCwdEvent: { readonly event: BareCwdEvent; readonly at: number } | null = null
+let lastUpdateEvent: { readonly event: BareUpdateEvent; readonly at: number } | null = null
 let nextRequestSeq = 0
 
 export const postNativeMessage = (payload: unknown): boolean => {
@@ -349,6 +357,10 @@ export const BareWorkerEvent = Schema.Union([
     kind: Schema.Literal("cwd"),
     cwd: Schema.String,
     recentCwds: Schema.Array(Schema.String)
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("update"),
+    state: AppUpdateState
   })
 ])
 export type BareWorkerEvent = typeof BareWorkerEvent.Type
@@ -404,6 +416,45 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
         recentCwds
       }
     }
+    case "update": {
+      const rawStatus = asString(obj["status"], "idle")
+      const status: AppUpdateStatus =
+        rawStatus === "checking" ||
+        rawStatus === "up_to_date" ||
+        rawStatus === "available" ||
+        rawStatus === "updating" ||
+        rawStatus === "ready" ||
+        rawStatus === "error"
+          ? rawStatus
+          : "idle"
+      const rawChannel = asString(obj["channel"], "dev")
+      const channel: AppUpdateChannel = rawChannel === "production" ? "production" : "dev"
+      const rawMode = asString(obj["autoApplyMode"], "none")
+      const autoApplyMode: AppUpdateApplyMode =
+        rawMode === "rebuild" ||
+        rawMode === "download" ||
+        rawMode === "reload" ||
+        rawMode === "external_store"
+          ? rawMode
+          : "none"
+      return {
+        kind: "update",
+        state: {
+          status,
+          channel,
+          currentVersion: asString(obj["currentVersion"]),
+          currentBuild: asNumber(obj["currentBuild"], 0),
+          currentCommit: asString(obj["currentCommit"]),
+          latestVersion: asString(obj["latestVersion"]),
+          latestBuild: asNumber(obj["latestBuild"], 0),
+          latestCommit: asString(obj["latestCommit"]),
+          summary: asString(obj["summary"]),
+          canAutoApply: asBool(obj["canAutoApply"]),
+          autoApplyMode,
+          detail: asString(obj["detail"])
+        }
+      }
+    }
     default:
       return null
   }
@@ -445,6 +496,7 @@ const readInitialCwdState = (): { readonly cwd: string; readonly recentCwds: Rea
 export const resetBareNativeBridgeForTests = (): void => {
   lastAuthEvent = null
   lastCwdEvent = null
+  lastUpdateEvent = null
   pendingAcks.clear()
   pendingRpcs.clear()
   clearBareStreamDeltaBuffer()
@@ -469,6 +521,9 @@ export const dispatchBareWorkerEvent = (raw: unknown, at = Date.now()): void => 
   }
   if (ev.kind === "cwd") {
     lastCwdEvent = { event: ev, at }
+  }
+  if (ev.kind === "update") {
+    lastUpdateEvent = { event: ev, at }
   }
   for (const listener of eventListeners) {
     listener(ev, at)
@@ -560,6 +615,11 @@ export const startNativeWindowDrag = (): void => {
 export const requestNativeCwd = (): void => {
   ensureNativeDispatchers()
   postNativeMessage({ method: "getCwd" })
+}
+
+export const requestNativeUpdateState = (): void => {
+  ensureNativeDispatchers()
+  postNativeMessage({ method: "getUpdateState" })
 }
 
 export const requestNativeAuth = (): void => {
@@ -672,7 +732,9 @@ export const BareMsg = UiSchema.TaggedEnum({
   IdleFlushElapsed: { gen: Schema.Number, at: Schema.Number },
   FadeSettled: { messageId: Schema.String },
   RequestedPickCwd: {},
-  SelectedCwd: { path: Schema.String }
+  SelectedCwd: { path: Schema.String },
+  RequestedCheckForUpdate: {},
+  RequestedApplyUpdate: {}
 })
 export type BareMsg = typeof BareMsg.Type
 
@@ -1019,6 +1081,30 @@ export class SetBareCwd extends Command.Service<SetBareCwd>()("openagents/SetBar
   )
 }
 
+export class CheckBareUpdate extends Command.Service<CheckBareUpdate>()(
+  "openagents/CheckBareUpdate",
+  {}
+) {
+  static readonly layer = this.toLayer(() =>
+    Effect.sync(() => {
+      ensureNativeDispatchers()
+      postNativeMessage({ method: "checkForUpdate" })
+    })
+  )
+}
+
+export class ApplyBareUpdate extends Command.Service<ApplyBareUpdate>()(
+  "openagents/ApplyBareUpdate",
+  {}
+) {
+  static readonly layer = this.toLayer(() =>
+    Effect.sync(() => {
+      ensureNativeDispatchers()
+      postNativeMessage({ method: "applyUpdate" })
+    })
+  )
+}
+
 export class ScheduleBareStreamFlush extends Command.Service<ScheduleBareStreamFlush>()(
   "openagents/ScheduleBareStreamFlush",
   {
@@ -1091,8 +1177,15 @@ const bareWorkerEventsSubscription = Subscription.make(
             BareMsg.WorkerEvent({ event: lastCwdEvent.event, at: lastCwdEvent.at })
           )
         }
+        if (lastUpdateEvent !== null) {
+          Queue.offerUnsafe(
+            queue,
+            BareMsg.WorkerEvent({ event: lastUpdateEvent.event, at: lastUpdateEvent.at })
+          )
+        }
         requestNativeAuth()
         requestNativeCwd()
+        requestNativeUpdateState()
         return { listener, onToggleSidebar, onNewChat, onLiveConversations, onLiveSnapshot }
       }),
       ({ listener, onToggleSidebar, onNewChat, onLiveConversations, onLiveSnapshot }) =>
@@ -1310,6 +1403,7 @@ export const BareModel = Schema.Struct({
   streaming: Schema.Boolean,
   cwd: Schema.String,
   recentCwds: Schema.Array(Schema.String),
+  updateState: Schema.NullOr(AppUpdateState),
   nextSeq: Schema.Number,
   lastDeliveryAt: Schema.Number,
   flushGen: Schema.Number,
@@ -1630,6 +1724,16 @@ const applyWorkerEvent = (
             : nextCwd.length > 0
               ? [nextCwd]
               : model.recentCwds
+      },
+      commands: []
+    }
+  }
+
+  if (event.kind === "update") {
+    return {
+      model: {
+        ...model,
+        updateState: event.state
       },
       commands: []
     }
@@ -2264,6 +2368,7 @@ export const BareApp = Html.component({
       streaming: false,
       cwd: initialCwd.cwd,
       recentCwds: [...initialCwd.recentCwds],
+      updateState: null,
       nextSeq: 0,
       lastDeliveryAt: -1,
       flushGen: 0,
@@ -2977,7 +3082,11 @@ export const BareApp = Html.component({
       return $.evolve({ cwd: next, recentCwds: updatedRecent }).run(
         SetBareCwd.make({ path: next })
       )
-    }
+    },
+
+    RequestedCheckForUpdate: ($) => $.run(CheckBareUpdate.make()),
+
+    RequestedApplyUpdate: ($) => $.run(ApplyBareUpdate.make())
   },
   view: (h, model) => {
     if (model.authState === "checking") {
@@ -3091,7 +3200,98 @@ export const BareApp = Html.component({
                           })
                   ),
                   h.div.attrs({ "data-slot": "sidebar-fade-bottom", "aria-hidden": "true" })
-                )
+                ),
+                (() => {
+                  const upd = model.updateState
+                  if (
+                    upd === null ||
+                    upd.status === "idle" ||
+                    upd.status === "checking" ||
+                    upd.status === "up_to_date"
+                  ) {
+                    return null
+                  }
+                  const targetLabel =
+                    upd.channel === "dev" && upd.latestCommit.length > 0
+                      ? upd.latestCommit.slice(0, 7)
+                      : upd.latestVersion
+                  const heading =
+                    upd.status === "updating"
+                      ? upd.detail || "Updating…"
+                      : upd.status === "ready"
+                        ? upd.detail || "Update ready"
+                        : upd.status === "error"
+                          ? "Update failed"
+                          : targetLabel.length > 0
+                            ? `Update available (${targetLabel})`
+                            : "Update available"
+                  const subtext =
+                    upd.status === "error"
+                      ? upd.detail
+                      : upd.status === "available"
+                        ? upd.summary
+                        : ""
+                  const actionLabel =
+                    upd.status === "error"
+                      ? "Retry"
+                      : upd.autoApplyMode === "external_store"
+                        ? "Open TestFlight"
+                        : upd.autoApplyMode === "reload"
+                          ? "Reload"
+                          : "Update & Restart"
+                  return h.div
+                    .attrs({
+                      "data-slot": "sidebar-footer",
+                      "data-testid": "bare-update-banner",
+                      "data-update-status": upd.status
+                    })
+                    .children(
+                      h.div
+                        .class(
+                          "flex flex-col gap-1.5 rounded-lg border border-subtle bg-surface-elevated px-2.5 py-2 text-xs"
+                        )
+                        .children(
+                          h.div.class("flex items-center gap-1.5 text-primary font-medium").children(
+                            upd.status === "updating"
+                              ? LoadingIndicator(h, { size: 12, label: "Updating" })
+                              : Icon(h, {
+                                  name: upd.status === "error" ? "alert-circle" : "download",
+                                  size: 13
+                                }),
+                            h.span.class("truncate").children(heading)
+                          ),
+                          subtext.length > 0
+                            ? h.div
+                                .class("truncate text-tertiary")
+                                .attrs({ title: subtext })
+                                .children(subtext)
+                            : null,
+                          upd.status === "available" && upd.canAutoApply
+                            ? Button(h, {
+                                size: "xs",
+                                variant: "soft",
+                                color: "primary",
+                                block: true,
+                                attrs: { "data-testid": "bare-update-apply" },
+                                onClick: BareMsg.RequestedApplyUpdate() as BareMsg,
+                                children: actionLabel
+                              })
+                            : upd.status === "error"
+                              ? Button(h, {
+                                  size: "xs",
+                                  variant: "soft",
+                                  color: "primary",
+                                  block: true,
+                                  attrs: { "data-testid": "bare-update-retry" },
+                                  onClick: (upd.canAutoApply
+                                    ? BareMsg.RequestedApplyUpdate()
+                                    : BareMsg.RequestedCheckForUpdate()) as BareMsg,
+                                  children: actionLabel
+                                })
+                              : null
+                        )
+                    )
+                })()
               )
           : null,
         h.div.class("oa-bare-main").children(

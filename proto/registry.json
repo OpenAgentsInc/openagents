@@ -7960,6 +7960,69 @@
         "coax/web/api/tests/referral_e2e_test.sh"
       ],
       "note": "Admin referral campaign, grant hold/void/clawback, cap, flag, and config responses (/api/v1/referral/admin/*)."
+    },
+    {
+      "id": "openagents.update.v2",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "proto/coder/app-update-v2.json",
+      "codec": "coax/lib/agent/desktop/app-update.coax",
+      "check": "coax/bin/coax test coax/lib/agent/desktop/app-update.coax --library",
+      "step": "new",
+      "files": [
+        "apps/desktop/core.coax",
+        "apps/desktop/macos/main.swift",
+        "apps/desktop/linux/main.c",
+        "apps/desktop/windows/main.c",
+        "apps/openagents-ios/Sources/MobileBridgeHost.swift",
+        "web/src/server/routes/updateRoutes.ts",
+        "web/src/shared/app-update.ts",
+        "web/src/client/services/WebUpdateWatcher.ts"
+      ],
+      "tests": [
+        "coax/lib/agent/desktop/app-update.coax",
+        "web/src/tests/UpdateRoute.test.ts"
+      ],
+      "note": "Unified cross-platform auto-updater manifest response served by GET /api/updates/manifest (#14189): dev tracks origin/main commits, production tracks SemVer + build bumps."
+    },
+    {
+      "id": "openagents.build-info.v1",
+      "kind": "local",
+      "owner": "coder",
+      "schema": "proto/coder/app-update-v2.json",
+      "codec": "coax/lib/agent/desktop/app-update.coax",
+      "check": "coax/bin/coax test coax/lib/agent/desktop/app-update.coax --library",
+      "step": "new",
+      "files": [
+        "apps/desktop/macos/build.sh",
+        "apps/desktop/linux/build.sh",
+        "apps/desktop/windows/build.sh",
+        "apps/desktop/macos/main.swift",
+        "apps/desktop/linux/main.c",
+        "apps/desktop/windows/main.c"
+      ],
+      "tests": [
+        "coax/lib/agent/desktop/app-update.coax"
+      ],
+      "note": "Per-bundle build identity stamped into resources/build-info.json at build time for macOS, Linux, and Windows desktop hosts (#14189)."
+    },
+    {
+      "id": "openagents.dev-release.v1",
+      "kind": "local",
+      "owner": "coder",
+      "schema": "proto/coder/app-update-v2.json",
+      "codec": "coax/lib/agent/desktop/app-update.coax",
+      "check": "coax/bin/coax test coax/lib/agent/desktop/app-update.coax --library",
+      "step": "new",
+      "files": [
+        "apps/desktop/publish-dev-release.sh",
+        "web/src/server/routes/updateRoutes.ts"
+      ],
+      "tests": [
+        "coax/lib/agent/desktop/app-update.coax",
+        "web/src/tests/UpdateRoute.test.ts"
+      ],
+      "note": "Dev-channel rolling prerelease asset index (dev-manifest.json on GitHub dev-latest release) carrying SHA-256 checksums for prebuilt dev artifacts (#14189)."
     }
   ]
 }

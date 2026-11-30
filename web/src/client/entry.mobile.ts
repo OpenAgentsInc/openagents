@@ -1,9 +1,11 @@
 import { BrowserHost } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
 import {
+  ApplyBareUpdate,
   BareApp,
   type BareMessage,
   BareMsg,
+  CheckBareUpdate,
   enableBareLiveConvexSync,
   ensureNativeDispatchers,
   HydrateBareConvex,
@@ -248,6 +250,8 @@ const BareMobileServices = Layer.mergeAll(
   PickBareCwd.layer,
   ProcessBareImages.layer,
   SetBareCwd.layer,
+  CheckBareUpdate.layer,
+  ApplyBareUpdate.layer,
   ScheduleBareStreamFlush.layer,
   ScheduleBareFadeSettle.layer
 )

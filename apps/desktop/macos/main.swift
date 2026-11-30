@@ -604,6 +604,10 @@ private final class NeonWorkerSession {
         queue.sync { cwd }
     }
 
+    func isTurnActive() -> Bool {
+        queue.sync { turnActive }
+    }
+
     func setAuthenticatedToken(_ token: String?) {
         queue.async { [weak self] in
             guard let self else { return }
@@ -930,6 +934,595 @@ private final class NeonWorkerSession {
     }
 }
 
+private struct BareBuildInfo {
+    let channel: String
+    let version: String
+    let build: Int64
+    let commit: String
+    let shortCommit: String
+    let arch: String
+    let repoPath: String
+
+    static func load() -> BareBuildInfo {
+        #if arch(arm64)
+        let defaultArch = "arm64"
+        #else
+        let defaultArch = "x64"
+        #endif
+
+        if let resURL = Bundle.main.resourceURL {
+            let infoURL = resURL.appendingPathComponent("build-info.json")
+            if let data = try? Data(contentsOf: infoURL),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                let rawChannel = (obj["channel"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "dev"
+                let channel = rawChannel == "production" ? "production" : "dev"
+                let version = (obj["version"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "1.0.0"
+                let build = (obj["build"] as? NSNumber)?.int64Value ?? 1
+                let commit = (obj["commit"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+                let shortCommit = (obj["shortCommit"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    ?? String(commit.prefix(10))
+                let arch = (obj["arch"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? defaultArch
+                let repoPath = (obj["repoPath"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return BareBuildInfo(
+                    channel: channel,
+                    version: version.isEmpty ? "1.0.0" : version,
+                    build: max(1, build),
+                    commit: commit,
+                    shortCommit: shortCommit,
+                    arch: arch.isEmpty ? defaultArch : arch,
+                    repoPath: repoPath
+                )
+            }
+        }
+
+        let plist = Bundle.main.infoDictionary ?? [:]
+        let rawChannel = (plist["OAChannel"] as? String)?.lowercased() ?? "dev"
+        let channel = rawChannel == "production" ? "production" : "dev"
+        let version = (plist["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+        let build = (plist["OABuild"] as? NSNumber)?.int64Value
+            ?? Int64((plist["CFBundleVersion"] as? String) ?? "1")
+            ?? 1
+        let commit = ((plist["OACommit"] as? String) ?? "").lowercased()
+        let repoPath = (plist["OARepoRoot"] as? String) ?? ""
+        return BareBuildInfo(
+            channel: channel,
+            version: version,
+            build: max(1, build),
+            commit: commit,
+            shortCommit: String(commit.prefix(10)),
+            arch: defaultArch,
+            repoPath: repoPath
+        )
+    }
+}
+
+private enum BareUpdaterError: LocalizedError {
+    case failed(String)
+    var errorDescription: String? {
+        switch self {
+        case .failed(let message): return message
+        }
+    }
+}
+
+private final class BareUpdater {
+    let buildInfo: BareBuildInfo
+    private let apiOrigin: String
+    private let onStateChange: ([String: Any]) -> Void
+    private let onAutoApply: () -> Void
+
+    private var status: String = "idle"
+    private var latestVersion: String = ""
+    private var latestBuild: Int64 = 0
+    private var latestCommit: String = ""
+    private var summary: String = ""
+    private var artifactUrl: String = ""
+    private var artifactSha256: String = ""
+    private var artifactFormat: String = "none"
+    private var canAutoApply: Bool = false
+    private var autoApplyMode: String = "none"
+    private var detail: String = ""
+    private var pollIntervalSec: TimeInterval
+    private var checkInFlight = false
+    private var applyInFlight = false
+    private var deferredUntilTurnEnd = false
+    private var lastCheckAt: Date?
+    private var timer: Timer?
+
+    init(
+        apiOrigin: String,
+        onStateChange: @escaping ([String: Any]) -> Void,
+        onAutoApply: @escaping () -> Void
+    ) {
+        self.buildInfo = BareBuildInfo.load()
+        if let override = ProcessInfo.processInfo.environment["OA_UPDATE_ORIGIN"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !override.isEmpty,
+           (override.hasPrefix("https://") || override.hasPrefix("http://127.0.0.1:") || override.hasPrefix("http://localhost:")) {
+            self.apiOrigin = override.hasSuffix("/") ? String(override.dropLast()) : override
+        } else {
+            self.apiOrigin = apiOrigin
+        }
+        self.onStateChange = onStateChange
+        self.onAutoApply = onAutoApply
+        self.pollIntervalSec = self.buildInfo.channel == "production" ? 300 : 60
+        self.latestVersion = self.buildInfo.version
+        self.latestBuild = self.buildInfo.build
+        self.latestCommit = self.buildInfo.shortCommit
+    }
+
+    func start() {
+        pushCurrentState()
+        let initialDelaySec: TimeInterval = {
+            if let raw = ProcessInfo.processInfo.environment["OA_UPDATE_INITIAL_DELAY_MS"],
+               let ms = Double(raw), ms >= 0 {
+                return ms / 1000.0
+            }
+            return 2.0
+        }()
+        DispatchQueue.main.asyncAfter(deadline: .now() + initialDelaySec) { [weak self] in
+            self?.checkNow(force: true)
+        }
+        scheduleTimer()
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    func checkIfStale() {
+        guard !applyInFlight else { return }
+        if let last = lastCheckAt, Date().timeIntervalSince(last) < 30 {
+            return
+        }
+        checkNow(force: false)
+    }
+
+    func pushCurrentState() {
+        onStateChange(makePayload())
+    }
+
+    func makePayload() -> [String: Any] {
+        [
+            "kind": "update",
+            "status": status,
+            "channel": buildInfo.channel,
+            "currentVersion": buildInfo.version,
+            "currentBuild": buildInfo.build,
+            "currentCommit": buildInfo.shortCommit,
+            "latestVersion": latestVersion,
+            "latestBuild": latestBuild,
+            "latestCommit": latestCommit,
+            "summary": summary,
+            "canAutoApply": canAutoApply,
+            "autoApplyMode": autoApplyMode,
+            "detail": detail
+        ]
+    }
+
+    func checkNow(force: Bool) {
+        guard !checkInFlight, !applyInFlight else { return }
+        if !force, let last = lastCheckAt, Date().timeIntervalSince(last) < 15 {
+            return
+        }
+        checkInFlight = true
+        lastCheckAt = Date()
+        if status == "idle" {
+            status = "checking"
+            pushCurrentState()
+        }
+
+        let origin = self.apiOrigin
+        let info = self.buildInfo
+        Task { @MainActor [weak self] in
+            let urlStr = "\(origin)/api/updates/manifest?app=desktop-bare&channel=\(info.channel)&platform=macos&arch=\(info.arch)"
+            guard let url = URL(string: urlStr) else {
+                guard let self else { return }
+                self.checkInFlight = false
+                self.status = "error"
+                self.detail = "Invalid update manifest URL"
+                self.pushCurrentState()
+                return
+            }
+
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+            req.httpMethod = "GET"
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("OpenAgents-Desktop/\(info.version) (macos;\(info.arch);\(info.channel))", forHTTPHeaderField: "User-Agent")
+
+            do {
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                      let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let schema = json["schema"] as? String,
+                      Self.isUpdateManifestSchemaWithCoax(schema),
+                      let latest = json["latest"] as? [String: Any] else {
+                    guard let self else { return }
+                    self.checkInFlight = false
+                    if self.status == "checking" {
+                        self.status = "idle"
+                        self.pushCurrentState()
+                    }
+                    return
+                }
+
+                let rVersion = (latest["version"] as? String) ?? info.version
+                let rBuild = (latest["build"] as? NSNumber)?.int64Value ?? 0
+                let rCommit = ((latest["commit"] as? String) ?? "").lowercased()
+                let rShort = ((latest["shortCommit"] as? String) ?? String(rCommit.prefix(10))).lowercased()
+                let rSummary = (latest["summary"] as? String) ?? ""
+                let poll = (json["pollIntervalSec"] as? NSNumber)?.doubleValue ?? (info.channel == "production" ? 300 : 60)
+
+                let art = json["artifact"] as? [String: Any]
+                let aUrl = (art?["url"] as? String) ?? ""
+                let aSha = ((art?["sha256"] as? String) ?? "").lowercased()
+                let aFmt = (art?["format"] as? String) ?? "none"
+
+                let decision = Self.checkUpdateWithCoax(
+                    channel: info.channel,
+                    currentVersion: info.version,
+                    currentBuild: info.build,
+                    currentCommit: info.commit,
+                    remoteVersion: rVersion,
+                    remoteBuild: rBuild,
+                    remoteCommit: rCommit
+                )
+
+                guard let self else { return }
+                self.checkInFlight = false
+                let clampedPoll = min(3600, max(15, poll))
+                if abs(clampedPoll - self.pollIntervalSec) > 1 {
+                    self.pollIntervalSec = clampedPoll
+                    self.scheduleTimer()
+                }
+                self.latestVersion = rVersion
+                self.latestBuild = rBuild
+                self.latestCommit = rShort
+                self.summary = rSummary
+                self.artifactUrl = aUrl
+                self.artifactSha256 = aSha
+                self.artifactFormat = aFmt
+
+                if decision == 1 {
+                    let (canApply, mode) = self.computeApplyCapability(url: aUrl, sha256: aSha, format: aFmt)
+                    self.canAutoApply = canApply
+                    self.autoApplyMode = mode
+                    if !self.applyInFlight {
+                        self.status = self.deferredUntilTurnEnd ? "ready" : "available"
+                        if !self.deferredUntilTurnEnd {
+                            self.detail = ""
+                        }
+                    }
+                    self.pushCurrentState()
+                    if ProcessInfo.processInfo.environment["OA_AUTO_APPLY_UPDATE"] == "1",
+                       self.canAutoApply, !self.applyInFlight, !self.deferredUntilTurnEnd {
+                        self.onAutoApply()
+                    }
+                } else if decision == 0 {
+                    self.canAutoApply = false
+                    self.autoApplyMode = "none"
+                    self.deferredUntilTurnEnd = false
+                    self.status = "up_to_date"
+                    self.detail = ""
+                    self.pushCurrentState()
+                } else {
+                    self.canAutoApply = false
+                    self.autoApplyMode = "none"
+                    self.status = "error"
+                    self.detail = "Manifest validation failed"
+                    self.pushCurrentState()
+                }
+            } catch {
+                guard let self else { return }
+                self.checkInFlight = false
+                if self.status == "checking" {
+                    self.status = "idle"
+                    self.pushCurrentState()
+                }
+            }
+        }
+    }
+
+    func applyUpdate(isTurnActive: Bool, onReadyToTerminate: @escaping () -> Void) {
+        guard !applyInFlight else { return }
+        guard status == "available" || status == "ready" || status == "error" else { return }
+        let (canApply, mode) = computeApplyCapability(url: artifactUrl, sha256: artifactSha256, format: artifactFormat)
+        self.canAutoApply = canApply
+        self.autoApplyMode = mode
+        guard canApply else {
+            status = "error"
+            detail = "Automatic update is not available for this installation"
+            pushCurrentState()
+            return
+        }
+        if isTurnActive {
+            deferredUntilTurnEnd = true
+            status = "ready"
+            detail = "Will update once current turn finishes"
+            pushCurrentState()
+            return
+        }
+
+        deferredUntilTurnEnd = false
+        applyInFlight = true
+        status = "updating"
+        detail = mode == "rebuild" ? "Building latest main..." : "Downloading update..."
+        pushCurrentState()
+
+        let info = self.buildInfo
+        let appBundleURL = Bundle.main.bundleURL
+        let urlStr = self.artifactUrl
+        let expectedSha = self.artifactSha256
+        let format = self.artifactFormat
+
+        Task.detached(priority: .userInitiated) {
+            do {
+                if mode == "rebuild" {
+                    try Self.runLocalDevRebuild(info: info, appBundleURL: appBundleURL)
+                } else {
+                    try await Self.runArtifactDownloadAndSwap(
+                        urlString: urlStr,
+                        expectedSha256: expectedSha,
+                        format: format,
+                        appBundleURL: appBundleURL
+                    )
+                }
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.status = "ready"
+                    self.detail = "Restarting OpenAgents..."
+                    self.pushCurrentState()
+                    Self.spawnDetachedRelauncher(appPath: appBundleURL.path)
+                    onReadyToTerminate()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.applyInFlight = false
+                    self.status = "error"
+                    self.detail = error.localizedDescription
+                    self.pushCurrentState()
+                }
+            }
+        }
+    }
+
+    func handleTurnEnded(isTurnActive: Bool, onReadyToTerminate: @escaping () -> Void) {
+        if deferredUntilTurnEnd && !isTurnActive && !applyInFlight {
+            applyUpdate(isTurnActive: false, onReadyToTerminate: onReadyToTerminate)
+        }
+    }
+
+    private func scheduleTimer() {
+        timer?.invalidate()
+        let interval = pollIntervalSec
+        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.checkNow(force: false)
+            }
+        }
+    }
+
+    private func computeApplyCapability(url: String, sha256: String, format: String) -> (Bool, String) {
+        if buildInfo.channel == "dev" && Self.isValidGitRepo(buildInfo.repoPath) {
+            return (true, "rebuild")
+        }
+        if url.hasPrefix("https://") && Self.isSha256Hex(sha256) && (format == "zip" || format == "tar.gz") {
+            return (true, "download")
+        }
+        return (false, "none")
+    }
+
+    private static func isValidGitRepo(_ path: String) -> Bool {
+        guard !path.isEmpty else { return false }
+        let gitPath = (path as NSString).appendingPathComponent(".git")
+        return FileManager.default.fileExists(atPath: gitPath)
+    }
+
+    private static func isSha256Hex(_ s: String) -> Bool {
+        guard s.count == 64 else { return false }
+        for scalar in s.unicodeScalars {
+            let v = scalar.value
+            let ok = (v >= 48 && v <= 57) || (v >= 97 && v <= 102)
+            if !ok { return false }
+        }
+        return true
+    }
+
+    private static func runLocalDevRebuild(info: BareBuildInfo, appBundleURL: URL) throws {
+        let repoPath = info.repoPath
+        let appParent = appBundleURL.deletingLastPathComponent().path
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let extraPaths = [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "\(home)/.nix-profile/bin",
+            "\(home)/.local/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin"
+        ]
+        var env = ProcessInfo.processInfo.environment
+        var merged = (env["PATH"] ?? "").split(separator: ":").map(String.init)
+        for p in extraPaths where !merged.contains(p) {
+            merged.append(p)
+        }
+        env["PATH"] = merged.joined(separator: ":")
+        env["OA_UPDATE_REPO"] = repoPath
+        env["OA_UPDATE_APP_PARENT"] = appParent
+        env["OA_UPDATE_CUR_COMMIT"] = info.commit
+
+        let script = """
+        set -euo pipefail
+        git -C "$OA_UPDATE_REPO" fetch origin main
+        wt="$(mktemp -d /tmp/oa-updater-XXXXXX)"
+        cleanup() {
+          git -C "$OA_UPDATE_REPO" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"
+        }
+        trap cleanup EXIT
+        git -C "$OA_UPDATE_REPO" worktree add --detach "$wt" origin/main >/dev/null
+        if [ -d "$OA_UPDATE_REPO/web/node_modules" ] && cmp -s "$OA_UPDATE_REPO/web/pnpm-lock.yaml" "$wt/web/pnpm-lock.yaml"; then
+          ln -s "$OA_UPDATE_REPO/web/node_modules" "$wt/web/node_modules"
+        else
+          pnpm --dir "$wt/web" install --frozen-lockfile
+        fi
+        if [ -x "$OA_UPDATE_REPO/coax/bin/coax" ] && git -C "$OA_UPDATE_REPO" diff --quiet "$OA_UPDATE_CUR_COMMIT" origin/main -- coax 2>/dev/null; then
+          export COAX="$OA_UPDATE_REPO/coax/bin/coax"
+        fi
+        OA_DESKTOP_BUILD="$OA_UPDATE_APP_PARENT" OA_BUILD_CHANNEL=dev "$wt/apps/desktop/macos/build.sh"
+        """
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/bash")
+        proc.arguments = ["-c", script]
+        proc.environment = env
+        let errPipe = Pipe()
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = errPipe
+        try proc.run()
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        if proc.terminationStatus != 0 {
+            let msg = String(data: errData, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let tail = msg.split(separator: "\n").suffix(2).joined(separator: " ")
+            throw BareUpdaterError.failed(tail.isEmpty ? "Rebuild failed (exit \(proc.terminationStatus))" : tail)
+        }
+    }
+
+    private static func runArtifactDownloadAndSwap(
+        urlString: String,
+        expectedSha256: String,
+        format: String,
+        appBundleURL: URL
+    ) async throws {
+        guard let url = URL(string: urlString), url.scheme == "https" else {
+            throw BareUpdaterError.failed("Refusing non-HTTPS update URL")
+        }
+        let (tmpFile, resp) = try await URLSession.shared.download(from: url)
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw BareUpdaterError.failed("Download failed")
+        }
+        let archiveData = try Data(contentsOf: tmpFile)
+        let digest = SHA256.hash(data: archiveData).map { String(format: "%02x", $0) }.joined()
+        guard digest == expectedSha256 else {
+            try? FileManager.default.removeItem(at: tmpFile)
+            throw BareUpdaterError.failed("Update checksum verification failed")
+        }
+
+        let fm = FileManager.default
+        let stageDir = fm.temporaryDirectory.appendingPathComponent("oa-update-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: stageDir, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: tmpFile)
+            try? fm.removeItem(at: stageDir)
+        }
+
+        let extractProc = Process()
+        if format == "tar.gz" {
+            extractProc.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+            extractProc.arguments = ["-xzf", tmpFile.path, "-C", stageDir.path]
+        } else {
+            extractProc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+            extractProc.arguments = ["-xk", tmpFile.path, stageDir.path]
+        }
+        try extractProc.run()
+        extractProc.waitUntilExit()
+        guard extractProc.terminationStatus == 0 else {
+            throw BareUpdaterError.failed("Failed to extract update archive")
+        }
+
+        let directApp = stageDir.appendingPathComponent("OpenAgents.app")
+        let candidateApp: URL? = {
+            if fm.fileExists(atPath: directApp.path) { return directApp }
+            if let items = try? fm.contentsOfDirectory(at: stageDir, includingPropertiesForKeys: nil) {
+                return items.first { $0.pathExtension == "app" }
+            }
+            return nil
+        }()
+        guard let newApp = candidateApp else {
+            throw BareUpdaterError.failed("Update archive missing OpenAgents.app")
+        }
+
+        let xattrProc = Process()
+        xattrProc.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
+        xattrProc.arguments = ["-dr", "com.apple.quarantine", newApp.path]
+        try? xattrProc.run()
+        xattrProc.waitUntilExit()
+
+        let parent = appBundleURL.deletingLastPathComponent()
+        let backupURL = parent.appendingPathComponent("OpenAgents.app.old")
+        try? fm.removeItem(at: backupURL)
+        if fm.fileExists(atPath: appBundleURL.path) {
+            try fm.moveItem(at: appBundleURL, to: backupURL)
+        }
+        do {
+            try fm.moveItem(at: newApp, to: appBundleURL)
+            try? fm.removeItem(at: backupURL)
+        } catch {
+            if fm.fileExists(atPath: backupURL.path) {
+                try? fm.moveItem(at: backupURL, to: appBundleURL)
+            }
+            throw error
+        }
+    }
+
+    private static func spawnDetachedRelauncher(appPath: String) {
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/bash")
+        proc.arguments = [
+            "-c",
+            "nohup /bin/bash -c 'pid=\"$1\"; app=\"$2\"; for _ in $(seq 1 50); do kill -0 \"$pid\" 2>/dev/null || break; sleep 0.1; done; open -n \"$app\"' _ \"$1\" \"$2\" >/dev/null 2>&1 </dev/null &",
+            "_",
+            "\(pid)",
+            appPath
+        ]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        try? proc.run()
+    }
+
+    private static func withCoaxString<R>(_ s: String, _ body: (coax_string) -> R) -> R {
+        let bytes = Array(s.utf8)
+        return bytes.withUnsafeBufferPointer { ptr in
+            let raw = ptr.baseAddress.map { UnsafePointer<CChar>(OpaquePointer($0)) }
+            return body(coax_string(data: raw, count: Int64(ptr.count)))
+        }
+    }
+
+    private static func isUpdateManifestSchemaWithCoax(_ schema: String) -> Bool {
+        withCoaxString(schema) { s in
+            oa_bare_is_update_manifest_schema(s) == 1
+        }
+    }
+
+    private static func checkUpdateWithCoax(
+        channel: String,
+        currentVersion: String,
+        currentBuild: Int64,
+        currentCommit: String,
+        remoteVersion: String,
+        remoteBuild: Int64,
+        remoteCommit: String
+    ) -> Int64 {
+        withCoaxString(channel) { ch in
+            withCoaxString(currentVersion) { cv in
+                withCoaxString(currentCommit) { cc in
+                    withCoaxString(remoteVersion) { rv in
+                        withCoaxString(remoteCommit) { rc in
+                            oa_bare_check_update(ch, cv, currentBuild, cc, rv, remoteBuild, rc)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     private static let cwdDefaultsKey = "oa.bare.cwd"
     private static let recentCwdsDefaultsKey = "oa.bare.recentCwds"
@@ -940,6 +1533,7 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
     private let schemeHandler: BareSchemeHandler
     private let authManager: BareAuthManager
     private let worker: NeonWorkerSession
+    private var updater: BareUpdater?
     private var recentCwds: [String]
     private var authVerified = false
     private var authCheckInFlight = false
@@ -1136,8 +1730,27 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
         super.init()
 
         dispatchToWeb = { [weak self] event in
-            self?.pushEventToWeb(event)
+            guard let self else { return }
+            self.pushEventToWeb(event)
+            if (event["kind"] as? String) == "ended" {
+                self.updater?.handleTurnEnded(isTurnActive: self.worker.isTurnActive()) { [weak self] in
+                    self?.terminateForUpdate()
+                }
+            }
         }
+
+        self.updater = BareUpdater(
+            apiOrigin: authManager.apiOrigin,
+            onStateChange: { [weak self] payload in
+                self?.pushEventToWeb(payload)
+            },
+            onAutoApply: { [weak self] in
+                guard let self else { return }
+                self.updater?.applyUpdate(isTurnActive: self.worker.isTurnActive()) { [weak self] in
+                    self?.terminateForUpdate()
+                }
+            }
+        )
 
         win.delegate = self
         wv.navigationDelegate = self
@@ -1153,6 +1766,7 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
         win.makeFirstResponder(wv)
         // Do NOT warm-start oa-worker before authentication is verified.
         verifyAuthStateAsync()
+        updater?.start()
     }
 
     func show() {
@@ -1175,10 +1789,12 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
 
     func windowDidBecomeKey(_ notification: Notification) {
         focusWebInput()
+        updater?.checkIfStale()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pushCwdStateToWeb()
+        updater?.pushCurrentState()
         if authVerified, let sess = authManager.currentSession {
             pushAuthStateToWeb(session: sess)
         } else {
@@ -1280,7 +1896,14 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
     }
 
     func shutdown() {
+        updater?.stop()
         worker.shutdown()
+    }
+
+    private func terminateForUpdate() {
+        updater?.stop()
+        worker.shutdown()
+        NSApp.terminate(nil)
     }
 
     private func pushEventToWeb(_ event: [String: Any]) {
@@ -1403,6 +2026,23 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
 
         if method == "getCwd" {
             pushCwdStateToWeb()
+            return
+        }
+
+        if method == "getUpdateState" {
+            updater?.pushCurrentState()
+            return
+        }
+
+        if method == "checkForUpdate" {
+            updater?.checkNow(force: true)
+            return
+        }
+
+        if method == "applyUpdate" {
+            updater?.applyUpdate(isTurnActive: worker.isTurnActive()) { [weak self] in
+                self?.terminateForUpdate()
+            }
             return
         }
 

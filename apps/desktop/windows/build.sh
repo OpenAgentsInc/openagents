@@ -14,16 +14,23 @@ repo="$(cd "$desktop_dir/../.." && pwd)"
 arch=x64
 out_dir=""
 open_app=0
+channel="${OA_BUILD_CHANNEL:-dev}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --arch) shift; arch="${1:-}" ;;
     --out) shift; out_dir="${1:-}" ;;
     --open) open_app=1 ;;
+    --channel) shift; channel="${1:-dev}" ;;
+    --production) channel="production" ;;
     --install) ;;  # accepted for parity with linux/build.sh; Windows has no launcher entry yet
-    *) echo "windows/build.sh: unknown argument: $1 (usage: windows/build.sh [--arch x64|arm64] [--out DIR] [--open])" >&2; exit 2 ;;
+    *) echo "windows/build.sh: unknown argument: $1 (usage: windows/build.sh [--arch x64|arm64] [--channel dev|production] [--out DIR] [--open])" >&2; exit 2 ;;
   esac
   shift
 done
+case "$channel" in
+  dev|production) ;;
+  *) echo "windows/build.sh: --channel must be dev or production" >&2; exit 2 ;;
+esac
 case "$arch" in
   x64) target=x86_64-windows-gnu ;;
   arm64) target=aarch64-windows-gnu ;;
@@ -112,6 +119,32 @@ zig cc -target "$target" "${common[@]}" -w -include "$p/win32-stdio.h" -I"$stage
   "$p/tls-win32.c" "$p/entropy-native.c" "$p/entropy-foreign.c" "$p/agent-signer-none.c" "$stage/c/entropy.c" \
   -lbcrypt -lws2_32 -lshell32 -ladvapi32 -o "$stage/resources/oa-worker.exe"
 cp "$wv2_dll" "$stage/WebView2Loader.dll"
+
+# Stamp build identity for auto-updater (#14189)
+oa_version="$(tr -d '[:space:]' < "$desktop_dir/VERSION" 2>/dev/null || echo "1.0.0")"
+oa_commit="${OA_BUILD_COMMIT:-$(git -C "$repo" rev-parse HEAD 2>/dev/null || echo "0000000000000000000000000000000000000000")}"
+oa_short="${oa_commit:0:10}"
+oa_build="${OA_BUILD_NUMBER:-$(git -C "$repo" rev-list --count HEAD 2>/dev/null || echo "1")}"
+oa_built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+oa_repo_path="${OA_BUILD_REPO_PATH:-}"
+oa_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+oa_build_schema="$(sed -n 's/^OA_BUILD_INFO_SCHEMA :: "\([^"]*\)";/\1/p' "$repo/coax/lib/agent/desktop/app-update.coax" | head -n 1)"
+cat > "$stage/resources/build-info.json" <<JSON
+{
+  "schema": "$(oa_esc "$oa_build_schema")",
+  "app": "desktop-bare",
+  "channel": "$(oa_esc "$channel")",
+  "version": "$(oa_esc "$oa_version")",
+  "build": ${oa_build},
+  "commit": "$(oa_esc "$oa_commit")",
+  "shortCommit": "$(oa_esc "$oa_short")",
+  "builtAt": "$(oa_esc "$oa_built_at")",
+  "platform": "windows",
+  "arch": "$(oa_esc "$arch")",
+  "repoPath": "$(oa_esc "$oa_repo_path")"
+}
+JSON
+
 rm -rf "$stage/c" "$stage/inc"
 rm -f "$stage"/*.pdb "$stage"/resources/*.pdb "$stage"/*.lib "$stage"/resources/*.lib
 

@@ -34,6 +34,8 @@ import {
   type SandboxEnvironment
 } from "../shared/environments.ts"
 import { AppRoute } from "../shared/routes.ts"
+import { AppUpdateState } from "../shared/app-update.ts"
+import { startWebUpdateWatcher } from "./services/WebUpdateWatcher.ts"
 import { parseOpenAgentsDeepLink } from "../shared/mobile-notifications.ts"
 import { IntrospectSessionRecord } from "../shared/introspect.ts"
 import {
@@ -302,6 +304,7 @@ export const AppModel = Schema.Struct({
   activeConversationArchived: Schema.Boolean,
   undoToast: Schema.NullOr(ThreadUndoToastState),
   undoBusy: Schema.Boolean,
+  webUpdate: Schema.NullOr(AppUpdateState),
   rightPanelOpenRequest: Schema.NullOr(RightPanelOpenRequest),
   rightPanelRequestSeq: Schema.Number,
   rightPanelReopenNonce: Schema.Number,
@@ -442,6 +445,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   DismissedUndoToast: { toastId: Schema.String },
   TriggeredUndoToast: { toastId: Schema.optional(Schema.String) },
   CompletedUndoToast: { ok: Schema.Boolean, message: Schema.String },
+  WebUpdateChanged: { state: AppUpdateState },
+  ReloadedForWebUpdate: {},
   RestoredActiveArchivedThread: {},
   CompletedThreadHygieneRequest: { ok: Schema.Boolean, message: Schema.String },
   OpenedRightPanelTabRequest: {
@@ -1578,6 +1583,21 @@ const mruControlReleaseSubscription = Subscription.make(
   )
 )
 
+const webUpdateWatcherSubscription = Subscription.make(
+  "openagents/WebUpdateWatcher",
+  Stream.callback<AppMessage>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const handle = startWebUpdateWatcher((state) => {
+          Queue.offerUnsafe(queue, AppMessage.WebUpdateChanged({ state }))
+        })
+        return () => handle.stop()
+      }),
+      (cleanup) => Effect.sync(cleanup)
+    )
+  )
+)
+
 export const App = Html.component({
   name: "App",
   props: Schema.Struct({ route: AppRoute }),
@@ -1757,6 +1777,7 @@ export const App = Html.component({
     activeConversationArchived: false,
     undoToast: null,
     undoBusy: false,
+    webUpdate: null,
     rightPanelOpenRequest: null,
     rightPanelRequestSeq: 0,
     rightPanelReopenNonce: 0,
@@ -1793,6 +1814,7 @@ export const App = Html.component({
     mobileBridgeEventsSubscription,
     offlineOutboxSubscription,
     voiceEventsSubscription,
+    webUpdateWatcherSubscription,
     ...(model.mruSwitcherOpen ? [mruControlReleaseSubscription] : []),
     HtmlSubscription.onDocument(
       "keydown",
@@ -3603,6 +3625,13 @@ export const App = Html.component({
         sidebarRefresh: $.model.sidebarRefresh + 1,
         ...(ok ? { announcerPolite: message } : { announcerAssertive: message })
       }),
+    WebUpdateChanged: ($, { state }) => $.evolve({ webUpdate: state }),
+    ReloadedForWebUpdate: ($) => {
+      if (typeof window !== "undefined") {
+        window.location.reload()
+      }
+      return $.model
+    },
     RestoredActiveArchivedThread: ($) =>
       $.evolve({
         activeConversationArchived: false,
@@ -6489,6 +6518,35 @@ export const App = Html.component({
           RequestedDismiss: ({ toastId }) => AppMessage.DismissedUndoToast({ toastId })
         }
       }),
+
+      model.webUpdate !== null && model.webUpdate.status === "available"
+        ? h.div
+            .key("web-update-banner")
+            .attrs({
+              "data-testid": "web-update-banner",
+              role: "status",
+              "aria-live": "polite"
+            })
+            .class(
+              "fixed bottom-4 right-4 z-50 flex items-center gap-2.5 rounded-lg border border-subtle bg-surface-elevated px-3 py-2 text-xs text-primary shadow-md"
+            )
+            .children(
+              Icon(h, { name: "download", size: 14 }),
+              h.span(
+                model.webUpdate.channel === "dev" && model.webUpdate.latestCommit.length > 0
+                  ? `Update available (${model.webUpdate.latestCommit.slice(0, 7)})`
+                  : `Update available (${model.webUpdate.latestVersion})`
+              ),
+              Button(h, {
+                size: "xs",
+                variant: "soft",
+                color: "primary",
+                attrs: { "data-testid": "web-update-reload" },
+                onClick: AppMessage.ReloadedForWebUpdate(),
+                children: "Reload"
+              })
+            )
+        : null,
 
       ThreadActivityAnnouncer(h, {
         key: "thread-activity-announcer",

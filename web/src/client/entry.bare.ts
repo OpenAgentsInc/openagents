@@ -1,7 +1,9 @@
 import { BrowserHost } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
 import {
+  ApplyBareUpdate,
   BareApp,
+  CheckBareUpdate,
   dispatchBareNewChat,
   dispatchBareToggleSidebar,
   enableBareLiveConvexSync,
@@ -43,6 +45,7 @@ const installBackgroundWindowDrag = () => {
         target.closest(".oa-menu-popup") ||
         target.closest(".oa-bare-thread-inner") ||
         target.closest('[data-slot="sidebar-content-wrapper"]') ||
+        target.closest('[data-slot="sidebar-footer"]') ||
         target.closest('[data-slot="sidebar-menu"]') ||
         target.closest('[data-slot="sidebar-icon-btn"]') ||
         target.closest("button, a, input, textarea") ||
@@ -97,6 +100,8 @@ const BareServices = Layer.mergeAll(
   PickBareCwd.layer,
   ProcessBareImages.layer,
   SetBareCwd.layer,
+  CheckBareUpdate.layer,
+  ApplyBareUpdate.layer,
   ScheduleBareStreamFlush.layer,
   ScheduleBareFadeSettle.layer
 )

@@ -23,13 +23,21 @@ fi
 
 open_app=0
 install_desktop=0
-for arg in "$@"; do
-  case "$arg" in
+channel="${OA_BUILD_CHANNEL:-dev}"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
     --open) open_app=1 ;;
     --install) install_desktop=1 ;;
-    *) echo "linux/build.sh: unknown argument: $arg (usage: linux/build.sh [--install] [--open])" >&2; exit 2 ;;
+    --channel) shift; channel="${1:-dev}" ;;
+    --production) channel="production" ;;
+    *) echo "linux/build.sh: unknown argument: $1 (usage: linux/build.sh [--channel dev|production] [--install] [--open])" >&2; exit 2 ;;
   esac
+  shift
 done
+case "$channel" in
+  dev|production) ;;
+  *) echo "linux/build.sh: --channel must be dev or production" >&2; exit 2 ;;
+esac
 
 coax="${COAX:-$repo/coax/bin/coax}"
 if [[ ! -x "$coax" ]]; then
@@ -76,6 +84,46 @@ fi
 cp "$repo/coax/web/build/tools/oa-worker-$coax_hash" "$res/oa-worker"
 chmod +x "$res/oa-worker"
 cp "$desktop_dir/resources/OpenAgents.png" "$res/OpenAgents.png"
+
+# Stamp build identity for auto-updater (#14189)
+oa_version="$(tr -d '[:space:]' < "$desktop_dir/VERSION" 2>/dev/null || echo "1.0.0")"
+oa_commit="${OA_BUILD_COMMIT:-$(git -C "$repo" rev-parse HEAD 2>/dev/null || echo "0000000000000000000000000000000000000000")}"
+oa_short="${oa_commit:0:10}"
+oa_build="${OA_BUILD_NUMBER:-$(git -C "$repo" rev-list --count HEAD 2>/dev/null || echo "1")}"
+oa_built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+oa_arch="x64"
+[[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]] && oa_arch="arm64"
+oa_repo_path=""
+if [[ "$channel" == "dev" ]]; then
+  if [[ -n "${OA_BUILD_REPO_PATH:-}" ]]; then
+    oa_repo_path="$OA_BUILD_REPO_PATH"
+  else
+    git_common="$(git -C "$repo" rev-parse --git-common-dir 2>/dev/null || true)"
+    if [[ -n "$git_common" ]]; then
+      [[ "$git_common" = /* ]] || git_common="$repo/$git_common"
+      oa_repo_path="$(cd "$git_common/.." 2>/dev/null && pwd || echo "$repo")"
+    else
+      oa_repo_path="$repo"
+    fi
+  fi
+fi
+oa_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+oa_build_schema="$(sed -n 's/^OA_BUILD_INFO_SCHEMA :: "\([^"]*\)";/\1/p' "$repo/coax/lib/agent/desktop/app-update.coax" | head -n 1)"
+cat > "$res/build-info.json" <<JSON
+{
+  "schema": "$(oa_esc "$oa_build_schema")",
+  "app": "desktop-bare",
+  "channel": "$(oa_esc "$channel")",
+  "version": "$(oa_esc "$oa_version")",
+  "build": ${oa_build},
+  "commit": "$(oa_esc "$oa_commit")",
+  "shortCommit": "$(oa_esc "$oa_short")",
+  "builtAt": "$(oa_esc "$oa_built_at")",
+  "platform": "linux",
+  "arch": "$(oa_esc "$oa_arch")",
+  "repoPath": "$(oa_esc "$oa_repo_path")"
+}
+JSON
 
 # 5. Emit launcher wrapper preserving NixOS GSettings schemas (GtkFileDialog) & GIO TLS modules outside nix-shell
 gtk_schemas="$(pkg-config --variable=prefix gtk4 2>/dev/null || true)/share"

@@ -1,0 +1,60 @@
+{
+  "note": "Unified Cross-Platform Auto-Updater wire shapes (#14189): openagents.update.v2 (GET /api/updates/manifest), openagents.build-info.v1 (per-bundle stamped build identity), and openagents.dev-release.v1 (dev-latest release artifact index). Decision policy lives in #authority apps/desktop/core.coax (oa_bare_check_update) and mirrored in web/src/shared/app-update.ts.",
+  "build_info": {
+    "schema": "openagents.build-info.v1",
+    "app": "desktop-bare",
+    "channel": "dev",
+    "version": "1.0.0",
+    "build": 5841,
+    "commit": "2cdf6db58ec59219ea2997fd0b45db0e8e51f6d1",
+    "shortCommit": "2cdf6db58e",
+    "builtAt": "2026-11-30T07:00:00Z",
+    "platform": "macos",
+    "arch": "arm64",
+    "repoPath": "/Users/christopherdavid/work/openagents"
+  },
+  "update_manifest": {
+    "schema": "openagents.update.v2",
+    "app": "desktop-bare",
+    "channel": "dev",
+    "platform": "windows",
+    "arch": "x64",
+    "checkedAt": "2026-11-30T07:00:00Z",
+    "latest": {
+      "version": "1.0.0",
+      "build": 5842,
+      "commit": "9b00f9230d478a40a5c8ce641a9e059f102e915b",
+      "shortCommit": "9b00f9230d",
+      "summary": "feat(updater): implement unified cross-platform auto-updater (#14189)",
+      "publishedAt": "2026-11-30T07:00:00Z",
+      "source": "github_main"
+    },
+    "artifact": {
+      "url": "https://github.com/OpenAgentsInc/openagents/releases/download/dev-latest/OpenAgents-windows-x64.zip",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "size": 1500000,
+      "format": "zip",
+      "signedEnvelopeUrl": null
+    },
+    "strategy": "download_or_rebuild",
+    "pollIntervalSec": 60
+  },
+  "dev_release_index": {
+    "schema": "openagents.dev-release.v1",
+    "channel": "dev",
+    "version": "1.0.0",
+    "build": 5842,
+    "commit": "9b00f9230d478a40a5c8ce641a9e059f102e915b",
+    "shortCommit": "9b00f9230d",
+    "publishedAt": "2026-11-30T07:00:00Z",
+    "artifacts": {
+      "windows-x64": {
+        "assetName": "OpenAgents-windows-x64.zip",
+        "url": "https://github.com/OpenAgentsInc/openagents/releases/download/dev-latest/OpenAgents-windows-x64.zip",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size": 1500000,
+        "format": "zip"
+      }
+    }
+  }
+}
