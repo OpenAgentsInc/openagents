@@ -23,6 +23,7 @@ import { Plugin, Tool } from "@opencode/plugin/effect"
 import { Effect, Schema } from "effect"
 import {
   buildCompactBenchSummary,
+  buildCompactLocalCodingSystemPrompt,
   buildHillclimbedCodingSystemPrompt,
   buildMaskedObservationStub,
   buildQueryKnowledgeRecall,
@@ -34,22 +35,34 @@ import {
   computeTrackedRepoHash,
   createEmptyFaithCheckReceipts,
   createEmptyHarnessDiagnostics,
+  DEFAULT_PSIONIC_CONTEXT_TOKENS,
   discoverMultiRepoWorkspaceSection,
+  estimateTextTokens,
   evaluateFaithCheckReply,
   findDepSyncConsumerHint,
   hashFileOnDisk,
   obsMaskBreakEven,
+  resolveHarnessModelIdentity,
   resolveOaWorkerHarnessConfig,
+  resolveToolSpillBudget,
+  shouldTriggerPsionicObsMask,
   shrinkHeadTail,
   type CompactableMessage,
   type FaithCheckReceipts,
   type OaHarnessDiagnostics,
   type OaWorkerHarnessConfig,
+  type ToolSpillBudget,
   type TrackedWorkspaceCmd,
   type TrackedWorkspaceFile
 } from "./oaHarnessCore.ts"
 import { OPENAGENTS_PROVIDER_ID } from "./neonProviderPlugin.ts"
+import { PSIONIC_PROVIDER_ID } from "./psionicProviderPlugin.ts"
 import { VerifiedMemoryLedger } from "./verifiedMemory.ts"
+
+export interface ActiveProviderAndContext {
+  readonly providerID: string
+  readonly contextTokens: number
+}
 
 export interface OaWorkerHarnessPluginOptions {
   /** Returns the current workspace root directory (optionally scoped to a specific OpenCode session). */
@@ -60,12 +73,18 @@ export interface OaWorkerHarnessPluginOptions {
   readonly config?: Partial<OaWorkerHarnessConfig> | undefined
   /** Optional shared mutable diagnostics counter object read by `OpenAgentsEngine.getHarnessDiagnostics()`. */
   readonly diagnostics?: OaHarnessDiagnostics | undefined
-  /** Provider scope filter (default: `openagents`; set `null` to apply across all providers). */
+  /** Backward-compatible single provider filter (set `null` to apply across all providers). */
   readonly providerID?: string | null | undefined
+  /** Multi-provider scope filter (default: `["openagents", "psionic"]`; set `null` to apply across all providers). */
+  readonly providerIDs?: ReadonlyArray<string> | null | undefined
+  /** Dynamic active provider & context window lookup per session (used by `execute.after`, `context`, and `compaction`). */
+  readonly getActiveProviderAndContext?: ((sessionID?: string) => ActiveProviderAndContext) | undefined
 }
 
 interface SessionHarnessState {
   cwd: string
+  lastProviderID: string
+  lastContextTokens: number
   staticMultiRepoSection: string | null
   staticGitSnapshotSection: string | null
   seq: number
@@ -91,11 +110,10 @@ interface SessionHarnessState {
   readonly maskedCallStubs: Map<string, string>
 }
 
-const MAX_TOOL_RESULT_CHARS_FOR_SPILL = 40_000
-const SPILL_TARGET_CHARS = 36_000
-
 const createSessionState = (cwd: string): SessionHarnessState => ({
   cwd,
+  lastProviderID: "",
+  lastContextTokens: 0,
   staticMultiRepoSection: null,
   staticGitSnapshotSection: null,
   seq: 0,
@@ -190,23 +208,27 @@ const appendNoticeToToolResult = (result: Tool.Result, notice: string): Tool.Res
   }
 }
 
-const replaceOversizedToolResult = (result: Tool.Result): Tool.Result => {
-  if (typeof result.content === "string" && result.content.length > MAX_TOOL_RESULT_CHARS_FOR_SPILL) {
-    return { ...result, content: shrinkHeadTail(result.content, SPILL_TARGET_CHARS, "trimmed tool output") }
+const replaceOversizedToolResult = (
+  result: Tool.Result,
+  spillBudget: ToolSpillBudget
+): Tool.Result => {
+  const { thresholdChars, targetChars } = spillBudget
+  if (typeof result.content === "string" && result.content.length > thresholdChars) {
+    return { ...result, content: shrinkHeadTail(result.content, targetChars, "trimmed tool output") }
   }
   if (Array.isArray(result.content)) {
     let changed = false
     const next = result.content.map((part) => {
-      if (part.type === "text" && part.text.length > MAX_TOOL_RESULT_CHARS_FOR_SPILL) {
+      if (part.type === "text" && part.text.length > thresholdChars) {
         changed = true
-        return { ...part, text: shrinkHeadTail(part.text, SPILL_TARGET_CHARS, "trimmed tool output") }
+        return { ...part, text: shrinkHeadTail(part.text, targetChars, "trimmed tool output") }
       }
       return part
     })
     if (changed) return { ...result, content: next }
   }
-  if (typeof result.output === "string" && result.output.length > MAX_TOOL_RESULT_CHARS_FOR_SPILL) {
-    return { ...result, output: shrinkHeadTail(result.output, SPILL_TARGET_CHARS, "trimmed tool output") }
+  if (typeof result.output === "string" && result.output.length > thresholdChars) {
+    return { ...result, output: shrinkHeadTail(result.output, targetChars, "trimmed tool output") }
   }
   return result
 }
@@ -306,19 +328,36 @@ const estimateMessageChars = (msg: unknown): number => {
   }
 }
 
+interface ObsMaskContextOptions {
+  readonly cacheCPct: number
+  readonly providerID: string
+  readonly activeCtxTokens: number
+  readonly extraPromptChars: number
+}
+
 /**
  * Applies Break-Even Epoch Observation Masking (`2508.21433` + `2611.22238`) in place on
  * `messages` before a model request, using `state.maskedCallStubs` so previously masked
- * tool results stay byte-identical across subsequent turns (preserving cloud prompt cache).
+ * tool results stay byte-identical across subsequent turns.
+ *
+ * For `psionic` (local KV + shortconv prefix cache), message history stays strictly
+ * append-only until estimated prompt tokens exceed 65% of `activeCtxTokens`; only then
+ * does a single large epoch mask commit so normal multi-step tool trajectories sustain
+ * 90-99% prefix cache hits.
  */
 const applyStickyBreakEvenObsMask = <M extends object>(
   messages: Array<M>,
   state: SessionHarnessState,
-  cacheCPct: number
+  opts: ObsMaskContextOptions
 ): number => {
-  const isLocal = cacheCPct >= 100
-  const keepM = isLocal ? 2 : 3
-  const epochThresh = isLocal ? 4096 : 12_288
+  const isPsionic = opts.providerID === PSIONIC_PROVIDER_ID
+  const isLocalCloudMode = !isPsionic && opts.cacheCPct >= 100
+  const keepM = isPsionic || isLocalCloudMode ? 2 : 3
+  const epochThresh = isPsionic
+    ? Math.min(8_192, Math.max(2_048, Math.floor(opts.activeCtxTokens * 0.25)))
+    : isLocalCloudMode
+      ? 4096
+      : 12_288
   const minBlk = 512
 
   // First re-apply any previously masked callIds so the masked prefix stays byte-identical.
@@ -347,9 +386,22 @@ const applyStickyBreakEvenObsMask = <M extends object>(
 
   const totTr = toolMsgIndices.length
   if (totTr <= keepM) return 0
-  // Conservative cloud remaining-turns gate (`fd030ccc1b`): never bust a warm cloud cache
-  // on short trajectories (< 8 tool-result turns) where remaining turns cannot amortize (1-c)*S.
-  if (!isLocal && totTr < 8) return 0
+
+  if (isPsionic) {
+    // Strictly append-only until estimated prompt tokens exceed 65% of activeCtxTokens.
+    let msgChars = 0
+    for (let i = 0; i < messages.length; i++) {
+      msgChars += estimateMessageChars(messages[i]!)
+    }
+    const estPromptTokens = estimateTextTokens(opts.extraPromptChars + msgChars)
+    if (!shouldTriggerPsionicObsMask(estPromptTokens, opts.activeCtxTokens)) {
+      return 0
+    }
+  } else if (!isLocalCloudMode && totTr < 8) {
+    // Conservative cloud remaining-turns gate (`fd030ccc1b`): never bust a warm cloud cache
+    // on short trajectories (< 8 tool-result turns) where remaining turns cannot amortize (1-c)*S.
+    return 0
+  }
 
   const maskMsgIndices = toolMsgIndices.slice(0, totTr - keepM)
   let unmaskedBytes = 0
@@ -387,14 +439,16 @@ const applyStickyBreakEvenObsMask = <M extends object>(
     return 0
   }
 
-  let suffixBytes = 0
-  for (let i = firstMutMsgIdx; i < messages.length; i++) {
-    suffixBytes += estimateMessageChars(messages[i]!)
-  }
-  suffixBytes = Math.max(0, suffixBytes - unmaskedBytes)
-  const estR = isLocal ? 16 : 6
-  if (!obsMaskBreakEven(unmaskedBytes, suffixBytes, estR, cacheCPct)) {
-    return 0
+  if (!isPsionic) {
+    let suffixBytes = 0
+    for (let i = firstMutMsgIdx; i < messages.length; i++) {
+      suffixBytes += estimateMessageChars(messages[i]!)
+    }
+    suffixBytes = Math.max(0, suffixBytes - unmaskedBytes)
+    const estR = isLocalCloudMode ? 16 : 6
+    if (!obsMaskBreakEven(unmaskedBytes, suffixBytes, estR, opts.cacheCPct)) {
+      return 0
+    }
   }
 
   // Commit the epoch masks into both the request messages and sticky session map.
@@ -589,6 +643,21 @@ const buildVerifiedMemoryTools = (
   ]
 }
 
+const resolveAllowedProviders = (
+  options: Pick<OaWorkerHarnessPluginOptions, "providerID" | "providerIDs">
+): ReadonlySet<string> | null => {
+  if (options.providerIDs !== undefined) {
+    if (options.providerIDs === null) return null
+    return new Set(options.providerIDs.map((p) => p.trim()).filter(Boolean))
+  }
+  if (options.providerID !== undefined) {
+    if (options.providerID === null) return null
+    const clean = options.providerID.trim()
+    return clean.length > 0 ? new Set([clean]) : new Set()
+  }
+  return new Set([OPENAGENTS_PROVIDER_ID, PSIONIC_PROVIDER_ID])
+}
+
 export const createOaWorkerHarnessPlugin = (
   options: OaWorkerHarnessPluginOptions
 ): Plugin.Plugin => {
@@ -596,6 +665,43 @@ export const createOaWorkerHarnessPlugin = (
   const diag = options.diagnostics ?? createEmptyHarnessDiagnostics()
   const ledger = new VerifiedMemoryLedger(cfg.memoryLogPath)
   const sessions = new Map<string, SessionHarnessState>()
+  const allowedProviders = resolveAllowedProviders(options)
+
+  const isProviderAllowed = (providerID: string): boolean =>
+    allowedProviders === null || allowedProviders.has(providerID)
+
+  const resolveSessionProviderAndContext = (
+    sessionID: string,
+    st: SessionHarnessState,
+    eventProviderID?: string | undefined
+  ): ActiveProviderAndContext => {
+    const dynamic = options.getActiveProviderAndContext?.(sessionID)
+    const providerID =
+      eventProviderID?.trim() ||
+      dynamic?.providerID?.trim() ||
+      st.lastProviderID ||
+      OPENAGENTS_PROVIDER_ID
+    const defaultCtx =
+      providerID === PSIONIC_PROVIDER_ID
+        ? (options.config?.contextWindowTokens ?? DEFAULT_PSIONIC_CONTEXT_TOKENS)
+        : cfg.contextWindowTokens
+    let contextTokens = defaultCtx
+    if (
+      dynamic &&
+      dynamic.providerID === providerID &&
+      Number.isFinite(dynamic.contextTokens) &&
+      dynamic.contextTokens > 0
+    ) {
+      contextTokens = Math.max(1024, Math.floor(dynamic.contextTokens))
+    } else if (
+      !dynamic &&
+      st.lastProviderID === providerID &&
+      st.lastContextTokens > 0
+    ) {
+      contextTokens = st.lastContextTokens
+    }
+    return { providerID, contextTokens }
+  }
 
   const getSessionState = (sessionID: string): SessionHarnessState => {
     const cwd = options.getCwd(sessionID)
@@ -689,10 +795,16 @@ export const createOaWorkerHarnessPlugin = (
                   : 0
             const isErr = !isCompleted || exitCode !== 0
             const cues: Array<string> = []
+            const active = resolveSessionProviderAndContext(event.sessionID, st)
+            const isPsionic = active.providerID === PSIONIC_PROVIDER_ID
 
-            // Bound oversized non-read outputs while preserving deep error tails
-            if (isCompleted && toolName !== "read") {
-              event.result = replaceOversizedToolResult(event.result)
+            // Bound oversized tool outputs while preserving deep error tails.
+            // For local `psionic` (8K/16K/32K), guard ALL tools including `read` using
+            // dynamic context-scaled thresholds; for cloud `openagents`, preserve Neon's
+            // 40K/36K non-read spill policy unchanged.
+            if (isCompleted && (isPsionic || toolName !== "read")) {
+              const spillBudget = resolveToolSpillBudget(active.providerID, active.contextTokens)
+              event.result = replaceOversizedToolResult(event.result, spillBudget)
             }
 
             // Read tracking
@@ -877,7 +989,16 @@ export const createOaWorkerHarnessPlugin = (
             if (!cfg.knowledgeRecall) return
             const rawText = typeof event.prompt.text === "string" ? event.prompt.text : ""
             if (!rawText.trim()) return
-            const recall = buildQueryKnowledgeRecall(st.cwd, rawText)
+            const active = resolveSessionProviderAndContext(event.sessionID, st)
+            const recallMaxBytes =
+              active.providerID === PSIONIC_PROVIDER_ID
+                ? active.contextTokens <= 8_192
+                  ? 1200
+                  : active.contextTokens <= 16_384
+                    ? 1800
+                    : 2400
+                : 2400
+            const recall = buildQueryKnowledgeRecall(st.cwd, rawText, process.env, recallMaxBytes)
             if (recall) {
               diag.knowledgeRecalls += 1
               event.prompt.text = `${rawText}\n\n${recall}`
@@ -885,22 +1006,34 @@ export const createOaWorkerHarnessPlugin = (
           })
         )
 
-        const providerFilter =
-          options.providerID === null
-            ? undefined
-            : { providerID: options.providerID ?? OPENAGENTS_PROVIDER_ID }
+        const providerHookFilter =
+          allowedProviders !== null && allowedProviders.size === 1
+            ? { providerID: [...allowedProviders][0]! }
+            : undefined
 
-        // 5. Context hook: byte-stable hillclimbed system prompt + PINNED + Verified Memory + Break-Even ObsMask
+        // 5. Context hook: byte-stable hillclimbed/local system prompt + PINNED + Verified Memory + ObsMask
         yield* ctx.session.hook(
           "context",
           (event) =>
             Effect.sync(() => {
               const st = getSessionState(event.sessionID)
+              const active = resolveSessionProviderAndContext(
+                event.sessionID,
+                st,
+                String(event.model.providerID)
+              )
+              if (!isProviderAllowed(active.providerID)) return
+              st.lastProviderID = active.providerID
+              st.lastContextTokens = active.contextTokens
+
+              const isPsionic = active.providerID === PSIONIC_PROVIDER_ID
+              const includeWorkspaceDumps = !isPsionic || active.contextTokens > 16_384
+
               // Cache session-start multi-repo & git snapshots ONCE per session so the static prefix stays byte-stable.
-              if (cfg.multiRepoDiscovery && st.staticMultiRepoSection === null) {
+              if (includeWorkspaceDumps && cfg.multiRepoDiscovery && st.staticMultiRepoSection === null) {
                 st.staticMultiRepoSection = discoverMultiRepoWorkspaceSection(st.cwd)
               }
-              if (cfg.gitSnapshot && st.staticGitSnapshotSection === null) {
+              if (includeWorkspaceDumps && cfg.gitSnapshot && st.staticGitSnapshotSection === null) {
                 st.staticGitSnapshotSection = captureCacheStableGitSnapshot(st.cwd)
               }
 
@@ -911,28 +1044,66 @@ export const createOaWorkerHarnessPlugin = (
                   })
                 : ""
 
-              const sysPrompt = buildHillclimbedCodingSystemPrompt({
-                cwd: st.cwd,
-                memoryToolsEnabled: cfg.memoryTools,
-                multiRepoSection: st.staticMultiRepoSection ?? "",
-                gitSnapshotSection: st.staticGitSnapshotSection ?? "",
-                pinnedContext: options.getPinnedContext?.(),
-                activeMemorySection
-              })
-              event.system.push({ type: "text", text: sysPrompt })
+              const modelIdentity = resolveHarnessModelIdentity(active.providerID)
+
+              if (isPsionic) {
+                const localSysPrompt = buildCompactLocalCodingSystemPrompt({
+                  cwd: st.cwd,
+                  modelIdentity,
+                  contextTokens: active.contextTokens,
+                  multiRepoSection: includeWorkspaceDumps ? (st.staticMultiRepoSection ?? "") : "",
+                  gitSnapshotSection: includeWorkspaceDumps ? (st.staticGitSnapshotSection ?? "") : "",
+                  pinnedContext: options.getPinnedContext?.(),
+                  activeMemorySection
+                })
+                // Replace OpenCode's verbose default system prompt (Code Mode / skills / volatile date)
+                // with the compact < 2.2 KB local prompt for SWA recency & KV prefix cache stability.
+                event.system.splice(0, event.system.length, { type: "text", text: localSysPrompt })
+                // Prune Code Mode / subagent / skill schemas that rely on omitted default docs or
+                // concurrent GPU sessions, keeping all direct coding tools intact.
+                const filteredTools: typeof event.tools = {}
+                for (const [name, spec] of Object.entries(event.tools)) {
+                  if (name === "execute" || name === "subagent" || name === "skill") continue
+                  if (
+                    active.contextTokens <= 8_192 &&
+                    (name === "question" || name === "webfetch" || name === "websearch")
+                  ) {
+                    continue
+                  }
+                  filteredTools[name] = spec
+                }
+                event.tools = filteredTools
+              } else {
+                const sysPrompt = buildHillclimbedCodingSystemPrompt({
+                  cwd: st.cwd,
+                  modelIdentity,
+                  memoryToolsEnabled: cfg.memoryTools,
+                  multiRepoSection: st.staticMultiRepoSection ?? "",
+                  gitSnapshotSection: st.staticGitSnapshotSection ?? "",
+                  pinnedContext: options.getPinnedContext?.(),
+                  activeMemorySection
+                })
+                event.system.push({ type: "text", text: sysPrompt })
+              }
 
               if (cfg.obsMask) {
-                const maskedCount = applyStickyBreakEvenObsMask(
-                  event.messages,
-                  st,
-                  cfg.obsMaskCacheCPct
+                const systemChars = event.system.reduce(
+                  (acc, part) => acc + (typeof part.text === "string" ? part.text.length : 0),
+                  0
                 )
+                const toolsChars = estimateMessageChars(event.tools)
+                const maskedCount = applyStickyBreakEvenObsMask(event.messages, st, {
+                  cacheCPct: cfg.obsMaskCacheCPct,
+                  providerID: active.providerID,
+                  activeCtxTokens: active.contextTokens,
+                  extraPromptChars: systemChars + toolsChars
+                })
                 if (maskedCount > 0) {
                   diag.obsMasks += maskedCount
                 }
               }
             }),
-          providerFilter
+          providerHookFilter
         )
 
         // 6. Compaction hook: Compact-Bench (`2610.31710` SHIP) + MemTrace (`2610.04838`) + Working-Set Restore (`#14176`)
@@ -942,6 +1113,15 @@ export const createOaWorkerHarnessPlugin = (
             Effect.sync(() => {
               if (!cfg.compactPreserve && !cfg.memTrace && !cfg.postCompactRestore) return
               const st = getSessionState(event.sessionID)
+              const active = resolveSessionProviderAndContext(
+                event.sessionID,
+                st,
+                String(event.model.providerID)
+              )
+              if (!isProviderAllowed(active.providerID)) return
+              st.lastProviderID = active.providerID
+              st.lastContextTokens = active.contextTokens
+
               const compactable = convertSessionMessagesToCompactable(event.messages)
               const built = buildCompactBenchSummary({
                 messages: compactable,
@@ -951,8 +1131,9 @@ export const createOaWorkerHarnessPlugin = (
                 editEpoch: st.editEpoch,
                 includeMemTrace: cfg.memTrace,
                 includeWorkingSet: cfg.postCompactRestore,
-                contextWindowTokens: cfg.contextWindowTokens
+                contextWindowTokens: active.contextTokens
               })
+              st.maskedCallStubs.clear()
               diag.compactions += 1
               diag.memTraceDrifts += built.driftCount
               diag.workingSetRestores += built.restoredFiles
@@ -960,7 +1141,7 @@ export const createOaWorkerHarnessPlugin = (
                 summary: built.summary
               }
             }),
-          providerFilter
+          providerHookFilter
         )
 
         // 7. Idle hook: FaithCheck End-of-Turn Receipt Grounding (`2611.25760` + `#14170`)
@@ -969,6 +1150,8 @@ export const createOaWorkerHarnessPlugin = (
             if (!cfg.faithCheck) return
             if (event.background.length > 0) return
             const st = getSessionState(event.sessionID)
+            const active = resolveSessionProviderAndContext(event.sessionID, st)
+            if (!isProviderAllowed(active.providerID)) return
             if (st.faithRetries >= 1) return
 
             const items = yield* ctx.session

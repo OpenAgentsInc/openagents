@@ -34,11 +34,16 @@ import {
 } from "./psionicProviderPlugin.ts"
 import {
   createEmptyHarnessDiagnostics,
+  DEFAULT_NEON_CONTEXT_TOKENS,
+  DEFAULT_PSIONIC_CONTEXT_TOKENS,
   resolveOaWorkerHarnessConfig,
   type OaHarnessDiagnostics,
   type OaWorkerHarnessConfig
 } from "./oaHarnessCore.ts"
-import { createOaWorkerHarnessPlugin } from "./oaWorkerHarnessPlugin.ts"
+import {
+  createOaWorkerHarnessPlugin,
+  type ActiveProviderAndContext
+} from "./oaWorkerHarnessPlugin.ts"
 
 export interface EngineImageAttachment {
   readonly mimeType: string
@@ -988,6 +993,7 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly getAuthHeader: () => string | null
     readonly getCwd?: ((sessionID?: string) => string) | undefined
     readonly getPinnedContext?: (() => string) | undefined
+    readonly getActiveProviderAndContext?: ((sessionID?: string) => ActiveProviderAndContext) | undefined
     readonly harnessDiagnostics?: OaHarnessDiagnostics | undefined
   }
 ) => {
@@ -1015,6 +1021,9 @@ export const makeOpenAgentsOpenCodeLayer = (
   const harnessPlugin = createOaWorkerHarnessPlugin({
     getCwd: options.getCwd ?? (() => options.cwd),
     ...(options.getPinnedContext !== undefined ? { getPinnedContext: options.getPinnedContext } : {}),
+    ...(options.getActiveProviderAndContext !== undefined
+      ? { getActiveProviderAndContext: options.getActiveProviderAndContext }
+      : {}),
     config: resolvedHarness,
     ...(options.harnessDiagnostics !== undefined ? { diagnostics: options.harnessDiagnostics } : {})
   })
@@ -1037,7 +1046,19 @@ export const makeOpenAgentsOpenCodeLayer = (
       project: false,
       claude: false,
       content: JSON.stringify({
-        model: `${OPENAGENTS_PROVIDER_ID}/${DEFAULT_NEON_MODEL_ID}`
+        model: `${OPENAGENTS_PROVIDER_ID}/${DEFAULT_NEON_MODEL_ID}`,
+        ...(options.psionic !== undefined
+          ? {
+              // Use percentage buffer (10% of active context window) so 32K/16K/8K local Inkling
+              // compacts at ~90% instead of OpenCode's 16K fixed floor (~51% at 32K) or prematurely
+              // re-compacting right after an 8K compaction before usage is measured, while leaving
+              // Neon's 1M window with 100K headroom.
+              compaction: {
+                buffer: "10%",
+                background: false
+              }
+            }
+          : {})
       })
     },
     instructions: { claude: false },
@@ -1219,6 +1240,28 @@ export class OpenAgentsEngine {
     }
   }
 
+  private resolveActiveProviderAndContext(sessionID?: string): ActiveProviderAndContext {
+    const rawModel =
+      (sessionID ? this.sessionModel.get(sessionID) : undefined) ??
+      (this.lastRequestedModel || this.selectedModel)
+    const ref = parseModelRef(rawModel)
+    if (ref.providerID === PSIONIC_PROVIDER_ID) {
+      const rawLimit = this.options.psionic?.getContextLimit()
+      const contextTokens =
+        typeof rawLimit === "number" && Number.isFinite(rawLimit) && rawLimit > 0
+          ? Math.max(1024, Math.floor(rawLimit))
+          : (this.options.harness?.contextWindowTokens ?? DEFAULT_PSIONIC_CONTEXT_TOKENS)
+      return {
+        providerID: PSIONIC_PROVIDER_ID,
+        contextTokens
+      }
+    }
+    return {
+      providerID: String(ref.providerID),
+      contextTokens: this.options.harness?.contextWindowTokens ?? DEFAULT_NEON_CONTEXT_TOKENS
+    }
+  }
+
   private bootEffect(): Effect.Effect<OpenCode.Interface, Error> {
     const self = this
     return Effect.gen(function* () {
@@ -1235,6 +1278,7 @@ export class OpenAgentsEngine {
         getAuthHeader: () => self.authHeader,
         getCwd: (sessionID) => (sessionID ? (self.sessionCwd.get(sessionID) ?? self.cwd) : self.cwd),
         getPinnedContext: () => self.pinnedContext,
+        getActiveProviderAndContext: (sessionID) => self.resolveActiveProviderAndContext(sessionID),
         harnessDiagnostics: self.harnessDiagnostics
       })
 
@@ -2751,10 +2795,14 @@ export class OpenAgentsEngine {
       return { ok: false, error: "No active session to fork." }
     }
     try {
+      const parentModel = this.sessionModel.get(this.activeSessionId)
       const forked = await Effect.runPromise(oc.sessions.fork({ sessionID: this.activeSessionId }))
       this.activeSessionId = forked.id
       this.managedSessions.add(forked.id)
       this.sessionCwd.set(forked.id, this.cwd)
+      if (parentModel) {
+        this.sessionModel.set(forked.id, parentModel)
+      }
       if (this.activeConversationId) {
         this.convToSession.set(this.activeConversationId, forked.id)
         this.sessionToConv.set(forked.id, this.activeConversationId)
@@ -2951,6 +2999,8 @@ export class OpenAgentsEngine {
           model: targetRef
         })
       )
+      this.sessionCwd.set(created.id, this.cwd)
+      this.sessionModel.set(created.id, this.selectedModel)
       await Effect.runPromise(
         oc.sessions.prompt({
           sessionID: created.id,

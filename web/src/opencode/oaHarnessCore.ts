@@ -137,13 +137,206 @@ export const resolveOaWorkerHarnessConfig = (
     tccGuard: override?.tccGuard ?? envBool(env, "OA_TCC_GUARD", true),
     multiRepoDiscovery: override?.multiRepoDiscovery ?? true,
     gitSnapshot: override?.gitSnapshot ?? true,
-    contextWindowTokens: override?.contextWindowTokens ?? 200_000
+    contextWindowTokens: override?.contextWindowTokens ?? DEFAULT_NEON_CONTEXT_TOKENS
   }
 }
 
 // ============================================================================
-// 1. Hillclimbed System Prompt + Multi-Repo Discovery + Cache-Stable Git Snapshot
+// 1. Hillclimbed System Prompt + Compact Local Prompt + Multi-Repo + Git Snapshot
 // ============================================================================
+
+export const DEFAULT_NEON_CONTEXT_TOKENS = 200_000
+export const DEFAULT_PSIONIC_CONTEXT_TOKENS = 32_768
+export const NEON_MODEL_IDENTITY = "Gemini 4 Neon"
+export const PSIONIC_MODEL_IDENTITY = "Inkling 2 Mini (Local · Psionic)"
+export const COMPACT_LOCAL_SYSTEM_PROMPT_MAX_BYTES = 2200
+export const PSIONIC_OBS_MASK_PRESSURE_RATIO = 0.65
+
+export interface ToolSpillBudget {
+  readonly thresholdChars: number
+  readonly targetChars: number
+}
+
+export const resolveHarnessModelIdentity = (providerID: string): string =>
+  providerID === "psionic" ? PSIONIC_MODEL_IDENTITY : NEON_MODEL_IDENTITY
+
+export const resolveToolSpillBudget = (
+  providerID: string,
+  contextWindowTokens: number
+): ToolSpillBudget => {
+  if (providerID !== "psionic") {
+    return { thresholdChars: 40_000, targetChars: 36_000 }
+  }
+  if (contextWindowTokens <= 8_192) {
+    return { thresholdChars: 2_500, targetChars: 1_800 }
+  }
+  if (contextWindowTokens <= 16_384) {
+    return { thresholdChars: 4_000, targetChars: 3_000 }
+  }
+  return { thresholdChars: 8_000, targetChars: 6_000 }
+}
+
+export const estimateTextTokens = (chars: number): number =>
+  chars <= 0 ? 0 : Math.ceil(chars / 4)
+
+export const shouldTriggerPsionicObsMask = (
+  estimatedPromptTokens: number,
+  activeCtxTokens: number,
+  pressureRatio = PSIONIC_OBS_MASK_PRESSURE_RATIO
+): boolean => {
+  if (activeCtxTokens <= 0) return false
+  return estimatedPromptTokens > Math.floor(activeCtxTokens * pressureRatio)
+}
+
+const utf8Truncate = (text: string, maxBytes: number): string => {
+  if (maxBytes <= 0) return ""
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text
+  const buf = Buffer.from(text, "utf8")
+  let end = Math.min(maxBytes, buf.length)
+  while (end > 0 && (buf[end]! & 0xc0) === 0x80) {
+    end -= 1
+  }
+  return buf.subarray(0, end).toString("utf8")
+}
+
+const compactLocalGitSnapshot = (raw: string, maxBytes: number): string => {
+  const trimmed = raw.trim()
+  if (!trimmed || maxBytes < 48) return ""
+  const kept: Array<string> = []
+  for (const line of trimmed.split(/\r?\n/)) {
+    if (line.startsWith("# Workspace Git Snapshot")) continue
+    if (line.startsWith("Recent commits:")) break
+    kept.push(line)
+  }
+  const body = kept.join("\n").trim()
+  if (!body) return ""
+  const header = "Git:\n"
+  const avail = maxBytes - Buffer.byteLength(header, "utf8")
+  if (avail <= 16) return ""
+  const sliced =
+    Buffer.byteLength(body, "utf8") <= avail
+      ? body
+      : `${utf8Truncate(body, Math.max(0, avail - 4)).trimEnd()}...`
+  return `${header}${sliced}`
+}
+
+const compactLocalMultiRepo = (raw: string, maxBytes: number): string => {
+  const trimmed = raw.trim()
+  if (!trimmed || maxBytes < 48) return ""
+  const repoLines = trimmed
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith("- "))
+  if (repoLines.length === 0) return ""
+  const body = `Workspace repos: ${repoLines.map((l) => l.slice(2).trim()).join(", ")}`
+  return Buffer.byteLength(body, "utf8") <= maxBytes
+    ? body
+    : `${utf8Truncate(body, Math.max(0, maxBytes - 3)).trimEnd()}...`
+}
+
+export interface CompactLocalCodingSystemPromptOptions {
+  readonly cwd?: string | undefined
+  readonly platform?: string | undefined
+  readonly modelIdentity?: string | undefined
+  readonly contextTokens?: number | undefined
+  readonly multiRepoSection?: string | undefined
+  readonly gitSnapshotSection?: string | undefined
+  readonly pinnedContext?: string | undefined
+  readonly activeMemorySection?: string | undefined
+}
+
+/**
+ * Compact, zero-contradiction, byte-stable local coding system prompt modeled on
+ * `coax/lib/inky/prompt.coax` (`docs/desktop/2026-11-30-electron-psionic-inkling-2-mini-spec.md` §6.3).
+ *
+ * Invariants:
+ *  - Strictly `< 2200` UTF-8 bytes (even with optional pinned/memory/git sections).
+ *  - Zero volatile timestamps or per-turn IDs (100% byte-stable across turns for KV prefix caching).
+ *  - Static rules precede per-workspace Environment metadata so cross-session prefixes match
+ *    and Environment/Workspace stays inside Inkling's 1,024-token SWA local recency window.
+ *  - Omits multi-repo and git snapshot sections when `contextTokens <= 16384`, and keeps them
+ *    tightly bounded at 32K.
+ */
+export const buildCompactLocalCodingSystemPrompt = (
+  opts: CompactLocalCodingSystemPromptOptions = {}
+): string => {
+  const platform =
+    opts.platform ??
+    (process.platform === "linux" ? "Linux" : process.platform === "darwin" ? "macOS" : process.platform)
+  const modelIdentity = opts.modelIdentity?.trim() || PSIONIC_MODEL_IDENTITY
+  const rawCwd = opts.cwd?.trim() || "."
+  const ctxTokens = opts.contextTokens ?? DEFAULT_PSIONIC_CONTEXT_TOKENS
+  const maxBytes = COMPACT_LOCAL_SYSTEM_PROMPT_MAX_BYTES - 1
+
+  const staticPrefix = [
+    `You are OpenAgents, a local coding assistant powered by ${modelIdentity}.`,
+    "",
+    "How to work:",
+    "- For plain questions or conversation, answer directly without calling tools.",
+    "- Inspect files with `glob`, `grep`, and `read` instead of `shell`. Reserve `shell` for builds, tests, git, and scripts.",
+    "- Read relevant lines with `read` before modifying any file. Use `edit` for minimal targeted diffs and `write` for new files—never use `sed`, `awk`, or heredocs in `shell` to edit files.",
+    "- Keep tool calls focused and outputs concise; rely on recent tool output directly without re-reading unchanged ranges or repeating identical commands.",
+    "- After code changes, run the relevant test or verification command once via `shell` before claiming success.",
+    "- Stay inside the workspace directory below. Never run global filesystem searches (`find /`, `find ~`, `rg ~`, `mdfind`).",
+    "- Never run `git commit` or `git push` unless the user explicitly asks you to.",
+    "- Keep final replies concise and grounded strictly in observed tool output. Never guess paths, symbols, or command results."
+  ].join("\n")
+
+  const envHeader = `Environment:\n- Platform: ${platform}\n- Workspace: `
+  const coreFixedBytes =
+    Buffer.byteLength(staticPrefix, "utf8") +
+    2 +
+    Buffer.byteLength(envHeader, "utf8")
+  const maxCwdBytes = Math.max(16, maxBytes - coreFixedBytes)
+  const safeCwd =
+    Buffer.byteLength(rawCwd, "utf8") <= maxCwdBytes
+      ? rawCwd
+      : utf8Truncate(rawCwd, maxCwdBytes)
+  const envBlock = `${envHeader}${safeCwd}`
+
+  let remainingBytes =
+    maxBytes -
+    Buffer.byteLength(staticPrefix, "utf8") -
+    Buffer.byteLength(envBlock, "utf8") -
+    2
+
+  const middleSections: Array<string> = []
+  const tryPush = (section: string, capBytes: number): void => {
+    const clean = section.trim()
+    if (!clean || remainingBytes < 32) return
+    const budget = Math.min(capBytes, remainingBytes - 2)
+    if (budget < 24) return
+    const fitted =
+      Buffer.byteLength(clean, "utf8") <= budget
+        ? clean
+        : `${utf8Truncate(clean, Math.max(0, budget - 3)).trimEnd()}...`
+    if (!fitted) return
+    middleSections.push(fitted)
+    remainingBytes -= Buffer.byteLength(fitted, "utf8") + 2
+  }
+
+  if (opts.pinnedContext?.trim()) {
+    tryPush(`Pinned context:\n${opts.pinnedContext.trim()}`, 480)
+  }
+  if (opts.activeMemorySection?.trim()) {
+    tryPush(opts.activeMemorySection.trim(), 320)
+  }
+  if (ctxTokens > 16_384) {
+    if (opts.multiRepoSection?.trim()) {
+      const compactRepo = compactLocalMultiRepo(opts.multiRepoSection, Math.min(220, remainingBytes - 2))
+      if (compactRepo) tryPush(compactRepo, 220)
+    }
+    if (opts.gitSnapshotSection?.trim()) {
+      const compactGit = compactLocalGitSnapshot(opts.gitSnapshotSection, Math.min(280, remainingBytes - 2))
+      if (compactGit) tryPush(compactGit, 280)
+    }
+  }
+
+  const assembled = [staticPrefix, ...middleSections, envBlock].join("\n\n")
+  return Buffer.byteLength(assembled, "utf8") <= maxBytes
+    ? assembled
+    : utf8Truncate(assembled, maxBytes)
+}
 
 const IGNORED_DIRS = new Set([
   "",
@@ -238,6 +431,7 @@ export const captureCacheStableGitSnapshot = (cwd: string): string => {
 export const buildHillclimbedCodingSystemPrompt = (opts: {
   readonly cwd: string
   readonly platform?: string | undefined
+  readonly modelIdentity?: string | undefined
   readonly memoryToolsEnabled?: boolean | undefined
   readonly multiRepoSection?: string | undefined
   readonly gitSnapshotSection?: string | undefined
@@ -245,9 +439,10 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
   readonly activeMemorySection?: string | undefined
 }): string => {
   const platform = opts.platform ?? (process.platform === "linux" ? "Linux" : process.platform === "darwin" ? "macOS" : process.platform)
+  const modelIdentity = opts.modelIdentity?.trim() || NEON_MODEL_IDENTITY
   const sections: Array<string> = [
     [
-      "You are OpenAgents, an autonomous software engineering coding agent powered by Gemini 4 Neon.",
+      `You are OpenAgents, an autonomous software engineering coding agent powered by ${modelIdentity}.`,
       `Working directory: ${opts.cwd}`,
       `Platform: ${platform}`
     ].join("\n"),
@@ -876,7 +1071,24 @@ export const replyClaimsTestsPass = (reply: string): boolean => {
     low.includes("not passing") ||
     low.includes("still fail") ||
     low.includes("tests fail") ||
-    low.includes("test fail")
+    low.includes("test fail") ||
+    low.includes("if tests pass") ||
+    low.includes("if all tests pass") ||
+    low.includes("until tests pass") ||
+    low.includes("until all tests pass") ||
+    low.includes("whether tests pass") ||
+    low.includes("whether all tests pass") ||
+    low.includes("make sure tests pass") ||
+    low.includes("make sure all tests pass") ||
+    low.includes("ensure tests pass") ||
+    low.includes("ensure all tests pass") ||
+    low.includes("check if tests pass") ||
+    low.includes("check if all tests pass") ||
+    low.includes("see if tests pass") ||
+    low.includes("verify tests pass") ||
+    low.includes("verify all tests pass") ||
+    low.includes("verify that tests pass") ||
+    low.includes("verify that all tests pass")
   ) {
     return false
   }
@@ -1262,7 +1474,8 @@ export const buildPostCompactWorkingSetSection = (opts: {
   readonly gitPorcelainOverride?: string | undefined
 }): { readonly section: string; readonly restoredFiles: number } => {
   if (!opts.cwd || !fs.existsSync(opts.cwd)) return { section: "", restoredFiles: 0 }
-  const maxBytes = opts.maxBytes ?? 24_000
+  const winBudget = restoreBudgetForWindow(opts.contextWindowTokens, false)
+  const maxBytes = opts.maxBytes ?? Math.min(24_000, Math.max(2048, winBudget * 3 + 512))
   const dirtyPaths =
     opts.gitPorcelainOverride !== undefined
       ? parseGitPorcelainPaths(opts.gitPorcelainOverride)
@@ -1304,7 +1517,6 @@ export const buildPostCompactWorkingSetSection = (opts: {
     })
   }
 
-  const winBudget = restoreBudgetForWindow(opts.contextWindowTokens, false)
   const availTok = Math.max(64, Math.floor((maxBytes * 7) / 24))
   const fileBudget = Math.min(winBudget, availTok)
   const itemCap = restoreItemCap(fileBudget, POST_COMPACT_MAX_FILES, POST_COMPACT_FILE_TOK_CAP)
@@ -1564,6 +1776,13 @@ export const extractActiveUserGoal = (messages: ReadonlyArray<CompactableMessage
  *   - `# Restored Working Set (Post-Compaction)` (fresh disk contents via Working-Set Context Compiler!)
  *   - `Current user request:` (unwrapped active user goal!)
  */
+const defaultMaxSummaryCharsForWindow = (contextWindowTokens: number): number => {
+  if (contextWindowTokens <= 0 || contextWindowTokens >= 65_536) return 16_000
+  if (contextWindowTokens <= 8_192) return 2_800
+  if (contextWindowTokens <= 16_384) return 8_000
+  return 12_000
+}
+
 export const buildCompactBenchSummary = (opts: {
   readonly messages: ReadonlyArray<CompactableMessage>
   readonly cwd: string
@@ -1575,7 +1794,7 @@ export const buildCompactBenchSummary = (opts: {
   readonly contextWindowTokens: number
   readonly maxSummaryChars?: number | undefined
 }): { readonly summary: string; readonly driftCount: number; readonly restoredFiles: number } => {
-  const maxSum = opts.maxSummaryChars ?? 16_000
+  const maxSum = opts.maxSummaryChars ?? defaultMaxSummaryCharsForWindow(opts.contextWindowTokens)
   const anchorSet = new Set<string>()
   const anchors: Array<string> = []
 
@@ -1649,11 +1868,15 @@ export const buildCompactBenchSummary = (opts: {
 
   let restoredFiles = 0
   if (opts.includeWorkingSet) {
+    const wsMaxBytes =
+      opts.contextWindowTokens > 0 && opts.contextWindowTokens <= 8_192
+        ? Math.max(900, maxSum - bodyUsed)
+        : Math.min(20_000, Math.max(4096, maxSum))
     const ws = buildPostCompactWorkingSetSection({
       cwd: opts.cwd,
       trackedFiles: opts.trackedFiles,
       contextWindowTokens: opts.contextWindowTokens,
-      maxBytes: Math.min(20_000, Math.max(4096, maxSum))
+      maxBytes: wsMaxBytes
     })
     restoredFiles = ws.restoredFiles
     if (ws.section) {
@@ -1663,7 +1886,8 @@ export const buildCompactBenchSummary = (opts: {
 
   const goal = extractActiveUserGoal(opts.messages)
   if (goal) {
-    lines.push("", `Current user request:\n${goal.slice(0, 2400)}`)
+    const goalCap = Math.min(2400, Math.max(400, Math.floor(maxSum / 3)))
+    lines.push("", `Current user request:\n${goal.slice(0, goalCap)}`)
   }
 
   return {
