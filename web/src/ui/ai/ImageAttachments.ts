@@ -404,3 +404,49 @@ export const MessageAttachmentGallery = Html.component({
     )
   }
 })
+
+export const ImageAttachmentActionButton = <Msg>(
+  h: Html.H<Msg>,
+  options: {
+    readonly className: string
+    readonly ariaLabel: string
+    readonly testId?: string | undefined
+    readonly iconSize: number
+    readonly onClick: Msg
+  }
+) =>
+  h.button
+    .class(options.className)
+    .attrs({
+      type: "button",
+      "aria-label": options.ariaLabel,
+      ...(options.testId ? { "data-testid": options.testId } : {})
+    })
+    .on("click", options.onClick)
+    .children(Icon(h, { name: "x", size: options.iconSize }))
+
+export const ImageFilePickerControl = <Msg>(
+  h: Html.H<Msg>,
+  options: {
+    readonly className: string
+    readonly accept: string
+    readonly disabled: boolean
+    readonly ariaLabel: string
+    readonly testId?: string | undefined
+    readonly onFiles: (files: ReadonlyArray<File>) => Msg | undefined
+  }
+) =>
+  h.input
+    .class(options.className)
+    .attrs({
+      type: "file",
+      accept: options.accept,
+      multiple: "",
+      "aria-label": options.ariaLabel,
+      ...(options.testId ? { "data-testid": options.testId } : {})
+    })
+    .prop("disabled", options.disabled)
+    .value("")
+    .on("change", ({ files }): Msg | undefined =>
+      files.length > 0 ? options.onFiles(files) : undefined
+    )

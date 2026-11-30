@@ -4,6 +4,7 @@ import {
   BareApp,
   dispatchBareNewChat,
   dispatchBareToggleSidebar,
+  enableBareLiveConvexSync,
   ensureNativeDispatchers,
   focusBareInput,
   HydrateBareConvex,
@@ -103,6 +104,7 @@ const BareServices = Layer.mergeAll(
 const Main = Layer.effectDiscard(
   Effect.gen(function* () {
     ensureNativeDispatchers()
+    enableBareLiveConvexSync({ streamDeltas: true })
     installBackgroundWindowDrag()
     installKeyboardShortcuts()
     installThreadScrollTracking()

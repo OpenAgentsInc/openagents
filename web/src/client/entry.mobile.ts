@@ -4,6 +4,7 @@ import {
   BareApp,
   type BareMessage,
   BareMsg,
+  enableBareLiveConvexSync,
   ensureNativeDispatchers,
   HydrateBareConvex,
   installThreadScrollTracking,
@@ -171,13 +172,14 @@ const MobileHydrateBareConvexLayer = HydrateBareConvex.toLayer(({ accountId }) =
       errorText: m.errorText,
       startedAtMs: m.createdMs,
       durationMs: null,
-      streaming: false,
+      streaming: m.streaming === true,
       fadeActive: false
     }))
     return BareMsg.ConvexHydrated({
       result: {
         accountId,
         conversationId: loaded.conversationId,
+        lastEventSeq: loaded.lastEventSeq,
         conversations: [...loaded.conversations],
         messages
       }
@@ -192,13 +194,13 @@ const MobileLoadBareConversationLayer = LoadBareConversation.toLayer(
         mobileConvexSync.clearToken()
         lastHydratedAccountId = accountId
       }
-      const loaded = await mobileConvexSync.loadConversation(conversationId)
+      const loaded = await mobileConvexSync.loadConversationSnapshot(conversationId)
       if (loaded === null) {
         return BareMsg.ConversationLoaded({
-          result: { accountId, conversationId, gen, ok: false, messages: [] }
+          result: { accountId, conversationId, gen, ok: false, lastEventSeq: 0, messages: [] }
         })
       }
-      const messages: ReadonlyArray<BareMessage> = loaded.map((m) => ({
+      const messages: ReadonlyArray<BareMessage> = loaded.messages.map((m) => ({
         id: m.id,
         role: m.role,
         text: m.text,
@@ -208,11 +210,18 @@ const MobileLoadBareConversationLayer = LoadBareConversation.toLayer(
         errorText: m.errorText,
         startedAtMs: m.createdMs,
         durationMs: null,
-        streaming: false,
+        streaming: m.streaming === true,
         fadeActive: false
       }))
       return BareMsg.ConversationLoaded({
-        result: { accountId, conversationId, gen, ok: true, messages }
+        result: {
+          accountId,
+          conversationId,
+          gen,
+          ok: true,
+          lastEventSeq: loaded.lastEventSeq,
+          messages
+        }
       })
     })
 )
@@ -246,6 +255,7 @@ const BareMobileServices = Layer.mergeAll(
 const Main = Layer.effectDiscard(
   Effect.gen(function* () {
     ensureNativeDispatchers()
+    enableBareLiveConvexSync({ syncClient: mobileConvexSync, streamDeltas: false })
     applyMobileDocumentAttrs()
     installEnterSubmitGuard()
     installThreadScrollTracking()

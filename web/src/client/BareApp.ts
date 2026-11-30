@@ -12,6 +12,8 @@ import {
 import { ActivityGroup } from "../ui/ai/ActivityGroup.ts"
 import {
   attachmentPreviewUrl,
+  ImageAttachmentActionButton,
+  ImageFilePickerControl,
   MessageAttachmentGallery,
   processImageFiles
 } from "../ui/ai/ImageAttachments.ts"
@@ -44,6 +46,7 @@ import { Textarea } from "../ui/Textarea.ts"
 const IMAGE_ACCEPT_ATTR = IMAGE_ATTACHMENT_MIME_TYPES.join(",")
 import { WorkingDirPicker } from "../ui/WorkingDirPicker.ts"
 import {
+  BareConvexLiveConnection,
   BareConvexSyncClient,
   type BareConvexSyncToken,
   DEFAULT_CONVEX_URL,
@@ -111,7 +114,168 @@ const pendingRpcs = new Map<string, (result: unknown) => void>()
 const eventListeners = new Set<(event: BareWorkerEvent, at: number) => void>()
 const sidebarToggleListeners = new Set<() => void>()
 const newChatListeners = new Set<() => void>()
+const liveConversationsListeners = new Set<
+  (accountId: string, conversations: ReadonlyArray<BareConversationItem>) => void
+>()
+const liveSnapshotListeners = new Set<(snapshot: BareConversationSyncPayload) => void>()
 const scanByMessageId = new Map<string, AssistantTextScan>()
+
+let liveConvexConnection: BareConvexLiveConnection | null = null
+let liveSyncStreamDeltasEnabled = false
+let liveStreamSyncClient: BareConvexSyncClient | null = null
+let lastFocusRefreshAt = 0
+
+interface PendingStreamDeltaBuffer {
+  conversationId: string
+  turnId: string
+  thoughtText: string
+  replyText: string
+  nextDeltaSeq: number
+  timer: ReturnType<typeof setTimeout> | null
+}
+
+let activeStreamBuffer: PendingStreamDeltaBuffer | null = null
+
+const flushActiveStreamBuffer = (): void => {
+  const buf = activeStreamBuffer
+  const client = liveStreamSyncClient
+  if (!buf || !client || !liveSyncStreamDeltasEnabled) return
+  if (buf.timer !== null) {
+    clearTimeout(buf.timer)
+    buf.timer = null
+  }
+  const thought = buf.thoughtText
+  const reply = buf.replyText
+  buf.thoughtText = ""
+  buf.replyText = ""
+  if (thought.length > 0) {
+    const seq = buf.nextDeltaSeq
+    buf.nextDeltaSeq += 1
+    void client.appendStreamDelta({
+      conversationId: buf.conversationId,
+      turnId: buf.turnId,
+      kind: "thinking_delta",
+      text: thought,
+      deltaSeq: seq
+    })
+  }
+  if (reply.length > 0) {
+    const seq = buf.nextDeltaSeq
+    buf.nextDeltaSeq += 1
+    void client.appendStreamDelta({
+      conversationId: buf.conversationId,
+      turnId: buf.turnId,
+      kind: "text_delta",
+      text: reply,
+      deltaSeq: seq
+    })
+  }
+}
+
+const clearBareStreamDeltaBuffer = (): void => {
+  if (activeStreamBuffer?.timer !== null && activeStreamBuffer?.timer !== undefined) {
+    clearTimeout(activeStreamBuffer.timer)
+  }
+  activeStreamBuffer = null
+}
+
+const queueBareStreamDelta = (
+  conversationId: string,
+  turnId: string,
+  kind: "thinking_delta" | "text_delta",
+  text: string
+): void => {
+  if (
+    !liveSyncStreamDeltasEnabled ||
+    liveStreamSyncClient === null ||
+    conversationId.length === 0 ||
+    turnId.length === 0 ||
+    text.length === 0
+  ) {
+    return
+  }
+  if (
+    activeStreamBuffer === null ||
+    activeStreamBuffer.conversationId !== conversationId ||
+    activeStreamBuffer.turnId !== turnId
+  ) {
+    clearBareStreamDeltaBuffer()
+    activeStreamBuffer = {
+      conversationId,
+      turnId,
+      thoughtText: "",
+      replyText: "",
+      nextDeltaSeq: 1,
+      timer: null
+    }
+  }
+  if (kind === "thinking_delta") {
+    activeStreamBuffer.thoughtText += text
+  } else {
+    activeStreamBuffer.replyText += text
+  }
+  const bufferedLen = activeStreamBuffer.thoughtText.length + activeStreamBuffer.replyText.length
+  if (bufferedLen >= 2048) {
+    flushActiveStreamBuffer()
+    return
+  }
+  if (activeStreamBuffer.timer === null && typeof setTimeout === "function") {
+    activeStreamBuffer.timer = setTimeout(() => {
+      flushActiveStreamBuffer()
+    }, 750)
+  }
+}
+
+export const dispatchBareLiveConversations = (
+  accountId: string,
+  conversations: ReadonlyArray<BareConversationItem>
+): void => {
+  for (const listener of liveConversationsListeners) {
+    listener(accountId, conversations)
+  }
+}
+
+export const dispatchBareLiveSnapshot = (snapshot: BareConversationSyncPayload): void => {
+  for (const listener of liveSnapshotListeners) {
+    listener(snapshot)
+  }
+}
+
+export const requestBareLiveRefresh = (force = false): void => {
+  if (liveConvexConnection === null) return
+  const now = Date.now()
+  if (!force && now - lastFocusRefreshAt < 1_000) return
+  lastFocusRefreshAt = now
+  void liveConvexConnection.refreshNow()
+}
+
+export const enableBareLiveConvexSync = (opts?: {
+  readonly syncClient?: BareConvexSyncClient | undefined
+  readonly streamDeltas?: boolean | undefined
+}): void => {
+  const client = opts?.syncClient ?? defaultConvexSync
+  liveStreamSyncClient = client
+  liveSyncStreamDeltasEnabled = opts?.streamDeltas === true
+  if (liveConvexConnection !== null) {
+    liveConvexConnection.stop()
+  }
+  liveConvexConnection = new BareConvexLiveConnection({
+    syncClient: client,
+    onConversations: (accountId, conversations) => {
+      dispatchBareLiveConversations(accountId, [...conversations])
+    },
+    onSnapshot: (accountId, snapshot) => {
+      dispatchBareLiveSnapshot({
+        accountId,
+        conversationId: snapshot.conversationId,
+        lastEventSeq: snapshot.lastEventSeq,
+        updatedMs: snapshot.updatedMs,
+        messages: toBareMessages(snapshot.messages),
+        remoteStreaming: snapshot.remoteStreaming
+      })
+    }
+  })
+}
 
 export const dispatchBareToggleSidebar = (): void => {
   for (const listener of sidebarToggleListeners) {
@@ -283,6 +447,14 @@ export const resetBareNativeBridgeForTests = (): void => {
   lastCwdEvent = null
   pendingAcks.clear()
   pendingRpcs.clear()
+  clearBareStreamDeltaBuffer()
+  if (liveConvexConnection !== null) {
+    liveConvexConnection.stop()
+    liveConvexConnection = null
+  }
+  liveSyncStreamDeltasEnabled = false
+  liveStreamSyncClient = null
+  lastFocusRefreshAt = 0
   if (typeof window !== "undefined") {
     const win = window as unknown as NativeDesktopWindow
     delete win.__oaBareInitialCwd
@@ -435,6 +607,7 @@ export type BareConversationItem = typeof BareConversationItem.Type
 export const BareConvexHydrateResult = Schema.Struct({
   accountId: Schema.String,
   conversationId: Schema.String,
+  lastEventSeq: Schema.optional(Schema.Number),
   conversations: Schema.optional(Schema.Array(BareConversationItem)),
   messages: Schema.Array(BareMessage)
 })
@@ -445,9 +618,20 @@ export const BareConversationLoadResult = Schema.Struct({
   conversationId: Schema.String,
   gen: Schema.Number,
   ok: Schema.Boolean,
+  lastEventSeq: Schema.optional(Schema.Number),
   messages: Schema.Array(BareMessage)
 })
 export type BareConversationLoadResult = typeof BareConversationLoadResult.Type
+
+export const BareConversationSyncPayload = Schema.Struct({
+  accountId: Schema.String,
+  conversationId: Schema.String,
+  lastEventSeq: Schema.Number,
+  updatedMs: Schema.Number,
+  messages: Schema.Array(BareMessage),
+  remoteStreaming: Schema.Boolean
+})
+export type BareConversationSyncPayload = typeof BareConversationSyncPayload.Type
 
 export const BareMsg = UiSchema.TaggedEnum({
   LoginEmailChanged: { value: Schema.String },
@@ -460,6 +644,11 @@ export const BareMsg = UiSchema.TaggedEnum({
   LoginClickedOAuth: { provider: BareOAuthProvider },
   LoginAuthSettled: { result: BareAuthRpcAck },
   ConvexHydrated: { result: BareConvexHydrateResult },
+  ConversationsSynced: {
+    accountId: Schema.String,
+    conversations: Schema.Array(BareConversationItem)
+  },
+  ConversationSynced: { snapshot: BareConversationSyncPayload },
   SelectedConversation: { id: Schema.String },
   ConversationLoaded: { result: BareConversationLoadResult },
   StartedNewConversation: {},
@@ -586,6 +775,7 @@ const toBareMessages = (
     readonly activity: ReadonlyArray<ActivityItem>
     readonly errorText: string
     readonly createdMs: number
+    readonly streaming?: boolean | undefined
   }>
 ): ReadonlyArray<BareMessage> =>
   saved.map((m) => ({
@@ -598,7 +788,7 @@ const toBareMessages = (
     errorText: m.errorText,
     startedAtMs: m.createdMs,
     durationMs: null,
-    streaming: false,
+    streaming: m.streaming === true,
     fadeActive: false
   }))
 
@@ -614,7 +804,7 @@ export class HydrateBareConvex extends Command.Service<HydrateBareConvex>()(
       const loaded = await defaultConvexSync.loadLatestConversation()
       if (!loaded) {
         return BareMsg.ConvexHydrated({
-          result: { accountId, conversationId: "", conversations: [], messages: [] }
+          result: { accountId, conversationId: "", lastEventSeq: 0, conversations: [], messages: [] }
         })
       }
       if (loaded.conversationId.length > 0) {
@@ -624,6 +814,7 @@ export class HydrateBareConvex extends Command.Service<HydrateBareConvex>()(
         result: {
           accountId,
           conversationId: loaded.conversationId,
+          lastEventSeq: loaded.lastEventSeq,
           conversations: [...loaded.conversations],
           messages: toBareMessages(loaded.messages)
         }
@@ -645,10 +836,10 @@ export class LoadBareConversation extends Command.Service<LoadBareConversation>(
 ) {
   static readonly layer = this.toLayer(({ accountId, conversationId, gen }) =>
     Effect.promise<BareMsg>(async () => {
-      const loaded = await defaultConvexSync.loadConversation(conversationId)
+      const loaded = await defaultConvexSync.loadConversationSnapshot(conversationId)
       if (loaded === null) {
         return BareMsg.ConversationLoaded({
-          result: { accountId, conversationId, gen, ok: false, messages: [] }
+          result: { accountId, conversationId, gen, ok: false, lastEventSeq: 0, messages: [] }
         })
       }
       return BareMsg.ConversationLoaded({
@@ -657,7 +848,8 @@ export class LoadBareConversation extends Command.Service<LoadBareConversation>(
           conversationId,
           gen,
           ok: true,
-          messages: toBareMessages(loaded)
+          lastEventSeq: loaded.lastEventSeq,
+          messages: toBareMessages(loaded.messages)
         }
       })
     })
@@ -870,9 +1062,23 @@ const bareWorkerEventsSubscription = Subscription.make(
         const onNewChat = () => {
           Queue.offerUnsafe(queue, BareMsg.StartedNewConversation())
         }
+        const onLiveConversations = (
+          accountId: string,
+          conversations: ReadonlyArray<BareConversationItem>
+        ) => {
+          Queue.offerUnsafe(
+            queue,
+            BareMsg.ConversationsSynced({ accountId, conversations: [...conversations] })
+          )
+        }
+        const onLiveSnapshot = (snapshot: BareConversationSyncPayload) => {
+          Queue.offerUnsafe(queue, BareMsg.ConversationSynced({ snapshot }))
+        }
         eventListeners.add(listener)
         sidebarToggleListeners.add(onToggleSidebar)
         newChatListeners.add(onNewChat)
+        liveConversationsListeners.add(onLiveConversations)
+        liveSnapshotListeners.add(onLiveSnapshot)
         if (lastAuthEvent !== null) {
           Queue.offerUnsafe(
             queue,
@@ -887,17 +1093,78 @@ const bareWorkerEventsSubscription = Subscription.make(
         }
         requestNativeAuth()
         requestNativeCwd()
-        return { listener, onToggleSidebar, onNewChat }
+        return { listener, onToggleSidebar, onNewChat, onLiveConversations, onLiveSnapshot }
       }),
-      ({ listener, onToggleSidebar, onNewChat }) =>
+      ({ listener, onToggleSidebar, onNewChat, onLiveConversations, onLiveSnapshot }) =>
         Effect.sync(() => {
           eventListeners.delete(listener)
           sidebarToggleListeners.delete(onToggleSidebar)
           newChatListeners.delete(onNewChat)
+          liveConversationsListeners.delete(onLiveConversations)
+          liveSnapshotListeners.delete(onLiveSnapshot)
         })
     )
   )
 )
+
+const makeBareConvexAccountLiveSubscription = (accountId: string) =>
+  Subscription.make("openagents/BareConvexAccountLive", accountId, (acct) =>
+    Stream.callback<BareMsg>(() =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          if (liveConvexConnection !== null) {
+            liveConvexConnection.start(acct)
+          }
+          const onFocus = () => requestBareLiveRefresh(false)
+          const onVisibility = () => {
+            if (typeof document !== "undefined" && document.visibilityState === "visible") {
+              requestBareLiveRefresh(false)
+            }
+          }
+          const onOnline = () => requestBareLiveRefresh(true)
+          if (typeof window !== "undefined") {
+            window.addEventListener("focus", onFocus)
+            window.addEventListener("online", onOnline)
+          }
+          if (typeof document !== "undefined") {
+            document.addEventListener("visibilitychange", onVisibility)
+          }
+          return () => {
+            if (typeof window !== "undefined") {
+              window.removeEventListener("focus", onFocus)
+              window.removeEventListener("online", onOnline)
+            }
+            if (typeof document !== "undefined") {
+              document.removeEventListener("visibilitychange", onVisibility)
+            }
+            if (liveConvexConnection !== null) {
+              liveConvexConnection.stop()
+            }
+          }
+        }),
+        (cleanup) => Effect.sync(cleanup)
+      )
+    )
+  )
+
+const makeBareConvexConversationLiveSubscription = (accountId: string, conversationId: string) =>
+  Subscription.make("openagents/BareConvexConversationLive", [accountId, conversationId] as const, ([, convId]) =>
+    Stream.callback<BareMsg>(() =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          if (liveConvexConnection !== null) {
+            liveConvexConnection.watchConversation(convId)
+          }
+          return () => {
+            if (liveConvexConnection !== null) {
+              liveConvexConnection.unwatchConversation(convId)
+            }
+          }
+        }),
+        (cleanup) => Effect.sync(cleanup)
+      )
+    )
+  )
 
 const extractClipboardImageFiles = (dt: DataTransfer | null): ReadonlyArray<File> => {
   if (!dt) return []
@@ -1026,6 +1293,7 @@ export const BareModel = Schema.Struct({
   conversationId: Schema.String,
   activeTurnId: Schema.String,
   hydratedAccountId: Schema.String,
+  lastSyncedSeq: Schema.Number,
   conversations: Schema.Array(BareConversationItem),
   conversationsLoading: Schema.Boolean,
   loadingConversationId: Schema.String,
@@ -1307,6 +1575,7 @@ const applyWorkerEvent = (
     }
 
     // Signed out: wipe live session state and strictly re-lock to the WorkOS Login Gate.
+    clearBareStreamDeltaBuffer()
     defaultConvexSync.clearToken()
     scanByMessageId.clear()
     queueMicrotask(() => focusLoginField("login-email-input"))
@@ -1325,6 +1594,7 @@ const applyWorkerEvent = (
         conversationId: "",
         activeTurnId: "",
         hydratedAccountId: "",
+        lastSyncedSeq: 0,
         conversations: [],
         conversationsLoading: false,
         loadingConversationId: "",
@@ -1413,6 +1683,7 @@ const applyWorkerEvent = (
   switch (event.kind) {
     case "thought": {
       if (event.text.length === 0) return { model, commands: [] }
+      queueBareStreamDelta(model.conversationId, model.activeTurnId, "thinking_delta", event.text)
       if (replyRawText.length > 0) {
         promoteInterimReply()
       }
@@ -1512,6 +1783,7 @@ const applyWorkerEvent = (
     }
     case "reply": {
       if (event.text.length === 0) return { model, commands: [] }
+      queueBareStreamDelta(model.conversationId, model.activeTurnId, "text_delta", event.text)
       closeRunningThoughts(activity, at)
       replyRawText += event.text
 
@@ -1550,6 +1822,7 @@ const applyWorkerEvent = (
       break
     }
     case "ended": {
+      clearBareStreamDeltaBuffer()
       closeRunningThoughts(activity, at)
       const flushed = replyText !== replyRawText
       replyText = replyRawText
@@ -1916,6 +2189,41 @@ const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
     )
 }
 
+const bareMessagesEquivalent = (
+  a: ReadonlyArray<BareMessage>,
+  b: ReadonlyArray<BareMessage>
+): boolean => {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i]!
+    const right = b[i]!
+    if (
+      left.id !== right.id ||
+      left.role !== right.role ||
+      left.text !== right.text ||
+      left.errorText !== right.errorText ||
+      left.streaming !== right.streaming ||
+      (left.attachments?.length ?? 0) !== (right.attachments?.length ?? 0) ||
+      left.activity.length !== right.activity.length
+    ) {
+      return false
+    }
+    if (left.activity.length > 0) {
+      const lTail = left.activity[left.activity.length - 1]!
+      const rTail = right.activity[right.activity.length - 1]!
+      if (
+        lTail.kind !== rTail.kind ||
+        lTail.running !== rTail.running ||
+        (lTail.text ?? "") !== (rTail.text ?? "") ||
+        (lTail.output ?? "") !== (rTail.output ?? "")
+      ) {
+        return false
+      }
+    }
+  }
+  return true
+}
+
 export const BareApp = Html.component({
   name: "BareApp",
   model: BareModel,
@@ -1939,6 +2247,7 @@ export const BareApp = Html.component({
       conversationId: "",
       activeTurnId: "",
       hydratedAccountId: "",
+      lastSyncedSeq: 0,
       conversations: [],
       conversationsLoading: false,
       loadingConversationId: "",
@@ -1963,7 +2272,18 @@ export const BareApp = Html.component({
       messages: []
     }
   },
-  subscriptions: () => [bareWorkerEventsSubscription, bareImageEventsSubscription],
+  subscriptions: ({ model }) => [
+    bareWorkerEventsSubscription,
+    bareImageEventsSubscription,
+    ...(model.authState === "signed_in" && model.authAccountId.length > 0
+      ? [
+          makeBareConvexAccountLiveSubscription(model.authAccountId),
+          ...(model.conversationId.length > 0
+            ? [makeBareConvexConversationLiveSubscription(model.authAccountId, model.conversationId)]
+            : [])
+        ]
+      : [])
+  ],
   update: {
     LoginEmailChanged: ($, msg) =>
       $.evolve({ loginEmail: msg.value, loginError: null }),
@@ -2111,12 +2431,13 @@ export const BareApp = Html.component({
         result.conversations ?? [],
         $.model.conversations
       )
+      const hydratedSeq = result.lastEventSeq ?? 0
       if ($.model.messages.length > 0 || $.model.loadingConversationId.length > 0) {
         return $.evolve({
           conversations: mergedConversations,
           conversationsLoading: false,
           ...(result.conversationId.length > 0 && $.model.conversationId.length === 0
-            ? { conversationId: result.conversationId }
+            ? { conversationId: result.conversationId, lastSyncedSeq: hydratedSeq }
             : {})
         })
       }
@@ -2125,7 +2446,7 @@ export const BareApp = Html.component({
           conversations: mergedConversations,
           conversationsLoading: false,
           ...(result.conversationId.length > 0 && $.model.conversationId.length === 0
-            ? { conversationId: result.conversationId }
+            ? { conversationId: result.conversationId, lastSyncedSeq: hydratedSeq }
             : {})
         })
       }
@@ -2135,8 +2456,105 @@ export const BareApp = Html.component({
         conversations: mergedConversations,
         conversationsLoading: false,
         conversationId: result.conversationId,
+        lastSyncedSeq: hydratedSeq,
         nextSeq: Math.max($.model.nextSeq, result.messages.length + 1),
         messages: result.messages
+      })
+    },
+
+    ConversationsSynced: ($, { accountId, conversations }) => {
+      if ($.model.authState !== "signed_in" || accountId !== $.model.authAccountId) {
+        return $.model
+      }
+      const mergedConversations = mergeConversationsChronological(
+        conversations,
+        $.model.conversations
+      )
+      return $.evolve({
+        conversations: mergedConversations,
+        conversationsLoading: false
+      })
+    },
+
+    ConversationSynced: ($, { snapshot }) => {
+      if (
+        $.model.authState !== "signed_in" ||
+        snapshot.accountId !== $.model.authAccountId ||
+        snapshot.conversationId.length === 0 ||
+        snapshot.conversationId !== $.model.conversationId ||
+        $.model.submitting ||
+        $.model.streaming ||
+        $.model.loadingConversationId.length > 0
+      ) {
+        return $.model
+      }
+      if (
+        snapshot.lastEventSeq > 0 &&
+        $.model.lastSyncedSeq > 0 &&
+        snapshot.lastEventSeq < $.model.lastSyncedSeq
+      ) {
+        return $.model
+      }
+      const hasUnsavedLocal = $.model.messages.some((m) => m.id.startsWith("msg-"))
+      if (hasUnsavedLocal && snapshot.messages.length < $.model.messages.length) {
+        return $.model
+      }
+      const localTail = $.model.messages[$.model.messages.length - 1]
+      const remoteTail = snapshot.messages[snapshot.messages.length - 1]
+      if (
+        hasUnsavedLocal &&
+        snapshot.messages.length === $.model.messages.length &&
+        localTail?.id.startsWith("msg-") &&
+        localTail.role === "assistant" &&
+        !localTail.streaming &&
+        remoteTail?.role === "assistant" &&
+        remoteTail.streaming
+      ) {
+        return $.model
+      }
+
+      const nextSyncedSeq = Math.max($.model.lastSyncedSeq, snapshot.lastEventSeq)
+      const nextConversations =
+        snapshot.updatedMs > 0
+          ? (() => {
+              const existing = $.model.conversations.find((c) => c.id === snapshot.conversationId)
+              if (!existing || snapshot.updatedMs <= existing.updatedMs) {
+                return $.model.conversations
+              }
+              return upsertConversationChronological($.model.conversations, {
+                ...existing,
+                updatedMs: snapshot.updatedMs
+              })
+            })()
+          : $.model.conversations
+
+      if (bareMessagesEquivalent($.model.messages, snapshot.messages)) {
+        if (nextSyncedSeq === $.model.lastSyncedSeq && nextConversations === $.model.conversations) {
+          return $.model
+        }
+        return $.evolve({
+          lastSyncedSeq: nextSyncedSeq,
+          conversations: nextConversations
+        })
+      }
+
+      const grew =
+        snapshot.messages.length > $.model.messages.length ||
+        (remoteTail !== undefined &&
+          (localTail === undefined ||
+            remoteTail.text.length > localTail.text.length ||
+            remoteTail.activity.length > localTail.activity.length ||
+            (localTail.streaming && !remoteTail.streaming)))
+      if (grew) {
+        scrollThreadToBottom(false, true)
+        queueMicrotask(() => scrollThreadToBottom(false, true))
+      }
+
+      return $.evolve({
+        lastSyncedSeq: nextSyncedSeq,
+        conversations: nextConversations,
+        nextSeq: Math.max($.model.nextSeq, snapshot.messages.length + 1),
+        messages: snapshot.messages
       })
     },
 
@@ -2152,14 +2570,27 @@ export const BareApp = Html.component({
       }
       const closeAfter = isNarrowViewport()
       if (targetId === $.model.conversationId && $.model.loadingConversationId.length === 0) {
+        const nextGen = $.model.conversationLoadGen + 1
+        requestBareLiveRefresh(true)
         queueMicrotask(() => focusBareInput(true))
-        return closeAfter ? $.evolve({ sidebarOpen: false }) : $.model
+        return $.evolve({
+          conversationLoadGen: nextGen,
+          ...(closeAfter ? { sidebarOpen: false } : {})
+        }).run(
+          LoadBareConversation.make({
+            accountId: $.model.authAccountId,
+            conversationId: targetId,
+            gen: nextGen
+          })
+        )
       }
       const nextGen = $.model.conversationLoadGen + 1
+      clearBareStreamDeltaBuffer()
       scanByMessageId.clear()
       return $.evolve({
         conversationId: targetId,
         activeTurnId: "",
+        lastSyncedSeq: 0,
         loadingConversationId: targetId,
         conversationLoadGen: nextGen,
         attachments: [],
@@ -2184,13 +2615,36 @@ export const BareApp = Html.component({
     },
 
     ConversationLoaded: ($, { result }) => {
-      if ($.model.authState !== "signed_in") return $.model
+      if ($.model.authState !== "signed_in" || $.model.submitting || $.model.streaming) {
+        return $.model
+      }
       if (
         result.accountId !== $.model.authAccountId ||
         result.gen !== $.model.conversationLoadGen ||
         result.conversationId !== $.model.conversationId
       ) {
         return $.model
+      }
+      const isBackgroundRefresh = $.model.loadingConversationId.length === 0
+      if (isBackgroundRefresh) {
+        if (!result.ok) return $.model
+        const hasUnsavedLocal = $.model.messages.some((m) => m.id.startsWith("msg-"))
+        if (hasUnsavedLocal && result.messages.length < $.model.messages.length) {
+          return $.model
+        }
+        const nextSyncedSeq = Math.max($.model.lastSyncedSeq, result.lastEventSeq ?? 0)
+        if (bareMessagesEquivalent($.model.messages, result.messages)) {
+          return nextSyncedSeq !== $.model.lastSyncedSeq
+            ? $.evolve({ lastSyncedSeq: nextSyncedSeq })
+            : $.model
+        }
+        scrollThreadToBottom(false, true)
+        queueMicrotask(() => scrollThreadToBottom(false, true))
+        return $.evolve({
+          lastSyncedSeq: nextSyncedSeq,
+          nextSeq: Math.max($.model.nextSeq, result.messages.length + 1),
+          messages: result.messages
+        })
       }
       scrollThreadToBottom(true)
       queueMicrotask(() => {
@@ -2199,6 +2653,7 @@ export const BareApp = Html.component({
       })
       return $.evolve({
         loadingConversationId: "",
+        lastSyncedSeq: Math.max($.model.lastSyncedSeq, result.lastEventSeq ?? 0),
         nextSeq: Math.max($.model.nextSeq, result.messages.length + 1),
         messages: result.messages
       })
@@ -2209,11 +2664,13 @@ export const BareApp = Html.component({
         return $.model
       }
       const closeAfter = isNarrowViewport()
+      clearBareStreamDeltaBuffer()
       scanByMessageId.clear()
       queueMicrotask(() => focusBareInput(true))
       return $.evolve({
         conversationId: "",
         activeTurnId: "",
+        lastSyncedSeq: 0,
         loadingConversationId: "",
         conversationLoadGen: $.model.conversationLoadGen + 1,
         attachments: [],
@@ -2802,15 +3259,13 @@ export const BareApp = Html.component({
                                             alt: att.name
                                           })
                                         : null,
-                                      h.button
-                                        .class("oa-bare-thumb-remove")
-                                        .attrs({
-                                          type: "button",
-                                          "aria-label": `Remove ${att.name}`,
-                                          "data-testid": "bare-composer-thumb-remove"
-                                        })
-                                        .on("click", BareMsg.RemovedAttachment({ id: att.id }))
-                                        .children(Icon(h, { name: "x", size: 11 }))
+                                      ImageAttachmentActionButton(h, {
+                                        className: "oa-bare-thumb-remove",
+                                        ariaLabel: `Remove ${att.name}`,
+                                        testId: "bare-composer-thumb-remove",
+                                        iconSize: 11,
+                                        onClick: BareMsg.RemovedAttachment({ id: att.id })
+                                      })
                                     )
                                 }),
                                 model.processingImages
@@ -2835,14 +3290,12 @@ export const BareApp = Html.component({
                               })
                               .children(
                                 h.span(model.attachmentError),
-                                h.button
-                                  .class("oa-bare-att-error-close")
-                                  .attrs({
-                                    type: "button",
-                                    "aria-label": "Dismiss attachment error"
-                                  })
-                                  .on("click", BareMsg.DismissedAttachmentError())
-                                  .children(Icon(h, { name: "x", size: 13 }))
+                                ImageAttachmentActionButton(h, {
+                                  className: "oa-bare-att-error-close",
+                                  ariaLabel: "Dismiss attachment error",
+                                  iconSize: 13,
+                                  onClick: BareMsg.DismissedAttachmentError()
+                                })
                               )
                           : null,
                         h.div.class("oa-bare-bar-row").children(
@@ -2858,20 +3311,15 @@ export const BareApp = Html.component({
                             })
                             .children(
                               Icon(h, { name: "image", size: 16 }),
-                              h.input
-                                .class("oa-bare-attach-input")
-                                .attrs({
-                                  type: "file",
-                                  accept: IMAGE_ACCEPT_ATTR,
-                                  multiple: "",
-                                  "aria-label": "Attach images",
-                                  "data-testid": "bare-attach-image-input"
-                                })
-                                .prop("disabled", attachDisabled)
-                                .value("")
-                                .on("change", ({ files }): BareMsg | undefined =>
+                              ImageFilePickerControl(h, {
+                                className: "oa-bare-attach-input",
+                                accept: IMAGE_ACCEPT_ATTR,
+                                disabled: attachDisabled,
+                                ariaLabel: "Attach images",
+                                testId: "bare-attach-image-input",
+                                onFiles: (files): BareMsg | undefined =>
                                   files.length > 0 ? BareMsg.AddedImageFiles({ files }) : undefined
-                                )
+                              })
                             ),
                           Textarea(h, {
                             value: model.draft,

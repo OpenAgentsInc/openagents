@@ -9,6 +9,8 @@ import {
   type BareConversationItem,
   type BareMessage,
   BareMsg,
+  dispatchBareLiveConversations,
+  dispatchBareLiveSnapshot,
   dispatchBareWorkerEvent,
   HydrateBareConvex,
   InterruptBareTurn,
@@ -37,7 +39,9 @@ import {
 } from "../shared/wire.ts"
 import {
   BareConvexSyncClient,
+  buildAssistantTurnSyncEvents,
   mapConvexEventsToBareMessages,
+  mapConvexSnapshotToBareMessages,
   normalizeConvexConversations
 } from "../client/services/BareConvexSync.ts"
 import {
@@ -1294,5 +1298,418 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     assert.strictEqual(events[0]?.["text"], defaultImagePrompt(1))
     assert.strictEqual(events[1]?.["kind"], "tool_call")
     assert.strictEqual(events[1]?.["toolName"], ATTACHMENTS_TOOL_NAME)
+  })
+
+  it.effect(
+    "live-syncs remote assistant progress, final answers, new sidebar chats, and active-row refresh without clobbering local turns",
+    () =>
+      Effect.gen(function* () {
+        resetBareNativeBridgeForTests()
+        try {
+          const submitted: Array<string> = []
+          const setConversations: Array<string> = []
+          let loadCount = 0
+          const initialUserOnly: ReadonlyArray<BareMessage> = [
+            {
+              id: "convex-u-turn4",
+              role: "user",
+              text: "add ctrl+n new chat",
+              rawText: "add ctrl+n new chat",
+              activity: [],
+              errorText: "",
+              startedAtMs: 1_796_012_338_425,
+              durationMs: null,
+              streaming: false,
+              fadeActive: false
+            }
+          ]
+          const refreshedWithAnswer: ReadonlyArray<BareMessage> = [
+            ...initialUserOnly,
+            {
+              id: "convex-a-turn4",
+              role: "assistant",
+              text: "Added Ctrl+N / Cmd+N New Chat support.",
+              rawText: "Added Ctrl+N / Cmd+N New Chat support.",
+              activity: [],
+              errorText: "",
+              startedAtMs: 1_796_012_810_047,
+              durationMs: null,
+              streaming: false,
+              fadeActive: false
+            }
+          ]
+
+          const baseLayer = makeBareTestLayer(submitted, {
+            onSetConversation: (id) => setConversations.push(id),
+            hydratedConversation: {
+              conversationId: "conv-linux-1",
+              conversations: [
+                {
+                  id: "conv-linux-1",
+                  title: "Who are you",
+                  workspace: "/home/user/openagents",
+                  sourceDevice: "desktop-linux",
+                  updatedMs: 1_796_012_338_425
+                }
+              ],
+              messages: initialUserOnly
+            }
+          })
+          const testLayer = Layer.merge(
+            baseLayer,
+            LoadBareConversation.toLayer(({ accountId, conversationId, gen }) =>
+              Effect.sync(() => {
+                loadCount += 1
+                return BareMsg.ConversationLoaded({
+                  result: {
+                    accountId,
+                    conversationId,
+                    gen,
+                    ok: true,
+                    lastEventSeq: 301,
+                    messages: refreshedWithAnswer
+                  }
+                })
+              })
+            )
+          )
+
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            dispatchBareWorkerEvent({
+              kind: "auth",
+              state: "signed_in",
+              accountId: "wos_user_sync",
+              email: "chris@openagents.com",
+              label: "Chris"
+            })
+            yield* TestHost.settle
+
+            // Initially Mac only sees the user's question from Linux (no answer yet).
+            yield* play.expect(Locator.testId("bare-user-msg")).toExist()
+            yield* play.expect(Locator.testId("bare-reply")).toBeAbsent()
+
+            // 1. While Linux is running, a live Convex snapshot pushes remote streaming progress.
+            dispatchBareLiveSnapshot({
+              accountId: "wos_user_sync",
+              conversationId: "conv-linux-1",
+              lastEventSeq: 12,
+              updatedMs: 1_796_012_500_000,
+              remoteStreaming: true,
+              messages: [
+                ...initialUserOnly,
+                {
+                  id: "convex-a-turn4",
+                  role: "assistant",
+                  text: "Wiring Ctrl+N...",
+                  rawText: "Wiring Ctrl+N...",
+                  activity: [
+                    {
+                      id: "cx-stream-thought-turn4",
+                      kind: "thought",
+                      text: "Inspecting BareApp.ts",
+                      running: false
+                    }
+                  ],
+                  errorText: "",
+                  startedAtMs: 1_796_012_400_000,
+                  durationMs: null,
+                  streaming: true,
+                  fadeActive: false
+                }
+              ]
+            })
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-reply")).toExist()
+
+            // 2. Linux finishes and Convex pushes the completed final answer + updated sidebar list.
+            dispatchBareLiveSnapshot({
+              accountId: "wos_user_sync",
+              conversationId: "conv-linux-1",
+              lastEventSeq: 301,
+              updatedMs: 1_796_012_810_047,
+              remoteStreaming: false,
+              messages: refreshedWithAnswer
+            })
+            dispatchBareLiveConversations("wos_user_sync", [
+              {
+                id: "conv-linux-new",
+                title: "Fresh Linux chat",
+                workspace: "/home/user/openagents",
+                sourceDevice: "desktop-linux",
+                updatedMs: 1_796_012_900_000
+              },
+              {
+                id: "conv-linux-1",
+                title: "Who are you",
+                workspace: "/home/user/openagents",
+                sourceDevice: "desktop-linux",
+                updatedMs: 1_796_012_810_047
+              }
+            ])
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.text("Added Ctrl+N / Cmd+N New Chat support.")).toExist()
+            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-linux-new")).toExist()
+            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-linux-1")).toExist()
+            yield* play.expect(Locator.text("Fresh Linux chat")).toExist()
+
+            // 3. Stale lower-sequence snapshot must NEVER overwrite the newer final answer.
+            dispatchBareLiveSnapshot({
+              accountId: "wos_user_sync",
+              conversationId: "conv-linux-1",
+              lastEventSeq: 7,
+              updatedMs: 1_796_012_338_425,
+              remoteStreaming: false,
+              messages: initialUserOnly
+            })
+            yield* TestHost.settle
+            yield* play.expect(Locator.text("Added Ctrl+N / Cmd+N New Chat support.")).toExist()
+
+            // 4. Clicking the ALREADY-selected conversation refreshes in place without resetting worker.
+            const prevSetCount = setConversations.length
+            yield* play.click(Locator.testId("bare-sidebar-conv-conv-linux-1-hit"))
+            yield* TestHost.settle
+            assert.strictEqual(loadCount, 1)
+            assert.strictEqual(setConversations.length, prevSetCount)
+
+            // 5. While Mac runs a local turn and right after it finishes, shorter/stale remote snapshots
+            //    must NOT erase the locally-completed turn.
+            yield* play.type(Locator.testId("bare-input"), "Follow-up from Mac")
+            yield* play.click(Locator.testId("bare-submit"))
+            yield* TestHost.settle
+            dispatchBareWorkerEvent({ kind: "reply", text: "Local Mac answer." })
+            dispatchBareWorkerEvent({ kind: "ended", ending: "finished", text: "Local Mac answer." })
+            yield* TestHost.settle
+
+            dispatchBareLiveSnapshot({
+              accountId: "wos_user_sync",
+              conversationId: "conv-linux-1",
+              lastEventSeq: 302,
+              updatedMs: 1_796_012_950_000,
+              remoteStreaming: true,
+              messages: [
+                ...refreshedWithAnswer,
+                {
+                  id: "convex-u-local",
+                  role: "user",
+                  text: "Follow-up from Mac",
+                  rawText: "Follow-up from Mac",
+                  activity: [],
+                  errorText: "",
+                  startedAtMs: 1_796_012_940_000,
+                  durationMs: null,
+                  streaming: false,
+                  fadeActive: false
+                },
+                {
+                  id: "convex-a-local",
+                  role: "assistant",
+                  text: "",
+                  rawText: "",
+                  activity: [],
+                  errorText: "",
+                  startedAtMs: 1_796_012_940_000,
+                  durationMs: null,
+                  streaming: true,
+                  fadeActive: false
+                }
+              ]
+            })
+            yield* TestHost.settle
+            yield* play.expect(Locator.text("Local Mac answer.")).toExist()
+          }).pipe(Effect.provide(testLayer))
+        } finally {
+          resetBareNativeBridgeForTests()
+        }
+      })
+  )
+
+  it("folds live streamDeltas in mapConvexSnapshotToBareMessages and budgets large assistant turns", () => {
+    const nowMs = 1_796_012_600_000
+    const liveSnap = mapConvexSnapshotToBareMessages(
+      {
+        conversation: {
+          externalId: "conv-1",
+          lastEventSeq: 3,
+          updatedMs: nowMs - 2_000
+        },
+        events: [
+          { sequence: 1, turnId: "t1", kind: "user_message", text: "hello", createdMs: nowMs - 5_000 }
+        ],
+        latestTurn: {
+          turnId: "t1",
+          state: 1,
+          createdMs: nowMs - 5_000,
+          updatedMs: nowMs - 2_000
+        },
+        streamDeltas: [
+          { turnId: "t1", deltaSeq: 1, kind: "thinking_delta", text: "Checking repo", createdMs: nowMs - 3_000 },
+          { turnId: "t1", deltaSeq: 2, kind: "text_delta", text: "Working on it", createdMs: nowMs - 1_000 }
+        ]
+      },
+      { nowMs }
+    )
+    assert.strictEqual(liveSnap.remoteStreaming, true)
+    assert.strictEqual(liveSnap.messages.length, 2)
+    assert.strictEqual(liveSnap.messages[1]?.streaming, true)
+    assert.strictEqual(liveSnap.messages[1]?.text, "Working on it")
+    assert.strictEqual(liveSnap.messages[1]?.activity[0]?.kind, "thought")
+    assert.strictEqual(liveSnap.messages[1]?.activity[0]?.text, "Checking repo")
+
+    // Huge turn with 60 large command outputs stays strictly under the payload budget and preserves the final answer.
+    const hugeActivity = Array.from({ length: 60 }, (_, idx) => ({
+      id: `cmd-${idx}`,
+      kind: "command" as const,
+      command: `run-step-${idx}`,
+      output: "x".repeat(40_000),
+      exit: 0,
+      running: false
+    }))
+    const events = buildAssistantTurnSyncEvents({
+      text: "Final answer preserved in full.",
+      activity: hugeActivity,
+      errorText: "",
+      ending: "finished",
+      createdMs: nowMs
+    })
+    const serializedBytes = new TextEncoder().encode(JSON.stringify(events)).byteLength
+    assert.ok(serializedBytes <= 512 * 1024, `expected <= 512 KiB, got ${serializedBytes}`)
+    const terminal = events[events.length - 1]
+    assert.strictEqual(terminal?.kind, "completed")
+    assert.strictEqual(terminal?.text, "Final answer preserved in full.")
+  })
+
+  it("serializes writes per conversation, retries transient errors, falls back to minimal reply, and paginates past 1250 events", async () => {
+    const tokenGrant = {
+      token: "tok_test",
+      expiresAtMs: Date.now() + 600_000,
+      accountId: "wos_user_test",
+      convexUrl: "https://convex.example.test"
+    }
+
+    // 1. Write ordering + transient retry + minimal fallback
+    const ops: Array<string> = []
+    let releaseUserWrite!: () => void
+    const userWriteGate = new Promise<void>((resolve) => {
+      releaseUserWrite = resolve
+    })
+    let userWriteStarted!: () => void
+    const userWriteStartedPromise = new Promise<void>((resolve) => {
+      userWriteStarted = resolve
+    })
+    let assistantFullAttempts = 0
+
+    const syncClient = new BareConvexSyncClient({
+      getSyncToken: async () => tokenGrant,
+      retryDelaysMs: [0, 0],
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          readonly path: string
+          readonly args: Record<string, unknown>
+        }
+        const op = String(body.args["operation"] ?? "")
+        ops.push(op)
+        if (op.startsWith("bare-u:")) {
+          userWriteStarted()
+          await userWriteGate
+          return new Response(
+            JSON.stringify({ status: "success", value: { lastEventSeq: 1 } }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        if (op.endsWith(":min")) {
+          return new Response(
+            JSON.stringify({ status: "success", value: { lastEventSeq: 2 } }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        assistantFullAttempts += 1
+        if (assistantFullAttempts === 1) {
+          return new Response("upstream timeout", { status: 503 })
+        }
+        // Reject full payload as non-transient 400 so fallback to `:min` triggers.
+        return new Response(
+          JSON.stringify({ status: "error", errorMessage: "Payload too large" }),
+          { status: 400, headers: { "content-type": "application/json" } }
+        )
+      }
+    })
+
+    const userPromise = syncClient.saveUserMessage({
+      conversationId: "conv-serial",
+      turnId: "turn-1",
+      text: "Question",
+      cwd: "/tmp",
+      isFirstMessage: true
+    })
+    await userWriteStartedPromise
+    const assistantPromise = syncClient.saveAssistantTurn({
+      conversationId: "conv-serial",
+      turnId: "turn-1",
+      text: "Final answer!",
+      activity: [{ id: "t-1", kind: "thought", text: "thinking", running: false }],
+      errorText: "",
+      ending: "finished",
+      cwd: "/tmp"
+    })
+    assert.strictEqual(syncClient.hasInFlightWrite("conv-serial"), true)
+    releaseUserWrite()
+
+    const [uOk, aOk] = await Promise.all([userPromise, assistantPromise])
+    assert.strictEqual(uOk, true)
+    assert.strictEqual(aOk, true)
+    assert.strictEqual(syncClient.hasInFlightWrite("conv-serial"), false)
+    assert.strictEqual(syncClient.getMinCommittedSeq("conv-serial"), 2)
+    // User write must finish before assistant write starts, then retry 503, then fallback to `:min`.
+    assert.strictEqual(ops[0], "bare-u:conv-serial:turn-1")
+    assert.strictEqual(ops[1], "bare-a:conv-serial:turn-1")
+    assert.strictEqual(ops[2], "bare-a:conv-serial:turn-1")
+    assert.strictEqual(ops[3], "bare-a:conv-serial:turn-1:min")
+
+    // 2. Snapshot tail pagination beyond 4096 events
+    const snapClient = new BareConvexSyncClient({
+      getSyncToken: async () => tokenGrant,
+      retryDelaysMs: [0],
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          readonly path: string
+          readonly args: Record<string, unknown>
+        }
+        if (body.path === "snapshots:getSessionSnapshot") {
+          return new Response(
+            JSON.stringify({
+              status: "success",
+              value: {
+                conversation: { externalId: "conv-long", lastEventSeq: 4100, updatedMs: 5000 },
+                events: [
+                  { sequence: 4096, turnId: "t-long", kind: "user_message", text: "long question", createdMs: 4000 }
+                ],
+                streamDeltas: [],
+                latestTurn: { turnId: "t-long", state: 3, createdMs: 4000, updatedMs: 5000 }
+              }
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        if (body.path === "events:listEvents" && body.args["afterSeq"] === 4096) {
+          return new Response(
+            JSON.stringify({
+              status: "success",
+              value: [
+                { sequence: 4100, turnId: "t-long", kind: "completed", text: "Tail answer past 4096!", createdMs: 5000 }
+              ]
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        return new Response(JSON.stringify({ status: "success", value: [] }), { status: 200 })
+      }
+    })
+    const loadedSnap = await snapClient.loadConversationSnapshot("conv-long")
+    assert.ok(loadedSnap)
+    assert.strictEqual(loadedSnap.lastEventSeq, 4100)
+    assert.strictEqual(loadedSnap.messages.length, 2)
+    assert.strictEqual(loadedSnap.messages[1]?.text, "Tail answer past 4096!")
   })
 })
