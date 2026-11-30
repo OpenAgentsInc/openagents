@@ -488,6 +488,7 @@ export const HomePage = Html.component({
           h.nav.attrs({ "aria-label": "Primary navigation" }).class("oa-lp-nav-links").children(
             h.a.attrs({ href: "/docs", "data-native-nav": "true" }).class("oa-lp-nav-link").children("Docs"),
             h.a.attrs({ href: "/download", "data-native-nav": "true" }).class("oa-lp-nav-link").children("Download"),
+            h.a.attrs({ href: "/changelog", "data-native-nav": "true" }).class("oa-lp-nav-link").children("Changelog"),
             h.a
               .attrs({
                 href: "https://github.com/OpenAgentsInc/openagents",
@@ -664,6 +665,7 @@ export const HomePage = Html.component({
           h.span.class("oa-lp-footer-copy").children("© 2026 OpenAgents, Inc."),
           h.nav.attrs({ "aria-label": "Footer links" }).class("oa-lp-footer-links").children(
             h.a.attrs({ href: "/download", "data-native-nav": "true" }).class("oa-lp-footer-link").children("Download"),
+            h.a.attrs({ href: "/changelog", "data-native-nav": "true" }).class("oa-lp-footer-link").children("Changelog"),
             h.a.attrs({ href: "/docs", "data-native-nav": "true" }).class("oa-lp-footer-link").children("Docs"),
             h.a.attrs({ href: "/docs/mcp", "data-native-nav": "true" }).class("oa-lp-footer-link").children("MCP"),
             h.a.attrs({ href: "/docs/api", "data-native-nav": "true" }).class("oa-lp-footer-link").children("API"),
