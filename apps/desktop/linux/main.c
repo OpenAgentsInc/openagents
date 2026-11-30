@@ -977,6 +977,7 @@ static void on_activate(GtkApplication *app, gpointer unused) {
 
   g.window = GTK_WINDOW(gtk_application_window_new(app));
   gtk_window_set_title(g.window, "OpenAgents");
+  gtk_window_set_decorated(g.window, FALSE);
   gtk_window_set_default_size(g.window, win_w, win_h);
   gtk_widget_set_size_request(GTK_WIDGET(g.window), 520, 360);
 
