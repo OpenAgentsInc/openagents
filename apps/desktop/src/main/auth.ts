@@ -631,7 +631,7 @@ export class BareAuthManager {
         ok: res.status >= 200 && res.status < 300 && res.json["ok"] === true
       }
     }
-    return { ok: false, error: "Could not claim $50 starter credits." }
+    return { ok: false, error: "Could not claim $100 starter credits." }
   }
 
   async startGitHubConnect(): Promise<Record<string, unknown>> {

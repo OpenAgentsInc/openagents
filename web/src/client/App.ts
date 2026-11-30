@@ -4935,6 +4935,7 @@ export const App = Html.component({
     const creditsExpiresAtMs =
       accountBalance?.promoNearestExpiryMs ?? usageSummary?.creditsExpiresAtMs ?? null
     const starterClaimed = usageSummary?.starterClaimed === true
+    const starterCapReached = usageSummary?.starterCapReached === true
     const creditsBadge =
       effectiveCreditsMicros > 0
         ? formatUsdMicros(effectiveCreditsMicros)
@@ -5416,6 +5417,7 @@ export const App = Html.component({
                 creditsMicros: effectiveCreditsMicros,
                 creditsExpiresAtMs,
                 starterClaimed,
+                starterCapReached,
                 introspect: introspectData,
                 activeExternalSessionId: model.activeExternalSession?.id ?? null,
                 isDesktop,

@@ -140,6 +140,7 @@ export const SidebarProps = Schema.Struct({
   creditsMicros: Schema.optional(Schema.NullOr(Schema.Number)),
   creditsExpiresAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
   starterClaimed: Schema.optional(Schema.Boolean),
+  starterCapReached: Schema.optional(Schema.Boolean),
   introspect: Schema.optional(Schema.NullOr(IntrospectListResponse)),
   activeExternalSessionId: Schema.optional(Schema.NullOr(Schema.String))
 })
@@ -1584,6 +1585,7 @@ export const Sidebar = Html.component({
             creditsMicros: h.props.creditsMicros ?? null,
             creditsExpiresAtMs: h.props.creditsExpiresAtMs ?? null,
             starterClaimed: h.props.starterClaimed,
+            starterCapReached: h.props.starterCapReached,
             signedIn: h.props.signedIn,
             onOpenDetails: SidebarMessage.ClickedOpenUsage(),
             onClaimCredits: SidebarMessage.ClickedOpenClaimCredits(),

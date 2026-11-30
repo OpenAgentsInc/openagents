@@ -109,7 +109,8 @@ import {
 import { buildPublicCreditStatus, CreditLedgerService } from "./CreditLedgerService.ts"
 import {
   computeCloudTurnCostMicros,
-  isManagedProviderAccountId
+  isManagedProviderAccountId,
+  STARTER_CREDIT_DOLLARS
 } from "../shared/credits.ts"
 import { DesktopHostError, DesktopHostHub } from "./DesktopHostHub.ts"
 import { EnvironmentStore, EnvironmentStoreError } from "./EnvironmentStore.ts"
@@ -1259,9 +1260,14 @@ const CoreApiRoutes = HttpRouter.addAll(
                 ? {
                     balanceUsdMicros: creditSummary.balanceUsdMicros,
                     starterClaimed: creditSummary.starterClaimed,
+                    starterClaimsUsed: creditSummary.starterClaimsUsed,
+                    starterClaimsCap: creditSummary.starterClaimsCap,
+                    starterCapReached: creditSummary.starterCapReached,
                     nearestExpiryMs: creditSummary.nearestExpiryMs,
                     claimRequired:
-                      creditSummary.balanceUsdMicros <= 0 && !creditSummary.starterClaimed
+                      creditSummary.balanceUsdMicros <= 0 &&
+                      !creditSummary.starterClaimed &&
+                      !creditSummary.starterCapReached
                   }
                 : null
             })
@@ -1322,10 +1328,12 @@ const CoreApiRoutes = HttpRouter.addAll(
               usd_credits_micros: creditSummary?.balanceUsdMicros ?? 0,
               credits_expires_at_ms: creditSummary?.nearestExpiryMs ?? null,
               starter_claimed: creditSummary?.starterClaimed ?? false,
+              starter_cap_reached: creditSummary?.starterCapReached ?? false,
               credits_claim_required: Boolean(
                 creditSummary &&
                   creditSummary.balanceUsdMicros <= 0 &&
-                  !creditSummary.starterClaimed
+                  !creditSummary.starterClaimed &&
+                  !creditSummary.starterCapReached
               ),
               onboarding_required: false
             })
@@ -1489,7 +1497,9 @@ const CoreApiRoutes = HttpRouter.addAll(
             let nextPath = sanitizeReturnTo(payload.next)
             const creditSummary = yield* creditLedger.getAccountSummary(principalData.accountId)
             const creditsClaimRequired =
-              !creditSummary.starterClaimed && creditSummary.balanceUsdMicros <= 0
+              !creditSummary.starterClaimed &&
+              !creditSummary.starterCapReached &&
+              creditSummary.balanceUsdMicros <= 0
             const isClaimTarget = nextPath === "/claim" || nextPath.startsWith("/claim?")
             if (
               creditLedger.enforceBalance &&
@@ -1885,7 +1895,9 @@ const CoreApiRoutes = HttpRouter.addAll(
             ) {
               const creditSummary = yield* creditLedger.getAccountSummary(accountId)
               const creditsClaimRequired =
-                !creditSummary.starterClaimed && creditSummary.balanceUsdMicros <= 0
+                !creditSummary.starterClaimed &&
+                !creditSummary.starterCapReached &&
+                creditSummary.balanceUsdMicros <= 0
               if (creditsClaimRequired) {
                 redirectTarget = "/claim"
               } else if (isClaimRedirect) {
@@ -1994,7 +2006,7 @@ const CoreApiRoutes = HttpRouter.addAll(
                 {
                   ok: false,
                   code: "github_required",
-                  error: "Connect your GitHub account to claim $50 of credits.",
+                  error: `Connect your GitHub account to claim $${STARTER_CREDIT_DOLLARS} of credits.`,
                   status
                 },
                 400,
@@ -2023,7 +2035,8 @@ const CoreApiRoutes = HttpRouter.addAll(
             const status = yield* resolveCreditStatusForPrincipal(principal)
             if (!claimRes.ok) {
               const httpStatus =
-                claimRes.code === "github_already_claimed"
+                claimRes.code === "github_already_claimed" ||
+                claimRes.code === "starter_cap_reached"
                   ? 409
                   : claimRes.code === "github_account_too_new"
                     ? 403
@@ -2032,7 +2045,7 @@ const CoreApiRoutes = HttpRouter.addAll(
                 {
                   ok: false,
                   code: claimRes.code ?? "claim_failed",
-                  error: claimRes.message ?? "Unable to claim $50 starter credits.",
+                  error: claimRes.message ?? `Unable to claim $${STARTER_CREDIT_DOLLARS} starter credits.`,
                   status
                 },
                 httpStatus,
@@ -2732,6 +2745,7 @@ const CoreApiRoutes = HttpRouter.addAll(
               usdCreditsMicros: creditSummary.balanceUsdMicros,
               creditsExpiresAtMs: creditSummary.nearestExpiryMs,
               starterClaimed: creditSummary.starterClaimed,
+              starterCapReached: creditSummary.starterCapReached,
               activeRuns,
               activeSessionContextPct: 0,
               providers: []
@@ -2854,12 +2868,16 @@ const CoreApiRoutes = HttpRouter.addAll(
                   {
                     error: summary.starterClaimed
                       ? expired
-                        ? "Your $50 starter credits have expired."
+                        ? `Your $${STARTER_CREDIT_DOLLARS} starter credits have expired.`
                         : "Your OpenAgents credit balance is $0.00."
-                      : "Claim your $50 of credits (connect GitHub) to start using OpenAgents.",
+                      : summary.starterCapReached
+                        ? `All ${summary.starterClaimsCap} open beta $${STARTER_CREDIT_DOLLARS} starter credit spots have been claimed.`
+                        : `Claim your $${STARTER_CREDIT_DOLLARS} of credits (connect GitHub) to start using OpenAgents.`,
                     code: summary.starterClaimed
                       ? "credits_exhausted_or_expired"
-                      : "credits_claim_required",
+                      : summary.starterCapReached
+                        ? "starter_cap_reached"
+                        : "credits_claim_required",
                     claimUrl: "/claim",
                     balanceUsdMicros: 0
                   },

@@ -971,7 +971,7 @@ final class MobileCloudSessionBridge {
                 obj["ok"] = (200..<300).contains(status) && ((obj["ok"] as? Bool) ?? false)
                 return obj
             }
-            return ["ok": false, "error": "Could not claim $50 starter credits (HTTP \(status))."]
+            return ["ok": false, "error": "Could not claim $100 starter credits (HTTP \(status))."]
         } catch {
             return ["ok": false, "error": error.localizedDescription]
         }

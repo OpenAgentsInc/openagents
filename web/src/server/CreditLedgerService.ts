@@ -3,14 +3,17 @@ import {
   computeActiveBalanceFromRecords,
   evaluateGitHubAccountAge,
   formatUsdCredits,
+  isStarterGrantType,
   type CreditStatusSnapshot,
   type RawAccountBalanceRecord,
   type RawCreditGrantRecord,
+  STARTER_CREDIT_DOLLARS,
   STARTER_CREDIT_EXPIRY_DAYS,
   STARTER_CREDIT_EXPIRY_MS,
   STARTER_CREDIT_MICROS,
   STARTER_GITHUB_MIN_AGE_DAYS,
   STARTER_GRANT_TYPE,
+  STARTER_MAX_CLAIMS,
   type StarterCreditGrantSnapshot
 } from "../shared/credits.ts"
 import {
@@ -20,11 +23,25 @@ import {
   resolveConvexAdminEnv
 } from "./ConvexAdminClient.ts"
 
+export const resolveStarterMaxClaims = (): number => {
+  const raw = (process.env["OA_STARTER_MAX_CLAIMS"] ?? "").trim()
+  if (raw.length > 0) {
+    const parsed = Number(raw)
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.trunc(parsed)
+    }
+  }
+  return STARTER_MAX_CLAIMS
+}
+
 export interface AccountCreditSummary {
   readonly accountId: string
   readonly balanceUsdMicros: number
   readonly starterClaimed: boolean
   readonly starterGrant: StarterCreditGrantSnapshot | null
+  readonly starterClaimsUsed: number
+  readonly starterClaimsCap: number
+  readonly starterCapReached: boolean
   readonly nearestExpiryMs: number | null
   readonly updatedMs: number
 }
@@ -50,10 +67,30 @@ export interface DeductCreditsResult {
   readonly nearestExpiryMs: number | null
 }
 
+export interface BumpStarterCreditsAccountResult {
+  readonly accountId: string
+  readonly githubLogin: string
+  readonly previousInitialMicros: number
+  readonly newInitialMicros: number
+  readonly previousRemainingMicros: number
+  readonly newRemainingMicros: number
+  readonly deltaMicros: number
+}
+
+export interface BumpStarterCreditsResult {
+  readonly dryRun: boolean
+  readonly totalStarterGrants: number
+  readonly upgradedCount: number
+  readonly alreadyAtTargetCount: number
+  readonly totalDeltaMicros: number
+  readonly upgradedAccounts: ReadonlyArray<BumpStarterCreditsAccountResult>
+}
+
 export interface CreditLedgerServiceApi {
   readonly mode: "convex" | "memory"
   /** When true, zero/expired credit balances should block managed cloud inference. */
   readonly enforceBalance: boolean
+  readonly maxStarterClaims: number
   readonly getAccountSummary: (
     accountId: string,
     nowMs?: number
@@ -66,6 +103,10 @@ export interface CreditLedgerServiceApi {
     readonly githubCreatedAtMs: number
     readonly nowMs?: number | undefined
   }) => Effect.Effect<ClaimGitHubStarterResult>
+  readonly bumpStarterCreditsTo100: (input?: {
+    readonly dryRun?: boolean | undefined
+    readonly nowMs?: number | undefined
+  }) => Effect.Effect<BumpStarterCreditsResult>
   readonly deduct: (input: {
     readonly accountId: string
     readonly amountMicros: number
@@ -84,6 +125,14 @@ export const buildPublicCreditStatus = (input: {
   readonly nowMs?: number | undefined
 }): CreditStatusSnapshot => {
   const nowMs = input.nowMs ?? Date.now()
+  const starterClaimsCap =
+    Number.isFinite(input.summary.starterClaimsCap) && input.summary.starterClaimsCap > 0
+      ? Math.trunc(input.summary.starterClaimsCap)
+      : STARTER_MAX_CLAIMS
+  const starterClaimsUsed = Math.max(0, Math.trunc(input.summary.starterClaimsUsed ?? 0))
+  const starterClaimsRemaining = Math.max(0, starterClaimsCap - starterClaimsUsed)
+  const starterCapReached =
+    input.summary.starterCapReached === true || starterClaimsUsed >= starterClaimsCap
   const claimedByOther = Boolean(
     input.githubClaimCheck?.claimed &&
       input.githubClaimCheck.claimedByAccountId &&
@@ -101,6 +150,7 @@ export const buildPublicCreditStatus = (input: {
   )
   const eligibleToClaim =
     !input.summary.starterClaimed &&
+    !starterCapReached &&
     input.githubConnected &&
     !claimedByOther &&
     !githubAccountTooNew
@@ -112,6 +162,10 @@ export const buildPublicCreditStatus = (input: {
     starterAmountMicros: STARTER_CREDIT_MICROS,
     starterExpiryDays: STARTER_CREDIT_EXPIRY_DAYS,
     githubMinAgeDays: STARTER_GITHUB_MIN_AGE_DAYS,
+    starterClaimsUsed,
+    starterClaimsCap,
+    starterClaimsRemaining,
+    starterCapReached,
     starterClaimed: input.summary.starterClaimed,
     eligibleToClaim,
     githubConnected: input.githubConnected,
@@ -125,11 +179,17 @@ export const buildPublicCreditStatus = (input: {
   }
 }
 
-const emptySummary = (accountId: string): AccountCreditSummary => ({
+const emptySummary = (
+  accountId: string,
+  maxStarterClaims: number = STARTER_MAX_CLAIMS
+): AccountCreditSummary => ({
   accountId,
   balanceUsdMicros: 0,
   starterClaimed: false,
   starterGrant: null,
+  starterClaimsUsed: 0,
+  starterClaimsCap: maxStarterClaims,
+  starterCapReached: false,
   nearestExpiryMs: null,
   updatedMs: 0
 })
@@ -140,20 +200,52 @@ export class CreditLedgerService extends Context.Service<
 >()("openagents/CreditLedgerService") {
   static readonly makeMemory = (opts?: {
     readonly enforceBalance?: boolean | undefined
+    readonly maxStarterClaims?: number | undefined
+    readonly initialGrants?: ReadonlyArray<RawCreditGrantRecord> | undefined
   }): CreditLedgerServiceApi => {
     const grantsByAccount = new Map<string, Array<RawCreditGrantRecord>>()
     const grantByGithubUserId = new Map<string, RawCreditGrantRecord>()
     const balanceByAccount = new Map<string, RawAccountBalanceRecord>()
+    const maxStarterClaims =
+      typeof opts?.maxStarterClaims === "number" &&
+      Number.isFinite(opts.maxStarterClaims) &&
+      opts.maxStarterClaims > 0
+        ? Math.trunc(opts.maxStarterClaims)
+        : STARTER_MAX_CLAIMS
+
+    for (const seed of opts?.initialGrants ?? []) {
+      const existing = grantsByAccount.get(seed.accountId) ?? []
+      grantsByAccount.set(seed.accountId, [...existing, seed])
+      if (seed.githubUserId.trim().length > 0) {
+        grantByGithubUserId.set(seed.githubUserId.trim(), seed)
+      }
+    }
+
+    const countStarterClaims = (): number => {
+      let count = 0
+      for (const list of grantsByAccount.values()) {
+        for (const grant of list) {
+          if (isStarterGrantType(grant.grantType)) {
+            count += 1
+          }
+        }
+      }
+      return count
+    }
 
     const computeSummary = (accountId: string, nowMs: number): AccountCreditSummary => {
       const grants = grantsByAccount.get(accountId) ?? []
       const balance = balanceByAccount.get(accountId) ?? null
       const computed = computeActiveBalanceFromRecords({ balance, grants, nowMs })
+      const starterClaimsUsed = countStarterClaims()
       return {
         accountId,
         balanceUsdMicros: computed.balanceUsdMicros,
         starterClaimed: computed.starterGrant !== null,
         starterGrant: computed.starterGrant,
+        starterClaimsUsed,
+        starterClaimsCap: maxStarterClaims,
+        starterCapReached: starterClaimsUsed >= maxStarterClaims,
         nearestExpiryMs: computed.nearestExpiryMs,
         updatedMs: computed.updatedMs
       }
@@ -172,6 +264,7 @@ export class CreditLedgerService extends Context.Service<
     return {
       mode: "memory",
       enforceBalance: opts?.enforceBalance === true,
+      maxStarterClaims,
 
       getAccountSummary: (accountId, nowMs) =>
         Effect.sync(() => computeSummary(accountId, nowMs ?? Date.now())),
@@ -204,7 +297,7 @@ export class CreditLedgerService extends Context.Service<
               ok: false,
               alreadyClaimedBySelf: false,
               code: "github_required",
-              message: "A verified GitHub account is required to claim $50 of credits.",
+              message: `A verified GitHub account is required to claim $${STARTER_CREDIT_DOLLARS} of credits.`,
               status: computeSummary(cleanAccount, now)
             }
           }
@@ -222,16 +315,26 @@ export class CreditLedgerService extends Context.Service<
               ok: false,
               alreadyClaimedBySelf: false,
               code: "github_already_claimed",
-              message: `GitHub account @${cleanGhLogin || byGithub.githubLogin} has already claimed its $50 credit batch.`,
+              message: `GitHub account @${cleanGhLogin || byGithub.githubLogin} has already claimed its $${STARTER_CREDIT_DOLLARS} credit batch.`,
               status: computeSummary(cleanAccount, now)
             }
           }
 
           const existingList = grantsByAccount.get(cleanAccount) ?? []
-          if (existingList.some((g) => g.grantType === STARTER_GRANT_TYPE)) {
+          if (existingList.some((g) => isStarterGrantType(g.grantType))) {
             return {
               ok: true,
               alreadyClaimedBySelf: true,
+              status: computeSummary(cleanAccount, now)
+            }
+          }
+
+          if (countStarterClaims() >= maxStarterClaims) {
+            return {
+              ok: false,
+              alreadyClaimedBySelf: false,
+              code: "starter_cap_reached",
+              message: `All ${maxStarterClaims} open beta $${STARTER_CREDIT_DOLLARS} starter credit spots have been claimed.`,
               status: computeSummary(cleanAccount, now)
             }
           }
@@ -244,8 +347,8 @@ export class CreditLedgerService extends Context.Service<
               code: "github_account_too_new",
               message:
                 ageEval.ageDays !== null
-                  ? `GitHub account @${cleanGhLogin || cleanGhId} is ${ageEval.ageDays} day${ageEval.ageDays === 1 ? "" : "s"} old. Your GitHub account must be at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old to claim $50 of credits.`
-                  : `Your GitHub account must be at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old to claim $50 of credits.`,
+                  ? `GitHub account @${cleanGhLogin || cleanGhId} is ${ageEval.ageDays} day${ageEval.ageDays === 1 ? "" : "s"} old. Your GitHub account must be at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old to claim $${STARTER_CREDIT_DOLLARS} of credits.`
+                  : `Your GitHub account must be at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old to claim $${STARTER_CREDIT_DOLLARS} of credits.`,
               status: computeSummary(cleanAccount, now)
             }
           }
@@ -270,6 +373,70 @@ export class CreditLedgerService extends Context.Service<
             ok: true,
             alreadyClaimedBySelf: false,
             status
+          }
+        }),
+
+      bumpStarterCreditsTo100: (input) =>
+        Effect.sync(() => {
+          const now = input?.nowMs ?? Date.now()
+          const isDryRun = input?.dryRun === true
+          let totalStarterGrants = 0
+          let upgradedCount = 0
+          let alreadyAtTargetCount = 0
+          let totalDeltaMicros = 0
+          const upgradedAccounts: Array<BumpStarterCreditsAccountResult> = []
+
+          for (const [accountId, list] of grantsByAccount.entries()) {
+            let accountChanged = false
+            const nextList = list.map((grant) => {
+              if (!isStarterGrantType(grant.grantType)) return grant
+              totalStarterGrants += 1
+              const prevInitial = Math.max(0, Math.trunc(grant.initialMicros))
+              const prevRemaining = Math.max(0, Math.trunc(grant.remainingMicros))
+              if (prevInitial >= STARTER_CREDIT_MICROS) {
+                alreadyAtTargetCount += 1
+                return grant
+              }
+              const deltaMicros = STARTER_CREDIT_MICROS - prevInitial
+              const nextRemaining = prevRemaining + deltaMicros
+              upgradedCount += 1
+              totalDeltaMicros += deltaMicros
+              upgradedAccounts.push({
+                accountId,
+                githubLogin: grant.githubLogin,
+                previousInitialMicros: prevInitial,
+                newInitialMicros: STARTER_CREDIT_MICROS,
+                previousRemainingMicros: prevRemaining,
+                newRemainingMicros: nextRemaining,
+                deltaMicros
+              })
+              if (isDryRun) return grant
+              accountChanged = true
+              const updated: RawCreditGrantRecord = {
+                ...grant,
+                grantType: STARTER_GRANT_TYPE,
+                initialMicros: STARTER_CREDIT_MICROS,
+                remainingMicros: nextRemaining,
+                updatedMs: now
+              }
+              if (grant.githubUserId.trim().length > 0) {
+                grantByGithubUserId.set(grant.githubUserId.trim(), updated)
+              }
+              return updated
+            })
+            if (accountChanged) {
+              grantsByAccount.set(accountId, nextList)
+              syncBalance(accountId, now)
+            }
+          }
+
+          return {
+            dryRun: isDryRun,
+            totalStarterGrants,
+            upgradedCount,
+            alreadyAtTargetCount,
+            totalDeltaMicros,
+            upgradedAccounts
           }
         }),
 
@@ -320,79 +487,115 @@ export class CreditLedgerService extends Context.Service<
 
   static readonly makeConvex = (
     convex: ConvexAdminClientApi,
-    opts?: { readonly enforceBalance?: boolean | undefined }
-  ): CreditLedgerServiceApi => ({
-    mode: "convex",
-    enforceBalance: opts?.enforceBalance ?? true,
+    opts?: {
+      readonly enforceBalance?: boolean | undefined
+      readonly maxStarterClaims?: number | undefined
+    }
+  ): CreditLedgerServiceApi => {
+    const maxStarterClaims =
+      typeof opts?.maxStarterClaims === "number" &&
+      Number.isFinite(opts.maxStarterClaims) &&
+      opts.maxStarterClaims > 0
+        ? Math.trunc(opts.maxStarterClaims)
+        : resolveStarterMaxClaims()
+    return {
+      mode: "convex",
+      enforceBalance: opts?.enforceBalance ?? true,
+      maxStarterClaims,
 
-    getAccountSummary: (accountId, nowMs) =>
-      convex
-        .query<AccountCreditSummary>("accounts:getCreditStatusInternal", {
-          accountId,
-          ...(nowMs !== undefined ? { nowMs } : {})
-        })
-        .pipe(Effect.orElseSucceed(() => emptySummary(accountId))),
+      getAccountSummary: (accountId, nowMs) =>
+        convex
+          .query<AccountCreditSummary>("accounts:getCreditStatusInternal", {
+            accountId,
+            maxClaims: maxStarterClaims,
+            ...(nowMs !== undefined ? { nowMs } : {})
+          })
+          .pipe(Effect.orElseSucceed(() => emptySummary(accountId, maxStarterClaims))),
 
-    checkGitHubClaimed: (githubUserId) =>
-      convex
-        .query<GitHubClaimCheck>("accounts:checkGitHubClaimedInternal", {
-          githubUserId
-        })
-        .pipe(
-          Effect.orElseSucceed(() => ({
-            claimed: false,
-            claimedByAccountId: null,
-            githubLogin: null
-          }))
-        ),
+      checkGitHubClaimed: (githubUserId) =>
+        convex
+          .query<GitHubClaimCheck>("accounts:checkGitHubClaimedInternal", {
+            githubUserId
+          })
+          .pipe(
+            Effect.orElseSucceed(() => ({
+              claimed: false,
+              claimedByAccountId: null,
+              githubLogin: null
+            }))
+          ),
 
-    claimGitHubStarter: ({ accountId, githubUserId, githubLogin, githubCreatedAtMs, nowMs }) =>
-      convex
-        .mutation<ClaimGitHubStarterResult>("accounts:claimGitHubStarterCreditsInternal", {
-          accountId,
-          githubUserId,
-          githubLogin,
-          githubCreatedAtMs,
-          ...(nowMs !== undefined ? { nowMs } : {})
-        })
-        .pipe(
-          Effect.catch((err) =>
-            Effect.succeed<ClaimGitHubStarterResult>({
+      claimGitHubStarter: ({ accountId, githubUserId, githubLogin, githubCreatedAtMs, nowMs }) =>
+        convex
+          .mutation<ClaimGitHubStarterResult>("accounts:claimGitHubStarterCreditsInternal", {
+            accountId,
+            githubUserId,
+            githubLogin,
+            githubCreatedAtMs,
+            maxClaims: maxStarterClaims,
+            ...(nowMs !== undefined ? { nowMs } : {})
+          })
+          .pipe(
+            Effect.catch((err) =>
+              Effect.succeed<ClaimGitHubStarterResult>({
+                ok: false,
+                alreadyClaimedBySelf: false,
+                code: "claim_failed",
+                message: err.message || "Failed to claim starter credits.",
+                status: emptySummary(accountId, maxStarterClaims)
+              })
+            )
+          ),
+
+      bumpStarterCreditsTo100: (input) =>
+        convex
+          .mutation<BumpStarterCreditsResult>("accounts:bumpStarterCreditsTo100Internal", {
+            ...(input?.dryRun !== undefined ? { dryRun: input.dryRun } : {}),
+            ...(input?.nowMs !== undefined ? { nowMs: input.nowMs } : {})
+          })
+          .pipe(
+            Effect.orElseSucceed(() => ({
+              dryRun: input?.dryRun === true,
+              totalStarterGrants: 0,
+              upgradedCount: 0,
+              alreadyAtTargetCount: 0,
+              totalDeltaMicros: 0,
+              upgradedAccounts: []
+            }))
+          ),
+
+      deduct: ({ accountId, amountMicros, reason, nowMs }) =>
+        convex
+          .mutation<DeductCreditsResult>("accounts:deductCreditsInternal", {
+            accountId,
+            amountMicros: Math.max(0, Math.trunc(amountMicros)),
+            reason,
+            ...(nowMs !== undefined ? { nowMs } : {})
+          })
+          .pipe(
+            Effect.orElseSucceed(() => ({
               ok: false,
-              alreadyClaimedBySelf: false,
-              code: "claim_failed",
-              message: err.message || "Failed to claim starter credits.",
-              status: emptySummary(accountId)
-            })
+              deductedMicros: 0,
+              balanceUsdMicros: 0,
+              nearestExpiryMs: null
+            }))
           )
-        ),
-
-    deduct: ({ accountId, amountMicros, reason, nowMs }) =>
-      convex
-        .mutation<DeductCreditsResult>("accounts:deductCreditsInternal", {
-          accountId,
-          amountMicros: Math.max(0, Math.trunc(amountMicros)),
-          reason,
-          ...(nowMs !== undefined ? { nowMs } : {})
-        })
-        .pipe(
-          Effect.orElseSucceed(() => ({
-            ok: false,
-            deductedMicros: 0,
-            balanceUsdMicros: 0,
-            nearestExpiryMs: null
-          }))
-        )
-  })
+    }
+  }
 
   static readonly layerMemory = (opts?: {
     readonly enforceBalance?: boolean | undefined
+    readonly maxStarterClaims?: number | undefined
+    readonly initialGrants?: ReadonlyArray<RawCreditGrantRecord> | undefined
   }): Layer.Layer<CreditLedgerService> =>
     Layer.sync(CreditLedgerService, () => CreditLedgerService.makeMemory(opts))
 
   static readonly layerFromConvexConfig = (
     config: ConvexAdminClientConfig,
-    opts?: { readonly enforceBalance?: boolean | undefined }
+    opts?: {
+      readonly enforceBalance?: boolean | undefined
+      readonly maxStarterClaims?: number | undefined
+    }
   ): Layer.Layer<CreditLedgerService> =>
     Layer.sync(CreditLedgerService, () =>
       CreditLedgerService.makeConvex(ConvexAdminClient.make(config), opts)
@@ -402,6 +605,7 @@ export class CreditLedgerService extends Context.Service<
     CreditLedgerService,
     () => {
       const env = resolveConvexAdminEnv()
+      const maxStarterClaims = resolveStarterMaxClaims()
       const explicitEnforce = (process.env["OA_ENFORCE_CREDITS"] ?? "").trim().toLowerCase()
       const enforce =
         explicitEnforce === "0" || explicitEnforce === "false"
@@ -411,10 +615,11 @@ export class CreditLedgerService extends Context.Service<
             : env !== null
       if (env !== null) {
         return CreditLedgerService.makeConvex(ConvexAdminClient.make(env), {
-          enforceBalance: enforce
+          enforceBalance: enforce,
+          maxStarterClaims
         })
       }
-      return CreditLedgerService.makeMemory({ enforceBalance: enforce })
+      return CreditLedgerService.makeMemory({ enforceBalance: enforce, maxStarterClaims })
     }
   )
 }

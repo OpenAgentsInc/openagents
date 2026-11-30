@@ -2,17 +2,22 @@
  * Shared OpenAgents v1 USD Credits & Starter Grant Policy.
  *
  * All v1.0 UI and API credit figures are denominated strictly in USD micros
- * (`1 USD = 1_000_000 micros`; `$50.00 = 50_000_000 micros`).
+ * (`1 USD = 1_000_000 micros`; `$100.00 = 100_000_000 micros`).
  */
 
 export const USD_MICROS_PER_DOLLAR = 1_000_000
-export const STARTER_CREDIT_DOLLARS = 50
+export const STARTER_CREDIT_DOLLARS = 100
 export const STARTER_CREDIT_MICROS = STARTER_CREDIT_DOLLARS * USD_MICROS_PER_DOLLAR
+export const STARTER_MAX_CLAIMS = 50
 export const STARTER_CREDIT_EXPIRY_DAYS = 3
 export const STARTER_CREDIT_EXPIRY_MS = STARTER_CREDIT_EXPIRY_DAYS * 24 * 60 * 60 * 1000
 export const STARTER_GITHUB_MIN_AGE_DAYS = 30
 export const STARTER_GITHUB_MIN_AGE_MS = STARTER_GITHUB_MIN_AGE_DAYS * 24 * 60 * 60 * 1000
-export const STARTER_GRANT_TYPE = "github_starter_50" as const
+export const STARTER_GRANT_TYPE = "github_starter_100" as const
+export const LEGACY_STARTER_GRANT_TYPE = "github_starter_50" as const
+
+export const isStarterGrantType = (grantType: string | null | undefined): boolean =>
+  grantType === STARTER_GRANT_TYPE || grantType === LEGACY_STARTER_GRANT_TYPE
 
 export const MANAGED_CREDITS_PROVIDER_IDS: ReadonlySet<string> = new Set([
   "",
@@ -64,6 +69,10 @@ export interface CreditStatusSnapshot {
   readonly starterAmountMicros: number
   readonly starterExpiryDays: number
   readonly githubMinAgeDays: number
+  readonly starterClaimsUsed: number
+  readonly starterClaimsCap: number
+  readonly starterClaimsRemaining: number
+  readonly starterCapReached: boolean
   readonly starterClaimed: boolean
   readonly eligibleToClaim: boolean
   readonly githubConnected: boolean
@@ -166,7 +175,7 @@ export const computeActiveBalanceFromRecords = (input: {
   for (const grant of input.grants) {
     if (grant.updatedMs > latestUpdatedMs) latestUpdatedMs = grant.updatedMs
     const evaluated = evaluateStarterGrant(grant, nowMs)
-    if (grant.grantType === STARTER_GRANT_TYPE && starterGrant === null && evaluated !== null) {
+    if (isStarterGrantType(grant.grantType) && starterGrant === null && evaluated !== null) {
       starterGrant = evaluated
     }
     if (evaluated !== null && evaluated.activeMicros > 0) {

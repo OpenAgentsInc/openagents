@@ -51,6 +51,7 @@ export const UsageSummary = Schema.Struct({
   usdCreditsMicros: Schema.Number,
   creditsExpiresAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
   starterClaimed: Schema.optional(Schema.Boolean),
+  starterCapReached: Schema.optional(Schema.Boolean),
   activeRuns: Schema.Number,
   activeSessionContextPct: Schema.Number,
   providers: Schema.Array(ProviderQuotaSnapshot)
@@ -133,6 +134,9 @@ export const normalizeUsageSummary = (
         : {}),
     ...(typeof rec["starterClaimed"] === "boolean"
       ? { starterClaimed: rec["starterClaimed"] }
+      : {}),
+    ...(typeof rec["starterCapReached"] === "boolean"
+      ? { starterCapReached: rec["starterCapReached"] }
       : {}),
     activeRuns: num("activeRuns"),
     activeSessionContextPct: num("activeSessionContextPct"),

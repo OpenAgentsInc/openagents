@@ -15,7 +15,7 @@ import fs from "node:fs"
 import { Effect, Queue, Stream } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import { resolveRequestOrigin } from "../../mcp/OAuthServer.ts"
-import { computeInferenceCostMicros } from "../../shared/credits.ts"
+import { computeInferenceCostMicros, STARTER_CREDIT_DOLLARS } from "../../shared/credits.ts"
 import {
   isUpstreamMalformedMediaError,
   sanitizeMultimodalMessages
@@ -566,12 +566,16 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                   {
                     error: summary.starterClaimed
                       ? expired
-                        ? "Your $50 starter credits have expired."
+                        ? `Your $${STARTER_CREDIT_DOLLARS} starter credits have expired.`
                         : "Your OpenAgents credit balance is $0.00."
-                      : "Claim your $50 of starter credits (connect GitHub) to use OpenAgents.",
+                      : summary.starterCapReached
+                        ? `All ${summary.starterClaimsCap} open beta $${STARTER_CREDIT_DOLLARS} starter credit spots have been claimed.`
+                        : `Claim your $${STARTER_CREDIT_DOLLARS} of starter credits (connect GitHub) to use OpenAgents.`,
                     code: summary.starterClaimed
                       ? "credits_exhausted_or_expired"
-                      : "credits_claim_required",
+                      : summary.starterCapReached
+                        ? "starter_cap_reached"
+                        : "credits_claim_required",
                     claimUrl: "/claim",
                     balanceUsdMicros: 0
                   },

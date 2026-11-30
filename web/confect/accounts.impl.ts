@@ -204,11 +204,22 @@ const revokeSession = FunctionImpl.make(
     }),
 );
 
-const STARTER_GRANT_TYPE = "github_starter_50";
-const STARTER_CREDIT_MICROS = 50_000_000;
+const STARTER_GRANT_TYPE = "github_starter_100";
+const LEGACY_STARTER_GRANT_TYPE = "github_starter_50";
+const STARTER_CREDIT_DOLLARS = 100;
+const STARTER_CREDIT_MICROS = STARTER_CREDIT_DOLLARS * 1_000_000;
+const STARTER_MAX_CLAIMS = 50;
 const STARTER_CREDIT_EXPIRY_MS = 3 * 24 * 60 * 60 * 1000;
 const STARTER_GITHUB_MIN_AGE_DAYS = 30;
 const STARTER_GITHUB_MIN_AGE_MS = STARTER_GITHUB_MIN_AGE_DAYS * 24 * 60 * 60 * 1000;
+
+const isStarterGrantType = (grantType: string): boolean =>
+  grantType === STARTER_GRANT_TYPE || grantType === LEGACY_STARTER_GRANT_TYPE;
+
+const normalizeMaxClaims = (maxClaims: number | undefined): number =>
+  typeof maxClaims === "number" && Number.isFinite(maxClaims) && maxClaims > 0
+    ? Math.trunc(maxClaims)
+    : STARTER_MAX_CLAIMS;
 
 interface CreditGrantRow {
   readonly grantId: string;
@@ -234,6 +245,8 @@ const computeCreditStatus = (
   balance: BalanceRow | null,
   grants: ReadonlyArray<CreditGrantRow>,
   nowMs: number,
+  starterClaimsUsed: number,
+  starterClaimsCap: number,
 ) => {
   let activeTotal = 0;
   let nearestExpiryMs: number | null = null;
@@ -256,7 +269,7 @@ const computeCreditStatus = (
     const remaining = Math.max(0, Math.trunc(grant.remainingMicros));
     const expired = nowMs >= grant.expiresAtMs;
     const activeMicros = expired ? 0 : remaining;
-    if (grant.grantType === STARTER_GRANT_TYPE && starterGrant === null) {
+    if (isStarterGrantType(grant.grantType) && starterGrant === null) {
       starterGrant = {
         grantId: grant.grantId,
         githubUserId: grant.githubUserId,
@@ -278,6 +291,8 @@ const computeCreditStatus = (
     }
   }
 
+  const starterCapReached = starterClaimsUsed >= starterClaimsCap;
+
   if (grants.length === 0 && balance !== null) {
     const expiry = balance.promoNearestExpiryMs;
     const isExpired = expiry !== null && nowMs >= expiry;
@@ -287,6 +302,9 @@ const computeCreditStatus = (
       balanceUsdMicros: activePromo,
       starterClaimed: false,
       starterGrant: null,
+      starterClaimsUsed,
+      starterClaimsCap,
+      starterCapReached,
       nearestExpiryMs: expiry,
       updatedMs,
     };
@@ -301,14 +319,40 @@ const computeCreditStatus = (
     balanceUsdMicros: activeTotal,
     starterClaimed: starterGrant !== null,
     starterGrant,
+    starterClaimsUsed,
+    starterClaimsCap,
+    starterCapReached,
     nearestExpiryMs,
     updatedMs,
   };
 };
 
-const readAccountCreditStatus = (accountId: string, nowMs: number) =>
+const readStarterClaimsCount = () =>
   Effect.gen(function* () {
     const reader = yield* DatabaseReader;
+    const [v100, v50] = yield* Effect.all([
+      reader
+        .table("creditGrants")
+        .index("by_grantType", (q) => q.eq("grantType", STARTER_GRANT_TYPE))
+        .collect()
+        .pipe(Effect.orDie),
+      reader
+        .table("creditGrants")
+        .index("by_grantType", (q) => q.eq("grantType", LEGACY_STARTER_GRANT_TYPE))
+        .collect()
+        .pipe(Effect.orDie),
+    ]);
+    return v100.length + v50.length;
+  });
+
+const readAccountCreditStatus = (
+  accountId: string,
+  nowMs: number,
+  maxClaims?: number,
+) =>
+  Effect.gen(function* () {
+    const reader = yield* DatabaseReader;
+    const cap = normalizeMaxClaims(maxClaims);
     const balanceOpt = yield* reader
       .table("accountBalances")
       .index("by_accountId", (q) => q.eq("accountId", accountId))
@@ -319,11 +363,14 @@ const readAccountCreditStatus = (accountId: string, nowMs: number) =>
       .index("by_accountId", (q) => q.eq("accountId", accountId))
       .collect()
       .pipe(Effect.orDie);
+    const starterClaimsUsed = yield* readStarterClaimsCount();
     return computeCreditStatus(
       accountId,
       Option.getOrNull(balanceOpt),
       grants,
       nowMs,
+      starterClaimsUsed,
+      cap,
     );
   });
 
@@ -359,7 +406,8 @@ const getCreditStatusInternal = FunctionImpl.make(
   schema,
   accountsSpec,
   "getCreditStatusInternal",
-  ({ accountId, nowMs }) => readAccountCreditStatus(accountId, nowMs ?? Date.now()),
+  ({ accountId, maxClaims, nowMs }) =>
+    readAccountCreditStatus(accountId, nowMs ?? Date.now(), maxClaims),
 );
 
 const checkGitHubClaimedInternal = FunctionImpl.make(
@@ -393,22 +441,23 @@ const claimGitHubStarterCreditsInternal = FunctionImpl.make(
   schema,
   accountsSpec,
   "claimGitHubStarterCreditsInternal",
-  ({ accountId, githubCreatedAtMs, githubLogin, githubUserId, nowMs }) =>
+  ({ accountId, githubCreatedAtMs, githubLogin, githubUserId, maxClaims, nowMs }) =>
     Effect.gen(function* () {
       const reader = yield* DatabaseReader;
       const writer = yield* DatabaseWriter;
       const now = nowMs ?? Date.now();
+      const cap = normalizeMaxClaims(maxClaims);
       const cleanAccount = accountId.trim();
       const cleanGhId = githubUserId.trim();
       const cleanGhLogin = githubLogin.trim();
 
       if (!cleanAccount || !cleanGhId) {
-        const status = yield* readAccountCreditStatus(cleanAccount, now);
+        const status = yield* readAccountCreditStatus(cleanAccount, now, cap);
         return {
           ok: false,
           alreadyClaimedBySelf: false,
           code: "github_required",
-          message: "A verified GitHub account is required to claim $50 of credits.",
+          message: `A verified GitHub account is required to claim $${STARTER_CREDIT_DOLLARS} of credits.`,
           status,
         };
       }
@@ -421,19 +470,19 @@ const claimGitHubStarterCreditsInternal = FunctionImpl.make(
 
       if (Option.isSome(byGithub)) {
         if (byGithub.value.accountId === cleanAccount) {
-          const status = yield* readAccountCreditStatus(cleanAccount, now);
+          const status = yield* readAccountCreditStatus(cleanAccount, now, cap);
           return {
             ok: true,
             alreadyClaimedBySelf: true,
             status,
           };
         }
-        const status = yield* readAccountCreditStatus(cleanAccount, now);
+        const status = yield* readAccountCreditStatus(cleanAccount, now, cap);
         return {
           ok: false,
           alreadyClaimedBySelf: false,
           code: "github_already_claimed",
-          message: `GitHub account @${cleanGhLogin || byGithub.value.githubLogin} has already claimed its $50 credit batch.`,
+          message: `GitHub account @${cleanGhLogin || byGithub.value.githubLogin} has already claimed its $${STARTER_CREDIT_DOLLARS} credit batch.`,
           status,
         };
       }
@@ -444,12 +493,24 @@ const claimGitHubStarterCreditsInternal = FunctionImpl.make(
         .collect()
         .pipe(Effect.orDie);
 
-      const existingStarter = byAccount.find((g) => g.grantType === STARTER_GRANT_TYPE);
+      const existingStarter = byAccount.find((g) => isStarterGrantType(g.grantType));
       if (existingStarter !== undefined) {
-        const status = yield* readAccountCreditStatus(cleanAccount, now);
+        const status = yield* readAccountCreditStatus(cleanAccount, now, cap);
         return {
           ok: true,
           alreadyClaimedBySelf: true,
+          status,
+        };
+      }
+
+      const starterClaimsUsed = yield* readStarterClaimsCount();
+      if (starterClaimsUsed >= cap) {
+        const status = yield* readAccountCreditStatus(cleanAccount, now, cap);
+        return {
+          ok: false,
+          alreadyClaimedBySelf: false,
+          code: "starter_cap_reached",
+          message: `All ${cap} open beta $${STARTER_CREDIT_DOLLARS} starter credit spots have been claimed.`,
           status,
         };
       }
@@ -463,15 +524,15 @@ const claimGitHubStarterCreditsInternal = FunctionImpl.make(
           Number.isFinite(githubCreatedAtMs) && githubCreatedAtMs > 0
             ? Math.max(0, Math.floor((now - githubCreatedAtMs) / (24 * 60 * 60 * 1000)))
             : null;
-        const status = yield* readAccountCreditStatus(cleanAccount, now);
+        const status = yield* readAccountCreditStatus(cleanAccount, now, cap);
         return {
           ok: false,
           alreadyClaimedBySelf: false,
           code: "github_account_too_new",
           message:
             ageDays !== null
-              ? `GitHub account @${cleanGhLogin || cleanGhId} is ${ageDays} day${ageDays === 1 ? "" : "s"} old. Your GitHub account must be at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old to claim $50 of credits.`
-              : `Your GitHub account must be at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old to claim $50 of credits.`,
+              ? `GitHub account @${cleanGhLogin || cleanGhId} is ${ageDays} day${ageDays === 1 ? "" : "s"} old. Your GitHub account must be at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old to claim $${STARTER_CREDIT_DOLLARS} of credits.`
+              : `Your GitHub account must be at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old to claim $${STARTER_CREDIT_DOLLARS} of credits.`,
           status,
         };
       }
@@ -496,12 +557,93 @@ const claimGitHubStarterCreditsInternal = FunctionImpl.make(
         .pipe(Effect.orDie);
 
       yield* syncAccountBalanceFromGrants(cleanAccount, now);
-      const status = yield* readAccountCreditStatus(cleanAccount, now);
+      const status = yield* readAccountCreditStatus(cleanAccount, now, cap);
 
       return {
         ok: true,
         alreadyClaimedBySelf: false,
         status,
+      };
+    }),
+);
+
+const bumpStarterCreditsTo100Internal = FunctionImpl.make(
+  schema,
+  accountsSpec,
+  "bumpStarterCreditsTo100Internal",
+  ({ dryRun, nowMs }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const writer = yield* DatabaseWriter;
+      const now = nowMs ?? Date.now();
+      const isDryRun = dryRun === true;
+      const [v100, v50] = yield* Effect.all([
+        reader
+          .table("creditGrants")
+          .index("by_grantType", (q) => q.eq("grantType", STARTER_GRANT_TYPE))
+          .collect()
+          .pipe(Effect.orDie),
+        reader
+          .table("creditGrants")
+          .index("by_grantType", (q) => q.eq("grantType", LEGACY_STARTER_GRANT_TYPE))
+          .collect()
+          .pipe(Effect.orDie),
+      ]);
+      const allStarter = [...v50, ...v100];
+      let upgradedCount = 0;
+      let alreadyAtTargetCount = 0;
+      let totalDeltaMicros = 0;
+      const upgradedAccounts: Array<{
+        readonly accountId: string;
+        readonly githubLogin: string;
+        readonly previousInitialMicros: number;
+        readonly newInitialMicros: number;
+        readonly previousRemainingMicros: number;
+        readonly newRemainingMicros: number;
+        readonly deltaMicros: number;
+      }> = [];
+
+      for (const grant of allStarter) {
+        const prevInitial = Math.max(0, Math.trunc(grant.initialMicros));
+        const prevRemaining = Math.max(0, Math.trunc(grant.remainingMicros));
+        if (prevInitial >= STARTER_CREDIT_MICROS) {
+          alreadyAtTargetCount += 1;
+          continue;
+        }
+        const deltaMicros = STARTER_CREDIT_MICROS - prevInitial;
+        const nextRemaining = prevRemaining + deltaMicros;
+        if (!isDryRun) {
+          yield* writer
+            .table("creditGrants")
+            .patch(grant._id, {
+              grantType: STARTER_GRANT_TYPE,
+              initialMicros: STARTER_CREDIT_MICROS,
+              remainingMicros: nextRemaining,
+              updatedMs: now,
+            })
+            .pipe(Effect.orDie);
+          yield* syncAccountBalanceFromGrants(grant.accountId, now);
+        }
+        upgradedCount += 1;
+        totalDeltaMicros += deltaMicros;
+        upgradedAccounts.push({
+          accountId: grant.accountId,
+          githubLogin: grant.githubLogin,
+          previousInitialMicros: prevInitial,
+          newInitialMicros: STARTER_CREDIT_MICROS,
+          previousRemainingMicros: prevRemaining,
+          newRemainingMicros: nextRemaining,
+          deltaMicros,
+        });
+      }
+
+      return {
+        dryRun: isDryRun,
+        totalStarterGrants: allStarter.length,
+        upgradedCount,
+        alreadyAtTargetCount,
+        totalDeltaMicros,
+        upgradedAccounts,
       };
     }),
 );
@@ -724,6 +866,7 @@ export default GroupImpl.make(schema, accountsSpec).pipe(
   Layer.provide(getCreditStatusInternal),
   Layer.provide(checkGitHubClaimedInternal),
   Layer.provide(claimGitHubStarterCreditsInternal),
+  Layer.provide(bumpStarterCreditsTo100Internal),
   Layer.provide(deductCreditsInternal),
   Layer.provide(checkSessionRevoked),
   Layer.provide(revokeSessionInternal),

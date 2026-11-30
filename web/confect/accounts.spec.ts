@@ -46,8 +46,30 @@ export const AccountCreditStatusResult = Schema.Struct({
   balanceUsdMicros: Schema.Number,
   starterClaimed: Schema.Boolean,
   starterGrant: Schema.NullOr(StarterCreditGrantView),
+  starterClaimsUsed: Schema.Number,
+  starterClaimsCap: Schema.Number,
+  starterCapReached: Schema.Boolean,
   nearestExpiryMs: Schema.NullOr(Schema.Number),
   updatedMs: Schema.Number,
+});
+
+export const BumpStarterCreditsAccountResult = Schema.Struct({
+  accountId: Schema.String,
+  githubLogin: Schema.String,
+  previousInitialMicros: Schema.Number,
+  newInitialMicros: Schema.Number,
+  previousRemainingMicros: Schema.Number,
+  newRemainingMicros: Schema.Number,
+  deltaMicros: Schema.Number,
+});
+
+export const BumpStarterCreditsResult = Schema.Struct({
+  dryRun: Schema.Boolean,
+  totalStarterGrants: Schema.Number,
+  upgradedCount: Schema.Number,
+  alreadyAtTargetCount: Schema.Number,
+  totalDeltaMicros: Schema.Number,
+  upgradedAccounts: Schema.Array(BumpStarterCreditsAccountResult),
 });
 
 export const GitHubClaimCheckResult = Schema.Struct({
@@ -144,6 +166,7 @@ export default GroupSpec.make()
       args: () => ({
         accountId: Schema.String,
         nowMs: Schema.optional(Schema.Number),
+        maxClaims: Schema.optional(Schema.Number),
       }),
       returns: () => AccountCreditStatusResult,
     }),
@@ -166,8 +189,19 @@ export default GroupSpec.make()
         githubLogin: Schema.String,
         githubCreatedAtMs: Schema.Number,
         nowMs: Schema.optional(Schema.Number),
+        maxClaims: Schema.optional(Schema.Number),
       }),
       returns: () => ClaimGitHubStarterResult,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalMutation({
+      name: "bumpStarterCreditsTo100Internal",
+      args: () => ({
+        dryRun: Schema.optional(Schema.Boolean),
+        nowMs: Schema.optional(Schema.Number),
+      }),
+      returns: () => BumpStarterCreditsResult,
     }),
   )
   .addFunction(

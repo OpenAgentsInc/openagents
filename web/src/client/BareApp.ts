@@ -20,7 +20,8 @@ import {
   formatUsdCredits,
   STARTER_CREDIT_DOLLARS,
   STARTER_CREDIT_EXPIRY_DAYS,
-  STARTER_GITHUB_MIN_AGE_DAYS
+  STARTER_GITHUB_MIN_AGE_DAYS,
+  STARTER_MAX_CLAIMS
 } from "../shared/credits.ts"
 import { OLDER_CHATS_PAGE_SIZE, partitionRecentChats } from "../shared/workspace-flags.ts"
 import { ActivityGroup } from "../ui/ai/ActivityGroup.ts"
@@ -730,6 +731,10 @@ export const BareCreditsSnapshot = Schema.Struct({
   balanceUsdMicros: Schema.Number,
   starterClaimed: Schema.Boolean,
   eligibleToClaim: Schema.Boolean,
+  starterClaimsUsed: Schema.Number,
+  starterClaimsCap: Schema.Number,
+  starterClaimsRemaining: Schema.Number,
+  starterCapReached: Schema.Boolean,
   githubConnected: Schema.Boolean,
   githubLogin: Schema.NullOr(Schema.String),
   githubAlreadyClaimedByOther: Schema.Boolean,
@@ -745,6 +750,10 @@ const EMPTY_BARE_CREDITS: BareCreditsSnapshot = {
   balanceUsdMicros: 0,
   starterClaimed: false,
   eligibleToClaim: false,
+  starterClaimsUsed: 0,
+  starterClaimsCap: STARTER_MAX_CLAIMS,
+  starterClaimsRemaining: STARTER_MAX_CLAIMS,
+  starterCapReached: false,
   githubConnected: false,
   githubLogin: null,
   githubAlreadyClaimedByOther: false,
@@ -771,11 +780,32 @@ const parseBareCreditsPayload = (raw: unknown): BareCreditsSnapshot | null => {
     !Array.isArray(source["starterGrant"])
       ? (source["starterGrant"] as Record<string, unknown>)
       : null
+  const starterClaimsCap =
+    typeof source["starterClaimsCap"] === "number" &&
+    Number.isFinite(source["starterClaimsCap"]) &&
+    source["starterClaimsCap"] > 0
+      ? Math.trunc(source["starterClaimsCap"])
+      : STARTER_MAX_CLAIMS
+  const starterClaimsUsed =
+    typeof source["starterClaimsUsed"] === "number" && Number.isFinite(source["starterClaimsUsed"])
+      ? Math.max(0, Math.trunc(source["starterClaimsUsed"]))
+      : 0
+  const starterClaimsRemaining =
+    typeof source["starterClaimsRemaining"] === "number" &&
+    Number.isFinite(source["starterClaimsRemaining"])
+      ? Math.max(0, Math.trunc(source["starterClaimsRemaining"]))
+      : Math.max(0, starterClaimsCap - starterClaimsUsed)
+  const starterCapReached =
+    source["starterCapReached"] === true || starterClaimsUsed >= starterClaimsCap
   return {
     loaded: true,
     balanceUsdMicros: Math.max(0, Math.trunc(source["balanceUsdMicros"])),
     starterClaimed: source["starterClaimed"] === true,
-    eligibleToClaim: source["eligibleToClaim"] === true,
+    eligibleToClaim: source["eligibleToClaim"] === true && !starterCapReached,
+    starterClaimsUsed,
+    starterClaimsCap,
+    starterClaimsRemaining,
+    starterCapReached,
     githubConnected: source["githubConnected"] === true,
     githubLogin:
       typeof source["githubLogin"] === "string" && source["githubLogin"].trim().length > 0
@@ -918,7 +948,7 @@ const claimBareCreditsCmd = Command.make(
           : !ok && typeof res["message"] === "string" && res["message"].trim().length > 0
             ? res["message"].trim()
             : !ok
-              ? "Unable to claim $50 starter credits."
+              ? `Unable to claim $${STARTER_CREDIT_DOLLARS} starter credits.`
               : null
       return BareMsg.CreditsClaimSettled({ ok, error, credits })
     })
@@ -2375,8 +2405,21 @@ const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => {
           .attrs({ "data-testid": "bare-claim-heading" })
           .children(`Claim $${STARTER_CREDIT_DOLLARS} of credits`),
         h.p.class("m-0 text-[13px] leading-relaxed text-secondary").children(
-          `Connect your GitHub account to claim $${STARTER_CREDIT_DOLLARS} in OpenAgents credits. One $${STARTER_CREDIT_DOLLARS} batch per GitHub account (accounts must be at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old). Credits expire after ${STARTER_CREDIT_EXPIRY_DAYS} days.`
+          `Connect your GitHub account to claim $${STARTER_CREDIT_DOLLARS} in OpenAgents credits (limited to the first ${cr.starterClaimsCap} open beta testers). One $${STARTER_CREDIT_DOLLARS} batch per GitHub account (accounts must be at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old). Credits expire after ${STARTER_CREDIT_EXPIRY_DAYS} days.`
         ),
+        !cr.starterClaimed
+          ? h.div
+              .class("flex items-center justify-between rounded-lg border border-subtle px-3 py-1.5 text-xs text-secondary")
+              .attrs({ "data-testid": "bare-claim-spots-status" })
+              .children(
+                h.span.children("Open beta grant pool"),
+                h.span.class("font-mono text-primary tabular-nums").children(
+                  cr.starterCapReached
+                    ? `0 of ${cr.starterClaimsCap} spots left`
+                    : `${cr.starterClaimsRemaining} of ${cr.starterClaimsCap} spots left`
+                )
+              )
+          : null,
 
         model.creditsClaimError !== null
           ? Alert(h, {
@@ -2417,6 +2460,26 @@ const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => {
                 children: "Start coding"
               })
             )
+          : cr.starterCapReached
+            ? h.div.class("flex flex-col gap-2").children(
+                Alert(h, {
+                  color: "warning",
+                  variant: "soft",
+                  title: `All ${cr.starterClaimsCap} open beta spots claimed`,
+                  description: `The first ${cr.starterClaimsCap} testers have claimed this $${STARTER_CREDIT_DOLLARS} open beta batch. Follow @OpenAgentsInc for the next batch.`,
+                  attrs: { "data-testid": "bare-claim-cap-reached" }
+                }),
+                Button(h, {
+                  color: "primary",
+                  variant: "solid",
+                  size: "lg",
+                  block: true,
+                  className: "lw-primary",
+                  attrs: { "data-testid": "bare-claim-skip-btn" },
+                  onClick: BareMsg.CreditsClickedSkip() as BareMsg,
+                  children: "Continue to app"
+                })
+              )
           : !cr.githubConnected
             ? h.div.class("flex flex-col gap-2").children(
                 Button(h, {
@@ -2724,7 +2787,10 @@ const renderBareSettingsPane = (
   const credits = model.credits
   const balanceText = credits.loaded ? formatUsdCredits(credits.balanceUsdMicros) : "—"
   const canClaim =
-    credits.loaded && !credits.starterClaimed && credits.balanceUsdMicros <= 0
+    credits.loaded &&
+    !credits.starterClaimed &&
+    !credits.starterCapReached &&
+    credits.balanceUsdMicros <= 0
   const expiryHint =
     credits.loaded && credits.balanceUsdMicros > 0 && credits.nearestExpiryMs !== null
       ? formatCreditExpiryRemaining(credits.nearestExpiryMs)
@@ -3847,6 +3913,7 @@ export const BareApp = Html.component({
       model.creditsClaimModalOpen ||
       (model.credits.loaded &&
         !model.credits.starterClaimed &&
+        !model.credits.starterCapReached &&
         model.credits.balanceUsdMicros <= 0 &&
         !model.creditsClaimDismissed)
     if (shouldShowClaimGate) {
@@ -4116,7 +4183,7 @@ export const BareApp = Html.component({
                                       .attrs({ "data-testid": "bare-sidebar-credits-amount" })
                                       .children(formatUsdCredits(model.credits.balanceUsdMicros))
                                   )
-                              : !model.credits.starterClaimed
+                              : !model.credits.starterClaimed && !model.credits.starterCapReached
                                 ? Button(h, {
                                     size: "xs",
                                     variant: "solid",

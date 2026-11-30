@@ -6,7 +6,8 @@ import {
   formatUsdCredits,
   STARTER_CREDIT_DOLLARS,
   STARTER_CREDIT_EXPIRY_DAYS,
-  STARTER_GITHUB_MIN_AGE_DAYS
+  STARTER_GITHUB_MIN_AGE_DAYS,
+  STARTER_MAX_CLAIMS
 } from "../../shared/credits.ts"
 import { Alert, Button, ButtonLink, Icon, LoadingIndicator } from "../../ui/index.ts"
 
@@ -16,6 +17,10 @@ const ClaimCreditsStatusSchema = Schema.Struct({
   balanceUsdMicros: Schema.Number,
   starterClaimed: Schema.Boolean,
   eligibleToClaim: Schema.Boolean,
+  starterClaimsUsed: Schema.Number,
+  starterClaimsCap: Schema.Number,
+  starterClaimsRemaining: Schema.Number,
+  starterCapReached: Schema.Boolean,
   githubConnected: Schema.Boolean,
   githubLogin: Schema.NullOr(Schema.String),
   githubAlreadyClaimedByOther: Schema.Boolean,
@@ -68,6 +73,23 @@ const parseStatusPayload = (raw: unknown): typeof ClaimCreditsStatusSchema.Type 
     typeof rec["starterGrant"] === "object" && rec["starterGrant"] !== null
       ? (rec["starterGrant"] as Record<string, unknown>)
       : null
+  const starterClaimsCap =
+    typeof rec["starterClaimsCap"] === "number" &&
+    Number.isFinite(rec["starterClaimsCap"]) &&
+    rec["starterClaimsCap"] > 0
+      ? Math.trunc(rec["starterClaimsCap"])
+      : STARTER_MAX_CLAIMS
+  const starterClaimsUsed =
+    typeof rec["starterClaimsUsed"] === "number" && Number.isFinite(rec["starterClaimsUsed"])
+      ? Math.max(0, Math.trunc(rec["starterClaimsUsed"]))
+      : 0
+  const starterClaimsRemaining =
+    typeof rec["starterClaimsRemaining"] === "number" &&
+    Number.isFinite(rec["starterClaimsRemaining"])
+      ? Math.max(0, Math.trunc(rec["starterClaimsRemaining"]))
+      : Math.max(0, starterClaimsCap - starterClaimsUsed)
+  const starterCapReached =
+    rec["starterCapReached"] === true || starterClaimsUsed >= starterClaimsCap
   return {
     loaded: true,
     signedIn: true,
@@ -76,7 +98,11 @@ const parseStatusPayload = (raw: unknown): typeof ClaimCreditsStatusSchema.Type 
         ? rec["balanceUsdMicros"]
         : 0,
     starterClaimed: rec["starterClaimed"] === true,
-    eligibleToClaim: rec["eligibleToClaim"] === true,
+    eligibleToClaim: rec["eligibleToClaim"] === true && !starterCapReached,
+    starterClaimsUsed,
+    starterClaimsCap,
+    starterClaimsRemaining,
+    starterCapReached,
     githubConnected: rec["githubConnected"] === true,
     githubLogin: typeof rec["githubLogin"] === "string" && rec["githubLogin"].trim().length > 0
       ? rec["githubLogin"].trim()
@@ -115,6 +141,10 @@ const fetchCreditsStatusCmd = Command.make(
               balanceUsdMicros: 0,
               starterClaimed: false,
               eligibleToClaim: false,
+              starterClaimsUsed: 0,
+              starterClaimsCap: STARTER_MAX_CLAIMS,
+              starterClaimsRemaining: STARTER_MAX_CLAIMS,
+              starterCapReached: false,
               githubConnected: false,
               githubLogin: null,
               githubAlreadyClaimedByOther: false,
@@ -249,6 +279,10 @@ const ClaimInitSubscription = Subscription.make(
                     balanceUsdMicros: 0,
                     starterClaimed: false,
                     eligibleToClaim: false,
+                    starterClaimsUsed: 0,
+                    starterClaimsCap: STARTER_MAX_CLAIMS,
+                    starterClaimsRemaining: STARTER_MAX_CLAIMS,
+                    starterCapReached: false,
                     githubConnected: false,
                     githubLogin: null,
                     githubAlreadyClaimedByOther: false,
@@ -307,6 +341,10 @@ const EMPTY_STATUS: typeof ClaimCreditsStatusSchema.Type = {
   balanceUsdMicros: 0,
   starterClaimed: false,
   eligibleToClaim: false,
+  starterClaimsUsed: 0,
+  starterClaimsCap: STARTER_MAX_CLAIMS,
+  starterClaimsRemaining: STARTER_MAX_CLAIMS,
+  starterCapReached: false,
   githubConnected: false,
   githubLogin: null,
   githubAlreadyClaimedByOther: false,
@@ -420,8 +458,21 @@ export const ClaimCreditsPage = Html.component({
             .attrs({ "data-testid": "claim-credits-heading" })
             .children(`Claim $${STARTER_CREDIT_DOLLARS} of credits`),
           h.p.class("m-0 text-[13.5px] leading-relaxed text-secondary").children(
-            `Connect your GitHub account to receive $${STARTER_CREDIT_DOLLARS} in OpenAgents credits. One $${STARTER_CREDIT_DOLLARS} batch per GitHub account (GitHub accounts must be at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old). Credits expire after ${STARTER_CREDIT_EXPIRY_DAYS} days.`
+            `Connect your GitHub account to receive $${STARTER_CREDIT_DOLLARS} in OpenAgents credits (limited to the first ${st.starterClaimsCap} open beta testers). One $${STARTER_CREDIT_DOLLARS} batch per GitHub account (GitHub accounts must be at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old). Credits expire after ${STARTER_CREDIT_EXPIRY_DAYS} days.`
           ),
+          st.loaded && !st.starterClaimed
+            ? h.div
+                .class("flex items-center justify-between rounded-lg border border-subtle px-3 py-1.5 text-xs text-secondary")
+                .attrs({ "data-testid": "claim-spots-status" })
+                .children(
+                  h.span.children("Open beta grant pool"),
+                  h.span.class("font-mono text-primary tabular-nums").children(
+                    st.starterCapReached
+                      ? `0 of ${st.starterClaimsCap} spots left`
+                      : `${st.starterClaimsRemaining} of ${st.starterClaimsCap} spots left`
+                  )
+                )
+            : null,
 
           model.error !== null
             ? Alert(h, {
@@ -456,7 +507,7 @@ export const ClaimCreditsPage = Html.component({
                     block: true,
                     className: "lw-primary",
                     attrs: { "data-testid": "claim-sign-in-btn" },
-                    children: "Sign in to claim $50"
+                    children: `Sign in to claim $${STARTER_CREDIT_DOLLARS}`
                   })
                 )
               : st.starterClaimed && st.balanceUsdMicros > 0
@@ -516,6 +567,26 @@ export const ClaimCreditsPage = Html.component({
                         children: "Continue to Workspace"
                       })
                     )
+                  : st.starterCapReached
+                    ? h.div.class("flex flex-col gap-3").children(
+                        Alert(h, {
+                          color: "warning",
+                          variant: "soft",
+                          title: `All ${st.starterClaimsCap} open beta spots claimed`,
+                          description: `The first ${st.starterClaimsCap} testers have claimed this $${STARTER_CREDIT_DOLLARS} open beta batch. Follow @OpenAgentsInc for the next batch.`,
+                          attrs: { "data-testid": "claim-cap-reached" }
+                        }),
+                        Button(h, {
+                          color: "primary",
+                          variant: "solid",
+                          size: "lg",
+                          block: true,
+                          className: "lw-primary",
+                          attrs: { "data-testid": "claim-open-workspace-btn" },
+                          onClick: ClaimCreditsMessage.ClickedOpenWorkspace(),
+                          children: "Continue to Workspace"
+                        })
+                      )
                   : !st.githubConnected
                     ? h.div.class("flex flex-col gap-2.5").children(
                         ButtonLink(h, {

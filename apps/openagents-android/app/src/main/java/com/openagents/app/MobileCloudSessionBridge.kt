@@ -375,11 +375,11 @@ class MobileCloudSessionBridge(
                 val ok = resp.status in 200..299 && obj.optBoolean("ok", false)
                 obj.put("ok", ok)
                 if (!ok && obj.optString("error", "").isEmpty()) {
-                    obj.put("error", "Could not claim \$50 starter credits (HTTP ${resp.status}).")
+                    obj.put("error", "Could not claim \$100 starter credits (HTTP ${resp.status}).")
                 }
                 obj
             } catch (e: Exception) {
-                JSONObject().put("ok", false).put("error", e.message ?: "Could not claim \$50 starter credits.")
+                JSONObject().put("ok", false).put("error", e.message ?: "Could not claim \$100 starter credits.")
             }
         }
     }

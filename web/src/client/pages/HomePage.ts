@@ -173,10 +173,10 @@ const PLATFORM_CONFIGS: Record<HomePlatform, PlatformConfig> = {
       },
       {
         label: "Starter Credits",
-        detail: "Sign in & connect GitHub to claim $50 in credits",
+        detail: "Sign in & connect GitHub to claim $100 in credits (first 50 testers)",
         href: "/login?next=%2Fchat",
         kind: "arrow",
-        ariaLabel: "Sign in to claim $50 in starter credits",
+        ariaLabel: "Sign in to claim $100 in starter credits",
         testId: "home-download-secondary"
       }
     ],
@@ -226,7 +226,7 @@ const FEATURE_SECTIONS: ReadonlyArray<FeatureSectionSpec> = [
   {
     index: "04",
     title: "Clear Usage",
-    copy: "Connect GitHub to claim $50 in starter credits. Track real-time USD balance and per-model token spend right inside the app.",
+    copy: "Connect GitHub to claim $100 in starter credits (first 50 testers). Track real-time USD balance and per-model token spend right inside the app.",
     imageSrc: "/landing/04-usage-credits.webp",
     imageAlt: "OpenAgents Usage & Credits settings showing $48.72 remaining USD balance and per-model spend breakdown"
   },
@@ -516,7 +516,7 @@ export const HomePage = Html.component({
             ),
             h.h1.class("oa-lp-hero-title").children("One coding agent. Every device."),
             h.p.class("oa-lp-hero-subtitle").children(
-              "OpenAgents is a minimal coding workspace for Desktop, Web, iOS, and Android. Connect GitHub for $50 in starter credits."
+              "OpenAgents is a minimal coding workspace for Desktop, Web, iOS, and Android. Connect GitHub for $100 in starter credits (first 50 beta testers)."
             ),
 
             // Segmented OS switcher
@@ -618,7 +618,7 @@ export const HomePage = Html.component({
           h.section.attrs({ "aria-label": "Get OpenAgents" }).class("oa-lp-closing").children(
             h.h2.class("oa-lp-closing-title").children("Built in the open."),
             h.p.class("oa-lp-closing-subtitle").children(
-              "Apache-2.0 workspace UI, native apps for every platform, and $50 in starter credits when you connect GitHub."
+              "Apache-2.0 workspace UI, native apps for every platform, and $100 in starter credits for the first 50 testers when you connect GitHub."
             ),
             h.div.class("oa-lp-closing-actions").children(
               h.a

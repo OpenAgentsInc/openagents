@@ -87,7 +87,8 @@ import {
 import type { EffortLevel } from "../shared/teams-projects.ts"
 import {
   computeInferenceCostMicros,
-  isManagedProviderAccountId
+  isManagedProviderAccountId,
+  STARTER_CREDIT_DOLLARS
 } from "../shared/credits.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
 import {
@@ -3213,9 +3214,11 @@ export class SessionHub extends Context.Service<SessionHub, {
                   new SessionHubError(
                     summary.starterClaimed
                       ? expired
-                        ? "Your $50 starter credits have expired."
+                        ? `Your $${STARTER_CREDIT_DOLLARS} starter credits have expired.`
                         : "Your OpenAgents credit balance is $0.00."
-                      : "Claim your $50 of credits (connect GitHub) to start using OpenAgents.",
+                      : summary.starterCapReached
+                        ? `All ${summary.starterClaimsCap} open beta $${STARTER_CREDIT_DOLLARS} starter credit spots have been claimed.`
+                        : `Claim your $${STARTER_CREDIT_DOLLARS} of credits (connect GitHub) to start using OpenAgents.`,
                     402
                   )
                 )

@@ -1,5 +1,6 @@
 import registeredFunctions from "../confect/_generated/registeredFunctions/accounts";
 
+export const bumpStarterCreditsTo100Internal = registeredFunctions.bumpStarterCreditsTo100Internal;
 export const checkGitHubClaimedInternal = registeredFunctions.checkGitHubClaimedInternal;
 export const checkSessionRevoked = registeredFunctions.checkSessionRevoked;
 export const claimGitHubStarterCreditsInternal = registeredFunctions.claimGitHubStarterCreditsInternal;

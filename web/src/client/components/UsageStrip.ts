@@ -19,6 +19,7 @@ export interface UsageStripOptions<Msg> {
   readonly creditsMicros?: number | null | undefined
   readonly creditsExpiresAtMs?: number | null | undefined
   readonly starterClaimed?: boolean | undefined
+  readonly starterCapReached?: boolean | undefined
   readonly signedIn?: boolean | undefined
   readonly onOpenDetails: Msg
   readonly onClaimCredits?: Msg | undefined
@@ -75,10 +76,12 @@ export const UsageStrip = <Msg>(
       ? Math.max(0, options.creditsMicros)
       : Math.max(0, summary?.usdCreditsMicros ?? 0)
   const starterClaimed = options.starterClaimed ?? summary?.starterClaimed ?? false
+  const starterCapReached = options.starterCapReached ?? summary?.starterCapReached ?? false
   const showClaimCta =
     options.signedIn === true &&
     creditsMicros <= 0 &&
     !starterClaimed &&
+    !starterCapReached &&
     options.onClaimCredits !== undefined
   const todayUsdMicros = summary?.todayUsdMicros ?? 0
   const todayTokensRaw = summary?.todayTokens ?? 0
