@@ -1,10 +1,16 @@
 // Firm reason: 6 (Electron packager configuration — electron-builder exists only in Node/TS).
 import { execFileSync } from "node:child_process"
-import { copyFile, readFile, writeFile } from "node:fs/promises"
+import { access, chmod, copyFile, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { Arch, type Configuration } from "electron-builder"
-import { DESKTOP_TARGETS, getCurrentTarget, resolveChannel, type DesktopChannel } from "./script/utils.ts"
+import {
+  DESKTOP_TARGETS,
+  getCurrentTarget,
+  resolveChannel,
+  type DesktopChannel,
+  type DesktopTarget
+} from "./script/utils.ts"
 
 const packageDir = path.dirname(fileURLToPath(import.meta.url))
 
@@ -153,6 +159,86 @@ function linuxExecutableName(appId: string): string {
   return appId.replace(/\.desktop$/, "")
 }
 
+export function resolveMacSigningIdentity(
+  macOptionsIdentity: string | null | undefined,
+  env: NodeJS.ProcessEnv = process.env
+): string | null {
+  if (macOptionsIdentity === null) return null
+  const raw =
+    (typeof macOptionsIdentity === "string" && macOptionsIdentity.trim()) ||
+    (env["CSC_NAME"] ?? "").trim()
+  if (!raw) return null
+  if (
+    raw === "-" ||
+    /^[0-9a-fA-F]{40}$/.test(raw) ||
+    /^(Developer ID Application|Apple Development|Apple Distribution|3rd Party Mac Developer Application|Mac Developer):/.test(
+      raw
+    )
+  ) {
+    return raw
+  }
+  return `Developer ID Application: ${raw}`
+}
+
+export function buildMacSidecarCodesignArgs(
+  sidecarPath: string,
+  identity: string,
+  entitlementsPath: string = path.join(packageDir, "resources", "mac", "entitlements.mac.plist")
+): ReadonlyArray<string> {
+  const args = [
+    "--force",
+    "--options",
+    "runtime",
+    ...(identity === "-" ? [] : ["--timestamp"]),
+    "--entitlements",
+    entitlementsPath,
+    "--sign",
+    identity,
+    sidecarPath
+  ]
+  return args
+}
+
+export async function signMacPsionicSidecar(
+  resourcesDir: string,
+  identity: string,
+  opts?: {
+    readonly entitlementsPath?: string | undefined
+    readonly execFileSyncFn?: typeof execFileSync | undefined
+  }
+): Promise<boolean> {
+  const sidecarPath = path.join(resourcesDir, "psionic", "psionic-inkling-serve")
+  try {
+    await access(sidecarPath)
+  } catch {
+    return false
+  }
+  await chmod(sidecarPath, 0o755)
+  const entitlementsPath =
+    opts?.entitlementsPath ?? path.join(packageDir, "resources", "mac", "entitlements.mac.plist")
+  const runExec = opts?.execFileSyncFn ?? execFileSync
+  runExec(
+    "codesign",
+    [...buildMacSidecarCodesignArgs(sidecarPath, identity, entitlementsPath)],
+    { stdio: "inherit" }
+  )
+  return true
+}
+
+export function resolvePsionicExtraResources(target: DesktopTarget): Array<{
+  from: string
+  to: string
+  filter: Array<string>
+}> {
+  return [
+    {
+      from: `resources/psionic/${target.os}-${target.cpu}`,
+      to: "psionic",
+      filter: ["**/*"]
+    }
+  ]
+}
+
 function getBase(appId: string, channel: DesktopChannel): Configuration {
   const target = getCurrentTarget()
   const desktopName = `${appId}.desktop`
@@ -177,6 +263,9 @@ function getBase(appId: string, channel: DesktopChannel): Configuration {
       "!**/node_modules/**/*.d.{ts,cts,mts}.map",
       "!**/node_modules/**/*.{js,cjs,mjs}.map"
     ],
+    // Unpack target-scoped Psionic native inference sidecar & kernels outside app.asar
+    // so the OS can exec() psionic-inkling-serve and read kernel files directly.
+    extraResources: resolvePsionicExtraResources(target),
     asarUnpack: [
       "**/node_modules/@lydell/node-pty*/**/*",
       "**/node_modules/@parcel/watcher*/**/*",
@@ -217,12 +306,21 @@ function getBase(appId: string, channel: DesktopChannel): Configuration {
         platform: context.electronPlatformName,
         arch
       })
-      // Preserve our custom OpenAgents ICNS on macOS so no actool fallback alters the squircle.
+      // Preserve our custom OpenAgents ICNS on macOS so no actool fallback alters the squircle,
+      // and Developer ID + Hardened Runtime sign nested Contents/Resources/psionic/psionic-inkling-serve
+      // before outer .app bundle sealing and DMG/ZIP/notarization.
       if (context.electronPlatformName === "darwin") {
         await copyFile(
           path.join(packageDir, "resources", "icons", "icon.icns"),
           path.join(resources, "icon.icns")
         )
+        const macOpts = (
+          context.packager as { platformSpecificBuildOptions?: { identity?: string | null } }
+        ).platformSpecificBuildOptions
+        const signIdentity = resolveMacSigningIdentity(macOpts?.identity)
+        if (signIdentity) {
+          await signMacPsionicSidecar(resources, signIdentity)
+        }
       }
     },
     mac: {

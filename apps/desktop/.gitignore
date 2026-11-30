@@ -7,3 +7,4 @@ node_modules/
 resources/oa-worker
 resources/oa-worker.exe
 resources/oa-worker.version
+resources/psionic/

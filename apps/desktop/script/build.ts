@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process"
 import { stat } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { stagePsionic } from "./stage-psionic.ts"
 
 const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 process.chdir(dir)
@@ -20,5 +21,9 @@ for (const rel of ["out/main/index.js", "out/preload/index.cjs", "out/renderer/i
     throw new Error(`Expected non-empty Electron bundle output at ${full}`)
   }
 }
+
+// Stage platform-appropriate Psionic sidecar binaries & kernels into resources/psionic/<os>-<cpu>/
+// (skipped cleanly when OA_SKIP_PSIONIC=1 for fast UI-only iteration).
+stagePsionic({ desktopDir: dir })
 
 console.log(`Built OpenAgents Electron bundles into ${path.join(dir, "out")}`)

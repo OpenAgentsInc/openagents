@@ -60,10 +60,13 @@ import {
   PsionicLocalModelManager,
   evaluateHardwarePolicy,
   getVariantById,
+  psionicExeName,
   readLogTail,
+  resolvePsionicBinary,
   selectDefaultVariant,
   type PsionicDownloadProgress,
-  type PsionicHardwareProbeResult
+  type PsionicHardwareProbeResult,
+  type PsionicHardwareReport
 } from "./psionic/index.ts"
 import { resolveLoginShellEnv } from "./shell-env.ts"
 import {
@@ -2221,9 +2224,12 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
   }
 
   // Non-blocking hardware probe and optional local-model prewarm strictly after renderer assets served.
-  setTimeout(() => {
-    void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
-  }, 0)
+  // Skip background prewarm during OA_SMOKE_EXIT=1 so smoke verification probes cleanly and exits with zero spawned servers.
+  if (process.env["OA_SMOKE_EXIT"] !== "1") {
+    setTimeout(() => {
+      void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
+    }, 0)
+  }
 
   app.on("activate", () => {
     const existing = primaryWindow()
@@ -2269,6 +2275,115 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
   }
 }
 
+export interface PsionicSmokeEvaluationInput {
+  readonly isPackaged: boolean
+  readonly platform: NodeJS.Platform
+  readonly arch: string
+  readonly resourcesPath: string | undefined
+  readonly skipPsionic: boolean
+  readonly localModelPresent: boolean
+  readonly localModelInModels: boolean
+  readonly localModelHardware: LocalModelHardwareSnapshot | null
+  readonly hardwareReport: PsionicHardwareReport | null
+  readonly resolvedBinaryPath: string | null
+  readonly isNonEmptyFile?: ((filePath: string) => boolean) | undefined
+}
+
+export interface PsionicSmokeEvaluationResult {
+  readonly ok: boolean
+  readonly requiredSidecar: boolean
+  readonly psionicSidecarPresent: boolean
+  readonly psionicProbeOk: boolean
+  readonly bundledBinaryPath: string | null
+  readonly bundledKernelsPath: string | null
+  readonly resolvedBinaryPath: string | null
+}
+
+function isNonEmptyFileSync(filePath: string): boolean {
+  try {
+    const st = fs.statSync(filePath)
+    return st.isFile() && st.size > 0
+  } catch {
+    return false
+  }
+}
+
+export function evaluatePackagedPsionicSmoke(
+  input: PsionicSmokeEvaluationInput
+): PsionicSmokeEvaluationResult {
+  const checkFile = input.isNonEmptyFile ?? isNonEmptyFileSync
+  const bundledPsionicDir =
+    typeof input.resourcesPath === "string" && input.resourcesPath.length > 0
+      ? path.join(input.resourcesPath, "psionic")
+      : null
+
+  const bundledBinaryCandidate = bundledPsionicDir
+    ? path.join(bundledPsionicDir, psionicExeName(input.platform))
+    : null
+  const bundledBinaryPresent =
+    bundledBinaryCandidate !== null && checkFile(bundledBinaryCandidate)
+
+  let bundledKernelsCandidate: string | null = null
+  if (bundledPsionicDir) {
+    if (input.platform === "darwin") {
+      bundledKernelsCandidate = path.join(bundledPsionicDir, "inkling-kernels.metal")
+    } else {
+      const ptxb = path.join(bundledPsionicDir, "inkling-kernels-cuda.ptxb")
+      const cu = path.join(bundledPsionicDir, "inkling-kernels-cuda.cu")
+      bundledKernelsCandidate = checkFile(ptxb) ? ptxb : cu
+    }
+  }
+  const bundledKernelsPresent =
+    bundledKernelsCandidate !== null && checkFile(bundledKernelsCandidate)
+  const psionicSidecarPresent = bundledBinaryPresent && bundledKernelsPresent
+
+  const requiredSidecar =
+    input.isPackaged &&
+    input.platform === "darwin" &&
+    input.arch === "arm64" &&
+    !input.skipPsionic
+
+  const hw = input.hardwareReport
+  const snapHw = input.localModelHardware
+  const baseProbeOk = Boolean(
+    hw &&
+      hw.ok === true &&
+      hw.probeError === null &&
+      hw.binaryPath !== null &&
+      hw.deviceName.length > 0 &&
+      snapHw &&
+      snapHw.probed === true &&
+      snapHw.binaryAvailable === true &&
+      snapHw.probeError === null
+  )
+
+  const psionicProbeOk = requiredSidecar
+    ? Boolean(
+        baseProbeOk &&
+          hw?.backend === "metal" &&
+          snapHw?.backend === "metal" &&
+          bundledBinaryCandidate !== null &&
+          input.resolvedBinaryPath === bundledBinaryCandidate &&
+          hw?.binaryPath === bundledBinaryCandidate
+      )
+    : baseProbeOk
+
+  const ok =
+    input.localModelPresent &&
+    input.localModelInModels &&
+    (!requiredSidecar || (psionicSidecarPresent && psionicProbeOk))
+
+  return {
+    ok,
+    requiredSidecar,
+    psionicSidecarPresent,
+    psionicProbeOk,
+    bundledBinaryPath: bundledBinaryPresent ? bundledBinaryCandidate : null,
+    bundledKernelsPath: bundledKernelsPresent ? bundledKernelsCandidate : null,
+    resolvedBinaryPath: input.resolvedBinaryPath
+  }
+}
+
 async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
   const rt = ensureRuntime()
   try {
@@ -2303,6 +2418,8 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
         const mcpRes = window.electron?.invokeIde ? await window.electron.invokeIde("ideMcpStatus") : null;
         const wtRes = window.electron?.invokeIde ? await window.electron.invokeIde("ideGitWorktrees") : null;
         const appChildren = document.getElementById("app")?.children.length ?? 0;
+        const models = Array.isArray(ideState?.models) ? ideState.models : [];
+        const localModel = ideState?.localModel ?? null;
         return {
           url: window.location.href,
           hostAttr,
@@ -2310,13 +2427,17 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
           hasBridge,
           appChildren,
           initialState,
-          ideOk: Boolean(ideState && Array.isArray(ideState.models) && ideState.models.length > 0),
+          ideOk: Boolean(ideState && models.length > 0),
           dirOk: Boolean(dirListing && dirListing.ok === true),
           appsCount: Array.isArray(appsRes?.apps) ? appsRes.apps.length : 0,
           permsOk: Boolean(permsRes && permsRes.ok === true),
           mcpOk: Boolean(mcpRes && mcpRes.ok === true),
           wtOk: Boolean(wtRes && wtRes.ok === true),
-          modelCount: Array.isArray(ideState?.models) ? ideState.models.length : 0
+          modelCount: models.length,
+          localModelPresent: Boolean(localModel && localModel.hardware && Array.isArray(localModel.variants)),
+          localModelInModels: models.some((m) => m && m.id === ${JSON.stringify(LOCAL_MODEL_OPTION_ID)}),
+          localModelActiveVariantId: typeof localModel?.activeVariantId === "string" ? localModel.activeVariantId : null,
+          localModelHardware: localModel?.hardware ?? null
         };
       })()`
     )) as {
@@ -2333,7 +2454,33 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
       readonly mcpOk: boolean
       readonly wtOk: boolean
       readonly modelCount: number
+      readonly localModelPresent: boolean
+      readonly localModelInModels: boolean
+      readonly localModelActiveVariantId: string | null
+      readonly localModelHardware: LocalModelHardwareSnapshot | null
     }
+
+    await rt.localModels.ensureProbed()
+    const hwReport = rt.psionic.getLastHardwareReport()
+    const resolvedBinaryPath = resolvePsionicBinary({
+      resourcesPath: process.resourcesPath,
+      isPackaged: app.isPackaged,
+      repoRoot: resolveDevRepoRoot(),
+      env: process.env
+    })
+
+    const psionicSmoke = evaluatePackagedPsionicSmoke({
+      isPackaged: app.isPackaged,
+      platform: process.platform,
+      arch: process.arch,
+      resourcesPath: process.resourcesPath,
+      skipPsionic: process.env["OA_SKIP_PSIONIC"] === "1",
+      localModelPresent: domCheck.localModelPresent,
+      localModelInModels: domCheck.localModelInModels,
+      localModelHardware: domCheck.localModelHardware,
+      hardwareReport: hwReport,
+      resolvedBinaryPath
+    })
 
     const ok =
       domCheck.hostAttr === "electron" &&
@@ -2345,6 +2492,7 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
       domCheck.permsOk &&
       domCheck.mcpOk &&
       domCheck.wtOk &&
+      psionicSmoke.ok &&
       clientReady
 
     console.log(
@@ -2365,6 +2513,27 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
         mcpOk: domCheck.mcpOk,
         wtOk: domCheck.wtOk,
         modelCount: domCheck.modelCount,
+        localModelPresent: domCheck.localModelPresent,
+        localModelInModels: domCheck.localModelInModels,
+        psionicSidecarPresent: psionicSmoke.psionicSidecarPresent,
+        psionicProbeOk: psionicSmoke.psionicProbeOk,
+        psionicBinaryPath: psionicSmoke.resolvedBinaryPath,
+        psionicKernelsPath: psionicSmoke.bundledKernelsPath,
+        localModel: domCheck.localModelHardware
+          ? {
+              activeVariantId: domCheck.localModelActiveVariantId,
+              hardware: {
+                ok: Boolean(hwReport?.ok === true && hwReport.probeError === null),
+                probed: domCheck.localModelHardware.probed,
+                supported: domCheck.localModelHardware.supported,
+                backend: domCheck.localModelHardware.backend,
+                deviceName: domCheck.localModelHardware.deviceName,
+                systemRamGB: domCheck.localModelHardware.systemRamGB,
+                binaryAvailable: domCheck.localModelHardware.binaryAvailable,
+                probeError: domCheck.localModelHardware.probeError
+              }
+            }
+          : null,
         clientReady
       })}`
     )

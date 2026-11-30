@@ -49,18 +49,30 @@ vi.mock("electron-updater", () => ({
 }))
 
 import {
+  buildMacSidecarCodesignArgs,
   formatAppUpdateYml,
   getConfig,
   getPublishConfig,
+  resolveMacSigningIdentity,
+  resolvePsionicExtraResources,
   resolveUpdaterCacheDirName,
+  signMacPsionicSidecar,
   writeAppUpdateYml,
   writeBuildInfoJson
 } from "../../electron-builder.config.ts"
-import type { LocalModelSnapshot } from "../shared/ipc.ts"
+import {
+  resolveCudaKernelPolicy,
+  resolveStagePlan,
+  stagePsionic,
+  validateBinaryHeader
+} from "../../script/stage-psionic.ts"
+import { DESKTOP_TARGETS, type DesktopChannel } from "../../script/utils.ts"
+import type { LocalModelHardwareSnapshot, LocalModelSnapshot } from "../shared/ipc.ts"
 import {
   LOCAL_MODEL_OPTION_ID,
   buildDesktopModelsList,
   createLocalModelController,
+  evaluatePackagedPsionicSmoke,
   isLocalModelSelection,
   shouldBypassCloudAuthForSubmit
 } from "./desktop.ts"
@@ -866,5 +878,485 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       await new Promise<void>((resolve) => httpServer.close(() => resolve()))
       fs.rmSync(tmp, { recursive: true, force: true })
     }
+  })
+
+  it("configures target-scoped Psionic extraResources across all 6 Electron targets and all channels", () => {
+    const channels: ReadonlyArray<DesktopChannel> = ["dev", "beta", "prod"]
+    for (const channel of channels) {
+      for (const target of DESKTOP_TARGETS) {
+        process.env["OA_CHANNEL"] = channel
+        process.env["OA_TARGET"] = target.target
+        const cfg = getConfig()
+        const expected = resolvePsionicExtraResources(target)
+        expect(expected).toEqual([
+          {
+            from: `resources/psionic/${target.os}-${target.cpu}`,
+            to: "psionic",
+            filter: ["**/*"]
+          }
+        ])
+        expect(cfg.extraResources).toEqual(expected)
+        // Windows NSIS and Linux AppImage/deb/rpm packaging targets stay intact with extraResources.
+        expect(cfg.win?.target).toEqual(["nsis"])
+        expect(cfg.linux?.target).toEqual(["AppImage", "deb", "rpm"])
+        expect(cfg.mac?.hardenedRuntime).toBe(true)
+      }
+    }
+  })
+
+  it("resolves macOS Hardened Runtime signing identity and signs nested Contents/Resources/psionic/psionic-inkling-serve", async () => {
+    expect(resolveMacSigningIdentity(null, { CSC_NAME: "OpenAgents, Inc. (HQWSG26L43)" })).toBeNull()
+    expect(resolveMacSigningIdentity(undefined, {})).toBeNull()
+    expect(resolveMacSigningIdentity(undefined, { CSC_NAME: "OpenAgents, Inc. (HQWSG26L43)" })).toBe(
+      "Developer ID Application: OpenAgents, Inc. (HQWSG26L43)"
+    )
+    expect(
+      resolveMacSigningIdentity(undefined, {
+        CSC_NAME: "Developer ID Application: OpenAgents, Inc. (HQWSG26L43)"
+      })
+    ).toBe("Developer ID Application: OpenAgents, Inc. (HQWSG26L43)")
+    expect(
+      resolveMacSigningIdentity(undefined, {
+        CSC_NAME: "CB658F78907606459E5765A05E936A1D6C8917EF"
+      })
+    ).toBe("CB658F78907606459E5765A05E936A1D6C8917EF")
+    expect(resolveMacSigningIdentity("-", {})).toBe("-")
+
+    const devIdArgs = buildMacSidecarCodesignArgs(
+      "/app/Contents/Resources/psionic/psionic-inkling-serve",
+      "Developer ID Application: OpenAgents, Inc. (HQWSG26L43)",
+      "/repo/resources/mac/entitlements.mac.plist"
+    )
+    expect(devIdArgs).toEqual([
+      "--force",
+      "--options",
+      "runtime",
+      "--timestamp",
+      "--entitlements",
+      "/repo/resources/mac/entitlements.mac.plist",
+      "--sign",
+      "Developer ID Application: OpenAgents, Inc. (HQWSG26L43)",
+      "/app/Contents/Resources/psionic/psionic-inkling-serve"
+    ])
+    const adHocArgs = buildMacSidecarCodesignArgs(
+      "/app/Contents/Resources/psionic/psionic-inkling-serve",
+      "-",
+      "/repo/resources/mac/entitlements.mac.plist"
+    )
+    expect(adHocArgs).not.toContain("--timestamp")
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-mac-sign-"))
+    try {
+      const calls: Array<{ cmd: string; args: ReadonlyArray<string> }> = []
+      const mockExec = ((cmd: string, args: ReadonlyArray<string>) => {
+        calls.push({ cmd, args })
+        return Buffer.alloc(0)
+      }) as unknown as typeof execFileSync
+
+      // Absent sidecar (darwin-x64 / OA_SKIP_PSIONIC=1): skips cleanly
+      expect(
+        await signMacPsionicSidecar(tmp, "Developer ID Application: OpenAgents, Inc. (HQWSG26L43)", {
+          execFileSyncFn: mockExec
+        })
+      ).toBe(false)
+      expect(calls).toHaveLength(0)
+
+      // Present sidecar: chmods executable and signs with Hardened Runtime + timestamp + entitlements
+      const psionicDir = path.join(tmp, "psionic")
+      fs.mkdirSync(psionicDir, { recursive: true })
+      const sidecar = path.join(psionicDir, "psionic-inkling-serve")
+      fs.writeFileSync(sidecar, Buffer.from([0xcf, 0xfa, 0xed, 0xfe]), { mode: 0o644 })
+
+      expect(
+        await signMacPsionicSidecar(tmp, "Developer ID Application: OpenAgents, Inc. (HQWSG26L43)", {
+          execFileSyncFn: mockExec
+        })
+      ).toBe(true)
+      expect(calls).toHaveLength(1)
+      expect(calls[0]?.cmd).toBe("codesign")
+      expect(calls[0]?.args).toContain("--options")
+      expect(calls[0]?.args).toContain("runtime")
+      expect(calls[0]?.args).toContain("--timestamp")
+      expect(calls[0]?.args).toContain("--entitlements")
+      expect(calls[0]?.args[calls[0].args.length - 1]).toBe(sidecar)
+      if (process.platform !== "win32") {
+        expect(fs.statSync(sidecar).mode & 0o111).toBe(0o111)
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("plans, validates, cleans, and stages Psionic sidecars across all 6 targets and CUDA PTX fallback rules", () => {
+    // 1. Target plans for all 6 Electron targets
+    const plans = Object.fromEntries(DESKTOP_TARGETS.map((t) => [t.target, resolveStagePlan(t)]))
+    expect(plans["darwin-arm64"]).toMatchObject({
+      supported: true,
+      backend: "metal",
+      binaryName: "psionic-inkling-serve",
+      binaryFormat: "macho-arm64",
+      primaryKernel: "inkling-kernels.metal",
+      stagingRelDir: "resources/psionic/darwin-arm64"
+    })
+    expect(plans["win32-x64"]).toMatchObject({
+      supported: true,
+      backend: "cuda",
+      binaryName: "psionic-inkling-serve.exe",
+      binaryFormat: "pe-x64",
+      primaryKernel: "inkling-kernels-cuda.ptxb",
+      fallbackKernel: "inkling-kernels-cuda.cu",
+      cudaTarget: "windows",
+      stagingRelDir: "resources/psionic/win32-x64"
+    })
+    expect(plans["linux-x64"]).toMatchObject({
+      supported: true,
+      backend: "cuda",
+      binaryName: "psionic-inkling-serve",
+      binaryFormat: "elf-x64",
+      primaryKernel: "inkling-kernels-cuda.ptxb",
+      fallbackKernel: "inkling-kernels-cuda.cu",
+      cudaTarget: "linux",
+      stagingRelDir: "resources/psionic/linux-x64"
+    })
+    expect(plans["linux-arm64"]).toMatchObject({
+      supported: true,
+      backend: "cuda",
+      binaryName: "psionic-inkling-serve",
+      binaryFormat: "elf-arm64",
+      primaryKernel: "inkling-kernels-cuda.ptxb",
+      fallbackKernel: "inkling-kernels-cuda.cu",
+      cudaTarget: "linux",
+      stagingRelDir: "resources/psionic/linux-arm64"
+    })
+    expect(plans["darwin-x64"]).toMatchObject({
+      supported: false,
+      backend: "none",
+      binaryName: null,
+      stagingRelDir: "resources/psionic/darwin-x64"
+    })
+    expect(plans["win32-arm64"]).toMatchObject({
+      supported: false,
+      backend: "none",
+      binaryName: null,
+      stagingRelDir: "resources/psionic/win32-arm64"
+    })
+
+    // 2. Binary header validators (Mach-O arm64, PE32+ x64, ELF x64, ELF arm64)
+    const makeMachO = (cpuType: number): Buffer => {
+      const b = Buffer.alloc(32)
+      b.writeUInt32LE(0xfeedfacf, 0)
+      b.writeUInt32LE(cpuType, 4)
+      return b
+    }
+    const makePe = (machine: number): Buffer => {
+      const b = Buffer.alloc(128)
+      b[0] = 0x4d
+      b[1] = 0x5a
+      b.writeUInt32LE(0x40, 0x3c)
+      b.write("PE\0\0", 0x40, "ascii")
+      b.writeUInt16LE(machine, 0x44)
+      return b
+    }
+    const makeElf = (machine: number): Buffer => {
+      const b = Buffer.alloc(64)
+      b[0] = 0x7f
+      b.write("ELF", 1, "ascii")
+      b[4] = 2 // 64-bit
+      b[5] = 1 // little-endian
+      b.writeUInt16LE(machine, 18)
+      return b
+    }
+    const makePtxb = (): Buffer => {
+      const b = Buffer.alloc(32)
+      b.write("PSPTX1", 0, "ascii")
+      b.writeUInt16LE(1, 6)
+      return b
+    }
+
+    expect(validateBinaryHeader(makeMachO(0x0100000c), "macho-arm64").ok).toBe(true)
+    expect(validateBinaryHeader(makeMachO(0x01000007), "macho-arm64").ok).toBe(false)
+    expect(validateBinaryHeader(makePe(0x8664), "pe-x64").ok).toBe(true)
+    expect(validateBinaryHeader(makePe(0xaa64), "pe-x64").ok).toBe(false)
+    expect(validateBinaryHeader(makeElf(62), "elf-x64").ok).toBe(true)
+    expect(validateBinaryHeader(makeElf(183), "elf-x64").ok).toBe(false)
+    expect(validateBinaryHeader(makeElf(183), "elf-arm64").ok).toBe(true)
+    expect(validateBinaryHeader(makeElf(62), "elf-arm64").ok).toBe(false)
+
+    // 3. CUDA .ptxb vs .cu fallback policy
+    expect(
+      resolveCudaKernelPolicy({ channel: "prod", env: {}, hasPtxb: true, hasCu: true })
+    ).toEqual({ ok: true, kernelFile: "inkling-kernels-cuda.ptxb", warning: null })
+    expect(
+      resolveCudaKernelPolicy({ channel: "dev", env: {}, hasPtxb: false, hasCu: true }).ok
+    ).toBe(false)
+    expect(
+      resolveCudaKernelPolicy({
+        channel: "prod",
+        env: { OA_ALLOW_CUDA_CU_FALLBACK: "1" },
+        hasPtxb: false,
+        hasCu: true
+      }).ok
+    ).toBe(false)
+    const devFallback = resolveCudaKernelPolicy({
+      channel: "dev",
+      env: { OA_ALLOW_CUDA_CU_FALLBACK: "1" },
+      hasPtxb: false,
+      hasCu: true
+    })
+    expect(devFallback.ok).toBe(true)
+    if (devFallback.ok) {
+      expect(devFallback.kernelFile).toBe("inkling-kernels-cuda.cu")
+      expect(devFallback.warning).toMatch(/NVRTC/i)
+    }
+
+    // 4. End-to-end staging directory cleanup + prebuilt staging across targets
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-stage-psionic-"))
+    try {
+      const desktopDir = path.join(tmp, "desktop")
+      const prebuiltDir = path.join(tmp, "prebuilt")
+
+      // Seed stale file and verify darwin-x64 & win32-arm64 wipe it and create empty dirs
+      for (const unsup of DESKTOP_TARGETS.filter(
+        (t) => t.target === "darwin-x64" || t.target === "win32-arm64"
+      )) {
+        const dir = path.join(desktopDir, "resources", "psionic", unsup.target)
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(path.join(dir, "stale-binary"), "stale")
+        const res = stagePsionic({
+          desktopDir,
+          target: unsup,
+          channel: "prod",
+          env: {},
+          log: () => {}
+        })
+        expect(res.supported).toBe(false)
+        expect(res.stagedFiles).toEqual([])
+        expect(fs.readdirSync(res.stagingDir)).toEqual([])
+      }
+
+      // OA_SKIP_PSIONIC=1 wipes stale files and leaves empty staging dir
+      const armTarget = DESKTOP_TARGETS.find((t) => t.target === "darwin-arm64")!
+      const armStageDir = path.join(desktopDir, "resources", "psionic", "darwin-arm64")
+      fs.mkdirSync(armStageDir, { recursive: true })
+      fs.writeFileSync(path.join(armStageDir, "stale-metal"), "stale")
+      const skipped = stagePsionic({
+        desktopDir,
+        target: armTarget,
+        channel: "prod",
+        env: { OA_SKIP_PSIONIC: "1" },
+        log: () => {}
+      })
+      expect(skipped.skipped).toBe(true)
+      expect(fs.readdirSync(skipped.stagingDir)).toEqual([])
+
+      // Prebuilt darwin-arm64 staging (with mocked lipo/file)
+      const macPre = path.join(prebuiltDir, "darwin-arm64")
+      fs.mkdirSync(macPre, { recursive: true })
+      fs.writeFileSync(path.join(macPre, "psionic-inkling-serve"), makeMachO(0x0100000c))
+      fs.writeFileSync(path.join(macPre, "inkling-kernels.metal"), "kernel void k() {}\n")
+      const macMockExec = ((cmd: string) => {
+        if (cmd === "lipo") return "arm64\n"
+        if (cmd === "file") return "Mach-O 64-bit executable arm64\n"
+        return ""
+      }) as unknown as typeof execFileSync
+      const macRes = stagePsionic({
+        desktopDir,
+        target: armTarget,
+        channel: "prod",
+        env: { OA_PSIONIC_PREBUILT_DIR: prebuiltDir },
+        hostPlatform: "darwin",
+        execFileSyncFn: macMockExec,
+        log: () => {}
+      })
+      expect(macRes.source).toBe("prebuilt")
+      expect(macRes.stagedFiles).toEqual(["psionic-inkling-serve", "inkling-kernels.metal"])
+      expect(fs.existsSync(path.join(macRes.stagingDir, "psionic-inkling-serve"))).toBe(true)
+      expect(fs.existsSync(path.join(macRes.stagingDir, "inkling-kernels.metal"))).toBe(true)
+
+      // Prebuilt win32-x64, linux-x64, linux-arm64 staging with .ptxb
+      const cudaCases = [
+        {
+          target: DESKTOP_TARGETS.find((t) => t.target === "win32-x64")!,
+          binName: "psionic-inkling-serve.exe",
+          binBytes: makePe(0x8664)
+        },
+        {
+          target: DESKTOP_TARGETS.find((t) => t.target === "linux-x64")!,
+          binName: "psionic-inkling-serve",
+          binBytes: makeElf(62)
+        },
+        {
+          target: DESKTOP_TARGETS.find((t) => t.target === "linux-arm64")!,
+          binName: "psionic-inkling-serve",
+          binBytes: makeElf(183)
+        }
+      ]
+      for (const tc of cudaCases) {
+        const pre = path.join(prebuiltDir, tc.target.target)
+        fs.mkdirSync(pre, { recursive: true })
+        fs.writeFileSync(path.join(pre, tc.binName), tc.binBytes)
+        fs.writeFileSync(path.join(pre, "inkling-kernels-cuda.ptxb"), makePtxb())
+        const res = stagePsionic({
+          desktopDir,
+          target: tc.target,
+          channel: "prod",
+          env: { OA_PSIONIC_PREBUILT_DIR: prebuiltDir },
+          log: () => {}
+        })
+        expect(res.source).toBe("prebuilt")
+        expect(res.stagedFiles).toEqual([tc.binName, "inkling-kernels-cuda.ptxb"])
+        expect(res.warning).toBeNull()
+      }
+
+      // Prebuilt win32-x64 with only .cu fails in prod and warns+succeeds in dev with OA_ALLOW_CUDA_CU_FALLBACK=1
+      const cuOnlyPre = path.join(tmp, "prebuilt-cu-only")
+      fs.mkdirSync(cuOnlyPre, { recursive: true })
+      fs.writeFileSync(path.join(cuOnlyPre, "psionic-inkling-serve.exe"), makePe(0x8664))
+      fs.writeFileSync(path.join(cuOnlyPre, "inkling-kernels-cuda.cu"), "__global__ void k(){}\n")
+      const winTarget = DESKTOP_TARGETS.find((t) => t.target === "win32-x64")!
+      expect(() =>
+        stagePsionic({
+          desktopDir,
+          target: winTarget,
+          channel: "prod",
+          env: { OA_PSIONIC_PREBUILT_DIR: cuOnlyPre, OA_ALLOW_CUDA_CU_FALLBACK: "1" },
+          log: () => {}
+        })
+      ).toThrow(/inkling-kernels-cuda\.ptxb/i)
+
+      const warnings: Array<string> = []
+      const devCuRes = stagePsionic({
+        desktopDir,
+        target: winTarget,
+        channel: "dev",
+        env: { OA_PSIONIC_PREBUILT_DIR: cuOnlyPre, OA_ALLOW_CUDA_CU_FALLBACK: "1" },
+        log: () => {},
+        warn: (w) => warnings.push(w)
+      })
+      expect(devCuRes.stagedFiles).toEqual([
+        "psionic-inkling-serve.exe",
+        "inkling-kernels-cuda.cu"
+      ])
+      expect(warnings.length).toBe(1)
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("evaluates OA_SMOKE_EXIT Psionic sidecar & --probe-hw assertions strictly on packaged darwin-arm64", () => {
+    const resourcesPath = "/Applications/OpenAgents.app/Contents/Resources"
+    const bundledBin = path.join(resourcesPath, "psionic", "psionic-inkling-serve")
+    const bundledKernels = path.join(resourcesPath, "psionic", "inkling-kernels.metal")
+    const snapHw: LocalModelHardwareSnapshot = {
+      probed: true,
+      supported: true,
+      verdict: "LM_HW_OK",
+      reason: "Apple Silicon Metal ready (64 GB unified memory).",
+      backend: "metal",
+      deviceName: "Apple M4 Max",
+      unifiedMemory: true,
+      systemRamGB: 64,
+      gpuVramTotalGB: 0,
+      appleFamily: 9,
+      smMajor: 0,
+      smMinor: 0,
+      recommendedCtx: 32768,
+      recommendedVariantId: "inkling-2-mini",
+      freeDiskBytes: 100_000_000_000,
+      binaryAvailable: true,
+      probeError: null
+    }
+    const hwReport = {
+      ok: true,
+      platform: "darwin" as const,
+      arch: "arm64",
+      binaryPath: bundledBin,
+      backend: "metal" as const,
+      deviceName: "Apple M4 Max",
+      unifiedMemory: true,
+      systemRamMB: 65536,
+      systemRamGB: 64,
+      workingSetMB: 49152,
+      appleFamily: 9,
+      gpuVramTotalMB: 0,
+      gpuVramTotalGB: 0,
+      gpuVramFreeMB: 0,
+      smMajor: 0,
+      smMinor: 0,
+      hasNvrtc: false,
+      hasPtx: false,
+      recommendedCtx: 32768 as const,
+      freeDiskBytes: 100_000_000_000,
+      probeError: null
+    }
+
+    const pass = evaluatePackagedPsionicSmoke({
+      isPackaged: true,
+      platform: "darwin",
+      arch: "arm64",
+      resourcesPath,
+      skipPsionic: false,
+      localModelPresent: true,
+      localModelInModels: true,
+      localModelHardware: snapHw,
+      hardwareReport: hwReport,
+      resolvedBinaryPath: bundledBin,
+      isNonEmptyFile: (p) => p === bundledBin || p === bundledKernels
+    })
+    expect(pass.ok).toBe(true)
+    expect(pass.psionicSidecarPresent).toBe(true)
+    expect(pass.psionicProbeOk).toBe(true)
+
+    // Missing bundled kernels fails packaged darwin-arm64 smoke check
+    const missingKernel = evaluatePackagedPsionicSmoke({
+      isPackaged: true,
+      platform: "darwin",
+      arch: "arm64",
+      resourcesPath,
+      skipPsionic: false,
+      localModelPresent: true,
+      localModelInModels: true,
+      localModelHardware: snapHw,
+      hardwareReport: hwReport,
+      resolvedBinaryPath: bundledBin,
+      isNonEmptyFile: (p) => p === bundledBin
+    })
+    expect(missingKernel.ok).toBe(false)
+    expect(missingKernel.psionicSidecarPresent).toBe(false)
+
+    // Fallback binary outside Contents/Resources/psionic fails packaged darwin-arm64 probe check
+    const strayBin = "/Users/dev/.openagents/bin/psionic-inkling-serve"
+    const wrongBin = evaluatePackagedPsionicSmoke({
+      isPackaged: true,
+      platform: "darwin",
+      arch: "arm64",
+      resourcesPath,
+      skipPsionic: false,
+      localModelPresent: true,
+      localModelInModels: true,
+      localModelHardware: snapHw,
+      hardwareReport: { ...hwReport, binaryPath: strayBin },
+      resolvedBinaryPath: strayBin,
+      isNonEmptyFile: (p) => p === bundledBin || p === bundledKernels
+    })
+    expect(wrongBin.ok).toBe(false)
+    expect(wrongBin.psionicProbeOk).toBe(false)
+
+    // Unsupported platform (darwin-x64) passes without sidecar as long as localModel snapshot & model option exist
+    const intelMac = evaluatePackagedPsionicSmoke({
+      isPackaged: true,
+      platform: "darwin",
+      arch: "x64",
+      resourcesPath,
+      skipPsionic: false,
+      localModelPresent: true,
+      localModelInModels: true,
+      localModelHardware: { ...snapHw, supported: false, backend: "none", binaryAvailable: false },
+      hardwareReport: null,
+      resolvedBinaryPath: null,
+      isNonEmptyFile: () => false
+    })
+    expect(intelMac.ok).toBe(true)
+    expect(intelMac.requiredSidecar).toBe(false)
   })
 })
