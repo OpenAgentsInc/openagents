@@ -2,13 +2,12 @@ import { BrowserHost } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
 import {
   BareApp,
+  ensureNativeDispatchers,
   focusBareInput,
   HydrateBareConvex,
   installThreadScrollTracking,
   InterruptBareTurn,
   PickBareCwd,
-  requestNativeAuth,
-  requestNativeCwd,
   SaveBareAssistantTurn,
   SaveBareUserMessage,
   ScheduleBareFadeSettle,
@@ -77,6 +76,7 @@ const BareServices = Layer.mergeAll(
 
 const Main = Layer.effectDiscard(
   Effect.gen(function* () {
+    ensureNativeDispatchers()
     installBackgroundWindowDrag()
     installEnterSubmitGuard()
     installThreadScrollTracking()
@@ -86,9 +86,6 @@ const Main = Layer.effectDiscard(
     const rootEl = document.getElementById("app")
     if (!rootEl) return
     yield* BrowserHost.mountEffect(BareApp, {}, rootEl)
-    requestNativeAuth()
-    requestNativeCwd()
-    focusBareInput()
   })
 ).pipe(Layer.provide(BareServices))
 

@@ -365,46 +365,69 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         }
       })
 
-      yield* Effect.gen(function* () {
-        const play = yield* HtmlPlay.make(BareApp, {})
-        // Starts checking auth — chat composer MUST NOT exist.
-        yield* play.expect(Locator.testId("bare-auth-checking")).toExist()
-        yield* play.expect(Locator.testId("bare-input")).toBeAbsent()
+      const win = window as unknown as Record<string, unknown>
+      const prevOverride = win["__oaDesktopPostMessage"]
+      const posted: Array<unknown> = []
+      resetBareNativeBridgeForTests()
+      win["__oaDesktopPostMessage"] = (payload: unknown) => {
+        posted.push(payload)
+      }
 
-        // Signed out -> renders WorkOS Login/Sign-up Gate, ignores any rogue worker events.
-        dispatchBareWorkerEvent({ kind: "auth", state: "signed_out", accountId: "", email: "", label: "" })
-        dispatchBareWorkerEvent({ kind: "reply", text: "Unauthed leak should never render" })
-        yield* TestHost.settle
-        yield* play.expect(Locator.testId("bare-login-gate")).toExist()
-        yield* play.expect(Locator.testId("login-oauth-google")).toExist()
-        yield* play.expect(Locator.testId("login-oauth-apple")).toExist()
-        yield* play.expect(Locator.testId("bare-input")).toBeAbsent()
-        yield* play.expect(Locator.text("Unauthed leak")).toBeAbsent()
+      try {
+        yield* Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(BareApp, {})
+          // Starts checking auth and immediately requests getAuth from the native host — chat composer MUST NOT exist.
+          yield* play.expect(Locator.testId("bare-auth-checking")).toExist()
+          yield* play.expect(Locator.testId("bare-input")).toBeAbsent()
+          assert.ok(
+            posted.some(
+              (p) =>
+                typeof p === "object" &&
+                p !== null &&
+                (p as Record<string, unknown>)["method"] === "getAuth"
+            ),
+            "BareApp must request getAuth from the native host on mount"
+          )
 
-        // Complete WorkOS Magic Auth (email -> 6-digit code)
-        yield* play.type(Locator.testId("login-email-input"), "chris@openagents.com")
-        yield* play.click(Locator.testId("login-submit-email"))
-        assert.deepStrictEqual(spy.magicStarts, ["chris@openagents.com"])
-        yield* play.expect(Locator.testId("login-code-input")).toExist()
+          // Signed out -> renders WorkOS Login/Sign-up Gate, ignores any rogue worker events.
+          dispatchBareWorkerEvent({ kind: "auth", state: "signed_out", accountId: "", email: "", label: "" })
+          dispatchBareWorkerEvent({ kind: "reply", text: "Unauthed leak should never render" })
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("bare-login-gate")).toExist()
+          yield* play.expect(Locator.testId("login-oauth-google")).toExist()
+          yield* play.expect(Locator.testId("login-oauth-apple")).toExist()
+          yield* play.expect(Locator.testId("bare-input")).toBeAbsent()
+          yield* play.expect(Locator.text("Unauthed leak")).toBeAbsent()
 
-        yield* play.type(Locator.testId("login-code-input"), "123456")
-        yield* play.click(Locator.testId("login-submit-code"))
-        assert.deepStrictEqual(spy.magicVerifies, [{ email: "chris@openagents.com", code: "123456" }])
+          // Complete WorkOS Magic Auth (email -> 6-digit code)
+          yield* play.type(Locator.testId("login-email-input"), "chris@openagents.com")
+          yield* play.click(Locator.testId("login-submit-email"))
+          assert.deepStrictEqual(spy.magicStarts, ["chris@openagents.com"])
+          yield* play.expect(Locator.testId("login-code-input")).toExist()
 
-        // Unlocks chat and hydrates saved Convex conversation for this account
-        yield* play.expect(Locator.testId("bare-login-gate")).toBeAbsent()
-        yield* play.expect(Locator.testId("bare-input")).toExist()
-        assert.deepStrictEqual(spy.hydrateCalls, ["wos_user_test"])
-        yield* play.expect(Locator.text("Previously saved question")).toExist()
-        yield* play.expect(Locator.text("Previously saved answer")).toExist()
+          yield* play.type(Locator.testId("login-code-input"), "123456")
+          yield* play.click(Locator.testId("login-submit-code"))
+          assert.deepStrictEqual(spy.magicVerifies, [{ email: "chris@openagents.com", code: "123456" }])
 
-        // Logout immediately wipes messages and re-locks to the WorkOS Login Gate
-        dispatchBareWorkerEvent({ kind: "auth", state: "signed_out", accountId: "", email: "", label: "" })
-        yield* TestHost.settle
-        yield* play.expect(Locator.testId("bare-login-gate")).toExist()
-        yield* play.expect(Locator.testId("bare-input")).toBeAbsent()
-        yield* play.expect(Locator.text("Previously saved question")).toBeAbsent()
-      }).pipe(Effect.provide(testLayer))
+          // Unlocks chat and hydrates saved Convex conversation for this account
+          yield* play.expect(Locator.testId("bare-login-gate")).toBeAbsent()
+          yield* play.expect(Locator.testId("bare-input")).toExist()
+          assert.deepStrictEqual(spy.hydrateCalls, ["wos_user_test"])
+          yield* play.expect(Locator.text("Previously saved question")).toExist()
+          yield* play.expect(Locator.text("Previously saved answer")).toExist()
+
+          // Logout immediately wipes messages and re-locks to the WorkOS Login Gate
+          dispatchBareWorkerEvent({ kind: "auth", state: "signed_out", accountId: "", email: "", label: "" })
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("bare-login-gate")).toExist()
+          yield* play.expect(Locator.testId("bare-input")).toBeAbsent()
+          yield* play.expect(Locator.text("Previously saved question")).toBeAbsent()
+        }).pipe(Effect.provide(testLayer))
+      } finally {
+        resetBareNativeBridgeForTests()
+        if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
+        else win["__oaDesktopPostMessage"] = prevOverride
+      }
     })
   )
 
@@ -757,6 +780,49 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               )
             )
             yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("win-project")
+          }).pipe(Effect.provide(testLayer))
+        } finally {
+          resetBareNativeBridgeForTests()
+          if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
+          else win["__oaDesktopPostMessage"] = prevOverride
+        }
+      })
+  )
+
+  it.effect(
+    "replays pre-mount auth events and never hangs on checking when no native bridge exists",
+    () =>
+      Effect.gen(function* () {
+        const win = window as unknown as Record<string, unknown>
+        const prevOverride = win["__oaDesktopPostMessage"]
+        const submitted: Array<string> = []
+        const testLayer = makeBareTestLayer(submitted)
+        try {
+          // 1) Without a native bridge, mount immediately locks to the WorkOS login gate instead of spinning.
+          delete win["__oaDesktopPostMessage"]
+          resetBareNativeBridgeForTests()
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-auth-checking")).toBeAbsent()
+            yield* play.expect(Locator.testId("bare-login-gate")).toExist()
+          }).pipe(Effect.provide(testLayer))
+
+          // 2) Pre-mount auth event (e.g. native pushed signed_out before Effect mounted) replays immediately.
+          resetBareNativeBridgeForTests()
+          win["__oaDesktopPostMessage"] = () => {}
+          dispatchBareWorkerEvent({
+            kind: "auth",
+            state: "signed_out",
+            accountId: "",
+            email: "",
+            label: ""
+          })
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-auth-checking")).toBeAbsent()
+            yield* play.expect(Locator.testId("bare-login-gate")).toExist()
           }).pipe(Effect.provide(testLayer))
         } finally {
           resetBareNativeBridgeForTests()

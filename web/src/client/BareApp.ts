@@ -86,7 +86,9 @@ const pendingAcks = new Map<string, (accepted: boolean) => void>()
 const pendingRpcs = new Map<string, (result: unknown) => void>()
 const eventListeners = new Set<(event: BareWorkerEvent, at: number) => void>()
 const scanByMessageId = new Map<string, AssistantTextScan>()
+type BareAuthEvent = Extract<BareWorkerEvent, { readonly kind: "auth" }>
 type BareCwdEvent = Extract<BareWorkerEvent, { readonly kind: "cwd" }>
+let lastAuthEvent: { readonly event: BareAuthEvent; readonly at: number } | null = null
 let lastCwdEvent: { readonly event: BareCwdEvent; readonly at: number } | null = null
 let nextRequestSeq = 0
 
@@ -239,6 +241,7 @@ const readInitialCwdState = (): { readonly cwd: string; readonly recentCwds: Rea
 }
 
 export const resetBareNativeBridgeForTests = (): void => {
+  lastAuthEvent = null
   lastCwdEvent = null
   pendingAcks.clear()
   pendingRpcs.clear()
@@ -251,6 +254,9 @@ export const resetBareNativeBridgeForTests = (): void => {
 export const dispatchBareWorkerEvent = (raw: unknown, at = Date.now()): void => {
   const ev = parseBareWorkerEvent(raw)
   if (ev === null) return
+  if (ev.kind === "auth") {
+    lastAuthEvent = { event: ev, at }
+  }
   if (ev.kind === "cwd") {
     lastCwdEvent = { event: ev, at }
   }
@@ -259,7 +265,7 @@ export const dispatchBareWorkerEvent = (raw: unknown, at = Date.now()): void => 
   }
 }
 
-const ensureNativeDispatchers = (): void => {
+export const ensureNativeDispatchers = (): void => {
   if (typeof window === "undefined") return
   const win = window as unknown as NativeDesktopWindow
   if (win.__oaBareAck === undefined) {
@@ -348,7 +354,7 @@ export const requestNativeCwd = (): void => {
 
 export const requestNativeAuth = (): void => {
   ensureNativeDispatchers()
-  if (!postNativeMessage({ method: "getAuth" })) {
+  if (!postNativeMessage({ method: "getAuth" }) && lastAuthEvent === null) {
     // Without a native host bridge, stay strictly locked on the WorkOS Login Gate.
     dispatchBareWorkerEvent({ kind: "auth", state: "signed_out", accountId: "", email: "", label: "" })
   }
@@ -674,12 +680,19 @@ const bareWorkerEventsSubscription = Subscription.make(
           Queue.offerUnsafe(queue, BareMsg.WorkerEvent({ event, at }))
         }
         eventListeners.add(listener)
+        if (lastAuthEvent !== null) {
+          Queue.offerUnsafe(
+            queue,
+            BareMsg.WorkerEvent({ event: lastAuthEvent.event, at: lastAuthEvent.at })
+          )
+        }
         if (lastCwdEvent !== null) {
           Queue.offerUnsafe(
             queue,
             BareMsg.WorkerEvent({ event: lastCwdEvent.event, at: lastCwdEvent.at })
           )
         }
+        requestNativeAuth()
         requestNativeCwd()
         return listener
       }),
