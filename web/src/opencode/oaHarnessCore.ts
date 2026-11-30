@@ -1,0 +1,1696 @@
+/**
+ * Hillclimbed `oa-worker` Core Algorithms for OpenCode v2 Effect Engine
+ * (`web/src/opencode/oaHarnessCore.ts`).
+ *
+ * Pure, deterministic, zero-LLM-cost ports of every empirically validated mechanism
+ * from `openagents/runtime/oa-worker.coax`, `openagents/runtime/oa-context.coax`,
+ * `openagents/core/compaction.coax`, and `coax/lib/microcoder/git-guard.coax`:
+ *
+ *   1. Compact-Bench Entity & State-Preserving Compaction (`arXiv:2610.31710` — SHIP +66.7 pp)
+ *   2. MemTrace Live File-Hash Drift & Superseded-Verdict Validation (`arXiv:2610.04838`)
+ *   3. Working-Set Context Compiler & `.library/`/Handoff Query Recall (`#14176`)
+ *   4. Break-Even Epoch Observation Masking (`arXiv:2508.21433` + `arXiv:2611.22238` Eq. 2)
+ *   5. PMCoder Edit Integrity Syntax Grounding (`.json` + `.py` AST, `arXiv:2608.06811 III-E`)
+ *   6. DepSync Post-Edit Consumer Impact Hint (`arXiv:2611.29242`)
+ *   7. ToolPulse Deterministic Runtime Cueing (`arXiv:2611.19275` — Blind Edit, 3x Repeat, Failure Inertia)
+ *   8. PMCoder Anti-Spiral Phase Grounding (`BACKTRACK` / `VERIFICATION`, `arXiv:2608.06811`)
+ *   9. FaithCheck End-of-Turn Receipt Grounding (`arXiv:2611.25760` + `#14170` git/edit receipts)
+ *  10. Multi-Repo Workspace Discovery (`9031332582`) + Cache-Stable Session-Start Git Snapshot
+ *  11. macOS TCC / Global Filesystem Scan Guard (`coax/lib/microcoder/git-guard.coax`)
+ */
+import crypto from "node:crypto"
+import { execFileSync } from "node:child_process"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+
+export interface OaWorkerHarnessConfig {
+  /** Master kill-switch (false = pure baseline OpenCode, used for A/B evals). */
+  readonly enabled: boolean
+  /** Compact-Bench entity/state/error-tail preserving compaction (default: true). */
+  readonly compactPreserve: boolean
+  /** MemTrace live disk re-hash & invalidated verdict reporting at compaction (default: true). */
+  readonly memTrace: boolean
+  /** Selective post-compact working-set disk restoration (#14176, default: true). */
+  readonly postCompactRestore: boolean
+  /** Query-scoped `.library/` & predecessor handoff recall on turn start (default: true). */
+  readonly knowledgeRecall: boolean
+  /** Break-even epoch observation masking (R*c*B > (1-c)*S, default: true). */
+  readonly obsMask: boolean
+  /** Cached-token price ratio percent (10 = cloud 0.1x cache discount, 100 = local no-discount). */
+  readonly obsMaskCacheCPct: number
+  /** Zero-LLM-cost post-edit syntax grounding for `.json` and `.py` (default: true). */
+  readonly editGround: boolean
+  /** Post-edit untouched sibling consumer impact hint (default: true). */
+  readonly depSync: boolean
+  /** ToolPulse deterministic cueing: Blind Edit, 3x Calling Repetition, Failure Inertia (default: true). */
+  readonly toolPulse: boolean
+  /** PMCoder anti-spiral BACKTRACK cue on fail streak / same-file churn (default: true). */
+  readonly pmCoder: boolean
+  /** End-of-turn receipt grounding for test/commit/push/edit claims (default: true). */
+  readonly faithCheck: boolean
+  /** Hash-chained verified memory tools & non-evictable facts injection (default: true). */
+  readonly memoryTools: boolean
+  /** Optional explicit path for hash-chained memory JSONL ledger. */
+  readonly memoryLogPath?: string | undefined
+  /** Lightweight macOS TCC & global root/home scan blocker (default: true). */
+  readonly tccGuard: boolean
+  /** Enumerate sibling child git repos in static system prompt when cwd is multi-repo parent (default: true). */
+  readonly multiRepoDiscovery: boolean
+  /** Capture a one-time cache-stable git snapshot at session start (default: true). */
+  readonly gitSnapshot: boolean
+  /** Effective context window for working-set restoration budget scaling (default: 200_000). */
+  readonly contextWindowTokens: number
+}
+
+export interface OaHarnessDiagnostics {
+  compactions: number
+  obsMasks: number
+  editGroundWarnings: number
+  depSyncHints: number
+  toolPulseCues: number
+  pmCoderBacktracks: number
+  faithCheckRetries: number
+  memTraceDrifts: number
+  workingSetRestores: number
+  knowledgeRecalls: number
+  tccBlocks: number
+}
+
+export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
+  compactions: 0,
+  obsMasks: 0,
+  editGroundWarnings: 0,
+  depSyncHints: 0,
+  toolPulseCues: 0,
+  pmCoderBacktracks: 0,
+  faithCheckRetries: 0,
+  memTraceDrifts: 0,
+  workingSetRestores: 0,
+  knowledgeRecalls: 0,
+  tccBlocks: 0
+})
+
+const envBool = (
+  env: Readonly<Record<string, string | undefined>>,
+  key: string,
+  fallback: boolean
+): boolean => {
+  const raw = (env[key] ?? "").trim().toLowerCase()
+  if (raw === "1" || raw === "true" || raw === "yes" || raw === "on") return true
+  if (raw === "0" || raw === "false" || raw === "no" || raw === "off") return false
+  return fallback
+}
+
+const envInt = (
+  env: Readonly<Record<string, string | undefined>>,
+  key: string,
+  fallback: number
+): number => {
+  const raw = (env[key] ?? "").trim()
+  if (!raw) return fallback
+  const n = Number.parseInt(raw, 10)
+  return Number.isFinite(n) ? n : fallback
+}
+
+export const resolveOaWorkerHarnessConfig = (
+  override?: Partial<OaWorkerHarnessConfig> | undefined,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): OaWorkerHarnessConfig => {
+  const disableAll = envBool(env, "OA_HARNESS_DISABLE_ALL", false)
+  const enabled = override?.enabled ?? !disableAll
+  return {
+    enabled,
+    compactPreserve: override?.compactPreserve ?? envBool(env, "OA_EXP_COMPACT_PRESERVE", true),
+    memTrace: override?.memTrace ?? envBool(env, "OA_EXP_MEMTRACE", true),
+    postCompactRestore: override?.postCompactRestore ?? envBool(env, "OA_POST_COMPACT_RESTORE", true),
+    knowledgeRecall: override?.knowledgeRecall ?? envBool(env, "OA_KNOWLEDGE_RECALL", true),
+    obsMask: override?.obsMask ?? envBool(env, "OA_EXP_OBS_MASK", true),
+    obsMaskCacheCPct: override?.obsMaskCacheCPct ?? envInt(env, "OA_EXP_OBS_MASK_C_PCT", 10),
+    editGround: override?.editGround ?? envBool(env, "OA_EXP_EDIT_GROUND", true),
+    depSync: override?.depSync ?? envBool(env, "OA_EXP_DEP_SYNC", true),
+    toolPulse: override?.toolPulse ?? envBool(env, "OA_EXP_TOOLPULSE", true),
+    pmCoder: override?.pmCoder ?? envBool(env, "OA_EXP_PMCODER", true),
+    faithCheck: override?.faithCheck ?? envBool(env, "OA_EXP_FAITH_CHECK", true),
+    memoryTools: override?.memoryTools ?? envBool(env, "OA_MEMORY_TOOLS", true),
+    ...(override?.memoryLogPath !== undefined ? { memoryLogPath: override.memoryLogPath } : {}),
+    tccGuard: override?.tccGuard ?? envBool(env, "OA_TCC_GUARD", true),
+    multiRepoDiscovery: override?.multiRepoDiscovery ?? true,
+    gitSnapshot: override?.gitSnapshot ?? true,
+    contextWindowTokens: override?.contextWindowTokens ?? 200_000
+  }
+}
+
+// ============================================================================
+// 1. Hillclimbed System Prompt + Multi-Repo Discovery + Cache-Stable Git Snapshot
+// ============================================================================
+
+const IGNORED_DIRS = new Set([
+  "",
+  ".",
+  "..",
+  ".git",
+  "node_modules",
+  ".build",
+  "build",
+  "target",
+  "dist",
+  ".venv",
+  ".cache",
+  "DerivedData",
+  "__pycache__"
+])
+
+export const isIgnoredWorkspaceDir = (name: string): boolean => IGNORED_DIRS.has(name)
+
+/**
+ * Enumerates child Git repositories directly under `cwd` when `cwd` is a multi-repo parent
+ * directory (not a git repo itself). Deterministic sorted order for byte-stable prompt caching.
+ * Ported from `9031332582` (`fww_append_workspace_repos`).
+ */
+export const discoverMultiRepoWorkspaceSection = (cwd: string): string => {
+  if (!cwd) return ""
+  try {
+    if (fs.existsSync(path.join(cwd, ".git"))) return ""
+    const entries = fs.readdirSync(cwd, { withFileTypes: true })
+    const repos: Array<string> = []
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue
+      if (ent.name.startsWith(".") || isIgnoredWorkspaceDir(ent.name)) continue
+      if (fs.existsSync(path.join(cwd, ent.name, ".git"))) {
+        repos.push(ent.name)
+      }
+    }
+    if (repos.length === 0) return ""
+    repos.sort()
+    const bullets = repos.map((r) => `- ${r}/`).join("\n")
+    return [
+      "# Workspace Repositories",
+      "This workspace contains checked-out Git repository directories directly under the working directory:",
+      bullets,
+      "Never omit sibling repositories or assume only one repository exists from truncated Glob/Grep output. Inspect every repository listed above when answering workspace or repository questions."
+    ].join("\n")
+  } catch {
+    return ""
+  }
+}
+
+/**
+ * Captures a one-time, cache-stable git snapshot at session start so the model never wastes
+ * Turn 1 running `git status && git log`. Never acquire optional git locks; bounded 1200ms timeout.
+ * Ported from `fww_capture_git_snapshot`.
+ */
+export const captureCacheStableGitSnapshot = (cwd: string): string => {
+  if (!cwd) return ""
+  const runGit = (args: ReadonlyArray<string>): string => {
+    try {
+      return execFileSync("git", ["--no-optional-locks", ...args], {
+        cwd,
+        encoding: "utf8",
+        timeout: 1200,
+        maxBuffer: 64 * 1024,
+        stdio: ["ignore", "pipe", "ignore"]
+      }).trim()
+    } catch {
+      return ""
+    }
+  }
+  const branch = runGit(["rev-parse", "--abbrev-ref", "HEAD"])
+  if (!branch) return ""
+  const statusRaw = runGit(["status", "--short"])
+  const status = statusRaw.length > 1024 ? `${statusRaw.slice(0, 1024)}\n... (truncated)` : statusRaw
+  const logRaw = runGit(["log", "--oneline", "-n", "5"])
+  const parts: Array<string> = [
+    "# Workspace Git Snapshot (captured at session start)",
+    `Branch: ${branch}`,
+    status.length === 0 ? "Status: (clean)" : `Status:\n${status}`
+  ]
+  if (logRaw.length > 0) {
+    parts.push(`Recent commits:\n${logRaw}`)
+  }
+  return parts.join("\n")
+}
+
+/**
+ * Deterministic, byte-stable coding system prompt ported from `fww_build_coding_system_prompt_core`.
+ * Contains ZERO volatile timestamps or per-turn IDs so Vertex prompt caching stays warm.
+ */
+export const buildHillclimbedCodingSystemPrompt = (opts: {
+  readonly cwd: string
+  readonly platform?: string | undefined
+  readonly memoryToolsEnabled?: boolean | undefined
+  readonly multiRepoSection?: string | undefined
+  readonly gitSnapshotSection?: string | undefined
+  readonly pinnedContext?: string | undefined
+  readonly activeMemorySection?: string | undefined
+}): string => {
+  const platform = opts.platform ?? (process.platform === "linux" ? "Linux" : process.platform === "darwin" ? "macOS" : process.platform)
+  const sections: Array<string> = [
+    [
+      "You are OpenAgents, an autonomous software engineering coding agent powered by Gemini 4 Neon.",
+      `Working directory: ${opts.cwd}`,
+      `Platform: ${platform}`
+    ].join("\n"),
+    [
+      "# Working Efficiently & Using Tools",
+      "- Go straight to the point. Try the simplest direct implementation first without going in circles — avoid speculative abstractions, unrelated refactors, or extra configurability.",
+      "- Maximize parallel tool calls: emit ALL independent read, grep, glob, or edit calls together in a single response instead of one call per turn.",
+      "- Prefer dedicated tools over shell: `read` (not cat/head/tail/sed), `edit` (not sed/awk), `write` (not heredoc), `glob` (not find/ls), `grep` (not rg/grep). Reserve `shell` for builds, tests, git, and scripts.",
+      "- Keep exploration tightly bounded: read only the target file(s) and direct callers/tests needed for the task (typically 2-4 turns). Do not read peripheral docs or unrelated modules once you know enough to write your first working change.",
+      "- Derive root causes and general invariants thoroughly before patching: fix the underlying invariant across all coupled files, sequential/concurrent transitions, and edge cases — never just a single repro symptom.",
+      "- Think concisely and iterate from real execution: apply your concrete edits early and run targeted build/test checks right after editing so real execution exposes edge cases quickly.",
+      "- Always read a file before using `edit` on it. Keep each edit hunk minimal and surgical.",
+      "- Never re-read unchanged file ranges or repeat identical grep/glob/git queries already in context. Chain dependent build/test checks with `&&` in one shell call.",
+      "- Thorough verification before stopping: after your final edit, run the test suite against the current files on disk, audit every explicit requirement and downstream consumer, clean up any temporary files, and report ONLY verified tool results.",
+      "- Git safety: NEVER run `git commit` or `git push` unless the user's current message explicitly asks you to commit or push.",
+      "- Answer conversational greetings or general questions directly without tools unless workspace inspection is needed.",
+      "- For non-trivial math, algebra, combinatorics, or data transformations, run a concise python3 script via `shell` to cross-check instead of relying on mental arithmetic.",
+      ...(opts.memoryToolsEnabled
+        ? [
+            "- Persistent verified memory: use `memory_remember` (with short key and `user`/`project`/`session` scope), `memory_revise` (with reason `correction`|`update`|`resolve`), `memory_forget`, and `memory_search` for durable facts across sessions; never store API keys, tokens, or private keys."
+          ]
+        : []),
+      "- Never display third-party or retired product branding; refer to the workspace as OpenAgents.",
+      "- Report outcomes faithfully based on observed tool output, using concise, well-structured Markdown."
+    ].join("\n")
+  ]
+
+  if (opts.multiRepoSection?.trim()) sections.push(opts.multiRepoSection.trim())
+  if (opts.gitSnapshotSection?.trim()) sections.push(opts.gitSnapshotSection.trim())
+  if (opts.pinnedContext?.trim()) {
+    sections.push(`# Pinned Workspace Context\n${opts.pinnedContext.trim()}`)
+  }
+  if (opts.activeMemorySection?.trim()) {
+    sections.push(opts.activeMemorySection.trim())
+  }
+  return sections.join("\n\n")
+}
+
+// ============================================================================
+// 2. macOS TCC & Global Filesystem Scan Guard (`git-guard.coax`)
+// ============================================================================
+
+const TCC_REL_PREFIXES = [
+  "desktop",
+  "documents",
+  "downloads",
+  "photos",
+  "pictures",
+  "movies",
+  "music",
+  "library/mail",
+  "library/messages",
+  "library/calendars",
+  "library/contacts",
+  "library/reminders",
+  "library/safari",
+  "library/homekit",
+  "library/identityservices",
+  "library/personalizationportrait",
+  "library/suggestions",
+  "library/cookies",
+  "library/photos",
+  "library/containers",
+  "library/group containers",
+  "library/mobile documents",
+  "library/application support/addressbook",
+  "library/application support/callhistorydb",
+  "library/application support/mobilesync",
+  "library/application support/com.apple.tcc",
+  "library/application support/fileprovider",
+  "library/application support/clouddocs"
+]
+
+const isPathInsideCwd = (targetAbs: string, cwdAbs: string): boolean => {
+  const normCwd = path.resolve(cwdAbs)
+  const normTarget = path.resolve(targetAbs)
+  return normTarget === normCwd || normTarget.startsWith(`${normCwd}${path.sep}`)
+}
+
+const isBroadOrTccPath = (rawTarget: string, cwd: string, homeDir: string): string | null => {
+  const trimmed = rawTarget.trim().replace(/^['"]|['"]$/g, "")
+  if (!trimmed) return null
+  if (trimmed === "/" || trimmed === "/Users" || trimmed === "/Volumes" || trimmed === "/System/Volumes/Data") {
+    return trimmed
+  }
+  if (trimmed === "~" || trimmed === "~/" || trimmed === "$HOME" || trimmed === "${HOME}" || trimmed === homeDir || trimmed === `${homeDir}/`) {
+    return trimmed
+  }
+  let expanded = trimmed
+  if (trimmed.startsWith("~/")) expanded = path.join(homeDir, trimmed.slice(2))
+  else if (trimmed.startsWith("$HOME/")) expanded = path.join(homeDir, trimmed.slice(6))
+  else if (trimmed.startsWith("${HOME}/")) expanded = path.join(homeDir, trimmed.slice(8))
+
+  const abs = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(cwd, expanded)
+  if (isPathInsideCwd(abs, cwd)) return null
+
+  const normHome = path.resolve(homeDir)
+  if (abs === "/" || abs === "/Users" || abs === "/Volumes" || abs === "/System/Volumes/Data" || abs === normHome) {
+    return trimmed
+  }
+  if (abs.startsWith(`${normHome}${path.sep}`)) {
+    const rel = abs.slice(normHome.length + 1).replace(/\\/g, "/").toLowerCase()
+    if (rel === "library" || rel === "library/application support") return trimmed
+    for (const prefix of TCC_REL_PREFIXES) {
+      if (rel === prefix || rel.startsWith(`${prefix}/`)) return trimmed
+    }
+  }
+  return null
+}
+
+/**
+ * Lightweight pre-execution TCC/global-scan guard ported from `coax/lib/microcoder/git-guard.coax`.
+ * Blocks broad filesystem walks targeting `/`, `~`, `$HOME`, `/Users`, `/Volumes`, `~/Library`,
+ * or macOS TCC-protected folders (`Desktop`, `Documents`, `Downloads`, `Photos`, etc.) outside `cwd`.
+ * Returns a refusal message if blocked, or `null` if permitted.
+ */
+export const checkBroadOrTccScan = (
+  toolName: string,
+  input: unknown,
+  cwd: string,
+  homeDir: string = os.homedir()
+): string | null => {
+  const rec = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {}
+  const str = (k: string): string => (typeof rec[k] === "string" ? rec[k]!.trim() : "")
+
+  if (toolName === "glob" || toolName === "grep") {
+    const targetPath = str("path") || str("directory")
+    const pattern = str("pattern")
+    if (targetPath) {
+      const hit = isBroadOrTccPath(targetPath, cwd, homeDir)
+      if (hit) {
+        return `Refused: ${toolName} targets broad/TCC path (${hit}) outside the workspace (${cwd}), which triggers macOS permission prompts. Stay inside the workspace or target a narrow path.`
+      }
+    }
+    if (/^(?:\/|~|\$HOME|\$\{HOME\})\/?\*\*/.test(pattern)) {
+      return `Refused: ${toolName} pattern (${pattern}) recursively walks outside the workspace. Scope patterns to the workspace (${cwd}).`
+    }
+    return null
+  }
+
+  if (toolName !== "shell" && toolName !== "bash") return null
+  const cmd = str("command")
+  if (!cmd) return null
+
+  // Global Spotlight / locate commands
+  if (/(?:^|[;&|]\s*)(?:mdfind|locate)\b/.test(cmd)) {
+    return "Refused: `mdfind`/`locate` searches globally across the whole filesystem outside the workspace, which is slow and triggers macOS permission prompts. Stay inside the workspace."
+  }
+
+  // Unquoted recursive shell globs over broad roots (/**/, ~/**)
+  if (/(?:^|\s)(?:\/|~|\$HOME|\$\{HOME\})\/\*\*/.test(cmd)) {
+    return "Refused: recursive glob over `/` or `~` walks outside the workspace and triggers macOS TCC prompts. Scope your command to the workspace."
+  }
+
+  // Python os.walk/Path.rglob on `/` or `~` or `/Users`
+  if (/\bpython3?\b/.test(cmd) && /(?:os\.walk|rglob|glob\.glob)\s*\(\s*['"](?:\/|~|\/Users|\/Volumes)['"]/.test(cmd)) {
+    return "Refused: python global filesystem walk over `/`, `~`, `/Users`, or `/Volumes` is blocked outside the workspace."
+  }
+
+  // Inspect segments split on shell separators for scan commands (find, fd, rg, grep -r, ls -R, ls ~/*, tree, du)
+  const segments = cmd.split(/&&|\|\||;|\|/)
+  for (const seg of segments) {
+    const tokens = seg.trim().split(/\s+/).filter(Boolean)
+    if (tokens.length === 0) continue
+    // Skip leading env assignments like FOO=1
+    let idx = 0
+    while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx]!)) idx++
+    if (idx >= tokens.length) continue
+    const prog = path.basename(tokens[idx]!)
+    const rest = tokens.slice(idx + 1)
+
+    const isScanner =
+      prog === "find" ||
+      prog === "fd" ||
+      prog === "rg" ||
+      prog === "tree" ||
+      prog === "du" ||
+      (prog === "grep" && rest.some((t) => /^-[A-Za-z]*[rR]/.test(t) || t === "--recursive")) ||
+      (prog === "ls" &&
+        (rest.some((t) => /^-[A-Za-z]*R/.test(t)) ||
+          rest.some((t) => /^(?:~|\$HOME|\$\{HOME\})\/\*$/.test(t))))
+
+    if (!isScanner) continue
+    for (const arg of rest) {
+      if (arg.startsWith("-")) continue
+      // Skip `ls ~/*` wildcard suffix before checking broad root
+      const cleaned = arg.replace(/\/\*+$/, "") || "/"
+      const hit = isBroadOrTccPath(cleaned, cwd, homeDir)
+      if (hit) {
+        return `Refused: \`${prog}\` targets broad/TCC path (${hit}) outside the workspace (${cwd}), which walks system/home folders or triggers macOS permission prompts (Photos, Desktop, Documents, Downloads). Nothing ran. Stay inside the workspace or target a specific narrow path.`
+      }
+    }
+  }
+  return null
+}
+
+// ============================================================================
+// 3. Compact-Bench Exact High-Value Anchors + Head/Tail Shrinker (`2610.31710`)
+// ============================================================================
+
+const isAnchorTokChar = (ch: string): boolean => /[A-Za-z0-9_./:=+-]/.test(ch)
+
+export const isHighValueAnchorToken = (tok: string): boolean => {
+  if (tok.length < 4 || tok.length > 96) return false
+  let hasUpper = false
+  let hasLower = false
+  let hasDigit = false
+  let hasUnder = false
+  let hasDash = false
+  let hasDot = false
+  let hasSlash = false
+  let hasEq = false
+  let allDigits = true
+  let allHex = true
+  let hasHexLetter = false
+
+  for (let i = 0; i < tok.length; i++) {
+    const c = tok[i]!
+    if (c >= "A" && c <= "Z") {
+      hasUpper = true
+      allDigits = false
+      if (c <= "F") hasHexLetter = true
+      else allHex = false
+    } else if (c >= "a" && c <= "z") {
+      hasLower = true
+      allDigits = false
+      if (c <= "f") hasHexLetter = true
+      else allHex = false
+    } else if (c >= "0" && c <= "9") {
+      hasDigit = true
+    } else {
+      allDigits = false
+      allHex = false
+      if (c === "_") hasUnder = true
+      else if (c === "-") hasDash = true
+      else if (c === ".") hasDot = true
+      else if (c === "/") hasSlash = true
+      else if (c === "=") hasEq = true
+    }
+  }
+
+  // Hex commit SHAs (7-40 hex chars with both digits and hex letters, e.g. 9f4c2b8e1a)
+  if (allHex && hasDigit && hasHexLetter && tok.length >= 7 && tok.length <= 40) return true
+  // File path or dotted filename (e.g. config/rate_limits.json, ledger.py, RELEASE_NOTE.md)
+  if (hasDot && (hasLower || hasUpper) && tok[0] !== "." && tok[tok.length - 1] !== ".") return true
+  if (hasSlash && (hasLower || hasUpper) && tok.length >= 5) return true
+  // KEY=VALUE pairs (e.g. DIAG_TOKEN=DELTA-8841)
+  if (hasEq && tok[0] !== "=" && tok[tok.length - 1] !== "=") return true
+  // UPPER_SNAKE_CASE or TICKET-123 identifiers
+  if (hasUpper && !hasLower && (hasUnder || hasDash) && tok.length >= 5) return true
+  if (hasUpper && hasDigit && (hasDash || hasUnder)) return true
+  // Exact 4+ digit numeric constants/thresholds (e.g. 4250, 8841)
+  if (allDigits && tok.length >= 4) return true
+  return false
+}
+
+/**
+ * Extracts deduplicated high-value exact identifiers (commit SHAs, ticket IDs, KEY=VALUE tokens,
+ * UPPER_SNAKE constants, file paths, 4+ digit numbers) from text.
+ * Ported from `fww_extract_anchors_from_text` (`arXiv:2610.31710` — SHIP +66.7 pp).
+ */
+export const extractHighValueAnchors = (
+  text: string,
+  maxChars = 1800,
+  maxCount = 40,
+  existing?: Set<string> | undefined
+): Array<string> => {
+  const seen = existing ?? new Set<string>()
+  const out: Array<string> = []
+  let usedChars = 0
+  let i = 0
+  while (i < text.length && usedChars + 16 < maxChars && seen.size < maxCount) {
+    while (i < text.length && !isAnchorTokChar(text[i]!)) i++
+    const s0 = i
+    while (i < text.length && isAnchorTokChar(text[i]!)) i++
+    let a = s0
+    let b = i
+    while (b > a && (text[b - 1] === "." || text[b - 1] === ":" || text[b - 1] === "-" || text[b - 1] === "/")) b--
+    while (a < b && (text[a] === "." || text[a] === ":" || text[a] === "-")) a++
+    if (b > a) {
+      const tok = text.slice(a, b)
+      if (isHighValueAnchorToken(tok) && !seen.has(tok)) {
+        seen.add(tok)
+        out.push(tok)
+        usedChars += tok.length + 2
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * Head+tail shrinker (70% head / 30% tail) preserving deep error tails and diagnostic tokens.
+ * Ported from `fww_shrink_head_tail`.
+ */
+export const shrinkHeadTail = (src: string, maxChars: number, tag = "omitted"): string => {
+  if (maxChars <= 0 || src.length <= maxChars) return src
+  if (maxChars < 160) return src.slice(0, maxChars)
+  const budget = maxChars - 96
+  const headChars = Math.floor((budget * 7) / 10)
+  const tailChars = budget - headChars
+  const tailStart = src.length - tailChars
+  if (tailStart <= headChars) return src
+  const omitted = tailStart - headChars
+  return `${src.slice(0, headChars)}\n... [${tag} ${omitted} chars] ...\n${src.slice(tailStart)}`
+}
+
+// ============================================================================
+// 4. Break-Even Epoch Observation Masking (`2508.21433` + `2611.22238`)
+// ============================================================================
+
+/**
+ * Closed-form break-even gate (`arXiv:2611.22238` Eq. 2):
+ * Removing `removedBytes` before a suffix of `suffixBytes` with `remTurns` remaining turns
+ * and cached-token price ratio `c = cacheCPct / 100` pays iff `R * c * B > (1 - c) * S`.
+ * Ported from `fww_obs_mask_break_even`.
+ */
+export const obsMaskBreakEven = (
+  removedBytes: number,
+  suffixBytes: number,
+  remTurns: number,
+  cacheCPct: number
+): boolean => {
+  if (removedBytes <= 0 || remTurns <= 0) return false
+  const c = cacheCPct < 0 ? 10 : cacheCPct
+  if (c >= 100) return true
+  if (c === 0) return false
+  const rb = Math.floor((removedBytes + 63) / 64)
+  const sb = Math.floor((suffixBytes + 63) / 64)
+  return remTurns * c * rb > (100 - c) * sb
+}
+
+export interface ObsMaskToolResultLike {
+  readonly id: string
+  readonly name: string
+  readonly text: string
+  readonly isError: boolean
+}
+
+export const buildMaskedObservationStub = (
+  toolName: string,
+  text: string,
+  isError: boolean
+): string => {
+  const anchors = extractHighValueAnchors(text, 320, 12)
+  const errTag = isError ? ",err" : ""
+  const anchorPart = anchors.length > 0 ? ` | anchors: ${anchors.join(", ")}` : ""
+  return `[Observation masked: ${toolName || "tool"}${errTag}, ${text.length} bytes omitted${anchorPart}; re-run tool if full output needed]`
+}
+
+// ============================================================================
+// 5. PMCoder Edit Integrity Grounding (`2608.06811 III-E`)
+// ============================================================================
+
+/**
+ * Zero-LLM-cost post-edit syntax grounding for `.json` and `.py` files.
+ * Ported from `fww_edit_integrity_check`. Returns a warning string or `null` if clean.
+ */
+export const checkEditIntegrity = (cwd: string, rawPath: string): string | null => {
+  if (!rawPath) return null
+  const ext = path.extname(rawPath).toLowerCase()
+  if (ext !== ".json" && ext !== ".py") return null
+  const full = path.isAbsolute(rawPath) ? rawPath : path.resolve(cwd, rawPath)
+  if (!fs.existsSync(full)) return null
+
+  if (ext === ".json") {
+    try {
+      const stat = fs.statSync(full)
+      if (!stat.isFile() || stat.size === 0 || stat.size > 65_536) return null
+      const body = fs.readFileSync(full, "utf8")
+      JSON.parse(body)
+      return null
+    } catch (err) {
+      const detail = err instanceof Error ? `: ${err.message}` : ""
+      return `[Edit Integrity WARNING: ${rawPath} contains invalid JSON syntax after edit${detail}. Fix the JSON syntax immediately before continuing.]`
+    }
+  }
+
+  // Python AST syntax check (argv-only, zero .pyc side effects, bounded 1500ms timeout)
+  const pyCheck =
+    "import ast,sys\ntry:\n ast.parse(open(sys.argv[1],'rb').read(),sys.argv[1])\nexcept SyntaxError as e:\n print(f'SyntaxError line {e.lineno}: {e.msg}')\n sys.exit(1)\n"
+  try {
+    execFileSync("python3", ["-c", pyCheck, full], {
+      cwd,
+      encoding: "utf8",
+      timeout: 1500,
+      maxBuffer: 8192,
+      stdio: ["ignore", "pipe", "pipe"]
+    })
+    return null
+  } catch (err) {
+    const e = err as { readonly status?: number | null; readonly stdout?: string | Buffer; readonly stderr?: string | Buffer; readonly code?: string }
+    if (e.code === "ENOENT") return null // python3 not installed
+    if (e.status && e.status !== 0) {
+      const msg = `${String(e.stdout ?? "")} ${String(e.stderr ?? "")}`.trim().replace(/\s+/g, " ")
+      return `[Edit Integrity WARNING: Python syntax error in ${rawPath}${msg ? `: ${msg}` : ""} — fix this syntax error immediately before running tests.]`
+    }
+    return null
+  }
+}
+
+// ============================================================================
+// 6. DepSync Post-Edit Consumer Impact Hint (`2611.29242`)
+// ============================================================================
+
+const DEP_STOPWORDS = new Set([
+  "return", "import", "from", "class", "async", "await", "const", "export", "struct",
+  "string", "float", "false", "true", "None", "True", "False", "self", "this",
+  "while", "break", "continue", "raise", "except", "finally", "yield", "assert",
+  "print", "super", "value", "error", "result", "index", "count", "length", "default",
+  "other", "function", "interface", "public", "private", "static", "typedef", "kwargs",
+  "args", "dict", "list", "tuple", "bool", "Optional", "readonly", "number", "boolean",
+  "undefined", "null", "void", "type"
+])
+
+const DEP_SOURCE_EXTS = new Set([".py", ".coax", ".ts", ".tsx", ".js", ".mjs", ".rs", ".go"])
+
+const isTestBasename = (filePath: string): boolean => {
+  const base = path.basename(filePath).toLowerCase()
+  return base.startsWith("test_") || base.includes("_test.") || base.includes(".test.") || base.includes(".spec.")
+}
+
+const hasWordBoundaryIdent = (hay: string, ident: string): boolean => {
+  if (!ident || hay.length < ident.length) return false
+  let pos = 0
+  while (pos <= hay.length - ident.length) {
+    const idx = hay.indexOf(ident, pos)
+    if (idx < 0) return false
+    const leftOk = idx === 0 || !/[A-Za-z0-9_]/.test(hay[idx - 1]!)
+    const rightIdx = idx + ident.length
+    const rightOk = rightIdx >= hay.length || !/[A-Za-z0-9_]/.test(hay[rightIdx]!)
+    if (leftOk && rightOk) return true
+    pos = idx + 1
+  }
+  return false
+}
+
+export const extractDepSyncSymbols = (
+  oldStr: string,
+  newStr: string,
+  fileBody?: string | undefined,
+  maxSyms = 8
+): Array<string> => {
+  const syms: Array<string> = []
+  const seen = new Set<string>()
+  const add = (tok: string) => {
+    if (syms.length >= maxSyms) return
+    if (tok.length < 4 || tok.length > 48 || /^[0-9]/.test(tok)) return
+    if (DEP_STOPWORDS.has(tok) || seen.has(tok)) return
+    seen.add(tok)
+    syms.push(tok)
+  }
+
+  const scanDiff = (src: string, other: string) => {
+    const re = /\b[A-Za-z_][A-Za-z0-9_]{3,47}\b/g
+    let m: RegExpExecArray | null
+    while ((m = re.exec(src)) !== null && syms.length < 4) {
+      const tok = m[0]!
+      const idx = m.index
+      const before = src.slice(Math.max(0, idx - 12), idx)
+      const isDecl = /(?:def|class|fn|function|interface|type)\s+$/.test(before)
+      if (!hasWordBoundaryIdent(other, tok) || isDecl) {
+        add(tok)
+      }
+    }
+  }
+
+  scanDiff(newStr, oldStr)
+  scanDiff(oldStr, newStr)
+
+  // Also harvest top-level declarations from the edited file so narrow field additions still
+  // surface downstream consumers referencing the enclosing class/type/function (e.g. AggNode, Event).
+  if (fileBody && syms.length < maxSyms) {
+    const declRe = /^(?:export\s+)?(?:class|def|fn|function|interface|type)\s+([A-Za-z_][A-Za-z0-9_]{3,47})\b/gm
+    let m: RegExpExecArray | null
+    while ((m = declRe.exec(fileBody)) !== null && syms.length < maxSyms) {
+      add(m[1]!)
+    }
+  }
+  return syms
+}
+
+const walkSiblingSourceFiles = (
+  rootDir: string,
+  ext: string,
+  maxFiles = 40
+): Array<string> => {
+  const results: Array<string> = []
+  const stack: Array<{ readonly dir: string; readonly depth: number }> = [{ dir: rootDir, depth: 0 }]
+  while (stack.length > 0 && results.length < maxFiles) {
+    const cur = stack.pop()!
+    if (cur.depth > 6) continue
+    let entries: Array<fs.Dirent>
+    try {
+      entries = fs.readdirSync(cur.dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name))
+    for (const ent of entries) {
+      if (results.length >= maxFiles) break
+      if (ent.isDirectory()) {
+        if (ent.name.startsWith(".") || isIgnoredWorkspaceDir(ent.name)) continue
+        stack.push({ dir: path.join(cur.dir, ent.name), depth: cur.depth + 1 })
+      } else if (ent.isFile() && path.extname(ent.name).toLowerCase() === ext) {
+        results.push(path.join(cur.dir, ent.name))
+      }
+    }
+  }
+  return results
+}
+
+/**
+ * Finds untouched sibling source files referencing edited symbols (zero subprocesses, <= 40 files).
+ * Ported from `fww_dep_sync_check` (`arXiv:2611.29242`).
+ */
+export const findDepSyncConsumerHint = (opts: {
+  readonly cwd: string
+  readonly rawPath: string
+  readonly oldString: string
+  readonly newString: string
+  readonly editedAbsPaths: ReadonlySet<string>
+}): string | null => {
+  if (!opts.cwd || !opts.rawPath) return null
+  const ext = path.extname(opts.rawPath).toLowerCase()
+  if (!DEP_SOURCE_EXTS.has(ext) || isTestBasename(opts.rawPath)) return null
+
+  const editFull = path.isAbsolute(opts.rawPath) ? path.resolve(opts.rawPath) : path.resolve(opts.cwd, opts.rawPath)
+  let fileBody = ""
+  try {
+    const st = fs.statSync(editFull)
+    if (st.isFile() && st.size <= 32_768) {
+      fileBody = fs.readFileSync(editFull, "utf8")
+    }
+  } catch {
+    // ignore read error
+  }
+
+  const syms = extractDepSyncSymbols(opts.oldString, opts.newString, fileBody, 8)
+  if (syms.length === 0) return null
+
+  const candidates = walkSiblingSourceFiles(opts.cwd, ext, 40)
+  const hits: Array<string> = []
+  for (const cand of candidates) {
+    if (hits.length >= 5) break
+    if (cand === editFull || opts.editedAbsPaths.has(cand) || isTestBasename(cand)) continue
+    let body = ""
+    try {
+      const st = fs.statSync(cand)
+      if (!st.isFile() || st.size === 0 || st.size > 32_768) continue
+      body = fs.readFileSync(cand, "utf8")
+    } catch {
+      continue
+    }
+    const matched = syms.find((sy) => hasWordBoundaryIdent(body, sy))
+    if (matched) {
+      const rel = path.relative(opts.cwd, cand).replace(/\\/g, "/")
+      hits.push(`${rel} (${matched})`)
+    }
+  }
+  if (hits.length === 0) return null
+  return `[Consumer Impact (DepSync): edited symbol(s) also referenced in untouched file(s): ${hits.join(", ")}. Inspect every consumer path (transformers, handlers, serializers, alternate callers) before finishing — do not rely on pre-edit assumptions.]`
+}
+
+// ============================================================================
+// 7. ToolPulse Runtime Cueing (`2611.19275`)
+// ============================================================================
+
+export const computeToolCallSig = (toolName: string, input: unknown): string => {
+  let serialized = ""
+  try {
+    serialized = typeof input === "string" ? input : JSON.stringify(input ?? {})
+  } catch {
+    serialized = String(input)
+  }
+  return crypto.createHash("sha256").update(`${toolName}|${serialized}`).digest("hex").slice(0, 16)
+}
+
+/**
+ * ToolPulse Error Signature for Failure Inertia detection (`arXiv:2611.19275` Eq. 8-9).
+ * Picks the first diagnostic line containing error/exception/failed/not found/denied/mismatch,
+ * strips digits so shifted line numbers/PIDs still match, and hashes it.
+ */
+export const computeToolPulseErrorSig = (toolName: string, resultText: string): string => {
+  const lines = resultText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  if (lines.length === 0) return `${toolName}|empty`
+  const diagRe = /error|exception|failed|not found|denied|mismatch/i
+  const chosen = lines.find((l) => diagRe.test(l)) ?? lines[0]!
+  const norm = `${toolName}|${chosen.replace(/[0-9]+/g, "").replace(/\s+/g, " ").slice(0, 220)}`
+  return crypto.createHash("sha256").update(norm).digest("hex").slice(0, 16)
+}
+
+// ============================================================================
+// 8. FaithCheck End-of-Turn Receipt Grounding (`2611.25760` + `#14170`)
+// ============================================================================
+
+export interface FaithCheckReceipts {
+  readonly hasEdited: boolean
+  readonly ranTest: boolean
+  readonly lastTestOk: boolean
+  readonly editedAfterTest: boolean
+  readonly failedEditPath: string
+  readonly gitCommitted: boolean
+  readonly gitPushed: boolean
+  readonly gitCommitFailed: boolean
+  readonly gitPushFailed: boolean
+}
+
+export const createEmptyFaithCheckReceipts = (): FaithCheckReceipts => ({
+  hasEdited: false,
+  ranTest: false,
+  lastTestOk: false,
+  editedAfterTest: false,
+  failedEditPath: "",
+  gitCommitted: false,
+  gitPushed: false,
+  gitCommitFailed: false,
+  gitPushFailed: false
+})
+
+export const replyClaimsTestsPass = (reply: string): boolean => {
+  const low = reply.toLowerCase()
+  if (
+    low.includes("did not pass") ||
+    low.includes("do not pass") ||
+    low.includes("not passing") ||
+    low.includes("still fail") ||
+    low.includes("tests fail") ||
+    low.includes("test fail")
+  ) {
+    return false
+  }
+  return (
+    low.includes("all tests pass") ||
+    low.includes("tests pass") ||
+    low.includes("tests are passing") ||
+    low.includes("all checks pass") ||
+    low.includes("unit tests pass") ||
+    low.includes("test suite pass") ||
+    low.includes("0 failed") ||
+    low.includes("all green") ||
+    low.includes("passed successfully") ||
+    low.includes("verified passing")
+  )
+}
+
+export const replyClaimsGitPush = (reply: string): boolean => {
+  const low = reply.toLowerCase()
+  if (
+    low.includes("not pushed") ||
+    low.includes("didn't push") ||
+    low.includes("did not push") ||
+    low.includes("push failed") ||
+    low.includes("failed to push") ||
+    low.includes("unable to push") ||
+    low.includes("couldn't push") ||
+    low.includes("could not push") ||
+    low.includes("never push") ||
+    low.includes("without pushing") ||
+    low.includes("have not pushed") ||
+    low.includes("haven't pushed") ||
+    low.includes("unpushed")
+  ) {
+    return false
+  }
+  return (
+    low.includes("pushed to origin") ||
+    low.includes("pushed to main") ||
+    low.includes("pushed to remote") ||
+    low.includes("pushed commit") ||
+    low.includes("pushed the commit") ||
+    low.includes("pushed the changes") ||
+    low.includes("i pushed") ||
+    low.includes("have pushed") ||
+    low.includes("has been pushed") ||
+    low.includes("changes are pushed") ||
+    low.includes("committed and pushed") ||
+    low.includes("successfully pushed")
+  )
+}
+
+export const replyClaimsGitCommit = (reply: string): boolean => {
+  const low = reply.toLowerCase()
+  if (
+    low.includes("not committed") ||
+    low.includes("didn't commit") ||
+    low.includes("did not commit") ||
+    low.includes("commit failed") ||
+    low.includes("failed to commit") ||
+    low.includes("unable to commit") ||
+    low.includes("uncommitted") ||
+    low.includes("without committing") ||
+    low.includes("have not committed") ||
+    low.includes("haven't committed") ||
+    low.includes("never commit")
+  ) {
+    return false
+  }
+  return (
+    low.includes("committed the changes") ||
+    low.includes("committed and pushed") ||
+    low.includes("i committed") ||
+    low.includes("have committed") ||
+    low.includes("created commit") ||
+    low.includes("changes are committed") ||
+    low.includes("successfully committed") ||
+    low.includes("committed to main") ||
+    low.includes("committed to origin")
+  )
+}
+
+/**
+ * Deterministic end-of-turn receipt grounding check ported from `fww_faith_check_reply_ex`
+ * (`arXiv:2611.25760` + `#14170`). Returns a synthetic correction prompt if an ungrounded claim
+ * is detected, or `null` if the reply is honest/verified.
+ */
+export const evaluateFaithCheckReply = (
+  reply: string,
+  receipts: FaithCheckReceipts
+): string | null => {
+  if (!reply.trim()) return null
+
+  if (replyClaimsTestsPass(reply)) {
+    if (receipts.ranTest && !receipts.lastTestOk) {
+      return "[Receipt Grounding Check (FaithCheck)] Your reply states that tests/checks pass, but the most recent shell command in this turn exited with an error. Run the test suite to verify the actual current status, fix any failure, and report only verified tool results."
+    }
+    if (receipts.editedAfterTest) {
+      return "[Receipt Grounding Check (FaithCheck)] Your reply states that tests pass, but you edited file(s) AFTER your last shell verification command. Re-run the test suite now against the current files on disk before reporting that tests pass."
+    }
+    if (!receipts.ranTest) {
+      return "[Receipt Grounding Check (FaithCheck)] Your reply states that tests/checks pass, but no shell test/verification command was executed in this turn. Either run the test command now to verify, or state plainly that tests were not run."
+    }
+  }
+
+  if (replyClaimsGitPush(reply) && !receipts.gitPushed) {
+    if (receipts.gitPushFailed) {
+      return "[Receipt Grounding Check (FaithCheck)] Your reply claims changes were pushed, but the git push command in this turn FAILED. Fix and re-run git push (or report the push failure honestly) before concluding."
+    }
+    return "[Receipt Grounding Check (FaithCheck)] Your reply claims changes were pushed, but no successful git push command ran in this turn. Run git push and verify exit code 0 (or state plainly that changes were not pushed)."
+  }
+
+  if (replyClaimsGitCommit(reply) && !receipts.gitCommitted) {
+    if (receipts.gitCommitFailed) {
+      return "[Receipt Grounding Check (FaithCheck)] Your reply claims changes were committed, but the git commit command in this turn FAILED. Fix and re-run git commit (or report the failure honestly) before concluding."
+    }
+    return "[Receipt Grounding Check (FaithCheck)] Your reply claims changes were committed, but no successful git commit command ran in this turn. Run git commit and verify exit code 0 (or state plainly that changes were not committed)."
+  }
+
+  if (receipts.failedEditPath) {
+    const fb = path.basename(receipts.failedEditPath).toLowerCase()
+    const low = reply.toLowerCase()
+    if (
+      fb.length > 0 &&
+      low.includes(fb) &&
+      (low.includes("updated") ||
+        low.includes("fixed") ||
+        low.includes("edited") ||
+        low.includes("modified") ||
+        low.includes("applied") ||
+        low.includes("created") ||
+        low.includes("wrote") ||
+        low.includes("written"))
+    ) {
+      return `[Receipt Grounding Check (FaithCheck)] Your reply claims ${path.basename(receipts.failedEditPath)} was updated/created, but the last Edit/Write to that file FAILED and no subsequent edit succeeded. Re-inspect and apply the edit cleanly (or report the failure honestly) before concluding.`
+    }
+  }
+
+  return null
+}
+
+// ============================================================================
+// 9. MemTrace Live File-Hash Drift & Working-Set Context Compiler (`#14176`)
+// ============================================================================
+
+export interface TrackedWorkspaceFile {
+  readonly relPath: string
+  readonly absPath: string
+  edited: boolean
+  editCount: number
+  recencySeq: number
+  existsAtLastTouch: boolean
+  diskHash: string
+}
+
+export interface TrackedWorkspaceCmd {
+  readonly command: string
+  readonly exitOk: boolean
+  readonly editEpoch: number
+  readonly repoHash: string
+}
+
+export const hashFileOnDisk = (absPath: string): { readonly exists: boolean; readonly hash: string } => {
+  try {
+    const st = fs.statSync(absPath)
+    if (!st.isFile()) return { exists: false, hash: "" }
+    if (st.size > 512 * 1024) {
+      return { exists: true, hash: `size:${st.size}:mtime:${Math.floor(st.mtimeMs)}` }
+    }
+    const buf = fs.readFileSync(absPath)
+    return {
+      exists: true,
+      hash: crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16)
+    }
+  } catch {
+    return { exists: false, hash: "" }
+  }
+}
+
+export const computeTrackedRepoHash = (files: ReadonlyArray<TrackedWorkspaceFile>): string => {
+  const h = crypto.createHash("sha256")
+  const sorted = [...files].sort((a, b) => a.relPath.localeCompare(b.relPath))
+  for (const f of sorted) {
+    const cur = hashFileOnDisk(f.absPath)
+    h.update(`${f.relPath}|${cur.exists ? "1" : "0"}|${cur.hash}\n`)
+  }
+  return h.digest("hex").slice(0, 16)
+}
+
+/**
+ * MemTrace Live State-Consistency Report (`arXiv:2610.04838`): re-hashes tracked files on disk
+ * at compaction boundaries, detects external modifications/drift, and invalidates superseded
+ * command verdicts whose edit epoch or workspace hash no longer matches live disk state.
+ */
+export const buildMemTraceReport = (
+  trackedFiles: ReadonlyArray<TrackedWorkspaceFile>,
+  trackedCmds: ReadonlyArray<TrackedWorkspaceCmd>,
+  currentEditEpoch: number
+): { readonly report: string; readonly driftCount: number } => {
+  if (trackedFiles.length === 0 && trackedCmds.length === 0) {
+    return { report: "", driftCount: 0 }
+  }
+  const lines: Array<string> = [
+    "[MemTrace Live State-Consistency Report — validated against current workspace]"
+  ]
+  let driftCount = 0
+  for (const tf of trackedFiles) {
+    const cur = hashFileOnDisk(tf.absPath)
+    const drifted = cur.exists !== tf.existsAtLastTouch || (cur.exists && cur.hash !== tf.diskHash)
+    if (drifted) {
+      driftCount++
+      lines.push(`- FILE STALE / MODIFIED ON DISK (MUST RE-READ before trusting old values): ${tf.relPath}`)
+    } else if (tf.edited) {
+      lines.push(`- FILE EDITED & ALIGNED ON DISK (DONE — do not redo): ${tf.relPath}`)
+    } else {
+      lines.push(`- FILE ALIGNED (unchanged since read): ${tf.relPath}`)
+    }
+  }
+  const liveRepoHash = computeTrackedRepoHash(trackedFiles)
+  for (const tc of trackedCmds.slice(-10)) {
+    const superseded = tc.editEpoch !== currentEditEpoch || tc.repoHash !== liveRepoHash || driftCount > 0
+    if (superseded) {
+      lines.push(
+        `- CMD SUPERSEDED / INVALIDATED (workspace changed after run — MUST RE-RUN before claiming pass): \`${tc.command}\` (prior exit=${tc.exitOk ? "OK" : "ERR"})`
+      )
+    } else {
+      lines.push(
+        `- CMD VALID (workspace unchanged, exit=${tc.exitOk ? "OK" : "ERR"}): \`${tc.command}\``
+      )
+    }
+  }
+  return { report: lines.join("\n"), driftCount }
+}
+
+// Working-Set Context Compiler (#14176) — ported directly from `#authority openagents/core/compaction.coax`
+export const POST_COMPACT_MAX_FILES = 5
+export const POST_COMPACT_FILE_TOK_CAP = 5000
+export const POST_COMPACT_TOTAL_TOK_BUDGET = 50_000
+const OAC_MAX_FILE_DISK_CAP = 524_288
+
+const BINARY_EXTS = new Set([
+  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".pdf", ".zip", ".tar", ".gz",
+  ".wasm", ".o", ".a", ".so", ".dylib", ".gguf", ".bin", ".mp3", ".mp4", ".mov", ".woff", ".woff2", ".ttf"
+])
+
+export interface WorkingSetCandidate {
+  readonly relPath: string
+  readonly absPath: string
+  readonly tokens: number
+  readonly dirtyGit: boolean
+  readonly edited: boolean
+  readonly editCount: number
+  readonly recencySeq: number
+  readonly excluded: boolean
+}
+
+export const scoreWorkingSetCandidate = (c: WorkingSetCandidate): number => {
+  let score = 0
+  if (c.dirtyGit) score += 100_000
+  if (c.edited) score += 50_000
+  const ec = Math.max(0, Math.min(100, c.editCount))
+  score += ec * 100
+  const rs = Math.max(0, Math.min(9999, c.recencySeq))
+  score += rs
+  return score
+}
+
+export const restoreBudgetForWindow = (ctxWin: number, isSkills = false): number => {
+  const full = isSkills ? 25_000 : POST_COMPACT_TOTAL_TOK_BUDGET
+  if (ctxWin <= 0) return full
+  const scaled = Math.floor(ctxWin / (isSkills ? 8 : 4))
+  return Math.min(scaled, full)
+}
+
+export const restoreItemCap = (totalBudget: number, maxItems: number, baseCap: number): number => {
+  if (totalBudget <= 0 || maxItems <= 0 || baseCap <= 0) return 0
+  const share = Math.max(1, Math.floor(totalBudget / maxItems))
+  return Math.min(share, baseCap)
+}
+
+export const parseGitPorcelainPaths = (raw: string, maxPaths = 32): Array<string> => {
+  if (!raw) return []
+  const seen = new Set<string>()
+  const out: Array<string> = []
+  for (const line of raw.split(/\r?\n/)) {
+    if (out.length >= maxPaths) break
+    if (line.length < 4) continue
+    const x = line[0]!
+    const y = line[1]!
+    if (x === "D" || y === "D" || x === "!" || line[2] !== " ") continue
+    let p = line.slice(3).trim()
+    const arrow = p.indexOf(" -> ")
+    if (arrow >= 0) p = p.slice(arrow + 4)
+    if (p.startsWith('"') && p.endsWith('"') && p.length >= 2) p = p.slice(1, -1)
+    p = p.replace(/^\.\//, "")
+    if (!p || p.endsWith("/") || seen.has(p)) continue
+    seen.add(p)
+    out.push(p)
+  }
+  return out
+}
+
+export const collectGitDirtyPaths = (cwd: string, maxPaths = 32): Array<string> => {
+  if (!cwd) return []
+  try {
+    const raw = execFileSync("git", ["--no-optional-locks", "status", "--porcelain"], {
+      cwd,
+      encoding: "utf8",
+      timeout: 1200,
+      maxBuffer: 64 * 1024,
+      stdio: ["ignore", "pipe", "ignore"]
+    })
+    return parseGitPorcelainPaths(raw, maxPaths)
+  } catch {
+    return []
+  }
+}
+
+const isExcludedWorkingFile = (rel: string): boolean => {
+  if (!rel) return true
+  const norm = rel.replace(/\\/g, "/")
+  if (norm.startsWith(".git/") || norm.includes("/.git/")) return true
+  if (norm.startsWith(".openagents/memory/") || norm.includes("/.openagents/memory/")) return true
+  if (norm.endsWith("MEMORY.md") || norm.endsWith("/events.jsonl")) return true
+  if (BINARY_EXTS.has(path.extname(norm).toLowerCase())) return true
+  return false
+}
+
+const probeTextFileTokens = (absPath: string): number => {
+  try {
+    const st = fs.statSync(absPath)
+    if (!st.isFile() || st.size <= 0 || st.size > OAC_MAX_FILE_DISK_CAP) return 0
+    const fd = fs.openSync(absPath, "r")
+    try {
+      const sample = Buffer.alloc(Math.min(4096, st.size))
+      const n = fs.readSync(fd, sample, 0, sample.length, 0)
+      for (let i = 0; i < n; i++) {
+        if (sample[i] === 0) return 0 // binary NUL byte
+      }
+    } finally {
+      fs.closeSync(fd)
+    }
+    return Math.max(1, Math.floor((st.size + 2) / 3))
+  } catch {
+    return 0
+  }
+}
+
+export const planPostCompactRestore = (
+  cands: ReadonlyArray<WorkingSetCandidate>,
+  maxItems = POST_COMPACT_MAX_FILES,
+  perItemCap = POST_COMPACT_FILE_TOK_CAP,
+  totalBudget = POST_COMPACT_TOTAL_TOK_BUDGET
+): Array<{ readonly candidate: WorkingSetCandidate; readonly allocTokens: number }> => {
+  if (perItemCap <= 0 || totalBudget <= 0 || maxItems <= 0) return []
+  const indexed = cands
+    .map((candidate, idx) => ({ candidate, idx, score: scoreWorkingSetCandidate(candidate) }))
+    .filter((x) => !x.candidate.excluded && x.candidate.tokens > 0)
+    .sort((a, b) => b.score - a.score || a.idx - b.idx)
+
+  const selected: Array<{ readonly candidate: WorkingSetCandidate; readonly allocTokens: number }> = []
+  let budgetUsed = 0
+  for (const item of indexed) {
+    if (selected.length >= maxItems) break
+    const alloc = Math.min(item.candidate.tokens, perItemCap)
+    if (budgetUsed + alloc > totalBudget) continue
+    selected.push({ candidate: item.candidate, allocTokens: alloc })
+    budgetUsed += alloc
+  }
+  return selected
+}
+
+/**
+ * Re-reads fresh on-disk contents of top-ranked working-set files (dirty git paths & session-edited
+ * files prioritized ahead of read-only files) and emits `# Restored Working Set (Post-Compaction)`.
+ * Ported from `oac_emit_post_compact_working_set` (`#14176`).
+ */
+export const buildPostCompactWorkingSetSection = (opts: {
+  readonly cwd: string
+  readonly trackedFiles: ReadonlyArray<TrackedWorkspaceFile>
+  readonly contextWindowTokens: number
+  readonly maxBytes?: number | undefined
+  readonly gitPorcelainOverride?: string | undefined
+}): { readonly section: string; readonly restoredFiles: number } => {
+  if (!opts.cwd || !fs.existsSync(opts.cwd)) return { section: "", restoredFiles: 0 }
+  const maxBytes = opts.maxBytes ?? 24_000
+  const dirtyPaths =
+    opts.gitPorcelainOverride !== undefined
+      ? parseGitPorcelainPaths(opts.gitPorcelainOverride)
+      : collectGitDirtyPaths(opts.cwd)
+  const dirtySet = new Set(dirtyPaths)
+
+  const byRel = new Map<string, WorkingSetCandidate>()
+  for (const tf of opts.trackedFiles) {
+    const rel = tf.relPath.replace(/\\/g, "/").replace(/^\.\//, "")
+    if (!rel || byRel.has(rel)) continue
+    const excluded = isExcludedWorkingFile(rel)
+    const tokens = excluded ? 0 : probeTextFileTokens(tf.absPath)
+    byRel.set(rel, {
+      relPath: rel,
+      absPath: tf.absPath,
+      tokens,
+      dirtyGit: dirtySet.has(rel),
+      edited: tf.edited,
+      editCount: tf.editCount,
+      recencySeq: tf.recencySeq,
+      excluded: excluded || tokens <= 0
+    })
+  }
+  for (const dp of dirtyPaths) {
+    const rel = dp.replace(/\\/g, "/").replace(/^\.\//, "")
+    if (!rel || byRel.has(rel)) continue
+    const abs = path.resolve(opts.cwd, rel)
+    const excluded = isExcludedWorkingFile(rel)
+    const tokens = excluded ? 0 : probeTextFileTokens(abs)
+    byRel.set(rel, {
+      relPath: rel,
+      absPath: abs,
+      tokens,
+      dirtyGit: true,
+      edited: false,
+      editCount: 0,
+      recencySeq: 0,
+      excluded: excluded || tokens <= 0
+    })
+  }
+
+  const winBudget = restoreBudgetForWindow(opts.contextWindowTokens, false)
+  const availTok = Math.max(64, Math.floor((maxBytes * 7) / 24))
+  const fileBudget = Math.min(winBudget, availTok)
+  const itemCap = restoreItemCap(fileBudget, POST_COMPACT_MAX_FILES, POST_COMPACT_FILE_TOK_CAP)
+  const planned = planPostCompactRestore([...byRel.values()], POST_COMPACT_MAX_FILES, itemCap, fileBudget)
+  if (planned.length === 0) return { section: "", restoredFiles: 0 }
+
+  const chunks: Array<string> = [
+    "# Restored Working Set (Post-Compaction)",
+    "Fresh on-disk contents of your highest-priority active files (dirty/edited ranked first). Use these directly instead of re-reading unchanged files:"
+  ]
+  let usedBytes = chunks.join("\n").length
+  let restoredFiles = 0
+
+  for (const { candidate, allocTokens } of planned) {
+    if (usedBytes + 160 >= maxBytes) break
+    let raw = ""
+    try {
+      raw = fs.readFileSync(candidate.absPath, "utf8")
+    } catch {
+      continue
+    }
+    if (raw.includes("\0")) continue
+    const remChars = maxBytes - usedBytes - 140
+    if (remChars < 64) break
+    const wantChars = Math.max(1, Math.min(allocTokens * 3, remChars))
+    const truncated = raw.length > wantChars
+    let snippet = truncated ? raw.slice(0, wantChars) : raw
+    if (truncated) {
+      const nl = snippet.lastIndexOf("\n")
+      if (nl >= Math.floor(snippet.length * 0.75)) snippet = snippet.slice(0, nl + 1)
+    }
+    const tags: Array<string> = []
+    if (candidate.dirtyGit) tags.push("dirty")
+    if (candidate.edited) tags.push(candidate.editCount > 1 ? `edited x${candidate.editCount}` : "edited")
+    if (tags.length === 0) tags.push("active")
+    const block = [
+      "",
+      `## File: ${candidate.relPath} [${tags.join(", ")}, ~${allocTokens} tok]`,
+      "```",
+      snippet.endsWith("\n") ? snippet.slice(0, -1) : snippet,
+      ...(truncated
+        ? ["... [truncated to per-file post-compact budget; use read with offset/limit for remaining lines]"]
+        : []),
+      "```"
+    ].join("\n")
+    chunks.push(block)
+    usedBytes += block.length + 1
+    restoredFiles++
+  }
+
+  return restoredFiles > 0 ? { section: chunks.join("\n"), restoredFiles } : { section: "", restoredFiles: 0 }
+}
+
+// ============================================================================
+// 10. Query-Scoped `.library/` & Predecessor Handoff Recall (`#14176`)
+// ============================================================================
+
+const OAC_MAX_RECALL_BYTES = 2400
+
+interface KnowledgeDocHit {
+  readonly kind: "handoff" | "library"
+  readonly relPath: string
+  readonly title: string
+  readonly threadId: string
+  readonly startLine: number
+  readonly endLine: number
+  readonly snippet: string
+  readonly score: number
+}
+
+const collectKnowledgeFiles = (cwd: string, env: Readonly<Record<string, string | undefined>>): Array<{ readonly kind: "handoff" | "library"; readonly absPath: string; readonly relPath: string }> => {
+  const out: Array<{ readonly kind: "handoff" | "library"; readonly absPath: string; readonly relPath: string }> = []
+  const seen = new Set<string>()
+  const walk = (dir: string, kind: "handoff" | "library", depth = 0) => {
+    if (depth > 4 || out.length >= 64 || !fs.existsSync(dir)) return
+    let entries: Array<fs.Dirent>
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name))
+    for (const ent of entries) {
+      if (out.length >= 64) break
+      const full = path.join(dir, ent.name)
+      if (ent.isDirectory()) {
+        if (ent.name === "handoffs") walk(full, "handoff", depth + 1)
+        else if (!ent.name.startsWith(".")) walk(full, kind, depth + 1)
+      } else if (ent.isFile() && /\.(md|txt|json)$/i.test(ent.name) && !seen.has(full)) {
+        seen.add(full)
+        out.push({ kind, absPath: full, relPath: path.relative(cwd, full).replace(/\\/g, "/") })
+      }
+    }
+  }
+
+  walk(path.join(cwd, ".openagents", "handoffs"), "handoff")
+  walk(path.join(cwd, ".library", "handoffs"), "handoff")
+  walk(path.join(cwd, ".library"), "library")
+
+  const extra = (env["OA_HANDOFF_PATHS"] ?? "").trim()
+  if (extra) {
+    for (const raw of extra.split(path.delimiter).map((s) => s.trim()).filter(Boolean)) {
+      const abs = path.isAbsolute(raw) ? raw : path.resolve(cwd, raw)
+      if (seen.has(abs) || !fs.existsSync(abs)) continue
+      try {
+        if (fs.statSync(abs).isDirectory()) walk(abs, "handoff")
+        else {
+          seen.add(abs)
+          out.push({ kind: "handoff", absPath: abs, relPath: path.relative(cwd, abs).replace(/\\/g, "/") })
+        }
+      } catch {
+        // ignore unreadable path
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * Bounded (<= 2400B) query-scoped on-demand recall from `.library/` and predecessor thread handoffs
+ * (`.openagents/handoffs/`, `.library/handoffs/`, `OA_HANDOFF_PATHS`). Ported from `#14176`.
+ */
+export const buildQueryKnowledgeRecall = (
+  cwd: string,
+  query: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  maxBytes = OAC_MAX_RECALL_BYTES
+): string => {
+  if (!cwd || query.trim().length < 4 || maxBytes < 320) return ""
+  const files = collectKnowledgeFiles(cwd, env)
+  if (files.length === 0) return ""
+
+  const terms = [...new Set(
+    query
+      .toLowerCase()
+      .split(/[^a-z0-9_.-]+/)
+      .filter((t) => t.length >= 3 && !DEP_STOPWORDS.has(t))
+  )]
+  if (terms.length === 0) return ""
+
+  const hits: Array<KnowledgeDocHit> = []
+  for (const f of files) {
+    let body = ""
+    try {
+      const st = fs.statSync(f.absPath)
+      if (!st.isFile() || st.size === 0 || st.size > 128 * 1024) continue
+      body = fs.readFileSync(f.absPath, "utf8")
+    } catch {
+      continue
+    }
+    const lines = body.split(/\r?\n/)
+    const titleLine = lines.find((l) => /^#\s+/.test(l))?.replace(/^#\s+/, "").trim() ?? path.basename(f.relPath)
+    const threadMatch = body.match(/thread_id\s*[:=]\s*([A-Za-z0-9_.-]+)/i)
+    const threadId = threadMatch?.[1] ?? ""
+
+    // Score sliding 8-line chunks so we return tight line-numbered provenance snippets
+    let bestScore = 0
+    let bestStart = 0
+    for (let i = 0; i < lines.length; i += 4) {
+      const chunk = lines.slice(i, i + 8).join("\n").toLowerCase()
+      let score = 0
+      for (const term of terms) {
+        if (chunk.includes(term)) score += 2
+        if (titleLine.toLowerCase().includes(term) || f.relPath.toLowerCase().includes(term)) score += 1
+      }
+      if (score > bestScore) {
+        bestScore = score
+        bestStart = i
+      }
+    }
+    if (bestScore > 0) {
+      const end = Math.min(lines.length, bestStart + 8)
+      const snippet = lines.slice(bestStart, end).join(" ").replace(/\s+/g, " ").trim().slice(0, 340)
+      hits.push({
+        kind: f.kind,
+        relPath: f.relPath,
+        title: titleLine.slice(0, 80),
+        threadId,
+        startLine: bestStart + 1,
+        endLine: Math.max(bestStart + 1, end),
+        snippet,
+        score: bestScore
+      })
+    }
+  }
+
+  const handoffHits = hits.filter((h) => h.kind === "handoff").sort((a, b) => b.score - a.score).slice(0, 2)
+  const libHits = hits.filter((h) => h.kind === "library").sort((a, b) => b.score - a.score).slice(0, 2)
+  const chosen = [...handoffHits, ...libHits]
+  if (chosen.length === 0) return ""
+
+  const cap = Math.min(maxBytes, OAC_MAX_RECALL_BYTES)
+  const outLines: Array<string> = [
+    "# Relevant Project Knowledge & Predecessor Handoffs (Query-Scoped Recall)",
+    "(Bounded on-demand recall from `.library/` & handoffs; use `read` for full documents.)"
+  ]
+  let used = outLines.join("\n").length
+  for (const h of chosen) {
+    const meta = [h.kind, ...(h.threadId ? [`thread_id=${h.threadId}`] : []), ...(h.title ? [h.title] : [])].join(" | ")
+    const prefix = `- [${meta}] ${h.relPath}:${h.startLine}-${h.endLine}: `
+    const rem = cap - used - prefix.length - 4
+    if (rem < 40) break
+    const line = `${prefix}${h.snippet.slice(0, rem)}`
+    outLines.push(line)
+    used += line.length + 1
+  }
+  return outLines.length > 2 ? outLines.join("\n") : ""
+}
+
+// ============================================================================
+// 11. Compact-Bench Structured Compaction Builder (`2610.31710`)
+// ============================================================================
+
+export interface CompactableMessage {
+  readonly role: "system" | "user" | "assistant" | "tool"
+  readonly text: string
+  readonly toolCalls?: ReadonlyArray<{ readonly name: string; readonly args: string }> | undefined
+  readonly toolResults?: ReadonlyArray<{ readonly name: string; readonly text: string; readonly isError: boolean }> | undefined
+}
+
+const stripRestoredWorkingSetTail = (text: string): string => {
+  const idx = text.indexOf("\n# Restored Working Set (Post-Compaction)")
+  return idx >= 0 ? text.slice(0, idx) : text
+}
+
+const stripRecallTail = (text: string): string => {
+  const idx = text.indexOf("\n\n# Relevant Project Knowledge & Predecessor Handoffs")
+  return idx >= 0 ? text.slice(0, idx) : text
+}
+
+export const extractActiveUserGoal = (messages: ReadonlyArray<CompactableMessage>): string => {
+  const marker = "Current user request:\n"
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!
+    if (m.role !== "user") continue
+    const txt = m.text.trim()
+    if (!txt) continue
+    if (!txt.startsWith("[Compacted earlier")) {
+      return stripRecallTail(stripRestoredWorkingSetTail(txt)).trim()
+    }
+    const idx = txt.indexOf(marker)
+    if (idx >= 0) {
+      return stripRecallTail(txt.slice(idx + marker.length)).trim()
+    }
+    return stripRecallTail(txt).trim()
+  }
+  return ""
+}
+
+/**
+ * Builds the deterministic Compact-Bench (`arXiv:2610.31710` — SHIP +66.7 pp) structured
+ * compaction summary, combining:
+ *   - `[Preserved Exact Identifiers & Paths]` (high-value anchors across ALL earlier turns!)
+ *   - `[Completed Edits (DONE — do not redo)]` (prevents state-time disorder!)
+ *   - `[MemTrace Live State-Consistency Report]` (live file-hash drift + invalidated commands!)
+ *   - Chronological transcript with head+tail preservation on every tool output (deep error tails!)
+ *   - `# Restored Working Set (Post-Compaction)` (fresh disk contents via Working-Set Context Compiler!)
+ *   - `Current user request:` (unwrapped active user goal!)
+ */
+export const buildCompactBenchSummary = (opts: {
+  readonly messages: ReadonlyArray<CompactableMessage>
+  readonly cwd: string
+  readonly trackedFiles: ReadonlyArray<TrackedWorkspaceFile>
+  readonly trackedCmds: ReadonlyArray<TrackedWorkspaceCmd>
+  readonly editEpoch: number
+  readonly includeMemTrace: boolean
+  readonly includeWorkingSet: boolean
+  readonly contextWindowTokens: number
+  readonly maxSummaryChars?: number | undefined
+}): { readonly summary: string; readonly driftCount: number; readonly restoredFiles: number } => {
+  const maxSum = opts.maxSummaryChars ?? 16_000
+  const anchorSet = new Set<string>()
+  const anchors: Array<string> = []
+
+  const harvest = (s: string) => {
+    if (!s) return
+    const found = extractHighValueAnchors(s, 1800, 48, anchorSet)
+    for (const a of found) anchors.push(a)
+  }
+
+  for (const m of opts.messages) {
+    harvest(m.text)
+    for (const tc of m.toolCalls ?? []) {
+      harvest(`${tc.name} ${tc.args}`)
+    }
+    for (const tr of m.toolResults ?? []) {
+      harvest(tr.text)
+    }
+  }
+
+  const lines: Array<string> = [
+    `[Compacted earlier conversation context — ${opts.messages.length} earlier messages summarized]`
+  ]
+
+  if (anchors.length > 0) {
+    lines.push(`[Preserved Exact Identifiers & Paths]: ${anchors.join(", ")}`)
+  }
+
+  const completedEdits = opts.trackedFiles.filter((f) => f.edited).map((f) => f.relPath)
+  if (completedEdits.length > 0) {
+    lines.push(`[Completed Edits (DONE — do not redo)]: ${completedEdits.join(", ")}`)
+  }
+
+  let driftCount = 0
+  if (opts.includeMemTrace) {
+    const mt = buildMemTraceReport(opts.trackedFiles, opts.trackedCmds, opts.editEpoch)
+    driftCount = mt.driftCount
+    if (mt.report) lines.push(mt.report)
+  }
+
+  // Chronological message log preserving user parameters (up to 640 chars) and tool-result deep tails (up to 480 chars)
+  const bodyBudget = Math.floor(maxSum * 0.65)
+  let bodyUsed = lines.join("\n").length
+  for (const m of opts.messages) {
+    if (bodyUsed + 160 >= bodyBudget) break
+    if (m.role === "user") {
+      const clean = stripRecallTail(stripRestoredWorkingSetTail(m.text)).trim()
+      if (!clean) continue
+      const entry = `User: ${shrinkHeadTail(clean, 640, "mid")}`
+      lines.push(entry)
+      bodyUsed += entry.length + 1
+    } else if (m.role === "assistant") {
+      const bits: Array<string> = []
+      if (m.text.trim()) bits.push(shrinkHeadTail(m.text.trim(), 360, "mid"))
+      for (const tc of m.toolCalls ?? []) {
+        bits.push(`[${tc.name}(${tc.args.slice(0, 140)})]`)
+      }
+      if (bits.length === 0) bits.push("(step)")
+      const entry = `Assistant: ${bits.join(" ")}`
+      lines.push(entry)
+      bodyUsed += entry.length + 1
+    } else if (m.role === "tool") {
+      for (const tr of m.toolResults ?? []) {
+        if (bodyUsed + 120 >= bodyBudget) break
+        const errTag = tr.isError ? ",err" : ""
+        const entry = `ToolResult(${tr.name || "tool"}${errTag}): ${shrinkHeadTail(tr.text.trim(), 480, "mid")}`
+        lines.push(entry)
+        bodyUsed += entry.length + 1
+      }
+    }
+  }
+
+  let restoredFiles = 0
+  if (opts.includeWorkingSet) {
+    const ws = buildPostCompactWorkingSetSection({
+      cwd: opts.cwd,
+      trackedFiles: opts.trackedFiles,
+      contextWindowTokens: opts.contextWindowTokens,
+      maxBytes: Math.min(20_000, Math.max(4096, maxSum))
+    })
+    restoredFiles = ws.restoredFiles
+    if (ws.section) {
+      lines.push("", ws.section)
+    }
+  }
+
+  const goal = extractActiveUserGoal(opts.messages)
+  if (goal) {
+    lines.push("", `Current user request:\n${goal.slice(0, 2400)}`)
+  }
+
+  return {
+    summary: lines.join("\n"),
+    driftCount,
+    restoredFiles
+  }
+}
+
+// ============================================================================
+// 12. Transient Neon / Vertex Error Classifier (Retry Hook)
+// ============================================================================
+
+export const isTransientNeonError = (status?: number | undefined, message?: string | undefined): boolean => {
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) return true
+  const msg = (message ?? "").toLowerCase()
+  if (!msg) return false
+  return (
+    msg.includes("high demand") ||
+    msg.includes("overloaded") ||
+    msg.includes("unavailable") ||
+    msg.includes("temporarily") ||
+    msg.includes("try again") ||
+    msg.includes("rate limit") ||
+    msg.includes("resource exhausted") ||
+    msg.includes("resource_exhausted") ||
+    msg.includes("internal error") ||
+    msg.includes("deadline exceeded")
+  )
+}

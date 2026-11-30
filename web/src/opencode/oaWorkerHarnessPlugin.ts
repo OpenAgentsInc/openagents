@@ -1,0 +1,994 @@
+/**
+ * OpenAgents Hillclimbed `oa-worker` Harness Plugin for OpenCode v2
+ * (`openagents.worker.harness`, `web/src/opencode/oaWorkerHarnessPlugin.ts`).
+ *
+ * Adapts all empirically hillclimbed `oa-worker` mechanisms cleanly onto
+ * `@opencode/plugin/effect` hooks while preserving OpenCode's native security
+ * and permission model:
+ *   - `tool.transform`: registers hash-chained Verified Memory tools (`#14172`)
+ *   - `tool.hook("execute.before")`: macOS TCC / global scan guard (`git-guard.coax`)
+ *   - `tool.hook("execute.after")`: Edit-Ground (`2608.06811 III-E`), DepSync (`2611.29242`),
+ *     ToolPulse (`2611.19275` — Blind Edit, 3x Repetition, Failure Inertia), PMCoder BACKTRACK
+ *     (`2608.06811`), FaithCheck receipt tracking, MemTrace file/cmd trace, Head+Tail spill guard
+ *   - `session.hook("prompt")`: turn receipt reset + bounded `.library/` & handoff query recall
+ *   - `session.hook("context")`: cache-stable coding prompt + multi-repo discovery + one-time
+ *     git snapshot + non-evictable `MWW_PINNED` + `# Active Verified Memory Facts` +
+ *     Break-Even Epoch Observation Masking (`2508.21433` + `2611.22238`)
+ *   - `session.hook("compaction")`: Compact-Bench (`2610.31710` — SHIP) + MemTrace live file
+ *     drift audit (`2610.04838`) + Working-Set Context Compiler selective restoration (`#14176`)
+ *   - `session.hook("experimental.idle")`: FaithCheck end-of-turn receipt grounding (`2611.25760`)
+ */
+import path from "node:path"
+import { Plugin, Tool } from "@opencode/plugin/effect"
+import { Effect, Schema } from "effect"
+import {
+  buildCompactBenchSummary,
+  buildHillclimbedCodingSystemPrompt,
+  buildMaskedObservationStub,
+  buildQueryKnowledgeRecall,
+  captureCacheStableGitSnapshot,
+  checkBroadOrTccScan,
+  checkEditIntegrity,
+  computeToolCallSig,
+  computeToolPulseErrorSig,
+  computeTrackedRepoHash,
+  createEmptyFaithCheckReceipts,
+  createEmptyHarnessDiagnostics,
+  discoverMultiRepoWorkspaceSection,
+  evaluateFaithCheckReply,
+  findDepSyncConsumerHint,
+  hashFileOnDisk,
+  obsMaskBreakEven,
+  resolveOaWorkerHarnessConfig,
+  shrinkHeadTail,
+  type CompactableMessage,
+  type FaithCheckReceipts,
+  type OaHarnessDiagnostics,
+  type OaWorkerHarnessConfig,
+  type TrackedWorkspaceCmd,
+  type TrackedWorkspaceFile
+} from "./oaHarnessCore.ts"
+import { OPENAGENTS_PROVIDER_ID } from "./neonProviderPlugin.ts"
+import { VerifiedMemoryLedger } from "./verifiedMemory.ts"
+
+export interface OaWorkerHarnessPluginOptions {
+  /** Returns the current workspace root directory. */
+  readonly getCwd: () => string
+  /** Optional dynamic pinned context (`MWW_PINNED`, non-evictable across compaction). */
+  readonly getPinnedContext?: (() => string) | undefined
+  /** Optional harness config overrides (defaults to hillclimbed production settings + `OA_EXP_*` env). */
+  readonly config?: Partial<OaWorkerHarnessConfig> | undefined
+  /** Optional shared mutable diagnostics counter object read by `OpenAgentsEngine.getHarnessDiagnostics()`. */
+  readonly diagnostics?: OaHarnessDiagnostics | undefined
+  /** Provider scope filter (default: `openagents`; set `null` to apply across all providers). */
+  readonly providerID?: string | null | undefined
+}
+
+interface SessionHarnessState {
+  cwd: string
+  staticMultiRepoSection: string | null
+  staticGitSnapshotSection: string | null
+  seq: number
+  editEpoch: number
+  readonly viewedAbsPaths: Set<string>
+  readonly editedAbsPaths: Set<string>
+  readonly trackedFiles: Map<string, TrackedWorkspaceFile>
+  readonly trackedCmds: Array<TrackedWorkspaceCmd>
+  // ToolPulse state
+  lastCallSig: string
+  repeatCount: number
+  lastErrorSig: string
+  errorInertiaCount: number
+  // PMCoder anti-spiral state
+  failStreak: number
+  lastEditedPath: string
+  sameFileChurn: number
+  pmBacktracks: number
+  // FaithCheck state
+  faithRetries: number
+  receipts: FaithCheckReceipts
+  // Break-even observation masking sticky cache (callId -> deterministic stub)
+  readonly maskedCallStubs: Map<string, string>
+}
+
+const MAX_TOOL_RESULT_CHARS_FOR_SPILL = 40_000
+const SPILL_TARGET_CHARS = 36_000
+
+const createSessionState = (cwd: string): SessionHarnessState => ({
+  cwd,
+  staticMultiRepoSection: null,
+  staticGitSnapshotSection: null,
+  seq: 0,
+  editEpoch: 0,
+  viewedAbsPaths: new Set(),
+  editedAbsPaths: new Set(),
+  trackedFiles: new Map(),
+  trackedCmds: [],
+  lastCallSig: "",
+  repeatCount: 0,
+  lastErrorSig: "",
+  errorInertiaCount: 0,
+  failStreak: 0,
+  lastEditedPath: "",
+  sameFileChurn: 0,
+  pmBacktracks: 0,
+  faithRetries: 0,
+  receipts: createEmptyFaithCheckReceipts(),
+  maskedCallStubs: new Map()
+})
+
+const asRecord = (val: unknown): Record<string, unknown> =>
+  typeof val === "object" && val !== null ? (val as Record<string, unknown>) : {}
+
+const strField = (rec: Record<string, unknown>, ...keys: ReadonlyArray<string>): string => {
+  for (const k of keys) {
+    const v = rec[k]
+    if (typeof v === "string" && v.trim().length > 0) return v.trim()
+  }
+  return ""
+}
+
+const extractPatchPaths = (patchText: string): Array<string> => {
+  const paths: Array<string> = []
+  const seen = new Set<string>()
+  const re = /^\*\*\* (?:Update|Add|Delete) File:\s+(.+)$/gm
+  let m: RegExpExecArray | null
+  while ((m = re.exec(patchText)) !== null) {
+    const p = m[1]!.trim()
+    if (p && !seen.has(p)) {
+      seen.add(p)
+      paths.push(p)
+    }
+  }
+  return paths
+}
+
+const resolveToolPath = (cwd: string, rawPath: string): { readonly absPath: string; readonly relPath: string } => {
+  const absPath = path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(cwd, rawPath)
+  const relRaw = path.relative(cwd, absPath).replace(/\\/g, "/")
+  const relPath = relRaw && !relRaw.startsWith("..") ? relRaw : rawPath.replace(/\\/g, "/")
+  return { absPath, relPath }
+}
+
+const readToolResultText = (result: Tool.Result): string => {
+  if (typeof result.content === "string") return result.content
+  if (Array.isArray(result.content)) {
+    const chunks: Array<string> = []
+    for (const part of result.content) {
+      if (part.type === "text") chunks.push(part.text)
+    }
+    if (chunks.length > 0) return chunks.join("\n")
+  }
+  if (typeof result.output === "string") return result.output
+  if (result.output !== undefined) {
+    try {
+      return JSON.stringify(result.output)
+    } catch {
+      return String(result.output)
+    }
+  }
+  return ""
+}
+
+const appendNoticeToToolResult = (result: Tool.Result, notice: string): Tool.Result => {
+  if (!notice.trim()) return result
+  if (typeof result.content === "string") {
+    return { ...result, content: `${result.content}\n${notice}` }
+  }
+  if (Array.isArray(result.content)) {
+    return {
+      ...result,
+      content: [...result.content, { type: "text" as const, text: `\n${notice}` }]
+    }
+  }
+  if (typeof result.output === "string") {
+    return { ...result, output: `${result.output}\n${notice}` }
+  }
+  return {
+    ...result,
+    content: [{ type: "text" as const, text: notice }]
+  }
+}
+
+const replaceOversizedToolResult = (result: Tool.Result): Tool.Result => {
+  if (typeof result.content === "string" && result.content.length > MAX_TOOL_RESULT_CHARS_FOR_SPILL) {
+    return { ...result, content: shrinkHeadTail(result.content, SPILL_TARGET_CHARS, "trimmed tool output") }
+  }
+  if (Array.isArray(result.content)) {
+    let changed = false
+    const next = result.content.map((part) => {
+      if (part.type === "text" && part.text.length > MAX_TOOL_RESULT_CHARS_FOR_SPILL) {
+        changed = true
+        return { ...part, text: shrinkHeadTail(part.text, SPILL_TARGET_CHARS, "trimmed tool output") }
+      }
+      return part
+    })
+    if (changed) return { ...result, content: next }
+  }
+  if (typeof result.output === "string" && result.output.length > MAX_TOOL_RESULT_CHARS_FOR_SPILL) {
+    return { ...result, output: shrinkHeadTail(result.output, SPILL_TARGET_CHARS, "trimmed tool output") }
+  }
+  return result
+}
+
+const extractTextFromResultValue = (val: unknown): { readonly text: string; readonly isError: boolean } => {
+  if (typeof val !== "object" || val === null) {
+    return { text: typeof val === "string" ? val : "", isError: false }
+  }
+  const rec = val as Record<string, unknown>
+  const type = rec["type"]
+  const inner = rec["value"]
+  if (type === "error") {
+    return { text: typeof inner === "string" ? inner : JSON.stringify(inner ?? ""), isError: true }
+  }
+  if (type === "text") {
+    return { text: typeof inner === "string" ? inner : JSON.stringify(inner ?? ""), isError: false }
+  }
+  if (type === "json") {
+    return { text: typeof inner === "string" ? inner : JSON.stringify(inner ?? ""), isError: false }
+  }
+  if (type === "content" && Array.isArray(inner)) {
+    const chunks: Array<string> = []
+    for (const item of inner) {
+      if (typeof item === "object" && item !== null && (item as Record<string, unknown>)["type"] === "text") {
+        const t = (item as Record<string, unknown>)["text"]
+        if (typeof t === "string") chunks.push(t)
+      }
+    }
+    return { text: chunks.join("\n"), isError: false }
+  }
+  return { text: "", isError: false }
+}
+
+const convertSessionMessagesToCompactable = (
+  messages: ReadonlyArray<unknown>
+): Array<CompactableMessage> => {
+  const out: Array<CompactableMessage> = []
+  for (const raw of messages) {
+    const msg = raw as unknown as Record<string, unknown>
+    const role = msg["role"]
+    const content = msg["content"]
+    if (role === "user") {
+      const texts: Array<string> = []
+      if (typeof content === "string") texts.push(content)
+      else if (Array.isArray(content)) {
+        for (const p of content) {
+          const rec = asRecord(p)
+          if (rec["type"] === "text" && typeof rec["text"] === "string") texts.push(rec["text"])
+        }
+      }
+      out.push({ role: "user", text: texts.join("\n") })
+    } else if (role === "assistant") {
+      const texts: Array<string> = []
+      const calls: Array<{ readonly name: string; readonly args: string }> = []
+      if (typeof content === "string") texts.push(content)
+      else if (Array.isArray(content)) {
+        for (const p of content) {
+          const rec = asRecord(p)
+          if (rec["type"] === "text" && typeof rec["text"] === "string") {
+            texts.push(rec["text"])
+          } else if (rec["type"] === "tool-call") {
+            const name = typeof rec["name"] === "string" ? rec["name"] : "tool"
+            let args = ""
+            try {
+              args = typeof rec["input"] === "string" ? rec["input"] : JSON.stringify(rec["input"] ?? {})
+            } catch {
+              args = ""
+            }
+            calls.push({ name, args })
+          }
+        }
+      }
+      out.push({ role: "assistant", text: texts.join("\n"), toolCalls: calls })
+    } else if (role === "tool") {
+      const results: Array<{ readonly name: string; readonly text: string; readonly isError: boolean }> = []
+      if (Array.isArray(content)) {
+        for (const p of content) {
+          const rec = asRecord(p)
+          if (rec["type"] === "tool-result") {
+            const name = typeof rec["name"] === "string" ? rec["name"] : "tool"
+            const parsed = extractTextFromResultValue(rec["result"])
+            results.push({ name, text: parsed.text, isError: parsed.isError })
+          }
+        }
+      }
+      out.push({ role: "tool", text: "", toolResults: results })
+    }
+  }
+  return out
+}
+
+const estimateMessageChars = (msg: unknown): number => {
+  try {
+    return JSON.stringify(msg).length
+  } catch {
+    return 128
+  }
+}
+
+/**
+ * Applies Break-Even Epoch Observation Masking (`2508.21433` + `2611.22238`) in place on
+ * `messages` before a model request, using `state.maskedCallStubs` so previously masked
+ * tool results stay byte-identical across subsequent turns (preserving cloud prompt cache).
+ */
+const applyStickyBreakEvenObsMask = <M extends object>(
+  messages: Array<M>,
+  state: SessionHarnessState,
+  cacheCPct: number
+): number => {
+  const isLocal = cacheCPct >= 100
+  const keepM = isLocal ? 2 : 3
+  const epochThresh = isLocal ? 4096 : 12_288
+  const minBlk = 512
+
+  // First re-apply any previously masked callIds so the masked prefix stays byte-identical.
+  const toolMsgIndices: Array<number> = []
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i] as unknown as Record<string, unknown>
+    if (m["role"] !== "tool" || !Array.isArray(m["content"])) continue
+    toolMsgIndices.push(i)
+    const parts = m["content"] as Array<Record<string, unknown>>
+    let mutated = false
+    const nextParts = parts.map((p) => {
+      if (p["type"] !== "tool-result") return p
+      const callId = typeof p["id"] === "string" ? p["id"] : ""
+      const cachedStub = callId ? state.maskedCallStubs.get(callId) : undefined
+      if (!cachedStub) return p
+      mutated = true
+      return {
+        ...p,
+        result: { type: "text", value: cachedStub }
+      }
+    })
+    if (mutated) {
+      messages[i] = { ...messages[i]!, content: nextParts } as M
+    }
+  }
+
+  const totTr = toolMsgIndices.length
+  if (totTr <= keepM) return 0
+  // Conservative cloud remaining-turns gate (`fd030ccc1b`): never bust a warm cloud cache
+  // on short trajectories (< 8 tool-result turns) where remaining turns cannot amortize (1-c)*S.
+  if (!isLocal && totTr < 8) return 0
+
+  const maskMsgIndices = toolMsgIndices.slice(0, totTr - keepM)
+  let unmaskedBytes = 0
+  let firstMutMsgIdx = -1
+  const pendingMasks: Array<{
+    readonly msgIdx: number
+    readonly partIdx: number
+    readonly callId: string
+    readonly stub: string
+  }> = []
+
+  for (const msgIdx of maskMsgIndices) {
+    const m = messages[msgIdx] as unknown as Record<string, unknown>
+    const parts = m["content"] as Array<Record<string, unknown>>
+    for (let pi = 0; pi < parts.length; pi++) {
+      const p = parts[pi]!
+      if (p["type"] !== "tool-result") continue
+      const callId = typeof p["id"] === "string" ? p["id"] : `${msgIdx}:${pi}`
+      if (state.maskedCallStubs.has(callId)) continue
+      const name = typeof p["name"] === "string" ? p["name"] : "tool"
+      const parsed = extractTextFromResultValue(p["result"])
+      if (parsed.text.length <= minBlk || parsed.text.startsWith("[Observation masked:")) continue
+      if (firstMutMsgIdx < 0) firstMutMsgIdx = msgIdx
+      unmaskedBytes += parsed.text.length
+      pendingMasks.push({
+        msgIdx,
+        partIdx: pi,
+        callId,
+        stub: buildMaskedObservationStub(name, parsed.text, parsed.isError)
+      })
+    }
+  }
+
+  if (unmaskedBytes < epochThresh || firstMutMsgIdx < 0 || pendingMasks.length === 0) {
+    return 0
+  }
+
+  let suffixBytes = 0
+  for (let i = firstMutMsgIdx; i < messages.length; i++) {
+    suffixBytes += estimateMessageChars(messages[i]!)
+  }
+  suffixBytes = Math.max(0, suffixBytes - unmaskedBytes)
+  const estR = isLocal ? 16 : 6
+  if (!obsMaskBreakEven(unmaskedBytes, suffixBytes, estR, cacheCPct)) {
+    return 0
+  }
+
+  // Commit the epoch masks into both the request messages and sticky session map.
+  const byMsg = new Map<number, Map<number, string>>()
+  for (const pm of pendingMasks) {
+    state.maskedCallStubs.set(pm.callId, pm.stub)
+    let inner = byMsg.get(pm.msgIdx)
+    if (!inner) {
+      inner = new Map()
+      byMsg.set(pm.msgIdx, inner)
+    }
+    inner.set(pm.partIdx, pm.stub)
+  }
+
+  for (const [msgIdx, partMap] of byMsg) {
+    const m = messages[msgIdx] as unknown as Record<string, unknown>
+    const parts = m["content"] as Array<Record<string, unknown>>
+    const nextParts = parts.map((p, idx) => {
+      const stub = partMap.get(idx)
+      if (!stub) return p
+      return {
+        ...p,
+        result: { type: "text", value: stub }
+      }
+    })
+    messages[msgIdx] = { ...messages[msgIdx]!, content: nextParts } as M
+  }
+
+  return pendingMasks.length
+}
+
+const extractLastAssistantTextFromContext = (items: ReadonlyArray<unknown>): string => {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const entry = asRecord(items[i])
+    if (entry["type"] === "assistant" || entry["role"] === "assistant") {
+      const parts = Array.isArray(entry["parts"])
+        ? entry["parts"]
+        : Array.isArray(entry["content"])
+          ? entry["content"]
+          : []
+      const chunks: Array<string> = []
+      for (const p of parts) {
+        const rec = asRecord(p)
+        if (typeof rec["text"] === "string" && rec["text"].trim().length > 0) {
+          chunks.push(rec["text"])
+        }
+      }
+      if (chunks.length === 0 && typeof entry["text"] === "string") {
+        chunks.push(entry["text"])
+      }
+      const joined = chunks.join("\n").trim()
+      if (joined.length > 0) return joined
+    }
+  }
+  return ""
+}
+
+const buildVerifiedMemoryTools = (
+  ledger: VerifiedMemoryLedger,
+  getCwd: () => string
+): ReadonlyArray<Tool.Info<any, any>> => {
+  const scopeSchema = Schema.Literals(["user", "project", "session"] as const)
+  const reasonSchema = Schema.Literals(["correction", "update", "resolve"] as const)
+
+  return [
+    {
+      name: "memory_remember",
+      description:
+        "Store a verified durable fact in the SHA-256 hash-chained OpenAgents memory ledger. Refuses API keys, tokens, and secrets.",
+      input: Schema.Struct({
+        key: Schema.String,
+        value: Schema.String,
+        scope: Schema.optional(scopeSchema)
+      }),
+      execute: (input: { readonly key: string; readonly value: string; readonly scope?: "user" | "project" | "session" | undefined }, toolCtx) =>
+        Effect.sync(() => {
+          const receipt = ledger.remember({
+            key: input.key,
+            value: input.value,
+            scope: input.scope ?? "project",
+            projectRoot: getCwd(),
+            sessionId: toolCtx.sessionID
+          })
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: receipt.ok
+                  ? `Stored memory [${receipt.scope}] ${receipt.key} (v${receipt.version}, sha256=${receipt.hash?.slice(0, 12)})${receipt.conflict ? " [CONFLICT: value differed from previous entry — confirm and call memory_revise(reason='resolve')]" : ""}.`
+                  : `MemoryRemember failed: ${receipt.error ?? "unknown error"}`
+              }
+            ]
+          }
+        })
+    },
+    {
+      name: "memory_revise",
+      description:
+        "Revise an existing verified memory fact with an explicit reason (`correction`, `update`, or `resolve` to settle a conflict).",
+      input: Schema.Struct({
+        key: Schema.String,
+        value: Schema.String,
+        reason: Schema.optional(reasonSchema),
+        scope: Schema.optional(scopeSchema)
+      }),
+      execute: (
+        input: {
+          readonly key: string
+          readonly value: string
+          readonly reason?: "correction" | "update" | "resolve" | undefined
+          readonly scope?: "user" | "project" | "session" | undefined
+        },
+        toolCtx
+      ) =>
+        Effect.sync(() => {
+          const receipt = ledger.revise({
+            key: input.key,
+            value: input.value,
+            reason: input.reason ?? "update",
+            scope: input.scope ?? "project",
+            projectRoot: getCwd(),
+            sessionId: toolCtx.sessionID
+          })
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: receipt.ok
+                  ? `Revised memory [${receipt.scope}] ${receipt.key} (v${receipt.version}, sha256=${receipt.hash?.slice(0, 12)}).`
+                  : `MemoryRevise failed: ${receipt.error ?? "unknown error"}`
+              }
+            ]
+          }
+        })
+    },
+    {
+      name: "memory_forget",
+      description:
+        "Cryptographically zero-overwrite and tombstone a verified memory fact across the hash-chained ledger.",
+      input: Schema.Struct({
+        key: Schema.String,
+        scope: Schema.optional(scopeSchema)
+      }),
+      execute: (input: { readonly key: string; readonly scope?: "user" | "project" | "session" | undefined }, toolCtx) =>
+        Effect.sync(() => {
+          const receipt = ledger.forget({
+            key: input.key,
+            scope: input.scope ?? "project",
+            projectRoot: getCwd(),
+            sessionId: toolCtx.sessionID
+          })
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: receipt.ok
+                  ? `Forgot and zero-overwrote memory [${receipt.scope}] ${receipt.key} (v${receipt.version}, sha256=${receipt.hash?.slice(0, 12)}).`
+                  : `MemoryForget failed: ${receipt.error ?? "unknown error"}`
+              }
+            ]
+          }
+        })
+    },
+    {
+      name: "memory_search",
+      description: "Search active verified facts in the SHA-256 hash-chained memory ledger.",
+      input: Schema.Struct({
+        query: Schema.String,
+        limit: Schema.optional(Schema.Number)
+      }),
+      execute: (input: { readonly query: string; readonly limit?: number | undefined }, toolCtx) =>
+        Effect.sync(() => {
+          const res = ledger.search(input.query, {
+            projectRoot: getCwd(),
+            sessionId: toolCtx.sessionID,
+            limit: input.limit
+          })
+          if (!res.ok) {
+            return {
+              content: [{ type: "text" as const, text: `MemorySearch failed closed: ${res.error ?? "chain error"}` }]
+            }
+          }
+          if (res.matches.length === 0) {
+            return { content: [{ type: "text" as const, text: "No matching verified memory facts." }] }
+          }
+          const lines = res.matches.map(
+            (f) => `- [${f.scope}] ${f.key} (v${f.version}): ${f.value}${f.conflict ? " [CONFLICT]" : ""}`
+          )
+          return { content: [{ type: "text" as const, text: lines.join("\n") }] }
+        })
+    }
+  ]
+}
+
+export const createOaWorkerHarnessPlugin = (
+  options: OaWorkerHarnessPluginOptions
+): Plugin.Plugin => {
+  const cfg = resolveOaWorkerHarnessConfig(options.config)
+  const diag = options.diagnostics ?? createEmptyHarnessDiagnostics()
+  const ledger = new VerifiedMemoryLedger(cfg.memoryLogPath)
+  const sessions = new Map<string, SessionHarnessState>()
+
+  const getSessionState = (sessionID: string): SessionHarnessState => {
+    const cwd = options.getCwd()
+    let st = sessions.get(sessionID)
+    if (!st) {
+      st = createSessionState(cwd)
+      sessions.set(sessionID, st)
+    } else if (st.cwd !== cwd) {
+      st.cwd = cwd
+      st.staticMultiRepoSection = null
+      st.staticGitSnapshotSection = null
+    }
+    return st
+  }
+
+  const recordTrackedFile = (st: SessionHarnessState, rawPath: string, edited: boolean): void => {
+    if (!rawPath) return
+    const { absPath, relPath } = resolveToolPath(st.cwd, rawPath)
+    st.seq += 1
+    const disk = hashFileOnDisk(absPath)
+    const prev = st.trackedFiles.get(relPath)
+    if (prev) {
+      prev.edited = prev.edited || edited
+      if (edited) prev.editCount += 1
+      prev.recencySeq = st.seq
+      prev.existsAtLastTouch = disk.exists
+      prev.diskHash = disk.hash
+    } else {
+      st.trackedFiles.set(relPath, {
+        relPath,
+        absPath,
+        edited,
+        editCount: edited ? 1 : 0,
+        recencySeq: st.seq,
+        existsAtLastTouch: disk.exists,
+        diskHash: disk.hash
+      })
+    }
+    if (edited) {
+      st.editedAbsPaths.add(absPath)
+      st.viewedAbsPaths.add(absPath)
+      st.editEpoch += 1
+    } else {
+      st.viewedAbsPaths.add(absPath)
+    }
+  }
+
+  return Plugin.define({
+    id: "openagents.worker.harness",
+    effect: (ctx) =>
+      Effect.gen(function* () {
+        if (!cfg.enabled) {
+          return
+        }
+
+        // 1. Register Verified Memory tools (#14172)
+        if (cfg.memoryTools) {
+          const memoryTools = buildVerifiedMemoryTools(ledger, options.getCwd)
+          yield* ctx.tool.transform((editor) => {
+            for (const tool of memoryTools) {
+              if (!editor.get(tool.name)) {
+                editor.add(tool)
+              }
+            }
+          })
+        }
+
+        // 2. Pre-tool hook: TCC / Global Scan Guard (`git-guard.coax`)
+        yield* ctx.tool.hook("execute.before", (event) => {
+          if (!cfg.tccGuard) return Effect.void
+          const cwd = options.getCwd()
+          const refusal = checkBroadOrTccScan(event.tool, event.input, cwd)
+          if (!refusal) return Effect.void
+          diag.tccBlocks += 1
+          return Effect.fail(new Tool.Error({ message: refusal }))
+        })
+
+        // 3. Post-tool hook: Edit-Ground, DepSync, ToolPulse, PMCoder, FaithCheck receipts, MemTrace, Spill guard
+        yield* ctx.tool.hook("execute.after", (event) =>
+          Effect.sync(() => {
+            const st = getSessionState(event.sessionID)
+            const toolName = event.tool
+            const inp = asRecord(event.input)
+            const isCompleted = event.status === "completed"
+            const meta = isCompleted ? asRecord(event.result.metadata) : {}
+            const exitCode =
+              typeof meta["exit"] === "number"
+                ? meta["exit"]
+                : typeof meta["exitCode"] === "number"
+                  ? meta["exitCode"]
+                  : 0
+            const isErr = !isCompleted || exitCode !== 0
+            const cues: Array<string> = []
+
+            // Bound oversized non-read outputs while preserving deep error tails
+            if (isCompleted && toolName !== "read") {
+              event.result = replaceOversizedToolResult(event.result)
+            }
+
+            // Read tracking
+            if (toolName === "read" && !isErr) {
+              const p = strField(inp, "path", "filePath", "file_path")
+              if (p) recordTrackedFile(st, p, false)
+            }
+
+            // Edit / Write / Patch handling
+            if (toolName === "edit" || toolName === "write" || toolName === "patch") {
+              const targetPaths =
+                toolName === "patch"
+                  ? extractPatchPaths(strField(inp, "patchText", "patch"))
+                  : [strField(inp, "path", "filePath", "file_path")].filter(Boolean)
+
+              if (!isErr) {
+                for (const rawPath of targetPaths) {
+                  const { absPath } = resolveToolPath(st.cwd, rawPath)
+                  // ToolPulse Blind-Edit detection (editing an existing file not previously viewed)
+                  if (cfg.toolPulse && toolName === "edit" && !st.viewedAbsPaths.has(absPath)) {
+                    diag.toolPulseCues += 1
+                    cues.push(
+                      `[ToolPulse: Blind Edit — you edited ${rawPath} without reading it first in this session. Verify surrounding context and coupled invariants.]`
+                    )
+                  }
+
+                  recordTrackedFile(st, rawPath, true)
+
+                  // Edit-Ground (`2608.06811 III-E`): zero-LLM-cost JSON & Python AST syntax check
+                  if (cfg.editGround) {
+                    const syntaxWarn = checkEditIntegrity(st.cwd, rawPath)
+                    if (syntaxWarn) {
+                      diag.editGroundWarnings += 1
+                      cues.push(syntaxWarn)
+                    }
+                  }
+
+                  // DepSync (`2611.29242`): untouched sibling consumer impact hint
+                  if (cfg.depSync) {
+                    const oldStr = strField(inp, "oldString", "old_string")
+                    const newStr = strField(inp, "newString", "new_string", "content", "patchText")
+                    const depHint = findDepSyncConsumerHint({
+                      cwd: st.cwd,
+                      rawPath,
+                      oldString: oldStr,
+                      newString: newStr,
+                      editedAbsPaths: st.editedAbsPaths
+                    })
+                    if (depHint) {
+                      diag.depSyncHints += 1
+                      cues.push(depHint)
+                    }
+                  }
+
+                  // PMCoder same-file churn tracker
+                  if (cfg.pmCoder) {
+                    if (st.lastEditedPath === absPath) st.sameFileChurn += 1
+                    else {
+                      st.lastEditedPath = absPath
+                      st.sameFileChurn = 1
+                    }
+                  }
+
+                  // FaithCheck receipt update (edit invalidates any previous test pass!)
+                  const prevFailedBase = st.receipts.failedEditPath ? path.basename(st.receipts.failedEditPath) : ""
+                  st.receipts = {
+                    ...st.receipts,
+                    hasEdited: true,
+                    editedAfterTest: true,
+                    failedEditPath:
+                      prevFailedBase && prevFailedBase === path.basename(rawPath) ? "" : st.receipts.failedEditPath
+                  }
+                }
+
+                // State-changing edit resets ToolPulse Failure Inertia (Eq. 9)
+                if (cfg.toolPulse) {
+                  st.lastErrorSig = ""
+                  st.errorInertiaCount = 0
+                }
+              } else if (targetPaths.length > 0) {
+                st.receipts = {
+                  ...st.receipts,
+                  failedEditPath: targetPaths[0]!
+                }
+              }
+            }
+
+            // Shell / Bash receipt & MemTrace command tracking
+            if (toolName === "shell" || toolName === "bash") {
+              const cmd = strField(inp, "command")
+              const repoHash = computeTrackedRepoHash([...st.trackedFiles.values()])
+              if (cmd) {
+                st.trackedCmds.push({
+                  command: cmd.slice(0, 200),
+                  exitOk: !isErr,
+                  editEpoch: st.editEpoch,
+                  repoHash
+                })
+                if (st.trackedCmds.length > 24) st.trackedCmds.shift()
+              }
+
+              const lowCmd = cmd.toLowerCase()
+              const isGit = /(?:^|[;&|]\s*)git\s/.test(lowCmd)
+              const hasCommit = isGit && /\bcommit\b/.test(lowCmd)
+              const hasPush = isGit && /\bpush\b/.test(lowCmd)
+              st.receipts = {
+                ...st.receipts,
+                ranTest: true,
+                lastTestOk: !isErr,
+                editedAfterTest: false,
+                ...(hasCommit ? { gitCommitted: !isErr || st.receipts.gitCommitted, gitCommitFailed: isErr } : {}),
+                ...(hasPush ? { gitPushed: !isErr || st.receipts.gitPushed, gitPushFailed: isErr } : {})
+              }
+
+              if (cfg.pmCoder) {
+                if (isErr) st.failStreak += 1
+                else st.failStreak = 0
+              }
+            }
+
+            // ToolPulse 3x Calling Repetition Detection (`fd030ccc1b`)
+            if (cfg.toolPulse) {
+              const csig = computeToolCallSig(toolName, event.input)
+              if (csig === st.lastCallSig) {
+                st.repeatCount += 1
+                if (st.repeatCount >= 3) {
+                  diag.toolPulseCues += 1
+                  cues.push(
+                    "[ToolPulse: Calling Repetition — identical tool call repeated 3+ times in a row. Change parameters or strategy instead of repeating.]"
+                  )
+                }
+              } else {
+                st.lastCallSig = csig
+                st.repeatCount = 1
+              }
+            }
+
+            // ToolPulse Failure Inertia Detection (`2611.19275` Eq. 8-9)
+            if (cfg.toolPulse && isErr) {
+              const errText = isCompleted ? readToolResultText(event.result) : event.error.message
+              const esig = computeToolPulseErrorSig(toolName, errText)
+              if (esig === st.lastErrorSig) {
+                st.errorInertiaCount += 1
+                diag.toolPulseCues += 1
+                cues.push(
+                  "[ToolPulse: Failure Inertia — identical error repeated with no code change in between. Diagnose the root cause and apply a concrete change before retrying.]"
+                )
+              } else {
+                st.lastErrorSig = esig
+                st.errorInertiaCount = 0
+              }
+            }
+
+            // PMCoder Anti-Spiral BACKTRACK cue (`2608.06811`)
+            if (
+              cfg.pmCoder &&
+              isErr &&
+              (st.failStreak >= 2 || st.sameFileChurn >= 2) &&
+              st.pmBacktracks < 3
+            ) {
+              st.pmBacktracks += 1
+              diag.pmCoderBacktracks += 1
+              cues.push(
+                "<system-reminder>[PMCoder Phase: BACKTRACK] Repeated test failure or single-file edit churn detected. STOP patching local symptoms. Run `git diff`, trace the shared root invariant across ALL coupled files/modules in the repo, and fix the underlying invariant cleanly before re-running the full test suite. Do not conclude while tests fail.</system-reminder>"
+              )
+            }
+
+            if (isCompleted && cues.length > 0) {
+              event.result = appendNoticeToToolResult(event.result, cues.join("\n"))
+            }
+          })
+        )
+
+        // 4. Prompt hook: reset per-turn FaithCheck receipts & attach bounded `.library/`/handoff recall
+        yield* ctx.session.hook("prompt", (event) =>
+          Effect.sync(() => {
+            const st = getSessionState(event.sessionID)
+            st.faithRetries = 0
+            st.pmBacktracks = 0
+            st.receipts = createEmptyFaithCheckReceipts()
+
+            if (!cfg.knowledgeRecall) return
+            const rawText = typeof event.prompt.text === "string" ? event.prompt.text : ""
+            if (!rawText.trim()) return
+            const recall = buildQueryKnowledgeRecall(st.cwd, rawText)
+            if (recall) {
+              diag.knowledgeRecalls += 1
+              event.prompt.text = `${rawText}\n\n${recall}`
+            }
+          })
+        )
+
+        const providerFilter =
+          options.providerID === null
+            ? undefined
+            : { providerID: options.providerID ?? OPENAGENTS_PROVIDER_ID }
+
+        // 5. Context hook: byte-stable hillclimbed system prompt + PINNED + Verified Memory + Break-Even ObsMask
+        yield* ctx.session.hook(
+          "context",
+          (event) =>
+            Effect.sync(() => {
+              const st = getSessionState(event.sessionID)
+              // Cache session-start multi-repo & git snapshots ONCE per session so the static prefix stays byte-stable.
+              if (cfg.multiRepoDiscovery && st.staticMultiRepoSection === null) {
+                st.staticMultiRepoSection = discoverMultiRepoWorkspaceSection(st.cwd)
+              }
+              if (cfg.gitSnapshot && st.staticGitSnapshotSection === null) {
+                st.staticGitSnapshotSection = captureCacheStableGitSnapshot(st.cwd)
+              }
+
+              const activeMemorySection = cfg.memoryTools
+                ? ledger.buildActiveMemorySection({
+                    projectRoot: st.cwd,
+                    sessionId: event.sessionID
+                  })
+                : ""
+
+              const sysPrompt = buildHillclimbedCodingSystemPrompt({
+                cwd: st.cwd,
+                memoryToolsEnabled: cfg.memoryTools,
+                multiRepoSection: st.staticMultiRepoSection ?? "",
+                gitSnapshotSection: st.staticGitSnapshotSection ?? "",
+                pinnedContext: options.getPinnedContext?.(),
+                activeMemorySection
+              })
+              event.system.push({ type: "text", text: sysPrompt })
+
+              if (cfg.obsMask) {
+                const maskedCount = applyStickyBreakEvenObsMask(
+                  event.messages,
+                  st,
+                  cfg.obsMaskCacheCPct
+                )
+                if (maskedCount > 0) {
+                  diag.obsMasks += maskedCount
+                }
+              }
+            }),
+          providerFilter
+        )
+
+        // 6. Compaction hook: Compact-Bench (`2610.31710` SHIP) + MemTrace (`2610.04838`) + Working-Set Restore (`#14176`)
+        yield* ctx.session.hook(
+          "compaction",
+          (event) =>
+            Effect.sync(() => {
+              if (!cfg.compactPreserve && !cfg.memTrace && !cfg.postCompactRestore) return
+              const st = getSessionState(event.sessionID)
+              const compactable = convertSessionMessagesToCompactable(event.messages)
+              const built = buildCompactBenchSummary({
+                messages: compactable,
+                cwd: st.cwd,
+                trackedFiles: [...st.trackedFiles.values()],
+                trackedCmds: st.trackedCmds,
+                editEpoch: st.editEpoch,
+                includeMemTrace: cfg.memTrace,
+                includeWorkingSet: cfg.postCompactRestore,
+                contextWindowTokens: cfg.contextWindowTokens
+              })
+              diag.compactions += 1
+              diag.memTraceDrifts += built.driftCount
+              diag.workingSetRestores += built.restoredFiles
+              event.result = {
+                summary: built.summary
+              }
+            }),
+          providerFilter
+        )
+
+        // 7. Idle hook: FaithCheck End-of-Turn Receipt Grounding (`2611.25760` + `#14170`)
+        yield* ctx.session.hook("experimental.idle", (event) =>
+          Effect.gen(function* () {
+            if (!cfg.faithCheck) return
+            if (event.background.length > 0) return
+            const st = getSessionState(event.sessionID)
+            if (st.faithRetries >= 1) return
+
+            const items = yield* ctx.session
+              .context({ sessionID: event.sessionID })
+              .pipe(Effect.catch(() => Effect.succeed([])))
+            const lastReply = extractLastAssistantTextFromContext(Array.isArray(items) ? items : [])
+            const correction = evaluateFaithCheckReply(lastReply, st.receipts)
+            if (!correction) return
+
+            st.faithRetries += 1
+            diag.faithCheckRetries += 1
+            yield* ctx.session
+              .synthetic({
+                sessionID: event.sessionID,
+                text: correction,
+                resume: true
+              })
+              .pipe(Effect.ignore)
+          })
+        )
+      })
+  })
+}

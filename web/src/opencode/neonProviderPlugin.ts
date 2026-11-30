@@ -8,6 +8,7 @@
  */
 import { Model, Plugin, Provider } from "@opencode/plugin/effect"
 import { Effect } from "effect"
+import { isTransientNeonError } from "./oaHarnessCore.ts"
 
 export const OPENAGENTS_PROVIDER_ID = "openagents"
 export const DEFAULT_NEON_MODEL_ID = "google/gemini-4-neon"
@@ -67,6 +68,11 @@ export interface NeonProviderPluginOptions {
   readonly getPinnedContext?: (() => string) | undefined
   /** Optional explicit inference endpoint override (defaults to `${apiOrigin}/api/v1/inference`). */
   readonly getInferenceUrl?: (() => string) | undefined
+  /**
+   * Inject the minimal fallback system notice when the full `openagents.worker.harness` plugin
+   * is disabled (default: true when used standalone; `OpenAgentsEngine` sets false when harness is enabled).
+   */
+  readonly includeDefaultSystemNotice?: boolean | undefined
 }
 
 export const resolveInferenceEndpointUrl = (
@@ -149,17 +155,19 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
           editor.default.set(OPENAGENTS_PROVIDER_ID, DEFAULT_NEON_MODEL_ID)
         })
 
-        yield* ctx.session.hook(
-          "context",
-          (event) =>
-            Effect.sync(() => {
-              const notice = buildOpenAgentsSystemNotice({
-                pinnedContext: options.getPinnedContext?.()
-              })
-              event.system.push({ type: "text", text: notice })
-            }),
-          { providerID: OPENAGENTS_PROVIDER_ID }
-        )
+        if (options.includeDefaultSystemNotice !== false) {
+          yield* ctx.session.hook(
+            "context",
+            (event) =>
+              Effect.sync(() => {
+                const notice = buildOpenAgentsSystemNotice({
+                  pinnedContext: options.getPinnedContext?.()
+                })
+                event.system.push({ type: "text", text: notice })
+              }),
+            { providerID: OPENAGENTS_PROVIDER_ID }
+          )
+        }
 
         yield* ctx.session.hook(
           "http.request",
@@ -203,6 +211,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
           (event) =>
             Effect.sync(() => {
               const status = event.error.status
+              const errMsg = "message" in event.error && typeof event.error.message === "string" ? event.error.message : ""
               // Never spin retries on unauthenticated, insufficient credit, or forbidden responses.
               if (status === 401 || status === 402 || status === 403) {
                 event.decision = { retry: false }
@@ -210,6 +219,11 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
               }
               if (event.attempt >= 4) {
                 event.decision = { retry: false }
+                return
+              }
+              if (isTransientNeonError(status, errMsg)) {
+                const backoffMs = Math.min(8000, 500 * Math.pow(2, Math.max(0, event.attempt - 1)))
+                event.decision = { retry: true, delay: backoffMs }
               }
             }),
           { providerID: OPENAGENTS_PROVIDER_ID }

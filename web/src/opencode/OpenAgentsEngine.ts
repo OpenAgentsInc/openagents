@@ -26,6 +26,13 @@ import {
   DEFAULT_NEON_MODEL_ID,
   OPENAGENTS_PROVIDER_ID
 } from "./neonProviderPlugin.ts"
+import {
+  createEmptyHarnessDiagnostics,
+  resolveOaWorkerHarnessConfig,
+  type OaHarnessDiagnostics,
+  type OaWorkerHarnessConfig
+} from "./oaHarnessCore.ts"
+import { createOaWorkerHarnessPlugin } from "./oaWorkerHarnessPlugin.ts"
 
 export interface EngineImageAttachment {
   readonly mimeType: string
@@ -57,6 +64,7 @@ export interface EngineDiagnosticsSnapshot {
   readonly turnActive: boolean
   readonly usage: EngineUsageSnapshot
   readonly recentTools: ReadonlyArray<{ readonly name: string; readonly command: string; readonly ok: boolean; readonly atMs: number }>
+  readonly harness: OaHarnessDiagnostics
 }
 
 export type OpenAgentsEngineEvent =
@@ -117,6 +125,8 @@ export interface OpenAgentsEngineOptions {
   }) => void) | undefined
   /** Optional extra OpenCode Effect plugins (e.g. MCP, custom tools, providers). */
   readonly extraPlugins?: ReadonlyArray<Plugin.Plugin> | undefined
+  /** Optional hillclimbed `oa-worker` harness feature flags (default: all validated mechanisms enabled). */
+  readonly harness?: Partial<OaWorkerHarnessConfig> | undefined
 }
 
 interface TrackedToolCall {
@@ -261,7 +271,9 @@ export const makeOpenAgentsOpenCodeLayer = (
   options: OpenAgentsEngineOptions & {
     readonly resolveConversationId: (sessionId: string) => string | null
     readonly getAuthHeader: () => string | null
+    readonly getCwd?: (() => string) | undefined
     readonly getPinnedContext?: (() => string) | undefined
+    readonly harnessDiagnostics?: OaHarnessDiagnostics | undefined
   }
 ) => {
   const baseCfg = defaultConfigBaseDir()
@@ -274,12 +286,22 @@ export const makeOpenAgentsOpenCodeLayer = (
     fs.mkdirSync(path.dirname(databasePath), { recursive: true })
   }
 
+  const resolvedHarness = resolveOaWorkerHarnessConfig(options.harness)
+
   const neonPlugin = createNeonProviderPlugin({
     getApiOrigin: () => apiOrigin,
     ...(options.inferenceUrl !== undefined ? { getInferenceUrl: () => options.inferenceUrl ?? "" } : {}),
     getAuthHeader: options.getAuthHeader,
     requireAuth: options.requireAuth,
-    ...(options.getPinnedContext !== undefined ? { getPinnedContext: options.getPinnedContext } : {})
+    ...(options.getPinnedContext !== undefined ? { getPinnedContext: options.getPinnedContext } : {}),
+    includeDefaultSystemNotice: !resolvedHarness.enabled
+  })
+
+  const harnessPlugin = createOaWorkerHarnessPlugin({
+    getCwd: options.getCwd ?? (() => options.cwd),
+    ...(options.getPinnedContext !== undefined ? { getPinnedContext: options.getPinnedContext } : {}),
+    config: resolvedHarness,
+    ...(options.harnessDiagnostics !== undefined ? { diagnostics: options.harnessDiagnostics } : {})
   })
 
   const convexPlugin = createConvexSyncPlugin({
@@ -301,7 +323,7 @@ export const makeOpenAgentsOpenCodeLayer = (
     },
     instructions: { claude: false },
     fs: { filewatcher: false, fff: false },
-    plugins: [neonPlugin, convexPlugin, ...(options.extraPlugins ?? [])]
+    plugins: [neonPlugin, harnessPlugin, convexPlugin, ...(options.extraPlugins ?? [])]
   })
 }
 
@@ -334,6 +356,7 @@ export class OpenAgentsEngine {
   private readonly seededRecallConversations = new Set<string>()
   private readonly trackedTools = new Map<string, TrackedToolCall>()
   private readonly recentTools: Array<{ readonly name: string; readonly command: string; readonly ok: boolean; readonly atMs: number }> = []
+  private readonly harnessDiagnostics: OaHarnessDiagnostics = createEmptyHarnessDiagnostics()
   private usage: EngineUsageSnapshot = {
     sessionId: "",
     model: DEFAULT_NEON_MODEL_ID,
@@ -380,8 +403,13 @@ export class OpenAgentsEngine {
       activeSessionId: this.activeSessionId,
       turnActive: this.turnActive,
       usage: this.usage,
-      recentTools: [...this.recentTools]
+      recentTools: [...this.recentTools],
+      harness: { ...this.harnessDiagnostics }
     }
+  }
+
+  getHarnessDiagnostics(): OaHarnessDiagnostics {
+    return { ...this.harnessDiagnostics }
   }
 
   isTurnActive(): boolean {
@@ -466,7 +494,9 @@ export class OpenAgentsEngine {
         requireAuth: self.requireAuth,
         resolveConversationId: (sessionId) => self.sessionToConv.get(sessionId) ?? null,
         getAuthHeader: () => self.authHeader,
-        getPinnedContext: () => self.pinnedContext
+        getCwd: () => self.cwd,
+        getPinnedContext: () => self.pinnedContext,
+        harnessDiagnostics: self.harnessDiagnostics
       })
 
       const services = yield* Layer.buildWithScope(layer, scope).pipe(

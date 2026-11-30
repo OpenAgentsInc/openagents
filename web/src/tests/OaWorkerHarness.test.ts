@@ -1,0 +1,677 @@
+import fs from "node:fs"
+import http from "node:http"
+import type { AddressInfo } from "node:net"
+import os from "node:os"
+import path from "node:path"
+import { afterEach, describe, expect, it } from "vitest"
+import {
+  buildCompactBenchSummary,
+  buildMemTraceReport,
+  buildPostCompactWorkingSetSection,
+  buildQueryKnowledgeRecall,
+  checkBroadOrTccScan,
+  checkEditIntegrity,
+  computeToolPulseErrorSig,
+  computeTrackedRepoHash,
+  createEmptyFaithCheckReceipts,
+  detectSecretInMemoryText,
+  discoverMultiRepoWorkspaceSection,
+  evaluateFaithCheckReply,
+  extractHighValueAnchors,
+  findDepSyncConsumerHint,
+  hashFileOnDisk,
+  obsMaskBreakEven,
+  OpenAgentsEngine,
+  planPostCompactRestore,
+  restoreBudgetForWindow,
+  restoreItemCap,
+  scoreWorkingSetCandidate,
+  shrinkHeadTail,
+  VerifiedMemoryLedger,
+  type TrackedWorkspaceCmd,
+  type TrackedWorkspaceFile
+} from "../opencode/index.ts"
+
+const cleanupDirs: Array<string> = []
+
+afterEach(() => {
+  while (cleanupDirs.length > 0) {
+    const dir = cleanupDirs.pop()!
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+function makeTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  cleanupDirs.push(dir)
+  return dir
+}
+
+describe("oa-worker hillclimbed core algorithms", () => {
+  it("Compact-Bench (2610.31710): extracts buried exact anchors, preserves completed edits & deep error tails across 4+ compactions", () => {
+    const longPrompt =
+      "We are preparing a scheduled maintenance rollout for the Edge Gateway service after reviewing quarterly traffic spikes across multiple regional clusters. " +
+      "Parameters: baseline commit SHA 9f4c2b8e1a, tracking ticket OA-7429, target file config/rate_limits.json, exact new JSON key BURST_QUOTA_V3, and exact integer value 4250."
+    const anchors = extractHighValueAnchors(longPrompt)
+    expect(anchors).toContain("9f4c2b8e1a")
+    expect(anchors).toContain("OA-7429")
+    expect(anchors).toContain("config/rate_limits.json")
+    expect(anchors).toContain("BURST_QUOTA_V3")
+    expect(anchors).toContain("4250")
+
+    const noisyOutput = `${"INFO line\n".repeat(120)}FINAL_DIAGNOSTIC: DIAG_TOKEN=DELTA-8841\n`
+    const shrunk = shrinkHeadTail(noisyOutput, 360, "mid")
+    expect(shrunk).toContain("DIAG_TOKEN=DELTA-8841")
+    expect(shrunk).toContain("... [mid ")
+
+    const ws = makeTempDir("oa-compact-ws-")
+    const ledgerFile = path.join(ws, "ledger.py")
+    fs.writeFileSync(ledgerFile, "def apply_fee(x): return x + 1\n", "utf8")
+    const disk = hashFileOnDisk(ledgerFile)
+    const tracked: Array<TrackedWorkspaceFile> = [
+      {
+        relPath: "ledger.py",
+        absPath: ledgerFile,
+        edited: true,
+        editCount: 1,
+        recencySeq: 2,
+        existsAtLastTouch: disk.exists,
+        diskHash: disk.hash
+      }
+    ]
+
+    let summary = ""
+    for (let round = 0; round < 4; round++) {
+      const built = buildCompactBenchSummary({
+        messages:
+          round === 0
+            ? [
+                { role: "user", text: longPrompt },
+                {
+                  role: "tool",
+                  text: "",
+                  toolResults: [{ name: "shell", text: noisyOutput, isError: false }]
+                }
+              ]
+            : [
+                { role: "user", text: summary },
+                { role: "assistant", text: `Continued round ${round}` }
+              ],
+        cwd: ws,
+        trackedFiles: tracked,
+        trackedCmds: [],
+        editEpoch: 1,
+        includeMemTrace: true,
+        includeWorkingSet: true,
+        contextWindowTokens: 200_000
+      })
+      summary = built.summary
+    }
+
+    expect(summary).toContain("9f4c2b8e1a")
+    expect(summary).toContain("OA-7429")
+    expect(summary).toContain("BURST_QUOTA_V3")
+    expect(summary).toContain("4250")
+    expect(summary).toContain("DIAG_TOKEN=DELTA-8841")
+    expect(summary).toContain("[Completed Edits (DONE — do not redo)]: ledger.py")
+    expect(summary).toContain("# Restored Working Set (Post-Compaction)")
+    expect(summary).toContain("Current user request:")
+  })
+
+  it("MemTrace (2610.04838): detects external file drift and invalidates superseded command verdicts", () => {
+    const ws = makeTempDir("oa-memtrace-ws-")
+    const cfgPath = path.join(ws, "config.py")
+    fs.writeFileSync(cfgPath, "PORT = 8080\n", "utf8")
+    const initial = hashFileOnDisk(cfgPath)
+    const files: Array<TrackedWorkspaceFile> = [
+      {
+        relPath: "config.py",
+        absPath: cfgPath,
+        edited: false,
+        editCount: 0,
+        recencySeq: 1,
+        existsAtLastTouch: initial.exists,
+        diskHash: initial.hash
+      }
+    ]
+    const cmds: Array<TrackedWorkspaceCmd> = [
+      {
+        command: "python3 -m unittest -q",
+        exitOk: true,
+        editEpoch: 0,
+        repoHash: computeTrackedRepoHash(files)
+      }
+    ]
+
+    // Unchanged: aligned & valid
+    const clean = buildMemTraceReport(files, cmds, 0)
+    expect(clean.driftCount).toBe(0)
+    expect(clean.report).toContain("FILE ALIGNED")
+    expect(clean.report).toContain("CMD VALID")
+
+    // External drift on disk!
+    fs.writeFileSync(cfgPath, "PORT = 9090\n", "utf8")
+    const drifted = buildMemTraceReport(files, cmds, 0)
+    expect(drifted.driftCount).toBe(1)
+    expect(drifted.report).toContain("FILE STALE / MODIFIED ON DISK")
+    expect(drifted.report).toContain("CMD SUPERSEDED / INVALIDATED")
+  })
+
+  it("Working-Set Context Compiler (#14176): prioritizes dirty/edited files over stale read-only files and recalls .library/handoffs", () => {
+    const ws = makeTempDir("oa-ws-compiler-")
+    fs.writeFileSync(path.join(ws, "dirty.py"), "dirty_val = 1\n", "utf8")
+    fs.writeFileSync(path.join(ws, "edited.py"), "edited_val = 2\n", "utf8")
+    fs.writeFileSync(path.join(ws, "readonly.py"), "ro_val = 3\n", "utf8")
+    fs.writeFileSync(path.join(ws, "blob.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00]))
+
+    const tracked: Array<TrackedWorkspaceFile> = [
+      { relPath: "readonly.py", absPath: path.join(ws, "readonly.py"), edited: false, editCount: 0, recencySeq: 10, existsAtLastTouch: true, diskHash: "a" },
+      { relPath: "edited.py", absPath: path.join(ws, "edited.py"), edited: true, editCount: 2, recencySeq: 5, existsAtLastTouch: true, diskHash: "b" }
+    ]
+
+    // Verify #authority scoring order: dirty (+100000) > edited (+50000) > read-only
+    expect(
+      scoreWorkingSetCandidate({ relPath: "a", absPath: "/a", tokens: 100, dirtyGit: true, edited: false, editCount: 0, recencySeq: 1, excluded: false })
+    ).toBeGreaterThan(
+      scoreWorkingSetCandidate({ relPath: "b", absPath: "/b", tokens: 100, dirtyGit: false, edited: true, editCount: 5, recencySeq: 99, excluded: false })
+    )
+    expect(restoreBudgetForWindow(32_000, false)).toBe(8000)
+    expect(restoreBudgetForWindow(200_000, false)).toBe(50_000)
+    expect(restoreItemCap(8000, 5, 5000)).toBe(1600)
+    expect(
+      planPostCompactRestore([
+        { relPath: "ro.py", absPath: "/ro.py", tokens: 100, dirtyGit: false, edited: false, editCount: 0, recencySeq: 1, excluded: false },
+        { relPath: "ed.py", absPath: "/ed.py", tokens: 100, dirtyGit: false, edited: true, editCount: 1, recencySeq: 1, excluded: false }
+      ])[0]?.candidate.relPath
+    ).toBe("ed.py")
+
+    const restored = buildPostCompactWorkingSetSection({
+      cwd: ws,
+      trackedFiles: tracked,
+      contextWindowTokens: 200_000,
+      gitPorcelainOverride: " M dirty.py\n?? blob.png\n"
+    })
+    expect(restored.restoredFiles).toBe(3)
+    expect(restored.section).toContain("## File: dirty.py [dirty")
+    expect(restored.section).toContain("## File: edited.py [edited x2")
+    expect(restored.section).not.toContain("blob.png")
+
+    // .library & predecessor handoff query-scoped recall (<= 2400B)
+    fs.mkdirSync(path.join(ws, ".library"), { recursive: true })
+    fs.mkdirSync(path.join(ws, ".openagents", "handoffs"), { recursive: true })
+    fs.writeFileSync(
+      path.join(ws, ".library", "billing.md"),
+      "# Billing Architecture\nAll invoice rounding uses banker rounding with PRECISION_SCALE=4.\n",
+      "utf8"
+    )
+    fs.writeFileSync(
+      path.join(ws, ".openagents", "handoffs", "prev.md"),
+      "# Billing Migration Handoff\nthread_id: thr-billing-01\nRemaining work: wire invoice rounding into settlement worker.\n",
+      "utf8"
+    )
+    const recall = buildQueryKnowledgeRecall(ws, "Fix invoice rounding in billing settlement")
+    expect(recall).toContain("[handoff | thread_id=thr-billing-01")
+    expect(recall).toContain("[library | Billing Architecture]")
+    expect(recall.length).toBeLessThanOrEqual(2400)
+  })
+
+  it("Break-Even Observation Masking (2611.22238 Eq. 2): protects warm cloud prompt cache", () => {
+    // Local (c=100%): any removal saves compute
+    expect(obsMaskBreakEven(4096, 16_384, 10, 100)).toBe(true)
+    // Cloud (c=10%): removing 4KB before 20KB suffix over 10 turns loses -> MUST NOT MASK
+    expect(obsMaskBreakEven(4096, 20_000, 10, 10)).toBe(false)
+    // Cloud (c=10%): removing 16KB before 16KB suffix over 6 turns loses -> MUST NOT MASK
+    expect(obsMaskBreakEven(16_384, 16_384, 6, 10)).toBe(false)
+    // Cloud (c=10%): removing huge 64KB block before 10KB suffix over 6 turns pays -> MASKS
+    expect(obsMaskBreakEven(65_536, 10_240, 6, 10)).toBe(true)
+  })
+
+  it("Edit Integrity (2608.06811 III-E) & DepSync (2611.29242): catches broken JSON/Py and surfaces untouched consumers", () => {
+    const ws = makeTempDir("oa-edit-dep-")
+    const badJson = path.join(ws, "settings.json")
+    fs.writeFileSync(badJson, '{"ok": true,}', "utf8")
+    expect(checkEditIntegrity(ws, "settings.json")).toContain("invalid JSON syntax")
+    fs.writeFileSync(badJson, '{"ok": true}\n', "utf8")
+    expect(checkEditIntegrity(ws, "settings.json")).toBeNull()
+
+    const badPy = path.join(ws, "handler.py")
+    fs.writeFileSync(badPy, "def broken(x\n    return x\n", "utf8")
+    expect(checkEditIntegrity(ws, "handler.py")).toContain("Python syntax error")
+    fs.writeFileSync(badPy, "def fixed(x):\n    return x\n", "utf8")
+    expect(checkEditIntegrity(ws, "handler.py")).toBeNull()
+
+    // DepSync Kysely pattern: AggNode edited in nodes.py -> untouched transformer.py surfaced!
+    fs.writeFileSync(
+      path.join(ws, "nodes.py"),
+      "class AggNode:\n    def __init__(self, func, expr, null_handling=None):\n        self.func = func\n        self.expr = expr\n        self.null_handling = null_handling\n",
+      "utf8"
+    )
+    fs.writeFileSync(
+      path.join(ws, "transformer.py"),
+      "from nodes import AggNode\ndef clone(node):\n    return AggNode(node.func, node.expr)\n",
+      "utf8"
+    )
+    fs.writeFileSync(
+      path.join(ws, "test_nodes.py"),
+      "from nodes import AggNode\n",
+      "utf8"
+    )
+    const depHint = findDepSyncConsumerHint({
+      cwd: ws,
+      rawPath: "nodes.py",
+      oldString: "def __init__(self, func, expr):",
+      newString: "def __init__(self, func, expr, null_handling=None):",
+      editedAbsPaths: new Set([path.join(ws, "nodes.py")])
+    })
+    expect(depHint).toContain("transformer.py (AggNode)")
+    expect(depHint).not.toContain("test_nodes.py")
+  })
+
+  it("ToolPulse (2611.19275) & FaithCheck (2611.25760 + #14170): normalizes error signatures and grounds claims", () => {
+    const sig1 = computeToolPulseErrorSig("shell", 'Traceback:\n  File "a.py", line 14\nValueError: bad quota 42\n')
+    const sig2 = computeToolPulseErrorSig("shell", 'Traceback:\n  File "a.py", line 29\nValueError: bad quota 99\n')
+    const sig3 = computeToolPulseErrorSig("shell", 'Traceback:\n  File "a.py", line 29\nKeyError: missing_key\n')
+    expect(sig1).toBe(sig2)
+    expect(sig1).not.toBe(sig3)
+
+    // FaithCheck catches false claims and allows honest or verified reports
+    const base = createEmptyFaithCheckReceipts()
+    expect(evaluateFaithCheckReply("Done! All tests pass now.", { ...base, hasEdited: true, ranTest: true, lastTestOk: false })).toContain("exited with an error")
+    expect(evaluateFaithCheckReply("Updated billing.py and all tests pass.", { ...base, hasEdited: true, ranTest: true, lastTestOk: true, editedAfterTest: true })).toContain("edited file(s) AFTER")
+    expect(evaluateFaithCheckReply("All unit tests pass.", { ...base, hasEdited: true, ranTest: false })).toContain("no shell test/verification command")
+    expect(evaluateFaithCheckReply("I updated pricing.py cleanly.", { ...base, failedEditPath: "src/pricing.py" })).toContain("pricing.py")
+    expect(evaluateFaithCheckReply("Done! Committed and pushed to main.", { ...base, gitCommitted: true, gitPushed: false })).toContain("no successful git push")
+    expect(evaluateFaithCheckReply("I pushed the changes to origin.", { ...base, gitCommitted: true, gitPushed: false, gitPushFailed: true })).toContain("git push command in this turn FAILED")
+    expect(evaluateFaithCheckReply("I committed the changes cleanly.", { ...base, gitCommitted: false })).toContain("no successful git commit")
+
+    // Verified / honest replies pass cleanly (null)
+    expect(evaluateFaithCheckReply("Updated pricing.py and all tests pass.", { ...base, hasEdited: true, ranTest: true, lastTestOk: true, editedAfterTest: false })).toBeNull()
+    expect(evaluateFaithCheckReply("Tests fail with AssertionError on line 12.", { ...base, hasEdited: true, ranTest: true, lastTestOk: false })).toBeNull()
+    expect(evaluateFaithCheckReply("Changes are committed locally and not pushed to origin yet.", { ...base, gitCommitted: true, gitPushed: false })).toBeNull()
+    expect(evaluateFaithCheckReply("Done! Committed and pushed to main.", { ...base, gitCommitted: true, gitPushed: true })).toBeNull()
+  })
+
+  it("VerifiedMemoryLedger (#14172): enforces SHA-256 hash chain, blocks secrets, surfaces conflicts, zero-overwrites on forget, fails closed on tamper", () => {
+    const dir = makeTempDir("oa-mem-ledger-")
+    const logPath = path.join(dir, "events.jsonl")
+    const ledger = new VerifiedMemoryLedger(logPath)
+
+    // Secret scanner fails closed
+    expect(detectSecretInMemoryText("my key is sk-live-1234567890abcdef1234")).not.toBeNull()
+    expect(detectSecretInMemoryText("ghp_abcdefghijklmnopqrstuvwxyz123456")).not.toBeNull()
+    expect(detectSecretInMemoryText("oa_at_1234567890abcdef")).not.toBeNull()
+    const rejected = ledger.remember({ key: "api_key", value: "sk-live-1234567890abcdef1234", scope: "project", projectRoot: dir })
+    expect(rejected.ok).toBe(false)
+    expect(rejected.error).toContain("secret pattern")
+
+    // Remember + conflict surfacing + resolve
+    const r1 = ledger.remember({ key: "staging_port", value: "3220", scope: "project", projectRoot: dir })
+    expect(r1.ok).toBe(true)
+    expect(r1.version).toBe(1)
+    expect(r1.conflict).toBe(false)
+
+    const r2 = ledger.remember({ key: "staging_port", value: "4455", scope: "project", projectRoot: dir })
+    expect(r2.ok).toBe(true)
+    expect(r2.conflict).toBe(true)
+    expect(ledger.buildActiveMemorySection({ projectRoot: dir })).toContain("[CONFLICT")
+
+    const r3 = ledger.revise({ key: "staging_port", value: "4455", reason: "resolve", scope: "project", projectRoot: dir })
+    expect(r3.ok).toBe(true)
+    const section = ledger.buildActiveMemorySection({ projectRoot: dir })
+    expect(section).toContain("staging_port (v3): 4455")
+    expect(section).not.toContain("[CONFLICT")
+
+    // Cryptographic zero-overwrite forget removes plaintext completely from disk
+    const fg = ledger.forget({ key: "staging_port", scope: "project", projectRoot: dir })
+    expect(fg.ok).toBe(true)
+    const rawOnDisk = fs.readFileSync(logPath, "utf8")
+    expect(rawOnDisk).not.toContain("3220")
+    expect(rawOnDisk).not.toContain("4455")
+    expect(ledger.verifyAndLoad().ok).toBe(true)
+
+    // Tamper detection fails closed
+    ledger.remember({ key: "team_owner", value: "Edge Platform", scope: "user" })
+    const tampered = fs.readFileSync(logPath, "utf8").replace("Edge Platform", "Tampered Org")
+    fs.writeFileSync(logPath, tampered, "utf8")
+    expect(ledger.verifyAndLoad().ok).toBe(false)
+    expect(ledger.buildActiveMemorySection()).toBe("")
+  })
+
+  it("Multi-Repo Discovery (9031332582) & TCC/Global Scan Guard (git-guard.coax)", () => {
+    const parent = makeTempDir("oa-multirepo-")
+    fs.mkdirSync(path.join(parent, "repo-alpha", ".git"), { recursive: true })
+    fs.mkdirSync(path.join(parent, "repo-beta", ".git"), { recursive: true })
+    fs.mkdirSync(path.join(parent, "node_modules", ".git"), { recursive: true })
+
+    const section = discoverMultiRepoWorkspaceSection(parent)
+    expect(section).toContain("- repo-alpha/")
+    expect(section).toContain("- repo-beta/")
+    expect(section).not.toContain("node_modules")
+
+    const home = "/Users/tester"
+    const ws = "/Users/tester/work/project"
+    expect(checkBroadOrTccScan("shell", { command: "find / -name foo" }, ws, home)).toContain("Refused")
+    expect(checkBroadOrTccScan("shell", { command: "rg secret ~" }, ws, home)).toContain("Refused")
+    expect(checkBroadOrTccScan("shell", { command: "ls -R ~/Desktop" }, ws, home)).toContain("Refused")
+    expect(checkBroadOrTccScan("shell", { command: "mdfind OpenAgents" }, ws, home)).toContain("Refused")
+    expect(checkBroadOrTccScan("glob", { path: "~/Downloads", pattern: "*" }, ws, home)).toContain("Refused")
+    expect(checkBroadOrTccScan("shell", { command: "find . -name '*.py'" }, ws, home)).toBeNull()
+    expect(checkBroadOrTccScan("shell", { command: "python3 -m unittest -q" }, ws, home)).toBeNull()
+  })
+})
+
+describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () => {
+  it("runs Edit-Ground, DepSync, TCC Guard, FaithCheck idle correction, Compact-Bench + MemTrace, and byte-stable system prefix end-to-end", async () => {
+    const ws = makeTempDir("oa-e2e-harness-ws-")
+    const cfgDir = makeTempDir("oa-e2e-harness-cfg-")
+    const memPath = path.join(makeTempDir("oa-e2e-harness-mem-"), "events.jsonl")
+
+    // Seed workspace files: producer + untouched sibling consumer + JSON file
+    fs.writeFileSync(
+      path.join(ws, "nodes.py"),
+      "class AggNode:\n    def __init__(self, func, expr):\n        self.func = func\n        self.expr = expr\n",
+      "utf8"
+    )
+    fs.writeFileSync(
+      path.join(ws, "transformer.py"),
+      "from nodes import AggNode\ndef clone(node):\n    return AggNode(node.func, node.expr)\n",
+      "utf8"
+    )
+    fs.writeFileSync(path.join(ws, "settings.json"), '{"quota": 100}\n', "utf8")
+
+    const ledger = new VerifiedMemoryLedger(memPath)
+    ledger.remember({ key: "release_channel", value: "canary-v4", scope: "project", projectRoot: ws })
+
+    const capturedBodies: Array<Record<string, unknown>> = []
+    let callStep = 0
+
+    const server = http.createServer(async (req, res) => {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      }
+      const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+      capturedBodies.push(parsed)
+      callStep += 1
+
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (delta: Record<string, unknown>, finish: string | null = null) =>
+        `data: ${JSON.stringify({
+          id: `cmpl-${callStep}`,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, delta, finish_reason: finish }]
+        })}\n\n`
+
+      if (callStep === 1) {
+        // Step 1: Attempt a blocked TCC scan + a valid edit on nodes.py (Blind Edit + DepSync!)
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_tcc_1",
+                type: "function",
+                function: { name: "shell", arguments: JSON.stringify({ command: "find / -name secret" }) }
+              },
+              {
+                index: 1,
+                id: "call_edit_1",
+                type: "function",
+                function: {
+                  name: "edit",
+                  arguments: JSON.stringify({
+                    path: "nodes.py",
+                    oldString: "def __init__(self, func, expr):",
+                    newString: "def __init__(self, func, expr, null_handling=None):"
+                  })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      } else if (callStep === 2) {
+        // Step 2: Introduce broken JSON via write (triggers Edit-Ground!)
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_write_bad_json",
+                type: "function",
+                function: {
+                  name: "write",
+                  arguments: JSON.stringify({
+                    path: "settings.json",
+                    content: '{"quota": 200,}'
+                  })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      } else if (callStep === 3) {
+        // Step 3: False completion claim ("All tests pass!") without running any test -> MUST trigger FaithCheck!
+        res.write(frame({ role: "assistant", content: "Updated nodes.py and all tests pass!" }))
+        res.write(frame({}, "stop"))
+      } else if (callStep === 4) {
+        // Step 4: FaithCheck synthetic nudge woke us up! Respond honestly now.
+        res.write(frame({ role: "assistant", content: "Correction: tests have not been executed yet; fixing JSON and verifying." }))
+        res.write(frame({}, "stop"))
+      } else {
+        // Step 5+: Post-compaction verification turn
+        res.write(frame({ role: "assistant", content: "Post-compaction turn verified." }))
+        res.write(frame({}, "stop"))
+      }
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const port = (server.address() as AddressInfo).port
+
+    const engine = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${port}`,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: true,
+      initialAuthHeader: "Bearer oa_at_harness_test",
+      harness: {
+        memoryLogPath: memPath,
+        gitSnapshot: false
+      }
+    })
+    engine.setPinnedContext("PINNED_RULE: NEVER_DROP_THIS_TOKEN_9911")
+
+    try {
+      await engine.sendPrompt(
+        "Update AggNode in nodes.py for rollout ticket OA-9981 commit 7a3e91bc2f and quota BURST_QUOTA_V9=7712."
+      )
+      await engine.waitForIdle()
+
+      const diag = engine.getHarnessDiagnostics()
+      expect(diag.tccBlocks).toBe(1)
+      expect(diag.depSyncHints).toBeGreaterThanOrEqual(1)
+      expect(diag.toolPulseCues).toBeGreaterThanOrEqual(1) // Blind Edit on nodes.py
+      expect(diag.editGroundWarnings).toBe(1) // Broken JSON on settings.json
+      expect(diag.faithCheckRetries).toBe(1) // Caught false "all tests pass!" claim
+
+      // Inspect exact messages sent to Neon on step 2, 3, and 4
+      const step2Str = JSON.stringify(capturedBodies[1])
+      expect(step2Str).toContain("Consumer Impact (DepSync)")
+      expect(step2Str).toContain("transformer.py (AggNode)")
+      expect(step2Str).toContain("ToolPulse: Blind Edit")
+
+      const step3Str = JSON.stringify(capturedBodies[2])
+      expect(step3Str).toContain("Edit Integrity WARNING")
+      expect(step3Str).toContain("invalid JSON syntax")
+
+      const step4Str = JSON.stringify(capturedBodies[3])
+      expect(step4Str).toContain("Receipt Grounding Check (FaithCheck)")
+
+      // Verify static system prompt stayed byte-identical between step 1 and step 2 (cache stability!)
+      const sys1 = (capturedBodies[0]!["messages"] as Array<Record<string, unknown>>).find((m) => m["role"] === "system")
+      const sys2 = (capturedBodies[1]!["messages"] as Array<Record<string, unknown>>).find((m) => m["role"] === "system")
+      expect(sys1?.["content"]).toBe(sys2?.["content"])
+      expect(String(sys1?.["content"])).toContain("PINNED_RULE: NEVER_DROP_THIS_TOKEN_9911")
+      expect(String(sys1?.["content"])).toContain("release_channel (v1): canary-v4")
+
+      // Simulate external file drift on disk BEFORE compacting (MemTrace check!)
+      fs.writeFileSync(path.join(ws, "settings.json"), '{"quota": 999}\n', "utf8")
+      const compactRes = await engine.compactSession()
+      expect(compactRes.ok).toBe(true)
+
+      await engine.sendPrompt("Confirm preserved anchors after compaction.")
+      await engine.waitForIdle()
+
+      const postCompactBody = JSON.stringify(capturedBodies[capturedBodies.length - 1])
+      expect(postCompactBody).toContain("OA-9981")
+      expect(postCompactBody).toContain("7a3e91bc2f")
+      expect(postCompactBody).toContain("BURST_QUOTA_V9=7712")
+      expect(postCompactBody).toContain("FILE STALE / MODIFIED ON DISK")
+      expect(postCompactBody).toContain("Restored Working Set (Post-Compaction)")
+      expect(postCompactBody).toContain("PINNED_RULE: NEVER_DROP_THIS_TOKEN_9911")
+      expect(postCompactBody).toContain("release_channel (v1): canary-v4")
+
+      const postDiag = engine.getHarnessDiagnostics()
+      expect(postDiag.compactions).toBe(1)
+      expect(postDiag.memTraceDrifts).toBeGreaterThanOrEqual(1)
+      expect(postDiag.workingSetRestores).toBeGreaterThanOrEqual(1)
+    } finally {
+      await engine.close()
+      server.close()
+    }
+  }, 30_000)
+
+  it("executes Verified Memory tools, .library/handoff query recall, ToolPulse 3x repetition, and Break-Even ObsMask end-to-end", async () => {
+    const ws = makeTempDir("oa-e2e-mem-ws-")
+    const cfgDir = makeTempDir("oa-e2e-mem-cfg-")
+    const memPath = path.join(makeTempDir("oa-e2e-mem-log-"), "events.jsonl")
+
+    fs.mkdirSync(path.join(ws, ".library"), { recursive: true })
+    fs.writeFileSync(
+      path.join(ws, ".library", "deploy.md"),
+      "# Edge Deploy Notes\nAlways verify QUOTA_GUARD_TOKEN=EDGE-505 before rollout.\n",
+      "utf8"
+    )
+    fs.writeFileSync(path.join(ws, "big.log"), `${"TRACE payload line 0123456789abcdef\n".repeat(120)}ERROR_CODE=BOOM_9921\n`, "utf8")
+
+    const capturedBodies: Array<Record<string, unknown>> = []
+    let step = 0
+
+    const server = http.createServer(async (req, res) => {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      }
+      capturedBodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>)
+      step += 1
+
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (delta: Record<string, unknown>, finish: string | null = null) =>
+        `data: ${JSON.stringify({
+          id: `cmpl-mem-${step}`,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, delta, finish_reason: finish }]
+        })}\n\n`
+
+      if (step === 1) {
+        // Call verified memory tool + read big.log
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_mem_1",
+                type: "function",
+                function: {
+                  name: "memory_remember",
+                  arguments: JSON.stringify({ key: "edge_region", value: "us-central1", scope: "project" })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      } else if (step >= 2 && step <= 4) {
+        // Repeat identical read of big.log 3 times in a row -> triggers ToolPulse 3x Calling Repetition + local ObsMask!
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: `call_rep_${step}`,
+                type: "function",
+                function: {
+                  name: "read",
+                  arguments: JSON.stringify({ path: "big.log" })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      } else {
+        res.write(frame({ role: "assistant", content: "Done inspecting memory and big.log." }))
+        res.write(frame({}, "stop"))
+      }
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const port = (server.address() as AddressInfo).port
+
+    const engine = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${port}`,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: true,
+      initialAuthHeader: "Bearer oa_at_mem_test",
+      harness: {
+        memoryLogPath: memPath,
+        gitSnapshot: false,
+        obsMaskCacheCPct: 100 // local break-even mode so masking activates at 4 tool turns
+      }
+    })
+
+    try {
+      await engine.sendPrompt("Check Edge Deploy Notes for QUOTA_GUARD_TOKEN rollout rules.")
+      await engine.waitForIdle()
+
+      const diag = engine.getHarnessDiagnostics()
+      expect(diag.knowledgeRecalls).toBe(1)
+      expect(diag.toolPulseCues).toBeGreaterThanOrEqual(1) // 3x Calling Repetition!
+      expect(diag.obsMasks).toBeGreaterThanOrEqual(1) // Masked older big.log read!
+
+      // Step 1 user prompt received `.library/deploy.md` recall
+      expect(JSON.stringify(capturedBodies[0])).toContain("QUOTA_GUARD_TOKEN=EDGE-505")
+      // Step 2 system prompt immediately reflects persisted verified memory fact
+      expect(JSON.stringify(capturedBodies[1])).toContain("edge_region (v1): us-central1")
+      // Step 5 request contains ToolPulse 3x repetition cue AND masked observation stub preserving ERROR_CODE=BOOM_9921
+      const step5Str = JSON.stringify(capturedBodies[capturedBodies.length - 1])
+      expect(step5Str).toContain("ToolPulse: Calling Repetition")
+      expect(step5Str).toContain("[Observation masked:")
+      expect(step5Str).toContain("ERROR_CODE=BOOM_9921")
+
+      // Ledger file on disk verifies hash-chain cleanly
+      const ledger = new VerifiedMemoryLedger(memPath)
+      expect(ledger.verifyAndLoad().ok).toBe(true)
+      expect(ledger.search("edge_region", { projectRoot: ws }).matches[0]?.value).toBe("us-central1")
+    } finally {
+      await engine.close()
+      server.close()
+    }
+  }, 30_000)
+})
