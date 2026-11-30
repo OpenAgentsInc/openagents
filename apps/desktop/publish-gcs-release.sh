@@ -158,7 +158,7 @@ python3 - "$STAGE/release-manifest.json" "$VERSION" "$TAG" "$COMMIT" "$SHORT_COM
 import json, sys
 out, version, tag, commit, short_commit, published_at, arch, base, dmg_sha, dmg_size, zip_sha, zip_size, notarized = sys.argv[1:]
 manifest = {
-    "schema": "oa.desktop.gcs.release.v1",
+    "manifestFormat": "desktop-gcs-release-v1",
     "version": version,
     "tag": tag,
     "commit": commit,
