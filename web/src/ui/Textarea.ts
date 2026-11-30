@@ -1,5 +1,6 @@
 import type { Renderer } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
+import { AttachAutoResizeTextarea, autosizeValueSignature } from "./autoResizeTextarea.ts"
 import type { InputVariant } from "./types.ts"
 
 export interface TextareaOptions<Msg> {
@@ -29,9 +30,10 @@ export interface TextareaOptions<Msg> {
 
 export const Textarea = <Msg>(h: Html.H<Msg>, options: TextareaOptions<Msg>) => {
   const minRows = options.rows ?? 3
+  const maxRows = options.maxRows ?? 8
   const computedRows = options.autoResize
     ? Math.min(
-      options.maxRows ?? 8,
+      maxRows,
       Math.max(minRows, options.value.split("\n").length)
     )
     : minRows
@@ -45,11 +47,22 @@ export const Textarea = <Msg>(h: Html.H<Msg>, options: TextareaOptions<Msg>) => 
       placeholder: options.placeholder,
       autofocus: options.autoFocus ? "" : undefined,
       "aria-invalid": options.invalid ? "true" : undefined,
+      ...(options.autoResize
+        ? {
+            "data-autosize-sig": autosizeValueSignature(options.value),
+            "data-autosize-min-rows": String(minRows),
+            "data-autosize-max-rows": String(maxRows)
+          }
+        : undefined),
       ...options.attrs
     })
     .prop("disabled", Boolean(options.disabled))
     .prop("readOnly", Boolean(options.readOnly))
     .value(options.value)
+
+  if (options.autoResize) {
+    textareaEl = textareaEl.onMount(AttachAutoResizeTextarea())
+  }
 
   if (options.ref !== undefined) {
     textareaEl = textareaEl.ref(options.ref)

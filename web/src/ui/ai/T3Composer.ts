@@ -1,6 +1,7 @@
 import { Command, Mount, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
+import { AttachAutoResizeTextarea, autosizeValueSignature } from "../autoResizeTextarea.ts"
 import {
   formatTerminalContextChipBlock,
   formatTerminalContextChipLabel,
@@ -3486,9 +3487,13 @@ export const T3Composer = Html.component({
                         placeholder,
                         "aria-label": props.ariaLabel ?? "Prompt input",
                         "data-testid": props.textareaTestId ?? "t3-composer-textarea",
+                        "data-autosize-sig": autosizeValueSignature(model.prompt),
+                        "data-autosize-min-rows": "2",
+                        "data-autosize-max-rows": "8",
                         autofocus: props.autoFocus ? "" : undefined
                       })
                       .value(model.prompt)
+                      .onMount(AttachAutoResizeTextarea())
                       .on("input", ({ value }) => T3ComposerMessage.UpdatedPrompt({ value }))
                       .on(
                         "keydown",

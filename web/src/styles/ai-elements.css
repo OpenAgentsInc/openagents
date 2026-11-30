@@ -584,6 +584,7 @@
 }
 
 [data-slot="input-group-control"] {
+  display: block;
   width: 100%;
   min-width: 0;
   border: 0;
@@ -595,6 +596,8 @@
   color: var(--color-text);
   outline: none;
   resize: none;
+  overflow-x: hidden;
+  max-height: 14rem;
 }
 
 [data-theme="dark"] [data-slot="input-group-control"] {

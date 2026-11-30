@@ -1,6 +1,7 @@
 import { UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
+import { AttachAutoResizeTextarea, autosizeValueSignature } from "../autoResizeTextarea.ts"
 import { Icon } from "../Icon.ts"
 
 export const SideChatMessage = Schema.Struct({
@@ -214,14 +215,18 @@ export const SideChatPane = Html.component({
         h.div.class("border-t border-subtle p-2.5 shrink-0 bg-surface").children(
           h.div.class("flex items-end gap-1.5 rounded-lg border border-default bg-surface-secondary px-2.5 py-1.5 focus-within:border-strong").children(
             h.textarea
-              .class("flex-1 resize-none bg-transparent text-xs text-primary placeholder:text-tertiary focus:outline-none min-h-[28px] max-h-28 leading-relaxed")
+              .class("flex-1 resize-none bg-transparent text-xs text-primary placeholder:text-tertiary focus:outline-none min-h-[28px] max-h-28 leading-relaxed overflow-x-hidden")
               .attrs({
                 rows: "1",
                 placeholder: "Ask a side question (/side or /btw)…",
                 "aria-label": "Side chat message",
-                "data-testid": "side-chat-input"
+                "data-testid": "side-chat-input",
+                "data-autosize-sig": autosizeValueSignature(model.draft),
+                "data-autosize-min-rows": "1",
+                "data-autosize-max-rows": "6"
               })
               .prop("value", model.draft)
+              .onMount(AttachAutoResizeTextarea())
               .on("input", ({ value }) => SideChatPaneMessage.UpdatedDraft({ value }))
               .on("keydown", ({ key, shift, composing }) => {
                 if (key === "Enter" && !shift && !composing) {

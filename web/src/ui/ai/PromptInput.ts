@@ -1,4 +1,5 @@
 import type { Html } from "@effect/ui/html"
+import { AttachAutoResizeTextarea, autosizeValueSignature } from "../autoResizeTextarea.ts"
 import { Icon, type IconName } from "../Icon.ts"
 import type { UiSlot } from "../types.ts"
 
@@ -64,11 +65,15 @@ export const InputGroupTextarea = <Msg>(
       "data-slot": "input-group-control",
       rows: String(computedRows),
       placeholder: options.placeholder,
+      "data-autosize-sig": autosizeValueSignature(options.value),
+      "data-autosize-min-rows": String(minRows),
+      "data-autosize-max-rows": String(maxRows),
       autofocus: options.autoFocus ? "" : undefined,
       ...options.attrs
     })
     .prop("disabled", Boolean(options.disabled))
     .value(options.value)
+    .onMount(AttachAutoResizeTextarea())
     .on("input", ({ value }) => options.onInput(value))
 
   if (options.onKeyDown !== undefined) {

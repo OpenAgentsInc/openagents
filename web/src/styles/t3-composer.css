@@ -435,6 +435,8 @@
   display: block;
   width: 100%;
   resize: none;
+  overflow-x: hidden;
+  overflow-y: auto;
   border: 0;
   background: transparent;
   padding: 0.9375rem 1.125rem 0.5rem;
@@ -1068,6 +1070,7 @@
     font-size: 16px;
     line-height: 1.45;
     padding: 0.75rem 0.875rem 0.375rem;
+    max-height: min(14rem, 38dvh);
   }
 
   .t3-composer-popover-search {
