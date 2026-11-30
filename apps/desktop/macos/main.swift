@@ -1365,10 +1365,11 @@ private final class BareUpdater {
         git -C "$OA_UPDATE_REPO" worktree add --detach "$wt" origin/main >/dev/null
         if [ -d "$OA_UPDATE_REPO/web/node_modules" ] && cmp -s "$OA_UPDATE_REPO/web/pnpm-lock.yaml" "$wt/web/pnpm-lock.yaml"; then
           ln -s "$OA_UPDATE_REPO/web/node_modules" "$wt/web/node_modules"
+          export npm_config_verify_deps_before_run=false
         else
           pnpm --dir "$wt/web" install --frozen-lockfile
         fi
-        if [ -x "$OA_UPDATE_REPO/coax/bin/coax" ] && git -C "$OA_UPDATE_REPO" diff --quiet "$OA_UPDATE_CUR_COMMIT" origin/main -- coax 2>/dev/null; then
+        if [ -x "$OA_UPDATE_REPO/coax/bin/coax" ] && git -C "$OA_UPDATE_REPO" diff --quiet "$OA_UPDATE_CUR_COMMIT" origin/main -- coax/src coax/lib/compiler 2>/dev/null; then
           export COAX="$OA_UPDATE_REPO/coax/bin/coax"
         fi
         OA_DESKTOP_BUILD="$OA_UPDATE_APP_PARENT" OA_BUILD_CHANNEL=dev "$wt/apps/desktop/macos/build.sh"

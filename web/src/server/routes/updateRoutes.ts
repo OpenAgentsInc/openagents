@@ -479,10 +479,13 @@ export const makeUpdateRoutes = (options?: UpdateRoutesOptions) =>
 
               if (channel === "dev") {
                 const repo = app === "web" ? DEFAULT_WEB_REPO : DEFAULT_OPENAGENTS_REPO
-                const [head, devRel] = await Promise.all([
+                let [head, devRel] = await Promise.all([
                   fetchGithubMainHead(repo, env, fetchImpl),
                   app === "web" ? Promise.resolve(null) : fetchDevReleaseManifest(env, fetchImpl)
                 ])
+                if (app === "web" && head.commit.length === 0) {
+                  head = await fetchGithubMainHead(DEFAULT_OPENAGENTS_REPO, env, fetchImpl)
+                }
                 const devAsset = devRel?.assets[assetKey] ?? null
                 const artifact: AppUpdateArtifact | null = devAsset
                   ? {

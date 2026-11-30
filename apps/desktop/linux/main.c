@@ -2470,10 +2470,11 @@ static gpointer update_apply_thread(gpointer data) {
         "git -C \"$OA_UPDATE_REPO\" worktree add --detach \"$wt\" origin/main >/dev/null\n"
         "if [ -d \"$OA_UPDATE_REPO/web/node_modules\" ] && cmp -s \"$OA_UPDATE_REPO/web/pnpm-lock.yaml\" \"$wt/web/pnpm-lock.yaml\"; then\n"
         "  ln -s \"$OA_UPDATE_REPO/web/node_modules\" \"$wt/web/node_modules\"\n"
+        "  export npm_config_verify_deps_before_run=false\n"
         "else\n"
         "  pnpm --dir \"$wt/web\" install --frozen-lockfile\n"
         "fi\n"
-        "if [ -x \"$OA_UPDATE_REPO/coax/bin/coax\" ] && git -C \"$OA_UPDATE_REPO\" diff --quiet \"$OA_UPDATE_CUR_COMMIT\" origin/main -- coax 2>/dev/null; then\n"
+        "if [ -x \"$OA_UPDATE_REPO/coax/bin/coax\" ] && git -C \"$OA_UPDATE_REPO\" diff --quiet \"$OA_UPDATE_CUR_COMMIT\" origin/main -- coax/src coax/lib/compiler 2>/dev/null; then\n"
         "  export COAX=\"$OA_UPDATE_REPO/coax/bin/coax\"\n"
         "fi\n"
         "OA_DESKTOP_BUILD=\"$OA_UPDATE_TARGET_DIR\" OA_BUILD_CHANNEL=dev OA_BUILD_REPO_PATH=\"$OA_UPDATE_REPO\" \"$wt/apps/desktop/linux/build.sh\" --install\n";

@@ -239,6 +239,42 @@ describe("Unified auto-updater decision core & GET /api/updates/manifest (#14189
     }
   })
 
+  it("falls back to public OpenAgentsInc/openagents main when web repo is private (404)", async () => {
+    const fetchMock: typeof fetch = async (input) => {
+      const url = String(input)
+      if (url.includes("/repos/OpenAgentsInc/openagents.com/commits/main")) {
+        return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 })
+      }
+      if (url.includes("/repos/OpenAgentsInc/openagents/commits/main")) {
+        return new Response(
+          JSON.stringify({
+            sha: "fedcba9876543210fedcba9876543210fedcba98",
+            commit: {
+              message: "feat(web): live fallback commit",
+              committer: { date: "2026-11-30T07:20:00Z" }
+            }
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      throw new Error(`Unexpected upstream URL: ${url}`)
+    }
+    const { handler, dispose } = makeHandler({ fetchImpl: fetchMock })
+    try {
+      const res = await handler(
+        new Request("https://openagents.com/api/updates/manifest?app=web&channel=dev&platform=web")
+      )
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as AppUpdateManifest
+      expect(body.app).toBe("web")
+      expect(body.latest.commit).toBe("fedcba9876543210fedcba9876543210fedcba98")
+      expect(body.latest.source).toBe("github_main")
+      expect(body.strategy).toBe("reload")
+    } finally {
+      await dispose()
+    }
+  })
+
   it("WebUpdateWatcher captures baseline and emits reload update on dev push or prod bump", async () => {
     const received: Array<AppUpdateState> = []
     let commit = "1111111111111111111111111111111111111111"
