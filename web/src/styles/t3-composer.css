@@ -5,15 +5,15 @@
 
 :root,
 [data-theme="light"] {
-  --t3-chat-content-max-width: 48rem;
+  --t3-chat-content-max-width: 44rem;
   --t3-control-radius: 0.5rem;
   --t3-glass-blur: 12px;
-  --t3-glass-opacity: 80%;
-  --t3-glass-saturation: 1.14;
-  --t3-shadow-composer: 0 1px 2px rgb(0 0 0 / 5%);
+  --t3-glass-opacity: 96%;
+  --t3-glass-saturation: 1.05;
+  --t3-shadow-composer: 0 2px 8px rgb(0 0 0 / 5%);
   --t3-composer-glass-surface: #ffffff;
-  --t3-composer-outline: rgb(0 0 0 / 10%);
-  --t3-composer-outline-focus: rgb(0 0 0 / 22%);
+  --t3-composer-outline: rgb(0 0 0 / 12%);
+  --t3-composer-outline-focus: rgb(0 0 0 / 26%);
   --t3-composer-highlight: transparent;
   --t3-composer-accent: rgb(0 0 0 / 5%);
   --t3-composer-accent-strong: rgb(0 0 0 / 9%);
@@ -28,21 +28,21 @@
 
 [data-theme="dark"],
 .dark {
-  --t3-glass-blur: 16px;
-  --t3-glass-opacity: 92%;
-  --t3-glass-saturation: 1.08;
+  --t3-glass-blur: 14px;
+  --t3-glass-opacity: 98%;
+  --t3-glass-saturation: 1.04;
   --t3-shadow-composer:
-    0 20px 48px -16px rgb(0 0 0 / 72%),
-    0 2px 8px -2px rgb(0 0 0 / 45%);
-  --t3-composer-glass-surface: #131315;
-  --t3-composer-outline: rgb(255 255 255 / 9%);
-  --t3-composer-outline-focus: rgb(255 255 255 / 19%);
-  --t3-composer-highlight: rgb(255 255 255 / 5%);
+    0 10px 30px -12px rgb(0 0 0 / 70%),
+    0 1px 4px -1px rgb(0 0 0 / 45%);
+  --t3-composer-glass-surface: #111113;
+  --t3-composer-outline: rgb(255 255 255 / 11%);
+  --t3-composer-outline-focus: rgb(255 255 255 / 26%);
+  --t3-composer-highlight: rgb(255 255 255 / 4%);
   --t3-composer-accent: rgb(255 255 255 / 6%);
   --t3-composer-accent-strong: rgb(255 255 255 / 11%);
   --t3-composer-input-bg: rgb(255 255 255 / 5%);
   --t3-composer-input-checked: rgb(255 255 255 / 12%);
-  --t3-composer-popover-bg: #151518;
+  --t3-composer-popover-bg: #141416;
   --t3-composer-popover-border: rgb(255 255 255 / 11%);
   --t3-composer-popover-shadow:
     0 20px 44px -8px rgb(0 0 0 / 78%),
@@ -59,55 +59,14 @@
   max-width: var(--t3-chat-content-max-width);
 }
 
-.t3-composer-shell::before {
-  content: "";
-  pointer-events: none;
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  border-radius: 1rem;
-  background-color: color-mix(
-    in srgb,
-    var(--t3-composer-glass-surface) var(--t3-glass-opacity),
-    transparent
-  );
-  -webkit-backdrop-filter: blur(var(--t3-glass-blur)) saturate(var(--t3-glass-saturation));
-  backdrop-filter: blur(var(--t3-glass-blur)) saturate(var(--t3-glass-saturation));
-}
-
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .t3-composer-shell::before {
-    background-color: var(--t3-composer-glass-surface);
-  }
-}
-
-.t3-composer-shell[data-context-row="true"]::before {
-  display: none;
-}
-
-/* ComposerSurface.Host */
+/* ComposerSurface.Host — crisp OpenCode-style monochrome card */
 .t3-composer-host {
   position: relative;
   z-index: 10;
   width: 100%;
-  border-radius: 1rem;
+  border-radius: 0.75rem;
+  background-color: var(--t3-composer-glass-surface);
   box-shadow: var(--t3-shadow-composer);
-}
-
-.t3-composer-shell[data-context-row="true"] .t3-composer-host::before {
-  content: "";
-  pointer-events: none;
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: 1rem;
-  background-color: color-mix(
-    in srgb,
-    var(--t3-composer-glass-surface) var(--t3-glass-opacity),
-    transparent
-  );
-  -webkit-backdrop-filter: blur(var(--t3-glass-blur)) saturate(var(--t3-glass-saturation));
-  backdrop-filter: blur(var(--t3-glass-blur)) saturate(var(--t3-glass-saturation));
 }
 
 .t3-composer-host::after {
@@ -119,11 +78,14 @@
   border-radius: inherit;
   border: 1px solid var(--t3-composer-outline);
   box-shadow: inset 0 1px 0 var(--t3-composer-highlight);
-  transition: border-color 140ms ease;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
 .t3-composer-host:focus-within::after {
   border-color: var(--t3-composer-outline-focus);
+  box-shadow:
+    inset 0 1px 0 var(--t3-composer-highlight),
+    0 0 0 1px rgb(255 255 255 / 6%);
 }
 
 .t3-composer-host[data-dragging="true"]::after {
@@ -374,12 +336,12 @@
 .t3-composer-main {
   position: relative;
   z-index: 10;
-  border-radius: 1rem;
-  padding: 1px;
+  border-radius: 0.75rem;
+  padding: 0;
 }
 
 .t3-composer-surface {
-  border-radius: 1rem;
+  border-radius: 0.75rem;
   transition: background-color 200ms ease;
 }
 
@@ -439,13 +401,13 @@
   overflow-y: auto;
   border: 0;
   background: transparent;
-  padding: 0.9375rem 1.125rem 0.5rem;
+  padding: 0.875rem 1rem 0.375rem;
   font-family: var(--font-sans);
-  font-size: 0.9375rem;
+  font-size: 0.90625rem;
   line-height: 1.5;
   color: var(--color-text-primary);
   outline: none;
-  min-height: 2.75rem;
+  min-height: 2.375rem;
   max-height: 14rem;
 }
 
@@ -460,7 +422,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.375rem 0.6875rem 0.625rem;
+  padding: 0.25rem 0.625rem 0.5625rem;
 }
 
 .t3-composer-footer-left {
@@ -899,7 +861,7 @@
   color: var(--color-text-primary);
 }
 
-/* Quiet monochrome sub-bar below the composer card */
+/* Quiet monochrome sub-bar outside and directly below the composer card */
 .t3-composer-subbar {
   position: relative;
   display: flex;
@@ -908,10 +870,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.25rem 0.5rem;
-  padding: 0.375rem 0.375rem 0.125rem;
-  font-size: 0.75rem;
+  padding: 0.5rem 0.25rem 0;
+  font-size: 0.71875rem;
   line-height: 1rem;
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
 }
 
 .t3-composer-subbar-left,

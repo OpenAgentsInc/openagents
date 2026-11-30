@@ -18,6 +18,7 @@ import {
   normalizeCustomDictionary,
   parseCustomDictionaryInput
 } from "../../shared/voice.ts"
+import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "../../shared/workspace-flags.ts"
 import {
   Alert,
   Badge,
@@ -1462,9 +1463,16 @@ export const SettingsPage = Html.component({
           ? "No USD credits currently remaining on this account."
           : "Live credit balance will appear here once synced for your account."
 
-    const filteredNavItems = filterSettingsNavItems(model.navSearchQuery)
+    const extendedUi = ENABLE_WEB_EXTENDED_WORKSPACE_UI
+    const filteredNavItems = filterSettingsNavItems(model.navSearchQuery).filter(
+      (item) => extendedUi || item.section === "general" || item.section === "usage"
+    )
+    const activeSection =
+      extendedUi || props.section === "general" || props.section === "usage"
+        ? props.section
+        : ("general" as const)
     const activeNav =
-      SETTINGS_NAV_ITEMS.find((item) => item.section === props.section) ?? SETTINGS_NAV_ITEMS[0]!
+      SETTINGS_NAV_ITEMS.find((item) => item.section === activeSection) ?? SETTINGS_NAV_ITEMS[0]!
 
     const renderGeneralSection = () =>
       h.div
@@ -1546,110 +1554,118 @@ export const SettingsPage = Html.component({
             ])
           ),
 
-          Item(h, { variant: "outline" }).children(
-            ItemContent(h, [
-              ItemTitle(h, "Activity log display mode"),
-              ItemDescription(
-                h,
-                "Choose how tool calls and work logs appear in threads. Zen mode collapses side panels for focused reading."
-              )
-            ]),
-            ItemActions(h, [
-              SegmentedControl(h, {
-                key: "settings-activity-log-mode",
-                value: props.activityLogMode ?? "show_all",
-                size: "sm",
-                ariaLabel: "Activity log display mode",
-                testId: "settings-activity-log-mode",
-                options: [
-                  { value: "show_all", label: "Show all" },
-                  { value: "hide_successful", label: "Errors only" },
-                  { value: "hide_all", label: "Hide all" },
-                  { value: "zen", label: "Zen" }
-                ],
-                onChange: (mode) => SettingsPageMessage.SelectedActivityLogMode({ mode })
-              })
-            ])
-          ),
+          extendedUi
+            ? Item(h, { variant: "outline" }).children(
+              ItemContent(h, [
+                ItemTitle(h, "Activity log display mode"),
+                ItemDescription(
+                  h,
+                  "Choose how tool calls and work logs appear in threads. Zen mode collapses side panels for focused reading."
+                )
+              ]),
+              ItemActions(h, [
+                SegmentedControl(h, {
+                  key: "settings-activity-log-mode",
+                  value: props.activityLogMode ?? "show_all",
+                  size: "sm",
+                  ariaLabel: "Activity log display mode",
+                  testId: "settings-activity-log-mode",
+                  options: [
+                    { value: "show_all", label: "Show all" },
+                    { value: "hide_successful", label: "Errors only" },
+                    { value: "hide_all", label: "Hide all" },
+                    { value: "zen", label: "Zen" }
+                  ],
+                  onChange: (mode) => SettingsPageMessage.SelectedActivityLogMode({ mode })
+                })
+              ])
+            )
+            : null,
 
-          Item(h, { variant: "outline" }).children(
-            ItemContent(h, [
-              ItemTitle(h, "Timeline minimap"),
-              ItemDescription(
-                h,
-                "Show the vertical scroll minimap rail along conversation transcripts."
-              )
-            ]),
-            ItemActions(h, [
-              Switch(h, {
-                checked: props.minimapEnabled !== false,
-                ariaLabel: "Toggle timeline minimap",
-                testId: "settings-minimap-toggle",
-                onCheckedChange: (enabled) => SettingsPageMessage.ToggledMinimap({ enabled })
-              })
-            ])
-          ),
+          extendedUi
+            ? Item(h, { variant: "outline" }).children(
+              ItemContent(h, [
+                ItemTitle(h, "Timeline minimap"),
+                ItemDescription(
+                  h,
+                  "Show the vertical scroll minimap rail along conversation transcripts."
+                )
+              ]),
+              ItemActions(h, [
+                Switch(h, {
+                  checked: props.minimapEnabled !== false,
+                  ariaLabel: "Toggle timeline minimap",
+                  testId: "settings-minimap-toggle",
+                  onCheckedChange: (enabled) => SettingsPageMessage.ToggledMinimap({ enabled })
+                })
+              ])
+            )
+            : null,
 
-          Item(h, { variant: "outline" }).children(
-            ItemContent(h, [
-              ItemTitle(h, "Auto-settle inactive threads"),
-              ItemDescription(
-                h,
-                "Automatically settle inactive threads without opt-out after the chosen number of days (and when linked PRs merge)."
-              )
-            ]),
-            ItemActions(h, [
-              SegmentedControl(h, {
-                key: "settings-auto-settle-days",
-                value: String(
-                  props.autoSettleInactiveDays ?? AUTO_SETTLE_DEFAULT_INACTIVE_DAYS
-                ),
-                size: "sm",
-                ariaLabel: "Auto-settle inactive days",
-                testId: "settings-auto-settle-days",
-                options: [
-                  { value: "3", label: "3d" },
-                  { value: "7", label: "7d" },
-                  { value: "14", label: "14d" },
-                  { value: "30", label: "30d" }
-                ],
-                onChange: (days) => SettingsPageMessage.SelectedAutoSettleDays({ days })
-              }),
-              Button(h, {
-                color: "secondary",
-                variant: "outline",
-                size: "xs",
-                attrs: { "data-testid": "settings-run-autosettle-btn" },
-                onClick: SettingsPageMessage.ClickedRunAutoSettle(),
-                children: "Run now"
-              })
-            ])
-          ),
+          extendedUi
+            ? Item(h, { variant: "outline" }).children(
+              ItemContent(h, [
+                ItemTitle(h, "Auto-settle inactive threads"),
+                ItemDescription(
+                  h,
+                  "Automatically settle inactive threads without opt-out after the chosen number of days (and when linked PRs merge)."
+                )
+              ]),
+              ItemActions(h, [
+                SegmentedControl(h, {
+                  key: "settings-auto-settle-days",
+                  value: String(
+                    props.autoSettleInactiveDays ?? AUTO_SETTLE_DEFAULT_INACTIVE_DAYS
+                  ),
+                  size: "sm",
+                  ariaLabel: "Auto-settle inactive days",
+                  testId: "settings-auto-settle-days",
+                  options: [
+                    { value: "3", label: "3d" },
+                    { value: "7", label: "7d" },
+                    { value: "14", label: "14d" },
+                    { value: "30", label: "30d" }
+                  ],
+                  onChange: (days) => SettingsPageMessage.SelectedAutoSettleDays({ days })
+                }),
+                Button(h, {
+                  color: "secondary",
+                  variant: "outline",
+                  size: "xs",
+                  attrs: { "data-testid": "settings-run-autosettle-btn" },
+                  onClick: SettingsPageMessage.ClickedRunAutoSettle(),
+                  children: "Run now"
+                })
+              ])
+            )
+            : null,
 
-          Item(h, { variant: "outline" }).children(
-            ItemContent(h, [
-              ItemTitle(h, "Screen reader announcements"),
-              ItemDescription(
-                h,
-                "Control aria-live verbosity for turn status, messages, and tool activity."
-              )
-            ]),
-            ItemActions(h, [
-              SegmentedControl(h, {
-                key: "settings-announcer-level",
-                value: props.announcerLevel ?? "status",
-                size: "sm",
-                ariaLabel: "Screen reader announcement level",
-                testId: "settings-announcer-level",
-                options: [
-                  { value: "status", label: "Status" },
-                  { value: "messages", label: "Messages" },
-                  { value: "everything", label: "Everything" }
-                ],
-                onChange: (level) => SettingsPageMessage.SelectedAnnouncerLevel({ level })
-              })
-            ])
-          ),
+          extendedUi
+            ? Item(h, { variant: "outline" }).children(
+              ItemContent(h, [
+                ItemTitle(h, "Screen reader announcements"),
+                ItemDescription(
+                  h,
+                  "Control aria-live verbosity for turn status, messages, and tool activity."
+                )
+              ]),
+              ItemActions(h, [
+                SegmentedControl(h, {
+                  key: "settings-announcer-level",
+                  value: props.announcerLevel ?? "status",
+                  size: "sm",
+                  ariaLabel: "Screen reader announcement level",
+                  testId: "settings-announcer-level",
+                  options: [
+                    { value: "status", label: "Status" },
+                    { value: "messages", label: "Messages" },
+                    { value: "everything", label: "Everything" }
+                  ],
+                  onChange: (level) => SettingsPageMessage.SelectedAnnouncerLevel({ level })
+                })
+              ])
+            )
+            : null,
 
           props.workosEnabled
             ? Item(h, { variant: "outline" }).children(
@@ -1707,7 +1723,7 @@ export const SettingsPage = Html.component({
 
           h.div.class("flex flex-col gap-2 pt-2").children(
             h.span.class("oa-text-12 font-medium text-secondary").children("Workspace"),
-            h.div.class("grid grid-cols-1 gap-2 sm:grid-cols-2").children(
+            h.div.class(extendedUi ? "grid grid-cols-1 gap-2 sm:grid-cols-2" : "grid grid-cols-1 gap-2").children(
               Item(h, { variant: "muted" }).children(
                 ItemMedia(h, { icon: "git-branch", size: 15 }),
                 ItemContent(h, [
@@ -1728,32 +1744,36 @@ export const SettingsPage = Html.component({
                   })
                 ])
               ),
-              Item(h, { variant: "muted" }).children(
-                ItemMedia(h, { icon: "users", size: 15 }),
-                ItemContent(h, [
-                  ItemTitle(h, "Teams"),
-                  ItemDescription(h, "Manage shared teams & invitations.")
-                ]),
-                ItemActions(h, [
-                  Button(h, {
-                    color: "secondary",
-                    variant: "outline",
-                    size: "xs",
-                    attrs: { "data-testid": "account-open-teams-btn" },
-                    onClick: SettingsPageMessage.ClickedOpenTeams(),
-                    children: "Open"
-                  })
-                ])
-              )
+              extendedUi
+                ? Item(h, { variant: "muted" }).children(
+                  ItemMedia(h, { icon: "users", size: 15 }),
+                  ItemContent(h, [
+                    ItemTitle(h, "Teams"),
+                    ItemDescription(h, "Manage shared teams & invitations.")
+                  ]),
+                  ItemActions(h, [
+                    Button(h, {
+                      color: "secondary",
+                      variant: "outline",
+                      size: "xs",
+                      attrs: { "data-testid": "account-open-teams-btn" },
+                      onClick: SettingsPageMessage.ClickedOpenTeams(),
+                      children: "Open"
+                    })
+                  ])
+                )
+                : null
             )
           ),
 
-          SovereignIdentitySection(h, {
-            key: "settings-sovereign-identity",
-            props: {
-              signedIn: props.signedIn
-            }
-          })
+          extendedUi
+            ? SovereignIdentitySection(h, {
+              key: "settings-sovereign-identity",
+              props: {
+                signedIn: props.signedIn
+              }
+            })
+            : null
         )
 
     const renderVoiceSection = () => {
@@ -2625,28 +2645,30 @@ export const SettingsPage = Html.component({
                     "hidden px-2.5 text-[11px] font-medium uppercase tracking-wider text-tertiary md:block"
                   )
                   .children("Settings"),
-                Input(h, {
-                  value: model.navSearchQuery,
-                  size: "xs",
-                  variant: "soft",
-                  placeholder: "Search settings…",
-                  ariaLabel: "Search settings",
-                  testId: "settings-nav-search",
-                  clearable: true,
-                  startAdornment: Icon(h, { name: "search", size: 12 }),
-                  onInput: (value) => SettingsPageMessage.UpdatedNavSearch({ value }),
-                  onClear: SettingsPageMessage.ClearedNavSearch(),
-                  onKeyDown: ({ key, composing }) => {
-                    if (composing) return undefined
-                    if (key === "Escape" && model.navSearchQuery.length > 0) {
-                      return SettingsPageMessage.ClearedNavSearch()
-                    }
-                    if (key === "Enter" && model.navSearchQuery.trim().length > 0) {
-                      return SettingsPageMessage.SubmittedNavSearch()
-                    }
-                    return undefined
-                  }
-                }),
+                extendedUi
+                  ? Input(h, {
+                      value: model.navSearchQuery,
+                      size: "xs",
+                      variant: "soft",
+                      placeholder: "Search settings…",
+                      ariaLabel: "Search settings",
+                      testId: "settings-nav-search",
+                      clearable: true,
+                      startAdornment: Icon(h, { name: "search", size: 12 }),
+                      onInput: (value) => SettingsPageMessage.UpdatedNavSearch({ value }),
+                      onClear: SettingsPageMessage.ClearedNavSearch(),
+                      onKeyDown: ({ key, composing }) => {
+                        if (composing) return undefined
+                        if (key === "Escape" && model.navSearchQuery.length > 0) {
+                          return SettingsPageMessage.ClearedNavSearch()
+                        }
+                        if (key === "Enter" && model.navSearchQuery.trim().length > 0) {
+                          return SettingsPageMessage.SubmittedNavSearch()
+                        }
+                        return undefined
+                      }
+                    })
+                  : null,
                 h.div
                   .class(
                     "flex flex-row gap-1 overflow-x-auto md:flex-col md:overflow-visible"

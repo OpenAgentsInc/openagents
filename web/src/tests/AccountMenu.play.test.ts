@@ -106,9 +106,17 @@ describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => 
           yield* play.expect(Locator.testId("account-menu-item-settings")).toExist()
           yield* play.expect(Locator.testId("account-menu-item-credits")).toExist()
           yield* play.expect(Locator.testId("account-menu-item-environments")).toExist()
-          yield* play.expect(Locator.testId("account-menu-item-teams")).toExist()
+          yield* play.expect(Locator.testId("account-menu-item-teams")).toBeAbsent()
           yield* play.expect(Locator.testId("account-menu-item-toggle-theme")).toBeAbsent()
           yield* play.expect(Locator.testId("account-menu-item-sign-out")).toExist()
+
+          // Pruned Web shell hides Pull Requests, Issues, Teams, lifecycle triage buckets, and noisy voice controls
+          yield* play.expect(Locator.testId("rail-pull-requests-btn")).toBeAbsent()
+          yield* play.expect(Locator.testId("rail-issues-btn")).toBeAbsent()
+          yield* play.expect(Locator.testId("rail-teams-btn")).toBeAbsent()
+          yield* play.expect(Locator.testId("sidebar-lifecycle-filter")).toBeAbsent()
+          yield* play.expect(Locator.testId("composer-mic-btn")).toBeAbsent()
+          yield* play.expect(Locator.testId("composer-live-voice-btn")).toBeAbsent()
 
           // 2. Picking Credits navigates to the /settings/usage page (not a modal) with real USD balance
           yield* play.click(Locator.testId("account-menu-item-credits"))
@@ -120,19 +128,14 @@ describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => 
           yield* play.expect(Locator.testId("account-credits-panel")).toExist()
           yield* play.expect(Locator.testId("account-credits-amount")).toHaveText("$12.50")
 
-          // 3. Navigate across the Settings page series: General (/settings) -> Voice (/settings/voice)
+          // 3. Navigate across pruned Settings sections: Usage -> General (Voice/Keybindings parked)
           yield* play.click(Locator.testId("settings-nav-general"))
           yield* TestClock.adjust("40 millis")
           yield* play.expect(Locator.testId("account-settings-panel")).toExist()
           yield* play.expect(Locator.testId("account-theme-control")).toExist()
           yield* play.expect(Locator.testId("account-mode-control")).toExist()
-
-          yield* play.click(Locator.testId("settings-nav-voice"))
-          yield* TestClock.adjust("40 millis")
-          yield* play.expect(Locator.testId("account-voice-panel")).toExist()
-          yield* play.expect(Locator.testId("voice-autospeak-switch")).toExist()
-          yield* play.expect(Locator.testId("voice-rate-control")).toExist()
-          yield* play.expect(Locator.testId("voice-vad-control")).toExist()
+          yield* play.expect(Locator.testId("settings-nav-voice")).toBeAbsent()
+          yield* play.expect(Locator.testId("settings-nav-keybindings")).toBeAbsent()
 
           yield* play.expect(Locator.testId("settings-nav-automation")).toBeAbsent()
           yield* play.expect(Locator.testId("header-full-auto-pill")).toBeAbsent()
@@ -167,11 +170,12 @@ describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => 
           expect(html.toLowerCase()).not.toContain("bitcoin")
         }).pipe(Effect.provide(testLayer))
 
-        // 6. Direct SSR of all 4 /settings/* pages renders without modal overlays
+        // 6. Direct SSR of /settings/* pages renders without modal overlays;
+        // parked sub-routes gracefully fall back to the General panel.
         for (const [path, expectedPanel] of [
           ["/settings", "account-settings-panel"],
-          ["/settings/accounts", "account-connected-accounts-panel"],
-          ["/settings/voice", "account-voice-panel"],
+          ["/settings/accounts", "account-settings-panel"],
+          ["/settings/voice", "account-settings-panel"],
           ["/settings/usage", "account-credits-panel"]
         ] as const) {
           const ssrRes = yield* ssr(App, Router.props(AppRoute)).pipe(

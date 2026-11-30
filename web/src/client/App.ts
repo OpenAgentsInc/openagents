@@ -178,6 +178,7 @@ import {
   SettingsSection
 } from "./pages/SettingsPage.ts"
 import { TeamsPage } from "./pages/TeamsPage.ts"
+import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "../shared/workspace-flags.ts"
 import { UiShowcase } from "./pages/UiShowcase.ts"
 import { UiSidebarShowcase } from "./pages/UiSidebarShowcase.ts"
 import { UiT3Page } from "./pages/UiT3Page.ts"
@@ -5218,13 +5219,20 @@ export const App = Html.component({
       )
     }
 
-    const onProjectsScreen = model.route._tag === "Projects"
-    const onProjectWorkspaceScreen = model.route._tag === "ProjectWorkspace"
-    const onPullRequestsScreen = model.route._tag === "PullRequests"
-    const onIssuesScreen = model.route._tag === "Issues"
-    const onTeamsScreen = model.route._tag === "Teams"
+    const extendedUi = ENABLE_WEB_EXTENDED_WORKSPACE_UI
+    const onProjectsScreen = extendedUi && model.route._tag === "Projects"
+    const onProjectWorkspaceScreen = extendedUi && model.route._tag === "ProjectWorkspace"
+    const onPullRequestsScreen = extendedUi && model.route._tag === "PullRequests"
+    const onIssuesScreen = extendedUi && model.route._tag === "Issues"
+    const onTeamsScreen = extendedUi && model.route._tag === "Teams"
     const onEnvironmentsScreen = model.route._tag === "Environments"
-    const settingsSection = settingsSectionFromRoute(model.route)
+    const rawSettingsSection = settingsSectionFromRoute(model.route)
+    const settingsSection =
+      rawSettingsSection === null
+        ? null
+        : extendedUi || rawSettingsSection === "general" || rawSettingsSection === "usage"
+          ? rawSettingsSection
+          : ("general" as const)
     const onSettingsScreen = settingsSection !== null
     const onChatScreen =
       !onProjectsScreen &&
@@ -5303,7 +5311,7 @@ export const App = Html.component({
               testId: "rail-new-chat-btn",
               onClick: AppMessage.ExecutedPaletteAction({ action: "new-chat" })
             }),
-            ...(platform.cloud.projectsV2
+            ...(extendedUi && platform.cloud.projectsV2
               ? [
                 ServiceRailButton(h, {
                   icon: "git-pull-request",
@@ -5323,7 +5331,7 @@ export const App = Html.component({
                 })
               ]
               : []),
-            ...(platform.cloud.teams
+            ...(extendedUi && platform.cloud.teams
               ? [
                 ServiceRailButton(h, {
                   icon: "users",
@@ -5347,14 +5355,18 @@ export const App = Html.component({
                 })
               ]
               : []),
-            ServiceRailButton(h, {
-              icon: "search",
-              label: "Open command palette",
-              title: "Command Palette (⌘K)",
-              active: model.paletteOpen,
-              testId: "header-palette-btn",
-              onClick: AppMessage.OpenedPalette()
-            })
+            ...(extendedUi
+              ? [
+                ServiceRailButton(h, {
+                  icon: "search",
+                  label: "Open command palette",
+                  title: "Command Palette (⌘K)",
+                  active: model.paletteOpen,
+                  testId: "header-palette-btn",
+                  onClick: AppMessage.OpenedPalette()
+                })
+              ]
+              : [])
           ],
           bottom: [
             ServiceRailButton(h, {
@@ -5404,7 +5416,8 @@ export const App = Html.component({
                 activeExternalSessionId: model.activeExternalSession?.id ?? null,
                 isDesktop,
                 canPickLocalFolder: platform.local.localFilesystem,
-                showProjects: platform.cloud.projectsV2,
+                showProjects: extendedUi && platform.cloud.projectsV2,
+                extendedWorkspaceUi: extendedUi,
                 ...(desktopHost
                   ? {
                     localFolderLabel: desktopHost.folderLabel,
@@ -5694,6 +5707,7 @@ export const App = Html.component({
                       children: Icon(h, { name: "square-pen", size: model.isMobile ? 16 : 14 })
                     })
                     : null,
+                  extendedUi &&
                   onChatScreen &&
                   !model.isMobile &&
                   !isEmptyChat &&
@@ -5716,6 +5730,7 @@ export const App = Html.component({
                       children: Icon(h, { name: "sliders", size: 14 })
                     })
                     : null,
+                  extendedUi &&
                   onChatScreen &&
                   !model.isMobile &&
                   (model.isUltrawide || model.splitThreadId !== null) &&
@@ -5741,7 +5756,7 @@ export const App = Html.component({
                       children: Icon(h, { name: "columns", size: 14 })
                     })
                     : null,
-                  onChatScreen && !model.isMobile
+                  extendedUi && onChatScreen && !model.isMobile
                     ? Button(h, {
                       color: "secondary",
                       variant: model.btwOpen ? "soft" : "ghost",
@@ -5757,7 +5772,7 @@ export const App = Html.component({
                       children: Icon(h, { name: "message-square", size: 14 })
                     })
                     : null,
-                  onChatScreen && !model.isMobile
+                  extendedUi && onChatScreen && !model.isMobile
                     ? Button(h, {
                       color: "secondary",
                       variant: model.inspectorOpen ? "soft" : "ghost",

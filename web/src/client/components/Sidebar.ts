@@ -21,6 +21,11 @@ import {
   type SnoozePresetId
 } from "../../shared/thread-hygiene.ts"
 import { UsageSummary } from "../../shared/usage.ts"
+import {
+  ENABLE_WEB_EXTENDED_WORKSPACE_UI,
+  OLDER_CHATS_PAGE_SIZE,
+  partitionRecentChats
+} from "../../shared/workspace-flags.ts"
 import { BriefingsPanel } from "./BriefingsPanel.ts"
 import { UsageStrip } from "./UsageStrip.ts"
 import {
@@ -126,6 +131,7 @@ export const SidebarProps = Schema.Struct({
   isDesktop: Schema.optional(Schema.Boolean),
   canPickLocalFolder: Schema.optional(Schema.Boolean),
   showProjects: Schema.optional(Schema.Boolean),
+  extendedWorkspaceUi: Schema.optional(Schema.Boolean),
   localFolderLabel: Schema.optional(Schema.String),
   localBranch: Schema.optional(Schema.String),
   usageSummary: Schema.optional(Schema.NullOr(UsageSummary)),
@@ -173,6 +179,7 @@ export const SidebarModel = Schema.Struct({
   pinnedCollapsed: Schema.Boolean,
   sessionsCollapsed: Schema.Boolean,
   tuiCollapsed: Schema.Boolean,
+  olderRevealed: Schema.Number,
   error: Schema.NullOr(Schema.String)
 })
 export type SidebarModel = typeof SidebarModel.Type
@@ -233,6 +240,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ToggledPinnedGroup: {},
   ToggledSessionsGroup: {},
   ToggledTuiGroup: {},
+  ClickedLoadMoreOlder: {},
   PickedAccountMenuAction: { action: AccountMenuAction },
   ClickedOpenUsage: {},
   ClickedOpenClaimCredits: {},
@@ -449,6 +457,7 @@ export const Sidebar = Html.component({
     pinnedCollapsed: false,
     sessionsCollapsed: false,
     tuiCollapsed: false,
+    olderRevealed: 0,
     error: null
   }),
   update: {
@@ -721,6 +730,8 @@ export const Sidebar = Html.component({
     ToggledPinnedGroup: ($) => $.evolve({ pinnedCollapsed: !$.model.pinnedCollapsed }),
     ToggledSessionsGroup: ($) => $.evolve({ sessionsCollapsed: !$.model.sessionsCollapsed }),
     ToggledTuiGroup: ($) => $.evolve({ tuiCollapsed: !$.model.tuiCollapsed }),
+    ClickedLoadMoreOlder: ($) =>
+      $.evolve({ olderRevealed: $.model.olderRevealed + OLDER_CHATS_PAGE_SIZE }),
     PickedAccountMenuAction: ($, { action }) => {
       switch (action) {
         case "settings":
@@ -745,6 +756,7 @@ export const Sidebar = Html.component({
     RefreshedBriefings: ($) => $.evolve({ localRefresh: $.model.localRefresh + 1 })
   },
   view: (h, model) => {
+    const extendedUi = h.props.extendedWorkspaceUi ?? ENABLE_WEB_EXTENDED_WORKSPACE_UI
     const activeId = h.props.activeSessionId
     const activeRunning = h.props.activeSessionRunning ?? null
     const activeTeamId = h.props.activeTeamId ?? null
@@ -946,28 +958,32 @@ export const Sidebar = Html.component({
               title: conv.pinned ? "Unpin" : "Pin",
               onClick: SidebarMessage.ClickedPin({ id: conv.id, title, pinned: conv.pinned })
             }),
-            SidebarIconButton(h, {
-              icon: settled ? "rotate-ccw" : "check-circle",
-              size: "xs",
-              label: settled ? "Unsettle session" : "Settle session",
-              title: settled ? "Reopen settled thread" : "Settle thread",
-              testId: `sidebar-settle-${conv.id}`,
-              onClick: SidebarMessage.ClickedSettle({
-                id: conv.id,
-                title,
-                settled: !settled,
-                previousSettledAtMs: conv.settledAtMs ?? null
-              })
-            }),
-            SidebarIconButton(h, {
-              icon: "more-horizontal",
-              size: "xs",
-              active: menuOpen,
-              label: "Thread actions",
-              title: "Snooze, unread, archive & lifecycle actions",
-              testId: `sidebar-menu-btn-${conv.id}`,
-              onClick: SidebarMessage.ToggledRowMenu({ id: conv.id })
-            }),
+            ...(extendedUi
+              ? [
+                  SidebarIconButton(h, {
+                    icon: settled ? "rotate-ccw" : "check-circle",
+                    size: "xs",
+                    label: settled ? "Unsettle session" : "Settle session",
+                    title: settled ? "Reopen settled thread" : "Settle thread",
+                    testId: `sidebar-settle-${conv.id}`,
+                    onClick: SidebarMessage.ClickedSettle({
+                      id: conv.id,
+                      title,
+                      settled: !settled,
+                      previousSettledAtMs: conv.settledAtMs ?? null
+                    })
+                  }),
+                  SidebarIconButton(h, {
+                    icon: "more-horizontal",
+                    size: "xs",
+                    active: menuOpen,
+                    label: "Thread actions",
+                    title: "Snooze, unread, archive & lifecycle actions",
+                    testId: `sidebar-menu-btn-${conv.id}`,
+                    onClick: SidebarMessage.ToggledRowMenu({ id: conv.id })
+                  })
+                ]
+              : []),
             SidebarIconButton(h, {
               icon: "archive",
               size: "xs",
@@ -978,7 +994,7 @@ export const Sidebar = Html.component({
             })
           ]
         }),
-        menuOpen
+        extendedUi && menuOpen
           ? h.div
               .class("mx-1.5 my-1 rounded-lg border border-default bg-surface-elevated p-2 flex flex-col gap-1.5 text-xs")
               .attrs({
@@ -1096,25 +1112,30 @@ export const Sidebar = Html.component({
       .children(
         h.div.attrs({ "data-slot": "sidebar-header" }).children(
           h.div.attrs({ "data-slot": "sidebar-title-bar" }).children(
-            h.div.class("min-w-0 flex-1 pr-1").children(
-              Select(h, {
-                key: "sidebar-team-switcher",
-                props: {
-                  value: activeTeamId ?? PERSONAL_VALUE,
-                  items: teamSwitcherItems,
-                  variant: "ghost",
-                  size: "xs",
-                  block: true,
-                  ariaLabel: "Workspace context",
-                  testId: "sidebar-team-switcher"
-                },
-                onEmit: {
-                  Picked: ({ value }) => SidebarMessage.PickedTeamContext({ value })
-                }
-              })
-            ),
+            extendedUi
+              ? h.div.class("min-w-0 flex-1 pr-1").children(
+                  Select(h, {
+                    key: "sidebar-team-switcher",
+                    props: {
+                      value: activeTeamId ?? PERSONAL_VALUE,
+                      items: teamSwitcherItems,
+                      variant: "ghost",
+                      size: "xs",
+                      block: true,
+                      ariaLabel: "Workspace context",
+                      testId: "sidebar-team-switcher"
+                    },
+                    onEmit: {
+                      Picked: ({ value }) => SidebarMessage.PickedTeamContext({ value })
+                    }
+                  })
+                )
+              : h.span
+                  .class("oa-text-13")
+                  .attrs({ "data-slot": "sidebar-title" })
+                  .children("OpenAgents"),
             h.div.class("flex items-center gap-0.5 shrink-0").children(
-              pendingInviteCount > 0
+              extendedUi && pendingInviteCount > 0
                 ? Badge(h, {
                     color: "info",
                     variant: "soft",
@@ -1123,20 +1144,24 @@ export const Sidebar = Html.component({
                     children: String(pendingInviteCount)
                   })
                 : null,
-              SidebarIconButton(h, {
-                icon: "users",
-                label: "Manage Teams & Invitations",
-                title: "Teams & Members",
-                testId: "sidebar-teams-btn",
-                onClick: SidebarMessage.ClickedOpenTeams()
-              }),
-              SidebarIconButton(h, {
-                icon: "search",
-                label: "Open Command Palette",
-                title: "Command Palette (⌘K)",
-                testId: "sidebar-palette-btn",
-                onClick: SidebarMessage.ClickedOpenPalette()
-              }),
+              extendedUi
+                ? SidebarIconButton(h, {
+                    icon: "users",
+                    label: "Manage Teams & Invitations",
+                    title: "Teams & Members",
+                    testId: "sidebar-teams-btn",
+                    onClick: SidebarMessage.ClickedOpenTeams()
+                  })
+                : null,
+              extendedUi
+                ? SidebarIconButton(h, {
+                    icon: "search",
+                    label: "Open Command Palette",
+                    title: "Command Palette (⌘K)",
+                    testId: "sidebar-palette-btn",
+                    onClick: SidebarMessage.ClickedOpenPalette()
+                  })
+                : null,
               SidebarIconButton(h, {
                 icon: "x",
                 label: "Close sidebar",
@@ -1158,7 +1183,7 @@ export const Sidebar = Html.component({
                 testId: "sidebar-new-chat",
                 onClick: SidebarMessage.ClickedNew()
               }),
-              projects.length > 0
+              extendedUi && projects.length > 0
                 ? SidebarPrimaryAction(h, {
                     icon: "layers",
                     label: "All Sessions",
@@ -1186,7 +1211,7 @@ export const Sidebar = Html.component({
                     onClick: SidebarMessage.ClickedPickFolder()
                   })
                 : null,
-              h.props.showProjects !== false
+              extendedUi && h.props.showProjects !== false
                 ? SidebarPrimaryAction(h, {
                     icon: "briefcase",
                     label: "Projects",
@@ -1295,7 +1320,7 @@ export const Sidebar = Html.component({
                         ]
                       })
                     : null,
-                  projects.length > 0 && model.lifecycleFilter === "active"
+                  extendedUi && projects.length > 0 && model.lifecycleFilter === "active"
                     ? SidebarGroup(h, {
                         key: "group-projects",
                         label: "Projects",
@@ -1376,60 +1401,102 @@ export const Sidebar = Html.component({
                               })
                             : null,
                           recent.length > 0 || showSearch || runningConvs.length === 0
-                            ? SidebarGroup(h, {
-                                key: "group-sessions",
-                                label:
-                                  model.lifecycleFilter === "snoozed"
-                                    ? "Snoozed"
-                                    : model.lifecycleFilter === "settled"
-                                      ? "Settled"
-                                      : "Recent",
-                                count: recent.length,
-                                collapsed: model.sessionsCollapsed,
-                                onToggle: SidebarMessage.ToggledSessionsGroup(),
-                                actionsAlwaysVisible: true,
-                                actions: [
-                                  SidebarIconButton(h, {
-                                    icon: "filter",
-                                    size: "xs",
-                                    active: showSearch,
-                                    label: showSearch ? "Hide session filter" : "Filter sessions",
-                                    title: showSearch ? "Hide filter" : "Filter sessions",
-                                    testId: "sidebar-filter-toggle",
-                                    onClick: SidebarMessage.ToggledSearch()
-                                  })
-                                ],
-                                belowHeader: showSearch
-                                  ? h.div.class("px-1 pt-1 pb-1.5").children(
-                                      Input(h, {
-                                        value: model.search,
-                                        placeholder: "Filter sessions…",
-                                        size: "xs",
-                                        variant: "outline",
-                                        clearable: true,
-                                        startAdornment: Icon(h, { name: "filter", size: 13 }),
-                                        ariaLabel: "Filter sessions",
-                                        testId: "sidebar-search",
-                                        onInput: (value) => SidebarMessage.UpdatedSearch({ value }),
-                                        onClear: SidebarMessage.UpdatedSearch({ value: "" })
-                                      })
-                                    )
-                                  : null,
-                                emptyState:
-                                  needle.length > 0 && filtered.length === 0
-                                    ? h.div.class("px-1 py-4").children(
-                                        EmptyMessage(h, {
-                                          icon: "inbox",
-                                          title: "No matching sessions",
-                                          description: "Try another filter or start a new session."
+                            ? (() => {
+                                const recentPart = partitionRecentChats(recent, {
+                                  nowMs,
+                                  olderRevealed: model.olderRevealed,
+                                  activeId,
+                                  bypassCutoff:
+                                    needle.length > 0 || model.lifecycleFilter !== "active"
+                                })
+                                return SidebarGroup(h, {
+                                  key: "group-sessions",
+                                  label:
+                                    model.lifecycleFilter === "snoozed"
+                                      ? "Snoozed"
+                                      : model.lifecycleFilter === "settled"
+                                        ? "Settled"
+                                        : "Recent",
+                                  count: recentPart.visible.length,
+                                  collapsed: model.sessionsCollapsed,
+                                  onToggle: SidebarMessage.ToggledSessionsGroup(),
+                                  actionsAlwaysVisible: true,
+                                  actions: [
+                                    SidebarIconButton(h, {
+                                      icon: "filter",
+                                      size: "xs",
+                                      active: showSearch,
+                                      label: showSearch ? "Hide session filter" : "Filter sessions",
+                                      title: showSearch ? "Hide filter" : "Filter sessions",
+                                      testId: "sidebar-filter-toggle",
+                                      onClick: SidebarMessage.ToggledSearch()
+                                    })
+                                  ],
+                                  belowHeader: showSearch
+                                    ? h.div.class("px-1 pt-1 pb-1.5").children(
+                                        Input(h, {
+                                          value: model.search,
+                                          placeholder: "Filter sessions…",
+                                          size: "xs",
+                                          variant: "outline",
+                                          clearable: true,
+                                          startAdornment: Icon(h, { name: "filter", size: 13 }),
+                                          ariaLabel: "Filter sessions",
+                                          testId: "sidebar-search",
+                                          onInput: (value) => SidebarMessage.UpdatedSearch({ value }),
+                                          onClear: SidebarMessage.UpdatedSearch({ value: "" })
                                         })
                                       )
-                                    : undefined,
-                                children: recent.map((conv) => renderRow(conv))
-                              })
+                                    : null,
+                                  emptyState:
+                                    needle.length > 0 && filtered.length === 0
+                                      ? h.div.class("px-1 py-4").children(
+                                          EmptyMessage(h, {
+                                            icon: "inbox",
+                                            title: "No matching sessions",
+                                            description: "Try another filter or start a new session."
+                                          })
+                                        )
+                                      : undefined,
+                                  children: [
+                                    ...(recentPart.visible.length === 0 &&
+                                    recentPart.remainingOlder > 0
+                                      ? [
+                                          h.div
+                                            .key("recent-empty-12h")
+                                            .class("px-2.5 py-2 text-xs text-tertiary")
+                                            .children("No chats in the last 12 hours")
+                                        ]
+                                      : recentPart.visible.map((conv) => renderRow(conv))),
+                                    ...(recentPart.remainingOlder > 0
+                                      ? [
+                                          h.div
+                                            .key("sidebar-load-more-older")
+                                            .class("px-1 pt-1.5 pb-1")
+                                            .children(
+                                              Button(h, {
+                                                color: "secondary",
+                                                variant: "ghost",
+                                                size: "xs",
+                                                block: true,
+                                                className:
+                                                  "!justify-start text-tertiary hover:text-primary",
+                                                attrs: { "data-testid": "sidebar-load-more-btn" },
+                                                onClick: SidebarMessage.ClickedLoadMoreOlder(),
+                                                children:
+                                                  recentPart.remainingOlder > recentPart.nextLoadCount
+                                                    ? `Load ${recentPart.nextLoadCount} more (${recentPart.remainingOlder} older)`
+                                                    : `Load ${recentPart.remainingOlder} older`
+                                              })
+                                            )
+                                        ]
+                                      : [])
+                                  ]
+                                })
+                              })()
                             : null
                         ),
-                  tuiSessions.length > 0 && model.lifecycleFilter === "active"
+                  extendedUi && tuiSessions.length > 0 && model.lifecycleFilter === "active"
                     ? SidebarGroup(h, {
                         key: "group-tui",
                         label: "TUI & Terminal",
@@ -1454,57 +1521,59 @@ export const Sidebar = Html.component({
           h.div.attrs({ "data-slot": "sidebar-fade-bottom", "aria-hidden": "true" })
         ),
 
-        SidebarLifecycleShelf(h, {
-          testId: "sidebar-lifecycle-filter",
-          ariaLabel: "Thread lifecycle filter",
-          items: [
-            {
-              value: "active",
-              label: "Active",
-              icon: "inbox",
-              count: activeCount,
-              active: model.lifecycleFilter === "active",
-              testId: "sidebar-filter-active",
-              onClick: SidebarMessage.SelectedLifecycleFilter({ filter: "active" })
-            },
-            {
-              value: "snoozed",
-              label: "Snoozed",
-              icon: "clock",
-              count: snoozedCount,
-              active: model.lifecycleFilter === "snoozed",
-              testId: "sidebar-filter-snoozed",
-              onClick: SidebarMessage.SelectedLifecycleFilter({ filter: "snoozed" })
-            },
-            {
-              value: "settled",
-              label: "Settled",
-              icon: "check-circle",
-              count: settledCount,
-              active: model.lifecycleFilter === "settled",
-              testId: "sidebar-filter-settled",
-              onClick: SidebarMessage.SelectedLifecycleFilter({ filter: "settled" })
-            },
-            {
-              value: "archived",
-              label: "Archive",
-              icon: "archive",
-              count: archivedCount,
-              active: model.lifecycleFilter === "archived",
-              testId: "sidebar-filter-archived",
-              onClick: SidebarMessage.SelectedLifecycleFilter({ filter: "archived" })
-            },
-            {
-              value: "briefings",
-              label: "Briefings",
-              icon: "radio",
-              count: briefingsUnreadCount,
-              active: model.lifecycleFilter === "briefings",
-              testId: "sidebar-filter-briefings",
-              onClick: SidebarMessage.SelectedLifecycleFilter({ filter: "briefings" })
-            }
-          ]
-        }),
+        extendedUi
+          ? SidebarLifecycleShelf(h, {
+              testId: "sidebar-lifecycle-filter",
+              ariaLabel: "Thread lifecycle filter",
+              items: [
+                {
+                  value: "active",
+                  label: "Active",
+                  icon: "inbox",
+                  count: activeCount,
+                  active: model.lifecycleFilter === "active",
+                  testId: "sidebar-filter-active",
+                  onClick: SidebarMessage.SelectedLifecycleFilter({ filter: "active" })
+                },
+                {
+                  value: "snoozed",
+                  label: "Snoozed",
+                  icon: "clock",
+                  count: snoozedCount,
+                  active: model.lifecycleFilter === "snoozed",
+                  testId: "sidebar-filter-snoozed",
+                  onClick: SidebarMessage.SelectedLifecycleFilter({ filter: "snoozed" })
+                },
+                {
+                  value: "settled",
+                  label: "Settled",
+                  icon: "check-circle",
+                  count: settledCount,
+                  active: model.lifecycleFilter === "settled",
+                  testId: "sidebar-filter-settled",
+                  onClick: SidebarMessage.SelectedLifecycleFilter({ filter: "settled" })
+                },
+                {
+                  value: "archived",
+                  label: "Archive",
+                  icon: "archive",
+                  count: archivedCount,
+                  active: model.lifecycleFilter === "archived",
+                  testId: "sidebar-filter-archived",
+                  onClick: SidebarMessage.SelectedLifecycleFilter({ filter: "archived" })
+                },
+                {
+                  value: "briefings",
+                  label: "Briefings",
+                  icon: "radio",
+                  count: briefingsUnreadCount,
+                  active: model.lifecycleFilter === "briefings",
+                  testId: "sidebar-filter-briefings",
+                  onClick: SidebarMessage.SelectedLifecycleFilter({ filter: "briefings" })
+                }
+              ]
+            })
+          : null,
 
         h.div.attrs({ "data-slot": "sidebar-footer" }).children(
           UsageStrip(h, {
@@ -1528,6 +1597,7 @@ export const Sidebar = Html.component({
                     initials: getInitials(h.props.userLabel || h.props.userEmail || "Account"),
                     theme: h.props.theme ?? "dark",
                     creditsBadge: h.props.creditsBadge ?? null,
+                    showTeams: extendedUi,
                     ...(h.props.envCount !== undefined ? { envCount: h.props.envCount } : {}),
                     testId: "sidebar-account-menu-trigger"
                   },

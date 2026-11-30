@@ -71,7 +71,7 @@ export interface GitHubConnectionStoreApi {
   readonly remove: (account: string) => Effect.Effect<void, GitHubConnectionError>
 }
 
-const DEFAULT_GITHUB_SCOPES: ReadonlyArray<string> = ["repo", "read:user"]
+const DEFAULT_GITHUB_SCOPES: ReadonlyArray<string> = ["repo", "read:user", "user:email"]
 
 const deriveAesKey = (secret: string): Buffer =>
   createHash("sha256").update(`openagents.github.v1:${secret}`).digest()
@@ -284,10 +284,54 @@ const makeOAuthHelpers = (config: {
                 : login) ||
               fallbackName ||
               "OpenAgents User"
-            const email =
-              (typeof data["email"] === "string" && data["email"].trim().length > 0
+            const publicEmail =
+              typeof data["email"] === "string" && data["email"].trim().length > 0
                 ? data["email"].trim()
-                : fallbackEmail) ||
+                : ""
+            let resolvedEmail = publicEmail
+            if (resolvedEmail.length === 0) {
+              try {
+                const emailRes = await fetchFn("https://api.github.com/user/emails", {
+                  headers: {
+                    authorization: `Bearer ${accessToken}`,
+                    accept: "application/vnd.github+json",
+                    "user-agent": "openagents.com"
+                  },
+                  signal: controller.signal
+                })
+                if (emailRes.ok) {
+                  const emailsJson = (await emailRes.json()) as unknown
+                  if (Array.isArray(emailsJson)) {
+                    const records = emailsJson.filter(
+                      (entry): entry is Record<string, unknown> =>
+                        typeof entry === "object" && entry !== null && !Array.isArray(entry)
+                    )
+                    const primaryVerified = records.find(
+                      (e) =>
+                        e["primary"] === true &&
+                        e["verified"] === true &&
+                        typeof e["email"] === "string" &&
+                        e["email"].trim().length > 0
+                    )
+                    const anyVerified = records.find(
+                      (e) =>
+                        e["verified"] === true &&
+                        typeof e["email"] === "string" &&
+                        e["email"].trim().length > 0
+                    )
+                    const chosen = primaryVerified ?? anyVerified
+                    if (chosen && typeof chosen["email"] === "string") {
+                      resolvedEmail = chosen["email"].trim()
+                    }
+                  }
+                }
+              } catch {
+                // ignore optional /user/emails lookup failure and fall back cleanly
+              }
+            }
+            const email =
+              resolvedEmail ||
+              fallbackEmail ||
               (login ? `${login}@users.noreply.github.com` : "user@openagents.com")
             return { id, createdAtMs, login, name, email }
           } finally {

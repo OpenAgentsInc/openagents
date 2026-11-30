@@ -8,6 +8,7 @@ import {
   type TerminalContextChip
 } from "../../shared/pty-protocol.ts"
 import { PreviewContextChipSchema } from "../../shared/preview-schema.ts"
+import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "../../shared/workspace-flags.ts"
 import {
   buildMentionPopoverItems,
   classifyAttachmentFile,
@@ -2958,7 +2959,7 @@ export const T3Composer = Html.component({
       model.fileAttachments.length >= MAX_COMPOSER_FILE_ATTACHMENTS
     const resolvedMode = props.runtimeMode ?? model.runtimeMode
     const activeMode = RUNTIME_MODES.find((m) => m.mode === resolvedMode) ?? RUNTIME_MODES[0]!
-    const computedRows = Math.min(8, Math.max(2, model.prompt.split("\n").length))
+    const computedRows = Math.min(8, Math.max(1, model.prompt.split("\n").length))
     const voiceState = props.voiceState ?? "off"
     const voiceDuplexActive = Boolean(props.voiceDuplexActive)
     const voiceLevel = Math.min(1, Math.max(0, props.voiceLevel ?? 0))
@@ -3488,7 +3489,7 @@ export const T3Composer = Html.component({
                         "aria-label": props.ariaLabel ?? "Prompt input",
                         "data-testid": props.textareaTestId ?? "t3-composer-textarea",
                         "data-autosize-sig": autosizeValueSignature(model.prompt),
-                        "data-autosize-min-rows": "2",
+                        "data-autosize-min-rows": "1",
                         "data-autosize-max-rows": "8",
                         autofocus: props.autoFocus ? "" : undefined
                       })
@@ -3681,7 +3682,9 @@ export const T3Composer = Html.component({
                             .class("truncate max-w-52 text-primary/90")
                             .attrs({ "data-testid": "t3-model-picker-label" })
                             .children(modelTriggerLabel),
-                          !isMultiModelMode && activeModelOption.supportsEffort !== false
+                          ENABLE_WEB_EXTENDED_WORKSPACE_UI &&
+                          !isMultiModelMode &&
+                          activeModelOption.supportsEffort !== false
                             ? h.span
                                 .class("inline-flex shrink-0 items-center gap-1 text-tertiary")
                                 .attrs({ "data-testid": "t3-model-picker-effort-badge" })
@@ -3766,40 +3769,44 @@ export const T3Composer = Html.component({
                               h.span(String(model.stashEntries.length))
                             )
                         : null,
-                      h.button
-                        .class("t3-composer-voice-btn")
-                        .attrs({
-                          type: "button",
-                          "data-active": isDictating ? "true" : undefined,
-                          "data-state": isDictating ? "dictating" : undefined,
-                          "aria-pressed": isDictating ? "true" : "false",
-                          "aria-label": isDictating ? "Stop voice dictation" : "Voice dictation",
-                          title: isDictating ? "Stop dictation (⌥Space)" : "Voice dictation (⌥Space)",
-                          "data-testid": "composer-mic-btn"
-                        })
-                        .on("click", () => T3ComposerMessage.ClickedDictation())
-                        .children(Icon(h, { name: isDictating ? "mic-off" : "mic", size: 15 })),
-                      h.button
-                        .class("t3-composer-voice-btn")
-                        .attrs({
-                          type: "button",
-                          "data-active": voiceDuplexActive ? "true" : undefined,
-                          "data-state": voiceDuplexActive
-                            ? voiceState === "speaking"
-                              ? "speaking"
-                              : "listening"
-                            : undefined,
-                          "aria-pressed": voiceDuplexActive ? "true" : "false",
-                          "aria-label": voiceDuplexActive
-                            ? "End Live Voice conversation"
-                            : "Start Live Voice conversation",
-                          title: voiceDuplexActive
-                            ? "End Live Voice duplex (⌥⇧Space)"
-                            : "Live Voice duplex (⌥⇧Space)",
-                          "data-testid": "composer-live-voice-btn"
-                        })
-                        .on("click", () => T3ComposerMessage.ClickedLiveVoice())
-                        .children(Icon(h, { name: "radio", size: 15 })),
+                      ENABLE_WEB_EXTENDED_WORKSPACE_UI
+                        ? h.button
+                            .class("t3-composer-voice-btn")
+                            .attrs({
+                              type: "button",
+                              "data-active": isDictating ? "true" : undefined,
+                              "data-state": isDictating ? "dictating" : undefined,
+                              "aria-pressed": isDictating ? "true" : "false",
+                              "aria-label": isDictating ? "Stop voice dictation" : "Voice dictation",
+                              title: isDictating ? "Stop dictation (⌥Space)" : "Voice dictation (⌥Space)",
+                              "data-testid": "composer-mic-btn"
+                            })
+                            .on("click", () => T3ComposerMessage.ClickedDictation())
+                            .children(Icon(h, { name: isDictating ? "mic-off" : "mic", size: 15 }))
+                        : null,
+                      ENABLE_WEB_EXTENDED_WORKSPACE_UI
+                        ? h.button
+                            .class("t3-composer-voice-btn")
+                            .attrs({
+                              type: "button",
+                              "data-active": voiceDuplexActive ? "true" : undefined,
+                              "data-state": voiceDuplexActive
+                                ? voiceState === "speaking"
+                                  ? "speaking"
+                                  : "listening"
+                                : undefined,
+                              "aria-pressed": voiceDuplexActive ? "true" : "false",
+                              "aria-label": voiceDuplexActive
+                                ? "End Live Voice conversation"
+                                : "Start Live Voice conversation",
+                              title: voiceDuplexActive
+                                ? "End Live Voice duplex (⌥⇧Space)"
+                                : "Live Voice duplex (⌥⇧Space)",
+                              "data-testid": "composer-live-voice-btn"
+                            })
+                            .on("click", () => T3ComposerMessage.ClickedLiveVoice())
+                            .children(Icon(h, { name: "radio", size: 15 }))
+                        : null,
                       // While running with a draft (and not editing a queued item): show both Queue and Steer
                       running && hasDraft && !isEditingQueued
                         ? h.div.class("flex items-center gap-1.5").children(
@@ -3886,12 +3893,13 @@ export const T3Composer = Html.component({
                     )
                   )
                 )
-              ),
+              )
+          ),
 
-            // Quiet monochrome sub-bar directly below the composer card:
-            // Environment / Repo / Branch + Cloud↔Local Target on left, Permissions on right.
-            h.div
-              .class("t3-composer-subbar")
+        // Quiet monochrome sub-bar outside and directly below the composer card:
+        // Environment / Repo / Branch + Cloud↔Local Target on left, Permissions on right.
+        h.div
+          .class("t3-composer-subbar")
               .attrs({
                 "data-slot": "composer-subbar",
                 "data-testid": "t3-composer-subbar"
@@ -4072,7 +4080,6 @@ export const T3Composer = Html.component({
                     )
                 )
               )
-          )
       )
   }
 })

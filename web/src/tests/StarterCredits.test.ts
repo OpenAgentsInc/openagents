@@ -873,4 +873,49 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
       await dispose()
     }
   })
+
+  it("requests GitHub user:email scope and resolves primary verified private email from /user/emails", async () => {
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input)
+      if (url === "https://api.github.com/user") {
+        return new Response(
+          JSON.stringify({
+            id: 424242,
+            login: "private_email_dev",
+            name: "Private Email Dev",
+            email: null,
+            created_at: "2020-01-01T00:00:00Z"
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (url === "https://api.github.com/user/emails") {
+        return new Response(
+          JSON.stringify([
+            { email: "secondary@example.com", primary: false, verified: true },
+            { email: "founder@openagents.com", primary: true, verified: true }
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      return new Response("not found", { status: 404 })
+    }
+    const ghStore = GitHubConnectionStore.makeMemory({
+      clientId: "gh_client",
+      clientSecret: "gh_secret",
+      encryptionKey: TEST_SECRET,
+      fetchImpl: mockFetch
+    })
+    const authUrl = await Effect.runPromise(
+      ghStore.buildAuthorizeUrl({
+        state: "st_123"
+      })
+    )
+    expect(new URL(authUrl).searchParams.get("scope")).toContain("user:email")
+    const profile = await Effect.runPromise(
+      ghStore.fetchProfile({ accessToken: "gho_test" })
+    )
+    expect(profile.email).toBe("founder@openagents.com")
+    expect(profile.login).toBe("private_email_dev")
+  })
 })

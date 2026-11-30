@@ -1447,20 +1447,21 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               remoteStreaming: false,
               messages: refreshedWithAnswer
             })
+            const freshNowMs = Date.now()
             dispatchBareLiveConversations("wos_user_sync", [
               {
                 id: "conv-linux-new",
                 title: "Fresh Linux chat",
                 workspace: "/home/user/openagents",
                 sourceDevice: "desktop-linux",
-                updatedMs: 1_796_012_900_000
+                updatedMs: freshNowMs
               },
               {
                 id: "conv-linux-1",
                 title: "Who are you",
                 workspace: "/home/user/openagents",
                 sourceDevice: "desktop-linux",
-                updatedMs: 1_796_012_810_047
+                updatedMs: freshNowMs - 10_000
               }
             ])
             yield* TestHost.settle
@@ -2007,6 +2008,43 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* TestHost.settle
             yield* play.expect(Locator.testId("bare-settings-view")).toBeAbsent()
             yield* play.expect(Locator.testId("desktop-ide-model-select")).toExist()
+
+            // 12-hour Recent chats cutoff + "Load 10 more" pagination
+            const nowMs = Date.now()
+            const olderConversations = Array.from({ length: 13 }, (_, idx) => ({
+              id: `conv-old-${idx + 1}`,
+              title: `Old chat #${idx + 1}`,
+              workspace: "/workspace/openagents",
+              sourceDevice: "desktop-mac",
+              updatedMs: nowMs - (13 + idx) * 60 * 60 * 1000
+            }))
+            dispatchBareLiveConversations("wos_user_chris", [
+              {
+                id: "conv-fresh-1",
+                title: "Recent chat today",
+                workspace: "/workspace/openagents",
+                sourceDevice: "desktop-mac",
+                updatedMs: nowMs - 2 * 60 * 60 * 1000
+              },
+              ...olderConversations
+            ])
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-fresh-1")).toExist()
+            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-old-1")).toBeAbsent()
+            yield* play.expect(Locator.testId("bare-load-more-btn")).toHaveText("Load 10 more (13 older)")
+
+            yield* play.click(Locator.testId("bare-load-more-btn"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-old-1")).toExist()
+            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-old-10")).toExist()
+            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-old-11")).toBeAbsent()
+            yield* play.expect(Locator.testId("bare-load-more-btn")).toHaveText("Load 3 older")
+
+            yield* play.click(Locator.testId("bare-load-more-btn"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-sidebar-conv-conv-old-13")).toExist()
+            yield* play.expect(Locator.testId("bare-load-more-btn")).toBeAbsent()
           }).pipe(Effect.provide(testLayer))
         } finally {
           resetBareNativeBridgeForTests()

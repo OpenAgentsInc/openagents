@@ -22,6 +22,7 @@ import {
   STARTER_CREDIT_EXPIRY_DAYS,
   STARTER_GITHUB_MIN_AGE_DAYS
 } from "../shared/credits.ts"
+import { OLDER_CHATS_PAGE_SIZE, partitionRecentChats } from "../shared/workspace-flags.ts"
 import { ActivityGroup } from "../ui/ai/ActivityGroup.ts"
 import {
   attachmentPreviewUrl,
@@ -849,6 +850,7 @@ export const BareMsg = UiSchema.TaggedEnum({
   ToggledSidebar: {},
   ClosedSidebar: {},
   ToggledRecentGroup: {},
+  ClickedLoadMoreConversations: {},
   DraftChanged: { value: Schema.String },
   AddedImageFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   ProcessedImages: {
@@ -1605,6 +1607,7 @@ export const BareModel = Schema.Struct({
   conversationLoadGen: Schema.Number,
   sidebarOpen: Schema.Boolean,
   recentCollapsed: Schema.Boolean,
+  olderConversationsRevealed: Schema.Number,
   settingsOpen: Schema.Boolean,
   selectedModel: Schema.String,
   interactiveApprovals: Schema.Boolean,
@@ -2936,6 +2939,7 @@ export const BareApp = Html.component({
       conversationLoadGen: 0,
       sidebarOpen: defaultSidebarOpen(),
       recentCollapsed: false,
+      olderConversationsRevealed: 0,
       settingsOpen: false,
       selectedModel: "google/gemini-4-neon",
       interactiveApprovals: false,
@@ -3386,6 +3390,11 @@ export const BareApp = Html.component({
       $.model.sidebarOpen ? $.evolve({ sidebarOpen: false }) : $.model,
 
     ToggledRecentGroup: ($) => $.evolve({ recentCollapsed: !$.model.recentCollapsed }),
+
+    ClickedLoadMoreConversations: ($) =>
+      $.evolve({
+        olderConversationsRevealed: $.model.olderConversationsRevealed + OLDER_CHATS_PAGE_SIZE
+      }),
 
     DraftChanged: ($, msg) =>
       $.model.authState !== "signed_in" || $.model.submitting
@@ -3929,27 +3938,66 @@ export const BareApp = Html.component({
                               description: "Send a message to start a chat."
                             })
                           )
-                        : SidebarGroup(h, {
-                            key: "group-recent",
-                            label: "Recent",
-                            count: model.conversations.length,
-                            collapsed: model.recentCollapsed,
-                            onToggle: BareMsg.ToggledRecentGroup(),
-                            children: model.conversations.map((conv) =>
-                              SidebarSessionRow(h, {
-                                key: conv.id,
-                                title: formatBareConversationTitle(conv),
-                                meta: formatBareConversationMeta(conv),
-                                active: conv.id === model.conversationId,
-                                state:
-                                  conv.id === model.conversationId && isBusy
-                                    ? "running"
-                                    : "idle",
-                                testId: `bare-sidebar-conv-${conv.id}`,
-                                onSelect: BareMsg.SelectedConversation({ id: conv.id })
-                              })
-                            )
-                          })
+                        : (() => {
+                            const recentPart = partitionRecentChats(model.conversations, {
+                              nowMs: Date.now(),
+                              olderRevealed: model.olderConversationsRevealed,
+                              activeId: model.conversationId
+                            })
+                            return SidebarGroup(h, {
+                              key: "group-recent",
+                              label: "Recent",
+                              count: recentPart.visible.length,
+                              collapsed: model.recentCollapsed,
+                              onToggle: BareMsg.ToggledRecentGroup(),
+                              children: [
+                                ...(recentPart.visible.length === 0 && recentPart.remainingOlder > 0
+                                  ? [
+                                      h.div
+                                        .key("bare-recent-empty-12h")
+                                        .class("px-2.5 py-2 text-xs text-tertiary")
+                                        .children("No chats in the last 12 hours")
+                                    ]
+                                  : recentPart.visible.map((conv) =>
+                                      SidebarSessionRow(h, {
+                                        key: conv.id,
+                                        title: formatBareConversationTitle(conv),
+                                        meta: formatBareConversationMeta(conv),
+                                        active: conv.id === model.conversationId,
+                                        state:
+                                          conv.id === model.conversationId && isBusy
+                                            ? "running"
+                                            : "idle",
+                                        testId: `bare-sidebar-conv-${conv.id}`,
+                                        onSelect: BareMsg.SelectedConversation({ id: conv.id })
+                                      })
+                                    )),
+                                ...(recentPart.remainingOlder > 0
+                                  ? [
+                                      h.div
+                                        .key("bare-load-more-older")
+                                        .class("px-1 pt-1.5 pb-1")
+                                        .children(
+                                          Button(h, {
+                                            color: "secondary",
+                                            variant: "ghost",
+                                            size: "xs",
+                                            block: true,
+                                            className:
+                                              "!justify-start text-tertiary hover:text-primary",
+                                            attrs: { "data-testid": "bare-load-more-btn" },
+                                            onClick: BareMsg.ClickedLoadMoreConversations(),
+                                            children:
+                                              recentPart.remainingOlder > recentPart.nextLoadCount
+                                                ? `Load ${recentPart.nextLoadCount} more (${recentPart.remainingOlder} older)`
+                                                : `Load ${recentPart.remainingOlder} older`
+                                          })
+                                        )
+                                    ]
+                                  : [])
+                              ]
+                            })
+                          })()
                   ),
                   h.div.attrs({ "data-slot": "sidebar-fade-bottom", "aria-hidden": "true" })
                 ),
