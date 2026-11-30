@@ -3169,7 +3169,7 @@ int ink_open_lora(const char *gguf_path, const char *kernel_path, const char *lo
         ink_close(s); return 1;
     }
     double compile_s = 0.0;
-    PcStatus cs = pc_compile(src, src_len, "inkling", &s->module, &compile_s);
+    PcStatus cs = pc_compile_bytes(src, src_len, "inkling", &s->module, &compile_s);
     free(src);
     if (cs != PC_OK) {
         snprintf(err, err_bytes, "compile %s: %s", kernel_path, pc_log());
@@ -5153,8 +5153,17 @@ static int ink_cuda_has_sibling_ptx(void) {
     snprintf(ptx_path, sizeof ptx_path, "%sinkling-kernels-cuda.ptxb", exe);
     FILE *f = fopen(ptx_path, "rb");
     if (!f) return 0;
+    uint8_t hdr[PC_PTXB_HEADER_LEN];
+    size_t got = fread(hdr, 1, sizeof hdr, f);
     fclose(f);
-    return 1;
+    if (got != sizeof hdr) return 0;
+    if (memcmp(hdr, PC_PTXB_MAGIC, PC_PTXB_MAGIC_LEN) != 0) return 0;
+    uint16_t ver = (uint16_t)hdr[6] | ((uint16_t)hdr[7] << 8);
+    uint32_t cnt = (uint32_t)hdr[8] | ((uint32_t)hdr[9] << 8) |
+                   ((uint32_t)hdr[10] << 16) | ((uint32_t)hdr[11] << 24);
+    uint32_t res = (uint32_t)hdr[12] | ((uint32_t)hdr[13] << 8) |
+                   ((uint32_t)hdr[14] << 16) | ((uint32_t)hdr[15] << 24);
+    return (ver == PC_PTXB_VERSION && res == 0u && cnt > 0u && cnt <= PC_PTXB_MAX_COUNT) ? 1 : 0;
 }
 
 int ink_probe_hw(InkHwProbe *out) {
@@ -5201,7 +5210,7 @@ int ink_test_quant_kernels(const char *kernel_path, char *err, size_t err_bytes)
     char *src = read_entire_file(kernel_path, &src_len);
     if (!src) { snprintf(err, err_bytes, "cannot read %s", kernel_path); return 1; }
     PcModule mod = NULL; double compile_s = 0.0;
-    PcStatus st = pc_compile(src, src_len, "inkling_quant_test", &mod, &compile_s);
+    PcStatus st = pc_compile_bytes(src, src_len, "inkling_quant_test", &mod, &compile_s);
     free(src);
     if (st != PC_OK) { snprintf(err, err_bytes, "compile %s: %s", kernel_path, pc_log()); return 1; }
 

@@ -1,8 +1,19 @@
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#endif
+#endif
+
 #include "inkling-engine.h"
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -14,12 +25,62 @@ static double now_sec(void) {
 }
 #else
 #include <time.h>
+#include <unistd.h>
 static double now_sec(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
 }
 #endif
+
+static const char *default_kernels(const char *argv0, char *out, size_t cap) {
+    char exe[4096] = "";
+#ifdef _WIN32
+    DWORD n = GetModuleFileNameA(NULL, exe, (DWORD)sizeof exe - 1);
+    exe[n < sizeof exe ? n : sizeof exe - 1] = '\0';
+#elif defined(__APPLE__)
+    char raw[4096] = "";
+    uint32_t sz = (uint32_t)sizeof raw;
+    if (_NSGetExecutablePath(raw, &sz) == 0) {
+        char resolved[PATH_MAX];
+        if (realpath(raw, resolved)) {
+            snprintf(exe, sizeof exe, "%s", resolved);
+        } else {
+            snprintf(exe, sizeof exe, "%s", raw);
+        }
+    } else {
+        snprintf(exe, sizeof exe, "%s", argv0 ? argv0 : "");
+    }
+#else
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (n > 0) exe[n] = '\0';
+    else snprintf(exe, sizeof exe, "%s", argv0 ? argv0 : "");
+#endif
+    (void)argv0;
+    char *slash = strrchr(exe, '/');
+#ifdef _WIN32
+    char *back = strrchr(exe, '\\');
+    if (back && (!slash || back > slash)) slash = back;
+#endif
+    if (slash) slash[1] = '\0'; else exe[0] = '\0';
+    if (strcmp(ink_backend_name(NULL), "psionic-cuda") == 0) {
+        static const char *const cuda_candidates[] = {
+            "inkling-kernels-cuda.ptxb",
+            "inkling-kernels-cuda.cu"
+        };
+        for (size_t i = 0; i < sizeof cuda_candidates / sizeof *cuda_candidates; i++) {
+            snprintf(out, cap, "%s%s", exe, cuda_candidates[i]);
+            FILE *f = fopen(out, "rb");
+            if (f) { fclose(f); return out; }
+        }
+        return NULL;
+    }
+    snprintf(out, cap, "%s%s", exe, "inkling-kernels.metal");
+    FILE *f = fopen(out, "rb");
+    if (!f) return NULL;
+    fclose(f);
+    return out;
+}
 
 /* --tokens "1,2,3": token ids to run in place of an encoded prompt, so two
    runtimes can be compared on exactly the same input. */
@@ -66,8 +127,10 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--temp") && i + 1 < argc) temp = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--raw")) raw = 1;
     }
+    char kernels_beside[4200];
+    if (!metal) metal = default_kernels(argv[0], kernels_beside, sizeof kernels_beside);
     if (test_quant_kernels) {
-        if (!metal) { fprintf(stderr, "usage: %s --kernels PATH --test-quant-kernels\n", argv[0]); return 2; }
+        if (!metal) { fprintf(stderr, "usage: %s [--kernels PATH] --test-quant-kernels\n", argv[0]); return 2; }
         char qerr[512];
         if (ink_test_quant_kernels(metal, qerr, sizeof qerr) != 0) {
             fprintf(stderr, "test-quant-kernels failed: %s\n", qerr);
@@ -76,8 +139,8 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (!gguf || !metal) {
-        fprintf(stderr, "usage: %s --model PATH.gguf --kernels PATH [--lora PATH.gguf] [--prompt TEXT | --tokens 1,2,3] [--max-tokens N] [--ctx N] [--loops K] [--temp T] [--verify-prefill-decode] [--test-quant-kernels] [--dump-logits FILE] [--raw]\n"
-                        "  --kernels  the engine's generated kernel source: inkling-kernels.metal or inkling-kernels-cuda.cu (--metal is the same option)\n", argv[0]);
+        fprintf(stderr, "usage: %s --model PATH.gguf [--kernels PATH] [--lora PATH.gguf] [--prompt TEXT | --tokens 1,2,3] [--max-tokens N] [--ctx N] [--loops K] [--temp T] [--verify-prefill-decode] [--test-quant-kernels] [--dump-logits FILE] [--raw]\n"
+                        "  --kernels  the engine's kernels: inkling-kernels.metal, inkling-kernels-cuda.ptxb, or inkling-kernels-cuda.cu (--metal is the same option)\n", argv[0]);
         return 2;
     }
 

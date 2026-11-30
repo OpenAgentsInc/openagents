@@ -3806,8 +3806,19 @@ static const char *default_kernels(const char *argv0, char *out, size_t cap) {
     if (back && (!slash || back > slash)) slash = back;
 #endif
     if (slash) slash[1] = '\0'; else exe[0] = '\0';
-    const char *name = strcmp(ink_backend_name(NULL), "psionic-cuda") == 0 ? "inkling-kernels-cuda.cu" : "inkling-kernels.metal";
-    snprintf(out, cap, "%s%s", exe, name);
+    if (strcmp(ink_backend_name(NULL), "psionic-cuda") == 0) {
+        static const char *const cuda_candidates[] = {
+            "inkling-kernels-cuda.ptxb",
+            "inkling-kernels-cuda.cu"
+        };
+        for (size_t i = 0; i < sizeof cuda_candidates / sizeof *cuda_candidates; i++) {
+            snprintf(out, cap, "%s%s", exe, cuda_candidates[i]);
+            FILE *f = fopen(out, "rb");
+            if (f) { fclose(f); return out; }
+        }
+        return NULL;
+    }
+    snprintf(out, cap, "%s%s", exe, "inkling-kernels.metal");
     FILE *f = fopen(out, "rb");
     if (!f) return NULL;
     fclose(f);
@@ -3897,7 +3908,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "usage: %s --probe-hw\n"
                         "       %s --model PATH.gguf [--lora PATH.gguf] [--model-id NAME] [--kernels PATH] [--host 127.0.0.1] [--port 18794] [--ctx 32768] [--idle-exit-s 0] [--allow-docker-host] [--max-body-mb 4]\n"
                         "  --probe-hw print hardware capability JSON to stdout and exit 0.\n"
-                        "  --kernels  the engine's generated kernel source: inkling-kernels.metal or inkling-kernels-cuda.cu (--metal is the same option).\n"
+                        "  --kernels  the engine's kernels: inkling-kernels.metal, inkling-kernels-cuda.ptxb, or inkling-kernels-cuda.cu (--metal is the same option).\n"
                         "             Default: that file in this program's directory.\n", argv[0], argv[0]);
         return 2;
     }

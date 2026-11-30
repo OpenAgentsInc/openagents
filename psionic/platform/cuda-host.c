@@ -363,10 +363,244 @@ static void pc_cache_write(const char *path, const char *ptx, size_t ptx_size) {
 #endif
 }
 
-PcStatus pc_compile(const char *source, size_t length, const char *name, PcModule *module, double *seconds) {
+static void pc_ensure_ctx(void);
+
+static uint16_t pc_rd_u16_le(const uint8_t *p) {
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+static uint32_t pc_rd_u32_le(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static uint64_t pc_rd_u64_le(const uint8_t *p) {
+    return (uint64_t)pc_rd_u32_le(p) | ((uint64_t)pc_rd_u32_le(p + 4) << 32);
+}
+
+static uint32_t pc_rotr32(uint32_t x, unsigned n) { return (x >> n) | (x << (32u - n)); }
+
+static void pc_sha256_block(uint32_t st[8], const uint8_t blk[64]) {
+    static const uint32_t k[64] = {
+        0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+        0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+        0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+        0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+        0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+        0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+        0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+        0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+    };
+    uint32_t w[64];
+    for (int i = 0; i < 16; i++) {
+        w[i] = ((uint32_t)blk[i * 4] << 24) | ((uint32_t)blk[i * 4 + 1] << 16) |
+               ((uint32_t)blk[i * 4 + 2] << 8) | (uint32_t)blk[i * 4 + 3];
+    }
+    for (int i = 16; i < 64; i++) {
+        uint32_t s0 = pc_rotr32(w[i - 15], 7) ^ pc_rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3);
+        uint32_t s1 = pc_rotr32(w[i - 2], 17) ^ pc_rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    uint32_t a = st[0], b = st[1], c = st[2], d = st[3], e = st[4], f = st[5], gv = st[6], hv = st[7];
+    for (int i = 0; i < 64; i++) {
+        uint32_t S1 = pc_rotr32(e, 6) ^ pc_rotr32(e, 11) ^ pc_rotr32(e, 25);
+        uint32_t ch = (e & f) ^ ((~e) & gv);
+        uint32_t t1 = hv + S1 + ch + k[i] + w[i];
+        uint32_t S0 = pc_rotr32(a, 2) ^ pc_rotr32(a, 13) ^ pc_rotr32(a, 22);
+        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+        uint32_t t2 = S0 + maj;
+        hv = gv; gv = f; f = e; e = d + t1;
+        d = c; c = b; b = a; a = t1 + t2;
+    }
+    st[0] += a; st[1] += b; st[2] += c; st[3] += d;
+    st[4] += e; st[5] += f; st[6] += gv; st[7] += hv;
+}
+
+static void pc_sha256(const uint8_t *data, size_t len, uint8_t out[32]) {
+    uint32_t st[8] = {
+        0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+        0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
+    };
+    size_t off = 0;
+    while (len - off >= 64) {
+        pc_sha256_block(st, data + off);
+        off += 64;
+    }
+    uint8_t tail[128];
+    memset(tail, 0, sizeof tail);
+    size_t rem = len - off;
+    if (rem) memcpy(tail, data + off, rem);
+    tail[rem] = 0x80u;
+    size_t blocks = (rem + 1 + 8 <= 64) ? 1u : 2u;
+    uint64_t bits = (uint64_t)len * 8ULL;
+    size_t len_pos = blocks * 64u - 8u;
+    for (int i = 0; i < 8; i++) tail[len_pos + (size_t)i] = (uint8_t)(bits >> (56 - i * 8));
+    pc_sha256_block(st, tail);
+    if (blocks == 2u) pc_sha256_block(st, tail + 64);
+    for (int i = 0; i < 8; i++) {
+        out[i * 4 + 0] = (uint8_t)(st[i] >> 24);
+        out[i * 4 + 1] = (uint8_t)(st[i] >> 16);
+        out[i * 4 + 2] = (uint8_t)(st[i] >> 8);
+        out[i * 4 + 3] = (uint8_t)st[i];
+    }
+}
+
+static int pc_is_raw_ptx(const uint8_t *bytes, size_t len) {
+    size_t i = 0;
+    while (i < len) {
+        uint8_t c = bytes[i];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v') {
+            i++;
+        } else if (c == '/' && i + 1 < len && bytes[i + 1] == '/') {
+            i += 2;
+            while (i < len && bytes[i] != '\n') i++;
+        } else if (c == '/' && i + 1 < len && bytes[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < len && !(bytes[i] == '*' && bytes[i + 1] == '/')) i++;
+            if (i + 1 >= len) return 0;
+            i += 2;
+        } else {
+            break;
+        }
+    }
+    return (len - i >= 9u && memcmp(bytes + i, ".version", 8) == 0 &&
+            (bytes[i + 8] == ' ' || bytes[i + 8] == '\t'));
+}
+
+static PcStatus pc_load_ptxb(const uint8_t *bytes, size_t length, PcModule *module, double began, double *seconds) {
+    if (length < PC_PTXB_HEADER_LEN) {
+        note("invalid .ptxb bundle: truncated header (%zu bytes)", length);
+        return PC_ARGUMENT;
+    }
+    uint16_t version = pc_rd_u16_le(bytes + 6);
+    uint32_t count = pc_rd_u32_le(bytes + 8);
+    uint32_t reserved = pc_rd_u32_le(bytes + 12);
+    if (version != PC_PTXB_VERSION) {
+        note("unsupported .ptxb bundle version %u (expected %u)", (unsigned)version, PC_PTXB_VERSION);
+        return PC_ARGUMENT;
+    }
+    if (reserved != 0) {
+        note("invalid .ptxb bundle: non-zero reserved field %u", (unsigned)reserved);
+        return PC_ARGUMENT;
+    }
+    if (count == 0 || count > PC_PTXB_MAX_COUNT) {
+        note("invalid .ptxb bundle: bad entry count %u", (unsigned)count);
+        return PC_ARGUMENT;
+    }
+    size_t table_end = (size_t)PC_PTXB_HEADER_LEN + (size_t)count * (size_t)PC_PTXB_ENTRY_LEN;
+    if (table_end > length) {
+        note("invalid .ptxb bundle: truncated entry table (%u entries, %zu bytes)", (unsigned)count, length);
+        return PC_ARGUMENT;
+    }
+
+    int sm_signed = g.major * 10 + g.minor;
+    uint32_t device_sm = sm_signed > 0 ? (uint32_t)sm_signed : 0u;
+    int found = 0;
+    uint32_t best_sm = 0;
+    uint64_t best_off = 0, best_len = 0;
+    const uint8_t *best_sha = NULL;
+    char avail[512] = "";
+    size_t avail_pos = 0;
+
+    for (uint32_t i = 0; i < count; i++) {
+        const uint8_t *e = bytes + PC_PTXB_HEADER_LEN + (size_t)i * PC_PTXB_ENTRY_LEN;
+        uint32_t sm_arch = pc_rd_u32_le(e + 0);
+        uint32_t flags = pc_rd_u32_le(e + 4);
+        uint64_t offset = pc_rd_u64_le(e + 8);
+        uint64_t byte_len = pc_rd_u64_le(e + 16);
+        const uint8_t *sha = e + 24;
+        if (sm_arch == 0) {
+            note("invalid .ptxb entry %u: sm_arch=0", (unsigned)i);
+            return PC_ARGUMENT;
+        }
+        if (flags != 0) {
+            note("invalid .ptxb entry %u (sm_%u): unsupported flags 0x%x", (unsigned)i, (unsigned)sm_arch, (unsigned)flags);
+            return PC_ARGUMENT;
+        }
+        if (offset < (uint64_t)table_end || offset >= (uint64_t)length) {
+            note("invalid .ptxb entry %u (sm_%u): offset %llu out of bounds (%zu)",
+                 (unsigned)i, (unsigned)sm_arch, (unsigned long long)offset, length);
+            return PC_ARGUMENT;
+        }
+        if (byte_len == 0 || byte_len >= (uint64_t)length - offset) {
+            note("invalid .ptxb entry %u (sm_%u): length %llu out of bounds at offset %llu (%zu)",
+                 (unsigned)i, (unsigned)sm_arch, (unsigned long long)byte_len, (unsigned long long)offset, length);
+            return PC_ARGUMENT;
+        }
+        if (bytes[offset + byte_len] != 0) {
+            note("invalid .ptxb entry %u (sm_%u): PTX payload is not NUL-terminated", (unsigned)i, (unsigned)sm_arch);
+            return PC_ARGUMENT;
+        }
+        if (avail_pos < sizeof avail - 1) {
+            int n = snprintf(avail + avail_pos, sizeof avail - avail_pos, "%ssm_%u",
+                             avail_pos ? ", " : "", (unsigned)sm_arch);
+            if (n > 0) avail_pos += (size_t)n < sizeof avail - avail_pos ? (size_t)n : sizeof avail - avail_pos - 1;
+        }
+        if (sm_arch <= device_sm && (!found || sm_arch > best_sm)) {
+            found = 1;
+            best_sm = sm_arch;
+            best_off = offset;
+            best_len = byte_len;
+            best_sha = sha;
+        }
+    }
+
+    if (!found) {
+        note("no compatible PTX in .ptxb bundle for device sm_%u (available: %s)",
+             (unsigned)device_sm, avail[0] ? avail : "none");
+        return PC_COMPILE;
+    }
+
+    int has_sha = 0;
+    for (int i = 0; i < 32; i++) if (best_sha[i] != 0) { has_sha = 1; break; }
+    if (has_sha) {
+        uint8_t digest[32];
+        pc_sha256(bytes + best_off, (size_t)best_len, digest);
+        if (memcmp(digest, best_sha, 32) != 0) {
+            note(".ptxb bundle SHA-256 mismatch for sm_%u entry", (unsigned)best_sm);
+            return PC_COMPILE;
+        }
+    }
+
+    PcStatus s = check(g.cuModuleLoadDataEx(module, (const void *)(bytes + best_off), 0, NULL, NULL),
+                       "cuModuleLoadDataEx (.ptxb)");
+    if (seconds) *seconds = pc_now() - began;
+    return s;
+}
+
+static PcStatus pc_load_raw_ptx(const uint8_t *bytes, size_t length, PcModule *module, double began, double *seconds) {
+    PcStatus s;
+    if (bytes[length - 1] == 0) {
+        s = check(g.cuModuleLoadDataEx(module, (const void *)bytes, 0, NULL, NULL), "cuModuleLoadDataEx (.ptx)");
+    } else {
+        char *copy = malloc(length + 1);
+        if (!copy) return PC_MEMORY;
+        memcpy(copy, bytes, length);
+        copy[length] = '\0';
+        s = check(g.cuModuleLoadDataEx(module, copy, 0, NULL, NULL), "cuModuleLoadDataEx (.ptx)");
+        free(copy);
+    }
+    if (seconds) *seconds = pc_now() - began;
+    return s;
+}
+
+PcStatus pc_compile_bytes(const void *data, size_t length, const char *name, PcModule *module, double *seconds) {
     if (!g.ready) return PC_ABSENT;
-    if (!source || !name || !module) return PC_ARGUMENT;
+    if (!data || length == 0 || !module) return PC_ARGUMENT;
+    pc_ensure_ctx();
     double began = pc_now();
+    const uint8_t *bytes = (const uint8_t *)data;
+
+    /* 1. Multi-architecture precompiled PTX bundle (.ptxb) — zero NVRTC. */
+    if (length >= PC_PTXB_MAGIC_LEN && memcmp(bytes, PC_PTXB_MAGIC, PC_PTXB_MAGIC_LEN) == 0) {
+        return pc_load_ptxb(bytes, length, module, began, seconds);
+    }
+
+    /* 2. Raw PTX assembly text — zero NVRTC. */
+    if (pc_is_raw_ptx(bytes, length)) {
+        return pc_load_raw_ptx(bytes, length, module, began, seconds);
+    }
+
+    /* 3. Raw CUDA C source (.cu) — PTX disk cache + NVRTC fallback. */
+    const char *source = (const char *)data;
+    const char *prog_name = (name && *name) ? name : "module.cu";
     char cache_file[4096];
     int has_cache = pc_cache_path(source, length, cache_file, sizeof cache_file);
     if (has_cache) {
@@ -388,7 +622,7 @@ PcStatus pc_compile(const char *source, size_t length, const char *name, PcModul
     memcpy(text, source, length);
     text[length] = 0;
     void *program = NULL;
-    int r = g.nvrtcCreateProgram(&program, text, name, 0, NULL, NULL);
+    int r = g.nvrtcCreateProgram(&program, text, prog_name, 0, NULL, NULL);
     free(text);
     if (r) { note("nvrtcCreateProgram failed: %d", r); return PC_COMPILE; }
     char arch[64];
@@ -415,6 +649,10 @@ PcStatus pc_compile(const char *source, size_t length, const char *name, PcModul
     free(ptx);
     if (seconds) *seconds = pc_now() - began;
     return s;
+}
+
+PcStatus pc_compile(const char *source, size_t length, const char *name, PcModule *module, double *seconds) {
+    return pc_compile_bytes(source, length, name, module, seconds);
 }
 
 PcStatus pc_kernel(PcModule module, const char *name, PcKernel *kernel) {
