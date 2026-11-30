@@ -513,4 +513,80 @@ describe("OpenAgents UI Design System", () => {
       yield* play.expect(Locator.text("☑ Verify")).toExist()
       yield* play.expect(Locator.text("- [ ] code fence untouched <tag>")).toExist()
     }).pipe(Effect.provide(TestHost.layer())))
+
+  it.effect("MarkdownView wraps GFM tables in a scrollable container and classifies compact vs prose cells (static, streaming, and highlighted)", () =>
+    Effect.gen(function*() {
+      const tableMarkdown = [
+        "Launched **Wave 1** across parallel subagents:",
+        "",
+        "| Issue | Scope | Worktree | Cost |",
+        "| :--- | :--- | :--- | ---: |",
+        "| **#14194** | `psionic-inkling-serve --probe-hw` JSON CLI & macOS `_NSGetExecutablePath()` kernel resolution (`psionic/platform/`) | `/Users/christopherdavid/.local/share/opencode/worktree/559bdb/psionic-14194-probe-hw` | $0.00 |"
+      ].join("\n")
+
+      const TableHost = Html.component({
+        name: "TableHost",
+        props: Schema.Struct({}),
+        model: Schema.Struct({}),
+        message: Schema.Never
+      }).make({
+        init: () => ({}),
+        update: {},
+        view: (h) =>
+          h.div.children(
+            h.div.attrs({ "data-testid": "static-table" }).children(
+              MarkdownView(h, { content: tableMarkdown, className: "oa-bare-reply" })
+            ),
+            h.div.attrs({ "data-testid": "streaming-table" }).children(
+              MarkdownView(h, {
+                content: tableMarkdown,
+                className: "oa-bare-reply",
+                streaming: true
+              })
+            ),
+            h.div.attrs({ "data-testid": "highlighted-table" }).children(
+              MarkdownView(h, {
+                content: tableMarkdown,
+                className: "oa-bare-reply",
+                highlightQuery: "14194",
+                activeHighlightIndex: 0
+              })
+            )
+          )
+      })
+
+      const play = yield* HtmlPlay.make(TableHost, {})
+      const staticWrap = Locator.inside(
+        Locator.testId("static-table"),
+        Locator.attr("class", "oa-markdown-table-wrap")
+      )
+      const streamingWrap = Locator.inside(
+        Locator.testId("streaming-table"),
+        Locator.attr("class", "oa-markdown-table-wrap")
+      )
+      const highlightedWrap = Locator.inside(
+        Locator.testId("highlighted-table"),
+        Locator.attr("class", "oa-markdown-table-wrap")
+      )
+
+      yield* play.expect(Locator.inside(staticWrap, Locator.tag("table"))).toExist()
+      yield* play.expect(Locator.inside(streamingWrap, Locator.tag("table"))).toExist()
+      yield* play.expect(Locator.inside(highlightedWrap, Locator.tag("table"))).toExist()
+      yield* play.expect(Locator.inside(highlightedWrap, Locator.tag("mark"))).toHaveCount(2)
+
+      yield* play.expect(Locator.inside(staticWrap, Locator.tag("th"))).toHaveCount(4)
+      yield* play.expect(Locator.inside(staticWrap, Locator.tag("td"))).toHaveCount(4)
+      yield* play
+        .expect(Locator.inside(staticWrap, Locator.attr("class", "oa-md-td-compact")))
+        .toHaveCount(2)
+      yield* play
+        .expect(Locator.inside(staticWrap, Locator.attr("class", "oa-md-td-prose")))
+        .toHaveCount(1)
+      yield* play
+        .expect(Locator.inside(staticWrap, Locator.text("#14194")))
+        .toExist()
+      yield* play
+        .expect(Locator.inside(staticWrap, Locator.text("$0.00")))
+        .toHaveAttribute("class", "oa-md-td-compact")
+    }).pipe(Effect.provide(TestHost.layer())))
 })

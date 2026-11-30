@@ -356,6 +356,48 @@ const parseMarkdownBlockCached = (source: string, cache: boolean): Markdown.Docu
   return parsed
 }
 
+const tableCellTextAlign: Record<Markdown.Alignment, "left" | "center" | "right" | undefined> = {
+  None: undefined,
+  Left: "left",
+  Center: "center",
+  Right: "right"
+}
+
+const inlinePlainText = (inlines: ReadonlyArray<Markdown.Inline>): string => {
+  let out = ""
+  for (const node of inlines) {
+    switch (node._tag) {
+      case "Text":
+      case "InlineCode":
+        out += node.value
+        break
+      case "HardBreak":
+        out += " "
+        break
+      case "Emphasis":
+      case "Strong":
+      case "Strikethrough":
+      case "Link":
+        out += inlinePlainText(node.content)
+        break
+      case "Image":
+        out += node.alt
+        break
+    }
+  }
+  return out
+}
+
+const classifyTableCell = (
+  inlines: ReadonlyArray<Markdown.Inline>
+): "compact" | "prose" | "normal" => {
+  const plain = inlinePlainText(inlines).trim()
+  if (plain.length === 0) return "normal"
+  if (plain.length <= 18) return "compact"
+  if (plain.length >= 32 && /\s/.test(plain)) return "prose"
+  return "normal"
+}
+
 export const MarkdownView = <Msg>(h: Html.H<Msg>, options: MarkdownViewOptions) => {
   const className = options.className ? `oa-markdown ${options.className}` : "oa-markdown"
   const streaming = options.streaming === true
@@ -366,9 +408,32 @@ export const MarkdownView = <Msg>(h: Html.H<Msg>, options: MarkdownViewOptions) 
   const activeHighlightIndex = options.activeHighlightIndex ?? null
   const cursor: HighlightCursor = { current: 0 }
 
-  const viewConfig: Markdown.ViewConfig<Msg> | undefined = hasHighlight
-    ? {
-        views: {
+  const tableViews: Partial<Markdown.Views<Msg>> = {
+    Table: (hh, _table, headerRow, bodyRows) =>
+      hh.div
+        .class("oa-markdown-table-wrap")
+        .children(hh.table.children(hh.thead.children(headerRow), hh.tbody.children(bodyRows))),
+    TableCell: (hh, cell, content, alignment, isHeader) => {
+      const align = tableCellTextAlign[alignment]
+      if (isHeader) {
+        return (align ? hh.th.style({ textAlign: align }) : hh.th).children(content)
+      }
+      const td = align ? hh.td.style({ textAlign: align }) : hh.td
+      const kind = classifyTableCell(cell.content)
+      if (kind === "compact") {
+        return td.class("oa-md-td-compact").children(content)
+      }
+      if (kind === "prose") {
+        return td.class("oa-md-td-prose").children(content)
+      }
+      return td.children(content)
+    }
+  }
+
+  const viewConfig: Markdown.ViewConfig<Msg> = {
+    views: hasHighlight
+      ? {
+          ...tableViews,
           Text: (hh, { value }) => {
             const parts = renderHighlightedTextNodes(hh, value, {
               query: highlightQuery,
@@ -400,8 +465,8 @@ export const MarkdownView = <Msg>(h: Html.H<Msg>, options: MarkdownViewOptions) 
               )
             )
         }
-      }
-    : undefined
+      : tableViews
+  }
 
   // Streaming path: split at closed block boundaries so finished prefix blocks reuse cached parses
   // and emit flat top-level nodes directly under `.oa-markdown[data-streaming]`. Existing DOM

@@ -1046,10 +1046,22 @@ mark.oa-find-mark[data-find-active="true"] {
   line-height: 1.54;
 }
 
-.oa-ai-prose.oa-markdown table {
+.oa-ai-prose.oa-markdown > table {
   display: block;
   max-width: 100%;
   overflow-x: auto;
+}
+
+.oa-ai-prose.oa-markdown table,
+.oa-ai-prose.oa-markdown th,
+.oa-ai-prose.oa-markdown td {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.oa-ai-prose.oa-markdown th code,
+.oa-ai-prose.oa-markdown td code {
+  white-space: nowrap;
 }
 
 [data-theme="dark"] .oa-ai-prose.oa-markdown pre {

@@ -145,6 +145,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-bare-header {
 
 .oa-bare-thread-inner {
   width: 100%;
+  min-width: 0;
   max-width: 720px;
   display: flex;
   flex-direction: column;
@@ -155,6 +156,8 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-bare-header {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .oa-bare-msg[data-role="user"] {
@@ -187,13 +190,25 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-bare-header {
   flex-direction: column;
   gap: 10px;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.oa-bare-assistant > [data-testid="bare-reply"] {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .oa-bare-reply {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   color: var(--color-text);
   font-size: 14.5px;
   line-height: 1.65;
-  word-break: break-word;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .oa-bare-reply p {
@@ -226,6 +241,39 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-bare-header {
   border-radius: 5px;
   background-color: var(--color-surface-elevated);
   border: 1px solid var(--color-border-subtle);
+  box-shadow: none;
+}
+
+.oa-bare-reply .oa-markdown-table-wrap {
+  margin: 0.85em 0;
+  border-radius: 10px;
+  background-color: var(--color-surface-secondary);
+  border: 1px solid var(--color-border);
+}
+
+.oa-bare-reply table,
+.oa-bare-reply th,
+.oa-bare-reply td {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.oa-bare-reply table {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.oa-bare-reply th {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.oa-bare-reply th code,
+.oa-bare-reply td code {
+  white-space: nowrap;
+  font-size: 0.86em;
+  padding: 1px 5px;
 }
 
 .oa-bare-reply ul,
