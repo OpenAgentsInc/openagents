@@ -1,9 +1,11 @@
 import type { View } from "@effect/ui"
 import { type Html, Markdown, MarkdownParser } from "@effect/ui/html"
+import { splitMarkdownBlocks } from "./streamingMarkdown.ts"
 
 export interface MarkdownViewOptions {
   readonly content: string
   readonly className?: string | undefined
+  readonly streaming?: boolean | undefined
   readonly highlightQuery?: string | undefined
   readonly highlightCaseSensitive?: boolean | undefined
   readonly activeHighlightIndex?: number | null | undefined
@@ -334,8 +336,30 @@ const splitBlocksOutsideFences = (content: string): ReadonlyArray<string> => {
   return blocks
 }
 
+const MAX_PARSED_BLOCK_CACHE = 256
+const parsedBlockCache = new Map<string, Markdown.Document | null>()
+
+const parseMarkdownBlockCached = (source: string, cache: boolean): Markdown.Document | null => {
+  if (cache) {
+    const cached = parsedBlockCache.get(source)
+    if (cached !== undefined) return cached
+  }
+  const direct = tryParseMarkdown(source)
+  const parsed = direct ?? tryParseMarkdown(sanitizeMarkdownForUi(source))
+  if (cache) {
+    if (parsedBlockCache.size >= MAX_PARSED_BLOCK_CACHE) {
+      const oldest = parsedBlockCache.keys().next().value
+      if (oldest !== undefined) parsedBlockCache.delete(oldest)
+    }
+    parsedBlockCache.set(source, parsed)
+  }
+  return parsed
+}
+
 export const MarkdownView = <Msg>(h: Html.H<Msg>, options: MarkdownViewOptions) => {
   const className = options.className ? `oa-markdown ${options.className}` : "oa-markdown"
+  const streaming = options.streaming === true
+  const rootAttrs = streaming ? { "data-streaming": "" } : undefined
   const highlightQuery = options.highlightQuery ?? ""
   const hasHighlight = highlightQuery.trim().length > 0
   const highlightCaseSensitive = options.highlightCaseSensitive === true
@@ -378,6 +402,40 @@ export const MarkdownView = <Msg>(h: Html.H<Msg>, options: MarkdownViewOptions) 
         }
       }
     : undefined
+
+  // Streaming path: split at closed block boundaries so finished prefix blocks reuse cached parses
+  // and emit flat top-level nodes directly under `.oa-markdown[data-streaming]`. Existing DOM
+  // nodes stay in place while each newly inserted block fades in once via `@starting-style`.
+  if (streaming) {
+    const segments = splitMarkdownBlocks(options.content) ?? [options.content]
+    const lastIndex = segments.length - 1
+    const renderedNodes: Array<View.Content<Msg>> = []
+    for (let idx = 0; idx < segments.length; idx += 1) {
+      const segment = segments[idx]!
+      if (segment.trim().length === 0) continue
+      const parsed = parseMarkdownBlockCached(segment, idx < lastIndex)
+      if (parsed !== null) {
+        renderedNodes.push(...Markdown.viewBlocks(h, parsed, viewConfig))
+      } else {
+        renderedNodes.push(
+          h.p
+            .class("whitespace-pre-wrap break-words")
+            .children(
+              ...(hasHighlight
+                ? renderHighlightedTextNodes(h, segment, {
+                    query: highlightQuery,
+                    caseSensitive: highlightCaseSensitive,
+                    activeOccurrenceIndex: activeHighlightIndex,
+                    cursor
+                  })
+                : [segment])
+            )
+        )
+      }
+    }
+    const root = h.div.class(className)
+    return (rootAttrs ? root.attrs(rootAttrs) : root).children(...renderedNodes)
+  }
 
   // 1. Fast path: already valid strict CommonMark/GFM
   const direct = tryParseMarkdown(options.content)

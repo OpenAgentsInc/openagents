@@ -6,6 +6,7 @@
 @import "./styles/tailwind-utilities.css";
 @import "./styles/globals.css";
 @import "./styles/components.css";
+@import "./styles/ai-elements.css";
 
 html,
 body,
@@ -140,97 +141,30 @@ input::selection {
   margin: 0.2em 0;
 }
 
-.oa-bare-thought {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+/* Paragraphs, lists, and code blocks arrive at Markdown boundaries while a response
+   streams. Fade each newly inserted block in once so chunks do not pop.
+   @starting-style only applies on initial DOM insertion, and data-streaming is only
+   set while a reply is actively streaming (plus a short settle window so the final
+   block finishes fading). Opacity only, one shot, no layout shift. */
+@media (prefers-reduced-motion: no-preference) {
+  .oa-bare-reply[data-streaming] > :not(ul):not(ol),
+  .oa-bare-reply[data-streaming] > ul > li,
+  .oa-bare-reply[data-streaming] > ol > li,
+  .oa-act-thought-prose[data-streaming] > :not(ul):not(ol),
+  .oa-act-thought-prose[data-streaming] > ul > li,
+  .oa-act-thought-prose[data-streaming] > ol > li {
+    transition: opacity 600ms ease-out;
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
 }
 
-.oa-bare-thought-toggle {
-  align-self: flex-start;
-  color: var(--color-text-tertiary);
-  font-size: 12.5px;
-  padding-inline: 6px;
-}
-
-.oa-bare-thought-body {
-  padding: 8px 12px;
-  border-left: 2px solid var(--color-border);
-  color: var(--color-text-secondary);
-  font-size: 12.5px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.oa-bare-tool {
-  border-radius: 10px;
-  background-color: var(--color-surface-secondary);
-  border: 1px solid var(--color-border-subtle);
-  overflow: hidden;
-}
-
-.oa-bare-tool-head {
-  width: 100%;
-  justify-content: flex-start;
-  padding: 8px 10px;
-  min-height: 34px;
-  border-radius: 0;
-  text-align: left;
-}
-
-.oa-bare-tool-head .oa-btn-inner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-}
-
-.oa-bare-tool-icon {
-  display: inline-flex;
-  align-items: center;
-  color: var(--color-text-secondary);
-  flex: 0 0 auto;
-}
-
-.oa-bare-tool-icon[data-state="error"] {
-  color: var(--color-text-danger);
-}
-
-.oa-bare-tool-icon[data-state="running"] {
-  animation: oa-bare-spin 1.1s linear infinite;
-}
-
-.oa-bare-tool-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  color: var(--color-text-secondary);
-}
-
-.oa-bare-tool-chevron {
-  flex: 0 0 auto;
-  color: var(--color-text-tertiary);
-}
-
-.oa-bare-tool-output {
-  margin: 0;
-  padding: 10px 12px;
-  max-height: 280px;
-  overflow: auto;
-  border-top: 1px solid var(--color-border-subtle);
-  background-color: var(--color-surface);
-  color: var(--color-text-secondary);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.48;
-  white-space: pre-wrap;
-  word-break: break-word;
+/* Keep the live working ring monochrome to match our color scheme. */
+.oa-bare-assistant [data-slot="working-ring"] {
+  border-color: color-mix(in srgb, var(--color-text-tertiary) 35%, transparent);
+  border-top-color: var(--color-text);
 }
 
 .oa-bare-error {
@@ -243,14 +177,6 @@ input::selection {
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
-}
-
-.oa-bare-streaming-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 9999px;
-  background-color: var(--color-text-tertiary);
-  animation: oa-bare-pulse 1.2s ease-in-out infinite;
 }
 
 .oa-bare-composer-wrap {
@@ -317,23 +243,4 @@ input::selection {
 
 .oa-bare-submit {
   flex: 0 0 auto;
-}
-
-@keyframes oa-bare-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes oa-bare-pulse {
-  0%,
-  100% {
-    opacity: 0.3;
-  }
-  50% {
-    opacity: 0.9;
-  }
 }

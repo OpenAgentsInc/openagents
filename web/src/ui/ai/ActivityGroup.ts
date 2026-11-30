@@ -512,7 +512,8 @@ const ActivityThoughtRow = Html.component({
             .children(
               MarkdownView(h, {
                 content: props.text,
-                className: props.said ? "oa-act-said-prose" : "oa-act-thought-prose"
+                className: props.said ? "oa-act-said-prose" : "oa-act-thought-prose",
+                streaming: props.running
               })
             ),
           isLong && !props.running

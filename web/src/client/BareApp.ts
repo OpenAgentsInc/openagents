@@ -1,9 +1,21 @@
 import { Command, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Effect, Queue, Schema, Stream } from "effect"
+import { Duration, Effect, Queue, Schema, Stream } from "effect"
+import { ActivityItem } from "../shared/wire.ts"
+import { ActivityGroup } from "../ui/ai/ActivityGroup.ts"
+import { WorkingRow } from "../ui/ai/Message.ts"
 import { Button } from "../ui/Button.ts"
 import { Icon } from "../ui/Icon.ts"
 import { MarkdownView } from "../ui/Markdown.ts"
+import {
+  advanceAssistantTextScan,
+  ASSISTANT_DELIVERY_THROTTLE_MS,
+  ASSISTANT_IDLE_FLUSH_MS,
+  type AssistantTextScan,
+  EMPTY_ASSISTANT_TEXT_SCAN,
+  readyAssistantBoundary,
+  STREAM_FADE_SETTLE_MS
+} from "../ui/streamingMarkdown.ts"
 import { Textarea } from "../ui/Textarea.ts"
 
 interface NativeDesktopMessageHandler {
@@ -40,7 +52,8 @@ export const focusBareInput = (force = true): void => {
 }
 
 const pendingAcks = new Map<string, (accepted: boolean) => void>()
-const eventListeners = new Set<(event: BareWorkerEvent) => void>()
+const eventListeners = new Set<(event: BareWorkerEvent, at: number) => void>()
+const scanByMessageId = new Map<string, AssistantTextScan>()
 let nextRequestSeq = 0
 
 const getNativeHandler = (): NativeDesktopMessageHandler | undefined => {
@@ -104,11 +117,11 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
   }
 }
 
-export const dispatchBareWorkerEvent = (raw: unknown): void => {
+export const dispatchBareWorkerEvent = (raw: unknown, at = Date.now()): void => {
   const ev = parseBareWorkerEvent(raw)
   if (ev === null) return
   for (const listener of eventListeners) {
-    listener(ev)
+    listener(ev, at)
   }
 }
 
@@ -140,41 +153,17 @@ export const startNativeWindowDrag = (): void => {
   getNativeHandler()?.postMessage({ method: "drag" })
 }
 
-export const BareBlock = Schema.Union([
-  Schema.Struct({
-    id: Schema.String,
-    kind: Schema.Literal("thought"),
-    text: Schema.String
-  }),
-  Schema.Struct({
-    id: Schema.String,
-    kind: Schema.Literal("tool"),
-    toolKind: Schema.Literals(["command", "view"]),
-    label: Schema.String,
-    running: Schema.Boolean,
-    exit: Schema.NullOr(Schema.Number),
-    timedOut: Schema.Boolean,
-    output: Schema.String
-  }),
-  Schema.Struct({
-    id: Schema.String,
-    kind: Schema.Literal("reply"),
-    text: Schema.String
-  }),
-  Schema.Struct({
-    id: Schema.String,
-    kind: Schema.Literal("error"),
-    text: Schema.String
-  })
-])
-export type BareBlock = typeof BareBlock.Type
-
 export const BareMessage = Schema.Struct({
   id: Schema.String,
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
-  blocks: Schema.Array(BareBlock),
-  streaming: Schema.Boolean
+  rawText: Schema.String,
+  activity: Schema.Array(ActivityItem),
+  errorText: Schema.String,
+  startedAtMs: Schema.Number,
+  durationMs: Schema.NullOr(Schema.Number),
+  streaming: Schema.Boolean,
+  fadeActive: Schema.Boolean
 })
 export type BareMessage = typeof BareMessage.Type
 
@@ -183,8 +172,9 @@ export const BareMsg = UiSchema.TaggedEnum({
   Submit: {},
   SubmitAck: { accepted: Schema.Boolean },
   Interrupt: {},
-  WorkerEvent: { event: BareWorkerEvent },
-  ToggleBlock: { id: Schema.String }
+  WorkerEvent: { event: BareWorkerEvent, at: Schema.Number },
+  IdleFlushElapsed: { gen: Schema.Number, at: Schema.Number },
+  FadeSettled: { messageId: Schema.String }
 })
 export type BareMsg = typeof BareMsg.Type
 
@@ -229,14 +219,42 @@ export class InterruptBareTurn extends Command.Service<InterruptBareTurn>()(
   )
 }
 
+export class ScheduleBareStreamFlush extends Command.Service<ScheduleBareStreamFlush>()(
+  "openagents/ScheduleBareStreamFlush",
+  {
+    args: { gen: Schema.Number, delayMs: Schema.Number, wakeAt: Schema.Number },
+    success: BareMsg
+  }
+) {
+  static readonly layer = this.toLayer(({ gen, delayMs, wakeAt }) =>
+    Effect.sleep(Duration.millis(Math.max(0, delayMs))).pipe(
+      Effect.as(BareMsg.IdleFlushElapsed({ gen, at: wakeAt }))
+    )
+  )
+}
+
+export class ScheduleBareFadeSettle extends Command.Service<ScheduleBareFadeSettle>()(
+  "openagents/ScheduleBareFadeSettle",
+  {
+    args: { messageId: Schema.String },
+    success: BareMsg
+  }
+) {
+  static readonly layer = this.toLayer(({ messageId }) =>
+    Effect.sleep(Duration.millis(STREAM_FADE_SETTLE_MS)).pipe(
+      Effect.as(BareMsg.FadeSettled({ messageId }))
+    )
+  )
+}
+
 const bareWorkerEventsSubscription = Subscription.make(
   "openagents/BareWorkerEvents",
   Stream.callback<BareMsg>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
         ensureNativeDispatchers()
-        const listener = (event: BareWorkerEvent) => {
-          Queue.offerUnsafe(queue, BareMsg.WorkerEvent({ event }))
+        const listener = (event: BareWorkerEvent, at: number) => {
+          Queue.offerUnsafe(queue, BareMsg.WorkerEvent({ event, at }))
         }
         eventListeners.add(listener)
         return listener
@@ -254,13 +272,17 @@ export const BareModel = Schema.Struct({
   submitting: Schema.Boolean,
   streaming: Schema.Boolean,
   nextSeq: Schema.Number,
-  messages: Schema.Array(BareMessage),
-  expandedIds: Schema.Array(Schema.String)
+  lastDeliveryAt: Schema.Number,
+  flushGen: Schema.Number,
+  idleTimerArmed: Schema.Boolean,
+  idleFlushDueAt: Schema.Number,
+  messages: Schema.Array(BareMessage)
 })
 export type BareModel = typeof BareModel.Type
 
 let threadStickyBottom = true
 let programmaticScroll = false
+let lastThreadScrollTop = 0
 
 export const installThreadScrollTracking = (): void => {
   if (typeof document === "undefined") return
@@ -271,29 +293,53 @@ export const installThreadScrollTracking = (): void => {
       const target = event.target
       if (target instanceof HTMLElement && target.dataset.testid === "bare-thread") {
         const distanceFromBottom = target.scrollHeight - target.scrollTop - target.clientHeight
-        threadStickyBottom = distanceFromBottom < 48
+        if (distanceFromBottom < 48) {
+          threadStickyBottom = true
+        } else if (target.scrollTop < lastThreadScrollTop - 1) {
+          threadStickyBottom = false
+        }
+        lastThreadScrollTop = target.scrollTop
       }
     },
     { capture: true, passive: true }
   )
 }
 
-export const scrollThreadToBottom = (force = false): void => {
+const prefersReducedMotion = (): boolean =>
+  typeof window !== "undefined" &&
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches
+
+export const scrollThreadToBottom = (force = false, smooth = false): void => {
   if (typeof document === "undefined") return
   if (force) {
     threadStickyBottom = true
   } else if (!threadStickyBottom) {
     return
   }
+  const useSmooth = smooth && !force && !prefersReducedMotion()
   const applyScroll = () => {
     const el = document.querySelector<HTMLElement>('[data-testid="bare-thread"]')
     if (!el) return
     if (!force && !threadStickyBottom) return
     programmaticScroll = true
-    el.scrollTop = el.scrollHeight
+    if (useSmooth && typeof el.scrollTo === "function") {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" })
+    } else {
+      el.scrollTop = el.scrollHeight
+    }
+    lastThreadScrollTop = el.scrollTop
     queueMicrotask(() => {
       programmaticScroll = false
     })
+  }
+  if (useSmooth) {
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(applyScroll)
+    } else {
+      applyScroll()
+    }
+    return
   }
   applyScroll()
   if (typeof requestAnimationFrame === "function") {
@@ -304,132 +350,294 @@ export const scrollThreadToBottom = (force = false): void => {
   }
 }
 
-const applyWorkerEvent = (model: BareModel, event: BareWorkerEvent): BareModel => {
-  if (model.messages.length === 0) return model
+type BareStreamCommand = Command.Command<BareMsg, ScheduleBareStreamFlush | ScheduleBareFadeSettle>
+
+interface WorkerUpdateResult {
+  readonly model: BareModel
+  readonly commands: ReadonlyArray<BareStreamCommand>
+}
+
+const durationBetween = (
+  startedAtMs: number | undefined,
+  endedAtMs: number
+): number | undefined => {
+  if (startedAtMs === undefined || startedAtMs <= 0 || endedAtMs < startedAtMs) {
+    return undefined
+  }
+  return endedAtMs - startedAtMs
+}
+
+const closeRunningThoughts = (items: Array<ActivityItem>, at: number): void => {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]
+    if (item && item.kind === "thought" && item.running === true) {
+      const durationMs = durationBetween(item.startedAtMs, at)
+      items[i] = {
+        ...item,
+        running: false,
+        ...(durationMs !== undefined ? { durationMs } : {})
+      }
+    }
+  }
+}
+
+const applyWorkerEvent = (
+  model: BareModel,
+  event: BareWorkerEvent,
+  at: number
+): WorkerUpdateResult => {
+  if (model.messages.length === 0) return { model, commands: [] }
   const lastIdx = model.messages.length - 1
   const last = model.messages[lastIdx]
-  if (!last || last.role !== "assistant") return model
+  if (!last || last.role !== "assistant") return { model, commands: [] }
 
   let nextSeq = model.nextSeq
-  const blocks = [...last.blocks]
+  let lastDeliveryAt = model.lastDeliveryAt
+  let flushGen = model.flushGen
+  let idleTimerArmed = model.idleTimerArmed
+  let idleFlushDueAt = model.idleFlushDueAt
+  const activity = [...last.activity]
+  let replyText = last.text
+  let replyRawText = last.rawText
+  let errorText = last.errorText
+  const startedAtMs = last.startedAtMs > 0 ? last.startedAtMs : at
+  let durationMs = last.durationMs
   let streaming = last.streaming
+  let fadeActive = last.fadeActive
+  const commands: Array<BareStreamCommand> = []
+  let shouldScroll = false
+  let smoothScroll = false
+
+  const promoteInterimReply = () => {
+    const trimmed = replyRawText.trim()
+    if (trimmed.length > 0) {
+      nextSeq += 1
+      activity.push({
+        id: `act-${nextSeq}`,
+        kind: "said",
+        text: trimmed,
+        running: false
+      })
+    }
+    replyText = ""
+    replyRawText = ""
+    scanByMessageId.delete(last.id)
+    lastDeliveryAt = -1
+    idleFlushDueAt = 0
+  }
 
   switch (event.kind) {
     case "thought": {
-      if (event.text.length === 0) return model
-      const prev = blocks[blocks.length - 1]
-      if (prev && prev.kind === "thought") {
-        blocks[blocks.length - 1] = { ...prev, text: prev.text + event.text }
+      if (event.text.length === 0) return { model, commands: [] }
+      if (replyRawText.length > 0) {
+        promoteInterimReply()
+      }
+      const tail = activity[activity.length - 1]
+      if (tail && tail.kind === "thought" && tail.running === true) {
+        activity[activity.length - 1] = {
+          ...tail,
+          text: `${tail.text ?? ""}${event.text}`
+        }
       } else {
         nextSeq += 1
-        blocks.push({ id: `blk-${nextSeq}`, kind: "thought", text: event.text })
+        activity.push({
+          id: `act-${nextSeq}`,
+          kind: "thought",
+          text: event.text,
+          running: true,
+          ...(at > 0 ? { startedAtMs: at } : {})
+        })
       }
+      shouldScroll = true
       break
     }
     case "ask": {
+      closeRunningThoughts(activity, at)
+      if (replyRawText.length > 0) {
+        promoteInterimReply()
+      }
       nextSeq += 1
-      blocks.push({
-        id: `blk-${nextSeq}`,
-        kind: "tool",
-        toolKind: "command",
-        label: event.command || "command",
+      activity.push({
+        id: `act-${nextSeq}`,
+        kind: "command",
+        command: event.command || "command",
+        output: "",
         running: true,
-        exit: null,
-        timedOut: false,
-        output: ""
+        ...(at > 0 ? { startedAtMs: at } : {})
       })
+      shouldScroll = true
       break
     }
     case "command": {
+      closeRunningThoughts(activity, at)
+      if (replyRawText.length > 0) {
+        promoteInterimReply()
+      }
       let matched = -1
-      for (let i = blocks.length - 1; i >= 0; i -= 1) {
-        const b = blocks[i]
-        if (b && b.kind === "tool" && b.toolKind === "command" && b.running) {
-          if (b.label === event.command || matched === -1) {
+      for (let i = activity.length - 1; i >= 0; i -= 1) {
+        const item = activity[i]
+        if (item && item.kind === "command" && item.running === true) {
+          if (item.command === event.command || matched === -1) {
             matched = i
-            if (b.label === event.command) break
+            if (item.command === event.command) break
           }
         }
       }
       if (matched !== -1) {
-        const cur = blocks[matched]!
-        if (cur.kind === "tool") {
-          blocks[matched] = {
-            ...cur,
-            label: event.command || cur.label,
-            running: false,
-            exit: event.exit,
-            timedOut: event.timedOut,
-            output: event.output
-          }
+        const cur = activity[matched]!
+        const itemDuration = durationBetween(cur.startedAtMs, at)
+        activity[matched] = {
+          ...cur,
+          command: event.command || cur.command || "command",
+          exit: event.exit,
+          timedOut: event.timedOut,
+          output: event.output,
+          running: false,
+          ...(itemDuration !== undefined ? { durationMs: itemDuration } : {})
         }
       } else {
         nextSeq += 1
-        blocks.push({
-          id: `blk-${nextSeq}`,
-          kind: "tool",
-          toolKind: "command",
-          label: event.command || "command",
-          running: false,
+        activity.push({
+          id: `act-${nextSeq}`,
+          kind: "command",
+          command: event.command || "command",
           exit: event.exit,
           timedOut: event.timedOut,
-          output: event.output
+          output: event.output,
+          running: false
         })
       }
+      shouldScroll = true
       break
     }
     case "view": {
+      closeRunningThoughts(activity, at)
+      if (replyRawText.length > 0) {
+        promoteInterimReply()
+      }
       nextSeq += 1
-      blocks.push({
-        id: `blk-${nextSeq}`,
-        kind: "tool",
-        toolKind: "view",
-        label: event.path,
-        running: false,
-        exit: event.found ? 0 : 1,
-        timedOut: false,
-        output: ""
+      activity.push({
+        id: `act-${nextSeq}`,
+        kind: "view",
+        path: event.path,
+        found: event.found,
+        running: false
       })
+      shouldScroll = true
       break
     }
     case "reply": {
-      if (event.text.length === 0) return model
-      const prev = blocks[blocks.length - 1]
-      if (prev && prev.kind === "reply") {
-        blocks[blocks.length - 1] = { ...prev, text: prev.text + event.text }
+      if (event.text.length === 0) return { model, commands: [] }
+      closeRunningThoughts(activity, at)
+      replyRawText += event.text
+
+      const throttled =
+        lastDeliveryAt >= 0 && at - lastDeliveryAt < ASSISTANT_DELIVERY_THROTTLE_MS
+      if (!throttled) {
+        const prevScan = scanByMessageId.get(last.id) ?? EMPTY_ASSISTANT_TEXT_SCAN
+        const scan = advanceAssistantTextScan(prevScan, replyRawText)
+        scanByMessageId.set(last.id, scan)
+        const boundary = readyAssistantBoundary(scan)
+        const ready = boundary === -1 ? "" : replyRawText.slice(0, boundary)
+        // Never shrink text already revealed by an earlier idle delivery.
+        if (ready.length > 0 && !replyText.startsWith(ready)) {
+          replyText = ready
+          lastDeliveryAt = at
+          shouldScroll = true
+          smoothScroll = true
+        }
+      }
+
+      if (replyText !== replyRawText) {
+        idleFlushDueAt = at + ASSISTANT_IDLE_FLUSH_MS
+        if (!idleTimerArmed) {
+          flushGen += 1
+          idleTimerArmed = true
+          commands.push(
+            ScheduleBareStreamFlush.make({
+              gen: flushGen,
+              delayMs: ASSISTANT_IDLE_FLUSH_MS,
+              wakeAt: idleFlushDueAt
+            })
+          )
+        }
       } else {
-        nextSeq += 1
-        blocks.push({ id: `blk-${nextSeq}`, kind: "reply", text: event.text })
+        idleFlushDueAt = 0
       }
       break
     }
     case "ended": {
+      closeRunningThoughts(activity, at)
+      const flushed = replyText !== replyRawText
+      replyText = replyRawText
+      scanByMessageId.delete(last.id)
       streaming = false
-      for (let i = 0; i < blocks.length; i += 1) {
-        const b = blocks[i]
-        if (b && b.kind === "tool" && b.running) {
-          blocks[i] = { ...b, running: false }
+      lastDeliveryAt = -1
+      idleFlushDueAt = 0
+      idleTimerArmed = false
+      flushGen += 1
+      const interrupted = event.ending === "interrupted" || event.ending === "stopped"
+      for (let i = 0; i < activity.length; i += 1) {
+        const item = activity[i]
+        if (item && item.running === true) {
+          const itemDuration = durationBetween(item.startedAtMs, at)
+          activity[i] = {
+            ...item,
+            running: false,
+            ...(interrupted ? { interrupted: true } : {}),
+            ...(itemDuration !== undefined ? { durationMs: itemDuration } : {})
+          }
         }
+      }
+      const turnDuration = durationBetween(startedAtMs, at)
+      if (turnDuration !== undefined) {
+        durationMs = turnDuration
       }
       const isErr =
         event.ending === "error" || event.ending === "failed" || event.ending === "usage_limit"
       if (isErr && event.text.trim().length > 0) {
-        nextSeq += 1
-        blocks.push({ id: `blk-${nextSeq}`, kind: "error", text: event.text.trim() })
+        errorText = event.text.trim()
       }
+      if (replyText.length > 0) {
+        fadeActive = true
+        commands.push(ScheduleBareFadeSettle.make({ messageId: last.id }))
+      } else {
+        fadeActive = false
+      }
+      shouldScroll = true
+      smoothScroll = flushed
       break
     }
   }
 
   const nextMessages = [...model.messages]
-  nextMessages[lastIdx] = { ...last, blocks, streaming }
-  scrollThreadToBottom(false)
+  nextMessages[lastIdx] = {
+    ...last,
+    text: replyText,
+    rawText: replyRawText,
+    activity,
+    errorText,
+    startedAtMs,
+    durationMs,
+    streaming,
+    fadeActive
+  }
+  if (shouldScroll) {
+    scrollThreadToBottom(false, smoothScroll)
+  }
 
   return {
-    ...model,
-    nextSeq,
-    streaming,
-    messages: nextMessages
+    model: {
+      ...model,
+      nextSeq,
+      lastDeliveryAt,
+      flushGen,
+      idleTimerArmed,
+      idleFlushDueAt,
+      streaming,
+      messages: nextMessages
+    },
+    commands
   }
 }
 
@@ -444,8 +652,11 @@ export const BareApp = Html.component({
     submitting: false,
     streaming: false,
     nextSeq: 0,
-    messages: [],
-    expandedIds: []
+    lastDeliveryAt: -1,
+    flushGen: 0,
+    idleTimerArmed: false,
+    idleFlushDueAt: 0,
+    messages: []
   }),
   subscriptions: () => [bareWorkerEventsSubscription],
   update: {
@@ -467,15 +678,25 @@ export const BareApp = Html.component({
           id: `msg-${userSeq}`,
           role: "user",
           text: trimmed,
-          blocks: [],
-          streaming: false
+          rawText: trimmed,
+          activity: [],
+          errorText: "",
+          startedAtMs: 0,
+          durationMs: null,
+          streaming: false,
+          fadeActive: false
         },
         {
           id: `msg-${assistantSeq}`,
           role: "assistant",
           text: "",
-          blocks: [],
-          streaming: true
+          rawText: "",
+          activity: [],
+          errorText: "",
+          startedAtMs: 0,
+          durationMs: null,
+          streaming: true,
+          fadeActive: true
         }
       ]
       scrollThreadToBottom(true)
@@ -488,6 +709,10 @@ export const BareApp = Html.component({
         submitting: true,
         streaming: true,
         nextSeq: assistantSeq,
+        lastDeliveryAt: -1,
+        idleTimerArmed: false,
+        idleFlushDueAt: 0,
+        flushGen: $.model.flushGen + 1,
         messages: nextMessages
       }).run(SubmitBarePrompt.make({ text: trimmed }))
     },
@@ -502,27 +727,79 @@ export const BareApp = Html.component({
       }
       const prev = $.model.messages
       const last = prev[prev.length - 1]
-      if (last && last.role === "assistant" && last.blocks.length === 0) {
+      if (last && last.role === "assistant" && last.activity.length === 0 && last.rawText.length === 0) {
         return $.evolve({
           submitting: false,
           streaming: false,
+          idleTimerArmed: false,
+          idleFlushDueAt: 0,
+          flushGen: $.model.flushGen + 1,
           messages: prev.slice(0, -1)
         })
       }
-      return $.evolve({ submitting: false, streaming: false })
+      return $.evolve({
+        submitting: false,
+        streaming: false,
+        idleTimerArmed: false,
+        idleFlushDueAt: 0,
+        flushGen: $.model.flushGen + 1
+      })
     },
     Interrupt: ($) => {
       if (!$.model.streaming) return $.model
       return $.run(InterruptBareTurn.make())
     },
-    WorkerEvent: ($, msg) => applyWorkerEvent($.model, msg.event),
-    ToggleBlock: ($, msg) => {
-      const exists = $.model.expandedIds.includes(msg.id)
+    WorkerEvent: ($, msg) => {
+      const result = applyWorkerEvent($.model, msg.event, msg.at)
+      return result.commands.length > 0
+        ? $.set(result.model).run(...result.commands)
+        : result.model
+    },
+    IdleFlushElapsed: ($, msg) => {
+      if (msg.gen !== $.model.flushGen) {
+        return $.model
+      }
+      if (!$.model.streaming || $.model.idleFlushDueAt <= 0) {
+        return $.model.idleTimerArmed ? $.evolve({ idleTimerArmed: false }) : $.model
+      }
+      const remaining = $.model.idleFlushDueAt - msg.at
+      if (remaining > 0) {
+        return $.run(
+          ScheduleBareStreamFlush.make({
+            gen: msg.gen,
+            delayMs: remaining,
+            wakeAt: $.model.idleFlushDueAt
+          })
+        )
+      }
+      const lastIdx = $.model.messages.length - 1
+      const last = $.model.messages[lastIdx]
+      if (!last || last.role !== "assistant") {
+        return $.evolve({ idleTimerArmed: false, idleFlushDueAt: 0 })
+      }
+      const changed = last.text !== last.rawText
+      const nextMessages = [...$.model.messages]
+      if (changed) {
+        nextMessages[lastIdx] = { ...last, text: last.rawText }
+        scrollThreadToBottom(false, true)
+      }
       return $.evolve({
-        expandedIds: exists
-          ? $.model.expandedIds.filter((id) => id !== msg.id)
-          : [...$.model.expandedIds, msg.id]
+        lastDeliveryAt: changed ? msg.at : $.model.lastDeliveryAt,
+        idleTimerArmed: false,
+        idleFlushDueAt: 0,
+        messages: nextMessages
       })
+    },
+    FadeSettled: ($, msg) => {
+      let changed = false
+      const nextMessages = $.model.messages.map((item) => {
+        if (item.id === msg.messageId && !item.streaming && item.fadeActive) {
+          changed = true
+          return { ...item, fadeActive: false }
+        }
+        return item
+      })
+      return changed ? $.evolve({ messages: nextMessages }) : $.model
     }
   },
   view: (h, model) => {
@@ -549,121 +826,62 @@ export const BareApp = Html.component({
                         .attrs({ "data-role": "user", "data-testid": "bare-user-msg" })
                         .children(h.div.class("oa-bare-user-bubble").children(msg.text))
                     }
+                    const hasActivity = msg.activity.length > 0
+                    const hasReply = msg.text.length > 0
+                    const hasRunningTool = msg.activity.some(
+                      (item) =>
+                        item.running === true &&
+                        (item.kind === "command" || item.kind === "view")
+                    )
+                    const hasRunningThought = msg.activity.some(
+                      (item) => item.running === true && item.kind === "thought"
+                    )
+                    const workingLabel = hasReply
+                      ? "Responding…"
+                      : hasRunningTool
+                        ? "Working…"
+                        : hasRunningThought
+                          ? "Thinking…"
+                          : "Working…"
+
                     return h.div
                       .key(msg.id)
                       .class("oa-bare-msg")
                       .attrs({ "data-role": "assistant", "data-testid": "bare-assistant-msg" })
                       .children(
                         h.div.class("oa-bare-assistant").children(
-                          ...msg.blocks.map((block) => {
-                            const expanded = model.expandedIds.includes(block.id)
-                            if (block.kind === "thought") {
-                              return h.div
-                                .key(block.id)
-                                .class("oa-bare-thought")
-                                .attrs({ "data-testid": "bare-thought" })
+                          hasActivity
+                            ? ActivityGroup(h, {
+                                key: `act-${msg.id}`,
+                                props: {
+                                  items: [...msg.activity],
+                                  streaming: msg.streaming,
+                                  ...(msg.durationMs !== null
+                                    ? { durationMs: msg.durationMs }
+                                    : {})
+                                }
+                              })
+                            : null,
+                          hasReply
+                            ? h.div
+                                .key(`reply-${msg.id}`)
+                                .attrs({ "data-testid": "bare-reply" })
                                 .children(
-                                  Button(h, {
-                                    variant: "ghost",
-                                    color: "secondary",
-                                    size: "xs",
-                                    className: "oa-bare-thought-toggle",
-                                    onClick: BareMsg.ToggleBlock({ id: block.id }) as BareMsg,
-                                    children: [
-                                      Icon(h, {
-                                        name: expanded ? "chevron-down" : "chevron-right",
-                                        size: 13
-                                      }),
-                                      h.span("Thinking")
-                                    ]
-                                  }),
-                                  expanded
-                                    ? h.div.class("oa-bare-thought-body").children(block.text)
-                                    : null
+                                  MarkdownView(h, {
+                                    content: msg.text,
+                                    className: "oa-bare-reply",
+                                    streaming: msg.fadeActive
+                                  })
                                 )
-                            }
-                            if (block.kind === "tool") {
-                              const hasOutput = block.output.trim().length > 0
-                              const failed =
-                                !block.running &&
-                                (block.timedOut || (block.exit !== null && block.exit !== 0))
-                              const iconName = block.running
-                                ? "loader"
-                                : failed
-                                  ? "alert-circle"
-                                  : block.toolKind === "view"
-                                    ? "file-text"
-                                    : "terminal"
-                              const stateAttr = block.running
-                                ? "running"
-                                : failed
-                                  ? "error"
-                                  : "done"
-                              const labelText =
-                                block.toolKind === "view" ? `Read ${block.label}` : block.label
-                              return h.div
-                                .key(block.id)
-                                .class("oa-bare-tool")
-                                .attrs({
-                                  "data-testid": "bare-tool",
-                                  "data-tool-state": stateAttr
-                                })
-                                .children(
-                                  Button(h, {
-                                    variant: "ghost",
-                                    color: "secondary",
-                                    size: "xs",
-                                    block: true,
-                                    className: "oa-bare-tool-head",
-                                    onClick: hasOutput
-                                      ? (BareMsg.ToggleBlock({ id: block.id }) as BareMsg)
-                                      : undefined,
-                                    children: [
-                                      h.span
-                                        .class("oa-bare-tool-icon")
-                                        .attrs({ "data-state": stateAttr })
-                                        .children(Icon(h, { name: iconName, size: 13 })),
-                                      h.span.class("oa-bare-tool-label").children(labelText),
-                                      hasOutput
-                                        ? h.span
-                                            .class("oa-bare-tool-chevron")
-                                            .children(
-                                              Icon(h, {
-                                                name: expanded ? "chevron-down" : "chevron-right",
-                                                size: 13
-                                              })
-                                            )
-                                        : null
-                                    ]
-                                  }),
-                                  expanded && hasOutput
-                                    ? h.pre
-                                        .class("oa-bare-tool-output")
-                                        .attrs({ "data-testid": "bare-tool-output" })
-                                        .children(h.code(block.output))
-                                    : null
-                                )
-                            }
-                            if (block.kind === "error") {
-                              return h.div
-                                .key(block.id)
+                            : null,
+                          msg.errorText.length > 0
+                            ? h.div
+                                .key(`err-${msg.id}`)
                                 .class("oa-bare-error")
                                 .attrs({ "data-testid": "bare-error" })
-                                .children(block.text)
-                            }
-                            return h.div
-                              .key(block.id)
-                              .attrs({ "data-testid": "bare-reply" })
-                              .children(
-                                MarkdownView(h, {
-                                  content: block.text,
-                                  className: "oa-bare-reply"
-                                })
-                              )
-                          }),
-                          msg.streaming && msg.blocks.length === 0
-                            ? h.div.class("oa-bare-streaming-dot")
-                            : null
+                                .children(msg.errorText)
+                            : null,
+                          msg.streaming ? WorkingRow(h, { label: workingLabel }) : null
                         )
                       )
                   })

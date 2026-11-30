@@ -5,6 +5,8 @@ import {
   focusBareInput,
   installThreadScrollTracking,
   InterruptBareTurn,
+  ScheduleBareFadeSettle,
+  ScheduleBareStreamFlush,
   startNativeWindowDrag,
   SubmitBarePrompt
 } from "./BareApp.ts"
@@ -44,7 +46,12 @@ const installEnterSubmitGuard = () => {
   )
 }
 
-const BareServices = Layer.mergeAll(SubmitBarePrompt.layer, InterruptBareTurn.layer)
+const BareServices = Layer.mergeAll(
+  SubmitBarePrompt.layer,
+  InterruptBareTurn.layer,
+  ScheduleBareStreamFlush.layer,
+  ScheduleBareFadeSettle.layer
+)
 
 const Main = Layer.effectDiscard(
   Effect.gen(function* () {
