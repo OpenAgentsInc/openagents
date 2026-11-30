@@ -318,6 +318,9 @@ private final class NeonWorkerSession {
         env["PATH"] = merged.joined(separator: ":")
         env["SSH_CONNECTION"] = "1"
         env["OA_AGENT_MODEL"] = "google/gemini-4-neon"
+        env["OA_AGENT_BARE_MODE"] = "1"
+        env["OA_AGENT_ALLOWED_TOOLS"] = "Read,Edit,Write,Bash,Glob,Grep"
+        env["OA_AGENT_SUBAGENTS"] = "0"
         env["OA_AGENT_PERMISSION_MODE"] = "bypass"
         env["OA_AGENT_BYPASS_PERMISSIONS"] = "1"
         env["OA_AGENT_SANDBOX_MODE"] = "off"
@@ -326,6 +329,7 @@ private final class NeonWorkerSession {
         env["OA_AGENT_AUTO_MEMORY"] = "0"
         env["OA_MCP_ALLOWLIST_EMPTY"] = "1"
         env["OA_MCP_SERVERS_JSON"] = "[]"
+        env.removeValue(forKey: "OA_DESKTOP_AUTH_FILE")
         return env
     }
 }
