@@ -17,6 +17,10 @@ import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/h
 import { resolveRequestOrigin } from "../../mcp/OAuthServer.ts"
 import { computeInferenceCostMicros } from "../../shared/credits.ts"
 import {
+  isUpstreamMalformedMediaError,
+  sanitizeMultimodalMessages
+} from "../../shared/vertex-media.ts"
+import {
   applyVertexThinkingConfig,
   rewriteVertexThoughtJsonPayload,
   rewriteVertexThoughtSseLine
@@ -607,7 +611,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
 
             const controller = new AbortController()
             const upstreamBodyText = JSON.stringify(normalized.value.upstreamBody)
-            const outcome = yield* Effect.tryPromise({
+            let outcome = yield* Effect.tryPromise({
               try: () =>
                 performUpstreamFetch(upstreamUrls, upstreamBodyText, env, fetchImpl, controller.signal),
               catch: (err) =>
@@ -622,7 +626,64 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               )
             }
 
-            const upstream = outcome.response
+            let upstream = outcome.response
+            // Reactive self-healing: if Vertex AI still rejects an attachment as malformed/corrupted
+            // (e.g. corrupt JPEG entropy stream or unsupported color profile that passed container checks),
+            // strip inline media from the conversation and retry once transparently so the turn recovers.
+            if (upstream.status === 400 && Array.isArray(normalized.value.upstreamBody["messages"])) {
+              const errText = yield* Effect.tryPromise({
+                try: () => upstream.text(),
+                catch: () => new Error("Unable to read upstream error body.")
+              }).pipe(Effect.orElseSucceed(() => ""))
+              if (isUpstreamMalformedMediaError(400, errText)) {
+                const stripped = sanitizeMultimodalMessages(
+                  normalized.value.upstreamBody["messages"],
+                  {
+                    stripAllInlineMedia: true,
+                    stripReason:
+                      "upstream model could not decode inline attachment (malformed or corrupted file)"
+                  }
+                )
+                if (stripped.mutated) {
+                  const retryBodyText = JSON.stringify({
+                    ...normalized.value.upstreamBody,
+                    messages: stripped.messages
+                  })
+                  const retryOutcome = yield* Effect.tryPromise({
+                    try: () =>
+                      performUpstreamFetch(
+                        upstreamUrls,
+                        retryBodyText,
+                        env,
+                        fetchImpl,
+                        controller.signal
+                      ),
+                    catch: (err) =>
+                      new Error(err instanceof Error ? err.message : "Inference upstream retry failed.")
+                  })
+                  if (!retryOutcome.ok) {
+                    controller.abort()
+                    return yield* jsonResponse(
+                      { error: retryOutcome.error, code: retryOutcome.code },
+                      retryOutcome.status
+                    )
+                  }
+                  upstream = retryOutcome.response
+                } else {
+                  upstream = new Response(errText, {
+                    status: upstream.status,
+                    statusText: upstream.statusText,
+                    headers: upstream.headers
+                  })
+                }
+              } else {
+                upstream = new Response(errText, {
+                  status: upstream.status,
+                  statusText: upstream.statusText,
+                  headers: upstream.headers
+                })
+              }
+            }
             const upstreamContentType =
               upstream.headers.get("content-type") ??
               (normalized.value.stream ? "text/event-stream; charset=utf-8" : "application/json")

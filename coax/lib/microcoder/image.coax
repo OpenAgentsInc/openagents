@@ -65,6 +65,43 @@ mc_is_image_path :: (path: string) -> bool {
   return mc_image_ext_type(path).count > 0;
 }
 
+// Minimal structural integrity check so truncated or corrupted images (e.g. a JPEG missing
+// its FF D9 EOI marker or a PNG missing IEND) are never sent to upstream vision models.
+mc_image_is_complete :: (mime: string, data: [] u8) -> bool {
+  if data.count < 14 { return false; }
+  if mime == "image/jpeg" {
+    if data[0] != 0xFF || data[1] != 0xD8 || data[2] != 0xFF { return false; }
+    i := data.count - 2;
+    while i >= 2 {
+      if data[i] == 0xFF && data[i + 1] == 0xD9 { return true; }
+      i -= 1;
+    }
+    return false;
+  }
+  if mime == "image/png" {
+    if data.count < 33 { return false; }
+    // PNG must end with IEND chunk marker ('I','E','N','D' followed by 4-byte CRC).
+    if data.count < 12 { return false; }
+    i := data.count - 8;
+    while i >= 8 {
+      if data[i] == 'I' && data[i + 1] == 'E' && data[i + 2] == 'N' && data[i + 3] == 'D' { return true; }
+      i -= 1;
+    }
+    return false;
+  }
+  if mime == "image/webp" {
+    if data.count < 20 { return false; }
+    riff_sz := cast(int) data[4] + (cast(int) data[5] << 8) + (cast(int) data[6] << 16) + (cast(int) data[7] << 24);
+    return riff_sz >= 12 && riff_sz + 8 <= data.count;
+  }
+  if mime == "image/gif" {
+    end := data.count - 1;
+    while end > 10 && data[end] == 0 { end -= 1; }
+    return data[end] == 0x3B;
+  }
+  return false;
+}
+
 // Supported LLM multimodal image MIME type from file magic bytes, or "".
 mc_image_magic_type :: (data: [] u8) -> string {
   if data.count >= 8 && data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G' && data[4] == 0x0D && data[5] == 0x0A && data[6] == 0x1A && data[7] == 0x0A {
@@ -300,8 +337,8 @@ mc_image_load :: (cwd: string, path: string, profile: string, raw_scratch: [] u8
   }
   if n <= 0 { return McImageLoad.{why = "not shown: could not read the image file"}; }
   mime := mc_image_magic_type(raw_scratch[0..<n]);
-  if mime.count == 0 { mime = mc_image_ext_type(full); }
-  if mime.count == 0 { return McImageLoad.{why = "not shown: unsupported image format"}; }
+  if mime.count == 0 { return McImageLoad.{why = "not shown: file bytes do not match a supported image format"}; }
+  if !mc_image_is_complete(mime, raw_scratch[0..<n]) { return McImageLoad.{why = "not shown: image file is truncated or corrupted"}; }
   bn := b64_encode(cast(string) raw_scratch[0..<n], b64_out);
   if bn <= 0 { return McImageLoad.{why = "not shown: image attachment buffer is full"}; }
   return McImageLoad.{ok = true, media_type = mime, raw_bytes = n, b64 = cast(string) b64_out[0..<bn]};
@@ -407,6 +444,11 @@ mc_image_view_note :: (path: string, load: McImageLoad, out: [] u8) -> string {
   #assert mc_image_magic_type(gif[..]) == "image/gif";
   webp: [12] u8; webp[0] = 'R'; webp[1] = 'I'; webp[2] = 'F'; webp[3] = 'F'; webp[8] = 'W'; webp[9] = 'E'; webp[10] = 'B'; webp[11] = 'P';
   #assert mc_image_magic_type(webp[..]) == "image/webp";
+  // Truncated JPEG without FF D9 EOI must fail completeness check; complete JPEG passes.
+  trunc_jpg: [16] u8; trunc_jpg[0] = 0xFF; trunc_jpg[1] = 0xD8; trunc_jpg[2] = 0xFF; trunc_jpg[3] = 0xE0;
+  #assert !mc_image_is_complete("image/jpeg", trunc_jpg[..]);
+  good_jpg: [16] u8; good_jpg[0] = 0xFF; good_jpg[1] = 0xD8; good_jpg[2] = 0xFF; good_jpg[14] = 0xFF; good_jpg[15] = 0xD9;
+  #assert mc_image_is_complete("image/jpeg", good_jpg[..]);
 }
 
 #test "image path scan handles macOS screenshots with spaces, U+202F, escapes, quotes, and URLs" {

@@ -14,6 +14,8 @@
  * `reasoning_content` while preserving `extra_content.google.thought_signature` verbatim.
  */
 
+import { sanitizeMultimodalMessages } from "./vertex-media.ts"
+
 const REPLAY_REASONING_KEYS = [
   "reasoning_content",
   "reasoning",
@@ -94,7 +96,9 @@ export const applyVertexThinkingConfig = (
   rawRec: Readonly<Record<string, unknown>> = upstreamBody
 ): void => {
   if (Array.isArray(upstreamBody["messages"])) {
-    upstreamBody["messages"] = stripReplayedReasoningFields(upstreamBody["messages"])
+    const noReasoning = stripReplayedReasoningFields(upstreamBody["messages"])
+    const mediaSanitized = sanitizeMultimodalMessages(noReasoning)
+    upstreamBody["messages"] = mediaSanitized.messages
   }
 
   const rawEffort =

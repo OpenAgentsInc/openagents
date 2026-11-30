@@ -9,6 +9,10 @@
 import { Model, Plugin, Provider } from "@opencode/plugin/effect"
 import { Effect } from "effect"
 import {
+  isUpstreamMalformedMediaError,
+  sanitizeMultimodalMessages
+} from "../shared/vertex-media.ts"
+import {
   applyVertexThinkingConfig,
   createVertexThoughtSseTransformStream,
   isDirectVertexInferenceUrl,
@@ -175,6 +179,8 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
           )
         }
 
+        const outgoingJsonBodies = new WeakMap<Request, string>()
+
         yield* ctx.session.hook(
           "http.request",
           (event) =>
@@ -203,27 +209,44 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                   ? undefined
                   : yield* Effect.promise(() => event.request.clone().text())
 
-              // Direct Vertex OpenAI-compatible endpoints (e.g. Cloud Sandbox / local dev
-              // bypassing /api/v1/inference) also need `google.thinking_config` and
-              // sanitized assistant replay messages so thought summaries stream cleanly.
-              if (bodyText !== undefined && isDirectVertexInferenceUrl(targetUrl)) {
+              // Always sanitize malformed/truncated inline media pre-flight across BOTH
+              // direct Vertex AI (Cloud Sandbox) and /api/v1/inference (Desktop/Mobile/Web).
+              // Direct Vertex endpoints also need `google.thinking_config` and stripped
+              // replayed reasoning fields so thought summaries stream cleanly.
+              if (bodyText !== undefined) {
                 try {
                   const parsed = JSON.parse(bodyText) as unknown
                   if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
                     const bodyObj = parsed as Record<string, unknown>
-                    applyVertexThinkingConfig(bodyObj, bodyObj)
-                    bodyText = JSON.stringify(bodyObj)
+                    let changed = false
+                    if (isDirectVertexInferenceUrl(targetUrl)) {
+                      applyVertexThinkingConfig(bodyObj, bodyObj)
+                      changed = true
+                    } else if (Array.isArray(bodyObj["messages"])) {
+                      const sanitized = sanitizeMultimodalMessages(bodyObj["messages"])
+                      if (sanitized.mutated) {
+                        bodyObj["messages"] = sanitized.messages
+                        changed = true
+                      }
+                    }
+                    if (changed) {
+                      bodyText = JSON.stringify(bodyObj)
+                    }
                   }
                 } catch {
                   // leave non-JSON bodies untouched
                 }
               }
 
-              event.request = new Request(targetUrl, {
+              const nextRequest = new Request(targetUrl, {
                 method: event.request.method,
                 headers,
                 ...(bodyText !== undefined ? { body: bodyText } : {})
               })
+              if (bodyText !== undefined) {
+                outgoingJsonBodies.set(nextRequest, bodyText)
+              }
+              event.request = nextRequest
             }),
           { providerID: OPENAGENTS_PROVIDER_ID }
         )
@@ -232,6 +255,56 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
           "http.response",
           (event) =>
             Effect.gen(function* () {
+              // Reactive self-healing on HTTP 400 malformed/corrupted media errors:
+              // strip inline media from the outgoing request and retry once transparently
+              // so a single broken image/PDF never crashes or poisons a running session.
+              if (event.response.status === 400) {
+                const origBodyText = outgoingJsonBodies.get(event.request)
+                if (origBodyText !== undefined) {
+                  const errText = yield* Effect.promise(() =>
+                    event.response.clone().text().catch(() => "")
+                  )
+                  if (isUpstreamMalformedMediaError(400, errText)) {
+                    try {
+                      const parsed = JSON.parse(origBodyText) as unknown
+                      if (
+                        typeof parsed === "object" &&
+                        parsed !== null &&
+                        !Array.isArray(parsed) &&
+                        Array.isArray((parsed as Record<string, unknown>)["messages"])
+                      ) {
+                        const bodyObj = parsed as Record<string, unknown>
+                        const stripped = sanitizeMultimodalMessages(
+                          bodyObj["messages"] as ReadonlyArray<unknown>,
+                          {
+                            stripAllInlineMedia: true,
+                            stripReason:
+                              "upstream model could not decode inline attachment (malformed or corrupted file)"
+                          }
+                        )
+                        if (stripped.mutated) {
+                          const retryHeaders = new Headers(event.request.headers)
+                          retryHeaders.delete("content-length")
+                          const retried = yield* Effect.promise(() =>
+                            fetch(event.request.url, {
+                              method: event.request.method,
+                              headers: retryHeaders,
+                              body: JSON.stringify({
+                                ...bodyObj,
+                                messages: stripped.messages
+                              })
+                            })
+                          )
+                          event.response = retried
+                        }
+                      }
+                    } catch {
+                      // leave original error response if retry parsing fails
+                    }
+                  }
+                }
+              }
+
               if (!event.response.ok || !isDirectVertexInferenceUrl(event.request.url)) return
               const contentType = (event.response.headers.get("content-type") ?? "").toLowerCase()
               if (contentType.includes("text/event-stream") && event.response.body) {
