@@ -1,11 +1,14 @@
-import { Command, Subscription, UiSchema } from "@effect/ui"
+import { Command, type Component, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Duration, Effect, Queue, Schema, Stream } from "effect"
 import { ActivityItem } from "../shared/wire.ts"
 import { ActivityGroup } from "../ui/ai/ActivityGroup.ts"
 import { WorkingRow } from "../ui/ai/Message.ts"
+import { Alert } from "../ui/Alert.ts"
 import { Button } from "../ui/Button.ts"
 import { Icon } from "../ui/Icon.ts"
+import { LoadingIndicator } from "../ui/Indicator.ts"
+import { Input } from "../ui/Input.ts"
 import { MarkdownView } from "../ui/Markdown.ts"
 import {
   advanceAssistantTextScan,
@@ -18,6 +21,12 @@ import {
 } from "../ui/streamingMarkdown.ts"
 import { Textarea } from "../ui/Textarea.ts"
 import { WorkingDirPicker } from "../ui/WorkingDirPicker.ts"
+import {
+  BareConvexSyncClient,
+  type BareConvexSyncToken,
+  DEFAULT_CONVEX_URL,
+  generateBareUuid
+} from "./services/BareConvexSync.ts"
 
 interface NativeDesktopMessageHandler {
   readonly postMessage: (payload: unknown) => void
@@ -34,6 +43,7 @@ interface NativeDesktopWindow {
     readonly webview?: NativeDesktopMessageHandler | undefined
   } | undefined
   __oaBareAck?: ((id: string, accepted: boolean) => void) | undefined
+  __oaBareRpc?: ((id: string, result: unknown) => void) | undefined
   __oaBareEvent?: ((raw: unknown) => void) | undefined
   __oaBareFocus?: (() => void) | undefined
   __oaBareInitialCwd?: unknown
@@ -46,7 +56,10 @@ export const focusBareInput = (force = true): void => {
       const sel = window.getSelection()
       if (sel && sel.toString().length > 0) return
     }
-    const el = document.querySelector<HTMLTextAreaElement>('[data-testid="bare-input"]')
+    const el =
+      document.querySelector<HTMLTextAreaElement>('[data-testid="bare-input"]') ??
+      document.querySelector<HTMLInputElement>('[data-testid="login-code-input"]') ??
+      document.querySelector<HTMLInputElement>('[data-testid="login-email-input"]')
     if (el && document.activeElement !== el) {
       el.focus({ preventScroll: true })
     }
@@ -57,7 +70,20 @@ export const focusBareInput = (force = true): void => {
   }
 }
 
+const focusLoginField = (testId: "login-email-input" | "login-code-input"): void => {
+  if (typeof document === "undefined") return
+  const run = () => {
+    const el = document.querySelector<HTMLInputElement>(`[data-testid="${testId}"]`)
+    if (el) el.focus({ preventScroll: true })
+  }
+  run()
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(run)
+  }
+}
+
 const pendingAcks = new Map<string, (accepted: boolean) => void>()
+const pendingRpcs = new Map<string, (result: unknown) => void>()
 const eventListeners = new Set<(event: BareWorkerEvent, at: number) => void>()
 const scanByMessageId = new Map<string, AssistantTextScan>()
 type BareCwdEvent = Extract<BareWorkerEvent, { readonly kind: "cwd" }>
@@ -89,7 +115,20 @@ const asNumber = (v: unknown, fallback = 0): number =>
   typeof v === "number" && Number.isFinite(v) ? v : fallback
 const asBool = (v: unknown, fallback = false): boolean => (typeof v === "boolean" ? v : fallback)
 
+export const BareAuthState = Schema.Literals(["checking", "signed_out", "signed_in"])
+export type BareAuthState = typeof BareAuthState.Type
+
+export const BareOAuthProvider = Schema.Literals(["GoogleOAuth", "AppleOAuth"])
+export type BareOAuthProvider = typeof BareOAuthProvider.Type
+
 export const BareWorkerEvent = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("auth"),
+    state: BareAuthState,
+    accountId: Schema.String,
+    email: Schema.String,
+    label: Schema.String
+  }),
   Schema.Struct({ kind: Schema.Literal("thought"), text: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("ask"), command: Schema.String, ticket: Schema.Number }),
   Schema.Struct({
@@ -114,6 +153,18 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const obj = raw as Record<string, unknown>
   switch (obj["kind"]) {
+    case "auth": {
+      const rawState = asString(obj["state"], "signed_out")
+      const state: BareAuthState =
+        rawState === "signed_in" || rawState === "checking" ? rawState : "signed_out"
+      return {
+        kind: "auth",
+        state,
+        accountId: asString(obj["accountId"]),
+        email: asString(obj["email"]),
+        label: asString(obj["label"])
+      }
+    }
     case "thought":
       return { kind: "thought", text: asString(obj["text"]) }
     case "ask":
@@ -190,6 +241,7 @@ const readInitialCwdState = (): { readonly cwd: string; readonly recentCwds: Rea
 export const resetBareNativeBridgeForTests = (): void => {
   lastCwdEvent = null
   pendingAcks.clear()
+  pendingRpcs.clear()
   if (typeof window !== "undefined") {
     const win = window as unknown as NativeDesktopWindow
     delete win.__oaBareInitialCwd
@@ -219,6 +271,15 @@ const ensureNativeDispatchers = (): void => {
       }
     }
   }
+  if (win.__oaBareRpc === undefined) {
+    win.__oaBareRpc = (id: string, result: unknown) => {
+      const resolve = pendingRpcs.get(id)
+      if (resolve) {
+        pendingRpcs.delete(id)
+        resolve(result)
+      }
+    }
+  }
   if (win.__oaBareEvent === undefined) {
     win.__oaBareEvent = (raw: unknown) => {
       dispatchBareWorkerEvent(raw)
@@ -231,6 +292,51 @@ const ensureNativeDispatchers = (): void => {
   }
 }
 
+export const invokeNativeRpc = <T = Record<string, unknown>>(
+  method: string,
+  params: Record<string, unknown> = {},
+  timeoutMs = 120_000
+): Promise<T | null> =>
+  new Promise((resolve) => {
+    ensureNativeDispatchers()
+    const id = `rpc_${++nextRequestSeq}`
+    const timer = setTimeout(() => {
+      if (pendingRpcs.delete(id)) {
+        resolve(null)
+      }
+    }, timeoutMs)
+    pendingRpcs.set(id, (result) => {
+      clearTimeout(timer)
+      resolve((result as T) ?? null)
+    })
+    if (!postNativeMessage({ id, method, ...params })) {
+      clearTimeout(timer)
+      pendingRpcs.delete(id)
+      resolve(null)
+    }
+  })
+
+const defaultConvexSync = new BareConvexSyncClient({
+  getSyncToken: async (forceRefresh): Promise<BareConvexSyncToken | null> => {
+    const res = await invokeNativeRpc<Record<string, unknown>>(
+      "authSyncToken",
+      { forceRefresh },
+      20_000
+    )
+    if (!res || res["ok"] !== true) return null
+    const token = asString(res["token"])
+    const accountId = asString(res["accountId"])
+    const expiresAtMs = asNumber(res["expiresAtMs"])
+    if (token.length === 0 || accountId.length === 0 || expiresAtMs <= 0) return null
+    return {
+      token,
+      expiresAtMs,
+      accountId,
+      convexUrl: asString(res["convexUrl"], DEFAULT_CONVEX_URL) || DEFAULT_CONVEX_URL
+    }
+  }
+})
+
 export const startNativeWindowDrag = (): void => {
   postNativeMessage({ method: "drag" })
 }
@@ -238,6 +344,14 @@ export const startNativeWindowDrag = (): void => {
 export const requestNativeCwd = (): void => {
   ensureNativeDispatchers()
   postNativeMessage({ method: "getCwd" })
+}
+
+export const requestNativeAuth = (): void => {
+  ensureNativeDispatchers()
+  if (!postNativeMessage({ method: "getAuth" })) {
+    // Without a native host bridge, stay strictly locked on the WorkOS Login Gate.
+    dispatchBareWorkerEvent({ kind: "auth", state: "signed_out", accountId: "", email: "", label: "" })
+  }
 }
 
 export const BareMessage = Schema.Struct({
@@ -254,7 +368,34 @@ export const BareMessage = Schema.Struct({
 })
 export type BareMessage = typeof BareMessage.Type
 
+export const BareAuthRpcAck = Schema.Struct({
+  ok: Schema.Boolean,
+  cancelled: Schema.optional(Schema.Boolean),
+  message: Schema.optional(Schema.String),
+  accountId: Schema.optional(Schema.String),
+  email: Schema.optional(Schema.String),
+  label: Schema.optional(Schema.String)
+})
+export type BareAuthRpcAck = typeof BareAuthRpcAck.Type
+
+export const BareConvexHydrateResult = Schema.Struct({
+  accountId: Schema.String,
+  conversationId: Schema.String,
+  messages: Schema.Array(BareMessage)
+})
+export type BareConvexHydrateResult = typeof BareConvexHydrateResult.Type
+
 export const BareMsg = UiSchema.TaggedEnum({
+  LoginEmailChanged: { value: Schema.String },
+  LoginCodeChanged: { value: Schema.String },
+  LoginSubmittedEmail: {},
+  LoginClickedResend: {},
+  LoginMagicStartSettled: { result: BareAuthRpcAck },
+  LoginSubmittedCode: {},
+  LoginClickedChangeEmail: {},
+  LoginClickedOAuth: { provider: BareOAuthProvider },
+  LoginAuthSettled: { result: BareAuthRpcAck },
+  ConvexHydrated: { result: BareConvexHydrateResult },
   DraftChanged: { value: Schema.String },
   Submit: {},
   SubmitAck: { accepted: Schema.Boolean },
@@ -266,6 +407,174 @@ export const BareMsg = UiSchema.TaggedEnum({
   SelectedCwd: { path: Schema.String }
 })
 export type BareMsg = typeof BareMsg.Type
+
+export class StartBareMagicAuth extends Command.Service<StartBareMagicAuth>()(
+  "openagents/StartBareMagicAuth",
+  {
+    args: { email: Schema.String },
+    success: BareMsg
+  }
+) {
+  static readonly layer = this.toLayer(({ email }) =>
+    Effect.promise<BareMsg>(async () => {
+      const res = await invokeNativeRpc<Record<string, unknown>>("authMagicStart", { email }, 30_000)
+      if (!res) {
+        return BareMsg.LoginMagicStartSettled({
+          result: { ok: false, message: "Could not reach OpenAgents login service." }
+        })
+      }
+      return BareMsg.LoginMagicStartSettled({
+        result: {
+          ok: res["ok"] === true,
+          ...(typeof res["message"] === "string" ? { message: res["message"] } : {})
+        }
+      })
+    })
+  )
+}
+
+export class VerifyBareMagicAuth extends Command.Service<VerifyBareMagicAuth>()(
+  "openagents/VerifyBareMagicAuth",
+  {
+    args: { email: Schema.String, code: Schema.String },
+    success: BareMsg
+  }
+) {
+  static readonly layer = this.toLayer(({ email, code }) =>
+    Effect.promise<BareMsg>(async () => {
+      const res = await invokeNativeRpc<Record<string, unknown>>(
+        "authMagicVerify",
+        { email, code },
+        30_000
+      )
+      if (!res) {
+        return BareMsg.LoginAuthSettled({
+          result: { ok: false, message: "Could not verify code. Try again." }
+        })
+      }
+      return BareMsg.LoginAuthSettled({
+        result: {
+          ok: res["ok"] === true,
+          ...(typeof res["message"] === "string" ? { message: res["message"] } : {}),
+          ...(typeof res["accountId"] === "string" ? { accountId: res["accountId"] } : {}),
+          ...(typeof res["email"] === "string" ? { email: res["email"] } : {}),
+          ...(typeof res["label"] === "string" ? { label: res["label"] } : {})
+        }
+      })
+    })
+  )
+}
+
+export class StartBareOAuth extends Command.Service<StartBareOAuth>()(
+  "openagents/StartBareOAuth",
+  {
+    args: { provider: BareOAuthProvider, emailHint: Schema.optional(Schema.String) },
+    success: BareMsg
+  }
+) {
+  static readonly layer = this.toLayer(({ provider, emailHint }) =>
+    Effect.promise<BareMsg>(async () => {
+      const res = await invokeNativeRpc<Record<string, unknown>>(
+        "authOAuth",
+        { provider, ...(emailHint ? { emailHint } : {}) },
+        180_000
+      )
+      if (!res) {
+        return BareMsg.LoginAuthSettled({
+          result: { ok: false, message: "Sign-in did not finish. Try again." }
+        })
+      }
+      return BareMsg.LoginAuthSettled({
+        result: {
+          ok: res["ok"] === true,
+          ...(res["cancelled"] === true ? { cancelled: true } : {}),
+          ...(typeof res["message"] === "string" ? { message: res["message"] } : {}),
+          ...(typeof res["accountId"] === "string" ? { accountId: res["accountId"] } : {}),
+          ...(typeof res["email"] === "string" ? { email: res["email"] } : {}),
+          ...(typeof res["label"] === "string" ? { label: res["label"] } : {})
+        }
+      })
+    })
+  )
+}
+
+export class HydrateBareConvex extends Command.Service<HydrateBareConvex>()(
+  "openagents/HydrateBareConvex",
+  {
+    args: { accountId: Schema.String },
+    success: BareMsg
+  }
+) {
+  static readonly layer = this.toLayer(({ accountId }) =>
+    Effect.promise<BareMsg>(async () => {
+      const loaded = await defaultConvexSync.loadLatestConversation()
+      if (!loaded) {
+        return BareMsg.ConvexHydrated({
+          result: { accountId, conversationId: "", messages: [] }
+        })
+      }
+      const messages: ReadonlyArray<BareMessage> = loaded.messages.map((m) => ({
+        id: m.id,
+        role: m.role,
+        text: m.text,
+        rawText: m.text,
+        activity: [...m.activity],
+        errorText: m.errorText,
+        startedAtMs: m.createdMs,
+        durationMs: null,
+        streaming: false,
+        fadeActive: false
+      }))
+      return BareMsg.ConvexHydrated({
+        result: {
+          accountId,
+          conversationId: loaded.conversationId,
+          messages
+        }
+      })
+    })
+  )
+}
+
+export class SaveBareUserMessage extends Command.Service<SaveBareUserMessage>()(
+  "openagents/SaveBareUserMessage",
+  {
+    args: {
+      conversationId: Schema.String,
+      turnId: Schema.String,
+      text: Schema.String,
+      cwd: Schema.String,
+      isFirstMessage: Schema.Boolean
+    }
+  }
+) {
+  static readonly layer = this.toLayer((args) =>
+    Effect.promise(async () => {
+      await defaultConvexSync.saveUserMessage(args)
+    })
+  )
+}
+
+export class SaveBareAssistantTurn extends Command.Service<SaveBareAssistantTurn>()(
+  "openagents/SaveBareAssistantTurn",
+  {
+    args: {
+      conversationId: Schema.String,
+      turnId: Schema.String,
+      text: Schema.String,
+      activity: Schema.Array(ActivityItem),
+      errorText: Schema.String,
+      ending: Schema.String,
+      cwd: Schema.String
+    }
+  }
+) {
+  static readonly layer = this.toLayer((args) =>
+    Effect.promise(async () => {
+      await defaultConvexSync.saveAssistantTurn(args)
+    })
+  )
+}
 
 export class SubmitBarePrompt extends Command.Service<SubmitBarePrompt>()(
   "openagents/SubmitBarePrompt",
@@ -288,7 +597,8 @@ export class SubmitBarePrompt extends Command.Service<SubmitBarePrompt>()(
           pendingAcks.set(id, (accepted) => resolve(BareMsg.SubmitAck({ accepted })))
           if (!postNativeMessage({ id, method: "submit", text })) {
             pendingAcks.delete(id)
-            resolve(BareMsg.SubmitAck({ accepted: true }))
+            // Never process inference without an authenticated native host.
+            resolve(BareMsg.SubmitAck({ accepted: false }))
           }
         })
     )
@@ -365,7 +675,10 @@ const bareWorkerEventsSubscription = Subscription.make(
         }
         eventListeners.add(listener)
         if (lastCwdEvent !== null) {
-          Queue.offerUnsafe(queue, BareMsg.WorkerEvent({ event: lastCwdEvent.event, at: lastCwdEvent.at }))
+          Queue.offerUnsafe(
+            queue,
+            BareMsg.WorkerEvent({ event: lastCwdEvent.event, at: lastCwdEvent.at })
+          )
         }
         requestNativeCwd()
         return listener
@@ -379,6 +692,20 @@ const bareWorkerEventsSubscription = Subscription.make(
 )
 
 export const BareModel = Schema.Struct({
+  authState: BareAuthState,
+  authAccountId: Schema.String,
+  authEmail: Schema.String,
+  authLabel: Schema.String,
+  loginScreen: Schema.Literals(["email", "code"]),
+  loginEmail: Schema.String,
+  loginSentEmail: Schema.String,
+  loginCode: Schema.String,
+  loginBusy: Schema.Boolean,
+  loginError: Schema.NullOr(Schema.String),
+  loginInfo: Schema.NullOr(Schema.String),
+  conversationId: Schema.String,
+  activeTurnId: Schema.String,
+  hydratedAccountId: Schema.String,
   draft: Schema.String,
   submitting: Schema.Boolean,
   streaming: Schema.Boolean,
@@ -392,6 +719,16 @@ export const BareModel = Schema.Struct({
   messages: Schema.Array(BareMessage)
 })
 export type BareModel = typeof BareModel.Type
+
+const isValidEmail = (raw: string): boolean => {
+  const em = raw.trim()
+  if (em.length < 5 || em.length > 250) return false
+  const at = em.indexOf("@")
+  if (at <= 0 || em.indexOf("@", at + 1) !== -1) return false
+  const dot = em.lastIndexOf(".")
+  if (dot <= at + 1 || dot >= em.length - 1) return false
+  return !/[\s"\\]/.test(em)
+}
 
 let threadStickyBottom = true
 let programmaticScroll = false
@@ -463,7 +800,9 @@ export const scrollThreadToBottom = (force = false, smooth = false): void => {
   }
 }
 
-type BareStreamCommand = Command.Command<BareMsg, ScheduleBareStreamFlush | ScheduleBareFadeSettle>
+type BareStreamCommand =
+  | Command.Command<BareMsg, ScheduleBareStreamFlush | ScheduleBareFadeSettle | HydrateBareConvex>
+  | Command.Command<Component.Noop, SaveBareAssistantTurn>
 
 interface WorkerUpdateResult {
   readonly model: BareModel
@@ -499,6 +838,70 @@ const applyWorkerEvent = (
   event: BareWorkerEvent,
   at: number
 ): WorkerUpdateResult => {
+  if (event.kind === "auth") {
+    if (event.state === "signed_in") {
+      const changedAccount =
+        event.accountId.length > 0 && event.accountId !== model.hydratedAccountId
+      const shouldHydrate =
+        changedAccount && model.messages.length === 0 && !model.streaming && !model.submitting
+      const nextModel: BareModel = {
+        ...model,
+        authState: "signed_in",
+        authAccountId: event.accountId,
+        authEmail: event.email,
+        authLabel: event.label,
+        loginBusy: false,
+        loginError: null,
+        loginInfo: null,
+        loginCode: "",
+        ...(changedAccount ? { hydratedAccountId: event.accountId } : {})
+      }
+      queueMicrotask(() => focusBareInput(true))
+      return {
+        model: nextModel,
+        commands: shouldHydrate ? [HydrateBareConvex.make({ accountId: event.accountId })] : []
+      }
+    }
+
+    if (event.state === "checking") {
+      return {
+        model: { ...model, authState: "checking" },
+        commands: []
+      }
+    }
+
+    // Signed out: wipe live session state and strictly re-lock to the WorkOS Login Gate.
+    defaultConvexSync.clearToken()
+    scanByMessageId.clear()
+    queueMicrotask(() => focusLoginField("login-email-input"))
+    return {
+      model: {
+        ...model,
+        authState: "signed_out",
+        authAccountId: "",
+        authEmail: "",
+        authLabel: "",
+        loginScreen: "email",
+        loginCode: "",
+        loginBusy: false,
+        loginError: null,
+        loginInfo: null,
+        conversationId: "",
+        activeTurnId: "",
+        hydratedAccountId: "",
+        draft: "",
+        submitting: false,
+        streaming: false,
+        lastDeliveryAt: -1,
+        idleTimerArmed: false,
+        idleFlushDueAt: 0,
+        flushGen: model.flushGen + 1,
+        messages: []
+      },
+      commands: []
+    }
+  }
+
   if (event.kind === "cwd") {
     const nextCwd = event.cwd.trim()
     const nextRecent = event.recentCwds.filter((p) => p.trim().length > 0)
@@ -516,6 +919,12 @@ const applyWorkerEvent = (
       commands: []
     }
   }
+
+  // Strict auth gate: never process or display inference/worker events while unauthenticated.
+  if (model.authState !== "signed_in") {
+    return { model, commands: [] }
+  }
+
   if (model.messages.length === 0) return { model, commands: [] }
   const lastIdx = model.messages.length - 1
   const last = model.messages[lastIdx]
@@ -669,7 +1078,6 @@ const applyWorkerEvent = (
         scanByMessageId.set(last.id, scan)
         const boundary = readyAssistantBoundary(scan)
         const ready = boundary === -1 ? "" : replyRawText.slice(0, boundary)
-        // Never shrink text already revealed by an earlier idle delivery.
         if (ready.length > 0 && !replyText.startsWith(ready)) {
           replyText = ready
           lastDeliveryAt = at
@@ -724,7 +1132,10 @@ const applyWorkerEvent = (
         durationMs = turnDuration
       }
       const isErr =
-        event.ending === "error" || event.ending === "failed" || event.ending === "usage_limit"
+        event.ending === "error" ||
+        event.ending === "failed" ||
+        event.ending === "usage_limit" ||
+        event.ending === "auth_required"
       if (isErr && event.text.trim().length > 0) {
         errorText = event.text.trim()
       }
@@ -733,6 +1144,19 @@ const applyWorkerEvent = (
         commands.push(ScheduleBareFadeSettle.make({ messageId: last.id }))
       } else {
         fadeActive = false
+      }
+      if (model.conversationId.length > 0 && model.activeTurnId.length > 0) {
+        commands.push(
+          SaveBareAssistantTurn.make({
+            conversationId: model.conversationId,
+            turnId: model.activeTurnId,
+            text: replyText,
+            activity,
+            errorText,
+            ending: event.ending,
+            cwd: model.cwd
+          })
+        )
       }
       shouldScroll = true
       smoothScroll = flushed
@@ -765,10 +1189,263 @@ const applyWorkerEvent = (
       idleTimerArmed,
       idleFlushDueAt,
       streaming,
+      activeTurnId: streaming ? model.activeTurnId : "",
       messages: nextMessages
     },
     commands
   }
+}
+
+const OpenAgentsMark = <Msg>(h: Html.H<Msg>) =>
+  h.svg
+    .class("lw-mark")
+    .attrs({
+      viewBox: "0 0 64 64",
+      width: "22",
+      height: "22",
+      fill: "none",
+      "aria-hidden": "true",
+      "data-no-autosize": "true"
+    })
+    .children(
+      h.rect.attrs({ width: "64", height: "64", rx: "14", fill: "#000000" }),
+      h.path.attrs({
+        d: "M22 18a18 18 0 1 0 20 0",
+        fill: "none",
+        stroke: "#ffffff",
+        "stroke-width": "5",
+        "stroke-linecap": "round"
+      }),
+      h.path.attrs({
+        d: "M32 10v22",
+        fill: "none",
+        stroke: "#ffffff",
+        "stroke-width": "5",
+        "stroke-linecap": "round"
+      })
+    )
+
+const GoogleMark = <Msg>(h: Html.H<Msg>) =>
+  h.svg
+    .class("si-mark")
+    .attrs({
+      viewBox: "0 0 24 24",
+      fill: "none",
+      "aria-hidden": "true",
+      "data-no-autosize": "true"
+    })
+    .children(
+      h.g.attr("transform", "translate(1.575 2) scale(1.25)").children(
+        h.path.attrs({
+          "fill-rule": "evenodd",
+          "clip-rule": "evenodd",
+          d: "M16.18 8.1818C16.18 7.61453 16.1291 7.06908 16.0345 6.54544H8.5V9.63999H12.8055C12.62 10.64 12.0564 11.4873 11.2091 12.0545V14.0618H13.7945C15.3073 12.6691 16.18 10.6182 16.18 8.1818Z",
+          fill: "#4285F4"
+        }),
+        h.path.attrs({
+          "fill-rule": "evenodd",
+          "clip-rule": "evenodd",
+          d: "M8.49992 16C10.6599 16 12.4708 15.2836 13.7945 14.0618L11.209 12.0545C10.4926 12.5345 9.57629 12.8182 8.49992 12.8182C6.41629 12.8182 4.65265 11.4109 4.02356 9.51999H1.35083V11.5927C2.66719 14.2073 5.37265 16 8.49992 16Z",
+          fill: "#34A853"
+        }),
+        h.path.attrs({
+          "fill-rule": "evenodd",
+          "clip-rule": "evenodd",
+          d: "M4.02364 9.52001C3.86364 9.04001 3.77273 8.52729 3.77273 8.00001C3.77273 7.47274 3.86364 6.96001 4.02364 6.48001V4.40729H1.35091C0.809091 5.48729 0.5 6.70911 0.5 8.00001C0.5 9.29092 0.809091 10.5127 1.35091 11.5927L4.02364 9.52001Z",
+          fill: "#FBBC05"
+        }),
+        h.path.attrs({
+          "fill-rule": "evenodd",
+          "clip-rule": "evenodd",
+          d: "M8.49992 3.18182C9.67447 3.18182 10.729 3.58545 11.5581 4.37818L13.8526 2.08364C12.4672 0.792727 10.6563 0 8.49992 0C5.37265 0 2.66719 1.79273 1.35083 4.40727L4.02356 6.48C4.65265 4.58909 6.41629 3.18182 8.49992 3.18182Z",
+          fill: "#EA4335"
+        })
+      )
+    )
+
+const AppleMark = <Msg>(h: Html.H<Msg>) =>
+  h.svg
+    .class("si-mark")
+    .attrs({
+      viewBox: "0 0 24 24",
+      fill: "currentColor",
+      "aria-hidden": "true",
+      "data-no-autosize": "true"
+    })
+    .children(
+      h.g.attr("transform", "translate(3.86 0) scale(0.02)").children(
+        h.path.attr(
+          "d",
+          "M788.1 340.9c-5.8 4.5-108.2 62.2-108.2 190.5 0 148.4 130.3 200.9 134.2 202.2-.6 3.2-20.7 71.9-68.7 141.9-42.8 61.6-87.5 123.1-155.5 123.1s-85.5-39.5-164-39.5c-76.5 0-103.7 40.8-165.9 40.8s-105.6-57-155.5-127C46.7 790.7 0 663 0 541.8c0-194.4 126.4-297.5 250.8-297.5 66.1 0 121.2 43.4 162.7 43.4 39.5 0 101.1-46 176.3-46 28.5 0 130.9 2.6 198.3 99.2zm-234-181.5c31.1-36.9 53.1-88.1 53.1-139.3 0-7.1-.6-14.3-1.9-20.1-50.6 1.9-110.8 33.7-147.1 75.8-28.5 32.4-55.1 83.6-55.1 135.5 0 7.8 1.3 15.6 1.9 18.1 3.2.6 8.4 1.3 13.6 1.3 45.4 0 102.5-30.4 135.5-71.3z"
+        )
+      )
+    )
+
+const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
+  const subtitle =
+    model.loginScreen === "code"
+      ? "Enter the 6-digit code we sent to your email"
+      : "Log in or create an account"
+
+  return h.main
+    .class("lw-page")
+    .attrs({ "data-testid": "bare-login-gate" })
+    .children(
+      h.section.class("lw-box").children(
+        h.header.class("lw-head").children(
+          h.div
+            .class("lw-brand")
+            .attrs({ "data-testid": "login-brand" })
+            .children(OpenAgentsMark(h), h.span("OpenAgents")),
+          h.p.class("lw-sub").children(subtitle)
+        ),
+
+        model.loginError !== null
+          ? Alert(h, {
+              color: "danger",
+              variant: "soft",
+              title: "Could not log in",
+              description: model.loginError,
+              attrs: { "data-testid": "login-error" }
+            })
+          : model.loginInfo !== null
+            ? Alert(h, {
+                color: "info",
+                variant: "soft",
+                title: "Code sent",
+                description: model.loginInfo,
+                attrs: { "data-testid": "login-info" }
+              })
+            : null,
+
+        model.loginScreen === "code"
+          ? h.div.class("flex flex-col gap-[10px]").children(
+              model.loginSentEmail.length > 0
+                ? h.p.class("lw-sub").children(`Sent to ${model.loginSentEmail}`)
+                : null,
+              Input(h, {
+                value: model.loginCode,
+                placeholder: "6-digit code",
+                type: "text",
+                name: "code",
+                variant: "outline",
+                size: "lg",
+                invalid: model.loginError !== null,
+                disabled: model.loginBusy,
+                className: "lw-input",
+                ariaLabel: "6-digit code",
+                testId: "login-code-input",
+                attrs: {
+                  autocomplete: "one-time-code",
+                  inputmode: "numeric",
+                  maxlength: "6"
+                },
+                onInput: (value) => BareMsg.LoginCodeChanged({ value }),
+                onKeyDown: (evt) =>
+                  evt.key === "Enter" && !evt.composing
+                    ? BareMsg.LoginSubmittedCode()
+                    : undefined
+              }),
+              Button(h, {
+                color: "primary",
+                variant: "solid",
+                size: "lg",
+                block: true,
+                disabled: model.loginBusy,
+                className: "lw-primary",
+                attrs: { "data-testid": "login-submit-code" },
+                onClick: BareMsg.LoginSubmittedCode(),
+                children: model.loginBusy
+                  ? [LoadingIndicator(h, { size: 14 }), h.span("Verifying…")]
+                  : h.span("Verify code")
+              }),
+              h.div.class("lw-aux").children(
+                Button(h, {
+                  color: "secondary",
+                  variant: "ghost",
+                  size: "sm",
+                  disabled: model.loginBusy,
+                  className: "lw-ghost-btn",
+                  attrs: { "data-testid": "login-resend-btn" },
+                  onClick: BareMsg.LoginClickedResend(),
+                  children: "Resend code"
+                }),
+                Button(h, {
+                  color: "secondary",
+                  variant: "ghost",
+                  size: "sm",
+                  disabled: model.loginBusy,
+                  className: "lw-ghost-btn",
+                  attrs: { "data-testid": "login-change-email-btn" },
+                  onClick: BareMsg.LoginClickedChangeEmail(),
+                  children: "Change email"
+                })
+              )
+            )
+          : h.div.class("flex flex-col gap-[10px]").children(
+              h.div.class("lw-oauth").children(
+                Button(h, {
+                  color: "secondary",
+                  variant: "outline",
+                  size: "lg",
+                  block: true,
+                  disabled: model.loginBusy,
+                  className: "lw-oauth-btn",
+                  attrs: { "data-testid": "login-oauth-google" },
+                  onClick: BareMsg.LoginClickedOAuth({ provider: "GoogleOAuth" }),
+                  children: [GoogleMark(h), h.span("Continue with Google")]
+                }),
+                Button(h, {
+                  color: "secondary",
+                  variant: "outline",
+                  size: "lg",
+                  block: true,
+                  disabled: model.loginBusy,
+                  className: "lw-oauth-btn",
+                  attrs: { "data-testid": "login-oauth-apple" },
+                  onClick: BareMsg.LoginClickedOAuth({ provider: "AppleOAuth" }),
+                  children: [AppleMark(h), h.span("Continue with Apple")]
+                })
+              ),
+              h.div.class("lw-or").children("OR"),
+              Input(h, {
+                value: model.loginEmail,
+                placeholder: "Email address",
+                type: "email",
+                name: "email",
+                variant: "outline",
+                size: "lg",
+                invalid: model.loginError !== null,
+                disabled: model.loginBusy,
+                className: "lw-input",
+                ariaLabel: "Email address",
+                testId: "login-email-input",
+                attrs: {
+                  autocomplete: "email",
+                  inputmode: "email"
+                },
+                onInput: (value) => BareMsg.LoginEmailChanged({ value }),
+                onKeyDown: (evt) =>
+                  evt.key === "Enter" && !evt.composing
+                    ? BareMsg.LoginSubmittedEmail()
+                    : undefined
+              }),
+              Button(h, {
+                color: "primary",
+                variant: "solid",
+                size: "lg",
+                block: true,
+                disabled: model.loginBusy,
+                className: "lw-primary",
+                attrs: { "data-testid": "login-submit-email" },
+                onClick: BareMsg.LoginSubmittedEmail(),
+                children: model.loginBusy
+                  ? [LoadingIndicator(h, { size: 14 }), h.span("Sending code…")]
+                  : h.span("Continue")
+              })
+            )
+      )
+    )
 }
 
 export const BareApp = Html.component({
@@ -780,6 +1457,20 @@ export const BareApp = Html.component({
   init: () => {
     const initialCwd = readInitialCwdState()
     return {
+      authState: "checking" as const,
+      authAccountId: "",
+      authEmail: "",
+      authLabel: "",
+      loginScreen: "email" as const,
+      loginEmail: "",
+      loginSentEmail: "",
+      loginCode: "",
+      loginBusy: false,
+      loginError: null,
+      loginInfo: null,
+      conversationId: "",
+      activeTurnId: "",
+      hydratedAccountId: "",
       draft: "",
       submitting: false,
       streaming: false,
@@ -795,16 +1486,169 @@ export const BareApp = Html.component({
   },
   subscriptions: () => [bareWorkerEventsSubscription],
   update: {
+    LoginEmailChanged: ($, msg) =>
+      $.evolve({ loginEmail: msg.value, loginError: null }),
+
+    LoginCodeChanged: ($, msg) =>
+      $.evolve({ loginCode: msg.value, loginError: null }),
+
+    LoginSubmittedEmail: ($) => {
+      if ($.model.loginBusy) return $.model
+      const email = $.model.loginEmail.trim().toLowerCase()
+      if (!isValidEmail(email)) {
+        return $.evolve({ loginError: "Enter a valid email address.", loginInfo: null })
+      }
+      return $.evolve({
+        loginBusy: true,
+        loginSentEmail: email,
+        loginError: null,
+        loginInfo: null
+      }).run(StartBareMagicAuth.make({ email }))
+    },
+
+    LoginClickedResend: ($) => {
+      if ($.model.loginBusy) return $.model
+      const email = ($.model.loginSentEmail || $.model.loginEmail).trim().toLowerCase()
+      if (!isValidEmail(email)) {
+        return $.evolve({
+          loginScreen: "email" as const,
+          loginError: "Enter a valid email address.",
+          loginInfo: null
+        })
+      }
+      return $.evolve({
+        loginBusy: true,
+        loginError: null,
+        loginInfo: null
+      }).run(StartBareMagicAuth.make({ email }))
+    },
+
+    LoginMagicStartSettled: ($, { result }) => {
+      if (result.ok) {
+        queueMicrotask(() => focusLoginField("login-code-input"))
+        return $.evolve({
+          loginBusy: false,
+          loginScreen: "code" as const,
+          loginCode: "",
+          loginError: null,
+          loginInfo: "Enter the 6-digit code we emailed you."
+        })
+      }
+      return $.evolve({
+        loginBusy: false,
+        loginError: result.message || "Could not send log-in code. Try again.",
+        loginInfo: null
+      })
+    },
+
+    LoginSubmittedCode: ($) => {
+      if ($.model.loginBusy) return $.model
+      const digits = $.model.loginCode.replace(/\D/g, "")
+      if (digits.length < 4) {
+        return $.evolve({
+          loginError: "Enter the 6-digit verification code from your email.",
+          loginInfo: null
+        })
+      }
+      const email = ($.model.loginSentEmail || $.model.loginEmail).trim().toLowerCase()
+      return $.evolve({
+        loginBusy: true,
+        loginError: null,
+        loginInfo: null
+      }).run(VerifyBareMagicAuth.make({ email, code: digits }))
+    },
+
+    LoginClickedChangeEmail: ($) => {
+      queueMicrotask(() => focusLoginField("login-email-input"))
+      return $.evolve({
+        loginScreen: "email" as const,
+        loginCode: "",
+        loginError: null,
+        loginInfo: null
+      })
+    },
+
+    LoginClickedOAuth: ($, { provider }) => {
+      if ($.model.loginBusy) return $.model
+      const emailHint = $.model.loginEmail.trim()
+      return $.evolve({
+        loginBusy: true,
+        loginError: null,
+        loginInfo: null
+      }).run(
+        StartBareOAuth.make({
+          provider,
+          ...(emailHint.length > 0 ? { emailHint } : {})
+        })
+      )
+    },
+
+    LoginAuthSettled: ($, { result }) => {
+      if (result.ok) {
+        const accountId = result.accountId ?? $.model.authAccountId
+        const shouldHydrate =
+          accountId.length > 0 &&
+          accountId !== $.model.hydratedAccountId &&
+          $.model.messages.length === 0
+        queueMicrotask(() => focusBareInput(true))
+        const next = $.evolve({
+          authState: "signed_in" as const,
+          authAccountId: accountId,
+          authEmail: result.email ?? $.model.authEmail,
+          authLabel: result.label ?? $.model.authLabel,
+          loginBusy: false,
+          loginError: null,
+          loginInfo: null,
+          loginCode: "",
+          ...(accountId.length > 0 ? { hydratedAccountId: accountId } : {})
+        })
+        return shouldHydrate ? next.run(HydrateBareConvex.make({ accountId })) : next
+      }
+      if (result.cancelled === true) {
+        return $.evolve({ loginBusy: false, loginError: null, loginInfo: null })
+      }
+      return $.evolve({
+        loginBusy: false,
+        loginError: result.message || "Log-in did not finish. Try again.",
+        loginInfo: null
+      })
+    },
+
+    ConvexHydrated: ($, { result }) => {
+      if ($.model.authState !== "signed_in") return $.model
+      if (result.accountId !== $.model.authAccountId) return $.model
+      if ($.model.messages.length > 0 || result.messages.length === 0) {
+        return result.conversationId.length > 0 && $.model.conversationId.length === 0
+          ? $.evolve({ conversationId: result.conversationId })
+          : $.model
+      }
+      scrollThreadToBottom(true)
+      queueMicrotask(() => scrollThreadToBottom(true))
+      return $.evolve({
+        conversationId: result.conversationId,
+        nextSeq: Math.max($.model.nextSeq, result.messages.length + 1),
+        messages: result.messages
+      })
+    },
+
     DraftChanged: ($, msg) =>
-      $.model.submitting ? $.model : $.evolve({ draft: msg.value }),
+      $.model.authState !== "signed_in" || $.model.submitting
+        ? $.model
+        : $.evolve({ draft: msg.value }),
+
     Submit: ($) => {
-      if ($.model.submitting || $.model.streaming) {
+      // Strict client-side guard: never allow submitting prompts unless authenticated.
+      if ($.model.authState !== "signed_in" || $.model.submitting || $.model.streaming) {
         return $.model
       }
       const trimmed = $.model.draft.trim()
       if (trimmed.length === 0) {
         return $.model
       }
+      const isFirstMessage = $.model.messages.length === 0
+      const conversationId =
+        $.model.conversationId.length > 0 ? $.model.conversationId : generateBareUuid()
+      const turnId = generateBareUuid()
       const userSeq = $.model.nextSeq + 1
       const assistantSeq = userSeq + 1
       const nextMessages: ReadonlyArray<BareMessage> = [
@@ -840,6 +1684,8 @@ export const BareApp = Html.component({
         focusBareInput(true)
       })
       return $.evolve({
+        conversationId,
+        activeTurnId: turnId,
         draft: "",
         submitting: true,
         streaming: true,
@@ -849,8 +1695,18 @@ export const BareApp = Html.component({
         idleFlushDueAt: 0,
         flushGen: $.model.flushGen + 1,
         messages: nextMessages
-      }).run(SubmitBarePrompt.make({ text: trimmed }))
+      }).run(
+        SubmitBarePrompt.make({ text: trimmed }),
+        SaveBareUserMessage.make({
+          conversationId,
+          turnId,
+          text: trimmed,
+          cwd: $.model.cwd,
+          isFirstMessage
+        })
+      )
     },
+
     SubmitAck: ($, msg) => {
       scrollThreadToBottom(true)
       queueMicrotask(() => {
@@ -866,6 +1722,7 @@ export const BareApp = Html.component({
         return $.evolve({
           submitting: false,
           streaming: false,
+          activeTurnId: "",
           idleTimerArmed: false,
           idleFlushDueAt: 0,
           flushGen: $.model.flushGen + 1,
@@ -875,21 +1732,25 @@ export const BareApp = Html.component({
       return $.evolve({
         submitting: false,
         streaming: false,
+        activeTurnId: "",
         idleTimerArmed: false,
         idleFlushDueAt: 0,
         flushGen: $.model.flushGen + 1
       })
     },
+
     Interrupt: ($) => {
-      if (!$.model.streaming) return $.model
+      if ($.model.authState !== "signed_in" || !$.model.streaming) return $.model
       return $.run(InterruptBareTurn.make())
     },
+
     WorkerEvent: ($, msg) => {
       const result = applyWorkerEvent($.model, msg.event, msg.at)
       return result.commands.length > 0
         ? $.set(result.model).run(...result.commands)
         : result.model
     },
+
     IdleFlushElapsed: ($, msg) => {
       if (msg.gen !== $.model.flushGen) {
         return $.model
@@ -925,6 +1786,7 @@ export const BareApp = Html.component({
         messages: nextMessages
       })
     },
+
     FadeSettled: ($, msg) => {
       let changed = false
       const nextMessages = $.model.messages.map((item) => {
@@ -936,12 +1798,18 @@ export const BareApp = Html.component({
       })
       return changed ? $.evolve({ messages: nextMessages }) : $.model
     },
+
     RequestedPickCwd: ($) => {
-      if ($.model.submitting || $.model.streaming) return $.model
+      if ($.model.authState !== "signed_in" || $.model.submitting || $.model.streaming) {
+        return $.model
+      }
       return $.run(PickBareCwd.make())
     },
+
     SelectedCwd: ($, msg) => {
-      if ($.model.submitting || $.model.streaming) return $.model
+      if ($.model.authState !== "signed_in" || $.model.submitting || $.model.streaming) {
+        return $.model
+      }
       const next = msg.path.trim()
       if (next.length === 0 || next === $.model.cwd) return $.model
       const updatedRecent = [next, ...$.model.recentCwds.filter((p) => p !== next)].slice(0, 8)
@@ -951,6 +1819,17 @@ export const BareApp = Html.component({
     }
   },
   view: (h, model) => {
+    if (model.authState === "checking") {
+      return h.main
+        .class("lw-page")
+        .attrs({ "data-testid": "bare-auth-checking" })
+        .children(LoadingIndicator(h, { size: 18 }))
+    }
+
+    if (model.authState !== "signed_in") {
+      return renderLoginGate(h, model)
+    }
+
     const hasMessages = model.messages.length > 0
     const isBusy = model.submitting || model.streaming
     const canSubmit = !isBusy && model.draft.trim().length > 0

@@ -1,4 +1,4 @@
-// Firm reason: 6 (Linux GTK 4 + WebKitGTK 6.0 + oa-worker process host for the bare Coax + @effect/ui desktop app).
+// Firm reason: 6 (Linux GTK 4 + WebKitGTK 6.0 + WorkOS auth + oa-worker process host for the bare Coax + @effect/ui desktop app).
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -11,8 +11,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #include <gtk/gtk.h>
@@ -25,6 +27,28 @@
 #define OA_PATH_MAX 4096
 #define OA_MAX_RECENT_CWDS 8
 #define OA_STDERR_TAIL_MAX 4096
+#define OA_DEFAULT_API_ORIGIN "https://openagents.com"
+#define OA_DEFAULT_CONVEX_URL "https://convex.openagents.com"
+#define OA_WORKOS_ORIGIN "https://api.workos.com"
+#define OA_OAUTH_REDIRECT_URI "openagents://auth/callback"
+
+typedef struct {
+  char origin[256];
+  char account_id[256];
+  char email[320];
+  char label[320];
+  char workos_user_id[256];
+  char access_token[4096];
+  char refresh_token[4096];
+  gint64 expires_at_ms;
+} BareAuthSession;
+
+typedef struct {
+  char token[4096];
+  gint64 expires_at_ms;
+  char account_id[256];
+  char convex_url[512];
+} BareSyncGrant;
 
 typedef struct {
   GtkApplication *app;
@@ -34,10 +58,29 @@ typedef struct {
   char exe_dir[OA_PATH_MAX];
   char web_root[OA_PATH_MAX + 64];
   char worker_path[OA_PATH_MAX + 64];
+  char api_origin[256];
   char cwd[OA_PATH_MAX];
   char session_id[64];
   GPtrArray *recent_cwds;  // char*
 
+  // WorkOS auth state (persisted 0600 in ~/.config/openagents/desktop-auth.json)
+  BareAuthSession auth;
+  BareSyncGrant sync_grant;
+  gboolean auth_verified;
+  gboolean auth_check_in_flight;
+  char pending_magic_token[1024];
+  char pending_magic_email[320];
+
+  // Active Linux OAuth PKCE callback listener (Unix domain socket + x-scheme-handler/openagents)
+  int oauth_sock_fd;
+  guint oauth_watch_id;
+  char oauth_sock_path[256];
+  char oauth_rpc_id[128];
+  char oauth_verifier[128];
+  char oauth_state[128];
+  char oauth_email_hint[320];
+
+  // oa-worker child process (strictly spawned only when auth_verified == TRUE)
   GPid worker_pid;
   int stdin_fd;
   GIOChannel *stdout_ch;
@@ -60,7 +103,30 @@ typedef struct {
 
 static BareLinuxHost g;
 
-// ---------------------------------------------------------------- Path & JSON helpers
+static gboolean worker_ensure_started(void);
+static void worker_stop_process(void);
+static void push_auth_state_to_web(void);
+static void focus_web_input(void);
+static void verify_auth_state_async(void);
+
+// ---------------------------------------------------------------- Path, time & JSON helpers
+
+static gint64 now_ms(void) {
+  return g_get_real_time() / 1000;
+}
+
+static void resolve_api_origin(void) {
+  const char *env = g_getenv("OPENAGENTS_API_ORIGIN");
+  if (env && (strcmp(env, "https://staging.openagents.com") == 0 ||
+              g_str_has_prefix(env, "http://127.0.0.1:") ||
+              g_str_has_prefix(env, "http://localhost:"))) {
+    snprintf(g.api_origin, sizeof(g.api_origin), "%s", env);
+    size_t len = strlen(g.api_origin);
+    while (len > 0 && g.api_origin[len - 1] == '/') g.api_origin[--len] = '\0';
+  } else {
+    snprintf(g.api_origin, sizeof(g.api_origin), "%s", OA_DEFAULT_API_ORIGIN);
+  }
+}
 
 static void resolve_exe_dir(const char *argv0, char *out, size_t cap) {
   char self_path[OA_PATH_MAX];
@@ -109,13 +175,30 @@ static char *canonical_existing_dir(const char *raw) {
   return g_strdup(resolved);
 }
 
-static char *desktop_state_file_path(void) {
+static char *config_file_path(const char *filename) {
   const char *xdg = g_getenv("XDG_CONFIG_HOME");
   if (xdg && xdg[0] != '\0') {
-    return g_build_filename(xdg, "openagents", "desktop-state.json", NULL);
+    return g_build_filename(xdg, "openagents", filename, NULL);
   }
   const char *home = g_get_home_dir();
-  return g_build_filename(home ? home : "/tmp", ".config", "openagents", "desktop-state.json", NULL);
+  return g_build_filename(home ? home : "/tmp", ".config", "openagents", filename, NULL);
+}
+
+static char *desktop_state_file_path(void) {
+  return config_file_path("desktop-state.json");
+}
+
+static char *desktop_auth_file_path(void) {
+  return config_file_path("desktop-auth.json");
+}
+
+static void oauth_socket_path(char *out, size_t cap) {
+  const char *rt = g_getenv("XDG_RUNTIME_DIR");
+  if (rt && rt[0] != '\0') {
+    snprintf(out, cap, "%s/openagents-auth-callback.sock", rt);
+  } else {
+    snprintf(out, cap, "/tmp/openagents-auth-%u.sock", (unsigned)getuid());
+  }
 }
 
 static char *json_node_to_string(JsonNode *node) {
@@ -149,6 +232,13 @@ static gboolean jobj_int(JsonObject *obj, const char *key, gint64 *out) {
   return FALSE;
 }
 
+static gboolean jobj_bool(JsonObject *obj, const char *key, gboolean fallback) {
+  if (!obj || !json_object_has_member(obj, key)) return fallback;
+  JsonNode *n = json_object_get_member(obj, key);
+  if (!n || !JSON_NODE_HOLDS_VALUE(n) || json_node_get_value_type(n) != G_TYPE_BOOLEAN) return fallback;
+  return json_node_get_boolean(n);
+}
+
 static gboolean ptr_array_contains_str(GPtrArray *arr, const char *needle) {
   if (!arr || !needle) return FALSE;
   for (guint i = 0; i < arr->len; i++) {
@@ -156,6 +246,131 @@ static gboolean ptr_array_contains_str(GPtrArray *arr, const char *needle) {
   }
   return FALSE;
 }
+
+static gboolean constant_time_equal(const char *a, const char *b) {
+  if (!a || !b) return FALSE;
+  size_t la = strlen(a), lb = strlen(b);
+  if (la == 0 || la != lb) return FALSE;
+  unsigned char diff = 0;
+  for (size_t i = 0; i < la; i++) diff |= (unsigned char)(a[i] ^ b[i]);
+  return diff == 0;
+}
+
+static char *base64url_encode(const uint8_t *bytes, size_t len) {
+  char *b64 = g_base64_encode(bytes, len);
+  size_t n = strlen(b64);
+  for (size_t i = 0; i < n; i++) {
+    if (b64[i] == '+') b64[i] = '-';
+    else if (b64[i] == '/') b64[i] = '_';
+  }
+  while (n > 0 && b64[n - 1] == '=') b64[--n] = '\0';
+  return b64;
+}
+
+static gboolean fill_random_bytes(uint8_t *buf, size_t len) {
+  int fd = open("/dev/urandom", O_RDONLY);
+  if (fd < 0) return FALSE;
+  size_t off = 0;
+  while (off < len) {
+    ssize_t n = read(fd, buf + off, len - off);
+    if (n <= 0) {
+      if (n < 0 && errno == EINTR) continue;
+      close(fd);
+      return FALSE;
+    }
+    off += (size_t)n;
+  }
+  close(fd);
+  return TRUE;
+}
+
+// ---------------------------------------------------------------- Auth session persistence (0600)
+
+static void save_auth_session(const BareAuthSession *sess) {
+  char *path = desktop_auth_file_path();
+  char *dir = g_path_get_dirname(path);
+  g_mkdir_with_parents(dir, 0700);
+  g_free(dir);
+
+  JsonObject *root = json_object_new();
+  json_object_set_string_member(root, "origin", sess->origin);
+  json_object_set_string_member(root, "accountId", sess->account_id);
+  json_object_set_string_member(root, "email", sess->email);
+  json_object_set_string_member(root, "label", sess->label);
+  if (sess->workos_user_id[0] != '\0') {
+    json_object_set_string_member(root, "workosUserId", sess->workos_user_id);
+  }
+  json_object_set_string_member(root, "accessToken", sess->access_token);
+  json_object_set_string_member(root, "refreshToken", sess->refresh_token);
+  json_object_set_int_member(root, "expiresAtMs", sess->expires_at_ms);
+
+  JsonNode *node = json_node_new(JSON_NODE_OBJECT);
+  json_node_take_object(node, root);
+  JsonGenerator *gen = json_generator_new();
+  json_generator_set_pretty(gen, TRUE);
+  json_generator_set_root(gen, node);
+  gsize len = 0;
+  char *text = json_generator_to_data(gen, &len);
+  if (g_file_set_contents(path, text, (gssize)len, NULL)) {
+    (void)chmod(path, 0600);
+  }
+  g_free(text);
+  g_object_unref(gen);
+  json_node_unref(node);
+  g_free(path);
+}
+
+static gboolean load_auth_session(BareAuthSession *out) {
+  memset(out, 0, sizeof(*out));
+  char *path = desktop_auth_file_path();
+  char *raw = NULL;
+  gsize raw_len = 0;
+  if (!g_file_get_contents(path, &raw, &raw_len, NULL)) {
+    g_free(path);
+    return FALSE;
+  }
+  g_free(path);
+
+  gboolean ok = FALSE;
+  JsonParser *p = json_parser_new();
+  if (json_parser_load_from_data(p, raw, (gssize)raw_len, NULL)) {
+    JsonNode *root = json_parser_get_root(p);
+    if (root && JSON_NODE_HOLDS_OBJECT(root)) {
+      JsonObject *obj = json_node_get_object(root);
+      const char *orig = jobj_str(obj, "origin", "");
+      const char *acct = jobj_str(obj, "accountId", "");
+      const char *access = jobj_str(obj, "accessToken", "");
+      if (strcmp(orig, g.api_origin) == 0 && acct[0] != '\0' && access[0] != '\0') {
+        snprintf(out->origin, sizeof(out->origin), "%s", orig);
+        snprintf(out->account_id, sizeof(out->account_id), "%s", acct);
+        snprintf(out->email, sizeof(out->email), "%s", jobj_str(obj, "email", ""));
+        snprintf(out->label, sizeof(out->label), "%s", jobj_str(obj, "label", ""));
+        snprintf(out->workos_user_id, sizeof(out->workos_user_id), "%s", jobj_str(obj, "workosUserId", ""));
+        snprintf(out->access_token, sizeof(out->access_token), "%s", access);
+        snprintf(out->refresh_token, sizeof(out->refresh_token), "%s", jobj_str(obj, "refreshToken", ""));
+        gint64 exp = 0;
+        if (jobj_int(obj, "expiresAtMs", &exp)) out->expires_at_ms = exp;
+        ok = TRUE;
+      }
+    }
+  }
+  g_object_unref(p);
+  g_free(raw);
+  return ok;
+}
+
+static void clear_auth_session(void) {
+  memset(&g.auth, 0, sizeof(g.auth));
+  memset(&g.sync_grant, 0, sizeof(g.sync_grant));
+  g.auth_verified = FALSE;
+  g.pending_magic_token[0] = '\0';
+  g.pending_magic_email[0] = '\0';
+  char *path = desktop_auth_file_path();
+  (void)unlink(path);
+  g_free(path);
+}
+
+// ---------------------------------------------------------------- Desktop directory state persistence
 
 static void load_persisted_state(char **out_cwd, GPtrArray *out_recent) {
   if (out_cwd) *out_cwd = NULL;
@@ -316,6 +531,23 @@ static void push_obj_event_to_web(JsonObject *obj) {
   json_node_unref(node);
 }
 
+static void push_auth_state_to_web(void) {
+  JsonObject *obj = json_object_new();
+  json_object_set_string_member(obj, "kind", "auth");
+  if (g.auth_verified && g.auth.account_id[0] != '\0') {
+    json_object_set_string_member(obj, "state", "signed_in");
+    json_object_set_string_member(obj, "accountId", g.auth.account_id);
+    json_object_set_string_member(obj, "email", g.auth.email);
+    json_object_set_string_member(obj, "label", g.auth.label[0] ? g.auth.label : g.auth.email);
+  } else {
+    json_object_set_string_member(obj, "state", "signed_out");
+    json_object_set_string_member(obj, "accountId", "");
+    json_object_set_string_member(obj, "email", "");
+    json_object_set_string_member(obj, "label", "");
+  }
+  push_obj_event_to_web(obj);
+}
+
 static char *build_cwd_state_json(void) {
   JsonObject *obj = json_object_new();
   json_object_set_string_member(obj, "kind", "cwd");
@@ -355,6 +587,755 @@ static void push_ack_to_web(const char *id, gboolean accepted) {
   g_free(js);
   g_free(id_json);
   json_node_unref(node);
+}
+
+static void push_rpc_reply_to_web(const char *id, JsonObject *payload) {
+  if (!g.view || !id || id[0] == '\0') {
+    if (payload) json_object_unref(payload);
+    return;
+  }
+  JsonArray *id_arr = json_array_new();
+  json_array_add_string_element(id_arr, id);
+  JsonNode *id_node = json_node_new(JSON_NODE_ARRAY);
+  json_node_take_array(id_node, id_arr);
+  char *id_json = json_node_to_string(id_node);
+
+  JsonNode *res_node = json_node_new(JSON_NODE_OBJECT);
+  json_node_take_object(res_node, payload);
+  char *res_json = json_node_to_string(res_node);
+
+  char *js = g_strdup_printf("window.__oaBareRpc && window.__oaBareRpc(%s[0], %s);", id_json, res_json);
+  webkit_web_view_evaluate_javascript(g.view, js, -1, NULL, NULL, NULL, NULL, NULL);
+
+  g_free(js);
+  g_free(res_json);
+  g_free(id_json);
+  json_node_unref(res_node);
+  json_node_unref(id_node);
+}
+
+// ---------------------------------------------------------------- libsoup-3.0 HTTPS helpers (worker thread)
+
+typedef struct {
+  int status;
+  char *body;
+  JsonParser *parser;
+  JsonObject *json;
+} HttpJsonResp;
+
+static void http_json_resp_free(HttpJsonResp *r) {
+  if (!r) return;
+  if (r->parser) g_object_unref(r->parser);
+  g_free(r->body);
+  memset(r, 0, sizeof(*r));
+}
+
+static HttpJsonResp http_json_request(
+    const char *origin,
+    const char *method,
+    const char *path,
+    const char *json_body,
+    const char *bearer_token) {
+  HttpJsonResp resp;
+  memset(&resp, 0, sizeof(resp));
+
+  char *url = g_strconcat(origin, path, NULL);
+  SoupSession *session = soup_session_new();
+  soup_session_set_timeout(session, 25);
+  SoupMessage *msg = soup_message_new(method, url);
+  g_free(url);
+  if (!msg) {
+    g_object_unref(session);
+    return resp;
+  }
+
+  SoupMessageHeaders *req_hdrs = soup_message_get_request_headers(msg);
+  soup_message_headers_append(req_hdrs, "Accept", "application/json");
+  if (bearer_token && bearer_token[0] != '\0') {
+    char *auth_val = g_strconcat("Bearer ", bearer_token, NULL);
+    soup_message_headers_append(req_hdrs, "Authorization", auth_val);
+    g_free(auth_val);
+  }
+  if (json_body) {
+    GBytes *bytes = g_bytes_new(json_body, strlen(json_body));
+    soup_message_set_request_body_from_bytes(msg, "application/json", bytes);
+    g_bytes_unref(bytes);
+  }
+
+  GError *err = NULL;
+  GBytes *data = soup_session_send_and_read(session, msg, NULL, &err);
+  if (err) {
+    g_error_free(err);
+  }
+  resp.status = (int)soup_message_get_status(msg);
+  if (data) {
+    gsize sz = 0;
+    const char *ptr = g_bytes_get_data(data, &sz);
+    resp.body = g_strndup(ptr ? ptr : "", sz);
+    g_bytes_unref(data);
+    if (resp.body && resp.body[0] != '\0') {
+      resp.parser = json_parser_new();
+      if (json_parser_load_from_data(resp.parser, resp.body, -1, NULL)) {
+        JsonNode *root = json_parser_get_root(resp.parser);
+        if (root && JSON_NODE_HOLDS_OBJECT(root)) {
+          resp.json = json_node_get_object(root);
+        }
+      }
+    }
+  }
+
+  g_object_unref(msg);
+  g_object_unref(session);
+  return resp;
+}
+
+static const char *resp_error_message(const HttpJsonResp *r, const char *fallback) {
+  if (r && r->json) {
+    const char *e = jobj_str(r->json, "error", NULL);
+    if (e && e[0] != '\0') return e;
+    const char *m = jobj_str(r->json, "message", NULL);
+    if (m && m[0] != '\0') return m;
+  }
+  return fallback;
+}
+
+static gboolean decode_session_from_json(
+    JsonObject *obj,
+    const char *origin,
+    const char *fallback_email,
+    BareAuthSession *out) {
+  if (!obj) return FALSE;
+  const char *access = jobj_str(obj, "access_token", "");
+  const char *account = jobj_str(obj, "account", "");
+  if (access[0] == '\0' || account[0] == '\0') return FALSE;
+
+  memset(out, 0, sizeof(*out));
+  snprintf(out->origin, sizeof(out->origin), "%s", origin);
+  snprintf(out->account_id, sizeof(out->account_id), "%s", account);
+  snprintf(out->access_token, sizeof(out->access_token), "%s", access);
+  snprintf(out->refresh_token, sizeof(out->refresh_token), "%s", jobj_str(obj, "refresh_token", ""));
+  gint64 expires_in = 3600;
+  (void)jobj_int(obj, "expires_in", &expires_in);
+  out->expires_at_ms = now_ms() + expires_in * 1000;
+
+  const char *email = fallback_email ? fallback_email : "";
+  const char *label = email;
+  const char *wid = "";
+  if (json_object_has_member(obj, "user")) {
+    JsonNode *un = json_object_get_member(obj, "user");
+    if (un && JSON_NODE_HOLDS_OBJECT(un)) {
+      JsonObject *uo = json_node_get_object(un);
+      email = jobj_str(uo, "email", email);
+      label = jobj_str(uo, "label", email);
+      wid = jobj_str(uo, "id", "");
+    }
+  }
+  snprintf(out->email, sizeof(out->email), "%s", email);
+  snprintf(out->label, sizeof(out->label), "%s", label[0] ? label : email);
+  snprintf(out->workos_user_id, sizeof(out->workos_user_id), "%s", wid);
+  return TRUE;
+}
+
+static gboolean refresh_session_sync(BareAuthSession *sess) {
+  if (!sess || sess->refresh_token[0] == '\0') return FALSE;
+  JsonObject *req_obj = json_object_new();
+  json_object_set_string_member(req_obj, "refresh_token", sess->refresh_token);
+  JsonNode *req_node = json_node_new(JSON_NODE_OBJECT);
+  json_node_take_object(req_node, req_obj);
+  char *req_body = json_node_to_string(req_node);
+  json_node_unref(req_node);
+
+  HttpJsonResp r = http_json_request(sess->origin, "POST", "/api/auth/refresh", req_body, NULL);
+  g_free(req_body);
+
+  gboolean ok = FALSE;
+  if (r.status >= 200 && r.status < 300 && r.json) {
+    const char *next_access = jobj_str(r.json, "access_token", "");
+    if (next_access[0] != '\0') {
+      snprintf(sess->access_token, sizeof(sess->access_token), "%s", next_access);
+      const char *next_refresh = jobj_str(r.json, "refresh_token", "");
+      if (next_refresh[0] != '\0') {
+        snprintf(sess->refresh_token, sizeof(sess->refresh_token), "%s", next_refresh);
+      }
+      const char *acct = jobj_str(r.json, "account", "");
+      if (acct[0] != '\0') {
+        snprintf(sess->account_id, sizeof(sess->account_id), "%s", acct);
+      }
+      gint64 expires_in = 3600;
+      (void)jobj_int(r.json, "expires_in", &expires_in);
+      sess->expires_at_ms = now_ms() + expires_in * 1000;
+      ok = TRUE;
+    }
+  }
+  http_json_resp_free(&r);
+  return ok;
+}
+
+// ---------------------------------------------------------------- Async WorkOS Auth Tasks
+
+typedef struct {
+  BareAuthSession candidate;
+  gboolean has_candidate;
+  gboolean verified;
+  BareAuthSession result;
+} AuthVerifyJob;
+
+static gboolean on_auth_verify_done(gpointer data) {
+  AuthVerifyJob *job = data;
+  g.auth_check_in_flight = FALSE;
+  if (job->verified) {
+    g.auth = job->result;
+    g.auth_verified = TRUE;
+    memset(&g.sync_grant, 0, sizeof(g.sync_grant));
+    save_auth_session(&g.auth);
+    push_auth_state_to_web();
+    (void)worker_ensure_started();
+  } else {
+    clear_auth_session();
+    worker_stop_process();
+    push_auth_state_to_web();
+  }
+  focus_web_input();
+  g_free(job);
+  return G_SOURCE_REMOVE;
+}
+
+static gpointer auth_verify_thread(gpointer data) {
+  AuthVerifyJob *job = data;
+  if (!job->has_candidate || job->candidate.access_token[0] == '\0') {
+    job->verified = FALSE;
+    g_idle_add(on_auth_verify_done, job);
+    return NULL;
+  }
+
+  BareAuthSession cur = job->candidate;
+  if (cur.expires_at_ms <= now_ms() + 90000) {
+    (void)refresh_session_sync(&cur);
+  }
+
+  for (int attempt = 0; attempt < 2; attempt++) {
+    HttpJsonResp r = http_json_request(cur.origin, "GET", "/api/auth/account", NULL, cur.access_token);
+    if (r.status >= 200 && r.status < 300 && r.json && jobj_bool(r.json, "logged_in", FALSE)) {
+      const char *acct = jobj_str(r.json, "account", "");
+      if (acct[0] != '\0') {
+        snprintf(cur.account_id, sizeof(cur.account_id), "%s", acct);
+        const char *em = jobj_str(r.json, "email", cur.email);
+        const char *lb = jobj_str(r.json, "label", cur.label[0] ? cur.label : em);
+        const char *wid = jobj_str(r.json, "workos_user_id", cur.workos_user_id);
+        snprintf(cur.email, sizeof(cur.email), "%s", em);
+        snprintf(cur.label, sizeof(cur.label), "%s", lb[0] ? lb : em);
+        snprintf(cur.workos_user_id, sizeof(cur.workos_user_id), "%s", wid);
+        job->result = cur;
+        job->verified = TRUE;
+        http_json_resp_free(&r);
+        g_idle_add(on_auth_verify_done, job);
+        return NULL;
+      }
+    }
+    http_json_resp_free(&r);
+    if (attempt == 0 && refresh_session_sync(&cur)) {
+      continue;
+    }
+    break;
+  }
+
+  job->verified = FALSE;
+  g_idle_add(on_auth_verify_done, job);
+  return NULL;
+}
+
+static void verify_auth_state_async(void) {
+  if (g.auth_check_in_flight) return;
+  g.auth_check_in_flight = TRUE;
+  AuthVerifyJob *job = g_new0(AuthVerifyJob, 1);
+  if (g.auth.access_token[0] != '\0') {
+    job->candidate = g.auth;
+    job->has_candidate = TRUE;
+  } else {
+    job->has_candidate = load_auth_session(&job->candidate);
+  }
+  g_thread_unref(g_thread_new("oa-auth-verify", auth_verify_thread, job));
+}
+
+typedef struct {
+  char rpc_id[128];
+  char origin[256];
+  char email[320];
+  gboolean ok;
+  char pending[1024];
+  char message[512];
+} MagicStartJob;
+
+static gboolean on_magic_start_done(gpointer data) {
+  MagicStartJob *job = data;
+  JsonObject *ack = json_object_new();
+  json_object_set_boolean_member(ack, "ok", job->ok);
+  if (job->ok) {
+    snprintf(g.pending_magic_token, sizeof(g.pending_magic_token), "%s", job->pending);
+    snprintf(g.pending_magic_email, sizeof(g.pending_magic_email), "%s", job->email);
+  } else {
+    json_object_set_string_member(ack, "message", job->message);
+  }
+  push_rpc_reply_to_web(job->rpc_id, ack);
+  g_free(job);
+  return G_SOURCE_REMOVE;
+}
+
+static gpointer magic_start_thread(gpointer data) {
+  MagicStartJob *job = data;
+  JsonObject *req_obj = json_object_new();
+  json_object_set_string_member(req_obj, "email", job->email);
+  JsonNode *req_node = json_node_new(JSON_NODE_OBJECT);
+  json_node_take_object(req_node, req_obj);
+  char *req_body = json_node_to_string(req_node);
+  json_node_unref(req_node);
+
+  HttpJsonResp r = http_json_request(job->origin, "POST", "/api/auth/workos/magic/start", req_body, NULL);
+  g_free(req_body);
+
+  if (r.status >= 200 && r.status < 300 && r.json && jobj_bool(r.json, "ok", FALSE)) {
+    job->ok = TRUE;
+    snprintf(job->pending, sizeof(job->pending), "%s", jobj_str(r.json, "pending", ""));
+  } else {
+    job->ok = FALSE;
+    snprintf(
+        job->message,
+        sizeof(job->message),
+        "%s",
+        r.status == 0 ? "Could not reach openagents.com. Check your connection and try again."
+                      : resp_error_message(&r, "Could not send log-in code. Try again."));
+  }
+  http_json_resp_free(&r);
+  g_idle_add(on_magic_start_done, job);
+  return NULL;
+}
+
+typedef struct {
+  char rpc_id[128];
+  char origin[256];
+  char email[320];
+  char code[64];
+  char pending[1024];
+  char oauth_code[512];
+  char oauth_verifier[128];
+  gboolean is_oauth_exchange;
+  gboolean ok;
+  BareAuthSession session;
+  char message[512];
+} AuthCompleteJob;
+
+static gboolean on_auth_complete_done(gpointer data) {
+  AuthCompleteJob *job = data;
+  JsonObject *ack = json_object_new();
+  json_object_set_boolean_member(ack, "ok", job->ok);
+  if (job->ok) {
+    g.auth = job->session;
+    g.auth_verified = TRUE;
+    memset(&g.sync_grant, 0, sizeof(g.sync_grant));
+    g.pending_magic_token[0] = '\0';
+    g.pending_magic_email[0] = '\0';
+    save_auth_session(&g.auth);
+    json_object_set_string_member(ack, "accountId", g.auth.account_id);
+    json_object_set_string_member(ack, "email", g.auth.email);
+    json_object_set_string_member(ack, "label", g.auth.label);
+    push_auth_state_to_web();
+    worker_stop_process();
+    (void)worker_ensure_started();
+    if (g.window) gtk_window_present(g.window);
+    focus_web_input();
+  } else {
+    json_object_set_string_member(ack, "message", job->message);
+  }
+  push_rpc_reply_to_web(job->rpc_id, ack);
+  g_free(job);
+  return G_SOURCE_REMOVE;
+}
+
+static gpointer auth_complete_thread(gpointer data) {
+  AuthCompleteJob *job = data;
+  JsonObject *req_obj = json_object_new();
+  const char *endpoint = NULL;
+  if (job->is_oauth_exchange) {
+    endpoint = "/api/auth/workos/exchange";
+    json_object_set_string_member(req_obj, "client", "app");
+    json_object_set_string_member(req_obj, "code", job->oauth_code);
+    json_object_set_string_member(req_obj, "code_verifier", job->oauth_verifier);
+    json_object_set_string_member(req_obj, "redirect_uri", OA_OAUTH_REDIRECT_URI);
+  } else {
+    endpoint = "/api/auth/workos/magic/verify";
+    json_object_set_string_member(req_obj, "email", job->email);
+    json_object_set_string_member(req_obj, "code", job->code);
+    if (job->pending[0] != '\0') {
+      json_object_set_string_member(req_obj, "pending", job->pending);
+    }
+  }
+  JsonNode *req_node = json_node_new(JSON_NODE_OBJECT);
+  json_node_take_object(req_node, req_obj);
+  char *req_body = json_node_to_string(req_node);
+  json_node_unref(req_node);
+
+  HttpJsonResp r = http_json_request(job->origin, "POST", endpoint, req_body, NULL);
+  g_free(req_body);
+
+  if (r.status >= 200 && r.status < 300 &&
+      decode_session_from_json(r.json, job->origin, job->email, &job->session)) {
+    job->ok = TRUE;
+  } else {
+    job->ok = FALSE;
+    snprintf(
+        job->message,
+        sizeof(job->message),
+        "%s",
+        r.status == 0 ? "Could not reach openagents.com. Check your connection and try again."
+                      : resp_error_message(&r, "Sign-in did not finish. Try again."));
+  }
+  http_json_resp_free(&r);
+  g_idle_add(on_auth_complete_done, job);
+  return NULL;
+}
+
+// ---------------------------------------------------------------- Linux OAuth PKCE listener
+
+static void oauth_cleanup_listener(void) {
+  if (g.oauth_watch_id) {
+    g_source_remove(g.oauth_watch_id);
+    g.oauth_watch_id = 0;
+  }
+  if (g.oauth_sock_fd >= 0) {
+    close(g.oauth_sock_fd);
+    g.oauth_sock_fd = -1;
+  }
+  if (g.oauth_sock_path[0] != '\0') {
+    (void)unlink(g.oauth_sock_path);
+    g.oauth_sock_path[0] = '\0';
+  }
+}
+
+static char *extract_query_param(const char *query, const char *name) {
+  if (!query || !name) return NULL;
+  size_t nlen = strlen(name);
+  const char *p = query;
+  while (*p) {
+    const char *amp = strchr(p, '&');
+    size_t seg_len = amp ? (size_t)(amp - p) : strlen(p);
+    if (seg_len > nlen && strncmp(p, name, nlen) == 0 && p[nlen] == '=') {
+      char *raw = g_strndup(p + nlen + 1, seg_len - nlen - 1);
+      for (char *q = raw; *q; q++) {
+        if (*q == '+') *q = ' ';
+      }
+      char *dec = g_uri_unescape_string(raw, NULL);
+      g_free(raw);
+      return dec ? dec : g_strdup("");
+    }
+    if (!amp) break;
+    p = amp + 1;
+  }
+  return NULL;
+}
+
+static gboolean on_oauth_socket_ready(GIOChannel *ch, GIOCondition cond, gpointer unused) {
+  (void)ch;
+  (void)cond;
+  (void)unused;
+  int cfd = accept(g.oauth_sock_fd, NULL, NULL);
+  if (cfd < 0) return G_SOURCE_CONTINUE;
+
+  char url_buf[4096];
+  ssize_t n = read(cfd, url_buf, sizeof(url_buf) - 1);
+  close(cfd);
+  if (n <= 0) return G_SOURCE_CONTINUE;
+  url_buf[n] = '\0';
+  g_strstrip(url_buf);
+
+  const char *qmark = strchr(url_buf, '?');
+  char *err_param = qmark ? extract_query_param(qmark + 1, "error") : NULL;
+  char *err_desc = qmark ? extract_query_param(qmark + 1, "error_description") : NULL;
+  char *got_state = qmark ? extract_query_param(qmark + 1, "state") : NULL;
+  char *code = qmark ? extract_query_param(qmark + 1, "code") : NULL;
+
+  char rpc_id[128];
+  char verifier[128];
+  char expected_state[128];
+  char hint[320];
+  snprintf(rpc_id, sizeof(rpc_id), "%s", g.oauth_rpc_id);
+  snprintf(verifier, sizeof(verifier), "%s", g.oauth_verifier);
+  snprintf(expected_state, sizeof(expected_state), "%s", g.oauth_state);
+  snprintf(hint, sizeof(hint), "%s", g.oauth_email_hint);
+
+  oauth_cleanup_listener();
+  g.oauth_rpc_id[0] = '\0';
+  g.oauth_verifier[0] = '\0';
+  g.oauth_state[0] = '\0';
+
+  if (err_param && err_param[0] != '\0') {
+    JsonObject *ack = json_object_new();
+    json_object_set_boolean_member(ack, "ok", FALSE);
+    json_object_set_string_member(ack, "message", (err_desc && err_desc[0]) ? err_desc : "Sign-in was cancelled or denied.");
+    push_rpc_reply_to_web(rpc_id, ack);
+  } else if (!got_state || !constant_time_equal(got_state, expected_state)) {
+    JsonObject *ack = json_object_new();
+    json_object_set_boolean_member(ack, "ok", FALSE);
+    json_object_set_string_member(ack, "message", "Sign-in state did not match. Try again.");
+    push_rpc_reply_to_web(rpc_id, ack);
+  } else if (!code || code[0] == '\0') {
+    JsonObject *ack = json_object_new();
+    json_object_set_boolean_member(ack, "ok", FALSE);
+    json_object_set_string_member(ack, "message", "Sign-in did not return an authorization code.");
+    push_rpc_reply_to_web(rpc_id, ack);
+  } else {
+    AuthCompleteJob *job = g_new0(AuthCompleteJob, 1);
+    snprintf(job->rpc_id, sizeof(job->rpc_id), "%s", rpc_id);
+    snprintf(job->origin, sizeof(job->origin), "%s", g.api_origin);
+    snprintf(job->email, sizeof(job->email), "%s", hint);
+    snprintf(job->oauth_code, sizeof(job->oauth_code), "%s", code);
+    snprintf(job->oauth_verifier, sizeof(job->oauth_verifier), "%s", verifier);
+    job->is_oauth_exchange = TRUE;
+    g_thread_unref(g_thread_new("oa-oauth-exchange", auth_complete_thread, job));
+  }
+
+  g_free(err_param);
+  g_free(err_desc);
+  g_free(got_state);
+  g_free(code);
+  return G_SOURCE_REMOVE;
+}
+
+typedef struct {
+  char rpc_id[128];
+  char origin[256];
+  char provider[64];
+  char email_hint[320];
+  gboolean ok;
+  char client_id[256];
+  char message[512];
+} OAuthStartJob;
+
+static gboolean on_oauth_config_done(gpointer data) {
+  OAuthStartJob *job = data;
+  if (!job->ok) {
+    JsonObject *ack = json_object_new();
+    json_object_set_boolean_member(ack, "ok", FALSE);
+    json_object_set_string_member(ack, "message", job->message);
+    push_rpc_reply_to_web(job->rpc_id, ack);
+    g_free(job);
+    return G_SOURCE_REMOVE;
+  }
+
+  uint8_t v_raw[32], s_raw[32];
+  if (!fill_random_bytes(v_raw, sizeof(v_raw)) || !fill_random_bytes(s_raw, sizeof(s_raw))) {
+    JsonObject *ack = json_object_new();
+    json_object_set_boolean_member(ack, "ok", FALSE);
+    json_object_set_string_member(ack, "message", "Could not generate sign-in randomness.");
+    push_rpc_reply_to_web(job->rpc_id, ack);
+    g_free(job);
+    return G_SOURCE_REMOVE;
+  }
+
+  char *verifier = base64url_encode(v_raw, sizeof(v_raw));
+  char *state = base64url_encode(s_raw, sizeof(s_raw));
+
+  GChecksum *sha = g_checksum_new(G_CHECKSUM_SHA256);
+  g_checksum_update(sha, (const guchar *)verifier, (gssize)strlen(verifier));
+  uint8_t digest[32];
+  gsize dlen = sizeof(digest);
+  g_checksum_get_digest(sha, digest, &dlen);
+  g_checksum_free(sha);
+  char *challenge = base64url_encode(digest, dlen);
+
+  oauth_cleanup_listener();
+  oauth_socket_path(g.oauth_sock_path, sizeof(g.oauth_sock_path));
+  (void)unlink(g.oauth_sock_path);
+
+  int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+  struct sockaddr_un addr;
+  memset(&addr, 0, sizeof(addr));
+  addr.sun_family = AF_UNIX;
+  g_strlcpy(addr.sun_path, g.oauth_sock_path, sizeof(addr.sun_path));
+
+  if (fd < 0 || bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(fd, 4) != 0) {
+    if (fd >= 0) close(fd);
+    oauth_cleanup_listener();
+    g_free(verifier);
+    g_free(state);
+    g_free(challenge);
+    JsonObject *ack = json_object_new();
+    json_object_set_boolean_member(ack, "ok", FALSE);
+    json_object_set_string_member(ack, "message", "Could not start local OAuth callback listener.");
+    push_rpc_reply_to_web(job->rpc_id, ack);
+    g_free(job);
+    return G_SOURCE_REMOVE;
+  }
+  (void)chmod(g.oauth_sock_path, 0600);
+  g.oauth_sock_fd = fd;
+  snprintf(g.oauth_rpc_id, sizeof(g.oauth_rpc_id), "%s", job->rpc_id);
+  snprintf(g.oauth_verifier, sizeof(g.oauth_verifier), "%s", verifier);
+  snprintf(g.oauth_state, sizeof(g.oauth_state), "%s", state);
+  snprintf(g.oauth_email_hint, sizeof(g.oauth_email_hint), "%s", job->email_hint);
+
+  GIOChannel *ch = g_io_channel_unix_new(fd);
+  g.oauth_watch_id = g_io_add_watch(ch, G_IO_IN, on_oauth_socket_ready, NULL);
+  g_io_channel_unref(ch);
+
+  char *esc_redir = g_uri_escape_string(OA_OAUTH_REDIRECT_URI, NULL, FALSE);
+  char *esc_cid = g_uri_escape_string(job->client_id, NULL, FALSE);
+  char *esc_prov = g_uri_escape_string(job->provider, NULL, FALSE);
+  GString *url = g_string_new(OA_WORKOS_ORIGIN "/user_management/authorize");
+  g_string_append_printf(
+      url,
+      "?client_id=%s&redirect_uri=%s&response_type=code&code_challenge=%s&code_challenge_method=S256&state=%s&provider=%s",
+      esc_cid,
+      esc_redir,
+      challenge,
+      state,
+      esc_prov);
+  if (job->email_hint[0] != '\0') {
+    char *esc_hint = g_uri_escape_string(job->email_hint, NULL, FALSE);
+    g_string_append_printf(url, "&login_hint=%s", esc_hint);
+    g_free(esc_hint);
+  }
+
+  GError *lerr = NULL;
+  if (!g_app_info_launch_default_for_uri(url->str, NULL, &lerr)) {
+    if (lerr) g_error_free(lerr);
+    char *argv[] = {"xdg-open", url->str, NULL};
+    (void)g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+  }
+
+  g_string_free(url, TRUE);
+  g_free(esc_redir);
+  g_free(esc_cid);
+  g_free(esc_prov);
+  g_free(verifier);
+  g_free(state);
+  g_free(challenge);
+  g_free(job);
+  return G_SOURCE_REMOVE;
+}
+
+static gpointer oauth_config_thread(gpointer data) {
+  OAuthStartJob *job = data;
+  HttpJsonResp r = http_json_request(job->origin, "GET", "/api/auth/workos/config", NULL, NULL);
+  if (r.status >= 200 && r.status < 300 && r.json && jobj_bool(r.json, "enabled", FALSE)) {
+    const char *cid = jobj_str(r.json, "client_id", "");
+    if (cid[0] != '\0') {
+      job->ok = TRUE;
+      snprintf(job->client_id, sizeof(job->client_id), "%s", cid);
+    } else {
+      job->ok = FALSE;
+      snprintf(job->message, sizeof(job->message), "WorkOS client_id is missing.");
+    }
+  } else {
+    job->ok = FALSE;
+    snprintf(
+        job->message,
+        sizeof(job->message),
+        "%s",
+        r.status == 0 ? "Could not reach openagents.com. Check your connection and try again."
+                      : resp_error_message(&r, "WorkOS sign-in is not available right now."));
+  }
+  http_json_resp_free(&r);
+  g_idle_add(on_oauth_config_done, job);
+  return NULL;
+}
+
+// ---------------------------------------------------------------- Convex Sync Token RPC
+
+typedef struct {
+  char rpc_id[128];
+  BareAuthSession session;
+  gboolean session_updated;
+  gboolean ok;
+  BareSyncGrant grant;
+  char message[256];
+} SyncTokenJob;
+
+static gboolean on_sync_token_done(gpointer data) {
+  SyncTokenJob *job = data;
+  if (job->session_updated && g.auth_verified) {
+    g.auth = job->session;
+    save_auth_session(&g.auth);
+  }
+  JsonObject *ack = json_object_new();
+  json_object_set_boolean_member(ack, "ok", job->ok);
+  if (job->ok && g.auth_verified) {
+    g.sync_grant = job->grant;
+    json_object_set_string_member(ack, "token", job->grant.token);
+    json_object_set_int_member(ack, "expiresAtMs", job->grant.expires_at_ms);
+    json_object_set_string_member(ack, "accountId", job->grant.account_id);
+    json_object_set_string_member(ack, "convexUrl", job->grant.convex_url);
+  } else {
+    json_object_set_string_member(ack, "message", job->message[0] ? job->message : "Could not mint Convex sync token.");
+  }
+  push_rpc_reply_to_web(job->rpc_id, ack);
+  g_free(job);
+  return G_SOURCE_REMOVE;
+}
+
+static gpointer sync_token_thread(gpointer data) {
+  SyncTokenJob *job = data;
+  if (job->session.expires_at_ms <= now_ms() + 90000) {
+    if (refresh_session_sync(&job->session)) {
+      job->session_updated = TRUE;
+    }
+  }
+  for (int attempt = 0; attempt < 2; attempt++) {
+    HttpJsonResp r = http_json_request(
+        job->session.origin, "POST", "/api/auth/sync-token", "{}", job->session.access_token);
+    if (r.status >= 200 && r.status < 300 && r.json) {
+      const char *tok = jobj_str(r.json, "token", "");
+      const char *acct = jobj_str(r.json, "accountId", "");
+      gint64 exp = 0;
+      if (tok[0] != '\0' && acct[0] != '\0' && jobj_int(r.json, "expiresAtMs", &exp) && exp > 0) {
+        const char *curl = jobj_str(r.json, "convexUrl", OA_DEFAULT_CONVEX_URL);
+        snprintf(job->grant.token, sizeof(job->grant.token), "%s", tok);
+        job->grant.expires_at_ms = exp;
+        snprintf(job->grant.account_id, sizeof(job->grant.account_id), "%s", acct);
+        snprintf(job->grant.convex_url, sizeof(job->grant.convex_url), "%s", curl[0] ? curl : OA_DEFAULT_CONVEX_URL);
+        job->ok = TRUE;
+        http_json_resp_free(&r);
+        g_idle_add(on_sync_token_done, job);
+        return NULL;
+      }
+    }
+    int st = r.status;
+    http_json_resp_free(&r);
+    if (attempt == 0 && (st == 401 || st == 403) && refresh_session_sync(&job->session)) {
+      job->session_updated = TRUE;
+      continue;
+    }
+    break;
+  }
+  job->ok = FALSE;
+  snprintf(job->message, sizeof(job->message), "Could not mint Convex sync token.");
+  g_idle_add(on_sync_token_done, job);
+  return NULL;
+}
+
+typedef struct {
+  char origin[256];
+  char access_token[4096];
+} LogoutJob;
+
+static gpointer logout_thread(gpointer data) {
+  LogoutJob *job = data;
+  if (job->access_token[0] != '\0') {
+    HttpJsonResp r = http_json_request(job->origin, "POST", "/api/auth/logout", "{}", job->access_token);
+    http_json_resp_free(&r);
+  }
+  g_free(job);
+  return NULL;
+}
+
+static void perform_logout(void) {
+  LogoutJob *job = g_new0(LogoutJob, 1);
+  snprintf(job->origin, sizeof(job->origin), "%s", g.api_origin);
+  snprintf(job->access_token, sizeof(job->access_token), "%s", g.auth.access_token);
+  clear_auth_session();
+  oauth_cleanup_listener();
+  worker_stop_process();
+  push_auth_state_to_web();
+  focus_web_input();
+  g_thread_unref(g_thread_new("oa-auth-logout", logout_thread, job));
 }
 
 // ---------------------------------------------------------------- oa-worker child process
@@ -418,6 +1399,9 @@ static char **worker_build_envp(void) {
   envp = g_environ_setenv(envp, "SSH_CONNECTION", "1", TRUE);
   envp = g_environ_setenv(envp, "OA_AGENT_MODEL", "google/gemini-4-neon", TRUE);
   envp = g_environ_setenv(envp, "OA_AGENT_BARE_MODE", "1", TRUE);
+  envp = g_environ_setenv(envp, "OA_AGENT_REQUIRE_AUTH", "1", TRUE);
+  envp = g_environ_setenv(envp, "OA_ACCOUNT_ACCESS_TOKEN", g.auth.access_token, TRUE);
+  envp = g_environ_setenv(envp, "OA_CLOUD_ORIGIN", g.api_origin, TRUE);
   envp = g_environ_setenv(envp, "OA_AGENT_ALLOWED_TOOLS", "Read,Edit,Write,Bash,Glob,Grep", TRUE);
   envp = g_environ_setenv(envp, "OA_AGENT_SUBAGENTS", "0", TRUE);
   envp = g_environ_setenv(envp, "OA_AGENT_PERMISSION_MODE", "bypass", TRUE);
@@ -457,7 +1441,7 @@ static void worker_detach_io(void) {
 }
 
 static void worker_handle_line(const char *line, gsize len) {
-  if (len == 0) return;
+  if (len == 0 || !g.auth_verified) return;
   JsonParser *p = json_parser_new();
   if (!json_parser_load_from_data(p, line, (gssize)len, NULL)) {
     g_object_unref(p);
@@ -596,7 +1580,7 @@ static void on_worker_exit(GPid pid, gint status, gpointer user_data) {
   g.turn_active = FALSE;
   if (g.pending_lines) g_ptr_array_set_size(g.pending_lines, 0);
 
-  if (was_active && !was_stopping) {
+  if (was_active && !was_stopping && g.auth_verified) {
     char *msg = detail[0] != '\0'
                     ? g_strdup(detail)
                     : g_strdup_printf("oa-worker exited (status %d)", status);
@@ -611,6 +1595,8 @@ static void on_worker_exit(GPid pid, gint status, gpointer user_data) {
 }
 
 static gboolean worker_ensure_started(void) {
+  // Strict auth gate: never spawn oa-worker before account authentication is verified.
+  if (!g.auth_verified || g.auth.access_token[0] == '\0') return FALSE;
   if (g.worker_pid > 0) return TRUE;
   if (access(g.worker_path, X_OK) != 0) return FALSE;
 
@@ -681,10 +1667,19 @@ static void worker_stop_process(void) {
     g.worker_pid = 0;
   }
   g.worker_ready = FALSE;
+  g.turn_active = FALSE;
   if (g.pending_lines) g_ptr_array_set_size(g.pending_lines, 0);
 }
 
 static void worker_send_prompt(const char *prompt) {
+  if (!g.auth_verified || g.auth.access_token[0] == '\0') {
+    JsonObject *obj = json_object_new();
+    json_object_set_string_member(obj, "kind", "ended");
+    json_object_set_string_member(obj, "ending", "auth_required");
+    json_object_set_string_member(obj, "text", "Sign in to OpenAgents to send messages.");
+    push_obj_event_to_web(obj);
+    return;
+  }
   if (!worker_ensure_started()) {
     JsonObject *obj = json_object_new();
     json_object_set_string_member(obj, "kind", "ended");
@@ -732,15 +1727,17 @@ static gboolean worker_set_cwd(const char *next_cwd) {
   snprintf(g.cwd, sizeof(g.cwd), "%s", next_cwd);
   generate_session_id();
   g.restarting = FALSE;
-  (void)worker_ensure_started();
+  if (g.auth_verified) {
+    (void)worker_ensure_started();
+  }
   return TRUE;
 }
 
 static void worker_shutdown(void) {
   g.shutting_down = TRUE;
   g.worker_gen += 1;
+  oauth_cleanup_listener();
   worker_stop_process();
-  g.turn_active = FALSE;
 }
 
 // ---------------------------------------------------------------- Working directory selection
@@ -836,28 +1833,104 @@ static void on_script_message(WebKitUserContentManager *ucm, JSCValue *value, gp
     if (root && JSON_NODE_HOLDS_OBJECT(root)) {
       JsonObject *body = json_node_get_object(root);
       const char *method = jobj_str(body, "method", NULL);
+      const char *id = jobj_str(body, "id", "");
       if (method) {
         if (strcmp(method, "drag") == 0) {
-          // Window management / dragging is handled natively by the Wayland/X11 compositor.
+          // Handled natively by Wayland/X11 compositor.
+        } else if (strcmp(method, "getAuth") == 0) {
+          if (g.auth_verified) {
+            push_auth_state_to_web();
+          } else {
+            verify_auth_state_async();
+          }
+        } else if (strcmp(method, "authMagicStart") == 0) {
+          const char *email = jobj_str(body, "email", "");
+          MagicStartJob *job = g_new0(MagicStartJob, 1);
+          snprintf(job->rpc_id, sizeof(job->rpc_id), "%s", id);
+          snprintf(job->origin, sizeof(job->origin), "%s", g.api_origin);
+          char *clean = g_utf8_strdown(email, -1);
+          g_strstrip(clean);
+          snprintf(job->email, sizeof(job->email), "%s", clean);
+          g_free(clean);
+          g_thread_unref(g_thread_new("oa-magic-start", magic_start_thread, job));
+        } else if (strcmp(method, "authMagicVerify") == 0) {
+          const char *email = jobj_str(body, "email", "");
+          const char *code = jobj_str(body, "code", "");
+          AuthCompleteJob *job = g_new0(AuthCompleteJob, 1);
+          snprintf(job->rpc_id, sizeof(job->rpc_id), "%s", id);
+          snprintf(job->origin, sizeof(job->origin), "%s", g.api_origin);
+          char *clean = g_utf8_strdown(email, -1);
+          g_strstrip(clean);
+          snprintf(job->email, sizeof(job->email), "%s", clean[0] ? clean : g.pending_magic_email);
+          g_free(clean);
+          snprintf(job->code, sizeof(job->code), "%s", code);
+          snprintf(job->pending, sizeof(job->pending), "%s", g.pending_magic_token);
+          job->is_oauth_exchange = FALSE;
+          g_thread_unref(g_thread_new("oa-magic-verify", auth_complete_thread, job));
+        } else if (strcmp(method, "authOAuth") == 0) {
+          const char *provider = jobj_str(body, "provider", "GoogleOAuth");
+          const char *hint = jobj_str(body, "emailHint", "");
+          OAuthStartJob *job = g_new0(OAuthStartJob, 1);
+          snprintf(job->rpc_id, sizeof(job->rpc_id), "%s", id);
+          snprintf(job->origin, sizeof(job->origin), "%s", g.api_origin);
+          snprintf(job->provider, sizeof(job->provider), "%s", provider);
+          snprintf(job->email_hint, sizeof(job->email_hint), "%s", hint);
+          g_thread_unref(g_thread_new("oa-oauth-cfg", oauth_config_thread, job));
+        } else if (strcmp(method, "authSyncToken") == 0) {
+          gboolean force_refresh = jobj_bool(body, "forceRefresh", FALSE);
+          if (!g.auth_verified || g.auth.access_token[0] == '\0') {
+            JsonObject *ack = json_object_new();
+            json_object_set_boolean_member(ack, "ok", FALSE);
+            json_object_set_string_member(ack, "message", "Not signed in.");
+            push_rpc_reply_to_web(id, ack);
+          } else if (!force_refresh && g.sync_grant.token[0] != '\0' &&
+                     g.sync_grant.expires_at_ms > now_ms() + 60000) {
+            JsonObject *ack = json_object_new();
+            json_object_set_boolean_member(ack, "ok", TRUE);
+            json_object_set_string_member(ack, "token", g.sync_grant.token);
+            json_object_set_int_member(ack, "expiresAtMs", g.sync_grant.expires_at_ms);
+            json_object_set_string_member(ack, "accountId", g.sync_grant.account_id);
+            json_object_set_string_member(ack, "convexUrl", g.sync_grant.convex_url);
+            push_rpc_reply_to_web(id, ack);
+          } else {
+            SyncTokenJob *job = g_new0(SyncTokenJob, 1);
+            snprintf(job->rpc_id, sizeof(job->rpc_id), "%s", id);
+            job->session = g.auth;
+            g_thread_unref(g_thread_new("oa-sync-token", sync_token_thread, job));
+          }
+        } else if (strcmp(method, "authLogout") == 0) {
+          perform_logout();
+          if (id[0] != '\0') {
+            JsonObject *ack = json_object_new();
+            json_object_set_boolean_member(ack, "ok", TRUE);
+            push_rpc_reply_to_web(id, ack);
+          }
         } else if (strcmp(method, "interrupt") == 0) {
-          worker_interrupt();
+          if (g.auth_verified) worker_interrupt();
         } else if (strcmp(method, "getCwd") == 0) {
           push_cwd_state_to_web();
         } else if (strcmp(method, "pickCwd") == 0) {
-          pick_working_directory();
+          if (g.auth_verified) pick_working_directory();
         } else if (strcmp(method, "setCwd") == 0) {
-          const char *path = jobj_str(body, "path", NULL);
-          if (path) apply_working_directory(path);
-        } else if (strcmp(method, "submit") == 0) {
-          const char *id = jobj_str(body, "id", "");
-          const char *text = jobj_str(body, "text", "");
-          char *validated = validate_prompt_with_coax(text);
-          gboolean accepted = validated != NULL;
-          if (validated) {
-            worker_send_prompt(validated);
-            g_free(validated);
+          if (g.auth_verified) {
+            const char *path = jobj_str(body, "path", NULL);
+            if (path) apply_working_directory(path);
           }
-          push_ack_to_web(id, accepted);
+        } else if (strcmp(method, "submit") == 0) {
+          // Strict auth gate: never process inference for unauthenticated users.
+          if (!g.auth_verified || g.auth.access_token[0] == '\0') {
+            push_auth_state_to_web();
+            push_ack_to_web(id, FALSE);
+          } else {
+            const char *text = jobj_str(body, "text", "");
+            char *validated = validate_prompt_with_coax(text);
+            gboolean accepted = validated != NULL;
+            if (validated) {
+              worker_send_prompt(validated);
+              g_free(validated);
+            }
+            push_ack_to_web(id, accepted);
+          }
         }
       }
     }
@@ -958,6 +2031,11 @@ static void on_load_changed(WebKitWebView *view, WebKitLoadEvent ev, gpointer un
   (void)unused;
   if (ev != WEBKIT_LOAD_FINISHED) return;
   push_cwd_state_to_web();
+  if (g.auth_verified) {
+    push_auth_state_to_web();
+  } else {
+    verify_auth_state_async();
+  }
   focus_web_input();
 }
 
@@ -1082,21 +2160,54 @@ static void on_activate(GtkApplication *app, gpointer unused) {
   webkit_web_view_load_uri(g.view, "openagents://app/index.html");
   gtk_window_present(g.window);
 
-  (void)worker_ensure_started();
+  // Do NOT warm-start oa-worker before authentication is verified.
+  verify_auth_state_async();
 
   if (g.exit_after_ms > 0) {
     g_timeout_add((guint)g.exit_after_ms, on_exit_timer, NULL);
   }
 }
 
+static int forward_oauth_callback_if_present(int argc, char **argv) {
+  for (int i = 1; i < argc; i++) {
+    if (g_str_has_prefix(argv[i], "openagents://auth/callback")) {
+      char sock_path[256];
+      oauth_socket_path(sock_path, sizeof(sock_path));
+      int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+      if (fd >= 0) {
+        struct sockaddr_un addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sun_family = AF_UNIX;
+        g_strlcpy(addr.sun_path, sock_path, sizeof(addr.sun_path));
+        if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
+          size_t len = strlen(argv[i]);
+          ssize_t n1 = write(fd, argv[i], len);
+          ssize_t n2 = write(fd, "\n", 1);
+          (void)n1;
+          (void)n2;
+        }
+        close(fd);
+      }
+      return 1;
+    }
+  }
+  return 0;
+}
+
 int main(int argc, char **argv) {
   signal(SIGPIPE, SIG_IGN);
+  if (forward_oauth_callback_if_present(argc, argv)) {
+    return 0;
+  }
+
   memset(&g, 0, sizeof(g));
   g.stdin_fd = -1;
+  g.oauth_sock_fd = -1;
   g.stdout_buf = g_string_new(NULL);
   g.stderr_tail = g_string_new(NULL);
   g.pending_lines = g_ptr_array_new_with_free_func(g_free);
 
+  resolve_api_origin();
   resolve_exe_dir(argc > 0 ? argv[0] : ".", g.exe_dir, sizeof(g.exe_dir));
   snprintf(g.web_root, sizeof(g.web_root), "%s/resources/WebUI", g.exe_dir);
   snprintf(g.worker_path, sizeof(g.worker_path), "%s/resources/oa-worker", g.exe_dir);
@@ -1109,7 +2220,7 @@ int main(int argc, char **argv) {
     }
   }
 
-  char index_path[OA_PATH_MAX + 32];
+  char index_path[OA_PATH_MAX + 96];
   snprintf(index_path, sizeof(index_path), "%s/index.html", g.web_root);
   if (!g_file_test(index_path, G_FILE_TEST_IS_REGULAR)) {
     fprintf(stderr, "OpenAgents: WebUI not found at %s (run apps/desktop/build.sh)\n", g.web_root);

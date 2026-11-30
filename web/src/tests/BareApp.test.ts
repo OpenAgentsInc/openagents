@@ -6,17 +6,28 @@ import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import {
   BareApp,
+  type BareMessage,
   BareMsg,
   dispatchBareWorkerEvent,
+  HydrateBareConvex,
   InterruptBareTurn,
   PickBareCwd,
   postNativeMessage,
   resetBareNativeBridgeForTests,
+  SaveBareAssistantTurn,
+  SaveBareUserMessage,
   ScheduleBareFadeSettle,
   ScheduleBareStreamFlush,
   SetBareCwd,
-  SubmitBarePrompt
+  StartBareMagicAuth,
+  StartBareOAuth,
+  SubmitBarePrompt,
+  VerifyBareMagicAuth
 } from "../client/BareApp.ts"
+import {
+  BareConvexSyncClient,
+  mapConvexEventsToBareMessages
+} from "../client/services/BareConvexSync.ts"
 import {
   advanceAssistantTextScan,
   ASSISTANT_DELIVERY_THROTTLE_MS,
@@ -29,15 +40,106 @@ import {
 } from "../ui/streamingMarkdown.ts"
 import { formatWorkingDirLabel, formatWorkingDirPath } from "../ui/WorkingDirPicker.ts"
 
+interface BareTestSpy {
+  readonly savedUserMessages: Array<{
+    readonly conversationId: string
+    readonly turnId: string
+    readonly text: string
+    readonly cwd: string
+    readonly isFirstMessage: boolean
+  }>
+  readonly savedAssistantTurns: Array<{
+    readonly conversationId: string
+    readonly turnId: string
+    readonly text: string
+    readonly ending: string
+    readonly activityCount: number
+  }>
+  readonly magicStarts: Array<string>
+  readonly magicVerifies: Array<{ readonly email: string; readonly code: string }>
+  readonly oauthStarts: Array<string>
+  readonly hydrateCalls: Array<string>
+}
+
 const makeBareTestLayer = (
   submitted: Array<string>,
   opts?: {
     readonly onPickCwd?: () => void
     readonly onSetCwd?: (path: string) => void
+    readonly spy?: BareTestSpy
+    readonly hydratedConversation?: {
+      readonly conversationId: string
+      readonly messages: ReadonlyArray<BareMessage>
+    }
   }
 ) =>
   Layer.mergeAll(
     TestHost.layer(),
+    StartBareMagicAuth.toLayer(({ email }) =>
+      Effect.sync(() => {
+        opts?.spy?.magicStarts.push(email)
+        return BareMsg.LoginMagicStartSettled({ result: { ok: true } })
+      })
+    ),
+    VerifyBareMagicAuth.toLayer(({ email, code }) =>
+      Effect.sync(() => {
+        opts?.spy?.magicVerifies.push({ email, code })
+        if (code !== "123456") {
+          return BareMsg.LoginAuthSettled({
+            result: { ok: false, message: "Invalid verification code." }
+          })
+        }
+        return BareMsg.LoginAuthSettled({
+          result: {
+            ok: true,
+            accountId: "wos_user_test",
+            email,
+            label: "Test User"
+          }
+        })
+      })
+    ),
+    StartBareOAuth.toLayer(({ provider }) =>
+      Effect.sync(() => {
+        opts?.spy?.oauthStarts.push(provider)
+        return BareMsg.LoginAuthSettled({
+          result: {
+            ok: true,
+            accountId: "wos_user_oauth",
+            email: "oauth@example.com",
+            label: "OAuth User"
+          }
+        })
+      })
+    ),
+    HydrateBareConvex.toLayer(({ accountId }) =>
+      Effect.sync(() => {
+        opts?.spy?.hydrateCalls.push(accountId)
+        return BareMsg.ConvexHydrated({
+          result: {
+            accountId,
+            conversationId: opts?.hydratedConversation?.conversationId ?? "",
+            messages: opts?.hydratedConversation?.messages ?? []
+          }
+        })
+      })
+    ),
+    SaveBareUserMessage.toLayer((args) =>
+      Effect.sync(() => {
+        opts?.spy?.savedUserMessages.push(args)
+      })
+    ),
+    SaveBareAssistantTurn.toLayer((args) =>
+      Effect.sync(() => {
+        opts?.spy?.savedAssistantTurns.push({
+          conversationId: args.conversationId,
+          turnId: args.turnId,
+          text: args.text,
+          ending: args.ending,
+          activityCount: args.activity.length
+        })
+      })
+    ),
     SubmitBarePrompt.toLayer(({ text }) =>
       Effect.sync(() => {
         submitted.push(text.trim())
@@ -58,6 +160,16 @@ const makeBareTestLayer = (
     ScheduleBareStreamFlush.layer,
     ScheduleBareFadeSettle.layer
   )
+
+const signInTestAccount = () => {
+  dispatchBareWorkerEvent({
+    kind: "auth",
+    state: "signed_in",
+    accountId: "wos_user_test",
+    email: "alice@example.com",
+    label: "Alice"
+  })
+}
 
 describe("streamingMarkdown (paragraph-buffered delivery & block splitting)", () => {
   it("keeps code fences, nested list fences, and inline triple-backticks intact", () => {
@@ -122,14 +234,198 @@ describe("streamingMarkdown (paragraph-buffered delivery & block splitting)", ()
   })
 })
 
-describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
-  it.effect("streams Neon thoughts, tool calls with expandable output, file reads, and replies", () =>
+describe("BareConvexSyncClient (Convex account persistence)", () => {
+  it("saves user & assistant turns via sync:applySync, refreshes expired tokens on 401, and maps history back", async () => {
+    const calls: Array<{ readonly url: string; readonly auth: string; readonly body: Record<string, unknown> }> = []
+    let tokenCount = 0
+    const syncClient = new BareConvexSyncClient({
+      getSyncToken: async (forceRefresh) => {
+        tokenCount += 1
+        return {
+          token: forceRefresh ? "jwt_fresh" : "jwt_initial",
+          expiresAtMs: Date.now() + 300_000,
+          accountId: "wos_user_1",
+          convexUrl: "https://convex.openagents.com"
+        }
+      },
+      fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+        const headers = (init?.headers ?? {}) as Record<string, string>
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+        calls.push({ url: String(url), auth: headers["authorization"] ?? "", body })
+        if (calls.length === 1) {
+          return new Response(
+            JSON.stringify({ status: "error", errorData: { _tag: "UnauthenticatedError" } }),
+            { status: 401 }
+          )
+        }
+        return new Response(JSON.stringify({ status: "success", value: { ok: true } }), {
+          status: 200
+        })
+      }) as typeof fetch
+    })
+
+    const savedUser = await syncClient.saveUserMessage({
+      conversationId: "conv-1",
+      turnId: "turn-1",
+      text: "Hello Convex",
+      cwd: "/work/app",
+      isFirstMessage: true,
+      sourceDevice: "desktop-macos"
+    })
+    assert.strictEqual(savedUser, true)
+    assert.strictEqual(tokenCount, 2)
+    assert.strictEqual(calls.length, 2)
+    assert.strictEqual(calls[0]!.auth, "Bearer jwt_initial")
+    assert.strictEqual(calls[1]!.auth, "Bearer jwt_fresh")
+    assert.strictEqual(calls[1]!.url, "https://convex.openagents.com/api/mutation")
+    assert.strictEqual(calls[1]!.body["path"], "sync:applySync")
+    const userArgs = calls[1]!.body["args"] as Record<string, unknown>
+    assert.strictEqual(userArgs["operation"], "bare-u:conv-1:turn-1")
+    assert.strictEqual(userArgs["title"], "Hello Convex")
+    assert.strictEqual(userArgs["compute"], "local")
+    assert.strictEqual(userArgs["costMsat"], 0)
+
+    const savedAssistant = await syncClient.saveAssistantTurn({
+      conversationId: "conv-1",
+      turnId: "turn-1",
+      text: "Done!",
+      activity: [
+        { id: "a1", kind: "thought", text: "Checking...", running: false },
+        { id: "a2", kind: "command", command: "ls", output: "README.md", exit: 0, running: false }
+      ],
+      errorText: "",
+      ending: "finished",
+      cwd: "/work/app",
+      sourceDevice: "desktop-macos"
+    })
+    assert.strictEqual(savedAssistant, true)
+    assert.strictEqual(calls.length, 3)
+    const assistantArgs = calls[2]!.body["args"] as Record<string, unknown>
+    assert.strictEqual(assistantArgs["operation"], "bare-a:conv-1:turn-1")
+    assert.strictEqual(assistantArgs["output"], "Done!")
+
+    const hydrated = mapConvexEventsToBareMessages([
+      { sequence: 1, turnId: "t1", kind: "user_message", text: "Hello Convex", createdMs: 100 },
+      { sequence: 2, turnId: "t1", kind: "thinking_delta", text: "Checking...", createdMs: 101 },
+      { sequence: 3, turnId: "t1", kind: "tool_call", toolId: "cmd1", toolName: "Bash", toolArgs: "ls", createdMs: 102 },
+      { sequence: 4, turnId: "t1", kind: "tool_result", toolId: "cmd1", toolName: "Bash", text: "README.md", failed: false, createdMs: 103 },
+      { sequence: 5, turnId: "t1", kind: "completed", text: "Done!", createdMs: 104 }
+    ])
+    assert.strictEqual(hydrated.length, 2)
+    assert.strictEqual(hydrated[0]!.role, "user")
+    assert.strictEqual(hydrated[0]!.text, "Hello Convex")
+    assert.strictEqual(hydrated[1]!.role, "assistant")
+    assert.strictEqual(hydrated[1]!.text, "Done!")
+    assert.strictEqual(hydrated[1]!.activity.length, 2)
+  })
+})
+
+describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls)", () => {
+  it.effect("enforces WorkOS login gate before any messages, completes email magic auth, hydrates Convex, and locks on logout", () =>
     Effect.gen(function* () {
       const submitted: Array<string> = []
-      const testLayer = makeBareTestLayer(submitted)
+      const spy: BareTestSpy = {
+        savedUserMessages: [],
+        savedAssistantTurns: [],
+        magicStarts: [],
+        magicVerifies: [],
+        oauthStarts: [],
+        hydrateCalls: []
+      }
+      const testLayer = makeBareTestLayer(submitted, {
+        spy,
+        hydratedConversation: {
+          conversationId: "conv-saved-1",
+          messages: [
+            {
+              id: "convex-u-1",
+              role: "user",
+              text: "Previously saved question",
+              rawText: "Previously saved question",
+              activity: [],
+              errorText: "",
+              startedAtMs: 100,
+              durationMs: null,
+              streaming: false,
+              fadeActive: false
+            },
+            {
+              id: "convex-a-1",
+              role: "assistant",
+              text: "Previously saved answer",
+              rawText: "Previously saved answer",
+              activity: [],
+              errorText: "",
+              startedAtMs: 101,
+              durationMs: null,
+              streaming: false,
+              fadeActive: false
+            }
+          ]
+        }
+      })
 
       yield* Effect.gen(function* () {
         const play = yield* HtmlPlay.make(BareApp, {})
+        // Starts checking auth — chat composer MUST NOT exist.
+        yield* play.expect(Locator.testId("bare-auth-checking")).toExist()
+        yield* play.expect(Locator.testId("bare-input")).toBeAbsent()
+
+        // Signed out -> renders WorkOS Login/Sign-up Gate, ignores any rogue worker events.
+        dispatchBareWorkerEvent({ kind: "auth", state: "signed_out", accountId: "", email: "", label: "" })
+        dispatchBareWorkerEvent({ kind: "reply", text: "Unauthed leak should never render" })
+        yield* TestHost.settle
+        yield* play.expect(Locator.testId("bare-login-gate")).toExist()
+        yield* play.expect(Locator.testId("login-oauth-google")).toExist()
+        yield* play.expect(Locator.testId("login-oauth-apple")).toExist()
+        yield* play.expect(Locator.testId("bare-input")).toBeAbsent()
+        yield* play.expect(Locator.text("Unauthed leak")).toBeAbsent()
+
+        // Complete WorkOS Magic Auth (email -> 6-digit code)
+        yield* play.type(Locator.testId("login-email-input"), "chris@openagents.com")
+        yield* play.click(Locator.testId("login-submit-email"))
+        assert.deepStrictEqual(spy.magicStarts, ["chris@openagents.com"])
+        yield* play.expect(Locator.testId("login-code-input")).toExist()
+
+        yield* play.type(Locator.testId("login-code-input"), "123456")
+        yield* play.click(Locator.testId("login-submit-code"))
+        assert.deepStrictEqual(spy.magicVerifies, [{ email: "chris@openagents.com", code: "123456" }])
+
+        // Unlocks chat and hydrates saved Convex conversation for this account
+        yield* play.expect(Locator.testId("bare-login-gate")).toBeAbsent()
+        yield* play.expect(Locator.testId("bare-input")).toExist()
+        assert.deepStrictEqual(spy.hydrateCalls, ["wos_user_test"])
+        yield* play.expect(Locator.text("Previously saved question")).toExist()
+        yield* play.expect(Locator.text("Previously saved answer")).toExist()
+
+        // Logout immediately wipes messages and re-locks to the WorkOS Login Gate
+        dispatchBareWorkerEvent({ kind: "auth", state: "signed_out", accountId: "", email: "", label: "" })
+        yield* TestHost.settle
+        yield* play.expect(Locator.testId("bare-login-gate")).toExist()
+        yield* play.expect(Locator.testId("bare-input")).toBeAbsent()
+        yield* play.expect(Locator.text("Previously saved question")).toBeAbsent()
+      }).pipe(Effect.provide(testLayer))
+    })
+  )
+
+  it.effect("streams Neon thoughts, tool calls with expandable output, file reads, replies, and saves turns to Convex", () =>
+    Effect.gen(function* () {
+      const submitted: Array<string> = []
+      const spy: BareTestSpy = {
+        savedUserMessages: [],
+        savedAssistantTurns: [],
+        magicStarts: [],
+        magicVerifies: [],
+        oauthStarts: [],
+        hydrateCalls: []
+      }
+      const testLayer = makeBareTestLayer(submitted, { spy })
+
+      yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(BareApp, {})
+        signInTestAccount()
+        yield* TestHost.settle
+
         yield* play.expect(Locator.testId("bare-input")).toExist()
         yield* play.expect(Locator.testId("bare-input")).toHaveAttribute(
           "placeholder",
@@ -143,6 +439,10 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
         yield* play.click(Locator.testId("bare-submit"))
 
         assert.deepStrictEqual(submitted, ["Check git status"])
+        assert.strictEqual(spy.savedUserMessages.length, 1)
+        assert.strictEqual(spy.savedUserMessages[0]!.text, "Check git status")
+        assert.strictEqual(spy.savedUserMessages[0]!.isFirstMessage, true)
+
         yield* play.expect(Locator.testId("bare-input")).toHaveValue("")
         yield* play.expect(Locator.text("Check git status")).toExist()
         yield* play.expect(Locator.testId("bare-stop")).toExist()
@@ -182,13 +482,20 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
         yield* play.expect(Locator.text("One modified file:")).toExist()
         yield* play.expect(Locator.testId("bare-submit")).toExist()
         yield* play.expect(Locator.testId("working-row")).toBeAbsent()
-        // Activity group auto-collapses to the Desktop summary with elapsed time once finished
         yield* play.expect(Locator.testId("ai-activity-summary")).toHaveText(
           "Worked for 3s · ran 1 command · read 1 file"
         )
 
-        // Final flushed reply keeps data-streaming during the settle window so the fade finishes,
-        // then clears data-streaming once settled.
+        // Completed assistant turn + activity is persisted to Convex with matching conversationId/turnId
+        assert.strictEqual(spy.savedAssistantTurns.length, 1)
+        assert.strictEqual(
+          spy.savedAssistantTurns[0]!.conversationId,
+          spy.savedUserMessages[0]!.conversationId
+        )
+        assert.strictEqual(spy.savedAssistantTurns[0]!.turnId, spy.savedUserMessages[0]!.turnId)
+        assert.strictEqual(spy.savedAssistantTurns[0]!.text, "One modified file: `main.swift`.")
+        assert.strictEqual(spy.savedAssistantTurns[0]!.activityCount, 3)
+
         const streamingReply = Locator.inside(
           Locator.testId("bare-reply"),
           Locator.attr("data-streaming", "")
@@ -211,6 +518,9 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
 
         yield* Effect.gen(function* () {
           const play = yield* HtmlPlay.make(BareApp, {})
+          signInTestAccount()
+          yield* TestHost.settle
+
           yield* play.type(Locator.testId("bare-input"), "Explain streaming")
           yield* play.click(Locator.testId("bare-submit"))
 
@@ -220,12 +530,10 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
           )
           const replyParagraphs = Locator.inside(Locator.testId("bare-reply"), Locator.tag("p"))
 
-          // Partial first paragraph stays buffered until a block boundary or idle flush.
           dispatchBareWorkerEvent({ kind: "reply", text: "First paragraph" }, 0)
           yield* TestHost.settle
           yield* play.expect(Locator.testId("bare-reply")).toBeAbsent()
 
-          // Blank line releases paragraph 1 immediately while keeping paragraph 2 buffered.
           dispatchBareWorkerEvent({ kind: "reply", text: " done.\n\nSecond paragraph" }, 50)
           yield* TestHost.settle
           yield* play.expect(streamingReply).toExist()
@@ -234,7 +542,6 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
           const firstParagraphNode = paragraphsAfterFirst[0]!
           assert.strictEqual(Locator.textOf(firstParagraphNode), "First paragraph done.")
 
-          // Within the 400ms delivery throttle, a completed second paragraph stays buffered.
           dispatchBareWorkerEvent(
             { kind: "reply", text: " finished.\n\nThird partial" },
             50 + ASSISTANT_DELIVERY_THROTTLE_MS - 100
@@ -242,8 +549,6 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
           yield* TestHost.settle
           assert.strictEqual(play.root.all(replyParagraphs).length, 1)
 
-          // Once 400ms has elapsed since the previous delivery, paragraph 2 lands while paragraph 1
-          // reuses the exact same DOM node (so @starting-style only fades the newly inserted block).
           dispatchBareWorkerEvent(
             { kind: "reply", text: " still typing" },
             50 + ASSISTANT_DELIVERY_THROTTLE_MS
@@ -257,8 +562,6 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
             "Second paragraph finished."
           )
 
-          // After 800ms of inactivity past the last chunk at t=450 (due at t=1250), the held
-          // partial third paragraph flushes whole while earlier paragraph nodes stay intact.
           yield* TestClock.adjust(`${ASSISTANT_IDLE_FLUSH_MS} millis`)
           yield* TestHost.settle
           assert.strictEqual(play.root.all(replyParagraphs).length, 2)
@@ -269,7 +572,6 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
           assert.strictEqual(paragraphsAfterIdle[0], firstParagraphNode)
           assert.strictEqual(Locator.textOf(paragraphsAfterIdle[2]!), "Third partial still typing")
 
-          // Turn completion keeps data-streaming during the settle window, then clears it cleanly.
           dispatchBareWorkerEvent({ kind: "ended", ending: "finished", text: "" }, 2000)
           yield* TestHost.settle
           yield* play.expect(streamingReply).toExist()
@@ -348,6 +650,9 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
         yield* Effect.gen(function* () {
           resetBareNativeBridgeForTests()
           const play = yield* HtmlPlay.make(BareApp, {})
+          signInTestAccount()
+          yield* TestHost.settle
+
           yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("Choose folder")
 
           dispatchBareWorkerEvent({
@@ -358,14 +663,12 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
           yield* TestHost.settle
           yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("openagents")
 
-          // Open upward menu, switch to a recent directory
           yield* play.click(Locator.testId("bare-cwd-trigger"))
           yield* play.expect(Locator.testId("working-dir-popup")).toExist()
           yield* play.click(Locator.text("other-app", { exact: true }))
           assert.deepStrictEqual(pickedCwdCalls, ["/Users/alice/work/other-app"])
           yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("other-app")
 
-          // Open upward menu again and invoke native folder picker
           yield* play.click(Locator.testId("bare-cwd-trigger"))
           yield* play.click(Locator.testId("working-dir-browse"))
           assert.strictEqual(browseCount, 1)
@@ -391,7 +694,8 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
 
           yield* Effect.gen(function* () {
             const play = yield* HtmlPlay.make(BareApp, {})
-            // First render already shows the persisted directory before any async native message arrives.
+            signInTestAccount()
+            yield* TestHost.settle
             yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("openagents")
             yield* play.click(Locator.testId("bare-cwd-trigger"))
             yield* play.expect(Locator.text("sidecar", { exact: true })).toExist()
@@ -412,7 +716,6 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
         const testLayer = makeBareTestLayer(submitted)
         try {
           resetBareNativeBridgeForTests()
-          // Case 1: Native pushed cwd before BareApp mounted / subscribed.
           dispatchBareWorkerEvent({
             kind: "cwd",
             cwd: "/Users/alice/work/persisted-early",
@@ -420,16 +723,20 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
           })
           yield* Effect.gen(function* () {
             const play = yield* HtmlPlay.make(BareApp, {})
+            signInTestAccount()
             yield* TestHost.settle
             yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("persisted-early")
           }).pipe(Effect.provide(testLayer))
 
-          // Case 2: Native replies synchronously to getCwd when the subscription attaches.
           resetBareNativeBridgeForTests()
           const posted: Array<unknown> = []
           win["__oaDesktopPostMessage"] = (payload: unknown) => {
             posted.push(payload)
-            if (typeof payload === "object" && payload !== null && (payload as Record<string, unknown>)["method"] === "getCwd") {
+            if (
+              typeof payload === "object" &&
+              payload !== null &&
+              (payload as Record<string, unknown>)["method"] === "getCwd"
+            ) {
               dispatchBareWorkerEvent({
                 kind: "cwd",
                 cwd: "C:\\Users\\alice\\work\\win-project",
@@ -439,8 +746,16 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
           }
           yield* Effect.gen(function* () {
             const play = yield* HtmlPlay.make(BareApp, {})
+            signInTestAccount()
             yield* TestHost.settle
-            assert.ok(posted.some((p) => typeof p === "object" && p !== null && (p as Record<string, unknown>)["method"] === "getCwd"))
+            assert.ok(
+              posted.some(
+                (p) =>
+                  typeof p === "object" &&
+                  p !== null &&
+                  (p as Record<string, unknown>)["method"] === "getCwd"
+              )
+            )
             yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("win-project")
           }).pipe(Effect.provide(testLayer))
         } finally {

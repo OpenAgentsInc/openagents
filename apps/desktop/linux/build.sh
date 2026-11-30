@@ -105,6 +105,21 @@ if [[ -n "${XDG_DATA_DIRS:-}" ]]; then
   done
 fi
 gio_mods="${GIO_EXTRA_MODULES:-}"
+add_gio_dir() {
+  local d="$1"
+  [[ -d "$d" ]] || return 0
+  case ":${gio_mods}:" in
+    *":${d}:"*) return 0 ;;
+  esac
+  gio_mods="${gio_mods:+${gio_mods}:}${d}"
+}
+# Ensure glib-networking TLS backend (libgiognutls.so) is available to libsoup-3.0 outside nix-shell.
+for d in ${GIO_EXTRA_MODULES//:/ } /nix/store/*glib-networking*/lib/gio/modules; do
+  if [[ -f "$d/libgiognutls.so" ]]; then
+    add_gio_dir "$d"
+    break
+  fi
+done
 
 cat > "$stage/OpenAgents" <<EOF
 #!/usr/bin/env bash
@@ -135,6 +150,12 @@ if [[ "$install_desktop" == "1" ]]; then
   mkdir -p "$app_dir" "$icon_dir"
   cp "$work/resources/OpenAgents.png" "$icon_dir/openagents.png"
   sed "s|__OPENAGENTS_EXEC__|$work/OpenAgents|g" "$here/openagents.desktop" > "$app_dir/openagents.desktop"
+  if command -v xdg-mime >/dev/null 2>&1; then
+    xdg-mime default openagents.desktop x-scheme-handler/openagents 2>/dev/null || true
+  fi
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$app_dir" 2>/dev/null || true
+  fi
   echo "installed $app_dir/openagents.desktop"
 fi
 

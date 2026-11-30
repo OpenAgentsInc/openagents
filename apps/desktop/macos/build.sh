@@ -50,7 +50,7 @@ xcrun -sdk macosx swiftc -O -swift-version 5 -parse-as-library -target "$target_
   -import-objc-header "$desktop_dir/Bridge.h" \
   "$here/main.swift" \
   "$work/c/core.o" \
-  -framework AppKit -framework WebKit \
+  -framework AppKit -framework WebKit -framework AuthenticationServices \
   -o "$stage/Contents/MacOS/OpenAgents"
 
 # 4. Stage bundled Coax oa-worker + metadata + desktop icon + ad-hoc codesign

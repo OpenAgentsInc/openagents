@@ -2,14 +2,21 @@ import { BrowserHost } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
 import {
   BareApp,
+  HydrateBareConvex,
   installThreadScrollTracking,
   InterruptBareTurn,
   PickBareCwd,
+  requestNativeAuth,
+  SaveBareAssistantTurn,
+  SaveBareUserMessage,
   ScheduleBareFadeSettle,
   ScheduleBareStreamFlush,
   scrollThreadToBottom,
   SetBareCwd,
-  SubmitBarePrompt
+  StartBareMagicAuth,
+  StartBareOAuth,
+  SubmitBarePrompt,
+  VerifyBareMagicAuth
 } from "./BareApp.ts"
 
 const applyMobileDocumentAttrs = (): void => {
@@ -88,6 +95,12 @@ const installMobileKeyboardDismiss = (): void => {
 }
 
 const BareMobileServices = Layer.mergeAll(
+  StartBareMagicAuth.layer,
+  VerifyBareMagicAuth.layer,
+  StartBareOAuth.layer,
+  HydrateBareConvex.layer,
+  SaveBareUserMessage.layer,
+  SaveBareAssistantTurn.layer,
   SubmitBarePrompt.layer,
   InterruptBareTurn.layer,
   PickBareCwd.layer,
@@ -106,6 +119,7 @@ const Main = Layer.effectDiscard(
     const rootEl = document.getElementById("app")
     if (!rootEl) return
     yield* BrowserHost.mountEffect(BareApp, {}, rootEl)
+    requestNativeAuth()
   })
 ).pipe(Layer.provide(BareMobileServices))
 

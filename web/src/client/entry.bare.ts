@@ -3,15 +3,22 @@ import { Effect, Layer } from "effect"
 import {
   BareApp,
   focusBareInput,
+  HydrateBareConvex,
   installThreadScrollTracking,
   InterruptBareTurn,
   PickBareCwd,
+  requestNativeAuth,
   requestNativeCwd,
+  SaveBareAssistantTurn,
+  SaveBareUserMessage,
   ScheduleBareFadeSettle,
   ScheduleBareStreamFlush,
   SetBareCwd,
+  StartBareMagicAuth,
+  StartBareOAuth,
   startNativeWindowDrag,
-  SubmitBarePrompt
+  SubmitBarePrompt,
+  VerifyBareMagicAuth
 } from "./BareApp.ts"
 
 const installBackgroundWindowDrag = () => {
@@ -29,7 +36,8 @@ const installBackgroundWindowDrag = () => {
       (target.closest(".oa-bare-bar") ||
         target.closest(".oa-bare-context-strip") ||
         target.closest(".oa-menu-popup") ||
-        target.closest(".oa-bare-thread-inner"))
+        target.closest(".oa-bare-thread-inner") ||
+        target.closest(".lw-box"))
     ) {
       return
     }
@@ -53,6 +61,12 @@ const installEnterSubmitGuard = () => {
 }
 
 const BareServices = Layer.mergeAll(
+  StartBareMagicAuth.layer,
+  VerifyBareMagicAuth.layer,
+  StartBareOAuth.layer,
+  HydrateBareConvex.layer,
+  SaveBareUserMessage.layer,
+  SaveBareAssistantTurn.layer,
   SubmitBarePrompt.layer,
   InterruptBareTurn.layer,
   PickBareCwd.layer,
@@ -72,6 +86,7 @@ const Main = Layer.effectDiscard(
     const rootEl = document.getElementById("app")
     if (!rootEl) return
     yield* BrowserHost.mountEffect(BareApp, {}, rootEl)
+    requestNativeAuth()
     requestNativeCwd()
     focusBareInput()
   })
