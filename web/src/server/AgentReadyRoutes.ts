@@ -363,7 +363,7 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
       buildApiCatalog,
       'application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"; charset=utf-8',
       (o) => ({
-        link: `<${o}/.well-known/api-catalog>; rel="api-catalog", <${o}/api/v2/conversations>; rel="item", <${o}/openapi.json>; rel="service-desc"; type="application/vnd.oai.openapi+json", <${o}/docs/api>; rel="service-doc"; type="text/html"`
+        link: `<${o}/.well-known/api-catalog>; rel="api-catalog", <${o}/api/v1/conversations>; rel="item", <${o}/openapi.json>; rel="service-desc"; type="application/vnd.oai.openapi+json", <${o}/docs/api>; rel="service-doc"; type="text/html"`
       })
     )
     yield* registerJsonRoute(

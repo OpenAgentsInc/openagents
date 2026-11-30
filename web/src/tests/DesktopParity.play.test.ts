@@ -1536,7 +1536,7 @@ describe("Issue #25 — DesktopBridge Proxy, Convex Option A1, Full Non-Noop Mat
         const url = String(input)
         const method = (init?.method ?? "GET").toUpperCase()
         httpCalls.push({ method, url })
-        if (url === "/api/v2/conversations" && method === "POST") {
+        if (url === "/api/v1/conversations" && method === "POST") {
           return new Response(
             JSON.stringify({ conversation: { id: "cloud-conv-9", title: "Cloud Team Chat" } }),
             { status: 200, headers: { "content-type": "application/json" } }
@@ -1691,7 +1691,7 @@ describe("Issue #25 — DesktopBridge Proxy, Convex Option A1, Full Non-Noop Mat
       expect(httpCalls.some((c) => c.url === "/api/sessions/coord_prj_1/stop")).toBe(true)
       expect(httpCalls.some((c) => c.url === "/api/sessions/coord_prj_1/approve")).toBe(true)
       expect(httpCalls.some((c) => c.url === "/api/sessions/cloud-conv-9/turn")).toBe(true)
-      expect(httpCalls.some((c) => c.url === "/api/v2/conversations/cloud-conv-9/meta")).toBe(true)
+      expect(httpCalls.some((c) => c.url === "/api/v1/conversations/cloud-conv-9/meta")).toBe(true)
       expect(httpCalls.some((c) => c.url.startsWith("/api/workspace/tree?dir=&sessionId=coord_prj_1"))).toBe(true)
 
       expect(rpcCalls.some((c) => c.method === "runs.startTurn")).toBe(true)
@@ -3008,7 +3008,7 @@ describe("Issue #25 — DesktopBridge Proxy, Convex Option A1, Full Non-Noop Mat
         expect(fetchedUrls).toContain(`/api/sessions/${deepCmdUuid}/steer`)
         expect(fetchedUrls).toContain(`/api/sessions/${deepCmdUuid}/stop`)
         expect(fetchedUrls).toContain(`/api/sessions/${deepCmdUuid}/approve`)
-        expect(fetchedUrls).toContain(`/api/v2/conversations/${deepCmdUuid}/meta`)
+        expect(fetchedUrls).toContain(`/api/v1/conversations/${deepCmdUuid}/meta`)
 
         const snap = yield* Stream.runHead(sessionStream({ sessionId: deepCmdUuid }))
         expect(Option.isSome(snap) && snap.value.title).toBe("Deep-linked Cloud Thread")
@@ -3426,7 +3426,7 @@ describe("Issue #25 — DesktopBridge Proxy, Convex Option A1, Full Non-Noop Mat
             { status: 200, headers: { "content-type": "application/json" } }
           )
         }
-        if (url === "/api/v2/conversations" && (init?.method ?? "GET").toUpperCase() === "POST") {
+        if (url === "/api/v1/conversations" && (init?.method ?? "GET").toUpperCase() === "POST") {
           const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
           createdConversationPayloads.push(body)
           return new Response(

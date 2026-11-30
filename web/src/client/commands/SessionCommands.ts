@@ -721,7 +721,7 @@ export class CreateConversationCommand extends Command.Service<CreateConversatio
   }): Effect.Effect<CreateConversationAck> =>
     Effect.promise(async (): Promise<CreateConversationAck> => {
       try {
-        const res = await fetch("/api/v2/conversations", {
+        const res = await fetch("/api/v1/conversations", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -812,7 +812,7 @@ export class UpdateConversationMetaCommand extends Command.Service<UpdateConvers
     readonly projectId?: string | null | undefined
     readonly isShared?: boolean | undefined
   }): Effect.Effect<CommandAck> =>
-    sendJson("PATCH", `/api/v2/conversations/${encodeURIComponent(id)}/meta`, {
+    sendJson("PATCH", `/api/v1/conversations/${encodeURIComponent(id)}/meta`, {
       ...(title !== undefined ? { title } : {}),
       ...(pinned !== undefined ? { pinned } : {}),
       ...(archived !== undefined ? { archived } : {}),

@@ -360,7 +360,7 @@ describe("Tenant-Scoped Cross-Chat Reading (`oa-chats`) & Coordinator UX", () =>
         }): Promise<string> => {
           const created = await postJson(
             handler,
-            "/api/v2/conversations",
+            "/api/v1/conversations",
             {
               ...(opts.id ? { id: opts.id } : {}),
               title: opts.title,
@@ -375,7 +375,7 @@ describe("Tenant-Scoped Cross-Chat Reading (`oa-chats`) & Coordinator UX", () =>
           if (opts.events && opts.events.length > 0) {
             const syncRes = await postJson(
               handler,
-              "/api/v2/sync",
+              "/api/v1/sync",
               {
                 operation: `op_seed_${convId}`,
                 conversation: convId,
@@ -389,7 +389,7 @@ describe("Tenant-Scoped Cross-Chat Reading (`oa-chats`) & Coordinator UX", () =>
           }
           if (opts.archived) {
             const patchRes = await handler(
-              new Request(`http://localhost/api/v2/conversations/${encodeURIComponent(convId)}/meta`, {
+              new Request(`http://localhost/api/v1/conversations/${encodeURIComponent(convId)}/meta`, {
                 method: "PATCH",
                 headers: {
                   "content-type": "application/json",
@@ -1168,7 +1168,7 @@ describe("Tenant-Scoped Cross-Chat Reading (`oa-chats`) & Coordinator UX", () =>
         const seedChat = async (token: string, title: string, text: string, projectId?: string) => {
           const c = await postJson(
             cpHandler,
-            "/api/v2/conversations",
+            "/api/v1/conversations",
             { title, ...(projectId ? { projectId } : {}) },
             { authorization: `Bearer ${token}` }
           )
@@ -1176,7 +1176,7 @@ describe("Tenant-Scoped Cross-Chat Reading (`oa-chats`) & Coordinator UX", () =>
           const id: string = c.data.conversation.id
           await postJson(
             cpHandler,
-            "/api/v2/sync",
+            "/api/v1/sync",
             {
               operation: `op_${id}`,
               conversation: id,

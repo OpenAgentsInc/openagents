@@ -604,7 +604,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
                 return ["status": 200, "headers": ["content-type": "application/json"], "body": body]
             }
         }
-        if method == "GET" && cleanPath == "/api/v2/conversations" {
+        if method == "GET" && cleanPath == "/api/v1/conversations" {
             return [
                 "status": 200,
                 "headers": ["content-type": "application/json"],

@@ -353,7 +353,7 @@ const HELD_OUT_ANTI_SLOP_CORPUS: ReadonlyArray<AntiSlopItem> = [
   {
     id: "as_sig_latency_regression",
     source: "telemetry",
-    title: "Production p99 latency regression on /api/v2/sync",
+    title: "Production p99 latency regression on /api/v1/sync",
     body: "p99 jumped from 140ms to 920ms after commit 5387ca7; see trace_id trc_9a11c0de.",
     expectedSignal: true,
     isNegativeCase: false

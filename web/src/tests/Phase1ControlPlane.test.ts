@@ -143,7 +143,7 @@ describe("Phase 1 Auth", () => {
       kind: 27235,
       created_at: Math.floor(now / 1000),
       tags: [
-        ["u", "https://openagents.com/api/v2/conversations"],
+        ["u", "https://openagents.com/api/v1/conversations"],
         ["method", "GET"]
       ]
     }
@@ -386,9 +386,11 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
       assert.strictEqual(healthBody["backendMode"], "unattached")
       assert.strictEqual(healthBody["storageMode"], "memory")
 
-      // 2. Unauthenticated request rejected when mode=required
-      const unauth = await handler(new Request("http://localhost/api/v2/conversations"))
+      // 2. Unauthenticated request rejected when mode=required; /api/v2/* is retired (404)
+      const unauth = await handler(new Request("http://localhost/api/v1/conversations"))
       assert.strictEqual(unauth.status, 401)
+      const retiredV2 = await handler(new Request("http://localhost/api/v2/conversations"))
+      assert.strictEqual(retiredV2.status, 404)
 
       // 3. Authenticated with signed HttpOnly cookie
       const token = signSessionToken(
@@ -406,7 +408,7 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
 
       // 4. Create conversation, sync turn, update meta, query events
       const createRes = await handler(
-        new Request("http://localhost/api/v2/conversations", {
+        new Request("http://localhost/api/v1/conversations", {
           method: "POST",
           headers: { ...cookieHeader, "content-type": "application/json" },
           body: JSON.stringify({ title: "Cloud Chat 1" })
@@ -417,7 +419,7 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
       const cid = created.conversation.id
 
       const syncRes = await handler(
-        new Request("http://localhost/api/v2/sync", {
+        new Request("http://localhost/api/v1/sync", {
           method: "POST",
           headers: { ...cookieHeader, "content-type": "application/json" },
           body: JSON.stringify({
@@ -1561,7 +1563,7 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
       )
 
       const detailRes = await handler(
-        new Request("https://openagents.com/api/v2/conversations/thread-42", {
+        new Request("https://openagents.com/api/v1/conversations/thread-42", {
           headers: { cookie: sessionCookie }
         })
       )

@@ -450,9 +450,9 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
       const projectId = createdProjBody.project.id
       expect(createdProjBody.project.teamId).toBe(teamId)
 
-      // 5. Create scoped conversation & filter via GET /api/v2/conversations?teamId=&projectId=
+      // 5. Create scoped conversation & filter via GET /api/v1/conversations?teamId=&projectId=
       const createConvRes = await handler(
-        new Request("http://localhost/api/v2/conversations", {
+        new Request("http://localhost/api/v1/conversations", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -466,7 +466,7 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
 
       const filteredConvsRes = await handler(
         new Request(
-          `http://localhost/api/v2/conversations?teamId=${encodeURIComponent(teamId)}&projectId=${encodeURIComponent(projectId)}`
+          `http://localhost/api/v1/conversations?teamId=${encodeURIComponent(teamId)}&projectId=${encodeURIComponent(projectId)}`
         )
       )
       expect(filteredConvsRes.status).toBe(200)
@@ -477,7 +477,7 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
       expect(filteredBody.conversations[0]!.title).toBe("Ship Teams & Projects UI")
 
       // Personal list does not include the team conversation
-      const personalConvsRes = await handler(new Request("http://localhost/api/v2/conversations"))
+      const personalConvsRes = await handler(new Request("http://localhost/api/v1/conversations"))
       const personalBody = (await personalConvsRes.json()) as {
         conversations: ReadonlyArray<{ title: string }>
       }
@@ -918,7 +918,7 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
       })
   )
 
-  it("reaps 4-hour-old stale activeTurnId turns across /api/v2/usage/summary, /api/v2/control/sessions, and /api/v2/conversations", async () => {
+  it("reaps 4-hour-old stale activeTurnId turns across /api/v1/usage/summary, /api/v1/control/sessions, and /api/v1/conversations", async () => {
     const storeApi = await Effect.runPromise(
       SessionEventStore.pipe(Effect.provide(SessionEventStore.layerMemory))
     )
@@ -969,14 +969,14 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
         })
       )
 
-      // 1. /api/v2/usage/summary counts only the fresh turn (1 live, NOT 2) and reaps the 4h zombie
-      const usageRes = await handler(new Request("http://localhost/api/v2/usage/summary"))
+      // 1. /api/v1/usage/summary counts only the fresh turn (1 live, NOT 2) and reaps the 4h zombie
+      const usageRes = await handler(new Request("http://localhost/api/v1/usage/summary"))
       expect(usageRes.status).toBe(200)
       const usageBody = (await usageRes.json()) as { activeRuns: number }
       expect(usageBody.activeRuns).toBe(1)
 
-      // 2. /api/v2/control/sessions marks the 4h zombie idle and the fresh turn running
-      const ctrlRes = await handler(new Request("http://localhost/api/v2/control/sessions"))
+      // 2. /api/v1/control/sessions marks the 4h zombie idle and the fresh turn running
+      const ctrlRes = await handler(new Request("http://localhost/api/v1/control/sessions"))
       expect(ctrlRes.status).toBe(200)
       const ctrlBody = (await ctrlRes.json()) as {
         sessions: ReadonlyArray<{ conversationId?: string; status: string }>

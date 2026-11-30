@@ -574,7 +574,7 @@ rl.on("line", async (line) => {
         let turnId = ""
         await waitUntil(async () => {
           if (mcpSrv.mutations.length < 1) return false
-          const res = await fetch(`${srv.url}/api/v2/conversations/${sessionId}`)
+          const res = await fetch(`${srv.url}/api/v1/conversations/${sessionId}`)
           if (!res.ok) return false
           const body = (await res.json()) as { events: ReadonlyArray<Record<string, unknown>> }
           const ledger = reconcileSideEffects(body.events)
@@ -600,7 +600,7 @@ rl.on("line", async (line) => {
         bridge1 = null
 
         // Confirm zero receipts were written before crash
-        const midCrashConvRes = await fetch(`${srv.url}/api/v2/conversations/${sessionId}`)
+        const midCrashConvRes = await fetch(`${srv.url}/api/v1/conversations/${sessionId}`)
         const midCrashBody = (await midCrashConvRes.json()) as {
           events: ReadonlyArray<Record<string, unknown>>
         }
@@ -845,7 +845,7 @@ rl.on("line", async (line) => {
         // Wait until side_effect_receipt (committed, externalId=TKT-42) is persisted in Control Plane turnEvents
         let turnId = ""
         await waitUntil(async () => {
-          const res = await fetch(`${srv.url}/api/v2/conversations/${sessionId}`)
+          const res = await fetch(`${srv.url}/api/v1/conversations/${sessionId}`)
           if (!res.ok) return false
           const body = (await res.json()) as { events: ReadonlyArray<Record<string, unknown>> }
           const ledger = reconcileSideEffects(body.events)

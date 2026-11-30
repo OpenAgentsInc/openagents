@@ -190,7 +190,7 @@ export const registerOpenAgentsWebMcp = (
           {
             name: "openagents_list_conversations",
             description:
-              "List conversations in the currently signed-in OpenAgents browser session via GET /api/v2/conversations, or report sign-in instructions when unauthenticated.",
+              "List conversations in the currently signed-in OpenAgents browser session via GET /api/v1/conversations, or report sign-in instructions when unauthenticated.",
             inputSchema: {
               type: "object",
               additionalProperties: false,
@@ -229,7 +229,7 @@ export const registerOpenAgentsWebMcp = (
               if (typeof args.archived === "boolean") {
                 params.set("archived", String(args.archived))
               }
-              const res = await fetchFn(`${origin}/api/v2/conversations?${params.toString()}`, {
+              const res = await fetchFn(`${origin}/api/v1/conversations?${params.toString()}`, {
                 credentials: "same-origin",
                 headers: { accept: "application/json" },
                 ...(client?.signal ? { signal: client.signal } : {})
@@ -389,7 +389,7 @@ export const registerOpenAgentsWebMcp = (
           {
             name: "openagents_list_conversations",
             description:
-              "List conversations in the currently signed-in OpenAgents browser session via GET /api/v2/conversations, or report sign-in instructions when unauthenticated.",
+              "List conversations in the currently signed-in OpenAgents browser session via GET /api/v1/conversations, or report sign-in instructions when unauthenticated.",
             inputSchema: {
               type: "object",
               additionalProperties: false,
@@ -419,7 +419,7 @@ export const registerOpenAgentsWebMcp = (
                   : "20"
               )
               if (typeof args.archived === "boolean") params.set("archived", String(args.archived))
-              const res = await fetchFn(`${origin}/api/v2/conversations?${params.toString()}`, {
+              const res = await fetchFn(`${origin}/api/v1/conversations?${params.toString()}`, {
                 credentials: "same-origin",
                 headers: { accept: "application/json" },
                 ...(client?.signal ? { signal: client.signal } : {})

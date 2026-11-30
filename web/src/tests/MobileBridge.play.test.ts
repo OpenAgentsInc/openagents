@@ -130,14 +130,14 @@ describe("MobileBridge & iOS @effect/ui host", () => {
     expect(isMobileHost()).toBe(true)
     uninstallFetch = installMobileFetchBridge()
 
-    const restRes = await fetch("/api/v2/conversations", {
+    const restRes = await fetch("/api/v1/conversations", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ title: "iOS Chat" })
     })
     expect(restRes.status).toBe(200)
     const restJson = (await restRes.json()) as { ok: boolean; path: string; method: string }
-    expect(restJson).toEqual({ ok: true, path: "/api/v2/conversations", method: "POST" })
+    expect(restJson).toEqual({ ok: true, path: "/api/v1/conversations", method: "POST" })
 
     const sseRes = await fetch("/api/sessions/conv-1/stream", {
       headers: { accept: "text/event-stream" }

@@ -690,7 +690,7 @@ describe("WP-4.1 Live App Previews, Loopback SSRF Guard, Local Preview Tunnel & 
 
       // Create a conversation owned by Alice so session authorization resolves to Alice
       const convRes = await handler(
-        new Request("https://openagents.com/api/v2/conversations", {
+        new Request("https://openagents.com/api/v1/conversations", {
           method: "POST",
           headers: aliceHeaders,
           body: JSON.stringify({ title: "Alice Preview Thread" })

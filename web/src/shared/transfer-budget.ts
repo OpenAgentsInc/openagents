@@ -4,9 +4,9 @@
  * OpenAgents Cloud control-plane surfaces (#39).
  *
  * Covers the 4 high-leverage wire boundaries:
- *  1. Convex & HTTP sidebar shell snapshots (`conversations.list` / `/api/v2/conversations`)
+ *  1. Convex & HTTP sidebar shell snapshots (`conversations.list` / `/api/v1/conversations`)
  *  2. Projects v2 overview queries (`projectWorkspace.getWorkspace` / `/api/projects/:id/workspace`)
- *  3. Conversation initial hydration (`events.listEvents` / `snapshots.getSessionSnapshot` / `/api/v2/conversations/:id/events`)
+ *  3. Conversation initial hydration (`events.listEvents` / `snapshots.getSessionSnapshot` / `/api/v1/conversations/:id/events`)
  *  4. Live SSE & stream delta payloads (`SessionStream.ts` / `apiRoutes.ts` / `streamDeltas`)
  */
 import { Schema } from "effect"
@@ -62,7 +62,7 @@ export const TRANSFER_BUDGETS = {
   liveStreamDelta: {
     maxSingleDeltaEventBytes: 16 * 1024, // 16 KiB max for a standard incremental chat_event SSE frame
     maxTurnSseTotalWireBytes: 64 * 1024, // 64 KiB total SSE wire bytes for a typical multi-step turn stream
-    maxAccountFeedFrameBytes: 2 * 1024, // 2 KiB max for /api/v2/account/stream metadata event frame
+    maxAccountFeedFrameBytes: 2 * 1024, // 2 KiB max for /api/v1/account/stream metadata event frame
     maxSessionSnapshotFrameBytes: 128 * 1024, // 128 KiB ceiling for SessionStream snapshot frame
     maxDeltaChunkBytes: 128 * 1024 // Hard cap enforced by events.appendStreamDelta
   }

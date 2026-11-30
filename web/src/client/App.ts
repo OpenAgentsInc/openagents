@@ -642,7 +642,7 @@ const UndoThreadActionCmd = Command.make(
     Effect.promise(async () => {
       try {
         const id = encodeURIComponent(toast.conversationId)
-        let url = `/api/v2/conversations/${id}/meta`
+        let url = `/api/v1/conversations/${id}/meta`
         let method: "PATCH" | "POST" = "PATCH"
         let payload: Record<string, unknown> = {}
         switch (toast.action) {

@@ -20,7 +20,7 @@ import java.util.UUID
 
 /**
  * 1:1 Android port of `apps/openagents-ios/Sources/MobileCloudSessionBridge.swift`.
- * Drives live `openagents.com` `/api/v2/conversations` + `/api/sessions/:id/{turn,stream,stop,approve,snapshot}`
+ * Drives live `openagents.com` `/api/v1/conversations` + `/api/sessions/:id/{turn,stream,stop,approve,snapshot}`
  * SSE streaming, strict zero-unauthed-inference enforcement, WorkOS auth, and IDE telemetry events.
  */
 class MobileCloudSessionBridge(
@@ -545,7 +545,7 @@ class MobileCloudSessionBridge(
         for (attempt in 0 until 2) {
             try {
                 val token = auth.validAccessToken()
-                val resp = authorizedRequest("POST", "/api/v2/conversations", body, token, 25_000)
+                val resp = authorizedRequest("POST", "/api/v1/conversations", body, token, 25_000)
                 if (resp.status in 200..299) {
                     val obj = parseJson(resp.body)
                     val convObj = obj?.optJSONObject("conversation")

@@ -62,7 +62,7 @@ const FetchArchivedConversationsCmd = Command.make(
         const qs = new URLSearchParams({ archived: "true", includeArchived: "1" })
         if (teamId) qs.set("teamId", teamId)
         if (projectId) qs.set("projectId", projectId)
-        const res = await fetch(`/api/v2/conversations?${qs.toString()}`, {
+        const res = await fetch(`/api/v1/conversations?${qs.toString()}`, {
           headers: { accept: "application/json" },
           credentials: "same-origin"
         })

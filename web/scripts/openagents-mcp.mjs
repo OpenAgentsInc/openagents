@@ -1656,7 +1656,7 @@ export const callMcpTool = async (name, rawArgs, cfg, opts = {}) => {
     const res = await apiRequest(
       cfg,
       "GET",
-      `/api/v2/conversations?limit=${limit}&archived=${archived}`,
+      `/api/v1/conversations?limit=${limit}&archived=${archived}`,
       undefined,
       60_000,
       signal
@@ -1690,7 +1690,7 @@ export const callMcpTool = async (name, rawArgs, cfg, opts = {}) => {
     const res = await apiRequest(
       cfg,
       "POST",
-      "/api/v2/conversations",
+      "/api/v1/conversations",
       {
         ...(args.title ? { title: String(args.title) } : {}),
         ...(args.model ? { model: String(args.model) } : {})
@@ -1714,7 +1714,7 @@ export const callMcpTool = async (name, rawArgs, cfg, opts = {}) => {
       const created = await apiRequest(
         cfg,
         "POST",
-        "/api/v2/conversations",
+        "/api/v1/conversations",
         { ...(args.title ? { title: String(args.title) } : {}) },
         60_000,
         signal
@@ -1729,7 +1729,7 @@ export const callMcpTool = async (name, rawArgs, cfg, opts = {}) => {
     const beforeEvs = await apiRequest(
       cfg,
       "GET",
-      `/api/v2/conversations/${encodeURIComponent(conversationId)}/events?limit=500`,
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/events?limit=500`,
       undefined,
       60_000,
       signal
@@ -1783,7 +1783,7 @@ export const callMcpTool = async (name, rawArgs, cfg, opts = {}) => {
       const evRes = await apiRequest(
         cfg,
         "GET",
-        `/api/v2/conversations/${encodeURIComponent(conversationId)}/events?after_event_id=${baselineEventId}&limit=500`,
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/events?after_event_id=${baselineEventId}&limit=500`,
         undefined,
         60_000,
         signal
@@ -1811,7 +1811,7 @@ export const callMcpTool = async (name, rawArgs, cfg, opts = {}) => {
     const partialRes = await apiRequest(
       cfg,
       "GET",
-      `/api/v2/conversations/${encodeURIComponent(conversationId)}/events?after_event_id=${baselineEventId}&limit=500`,
+      `/api/v1/conversations/${encodeURIComponent(conversationId)}/events?after_event_id=${baselineEventId}&limit=500`,
       undefined,
       60_000,
       signal
@@ -1858,11 +1858,11 @@ export const callMcpTool = async (name, rawArgs, cfg, opts = {}) => {
       }
     }
     const [convRes, evRes] = await Promise.all([
-      apiRequest(cfg, "GET", `/api/v2/conversations/${encodeURIComponent(cid)}`, undefined, 60_000, signal),
+      apiRequest(cfg, "GET", `/api/v1/conversations/${encodeURIComponent(cid)}`, undefined, 60_000, signal),
       apiRequest(
         cfg,
         "GET",
-        `/api/v2/conversations/${encodeURIComponent(cid)}/events?after_event_id=${after}&limit=${limit}`,
+        `/api/v1/conversations/${encodeURIComponent(cid)}/events?after_event_id=${after}&limit=${limit}`,
         undefined,
         60_000,
         signal

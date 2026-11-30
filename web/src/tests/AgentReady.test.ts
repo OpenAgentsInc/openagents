@@ -25,7 +25,7 @@ const makeTestHandler = () => {
       )
       yield* router.add(
         "GET",
-        "/api/v2/conversations",
+        "/api/v1/conversations",
         Effect.succeed(
           HttpServerResponse.text(JSON.stringify({ error: "unauthorized" }), {
             status: 401,
@@ -174,7 +174,7 @@ describe("AgentReady v2.0 surfaces", () => {
       assert.strictEqual(problem["code"], "api_route_not_found")
       assert.isString(problem["resolution"])
 
-      const api401 = await handler(new Request("https://openagents.com/api/v2/conversations"))
+      const api401 = await handler(new Request("https://openagents.com/api/v1/conversations"))
       assert.strictEqual(api401.status, 401)
       assert.include(
         api401.headers.get("www-authenticate") ?? "",
@@ -347,9 +347,13 @@ describe("AgentReady v2.0 surfaces", () => {
       assert.strictEqual(openApiRes.status, 200)
       const spec = (await openApiRes.json()) as {
         openapi: string
+        info: { version: string }
         paths: Record<string, Record<string, { operationId?: string; description?: string }>>
       }
       assert.strictEqual(spec.openapi, "3.1.0")
+      assert.strictEqual(spec.info.version, "1.0.0")
+      assert.isDefined(spec.paths["/api/v1/conversations"])
+      assert.isFalse(Object.keys(spec.paths).some((p) => p.startsWith("/api/v2/")))
       const seenIds = new Set<string>()
       for (const methods of Object.values(spec.paths)) {
         for (const op of Object.values(methods)) {
@@ -361,6 +365,21 @@ describe("AgentReady v2.0 surfaces", () => {
         }
       }
       assert.isAtLeast(seenIds.size, 8)
+
+      const docsApiRes = await handler(new Request("https://openagents.com/docs/api.md"))
+      assert.strictEqual(docsApiRes.status, 200)
+      const docsApiMd = await docsApiRes.text()
+      assert.include(docsApiMd, "/api/v1/conversations")
+      assert.notInclude(docsApiMd, "/api/v2/conversations")
+      assert.notInclude(docsApiMd, "/api/v3/")
+
+      const apiCatalogRes = await handler(
+        new Request("https://openagents.com/.well-known/api-catalog")
+      )
+      assert.strictEqual(apiCatalogRes.status, 200)
+      const apiCatalogText = await apiCatalogRes.text()
+      assert.include(apiCatalogText, "/api/v1/conversations")
+      assert.notInclude(apiCatalogText, "/api/v2/")
     } finally {
       await dispose()
     }

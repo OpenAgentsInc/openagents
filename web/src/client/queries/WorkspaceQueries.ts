@@ -579,7 +579,7 @@ export const fetchConversationsRest = (opts?: {
   if (opts?.teamId && opts.teamId.trim().length > 0) qs.set("teamId", opts.teamId.trim())
   if (opts?.projectId && opts.projectId.trim().length > 0) qs.set("projectId", opts.projectId.trim())
   const suffix = qs.toString()
-  const url = suffix.length > 0 ? `/api/v2/conversations?${suffix}` : "/api/v2/conversations"
+  const url = suffix.length > 0 ? `/api/v1/conversations?${suffix}` : "/api/v1/conversations"
   return fetchJson<{ conversations?: ReadonlyArray<ConversationSummary> }>(url).pipe(
     Effect.map((data) => ({
       conversations: (data.conversations ?? []).filter((conv) => {
@@ -1570,7 +1570,7 @@ export class UsageSummaryQuery extends Query.Service<UsageSummaryQuery>()(
   }
 ) {
   static readonly layerBrowser = this.toLayer(() =>
-    fetchJson<UsageSummary>("/api/v2/usage/summary").pipe(
+    fetchJson<UsageSummary>("/api/v1/usage/summary").pipe(
       Effect.catch(() => Effect.succeed(emptyUsageSummary("cloud")))
     )
   )
@@ -1590,7 +1590,7 @@ export class IntrospectQuery extends Query.Service<IntrospectQuery>()(
   }
 ) {
   static readonly layerBrowser = this.toLayer(() =>
-    fetchJson<unknown>("/api/v2/control/sessions").pipe(
+    fetchJson<unknown>("/api/v1/control/sessions").pipe(
       Effect.map((raw) => normalizeIntrospectList(raw)),
       Effect.catch(() => Effect.succeed(emptyIntrospectList()))
     )

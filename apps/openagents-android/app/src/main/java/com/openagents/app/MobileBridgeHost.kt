@@ -405,7 +405,7 @@ class MobileBridgeHost(
                 .put("headers", JSONObject().put("content-type", "application/json"))
                 .put("body", body)
         }
-        if (method == "GET" && cleanPath == "/api/v2/conversations") {
+        if (method == "GET" && cleanPath == "/api/v1/conversations") {
             return JSONObject()
                 .put("status", 200)
                 .put("headers", JSONObject().put("content-type", "application/json"))

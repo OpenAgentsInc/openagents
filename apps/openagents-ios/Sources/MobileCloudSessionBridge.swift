@@ -1,4 +1,4 @@
-// Firm reason: 6 (iOS WKWebView bare Cloud Session & WorkOS Auth bridge driving live openagents.com /api/v2/conversations + /api/sessions/:id/{turn,stream,stop,approve,snapshot} SSE streaming, strict zero-unauthed-inference enforcement, and Keychain WorkOS authentication).
+// Firm reason: 6 (iOS WKWebView bare Cloud Session & WorkOS Auth bridge driving live openagents.com /api/v1/conversations + /api/sessions/:id/{turn,stream,stop,approve,snapshot} SSE streaming, strict zero-unauthed-inference enforcement, and Keychain WorkOS authentication).
 import AuthenticationServices
 import Foundation
 import UIKit
@@ -1138,7 +1138,7 @@ final class MobileCloudSessionBridge {
     }
 
     private func createCloudConversation() async -> CreateConversationResult {
-        guard let url = URL(string: apiOrigin + "/api/v2/conversations") else {
+        guard let url = URL(string: apiOrigin + "/api/v1/conversations") else {
             return .failure("Invalid OpenAgents Cloud URL.")
         }
         let bodyDict: [String: Any] = [

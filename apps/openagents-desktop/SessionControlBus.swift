@@ -700,7 +700,7 @@ final class SessionControlBus {
         return DispatchQueue.main.sync(execute: work)
     }
 
-    // MARK: - Remote Fleet Cache (OpenAgents Cloud /api/v2/control/sessions)
+    // MARK: - Remote Fleet Cache (OpenAgents Cloud /api/v1/control/sessions)
 
     private static let remoteLock = NSLock()
     private static var remoteMachinesCache: [[String: Any]] = []
@@ -727,7 +727,7 @@ final class SessionControlBus {
         let base = (ProcessInfo.processInfo.environment["OA_API_BASE"] ?? "https://openagents.com")
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: "\(base)/api/v2/control/sessions/\(action)"),
+        guard let url = URL(string: "\(base)/api/v1/control/sessions/\(action)"),
               let body = try? JSONSerialization.data(withJSONObject: payload)
         else {
             return (400, ["ok": false, "error": "Invalid remote control request"])
@@ -775,7 +775,7 @@ final class SessionControlBus {
         let base = (ProcessInfo.processInfo.environment["OA_API_BASE"] ?? "https://openagents.com")
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: "\(base)/api/v2/control/sessions") else {
+        guard let url = URL(string: "\(base)/api/v1/control/sessions") else {
             remoteLock.lock()
             remoteFetchInFlight = false
             remoteLock.unlock()

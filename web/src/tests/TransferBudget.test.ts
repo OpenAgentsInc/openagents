@@ -758,14 +758,14 @@ describe("Wire-Budget Gates (TransferBudget) (#39)", () => {
     }
   )
 
-  it("bounds HTTP conversation pagination and live SSE delta wire egress (/api/v2/* & /api/sessions/:id/stream)", async () => {
+  it("bounds HTTP conversation pagination and live SSE delta wire egress (/api/v1/* & /api/sessions/:id/stream)", async () => {
     const accountId = "acct_local_dev"
     const { store, webHandler } = await makeMemoryApiHarness(accountId)
     const convId = "conv_sse_budget_01"
 
     await Effect.runPromise(
       Effect.gen(function*() {
-        // Seed 520 conversations (300 active + 220 archived) to check GET /api/v2/conversations cap
+        // Seed 520 conversations (300 active + 220 archived) to check GET /api/v1/conversations cap
         for (let i = 0; i < 60; i += 1) {
           yield* store.createConversation(accountId, {
             id: `http_active_${i}`,
@@ -797,9 +797,9 @@ describe("Wire-Budget Gates (TransferBudget) (#39)", () => {
       })
     )
 
-    // 1. Check GET /api/v2/conversations excludes archived by default & clamps huge limit
+    // 1. Check GET /api/v1/conversations excludes archived by default & clamps huge limit
     const convListRes = await webHandler.handler(
-      new Request("http://localhost/api/v2/conversations?limit=999999")
+      new Request("http://localhost/api/v1/conversations?limit=999999")
     )
     expect(convListRes.status).toBe(200)
     const convListBody = (await convListRes.json()) as {
@@ -810,14 +810,14 @@ describe("Wire-Budget Gates (TransferBudget) (#39)", () => {
       TRANSFER_BUDGETS.sidebarShell.hardPageMaxRows
     )
     assertNoForbiddenPayloadKeys(
-      "GET /api/v2/conversations",
+      "GET /api/v1/conversations",
       convListBody.conversations,
       TRANSFER_BUDGETS.sidebarShell.forbiddenKeys
     )
 
-    // 2. Check GET /api/v2/conversations/:id/events caps initial page at 512 rows
+    // 2. Check GET /api/v1/conversations/:id/events caps initial page at 512 rows
     const eventsPageRes = await webHandler.handler(
-      new Request(`http://localhost/api/v2/conversations/${convId}/events?after=0`)
+      new Request(`http://localhost/api/v1/conversations/${convId}/events?after=0`)
     )
     expect(eventsPageRes.status).toBe(200)
     const eventsPageBody = (await eventsPageRes.json()) as {
@@ -830,7 +830,7 @@ describe("Wire-Budget Gates (TransferBudget) (#39)", () => {
     // Incremental cursor fetch gets only the tail 38 events
     const lastCursor = eventsPageBody.events[eventsPageBody.events.length - 1]!.eventId
     const tailEventsRes = await webHandler.handler(
-      new Request(`http://localhost/api/v2/conversations/${convId}/events?after=${lastCursor}`)
+      new Request(`http://localhost/api/v1/conversations/${convId}/events?after=${lastCursor}`)
     )
     const tailEventsBody = (await tailEventsRes.json()) as {
       readonly events: ReadonlyArray<{ readonly eventId: number }>
@@ -872,7 +872,7 @@ describe("Wire-Budget Gates (TransferBudget) (#39)", () => {
     )
 
     const sseConvRes = await webHandler.handler(
-      new Request(`http://localhost/api/v2/conversations/${convId}/stream`, {
+      new Request(`http://localhost/api/v1/conversations/${convId}/stream`, {
         headers: {
           accept: "text/event-stream",
           "last-event-id": String(latestEventId)
@@ -882,7 +882,7 @@ describe("Wire-Budget Gates (TransferBudget) (#39)", () => {
     expect(sseConvRes.status).toBe(200)
 
     const sseAcctRes = await webHandler.handler(
-      new Request("http://localhost/api/v2/account/stream?after=0", {
+      new Request("http://localhost/api/v1/account/stream?after=0", {
         headers: { accept: "text/event-stream" }
       })
     )
@@ -913,7 +913,7 @@ describe("Wire-Budget Gates (TransferBudget) (#39)", () => {
 
     // Verify account feed frames carry ZERO raw transcript/diff/tool fields
     assertNoForbiddenPayloadKeys(
-      "GET /api/v2/account/stream",
+      "GET /api/v1/account/stream",
       acctFrames.map((f) => f.data),
       TRANSFER_BUDGETS.sidebarShell.forbiddenKeys
     )
@@ -955,7 +955,7 @@ describe("Wire-Budget Gates (TransferBudget) (#39)", () => {
     const checks: Array<TransferBudgetCheck> = [
       makeBudgetCheck({
         surface: "conversation_hydration",
-        scenario: "GET /api/v2/conversations/:id/events",
+        scenario: "GET /api/v1/conversations/:id/events",
         metric: "page rows",
         unit: "count",
         observed: eventsPageBody.events.length,
@@ -963,7 +963,7 @@ describe("Wire-Budget Gates (TransferBudget) (#39)", () => {
       }),
       makeBudgetCheck({
         surface: "live_stream_delta",
-        scenario: "GET /api/v2/conversations/:id/stream (resumed turn)",
+        scenario: "GET /api/v1/conversations/:id/stream (resumed turn)",
         metric: "max single SSE frame",
         unit: "bytes",
         observed: maxSingleConvFrameBytes,
@@ -971,7 +971,7 @@ describe("Wire-Budget Gates (TransferBudget) (#39)", () => {
       }),
       makeBudgetCheck({
         surface: "live_stream_delta",
-        scenario: "GET /api/v2/conversations/:id/stream (resumed turn)",
+        scenario: "GET /api/v1/conversations/:id/stream (resumed turn)",
         metric: "total 5-event turn SSE wire bytes",
         unit: "bytes",
         observed: totalConvSseBytes,
@@ -979,7 +979,7 @@ describe("Wire-Budget Gates (TransferBudget) (#39)", () => {
       }),
       makeBudgetCheck({
         surface: "live_stream_delta",
-        scenario: "GET /api/v2/account/stream",
+        scenario: "GET /api/v1/account/stream",
         metric: "max account feed SSE frame",
         unit: "bytes",
         observed: maxAcctFrameBytes,

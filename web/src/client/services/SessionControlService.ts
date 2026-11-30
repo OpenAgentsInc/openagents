@@ -60,7 +60,7 @@ export const sessionControlService = {
       }
     }
     try {
-      const res = await fetch("/api/v2/control/sessions", {
+      const res = await fetch("/api/v1/control/sessions", {
         headers: { accept: "application/json" }
       })
       if (!res.ok) return emptyIntrospectList()
@@ -99,7 +99,7 @@ export const sessionControlService = {
       }
     }
     try {
-      return await fetchJsonPost<IntrospectReadResponse>("/api/v2/control/sessions/read", {
+      return await fetchJsonPost<IntrospectReadResponse>("/api/v1/control/sessions/read", {
         sessionId,
         tail
       })
@@ -146,7 +146,7 @@ export const sessionControlService = {
       }
     }
     try {
-      return await fetchJsonPost<IntrospectCommandResponse>("/api/v2/control/sessions/send", {
+      return await fetchJsonPost<IntrospectCommandResponse>("/api/v1/control/sessions/send", {
         sessionId: args.sessionId,
         prompt: args.prompt,
         mode: args.mode ?? "prompt",
@@ -183,7 +183,7 @@ export const sessionControlService = {
       }
     }
     try {
-      return await fetchJsonPost<IntrospectCommandResponse>("/api/v2/control/sessions/stop", {
+      return await fetchJsonPost<IntrospectCommandResponse>("/api/v1/control/sessions/stop", {
         sessionId
       })
     } catch (err) {
@@ -224,7 +224,7 @@ export const sessionControlService = {
       }
     }
     try {
-      return await fetchJsonPost<IntrospectCommandResponse>("/api/v2/control/sessions/spawn", {
+      return await fetchJsonPost<IntrospectCommandResponse>("/api/v1/control/sessions/spawn", {
         prompt: args.prompt,
         ...(args.title ? { title: args.title } : {}),
         ...(args.cwd ? { cwd: args.cwd } : {}),

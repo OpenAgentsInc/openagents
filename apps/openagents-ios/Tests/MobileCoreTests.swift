@@ -963,8 +963,8 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertEqual(MobileWebSchemeHandler.mimeType(for: "svg"), "image/svg+xml")
 
         // MobileBridgeHost strictly allows relative /api/ paths and blocks arbitrary origins or traversal.
-        let okUrl = try MobileBridgeHost.validatedApiURL(from: "/api/v2/conversations?limit=50")
-        XCTAssertTrue(okUrl.absoluteString.hasSuffix("/api/v2/conversations?limit=50"))
+        let okUrl = try MobileBridgeHost.validatedApiURL(from: "/api/v1/conversations?limit=50")
+        XCTAssertTrue(okUrl.absoluteString.hasSuffix("/api/v1/conversations?limit=50"))
         XCTAssertThrowsError(try MobileBridgeHost.validatedApiURL(from: "https://evil.example/api/auth/me"))
         XCTAssertThrowsError(try MobileBridgeHost.validatedApiURL(from: "//evil.example/api/auth/me"))
         XCTAssertThrowsError(try MobileBridgeHost.validatedApiURL(from: "/etc/passwd"))

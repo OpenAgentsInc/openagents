@@ -573,7 +573,7 @@ async function main() {
       const coordEvRes = await jsonReq(
         harness.handler,
         "GET",
-        `/api/v2/conversations/${resolvedCoordId}/events`
+        `/api/v1/conversations/${resolvedCoordId}/events`
       )
       assert(coordEvRes.status === 200, `coordinator events expected 200, got ${coordEvRes.status}`)
       const hasMergedRollup = (coordEvRes.data.events ?? []).some(

@@ -383,7 +383,7 @@ rl.on("line", (line) => {
 
       // Wait until the pre-restart Edit + in-flight `cd demo && pnpm test` are persisted
       await waitUntil(async () => {
-        const res = await fetch(`${srv.url}/api/v2/conversations/${sessionId}`)
+        const res = await fetch(`${srv.url}/api/v1/conversations/${sessionId}`)
         if (!res.ok) return false
         const body = (await res.json()) as { events: ReadonlyArray<{ kind: string; toolArgs: string }> }
         return body.events.some(

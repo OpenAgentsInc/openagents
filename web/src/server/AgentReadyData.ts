@@ -66,7 +66,7 @@ Use OpenAgents when you need to:
 
 - [Documentation](${o}/docs) ([Markdown](${o}/docs.md)) — Quickstart, workspace architecture, and integration guides
 - [MCP Server Reference](${o}/docs/mcp) ([Markdown](${o}/docs/mcp.md)) — Streamable HTTP MCP \`2026-07-28\`, OAuth 2.1, scopes, and progressive gateway
-- [Control Plane REST API](${o}/docs/api) ([Markdown](${o}/docs/api.md)) — Versioned \`/api/v2/\` endpoints, error model, and rate limits
+- [Control Plane REST API](${o}/docs/api) ([Markdown](${o}/docs/api.md)) — Versioned \`/api/v1/\` endpoints, error model, and rate limits
 - [Pricing](${o}/pricing) ([Markdown](${o}/pricing.md)) — Open-source local tier and v1.0.0 cloud USD credits model
 - [Agent Authentication Guide](${o}/auth.md) — Step-by-step discovery and token walkthrough
 - [OpenAPI 3.1 Specification](${o}/openapi.json) — Typed REST contract with \`operationId\`s and RFC 9457 error schemas
@@ -87,7 +87,7 @@ export const PUBLIC_PAGES: ReadonlyArray<PublicPageEntry> = [
     mdPath: "/docs.md",
     title: "OpenAgents Documentation",
     description:
-      "First-party documentation for OpenAgents v1.0.0: cloud workspace, MCP 2026-07-28 control plane, REST API v2, desktop host delegation, and CLI/SDK integration.",
+      "First-party documentation for OpenAgents v1.0.0: cloud workspace, MCP 2026-07-28 control plane, REST API v1, desktop host delegation, and CLI/SDK integration.",
     schemaType: "TechArticle",
     keywords: ["docs", "documentation", "quickstart", "guide", "sdk", "cli", "workspace", "mcp", "api"],
     bodyMarkdown: (origin) => {
@@ -144,7 +144,7 @@ npx @openagentsinc/product-spec --help
 ## Reference guides
 
 - [MCP 2026-07-28 Control Plane & Progressive Gateway](${o}/docs/mcp)
-- [Control Plane REST API v2 Reference](${o}/docs/api)
+- [Control Plane REST API v1 Reference](${o}/docs/api)
 - [OpenAPI 3.1 Contract (JSON)](${o}/openapi.json)
 - [Agent Authentication Walkthrough (auth.md)](${o}/auth.md)
 - [Pricing & USD Credits Model](${o}/pricing)
@@ -223,14 +223,14 @@ curl -sS -X POST ${o}/mcp \\
     mdPath: "/docs/api.md",
     title: "OpenAgents Control Plane REST API Reference",
     description:
-      "REST API v2 reference for OpenAgents: versioning, deprecation policy, RFC 9457 error model, IETF RateLimit headers, idempotency, pagination, and OpenAPI 3.1.",
+      "REST API v1 reference for OpenAgents: versioning, deprecation policy, RFC 9457 error model, IETF RateLimit headers, idempotency, pagination, and OpenAPI 3.1.",
     schemaType: "WebAPI",
-    keywords: ["api", "rest", "openapi", "versioning", "rate limits", "errors", "problem+json", "v2"],
+    keywords: ["api", "rest", "openapi", "versioning", "rate limits", "errors", "problem+json", "v1"],
     bodyMarkdown: (origin) => {
       const o = clean(origin)
       return `# OpenAgents Control Plane REST API Reference
 
-The OpenAgents Control Plane REST API provides programmatic access to workspace health, authentication state, versioned conversations (\`/api/v2/*\`), projects, teams, environments, desktop hosts, memory ledger, and the progressive MCP gateway.
+The OpenAgents Control Plane REST API provides programmatic access to workspace health, authentication state, versioned conversations, sync, inference, and traces (\`/api/v1/*\`), projects, teams, environments, desktop hosts, memory ledger, and the progressive MCP gateway.
 
 - Machine-readable OpenAPI 3.1 contract: [\`/openapi.json\`](${o}/openapi.json)
 - RFC 9727 API Catalog: [\`/.well-known/api-catalog\`](${o}/.well-known/api-catalog)
@@ -238,15 +238,15 @@ The OpenAgents Control Plane REST API provides programmatic access to workspace 
 
 ## Versioning and deprecation policy
 
-- **URL path versioning**: Conversation and sync APIs are explicitly versioned under \`/api/v2/\`. All API responses also carry an \`API-Version: ${API_VERSION}\` header.
-- **Deprecation guarantee**: Breaking changes are introduced under a new major path prefix (\`/api/v3/\`). Deprecated endpoints remain operational for at least **90 days** after announcement and emit standard RFC 8594 \`Deprecation: true\` and \`Sunset\` HTTP headers alongside a \`Link: <...>; rel="successor-version"\` header.
+- **URL path versioning**: Conversation, sync, inference, and trace APIs are explicitly versioned under \`/api/v1/\`. All API responses also carry an \`API-Version: ${API_VERSION}\` header.
+- **Deprecation guarantee**: Breaking changes are introduced under a new major path prefix (\`/api/v2/\`). Deprecated endpoints remain operational for at least **90 days** after announcement and emit standard RFC 8594 \`Deprecation: true\` and \`Sunset\` HTTP headers alongside a \`Link: <...>; rel="successor-version"\` header.
 
 ## Authentication
 
 Pass a scoped Bearer token obtained via OAuth 2.1 or your workspace session:
 
 \`\`\`sh
-curl -sS ${o}/api/v2/conversations \\
+curl -sS ${o}/api/v1/conversations \\
   -H "Authorization: Bearer $OPENAGENTS_TOKEN"
 \`\`\`
 
@@ -276,7 +276,7 @@ Error responses return structured JSON (\`application/problem+json\` or \`applic
   "status": 404,
   "code": "api_route_not_found",
   "detail": "The requested OpenAgents API route does not exist.",
-  "instance": "${o}/api/v2/unknown",
+  "instance": "${o}/api/v1/unknown",
   "resolution": "Inspect available operations at ${o}/openapi.json or ${o}/.well-known/api-catalog.",
   "documentation_url": "${o}/docs/api"
 }
@@ -286,7 +286,7 @@ Error responses return structured JSON (\`application/problem+json\` or \`applic
 
 - **Pagination**: List endpoints accept \`limit\` and \`after_event_id\` / cursor parameters and return deterministic ordering.
 - **Idempotency**: Mutating turn and sync operations accept client-generated event/request identifiers and deduplicate retries safely.
-- **Async execution**: Long-running agent turns execute asynchronously inside cloud sandboxes and stream progress over Server-Sent Events at \`GET /api/v2/conversations/{id}/stream\`.`
+- **Async execution**: Long-running agent turns execute asynchronously inside cloud sandboxes and stream progress over Server-Sent Events at \`GET /api/v1/conversations/{id}/stream\`.`
     }
   },
   {
@@ -786,7 +786,7 @@ Reach for OpenAgents when a user or coding agent needs to:
 - Execute multi-turn coding, refactoring, testing, or pull-request workflows inside isolated cloud Linux sandboxes with live streaming across web, mobile, and desktop.
 - Manage multi-repository software projects with coordinated sub-threads, scheduled routines, library artifacts, encrypted MCP connectors, and verifiable hash-chained memory.
 - Delegate scoped commands to a user's personal macOS or Linux workstation using revocable host grants.
-- Programmatically create sessions, steer running turns, or invoke project connectors through Streamable HTTP MCP (\`${o}/mcp\`, \`${o}/mcp/gateway\`) or the versioned Control Plane REST API (\`/api/v2/*\`).
+- Programmatically create sessions, steer running turns, or invoke project connectors through Streamable HTTP MCP (\`${o}/mcp\`, \`${o}/mcp/gateway\`) or the versioned Control Plane REST API (\`/api/v1/*\`).
 
 Do not use OpenAgents for anonymous unauthenticated code execution: workspace actions require an authenticated account via OAuth 2.1 or a scoped Bearer token.
 
@@ -795,7 +795,7 @@ Do not use OpenAgents for anonymous unauthenticated code execution: workspace ac
 - [OpenAgents Home](${o}/) ([Markdown](${o}/index.md)) — Product overview and v1.0.0 launch countdown
 - [Documentation](${o}/docs) ([Markdown](${o}/docs.md)) — Quickstart, architecture, CLI/SDK installation, and guides
 - [MCP 2026-07-28 Reference](${o}/docs/mcp) ([Markdown](${o}/docs/mcp.md)) — Control Plane MCP, Progressive Gateway, OAuth 2.1, and scopes
-- [Control Plane REST API](${o}/docs/api) ([Markdown](${o}/docs/api.md)) — \`/api/v2/\` versioning, deprecation policy, RFC 9457 errors, and rate limits
+- [Control Plane REST API](${o}/docs/api) ([Markdown](${o}/docs/api.md)) — \`/api/v1/\` versioning, deprecation policy, RFC 9457 errors, and rate limits
 - [Pricing](${o}/pricing) ([Markdown](${o}/pricing.md)) — $0 open-source local (BYOK) tier and v1.0.0 pay-as-you-go USD credits
 - [About OpenAgents](${o}/about) ([Markdown](${o}/about.md)) — Company, architecture, and open-source repositories
 - [Contact](${o}/contact) ([Markdown](${o}/contact.md)) — Support, security disclosures, and GitHub links
@@ -805,7 +805,7 @@ Do not use OpenAgents for anonymous unauthenticated code execution: workspace ac
 ## Modular documentation indexes
 
 - [Control Plane & Docs Index](${o}/docs/llms.txt) — Focused index for docs, MCP 2026-07-28, and agent auth
-- [Control Plane REST API Index](${o}/api/llms.txt) — Focused index for OpenAPI 3.1, \`/api/v2/\` endpoints, errors, and rate limits
+- [Control Plane REST API Index](${o}/api/llms.txt) — Focused index for OpenAPI 3.1, \`/api/v1/\` endpoints, errors, and rate limits
 - [Autopilot Desktop & CLI Docs Index](${DOCS_ORIGIN}/llms.txt) — Full reference for Autopilot Desktop and local CLI tooling
 
 ## Agent protocols & machine-readable discovery
@@ -839,13 +839,13 @@ export const buildDocsLlmsTxt = (origin: string): string => {
   const o = clean(origin)
   return `# OpenAgents Documentation Index
 
-> Focused index for integrating with the OpenAgents Control Plane, MCP 2026-07-28 endpoints, REST API v2, and agent authentication flows.
+> Focused index for integrating with the OpenAgents Control Plane, MCP 2026-07-28 endpoints, REST API v1, and agent authentication flows.
 
 ## Guides
 
 - [Documentation Overview](${o}/docs.md) — Quickstart, architecture, and SDK install
 - [MCP 2026-07-28 Reference](${o}/docs/mcp.md) — Streamable HTTP \`/mcp\`, Progressive Gateway \`/mcp/gateway\`, OAuth 2.1 scopes
-- [Control Plane REST API Reference](${o}/docs/api.md) — \`/api/v2/\` versioning, deprecation, rate limits, RFC 9457 errors
+- [Control Plane REST API Reference](${o}/docs/api.md) — \`/api/v1/\` versioning, deprecation, rate limits, RFC 9457 errors
 - [Agent Authentication Walkthrough](${o}/auth.md) — RFC 9728, RFC 8414, \`agent_auth\`, Bearer tokens, revocation
 - [Pricing & USD Credits](${o}/pricing.md) — Open-source BYOK and cloud credit metering
 
@@ -863,13 +863,13 @@ export const buildApiLlmsTxt = (origin: string): string => {
   const o = clean(origin)
   return `# OpenAgents Control Plane REST API Index
 
-> Focused index for agents integrating directly with the OpenAgents versioned REST API (/api/v2/*), OpenAPI 3.1 schema, and RFC 9457 error conventions.
+> Focused index for agents integrating directly with the OpenAgents versioned REST API (/api/v1/*), OpenAPI 3.1 schema, and RFC 9457 error conventions.
 
 ## Specifications & discovery
 
 - [OpenAPI 3.1 Specification](${o}/openapi.json) — Complete operation catalog with unique operationIds, Idempotency-Key support, async 202 turn execution, and RFC 9457 ProblemDetails schemas
 - [RFC 9727 API Catalog](${o}/.well-known/api-catalog) — Machine-readable linkset for OpenAgents API endpoints
-- [Control Plane REST API Guide](${o}/docs/api.md) — Versioning (/api/v2/), Deprecation/Sunset policy, RateLimit headers, pagination, and examples
+- [Control Plane REST API Guide](${o}/docs/api.md) — Versioning (/api/v1/), Deprecation/Sunset policy, RateLimit headers, pagination, and examples
 - [Agent Authentication Walkthrough](${o}/auth.md) — OAuth 2.1 + Bearer discovery and token exchange
 - [Control Plane Health Endpoint](${o}/api/health) — Public liveness check returning RateLimit and API-Version headers
 `
@@ -892,7 +892,7 @@ You are an agent authenticating to **OpenAgents** (\`${o}\`). Follow the steps i
 
 Discovery starts with an unauthenticated probe or direct well-known lookup.
 
-Calling a protected endpoint such as \`POST ${o}/mcp\` or \`GET ${o}/api/v2/conversations\` without credentials returns \`401 Unauthorized\` with a \`WWW-Authenticate\` header carrying the Protected Resource Metadata (PRM) URI:
+Calling a protected endpoint such as \`POST ${o}/mcp\` or \`GET ${o}/api/v1/conversations\` without credentials returns \`401 Unauthorized\` with a \`WWW-Authenticate\` header carrying the Protected Resource Metadata (PRM) URI:
 
 \`\`\`http
 HTTP/1.1 401 Unauthorized
@@ -1285,7 +1285,7 @@ export const buildApiCatalog = (origin: string) => {
         anchor: `${o}/.well-known/api-catalog`,
         item: [
           {
-            href: `${o}/api/v2/conversations`
+            href: `${o}/api/v1/conversations`
           },
           {
             href: `${o}/api/projects`
@@ -1321,7 +1321,7 @@ export const buildApiCatalog = (origin: string) => {
         ]
       },
       {
-        anchor: `${o}/api/v2/conversations`,
+        anchor: `${o}/api/v1/conversations`,
         "service-desc": [
           {
             href: `${o}/openapi.json`,
@@ -1482,7 +1482,7 @@ Use this skill when connecting an AI agent to OpenAgents (${o}).
 
 ## Acting through REST
 
-Fetch \`${o}/openapi.json\` for the typed OpenAPI 3.1 contract (\`/api/v2/conversations\`, \`/api/projects\`, \`/api/desktop/hosts\`, \`/api/memory/facts\`, \`/ask\`).
+Fetch \`${o}/openapi.json\` for the typed OpenAPI 3.1 contract (\`/api/v1/conversations\`, \`/api/projects\`, \`/api/desktop/hosts\`, \`/api/memory/facts\`, \`/ask\`).
 `
 }
 
@@ -1559,10 +1559,10 @@ export const buildOpenApiSpec = (origin: string) => {
     openapi: "3.1.0",
     info: {
       title: "OpenAgents Control Plane API",
-      version: "2.0.0",
+      version: "1.0.0",
       summary: "Versioned REST control plane for OpenAgents workspaces, conversations, projects, desktop hosts, and memory ledger.",
       description:
-        `Programmatic REST API for OpenAgents (${o}). Conversation and sync operations use URL path versioning (/api/v2/) alongside the API-Version response header (${API_VERSION}). Deprecated operations remain live for at least 90 days and emit RFC 8594 Deprecation and Sunset headers. All errors conform to RFC 9457 Problem Details (application/problem+json).`,
+        `Programmatic REST API for OpenAgents (${o}). Conversation, sync, inference, and trace operations use URL path versioning (/api/v1/) alongside the API-Version response header (${API_VERSION}). Deprecated operations remain live for at least 90 days and emit RFC 8594 Deprecation and Sunset headers. All errors conform to RFC 9457 Problem Details (application/problem+json).`,
       termsOfService: `${o}/terms`,
       contact: {
         name: "OpenAgents Support",
@@ -1587,7 +1587,7 @@ export const buildOpenApiSpec = (origin: string) => {
     tags: [
       { name: "System", description: "Health and public service discovery." },
       { name: "Auth", description: "Authenticated session and identity inspection." },
-      { name: "Conversations", description: "Versioned (/api/v2/) conversations, turns, events, and SSE streams." },
+      { name: "Conversations", description: "Versioned (/api/v1/) conversations, turns, events, and SSE streams." },
       { name: "Projects", description: "Multi-repo Projects v2 workspaces, teams, and environments." },
       { name: "Desktop", description: "Connected personal workstation hosts and delegated execution." },
       { name: "Memory", description: "Verifiable hash-chained Memory Ledger facts." },
@@ -1636,9 +1636,9 @@ export const buildOpenApiSpec = (origin: string) => {
           }
         }
       },
-      "/api/v2/conversations": {
+      "/api/v1/conversations": {
         get: {
-          operationId: "listConversationsV2",
+          operationId: "listConversationsV1",
           tags: ["Conversations"],
           summary: "List conversations",
           description: "Lists workspace conversations accessible to the authenticated account with optional archive filtering and pagination limit.",
@@ -1673,7 +1673,7 @@ export const buildOpenApiSpec = (origin: string) => {
           }
         },
         post: {
-          operationId: "createConversationV2",
+          operationId: "createConversationV1",
           tags: ["Conversations"],
           summary: "Create a conversation",
           description: "Creates a new synchronized conversation visible across web, mobile, and desktop clients. Supports Idempotency-Key header for safe retries.",
@@ -1712,7 +1712,7 @@ export const buildOpenApiSpec = (origin: string) => {
           tags: ["Conversations"],
           summary: "Start an asynchronous agent turn (202 Accepted)",
           description:
-            "Enqueues an asynchronous coding agent turn inside an isolated cloud sandbox or connected workstation. Returns 202 Accepted with a durable turnId and polling Location header; poll GET /api/v2/conversations/{id}/events or stream GET /api/v2/conversations/{id}/stream for completion.",
+            "Enqueues an asynchronous coding agent turn inside an isolated cloud sandbox or connected workstation. Returns 202 Accepted with a durable turnId and polling Location header; poll GET /api/v1/conversations/{id}/events or stream GET /api/v1/conversations/{id}/stream for completion.",
           security: [{ BearerAuth: [] }, { OAuth2: ["mcp:write"] }],
           parameters: [
             {
@@ -1755,9 +1755,9 @@ export const buildOpenApiSpec = (origin: string) => {
           }
         }
       },
-      "/api/v2/conversations/{id}": {
+      "/api/v1/conversations/{id}": {
         get: {
-          operationId: "getConversationV2",
+          operationId: "getConversationV1",
           tags: ["Conversations"],
           summary: "Get conversation detail",
           description: "Fetches conversation metadata, active turn status, and folded workspace snapshot.",
@@ -1786,12 +1786,12 @@ export const buildOpenApiSpec = (origin: string) => {
           }
         }
       },
-      "/api/v2/conversations/{id}/events": {
+      "/api/v1/conversations/{id}/events": {
         get: {
-          operationId: "listConversationEventsV2",
+          operationId: "listConversationEventsV1",
           tags: ["Conversations"],
           summary: "List persisted conversation events",
-          description: "Returns durable canonical openagents.chat.event.v2 events for a conversation with cursor-based pagination via after.",
+          description: "Returns durable canonical chat events for a conversation with cursor-based pagination via after.",
           security: [{ BearerAuth: [] }, { OAuth2: ["mcp:read"] }],
           parameters: [
             {
@@ -1824,9 +1824,9 @@ export const buildOpenApiSpec = (origin: string) => {
           }
         }
       },
-      "/api/v2/conversations/{id}/stream": {
+      "/api/v1/conversations/{id}/stream": {
         get: {
-          operationId: "streamConversationEventsV2",
+          operationId: "streamConversationEventsV1",
           tags: ["Conversations"],
           summary: "Stream live conversation updates (SSE)",
           description: "Opens a Server-Sent Events stream of live turn deltas, tool calls, approvals, and completion events.",

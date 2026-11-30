@@ -1742,7 +1742,7 @@ const CoreApiRoutes = HttpRouter.addAll(
 
       HttpRouter.route(
         "GET",
-        "/api/v2/conversations",
+        "/api/v1/conversations",
         (req) =>
           Effect.gen(function*() {
             const principal = yield* authenticate(req)
@@ -1790,7 +1790,7 @@ const CoreApiRoutes = HttpRouter.addAll(
 
       HttpRouter.route(
         "POST",
-        "/api/v2/conversations",
+        "/api/v1/conversations",
         (req) =>
           Effect.gen(function*() {
             const principal = yield* authenticate(req)
@@ -1912,7 +1912,7 @@ const CoreApiRoutes = HttpRouter.addAll(
 
       HttpRouter.route(
         "GET",
-        "/api/v2/conversations/:id",
+        "/api/v1/conversations/:id",
         (req) =>
           Effect.gen(function*() {
             const principal = yield* authenticate(req)
@@ -1934,7 +1934,7 @@ const CoreApiRoutes = HttpRouter.addAll(
 
       HttpRouter.route(
         "PATCH",
-        "/api/v2/conversations/:id/meta",
+        "/api/v1/conversations/:id/meta",
         (req) =>
           Effect.gen(function*() {
             const principal = yield* authenticate(req)
@@ -1951,7 +1951,7 @@ const CoreApiRoutes = HttpRouter.addAll(
 
       HttpRouter.route(
         "GET",
-        "/api/v2/conversations/:id/events",
+        "/api/v1/conversations/:id/events",
         (req) =>
           Effect.gen(function*() {
             const principal = yield* authenticate(req)
@@ -1968,7 +1968,7 @@ const CoreApiRoutes = HttpRouter.addAll(
 
       HttpRouter.route(
         "GET",
-        "/api/v2/conversations/:id/stream",
+        "/api/v1/conversations/:id/stream",
         (req) =>
           Effect.gen(function*() {
             const principal = yield* authenticate(req)
@@ -1990,7 +1990,7 @@ const CoreApiRoutes = HttpRouter.addAll(
 
       HttpRouter.route(
         "POST",
-        "/api/v2/sync",
+        "/api/v1/sync",
         (req) =>
           Effect.gen(function*() {
             const principal = yield* authenticate(req)
@@ -2002,7 +2002,7 @@ const CoreApiRoutes = HttpRouter.addAll(
 
       HttpRouter.route(
         "GET",
-        "/api/v2/control/sessions",
+        "/api/v1/control/sessions",
         (req) =>
           Effect.gen(function*() {
             const principal = yield* authenticate(req)
@@ -2085,7 +2085,7 @@ const CoreApiRoutes = HttpRouter.addAll(
 
       HttpRouter.route(
         "POST",
-        "/api/v2/control/sessions/read",
+        "/api/v1/control/sessions/read",
         (req) =>
           Effect.gen(function*() {
             const principal = yield* authenticate(req)
@@ -2144,7 +2144,7 @@ const CoreApiRoutes = HttpRouter.addAll(
 
       HttpRouter.route(
         "POST",
-        "/api/v2/control/sessions/send",
+        "/api/v1/control/sessions/send",
         (req) =>
           Effect.gen(function*() {
             const principal = yield* authenticate(req)
@@ -2226,7 +2226,7 @@ const CoreApiRoutes = HttpRouter.addAll(
 
       HttpRouter.route(
         "POST",
-        "/api/v2/control/sessions/stop",
+        "/api/v1/control/sessions/stop",
         (req) =>
           Effect.gen(function*() {
             const principal = yield* authenticate(req)
@@ -2276,7 +2276,7 @@ const CoreApiRoutes = HttpRouter.addAll(
 
       HttpRouter.route(
         "GET",
-        "/api/v2/usage/summary",
+        "/api/v1/usage/summary",
         (req) =>
           Effect.gen(function*() {
             const principal = yield* authenticate(req)
@@ -2310,7 +2310,7 @@ const CoreApiRoutes = HttpRouter.addAll(
 
       HttpRouter.route(
         "GET",
-        "/api/v2/account/stream",
+        "/api/v1/account/stream",
         (req) =>
           Effect.gen(function*() {
             const principal = yield* authenticate(req)

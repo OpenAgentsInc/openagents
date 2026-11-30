@@ -26,7 +26,7 @@ Use OpenAgents when you need to:
 
 - [Documentation](https://openagents.com/docs) ([Markdown](https://openagents.com/docs.md)) — Quickstart, workspace architecture, and integration guides
 - [MCP Server Reference](https://openagents.com/docs/mcp) ([Markdown](https://openagents.com/docs/mcp.md)) — Streamable HTTP MCP `2026-07-28`, OAuth 2.1, scopes, and progressive gateway
-- [Control Plane REST API](https://openagents.com/docs/api) ([Markdown](https://openagents.com/docs/api.md)) — Versioned `/api/v2/` endpoints, error model, and rate limits
+- [Control Plane REST API](https://openagents.com/docs/api) ([Markdown](https://openagents.com/docs/api.md)) — Versioned `/api/v1/` endpoints, error model, and rate limits
 - [Pricing](https://openagents.com/pricing) ([Markdown](https://openagents.com/pricing.md)) — Open-source local tier and v1.0.0 cloud USD credits model
 - [Agent Authentication Guide](https://openagents.com/auth.md) — Step-by-step discovery and token walkthrough
 - [OpenAPI 3.1 Specification](https://openagents.com/openapi.json) — Typed REST contract with `operationId`s and RFC 9457 error schemas
