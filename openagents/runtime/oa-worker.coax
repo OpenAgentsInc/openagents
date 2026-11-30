@@ -349,6 +349,7 @@ FwConfig :: struct {
   auto_compact: bool;
   auto_memory: bool;
   bare_mode: bool;
+  confine_cwd: bool;
   output_style: int;          // FLAWED_STYLE_*
   hooks_mode: int;            // FLAWED_HOOKS_*
   mcp_defer: bool;
@@ -470,6 +471,7 @@ fww_load_config :: (cfg: [] FwConfig) {
   cfg[0].auto_compact = fww_env_bool2("OA_AGENT_AUTO_COMPACT", "FLAWED_AUTO_COMPACT", true);
   cfg[0].auto_memory = fww_env_bool2("OA_AGENT_AUTO_MEMORY", "FLAWED_AUTO_MEMORY", true);
   cfg[0].bare_mode = fww_env_bool2("OA_AGENT_BARE_MODE", "FLAWED_BARE_MODE", false);
+  cfg[0].confine_cwd = fww_env_bool2("OA_AGENT_CONFINE_CWD", "FLAWED_CONFINE_CWD", false);
 
   os_st := fww_getenv2("OA_AGENT_OUTPUT_STYLE", "FLAWED_OUTPUT_STYLE", b[..]);
   if os_st == "concise" || os_st == "1" { cfg[0].output_style = FLAWED_STYLE_CONCISE; }
@@ -3147,6 +3149,12 @@ fww_build_system_prompt :: (cfg: [] FwConfig, cwd: string, home: string, out: []
   n := fww_build_coding_system_prompt_core(cfg, cwd, platform, out);
   n = fww_append_workspace_repos(cwd, out, n);
 
+  if cfg[0].confine_cwd && cwd.count > 0 {
+    n = fww_cat(out, n, "\n\n# Working Directory Confinement\nAll file and shell tools (Read, Edit, Write, Glob, Grep, Bash) are strictly confined to the selected working directory (`");
+    n = fww_cat(out, n, cwd);
+    n = fww_cat(out, n, "`). Stay within this directory; requests targeting paths outside it are refused.");
+  }
+
   if !cfg[0].bare_mode {
     // Claude Code as a sub-agent (GitHub #14104). Said whether or not it is allowed, so a request
     // for Claude reaches the Agent tool and comes back with the reason, never runs on another model.
@@ -3753,6 +3761,181 @@ fww_resolve_path :: (cwd: string, raw: string, out: [] u8) -> string {
     }
   }
   return fs_join(cwd, raw, out);
+}
+
+// Pure lexical normalization of a POSIX absolute path: collapses `.`, `..`, duplicate `/`,
+// and strips trailing `/` (preserving `"/"`). Returns "" on non-absolute or overflow paths.
+fww_normalize_abs_path :: (path: string, out: [] u8) -> string {
+  if path.count == 0 || path[0] != '/' || out.count < 2 { return ""; }
+  seg_s: [128] int;
+  seg_e: [128] int;
+  depth := 0;
+  i := 0;
+  while i < path.count {
+    while i < path.count && path[i] == '/' { i += 1; }
+    if i >= path.count { break; }
+    s := i;
+    while i < path.count && path[i] != '/' { i += 1; }
+    seg := cast(string) path[s..<i];
+    if seg == "." {
+      continue;
+    } else if seg == ".." {
+      if depth > 0 { depth -= 1; }
+    } else {
+      if depth >= 128 { return ""; }
+      seg_s[depth] = s;
+      seg_e[depth] = i;
+      depth += 1;
+    }
+  }
+  if depth == 0 {
+    out[0] = '/';
+    return cast(string) out[0..<1];
+  }
+  n := 0;
+  for d: 0..<depth {
+    seg := cast(string) path[seg_s[d]..<seg_e[d]];
+    if n + 1 + seg.count > out.count { return ""; }
+    out[n] = '/';
+    n += 1;
+    for k: 0..<seg.count {
+      out[n] = seg[k];
+      n += 1;
+    }
+  }
+  return cast(string) out[0..<n];
+}
+
+// Strict directory-boundary prefix check on normalized absolute paths.
+fww_path_is_under :: (target: string, root: string) -> bool {
+  if target.count == 0 || root.count == 0 || target[0] != '/' || root[0] != '/' { return false; }
+  if root == "/" { return true; }
+  if target == root { return true; }
+  return target.count > root.count && flawed_aw_starts(target, root) && target[root.count] == '/';
+}
+
+// Pure lexical containment check on raw paths (no host syscalls; testable at compile time).
+fww_path_confined_lexical :: (cwd: string, full: string) -> bool {
+  if cwd.count == 0 || full.count == 0 { return false; }
+  cwd_nb: [FS_PATH_MAX] u8;
+  cwd_norm := fww_normalize_abs_path(cwd, cwd_nb[..]);
+  full_nb: [FS_PATH_MAX] u8;
+  full_norm := fww_normalize_abs_path(full, full_nb[..]);
+  if cwd_norm.count == 0 || full_norm.count == 0 { return false; }
+  return fww_path_is_under(full_norm, cwd_norm);
+}
+
+// Verifies `full` stays strictly inside `cwd` both lexically and after symlink resolution
+// (checking the nearest existing ancestor when `full` does not exist yet, e.g. Write).
+fww_path_confined :: (cwd: string, full: string) -> bool {
+  if cwd.count == 0 || full.count == 0 { return false; }
+  cwd_nb: [FS_PATH_MAX] u8;
+  cwd_norm := fww_normalize_abs_path(cwd, cwd_nb[..]);
+  if cwd_norm.count == 0 { return false; }
+
+  root_rb: [FS_PATH_MAX] u8;
+  root_nb: [FS_PATH_MAX] u8;
+  root_raw := fs_realpath(cwd_norm, root_rb[..]);
+  root_norm := ifx root_raw.count > 0 then fww_normalize_abs_path(root_raw, root_nb[..]) else cwd_norm;
+  if root_norm.count == 0 { return false; }
+
+  full_nb: [FS_PATH_MAX] u8;
+  full_norm := fww_normalize_abs_path(full, full_nb[..]);
+  if full_norm.count == 0 { return false; }
+  if !fww_path_is_under(full_norm, cwd_norm) && !fww_path_is_under(full_norm, root_norm) {
+    return false;
+  }
+
+  real_b: [FS_PATH_MAX] u8;
+  real_nb: [FS_PATH_MAX] u8;
+  if fs_exists(full_norm) {
+    real := fs_realpath(full_norm, real_b[..]);
+    if real.count == 0 { return false; }
+    real_norm := fww_normalize_abs_path(real, real_nb[..]);
+    return fww_path_is_under(real_norm, root_norm);
+  }
+
+  // Non-existent target (e.g. Write creating a new file/dir): resolve nearest existing ancestor.
+  cur_b: [FS_PATH_MAX] u8;
+  cur_n := fww_keep(cur_b[..], full_norm);
+  for step: 0..<64 {
+    cur := cast(string) cur_b[0..<cur_n];
+    anc := fs_dir(cur);
+    if anc.count == 0 || anc == cur { break; }
+    if fs_exists(anc) {
+      anc_real := fs_realpath(anc, real_b[..]);
+      if anc_real.count == 0 { return false; }
+      anc_norm := fww_normalize_abs_path(anc_real, real_nb[..]);
+      return fww_path_is_under(anc_norm, root_norm);
+    }
+    cur_n = fww_keep(cur_b[..], anc);
+  }
+  return false;
+}
+
+// Escapes a path for inclusion inside a quoted Seatbelt S-expression literal.
+fww_sb_escape :: (raw: string, out: [] u8, at: int) -> int {
+  n := at;
+  for i: 0..<raw.count {
+    c := raw[i];
+    if c == 0 || c == '\n' || c == '\r' { continue; }
+    if c == '"' || c == '\\' {
+      if n + 2 > out.count { break; }
+      out[n] = '\\';
+      out[n + 1] = c;
+      n += 2;
+    } else {
+      if n + 1 > out.count { break; }
+      out[n] = c;
+      n += 1;
+    }
+  }
+  return n;
+}
+
+// Pure Seatbelt profile builder (no host syscalls; called by fww_build_confined_seatbelt).
+fww_build_confined_seatbelt_for :: (real_cwd: string, cwd: string, home: string, out: [] u8) -> int {
+  n := fww_cat(out, 0, "(version 1)(allow default)(deny file-write*)(allow file-write* (subpath \"");
+  n = fww_sb_escape(real_cwd, out, n);
+  n = fww_cat(out, n, "\")");
+  if cwd.count > 0 && cwd != real_cwd {
+    n = fww_cat(out, n, " (subpath \"");
+    n = fww_sb_escape(cwd, out, n);
+    n = fww_cat(out, n, "\")");
+  }
+  n = fww_cat(out, n, " (subpath \"/var/folders\") (literal \"/dev/null\") (literal \"/dev/tty\"))");
+  n = fww_cat(out, n, "(deny file-read-data (subpath \"/Users\") (subpath \"/Volumes\"))");
+  n = fww_cat(out, n, "(allow file-read-data (subpath \"");
+  n = fww_sb_escape(real_cwd, out, n);
+  n = fww_cat(out, n, "\")");
+  if cwd.count > 0 && cwd != real_cwd {
+    n = fww_cat(out, n, " (subpath \"");
+    n = fww_sb_escape(cwd, out, n);
+    n = fww_cat(out, n, "\")");
+  }
+  if home.count > 0 {
+    n = fww_cat(out, n, " (literal \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.gitconfig\")");
+    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.config/git\")");
+    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.local\")");
+    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.nix-profile\")");
+    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.cargo\")");
+    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.rustup\")");
+    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.nvm\")");
+    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.fnm\")");
+    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.volta\")");
+    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/Library/pnpm\")");
+  }
+  n = fww_cat(out, n, ")");
+  return n;
+}
+
+// Builds a strict macOS Seatbelt profile confining Bash writes to `cwd` (+ macOS temp/dev)
+// and blocking reads of other user files under `/Users` and `/Volumes` outside `cwd`.
+fww_build_confined_seatbelt :: (cwd: string, home: string, out: [] u8) -> int {
+  rb: [FS_PATH_MAX] u8;
+  real_cwd := fs_realpath(cwd, rb[..]);
+  if real_cwd.count == 0 { real_cwd = cwd; }
+  return fww_build_confined_seatbelt_for(real_cwd, cwd, home, out);
 }
 
 // Format unified diff hunk for desktop UI's cp_act_edit (renders native +N/-M diff rows!).
@@ -4931,7 +5114,7 @@ fww_glob_append_top_dirs_summary :: (dir: string, out: [] u8, at: [] int) {
   }
 }
 
-fww_glob_walk :: (dir: string, rel_prefix: string, pattern: string, depth: int, out: [] u8, at: [] int, hits: [] int, max_hits: int) {
+fww_glob_walk_ex :: (root_cwd: string, confine: bool, dir: string, rel_prefix: string, pattern: string, depth: int, out: [] u8, at: [] int, hits: [] int, max_hits: int) {
   if depth > 12 || hits[0] >= max_hits || at[0] + 64 >= out.count { return; }
   lst: [1] FsList;
   n := fs_list(dir, lst[..]);
@@ -4941,6 +5124,7 @@ fww_glob_walk :: (dir: string, rel_prefix: string, pattern: string, depth: int, 
     if fww_glob_is_ignored_dir(name) { continue; }
     fb: [FS_PATH_MAX] u8;
     full := fs_join(dir, name, fb[..]);
+    if confine && !fww_path_confined(root_cwd, full) { continue; }
     rb: [FS_PATH_MAX] u8;
     rn := 0;
     if rel_prefix.count > 0 { rn = fww_cat(rb[..], 0, rel_prefix); rn = fww_cat(rb[..], rn, "/"); }
@@ -4948,7 +5132,7 @@ fww_glob_walk :: (dir: string, rel_prefix: string, pattern: string, depth: int, 
     rel := cast(string) rb[0..<rn];
     k := fs_kind(full);
     if k == FS_DIR {
-      fww_glob_walk(full, rel, pattern, depth + 1, out, at, hits, max_hits);
+      fww_glob_walk_ex(root_cwd, confine, full, rel, pattern, depth + 1, out, at, hits, max_hits);
     } else if k == FS_FILE {
       if flawed_glob_match(pattern, rel) || flawed_glob_match(pattern, name) {
         at[0] = fww_cat(out, at[0], rel);
@@ -4959,7 +5143,11 @@ fww_glob_walk :: (dir: string, rel_prefix: string, pattern: string, depth: int, 
   }
 }
 
-fww_tool_glob :: (cwd: string, args_json: string, out_res: [] u8, is_err: [] bool, wire_out: [] u8) -> int {
+fww_glob_walk :: (dir: string, rel_prefix: string, pattern: string, depth: int, out: [] u8, at: [] int, hits: [] int, max_hits: int) {
+  fww_glob_walk_ex("", false, dir, rel_prefix, pattern, depth, out, at, hits, max_hits);
+}
+
+fww_tool_glob_ex :: (cwd: string, args_json: string, confine: bool, out_res: [] u8, is_err: [] bool, wire_out: [] u8) -> int {
   is_err[0] = false;
   nodes: [128] JvNode; d: [1] Jv;
   if !jv_parse(d[..], args_json, nodes[..]) {
@@ -4978,6 +5166,12 @@ fww_tool_glob :: (cwd: string, args_json: string, out_res: [] u8, is_err: [] boo
   ln = fww_cat(lbl_b[..], ln, pat);
   label := cast(string) lbl_b[0..<ln];
 
+  if confine && !fww_path_confined(cwd, base) {
+    is_err[0] = true;
+    en := fww_keep(out_res, "Refused: path is outside the selected working directory.");
+    fww_send(wire_out, mww_command(wire_out, label, 1, false, cast(string) out_res[0..<en]));
+    return en;
+  }
   if base.count == 0 || !fs_exists(base) {
     is_err[0] = true;
     en := fww_cat(out_res, 0, "Directory not found: ");
@@ -5009,7 +5203,7 @@ fww_tool_glob :: (cwd: string, args_json: string, out_res: [] u8, is_err: [] boo
     fww_glob_emit_top_dirs(base, rel_pre, out_res, at[..], hits[..], max_hits);
   }
   if pat != "*/" {
-    fww_glob_walk(base, rel_pre, pat, 0, out_res, at[..], hits[..], max_hits);
+    fww_glob_walk_ex(cwd, confine, base, rel_pre, pat, 0, out_res, at[..], hits[..], max_hits);
   }
   if hits[0] == 0 {
     at[0] = fww_keep(out_res, "No files matched.");
@@ -5020,6 +5214,10 @@ fww_tool_glob :: (cwd: string, args_json: string, out_res: [] u8, is_err: [] boo
   }
   fww_send(wire_out, mww_command(wire_out, label, 0, false, cast(string) out_res[0..<at[0]]));
   return at[0];
+}
+
+fww_tool_glob :: (cwd: string, args_json: string, out_res: [] u8, is_err: [] bool, wire_out: [] u8) -> int {
+  return fww_tool_glob_ex(cwd, args_json, false, out_res, is_err, wire_out);
 }
 
 fww_tool_grep :: (cwd: string, args_json: string, out_res: [] u8, is_err: [] bool, wire_out: [] u8) -> int {
@@ -9129,7 +9327,12 @@ fww_start_bash :: (r: [] FwRun, cfg: [] FwConfig, tool_idx: int, cmd_str: string
   shell_bin := ifx fs_exists("/bin/bash") then "/bin/bash" else "/bin/sh";
   use_sb := flawed_should_use_sandbox(cfg[0].sandbox_mode != FLAWED_SANDBOX_OFF, false, false, false, tool_os() == TOOL_MAC, true);
   ok := true;
-  if use_sb && fs_exists("/usr/bin/sandbox-exec") {
+  if cfg[0].confine_cwd && tool_os() == TOOL_MAC && fs_exists("/usr/bin/sandbox-exec") {
+    sb_b: [8192] u8;
+    home_s := cast(string) r[0].home[0..<r[0].nhome];
+    sn := fww_build_confined_seatbelt(cwd, home_s, sb_b[..]);
+    ok = proc_arg(h, "/usr/bin/sandbox-exec") && proc_arg(h, "-p") && proc_arg(h, cast(string) sb_b[0..<sn]) && proc_arg(h, shell_bin) && proc_arg(h, "-c") && proc_arg(h, cmd_str);
+  } else if use_sb && fs_exists("/usr/bin/sandbox-exec") {
     // Workspace-writable Seatbelt profile (Ch 12): allow read + process + writes only under cwd & /tmp.
     sb_b: [4096] u8;
     sn := fww_cat(sb_b[..], 0, "(version 1)(allow default)(deny file-write*)(allow file-write* (subpath \"");
@@ -9666,11 +9869,70 @@ fww_faith_check_reply :: (reply: string, has_edited: bool, ran_test: bool, last_
 }
 
 // Execute one tool call (after permission check passed). Returns true if async (Bash running).
+// Enforces strict working-directory confinement for Read/Edit/Write/Glob/Grep when
+// OA_AGENT_CONFINE_CWD=1. Returns > 0 (bytes written to out_res) when the call is refused.
+fww_check_tool_confined_ex :: (cwd: string, name: string, args: string, check_fs: bool, out_res: [] u8, wire_out: [] u8) -> int {
+  if name != "Read" && name != "Edit" && name != "Write" && name != "Glob" && name != "Grep" {
+    return 0;
+  }
+  nodes: [128] JvNode; d: [1] Jv;
+  if !jv_parse(d[..], args, nodes[..]) { return 0; }
+  raw_b: [1024] u8;
+  rn := 0;
+  if name == "Glob" || name == "Grep" {
+    rn = jv_str(d[0], jv_get(d[0], 0, "path"), raw_b[..]);
+    if rn <= 0 { return 0; } // omitted path defaults to cwd
+  } else {
+    rn = jv_str(d[0], jv_get(d[0], 0, "file_path"), raw_b[..]);
+    if rn <= 0 { rn = jv_str(d[0], jv_get(d[0], 0, "path"), raw_b[..]); }
+    if rn <= 0 { return 0; } // tool itself reports missing argument
+  }
+  raw := cast(string) raw_b[0..<rn];
+  full_b: [FS_PATH_MAX] u8;
+  full := fww_resolve_path(cwd, raw, full_b[..]);
+  allowed := ifx check_fs then fww_path_confined(cwd, full) else fww_path_confined_lexical(cwd, full);
+  if allowed { return 0; }
+
+  n := fww_cat(out_res, 0, "Refused: ");
+  n = fww_cat(out_res, n, name);
+  n = fww_cat(out_res, n, " path `");
+  n = fww_cat(out_res, n, raw);
+  n = fww_cat(out_res, n, "` is outside the selected working directory (`");
+  n = fww_cat(out_res, n, cwd);
+  n = fww_cat(out_res, n, "`).");
+  if check_fs {
+    if name == "Read" {
+      fww_send(wire_out, mww_view(wire_out, raw, false));
+    } else {
+      lbl_b: [1088] u8;
+      ln := fww_cat(lbl_b[..], 0, name);
+      ln = fww_cat(lbl_b[..], ln, " ");
+      ln = fww_cat(lbl_b[..], ln, raw);
+      fww_send(wire_out, mww_command(wire_out, cast(string) lbl_b[0..<ln], 1, false, cast(string) out_res[0..<n]));
+    }
+  }
+  return n;
+}
+
+fww_check_tool_confined :: (cwd: string, name: string, args: string, out_res: [] u8, wire_out: [] u8) -> int {
+  return fww_check_tool_confined_ex(cwd, name, args, true, out_res, wire_out);
+}
+
 fww_exec_tool_now :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHist, b: [] FwBufs, idx: int, out: [] u8) -> bool {
   name := cast(string) r[0].acc[0].tools[idx].name[0..<r[0].acc[0].tools[idx].nname];
   args := cast(string) r[0].acc[0].tools[idx].args[0..<r[0].acc[0].tools[idx].nargs];
   cwd := cast(string) r[0].cwd[0..<r[0].ncwd];
   is_err := [1] bool.[false];
+
+  if cfg[0].confine_cwd {
+    cn_ref := fww_check_tool_confined(cwd, name, args, r[0].acc[0].tools[idx].res[..], out);
+    if cn_ref > 0 {
+      r[0].acc[0].tools[idx].done = true;
+      r[0].acc[0].tools[idx].is_error = true;
+      r[0].acc[0].tools[idx].nres = cn_ref;
+      return false;
+    }
+  }
 
   if r[0].is_subagent || r[0].subagent_read_only {
     sub_def := fww_active_subagent_def(r);
@@ -9824,7 +10086,7 @@ fww_exec_tool_now :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
       rn = fww_cat(r[0].acc[0].tools[idx].res[..], rn, " query already ran earlier with no file edits since — refer to the earlier result above and move forward.");
     } else {
       rn = ifx name == "Glob"
-           then fww_tool_glob(cwd, args, r[0].acc[0].tools[idx].res[..], is_err[..], out)
+           then fww_tool_glob_ex(cwd, args, cfg[0].confine_cwd, r[0].acc[0].tools[idx].res[..], is_err[..], out)
            else fww_tool_grep(cwd, args, r[0].acc[0].tools[idx].res[..], is_err[..], out);
       if !is_err[0] {
         r[0].query_dedup[r[0].query_dedup_cur % r[0].query_dedup.count] = qh;
@@ -15005,5 +15267,41 @@ fww_find_bytes :: (hay: string, needle: string) -> int {
   on := fww_build_openai_body_packs(cfg[..], h[..], "inkling-2-mini", "low", sys_now, true, 32768, false, false, OA_PACK_KNOWLEDGE | OA_PACK_MEMORY, body[..]);
   os := cast(string) body[0..<on];
   #assert on > 0 && fww_contains_ci(os, "PINNED_CONSTRAINT_CTX_4X_OK") && fww_contains_ci(os, "INVARIANT_DB_PORT_9432") && fww_contains_ci(os, "\"KnowledgeSearch\"") && fww_contains_ci(os, "\"library\"");
+}
+
+#test "oa_worker_cwd_confinement" {
+  nb: [FS_PATH_MAX] u8;
+  #assert fww_normalize_abs_path("/a/b/../c//d/", nb[..]) == "/a/c/d";
+  #assert fww_normalize_abs_path("/a/../../..", nb[..]) == "/";
+  #assert fww_normalize_abs_path("/a/./b/.", nb[..]) == "/a/b";
+  #assert fww_normalize_abs_path("relative/path", nb[..]) == "";
+
+  #assert fww_path_is_under("/work/app", "/work/app");
+  #assert fww_path_is_under("/work/app/src/a.ts", "/work/app");
+  #assert !fww_path_is_under("/work/app2/src/a.ts", "/work/app");
+  #assert !fww_path_is_under("/work", "/work/app");
+  #assert fww_path_is_under("/anything", "/");
+
+  // Escaped Seatbelt profile preserves cwd confinement and blocks /Users reads outside cwd
+  sb: [4096] u8;
+  sn := fww_build_confined_seatbelt_for("/work/my \"app\"", "/work/my \"app\"", "/Users/tester", sb[..]);
+  prof := cast(string) sb[0..<sn];
+  #assert fww_contains_ci(prof, "(deny file-write*)");
+  #assert fww_contains_ci(prof, "(deny file-read-data (subpath \"/Users\") (subpath \"/Volumes\"))");
+  #assert fww_contains_ci(prof, "/work/my \\\"app\\\"");
+  #assert fww_contains_ci(prof, "/Users/tester/.gitconfig");
+
+  // Confinement check rejects traversal, sibling prefixes, and absolute escapes
+  res: [1024] u8;
+  wire: [1024] u8;
+  #assert fww_check_tool_confined_ex("/work/app", "Read", "{\"file_path\":\"../etc/passwd\"}", false, res[..], wire[..]) > 0;
+  #assert fww_check_tool_confined_ex("/work/app", "Edit", "{\"file_path\":\"/etc/hosts\"}", false, res[..], wire[..]) > 0;
+  #assert fww_check_tool_confined_ex("/work/app", "Write", "{\"file_path\":\"/work/app2/x.txt\"}", false, res[..], wire[..]) > 0;
+  #assert fww_check_tool_confined_ex("/work/app", "Grep", "{\"pattern\":\"foo\",\"path\":\"/etc\"}", false, res[..], wire[..]) > 0;
+  #assert fww_check_tool_confined_ex("/work/app", "Glob", "{\"pattern\":\"*\",\"path\":\"/etc\"}", false, res[..], wire[..]) > 0;
+  #assert fww_check_tool_confined_ex("/work/app", "Glob", "{\"pattern\":\"*\"}", false, res[..], wire[..]) == 0;
+  #assert fww_check_tool_confined_ex("/work/app", "Grep", "{\"pattern\":\"foo\"}", false, res[..], wire[..]) == 0;
+  #assert fww_check_tool_confined_ex("/work/app", "Write", "{\"file_path\":\"sub/file.txt\"}", false, res[..], wire[..]) == 0;
+  #assert fww_check_tool_confined_ex("/work/app", "Read", "{\"file_path\":\"/work/app/src/main.ts\"}", false, res[..], wire[..]) == 0;
 }
 

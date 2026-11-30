@@ -17,6 +17,7 @@ import {
   STREAM_FADE_SETTLE_MS
 } from "../ui/streamingMarkdown.ts"
 import { Textarea } from "../ui/Textarea.ts"
+import { WorkingDirPicker } from "../ui/WorkingDirPicker.ts"
 
 interface NativeDesktopMessageHandler {
   readonly postMessage: (payload: unknown) => void
@@ -78,7 +79,12 @@ export const BareWorkerEvent = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal("view"), path: Schema.String, found: Schema.Boolean }),
   Schema.Struct({ kind: Schema.Literal("reply"), text: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("ended"), ending: Schema.String, text: Schema.String })
+  Schema.Struct({ kind: Schema.Literal("ended"), ending: Schema.String, text: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("cwd"),
+    cwd: Schema.String,
+    recentCwds: Schema.Array(Schema.String)
+  })
 ])
 export type BareWorkerEvent = typeof BareWorkerEvent.Type
 
@@ -112,6 +118,15 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
         ending: asString(obj["ending"], "finished"),
         text: asString(obj["text"])
       }
+    case "cwd": {
+      const rawRecent = Array.isArray(obj["recentCwds"]) ? obj["recentCwds"] : []
+      const recentCwds = rawRecent.filter((item): item is string => typeof item === "string")
+      return {
+        kind: "cwd",
+        cwd: asString(obj["cwd"]),
+        recentCwds
+      }
+    }
     default:
       return null
   }
@@ -153,6 +168,11 @@ export const startNativeWindowDrag = (): void => {
   getNativeHandler()?.postMessage({ method: "drag" })
 }
 
+export const requestNativeCwd = (): void => {
+  ensureNativeDispatchers()
+  getNativeHandler()?.postMessage({ method: "getCwd" })
+}
+
 export const BareMessage = Schema.Struct({
   id: Schema.String,
   role: Schema.Literals(["user", "assistant"]),
@@ -174,7 +194,9 @@ export const BareMsg = UiSchema.TaggedEnum({
   Interrupt: {},
   WorkerEvent: { event: BareWorkerEvent, at: Schema.Number },
   IdleFlushElapsed: { gen: Schema.Number, at: Schema.Number },
-  FadeSettled: { messageId: Schema.String }
+  FadeSettled: { messageId: Schema.String },
+  RequestedPickCwd: {},
+  SelectedCwd: { path: Schema.String }
 })
 export type BareMsg = typeof BareMsg.Type
 
@@ -215,6 +237,26 @@ export class InterruptBareTurn extends Command.Service<InterruptBareTurn>()(
   static readonly layer = this.toLayer(() =>
     Effect.sync(() => {
       getNativeHandler()?.postMessage({ method: "interrupt" })
+    })
+  )
+}
+
+export class PickBareCwd extends Command.Service<PickBareCwd>()("openagents/PickBareCwd", {}) {
+  static readonly layer = this.toLayer(() =>
+    Effect.sync(() => {
+      ensureNativeDispatchers()
+      getNativeHandler()?.postMessage({ method: "pickCwd" })
+    })
+  )
+}
+
+export class SetBareCwd extends Command.Service<SetBareCwd>()("openagents/SetBareCwd", {
+  args: { path: Schema.String }
+}) {
+  static readonly layer = this.toLayer(({ path }) =>
+    Effect.sync(() => {
+      ensureNativeDispatchers()
+      getNativeHandler()?.postMessage({ method: "setCwd", path })
     })
   )
 }
@@ -271,6 +313,8 @@ export const BareModel = Schema.Struct({
   draft: Schema.String,
   submitting: Schema.Boolean,
   streaming: Schema.Boolean,
+  cwd: Schema.String,
+  recentCwds: Schema.Array(Schema.String),
   nextSeq: Schema.Number,
   lastDeliveryAt: Schema.Number,
   flushGen: Schema.Number,
@@ -386,6 +430,23 @@ const applyWorkerEvent = (
   event: BareWorkerEvent,
   at: number
 ): WorkerUpdateResult => {
+  if (event.kind === "cwd") {
+    const nextCwd = event.cwd.trim()
+    const nextRecent = event.recentCwds.filter((p) => p.trim().length > 0)
+    return {
+      model: {
+        ...model,
+        cwd: nextCwd.length > 0 ? nextCwd : model.cwd,
+        recentCwds:
+          nextRecent.length > 0
+            ? nextRecent
+            : nextCwd.length > 0
+              ? [nextCwd]
+              : model.recentCwds
+      },
+      commands: []
+    }
+  }
   if (model.messages.length === 0) return { model, commands: [] }
   const lastIdx = model.messages.length - 1
   const last = model.messages[lastIdx]
@@ -651,6 +712,8 @@ export const BareApp = Html.component({
     draft: "",
     submitting: false,
     streaming: false,
+    cwd: "",
+    recentCwds: [],
     nextSeq: 0,
     lastDeliveryAt: -1,
     flushGen: 0,
@@ -800,6 +863,19 @@ export const BareApp = Html.component({
         return item
       })
       return changed ? $.evolve({ messages: nextMessages }) : $.model
+    },
+    RequestedPickCwd: ($) => {
+      if ($.model.submitting || $.model.streaming) return $.model
+      return $.run(PickBareCwd.make())
+    },
+    SelectedCwd: ($, msg) => {
+      if ($.model.submitting || $.model.streaming) return $.model
+      const next = msg.path.trim()
+      if (next.length === 0 || next === $.model.cwd) return $.model
+      const updatedRecent = [next, ...$.model.recentCwds.filter((p) => p !== next)].slice(0, 8)
+      return $.evolve({ cwd: next, recentCwds: updatedRecent }).run(
+        SetBareCwd.make({ path: next })
+      )
     }
   },
   view: (h, model) => {
@@ -947,7 +1023,25 @@ export const BareApp = Html.component({
                       },
                       children: Icon(h, { name: "arrow-up", size: 16 })
                     })
-              )
+              ),
+              h.div
+                .class("oa-bare-context-strip")
+                .attrs({ "data-testid": "bare-context-strip" })
+                .children(
+                  WorkingDirPicker(h, {
+                    key: "bare-cwd-picker",
+                    props: {
+                      cwd: model.cwd,
+                      recentCwds: [...model.recentCwds],
+                      disabled: isBusy,
+                      testId: "bare-cwd-trigger"
+                    },
+                    onEmit: {
+                      RequestedBrowse: () => BareMsg.RequestedPickCwd(),
+                      SelectedDirectory: ({ path }) => BareMsg.SelectedCwd({ path })
+                    }
+                  })
+                )
             )
         )
       )

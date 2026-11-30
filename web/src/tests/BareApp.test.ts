@@ -9,8 +9,10 @@ import {
   BareMsg,
   dispatchBareWorkerEvent,
   InterruptBareTurn,
+  PickBareCwd,
   ScheduleBareFadeSettle,
   ScheduleBareStreamFlush,
+  SetBareCwd,
   SubmitBarePrompt
 } from "../client/BareApp.ts"
 import {
@@ -23,8 +25,15 @@ import {
   splitMarkdownBlocks,
   STREAM_FADE_SETTLE_MS
 } from "../ui/streamingMarkdown.ts"
+import { formatWorkingDirLabel, formatWorkingDirPath } from "../ui/WorkingDirPicker.ts"
 
-const makeBareTestLayer = (submitted: Array<string>) =>
+const makeBareTestLayer = (
+  submitted: Array<string>,
+  opts?: {
+    readonly onPickCwd?: () => void
+    readonly onSetCwd?: (path: string) => void
+  }
+) =>
   Layer.mergeAll(
     TestHost.layer(),
     SubmitBarePrompt.toLayer(({ text }) =>
@@ -34,6 +43,16 @@ const makeBareTestLayer = (submitted: Array<string>) =>
       })
     ),
     InterruptBareTurn.toLayer(() => Effect.void),
+    PickBareCwd.toLayer(() =>
+      Effect.sync(() => {
+        opts?.onPickCwd?.()
+      })
+    ),
+    SetBareCwd.toLayer(({ path }) =>
+      Effect.sync(() => {
+        opts?.onSetCwd?.(path)
+      })
+    ),
     ScheduleBareStreamFlush.layer,
     ScheduleBareFadeSettle.layer
   )
@@ -255,6 +274,59 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
           yield* TestClock.adjust(`${STREAM_FADE_SETTLE_MS} millis`)
           yield* TestHost.settle
           yield* play.expect(streamingReply).toBeAbsent()
+        }).pipe(Effect.provide(testLayer))
+      })
+  )
+
+  it("formats working directory labels and paths cleanly", () => {
+    assert.strictEqual(formatWorkingDirLabel(""), "Choose folder")
+    assert.strictEqual(formatWorkingDirLabel("/Users/alice"), "~")
+    assert.strictEqual(formatWorkingDirLabel("/Users/alice/work/openagents"), "openagents")
+    assert.strictEqual(formatWorkingDirLabel("/Users/alice/work/openagents/"), "openagents")
+    assert.strictEqual(formatWorkingDirPath("/Users/alice"), "~")
+    assert.strictEqual(formatWorkingDirPath("/Users/alice/work/openagents"), "~/work/openagents")
+    assert.strictEqual(formatWorkingDirPath("/tmp/sandbox"), "/tmp/sandbox")
+  })
+
+  it.effect(
+    "renders selectable working directory below the composer, switches recent dirs, and opens native folder picker",
+    () =>
+      Effect.gen(function* () {
+        const submitted: Array<string> = []
+        const pickedCwdCalls: Array<string> = []
+        let browseCount = 0
+        const testLayer = makeBareTestLayer(submitted, {
+          onPickCwd: () => {
+            browseCount += 1
+          },
+          onSetCwd: (path) => {
+            pickedCwdCalls.push(path)
+          }
+        })
+
+        yield* Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(BareApp, {})
+          yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("Choose folder")
+
+          dispatchBareWorkerEvent({
+            kind: "cwd",
+            cwd: "/Users/alice/work/openagents",
+            recentCwds: ["/Users/alice/work/openagents", "/Users/alice/work/other-app"]
+          })
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("openagents")
+
+          // Open upward menu, switch to a recent directory
+          yield* play.click(Locator.testId("bare-cwd-trigger"))
+          yield* play.expect(Locator.testId("working-dir-popup")).toExist()
+          yield* play.click(Locator.text("other-app", { exact: true }))
+          assert.deepStrictEqual(pickedCwdCalls, ["/Users/alice/work/other-app"])
+          yield* play.expect(Locator.testId("bare-cwd-trigger")).toHaveText("other-app")
+
+          // Open upward menu again and invoke native folder picker
+          yield* play.click(Locator.testId("bare-cwd-trigger"))
+          yield* play.click(Locator.testId("working-dir-browse"))
+          assert.strictEqual(browseCount, 1)
         }).pipe(Effect.provide(testLayer))
       })
   )

@@ -66,12 +66,12 @@ private final class BareSchemeHandler: NSObject, WKURLSchemeHandler {
 }
 
 /// Thin child-process bridge to the bundled compiled Coax `oa-worker` binary running
-/// `google/gemini-4-neon` with full permissions and MCP disabled.
+/// `google/gemini-4-neon` with full permissions inside the selected working directory and MCP disabled.
 private final class NeonWorkerSession {
     private let queue = DispatchQueue(label: "openagents.bare.neon-worker", qos: .userInitiated)
     private let workerPath: String
-    private let cwd: String
-    private let sessionID: String
+    private var cwd: String
+    private var sessionID: String
     private let onEvent: ([String: Any]) -> Void
 
     private var process: Process?
@@ -82,12 +82,46 @@ private final class NeonWorkerSession {
     private var turnActive = false
     private var pendingLines: [String] = []
     private var shuttingDown = false
+    private var restarting = false
 
     init(workerPath: String, cwd: String, onEvent: @escaping ([String: Any]) -> Void) {
         self.workerPath = workerPath
         self.cwd = cwd
         self.sessionID = "bare-\(UUID().uuidString.lowercased().prefix(12))"
         self.onEvent = onEvent
+    }
+
+    func currentCwd() -> String {
+        queue.sync { cwd }
+    }
+
+    @discardableResult
+    func setCwd(_ nextCwd: String) -> Bool {
+        queue.sync {
+            if turnActive {
+                return false
+            }
+            if nextCwd == cwd {
+                return true
+            }
+            restarting = true
+            writeRawLocked("{\"stop\":true}\n")
+            try? stdinHandle?.close()
+            stdinHandle = nil
+            if let proc = process, proc.isRunning {
+                proc.terminate()
+            }
+            process = nil
+            stdoutBuf.removeAll(keepingCapacity: true)
+            stderrTail = ""
+            isReady = false
+            pendingLines.removeAll()
+            cwd = nextCwd
+            sessionID = "bare-\(UUID().uuidString.lowercased().prefix(12))"
+            restarting = false
+            _ = ensureStartedLocked()
+            return true
+        }
     }
 
     func warmStart() {
@@ -206,8 +240,10 @@ private final class NeonWorkerSession {
             outPipe.fileHandleForReading.readabilityHandler = nil
             errPipe.fileHandleForReading.readabilityHandler = nil
             self.queue.async {
+                // Ignore stale termination callbacks from an earlier worker after cwd switch.
+                guard self.process === terminated else { return }
                 let wasActive = self.turnActive
-                let wasShuttingDown = self.shuttingDown
+                let wasShuttingDown = self.shuttingDown || self.restarting
                 let detail = self.stderrTail.trimmingCharacters(in: .whitespacesAndNewlines)
                 self.process = nil
                 self.stdinHandle = nil
@@ -323,7 +359,8 @@ private final class NeonWorkerSession {
         env["OA_AGENT_SUBAGENTS"] = "0"
         env["OA_AGENT_PERMISSION_MODE"] = "bypass"
         env["OA_AGENT_BYPASS_PERMISSIONS"] = "1"
-        env["OA_AGENT_SANDBOX_MODE"] = "off"
+        env["OA_AGENT_CONFINE_CWD"] = "1"
+        env["OA_AGENT_SANDBOX_MODE"] = "enforced"
         env["OA_AGENT_GIT_GUARD"] = "0"
         env["OA_AGENT_HOOKS_MODE"] = "off"
         env["OA_AGENT_AUTO_MEMORY"] = "0"
@@ -335,10 +372,49 @@ private final class NeonWorkerSession {
 }
 
 private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+    private static let cwdDefaultsKey = "oa.bare.cwd"
+    private static let recentCwdsDefaultsKey = "oa.bare.recentCwds"
+    private static let maxRecentCwds = 8
+
     let window: NSWindow
     let webView: WKWebView
     private let schemeHandler: BareSchemeHandler
     private let worker: NeonWorkerSession
+    private var recentCwds: [String]
+
+    private static func canonicalExistingDirectory(_ rawPath: String) -> String? {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        let canonical = URL(fileURLWithPath: expanded).resolvingSymlinksInPath().standardizedFileURL.path
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: canonical, isDirectory: &isDir), isDir.boolValue else {
+            return nil
+        }
+        return canonical
+    }
+
+    private static func loadInitialDirectories() -> (cwd: String, recent: [String]) {
+        let home = canonicalExistingDirectory(FileManager.default.homeDirectoryForCurrentUser.path)
+            ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let envCwd = ProcessInfo.processInfo.environment["OA_DESKTOP_CWD"]
+            .flatMap(canonicalExistingDirectory)
+        let savedCwd = UserDefaults.standard.string(forKey: cwdDefaultsKey)
+            .flatMap(canonicalExistingDirectory)
+        let active = envCwd ?? savedCwd ?? home
+
+        var recent: [String] = [active]
+        let savedList = UserDefaults.standard.stringArray(forKey: recentCwdsDefaultsKey) ?? []
+        for entry in savedList {
+            if let canon = canonicalExistingDirectory(entry), !recent.contains(canon) {
+                recent.append(canon)
+                if recent.count >= maxRecentCwds { break }
+            }
+        }
+        UserDefaults.standard.set(active, forKey: cwdDefaultsKey)
+        UserDefaults.standard.set(recent, forKey: recentCwdsDefaultsKey)
+        return (active, recent)
+    }
 
     init(webUIRoot: URL, workerPath: String) {
         self.schemeHandler = BareSchemeHandler(rootURL: webUIRoot)
@@ -371,12 +447,11 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
         }
         self.webView = wv
 
-        let envCwd = ProcessInfo.processInfo.environment["OA_DESKTOP_CWD"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let cwd = envCwd.isEmpty ? FileManager.default.homeDirectoryForCurrentUser.path : envCwd
+        let initial = Self.loadInitialDirectories()
+        self.recentCwds = initial.recent
 
         var dispatchToWeb: (([String: Any]) -> Void)?
-        self.worker = NeonWorkerSession(workerPath: workerPath, cwd: cwd) { event in
+        self.worker = NeonWorkerSession(workerPath: workerPath, cwd: initial.cwd) { event in
             dispatchToWeb?(event)
         }
 
@@ -411,12 +486,56 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        pushCwdStateToWeb()
         focusWebInput()
     }
 
     private func focusWebInput() {
         window.makeFirstResponder(webView)
         webView.evaluateJavaScript("window.__oaBareFocus && window.__oaBareFocus();", completionHandler: nil)
+    }
+
+    private func pushCwdStateToWeb() {
+        let active = worker.currentCwd()
+        pushEventToWeb([
+            "kind": "cwd",
+            "cwd": active,
+            "recentCwds": recentCwds
+        ])
+    }
+
+    private func applyWorkingDirectory(_ rawPath: String) {
+        guard let canonical = Self.canonicalExistingDirectory(rawPath) else { return }
+        guard worker.setCwd(canonical) else { return }
+        var updated = recentCwds.filter { $0 != canonical }
+        updated.insert(canonical, at: 0)
+        if updated.count > Self.maxRecentCwds {
+            updated = Array(updated.prefix(Self.maxRecentCwds))
+        }
+        recentCwds = updated
+        UserDefaults.standard.set(canonical, forKey: Self.cwdDefaultsKey)
+        UserDefaults.standard.set(updated, forKey: Self.recentCwdsDefaultsKey)
+        pushCwdStateToWeb()
+        focusWebInput()
+    }
+
+    private func pickWorkingDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Select"
+        panel.message = "Choose a working directory for OpenAgents"
+        panel.directoryURL = URL(fileURLWithPath: worker.currentCwd())
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self else { return }
+            if response == .OK, let path = panel.url?.path {
+                self.applyWorkingDirectory(path)
+            } else {
+                self.focusWebInput()
+            }
+        }
     }
 
     func shutdown() {
@@ -442,6 +561,23 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
 
         if method == "interrupt" {
             worker.interrupt()
+            return
+        }
+
+        if method == "getCwd" {
+            pushCwdStateToWeb()
+            return
+        }
+
+        if method == "pickCwd" {
+            pickWorkingDirectory()
+            return
+        }
+
+        if method == "setCwd" {
+            if let path = body["path"] as? String {
+                applyWorkingDirectory(path)
+            }
             return
         }
 

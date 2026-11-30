@@ -5,8 +5,11 @@ import {
   focusBareInput,
   installThreadScrollTracking,
   InterruptBareTurn,
+  PickBareCwd,
+  requestNativeCwd,
   ScheduleBareFadeSettle,
   ScheduleBareStreamFlush,
+  SetBareCwd,
   startNativeWindowDrag,
   SubmitBarePrompt
 } from "./BareApp.ts"
@@ -23,7 +26,10 @@ const installBackgroundWindowDrag = () => {
     }
     if (
       target instanceof Element &&
-      (target.closest(".oa-bare-bar") || target.closest(".oa-bare-thread-inner"))
+      (target.closest(".oa-bare-bar") ||
+        target.closest(".oa-bare-context-strip") ||
+        target.closest(".oa-menu-popup") ||
+        target.closest(".oa-bare-thread-inner"))
     ) {
       return
     }
@@ -49,6 +55,8 @@ const installEnterSubmitGuard = () => {
 const BareServices = Layer.mergeAll(
   SubmitBarePrompt.layer,
   InterruptBareTurn.layer,
+  PickBareCwd.layer,
+  SetBareCwd.layer,
   ScheduleBareStreamFlush.layer,
   ScheduleBareFadeSettle.layer
 )
@@ -64,6 +72,7 @@ const Main = Layer.effectDiscard(
     const rootEl = document.getElementById("app")
     if (!rootEl) return
     yield* BrowserHost.mountEffect(BareApp, {}, rootEl)
+    requestNativeCwd()
     focusBareInput()
   })
 ).pipe(Layer.provide(BareServices))
