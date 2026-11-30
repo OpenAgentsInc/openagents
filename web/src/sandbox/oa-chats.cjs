@@ -46,6 +46,21 @@ const parseEnvFile = (filePath) => {
 const readTransport = (opts = {}) => {
   const env = opts.env || process.env
 
+  const directBaseUrl = (env.OA_SANDBOX_BASE_URL || "").trim().replace(/\/+$/, "")
+  const directSecret = (env.OA_SANDBOX_SESSION_SECRET || env.OA_SANDBOX_CHATS_SECRET || "").trim()
+  if (directBaseUrl && directSecret) {
+    return {
+      mode: "sandbox",
+      baseUrl: directBaseUrl,
+      headers: { "x-oa-session-secret": directSecret },
+      listPath: "/local/chats/list",
+      readPath: "/local/chats/read",
+      searchPath: "/local/chats/search",
+      accountId: "",
+      defaultProjectId: ""
+    }
+  }
+
   const authPath = (env.OA_DESKTOP_AUTH_FILE || "").trim()
   if (authPath) {
     const raw = JSON.parse(fs.readFileSync(authPath, "utf8"))

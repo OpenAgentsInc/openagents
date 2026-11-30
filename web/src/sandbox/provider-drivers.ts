@@ -563,7 +563,9 @@ const createClaudeCodeDriver = (opts: CreateSandboxDriverOptions): SandboxDriver
       const envOverrides: Record<string, string | undefined> = {
         SSH_CONNECTION: "1",
         GIT_TERMINAL_PROMPT: "0",
-        ...(input.desktopAuthFile ? { OA_DESKTOP_AUTH_FILE: input.desktopAuthFile } : {}),
+        OA_CLOUD_SANDBOX: "1",
+        OA_SANDBOX_BASE_URL: input.loopbackBaseUrl.replace(/\/+$/, ""),
+        OA_SANDBOX_SESSION_SECRET: input.mcpGatewaySecret,
         OA_SANDBOX_GATEWAY_URL: input.mcpGatewayUrl,
         OA_SANDBOX_GATEWAY_SECRET: input.mcpGatewaySecret
       }
@@ -842,7 +844,9 @@ const createCodexAppServerDriver = (opts: CreateSandboxDriverOptions): SandboxDr
     const envOverrides: Record<string, string | undefined> = {
       SSH_CONNECTION: "1",
       GIT_TERMINAL_PROMPT: "0",
-      ...(input.desktopAuthFile ? { OA_DESKTOP_AUTH_FILE: input.desktopAuthFile } : {}),
+      OA_CLOUD_SANDBOX: "1",
+      OA_SANDBOX_BASE_URL: input.loopbackBaseUrl.replace(/\/+$/, ""),
+      OA_SANDBOX_SESSION_SECRET: input.mcpGatewaySecret,
       OA_SANDBOX_GATEWAY_URL: input.mcpGatewayUrl,
       OA_SANDBOX_GATEWAY_SECRET: input.mcpGatewaySecret
     }
@@ -1433,7 +1437,9 @@ export const createAcpSandboxDriver = (
     const envOverrides: Record<string, string | undefined> = {
       SSH_CONNECTION: "1",
       GIT_TERMINAL_PROMPT: "0",
-      ...(input.desktopAuthFile ? { OA_DESKTOP_AUTH_FILE: input.desktopAuthFile } : {}),
+      OA_CLOUD_SANDBOX: "1",
+      OA_SANDBOX_BASE_URL: input.loopbackBaseUrl.replace(/\/+$/, ""),
+      OA_SANDBOX_SESSION_SECRET: input.mcpGatewaySecret,
       OA_SANDBOX_GATEWAY_URL: input.mcpGatewayUrl,
       OA_SANDBOX_GATEWAY_SECRET: input.mcpGatewaySecret
     }

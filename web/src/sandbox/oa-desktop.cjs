@@ -91,6 +91,18 @@ const readTransport = (opts = {}) => {
   const env = opts.env || process.env
   const httpOnly = Boolean(opts.httpOnly || env.OA_DESKTOP_HTTP_ONLY === "1")
 
+  const directBaseUrl = (env.OA_SANDBOX_BASE_URL || "").trim().replace(/\/+$/, "")
+  const directSecret = (env.OA_SANDBOX_SESSION_SECRET || "").trim()
+  if (directBaseUrl && directSecret) {
+    return {
+      mode: "sandbox",
+      baseUrl: directBaseUrl,
+      headers: { "x-oa-session-secret": directSecret },
+      hostsPath: "/local/desktop/hosts",
+      execPath: "/local/desktop/exec"
+    }
+  }
+
   const authPath = (env.OA_DESKTOP_AUTH_FILE || "").trim()
   if (authPath) {
     const raw = JSON.parse(fs.readFileSync(authPath, "utf8"))

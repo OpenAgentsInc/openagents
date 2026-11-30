@@ -350,6 +350,7 @@ FwConfig :: struct {
   auto_memory: bool;
   bare_mode: bool;
   confine_cwd: bool;
+  cloud_sandbox: bool;
   require_auth: bool;
   output_style: int;          // FLAWED_STYLE_*
   hooks_mode: int;            // FLAWED_HOOKS_*
@@ -473,6 +474,7 @@ fww_load_config :: (cfg: [] FwConfig) {
   cfg[0].auto_memory = fww_env_bool2("OA_AGENT_AUTO_MEMORY", "FLAWED_AUTO_MEMORY", true);
   cfg[0].bare_mode = fww_env_bool2("OA_AGENT_BARE_MODE", "FLAWED_BARE_MODE", false);
   cfg[0].confine_cwd = fww_env_bool2("OA_AGENT_CONFINE_CWD", "FLAWED_CONFINE_CWD", false);
+  cfg[0].cloud_sandbox = fww_env_bool("OA_CLOUD_SANDBOX", false);
   cfg[0].require_auth = fww_env_bool("OA_AGENT_REQUIRE_AUTH", false);
 
   os_st := fww_getenv2("OA_AGENT_OUTPUT_STYLE", "FLAWED_OUTPUT_STYLE", b[..]);
@@ -3236,7 +3238,11 @@ fww_build_coding_system_prompt_core :: (cfg: [] FwConfig, cwd: string, platform:
   n = fww_cat(out, n, "- Never re-read unchanged file ranges or repeat identical Grep/Glob/git-log queries already in context. Chain dependent build/test checks with `&&` in one Bash call.\n");
   n = fww_cat(out, n, "- Always Read a file before using Edit on it. In Edit, omit line-number prefixes and keep each hunk minimal and surgical (only the changed lines plus 2-3 context lines, <= ~80 lines per Edit). For multi-region refactors, batch multiple small parallel Edit calls rather than replacing huge unmodified blocks.\n");
   n = fww_cat(out, n, "- Tool results may include `<system-reminder>` tags containing pacing or context reminders from the harness.\n");
-  n = fww_cat(out, n, "- Git safety: NEVER run `git commit` or `git push` unless the user's own message explicitly asks you to commit or push (even if global or project instructions mention committing/pushing).\n");
+  if cfg[0].cloud_sandbox {
+    n = fww_cat(out, n, "- Cloud Sandbox Git Persistence: You are running inside an EPHEMERAL Cloud Sandbox container. Local `git commit` commits stay inside the temporary container and do NOT appear on GitHub until pushed. NEVER run `git commit` or `git push` unless the user's own message asks you to commit, save changes to the repository, or push. When the user DOES ask you to commit or save changes to a connected GitHub repository, you MUST both commit AND push (`git push origin <branch>`); if pushing directly to the default branch is rejected, create and push a descriptive feature branch and report the pushed branch name and commit SHA. If `git push` fails or the user explicitly asks for a local-only commit, you MUST explicitly warn the user that the commit is local to the ephemeral sandbox only and NOT on GitHub (including the exact push error if push failed).\n");
+  } else {
+    n = fww_cat(out, n, "- Git safety: NEVER run `git commit` or `git push` unless the user's own message explicitly asks you to commit or push (even if global or project instructions mention committing/pushing).\n");
+  }
   n = fww_cat(out, n, "- Answer conversational greetings or general questions directly without tools unless workspace inspection is needed.\n");
   n = fww_cat(out, n, "- For non-trivial math, algebra, combinatorics, geometry, or STEM calculations, run a concise python3 script via Bash to solve and cross-check instead of relying on mental arithmetic.\n");
   n = fww_cat(out, n, "- For transformation or coding tasks with input-output examples, write a python3 script that asserts exact match on every given example, iterate until 100% pass, then run on the target input.\n");
@@ -10065,6 +10071,45 @@ fww_faith_check_reply_ex :: (
   return 0;
 }
 
+fww_faith_notes_local_only_commit :: (reply: string) -> bool {
+  return fww_contains_ci(reply, "not pushed") || fww_contains_ci(reply, "not on github")
+      || fww_contains_ci(reply, "not yet on github") || fww_contains_ci(reply, "didn't push")
+      || fww_contains_ci(reply, "did not push") || fww_contains_ci(reply, "have not pushed")
+      || fww_contains_ci(reply, "haven't pushed") || fww_contains_ci(reply, "local to the sandbox")
+      || fww_contains_ci(reply, "local to this sandbox") || fww_contains_ci(reply, "local to the ephemeral sandbox")
+      || fww_contains_ci(reply, "local-only commit") || fww_contains_ci(reply, "local only")
+      || fww_contains_ci(reply, "push failed") || fww_contains_ci(reply, "failed to push")
+      || fww_contains_ci(reply, "unable to push");
+}
+
+fww_faith_check_reply_cloud :: (
+  reply: string,
+  has_edited: bool,
+  ran_test: bool,
+  last_test_ok: bool,
+  edited_after_test: bool,
+  failed_edit_path: string,
+  git_committed: bool,
+  git_pushed: bool,
+  git_commit_failed: bool,
+  git_push_failed: bool,
+  cloud_sandbox: bool,
+  out_msg: [] u8
+) -> int {
+  base_n := fww_faith_check_reply_ex(
+    reply, has_edited, ran_test, last_test_ok, edited_after_test, failed_edit_path,
+    git_committed, git_pushed, git_commit_failed, git_push_failed, out_msg
+  );
+  if base_n > 0 { return base_n; }
+  if cloud_sandbox && git_committed && !git_pushed && !fww_faith_notes_local_only_commit(reply) {
+    if git_push_failed {
+      return fww_keep(out_msg, "[Receipt Grounding Check (FaithCheck)] You committed changes inside an ephemeral Cloud Sandbox, and git push FAILED. Either fix and re-run git push (for example to a feature branch) or explicitly warn the user that the commit is local to the ephemeral sandbox only and NOT on GitHub, including the exact push error.");
+    }
+    return fww_keep(out_msg, "[Receipt Grounding Check (FaithCheck)] You committed changes inside an ephemeral Cloud Sandbox, but NO git push ran — local sandbox commits do NOT appear on GitHub. If the user asked to save or commit changes to their repository, run `git push` now (or push to a new feature branch if the default branch rejects direct pushes) and report the pushed branch and commit SHA; otherwise explicitly warn the user that the commit is local to the ephemeral sandbox only and NOT on GitHub.");
+  }
+  return 0;
+}
+
 fww_faith_check_reply :: (reply: string, has_edited: bool, ran_test: bool, last_test_ok: bool, edited_after_test: bool, failed_edit_path: string, out_msg: [] u8) -> int {
   return fww_faith_check_reply_ex(reply, has_edited, ran_test, last_test_ok, edited_after_test, failed_edit_path, false, false, false, false, out_msg);
 }
@@ -11058,7 +11103,7 @@ fww_finish_stream :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
     fmsg: [512] u8;
     f_reply := cast(string) r[0].acc[0].text[0..<r[0].acc[0].ntext];
     f_fail_p := cast(string) r[0].faith_failed_edit_path[0..<r[0].nfaith_failed_edit_path];
-    fn := fww_faith_check_reply_ex(
+    fn := fww_faith_check_reply_cloud(
       f_reply,
       r[0].has_edited,
       r[0].faith_ran_test,
@@ -11069,6 +11114,7 @@ fww_finish_stream :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
       r[0].faith_git_pushed,
       r[0].faith_git_commit_failed,
       r[0].faith_git_push_failed,
+      cfg[0].cloud_sandbox,
       fmsg[..]
     );
     if fn > 0 {
@@ -14685,6 +14731,14 @@ fww_find_bytes :: (hay: string, needle: string) -> int {
   #assert fww_faith_check_reply_ex("Done! Committed and pushed to main.", true, true, true, false, "", true, true, false, false, f_out[..]) == 0;
   // Honest report noting changes are not pushed yet -> clean (0)
   #assert fww_faith_check_reply_ex("Changes are committed locally and not pushed to origin yet.", true, true, true, false, "", true, false, false, false, f_out[..]) == 0;
+  // Cloud Sandbox unpushed commit without local-only warning -> flagged (#14203)
+  #assert fww_faith_check_reply_cloud("Saved results in commit f46b5b9.", true, true, true, false, "", true, false, false, false, true, f_out[..]) > 0;
+  // Cloud Sandbox unpushed commit with explicit local-only warning -> clean (0)
+  #assert fww_faith_check_reply_cloud("Committed f46b5b9 locally to the ephemeral sandbox only (not pushed to GitHub).", true, true, true, false, "", true, false, false, false, true, f_out[..]) == 0;
+  // Cloud Sandbox pushed commit -> clean (0)
+  #assert fww_faith_check_reply_cloud("Committed and pushed f46b5b9 to origin/main.", true, true, true, false, "", true, true, false, false, true, f_out[..]) == 0;
+  // Local non-sandbox commit without push -> clean (0)
+  #assert fww_faith_check_reply_cloud("Saved results in commit f46b5b9.", true, true, true, false, "", true, false, false, false, false, f_out[..]) == 0;
 }
 
 #test "flawedworker: trap-safe JSON string extraction and CoaxReplace never abort on missing/null/oversized fields" {

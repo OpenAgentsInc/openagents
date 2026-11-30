@@ -1078,6 +1078,7 @@ export const createOaWorkerHarnessPlugin = (
                   cwd: st.cwd,
                   modelIdentity,
                   memoryToolsEnabled: cfg.memoryTools,
+                  cloudSandbox: process.env["OA_CLOUD_SANDBOX"] === "1",
                   multiRepoSection: st.staticMultiRepoSection ?? "",
                   gitSnapshotSection: st.staticGitSnapshotSection ?? "",
                   pinnedContext: options.getPinnedContext?.(),
@@ -1158,7 +1159,9 @@ export const createOaWorkerHarnessPlugin = (
               .context({ sessionID: event.sessionID })
               .pipe(Effect.catch(() => Effect.succeed([])))
             const lastReply = extractLastAssistantTextFromContext(Array.isArray(items) ? items : [])
-            const correction = evaluateFaithCheckReply(lastReply, st.receipts)
+            const correction = evaluateFaithCheckReply(lastReply, st.receipts, {
+              cloudSandbox: process.env["OA_CLOUD_SANDBOX"] === "1"
+            })
             if (!correction) return
 
             st.faithRetries += 1

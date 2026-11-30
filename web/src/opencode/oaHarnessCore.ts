@@ -433,6 +433,7 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
   readonly platform?: string | undefined
   readonly modelIdentity?: string | undefined
   readonly memoryToolsEnabled?: boolean | undefined
+  readonly cloudSandbox?: boolean | undefined
   readonly multiRepoSection?: string | undefined
   readonly gitSnapshotSection?: string | undefined
   readonly pinnedContext?: string | undefined
@@ -440,6 +441,7 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
 }): string => {
   const platform = opts.platform ?? (process.platform === "linux" ? "Linux" : process.platform === "darwin" ? "macOS" : process.platform)
   const modelIdentity = opts.modelIdentity?.trim() || NEON_MODEL_IDENTITY
+  const isCloudSandbox = opts.cloudSandbox ?? process.env["OA_CLOUD_SANDBOX"] === "1"
   const sections: Array<string> = [
     [
       `You are OpenAgents, an autonomous software engineering coding agent powered by ${modelIdentity}.`,
@@ -457,7 +459,13 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
       "- Always read a file before using `edit` on it. Keep each edit hunk minimal and surgical.",
       "- Never re-read unchanged file ranges or repeat identical grep/glob/git queries already in context. Chain dependent build/test checks with `&&` in one shell call.",
       "- Thorough verification before stopping: after your final edit, run the test suite against the current files on disk, audit every explicit requirement and downstream consumer, clean up any temporary files, and report ONLY verified tool results.",
-      "- Git safety: NEVER run `git commit` or `git push` unless the user's current message explicitly asks you to commit or push.",
+      ...(isCloudSandbox
+        ? [
+            "- Cloud Sandbox Git Persistence: You are running inside an EPHEMERAL Cloud Sandbox container. Local `git commit` commits stay inside the temporary container and do NOT appear on GitHub until pushed. NEVER run `git commit` or `git push` unless the user's current message asks you to commit, save changes to the repository, or push. When the user DOES ask you to commit or save changes to a connected GitHub repository, you MUST both commit AND push (`git push origin <branch>`); if pushing directly to the default branch is rejected, create and push a descriptive feature branch and report the pushed branch name and commit SHA. If `git push` fails or the user explicitly asks for a local-only commit, you MUST explicitly warn the user that the commit is local to the ephemeral sandbox only and NOT on GitHub (including the exact push error if push failed)."
+          ]
+        : [
+            "- Git safety: NEVER run `git commit` or `git push` unless the user's current message explicitly asks you to commit or push."
+          ]),
       "- Answer conversational greetings or general questions directly without tools unless workspace inspection is needed.",
       "- For non-trivial math, algebra, combinatorics, or data transformations, run a concise python3 script via `shell` to cross-check instead of relying on mental arithmetic.",
       ...(opts.memoryToolsEnabled
@@ -1171,6 +1179,27 @@ export const replyClaimsGitCommit = (reply: string): boolean => {
   )
 }
 
+export const replyExplicitlyNotesLocalOnlyCommit = (reply: string): boolean => {
+  const low = reply.toLowerCase()
+  return (
+    low.includes("not pushed") ||
+    low.includes("not on github") ||
+    low.includes("not yet on github") ||
+    low.includes("didn't push") ||
+    low.includes("did not push") ||
+    low.includes("have not pushed") ||
+    low.includes("haven't pushed") ||
+    low.includes("local to the sandbox") ||
+    low.includes("local to this sandbox") ||
+    low.includes("local to the ephemeral sandbox") ||
+    low.includes("local-only commit") ||
+    low.includes("local only") ||
+    low.includes("push failed") ||
+    low.includes("failed to push") ||
+    low.includes("unable to push")
+  )
+}
+
 /**
  * Deterministic end-of-turn receipt grounding check ported from `fww_faith_check_reply_ex`
  * (`arXiv:2611.25760` + `#14170`). Returns a synthetic correction prompt if an ungrounded claim
@@ -1178,7 +1207,8 @@ export const replyClaimsGitCommit = (reply: string): boolean => {
  */
 export const evaluateFaithCheckReply = (
   reply: string,
-  receipts: FaithCheckReceipts
+  receipts: FaithCheckReceipts,
+  opts?: { readonly cloudSandbox?: boolean | undefined }
 ): string | null => {
   if (!reply.trim()) return null
 
@@ -1206,6 +1236,18 @@ export const evaluateFaithCheckReply = (
       return "[Receipt Grounding Check (FaithCheck)] Your reply claims changes were committed, but the git commit command in this turn FAILED. Fix and re-run git commit (or report the failure honestly) before concluding."
     }
     return "[Receipt Grounding Check (FaithCheck)] Your reply claims changes were committed, but no successful git commit command ran in this turn. Run git commit and verify exit code 0 (or state plainly that changes were not committed)."
+  }
+
+  if (
+    opts?.cloudSandbox === true &&
+    receipts.gitCommitted &&
+    !receipts.gitPushed &&
+    !replyExplicitlyNotesLocalOnlyCommit(reply)
+  ) {
+    if (receipts.gitPushFailed) {
+      return "[Receipt Grounding Check (FaithCheck)] You committed changes inside an ephemeral Cloud Sandbox, and git push FAILED. Either fix and re-run git push (for example to a feature branch) or explicitly warn the user that the commit is local to the ephemeral sandbox only and NOT on GitHub, including the exact push error."
+    }
+    return "[Receipt Grounding Check (FaithCheck)] You committed changes inside an ephemeral Cloud Sandbox, but NO git push ran — local sandbox commits do NOT appear on GitHub. If the user asked to save or commit changes to their repository, run `git push` now (or push to a new feature branch if the default branch rejects direct pushes) and report the pushed branch and commit SHA; otherwise explicitly warn the user that the commit is local to the ephemeral sandbox only and NOT on GitHub."
   }
 
   if (receipts.failedEditPath) {

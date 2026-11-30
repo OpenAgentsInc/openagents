@@ -7,7 +7,6 @@ import {
   parseDesktopHostTelemetry
 } from "../../shared/desktop-host.ts"
 import {
-  DEFAULT_PREBAKED_REPOS,
   DEFAULT_SANDBOX_IMAGE,
   effectiveEnvironmentTeamId,
   EnvironmentRepo,
@@ -215,10 +214,15 @@ export const EnvironmentsPage = Html.component({
 
     ClearedFilterQuery: ($) => $.evolve({ filterQuery: "" }),
 
-    PickedEnvironment: ($, { id }) =>
-      $.evolve({ error: null, savedNotice: null }).emit(
-        EnvironmentsPageEmit.SelectedEnvironment({ id })
-      ),
+    PickedEnvironment: ($, { id }) => {
+      const target = $.props.environments.find((e) => e.id === id)
+      return $.evolve({
+        error: null,
+        savedNotice: target
+          ? `Active environment set to "${target.name}". It will persist across reloads.`
+          : "Active environment updated. It will persist across reloads."
+      }).emit(EnvironmentsPageEmit.SelectedEnvironment({ id }))
+    },
 
     StartedEdit: ($, { id }) => {
       const target = $.props.environments.find((e) => e.id === id)
@@ -249,9 +253,7 @@ export const EnvironmentsPage = Html.component({
       const defaultRepos =
         $.props.activeProjectRepos && $.props.activeProjectRepos.length > 0
           ? $.props.activeProjectRepos.map((r) => ({ ...r }))
-          : activeTeamId !== null
-            ? []
-            : DEFAULT_PREBAKED_REPOS.map((r) => ({ ...r }))
+          : []
       return $.evolve({
         editingId: null,
         isNew: true,
@@ -682,7 +684,7 @@ export const EnvironmentsPage = Html.component({
                   h.span.class("text-xs font-medium text-secondary").children("Name"),
                   Input(h, {
                     value: model.draftName,
-                    placeholder: "e.g. OpenAgents Fullstack",
+                    placeholder: "e.g. My App Workspace",
                     size: "sm",
                     ariaLabel: "Environment name",
                     testId: "env-name-input",

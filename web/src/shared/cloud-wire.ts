@@ -627,6 +627,7 @@ export const foldCloudEventsToSnapshot = (
   let executionTarget: "cloud" | "desktop" | undefined = conv?.executionTarget
   let desktopHostId: string | null | undefined = conv?.desktopHostId
   let branchName: string | null | undefined = conv?.branchName
+  let environmentId: string | null | undefined = undefined
   let lastHandoff: SessionHandoffSummary | null | undefined = undefined
   let seq = conv?.lastEventId ?? 0
   let lastEventAtMs = 0
@@ -688,6 +689,9 @@ export const foldCloudEventsToSnapshot = (
       case "user_message": {
         msgSeq += 1
         const composerCtx = decodeComposerContextToolArgs(ev.toolName, ev.toolArgs)
+        if (composerCtx?.environmentId) {
+          environmentId = composerCtx.environmentId
+        }
         const attachments =
           composerCtx !== null
             ? composerCtx.attachments
@@ -1092,6 +1096,7 @@ export const foldCloudEventsToSnapshot = (
     workerPid: opts?.workerPid ?? null,
     phase,
     phaseDetail,
+    ...(environmentId !== undefined ? { environmentId } : {}),
     ...(conv?.teamId !== undefined ? { teamId: conv.teamId } : {}),
     ...(conv?.projectId !== undefined ? { projectId: conv.projectId } : {}),
     ...(queuedTurns.length > 0 ? { queuedTurns: [...queuedTurns] } : {})

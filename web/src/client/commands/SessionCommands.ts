@@ -28,7 +28,11 @@ import {
   ThreadExecutionTarget,
   ThreadTriageState
 } from "../../shared/teams-projects.ts"
-import { writeWorkspaceContextHint } from "../services/LocalCache.ts"
+import {
+  clearWorkspaceContextHint,
+  writeSessionEnvHint,
+  writeWorkspaceContextHint
+} from "../services/LocalCache.ts"
 import { isDesktopHost, openDesktopExternalUrl } from "../services/DesktopBridge.ts"
 import { invokeMobileRpc, isMobileHost } from "../services/MobileBridge.ts"
 import {
@@ -1189,13 +1193,29 @@ export const PersistWorkspaceContextCommand = Command.make(
   {
     args: {
       activeTeamId: Schema.NullOr(Schema.String),
-      activeProjectId: Schema.NullOr(Schema.String)
+      activeProjectId: Schema.NullOr(Schema.String),
+      activeEnvId: Schema.optional(Schema.NullOr(Schema.String)),
+      sessionId: Schema.optional(Schema.String),
+      accountId: Schema.optional(Schema.NullOr(Schema.String)),
+      clear: Schema.optional(Schema.Boolean)
     },
     mode: "switch"
   },
-  ({ activeTeamId, activeProjectId }) =>
+  ({ activeTeamId, activeProjectId, activeEnvId, sessionId, accountId, clear }) =>
     Effect.sync(() => {
-      writeWorkspaceContextHint({ activeTeamId, activeProjectId })
+      if (clear === true) {
+        clearWorkspaceContextHint()
+        return Component.noop
+      }
+      writeWorkspaceContextHint({
+        activeTeamId,
+        activeProjectId,
+        ...(activeEnvId !== undefined ? { activeEnvId } : {}),
+        ...(accountId !== undefined ? { accountId } : {})
+      })
+      if (sessionId && sessionId.trim().length > 0 && activeEnvId !== undefined) {
+        writeSessionEnvHint(sessionId, activeEnvId, accountId)
+      }
       return Component.noop
     })
 )

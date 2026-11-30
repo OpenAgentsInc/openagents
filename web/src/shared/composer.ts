@@ -1088,17 +1088,25 @@ export const encodeComposerContextToolArgs = (input: {
   readonly attachments?: ReadonlyArray<ImageAttachment> | undefined
   readonly fileAttachments?: ReadonlyArray<FileAttachmentRef> | undefined
   readonly contextChips?: ReadonlyArray<ContextChipRecord> | undefined
+  readonly environmentId?: string | undefined
 }): string | undefined => {
   const attachments = input.attachments ?? []
   const fileAttachments = stripFileAttachmentExtractedTextForEvent(input.fileAttachments ?? [])
   const contextChips = input.contextChips ?? []
-  if (attachments.length === 0 && fileAttachments.length === 0 && contextChips.length === 0) {
+  const environmentId = (input.environmentId ?? "").trim()
+  if (
+    attachments.length === 0 &&
+    fileAttachments.length === 0 &&
+    contextChips.length === 0 &&
+    environmentId.length === 0
+  ) {
     return undefined
   }
   return JSON.stringify({
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(fileAttachments.length > 0 ? { fileAttachments } : {}),
-    ...(contextChips.length > 0 ? { contextChips } : {})
+    ...(contextChips.length > 0 ? { contextChips } : {}),
+    ...(environmentId.length > 0 ? { environmentId } : {})
   })
 }
 
@@ -1109,6 +1117,7 @@ export const decodeComposerContextToolArgs = (
   readonly attachments: ReadonlyArray<ImageAttachment>
   readonly fileAttachments: ReadonlyArray<FileAttachmentRef>
   readonly contextChips: ReadonlyArray<ContextChipRecord>
+  readonly environmentId?: string | undefined
 } | null => {
   if (toolName !== COMPOSER_CONTEXT_TOOL_NAME || toolArgs.trim().length === 0) return null
   try {
@@ -1116,6 +1125,7 @@ export const decodeComposerContextToolArgs = (
       attachments?: unknown
       fileAttachments?: unknown
       contextChips?: unknown
+      environmentId?: unknown
     }
     const attachments: Array<ImageAttachment> = []
     if (Array.isArray(parsed.attachments)) {
@@ -1138,7 +1148,16 @@ export const decodeComposerContextToolArgs = (
         if (d._tag === "Some") contextChips.push(d.value)
       }
     }
-    return { attachments, fileAttachments, contextChips }
+    const environmentId =
+      typeof parsed.environmentId === "string" && parsed.environmentId.trim().length > 0
+        ? parsed.environmentId.trim()
+        : undefined
+    return {
+      attachments,
+      fileAttachments,
+      contextChips,
+      ...(environmentId !== undefined ? { environmentId } : {})
+    }
   } catch {
     return null
   }

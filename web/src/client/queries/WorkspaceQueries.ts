@@ -384,6 +384,7 @@ export const AuthStatusResult = Schema.Struct({
   isAdmin: Schema.Boolean,
   authRequired: Schema.Boolean,
   workosEnabled: Schema.Boolean,
+  accountId: Schema.optional(Schema.NullOr(Schema.String)),
   label: Schema.String,
   email: Schema.NullOr(Schema.String),
   githubConnected: Schema.Boolean,
@@ -412,6 +413,10 @@ export class AuthStatusQuery extends Query.Service<AuthStatusQuery>()(
           ? github["scopes"].filter((x): x is string => typeof x === "string")
           : []
         const email = typeof principal["email"] === "string" ? principal["email"] : null
+        const accountId =
+          typeof principal["accountId"] === "string" && principal["accountId"].trim().length > 0
+            ? principal["accountId"].trim()
+            : null
         return {
           checked: true,
           authenticated: raw["authenticated"] === true,
@@ -419,6 +424,7 @@ export class AuthStatusQuery extends Query.Service<AuthStatusQuery>()(
           isAdmin: raw["isAdmin"] === true || isAdminEmail(email),
           authRequired: raw["mode"] === "required",
           workosEnabled: raw["workosEnabled"] === true,
+          accountId,
           label: typeof principal["label"] === "string" ? principal["label"] : "",
           email,
           githubConnected: github["connected"] === true,

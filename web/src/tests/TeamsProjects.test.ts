@@ -887,10 +887,11 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
         expect(teamEnv.teamId).toBe("team_grotto")
         expect(teamEnv.isDefault).toBe(true)
 
-        // Personal default MUST remain OpenAgents Fullstack, never Graphene Grotto
+        // Personal default MUST remain Empty Workspace (env_empty, zero repos), never Graphene Grotto
         const personalDefault = yield* store.getDefault(acct, null)
-        expect(personalDefault.id).toBe("env_openagents_default")
-        expect(personalDefault.name).toBe("OpenAgents Fullstack")
+        expect(personalDefault.id).toBe("env_empty")
+        expect(personalDefault.name).toBe("Empty Workspace")
+        expect(personalDefault.repos).toEqual([])
         expect(personalDefault.isDefault).toBe(true)
 
         // Team default resolves to Graphene Grotto
@@ -899,12 +900,13 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
 
         // Scoped list queries strictly isolate Personal vs Team
         const personalList = yield* store.list(acct, { teamId: null })
-        expect(personalList.some((e) => e.id === "env_openagents_default")).toBe(true)
+        expect(personalList.some((e) => e.id === "env_empty")).toBe(true)
+        expect(personalList.some((e) => e.id === "env_openagents_default")).toBe(false)
         expect(personalList.some((e) => e.id === "env_grotto")).toBe(false)
 
         const teamList = yield* store.list(acct, { teamId: "team_grotto" })
         expect(teamList[0]?.id).toBe("env_grotto")
-        expect(teamList.some((e) => e.id === "env_openagents_default")).toBe(true)
+        expect(teamList.some((e) => e.id === "env_empty")).toBe(true)
 
         // Moving back to Personal via teamId: null clears teamId cleanly
         const moved = yield* store.upsert(acct, {

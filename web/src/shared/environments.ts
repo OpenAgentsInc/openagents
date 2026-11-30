@@ -35,39 +35,25 @@ export const UpsertEnvironmentRequest = Schema.Struct({
 export type UpsertEnvironmentRequest = typeof UpsertEnvironmentRequest.Type
 
 export const DEFAULT_SANDBOX_IMAGE = "oa-sandbox:trixie-coax"
-export const DEFAULT_ENV_ID = "env_openagents_default"
 export const EMPTY_ENV_ID = "env_empty"
+export const LEGACY_OPENAGENTS_ENV_ID = "env_openagents_default"
+export const DEFAULT_ENV_ID = EMPTY_ENV_ID
 
-export const DEFAULT_PREBAKED_REPOS: ReadonlyArray<EnvironmentRepo> = [
-  { slug: "OpenAgentsInc/openagents", ref: "main", dir: "openagents" },
-  { slug: "OpenAgentsInc/openagents.com", ref: "main", dir: "openagents.com" }
-]
+export const DEFAULT_PREBAKED_REPOS: ReadonlyArray<EnvironmentRepo> = []
 
 export const isBuiltInEnvironmentId = (id: string): boolean =>
-  id === DEFAULT_ENV_ID || id === EMPTY_ENV_ID
+  id === EMPTY_ENV_ID || id === LEGACY_OPENAGENTS_ENV_ID
 
 export const builtInEnvironments = (nowMs = Date.now()): ReadonlyArray<SandboxEnvironment> => [
-  {
-    id: DEFAULT_ENV_ID,
-    name: "OpenAgents Fullstack",
-    description:
-      "Pre-baked Debian Trixie image with compiled Coax oa-worker, git, gh, node 22, pnpm, and both OpenAgents repos warm-cached for instant clone.",
-    image: DEFAULT_SANDBOX_IMAGE,
-    repos: DEFAULT_PREBAKED_REPOS.map((r) => ({ ...r })),
-    setupCommand: "",
-    isDefault: true,
-    builtIn: true,
-    updatedAtMs: nowMs
-  },
   {
     id: EMPTY_ENV_ID,
     name: "Empty Workspace",
     description:
-      "Clean isolated /workspace/<session> container with oa-worker, git, gh, node 22, and pnpm — no pre-cloned repos.",
+      "Clean isolated workspace container with git, gh, node 22, and pnpm — no pre-cloned repos. Create a custom environment to link your own GitHub repositories.",
     image: DEFAULT_SANDBOX_IMAGE,
     repos: [],
     setupCommand: "",
-    isDefault: false,
+    isDefault: true,
     builtIn: true,
     updatedAtMs: nowMs
   }
@@ -95,9 +81,9 @@ export const normalizeScopeName = (raw: string | null | undefined): string =>
   (raw ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "")
 
 /**
- * Guarantee the built-in personal environments (`OpenAgents Fullstack` and
- * `Empty Workspace`) are always present, even when custom environments exist
- * in storage before built-ins were persisted.
+ * Guarantee the built-in personal default environment (`Empty Workspace`) is
+ * always present, and strip the retired legacy `env_openagents_default` seeded
+ * row so no user account ever inherits shared OpenAgents repositories.
  */
 export const ensureBuiltInEnvironments = (
   environments: ReadonlyArray<SandboxEnvironment>,
@@ -106,6 +92,9 @@ export const ensureBuiltInEnvironments = (
   const byId = new Map<string, SandboxEnvironment>()
   const result: Array<SandboxEnvironment> = []
   for (const env of environments) {
+    if (env.id === LEGACY_OPENAGENTS_ENV_ID) {
+      continue
+    }
     const builtIn = env.builtIn || isBuiltInEnvironmentId(env.id)
     const normalized: SandboxEnvironment = builtIn
       ? (() => {
@@ -128,6 +117,11 @@ export const ensureBuiltInEnvironments = (
           ? { ...builtin, isDefault: !hasPersonalDefault }
           : builtin
       )
+    } else if (builtin.id === DEFAULT_ENV_ID && !hasPersonalDefault) {
+      const idx = result.findIndex((e) => e.id === builtin.id)
+      if (idx >= 0) {
+        result[idx] = { ...result[idx]!, isDefault: true }
+      }
     }
   }
   return result

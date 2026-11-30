@@ -6,6 +6,7 @@ import {
   EMPTY_ENV_ID,
   ensureBuiltInEnvironments,
   filterEnvironmentsForContext,
+  LEGACY_OPENAGENTS_ENV_ID,
   makeEnvironmentId,
   resolveActiveEnvironment,
   validateEnvironmentRepos,
@@ -52,7 +53,7 @@ export interface EnvironmentStoreApi {
   readonly remove: (account: string, id: string) => Effect.Effect<boolean, EnvironmentStoreError>
 }
 
-const isBuiltInId = (id: string) => id === DEFAULT_ENV_ID || id === EMPTY_ENV_ID
+const isBuiltInId = (id: string) => id === EMPTY_ENV_ID || id === LEGACY_OPENAGENTS_ENV_ID
 
 const normalizeUpsert = (
   req: UpsertEnvironmentRequest
@@ -141,7 +142,10 @@ export class EnvironmentStore extends Context.Service<EnvironmentStore, Environm
           return all
         }),
       get: (account, id) =>
-        Effect.sync(() => ensureSeeded(account).get(id) ?? null),
+        Effect.sync(() => {
+          if (id === LEGACY_OPENAGENTS_ENV_ID) return null
+          return ensureSeeded(account).get(id) ?? null
+        }),
       getDefault: (account, teamId) =>
         Effect.sync(() => {
           const envs = sortEnvs(ensureBuiltInEnvironments(Array.from(ensureSeeded(account).values())))
@@ -296,6 +300,7 @@ export class EnvironmentStore extends Context.Service<EnvironmentStore, Environm
         ),
       get: (account, id) =>
         Effect.gen(function*() {
+          if (id === LEGACY_OPENAGENTS_ENV_ID) return null
           const doc = yield* client
             .query<ConvexEnvironmentDoc | null>("snapshots:getEnvironmentInternal", {
               accountId: account,

@@ -57,6 +57,22 @@ const parseEnvFile = (filePath) => {
 const resolveGatewayTransport = (opts = {}) => {
   const env = opts.env || process.env
 
+  const directGatewayUrl = (env.OA_SANDBOX_GATEWAY_URL || "").trim().replace(/\/+$/, "")
+  const directBaseUrl = (env.OA_SANDBOX_BASE_URL || "").trim().replace(/\/+$/, "")
+  const directGatewaySecret = (
+    env.OA_SANDBOX_GATEWAY_SECRET ||
+    env.OA_SANDBOX_SESSION_SECRET ||
+    env.OA_SANDBOX_MCP_SECRET ||
+    ""
+  ).trim()
+  if ((directGatewayUrl || directBaseUrl) && directGatewaySecret) {
+    return {
+      mode: "sandbox",
+      gatewayBase: directGatewayUrl || `${directBaseUrl}/local/gateway`,
+      headers: { "x-oa-session-secret": directGatewaySecret }
+    }
+  }
+
   const authPath = (env.OA_DESKTOP_AUTH_FILE || "").trim()
   if (authPath) {
     const raw = JSON.parse(fs.readFileSync(authPath, "utf8"))
@@ -74,20 +90,6 @@ const resolveGatewayTransport = (opts = {}) => {
       mode: "sandbox",
       gatewayBase: base,
       headers: { "x-oa-session-secret": raw.secret }
-    }
-  }
-
-  const directGatewayUrl = (env.OA_SANDBOX_GATEWAY_URL || "").trim().replace(/\/+$/, "")
-  const directGatewaySecret = (
-    env.OA_SANDBOX_GATEWAY_SECRET ||
-    env.OA_SANDBOX_MCP_SECRET ||
-    ""
-  ).trim()
-  if (directGatewayUrl && directGatewaySecret) {
-    return {
-      mode: "sandbox",
-      gatewayBase: directGatewayUrl,
-      headers: { "x-oa-session-secret": directGatewaySecret }
     }
   }
 

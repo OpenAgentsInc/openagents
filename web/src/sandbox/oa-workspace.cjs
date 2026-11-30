@@ -15,10 +15,18 @@ const fs = require("node:fs")
 
 const readTransport = (opts = {}) => {
   const env = opts.env || process.env
+  const directBaseUrl = (env.OA_SANDBOX_BASE_URL || "").trim().replace(/\/+$/, "")
+  const directSecret = (env.OA_SANDBOX_SESSION_SECRET || "").trim()
+  if (directBaseUrl && directSecret) {
+    return {
+      baseUrl: directBaseUrl,
+      headers: { "x-oa-session-secret": directSecret }
+    }
+  }
   const authPath = (env.OA_DESKTOP_AUTH_FILE || "").trim()
   if (!authPath) {
     throw new Error(
-      "oa-workspace can only run inside an OpenAgents Cloud Sandbox (OA_DESKTOP_AUTH_FILE not set)."
+      "oa-workspace can only run inside an OpenAgents Cloud Sandbox (OA_SANDBOX_BASE_URL / OA_DESKTOP_AUTH_FILE not set)."
     )
   }
   const raw = JSON.parse(fs.readFileSync(authPath, "utf8"))

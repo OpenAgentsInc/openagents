@@ -286,6 +286,7 @@ export const SessionSnapshot = Schema.Struct({
   workerPid: Schema.NullOr(Schema.Number),
   phase: Schema.optional(Schema.NullOr(Schema.String)),
   phaseDetail: Schema.optional(Schema.NullOr(Schema.String)),
+  environmentId: Schema.optional(Schema.NullOr(Schema.String)),
   teamId: Schema.optional(Schema.NullOr(Schema.String)),
   projectId: Schema.optional(Schema.NullOr(Schema.String)),
   queuedTurns: Schema.optional(Schema.Array(QueuedTurnItem))

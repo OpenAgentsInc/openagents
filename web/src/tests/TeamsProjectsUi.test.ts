@@ -506,7 +506,7 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           teams: [grapheneTeam]
         })
         expect(personalResolved.id).toBe(DEFAULT_ENV_ID)
-        expect(personalResolved.name).toBe("OpenAgents Fullstack")
+        expect(personalResolved.name).toBe("Empty Workspace")
 
         const teamResolved = resolveActiveEnvironment({
           environments: [grapheneEnv, grapheneSubEnv, personalCustomEnv],
@@ -589,11 +589,10 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
 
-          // 1. In Personal context: Composer shows OpenAgents Fullstack (2 repos), NEVER Graphene Grotto
+          // 1. In Personal context: Composer shows Empty Workspace (0 repos), NEVER Graphene Grotto
           yield* play.expect(Locator.testId("environment-picker-btn")).toExist()
           const personalEnvText = textOf(play.root.get(Locator.testId("environment-picker-btn")))
-          expect(personalEnvText).toContain("OpenAgents Fullstack")
-          expect(personalEnvText).toContain("2 repos")
+          expect(personalEnvText).toContain("Empty Workspace")
           expect(personalEnvText).not.toContain("Graphene Grotto")
 
           // 2. Open /environments in Personal: Graphene Grotto cards are NOT shown; OpenAgents Fullstack is Active
@@ -645,7 +644,7 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           const projBEnvText = textOf(play.root.get(Locator.testId("environment-picker-btn")))
           expect(projBEnvText).toContain("Graphene API Only")
 
-          // 6. Switch back to Personal -> clears project/team env and restores OpenAgents Fullstack
+          // 6. Switch back to Personal -> clears project/team env and restores Empty Workspace
           yield* play.click(Locator.testId("rail-teams-btn"))
           yield* TestClock.adjust("40 millis")
           yield* play.click(Locator.testId("team-use-personal"))
@@ -656,8 +655,7 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           yield* TestClock.adjust("40 millis")
           yield* play.expect(Locator.testId("environment-picker-btn")).toExist()
           const backPersonalEnvText = textOf(play.root.get(Locator.testId("environment-picker-btn")))
-          expect(backPersonalEnvText).toContain("OpenAgents Fullstack")
-          expect(backPersonalEnvText).toContain("2 repos")
+          expect(backPersonalEnvText).toContain("Empty Workspace")
           expect(backPersonalEnvText).not.toContain("Graphene Grotto")
         }).pipe(Effect.provide(testLayer))
       })

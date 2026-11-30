@@ -3505,7 +3505,12 @@ export class SessionHub extends Context.Service<SessionHub, {
               )
             }
             const recall = baseRecall
+            const persistedSessionEnvId =
+              cur.environmentId && cur.environmentId.trim().length > 0
+                ? cur.environmentId.trim()
+                : undefined
             const fallbackEnvId =
+              persistedSessionEnvId ??
               activeProject?.defaultEnvironmentId ??
               activeTeam?.defaultEnvironmentId ??
               undefined
@@ -3518,6 +3523,10 @@ export class SessionHub extends Context.Service<SessionHub, {
                 ? { repos: activeProject.repos }
                 : {})
             }
+            const resolvedSessionEnvId =
+              effectiveReq.environmentId && effectiveReq.environmentId.trim().length > 0
+                ? effectiveReq.environmentId.trim()
+                : undefined
             const envConfig = yield* resolveTurnRepos(accountId, effectiveReq, {
               activeTeam,
               activeProject
@@ -3734,7 +3743,11 @@ export class SessionHub extends Context.Service<SessionHub, {
             managed.activeTurnStartedAtMs = Date.now()
 
             const gitAuth =
-              bootSandbox || hasWorkspaceTargets || activeProject !== null
+              bootSandbox ||
+              hasWorkspaceTargets ||
+              activeProject !== null ||
+              executionRoute === "cloud_sandbox" ||
+              executionRoute === "hybrid_cloud_and_device"
                 ? yield* resolveStoredGitAuth(accountId, ctx)
                 : undefined
 
@@ -3990,6 +4003,9 @@ export class SessionHub extends Context.Service<SessionHub, {
               lastError: null,
               phase: initialPhase,
               phaseDetail: initialPhaseDetail,
+              ...(resolvedSessionEnvId !== undefined
+                ? { environmentId: resolvedSessionEnvId }
+                : {}),
               ...(activeProject !== null
                 ? {
                   projectId: activeProject.id,
@@ -3998,6 +4014,22 @@ export class SessionHub extends Context.Service<SessionHub, {
                 : {})
             })
 
+            const effectiveUserToolArgs =
+              hasRichComposerContext || resolvedSessionEnvId !== undefined
+                ? encodeComposerContextToolArgs({
+                    attachments: persistedAttachments,
+                    fileAttachments: persistedFileAttachments,
+                    contextChips,
+                    ...(resolvedSessionEnvId !== undefined
+                      ? { environmentId: resolvedSessionEnvId }
+                      : {})
+                  })
+                : persistedAttachmentsJson
+            const effectiveUserToolName =
+              hasRichComposerContext || resolvedSessionEnvId !== undefined
+                ? COMPOSER_CONTEXT_TOOL_NAME
+                : persistedContextToolName
+
             const appendedUserEv = yield* store
               .appendEvent(accountId, {
                 conversation: sessionId,
@@ -4005,10 +4037,10 @@ export class SessionHub extends Context.Service<SessionHub, {
                 event: {
                   kind: "user_message",
                   text: rawTask,
-                  ...(persistedAttachmentsJson !== undefined
+                  ...(effectiveUserToolArgs !== undefined
                     ? {
-                      toolName: persistedContextToolName,
-                      toolArgs: persistedAttachmentsJson
+                      toolName: effectiveUserToolName,
+                      toolArgs: effectiveUserToolArgs
                     }
                     : {}),
                   ...(userMsgStopReason.length > 0 ? { stopReason: userMsgStopReason } : {})

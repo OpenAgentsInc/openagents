@@ -30,6 +30,7 @@ import {
   ensureBuiltInEnvironments,
   EnvironmentRepo,
   filterEnvironmentsForContext,
+  isBuiltInEnvironmentId,
   resolveActiveEnvironment,
   type SandboxEnvironment
 } from "../shared/environments.ts"
@@ -211,7 +212,10 @@ import {
   WorkspaceTreeQuery
 } from "./queries/WorkspaceQueries.ts"
 import { isDesktopHost, subscribeDesktopEvents } from "./services/DesktopBridge.ts"
-import { readWorkspaceContextHint } from "./services/LocalCache.ts"
+import {
+  readSessionEnvHint,
+  readWorkspaceContextHint
+} from "./services/LocalCache.ts"
 import {
   isMobileHost,
   subscribeMobileEvents,
@@ -2101,6 +2105,9 @@ export const App = Html.component({
         keybindingOverrides: overridesRecordToArray(readLocalKeybindingOverrides()),
         activeTeamId: savedCtx.activeTeamId,
         activeProjectId: routeProjectId ?? savedCtx.activeProjectId,
+        activeEnvId:
+          readSessionEnvHint(nextSessionId) ??
+          (routeProjectId === null ? (savedCtx.activeEnvId ?? null) : null),
         isMobile,
         isUltrawide: ultrawide,
         sidebarOpen: isMobile ? false : $.model.sidebarOpen,
@@ -2542,8 +2549,10 @@ export const App = Html.component({
           return $.model
       }
     },
-    OpenedProjectWorkspace: ($, { projectId }) =>
-      $.evolve({
+    OpenedProjectWorkspace: ($, { projectId }) => {
+      const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
+      const acctKey = auth?.accountId ?? auth?.email ?? null
+      return $.evolve({
         activeProjectId: projectId,
         activeEnvId: null,
         paletteOpen: false,
@@ -2553,13 +2562,16 @@ export const App = Html.component({
       }).run(
         PersistWorkspaceContextCommand.make({
           activeTeamId: $.model.activeTeamId,
-          activeProjectId: projectId
+          activeProjectId: projectId,
+          activeEnvId: null,
+          accountId: acctKey
         }),
         Command.map(
           Router.push(AppRoute, AppRoute.ProjectWorkspace({ params: { id: projectId } })),
           () => Component.noop
         )
-      ),
+      )
+    },
     OpenedDeepLink: ($, { url }) => {
       const parsed = parseOpenAgentsDeepLink(url)
       if (parsed.kind === "conversation") {
@@ -2661,9 +2673,18 @@ export const App = Html.component({
     RefreshedIntrospect: ($) => $.evolve({ introspectRefresh: $.model.introspectRefresh + 1 }),
     RequestedSignOut: ($) =>
       $.evolve({
+        activeTeamId: null,
+        activeProjectId: null,
+        activeEnvId: null,
         paletteOpen: false,
         ...($.model.isMobile ? { sidebarOpen: false } : {})
       }).run(
+        PersistWorkspaceContextCommand.make({
+          activeTeamId: null,
+          activeProjectId: null,
+          activeEnvId: null,
+          clear: true
+        }),
         Command.map(
           LogoutCommand.make({}),
           (result) => AppMessage.SettledSignOut({ result })
@@ -2695,15 +2716,44 @@ export const App = Html.component({
         )
       )
     },
-    SelectedEnvironment: ($, { id }) => $.evolve({ activeEnvId: id }),
-    RefreshedEnvironments: ($, { selectId }) =>
-      $.evolve({
+    SelectedEnvironment: ($, { id }) => {
+      const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
+      const acctKey = auth?.accountId ?? auth?.email ?? null
+      return $.evolve({ activeEnvId: id }).run(
+        PersistWorkspaceContextCommand.make({
+          activeTeamId: $.model.activeTeamId,
+          activeProjectId: $.model.activeProjectId,
+          activeEnvId: id,
+          sessionId: $.model.sessionId,
+          accountId: acctKey
+        })
+      )
+    },
+    RefreshedEnvironments: ($, { selectId }) => {
+      const hasSelect = Boolean(selectId && selectId.length > 0)
+      const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
+      const acctKey = auth?.accountId ?? auth?.email ?? null
+      const evolved = $.evolve({
         envRefresh: $.model.envRefresh + 1,
-        ...(selectId && selectId.length > 0 ? { activeEnvId: selectId } : {})
-      }),
-    SelectedTeam: ($, { teamId }) =>
+        ...(hasSelect ? { activeEnvId: selectId! } : {})
+      })
+      return hasSelect
+        ? evolved.run(
+            PersistWorkspaceContextCommand.make({
+              activeTeamId: $.model.activeTeamId,
+              activeProjectId: $.model.activeProjectId,
+              activeEnvId: selectId!,
+              sessionId: $.model.sessionId,
+              accountId: acctKey
+            })
+          )
+        : evolved
+    },
+    SelectedTeam: ($, { teamId }) => {
+      const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
+      const acctKey = auth?.accountId ?? auth?.email ?? null
       // v4 rule: switching active team always clears activeProjectId and env override
-      $.evolve({
+      return $.evolve({
         activeTeamId: teamId,
         activeProjectId: null,
         activeEnvId: null,
@@ -2712,11 +2762,16 @@ export const App = Html.component({
       }).run(
         PersistWorkspaceContextCommand.make({
           activeTeamId: teamId,
-          activeProjectId: null
+          activeProjectId: null,
+          activeEnvId: null,
+          accountId: acctKey
         })
-      ),
+      )
+    },
     RefreshedTeams: ($, { selectTeamId }) => {
       if (selectTeamId !== undefined) {
+        const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
+        const acctKey = auth?.accountId ?? auth?.email ?? null
         return $.evolve({
           teamsRefresh: $.model.teamsRefresh + 1,
           activeTeamId: selectTeamId,
@@ -2727,7 +2782,9 @@ export const App = Html.component({
         }).run(
           PersistWorkspaceContextCommand.make({
             activeTeamId: selectTeamId,
-            activeProjectId: null
+            activeProjectId: null,
+            activeEnvId: null,
+            accountId: acctKey
           })
         )
       }
@@ -2736,6 +2793,8 @@ export const App = Html.component({
       })
     },
     SelectedProject: ($, { projectId, defaultEnvironmentId, defaultModel }) => {
+      const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
+      const acctKey = auth?.accountId ?? auth?.email ?? null
       const leavingNonChatForAllSessions = projectId === null && !isChatRoute($.model.route)
       const needsFreshChatId =
         leavingNonChatForAllSessions &&
@@ -2758,7 +2817,9 @@ export const App = Html.component({
       }).run(
         PersistWorkspaceContextCommand.make({
           activeTeamId: $.model.activeTeamId,
-          activeProjectId: projectId
+          activeProjectId: projectId,
+          activeEnvId: defaultEnvironmentId ?? null,
+          accountId: acctKey
         }),
         ...(nextRoute !== null
           ? [Command.map(Router.push(AppRoute, nextRoute), () => Component.noop)]
@@ -2767,6 +2828,8 @@ export const App = Html.component({
     },
     RefreshedProjects: ($, { selectProjectId }) => {
       if (selectProjectId !== undefined) {
+        const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
+        const acctKey = auth?.accountId ?? auth?.email ?? null
         return $.evolve({
           projectsRefresh: $.model.projectsRefresh + 1,
           activeProjectId: selectProjectId,
@@ -2775,7 +2838,9 @@ export const App = Html.component({
         }).run(
           PersistWorkspaceContextCommand.make({
             activeTeamId: $.model.activeTeamId,
-            activeProjectId: selectProjectId
+            activeProjectId: selectProjectId,
+            activeEnvId: null,
+            accountId: acctKey
           }),
           ...(selectProjectId !== null && $.model.route._tag === "Projects"
             ? [
@@ -2795,13 +2860,15 @@ export const App = Html.component({
       })
     },
     RefreshedAuth: ($) => $.evolve({ authRefresh: $.model.authRefresh + 1 }),
-    SelectedConversation: ($, { id, archived }) =>
-      $.evolve({
+    SelectedConversation: ($, { id, archived }) => {
+      const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
+      const acctKey = auth?.accountId ?? auth?.email ?? null
+      return $.evolve({
         sessionId: id,
         mruThreadIds: recordMruThread($.model.mruThreadIds, id),
         ...(id === $.model.splitThreadId ? { splitThreadId: null } : {}),
         activeConversationArchived: Boolean(archived),
-        activeEnvId: null,
+        activeEnvId: readSessionEnvHint(id, acctKey),
         activeExternalSession: null,
         paletteOpen: false,
         mruSwitcherOpen: false,
@@ -2826,7 +2893,8 @@ export const App = Html.component({
           () => Component.noop
         ),
         ...($.model.isMobile || archived ? [] : [FocusComposerCommand.make()])
-      ),
+      )
+    },
     SettledNewConversation: ($, { result }) => {
       if (result._tag === "Created") {
         return $.evolve({
@@ -2857,7 +2925,9 @@ export const App = Html.component({
     },
     SubmittedComposerTask: ($, { task, attachments, fileAttachments, contextChips, messageCount }) => {
       triggerMobileHaptic("light")
-      return $.evolve({
+      const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
+      const acctKey = auth?.accountId ?? auth?.email ?? null
+      const evolved = $.evolve({
         ...(messageCount === 0 ? { sidebarRefresh: $.model.sidebarRefresh + 1 } : {}),
         pendingPrompt: {
           sessionId: $.model.sessionId,
@@ -2877,6 +2947,17 @@ export const App = Html.component({
         dismissedWorkerError: null,
         dismissedStreamError: null
       })
+      return $.model.activeEnvId
+        ? evolved.run(
+            PersistWorkspaceContextCommand.make({
+              activeTeamId: $.model.activeTeamId,
+              activeProjectId: $.model.activeProjectId,
+              activeEnvId: $.model.activeEnvId,
+              sessionId: $.model.sessionId,
+              accountId: acctKey
+            })
+          )
+        : evolved
     },
     SubmittedComposerSteer: ($, { steer, messageCount }) => {
       triggerMobileHaptic("light")
@@ -4850,6 +4931,21 @@ export const App = Html.component({
     const effectiveProject =
       activeProject ?? (sessionHasMessages && sessionProject !== null ? sessionProject : null)
 
+    const authAcctKey = authStatus?.accountId ?? authStatus?.email ?? null
+    const sessionEnvHint = readSessionEnvHint(model.sessionId, authAcctKey)
+    const persistedWorkspaceEnvId =
+      effectiveProject === null && effectiveTeamId === null
+        ? (readWorkspaceContextHint(authAcctKey).activeEnvId ?? null)
+        : null
+    const preferredEnvId =
+      model.activeEnvId ??
+      (snapshot?.environmentId && snapshot.environmentId.trim().length > 0
+        ? snapshot.environmentId.trim()
+        : null) ??
+      sessionEnvHint ??
+      persistedWorkspaceEnvId ??
+      null
+
     const scopedEnvironments = filterEnvironmentsForContext({
       environments: allEnvironments,
       activeTeamId: effectiveTeamId,
@@ -4860,12 +4956,18 @@ export const App = Html.component({
     })
     const activeEnv = resolveActiveEnvironment({
       environments: allEnvironments,
-      activeEnvId: model.activeEnvId,
+      activeEnvId: preferredEnvId,
       activeTeam,
       activeProject: effectiveProject,
       teams,
       projects
     })
+    const missingPreferredEnvWarning =
+      !isDesktop &&
+      AsyncResult.isSuccess(envResult) &&
+      preferredEnvId !== null &&
+      !isBuiltInEnvironmentId(preferredEnvId) &&
+      activeEnv.id !== preferredEnvId
     const effectiveEnvRepos =
       effectiveProject && effectiveProject.repos.length > 0
         ? [...effectiveProject.repos]
@@ -6149,6 +6251,29 @@ export const App = Html.component({
                           RequestedClose: () => AppMessage.ClosedFindInThread()
                         }
                       }),
+
+                      missingPreferredEnvWarning
+                        ? h.div
+                            .class("mx-auto mt-2 flex w-full max-w-3xl items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-primary")
+                            .attrs({
+                              role: "alert",
+                              "data-testid": "missing-environment-banner"
+                            })
+                            .children(
+                              h.span.class("inline-flex items-center gap-1.5").children(
+                                Icon(h, { name: "warning", size: 13 }),
+                                `Your previously selected environment could not be restored, so this chat is using "${activeEnv.name}". Choose an environment before sending if you intended a different repository.`
+                              ),
+                              Button(h, {
+                                color: "secondary",
+                                variant: "outline",
+                                size: "2xs",
+                                attrs: { "data-testid": "missing-environment-open-btn" },
+                                onClick: AppMessage.OpenedEnvironments(),
+                                children: "Environments"
+                              })
+                            )
+                        : null,
 
                       model.activeConversationArchived
                         ? h.div

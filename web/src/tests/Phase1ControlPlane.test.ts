@@ -650,7 +650,12 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
       assert.isDefined(def)
       assert.deepStrictEqual(
         def!.repos.map((r) => r.slug),
-        ["OpenAgentsInc/openagents", "OpenAgentsInc/openagents.com"]
+        []
+      )
+      assert.isFalse(
+        listed.environments.some((e) =>
+          e.repos.some((r) => r.slug.toLowerCase() === "openagentsinc/openagents.com")
+        )
       )
 
       const createRes = await handler(

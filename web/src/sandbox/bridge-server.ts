@@ -508,22 +508,58 @@ const gitAuthPaths = (sessionId: string) => {
   }
 }
 
+interface InMemorySessionGitAuth {
+  readonly sessionId: string
+  readonly secret: string
+  auth?: GitAuthPayload | undefined
+}
+
+// Keep per-session GitHub credentials strictly in bridge-server memory (NEVER on /tmp disk!)
+// and serve them exclusively via loopback `POST /local/git-credential` authenticated by a
+// random 24-byte per-session secret passed via process env.
+const sessionGitAuthBySession = new Map<string, InMemorySessionGitAuth>()
+const sessionGitAuthBySecret = new Map<string, InMemorySessionGitAuth>()
+
+const ensureSessionGitSecret = (sessionId: string): string => {
+  const existing = sessionGitAuthBySession.get(sessionId)
+  if (existing) return existing.secret
+  const secret = randomBytes(24).toString("hex")
+  const rec: InMemorySessionGitAuth = { sessionId, secret }
+  sessionGitAuthBySession.set(sessionId, rec)
+  sessionGitAuthBySecret.set(secret, rec)
+  return secret
+}
+
+const hasSessionGitAuth = (sessionId: string): boolean => {
+  const rec = sessionGitAuthBySession.get(sessionId)
+  return Boolean(rec?.auth && rec.auth.token.length > 0)
+}
+
+const findGitAuthBySecret = (candidate: string): GitAuthPayload | null => {
+  if (candidate.length === 0) return null
+  const got = Buffer.from(candidate)
+  for (const [secret, rec] of sessionGitAuthBySecret) {
+    const exp = Buffer.from(secret)
+    if (got.length === exp.length && timingSafeEqual(got, exp)) {
+      return rec.auth ?? null
+    }
+  }
+  return null
+}
+
 const writeSessionGitAuth = (sessionId: string, auth: GitAuthPayload) => {
-  const { authFile, ghDir } = gitAuthPaths(sessionId)
-  fs.writeFileSync(authFile, JSON.stringify({ token: auth.token, login: auth.login }), { mode: 0o600 })
-  fs.mkdirSync(ghDir, { recursive: true, mode: 0o700 })
-  const safeYamlStr = (s: string) => JSON.stringify(s.replace(/[\r\n]/g, ""))
-  const hostsYml = [
-    "github.com:",
-    `    oauth_token: ${safeYamlStr(auth.token)}`,
-    `    user: ${safeYamlStr(auth.login)}`,
-    "    git_protocol: https",
-    ""
-  ].join("\n")
-  fs.writeFileSync(path.join(ghDir, "hosts.yml"), hostsYml, { mode: 0o600 })
+  ensureSessionGitSecret(sessionId)
+  const rec = sessionGitAuthBySession.get(sessionId)!
+  rec.auth = auth
 }
 
 const clearSessionGitAuth = (sessionId: string) => {
+  const rec = sessionGitAuthBySession.get(sessionId)
+  if (rec) {
+    sessionGitAuthBySecret.delete(rec.secret)
+    sessionGitAuthBySession.delete(sessionId)
+  }
+  // Best-effort cleanup of any legacy /tmp files from prior bridge versions
   const { authFile, ghDir } = gitAuthPaths(sessionId)
   try {
     fs.rmSync(authFile, { force: true })
@@ -538,12 +574,16 @@ const clearSessionGitAuth = (sessionId: string) => {
 }
 
 const sessionGitEnv = (sessionId: string, auth?: GitAuthPayload): NodeJS.ProcessEnv => {
-  const { authFile, ghDir } = gitAuthPaths(sessionId)
+  if (auth) {
+    writeSessionGitAuth(sessionId, auth)
+  }
+  const gitSecret = ensureSessionGitSecret(sessionId)
+  const loopbackBaseUrl = `http://127.0.0.1:${PORT}`
   return buildSanitizedChildEnv(process.env, {
     GIT_TERMINAL_PROMPT: "0",
     SSH_CONNECTION: "1",
-    OA_GIT_AUTH_FILE: authFile,
-    GH_CONFIG_DIR: ghDir,
+    OA_GIT_CREDENTIAL_URL: `${loopbackBaseUrl}/local/git-credential`,
+    OA_GIT_CREDENTIAL_SECRET: gitSecret,
     GIT_CONFIG_COUNT: "1",
     GIT_CONFIG_KEY_0: "credential.helper",
     GIT_CONFIG_VALUE_0: "/usr/local/bin/git-credential-oa",
@@ -585,7 +625,7 @@ const safeDirName = (slug: string, explicit?: string): string => {
 }
 
 const parseDefaultRepos = (): ReadonlyArray<RepoSpec> => {
-  const raw = process.env["OA_DEFAULT_REPOS"] ?? "OpenAgentsInc/openagents,OpenAgentsInc/openagents.com"
+  const raw = process.env["OA_DEFAULT_REPOS"] ?? ""
   const out: Array<RepoSpec> = []
   for (const piece of raw.split(",")) {
     const trimmed = piece.trim()
@@ -2920,12 +2960,13 @@ const spawnOaWorkerChildForSession = (opts: {
   readonly provider: SandboxProviderKind
   readonly providerAccountId: string
 }): ChildProcessWithoutNullStreams => {
-  const { authFile, ghDir } = gitAuthPaths(opts.sessionId)
+  const gitSecret = ensureSessionGitSecret(opts.sessionId)
   const loopbackBaseUrl = `http://127.0.0.1:${PORT}`
   const loopbackMcpUrl = `${loopbackBaseUrl}/local/mcp`
   const loopbackGatewayUrl = `${loopbackBaseUrl}/local/gateway`
   const loopbackMemoryUrl = `${loopbackBaseUrl}/local/memory`
   const loopbackChatsUrl = `${loopbackBaseUrl}/local/chats`
+  const loopbackGitCredUrl = `${loopbackBaseUrl}/local/git-credential`
   const isByoProvider =
     opts.providerAccountId.length > 0 &&
     opts.providerAccountId !== "managed_openagents_default" &&
@@ -2934,8 +2975,12 @@ const spawnOaWorkerChildForSession = (opts: {
   const envOverrides: Record<string, string | undefined> = {
     SSH_CONNECTION: "1",
     GIT_TERMINAL_PROMPT: "0",
-    OA_GIT_AUTH_FILE: authFile,
-    OA_DESKTOP_AUTH_FILE: opts.desktopAuthFile,
+    OA_CLOUD_SANDBOX: "1",
+    OA_AGENT_CONFINE_CWD: "1",
+    OA_SANDBOX_BASE_URL: loopbackBaseUrl,
+    OA_SANDBOX_SESSION_SECRET: opts.desktopSecret,
+    OA_GIT_CREDENTIAL_URL: loopbackGitCredUrl,
+    OA_GIT_CREDENTIAL_SECRET: gitSecret,
     OA_SANDBOX_MCP_URL: loopbackMcpUrl,
     OA_SANDBOX_MCP_SECRET: opts.desktopSecret,
     OA_SANDBOX_GATEWAY_URL: loopbackGatewayUrl,
@@ -2944,7 +2989,6 @@ const spawnOaWorkerChildForSession = (opts: {
     OA_SANDBOX_MEMORY_SECRET: opts.desktopSecret,
     OA_SANDBOX_CHATS_URL: loopbackChatsUrl,
     OA_SANDBOX_CHATS_SECRET: opts.desktopSecret,
-    GH_CONFIG_DIR: ghDir,
     GIT_CONFIG_COUNT: "1",
     GIT_CONFIG_KEY_0: "credential.helper",
     GIT_CONFIG_VALUE_0: "/usr/local/bin/git-credential-oa",
@@ -3273,27 +3317,13 @@ const ensureWorker = (
   const providerProxySecret = generateProviderProxySecret()
   const providerTokenSecret = generateProviderTokenSecret()
   const desktopAuthFile = desktopAuthFilePath(sessionId)
-  const loopbackBaseUrl = `http://127.0.0.1:${PORT}`
-  const loopbackMcpUrl = `${loopbackBaseUrl}/local/mcp`
-  const loopbackGatewayUrl = `${loopbackBaseUrl}/local/gateway`
-  const loopbackMemoryUrl = `${loopbackBaseUrl}/local/memory`
-  const loopbackChatsUrl = `${loopbackBaseUrl}/local/chats`
+  // Zero /tmp credential files: helper CLIs (`oa-desktop`, `oa-chats`, `oa-mcp`,
+  // `oa-workspace`, `git-credential-oa`) authenticate strictly via per-session env
+  // secrets over loopback HTTP (`127.0.0.1`). Remove any legacy /tmp file if present.
   try {
-    // Note: `providerProxySecret` and `providerTokenSecret` are NEVER written to `desktopAuthFile`!
-    fs.writeFileSync(
-      desktopAuthFile,
-      JSON.stringify({
-        baseUrl: loopbackBaseUrl,
-        mcpUrl: loopbackMcpUrl,
-        gatewayUrl: loopbackGatewayUrl,
-        memoryUrl: loopbackMemoryUrl,
-        chatsUrl: loopbackChatsUrl,
-        secret: desktopSecret
-      }),
-      { mode: 0o600 }
-    )
+    fs.rmSync(desktopAuthFile, { force: true })
   } catch {
-    // best-effort write; oa-desktop / oa-chats / oa-mcp will report cleanly if unreadable
+    // ignore
   }
 
   const shouldSpawnOaWorker = opts?.spawnOaWorker !== false
@@ -3632,6 +3662,27 @@ const handleBridgeHttpRequest = async (
   // Zero-secret loopback provider proxy & short-lived access-token broker (#28).
   // Handles `/local/providers/{anthropic,openai,google}/*` and `POST /local/provider-token`.
   if (await providerProxy.handleRequest(req, res, url)) {
+    return
+  }
+
+  // In-memory per-session loopback GitHub credential broker for `/usr/local/bin/git-credential-oa`.
+  // Keeps GitHub OAuth tokens strictly in bridge-server memory (never written to /tmp disk).
+  if (pathname === "/local/git-credential") {
+    if (!isLoopbackAddress(req.socket.remoteAddress)) {
+      sendJson(res, 403, { error: "Loopback access only" })
+      return
+    }
+    if (req.method !== "POST") {
+      sendJson(res, 405, { error: "Method not allowed; use POST" })
+      return
+    }
+    const secHeader = req.headers["x-oa-git-secret"]
+    const gitAuth = findGitAuthBySecret(typeof secHeader === "string" ? secHeader.trim() : "")
+    if (!gitAuth || gitAuth.token.length === 0) {
+      sendJson(res, 404, { error: "No GitHub credentials bound for this session" })
+      return
+    }
+    sendJson(res, 200, { token: gitAuth.token, login: gitAuth.login })
     return
   }
 
@@ -4736,13 +4787,12 @@ const handleBridgeHttpRequest = async (
           head: headRes.ok ? headRes.stdout.trim().slice(0, 100) : ""
         })
       }
-      const { authFile } = gitAuthPaths(live.sessionId)
       return {
         ok: true,
         cwd: live.cwd,
         hydratedRepos,
         configuredRepos: configuredRepos.map((r) => ({ slug: r.slug, ref: r.ref, dir: r.dir })),
-        githubAuthenticated: fs.existsSync(authFile)
+        githubAuthenticated: hasSessionGitAuth(live.sessionId)
       }
     }
 
@@ -5240,10 +5290,27 @@ const handleBridgeHttpRequest = async (
     }
 
     const body = await readBody(req)
+    const reqAccountId =
+      typeof body["accountId"] === "string" && body["accountId"].trim().length > 0
+        ? body["accountId"].trim()
+        : ""
+    const existingWorker = workers.get(sessionId)
+    if (
+      existingWorker &&
+      existingWorker.accountId.length > 0 &&
+      reqAccountId.length > 0 &&
+      existingWorker.accountId !== reqAccountId
+    ) {
+      sendJson(res, 403, { error: "Session belongs to a different account" })
+      return
+    }
     const reqCwd = typeof body["cwd"] === "string" && body["cwd"].length > 0 ? body["cwd"] : undefined
     const spawnOaWorkerEarly =
       action === "turn" || action === "prepare" ? false : undefined
     const live = ensureWorker(sessionId, reqCwd, { spawnOaWorker: spawnOaWorkerEarly })
+    if (reqAccountId.length > 0 && live.accountId.length === 0) {
+      live.accountId = reqAccountId
+    }
 
     const gitAuth = parseGitAuth(body["gitAuth"])
     if (gitAuth) {

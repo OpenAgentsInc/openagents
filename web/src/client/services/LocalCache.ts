@@ -10,43 +10,193 @@ const STORE_NAME = "kv"
 const ACCOUNT_INDEX = "by_account"
 const LAST_ACCOUNT_STORAGE_KEY = "openagents_last_sync_account_v1"
 const WORKSPACE_CONTEXT_STORAGE_KEY = "openagents_workspace_context_v1"
+const SESSION_ENV_STORAGE_KEY = "openagents_session_env_v1"
 const MAX_SNAPSHOTS_PER_ACCOUNT = 64
+const MAX_SESSION_ENV_HINTS = 64
 
 export interface WorkspaceContextHint {
   readonly activeTeamId: string | null
   readonly activeProjectId: string | null
+  readonly activeEnvId?: string | null | undefined
+  readonly accountId?: string | null | undefined
 }
 
-export const readWorkspaceContextHint = (): WorkspaceContextHint => {
+const normalizeOptionalId = (val: unknown): string | null =>
+  typeof val === "string" && val.trim().length > 0 ? val.trim() : null
+
+const readLastAccountIdSync = (): string | null => {
+  try {
+    if (typeof globalThis.localStorage === "undefined") return null
+    return normalizeOptionalId(globalThis.localStorage.getItem(LAST_ACCOUNT_STORAGE_KEY))
+  } catch {
+    return null
+  }
+}
+
+export const readWorkspaceContextHint = (
+  expectedAccountId?: string | null | undefined
+): WorkspaceContextHint => {
+  const empty: WorkspaceContextHint = {
+    activeTeamId: null,
+    activeProjectId: null,
+    activeEnvId: null,
+    accountId: null
+  }
   try {
     if (typeof globalThis.localStorage === "undefined") {
-      return { activeTeamId: null, activeProjectId: null }
+      return empty
     }
     const raw = globalThis.localStorage.getItem(WORKSPACE_CONTEXT_STORAGE_KEY)
-    if (!raw) return { activeTeamId: null, activeProjectId: null }
-    const parsed = JSON.parse(raw) as { activeTeamId?: unknown; activeProjectId?: unknown }
-    const activeTeamId =
-      typeof parsed.activeTeamId === "string" && parsed.activeTeamId.trim().length > 0
-        ? parsed.activeTeamId.trim()
-        : null
-    const activeProjectId =
-      typeof parsed.activeProjectId === "string" && parsed.activeProjectId.trim().length > 0
-        ? parsed.activeProjectId.trim()
-        : null
-    return { activeTeamId, activeProjectId }
+    if (!raw) return empty
+    const parsed = JSON.parse(raw) as {
+      activeTeamId?: unknown
+      activeProjectId?: unknown
+      activeEnvId?: unknown
+      accountId?: unknown
+    }
+    const storedAccountId = normalizeOptionalId(parsed.accountId)
+    const wantedAccountId = normalizeOptionalId(expectedAccountId)
+    // Strict account isolation: if the caller knows the signed-in account and the
+    // stored hint belongs to a DIFFERENT account, never leak another user's IDs.
+    if (
+      wantedAccountId !== null &&
+      storedAccountId !== null &&
+      storedAccountId !== wantedAccountId
+    ) {
+      return empty
+    }
+    const activeTeamId = normalizeOptionalId(parsed.activeTeamId)
+    const activeProjectId = normalizeOptionalId(parsed.activeProjectId)
+    const activeEnvId = normalizeOptionalId(parsed.activeEnvId)
+    return {
+      activeTeamId,
+      activeProjectId,
+      activeEnvId,
+      accountId: storedAccountId
+    }
   } catch {
-    return { activeTeamId: null, activeProjectId: null }
+    return empty
   }
 }
 
 export const writeWorkspaceContextHint = (ctx: WorkspaceContextHint): void => {
   try {
     if (typeof globalThis.localStorage === "undefined") return
+    const existing = readWorkspaceContextHint(ctx.accountId)
+    const resolvedAccountId =
+      normalizeOptionalId(ctx.accountId) ?? existing.accountId ?? readLastAccountIdSync()
+    const resolvedEnvId =
+      ctx.activeEnvId === undefined ? (existing.activeEnvId ?? null) : normalizeOptionalId(ctx.activeEnvId)
     globalThis.localStorage.setItem(
       WORKSPACE_CONTEXT_STORAGE_KEY,
       JSON.stringify({
         activeTeamId: ctx.activeTeamId,
-        activeProjectId: ctx.activeProjectId
+        activeProjectId: ctx.activeProjectId,
+        activeEnvId: resolvedEnvId,
+        ...(resolvedAccountId !== null ? { accountId: resolvedAccountId } : {})
+      })
+    )
+  } catch {
+    // ignore private mode / SSR / quota errors
+  }
+}
+
+export const clearWorkspaceContextHint = (): void => {
+  try {
+    if (typeof globalThis.localStorage === "undefined") return
+    globalThis.localStorage.removeItem(WORKSPACE_CONTEXT_STORAGE_KEY)
+    globalThis.localStorage.removeItem(SESSION_ENV_STORAGE_KEY)
+    globalThis.localStorage.removeItem(LAST_ACCOUNT_STORAGE_KEY)
+  } catch {
+    // ignore private mode / SSR errors
+  }
+}
+
+interface SessionEnvHintMap {
+  readonly accountId?: string | null | undefined
+  readonly entries: Record<string, string>
+  readonly order: Array<string>
+}
+
+const readSessionEnvHintMap = (expectedAccountId?: string | null | undefined): SessionEnvHintMap => {
+  const empty: SessionEnvHintMap = { accountId: null, entries: {}, order: [] }
+  try {
+    if (typeof globalThis.localStorage === "undefined") return empty
+    const raw = globalThis.localStorage.getItem(SESSION_ENV_STORAGE_KEY)
+    if (!raw) return empty
+    const parsed = JSON.parse(raw) as {
+      accountId?: unknown
+      entries?: unknown
+      order?: unknown
+    }
+    const storedAccountId = normalizeOptionalId(parsed.accountId)
+    const wantedAccountId = normalizeOptionalId(expectedAccountId)
+    if (
+      wantedAccountId !== null &&
+      storedAccountId !== null &&
+      storedAccountId !== wantedAccountId
+    ) {
+      return empty
+    }
+    const entries: Record<string, string> = {}
+    if (parsed.entries && typeof parsed.entries === "object" && !Array.isArray(parsed.entries)) {
+      for (const [k, v] of Object.entries(parsed.entries as Record<string, unknown>)) {
+        const cleanK = k.trim()
+        const cleanV = normalizeOptionalId(v)
+        if (cleanK.length > 0 && cleanV !== null) {
+          entries[cleanK] = cleanV
+        }
+      }
+    }
+    const order = Array.isArray(parsed.order)
+      ? parsed.order.filter((k): k is string => typeof k === "string" && k in entries)
+      : Object.keys(entries)
+    return { accountId: storedAccountId, entries, order }
+  } catch {
+    return empty
+  }
+}
+
+export const readSessionEnvHint = (
+  sessionId: string,
+  expectedAccountId?: string | null | undefined
+): string | null => {
+  const cleanSessionId = sessionId.trim()
+  if (cleanSessionId.length === 0 || cleanSessionId === "demo") return null
+  const map = readSessionEnvHintMap(expectedAccountId)
+  return map.entries[cleanSessionId] ?? null
+}
+
+export const writeSessionEnvHint = (
+  sessionId: string,
+  envId: string | null,
+  accountId?: string | null | undefined
+): void => {
+  const cleanSessionId = sessionId.trim()
+  if (cleanSessionId.length === 0 || cleanSessionId === "demo") return
+  try {
+    if (typeof globalThis.localStorage === "undefined") return
+    const targetAccount = normalizeOptionalId(accountId) ?? readLastAccountIdSync()
+    const current = readSessionEnvHintMap(targetAccount)
+    const entries: Record<string, string> = { ...current.entries }
+    const order = current.order.filter((k) => k !== cleanSessionId)
+    const cleanEnvId = normalizeOptionalId(envId)
+    if (cleanEnvId !== null) {
+      entries[cleanSessionId] = cleanEnvId
+      order.push(cleanSessionId)
+      while (order.length > MAX_SESSION_ENV_HINTS) {
+        const oldest = order.shift()
+        if (oldest !== undefined) delete entries[oldest]
+      }
+    } else {
+      delete entries[cleanSessionId]
+    }
+    globalThis.localStorage.setItem(
+      SESSION_ENV_STORAGE_KEY,
+      JSON.stringify({
+        ...(targetAccount !== null ? { accountId: targetAccount } : {}),
+        entries,
+        order
       })
     )
   } catch {
