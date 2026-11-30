@@ -3,6 +3,7 @@ import { Effect, Layer } from "effect"
 import {
   BareApp,
   focusBareInput,
+  installThreadScrollTracking,
   InterruptBareTurn,
   startNativeWindowDrag,
   SubmitBarePrompt
@@ -49,6 +50,7 @@ const Main = Layer.effectDiscard(
   Effect.gen(function* () {
     installBackgroundWindowDrag()
     installEnterSubmitGuard()
+    installThreadScrollTracking()
     if (typeof window !== "undefined") {
       window.addEventListener("focus", () => focusBareInput(false))
     }

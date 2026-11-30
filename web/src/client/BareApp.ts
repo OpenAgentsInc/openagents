@@ -259,13 +259,48 @@ export const BareModel = Schema.Struct({
 })
 export type BareModel = typeof BareModel.Type
 
-const scrollThreadToBottom = (): void => {
+let threadStickyBottom = true
+let programmaticScroll = false
+
+export const installThreadScrollTracking = (): void => {
   if (typeof document === "undefined") return
-  const el = document.querySelector<HTMLElement>('[data-testid="bare-thread"]')
-  if (!el) return
-  const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-  if (distanceFromBottom < 140) {
+  document.addEventListener(
+    "scroll",
+    (event) => {
+      if (programmaticScroll) return
+      const target = event.target
+      if (target instanceof HTMLElement && target.dataset.testid === "bare-thread") {
+        const distanceFromBottom = target.scrollHeight - target.scrollTop - target.clientHeight
+        threadStickyBottom = distanceFromBottom < 48
+      }
+    },
+    { capture: true, passive: true }
+  )
+}
+
+export const scrollThreadToBottom = (force = false): void => {
+  if (typeof document === "undefined") return
+  if (force) {
+    threadStickyBottom = true
+  } else if (!threadStickyBottom) {
+    return
+  }
+  const applyScroll = () => {
+    const el = document.querySelector<HTMLElement>('[data-testid="bare-thread"]')
+    if (!el) return
+    if (!force && !threadStickyBottom) return
+    programmaticScroll = true
     el.scrollTop = el.scrollHeight
+    queueMicrotask(() => {
+      programmaticScroll = false
+    })
+  }
+  applyScroll()
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => {
+      applyScroll()
+      requestAnimationFrame(applyScroll)
+    })
   }
 }
 
@@ -388,7 +423,7 @@ const applyWorkerEvent = (model: BareModel, event: BareWorkerEvent): BareModel =
 
   const nextMessages = [...model.messages]
   nextMessages[lastIdx] = { ...last, blocks, streaming }
-  queueMicrotask(scrollThreadToBottom)
+  scrollThreadToBottom(false)
 
   return {
     ...model,
@@ -443,9 +478,10 @@ export const BareApp = Html.component({
           streaming: true
         }
       ]
+      scrollThreadToBottom(true)
       queueMicrotask(() => {
-        scrollThreadToBottom()
-        focusBareInput()
+        scrollThreadToBottom(true)
+        focusBareInput(true)
       })
       return $.evolve({
         draft: "",
@@ -456,7 +492,11 @@ export const BareApp = Html.component({
       }).run(SubmitBarePrompt.make({ text: trimmed }))
     },
     SubmitAck: ($, msg) => {
-      queueMicrotask(focusBareInput)
+      scrollThreadToBottom(true)
+      queueMicrotask(() => {
+        scrollThreadToBottom(true)
+        focusBareInput(true)
+      })
       if (msg.accepted) {
         return $.evolve({ submitting: false })
       }
