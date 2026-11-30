@@ -14,4 +14,6 @@ coax/bin/coax test apps/desktop/core.coax
 apps/desktop/build.sh --open
 # Linux (CoderOS / desktop launcher + openagents:// URI handler install):
 apps/desktop/build.sh --install --open
+# Windows, cross-built with zig from Linux / WSL / macOS (pinned WebView2 SDK is fetched once):
+apps/desktop/windows/build.sh --out /mnt/c/Users/$USER/OpenAgents --open   # from WSL
 ```

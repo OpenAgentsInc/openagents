@@ -240,6 +240,15 @@ group. Install it from that group; the handoff records the delivery and checks.
 - [x] Wired **`oa-agent-staging`** (`oa-agent-staging-00024-d7v`) with `OA_BOAT_API_BASE` and `OA_BOAT_API_KEY=oa-boat-api-key:latest`.
 - [x] Verified live GCE VM lifecycle end-to-end with `BOAT_HOSTED=1 coax/web/tool.sh boat conform --lifecycle` (**14/14 passed, `conform: 0 failed`** on a real `e2-standard-2` Debian 12 VM with zero external IP, zero project-admin SA, Cloud NAT egress, sync + detached NDJSON streaming commands, file read/write, stop, and delete; zero leaked VMs). Issues **#14128** and **#14130** closed.
 
+## Sign the bare Windows desktop build (apps/desktop/windows, 2026-11-29)
 
+`apps/desktop/windows/build.sh` builds `OpenAgents.exe`, `WebView2Loader.dll` and
+`resources/oa-worker.exe` (cross-built with zig from WSL), but the binaries are unsigned.
+On a Windows 11 PC with Smart App Control on, Code Integrity refuses to start them
+("An Application Control policy has blocked this file", CodeIntegrity events 3033/3077/3118),
+so the app has not yet run end to end on Windows.
 
-
+- [ ] Choose a code-signing route (for example Azure Trusted Signing, or an OV/EV certificate)
+      and provide the signing identity to the build host.
+- [ ] Sign `OpenAgents.exe` and `resources/oa-worker.exe` in `windows/build.sh`, then launch on a
+      Smart App Control PC and verify: window + WebUI load, folder picker, one prompt streams a reply.
