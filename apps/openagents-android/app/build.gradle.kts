@@ -16,12 +16,32 @@ android {
         applicationId = "com.openagents.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = (System.getenv("OA_ANDROID_VERSION_CODE")?.toIntOrNull() ?: 1)
+        versionName = (System.getenv("OA_VERSION")?.trim()?.removePrefix("v")?.ifEmpty { null } ?: "1.0.0")
 
         buildConfigField("String", "OA_API_ORIGIN", "\"https://openagents.com\"")
         buildConfigField("String", "OA_COMMIT", "\"$oaCommitSha\"")
         buildConfigField("String", "OA_CHANNEL", "\"dev\"")
+    }
+
+    val releaseKeystorePath = System.getenv("OPENAGENTS_ANDROID_KEYSTORE")?.trim().orEmpty()
+    val releaseKeyAlias = System.getenv("OPENAGENTS_ANDROID_KEY_ALIAS")?.trim().orEmpty()
+    val releaseStorePassword = System.getenv("OPENAGENTS_ANDROID_KEYSTORE_PASSWORD").orEmpty()
+    val releaseKeyPassword = System.getenv("OPENAGENTS_ANDROID_KEY_PASSWORD").orEmpty()
+    val hasReleaseSigning = releaseKeystorePath.isNotEmpty() &&
+        file(releaseKeystorePath).exists() &&
+        releaseKeyAlias.isNotEmpty() &&
+        releaseStorePassword.isNotEmpty()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword.ifEmpty { releaseStorePassword }
+            }
+        }
     }
 
     buildTypes {
@@ -30,6 +50,9 @@ android {
         }
         release {
             isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             buildConfigField("String", "OA_CHANNEL", "\"production\"")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

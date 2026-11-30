@@ -76,7 +76,11 @@ fi
 
 if [[ "$VARIANT" == "release" ]]; then
   "$GRADLE_BIN" --no-daemon testDebugUnitTest assembleRelease
-  APK="$APP_DIR/app/build/outputs/apk/release/app-release-unsigned.apk"
+  if [[ -f "$APP_DIR/app/build/outputs/apk/release/app-release.apk" ]]; then
+    APK="$APP_DIR/app/build/outputs/apk/release/app-release.apk"
+  else
+    APK="$APP_DIR/app/build/outputs/apk/release/app-release-unsigned.apk"
+  fi
 else
   "$GRADLE_BIN" --no-daemon testDebugUnitTest assembleDebug
   APK="$APP_DIR/app/build/outputs/apk/debug/app-debug.apk"
