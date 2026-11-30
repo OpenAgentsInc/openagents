@@ -228,3 +228,43 @@ export function readWorkspaceFile(rootDir: string, relPath: string): WorkspaceFi
 export function resolveWorkspaceAbsolutePath(rootDir: string, relPath: string): string | null {
   return resolveContainedPath(rootDir, relPath)?.abs ?? null
 }
+
+export function writeWorkspaceFile(
+  rootDir: string,
+  relPath: string,
+  content: string
+): { readonly ok: boolean; readonly relPath: string; readonly size: number; readonly lineCount: number; readonly error?: string } {
+  const target = resolveContainedPath(rootDir, relPath)
+  if (!target || target.rel.length === 0) {
+    return {
+      ok: false,
+      relPath,
+      size: 0,
+      lineCount: 0,
+      error: "File outside workspace or not found."
+    }
+  }
+  try {
+    const stat = fs.statSync(target.abs)
+    if (!stat.isFile()) {
+      return { ok: false, relPath: target.rel, size: 0, lineCount: 0, error: "Path is not a regular file." }
+    }
+    const buf = Buffer.from(content, "utf8")
+    if (buf.length > 2 * 1024 * 1024) {
+      return { ok: false, relPath: target.rel, size: 0, lineCount: 0, error: "File exceeds 2 MB save limit." }
+    }
+    const tmp = `${target.abs}.oa-tmp-${process.pid}`
+    fs.writeFileSync(tmp, buf)
+    fs.renameSync(tmp, target.abs)
+    const lineCount = content.length === 0 ? 0 : content.split("\n").length
+    return { ok: true, relPath: target.rel, size: buf.length, lineCount }
+  } catch (err) {
+    return {
+      ok: false,
+      relPath: target.rel,
+      size: 0,
+      lineCount: 0,
+      error: err instanceof Error ? err.message : String(err)
+    }
+  }
+}

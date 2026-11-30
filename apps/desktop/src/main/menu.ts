@@ -3,6 +3,9 @@ import { app, Menu, shell, type MenuItemConstructorOptions } from "electron"
 
 export interface DesktopMenuCallbacks {
   readonly newChat: () => void
+  readonly newWindow: () => void
+  readonly openSettings: () => void
+  readonly openBtw: () => void
   readonly toggleSidebar: () => void
   readonly togglePanel: () => void
   readonly openPanelTab: (tab: "files" | "review" | "terminal" | "context") => void
@@ -24,6 +27,11 @@ export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {
             label: app.name,
             submenu: [
               { role: "about" as const },
+              {
+                label: "Settings…",
+                accelerator: "CmdOrCtrl+,",
+                click: () => callbacks.openSettings()
+              },
               {
                 label: "Check for Updates…",
                 click: () => callbacks.checkForUpdates()
@@ -56,6 +64,16 @@ export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {
           label: "New Chat",
           accelerator: "CmdOrCtrl+N",
           click: () => callbacks.newChat()
+        },
+        {
+          label: "New Window",
+          accelerator: "CmdOrCtrl+Shift+N",
+          click: () => callbacks.newWindow()
+        },
+        {
+          label: "Quick Side Question (/btw)…",
+          accelerator: "CmdOrCtrl+Shift+K",
+          click: () => callbacks.openBtw()
         },
         {
           label: "Open Folder…",

@@ -73,7 +73,9 @@ if (electronApi) {
       action === "panel-review" ||
       action === "panel-terminal" ||
       action === "panel-context" ||
-      action === "command-palette"
+      action === "command-palette" ||
+      action === "open-settings" ||
+      action === "open-btw"
     ) {
       dispatchDesktopIdeShortcut(action as IdeShortcutAction)
     }

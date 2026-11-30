@@ -234,3 +234,171 @@ export async function unstageGitFile(cwd: string, relPath: string): Promise<{ re
   const res = await runGit(cwd, ["reset", "HEAD", "--", relPath])
   return res.ok ? { ok: true } : { ok: false, error: res.stderr.trim() || "git reset failed" }
 }
+
+export async function stageAllGitFiles(cwd: string): Promise<{ readonly ok: boolean; readonly error?: string }> {
+  const res = await runGit(cwd, ["add", "-A"])
+  return res.ok ? { ok: true } : { ok: false, error: res.stderr.trim() || "git add -A failed" }
+}
+
+export async function unstageAllGitFiles(cwd: string): Promise<{ readonly ok: boolean; readonly error?: string }> {
+  const res = await runGit(cwd, ["reset", "HEAD"])
+  return res.ok ? { ok: true } : { ok: false, error: res.stderr.trim() || "git reset HEAD failed" }
+}
+
+export async function discardGitFile(
+  cwd: string,
+  relPath: string,
+  status: string
+): Promise<{ readonly ok: boolean; readonly error?: string }> {
+  const clean = relPath.trim()
+  if (!clean) return { ok: false, error: "Empty file path." }
+  if (status === "untracked") {
+    try {
+      const canonRoot = fs.realpathSync(path.resolve(cwd))
+      const candidate = fs.realpathSync(path.resolve(canonRoot, clean))
+      if (!candidate.startsWith(canonRoot + path.sep)) {
+        return { ok: false, error: "File outside workspace." }
+      }
+      fs.rmSync(candidate, { force: true })
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+  const res = await runGit(cwd, ["checkout", "--", clean])
+  return res.ok ? { ok: true } : { ok: false, error: res.stderr.trim() || "git checkout failed" }
+}
+
+export async function commitGitChanges(
+  cwd: string,
+  message: string
+): Promise<{ readonly ok: boolean; readonly output?: string; readonly error?: string }> {
+  const cleanMsg = message.trim()
+  if (!cleanMsg) return { ok: false, error: "Commit message is required." }
+  const res = await runGit(cwd, ["commit", "-m", cleanMsg])
+  return res.ok
+    ? { ok: true, output: res.stdout.trim() }
+    : { ok: false, error: res.stderr.trim() || res.stdout.trim() || "git commit failed" }
+}
+
+export async function initGitRepository(cwd: string): Promise<{ readonly ok: boolean; readonly error?: string }> {
+  const res = await runGit(cwd, ["init"])
+  return res.ok ? { ok: true } : { ok: false, error: res.stderr.trim() || "git init failed" }
+}
+
+export interface GitWorktreeEntry {
+  readonly path: string
+  readonly branch: string
+  readonly head: string
+  readonly isCurrent: boolean
+}
+
+export async function listGitWorktreesAndBranches(cwd: string): Promise<{
+  readonly isGitRepo: boolean
+  readonly currentBranch: string
+  readonly branches: ReadonlyArray<string>
+  readonly worktrees: ReadonlyArray<GitWorktreeEntry>
+}> {
+  const inside = await runGit(cwd, ["rev-parse", "--is-inside-work-tree"])
+  if (!inside.ok || inside.stdout.trim() !== "true") {
+    return { isGitRepo: false, currentBranch: "", branches: [], worktrees: [] }
+  }
+  const [branchRes, allBranchesRes, wtRes] = await Promise.all([
+    runGit(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]),
+    runGit(cwd, ["branch", "--format=%(refname:short)"]),
+    runGit(cwd, ["worktree", "list", "--porcelain"])
+  ])
+  const canonCwd = (() => {
+    try {
+      return fs.realpathSync(path.resolve(cwd))
+    } catch {
+      return path.resolve(cwd)
+    }
+  })()
+  const branches = allBranchesRes.ok
+    ? allBranchesRes.stdout
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 60)
+    : []
+
+  const worktrees: Array<GitWorktreeEntry> = []
+  if (wtRes.ok) {
+    let curPath = ""
+    let curHead = ""
+    let curBranch = ""
+    const flush = () => {
+      if (!curPath) return
+      let resolved = curPath
+      try {
+        resolved = fs.realpathSync(curPath)
+      } catch {
+        // keep original path
+      }
+      worktrees.push({
+        path: resolved,
+        branch: curBranch || "(detached)",
+        head: curHead.slice(0, 8),
+        isCurrent: resolved === canonCwd
+      })
+      curPath = ""
+      curHead = ""
+      curBranch = ""
+    }
+    for (const line of wtRes.stdout.split("\n")) {
+      if (!line.trim()) {
+        flush()
+        continue
+      }
+      if (line.startsWith("worktree ")) curPath = line.slice(9).trim()
+      else if (line.startsWith("HEAD ")) curHead = line.slice(5).trim()
+      else if (line.startsWith("branch ")) curBranch = line.slice(7).trim().replace(/^refs\/heads\//, "")
+    }
+    flush()
+  }
+
+  return {
+    isGitRepo: true,
+    currentBranch: branchRes.ok ? branchRes.stdout.trim() : "",
+    branches,
+    worktrees: worktrees.slice(0, 30)
+  }
+}
+
+export async function switchGitBranch(
+  cwd: string,
+  branch: string
+): Promise<{ readonly ok: boolean; readonly error?: string }> {
+  const clean = branch.trim()
+  if (!clean) return { ok: false, error: "Branch name is required." }
+  const res = await runGit(cwd, ["checkout", clean])
+  return res.ok ? { ok: true } : { ok: false, error: res.stderr.trim() || "git checkout failed" }
+}
+
+export async function createGitWorktree(
+  cwd: string,
+  branchName: string
+): Promise<{ readonly ok: boolean; readonly path?: string; readonly branch?: string; readonly error?: string }> {
+  const clean = branchName.trim().replace(/[^a-zA-Z0-9._/-]/g, "-")
+  if (!clean) return { ok: false, error: "Worktree branch name is required." }
+  const slug = clean.replace(/[/]+/g, "-").slice(0, 48)
+  const canonRoot = (() => {
+    try {
+      return fs.realpathSync(path.resolve(cwd))
+    } catch {
+      return path.resolve(cwd)
+    }
+  })()
+  const parent = path.dirname(canonRoot)
+  const base = path.basename(canonRoot)
+  const targetDir = path.join(parent, `${base}-wt-${slug}`)
+  if (fs.existsSync(targetDir)) {
+    return { ok: false, error: `Worktree directory already exists: ${targetDir}` }
+  }
+  const res = await runGit(canonRoot, ["worktree", "add", "-b", clean, targetDir])
+  if (!res.ok) {
+    return { ok: false, error: res.stderr.trim() || "git worktree add failed" }
+  }
+  return { ok: true, path: targetDir, branch: clean }
+}

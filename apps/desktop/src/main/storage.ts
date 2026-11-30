@@ -13,14 +13,18 @@ export interface DesktopPrefs {
   readonly activePanelTab: DesktopPanelTab
   readonly panelWidth: number
   readonly notificationsEnabled: boolean
+  readonly preferredEditor: string
+  readonly fontSize: number
 }
 
 export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   selectedModel: "google/gemini-4-neon",
   panelOpen: false,
   activePanelTab: "review",
-  panelWidth: 420,
-  notificationsEnabled: true
+  panelWidth: 440,
+  notificationsEnabled: true,
+  preferredEditor: "cursor",
+  fontSize: 13
 }
 
 export interface DesktopStore {
@@ -233,6 +237,12 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         : DEFAULT_DESKTOP_PREFS.activePanelTab
     const rawWidth = Number(raw["panelWidth"])
     const panelWidth = Number.isFinite(rawWidth) ? Math.max(300, Math.min(760, Math.round(rawWidth))) : DEFAULT_DESKTOP_PREFS.panelWidth
+    const rawFontSize = Number(raw["fontSize"])
+    const fontSize = Number.isFinite(rawFontSize) ? Math.max(11, Math.min(18, Math.round(rawFontSize))) : DEFAULT_DESKTOP_PREFS.fontSize
+    const preferredEditor =
+      typeof raw["preferredEditor"] === "string" && raw["preferredEditor"].trim().length > 0
+        ? raw["preferredEditor"].trim()
+        : DEFAULT_DESKTOP_PREFS.preferredEditor
     return {
       selectedModel: model,
       panelOpen: typeof raw["panelOpen"] === "boolean" ? raw["panelOpen"] : DEFAULT_DESKTOP_PREFS.panelOpen,
@@ -241,7 +251,9 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       notificationsEnabled:
         typeof raw["notificationsEnabled"] === "boolean"
           ? raw["notificationsEnabled"]
-          : DEFAULT_DESKTOP_PREFS.notificationsEnabled
+          : DEFAULT_DESKTOP_PREFS.notificationsEnabled,
+      preferredEditor,
+      fontSize
     }
   }
 
@@ -264,7 +276,15 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       notificationsEnabled:
         typeof patch.notificationsEnabled === "boolean"
           ? patch.notificationsEnabled
-          : prev.notificationsEnabled
+          : prev.notificationsEnabled,
+      preferredEditor:
+        typeof patch.preferredEditor === "string" && patch.preferredEditor.trim().length > 0
+          ? patch.preferredEditor.trim()
+          : prev.preferredEditor,
+      fontSize:
+        typeof patch.fontSize === "number" && Number.isFinite(patch.fontSize)
+          ? Math.max(11, Math.min(18, Math.round(patch.fontSize)))
+          : prev.fontSize
     }
     setJson("desktop.prefs", next)
     return next

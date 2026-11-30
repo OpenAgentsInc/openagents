@@ -15,7 +15,7 @@ import os from "node:os"
 import path from "node:path"
 import type { Plugin } from "@opencode/plugin/effect"
 import { AbsolutePath, Location, OpenCode } from "@opencode/sdk/effect"
-import { Model, Permission, Provider, Session } from "@opencode/schema"
+import { Model, Permission, PermissionSaved, Provider, Session, SessionMessage } from "@opencode/schema"
 import { Context, Deferred, Duration, Effect, Exit, Layer, Scope, Stream } from "effect"
 import {
   createConvexSyncPlugin,
@@ -999,6 +999,277 @@ export class OpenAgentsEngine {
       return true
     } catch {
       return false
+    }
+  }
+
+  getConfigFilePath(): string {
+    const file = path.join(this.configDir, "opencode.json")
+    try {
+      fs.mkdirSync(this.configDir, { recursive: true })
+      if (!fs.existsSync(file)) {
+        fs.writeFileSync(
+          file,
+          `${JSON.stringify(
+            {
+              model: `${OPENAGENTS_PROVIDER_ID}/${this.selectedModel}`,
+              mcp: {}
+            },
+            null,
+            2
+          )}\n`,
+          "utf8"
+        )
+      }
+    } catch {
+      // ignore create failure
+    }
+    return file
+  }
+
+  async compactSession(): Promise<{ readonly ok: boolean; readonly error?: string }> {
+    const oc = await this.start().catch(() => null)
+    if (!oc || !this.activeSessionId) {
+      return { ok: false, error: "No active session to compact." }
+    }
+    try {
+      await Effect.runPromise(oc.sessions.compact({ sessionID: this.activeSessionId }))
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  async forkSession(): Promise<{ readonly ok: boolean; readonly sessionId?: string; readonly error?: string }> {
+    const oc = await this.start().catch(() => null)
+    if (!oc || !this.activeSessionId) {
+      return { ok: false, error: "No active session to fork." }
+    }
+    try {
+      const forked = await Effect.runPromise(oc.sessions.fork({ sessionID: this.activeSessionId }))
+      this.activeSessionId = forked.id
+      if (this.activeConversationId) {
+        this.convToSession.set(this.activeConversationId, forked.id)
+        this.sessionToConv.set(forked.id, this.activeConversationId)
+      }
+      return { ok: true, sessionId: forked.id }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  async revertLastTurn(includeFiles = true): Promise<{ readonly ok: boolean; readonly error?: string }> {
+    const oc = await this.start().catch(() => null)
+    if (!oc || !this.activeSessionId) {
+      return { ok: false, error: "No active session to revert." }
+    }
+    if (this.turnActive) {
+      return { ok: false, error: "Cannot revert while a turn is running." }
+    }
+    try {
+      const ctx = await Effect.runPromise(oc.sessions.context({ sessionID: this.activeSessionId }))
+      const items = Array.isArray(ctx) ? ctx : []
+      let lastUserId = ""
+      for (let i = items.length - 1; i >= 0; i--) {
+        const entry = items[i] as Record<string, unknown> | undefined
+        if (entry?.["type"] === "user" && typeof entry["id"] === "string") {
+          lastUserId = entry["id"]
+          break
+        }
+      }
+      if (!lastUserId) {
+        return { ok: false, error: "No user turn found to revert." }
+      }
+      await Effect.runPromise(
+        oc.sessions.revert.stage({
+          sessionID: this.activeSessionId,
+          messageID: SessionMessage.ID.make(lastUserId),
+          files: includeFiles
+        })
+      )
+      await Effect.runPromise(oc.sessions.revert.commit({ sessionID: this.activeSessionId }))
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  async exportSessionMarkdown(): Promise<{ readonly ok: boolean; readonly markdown: string; readonly error?: string }> {
+    const oc = await this.start().catch(() => null)
+    if (!oc || !this.activeSessionId) {
+      return { ok: false, markdown: "", error: "No active session to export." }
+    }
+    try {
+      const ctx = await Effect.runPromise(oc.sessions.context({ sessionID: this.activeSessionId }))
+      const items = Array.isArray(ctx) ? ctx : []
+      const lines: Array<string> = [
+        `# OpenAgents Session Transcript`,
+        ``,
+        `- **Session ID:** \`${this.activeSessionId}\``,
+        `- **Model:** \`${this.selectedModel}\``,
+        `- **Workspace:** \`${this.cwd}\``,
+        `- **Exported:** ${new Date().toISOString()}`,
+        ``
+      ]
+      for (const raw of items) {
+        if (typeof raw !== "object" || raw === null) continue
+        const msg = raw as Record<string, unknown>
+        const role = msg["type"] === "user" ? "User" : msg["type"] === "assistant" ? "Assistant" : ""
+        if (!role) continue
+        const parts = Array.isArray(msg["parts"]) ? msg["parts"] : []
+        const texts: Array<string> = []
+        for (const p of parts) {
+          if (typeof p !== "object" || p === null) continue
+          const rec = p as Record<string, unknown>
+          if (typeof rec["text"] === "string" && rec["text"].trim()) {
+            texts.push(rec["text"].trim())
+          }
+        }
+        if (texts.length === 0 && typeof msg["text"] === "string" && msg["text"].trim()) {
+          texts.push(msg["text"].trim())
+        }
+        if (texts.length > 0) {
+          lines.push(`## ${role}`, ``, texts.join("\n\n"), ``)
+        }
+      }
+      return { ok: true, markdown: lines.join("\n") }
+    } catch (err) {
+      return { ok: false, markdown: "", error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  async listSavedPermissions(): Promise<
+    ReadonlyArray<{ readonly id: string; readonly action: string; readonly resource: string }>
+  > {
+    const oc = await this.start().catch(() => null)
+    if (!oc) return []
+    try {
+      const list = await Effect.runPromise(oc.permission.saved.list())
+      return (Array.isArray(list) ? list : []).map((item) => {
+        const rec = item as unknown as Record<string, unknown>
+        return {
+          id: String(rec["id"] ?? ""),
+          action: String(rec["action"] ?? ""),
+          resource: String(rec["resource"] ?? "")
+        }
+      })
+    } catch {
+      return []
+    }
+  }
+
+  async removeSavedPermission(id: string): Promise<boolean> {
+    const oc = await this.start().catch(() => null)
+    if (!oc || !id.trim()) return false
+    try {
+      await Effect.runPromise(
+        oc.permission.saved.remove({ id: PermissionSaved.ID.make(id.trim()) })
+      )
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  async listMcpServers(): Promise<
+    ReadonlyArray<{ readonly name: string; readonly status: string; readonly error: string }>
+  > {
+    const oc = await this.start().catch(() => null)
+    if (!oc) return []
+    try {
+      const res = await Effect.runPromise(
+        oc.mcp.list({ location: { directory: this.cwd } })
+      )
+      const data = Array.isArray(res?.data) ? res.data : []
+      return data.map((entry) => {
+        const rec = entry as unknown as Record<string, unknown>
+        const st = rec["status"]
+        const statusStr =
+          typeof st === "string"
+            ? st
+            : typeof st === "object" && st !== null && "type" in st
+              ? String((st as Record<string, unknown>)["type"] ?? "unknown")
+              : "unknown"
+        const errStr =
+          typeof st === "object" && st !== null && "error" in st
+            ? String((st as Record<string, unknown>)["error"] ?? "")
+            : ""
+        return {
+          name: String(rec["name"] ?? ""),
+          status: statusStr,
+          error: errStr
+        }
+      })
+    } catch {
+      return []
+    }
+  }
+
+  async toggleMcpServer(name: string, connect: boolean): Promise<{ readonly ok: boolean; readonly error?: string }> {
+    const oc = await this.start().catch(() => null)
+    if (!oc || !name.trim()) return { ok: false, error: "MCP server name required." }
+    try {
+      const input = { server: name.trim(), location: { directory: this.cwd } }
+      await Effect.runPromise(connect ? oc.mcp.connect(input) : oc.mcp.disconnect(input))
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  /**
+   * Ephemeral `/btw` side-question in an isolated session (never pollutes the active coding thread).
+   */
+  async askSideQuestion(
+    question: string
+  ): Promise<{ readonly ok: boolean; readonly answer: string; readonly error?: string }> {
+    const clean = question.trim()
+    if (!clean) return { ok: false, answer: "", error: "Question is empty." }
+    if (this.requireAuth && !this.authHeader) {
+      return { ok: false, answer: "", error: "Sign in to OpenAgents to ask side questions." }
+    }
+    const oc = await this.start().catch((err) => {
+      throw err
+    })
+    try {
+      const created = await Effect.runPromise(
+        oc.sessions.create({
+          location: Location.Ref.make({ directory: AbsolutePath.make(this.cwd) }),
+          title: `BTW: ${clean.slice(0, 40)}`,
+          model: parseModelRef(this.selectedModel)
+        })
+      )
+      await Effect.runPromise(
+        oc.sessions.prompt({
+          sessionID: created.id,
+          text: `Answer concisely as a quick side-note without modifying files unless explicitly asked:\n\n${clean}`,
+          delivery: "steer"
+        })
+      )
+      await Effect.runPromise(oc.sessions.wait({ sessionID: created.id }))
+      const ctx = await Effect.runPromise(oc.sessions.context({ sessionID: created.id }))
+      const items = Array.isArray(ctx) ? ctx : []
+      let answer = ""
+      for (let i = items.length - 1; i >= 0; i--) {
+        const entry = items[i] as Record<string, unknown> | undefined
+        if (entry?.["type"] === "assistant") {
+          const parts = Array.isArray(entry["parts"]) ? entry["parts"] : []
+          const chunks: Array<string> = []
+          for (const p of parts) {
+            if (typeof p === "object" && p !== null && typeof (p as Record<string, unknown>)["text"] === "string") {
+              chunks.push(String((p as Record<string, unknown>)["text"]))
+            }
+          }
+          answer = chunks.join("").trim()
+          if (answer) break
+        }
+      }
+      return { ok: true, answer: answer || "(No response returned.)" }
+    } catch (err) {
+      return {
+        ok: false,
+        answer: "",
+        error: err instanceof Error ? err.message : String(err)
+      }
     }
   }
 

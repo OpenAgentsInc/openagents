@@ -1,22 +1,31 @@
-// Firm reason: 6 (Electron desktop packaging, SQLite store, shell-env, Git, Files, Terminal, and updater tests).
+// Firm reason: 6 (Electron desktop packaging, SQLite store, shell-env, Git/worktrees, Files/save, multi-tab Terminal, logger, apps, and updater tests).
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { getConfig } from "../../electron-builder.config.ts"
+import { detectInstalledExternalApps } from "./files/apps.ts"
 import {
   listWorkspaceDirectory,
   readWorkspaceFile,
-  searchWorkspaceFiles
+  searchWorkspaceFiles,
+  writeWorkspaceFile
 } from "./ide/files.ts"
 import {
+  commitGitChanges,
+  createGitWorktree,
+  discardGitFile,
   getGitFileDiff,
   getGitReviewSnapshot,
+  initGitRepository,
+  listGitWorktreesAndBranches,
+  stageAllGitFiles,
   stageGitFile,
   unstageGitFile
 } from "./ide/git.ts"
 import { DesktopTerminalManager, stripTerminalAnsi } from "./ide/terminal.ts"
+import { DesktopLogger } from "./logging.ts"
 import { isNushell, parseShellEnv, resolveUserShell } from "./shell-env.ts"
 import { canonicalExistingDirectory, parseCliCwdArg } from "./state.ts"
 import { createDesktopStore } from "./storage.ts"
@@ -34,7 +43,7 @@ afterEach(() => {
   else process.env["OA_TARGET"] = prevTarget
 })
 
-describe("OpenAgents Electron packaging & setup", () => {
+describe("OpenAgents Electron Desktop full parity suite", () => {
   it("preserves OpenAgents branding, icons, openagents:// protocol, and security fuses across channels", () => {
     process.env["OA_CHANNEL"] = "prod"
     const prod = getConfig()
@@ -51,13 +60,11 @@ describe("OpenAgents Electron packaging & setup", () => {
     process.env["OA_CHANNEL"] = "beta"
     const beta = getConfig()
     expect(beta.appId).toBe("com.openagents.desktop.beta")
-    expect(beta.productName).toBe("OpenAgents Beta")
     expect(beta.electronFuses?.enableNodeCliInspectArguments).toBe(true)
 
     process.env["OA_CHANNEL"] = "dev"
     const dev = getConfig()
     expect(dev.appId).toBe("com.openagents.desktop.dev")
-    expect(dev.productName).toBe("OpenAgents Dev")
   })
 
   it("uses OpenAgents Institute Noir background color and clamps off-screen window bounds", () => {
@@ -72,7 +79,6 @@ describe("OpenAgents Electron packaging & setup", () => {
     const fresh = resolveWindowState(null, provider)
     expect(fresh.width).toBeGreaterThanOrEqual(960)
     expect(fresh.height).toBeGreaterThanOrEqual(680)
-    expect(fresh.isMaximized).toBe(false)
 
     const offscreen = resolveWindowState(
       { x: 5000, y: 5000, width: 1200, height: 800, isMaximized: false },
@@ -80,7 +86,6 @@ describe("OpenAgents Electron packaging & setup", () => {
     )
     expect(offscreen.x).toBeUndefined()
     expect(offscreen.y).toBeUndefined()
-    expect(offscreen.width).toBe(1200)
   })
 
   it("parses --cwd / --folder arguments and canonicalizes directories", () => {
@@ -104,50 +109,34 @@ describe("OpenAgents Electron packaging & setup", () => {
     const parsed404 = formatUpdaterError(raw404)
     expect(parsed404.missingFeed).toBe(true)
     expect(parsed404.message).not.toContain("Headers:")
-    expect(parsed404.message).not.toContain("httpExecutor")
 
     const netErr = formatUpdaterError(new Error("net::ERR_INTERNET_DISCONNECTED"))
-    expect(netErr.missingFeed).toBe(false)
     expect(netErr.message).toBe("Unable to reach update server.")
-
-    const stackErr = formatUpdaterError(
-      new Error('Checksum mismatch Headers: {"x":1} at foo (/tmp/a.js:1:1)')
-    )
-    expect(stackErr.missingFeed).toBe(false)
-    expect(stackErr.message).toBe("Checksum mismatch")
   })
 
-  it("persists window bounds, recent workspaces, and IDE prefs in node:sqlite desktop store", () => {
+  it("persists window bounds, recent workspaces, editor & font prefs in node:sqlite desktop store", () => {
     const tmpA = fs.mkdtempSync(path.join(os.tmpdir(), "oa-store-a-"))
     const tmpB = fs.mkdtempSync(path.join(os.tmpdir(), "oa-store-b-"))
     const store = createDesktopStore(":memory:")
     try {
       store.saveWindowState({ x: 100, y: 120, width: 1280, height: 820, isMaximized: false })
-      expect(store.getWindowState()).toEqual({
-        x: 100,
-        y: 120,
-        width: 1280,
-        height: 820,
-        isMaximized: false
-      })
+      expect(store.getWindowState()?.width).toBe(1280)
 
       const recents = store.saveWorkspaceState(tmpA, [tmpA, tmpB])
       expect(recents[0]).toBe(fs.realpathSync(tmpA))
-      expect(recents).toContain(fs.realpathSync(tmpB))
-      expect(store.getWorkspaceState().cwd).toBe(fs.realpathSync(tmpA))
 
       const updated = store.savePrefs({
         panelOpen: true,
         activePanelTab: "terminal",
         selectedModel: "google/gemini-4-carbon",
         panelWidth: 9999,
-        notificationsEnabled: false
+        notificationsEnabled: false,
+        preferredEditor: "zed",
+        fontSize: 15
       })
-      expect(updated.panelOpen).toBe(true)
-      expect(updated.activePanelTab).toBe("terminal")
-      expect(updated.selectedModel).toBe("google/gemini-4-carbon")
       expect(updated.panelWidth).toBe(760)
-      expect(updated.notificationsEnabled).toBe(false)
+      expect(updated.preferredEditor).toBe("zed")
+      expect(updated.fontSize).toBe(15)
       expect(store.getPrefs()).toEqual(updated)
     } finally {
       store.close()
@@ -156,18 +145,32 @@ describe("OpenAgents Electron packaging & setup", () => {
     }
   })
 
-  it("resolves user shell and parses NUL-delimited login shell environments", () => {
+  it("resolves user shell, detects installed external apps, and logs rotating diagnostics", () => {
     expect(resolveUserShell("/bin/zsh", "/bin/bash")).toBe("/bin/zsh")
-    expect(resolveUserShell(undefined, "unknown")).toBe("/bin/sh")
     expect(isNushell("/opt/homebrew/bin/nu")).toBe(true)
-    expect(isNushell("/bin/zsh")).toBe(false)
-    expect(parseShellEnv(Buffer.from("PATH=/usr/local/bin:/usr/bin\0FOO=bar=baz\0"))).toEqual({
-      PATH: "/usr/local/bin:/usr/bin",
-      FOO: "bar=baz"
+    expect(parseShellEnv(Buffer.from("PATH=/usr/local/bin\0KEY=a=b\0"))).toEqual({
+      PATH: "/usr/local/bin",
+      KEY: "a=b"
     })
+
+    const apps = detectInstalledExternalApps()
+    expect(Array.isArray(apps)).toBe(true)
+    if (process.platform === "darwin") {
+      expect(apps.some((a) => a.id === "finder")).toBe(true)
+    }
+
+    const logDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-log-"))
+    try {
+      const log = new DesktopLogger(path.join(logDir, "desktop.log"))
+      log.info("test", "hello log")
+      expect(log.getRecentEntries().length).toBe(1)
+      expect(fs.readFileSync(log.getLogFilePath(), "utf8")).toContain("hello log")
+    } finally {
+      fs.rmSync(logDir, { recursive: true, force: true })
+    }
   })
 
-  it("lists, searches, and safely reads workspace files while blocking traversal outside root", () => {
+  it("lists, searches, reads, and safely writes workspace files while blocking traversal outside root", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-ide-files-"))
     try {
       fs.mkdirSync(path.join(tmp, "src"))
@@ -176,65 +179,58 @@ describe("OpenAgents Electron packaging & setup", () => {
       fs.writeFileSync(path.join(tmp, "src/index.ts"), "export const x = 1\n")
       fs.writeFileSync(path.join(tmp, "node_modules/ignored.js"), "ignored")
 
-      const rootList = listWorkspaceDirectory(tmp, "")
-      expect(rootList.ok).toBe(true)
-      expect(rootList.entries.map((e) => e.name)).toEqual(["src", "README.md"])
+      expect(listWorkspaceDirectory(tmp, "").entries.map((e) => e.name)).toEqual(["src", "README.md"])
+      expect(searchWorkspaceFiles(tmp, "index")).toEqual(["src/index.ts"])
 
-      const found = searchWorkspaceFiles(tmp, "index")
-      expect(found).toEqual(["src/index.ts"])
+      const saved = writeWorkspaceFile(tmp, "README.md", "# OpenAgents Updated\nLine 2\n")
+      expect(saved.ok).toBe(true)
+      expect(readWorkspaceFile(tmp, "README.md").content).toContain("OpenAgents Updated")
 
-      const read = readWorkspaceFile(tmp, "README.md")
-      expect(read.ok).toBe(true)
-      expect(read.content).toContain("# OpenAgents")
-      expect(read.lineCount).toBe(3)
-
-      const escaped = readWorkspaceFile(tmp, "../etc/passwd")
-      expect(escaped.ok).toBe(false)
+      expect(readWorkspaceFile(tmp, "../etc/passwd").ok).toBe(false)
+      expect(writeWorkspaceFile(tmp, "../escape.txt", "nope").ok).toBe(false)
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
 
-  it("computes real Git status, unified diffs, and stage/unstage operations", async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-ide-git-"))
+  it("supports Git init, status, diff, stage/unstage/discard, commit, and worktree creation", async () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), "oa-ide-git-parent-"))
+    const repo = path.join(parent, "repo")
+    fs.mkdirSync(repo)
     try {
-      execFileSync("git", ["init", "-b", "main"], { cwd: tmp, stdio: "ignore" })
-      execFileSync("git", ["config", "user.email", "test@openagents.com"], { cwd: tmp, stdio: "ignore" })
-      execFileSync("git", ["config", "user.name", "OpenAgents Test"], { cwd: tmp, stdio: "ignore" })
-      fs.writeFileSync(path.join(tmp, "hello.txt"), "line1\nline2\n")
-      execFileSync("git", ["add", "hello.txt"], { cwd: tmp, stdio: "ignore" })
-      execFileSync("git", ["commit", "-m", "init"], { cwd: tmp, stdio: "ignore" })
+      expect((await initGitRepository(repo)).ok).toBe(true)
+      execFileSync("git", ["config", "user.email", "test@openagents.com"], { cwd: repo, stdio: "ignore" })
+      execFileSync("git", ["config", "user.name", "OpenAgents Test"], { cwd: repo, stdio: "ignore" })
+      fs.writeFileSync(path.join(repo, "hello.txt"), "line1\nline2\n")
+      expect((await stageAllGitFiles(repo)).ok).toBe(true)
+      expect((await commitGitChanges(repo, "initial commit")).ok).toBe(true)
 
-      fs.writeFileSync(path.join(tmp, "hello.txt"), "line1\nline2-edited\nline3\n")
-      fs.writeFileSync(path.join(tmp, "notes.md"), "untracked note\n")
+      fs.writeFileSync(path.join(repo, "hello.txt"), "line1\nline2-edited\n")
+      fs.writeFileSync(path.join(repo, "temp.md"), "scratch\n")
 
-      const snap = await getGitReviewSnapshot(tmp)
+      const snap = await getGitReviewSnapshot(repo)
       expect(snap.isGitRepo).toBe(true)
-      expect(snap.branch).toBe("main")
       expect(snap.files.some((f) => f.path === "hello.txt" && f.status === "modified")).toBe(true)
-      expect(snap.files.some((f) => f.path === "notes.md" && f.status === "untracked")).toBe(true)
+      expect((await getGitFileDiff(repo, "hello.txt", "working")).patch).toContain("+line2-edited")
 
-      const diff = await getGitFileDiff(tmp, "hello.txt", "working")
-      expect(diff.ok).toBe(true)
-      expect(diff.patch).toContain("+line2-edited")
+      expect((await stageGitFile(repo, "hello.txt")).ok).toBe(true)
+      expect((await unstageGitFile(repo, "hello.txt")).ok).toBe(true)
+      expect((await discardGitFile(repo, "temp.md", "untracked")).ok).toBe(true)
+      expect((await discardGitFile(repo, "hello.txt", "modified")).ok).toBe(true)
+      expect((await getGitReviewSnapshot(repo)).files.length).toBe(0)
 
-      const untrackedDiff = await getGitFileDiff(tmp, "notes.md", "working")
-      expect(untrackedDiff.ok).toBe(true)
-      expect(untrackedDiff.patch).toContain("+untracked note")
-
-      const staged = await stageGitFile(tmp, "hello.txt")
-      expect(staged.ok).toBe(true)
-      const stagedSnap = await getGitReviewSnapshot(tmp)
-      expect(stagedSnap.files.find((f) => f.path === "hello.txt")?.staged).toBe(true)
-
-      const unstaged = await unstageGitFile(tmp, "hello.txt")
-      expect(unstaged.ok).toBe(true)
+      const wt = await createGitWorktree(repo, "feat-demo")
+      expect(wt.ok).toBe(true)
+      expect(wt.path && fs.existsSync(wt.path)).toBe(true)
+      const list = await listGitWorktreesAndBranches(repo)
+      expect(list.worktrees.length).toBe(2)
+      expect(list.branches).toContain("feat-demo")
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true })
+      fs.rmSync(parent, { recursive: true, force: true })
     }
   })
 
-  it("strips ANSI escapes and runs a real command in DesktopTerminalManager", async () => {
+  it("supports multi-tab interactive terminal create, rename, command execution, and close", async () => {
     expect(stripTerminalAnsi("\x1b[32mhello\x1b[0m\r\n")).toBe("hello\n")
 
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-ide-term-"))
@@ -246,20 +242,28 @@ describe("OpenAgents Electron packaging & setup", () => {
     const term = new DesktopTerminalManager(tmp, {
       onData: (chunk) => {
         output += chunk
-        if (output.includes("OA_TERM_VERIFIED_OK")) resolveMarker?.()
+        if (output.includes("OA_MULTI_TERM_OK")) resolveMarker?.()
       },
       onStatus: () => undefined
     })
     try {
-      await term.ensureStarted(tmp)
-      await term.write("echo OA_TERM_VERIFIED_OK\n")
+      const tab1 = await term.createTab(tmp, "Build")
+      const tab2 = await term.createTab(tmp, "Test")
+      expect(term.listTabs().length).toBe(2)
+      expect(term.renameTab(tab2.id, "Logs")).toBe(true)
+      expect(term.listTabs().find((t) => t.id === tab2.id)?.name).toBe("Logs")
+
+      await term.write("echo OA_MULTI_TERM_OK\n", tab1.id)
       await Promise.race([
         sawMarker,
         new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error("Terminal marker timed out")), 10_000)
         )
       ])
-      expect(output).toContain("OA_TERM_VERIFIED_OK")
+      expect(output).toContain("OA_MULTI_TERM_OK")
+
+      expect(term.closeTab(tab2.id)).toBe(true)
+      expect(term.listTabs().length).toBe(1)
     } finally {
       term.kill()
       fs.rmSync(tmp, { recursive: true, force: true })

@@ -11,6 +11,7 @@ import { manageWindowState, readWindowState, resolveWindowState } from "./window
 
 let earlyWindow: BrowserWindow | null = null
 let earlyClosed = false
+let protocolRegistered = false
 
 function resolveIconPath(mainDir: string): string {
   const iconName = process.platform === "win32" ? "icon.ico" : "icon.png"
@@ -107,7 +108,62 @@ export function createEarlyWindow(): BrowserWindow {
   earlyWindow = win
   earlyClosed = false
 
-  registerRendererProtocol(path.join(mainDir, "../renderer"))
+  if (!protocolRegistered) {
+    protocolRegistered = true
+    registerRendererProtocol(path.join(mainDir, "../renderer"))
+  }
+  loadRendererWindow(win, "index.html")
+  return win
+}
+
+/**
+ * Opens an additional independent OpenAgents window (File -> New Window / Cmd+Shift+N).
+ */
+export function createAdditionalWindow(): BrowserWindow {
+  const mainDir = path.dirname(fileURLToPath(import.meta.url))
+  const store = getSharedDesktopStore()
+  const base = resolveWindowState(store.getWindowState(), {
+    all: () => screen.getAllDisplays().map((d) => d.workArea),
+    primary: () => screen.getPrimaryDisplay().workArea,
+    matching: (bounds) => screen.getDisplayMatching(bounds).workArea
+  })
+  const icon = nativeImage.createFromPath(resolveIconPath(mainDir))
+  const win = new BrowserWindow({
+    ...(base.x !== undefined ? { x: base.x + 28 } : {}),
+    ...(base.y !== undefined ? { y: base.y + 28 } : {}),
+    width: base.width,
+    height: base.height,
+    minWidth: 680,
+    minHeight: 500,
+    show: process.env["OA_SMOKE_EXIT"] !== "1",
+    autoHideMenuBar: true,
+    title: "OpenAgents",
+    backgroundColor: INSTITUTE_NOIR_BG,
+    ...(icon.isEmpty() ? {} : { icon }),
+    ...platformWindowFrame(),
+    webPreferences: {
+      preload: path.join(mainDir, "../preload/index.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: true
+    }
+  })
+  attachNativeContextMenu(win)
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (!isRendererUrl(url)) safeOpenExternal(url)
+    return { action: "deny" }
+  })
+  win.webContents.on("will-navigate", (event, url) => {
+    if (!isRendererUrl(url)) {
+      event.preventDefault()
+      safeOpenExternal(url)
+    }
+  })
+  if (!protocolRegistered) {
+    protocolRegistered = true
+    registerRendererProtocol(path.join(mainDir, "../renderer"))
+  }
   loadRendererWindow(win, "index.html")
   return win
 }

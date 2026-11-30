@@ -1,5 +1,5 @@
-// Firm reason: 6 (Electron main desktop controller wiring WorkOS Auth, OpenCode v2 Effect SDK Neon engine, SQLite store, and IDE panels).
-import { app, BrowserWindow, dialog, ipcMain } from "electron"
+// Firm reason: 6 (Electron main desktop controller wiring WorkOS Auth, OpenCode v2 Effect SDK, SQLite store, multi-window, dock progress, and full IDE panels).
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from "electron"
 import {
   OPENAGENTS_NEON_MODELS,
   OpenAgentsEngine,
@@ -11,20 +11,31 @@ import {
   type DesktopInitialState
 } from "../shared/ipc.ts"
 import { BareAuthManager, type BareAuthSession } from "./auth.ts"
+import { detectInstalledExternalApps, openPathInExternalApp } from "./files/apps.ts"
 import {
   listWorkspaceDirectory,
   readWorkspaceFile,
   resolveWorkspaceAbsolutePath,
-  searchWorkspaceFiles
+  searchWorkspaceFiles,
+  writeWorkspaceFile
 } from "./ide/files.ts"
 import {
+  commitGitChanges,
+  createGitWorktree,
+  discardGitFile,
   getGitFileDiff,
   getGitReviewSnapshot,
+  initGitRepository,
+  listGitWorktreesAndBranches,
+  stageAllGitFiles,
   stageGitFile,
+  switchGitBranch,
+  unstageAllGitFiles,
   unstageGitFile,
   type GitReviewSnapshot
 } from "./ide/git.ts"
 import { DesktopTerminalManager } from "./ide/terminal.ts"
+import { getDesktopLogger } from "./logging.ts"
 import { installApplicationMenu } from "./menu.ts"
 import {
   exportDiagnosticsBundle,
@@ -48,8 +59,18 @@ import {
   getUpdateSnapshot,
   initAutoUpdater
 } from "./updater.ts"
+import {
+  requestWindowAttention,
+  setDesktopBadgeCount,
+  setDesktopStreamingProgress
+} from "./windows/attention.ts"
 import { currentDesktopOs } from "./windows/defaults.ts"
-import { createEarlyWindow, getEarlyWindow } from "./windows/early.ts"
+import {
+  createAdditionalWindow,
+  createEarlyWindow,
+  getEarlyWindow
+} from "./windows/early.ts"
+import { DesktopWindowRegistry } from "./windows/registry.ts"
 
 const ALLOWED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"])
 
@@ -79,10 +100,11 @@ function sanitizeImageAttachments(raw: unknown): ReadonlyArray<EngineImageAttach
   return out
 }
 
+const logger = getDesktopLogger()
 const store = getSharedDesktopStore()
+const windows = new DesktopWindowRegistry()
 let prefs: DesktopPrefs = store.getPrefs()
 
-let activeWindow: BrowserWindow | null = null
 const authManager = new BareAuthManager()
 let authVerified = false
 let authCheckInFlight = false
@@ -92,33 +114,50 @@ let activeCwd = persistedCwd.cwd
 let recentCwds: ReadonlyArray<string> = persistedCwd.recentCwds
 let lastGitSnapshot: GitReviewSnapshot | null = null
 let lastReplyPreview = ""
+const pendingApprovalIds = new Set<string>()
 
-function sendToRenderer(channel: string, payload?: unknown): void {
-  const win = activeWindow && !activeWindow.isDestroyed() ? activeWindow : getEarlyWindow()
+function primaryWindow(): BrowserWindow | null {
+  return windows.getPrimary() ?? getEarlyWindow()
+}
+
+function sendToAllRenderers(channel: string, payload?: unknown): void {
+  const all = windows.all()
+  if (all.length > 0) {
+    windows.broadcast(channel, payload)
+    return
+  }
+  const fallback = getEarlyWindow()
+  if (fallback && !fallback.isDestroyed()) {
+    fallback.webContents.send(channel, payload)
+  }
+}
+
+function sendToFocusedRenderer(channel: string, payload?: unknown): void {
+  const win = primaryWindow()
   if (!win || win.isDestroyed()) return
   win.webContents.send(channel, payload)
 }
 
 function pushEventToWeb(event: Record<string, unknown>): void {
-  sendToRenderer(OA_IPC.EVENT, event)
+  sendToAllRenderers(OA_IPC.EVENT, event)
 }
 
 function pushIdeEventToWeb(event: Record<string, unknown>): void {
-  sendToRenderer(OA_IPC.IDE_EVENT, event)
+  sendToAllRenderers(OA_IPC.IDE_EVENT, event)
 }
 
 function pushRpcReplyToWeb(id: string, result: Record<string, unknown>): void {
   if (!id) return
-  sendToRenderer(OA_IPC.RPC, { id, result })
+  sendToAllRenderers(OA_IPC.RPC, { id, result })
 }
 
 function pushSubmitAckToWeb(id: string, accepted: boolean): void {
   if (!id) return
-  sendToRenderer(OA_IPC.ACK, { id, accepted })
+  sendToAllRenderers(OA_IPC.ACK, { id, accepted })
 }
 
 function focusWebInput(): void {
-  sendToRenderer(OA_IPC.FOCUS)
+  sendToFocusedRenderer(OA_IPC.FOCUS)
 }
 
 function pushAuthStateToWeb(session: BareAuthSession | null): void {
@@ -162,8 +201,8 @@ async function refreshGitStatusAndPush(): Promise<GitReviewSnapshot> {
 }
 
 const terminalManager = new DesktopTerminalManager(activeCwd, {
-  onData: (chunk) => {
-    pushIdeEventToWeb({ kind: "term_data", chunk })
+  onData: (chunk, tabId) => {
+    pushIdeEventToWeb({ kind: "term_data", tabId, chunk })
   },
   onStatus: (status) => {
     pushIdeEventToWeb({ kind: "term_status", status })
@@ -176,22 +215,32 @@ const engine = new OpenAgentsEngine({
   requireAuth: true,
   initialAuthHeader: null,
   onEvent: (event) => {
-    if (event.kind === "ready") return
+    if (event.kind === "ready") {
+      logger.info("engine", "OpenCode v2 Effect SDK engine ready")
+      return
+    }
     if (event.kind === "reply") {
       lastReplyPreview = (lastReplyPreview + event.text).slice(0, 240)
     }
     if (event.kind === "permission_asked") {
+      pendingApprovalIds.add(event.id)
+      setDesktopBadgeCount(pendingApprovalIds.size)
+      requestWindowAttention(primaryWindow())
       pushIdeEventToWeb({ kind: "permission_asked", request: event })
       showBackgroundNotification(
-        activeWindow,
+        primaryWindow(),
         prefs.notificationsEnabled,
         "OpenAgents needs approval",
         event.message || `${event.action}: ${event.resources.join(", ")}`
       )
+      logger.info("permission", `Asked ${event.action} (${event.id})`)
       return
     }
     if (event.kind === "permission_replied") {
+      pendingApprovalIds.delete(event.id)
+      setDesktopBadgeCount(pendingApprovalIds.size)
       pushIdeEventToWeb({ kind: "permission_replied", id: event.id, reply: event.reply })
+      logger.info("permission", `Replied ${event.reply} (${event.id})`)
       return
     }
     if (event.kind === "usage") {
@@ -199,14 +248,18 @@ const engine = new OpenAgentsEngine({
       return
     }
     if (event.kind === "ended") {
+      setDesktopStreamingProgress(windows.all(), false)
+      pendingApprovalIds.clear()
+      setDesktopBadgeCount(0)
       if (event.ending === "finished") {
         showBackgroundNotification(
-          activeWindow,
+          primaryWindow(),
           prefs.notificationsEnabled,
           "OpenAgents finished",
           lastReplyPreview.trim() || "Turn completed."
         )
       }
+      logger.info("engine", `Turn ended (${event.ending})`)
       lastReplyPreview = ""
       void refreshGitStatusAndPush().catch(() => undefined)
       pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
@@ -226,7 +279,10 @@ async function verifyAuthStateAsync(): Promise<void> {
       authVerified = true
       engine.setAccessToken(verified.accessToken)
       pushAuthStateToWeb(verified)
-      void engine.start().catch(() => undefined)
+      logger.info("auth", `Session verified (${verified.email || verified.accountId})`)
+      void engine.start().catch((err: unknown) => {
+        logger.warn("engine", `Warm start failed: ${err instanceof Error ? err.message : String(err)}`)
+      })
     } else {
       authVerified = false
       engine.setAccessToken(null)
@@ -251,6 +307,7 @@ function applyWorkingDirectory(rawPath: string): void {
   activeCwd = canonical
   const updated = [canonical, ...recentCwds.filter((p) => p !== canonical)].slice(0, 8)
   recentCwds = savePersistedCwdState(canonical, updated)
+  logger.info("workspace", `Switched cwd to ${canonical}`)
   pushCwdStateToWeb()
   void refreshGitStatusAndPush().catch(() => undefined)
   if (terminalManager.isRunning()) {
@@ -260,7 +317,7 @@ function applyWorkingDirectory(rawPath: string): void {
 }
 
 async function pickWorkingDirectory(): Promise<void> {
-  const win = activeWindow && !activeWindow.isDestroyed() ? activeWindow : getEarlyWindow()
+  const win = primaryWindow()
   const result = win
     ? await dialog.showOpenDialog(win, {
         title: "Choose a working directory for OpenAgents",
@@ -283,15 +340,17 @@ async function performLogout(): Promise<void> {
   authVerified = false
   engine.setAccessToken(null)
   await engine.interrupt()
+  setDesktopStreamingProgress(windows.all(), false)
   pushAuthStateToWeb(null)
   await authManager.logout()
   pushAuthStateToWeb(null)
+  logger.info("auth", "Signed out")
   focusWebInput()
 }
 
 async function handleExportDiagnostics(): Promise<Record<string, unknown>> {
   const git = lastGitSnapshot ?? (await getGitReviewSnapshot(activeCwd).catch(() => null))
-  return exportDiagnosticsBundle(activeWindow, () => ({
+  return exportDiagnosticsBundle(primaryWindow(), () => ({
     workspace: {
       cwd: activeCwd,
       recentCount: recentCwds.length,
@@ -301,7 +360,14 @@ async function handleExportDiagnostics(): Promise<Record<string, unknown>> {
     prefs,
     engine: engine.getDiagnostics(),
     updater: getUpdateSnapshot(),
-    terminal: terminalManager.getStatus()
+    terminalTabs: terminalManager.listTabs().map((t) => ({
+      id: t.id,
+      name: t.name,
+      running: t.running,
+      cwd: t.cwd,
+      shell: t.shell
+    })),
+    logs: logger.getRecentEntries()
   }))
 }
 
@@ -311,19 +377,34 @@ async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<str
 
   switch (method) {
     case "ideGetState": {
-      const git = await refreshGitStatusAndPush()
+      const [git, worktreeInfo] = await Promise.all([
+        refreshGitStatusAndPush(),
+        listGitWorktreesAndBranches(activeCwd)
+      ])
       return {
         cwd: activeCwd,
         recentCwds,
         prefs,
         models: OPENAGENTS_NEON_MODELS,
         git,
+        worktrees: worktreeInfo.worktrees,
+        branches: worktreeInfo.branches,
+        externalApps: detectInstalledExternalApps(),
         diagnostics: engine.getDiagnostics(),
+        terminalTabs: terminalManager.listTabs(),
+        activeTerminalId: terminalManager.getActiveTabId(),
         terminalStatus: terminalManager.getStatus(),
         terminalScrollback: terminalManager.getScrollback(),
         updater: getUpdateSnapshot(),
         version: app.getVersion(),
-        os: currentDesktopOs()
+        channel: String(import.meta.env.OA_CHANNEL ?? "prod"),
+        os: currentDesktopOs(),
+        versions: {
+          electron: process.versions.electron,
+          node: process.versions.node,
+          chrome: process.versions.chrome
+        },
+        windowCount: windows.all().length
       }
     }
 
@@ -346,6 +427,12 @@ async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<str
           : {}),
         ...(typeof params["notificationsEnabled"] === "boolean"
           ? { notificationsEnabled: params["notificationsEnabled"] }
+          : {}),
+        ...(typeof params["preferredEditor"] === "string"
+          ? { preferredEditor: params["preferredEditor"] }
+          : {}),
+        ...(typeof params["fontSize"] === "number"
+          ? { fontSize: params["fontSize"] }
           : {})
       }
       prefs = store.savePrefs(patch)
@@ -370,10 +457,32 @@ async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<str
       return readWorkspaceFile(activeCwd, relPath) as unknown as Record<string, unknown>
     }
 
+    case "ideWriteFile": {
+      const relPath = typeof params["relPath"] === "string" ? params["relPath"] : ""
+      const content = typeof params["content"] === "string" ? params["content"] : ""
+      const res = writeWorkspaceFile(activeCwd, relPath, content)
+      if (res.ok) {
+        void refreshGitStatusAndPush().catch(() => undefined)
+      }
+      return res as unknown as Record<string, unknown>
+    }
+
     case "ideRevealPath": {
       const relPath = typeof params["relPath"] === "string" ? params["relPath"] : ""
       const abs = relPath ? resolveWorkspaceAbsolutePath(activeCwd, relPath) : activeCwd
       return { ok: abs ? revealInFileManager(abs) : false }
+    }
+
+    case "ideDetectApps": {
+      return { ok: true, apps: detectInstalledExternalApps() }
+    }
+
+    case "ideOpenInApp": {
+      const appId = typeof params["appId"] === "string" ? params["appId"] : prefs.preferredEditor
+      const relPath = typeof params["relPath"] === "string" ? params["relPath"] : ""
+      const abs = relPath ? resolveWorkspaceAbsolutePath(activeCwd, relPath) : activeCwd
+      if (!abs) return { ok: false, error: "Path not found in workspace." }
+      return openPathInExternalApp(appId, abs)
     }
 
     case "ideGitStatus": {
@@ -401,36 +510,126 @@ async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<str
       return { ...res, git }
     }
 
-    case "ideTermStart": {
-      await terminalManager.ensureStarted(activeCwd)
+    case "ideGitStageAll": {
+      const res = await stageAllGitFiles(activeCwd)
+      const git = await refreshGitStatusAndPush()
+      return { ...res, git }
+    }
+
+    case "ideGitUnstageAll": {
+      const res = await unstageAllGitFiles(activeCwd)
+      const git = await refreshGitStatusAndPush()
+      return { ...res, git }
+    }
+
+    case "ideGitDiscard": {
+      const filePath = typeof params["path"] === "string" ? params["path"] : ""
+      const status = typeof params["status"] === "string" ? params["status"] : "modified"
+      const res = await discardGitFile(activeCwd, filePath, status)
+      const git = await refreshGitStatusAndPush()
+      return { ...res, git }
+    }
+
+    case "ideGitCommit": {
+      const message = typeof params["message"] === "string" ? params["message"] : ""
+      const res = await commitGitChanges(activeCwd, message)
+      const git = await refreshGitStatusAndPush()
+      return { ...res, git }
+    }
+
+    case "ideGitInit": {
+      const res = await initGitRepository(activeCwd)
+      const git = await refreshGitStatusAndPush()
+      return { ...res, git }
+    }
+
+    case "ideGitWorktrees": {
+      const info = await listGitWorktreesAndBranches(activeCwd)
+      return { ok: true, ...info }
+    }
+
+    case "ideGitSwitchBranch": {
+      const branch = typeof params["branch"] === "string" ? params["branch"] : ""
+      const res = await switchGitBranch(activeCwd, branch)
+      const git = await refreshGitStatusAndPush()
+      const info = await listGitWorktreesAndBranches(activeCwd)
+      return { ...res, git, ...info }
+    }
+
+    case "ideGitCreateWorktree": {
+      const branch = typeof params["branch"] === "string" ? params["branch"] : ""
+      const res = await createGitWorktree(activeCwd, branch)
+      if (res.ok && res.path) {
+        applyWorkingDirectory(res.path)
+      }
+      const info = await listGitWorktreesAndBranches(activeCwd)
+      return { ...res, ...info }
+    }
+
+    case "ideTermList": {
       return {
         ok: true,
-        status: terminalManager.getStatus(),
-        scrollback: terminalManager.getScrollback()
+        tabs: terminalManager.listTabs(),
+        activeTabId: terminalManager.getActiveTabId()
+      }
+    }
+
+    case "ideTermCreate": {
+      const name = typeof params["name"] === "string" ? params["name"] : undefined
+      const tab = await terminalManager.createTab(activeCwd, name)
+      return { ok: true, tab, tabs: terminalManager.listTabs() }
+    }
+
+    case "ideTermClose": {
+      const tabId = typeof params["tabId"] === "string" ? params["tabId"] : ""
+      const ok = terminalManager.closeTab(tabId)
+      return { ok, tabs: terminalManager.listTabs(), activeTabId: terminalManager.getActiveTabId() }
+    }
+
+    case "ideTermRename": {
+      const tabId = typeof params["tabId"] === "string" ? params["tabId"] : ""
+      const name = typeof params["name"] === "string" ? params["name"] : ""
+      const ok = terminalManager.renameTab(tabId, name)
+      return { ok, tabs: terminalManager.listTabs() }
+    }
+
+    case "ideTermStart": {
+      const tabId = typeof params["tabId"] === "string" ? params["tabId"] : undefined
+      const tab = await terminalManager.ensureStarted(activeCwd, tabId)
+      return {
+        ok: true,
+        tab,
+        tabs: terminalManager.listTabs(),
+        status: terminalManager.getStatus(tab.id),
+        scrollback: tab.scrollback
       }
     }
 
     case "ideTermWrite": {
       const data = typeof params["data"] === "string" ? params["data"] : ""
+      const tabId = typeof params["tabId"] === "string" ? params["tabId"] : undefined
       if (data.length > 0) {
-        await terminalManager.write(data)
+        await terminalManager.write(data, tabId)
       }
       return { ok: true }
     }
 
     case "ideTermInterrupt": {
-      terminalManager.interrupt()
+      const tabId = typeof params["tabId"] === "string" ? params["tabId"] : undefined
+      terminalManager.interrupt(tabId)
       return { ok: true }
     }
 
     case "ideTermClear": {
-      terminalManager.clear()
+      const tabId = typeof params["tabId"] === "string" ? params["tabId"] : undefined
+      terminalManager.clear(tabId)
       return { ok: true }
     }
 
     case "ideTermRestart": {
-      await terminalManager.restart(activeCwd)
-      return { ok: true, status: terminalManager.getStatus() }
+      const tabId = typeof params["tabId"] === "string" ? params["tabId"] : undefined
+      const tab = await terminalManager.restart(activeCwd, tabId)
+      return { ok: true, tab, tabs: terminalManager.listTabs() }
     }
 
     case "ideReplyPermission": {
@@ -441,13 +640,91 @@ async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<str
           ? params["decision"]
           : "once"
       const ok = await engine.replyPermission(id, decision, sessionId)
+      if (ok) {
+        pendingApprovalIds.delete(id)
+        setDesktopBadgeCount(pendingApprovalIds.size)
+      }
       return { ok }
+    }
+
+    case "ideSavedPermissions": {
+      const permissions = await engine.listSavedPermissions()
+      return { ok: true, permissions }
+    }
+
+    case "ideRemovePermission": {
+      const id = typeof params["id"] === "string" ? params["id"] : ""
+      const ok = await engine.removeSavedPermission(id)
+      const permissions = await engine.listSavedPermissions()
+      return { ok, permissions }
+    }
+
+    case "ideMcpStatus": {
+      const servers = await engine.listMcpServers()
+      return { ok: true, servers, configPath: engine.getConfigFilePath() }
+    }
+
+    case "ideMcpToggle": {
+      const name = typeof params["name"] === "string" ? params["name"] : ""
+      const connect = params["connect"] === true
+      const res = await engine.toggleMcpServer(name, connect)
+      const servers = await engine.listMcpServers()
+      return { ...res, servers }
+    }
+
+    case "ideOpenConfig": {
+      const configPath = engine.getConfigFilePath()
+      await shell.openPath(configPath)
+      return { ok: true, path: configPath }
+    }
+
+    case "ideCompactSession": {
+      return engine.compactSession()
+    }
+
+    case "ideForkSession": {
+      return engine.forkSession()
+    }
+
+    case "ideRevertSession": {
+      const includeFiles = params["files"] !== false
+      const res = await engine.revertLastTurn(includeFiles)
+      if (res.ok) {
+        void refreshGitStatusAndPush().catch(() => undefined)
+      }
+      return res
+    }
+
+    case "ideExportTranscript": {
+      const res = await engine.exportSessionMarkdown()
+      if (res.ok && res.markdown) {
+        clipboard.writeText(res.markdown)
+      }
+      return res as unknown as Record<string, unknown>
+    }
+
+    case "ideAskBtw": {
+      const question = typeof params["question"] === "string" ? params["question"] : ""
+      return engine.askSideQuestion(question)
+    }
+
+    case "ideNewWindow": {
+      const extra = createAdditionalWindow()
+      attachWindowListeners(extra)
+      logger.info("window", `Opened additional window (total: ${windows.all().length})`)
+      return { ok: true, windowCount: windows.all().length }
     }
 
     case "idePickFolder": {
       if (authVerified) {
         await pickWorkingDirectory()
       }
+      return { ok: true, cwd: activeCwd }
+    }
+
+    case "ideSwitchFolder": {
+      const target = typeof params["path"] === "string" ? params["path"] : ""
+      if (target) applyWorkingDirectory(target)
       return { ok: true, cwd: activeCwd }
     }
 
@@ -458,6 +735,10 @@ async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<str
 
     case "ideExportDiagnostics": {
       return handleExportDiagnostics()
+    }
+
+    case "ideLogs": {
+      return { ok: true, logPath: logger.getLogFilePath(), entries: logger.getRecentEntries() }
     }
 
     default:
@@ -514,7 +795,7 @@ function handleDesktopMessage(raw: unknown): void {
           pushAuthStateToWeb(session)
           void engine.start().catch(() => undefined)
         }
-        activeWindow?.focus()
+        primaryWindow()?.focus()
         pushRpcReplyToWeb(id, ack)
       })
       return
@@ -573,6 +854,7 @@ function handleDesktopMessage(raw: unknown): void {
 
     case "interrupt":
       if (authVerified) {
+        setDesktopStreamingProgress(windows.all(), false)
         void engine.interrupt()
       }
       return
@@ -597,6 +879,7 @@ function handleDesktopMessage(raw: unknown): void {
         return
       }
       lastReplyPreview = ""
+      setDesktopStreamingProgress(windows.all(), true)
       pushSubmitAckToWeb(id, true)
       void engine.sendPrompt(candidateText, { attachments, model: prefs.selectedModel })
       return
@@ -608,7 +891,7 @@ function handleDesktopMessage(raw: unknown): void {
 }
 
 function attachWindowListeners(win: BrowserWindow): void {
-  activeWindow = win
+  windows.register(win)
   win.on("focus", () => {
     focusWebInput()
     void refreshGitStatusAndPush().catch(() => undefined)
@@ -636,14 +919,15 @@ function attachWindowListeners(win: BrowserWindow): void {
 
 export function handleIncomingDeepLink(url: string): void {
   authManager.handleDeepLink(url)
-  if (activeWindow && !activeWindow.isDestroyed()) {
-    if (activeWindow.isMinimized()) activeWindow.restore()
-    activeWindow.focus()
+  const win = primaryWindow()
+  if (win && !win.isDestroyed()) {
+    if (win.isMinimized()) win.restore()
+    win.focus()
   }
 }
 
 export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void {
-  // Resolve login shell PATH asynchronously so Finder-launched macOS/Linux apps see user toolchains.
+  logger.info("boot", `OpenAgents Desktop ${app.getVersion()} starting`)
   void resolveLoginShellEnv().catch(() => undefined)
 
   ipcMain.removeHandler(OA_IPC.GET_INITIAL_STATE)
@@ -668,11 +952,17 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
   })
 
   installApplicationMenu({
-    newChat: () => sendToRenderer(OA_IPC.SHORTCUT, "new-chat"),
-    toggleSidebar: () => sendToRenderer(OA_IPC.SHORTCUT, "toggle-sidebar"),
-    togglePanel: () => sendToRenderer(OA_IPC.SHORTCUT, "toggle-panel"),
-    openPanelTab: (tab) => sendToRenderer(OA_IPC.SHORTCUT, `panel-${tab}`),
-    openCommandPalette: () => sendToRenderer(OA_IPC.SHORTCUT, "command-palette"),
+    newChat: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "new-chat"),
+    newWindow: () => {
+      const extra = createAdditionalWindow()
+      attachWindowListeners(extra)
+    },
+    openSettings: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "open-settings"),
+    openBtw: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "open-btw"),
+    toggleSidebar: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "toggle-sidebar"),
+    togglePanel: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "toggle-panel"),
+    openPanelTab: (tab) => sendToFocusedRenderer(OA_IPC.SHORTCUT, `panel-${tab}`),
+    openCommandPalette: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "command-palette"),
     pickFolder: () => {
       if (authVerified) void pickWorkingDirectory()
     },
@@ -702,7 +992,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
   }
 
   app.on("activate", () => {
-    const existing = getEarlyWindow()
+    const existing = primaryWindow()
     if (existing) {
       existing.show()
       existing.focus()
@@ -720,6 +1010,8 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
   })
 
   app.on("before-quit", () => {
+    setDesktopStreamingProgress(windows.all(), false)
+    setDesktopBadgeCount(0)
     terminalManager.kill()
     void engine.close()
     store.close()
@@ -742,6 +1034,9 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
       })
     }
 
+    const oc = await engine.start()
+    const clientReady = Boolean(oc)
+
     const domCheck = (await win.webContents.executeJavaScript(
       `(async () => {
         const deadline = Date.now() + 5000;
@@ -759,6 +1054,10 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
         const initialState = window.electron?.initialState ? await window.electron.initialState : null;
         const ideState = window.electron?.invokeIde ? await window.electron.invokeIde("ideGetState") : null;
         const dirListing = window.electron?.invokeIde ? await window.electron.invokeIde("ideListDir", { relDir: "" }) : null;
+        const appsRes = window.electron?.invokeIde ? await window.electron.invokeIde("ideDetectApps") : null;
+        const permsRes = window.electron?.invokeIde ? await window.electron.invokeIde("ideSavedPermissions") : null;
+        const mcpRes = window.electron?.invokeIde ? await window.electron.invokeIde("ideMcpStatus") : null;
+        const wtRes = window.electron?.invokeIde ? await window.electron.invokeIde("ideGitWorktrees") : null;
         const appChildren = document.getElementById("app")?.children.length ?? 0;
         return {
           url: window.location.href,
@@ -769,6 +1068,10 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
           initialState,
           ideOk: Boolean(ideState && Array.isArray(ideState.models) && ideState.models.length > 0),
           dirOk: Boolean(dirListing && dirListing.ok === true),
+          appsCount: Array.isArray(appsRes?.apps) ? appsRes.apps.length : 0,
+          permsOk: Boolean(permsRes && permsRes.ok === true),
+          mcpOk: Boolean(mcpRes && mcpRes.ok === true),
+          wtOk: Boolean(wtRes && wtRes.ok === true),
           modelCount: Array.isArray(ideState?.models) ? ideState.models.length : 0
         };
       })()`
@@ -781,11 +1084,12 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
       readonly initialState: DesktopInitialState | null
       readonly ideOk: boolean
       readonly dirOk: boolean
+      readonly appsCount: number
+      readonly permsOk: boolean
+      readonly mcpOk: boolean
+      readonly wtOk: boolean
       readonly modelCount: number
     }
-
-    const oc = await engine.start()
-    const clientReady = Boolean(oc)
 
     const ok =
       domCheck.hostAttr === "electron" &&
@@ -794,6 +1098,9 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
       domCheck.initialState !== null &&
       domCheck.ideOk &&
       domCheck.dirOk &&
+      domCheck.permsOk &&
+      domCheck.mcpOk &&
+      domCheck.wtOk &&
       clientReady
 
     console.log(
@@ -809,6 +1116,10 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
         channel: domCheck.initialState?.channel ?? null,
         ideOk: domCheck.ideOk,
         dirOk: domCheck.dirOk,
+        appsCount: domCheck.appsCount,
+        permsOk: domCheck.permsOk,
+        mcpOk: domCheck.mcpOk,
+        wtOk: domCheck.wtOk,
         modelCount: domCheck.modelCount,
         clientReady
       })}`
