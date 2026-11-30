@@ -7,6 +7,7 @@ import { getConfig } from "../../electron-builder.config.ts"
 import { resolveWindowState } from "./windows/window-state.ts"
 import { INSTITUTE_NOIR_BG } from "./windows/defaults.ts"
 import { canonicalExistingDirectory, parseCliCwdArg } from "./state.ts"
+import { formatUpdaterError } from "./updater-error.ts"
 
 const prevChannel = process.env["OA_CHANNEL"]
 const prevTarget = process.env["OA_TARGET"]
@@ -79,5 +80,23 @@ describe("OpenAgents Electron packaging & setup", () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }
+  })
+
+  it("sanitizes electron-updater HttpError 404s and stack traces so raw headers never hit the UI", () => {
+    const raw404 = new Error(
+      'Cannot find channel "latest-mac.yml" update info: HttpError: 404 "method: GET url: https://openagents.com/update/api/prod/desktop/openagents/latest-mac.yml"\nHeaders: { "server": "Vercel" }\n    at createHttpError (/app.asar/httpExecutor.js:53:12)'
+    )
+    const parsed404 = formatUpdaterError(raw404)
+    expect(parsed404.missingFeed).toBe(true)
+    expect(parsed404.message).not.toContain("Headers:")
+    expect(parsed404.message).not.toContain("httpExecutor")
+
+    const netErr = formatUpdaterError(new Error("net::ERR_INTERNET_DISCONNECTED"))
+    expect(netErr.missingFeed).toBe(false)
+    expect(netErr.message).toBe("Unable to reach update server.")
+
+    const stackErr = formatUpdaterError(new Error("Checksum mismatch Headers: {\"x\":1} at foo (/tmp/a.js:1:1)"))
+    expect(stackErr.missingFeed).toBe(false)
+    expect(stackErr.message).toBe("Checksum mismatch")
   })
 })

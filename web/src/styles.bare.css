@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source "./";
 @import "./styles/base.css";
 @import "./styles/variables-primitive.css";
 @import "./styles/variables-semantic.css";

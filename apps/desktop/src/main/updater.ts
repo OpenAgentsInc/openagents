@@ -1,6 +1,7 @@
 // Firm reason: 6 (Electron auto-updater wiring via electron-updater — Node/Electron only).
 import { app, dialog } from "electron"
 import electronUpdater from "electron-updater"
+import { formatUpdaterError } from "./updater-error.ts"
 
 const { autoUpdater } = electronUpdater
 
@@ -23,6 +24,7 @@ export interface DesktopUpdateSnapshot {
 let initialized = false
 let onStateChange: ((snapshot: DesktopUpdateSnapshot) => void) | null = null
 let updateDownloaded = false
+let manualCheckInFlight = false
 
 const resolvedChannel = (): "dev" | "production" => {
   const raw = String(import.meta.env.OA_CHANNEL ?? "prod")
@@ -50,6 +52,27 @@ function setState(patch: Partial<DesktopUpdateSnapshot>): void {
   onStateChange?.(currentState)
 }
 
+function handleUpdaterFailure(err: unknown): void {
+  const formatted = formatUpdaterError(err)
+  const wasManual = manualCheckInFlight
+  manualCheckInFlight = false
+  console.warn("[updater] check failed:", formatted.message)
+
+  // Background startup checks and unpublished update feeds (404) must fail silently
+  // without cluttering the sidebar with an error banner.
+  if (!wasManual) {
+    setState({ status: "idle", detail: "", canAutoApply: false })
+    return
+  }
+
+  if (formatted.missingFeed) {
+    setState({ status: "up_to_date", detail: "", canAutoApply: false })
+    return
+  }
+
+  setState({ status: "error", detail: formatted.message, canAutoApply: false })
+}
+
 export function getUpdateSnapshot(): DesktopUpdateSnapshot {
   return currentState
 }
@@ -63,10 +86,13 @@ export function initAutoUpdater(listener?: (snapshot: DesktopUpdateSnapshot) => 
   autoUpdater.autoInstallOnAppQuit = true
 
   autoUpdater.on("checking-for-update", () => {
-    setState({ status: "checking", detail: "" })
+    if (manualCheckInFlight) {
+      setState({ status: "checking", detail: "" })
+    }
   })
 
   autoUpdater.on("update-available", (info) => {
+    manualCheckInFlight = false
     setState({
       status: "updating",
       latestVersion: info.version,
@@ -78,6 +104,7 @@ export function initAutoUpdater(listener?: (snapshot: DesktopUpdateSnapshot) => 
   })
 
   autoUpdater.on("update-not-available", (info) => {
+    manualCheckInFlight = false
     setState({
       status: "up_to_date",
       latestVersion: info.version || app.getVersion(),
@@ -87,11 +114,11 @@ export function initAutoUpdater(listener?: (snapshot: DesktopUpdateSnapshot) => 
   })
 
   autoUpdater.on("error", (err) => {
-    console.warn("[updater] check failed:", err.message)
-    setState({ status: "error", detail: err.message, canAutoApply: false })
+    handleUpdaterFailure(err)
   })
 
   autoUpdater.on("update-downloaded", (info) => {
+    manualCheckInFlight = false
     updateDownloaded = true
     setState({
       status: "ready",
@@ -117,6 +144,7 @@ export function initAutoUpdater(listener?: (snapshot: DesktopUpdateSnapshot) => 
   })
 
   setTimeout(() => {
+    manualCheckInFlight = false
     void autoUpdater.checkForUpdates().catch(() => undefined)
   }, 15_000)
 }
@@ -126,13 +154,10 @@ export function checkForUpdatesNow(): void {
     setState({ status: "up_to_date", detail: "Local dev build" })
     return
   }
+  manualCheckInFlight = true
   setState({ status: "checking", detail: "" })
   void autoUpdater.checkForUpdates().catch((err: unknown) => {
-    setState({
-      status: "error",
-      detail: err instanceof Error ? err.message : String(err),
-      canAutoApply: false
-    })
+    handleUpdaterFailure(err)
   })
 }
 
