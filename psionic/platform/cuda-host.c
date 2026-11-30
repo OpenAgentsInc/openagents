@@ -129,15 +129,21 @@ static PcStatus check(CUresult r, const char *what) {
 
 static int load_cuda(void) {
 #ifdef _WIN32
-    const char *paths[] = {getenv("PSIONIC_LIBCUDA"), "nvcuda.dll"};
     const char *wanted = "nvcuda.dll";
+    const char *paths[] = {"nvcuda.dll"};
 #else
-    const char *paths[] = {getenv("PSIONIC_LIBCUDA"), "libcuda.so.1", "/run/opengl-driver/lib/libcuda.so.1", "/usr/lib/x86_64-linux-gnu/libcuda.so.1"};
     const char *wanted = "libcuda.so.1";
+    const char *paths[] = {"libcuda.so.1", "/run/opengl-driver/lib/libcuda.so.1", "/usr/lib/x86_64-linux-gnu/libcuda.so.1"};
 #endif
-    for (size_t i = 0; i < sizeof paths / sizeof *paths && !g.cuda; i++)
-        if (paths[i] && *paths[i]) g.cuda = pc_lib_open(paths[i]);
-    if (!g.cuda) { note("no CUDA driver library (%s)", wanted); return 0; }
+    const char *override = getenv("PSIONIC_LIBCUDA");
+    if (override && *override) {
+        g.cuda = pc_lib_open(override);
+        if (!g.cuda) { note("no CUDA driver library (%s)", override); return 0; }
+    } else {
+        for (size_t i = 0; i < sizeof paths / sizeof *paths && !g.cuda; i++)
+            if (paths[i] && *paths[i]) g.cuda = pc_lib_open(paths[i]);
+        if (!g.cuda) { note("no CUDA driver library (%s)", wanted); return 0; }
+    }
     LOAD(g.cuda, cuInit, "cuInit");
     LOAD(g.cuda, cuDriverGetVersion, "cuDriverGetVersion");
     LOAD(g.cuda, cuDeviceGetCount, "cuDeviceGetCount");
@@ -182,33 +188,39 @@ static int load_cuda(void) {
 
 static int load_nvrtc(void) {
     if (g.nvrtc) return 1;
-    char home[4096] = "", cuda_home[4096] = "", cuda_path[4096] = "", cuda_path12[4096] = "";
+    const char *override = getenv("PSIONIC_NVRTC");
+    if (override && *override) {
+        g.nvrtc = pc_lib_open(override);
+        if (!g.nvrtc) { note("no NVRTC library (%s)", override); return 0; }
+    } else {
+        char home[4096] = "", cuda_home[4096] = "", cuda_path[4096] = "", cuda_path12[4096] = "";
 #ifdef _WIN32
-    /* CUDA 13 and 12 name the NVRTC DLL by major version; CUDA_PATH is the
-       toolkit's install directory when one is installed. Both bin\x64 and
-       bin are tried, for toolkits that keep the DLLs in either place. */
-    char cuda_path_x64[4096] = "", cuda_path12_x64[4096] = "";
-    const char *c = getenv("CUDA_PATH");
-    if (c) {
-        snprintf(cuda_path_x64, sizeof cuda_path_x64, "%s\\bin\\x64\\nvrtc64_130_0.dll", c);
-        snprintf(cuda_path, sizeof cuda_path, "%s\\bin\\nvrtc64_130_0.dll", c);
-        snprintf(cuda_path12_x64, sizeof cuda_path12_x64, "%s\\bin\\x64\\nvrtc64_120_0.dll", c);
-        snprintf(cuda_path12, sizeof cuda_path12, "%s\\bin\\nvrtc64_120_0.dll", c);
+        /* CUDA 13 and 12 name the NVRTC DLL by major version; CUDA_PATH is the
+           toolkit's install directory when one is installed. Both bin\x64 and
+           bin are tried, for toolkits that keep the DLLs in either place. */
+        char cuda_path_x64[4096] = "", cuda_path12_x64[4096] = "";
+        const char *c = getenv("CUDA_PATH");
+        if (c) {
+            snprintf(cuda_path_x64, sizeof cuda_path_x64, "%s\\bin\\x64\\nvrtc64_130_0.dll", c);
+            snprintf(cuda_path, sizeof cuda_path, "%s\\bin\\nvrtc64_130_0.dll", c);
+            snprintf(cuda_path12_x64, sizeof cuda_path12_x64, "%s\\bin\\x64\\nvrtc64_120_0.dll", c);
+            snprintf(cuda_path12, sizeof cuda_path12, "%s\\bin\\nvrtc64_120_0.dll", c);
+        }
+        const char *paths[] = {cuda_path_x64, cuda_path, cuda_path12_x64, cuda_path12, cuda_home, home, "nvrtc64_130_0.dll", "nvrtc64_120_0.dll"};
+#else
+        const char *h = getenv("HOME"), *c = getenv("CUDA_HOME");
+        if (h) snprintf(home, sizeof home, "%s/cuda-13.2/lib/libnvrtc.so.13", h);
+        if (c) snprintf(cuda_home, sizeof cuda_home, "%s/lib/libnvrtc.so.13", c);
+        const char *paths[] = {cuda_home, home, cuda_path, cuda_path12, "libnvrtc.so.13", "libnvrtc.so.12", "libnvrtc.so"};
+#endif
+        for (size_t i = 0; i < sizeof paths / sizeof *paths && !g.nvrtc; i++)
+            if (paths[i] && *paths[i]) g.nvrtc = pc_lib_open(paths[i]);
+#ifdef _WIN32
+        if (!g.nvrtc) { note("no NVRTC library: set PSIONIC_NVRTC or CUDA_PATH"); return 0; }
+#else
+        if (!g.nvrtc) { note("no NVRTC library: set PSIONIC_NVRTC or CUDA_HOME"); return 0; }
+#endif
     }
-    const char *paths[] = {getenv("PSIONIC_NVRTC"), cuda_path_x64, cuda_path, cuda_path12_x64, cuda_path12, cuda_home, home, "nvrtc64_130_0.dll", "nvrtc64_120_0.dll"};
-#else
-    const char *h = getenv("HOME"), *c = getenv("CUDA_HOME");
-    if (h) snprintf(home, sizeof home, "%s/cuda-13.2/lib/libnvrtc.so.13", h);
-    if (c) snprintf(cuda_home, sizeof cuda_home, "%s/lib/libnvrtc.so.13", c);
-    const char *paths[] = {getenv("PSIONIC_NVRTC"), cuda_home, home, cuda_path, cuda_path12, "libnvrtc.so.13", "libnvrtc.so.12", "libnvrtc.so"};
-#endif
-    for (size_t i = 0; i < sizeof paths / sizeof *paths && !g.nvrtc; i++)
-        if (paths[i] && *paths[i]) g.nvrtc = pc_lib_open(paths[i]);
-#ifdef _WIN32
-    if (!g.nvrtc) { note("no NVRTC library: set PSIONIC_NVRTC or CUDA_PATH"); return 0; }
-#else
-    if (!g.nvrtc) { note("no NVRTC library: set PSIONIC_NVRTC or CUDA_HOME"); return 0; }
-#endif
     LOAD(g.nvrtc, nvrtcCreateProgram, "nvrtcCreateProgram");
     LOAD(g.nvrtc, nvrtcCompileProgram, "nvrtcCompileProgram");
     LOAD(g.nvrtc, nvrtcGetPTXSize, "nvrtcGetPTXSize");

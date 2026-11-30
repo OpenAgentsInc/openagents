@@ -2255,7 +2255,7 @@ int ink_gguf_apply_safetensors_attn_overlay(InkGGUF *g, const char *path, uint64
             size_t ps = (size_t)sysconf(_SC_PAGESIZE);
             uintptr_t lo = ((uintptr_t)src + ps - 1) & ~(uintptr_t)(ps - 1);
             uintptr_t hi = ((uintptr_t)(src + src_bytes)) & ~(uintptr_t)(ps - 1);
-            if (hi > lo) madvise((void *)lo, hi - lo, MADV_DONTNEED);
+            if (hi > lo) posix_madvise((void *)lo, hi - lo, POSIX_MADV_DONTNEED);
 #endif
         }
     }
