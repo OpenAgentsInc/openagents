@@ -31,9 +31,7 @@ struct OpenAgentsApp: App {
                 }
                 account.onAuthChanged = { loggedIn in
                     if loggedIn {
-                        if MobileUIHostMode.useLegacyGpuUI {
-                            cloudChat.start()
-                        }
+                        cloudChat.start()
                     } else {
                         shell.isAccountPresented = false
                         shell.isEnvironmentsPresented = false
@@ -49,7 +47,7 @@ struct OpenAgentsApp: App {
                 if scenePhase != .background {
                     Task {
                         await account.refresh()
-                        if account.isLoggedIn && MobileUIHostMode.useLegacyGpuUI {
+                        if account.isLoggedIn {
                             cloudChat.start()
                         }
                     }
@@ -57,7 +55,7 @@ struct OpenAgentsApp: App {
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
                 TurnNotifications.shared.endBackgroundGracePeriod()
-                if account.isLoggedIn && MobileUIHostMode.useLegacyGpuUI { cloudChat.start() }
+                if account.isLoggedIn { cloudChat.start() }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 TurnNotifications.shared.endBackgroundGracePeriod()
@@ -70,7 +68,7 @@ struct OpenAgentsApp: App {
                 switch phase {
                 case .active:
                     TurnNotifications.shared.endBackgroundGracePeriod()
-                    if account.isLoggedIn && MobileUIHostMode.useLegacyGpuUI { cloudChat.start() }
+                    if account.isLoggedIn { cloudChat.start() }
                 case .background:
                     TurnNotifications.shared.beginBackgroundGracePeriod(activeTurnRunning: cloudChat.isSending)
                 default:

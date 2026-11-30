@@ -1,106 +1,114 @@
-import { Router } from "@effect/ui"
-import { BrowserHost, BrowserRouter } from "@effect/ui/html"
+import { BrowserHost } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
-import { AppRoute } from "../shared/routes.ts"
-import { App } from "./App.ts"
-import { makeMobileClientLayers } from "./services/SharedCloudLayers.ts"
 import {
-  getInitialMobileMeta,
-  installMobileFetchBridge,
-  installMobilePushBridge,
-  invokeMobileRpc
-} from "./services/MobileBridge.ts"
-import { getDefaultOfflineOutbox } from "./services/OfflineOutbox.ts"
+  BareApp,
+  installThreadScrollTracking,
+  InterruptBareTurn,
+  PickBareCwd,
+  ScheduleBareFadeSettle,
+  ScheduleBareStreamFlush,
+  scrollThreadToBottom,
+  SetBareCwd,
+  SubmitBarePrompt
+} from "./BareApp.ts"
 
-const ensureMobileInitialHash = () => {
-  if (typeof window === "undefined") return
-  const meta = getInitialMobileMeta()
-  if (typeof document !== "undefined" && document.documentElement) {
-    document.documentElement.setAttribute("data-mobile-os", meta?.os ?? "ios")
-    document.documentElement.setAttribute("data-theme", "dark")
-  }
-  if (
-    !window.location.hash ||
-    window.location.hash === "#" ||
-    window.location.hash === "#/" ||
-    window.location.hash === "#/chat" ||
-    window.location.hash === "#/chat/"
-  ) {
-    const initialId =
-      meta?.initialConversationId && meta.initialConversationId.trim().length > 0
-        ? meta.initialConversationId.trim()
-        : typeof globalThis.crypto?.randomUUID === "function"
-          ? globalThis.crypto.randomUUID()
-          : `mobile-${Date.now()}`
-    window.location.hash = `#/chat/${encodeURIComponent(initialId)}`
-  }
+const applyMobileDocumentAttrs = (): void => {
+  if (typeof document === "undefined" || !document.documentElement) return
+  document.documentElement.setAttribute("data-desktop-os", "ios")
+  document.documentElement.setAttribute("data-mobile-os", "ios")
+  document.documentElement.setAttribute("data-theme", "dark")
 }
 
-const installMobileExternalLinkGuard = () => {
-  if (typeof window === "undefined") return
-  window.addEventListener(
-    "click",
+const installEnterSubmitGuard = (): void => {
+  if (typeof document === "undefined") return
+  document.addEventListener(
+    "keydown",
     (event) => {
-      if (event.defaultPrevented || event.button !== 0) return
-      const path = typeof event.composedPath === "function" ? event.composedPath() : []
-      const anchor = path.find(
-        (node): node is HTMLAnchorElement =>
-          typeof node === "object" &&
-          node !== null &&
-          "localName" in node &&
-          (node as Element).localName === "a" &&
-          (node as Element).hasAttribute("href")
-      )
-      if (!anchor) return
-      const rawHref = (anchor.getAttribute("href") ?? "").trim()
-      if (!rawHref || rawHref.startsWith("#")) return
-      if (rawHref.startsWith("/api/auth/github/connect")) {
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
+      const target = event.target
+      if (target instanceof HTMLTextAreaElement && target.dataset.testid === "bare-input") {
         event.preventDefault()
-        event.stopPropagation()
-        void invokeMobileRpc("account.connectGitHub", {}).catch(() => {})
-        return
-      }
-      if (/^https?:\/\//i.test(rawHref)) {
-        event.preventDefault()
-        event.stopPropagation()
-        void invokeMobileRpc("mobile.openExternal", { url: rawHref }).catch(() => {})
       }
     },
     { capture: true }
   )
 }
 
-const MobileServices = Layer.mergeAll(
-  BrowserRouter.layerHash({ routes: AppRoute, focus: false }),
-  makeMobileClientLayers()
+const installMobileViewportSync = (): void => {
+  if (typeof window === "undefined" || typeof document === "undefined") return
+  let lastHeight = window.visualViewport?.height ?? window.innerHeight
+
+  const sync = () => {
+    const vv = window.visualViewport
+    const root = document.documentElement
+    const innerH = window.innerHeight
+    const visibleH = vv ? vv.height : innerH
+
+    // Keep the outer document anchored at y=0 so WKWebView never shifts the header behind the status bar.
+    if (window.scrollY !== 0 || window.scrollX !== 0) {
+      window.scrollTo(0, 0)
+    }
+
+    // If UIKit did not already shrink the WKWebView frame for the software keyboard, track visualViewport height.
+    if (vv && visibleH > 0 && visibleH < innerH - 1) {
+      root.style.setProperty("--oa-mobile-vh", `${Math.round(visibleH)}px`)
+    } else {
+      root.style.removeProperty("--oa-mobile-vh")
+    }
+
+    if (visibleH < lastHeight - 24) {
+      scrollThreadToBottom(false)
+    }
+    lastHeight = visibleH
+  }
+
+  sync()
+  window.addEventListener("resize", sync, { passive: true })
+  window.visualViewport?.addEventListener("resize", sync, { passive: true })
+  window.visualViewport?.addEventListener("scroll", sync, { passive: true })
+}
+
+const installMobileKeyboardDismiss = (): void => {
+  if (typeof document === "undefined") return
+  document.addEventListener("click", (event) => {
+    const active = document.activeElement
+    if (!(active instanceof HTMLTextAreaElement) || active.dataset.testid !== "bare-input") {
+      return
+    }
+    const target = event.target
+    if (!(target instanceof Element)) return
+    if (target.closest(".oa-bare-composer-wrap")) return
+    if (target.closest("button, a, input, textarea, summary")) return
+    const sel = typeof window !== "undefined" ? window.getSelection() : null
+    if (sel && sel.toString().length > 0) return
+    if (target.closest(".oa-bare-thread") || target.classList.contains("oa-bare-shell")) {
+      active.blur()
+    }
+  })
+}
+
+const BareMobileServices = Layer.mergeAll(
+  SubmitBarePrompt.layer,
+  InterruptBareTurn.layer,
+  PickBareCwd.layer,
+  SetBareCwd.layer,
+  ScheduleBareStreamFlush.layer,
+  ScheduleBareFadeSettle.layer
 )
 
 const Main = Layer.effectDiscard(
-  Effect.gen(function*() {
-    installMobileFetchBridge()
-    ensureMobileInitialHash()
-    installMobileExternalLinkGuard()
-    installMobilePushBridge({
-      onDeepLink: (parsed) => {
-        if (typeof window === "undefined") return
-        if (parsed.kind === "conversation") {
-          window.location.hash = `#/chat/${encodeURIComponent(parsed.conversationId)}`
-        } else if (parsed.kind === "project_thread") {
-          window.location.hash = `#/projects/${encodeURIComponent(parsed.projectId)}?thread=${encodeURIComponent(parsed.conversationId)}`
-        } else if (parsed.kind === "project") {
-          window.location.hash = `#/projects/${encodeURIComponent(parsed.projectId)}`
-        } else if (parsed.kind === "settings") {
-          window.location.hash = parsed.section
-            ? `#/settings/${encodeURIComponent(parsed.section)}`
-            : "#/settings"
-        }
-      }
-    })
-    getDefaultOfflineOutbox().installLifecycleListeners()
+  Effect.gen(function* () {
+    applyMobileDocumentAttrs()
+    installEnterSubmitGuard()
+    installThreadScrollTracking()
+    installMobileViewportSync()
+    installMobileKeyboardDismiss()
     const rootEl = document.getElementById("app")
     if (!rootEl) return
-    yield* BrowserHost.mountEffect(App, Router.props(AppRoute), rootEl)
+    yield* BrowserHost.mountEffect(BareApp, {}, rootEl)
   })
-).pipe(Layer.provide(MobileServices))
+).pipe(Layer.provide(BareMobileServices))
 
-Layer.launch(Main).pipe(Effect.runFork)
+if (typeof document !== "undefined" && document.getElementById("app") !== null) {
+  Layer.launch(Main).pipe(Effect.runFork)
+}

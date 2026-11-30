@@ -119,6 +119,13 @@ struct MobileWebRootView: UIViewControllerRepresentable {
 
 @MainActor
 final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+    private static let surfaceNoirColor = UIColor(
+        red: 9.0 / 255.0,
+        green: 9.0 / 255.0,
+        blue: 10.0 / 255.0,
+        alpha: 1.0
+    )
+
     private let account: MobileAccountController
     private let cloudChat: MobileCloudChat
     private let shell: MobileShellState
@@ -136,7 +143,7 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
         self.account = account
         self.cloudChat = cloudChat
         self.shell = shell
-        self.bridge = MobileBridgeHost(account: account, shell: shell)
+        self.bridge = MobileBridgeHost(account: account, cloudChat: cloudChat, shell: shell)
         self.lastKnownAccountID = account.accountID
         super.init(nibName: nil, bundle: nil)
     }
@@ -153,7 +160,7 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = Self.surfaceNoirColor
         view.accessibilityIdentifier = "mobile.webui.root"
 
         guard let webUIRoot = Bundle.main.resourceURL?.appendingPathComponent("WebUI", isDirectory: true),
@@ -169,7 +176,9 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
         config.setURLSchemeHandler(MobileWebSchemeHandler(rootURL: webUIRoot), forURLScheme: "openagents")
 
         let contentController = WKUserContentController()
-        contentController.add(bridge.makeWeakHandler(), name: MobileBridgeHost.handlerName)
+        let weakHandler = bridge.makeWeakHandler()
+        contentController.add(weakHandler, name: MobileBridgeHost.handlerName)
+        contentController.add(weakHandler, name: MobileBridgeHost.bareHandlerName)
         contentController.addUserScript(makeBootstrapScript())
         config.userContentController = contentController
 
@@ -178,10 +187,11 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
         wv.navigationDelegate = self
         wv.uiDelegate = self
         wv.isOpaque = false
-        wv.backgroundColor = .black
-        wv.scrollView.backgroundColor = .black
+        wv.backgroundColor = Self.surfaceNoirColor
+        wv.scrollView.backgroundColor = Self.surfaceNoirColor
         wv.scrollView.contentInsetAdjustmentBehavior = .never
         wv.scrollView.bounces = false
+        wv.scrollView.isScrollEnabled = false
         wv.allowsBackForwardNavigationGestures = false
         wv.accessibilityIdentifier = "mobile.webui.webview"
         if #available(iOS 16.4, *) {
@@ -189,14 +199,17 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
         }
 
         view.addSubview(wv)
+        view.keyboardLayoutGuide.usesBottomSafeArea = false
+        view.keyboardLayoutGuide.followsUndockedKeyboard = false
         NSLayoutConstraint.activate([
             wv.topAnchor.constraint(equalTo: view.topAnchor),
-            wv.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            wv.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             wv.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             wv.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
 
         self.webView = wv
+        cloudChat.prepareFreshBareSession()
         bridge.attach(to: wv)
 
         NotificationCenter.default.addObserver(
@@ -229,9 +242,7 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
     }
 
     private func loadInitialPage() {
-        let initialConv = (cloudChat.activeConversationID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let hash = initialConv.isEmpty ? "#/chat" : "#/chat/\(initialConv)"
-        if let url = URL(string: "openagents://app/index.html\(hash)") {
+        if let url = URL(string: "openagents://app/index.html") {
             webView?.load(URLRequest(url: url))
         }
     }
@@ -260,10 +271,15 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
         let source = """
         (function() {
           window.__OA_MOBILE_INIT__ = \(initJson);
-          if (document.documentElement) {
-            document.documentElement.setAttribute("data-mobile-os", "ios");
-            document.documentElement.setAttribute("data-theme", "dark");
+          function applyAttrs() {
+            if (document.documentElement) {
+              document.documentElement.setAttribute("data-desktop-os", "ios");
+              document.documentElement.setAttribute("data-mobile-os", "ios");
+              document.documentElement.setAttribute("data-theme", "dark");
+            }
           }
+          applyAttrs();
+          document.addEventListener("DOMContentLoaded", applyAttrs, { once: true });
           function reportErr(msg) {
             try {
               if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.oaMobile) {

@@ -974,6 +974,43 @@ final class MobileCoreTests: XCTestCase {
         let webUIRoot = try XCTUnwrap(Bundle.main.resourceURL?.appendingPathComponent("WebUI", isDirectory: true))
         XCTAssertTrue(FileManager.default.fileExists(atPath: webUIRoot.appendingPathComponent("index.html").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: webUIRoot.appendingPathComponent("manifest.json").path))
+
+        // Bare Desktop-parity WKWebView bridge handler name and Tier 1 Cloud tool command mapping.
+        XCTAssertEqual(MobileBridgeHost.bareHandlerName, "oaDesktop")
+        XCTAssertEqual(
+            MobileCloudChat.bareCommandForTool(name: "web_search", argumentsJSON: "{\"query\":\"Effect v4\"}"),
+            "WebSearch Effect v4"
+        )
+        XCTAssertEqual(
+            MobileCloudChat.bareCommandForTool(name: "web_fetch", argumentsJSON: "{\"url\":\"https://openagents.com\"}"),
+            "WebFetch https://openagents.com"
+        )
+        XCTAssertEqual(
+            MobileCloudChat.bareCommandForTool(name: "github_read_file", argumentsJSON: "{\"repo\":\"OpenAgentsInc/openagents\",\"path\":\"README.md\"}"),
+            "Read OpenAgentsInc/openagents/README.md"
+        )
+        XCTAssertEqual(
+            MobileCloudChat.bareCommandForTool(name: "github_search_code", argumentsJSON: "{\"query\":\"BareApp\",\"repo\":\"OpenAgentsInc/openagents\"}"),
+            "Grep BareApp (OpenAgentsInc/openagents)"
+        )
+        XCTAssertEqual(
+            MobileCloudChat.bareCommandForTool(name: "github_tree", argumentsJSON: "{\"repo\":\"OpenAgentsInc/openagents\",\"path\":\"web\"}"),
+            "Glob OpenAgentsInc/openagents/web"
+        )
+        XCTAssertEqual(
+            MobileCloudChat.bareCommandForTool(name: "github_get_pr", argumentsJSON: "{\"repo\":\"OpenAgentsInc/openagents\",\"number\":42}"),
+            "github_get_pr OpenAgentsInc/openagents#42"
+        )
+
+        // Bare chat prompt validation rejects empty/whitespace prompts and emits interrupted on interruptBareTurn.
+        let bareChat = MobileCloudChat(auth: AppAuth(origin: "https://openagents.com", store: InMemoryTokenStore(tokens: nil), device: nil))
+        bareChat.prepareFreshBareSession()
+        XCTAssertFalse(bareChat.submitBarePrompt("   \n\t  "))
+        var bareEvents: [[String: Any]] = []
+        bareChat.onBareEvent = { ev in bareEvents.append(ev) }
+        bareChat.interruptBareTurn()
+        XCTAssertEqual(bareEvents.last?["kind"] as? String, "ended")
+        XCTAssertEqual(bareEvents.last?["ending"] as? String, "interrupted")
     }
 }
 

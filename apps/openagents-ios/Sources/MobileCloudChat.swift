@@ -132,6 +132,10 @@ final class MobileCloudChat: ObservableObject {
     var onConversationsUpdated: (() -> Void)?
     var onAssistantStreamUpdate: ((String, String, Bool) -> Void)?
     var onTurnNotificationEvent: ((String, String) -> Void)?
+    var onBareEvent: (([String: Any]) -> Void)?
+
+    private var bareSessionActive: Bool = false
+    private var bareToolTicketSeq: Int = 0
 
     init(
         auth: AppAuth? = nil,
@@ -402,7 +406,8 @@ final class MobileCloudChat: ObservableObject {
         environments = snapshot.environments
         sandboxEnvironments = snapshot.sandboxEnvironments
         usageSnapshot = snapshot.usageSnapshot
-        if let activeID = snapshot.activeConversationID,
+        if !bareSessionActive,
+           let activeID = snapshot.activeConversationID,
            conversations.contains(where: { $0.id == activeID }) {
             activeConversationID = activeID
             if !snapshot.activeItems.isEmpty {
@@ -1203,6 +1208,186 @@ final class MobileCloudChat: ObservableObject {
         }
     }
 
+    // MARK: - Bare @effect/ui Mobile Bridge (Direct Gemini 4 Neon + Tier 1 Cloud Tools + Convex Sync)
+
+    func prepareFreshBareSession() {
+        bareSessionActive = true
+        convSSETask?.cancel()
+        convSSETask = nil
+        convSSEConversationID = nil
+        syncClient.subscribeToConversation(nil)
+        syncClient.subscribeToStreamDeltas(turnId: nil)
+        activeConversationID = nil
+        activeItems = []
+        pendingApproval = nil
+        isLoadingConversation = false
+        queuedFollowUp = nil
+        lastError = nil
+    }
+
+    static func bareCommandForTool(name: String, argumentsJSON: String) -> String {
+        var args: [String: Any] = [:]
+        if let raw = argumentsJSON.data(using: .utf8),
+           let parsed = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] {
+            args = parsed
+        }
+        func str(_ keys: String...) -> String {
+            for key in keys {
+                if let val = args[key] as? String {
+                    let trimmed = val.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { return trimmed }
+                }
+            }
+            return ""
+        }
+        func intStr(_ keys: String...) -> String {
+            for key in keys {
+                if let num = args[key] as? NSNumber {
+                    return num.stringValue
+                }
+                if let s = args[key] as? String {
+                    let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { return trimmed }
+                }
+            }
+            return ""
+        }
+
+        switch name {
+        case "web_search":
+            let q = str("query", "q")
+            return q.isEmpty ? "WebSearch" : "WebSearch \(q)"
+        case "web_fetch":
+            let url = str("url", "uri")
+            return url.isEmpty ? "WebFetch" : "WebFetch \(url)"
+        case "github_read_file":
+            let repo = str("repo", "repository")
+            let path = str("path", "file", "file_path")
+            if !repo.isEmpty && !path.isEmpty {
+                return "Read \(repo)/\(path)"
+            }
+            let target = !path.isEmpty ? path : repo
+            return target.isEmpty ? "Read file" : "Read \(target)"
+        case "github_search_code":
+            let q = str("query", "q", "pattern")
+            let repo = str("repo", "repository")
+            if !q.isEmpty && !repo.isEmpty {
+                return "Grep \(q) (\(repo))"
+            }
+            return q.isEmpty ? "Grep code" : "Grep \(q)"
+        case "github_tree":
+            let repo = str("repo", "repository")
+            let path = str("path", "dir")
+            let target = (!repo.isEmpty && !path.isEmpty) ? "\(repo)/\(path)" : (!repo.isEmpty ? repo : path)
+            return target.isEmpty ? "Glob files" : "Glob \(target)"
+        case "github_list_issues":
+            let repo = str("repo", "repository")
+            return repo.isEmpty ? "github_list_issues" : "github_list_issues \(repo)"
+        case "github_get_pr":
+            let repo = str("repo", "repository")
+            let num = intStr("number", "pr", "pull_number")
+            if !repo.isEmpty && !num.isEmpty {
+                return "github_get_pr \(repo)#\(num)"
+            }
+            return repo.isEmpty ? "github_get_pr" : "github_get_pr \(repo)"
+        default:
+            let compact = argumentsJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+            if compact.isEmpty || compact == "{}" {
+                return name
+            }
+            return "\(name) \(compact)"
+        }
+    }
+
+    @discardableResult
+    func submitBarePrompt(_ rawPrompt: String) -> Bool {
+        let prompt = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty, !isSending else { return false }
+        bareSessionActive = true
+        lastError = nil
+
+        guard auth.loggedIn else {
+            let msg = "Log in to your OpenAgents account to start chatting."
+            lastError = msg
+            Task { @MainActor [weak self] in
+                self?.onBareEvent?([
+                    "kind": "ended",
+                    "ending": "error",
+                    "text": msg,
+                ])
+            }
+            return true
+        }
+
+        isSending = true
+        activeTurnStartedAt = Date()
+        activePhaseLabel = "Streaming from Cloud…"
+        onConversationsUpdated?()
+
+        activeSendTask?.cancel()
+        activeSendTask = Task { [weak self] in
+            await self?.executeStreamingCloudTurn(
+                prompt: prompt,
+                imageAttachments: [],
+                modelOverride: "google/gemini-4-neon"
+            )
+        }
+        return true
+    }
+
+    func interruptBareTurn() {
+        let cid = activeConversationID
+        let tid = activeTurnID
+        let wasActive = isSending || activeSendTask != nil
+        let partial = activeItems.last(where: { $0.role == .assistant })?.text ?? ""
+        let title = activeConversation?.title ?? ""
+
+        activeSendTask?.cancel()
+        activeSendTask = nil
+        isSending = false
+        activeTurnID = nil
+        activeTurnIsDurable = false
+        activeTurnStartedAt = nil
+
+        if wasActive {
+            finalizeAssistantItem(complete: true, failed: false)
+            onConversationsUpdated?()
+            if let cid, let tid {
+                Task { [weak self] in
+                    await self?.syncTurnToCloudV2(
+                        conversationID: cid,
+                        turnID: tid,
+                        title: title,
+                        model: "google/gemini-4-neon",
+                        userText: "",
+                        output: partial,
+                        state: Self.stateCancelled,
+                        stopReason: "user_stop",
+                        errorText: "",
+                        eventKind: Self.evCancelled,
+                        sequence: 99,
+                        existingConversation: true
+                    )
+                }
+            }
+        }
+
+        onBareEvent?([
+            "kind": "ended",
+            "ending": "interrupted",
+            "text": "",
+        ])
+    }
+
+    func cancelBareStreamOnTeardown() {
+        activeSendTask?.cancel()
+        activeSendTask = nil
+        isSending = false
+        activeTurnID = nil
+        activeTurnIsDurable = false
+        activeTurnStartedAt = nil
+    }
+
     // MARK: - Sending Messages (Tier 1 Streaming + Tool Loop, Tier 2/3 Durable Turns)
 
     func sendMessage(overrideText: String? = nil) {
@@ -1372,9 +1557,14 @@ final class MobileCloudChat: ObservableObject {
         return ["role": "user", "content": parts]
     }
 
-    private func executeStreamingCloudTurn(prompt: String, imageAttachments: [CloudAttachment] = []) async {
+    private func executeStreamingCloudTurn(
+        prompt: String,
+        imageAttachments: [CloudAttachment] = [],
+        modelOverride: String? = nil
+    ) async {
+        guard !Task.isCancelled else { return }
         let modelOpt = selectedModelOption
-        let model = modelOpt.wireModel
+        let model = modelOverride ?? modelOpt.wireModel
         let effort = modelOpt.supportsThinking ? selectedEffort.rawValue : nil
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         let isFresh = activeConversationID == nil
@@ -1453,6 +1643,7 @@ final class MobileCloudChat: ObservableObject {
         var seq: Int64 = 2
         var finalOutput = ""
         var turnSucceeded = true
+        var hitUsageLimit = false
         let maxToolRounds = 6
 
         for round in 0...maxToolRounds {
@@ -1478,6 +1669,7 @@ final class MobileCloudChat: ObservableObject {
             if let err = step.error {
                 lastError = err
                 turnSucceeded = false
+                hitUsageLimit = hitUsageLimit || step.isUsageLimit
                 if finalOutput.isEmpty {
                     finalOutput = err
                     setAssistantText(itemID: round == 0 ? assistantItemID : "\(tid)-a-\(round)", text: err, complete: true, failed: true)
@@ -1511,6 +1703,14 @@ final class MobileCloudChat: ObservableObject {
                 ))
                 onConversationsUpdated?()
 
+                bareToolTicketSeq += 1
+                let bareCmd = Self.bareCommandForTool(name: call.name, argumentsJSON: call.arguments)
+                onBareEvent?([
+                    "kind": "ask",
+                    "command": bareCmd,
+                    "ticket": bareToolTicketSeq,
+                ])
+
                 seq += 1
                 await syncToolEvent(
                     conversationID: convID, turnID: tid, sequence: seq,
@@ -1525,6 +1725,16 @@ final class MobileCloudChat: ObservableObject {
                     activeItems[idx].failed = !toolOK
                 }
                 onConversationsUpdated?()
+
+                if !Task.isCancelled {
+                    onBareEvent?([
+                        "kind": "command",
+                        "command": bareCmd,
+                        "exit": toolOK ? 0 : 1,
+                        "timed_out": false,
+                        "output": toolOut,
+                    ])
+                }
 
                 seq += 1
                 await syncToolEvent(
@@ -1552,6 +1762,8 @@ final class MobileCloudChat: ObservableObject {
             onConversationsUpdated?()
         }
 
+        guard activeTurnID == tid else { return }
+
         finalizeAssistantItem(complete: true, failed: !turnSucceeded)
         if let idx = conversations.firstIndex(where: { $0.id == convID }) {
             if !conversations[idx].turns.isEmpty {
@@ -1564,31 +1776,47 @@ final class MobileCloudChat: ObservableObject {
             conversations[idx].updatedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
         }
 
-        if !Task.isCancelled {
-            seq += 1
-            await syncTurnToCloudV2(
-                conversationID: convID,
-                turnID: tid,
-                title: "",
-                model: model,
-                userText: "",
-                output: finalOutput,
-                state: turnSucceeded ? Self.stateCompleted : Self.stateFailed,
-                stopReason: turnSucceeded ? "end_turn" : "error",
-                errorText: turnSucceeded ? "" : (lastError ?? "Cloud request failed."),
-                eventKind: turnSucceeded ? Self.evCompleted : Self.evFailed,
-                sequence: seq,
-                existingConversation: true
-            )
-            onTurnNotificationEvent?("done", activeConversation?.title ?? "Cloud chat")
-            await refreshUsage()
-        }
-
+        let cancelled = Task.isCancelled
+        let errSummary = lastError ?? "Cloud request failed."
         isSending = false
         activeTurnID = nil
         activeTurnStartedAt = nil
         onConversationsUpdated?()
-        if !Task.isCancelled && turnSucceeded {
+
+        if !cancelled {
+            let ending = turnSucceeded ? "finished" : (hitUsageLimit ? "usage_limit" : "error")
+            onBareEvent?([
+                "kind": "ended",
+                "ending": ending,
+                "text": turnSucceeded ? "" : errSummary,
+            ])
+
+            seq += 1
+            let finalSeq = seq
+            let finalOut = finalOutput
+            let finalSuccess = turnSucceeded
+            let notifTitle = activeConversation?.title ?? "Cloud chat"
+            onTurnNotificationEvent?("done", notifTitle)
+            Task { [weak self] in
+                await self?.syncTurnToCloudV2(
+                    conversationID: convID,
+                    turnID: tid,
+                    title: "",
+                    model: model,
+                    userText: "",
+                    output: finalOut,
+                    state: finalSuccess ? Self.stateCompleted : Self.stateFailed,
+                    stopReason: finalSuccess ? "end_turn" : "error",
+                    errorText: finalSuccess ? "" : errSummary,
+                    eventKind: finalSuccess ? Self.evCompleted : Self.evFailed,
+                    sequence: finalSeq,
+                    existingConversation: true
+                )
+                await self?.refreshUsage()
+            }
+        }
+
+        if !cancelled && turnSucceeded {
             drainQueuedFollowUpIfReady()
         }
     }
@@ -1598,6 +1826,7 @@ final class MobileCloudChat: ObservableObject {
         var thought: String = ""
         var toolCalls: [StreamedToolCallAccumulator] = []
         var error: String?
+        var isUsageLimit: Bool = false
     }
 
     private func runStreamingInferenceStep(
@@ -1643,10 +1872,14 @@ final class MobileCloudChat: ObservableObject {
             if status != 200 {
                 var errData = Data()
                 for try await b in bytes { errData.append(b); if errData.count >= 8192 { break } }
-                let parsedErr = (try? JSONSerialization.jsonObject(with: errData) as? [String: Any])?["error"] as? String
+                let parsedObj = try? JSONSerialization.jsonObject(with: errData) as? [String: Any]
+                let parsedErr = (parsedObj?["error"] as? String)
+                    ?? ((parsedObj?["error"] as? [String: Any])?["message"] as? String)
+                    ?? (parsedObj?["message"] as? String)
                 if status == 401 {
                     result.error = "Log in to OpenAgents to continue."
                 } else if status == 402 {
+                    result.isUsageLimit = true
                     result.error = "Insufficient Cloud credits. Add credit at openagents.com to continue."
                 } else {
                     result.error = parsedErr ?? "OpenAgents Cloud error (HTTP \(status))."
@@ -1665,12 +1898,23 @@ final class MobileCloudChat: ObservableObject {
                 guard let raw = payload.data(using: .utf8),
                       let obj = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else { continue }
 
+                let prevTextEnd = result.text.endIndex
+                let prevThoughtEnd = result.thought.endIndex
                 Self.applyInferenceChunk(
                     obj,
                     text: &result.text,
                     thought: &result.thought,
                     toolCallsByIndex: &callsByIndex
                 )
+
+                if result.thought.endIndex > prevThoughtEnd {
+                    let thoughtDelta = String(result.thought[prevThoughtEnd...])
+                    onBareEvent?(["kind": "thought", "text": thoughtDelta])
+                }
+                if result.text.endIndex > prevTextEnd {
+                    let textDelta = String(result.text[prevTextEnd...])
+                    onBareEvent?(["kind": "reply", "text": textDelta])
+                }
 
                 if !result.thought.isEmpty {
                     if let idx = activeItems.firstIndex(where: { $0.id == thoughtItemID }) {

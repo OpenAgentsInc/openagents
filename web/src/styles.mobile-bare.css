@@ -1,0 +1,77 @@
+@import "./styles.bare.css";
+
+/* iOS native WKWebView host — Institute Noir bare chat with safe-area and keyboard ergonomics */
+html[data-desktop-os="ios"] {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+html[data-desktop-os="ios"],
+html[data-desktop-os="ios"] body,
+html[data-desktop-os="ios"] #app {
+  height: var(--oa-mobile-vh, 100%);
+  min-height: 0;
+  overscroll-behavior: none;
+}
+
+/* Hide desktop working-directory picker on iOS */
+html[data-desktop-os="ios"] .oa-bare-context-strip {
+  display: none;
+}
+
+html[data-desktop-os="ios"] .oa-bare-shell {
+  height: 100%;
+  min-height: 0;
+}
+
+html[data-desktop-os="ios"] .oa-bare-thread {
+  min-height: 0;
+  padding-top: calc(16px + env(safe-area-inset-top));
+  padding-right: max(16px, env(safe-area-inset-right));
+  padding-bottom: 12px;
+  padding-left: max(16px, env(safe-area-inset-left));
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+html[data-desktop-os="ios"] .oa-bare-thread-inner {
+  gap: 18px;
+}
+
+html[data-desktop-os="ios"] .oa-bare-user-bubble {
+  max-width: 86%;
+  font-size: 15.5px;
+  line-height: 1.5;
+}
+
+html[data-desktop-os="ios"] .oa-bare-reply {
+  font-size: 15.5px;
+  line-height: 1.62;
+}
+
+html[data-desktop-os="ios"] .oa-bare-composer-wrap {
+  flex: 0 0 auto;
+  padding-top: 6px;
+  padding-right: max(12px, env(safe-area-inset-right));
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+  padding-left: max(12px, env(safe-area-inset-left));
+  background-color: var(--color-surface);
+}
+
+html[data-desktop-os="ios"] .oa-bare-bar {
+  padding: 8px 8px 8px 14px;
+  border-radius: 20px;
+}
+
+/* 16px prevents iOS WKWebView automatic zoom when focusing the composer */
+html[data-desktop-os="ios"] .oa-bare-bar .oa-textarea {
+  font-size: 16px;
+  line-height: 22px;
+  min-height: 22px;
+  padding: 6px 2px;
+}
+
+html[data-desktop-os="ios"] .oa-bare-submit {
+  min-width: 34px;
+  min-height: 34px;
+}

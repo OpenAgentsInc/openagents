@@ -17,9 +17,11 @@ private final class WeakMobileScriptMessageHandler: NSObject, WKScriptMessageHan
 @MainActor
 final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
     static let handlerName = "oaMobile"
+    static let bareHandlerName = "oaDesktop"
 
     private weak var webView: WKWebView?
     private let account: MobileAccountController
+    private let cloudChat: MobileCloudChat
     private let shell: MobileShellState
     private var eventSeq: Int = 0
     private var activeSseTasks: [String: Task<Void, Never>] = [:]
@@ -30,8 +32,9 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
     private let voice = VoiceDictationController()
     private var voiceRateMultiplier: Double = 1.0
 
-    init(account: MobileAccountController, shell: MobileShellState) {
+    init(account: MobileAccountController, cloudChat: MobileCloudChat, shell: MobileShellState) {
         self.account = account
+        self.cloudChat = cloudChat
         self.shell = shell
         super.init()
         setupVoiceBridge()
@@ -39,6 +42,9 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
 
     func attach(to webView: WKWebView) {
         self.webView = webView
+        cloudChat.onBareEvent = { [weak self] event in
+            self?.pushBareEvent(event)
+        }
     }
 
     // MARK: - Native iOS Voice & Bi-Directional Duplex Bridge (#14177)
@@ -106,8 +112,30 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             task.cancel()
         }
         activeSseTasks.removeAll()
+        cloudChat.cancelBareStreamOnTeardown()
         voice.stopLiveVoice()
         voice.stop()
+    }
+
+    func pushBareEvent(_ event: [String: Any]) {
+        guard let webView,
+              JSONSerialization.isValidJSONObject(event),
+              let data = try? JSONSerialization.data(withJSONObject: event),
+              let jsonStr = String(data: data, encoding: .utf8) else {
+            return
+        }
+        let js = "window.__oaBareEvent && window.__oaBareEvent(\(jsonStr));"
+        webView.evaluateJavaScript(js) { _, _ in }
+    }
+
+    private func sendBareAck(id: String, accepted: Bool) {
+        guard let webView,
+              let idData = try? JSONSerialization.data(withJSONObject: [id]),
+              let idList = String(data: idData, encoding: .utf8) else {
+            return
+        }
+        let js = "window.__oaBareAck && window.__oaBareAck(\(idList)[0], \(accepted ? "true" : "false"));"
+        webView.evaluateJavaScript(js) { _, _ in }
     }
 
     func pushEvent(topic: String, payload: [String: Any]) {
@@ -129,7 +157,8 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage
     ) {
-        guard message.name == Self.handlerName else { return }
+        let name = message.name
+        guard name == Self.handlerName || name == Self.bareHandlerName else { return }
         // Copy raw dictionary across isolation boundary safely via JSON serialization.
         guard let body = message.body as? [String: Any],
               JSONSerialization.isValidJSONObject(body),
@@ -141,7 +170,32 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
                   let decoded = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
                 return
             }
-            self.handleIncoming(decoded)
+            if name == Self.bareHandlerName {
+                self.handleIncomingBare(decoded)
+            } else {
+                self.handleIncoming(decoded)
+            }
+        }
+    }
+
+    private func handleIncomingBare(_ msg: [String: Any]) {
+        guard let method = msg["method"] as? String else { return }
+        switch method {
+        case "submit":
+            let id = (msg["id"] as? String) ?? ""
+            let text = (msg["text"] as? String) ?? ""
+            let accepted = cloudChat.submitBarePrompt(text)
+            if accepted {
+                lightHaptic.impactOccurred()
+            }
+            sendBareAck(id: id, accepted: accepted)
+        case "interrupt":
+            mediumHaptic.impactOccurred()
+            cloudChat.interruptBareTurn()
+        case "getCwd", "pickCwd", "setCwd", "drag":
+            break
+        default:
+            break
         }
     }
 

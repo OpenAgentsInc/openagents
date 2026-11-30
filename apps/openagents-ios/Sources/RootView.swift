@@ -46,7 +46,7 @@ struct RootView: View {
                     }
                 }
                 .ignoresSafeArea()
-                .background(Color.black.ignoresSafeArea())
+                .background(Color(red: 9.0 / 255.0, green: 9.0 / 255.0, blue: 10.0 / 255.0).ignoresSafeArea())
             } else {
                 LoginGateView(account: account)
             }
