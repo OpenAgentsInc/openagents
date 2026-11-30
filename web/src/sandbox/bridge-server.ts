@@ -27,6 +27,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto"
 import fs from "node:fs"
 import http from "node:http"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 import {
   captureGitCheckpointAtRoot,
   handleSandboxWorkspaceRequest,
@@ -166,6 +167,24 @@ const convexBridge =
       })
     : null
 const WORKER_BIN = process.env["OA_WORKER_BIN"] || "/usr/local/bin/oa-worker"
+const BRIDGE_DIR = path.dirname(fileURLToPath(import.meta.url))
+const LEGACY_OA_WORKER_REQUESTED =
+  process.env["OA_LEGACY_OA_WORKER"] === "1" ||
+  (process.env["OA_SANDBOX_WORKER_ENGINE"] ?? "").trim().toLowerCase() === "oa-worker"
+const resolveOpenCodeWorkerCliPath = (): string | null => {
+  const explicit = (process.env["OA_OPENCODE_WORKER_CLI"] ?? "").trim()
+  if (explicit.length > 0 && fs.existsSync(explicit)) return explicit
+  for (const candidate of [
+    path.resolve(BRIDGE_DIR, "opencode-worker-cli.mjs"),
+    path.resolve(BRIDGE_DIR, "opencode-worker-cli.ts")
+  ]) {
+    if (fs.existsSync(candidate)) return candidate
+  }
+  return null
+}
+const OPENCODE_WORKER_CLI = resolveOpenCodeWorkerCliPath()
+const ACTIVE_WORKER_ENGINE: "opencode" | "oa-worker" =
+  !LEGACY_OA_WORKER_REQUESTED && OPENCODE_WORKER_CLI !== null ? "opencode" : "oa-worker"
 const WORKSPACE_ROOT = path.resolve(process.env["OA_SANDBOX_WORKSPACE"] || process.cwd())
 const REPO_CACHE_ROOT = path.resolve(process.env["OA_SANDBOX_REPO_CACHE"] || "/workspace-cache")
 const MAX_IDLE_SESSION_DIRS = Math.max(2, Number(process.env["OA_MAX_SESSION_DIRS"] ?? "6"))
@@ -2939,12 +2958,25 @@ const spawnOaWorkerChildForSession = (opts: {
       : {})
   }
 
+  const childEnv = buildSanitizedChildEnv(process.env, envOverrides, {
+    stripGoogleAppCredentials: isByoProvider
+  })
+
+  if (ACTIVE_WORKER_ENGINE === "opencode" && OPENCODE_WORKER_CLI !== null) {
+    const cliArgs = OPENCODE_WORKER_CLI.endsWith(".ts")
+      ? ["--experimental-strip-types", OPENCODE_WORKER_CLI]
+      : [OPENCODE_WORKER_CLI]
+    return spawn(process.execPath, cliArgs, {
+      cwd: opts.cwd,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: childEnv
+    })
+  }
+
   return spawn(WORKER_BIN, [], {
     cwd: opts.cwd,
     stdio: ["pipe", "pipe", "pipe"],
-    env: buildSanitizedChildEnv(process.env, envOverrides, {
-      stripGoogleAppCredentials: isByoProvider
-    })
+    env: childEnv
   })
 }
 
@@ -4891,7 +4923,9 @@ const handleBridgeHttpRequest = async (
       ok: auth.ok,
       source: auth.source,
       label: auth.label,
+      workerEngine: ACTIVE_WORKER_ENGINE,
       workerBin: WORKER_BIN,
+      opencodeWorkerCli: OPENCODE_WORKER_CLI,
       workspaceRoot: WORKSPACE_ROOT,
       activeSessions: workers.size,
       activeStreams,

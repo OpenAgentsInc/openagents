@@ -25,7 +25,7 @@ export interface SpawnOpenCodeWorkerOptions {
   readonly onExit: (code: number | null, signal: NodeJS.Signals | null, stderrTail: string) => void
 }
 
-const resolveCloudAuthHeader = (
+export const resolveCloudAuthHeader = (
   extraEnv?: Readonly<Record<string, string | undefined>>
 ): string | null => {
   const env = (key: string): string =>
@@ -42,7 +42,7 @@ const resolveCloudAuthHeader = (
   return null
 }
 
-const resolveCloudApiOrigin = (
+export const resolveCloudApiOrigin = (
   extraEnv?: Readonly<Record<string, string | undefined>>
 ): string => {
   const env = (key: string): string =>
@@ -55,7 +55,7 @@ const resolveCloudApiOrigin = (
   )
 }
 
-const resolveCloudInferenceUrl = (
+export const resolveCloudInferenceUrl = (
   extraEnv?: Readonly<Record<string, string | undefined>>
 ): string | undefined => {
   const env = (key: string): string =>
@@ -89,7 +89,7 @@ export const probeOpenCodeAuth = (
     }
   })
 
-const mapEngineEventToWorkerEvent = (ev: OpenAgentsEngineEvent): WorkerEvent | null => {
+export const mapEngineEventToWorkerEvent = (ev: OpenAgentsEngineEvent): WorkerEvent | null => {
   switch (ev.kind) {
     case "ready":
       return { kind: "ready" }

@@ -44,7 +44,7 @@ FWW_MAX_MSGS :: 256;
 FWW_MAX_BLOCKS :: 28;
 FWW_MAX_TOOLS_CALL :: 24;
 FWW_CMD_MAX :: 32768;
-FWW_FILE_MAX :: 524288;
+FWW_FILE_MAX :: 2097152;
 FWW_TOOL_OUT_MAX :: 49152;
 FWW_LOCAL_TOOL_OUT_MAX :: 8192;
 FWW_FC_ENTRIES :: 128;
@@ -1421,6 +1421,7 @@ FwHist :: struct {
   last_cached_tok: int;
   last_cloud_turn_ms: int;
   compact_count: int;
+  obs_mask_epoch: int;
   exp_compact_preserve: bool;
   exp_memtrace: bool;
   exp_obs_mask: bool;
@@ -1467,6 +1468,7 @@ fww_hist_clear :: (h: [] FwHist) {
   h[0].total_cached = 0;
   h[0].total_cost_micros = 0;
   h[0].compact_count = 0;
+  h[0].obs_mask_epoch = 0;
   h[0].last_cached_tok = 0;
 }
 
@@ -2542,6 +2544,7 @@ fww_obs_mask_epoch :: (h: [] FwHist, is_local: bool) -> bool {
       }
     }
   }
+  if masked_any { h[0].obs_mask_epoch += 1; }
   return masked_any;
 }
 
@@ -4946,7 +4949,7 @@ fww_tool_read :: (cwd: string, args_json: string, fc: FlawedFileCache, dedup: []
   if sz < 0 {
     fww_send(wire_out, mww_view(wire_out, raw_path, false));
     is_err[0] = true;
-    return fww_keep(out_res, "Failed to read file.");
+    return fww_keep(out_res, "Failed to read file (exceeds max Read buffer size or unreadable).");
   }
   content := cast(string) fbuf[0..<sz];
   if fww_is_binary_bytes(content) {
@@ -10200,7 +10203,7 @@ fww_exec_tool_now :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
     img_mime_n := [1] int.[0];
     img_b64_n := [1] int.[0];
     rn = fww_tool_read(
-      cwd, args, fww_fc(b), r[0].read_dedup[..], r[0].read_dedup_cur[..], h[0].compact_count, is_local,
+      cwd, args, fww_fc(b), r[0].read_dedup[..], r[0].read_dedup_cur[..], h[0].compact_count + h[0].obs_mask_epoch, is_local,
       b[0].file_buf[..], r[0].acc[0].tools[idx].res[..],
       r[0].acc[0].tools[idx].img_mime[..], img_mime_n[..],
       r[0].acc[0].tool_img_slab[img_at..<img_at + img_avail], img_b64_n[..],
@@ -14603,8 +14606,19 @@ fww_find_bytes :: (hay: string, needle: string) -> int {
   #assert fww_contains_ci(old_tr, "CRITICAL_KEY_V9=ALPHA-9921");
   #assert fww_contains_ci(old_tr, "services/worker.py");
   #assert rec_tr.count == big_s.count;
+  #assert h3[0].obs_mask_epoch == 1;
+  // Masking Read observations MUST advance the Read-dedup epoch so re-running Read
+  // returns full file contents instead of refusing with "File unchanged since last read".
+  slots_m: [4] FwReadDedup;
+  cur_m := [1] int.[0];
+  ph_m := fww_str_hash("/tmp/masked.ts");
+  ch_m := fww_str_hash("masked content");
+  fww_read_dedup_put(slots_m[..], cur_m[..], ph_m, 1, 200, 14, ch_m, 0);
+  #assert fww_read_dedup_hit(slots_m[..], ph_m, 1, 200, 14, ch_m, 0);
+  #assert !fww_read_dedup_hit(slots_m[..], ph_m, 1, 200, 14, ch_m, h3[0].compact_count + h3[0].obs_mask_epoch);
   // Calling again immediately is a no-op (cache-stable between epochs!).
   #assert !fww_obs_mask_epoch(h3[..], true);
+  #assert h3[0].obs_mask_epoch == 1;
 
   // 5. Verify PMCoder III-E Edit Integrity JSON check catches malformed JSON and passes valid JSON.
   #assert fww_edit_integrity_json_ok("{\"ok\": true, \"n\": 42}");

@@ -1,0 +1,480 @@
+/**
+ * Standalone child-process CLI wrapper around `OpenAgentsEngine` (OpenCode v2 Effect SDK)
+ * speaking the exact mcworker-wire NDJSON stdin/stdout protocol used by `bridge-server.ts`.
+ *
+ * Why a dedicated child process?
+ * `bridge-server.ts` isolates each session's worker via `buildSanitizedChildEnv` (stripping
+ * `CONVEX_DEPLOY_KEY`, `OA_SANDBOX_BRIDGE_TOKEN`, etc., and injecting per-session git/MCP/
+ * memory/chats/desktop loopback credentials and `cwd`). Running `OpenAgentsEngine` inside
+ * this child process preserves 100% of that process-level security boundary while replacing
+ * the legacy Coax `oa-worker` binary with the unified OpenCode v2 Effect engine.
+ *
+ * Auth / inference resolution order:
+ *   1. BYO loopback proxy: `OA_AGENT_BASE_URL` (+ `OPENROUTER_API_KEY`)
+ *   2. Explicit cloud inference: `OA_INFERENCE_URL` or `OA_CLOUD_AUTH_HEADER` / `OA_ACCOUNT_ACCESS_TOKEN` / `OA_CLOUD_TOKEN`
+ *   3. Cloud Run Vertex AI ADC: `GOOGLE_CLOUD_PROJECT` (+ `GOOGLE_CLOUD_LOCATION`) via SA keyfile or GCE metadata server
+ */
+
+import crypto from "node:crypto"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import readline from "node:readline"
+import { pathToFileURL } from "node:url"
+import { Effect } from "effect"
+import type { EngineImageAttachment } from "../opencode/index.ts"
+import {
+  mapEngineEventToWorkerEvent,
+  resolveCloudApiOrigin,
+  resolveCloudAuthHeader,
+  resolveCloudInferenceUrl
+} from "../server/OpenCodeWorkerProcess.ts"
+
+export type WorkerInferenceMode = "byo_proxy" | "cloud_bearer" | "vertex_adc"
+
+export interface WorkerInferenceConfig {
+  readonly mode: WorkerInferenceMode
+  readonly apiOrigin: string
+  readonly inferenceUrl: string | undefined
+  readonly initialAuthHeader: string | null
+  readonly gcpProject?: string | undefined
+  readonly gcpLocation?: string | undefined
+  readonly credentialsPath?: string | undefined
+}
+
+export const buildVertexOpenAiChatCompletionsUrl = (
+  project: string,
+  location: string
+): string => {
+  const encodedProject = encodeURIComponent(project.trim())
+  const cleanLocation = location.trim() || "us"
+  const encodedLocation = encodeURIComponent(cleanLocation)
+  if (cleanLocation === "global") {
+    return `https://aiplatform.googleapis.com/v1/projects/${encodedProject}/locations/global/endpoints/openapi/chat/completions`
+  }
+  return `https://aiplatform.${encodedLocation}.rep.googleapis.com/v1/projects/${encodedProject}/locations/${encodedLocation}/endpoints/openapi/chat/completions`
+}
+
+export const resolveWorkerInferenceConfig = (
+  env: Readonly<Record<string, string | undefined>> = process.env
+): WorkerInferenceConfig => {
+  const apiOrigin = resolveCloudApiOrigin(env)
+
+  // 1. BYO provider loopback proxy injected by bridge-server.ts (`OA_AGENT_BASE_URL`)
+  const agentBaseUrl = (env["OA_AGENT_BASE_URL"] ?? "").trim()
+  if (agentBaseUrl.length > 0) {
+    const cleanBase = agentBaseUrl.replace(/\/+$/, "")
+    const inferenceUrl = cleanBase.endsWith("/chat/completions")
+      ? cleanBase
+      : `${cleanBase}/chat/completions`
+    const proxyKey = (env["OPENROUTER_API_KEY"] ?? "").trim()
+    return {
+      mode: "byo_proxy",
+      apiOrigin,
+      inferenceUrl,
+      initialAuthHeader: proxyKey.length > 0 ? `Bearer ${proxyKey}` : resolveCloudAuthHeader(env)
+    }
+  }
+
+  // 2. Explicit cloud auth / inference endpoint
+  const explicitAuth = resolveCloudAuthHeader(env)
+  const explicitUrl = (env["OA_INFERENCE_URL"] ?? "").trim()
+  if (explicitUrl.length > 0 || explicitAuth !== null) {
+    return {
+      mode: "cloud_bearer",
+      apiOrigin,
+      inferenceUrl: resolveCloudInferenceUrl(env),
+      initialAuthHeader: explicitAuth
+    }
+  }
+
+  // 3. Cloud Run / GCP Vertex AI ADC (Workload Identity metadata server or SA keyfile)
+  const gcpProject = (env["OA_VERTEX_PROJECT"] ?? env["GOOGLE_CLOUD_PROJECT"] ?? "").trim()
+  if (gcpProject.length > 0) {
+    const gcpLocation = (env["GOOGLE_CLOUD_LOCATION"] ?? "us").trim() || "us"
+    const credentialsPath = (env["GOOGLE_APPLICATION_CREDENTIALS"] ?? "").trim() || undefined
+    return {
+      mode: "vertex_adc",
+      apiOrigin,
+      inferenceUrl: buildVertexOpenAiChatCompletionsUrl(gcpProject, gcpLocation),
+      initialAuthHeader: null,
+      gcpProject,
+      gcpLocation,
+      credentialsPath
+    }
+  }
+
+  return {
+    mode: "cloud_bearer",
+    apiOrigin,
+    inferenceUrl: resolveCloudInferenceUrl(env),
+    initialAuthHeader: null
+  }
+}
+
+interface ServiceAccountKey {
+  readonly client_email: string
+  readonly private_key: string
+  readonly token_uri?: string | undefined
+}
+
+const readServiceAccountKey = (filePath: string | undefined): ServiceAccountKey | null => {
+  if (!filePath) return null
+  try {
+    const raw = fs.readFileSync(filePath, "utf8")
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    if (
+      typeof parsed["client_email"] === "string" &&
+      parsed["client_email"].trim().length > 0 &&
+      typeof parsed["private_key"] === "string" &&
+      parsed["private_key"].includes("BEGIN")
+    ) {
+      return {
+        client_email: parsed["client_email"].trim(),
+        private_key: parsed["private_key"],
+        token_uri:
+          typeof parsed["token_uri"] === "string" && parsed["token_uri"].trim().length > 0
+            ? parsed["token_uri"].trim()
+            : undefined
+      }
+    }
+  } catch {
+    // Empty `{}` placeholder (e.g. `/etc/oa-sandbox/adc-metadata.json`) or unreadable -> fall back to metadata server.
+  }
+  return null
+}
+
+const base64UrlEncode = (input: Buffer | string): string =>
+  (typeof input === "string" ? Buffer.from(input, "utf8") : input)
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "")
+
+export interface MintedGcpToken {
+  readonly accessToken: string
+  readonly expiresAtMs: number
+}
+
+export const mintGcpAccessToken = async (opts: {
+  readonly credentialsPath?: string | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly metadataUrl?: string | undefined
+}): Promise<MintedGcpToken> => {
+  const fetchImpl = opts.fetchImpl ?? fetch
+  const nowSec = Math.floor(Date.now() / 1000)
+
+  const sa = readServiceAccountKey(opts.credentialsPath)
+  if (sa) {
+    const tokenUri = sa.token_uri ?? "https://oauth2.googleapis.com/token"
+    const header = base64UrlEncode(JSON.stringify({ alg: "RS256", typ: "JWT" }))
+    const claimSet = base64UrlEncode(
+      JSON.stringify({
+        iss: sa.client_email,
+        scope: "https://www.googleapis.com/auth/cloud-platform",
+        aud: tokenUri,
+        iat: nowSec,
+        exp: nowSec + 3600
+      })
+    )
+    const signingInput = `${header}.${claimSet}`
+    const signer = crypto.createSign("RSA-SHA256")
+    signer.update(signingInput)
+    signer.end()
+    const signature = base64UrlEncode(signer.sign(sa.private_key))
+    const assertion = `${signingInput}.${signature}`
+
+    const res = await fetchImpl(tokenUri, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        assertion
+      }).toString()
+    })
+    if (!res.ok) {
+      const detail = await res.text().catch(() => "")
+      throw new Error(`GCP SA token exchange failed (${res.status}): ${detail.slice(0, 200)}`)
+    }
+    const body = (await res.json()) as { access_token?: string; expires_in?: number }
+    if (typeof body.access_token !== "string" || body.access_token.length === 0) {
+      throw new Error("GCP SA token exchange returned no access_token")
+    }
+    const expiresInSec = typeof body.expires_in === "number" && body.expires_in > 0 ? body.expires_in : 3600
+    return {
+      accessToken: body.access_token,
+      expiresAtMs: Date.now() + expiresInSec * 1000
+    }
+  }
+
+  // GCE / Cloud Run metadata server
+  const metadataUrl =
+    opts.metadataUrl ??
+    "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
+  const res = await fetchImpl(metadataUrl, {
+    method: "GET",
+    headers: { "Metadata-Flavor": "Google" }
+  })
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "")
+    throw new Error(`GCE metadata token fetch failed (${res.status}): ${detail.slice(0, 200)}`)
+  }
+  const body = (await res.json()) as { access_token?: string; expires_in?: number }
+  if (typeof body.access_token !== "string" || body.access_token.length === 0) {
+    throw new Error("GCE metadata token fetch returned no access_token")
+  }
+  const expiresInSec = typeof body.expires_in === "number" && body.expires_in > 0 ? body.expires_in : 1800
+  return {
+    accessToken: body.access_token,
+    expiresAtMs: Date.now() + expiresInSec * 1000
+  }
+}
+
+export type InboundWireMessage =
+  | { readonly kind: "pinned"; readonly pinned: string }
+  | {
+      readonly kind: "task"
+      readonly task: string
+      readonly cwd?: string | undefined
+      readonly session?: string | undefined
+      readonly model?: string | undefined
+      readonly attachments: ReadonlyArray<EngineImageAttachment>
+    }
+  | { readonly kind: "steer"; readonly steer: string; readonly id?: string | undefined }
+  | { readonly kind: "interrupt"; readonly resubmit: boolean }
+  | { readonly kind: "stop" }
+  | { readonly kind: "answer"; readonly answer: boolean; readonly ticket: number }
+  | { readonly kind: "unknown" }
+
+export const parseInboundWireLine = (rawLine: string): InboundWireMessage | null => {
+  const trimmed = rawLine.trim()
+  if (trimmed.length === 0) return null
+  let parsed: Record<string, unknown>
+  try {
+    parsed = JSON.parse(trimmed) as Record<string, unknown>
+  } catch {
+    return null
+  }
+  if (!parsed || typeof parsed !== "object") return null
+
+  if (parsed["stop"] === true) {
+    return { kind: "stop" }
+  }
+  if (parsed["interrupt"] === true) {
+    return { kind: "interrupt", resubmit: parsed["resubmit"] === true }
+  }
+  if (typeof parsed["pinned"] === "string") {
+    return { kind: "pinned", pinned: parsed["pinned"] }
+  }
+  if (typeof parsed["steer"] === "string") {
+    return {
+      kind: "steer",
+      steer: parsed["steer"],
+      id: typeof parsed["id"] === "string" ? parsed["id"] : undefined
+    }
+  }
+  if (typeof parsed["answer"] === "boolean" && typeof parsed["ticket"] === "number") {
+    return { kind: "answer", answer: parsed["answer"], ticket: parsed["ticket"] }
+  }
+  if (typeof parsed["task"] === "string") {
+    const rawAttachments = Array.isArray(parsed["attachments"]) ? parsed["attachments"] : []
+    const attachments: Array<EngineImageAttachment> = []
+    for (const item of rawAttachments) {
+      if (!item || typeof item !== "object") continue
+      const rec = item as Record<string, unknown>
+      if (typeof rec["mimeType"] === "string" && typeof rec["data"] === "string") {
+        attachments.push({
+          mimeType: rec["mimeType"],
+          data: rec["data"],
+          name: typeof rec["name"] === "string" ? rec["name"] : undefined
+        })
+      }
+    }
+    return {
+      kind: "task",
+      task: parsed["task"],
+      cwd: typeof parsed["cwd"] === "string" ? parsed["cwd"] : undefined,
+      session: typeof parsed["session"] === "string" ? parsed["session"] : undefined,
+      model: typeof parsed["model"] === "string" ? parsed["model"] : undefined,
+      attachments
+    }
+  }
+  return { kind: "unknown" }
+}
+
+const writeEventLine = (event: unknown): void => {
+  try {
+    process.stdout.write(`${JSON.stringify(event)}\n`)
+  } catch {
+    // stdout closed
+  }
+}
+
+export const runOpenCodeWorkerCli = async (): Promise<void> => {
+  const cwd = process.cwd()
+  const config = resolveWorkerInferenceConfig(process.env)
+  const cfgDir = path.join(os.tmpdir(), `openagents-opencode-sandbox-${process.pid}`)
+
+  let vertexTokenExpiresAtMs = 0
+  let initialAuthHeader = config.initialAuthHeader
+
+  const refreshVertexTokenIfNeeded = async (
+    setHeader?: (header: string) => void
+  ): Promise<void> => {
+    if (config.mode !== "vertex_adc") return
+    if (Date.now() < vertexTokenExpiresAtMs - 120_000) return
+    const minted = await mintGcpAccessToken({ credentialsPath: config.credentialsPath })
+    vertexTokenExpiresAtMs = minted.expiresAtMs
+    const header = `Bearer ${minted.accessToken}`
+    initialAuthHeader = header
+    setHeader?.(header)
+  }
+
+  if (config.mode === "vertex_adc") {
+    try {
+      await refreshVertexTokenIfNeeded()
+    } catch (err) {
+      process.stderr.write(
+        `[opencode-worker-cli] initial Vertex ADC token fetch warning: ${err instanceof Error ? err.message : String(err)}\n`
+      )
+    }
+  }
+
+  const { OpenAgentsEngine } = await import("../opencode/index.ts")
+  let readyEmitted = false
+
+  const engine = new OpenAgentsEngine({
+    cwd,
+    apiOrigin: config.apiOrigin,
+    inferenceUrl: config.inferenceUrl,
+    databasePath: ":memory:",
+    configDir: cfgDir,
+    requireAuth: config.mode === "vertex_adc" || initialAuthHeader !== null,
+    initialAuthHeader,
+    onEvent: (ev) => {
+      const mapped = mapEngineEventToWorkerEvent(ev)
+      if (!mapped) return
+      if (mapped.kind === "ready") {
+        if (readyEmitted) return
+        readyEmitted = true
+      }
+      writeEventLine(mapped)
+    }
+  })
+
+  await Effect.runPromise(engine.startEffect)
+
+  if (!readyEmitted) {
+    readyEmitted = true
+    writeEventLine({ kind: "ready", engine: "opencode", model: "google/gemini-4-neon" })
+  }
+
+  let shuttingDown = false
+  const shutdown = async (code = 0) => {
+    if (shuttingDown) return
+    shuttingDown = true
+    try {
+      await Effect.runPromise(engine.interruptEffect())
+    } catch {
+      // ignore
+    }
+    try {
+      await Effect.runPromise(engine.closeEffect())
+    } catch {
+      // ignore
+    }
+    try {
+      fs.rmSync(cfgDir, { recursive: true, force: true })
+    } catch {
+      // ignore
+    }
+    process.exit(code)
+  }
+
+  process.on("SIGTERM", () => {
+    void shutdown(0)
+  })
+  process.on("SIGINT", () => {
+    void shutdown(0)
+  })
+
+  const rl = readline.createInterface({
+    input: process.stdin,
+    crlfDelay: Number.POSITIVE_INFINITY
+  })
+
+  rl.on("line", (line) => {
+    const msg = parseInboundWireLine(line)
+    if (!msg) return
+    switch (msg.kind) {
+      case "pinned":
+        engine.setPinnedContext(msg.pinned)
+        break
+      case "task": {
+        void (async () => {
+          try {
+            await refreshVertexTokenIfNeeded((h) => engine.setAuthHeader(h))
+            if (msg.cwd && msg.cwd.trim().length > 0) {
+              engine.setCwd(msg.cwd)
+            }
+            await Effect.runPromise(
+              engine.sendPromptEffect(msg.task, {
+                conversationId: msg.session,
+                model: msg.model,
+                attachments: msg.attachments
+              })
+            )
+          } catch (err) {
+            const detail = err instanceof Error ? err.message : String(err)
+            process.stderr.write(`[opencode-worker-cli] task failed: ${detail}\n`)
+            writeEventLine({ kind: "ended", ending: "error", text: detail })
+          }
+        })()
+        break
+      }
+      case "steer": {
+        void Effect.runPromise(engine.steerEffect(msg.steer)).catch((err) => {
+          process.stderr.write(
+            `[opencode-worker-cli] steer failed: ${err instanceof Error ? err.message : String(err)}\n`
+          )
+        })
+        break
+      }
+      case "interrupt": {
+        void Effect.runPromise(engine.interruptEffect()).catch(() => {})
+        break
+      }
+      case "stop": {
+        void shutdown(0)
+        break
+      }
+      case "answer":
+      case "unknown":
+        break
+    }
+  })
+
+  rl.on("close", () => {
+    void shutdown(0)
+  })
+}
+
+// Run when executed directly (supports both `.ts` via Node strip-types and bundled `.mjs`).
+const isMain = (() => {
+  const argv1 = process.argv[1]
+  if (!argv1) return false
+  try {
+    return import.meta.url === pathToFileURL(path.resolve(argv1)).href
+  } catch {
+    return false
+  }
+})()
+
+if (isMain) {
+  void runOpenCodeWorkerCli().catch((err) => {
+    process.stderr.write(
+      `[opencode-worker-cli] fatal: ${err instanceof Error ? err.stack ?? err.message : String(err)}\n`
+    )
+    process.exit(1)
+  })
+}

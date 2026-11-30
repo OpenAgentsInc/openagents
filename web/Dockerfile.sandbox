@@ -68,7 +68,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     xz-utils \
     zlib1g-dev \
   && rm -rf /var/lib/apt/lists/* \
-  && npm install -g pnpm@10
+  && npm install -g pnpm@12.14.0
 
 COPY --from=build /out-oa-worker /usr/local/bin/oa-worker
 COPY --from=build /out-gitguard /usr/local/bin/gitguard

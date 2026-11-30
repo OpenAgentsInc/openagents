@@ -90,6 +90,7 @@ export const formatWorkspaceManifest = (
       }),
       "",
       "Always report all repositories present in this workspace accurately; never claim only one repo exists based on a truncated file listing.",
+      "Before broad searches across repositories, check each target repository's `AGENTS.md` (e.g. `<repo>/AGENTS.md`) for architecture, UI framework, submodule workflow, and fast test commands.",
       ""
     )
   } else if (route === "connected_device" && targetHostName) {

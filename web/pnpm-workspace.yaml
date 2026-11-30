@@ -2,6 +2,7 @@ packages:
   - 'packages/*'
 allowBuilds:
   esbuild: true
+  "@parcel/watcher": false
 overrides:
   effect: 4.1.7
   "@effect/platform-node": 4.1.7
