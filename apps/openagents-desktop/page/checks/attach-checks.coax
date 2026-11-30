@@ -186,11 +186,14 @@ cp_test_flat_pics :: (out: [] f32, v: int, first: [] int) -> int {
   coder_page_compose_refused(s);   // now the flat one: the icon from then on
   v = coder_page_frame(s, out[..], 1200, 800, 1, 0);
   #assert cp_test_flat_pics(out[..], v, first[..]) == 0 && cp_image_request(s, "/tmp/preview.png").id == 0 && !s[0].cmp_gpu[0].flat_used;
+}
+#test "a frame too wide to compose draws no flat pictures when the host does not support them" {
   // a host that does not draw them: none
   q: [1] CoderPage; q_st: [1] CpCheckStore; t := cp_check_page(q[..], q_st[..]); cp_test_composing(t);
+  out: [262144] f32; first: [1] int;
   #assert coder_page_attach(t, "/tmp/preview.png", "preview.png", 2048) && coder_page_frame(t, out[..], 5000, 800, 1, 0) > 0;
   coder_page_image_loaded(t, 0, 320, 200, true);
-  v = coder_page_frame(t, out[..], 5000, 800, 1, 0);
+  v := coder_page_frame(t, out[..], 5000, 800, 1, 0);
   #assert cp_test_flat_pics(out[..], v, first[..]) == 0;
   sh := surface_sheet(t[0].surface[..]); ids: [CP_IMAGES] int;
   #assert cp_flat_images(t, sh.under[0..<sh.nu], sh.over[0..<sh.no], ids[..]) == 0;

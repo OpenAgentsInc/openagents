@@ -19,9 +19,6 @@
 #load "../../coax/lib/agent/device/oasim-mcp.coax";
 #load "../../coax/lib/lean/lean-run-mcp.coax";
 
-cxterm_byte :: (timeout_ms: int) -> int #foreign #effects(all);
-cxterm_write :: (s: [] u8) -> int #foreign #effects(all);
-
 MCP_LINE :: 1048576;
 MCP_OUT :: 8388608;
 MCP_PNG :: 4194304;

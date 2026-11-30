@@ -7,6 +7,8 @@
 // 175,182 modules of the Nov 2026 Riemann Hypothesis proof natively.
 #load "../mcp/primitives.coax";
 #load "../mcp/stdio_frame.coax";
+#load "../mcp/stdio_server.coax";
+#load "../sys/proc.coax";
 
 LM_LINE :: 262144;
 LM_OUT :: 1048576;

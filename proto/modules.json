@@ -478,7 +478,8 @@
     ],
     "tester": [
       "openagents.agent.v1alpha1",
-      "openagents.tester.v1alpha1"
+      "openagents.tester.v1alpha1",
+      "openagents.options.v1alpha1"
     ],
     "executor": [
       "openagents.executor.v1alpha1",

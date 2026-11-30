@@ -6,8 +6,9 @@
 
 
 # Slugs whose rights stay on the server though realms.json no longer lists them: /worlds/everglade-5e
-# answers 301 to Everglade since the swap (0113), and its row is kept, as 0112 left it.
-RETIRED_RIGHTS = {"everglade-5e"}
+# answers 301 to Everglade since the swap (0113), and everglade / everglade-classic were retired from
+# realms.json when their v1 Wasm modules were removed (8d13c1b7ad); their verse.realm_rights rows stay.
+RETIRED_RIGHTS = {"everglade-5e", "everglade-classic", "everglade"}
 
 
 # A site admin's NIP-98 signature on a world batch: the signed URL is the world's (/api/worlds/SLUG), not under P.

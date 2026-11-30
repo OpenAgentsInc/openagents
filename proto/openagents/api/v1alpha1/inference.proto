@@ -65,6 +65,11 @@ message InferenceInferenceUsage {
   optional InferenceInferenceUsageToday today = 4 [json_name = "today"];
   optional InferenceInferenceUsageTotal total = 5 [json_name = "total"];
   optional InferenceInferenceUsageDecisions decisions = 6 [json_name = "decisions"];
+  optional InferenceInferenceUsageSearch search = 7 [json_name = "search"];
+  optional InferenceInferenceUsageSandbox sandbox = 8 [json_name = "sandbox"];
+  optional InferenceInferenceUsageLocal local = 9 [json_name = "local"];
+  optional int64 promo_micros = 10 [json_name = "promo_micros"];
+  optional string promo_expires_at = 11 [json_name = "promo_expires_at"];
 }
 
 message InferenceInferenceUsageToday {
@@ -85,4 +90,21 @@ message InferenceInferenceUsageDecisions {
   optional int64 calls = 1 [json_name = "calls"];
   optional int64 usd_micros = 2 [json_name = "usd_micros"];
   optional int64 msat = 3 [json_name = "msat"];
+}
+
+message InferenceInferenceUsageSearch {
+  optional int64 calls = 1 [json_name = "calls"];
+  optional int64 usd_micros = 2 [json_name = "usd_micros"];
+  optional int64 msat = 3 [json_name = "msat"];
+}
+
+message InferenceInferenceUsageSandbox {
+  optional int64 turns = 1 [json_name = "turns"];
+  optional int64 seconds = 2 [json_name = "seconds"];
+  optional int64 msat = 3 [json_name = "msat"];
+}
+
+message InferenceInferenceUsageLocal {
+  optional int64 turns = 1 [json_name = "turns"];
+  optional int64 msat = 2 [json_name = "msat"];
 }

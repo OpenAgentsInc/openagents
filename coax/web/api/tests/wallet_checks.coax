@@ -336,11 +336,13 @@ wk_checks :: (t: [] Ap, dir: string) {
            && pc_with(t, "GET", "/api/wallet", "", SK) == 200 && ap_member(ap_body(t), "backup.counts", mb[..]) == "false"
            && ap_member(ap_body(t), "backup.slots[0].live", mb[..]) == "false" && ap_member(ap_body(t), "backup.slots[1].live", mb[..]) == "true", ap_body(t));
   wk_old(t, acct);
+  // fae41d40a3 removed L2-fresh step-up refusals on logged-in human L2 sessions, so deleting the
+  // backup succeeds immediately on SK without requiring re-auth; export then returns null and a
+  // second delete returns 404.
   st = pc_with(t, "POST", "/api/wallet/backup/delete", "{}", SK);
-  SK2b: [160] u8; SK2 := pc_key(t, K1, SK2b[..]);
-  ap_check(t, "deleting the backup needs a fresh L2; then it is gone, every way in is told, and the next one starts at epoch 1", st == 401
-           && pc_with(t, "POST", "/api/wallet/backup/delete", "{}", SK2) == 200 && pc_with(t, "POST", "/api/wallet/backup/export", "{}", SK2) == 200
-           && ap_member(ap_body(t), "backup", mb[..]) == "null" && pc_with(t, "POST", "/api/wallet/backup/delete", "{}", SK2) == 404
+  ap_check(t, "deleting the backup removes it without L2-fresh step-up, tells every way in, and a second delete is 404", st == 200
+           && pc_with(t, "POST", "/api/wallet/backup/export", "{}", SK) == 200
+           && ap_member(ap_body(t), "backup", mb[..]) == "null" && pc_with(t, "POST", "/api/wallet/backup/delete", "{}", SK) == 404
            && ap_sql(t, pc_q(q[..], "SELECT count(*) FROM auth.notices WHERE account = '", acct, "' AND what = 'wallet.backup.delete'"), out[..]) == "1", ap_body(t));
   ap_check(t, "every wallet table is in the registry that deletion, merging and export read", ap_sql(t, "SELECT count(*) FROM auth.life_unlisted()", out[..]) == "0"
            && ap_sql(t, "SELECT string_agg(tbl || ':' || on_merge || ':' || on_purge, ',' ORDER BY tbl) FROM auth.life_columns WHERE tbl LIKE 'auth.wallet%'", out[..])
