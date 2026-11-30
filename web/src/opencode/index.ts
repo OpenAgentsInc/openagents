@@ -17,8 +17,10 @@ export {
   makeOpenAgentsOpenCodeLayer,
   OpenAgentsEngine,
   parseModelRef,
+  type EngineDiagnosticsSnapshot,
   type EngineImageAttachment,
   type EngineRecallPair,
+  type EngineUsageSnapshot,
   type OpenAgentsEngineEvent,
   type OpenAgentsEngineOptions
 } from "./OpenAgentsEngine.ts"

@@ -15,7 +15,7 @@ import os from "node:os"
 import path from "node:path"
 import type { Plugin } from "@opencode/plugin/effect"
 import { AbsolutePath, Location, OpenCode } from "@opencode/sdk/effect"
-import { Model, Provider, Session } from "@opencode/schema"
+import { Model, Permission, Provider, Session } from "@opencode/schema"
 import { Context, Deferred, Duration, Effect, Exit, Layer, Scope, Stream } from "effect"
 import {
   createConvexSyncPlugin,
@@ -38,6 +38,27 @@ export interface EngineRecallPair {
   readonly reply: string
 }
 
+export interface EngineUsageSnapshot {
+  readonly sessionId: string
+  readonly model: string
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly reasoningTokens: number
+  readonly cacheReadTokens: number
+  readonly cacheWriteTokens: number
+  readonly costUsd: number
+}
+
+export interface EngineDiagnosticsSnapshot {
+  readonly cwd: string
+  readonly model: string
+  readonly activeConversationId: string
+  readonly activeSessionId: string | null
+  readonly turnActive: boolean
+  readonly usage: EngineUsageSnapshot
+  readonly recentTools: ReadonlyArray<{ readonly name: string; readonly command: string; readonly ok: boolean; readonly atMs: number }>
+}
+
 export type OpenAgentsEngineEvent =
   | { readonly kind: "ready" }
   | { readonly kind: "thought"; readonly text: string }
@@ -52,6 +73,21 @@ export type OpenAgentsEngineEvent =
   | { readonly kind: "view"; readonly path: string; readonly found: boolean }
   | { readonly kind: "reply"; readonly text: string }
   | { readonly kind: "ended"; readonly ending: string; readonly text: string }
+  | {
+      readonly kind: "permission_asked"
+      readonly id: string
+      readonly sessionId: string
+      readonly action: string
+      readonly resources: ReadonlyArray<string>
+      readonly message: string
+    }
+  | {
+      readonly kind: "permission_replied"
+      readonly id: string
+      readonly sessionId: string
+      readonly reply: "once" | "always" | "reject"
+    }
+  | ({ readonly kind: "usage" } & EngineUsageSnapshot)
 
 export interface OpenAgentsEngineOptions {
   /** Initial workspace working directory. */
@@ -277,6 +313,7 @@ export class OpenAgentsEngine {
   private readonly requireAuth: boolean
 
   private cwd: string
+  private selectedModel: string = DEFAULT_NEON_MODEL_ID
   private authHeader: string | null
   private pinnedContext = ""
 
@@ -296,6 +333,17 @@ export class OpenAgentsEngine {
   private readonly sessionToConv = new Map<string, string>()
   private readonly seededRecallConversations = new Set<string>()
   private readonly trackedTools = new Map<string, TrackedToolCall>()
+  private readonly recentTools: Array<{ readonly name: string; readonly command: string; readonly ok: boolean; readonly atMs: number }> = []
+  private usage: EngineUsageSnapshot = {
+    sessionId: "",
+    model: DEFAULT_NEON_MODEL_ID,
+    inputTokens: 0,
+    outputTokens: 0,
+    reasoningTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    costUsd: 0
+  }
 
   constructor(options: OpenAgentsEngineOptions) {
     this.options = options
@@ -310,6 +358,30 @@ export class OpenAgentsEngine {
 
   getCwd(): string {
     return this.cwd
+  }
+
+  getModel(): string {
+    return this.selectedModel
+  }
+
+  setModel(model: string): void {
+    const clean = model.trim()
+    if (clean.length > 0) {
+      this.selectedModel = clean
+      this.usage = { ...this.usage, model: clean }
+    }
+  }
+
+  getDiagnostics(): EngineDiagnosticsSnapshot {
+    return {
+      cwd: this.cwd,
+      model: this.selectedModel,
+      activeConversationId: this.activeConversationId,
+      activeSessionId: this.activeSessionId,
+      turnActive: this.turnActive,
+      usage: this.usage,
+      recentTools: [...this.recentTools]
+    }
   }
 
   isTurnActive(): boolean {
@@ -540,6 +612,13 @@ export class OpenAgentsEngine {
         this.trackedTools.delete(id)
         const name = tracked?.name ?? "tool"
         const output = extractToolContentText(data["content"])
+        this.recentTools.unshift({
+          name,
+          command: tracked?.command || tracked?.filePath || name,
+          ok: true,
+          atMs: Date.now()
+        })
+        if (this.recentTools.length > 24) this.recentTools.length = 24
         if (name === "read") {
           this.emit({ kind: "view", path: tracked?.filePath || "file", found: true })
         } else {
@@ -571,6 +650,13 @@ export class OpenAgentsEngine {
             : null
         const errMsg = typeof errObj?.["message"] === "string" ? errObj["message"] : "Tool failed."
         const contentOut = extractToolContentText(data["content"])
+        this.recentTools.unshift({
+          name,
+          command: tracked?.command || tracked?.filePath || name,
+          ok: false,
+          atMs: Date.now()
+        })
+        if (this.recentTools.length > 24) this.recentTools.length = 24
         if (name === "read") {
           this.emit({ kind: "view", path: tracked?.filePath || "file", found: false })
         } else {
@@ -582,6 +668,85 @@ export class OpenAgentsEngine {
             output: contentOut || errMsg
           })
         }
+        break
+      }
+
+      case "permission.asked": {
+        const id = typeof data["id"] === "string" ? data["id"] : ""
+        const action = typeof data["action"] === "string" ? data["action"] : "tool"
+        const resources = Array.isArray(data["resources"])
+          ? data["resources"].filter((r): r is string => typeof r === "string")
+          : []
+        const message = typeof data["message"] === "string" ? data["message"] : ""
+        if (id.length > 0) {
+          this.emit({
+            kind: "permission_asked",
+            id,
+            sessionId: sessionID || (this.activeSessionId ?? ""),
+            action,
+            resources,
+            message
+          })
+        }
+        break
+      }
+
+      case "permission.replied": {
+        const requestID = typeof data["requestID"] === "string" ? data["requestID"] : ""
+        const rawReply = data["reply"]
+        const reply = rawReply === "always" || rawReply === "reject" ? rawReply : "once"
+        if (requestID.length > 0) {
+          this.emit({
+            kind: "permission_replied",
+            id: requestID,
+            sessionId: sessionID || (this.activeSessionId ?? ""),
+            reply
+          })
+        }
+        break
+      }
+
+      case "session.usage.updated":
+      case "session.usage.recorded": {
+        const tokens =
+          typeof data["tokens"] === "object" && data["tokens"] !== null
+            ? (data["tokens"] as Record<string, unknown>)
+            : null
+        const cache =
+          tokens && typeof tokens["cache"] === "object" && tokens["cache"] !== null
+            ? (tokens["cache"] as Record<string, unknown>)
+            : null
+        const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0)
+        const input = num(tokens?.["input"])
+        const output = num(tokens?.["output"])
+        const reasoning = num(tokens?.["reasoning"])
+        const cacheRead = num(cache?.["read"])
+        const cacheWrite = num(cache?.["write"])
+        const cost = num(data["cost"])
+        if (event.type === "session.usage.recorded") {
+          this.usage = {
+            sessionId: sessionID || (this.activeSessionId ?? ""),
+            model: this.selectedModel,
+            inputTokens: this.usage.inputTokens + input,
+            outputTokens: this.usage.outputTokens + output,
+            reasoningTokens: this.usage.reasoningTokens + reasoning,
+            cacheReadTokens: this.usage.cacheReadTokens + cacheRead,
+            cacheWriteTokens: this.usage.cacheWriteTokens + cacheWrite,
+            costUsd: this.usage.costUsd + cost
+          }
+        } else {
+          this.usage = {
+            sessionId: sessionID || (this.activeSessionId ?? ""),
+            model: this.selectedModel,
+            inputTokens: Math.max(this.usage.inputTokens, input),
+            outputTokens: Math.max(this.usage.outputTokens, output),
+            reasoningTokens: Math.max(this.usage.reasoningTokens, reasoning),
+            cacheReadTokens: Math.max(this.usage.cacheReadTokens, cacheRead),
+            cacheWriteTokens: Math.max(this.usage.cacheWriteTokens, cacheWrite),
+            costUsd: Math.max(this.usage.costUsd, cost)
+          }
+        }
+        this.emit({ kind: "usage", ...this.usage })
         break
       }
 
@@ -650,7 +815,7 @@ export class OpenAgentsEngine {
         }
       }
 
-      const modelRef = parseModelRef(opts?.model)
+      const modelRef = parseModelRef(opts?.model ?? self.selectedModel)
 
       if (!sessionId) {
         const created = yield* oc.sessions.create({
@@ -809,6 +974,32 @@ export class OpenAgentsEngine {
 
   async interrupt(): Promise<void> {
     await Effect.runPromise(this.interruptEffect())
+  }
+
+  async replyPermission(
+    requestId: string,
+    decision: "once" | "always" | "reject",
+    sessionId?: string,
+    message?: string
+  ): Promise<boolean> {
+    if (!this.opencode) return false
+    const targetSession = sessionId?.trim()
+      ? Session.ID.make(sessionId.trim())
+      : this.activeSessionId
+    if (!targetSession || !requestId.trim()) return false
+    try {
+      await Effect.runPromise(
+        this.opencode.permission.reply({
+          sessionID: targetSession,
+          requestID: Permission.ID.make(requestId.trim()),
+          decision,
+          ...(message ? { message } : {})
+        })
+      )
+      return true
+    } catch {
+      return false
+    }
   }
 
   waitForIdleEffect(): Effect.Effect<void, unknown> {

@@ -1,17 +1,47 @@
-// Firm reason: 6 (Electron main desktop controller wiring WorkOS Auth, OpenCode v2 Effect SDK Neon engine, and BareApp IPC).
+// Firm reason: 6 (Electron main desktop controller wiring WorkOS Auth, OpenCode v2 Effect SDK Neon engine, SQLite store, and IDE panels).
 import { app, BrowserWindow, dialog, ipcMain } from "electron"
 import {
+  OPENAGENTS_NEON_MODELS,
   OpenAgentsEngine,
   type EngineImageAttachment
 } from "../../../../web/src/opencode/index.ts"
-import { OA_IPC, type DesktopInitialState } from "../shared/ipc.ts"
+import {
+  OA_IPC,
+  type DesktopIdeInvokeRequest,
+  type DesktopInitialState
+} from "../shared/ipc.ts"
 import { BareAuthManager, type BareAuthSession } from "./auth.ts"
+import {
+  listWorkspaceDirectory,
+  readWorkspaceFile,
+  resolveWorkspaceAbsolutePath,
+  searchWorkspaceFiles
+} from "./ide/files.ts"
+import {
+  getGitFileDiff,
+  getGitReviewSnapshot,
+  stageGitFile,
+  unstageGitFile,
+  type GitReviewSnapshot
+} from "./ide/git.ts"
+import { DesktopTerminalManager } from "./ide/terminal.ts"
 import { installApplicationMenu } from "./menu.ts"
+import {
+  exportDiagnosticsBundle,
+  revealInFileManager,
+  showBackgroundNotification
+} from "./native.ts"
+import { resolveLoginShellEnv } from "./shell-env.ts"
 import {
   canonicalExistingDirectory,
   loadPersistedCwdState,
   savePersistedCwdState
 } from "./state.ts"
+import {
+  getSharedDesktopStore,
+  type DesktopPanelTab,
+  type DesktopPrefs
+} from "./storage.ts"
 import {
   applyDownloadedUpdateNow,
   checkForUpdatesNow,
@@ -49,6 +79,9 @@ function sanitizeImageAttachments(raw: unknown): ReadonlyArray<EngineImageAttach
   return out
 }
 
+const store = getSharedDesktopStore()
+let prefs: DesktopPrefs = store.getPrefs()
+
 let activeWindow: BrowserWindow | null = null
 const authManager = new BareAuthManager()
 let authVerified = false
@@ -57,6 +90,8 @@ let authCheckInFlight = false
 const persistedCwd = loadPersistedCwdState()
 let activeCwd = persistedCwd.cwd
 let recentCwds: ReadonlyArray<string> = persistedCwd.recentCwds
+let lastGitSnapshot: GitReviewSnapshot | null = null
+let lastReplyPreview = ""
 
 function sendToRenderer(channel: string, payload?: unknown): void {
   const win = activeWindow && !activeWindow.isDestroyed() ? activeWindow : getEarlyWindow()
@@ -66,6 +101,10 @@ function sendToRenderer(channel: string, payload?: unknown): void {
 
 function pushEventToWeb(event: Record<string, unknown>): void {
   sendToRenderer(OA_IPC.EVENT, event)
+}
+
+function pushIdeEventToWeb(event: Record<string, unknown>): void {
+  sendToRenderer(OA_IPC.IDE_EVENT, event)
 }
 
 function pushRpcReplyToWeb(id: string, result: Record<string, unknown>): void {
@@ -108,7 +147,28 @@ function pushCwdStateToWeb(): void {
     cwd: activeCwd,
     recentCwds
   })
+  pushIdeEventToWeb({
+    kind: "cwd",
+    cwd: activeCwd,
+    recentCwds
+  })
 }
+
+async function refreshGitStatusAndPush(): Promise<GitReviewSnapshot> {
+  const snapshot = await getGitReviewSnapshot(activeCwd)
+  lastGitSnapshot = snapshot
+  pushIdeEventToWeb({ kind: "git", snapshot })
+  return snapshot
+}
+
+const terminalManager = new DesktopTerminalManager(activeCwd, {
+  onData: (chunk) => {
+    pushIdeEventToWeb({ kind: "term_data", chunk })
+  },
+  onStatus: (status) => {
+    pushIdeEventToWeb({ kind: "term_status", status })
+  }
+})
 
 const engine = new OpenAgentsEngine({
   cwd: activeCwd,
@@ -117,9 +177,45 @@ const engine = new OpenAgentsEngine({
   initialAuthHeader: null,
   onEvent: (event) => {
     if (event.kind === "ready") return
+    if (event.kind === "reply") {
+      lastReplyPreview = (lastReplyPreview + event.text).slice(0, 240)
+    }
+    if (event.kind === "permission_asked") {
+      pushIdeEventToWeb({ kind: "permission_asked", request: event })
+      showBackgroundNotification(
+        activeWindow,
+        prefs.notificationsEnabled,
+        "OpenAgents needs approval",
+        event.message || `${event.action}: ${event.resources.join(", ")}`
+      )
+      return
+    }
+    if (event.kind === "permission_replied") {
+      pushIdeEventToWeb({ kind: "permission_replied", id: event.id, reply: event.reply })
+      return
+    }
+    if (event.kind === "usage") {
+      pushIdeEventToWeb({ kind: "usage", usage: event })
+      return
+    }
+    if (event.kind === "ended") {
+      if (event.ending === "finished") {
+        showBackgroundNotification(
+          activeWindow,
+          prefs.notificationsEnabled,
+          "OpenAgents finished",
+          lastReplyPreview.trim() || "Turn completed."
+        )
+      }
+      lastReplyPreview = ""
+      void refreshGitStatusAndPush().catch(() => undefined)
+      pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
+    }
     pushEventToWeb(event as unknown as Record<string, unknown>)
   }
 })
+
+engine.setModel(prefs.selectedModel)
 
 async function verifyAuthStateAsync(): Promise<void> {
   if (authCheckInFlight) return
@@ -130,7 +226,6 @@ async function verifyAuthStateAsync(): Promise<void> {
       authVerified = true
       engine.setAccessToken(verified.accessToken)
       pushAuthStateToWeb(verified)
-      // Warm OpenCode Effect host once authentication is verified.
       void engine.start().catch(() => undefined)
     } else {
       authVerified = false
@@ -157,6 +252,10 @@ function applyWorkingDirectory(rawPath: string): void {
   const updated = [canonical, ...recentCwds.filter((p) => p !== canonical)].slice(0, 8)
   recentCwds = savePersistedCwdState(canonical, updated)
   pushCwdStateToWeb()
+  void refreshGitStatusAndPush().catch(() => undefined)
+  if (terminalManager.isRunning()) {
+    void terminalManager.restart(canonical).catch(() => undefined)
+  }
   focusWebInput()
 }
 
@@ -190,6 +289,182 @@ async function performLogout(): Promise<void> {
   focusWebInput()
 }
 
+async function handleExportDiagnostics(): Promise<Record<string, unknown>> {
+  const git = lastGitSnapshot ?? (await getGitReviewSnapshot(activeCwd).catch(() => null))
+  return exportDiagnosticsBundle(activeWindow, () => ({
+    workspace: {
+      cwd: activeCwd,
+      recentCount: recentCwds.length,
+      gitBranch: git?.branch ?? "",
+      gitChangedFiles: git?.files.length ?? 0
+    },
+    prefs,
+    engine: engine.getDiagnostics(),
+    updater: getUpdateSnapshot(),
+    terminal: terminalManager.getStatus()
+  }))
+}
+
+async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<string, unknown>> {
+  const method = typeof req?.method === "string" ? req.method : ""
+  const params = req?.params ?? {}
+
+  switch (method) {
+    case "ideGetState": {
+      const git = await refreshGitStatusAndPush()
+      return {
+        cwd: activeCwd,
+        recentCwds,
+        prefs,
+        models: OPENAGENTS_NEON_MODELS,
+        git,
+        diagnostics: engine.getDiagnostics(),
+        terminalStatus: terminalManager.getStatus(),
+        terminalScrollback: terminalManager.getScrollback(),
+        updater: getUpdateSnapshot(),
+        version: app.getVersion(),
+        os: currentDesktopOs()
+      }
+    }
+
+    case "ideSetPrefs": {
+      const patch: Partial<DesktopPrefs> = {
+        ...(typeof params["selectedModel"] === "string"
+          ? { selectedModel: params["selectedModel"] }
+          : {}),
+        ...(typeof params["panelOpen"] === "boolean"
+          ? { panelOpen: params["panelOpen"] }
+          : {}),
+        ...(params["activePanelTab"] === "files" ||
+        params["activePanelTab"] === "review" ||
+        params["activePanelTab"] === "terminal" ||
+        params["activePanelTab"] === "context"
+          ? { activePanelTab: params["activePanelTab"] as DesktopPanelTab }
+          : {}),
+        ...(typeof params["panelWidth"] === "number"
+          ? { panelWidth: params["panelWidth"] }
+          : {}),
+        ...(typeof params["notificationsEnabled"] === "boolean"
+          ? { notificationsEnabled: params["notificationsEnabled"] }
+          : {})
+      }
+      prefs = store.savePrefs(patch)
+      engine.setModel(prefs.selectedModel)
+      pushIdeEventToWeb({ kind: "prefs", prefs })
+      return { ok: true, prefs }
+    }
+
+    case "ideListDir": {
+      const relDir = typeof params["relDir"] === "string" ? params["relDir"] : ""
+      return listWorkspaceDirectory(activeCwd, relDir)
+    }
+
+    case "ideSearchFiles": {
+      const query = typeof params["query"] === "string" ? params["query"] : ""
+      const limit = typeof params["limit"] === "number" ? Math.max(1, Math.min(200, params["limit"])) : 60
+      return { ok: true, files: searchWorkspaceFiles(activeCwd, query, limit) }
+    }
+
+    case "ideReadFile": {
+      const relPath = typeof params["relPath"] === "string" ? params["relPath"] : ""
+      return readWorkspaceFile(activeCwd, relPath) as unknown as Record<string, unknown>
+    }
+
+    case "ideRevealPath": {
+      const relPath = typeof params["relPath"] === "string" ? params["relPath"] : ""
+      const abs = relPath ? resolveWorkspaceAbsolutePath(activeCwd, relPath) : activeCwd
+      return { ok: abs ? revealInFileManager(abs) : false }
+    }
+
+    case "ideGitStatus": {
+      const git = await refreshGitStatusAndPush()
+      return { ok: true, git }
+    }
+
+    case "ideGitDiff": {
+      const filePath = typeof params["path"] === "string" ? params["path"] : ""
+      const mode = params["mode"] === "staged" ? "staged" : "working"
+      return getGitFileDiff(activeCwd, filePath, mode)
+    }
+
+    case "ideGitStage": {
+      const filePath = typeof params["path"] === "string" ? params["path"] : ""
+      const res = await stageGitFile(activeCwd, filePath)
+      const git = await refreshGitStatusAndPush()
+      return { ...res, git }
+    }
+
+    case "ideGitUnstage": {
+      const filePath = typeof params["path"] === "string" ? params["path"] : ""
+      const res = await unstageGitFile(activeCwd, filePath)
+      const git = await refreshGitStatusAndPush()
+      return { ...res, git }
+    }
+
+    case "ideTermStart": {
+      await terminalManager.ensureStarted(activeCwd)
+      return {
+        ok: true,
+        status: terminalManager.getStatus(),
+        scrollback: terminalManager.getScrollback()
+      }
+    }
+
+    case "ideTermWrite": {
+      const data = typeof params["data"] === "string" ? params["data"] : ""
+      if (data.length > 0) {
+        await terminalManager.write(data)
+      }
+      return { ok: true }
+    }
+
+    case "ideTermInterrupt": {
+      terminalManager.interrupt()
+      return { ok: true }
+    }
+
+    case "ideTermClear": {
+      terminalManager.clear()
+      return { ok: true }
+    }
+
+    case "ideTermRestart": {
+      await terminalManager.restart(activeCwd)
+      return { ok: true, status: terminalManager.getStatus() }
+    }
+
+    case "ideReplyPermission": {
+      const id = typeof params["id"] === "string" ? params["id"] : ""
+      const sessionId = typeof params["sessionId"] === "string" ? params["sessionId"] : undefined
+      const decision =
+        params["decision"] === "always" || params["decision"] === "reject"
+          ? params["decision"]
+          : "once"
+      const ok = await engine.replyPermission(id, decision, sessionId)
+      return { ok }
+    }
+
+    case "idePickFolder": {
+      if (authVerified) {
+        await pickWorkingDirectory()
+      }
+      return { ok: true, cwd: activeCwd }
+    }
+
+    case "ideCheckUpdate": {
+      checkForUpdatesNow()
+      return { ok: true }
+    }
+
+    case "ideExportDiagnostics": {
+      return handleExportDiagnostics()
+    }
+
+    default:
+      return { ok: false, error: `Unknown IDE method: ${method}` }
+  }
+}
+
 function handleDesktopMessage(raw: unknown): void {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return
   const body = raw as Record<string, unknown>
@@ -198,7 +473,6 @@ function handleDesktopMessage(raw: unknown): void {
 
   switch (method) {
     case "drag":
-      // Electron handles dragging natively via CSS -webkit-app-region: drag.
       return
 
     case "getAuth":
@@ -322,8 +596,9 @@ function handleDesktopMessage(raw: unknown): void {
         pushSubmitAckToWeb(id, false)
         return
       }
+      lastReplyPreview = ""
       pushSubmitAckToWeb(id, true)
-      void engine.sendPrompt(candidateText, { attachments })
+      void engine.sendPrompt(candidateText, { attachments, model: prefs.selectedModel })
       return
     }
 
@@ -334,7 +609,10 @@ function handleDesktopMessage(raw: unknown): void {
 
 function attachWindowListeners(win: BrowserWindow): void {
   activeWindow = win
-  win.on("focus", () => focusWebInput())
+  win.on("focus", () => {
+    focusWebInput()
+    void refreshGitStatusAndPush().catch(() => undefined)
+  })
   win.on("enter-full-screen", () => {
     void win.webContents.executeJavaScript(
       `document.documentElement.setAttribute("data-desktop-fullscreen", "true");`
@@ -365,6 +643,9 @@ export function handleIncomingDeepLink(url: string): void {
 }
 
 export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void {
+  // Resolve login shell PATH asynchronously so Finder-launched macOS/Linux apps see user toolchains.
+  void resolveLoginShellEnv().catch(() => undefined)
+
   ipcMain.removeHandler(OA_IPC.GET_INITIAL_STATE)
   ipcMain.handle(
     OA_IPC.GET_INITIAL_STATE,
@@ -377,6 +658,11 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     })
   )
 
+  ipcMain.removeHandler(OA_IPC.IDE_INVOKE)
+  ipcMain.handle(OA_IPC.IDE_INVOKE, (_event, payload: DesktopIdeInvokeRequest) =>
+    handleIdeInvoke(payload)
+  )
+
   ipcMain.on(OA_IPC.MESSAGE, (_event, payload: unknown) => {
     handleDesktopMessage(payload)
   })
@@ -384,8 +670,17 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
   installApplicationMenu({
     newChat: () => sendToRenderer(OA_IPC.SHORTCUT, "new-chat"),
     toggleSidebar: () => sendToRenderer(OA_IPC.SHORTCUT, "toggle-sidebar"),
+    togglePanel: () => sendToRenderer(OA_IPC.SHORTCUT, "toggle-panel"),
+    openPanelTab: (tab) => sendToRenderer(OA_IPC.SHORTCUT, `panel-${tab}`),
+    openCommandPalette: () => sendToRenderer(OA_IPC.SHORTCUT, "command-palette"),
     pickFolder: () => {
       if (authVerified) void pickWorkingDirectory()
+    },
+    revealFolder: () => {
+      revealInFileManager(activeCwd)
+    },
+    exportDiagnostics: () => {
+      void handleExportDiagnostics()
     },
     checkForUpdates: () => checkForUpdatesNow(),
     logout: () => {
@@ -400,7 +695,6 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     handleIncomingDeepLink(link)
   }
 
-  // If the page already finished loading while we waited for the asset burst, push state immediately.
   if (!win.webContents.isLoadingMainFrame()) {
     pushCwdStateToWeb()
     void verifyAuthStateAsync()
@@ -426,7 +720,9 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
   })
 
   app.on("before-quit", () => {
+    terminalManager.kill()
     void engine.close()
+    store.close()
   })
 
   initAutoUpdater((snapshot) => {
@@ -458,10 +754,23 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
         const osAttr = document.documentElement.getAttribute("data-desktop-os") || "";
         const hasBridge =
           typeof window.__oaDesktopPostMessage === "function" &&
-          typeof window.electron?.postMessage === "function";
+          typeof window.electron?.postMessage === "function" &&
+          typeof window.electron?.invokeIde === "function";
         const initialState = window.electron?.initialState ? await window.electron.initialState : null;
+        const ideState = window.electron?.invokeIde ? await window.electron.invokeIde("ideGetState") : null;
+        const dirListing = window.electron?.invokeIde ? await window.electron.invokeIde("ideListDir", { relDir: "" }) : null;
         const appChildren = document.getElementById("app")?.children.length ?? 0;
-        return { url: window.location.href, hostAttr, osAttr, hasBridge, appChildren, initialState };
+        return {
+          url: window.location.href,
+          hostAttr,
+          osAttr,
+          hasBridge,
+          appChildren,
+          initialState,
+          ideOk: Boolean(ideState && Array.isArray(ideState.models) && ideState.models.length > 0),
+          dirOk: Boolean(dirListing && dirListing.ok === true),
+          modelCount: Array.isArray(ideState?.models) ? ideState.models.length : 0
+        };
       })()`
     )) as {
       readonly url: string
@@ -470,6 +779,9 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
       readonly hasBridge: boolean
       readonly appChildren: number
       readonly initialState: DesktopInitialState | null
+      readonly ideOk: boolean
+      readonly dirOk: boolean
+      readonly modelCount: number
     }
 
     const oc = await engine.start()
@@ -480,6 +792,8 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
       domCheck.hasBridge &&
       domCheck.appChildren > 0 &&
       domCheck.initialState !== null &&
+      domCheck.ideOk &&
+      domCheck.dirOk &&
       clientReady
 
     console.log(
@@ -493,14 +807,21 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
         appChildren: domCheck.appChildren,
         os: domCheck.initialState?.os ?? null,
         channel: domCheck.initialState?.channel ?? null,
+        ideOk: domCheck.ideOk,
+        dirOk: domCheck.dirOk,
+        modelCount: domCheck.modelCount,
         clientReady
       })}`
     )
+    terminalManager.kill()
     await engine.close()
+    store.close()
     app.exit(ok ? 0 : 1)
   } catch (err) {
     console.error("OA_SMOKE_ERROR", err instanceof Error ? err.stack ?? err.message : String(err))
+    terminalManager.kill()
     await engine.close().catch(() => undefined)
+    store.close()
     app.exit(1)
   }
 }

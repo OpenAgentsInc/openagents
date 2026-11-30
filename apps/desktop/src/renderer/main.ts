@@ -6,6 +6,10 @@ import {
   dispatchBareToggleSidebar,
   ensureNativeDispatchers
 } from "../../../../web/src/client/BareApp.ts"
+import {
+  dispatchDesktopIdeShortcut,
+  type IdeShortcutAction
+} from "../../../../web/src/client/components/DesktopIdeWorkbench.ts"
 import type { DesktopAckPayload, DesktopInitialState, DesktopRpcPayload } from "../shared/ipc.ts"
 
 interface ElectronBridgeApi {
@@ -62,7 +66,17 @@ if (electronApi) {
   })
   electronApi.onShortcut((action) => {
     if (action === "new-chat") dispatchBareNewChat()
-    if (action === "toggle-sidebar") dispatchBareToggleSidebar()
+    else if (action === "toggle-sidebar") dispatchBareToggleSidebar()
+    else if (
+      action === "toggle-panel" ||
+      action === "panel-files" ||
+      action === "panel-review" ||
+      action === "panel-terminal" ||
+      action === "panel-context" ||
+      action === "command-palette"
+    ) {
+      dispatchDesktopIdeShortcut(action as IdeShortcutAction)
+    }
   })
 
   void electronApi.initialState.then((state) => {

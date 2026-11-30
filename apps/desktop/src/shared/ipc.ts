@@ -6,10 +6,14 @@ export const OA_IPC = {
   RPC: "oa:desktop:rpc",
   FOCUS: "oa:desktop:focus",
   SHORTCUT: "oa:desktop:shortcut",
-  GET_INITIAL_STATE: "oa:desktop:initial-state"
+  GET_INITIAL_STATE: "oa:desktop:initial-state",
+  IDE_INVOKE: "oa:desktop:ide-invoke",
+  IDE_EVENT: "oa:desktop:ide-event"
 } as const
 
 export type DesktopOsName = "macos" | "linux" | "windows"
+
+export type DesktopIdeTab = "files" | "review" | "terminal" | "context"
 
 export interface DesktopInitialState {
   readonly os: DesktopOsName
@@ -27,4 +31,9 @@ export interface DesktopAckPayload {
 export interface DesktopRpcPayload {
   readonly id: string
   readonly result: Record<string, unknown>
+}
+
+export interface DesktopIdeInvokeRequest {
+  readonly method: string
+  readonly params?: Record<string, unknown> | undefined
 }

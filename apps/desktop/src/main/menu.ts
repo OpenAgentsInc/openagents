@@ -1,51 +1,86 @@
-// Firm reason: 6 (Electron native application menu definition — Electron Menu API exists only in JS/TS).
-import { app, Menu, type MenuItemConstructorOptions } from "electron"
+// Firm reason: 6 (Electron native application menu modeled on OpenCode packages/desktop/src/main/native/menu.ts).
+import { app, Menu, shell, type MenuItemConstructorOptions } from "electron"
 
-export interface DesktopMenuActions {
+export interface DesktopMenuCallbacks {
   readonly newChat: () => void
   readonly toggleSidebar: () => void
+  readonly togglePanel: () => void
+  readonly openPanelTab: (tab: "files" | "review" | "terminal" | "context") => void
+  readonly openCommandPalette: () => void
   readonly pickFolder: () => void
+  readonly revealFolder: () => void
+  readonly exportDiagnostics: () => void
   readonly checkForUpdates: () => void
   readonly logout: () => void
 }
 
-export function installApplicationMenu(actions: DesktopMenuActions): void {
+export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {
   const isMac = process.platform === "darwin"
-  const template: Array<MenuItemConstructorOptions> = []
 
-  if (isMac) {
-    template.push({
-      label: app.name,
-      submenu: [
-        { role: "about" },
-        { type: "separator" },
-        { label: "Check for Updates…", click: () => actions.checkForUpdates() },
-        { label: "Log Out", click: () => actions.logout() },
-        { type: "separator" },
-        { role: "hide" },
-        { role: "hideOthers" },
-        { role: "unhide" },
-        { type: "separator" },
-        { role: "quit" }
-      ]
-    })
-  }
-
-  template.push(
-    {
-      label: "File",
-      submenu: [
-        { label: "New Chat", accelerator: "CmdOrCtrl+N", click: () => actions.newChat() },
-        { label: "Choose Working Folder…", accelerator: "CmdOrCtrl+O", click: () => actions.pickFolder() },
-        { type: "separator" },
-        ...(!isMac
-          ? [
-              { label: "Check for Updates…", click: () => actions.checkForUpdates() },
-              { label: "Log Out", click: () => actions.logout() },
+  const template: Array<MenuItemConstructorOptions> = [
+    ...(isMac
+      ? [
+          {
+            label: app.name,
+            submenu: [
+              { role: "about" as const },
+              {
+                label: "Check for Updates…",
+                click: () => callbacks.checkForUpdates()
+              },
+              {
+                label: "Export Diagnostics…",
+                click: () => callbacks.exportDiagnostics()
+              },
+              { type: "separator" as const },
+              {
+                label: "Sign Out",
+                click: () => callbacks.logout()
+              },
+              { type: "separator" as const },
+              { role: "services" as const },
+              { type: "separator" as const },
+              { role: "hide" as const },
+              { role: "hideOthers" as const },
+              { role: "unhide" as const },
               { type: "separator" as const },
               { role: "quit" as const }
             ]
-          : [{ role: "close" as const }])
+          }
+        ]
+      : []),
+    {
+      label: "File",
+      submenu: [
+        {
+          label: "New Chat",
+          accelerator: "CmdOrCtrl+N",
+          click: () => callbacks.newChat()
+        },
+        {
+          label: "Open Folder…",
+          accelerator: "CmdOrCtrl+O",
+          click: () => callbacks.pickFolder()
+        },
+        {
+          label: isMac ? "Reveal Workspace in Finder" : "Open Workspace Folder",
+          accelerator: "CmdOrCtrl+Shift+R",
+          click: () => callbacks.revealFolder()
+        },
+        { type: "separator" },
+        {
+          label: "Export Diagnostics…",
+          click: () => callbacks.exportDiagnostics()
+        },
+        { type: "separator" },
+        ...(isMac
+          ? [{ role: "close" as const }]
+          : [
+              { label: "Check for Updates…", click: () => callbacks.checkForUpdates() },
+              { label: "Sign Out", click: () => callbacks.logout() },
+              { type: "separator" as const },
+              { role: "quit" as const }
+            ])
       ]
     },
     {
@@ -57,21 +92,60 @@ export function installApplicationMenu(actions: DesktopMenuActions): void {
         { role: "cut" },
         { role: "copy" },
         { role: "paste" },
-        ...(isMac ? [{ role: "pasteAndMatchStyle" as const }] : []),
-        { role: "selectAll" }
+        ...(isMac
+          ? [{ role: "pasteAndMatchStyle" as const }, { role: "delete" as const }, { role: "selectAll" as const }]
+          : [{ role: "delete" as const }, { type: "separator" as const }, { role: "selectAll" as const }])
       ]
     },
     {
       label: "View",
       submenu: [
-        { label: "Toggle Sidebar", accelerator: "CmdOrCtrl+B", click: () => actions.toggleSidebar() },
+        {
+          label: "Command Palette…",
+          accelerator: "CmdOrCtrl+K",
+          click: () => callbacks.openCommandPalette()
+        },
+        { type: "separator" },
+        {
+          label: "Toggle Sidebar",
+          accelerator: "CmdOrCtrl+B",
+          click: () => callbacks.toggleSidebar()
+        },
+        {
+          label: "Toggle Workspace Panel",
+          accelerator: "CmdOrCtrl+J",
+          click: () => callbacks.togglePanel()
+        },
+        { type: "separator" },
+        {
+          label: "Files",
+          accelerator: "CmdOrCtrl+1",
+          click: () => callbacks.openPanelTab("files")
+        },
+        {
+          label: "Review & Git Diff",
+          accelerator: "CmdOrCtrl+2",
+          click: () => callbacks.openPanelTab("review")
+        },
+        {
+          label: "Terminal",
+          accelerator: "CmdOrCtrl+3",
+          click: () => callbacks.openPanelTab("terminal")
+        },
+        {
+          label: "Context & Usage",
+          accelerator: "CmdOrCtrl+4",
+          click: () => callbacks.openPanelTab("context")
+        },
         { type: "separator" },
         { role: "resetZoom" },
         { role: "zoomIn" },
         { role: "zoomOut" },
         { type: "separator" },
-        { role: "togglefullscreen" },
-        ...(!app.isPackaged ? [{ type: "separator" as const }, { role: "toggleDevTools" as const }] : [])
+        { role: "reload" },
+        { role: "toggleDevTools" },
+        { type: "separator" },
+        { role: "togglefullscreen" }
       ]
     },
     {
@@ -81,8 +155,17 @@ export function installApplicationMenu(actions: DesktopMenuActions): void {
         { role: "zoom" },
         ...(isMac ? [{ type: "separator" as const }, { role: "front" as const }] : [{ role: "close" as const }])
       ]
+    },
+    {
+      label: "Help",
+      submenu: [
+        {
+          label: "OpenAgents Website",
+          click: () => void shell.openExternal("https://openagents.com")
+        }
+      ]
     }
-  )
+  ]
 
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }

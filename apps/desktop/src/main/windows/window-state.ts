@@ -1,7 +1,6 @@
 // Firm reason: 6 (Electron persisted window geometry helper clamped to active display bounds).
 import type { BrowserWindow, Rectangle } from "electron"
 import fs from "node:fs"
-import path from "node:path"
 
 export interface WindowState {
   readonly x?: number | undefined
@@ -77,7 +76,10 @@ export function resolveWindowState(
   }
 }
 
-export function manageWindowState(win: BrowserWindow, filePath: string): void {
+export function manageWindowState(
+  win: BrowserWindow,
+  onPersist: (next: WindowState) => void
+): void {
   let saveTimer: ReturnType<typeof setTimeout> | undefined
 
   const persistNow = () => {
@@ -92,8 +94,7 @@ export function manageWindowState(win: BrowserWindow, filePath: string): void {
       isMaximized
     }
     try {
-      fs.mkdirSync(path.dirname(filePath), { recursive: true })
-      fs.writeFileSync(filePath, JSON.stringify(next, null, 2), "utf8")
+      onPersist(next)
     } catch {
       // ignore persistence errors on exit
     }

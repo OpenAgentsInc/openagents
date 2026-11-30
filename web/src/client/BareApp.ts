@@ -52,6 +52,10 @@ import { Textarea } from "../ui/Textarea.ts"
 const IMAGE_ACCEPT_ATTR = IMAGE_ATTACHMENT_MIME_TYPES.join(",")
 import { WorkingDirPicker } from "../ui/WorkingDirPicker.ts"
 import {
+  DesktopIdeWorkbench,
+  hasElectronIdeBridge
+} from "./components/DesktopIdeWorkbench.ts"
+import {
   BareConvexLiveConnection,
   BareConvexSyncClient,
   type BareConvexSyncToken,
@@ -734,7 +738,8 @@ export const BareMsg = UiSchema.TaggedEnum({
   RequestedPickCwd: {},
   SelectedCwd: { path: Schema.String },
   RequestedCheckForUpdate: {},
-  RequestedApplyUpdate: {}
+  RequestedApplyUpdate: {},
+  InsertedMentionText: { text: Schema.String }
 })
 export type BareMsg = typeof BareMsg.Type
 
@@ -3086,7 +3091,14 @@ export const BareApp = Html.component({
 
     RequestedCheckForUpdate: ($) => $.run(CheckBareUpdate.make()),
 
-    RequestedApplyUpdate: ($) => $.run(ApplyBareUpdate.make())
+    RequestedApplyUpdate: ($) => $.run(ApplyBareUpdate.make()),
+
+    InsertedMentionText: ($, { text }) => {
+      const current = $.model.draft
+      const sep = current.length > 0 && !current.endsWith(" ") && !current.endsWith("\n") ? " " : ""
+      queueMicrotask(() => focusBareInput(true))
+      return $.evolve({ draft: `${current}${sep}${text}` })
+    }
   },
   view: (h, model) => {
     if (model.authState === "checking") {
@@ -3595,7 +3607,18 @@ export const BareApp = Html.component({
                   )
               )
             )
-        )
+        ),
+        hasElectronIdeBridge()
+          ? DesktopIdeWorkbench(h, {
+              key: "desktop-ide-workbench",
+              props: { cwd: model.cwd },
+              onEmit: {
+                RequestedInsertMention: ({ text }) => BareMsg.InsertedMentionText({ text }),
+                RequestedNewChat: () => BareMsg.StartedNewConversation(),
+                RequestedPickFolder: () => BareMsg.RequestedPickCwd()
+              }
+            })
+          : null
       )
   }
 })

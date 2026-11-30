@@ -3,6 +3,8 @@ import { app, BrowserWindow, nativeImage, screen, shell } from "electron"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { INSTITUTE_NOIR_BG, platformWindowFrame } from "./defaults.ts"
+import { attachNativeContextMenu } from "../native.ts"
+import { getSharedDesktopStore } from "../storage.ts"
 import { cancelRendererAssetsServed, registerRendererProtocol } from "./protocol.ts"
 import { isRendererUrl, loadRendererWindow } from "./scheme.ts"
 import { manageWindowState, readWindowState, resolveWindowState } from "./window-state.ts"
@@ -35,8 +37,10 @@ function safeOpenExternal(rawUrl: string): void {
  */
 export function createEarlyWindow(): BrowserWindow {
   const mainDir = path.dirname(fileURLToPath(import.meta.url))
-  const stateFile = path.join(app.getPath("userData"), "window-state.json")
-  const state = resolveWindowState(readWindowState(stateFile), {
+  const store = getSharedDesktopStore()
+  const legacyStateFile = path.join(app.getPath("userData"), "window-state.json")
+  const savedWindowState = store.getWindowState() ?? readWindowState(legacyStateFile)
+  const state = resolveWindowState(savedWindowState, {
     all: () => screen.getAllDisplays().map((d) => d.workArea),
     primary: () => screen.getPrimaryDisplay().workArea,
     matching: (bounds) => screen.getDisplayMatching(bounds).workArea
@@ -75,7 +79,8 @@ export function createEarlyWindow(): BrowserWindow {
     if (deferReveal) win.show()
   }
 
-  manageWindowState(win, stateFile)
+  manageWindowState(win, (next) => store.saveWindowState(next))
+  attachNativeContextMenu(win)
 
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (!isRendererUrl(url)) {
