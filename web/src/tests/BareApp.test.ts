@@ -10,6 +10,7 @@ import {
   dispatchBareWorkerEvent,
   InterruptBareTurn,
   PickBareCwd,
+  postNativeMessage,
   ScheduleBareFadeSettle,
   ScheduleBareStreamFlush,
   SetBareCwd,
@@ -278,14 +279,53 @@ describe("BareApp (bare Coax + @effect/ui Neon chat & tool calls)", () => {
       })
   )
 
-  it("formats working directory labels and paths cleanly", () => {
+  it("formats POSIX and Windows working directory labels and paths cleanly", () => {
     assert.strictEqual(formatWorkingDirLabel(""), "Choose folder")
+    assert.strictEqual(formatWorkingDirLabel("/"), "/")
     assert.strictEqual(formatWorkingDirLabel("/Users/alice"), "~")
+    assert.strictEqual(formatWorkingDirLabel("/home/alice"), "~")
     assert.strictEqual(formatWorkingDirLabel("/Users/alice/work/openagents"), "openagents")
     assert.strictEqual(formatWorkingDirLabel("/Users/alice/work/openagents/"), "openagents")
     assert.strictEqual(formatWorkingDirPath("/Users/alice"), "~")
+    assert.strictEqual(formatWorkingDirPath("/home/alice/openagents"), "~/openagents")
     assert.strictEqual(formatWorkingDirPath("/Users/alice/work/openagents"), "~/work/openagents")
     assert.strictEqual(formatWorkingDirPath("/tmp/sandbox"), "/tmp/sandbox")
+    assert.strictEqual(formatWorkingDirLabel("C:\\Users\\alice"), "~")
+    assert.strictEqual(formatWorkingDirLabel("C:\\Users\\alice\\work\\openagents\\"), "openagents")
+    assert.strictEqual(formatWorkingDirLabel("c:\\"), "C:\\")
+    assert.strictEqual(formatWorkingDirPath("C:\\Users\\alice"), "~")
+    assert.strictEqual(formatWorkingDirPath("C:\\Users\\alice\\work\\openagents"), "~/work/openagents")
+    assert.strictEqual(formatWorkingDirPath("D:\\repos\\app"), "D:\\repos\\app")
+  })
+
+  it("bridges native messages across WebKit (macOS/Linux) and WebView2 (Windows)", () => {
+    const win = window as unknown as Record<string, unknown>
+    const prevWebkit = win["webkit"]
+    const prevChrome = win["chrome"]
+    const prevOverride = win["__oaDesktopPostMessage"]
+    try {
+      delete win["webkit"]
+      delete win["chrome"]
+      delete win["__oaDesktopPostMessage"]
+      assert.strictEqual(postNativeMessage({ method: "getCwd" }), false)
+
+      const wv2Sent: Array<unknown> = []
+      win["chrome"] = { webview: { postMessage: (p: unknown) => wv2Sent.push(p) } }
+      assert.strictEqual(postNativeMessage({ method: "getCwd" }), true)
+      assert.deepStrictEqual(wv2Sent, [{ method: "getCwd" }])
+
+      const wkSent: Array<unknown> = []
+      win["webkit"] = { messageHandlers: { oaDesktop: { postMessage: (p: unknown) => wkSent.push(p) } } }
+      assert.strictEqual(postNativeMessage({ method: "pickCwd" }), true)
+      assert.deepStrictEqual(wkSent, [{ method: "pickCwd" }])
+    } finally {
+      if (prevWebkit === undefined) delete win["webkit"]
+      else win["webkit"] = prevWebkit
+      if (prevChrome === undefined) delete win["chrome"]
+      else win["chrome"] = prevChrome
+      if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
+      else win["__oaDesktopPostMessage"] = prevOverride
+    }
   })
 
   it.effect(

@@ -24,10 +24,14 @@ interface NativeDesktopMessageHandler {
 }
 
 interface NativeDesktopWindow {
+  readonly __oaDesktopPostMessage?: ((payload: unknown) => void) | undefined
   readonly webkit?: {
     readonly messageHandlers?: {
       readonly oaDesktop?: NativeDesktopMessageHandler | undefined
     } | undefined
+  } | undefined
+  readonly chrome?: {
+    readonly webview?: NativeDesktopMessageHandler | undefined
   } | undefined
   __oaBareAck?: ((id: string, accepted: boolean) => void) | undefined
   __oaBareEvent?: ((raw: unknown) => void) | undefined
@@ -57,9 +61,24 @@ const eventListeners = new Set<(event: BareWorkerEvent, at: number) => void>()
 const scanByMessageId = new Map<string, AssistantTextScan>()
 let nextRequestSeq = 0
 
-const getNativeHandler = (): NativeDesktopMessageHandler | undefined => {
-  if (typeof window === "undefined") return undefined
-  return (window as unknown as NativeDesktopWindow).webkit?.messageHandlers?.oaDesktop
+export const postNativeMessage = (payload: unknown): boolean => {
+  if (typeof window === "undefined") return false
+  const win = window as unknown as NativeDesktopWindow
+  if (typeof win.__oaDesktopPostMessage === "function") {
+    win.__oaDesktopPostMessage(payload)
+    return true
+  }
+  const wk = win.webkit?.messageHandlers?.oaDesktop
+  if (wk) {
+    wk.postMessage(payload)
+    return true
+  }
+  const wv2 = win.chrome?.webview
+  if (wv2) {
+    wv2.postMessage(payload)
+    return true
+  }
+  return false
 }
 
 const asString = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback)
@@ -165,12 +184,12 @@ const ensureNativeDispatchers = (): void => {
 }
 
 export const startNativeWindowDrag = (): void => {
-  getNativeHandler()?.postMessage({ method: "drag" })
+  postNativeMessage({ method: "drag" })
 }
 
 export const requestNativeCwd = (): void => {
   ensureNativeDispatchers()
-  getNativeHandler()?.postMessage({ method: "getCwd" })
+  postNativeMessage({ method: "getCwd" })
 }
 
 export const BareMessage = Schema.Struct({
@@ -216,15 +235,13 @@ export class SubmitBarePrompt extends Command.Service<SubmitBarePrompt>()(
             resolve(BareMsg.SubmitAck({ accepted: false }))
             return
           }
-          const handler = getNativeHandler()
-          if (!handler) {
-            resolve(BareMsg.SubmitAck({ accepted: true }))
-            return
-          }
           ensureNativeDispatchers()
           const id = `bare_${++nextRequestSeq}`
           pendingAcks.set(id, (accepted) => resolve(BareMsg.SubmitAck({ accepted })))
-          handler.postMessage({ id, method: "submit", text })
+          if (!postNativeMessage({ id, method: "submit", text })) {
+            pendingAcks.delete(id)
+            resolve(BareMsg.SubmitAck({ accepted: true }))
+          }
         })
     )
   )
@@ -236,7 +253,7 @@ export class InterruptBareTurn extends Command.Service<InterruptBareTurn>()(
 ) {
   static readonly layer = this.toLayer(() =>
     Effect.sync(() => {
-      getNativeHandler()?.postMessage({ method: "interrupt" })
+      postNativeMessage({ method: "interrupt" })
     })
   )
 }
@@ -245,7 +262,7 @@ export class PickBareCwd extends Command.Service<PickBareCwd>()("openagents/Pick
   static readonly layer = this.toLayer(() =>
     Effect.sync(() => {
       ensureNativeDispatchers()
-      getNativeHandler()?.postMessage({ method: "pickCwd" })
+      postNativeMessage({ method: "pickCwd" })
     })
   )
 }
@@ -256,7 +273,7 @@ export class SetBareCwd extends Command.Service<SetBareCwd>()("openagents/SetBar
   static readonly layer = this.toLayer(({ path }) =>
     Effect.sync(() => {
       ensureNativeDispatchers()
-      getNativeHandler()?.postMessage({ method: "setCwd", path })
+      postNativeMessage({ method: "setCwd", path })
     })
   )
 }

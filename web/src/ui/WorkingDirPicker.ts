@@ -9,20 +9,33 @@ const BROWSE_VALUE = "__oa_pick_working_dir__"
 export const formatWorkingDirPath = (rawPath: string): string => {
   const trimmed = rawPath.trim()
   if (trimmed.length === 0) return ""
-  const homeMatch = /^\/(?:Users|home)\/[^/]+(\/.*)?$/.exec(trimmed)
-  if (homeMatch) {
-    const rest = homeMatch[1] ?? ""
+  const posixHome = /^\/(?:Users|home)\/[^/]+(\/.*)?$/.exec(trimmed)
+  if (posixHome) {
+    const rest = posixHome[1] ?? ""
     return rest.length === 0 || rest === "/" ? "~" : `~${rest}`
+  }
+  const winHome = /^[A-Za-z]:[/\\]Users[/\\][^/\\]+([/\\].*)?$/.exec(trimmed)
+  if (winHome) {
+    const rest = (winHome[1] ?? "").replace(/\\/g, "/").replace(/\/+$/, "")
+    return rest.length === 0 ? "~" : `~${rest}`
   }
   return trimmed
 }
 
 export const formatWorkingDirLabel = (rawPath: string): string => {
-  const trimmed = rawPath.trim().replace(/\/+$/, "")
+  const trimmed = rawPath.trim()
   if (trimmed.length === 0) return "Choose folder"
-  if (/^\/(?:Users|home)\/[^/]+$/.test(trimmed)) return "~"
-  const idx = trimmed.lastIndexOf("/")
-  return idx >= 0 && idx + 1 < trimmed.length ? trimmed.slice(idx + 1) : trimmed || "/"
+  if (/^[A-Za-z]:[/\\]?$/.test(trimmed)) {
+    return `${trimmed[0]!.toUpperCase()}:\\`
+  }
+  const withoutTrailing = trimmed.replace(/[/\\]+$/, "")
+  if (withoutTrailing.length === 0) return "/"
+  if (/^\/(?:Users|home)\/[^/]+$/.test(withoutTrailing)) return "~"
+  if (/^[A-Za-z]:[/\\]Users[/\\][^/\\]+$/.test(withoutTrailing)) return "~"
+  const lastSlash = Math.max(withoutTrailing.lastIndexOf("/"), withoutTrailing.lastIndexOf("\\"))
+  return lastSlash >= 0 && lastSlash + 1 < withoutTrailing.length
+    ? withoutTrailing.slice(lastSlash + 1)
+    : withoutTrailing
 }
 
 export const WorkingDirPickerProps = Schema.Struct({

@@ -54,6 +54,11 @@ input::selection {
   user-select: text;
 }
 
+html[data-desktop-os="linux"] .oa-bare-thread,
+html[data-desktop-os="windows"] .oa-bare-thread {
+  padding-top: 20px;
+}
+
 .oa-bare-thread-inner {
   width: 100%;
   max-width: 720px;

@@ -1,4 +1,4 @@
-// Firm reason: 6 (C boundary between compiled apps/desktop/core.coax and Swift AppKit host).
+// Firm reason: 6 (Cross-platform C ABI boundary between compiled apps/desktop/core.coax and native desktop hosts on macOS/Linux/Windows).
 #pragma once
 #include <stdint.h>
 

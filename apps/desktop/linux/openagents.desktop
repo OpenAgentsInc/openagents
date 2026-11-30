@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=OpenAgents
+Comment=OpenAgents Desktop coding agent
+Exec=__OPENAGENTS_EXEC__
+Icon=openagents
+Terminal=false
+Categories=Development;IDE;
+StartupNotify=true
+StartupWMClass=com.openagents.desktop

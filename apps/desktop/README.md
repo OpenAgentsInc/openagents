@@ -1,13 +1,17 @@
-# OpenAgents Desktop (v1 Bare Coax + `@effect/ui` + Neon)
+# OpenAgents Desktop (Cross-Platform Coax + `@effect/ui` + Neon)
 
-Clean-slate v1 Desktop coding-agent foundation combining:
-- **Coax core & runtime (`apps/desktop/core.coax` + bundled `openagents/runtime/oa-worker.coax`):** compiled to native binaries running `google/gemini-4-neon` with full permissions (`bypass`) and the minimal basic toolset (`Read`, `Edit`, `Write`, `Bash`, `Glob`, `Grep` — zero legacy desktop RPCs, wallet, memory, subagents, web, or MCP).
-- **Thin macOS host (`apps/desktop/main.swift`):** frameless AppKit `NSWindow` + `WKWebView` over custom `openagents://app/` URL scheme (zero open localhost ports) using `resources/OpenAgents.icns`.
-- **Bare `@effect/ui` UI (`web/src/client/BareApp.ts`):** Institute Noir monochrome color scheme, single input bar + submit/stop button, streaming Markdown replies, collapsible thinking, and inline tool-call rows with expandable output.
+Clean-slate cross-platform Desktop coding-agent foundation combining:
+- **Shared Coax core & runtime (`apps/desktop/core.coax`, `apps/desktop/Bridge.h`, bundled `openagents/runtime/oa-worker.coax`):** compiled to native binaries running `google/gemini-4-neon` with full permissions (`bypass`), minimal basic toolset (`Read`, `Edit`, `Write`, `Bash`, `Glob`, `Grep` — zero legacy desktop RPCs, wallet, memory, subagents, web, or MCP), strict file-tool working-directory confinement, and OS workspace-write `Bash` sandboxing (macOS Seatbelt `sandbox-exec`, Linux `bwrap`).
+- **Shared desktop state:** persisted as `$XDG_CONFIG_HOME/openagents/desktop-state.json` (or `~/.config/openagents/desktop-state.json`) across macOS and Linux.
+- **Native macOS host (`apps/desktop/macos/`):** AppKit `NSWindow` + `WKWebView` over custom `openagents://app/` scheme using `resources/OpenAgents.icns`.
+- **Native Linux host (`apps/desktop/linux/`):** GTK 4 + WebKitGTK 6.0 over custom `openagents://app/` scheme using `resources/OpenAgents.png` and `GtkFileDialog`, with CoderOS / NixOS Wayland support.
+- **Shared `@effect/ui` UI (`web/src/client/BareApp.ts`):** Institute Noir monochrome theme, bottom-anchored composer + selectable working directory picker, block-paced streaming Markdown, unified activity tree, and cross-platform native bridge (`window.webkit.messageHandlers.oaDesktop` on macOS/Linux, `window.chrome.webview` ready for Windows WebView2).
 
-## Build & Open
+## Build & Run
 
 ```sh
 coax/bin/coax test apps/desktop/core.coax
 apps/desktop/build.sh --open
+# Linux (CoderOS / desktop launcher install):
+apps/desktop/build.sh --install --open
 ```

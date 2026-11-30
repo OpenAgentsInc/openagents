@@ -952,10 +952,19 @@ fww_try_ours_auth :: (home: string, auth: [] FwAuth) -> bool {
     if has_key {
       auth[0].nours_cli = fww_keep(auth[0].ours_cli[..], cli);
       auth[0].nours_profile = fww_keep(auth[0].ours_profile[..], prof);
-      auth[0].ours_is_header = true;
-      auth[0].nsource = fww_keep(auth[0].source[..], "ours_nostr");
-      auth[0].nlabel = fww_keep(auth[0].label[..], "OpenAgents Cloud (Nostr key)");
-      return true;
+      // Verify the discovered openagents CLI actually supports `nostr auth` signing
+      // (older binaries without `nostr auth` must fall through to Vertex / BYO keys).
+      probe_hdr: [4096] u8;
+      pn := fww_sign_ours_nip98(auth, "https://openagents.com/api/v1/inference", "{}", probe_hdr[..]);
+      for i: 0..<probe_hdr.count { probe_hdr[i] = 0; }
+      if pn > 0 {
+        auth[0].ours_is_header = true;
+        auth[0].nsource = fww_keep(auth[0].source[..], "ours_nostr");
+        auth[0].nlabel = fww_keep(auth[0].label[..], "OpenAgents Cloud (Nostr key)");
+        return true;
+      }
+      auth[0].nours_cli = 0;
+      auth[0].nours_profile = 0;
     }
   }
   return false;
@@ -3747,15 +3756,27 @@ fww_build_openai_body :: (cfg: [] FwConfig, h: [] FwHist, model: string, effort:
 
 // ---------------------------------------------------------------- workspace tools implementation (8 Claude-Code-parity tools)
 
+fww_is_win_drive_abs :: (path: string) -> bool {
+  if path.count < 3 { return false; }
+  c := path[0];
+  is_alpha := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+  return is_alpha && path[1] == ':' && (path[2] == '/' || path[2] == '\\');
+}
+
+fww_lower_ascii :: (c: u8) -> u8 {
+  return ifx c >= 'A' && c <= 'Z' then c + 32 else c;
+}
+
 fww_resolve_path :: (cwd: string, raw: string, out: [] u8) -> string {
   if raw.count == 0 { return ""; }
-  if raw[0] == '/' {
+  if raw[0] == '/' || fww_is_win_drive_abs(raw) {
     n := fww_keep(out, raw);
     return cast(string) out[0..<n];
   }
-  if raw.count >= 2 && raw[0] == '~' && raw[1] == '/' {
+  if raw.count >= 2 && raw[0] == '~' && (raw[1] == '/' || raw[1] == '\\') {
     hb: [1024] u8;
     home := cl_getenv("HOME", hb[..]);
+    if home.count == 0 { home = cl_getenv("USERPROFILE", hb[..]); }
     if home.count > 0 {
       return fs_join(home, cast(string) raw[2..<raw.count], out);
     }
@@ -3763,19 +3784,23 @@ fww_resolve_path :: (cwd: string, raw: string, out: [] u8) -> string {
   return fs_join(cwd, raw, out);
 }
 
-// Pure lexical normalization of a POSIX absolute path: collapses `.`, `..`, duplicate `/`,
-// and strips trailing `/` (preserving `"/"`). Returns "" on non-absolute or overflow paths.
+// Pure lexical normalization of a POSIX (`/a/b`) or Windows (`C:\a\b`) absolute path:
+// normalizes `\` -> `/`, lowercases Windows drive letter, collapses `.`, `..`, duplicate `/`,
+// and strips trailing `/` (preserving `"/"` and `"c:/"`). Returns "" on relative/overflow paths.
 fww_normalize_abs_path :: (path: string, out: [] u8) -> string {
-  if path.count == 0 || path[0] != '/' || out.count < 2 { return ""; }
+  if path.count == 0 || out.count < 4 { return ""; }
+  is_win := fww_is_win_drive_abs(path);
+  if !is_win && path[0] != '/' { return ""; }
+
   seg_s: [128] int;
   seg_e: [128] int;
   depth := 0;
-  i := 0;
+  i := ifx is_win then 2 else 0;
   while i < path.count {
-    while i < path.count && path[i] == '/' { i += 1; }
+    while i < path.count && (path[i] == '/' || path[i] == '\\') { i += 1; }
     if i >= path.count { break; }
     s := i;
-    while i < path.count && path[i] != '/' { i += 1; }
+    while i < path.count && path[i] != '/' && path[i] != '\\' { i += 1; }
     seg := cast(string) path[s..<i];
     if seg == "." {
       continue;
@@ -3788,11 +3813,17 @@ fww_normalize_abs_path :: (path: string, out: [] u8) -> string {
       depth += 1;
     }
   }
-  if depth == 0 {
-    out[0] = '/';
-    return cast(string) out[0..<1];
-  }
   n := 0;
+  if is_win {
+    out[0] = fww_lower_ascii(path[0]);
+    out[1] = ':';
+    n = 2;
+  }
+  if depth == 0 {
+    out[n] = '/';
+    n += 1;
+    return cast(string) out[0..<n];
+  }
   for d: 0..<depth {
     seg := cast(string) path[seg_s[d]..<seg_e[d]];
     if n + 1 + seg.count > out.count { return ""; }
@@ -3806,9 +3837,17 @@ fww_normalize_abs_path :: (path: string, out: [] u8) -> string {
   return cast(string) out[0..<n];
 }
 
-// Strict directory-boundary prefix check on normalized absolute paths.
+// Strict directory-boundary prefix check on normalized POSIX or Windows absolute paths.
 fww_path_is_under :: (target: string, root: string) -> bool {
-  if target.count == 0 || root.count == 0 || target[0] != '/' || root[0] != '/' { return false; }
+  if target.count == 0 || root.count == 0 { return false; }
+  if fww_is_win_drive_abs(root) {
+    if !fww_is_win_drive_abs(target) { return false; }
+    if fww_lower_ascii(target[0]) != fww_lower_ascii(root[0]) { return false; }
+    if root.count == 3 && root[2] == '/' { return true; }
+    if target == root { return true; }
+    return target.count > root.count && flawed_aw_starts(target, root) && target[root.count] == '/';
+  }
+  if target[0] != '/' || root[0] != '/' { return false; }
   if root == "/" { return true; }
   if target == root { return true; }
   return target.count > root.count && flawed_aw_starts(target, root) && target[root.count] == '/';
@@ -3894,6 +3933,8 @@ fww_sb_escape :: (raw: string, out: [] u8, at: int) -> int {
 }
 
 // Pure Seatbelt profile builder (no host syscalls; called by fww_build_confined_seatbelt).
+// Workspace-write confinement: reads stay permitted so git/gh/ssh/pnpm/corepack/nix work
+// normally, while writes are kernel-denied outside `cwd`, temp dirs, and toolchain caches.
 fww_build_confined_seatbelt_for :: (real_cwd: string, cwd: string, home: string, out: [] u8) -> int {
   n := fww_cat(out, 0, "(version 1)(allow default)(deny file-write*)(allow file-write* (subpath \"");
   n = fww_sb_escape(real_cwd, out, n);
@@ -3903,39 +3944,72 @@ fww_build_confined_seatbelt_for :: (real_cwd: string, cwd: string, home: string,
     n = fww_sb_escape(cwd, out, n);
     n = fww_cat(out, n, "\")");
   }
-  n = fww_cat(out, n, " (subpath \"/var/folders\") (literal \"/dev/null\") (literal \"/dev/tty\"))");
-  n = fww_cat(out, n, "(deny file-read-data (subpath \"/Users\") (subpath \"/Volumes\"))");
-  n = fww_cat(out, n, "(allow file-read-data (subpath \"");
-  n = fww_sb_escape(real_cwd, out, n);
-  n = fww_cat(out, n, "\")");
-  if cwd.count > 0 && cwd != real_cwd {
-    n = fww_cat(out, n, " (subpath \"");
-    n = fww_sb_escape(cwd, out, n);
-    n = fww_cat(out, n, "\")");
-  }
+  n = fww_cat(out, n, " (subpath \"/tmp\") (subpath \"/private/tmp\") (subpath \"/var/folders\") (subpath \"/private/var/folders\")");
   if home.count > 0 {
-    n = fww_cat(out, n, " (literal \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.gitconfig\")");
-    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.config/git\")");
-    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.local\")");
-    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.nix-profile\")");
-    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.cargo\")");
-    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.rustup\")");
-    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.nvm\")");
-    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.fnm\")");
-    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.volta\")");
+    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.cache\")");
+    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/Library/Caches\")");
     n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/Library/pnpm\")");
+    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.npm\")");
+    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.pnpm-store\")");
+    n = fww_cat(out, n, " (subpath \""); n = fww_sb_escape(home, out, n); n = fww_cat(out, n, "/.cargo\")");
   }
-  n = fww_cat(out, n, ")");
+  n = fww_cat(out, n, " (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))");
   return n;
 }
 
-// Builds a strict macOS Seatbelt profile confining Bash writes to `cwd` (+ macOS temp/dev)
-// and blocking reads of other user files under `/Users` and `/Volumes` outside `cwd`.
+// Builds a macOS Seatbelt workspace-write profile confining Bash writes to `cwd`, temp dirs,
+// and standard developer toolchain caches while keeping normal reads working (git/gh/pnpm/etc.).
 fww_build_confined_seatbelt :: (cwd: string, home: string, out: [] u8) -> int {
   rb: [FS_PATH_MAX] u8;
   real_cwd := fs_realpath(cwd, rb[..]);
   if real_cwd.count == 0 { real_cwd = cwd; }
   return fww_build_confined_seatbelt_for(real_cwd, cwd, home, out);
+}
+
+// Locates bubblewrap (`bwrap`) for kernel-enforced Linux working-directory confinement.
+fww_find_bwrap :: () -> string {
+  if fs_exists("/run/current-system/sw/bin/bwrap") { return "/run/current-system/sw/bin/bwrap"; }
+  if fs_exists("/usr/bin/bwrap") { return "/usr/bin/bwrap"; }
+  if fs_exists("/bin/bwrap") { return "/bin/bwrap"; }
+  if fs_exists("/usr/local/bin/bwrap") { return "/usr/local/bin/bwrap"; }
+  return "";
+}
+
+fww_bwrap_rw_try_sub :: (h: int, real_cwd: string, home: string, rel: string) -> bool {
+  pb: [FS_PATH_MAX] u8;
+  p := fs_join(home, rel, pb[..]);
+  if p.count == 0 || fww_path_is_under(p, real_cwd) { return true; }
+  return proc_arg(h, "--bind-try") && proc_arg(h, p) && proc_arg(h, p);
+}
+
+// Configures `h` to execute `shell_bin -c cmd_str` inside a bubblewrap mount namespace
+// using workspace-write confinement: read-only root (so git/gh/ssh/pnpm/nix reads work),
+// and read-write access strictly limited to `real_cwd`, `/tmp`, and standard toolchain caches.
+fww_configure_bwrap_bash :: (h: int, bwrap_bin: string, cwd: string, home: string, shell_bin: string, cmd_str: string) -> bool {
+  rb: [FS_PATH_MAX] u8;
+  real_cwd := fs_realpath(cwd, rb[..]);
+  if real_cwd.count == 0 { real_cwd = cwd; }
+
+  ok := proc_arg(h, bwrap_bin)
+        && proc_arg(h, "--ro-bind") && proc_arg(h, "/") && proc_arg(h, "/")
+        && proc_arg(h, "--dev") && proc_arg(h, "/dev")
+        && proc_arg(h, "--proc") && proc_arg(h, "/proc")
+        && proc_arg(h, "--bind") && proc_arg(h, "/tmp") && proc_arg(h, "/tmp");
+
+  if ok && home.count > 0 && !fww_path_is_under(home, real_cwd) {
+    ok = fww_bwrap_rw_try_sub(h, real_cwd, home, ".cache")
+         && fww_bwrap_rw_try_sub(h, real_cwd, home, ".local/share/pnpm")
+         && fww_bwrap_rw_try_sub(h, real_cwd, home, ".npm")
+         && fww_bwrap_rw_try_sub(h, real_cwd, home, ".pnpm-store")
+         && fww_bwrap_rw_try_sub(h, real_cwd, home, ".cargo");
+  }
+
+  ok = ok
+       && proc_arg(h, "--bind") && proc_arg(h, real_cwd) && proc_arg(h, real_cwd)
+       && proc_arg(h, "--chdir") && proc_arg(h, real_cwd)
+       && proc_arg(h, "--")
+       && proc_arg(h, shell_bin) && proc_arg(h, "-c") && proc_arg(h, cmd_str);
+  return ok;
 }
 
 // Format unified diff hunk for desktop UI's cp_act_edit (renders native +N/-M diff rows!).
@@ -9324,7 +9398,9 @@ fww_start_bash :: (r: [] FwRun, cfg: [] FwConfig, tool_idx: int, cmd_str: string
   h := proc_new();
   if h < 0 { return false; }
 
-  shell_bin := ifx fs_exists("/bin/bash") then "/bin/bash" else "/bin/sh";
+  shell_bin := ifx fs_exists("/bin/bash") then "/bin/bash"
+               else ifx fs_exists("/run/current-system/sw/bin/bash") then "/run/current-system/sw/bin/bash"
+               else "/bin/sh";
   use_sb := flawed_should_use_sandbox(cfg[0].sandbox_mode != FLAWED_SANDBOX_OFF, false, false, false, tool_os() == TOOL_MAC, true);
   ok := true;
   if cfg[0].confine_cwd && tool_os() == TOOL_MAC && fs_exists("/usr/bin/sandbox-exec") {
@@ -9332,12 +9408,14 @@ fww_start_bash :: (r: [] FwRun, cfg: [] FwConfig, tool_idx: int, cmd_str: string
     home_s := cast(string) r[0].home[0..<r[0].nhome];
     sn := fww_build_confined_seatbelt(cwd, home_s, sb_b[..]);
     ok = proc_arg(h, "/usr/bin/sandbox-exec") && proc_arg(h, "-p") && proc_arg(h, cast(string) sb_b[0..<sn]) && proc_arg(h, shell_bin) && proc_arg(h, "-c") && proc_arg(h, cmd_str);
+  } else if cfg[0].confine_cwd && tool_os() == TOOL_LINUX && fww_find_bwrap().count > 0 {
+    home_s := cast(string) r[0].home[0..<r[0].nhome];
+    ok = fww_configure_bwrap_bash(h, fww_find_bwrap(), cwd, home_s, shell_bin, cmd_str);
   } else if use_sb && fs_exists("/usr/bin/sandbox-exec") {
-    // Workspace-writable Seatbelt profile (Ch 12): allow read + process + writes only under cwd & /tmp.
-    sb_b: [4096] u8;
-    sn := fww_cat(sb_b[..], 0, "(version 1)(allow default)(deny file-write*)(allow file-write* (subpath \"");
-    sn = fww_cat(sb_b[..], sn, cwd);
-    sn = fww_cat(sb_b[..], sn, "\") (subpath \"/tmp\") (subpath \"/private/tmp\") (subpath \"/var/folders\") (literal \"/dev/null\") (literal \"/dev/tty\"))");
+    // Workspace-writable Seatbelt profile (Ch 12): allow read + process + writes only under cwd, temp dirs, & caches.
+    sb_b: [8192] u8;
+    home_s := cast(string) r[0].home[0..<r[0].nhome];
+    sn := fww_build_confined_seatbelt(cwd, home_s, sb_b[..]);
     ok = proc_arg(h, "/usr/bin/sandbox-exec") && proc_arg(h, "-p") && proc_arg(h, cast(string) sb_b[0..<sn]) && proc_arg(h, shell_bin) && proc_arg(h, "-c") && proc_arg(h, cmd_str);
   } else {
     ok = proc_arg(h, shell_bin) && proc_arg(h, "-c") && proc_arg(h, cmd_str);
@@ -15271,6 +15349,8 @@ fww_find_bytes :: (hay: string, needle: string) -> int {
 
 #test "oa_worker_cwd_confinement" {
   nb: [FS_PATH_MAX] u8;
+  res: [1024] u8;
+  wire: [1024] u8;
   #assert fww_normalize_abs_path("/a/b/../c//d/", nb[..]) == "/a/c/d";
   #assert fww_normalize_abs_path("/a/../../..", nb[..]) == "/";
   #assert fww_normalize_abs_path("/a/./b/.", nb[..]) == "/a/b";
@@ -15282,18 +15362,28 @@ fww_find_bytes :: (hay: string, needle: string) -> int {
   #assert !fww_path_is_under("/work", "/work/app");
   #assert fww_path_is_under("/anything", "/");
 
-  // Escaped Seatbelt profile preserves cwd confinement and blocks /Users reads outside cwd
+  // Windows path normalization and confinement (ready for Windows desktop host)
+  #assert fww_normalize_abs_path("C:\\Users\\dev\\app\\..\\secret\\", nb[..]) == "c:/Users/dev/secret";
+  #assert fww_normalize_abs_path("D:\\", nb[..]) == "d:/";
+  #assert fww_path_is_under("c:/Users/dev/app/src/a.ts", "c:/Users/dev/app");
+  #assert !fww_path_is_under("c:/Users/dev/app2/src/a.ts", "c:/Users/dev/app");
+  #assert !fww_path_is_under("d:/Users/dev/app/src/a.ts", "c:/Users/dev/app");
+  #assert fww_check_tool_confined_ex("C:\\Users\\dev\\app", "Read", "{\"file_path\":\"..\\\\secret.txt\"}", false, res[..], wire[..]) > 0;
+  #assert fww_check_tool_confined_ex("C:\\Users\\dev\\app", "Read", "{\"file_path\":\"src\\\\main.ts\"}", false, res[..], wire[..]) == 0;
+
+  // Escaped Seatbelt profile uses workspace-write confinement (allows reads, blocks writes outside cwd/tmp/caches)
   sb: [4096] u8;
   sn := fww_build_confined_seatbelt_for("/work/my \"app\"", "/work/my \"app\"", "/Users/tester", sb[..]);
   prof := cast(string) sb[0..<sn];
   #assert fww_contains_ci(prof, "(deny file-write*)");
-  #assert fww_contains_ci(prof, "(deny file-read-data (subpath \"/Users\") (subpath \"/Volumes\"))");
+  #assert !fww_contains_ci(prof, "deny file-read-data");
   #assert fww_contains_ci(prof, "/work/my \\\"app\\\"");
-  #assert fww_contains_ci(prof, "/Users/tester/.gitconfig");
+  #assert fww_contains_ci(prof, "/private/var/folders");
+  #assert fww_contains_ci(prof, "/private/tmp");
+  #assert fww_contains_ci(prof, "/Users/tester/.cache");
+  #assert fww_contains_ci(prof, "/Users/tester/Library/pnpm");
 
   // Confinement check rejects traversal, sibling prefixes, and absolute escapes
-  res: [1024] u8;
-  wire: [1024] u8;
   #assert fww_check_tool_confined_ex("/work/app", "Read", "{\"file_path\":\"../etc/passwd\"}", false, res[..], wire[..]) > 0;
   #assert fww_check_tool_confined_ex("/work/app", "Edit", "{\"file_path\":\"/etc/hosts\"}", false, res[..], wire[..]) > 0;
   #assert fww_check_tool_confined_ex("/work/app", "Write", "{\"file_path\":\"/work/app2/x.txt\"}", false, res[..], wire[..]) > 0;

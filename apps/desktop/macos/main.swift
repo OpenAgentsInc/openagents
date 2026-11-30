@@ -394,25 +394,61 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
         return canonical
     }
 
+    private static func desktopStateFileURL() -> URL {
+        if let xdg = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !xdg.isEmpty {
+            return URL(fileURLWithPath: xdg)
+                .appendingPathComponent("openagents", isDirectory: true)
+                .appendingPathComponent("desktop-state.json")
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config", isDirectory: true)
+            .appendingPathComponent("openagents", isDirectory: true)
+            .appendingPathComponent("desktop-state.json")
+    }
+
+    private static func loadPersistedState() -> (cwd: String?, recent: [String]) {
+        let url = desktopStateFileURL()
+        if let data = try? Data(contentsOf: url),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let cwd = obj["cwd"] as? String
+            let recent = obj["recentCwds"] as? [String] ?? []
+            return (cwd, recent)
+        }
+        // One-time fallback from legacy macOS UserDefaults into shared desktop-state.json.
+        let legacyCwd = UserDefaults.standard.string(forKey: cwdDefaultsKey)
+        let legacyRecent = UserDefaults.standard.stringArray(forKey: recentCwdsDefaultsKey) ?? []
+        return (legacyCwd, legacyRecent)
+    }
+
+    private static func savePersistedState(cwd: String, recent: [String]) {
+        let url = desktopStateFileURL()
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let payload: [String: Any] = ["cwd": cwd, "recentCwds": recent]
+        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
     private static func loadInitialDirectories() -> (cwd: String, recent: [String]) {
         let home = canonicalExistingDirectory(FileManager.default.homeDirectoryForCurrentUser.path)
             ?? FileManager.default.homeDirectoryForCurrentUser.path
         let envCwd = ProcessInfo.processInfo.environment["OA_DESKTOP_CWD"]
             .flatMap(canonicalExistingDirectory)
-        let savedCwd = UserDefaults.standard.string(forKey: cwdDefaultsKey)
-            .flatMap(canonicalExistingDirectory)
+        let persisted = loadPersistedState()
+        let savedCwd = persisted.cwd.flatMap(canonicalExistingDirectory)
         let active = envCwd ?? savedCwd ?? home
 
         var recent: [String] = [active]
-        let savedList = UserDefaults.standard.stringArray(forKey: recentCwdsDefaultsKey) ?? []
-        for entry in savedList {
+        for entry in persisted.recent {
             if let canon = canonicalExistingDirectory(entry), !recent.contains(canon) {
                 recent.append(canon)
                 if recent.count >= maxRecentCwds { break }
             }
         }
-        UserDefaults.standard.set(active, forKey: cwdDefaultsKey)
-        UserDefaults.standard.set(recent, forKey: recentCwdsDefaultsKey)
+        savePersistedState(cwd: active, recent: recent)
         return (active, recent)
     }
 
@@ -456,6 +492,12 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
         cfg.websiteDataStore = .default()
         cfg.setURLSchemeHandler(self.schemeHandler, forURLScheme: "openagents")
         let ucc = WKUserContentController()
+        let osScript = WKUserScript(
+            source: "if (document.documentElement) { document.documentElement.setAttribute('data-desktop-os', 'macos'); }",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+        ucc.addUserScript(osScript)
         cfg.userContentController = ucc
 
         let wv = WKWebView(
@@ -535,8 +577,7 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
             updated = Array(updated.prefix(Self.maxRecentCwds))
         }
         recentCwds = updated
-        UserDefaults.standard.set(canonical, forKey: Self.cwdDefaultsKey)
-        UserDefaults.standard.set(updated, forKey: Self.recentCwdsDefaultsKey)
+        Self.savePersistedState(cwd: canonical, recent: updated)
         pushCwdStateToWeb()
         focusWebInput()
     }
