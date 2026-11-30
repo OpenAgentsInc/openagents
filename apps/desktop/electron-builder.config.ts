@@ -1,4 +1,5 @@
 // Firm reason: 6 (Electron packager configuration — electron-builder exists only in Node/TS).
+import { execFileSync } from "node:child_process"
 import { copyFile, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -66,6 +67,68 @@ export async function writeAppUpdateYml(
   )
   const targetPath = path.join(resourcesDir, "app-update.yml")
   await writeFile(targetPath, content, "utf8")
+  return targetPath
+}
+
+export interface StampedBuildInfo {
+  readonly app: "desktop"
+  readonly channel: "dev" | "production"
+  readonly version: string
+  readonly build: number
+  readonly commit: string
+  readonly shortCommit: string
+  readonly builtAt: string
+  readonly platform: "macos" | "linux" | "windows"
+  readonly arch: "arm64" | "x64"
+}
+
+function resolveGitCommit(): string {
+  const envCommit = (process.env["OA_COMMIT"] ?? "").trim().toLowerCase()
+  if (/^[0-9a-f]{7,40}$/.test(envCommit)) return envCommit
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: packageDir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"]
+    })
+      .trim()
+      .toLowerCase()
+  } catch {
+    return ""
+  }
+}
+
+export async function writeBuildInfoJson(
+  resourcesDir: string,
+  opts: {
+    readonly channel: DesktopChannel
+    readonly version: string
+    readonly platform: "darwin" | "linux" | "win32" | string
+    readonly arch: "arm64" | "x64"
+    readonly commit?: string
+    readonly build?: number
+  }
+): Promise<string> {
+  const commit = (opts.commit ?? resolveGitCommit()).trim().toLowerCase()
+  const platform: "macos" | "linux" | "windows" =
+    opts.platform === "darwin" ? "macos" : opts.platform === "win32" ? "windows" : "linux"
+  const buildNum =
+    typeof opts.build === "number" && Number.isFinite(opts.build) && opts.build >= 0
+      ? Math.floor(opts.build)
+      : Math.max(0, Number.parseInt(process.env["OA_BUILD"] ?? "0", 10) || 0)
+  const payload: StampedBuildInfo = {
+    app: "desktop",
+    channel: opts.channel === "dev" ? "dev" : "production",
+    version: opts.version,
+    build: buildNum,
+    commit,
+    shortCommit: commit.slice(0, 10),
+    builtAt: new Date().toISOString(),
+    platform,
+    arch: opts.arch
+  }
+  const targetPath = path.join(resourcesDir, "build-info.json")
+  await writeFile(targetPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8")
   return targetPath
 }
 
@@ -140,9 +203,20 @@ function getBase(appId: string, channel: DesktopChannel): Configuration {
       }
 
       const resources = context.packager.getResourcesDir(context.appOutDir)
-      // Embed app-update.yml BEFORE macOS codesign and BEFORE DMG/ZIP/NSIS/AppImage/deb packaging
-      // so electron-updater works across all platforms without post-sign bundle mutation.
+      // Embed app-update.yml and build-info.json BEFORE macOS codesign and BEFORE
+      // DMG/ZIP/NSIS/AppImage/deb packaging so both electron-updater and #14189 channel
+      // identity checks work across all platforms without post-sign bundle mutation.
       await writeAppUpdateYml(resources, channel)
+      const version =
+        (process.env["OA_VERSION"] ?? "").trim() ||
+        context.packager.appInfo?.version ||
+        "1.0.0"
+      await writeBuildInfoJson(resources, {
+        channel,
+        version,
+        platform: context.electronPlatformName,
+        arch
+      })
       // Preserve our custom OpenAgents ICNS on macOS so no actool fallback alters the squircle.
       if (context.electronPlatformName === "darwin") {
         await copyFile(

@@ -252,3 +252,10 @@ so the app has not yet run end to end on Windows.
       and provide the signing identity to the build host.
 - [ ] Sign `OpenAgents.exe` and `resources/oa-worker.exe` in `windows/build.sh`, then launch on a
       Smart App Control PC and verify: window + WebUI load, folder picker, one prompt streams a reply.
+
+## Physical Windows verification for Electron OpenCode Desktop & Auto-Updater (#14189, #14190, 2026-11-30)
+
+macOS (`macbook-pro-m5`), Linux (`coderos-4080`, verified live on published `openagents-desktop-linux-x86_64.AppImage` v1.0.0-rc2), Web (`openagents.com`), Cloud Sandbox (`oa-sandbox-bridge-00041-cet`), and iOS TestFlight (Build 1450) are all built, deployed, and live-verified. On Tailscale, `rapping-pikachu` (`100.72.49.47`) has SSH/WinRM/RDP ports closed/filtered and `zephyr` is offline, so final physical Windows runtime verification requires either an interactive run or enabling OpenSSH/WinRM on a Windows host:
+
+- [ ] Download and install `https://openagents.com/download/latest/openagents-desktop-win-x64.exe` (or `arm64.exe`) on a Windows host (`rapping-pikachu` / `zephyr`), sign in via WorkOS, run one Gemini 4 Neon turn, and confirm Convex sync + auto-updater check (`latest.yml` / `dev` manifest).
+- [ ] Optional: sign the Windows NSIS installer (Azure Trusted Signing or EV cert) to eliminate SmartScreen / Smart App Control prompts.

@@ -10,7 +10,8 @@ import {
   getConfig,
   getPublishConfig,
   resolveUpdaterCacheDirName,
-  writeAppUpdateYml
+  writeAppUpdateYml,
+  writeBuildInfoJson
 } from "../../electron-builder.config.ts"
 import { detectInstalledExternalApps } from "./files/apps.ts"
 import {
@@ -36,7 +37,11 @@ import { DesktopLogger } from "./logging.ts"
 import { isNushell, parseShellEnv, resolveUserShell } from "./shell-env.ts"
 import { canonicalExistingDirectory, parseCliCwdArg } from "./state.ts"
 import { createDesktopStore } from "./storage.ts"
-import { formatUpdaterError } from "./updater-error.ts"
+import {
+  evaluateDesktopManifestUpdate,
+  formatUpdaterError,
+  readStampedBuildInfo
+} from "./updater-error.ts"
 import { INSTITUTE_NOIR_BG } from "./windows/defaults.ts"
 import { resolveWindowState } from "./windows/window-state.ts"
 
@@ -218,6 +223,74 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
 
     const netErr = formatUpdaterError(new Error("net::ERR_INTERNET_DISCONNECTED"))
     expect(netErr.message).toBe("Unable to reach update server.")
+  })
+
+  it("stamps build-info.json and enforces strict #14189 dev commit vs production SemVer channel policy", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-build-info-"))
+    try {
+      const infoPath = await writeBuildInfoJson(tmp, {
+        channel: "dev",
+        version: "1.0.0",
+        build: 42,
+        commit: "41921cb6fcc25d18166c7a837325d3e0a1fc4a3d",
+        platform: "darwin",
+        arch: "arm64"
+      })
+      expect(fs.existsSync(infoPath)).toBe(true)
+
+      const devId = readStampedBuildInfo(tmp, {
+        channel: "production",
+        version: "0.0.0",
+        build: 0,
+        commit: ""
+      })
+      expect(devId.channel).toBe("dev")
+      expect(devId.commit).toBe("41921cb6fcc25d18166c7a837325d3e0a1fc4a3d")
+      expect(devId.shortCommit).toBe("41921cb6fc")
+      expect(devId.platform).toBe("macos")
+      expect(devId.arch).toBe("arm64")
+
+      // dev channel: triggers on remote main SHA change, ignores identical SHA
+      expect(
+        evaluateDesktopManifestUpdate(devId, {
+          latest: { version: "1.0.0", build: 42, commit: "41921cb6fcc25d18166c7a837325d3e0a1fc4a3d" }
+        }).decision
+      ).toBe("up_to_date")
+      const devAvail = evaluateDesktopManifestUpdate(devId, {
+        latest: {
+          version: "1.0.0",
+          build: 42,
+          commit: "deadbeef1234567890abcdef1234567890abcdef",
+          summary: "feat: next main commit"
+        }
+      })
+      expect(devAvail.decision).toBe("available")
+      expect(devAvail.summary).toContain("deadbeef12")
+
+      // production channel: ignores untagged main commit diffs, enforces anti-downgrade, accepts SemVer bump
+      const prodId = { ...devId, channel: "production" as const, version: "1.0.0-rc2", build: 2 }
+      expect(
+        evaluateDesktopManifestUpdate(prodId, {
+          latest: {
+            version: "1.0.0-rc2",
+            build: 2,
+            commit: "deadbeef1234567890abcdef1234567890abcdef"
+          }
+        }).decision
+      ).toBe("up_to_date")
+      expect(
+        evaluateDesktopManifestUpdate(prodId, {
+          latest: { version: "0.9.9", build: 99, commit: "deadbeef12" }
+        }).decision
+      ).toBe("up_to_date")
+      expect(
+        evaluateDesktopManifestUpdate(prodId, {
+          latest: { version: "1.0.0", build: 3, commit: "deadbeef12" }
+        }).decision
+      ).toBe("available")
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
   })
 
   it("persists window bounds, recent workspaces, editor & font prefs in node:sqlite desktop store", () => {

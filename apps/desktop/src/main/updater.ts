@@ -1,9 +1,16 @@
-// Firm reason: 6 (Electron auto-updater wiring via electron-updater — Node/Electron only).
+// Firm reason: 6 (Electron auto-updater wiring via electron-updater + #14189 dev/prod channel manifest policy — Node/Electron only).
 import { app, dialog } from "electron"
 import electronUpdater from "electron-updater"
-import { formatUpdaterError } from "./updater-error.ts"
+import {
+  evaluateDesktopManifestUpdate,
+  formatUpdaterError,
+  readStampedBuildInfo,
+  type DesktopManifestPayload
+} from "./updater-error.ts"
 
 const { autoUpdater } = electronUpdater
+const DEFAULT_CLOUD_ORIGIN = (process.env["OA_CLOUD_ORIGIN"] ?? "https://openagents.com").replace(/\/+$/, "")
+const DEV_POLL_INTERVAL_MS = 10 * 60 * 1000
 
 export interface DesktopUpdateSnapshot {
   readonly kind: "update"
@@ -31,20 +38,64 @@ const resolvedChannel = (): "dev" | "production" => {
   return raw === "dev" ? "dev" : "production"
 }
 
+const buildIdentity = readStampedBuildInfo(app.isPackaged ? process.resourcesPath : undefined, {
+  channel: resolvedChannel(),
+  version: app.getVersion(),
+  build: Number.parseInt(String(import.meta.env.OA_BUILD ?? "0"), 10) || 0,
+  commit: String(import.meta.env.OA_COMMIT ?? "")
+})
+
 let currentState: DesktopUpdateSnapshot = {
   kind: "update",
   status: "idle",
-  channel: resolvedChannel(),
-  currentVersion: app.getVersion(),
-  currentBuild: 0,
-  currentCommit: "",
-  latestVersion: app.getVersion(),
-  latestBuild: 0,
-  latestCommit: "",
+  channel: buildIdentity.channel,
+  currentVersion: buildIdentity.version,
+  currentBuild: buildIdentity.build,
+  currentCommit: buildIdentity.commit,
+  latestVersion: buildIdentity.version,
+  latestBuild: buildIdentity.build,
+  latestCommit: buildIdentity.commit,
   summary: "",
   canAutoApply: false,
   autoApplyMode: "download",
   detail: ""
+}
+
+async function checkDevMainManifest(manual: boolean): Promise<boolean> {
+  if (buildIdentity.channel !== "dev" || !buildIdentity.commit) return false
+  const url = `${DEFAULT_CLOUD_ORIGIN}/api/updates/manifest?app=desktop-bare&channel=dev&platform=${buildIdentity.platform}&arch=${buildIdentity.arch}`
+  try {
+    const resp = await fetch(url, { headers: { accept: "application/json" } })
+    if (!resp.ok) return false
+    const manifest = (await resp.json()) as DesktopManifestPayload
+    const evaluated = evaluateDesktopManifestUpdate(buildIdentity, manifest)
+    if (evaluated.decision === "available") {
+      setState({
+        status: updateDownloaded ? "ready" : "available",
+        latestVersion: evaluated.latestVersion,
+        latestBuild: evaluated.latestBuild,
+        latestCommit: evaluated.latestCommit,
+        summary: evaluated.summary,
+        canAutoApply: true,
+        autoApplyMode: "download",
+        detail: ""
+      })
+      return true
+    }
+    if (manual && evaluated.decision === "up_to_date") {
+      setState({
+        status: "up_to_date",
+        latestVersion: evaluated.latestVersion,
+        latestBuild: evaluated.latestBuild,
+        latestCommit: evaluated.latestCommit || buildIdentity.commit,
+        canAutoApply: false,
+        detail: ""
+      })
+    }
+  } catch {
+    // Background dev-manifest check is best-effort; electron-updater still runs.
+  }
+  return false
 }
 
 function setState(patch: Partial<DesktopUpdateSnapshot>): void {
@@ -145,17 +196,31 @@ export function initAutoUpdater(listener?: (snapshot: DesktopUpdateSnapshot) => 
 
   setTimeout(() => {
     manualCheckInFlight = false
+    if (buildIdentity.channel === "dev") {
+      void checkDevMainManifest(false)
+      setInterval(() => {
+        void checkDevMainManifest(false)
+      }, DEV_POLL_INTERVAL_MS).unref()
+    }
     void autoUpdater.checkForUpdates().catch(() => undefined)
   }, 15_000)
 }
 
 export function checkForUpdatesNow(): void {
   if (!app.isPackaged) {
+    if (buildIdentity.channel === "dev" && buildIdentity.commit) {
+      setState({ status: "checking", detail: "" })
+      void checkDevMainManifest(true)
+      return
+    }
     setState({ status: "up_to_date", detail: "Local dev build" })
     return
   }
   manualCheckInFlight = true
   setState({ status: "checking", detail: "" })
+  if (buildIdentity.channel === "dev") {
+    void checkDevMainManifest(true)
+  }
   void autoUpdater.checkForUpdates().catch((err: unknown) => {
     handleUpdaterFailure(err)
   })

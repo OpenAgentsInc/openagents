@@ -1,6 +1,7 @@
 // Firm reason: 6 (Electron Vite bundler configuration — electron-vite/Vite exist only in Node/TS).
 import tailwindcss from "@tailwindcss/vite"
 import { defineConfig } from "electron-vite"
+import { execFileSync } from "node:child_process"
 import path from "node:path"
 import type { Plugin } from "vite"
 
@@ -9,6 +10,22 @@ function resolveChannel(): "local" | "dev" | "beta" | "prod" {
   if (raw === "local" || raw === "dev" || raw === "beta" || raw === "prod") return raw
   if (raw === "latest") return "prod"
   return "prod"
+}
+
+function resolveCommitSha(): string {
+  const envCommit = (process.env.OA_COMMIT ?? "").trim().toLowerCase()
+  if (/^[0-9a-f]{7,40}$/.test(envCommit)) return envCommit
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: import.meta.dirname,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"]
+    })
+      .trim()
+      .toLowerCase()
+  } catch {
+    return ""
+  }
 }
 
 // Keep every statically-imported renderer module in a single initial chunk so
@@ -36,12 +53,18 @@ const webRoot = path.resolve(desktopRoot, "../../web")
 export default defineConfig(({ command }) => {
   const channel = resolveChannel()
   const version = process.env.OA_VERSION ?? "1.0.0"
+  const commit = resolveCommitSha()
+  const shortCommit = commit.slice(0, 10)
+  const build = (process.env.OA_BUILD ?? "0").trim()
 
   return {
     main: {
       define: {
         "import.meta.env.OA_CHANNEL": JSON.stringify(channel === "local" ? "dev" : channel),
-        "import.meta.env.OA_VERSION": JSON.stringify(version)
+        "import.meta.env.OA_VERSION": JSON.stringify(version),
+        "import.meta.env.OA_COMMIT": JSON.stringify(commit),
+        "import.meta.env.OA_SHORT_COMMIT": JSON.stringify(shortCommit),
+        "import.meta.env.OA_BUILD": JSON.stringify(build)
       },
       build: {
         minify: command === "build",
