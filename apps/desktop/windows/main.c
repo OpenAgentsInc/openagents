@@ -4,7 +4,7 @@
 // @effect/ui bundle (resources/WebUI, served on https://openagents.example/), and one
 // oa-worker.exe child on pipes. The page talks to this host with window.chrome.webview.postMessage
 // ({method: drag|getAuth|authMagicStart|authMagicVerify|authOAuth|authSyncToken|authLogout|
-// interrupt|getCwd|pickCwd|setCwd|submit}); the host answers with window.__oaBareEvent /
+// interrupt|getCwd|pickCwd|setCwd|setConversation|submit}); the host answers with window.__oaBareEvent /
 // __oaBareAck / __oaBareRpc / __oaBareFocus, exactly as the Linux and macOS hosts do.
 //
 // WorkOS sign-in is required before oa-worker starts (OA_AGENT_REQUIRE_AUTH=1): Magic Auth email
@@ -1957,6 +1957,27 @@ static BOOL worker_set_cwd(const char *next) {
   return TRUE;
 }
 
+// Switches the worker to a Convex conversation (its id is the worker session), or to a fresh
+// session for a new chat when raw_id is empty. Ignored mid-turn, as on Linux and macOS.
+static void worker_set_conversation(const char *raw_id) {
+  if (g.turn_active) return;
+  char next[sizeof(g.session_id)];
+  next[0] = '\0';
+  if (raw_id) {
+    while (*raw_id == ' ' || *raw_id == '\t' || *raw_id == '\r' || *raw_id == '\n') raw_id++;
+    snprintf(next, sizeof(next), "%s", raw_id);
+    size_t n = strlen(next);
+    while (n > 0 && (next[n - 1] == ' ' || next[n - 1] == '\t' || next[n - 1] == '\r' || next[n - 1] == '\n')) next[--n] = '\0';
+  }
+  if (next[0] && strcmp(next, g.session_id) == 0) return;
+  InterlockedIncrement(&g.worker_gen);  // the old worker's exit is not news
+  worker_stop_process();
+  if (next[0]) snprintf(g.session_id, sizeof(g.session_id), "%s", next);
+  else generate_session_id();
+  oa_log("conversation -> %s", g.session_id);
+  (void)worker_ensure_started();
+}
+
 // ---------------------------------------------------------------- Working directory selection
 
 static void apply_working_directory(const char *raw) {
@@ -2081,6 +2102,12 @@ static void handle_page_message(const char *json) {
     char *path = signed_in ? json_get_str(json, len, "path") : NULL;
     if (path) apply_working_directory(path);
     free(path);
+  } else if (strcmp(method, "setConversation") == 0) {
+    if (signed_in) {
+      char conv[128];
+      json_copy_str(json, len, "conversationId", conv, sizeof(conv), "");
+      worker_set_conversation(conv);
+    }
   } else if (strcmp(method, "submit") == 0) {
     // Strict auth gate: never process inference for signed-out users.
     if (!signed_in) {
