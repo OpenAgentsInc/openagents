@@ -1,4 +1,4 @@
-// Firm reason: 6 (macOS AppKit NSWindow + WKWebView + WKURLSchemeHandler host for the bare Coax + @effect/ui desktop app).
+// Firm reason: 6 (macOS AppKit NSWindow + WKWebView + oa-worker process host for the bare Coax + @effect/ui desktop app).
 import AppKit
 import Foundation
 import WebKit
@@ -65,15 +65,281 @@ private final class BareSchemeHandler: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {}
 }
 
+/// Thin child-process bridge to the bundled compiled Coax `oa-worker` binary running
+/// `google/gemini-4-neon` with full permissions and MCP disabled.
+private final class NeonWorkerSession {
+    private let queue = DispatchQueue(label: "openagents.bare.neon-worker", qos: .userInitiated)
+    private let workerPath: String
+    private let cwd: String
+    private let sessionID: String
+    private let onEvent: ([String: Any]) -> Void
+
+    private var process: Process?
+    private var stdinHandle: FileHandle?
+    private var stdoutBuf = Data()
+    private var stderrTail = ""
+    private var isReady = false
+    private var turnActive = false
+    private var pendingLines: [String] = []
+    private var shuttingDown = false
+
+    init(workerPath: String, cwd: String, onEvent: @escaping ([String: Any]) -> Void) {
+        self.workerPath = workerPath
+        self.cwd = cwd
+        self.sessionID = "bare-\(UUID().uuidString.lowercased().prefix(12))"
+        self.onEvent = onEvent
+    }
+
+    func warmStart() {
+        queue.async { [weak self] in
+            self?.ensureStartedLocked()
+        }
+    }
+
+    func sendPrompt(_ prompt: String) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            guard self.ensureStartedLocked() else {
+                self.emit([
+                    "kind": "ended",
+                    "ending": "error",
+                    "text": "Failed to launch oa-worker at \(self.workerPath)"
+                ])
+                return
+            }
+            let payload: [String: Any] = [
+                "task": prompt,
+                "session": self.sessionID,
+                "cwd": self.cwd,
+                "model": "google/gemini-4-neon"
+            ]
+            guard let data = try? JSONSerialization.data(withJSONObject: payload),
+                  let json = String(data: data, encoding: .utf8) else {
+                return
+            }
+            self.turnActive = true
+            let line = json + "\n"
+            if self.isReady {
+                self.writeRawLocked(line)
+            } else {
+                self.pendingLines.append(line)
+            }
+        }
+    }
+
+    func interrupt() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.writeRawLocked("{\"interrupt\":true}\n")
+        }
+    }
+
+    func shutdown() {
+        queue.sync {
+            shuttingDown = true
+            writeRawLocked("{\"stop\":true}\n")
+            try? stdinHandle?.close()
+            stdinHandle = nil
+            if let proc = process, proc.isRunning {
+                proc.terminate()
+            }
+            process = nil
+            isReady = false
+            turnActive = false
+            pendingLines.removeAll()
+        }
+    }
+
+    @discardableResult
+    private func ensureStartedLocked() -> Bool {
+        if let proc = process, proc.isRunning {
+            return true
+        }
+        guard FileManager.default.isExecutableFile(atPath: workerPath) else {
+            return false
+        }
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: workerPath)
+        proc.currentDirectoryURL = URL(fileURLWithPath: cwd)
+        proc.environment = Self.workerEnvironment()
+
+        let inPipe = Pipe()
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardInput = inPipe
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+
+        stdoutBuf.removeAll(keepingCapacity: true)
+        stderrTail = ""
+        isReady = false
+
+        outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let chunk = handle.availableData
+            guard let self else { return }
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            self.queue.async {
+                self.consumeStdoutLocked(chunk)
+            }
+        }
+
+        errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let chunk = handle.availableData
+            guard let self else { return }
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            if let str = String(data: chunk, encoding: .utf8) {
+                self.queue.async {
+                    self.stderrTail = String((self.stderrTail + str).suffix(4096))
+                }
+            }
+        }
+
+        proc.terminationHandler = { [weak self] terminated in
+            guard let self else { return }
+            outPipe.fileHandleForReading.readabilityHandler = nil
+            errPipe.fileHandleForReading.readabilityHandler = nil
+            self.queue.async {
+                let wasActive = self.turnActive
+                let wasShuttingDown = self.shuttingDown
+                let detail = self.stderrTail.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.process = nil
+                self.stdinHandle = nil
+                self.isReady = false
+                self.turnActive = false
+                self.pendingLines.removeAll()
+                if wasActive && !wasShuttingDown {
+                    let msg = detail.isEmpty
+                        ? "oa-worker exited (status \(terminated.terminationStatus))"
+                        : detail
+                    self.emit([
+                        "kind": "ended",
+                        "ending": "error",
+                        "text": msg
+                    ])
+                }
+            }
+        }
+
+        do {
+            try proc.run()
+            self.process = proc
+            self.stdinHandle = inPipe.fileHandleForWriting
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func consumeStdoutLocked(_ chunk: Data) {
+        stdoutBuf.append(chunk)
+        let newline: UInt8 = 0x0A
+        while let idx = stdoutBuf.firstIndex(of: newline) {
+            let lineData = stdoutBuf[stdoutBuf.startIndex..<idx]
+            stdoutBuf.removeSubrange(stdoutBuf.startIndex...idx)
+            guard !lineData.isEmpty,
+                  let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                  let kind = obj["kind"] as? String else {
+                continue
+            }
+            handleWorkerEventLocked(kind: kind, obj: obj)
+        }
+    }
+
+    private func handleWorkerEventLocked(kind: String, obj: [String: Any]) {
+        switch kind {
+        case "ready":
+            isReady = true
+            if !pendingLines.isEmpty {
+                let queued = pendingLines
+                pendingLines.removeAll()
+                for line in queued {
+                    writeRawLocked(line)
+                }
+            }
+        case "permit":
+            // Full permissions: auto-allow any interactive permit immediately so nothing stalls.
+            if let ticket = obj["ticket"] as? NSNumber {
+                let answer: [String: Any] = [
+                    "answer": true,
+                    "ticket": ticket.intValue,
+                    "option": "allow_session"
+                ]
+                if let data = try? JSONSerialization.data(withJSONObject: answer),
+                   let json = String(data: data, encoding: .utf8) {
+                    writeRawLocked(json + "\n")
+                }
+            }
+        case "thought", "ask", "command", "view", "reply", "phase":
+            emit(obj)
+        case "ended":
+            turnActive = false
+            emit(obj)
+        default:
+            break
+        }
+    }
+
+    private func writeRawLocked(_ line: String) {
+        guard let handle = stdinHandle, let data = line.data(using: .utf8) else { return }
+        try? handle.write(contentsOf: data)
+    }
+
+    private func emit(_ event: [String: Any]) {
+        DispatchQueue.main.async { [onEvent] in
+            onEvent(event)
+        }
+    }
+
+    private static func workerEnvironment() -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let extraPaths = [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "\(home)/.nix-profile/bin",
+            "\(home)/google-cloud-sdk/bin",
+            "\(home)/.local/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin"
+        ]
+        var merged = (env["PATH"] ?? "").split(separator: ":").map(String.init)
+        for p in extraPaths where !merged.contains(p) {
+            merged.append(p)
+        }
+        env["PATH"] = merged.joined(separator: ":")
+        env["SSH_CONNECTION"] = "1"
+        env["OA_AGENT_MODEL"] = "google/gemini-4-neon"
+        env["OA_AGENT_PERMISSION_MODE"] = "bypass"
+        env["OA_AGENT_BYPASS_PERMISSIONS"] = "1"
+        env["OA_AGENT_SANDBOX_MODE"] = "off"
+        env["OA_AGENT_GIT_GUARD"] = "0"
+        env["OA_AGENT_HOOKS_MODE"] = "off"
+        env["OA_AGENT_AUTO_MEMORY"] = "0"
+        env["OA_MCP_ALLOWLIST_EMPTY"] = "1"
+        env["OA_MCP_SERVERS_JSON"] = "[]"
+        return env
+    }
+}
+
 private final class BareWindowController: NSObject, NSWindowDelegate, WKScriptMessageHandler {
     let window: NSWindow
     let webView: WKWebView
     private let schemeHandler: BareSchemeHandler
+    private let worker: NeonWorkerSession
 
-    init(webUIRoot: URL) {
+    init(webUIRoot: URL, workerPath: String) {
         self.schemeHandler = BareSchemeHandler(rootURL: webUIRoot)
 
-        let frame = NSRect(x: 0, y: 0, width: 960, height: 640)
+        let frame = NSRect(x: 0, y: 0, width: 960, height: 680)
         let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         let win = NSWindow(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
         win.title = "OpenAgents"
@@ -101,7 +367,20 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKScriptMe
         }
         self.webView = wv
 
+        let envCwd = ProcessInfo.processInfo.environment["OA_DESKTOP_CWD"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cwd = envCwd.isEmpty ? FileManager.default.homeDirectoryForCurrentUser.path : envCwd
+
+        var dispatchToWeb: (([String: Any]) -> Void)?
+        self.worker = NeonWorkerSession(workerPath: workerPath, cwd: cwd) { event in
+            dispatchToWeb?(event)
+        }
+
         super.init()
+
+        dispatchToWeb = { [weak self] event in
+            self?.pushEventToWeb(event)
+        }
 
         win.delegate = self
         ucc.add(self, name: "oaDesktop")
@@ -111,11 +390,22 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKScriptMe
             wv.load(URLRequest(url: url))
         }
         win.makeKeyAndOrderFront(nil)
+        worker.warmStart()
     }
 
     func show() {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func shutdown() {
+        worker.shutdown()
+    }
+
+    private func pushEventToWeb(_ event: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: event),
+              let json = String(data: data, encoding: .utf8) else { return }
+        webView.evaluateJavaScript("window.__oaBareEvent && window.__oaBareEvent(\(json));", completionHandler: nil)
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -129,10 +419,19 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKScriptMe
             return
         }
 
+        if method == "interrupt" {
+            worker.interrupt()
+            return
+        }
+
         if method == "submit" {
             let id = body["id"] as? String ?? ""
             let text = body["text"] as? String ?? ""
-            let accepted = Self.validatePromptWithCoax(text) != nil
+            let validated = Self.validatePromptWithCoax(text)
+            let accepted = validated != nil
+            if let prompt = validated {
+                worker.sendPrompt(prompt)
+            }
             if let idJSON = try? JSONSerialization.data(withJSONObject: [id]),
                let idList = String(data: idJSON, encoding: .utf8) {
                 let js = "window.__oaBareAck && window.__oaBareAck(\(idList)[0], \(accepted ? "true" : "false"));"
@@ -162,12 +461,18 @@ private final class BareAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installStandardMenus()
-        guard let webUIRoot = Bundle.main.resourceURL?.appendingPathComponent("WebUI") else {
+        guard let resURL = Bundle.main.resourceURL else {
             NSApp.terminate(nil)
             return
         }
-        controller = BareWindowController(webUIRoot: webUIRoot)
+        let webUIRoot = resURL.appendingPathComponent("WebUI")
+        let workerPath = resURL.appendingPathComponent("oa-worker").path
+        controller = BareWindowController(webUIRoot: webUIRoot, workerPath: workerPath)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        controller?.shutdown()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

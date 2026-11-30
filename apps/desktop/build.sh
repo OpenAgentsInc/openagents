@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Firm reason: 5 (thin build wrapper around coax, clang, swiftc, pnpm, and codesign; holds no logic).
-# Builds apps/desktop/build/OpenAgents.app: bare Coax core + @effect/ui WKWebView desktop app.
+# Builds apps/desktop/build/OpenAgents.app: bare Coax core + oa-worker + @effect/ui WKWebView desktop app.
 #   apps/desktop/build.sh [--open]
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -21,7 +21,10 @@ res="$stage/Contents/Resources"
 rm -rf "$stage"
 mkdir -p "$work/c" "$stage/Contents/MacOS" "$res/WebUI"
 
-# 1. Compile Coax core to C11 object
+# 1. Compile Coax core + oa-worker binary in parallel
+COAX_TOOL_BUILD_ONLY=1 COAX="$coax" "$repo/coax/web/tool.sh" "$repo/openagents/runtime/oa-worker.coax" < /dev/null > /dev/null &
+worker_pid=$!
+
 "$coax" c "$here/core.coax" --library --header "$work/c/core.h" > "$work/c/core.c"
 /usr/bin/clang -std=gnu11 -mmacosx-version-min=14.0 -O2 -w -c "$work/c/core.c" -o "$work/c/core.o"
 
@@ -40,7 +43,12 @@ xcrun -sdk macosx swiftc -O -swift-version 5 -parse-as-library -target arm64-app
   -framework AppKit -framework WebKit \
   -o "$stage/Contents/MacOS/OpenAgents"
 
-# 4. Assemble bundle metadata + desktop app icon + ad-hoc codesign
+# 4. Stage bundled Coax oa-worker + metadata + desktop icon + ad-hoc codesign
+wait "$worker_pid"
+coax_hash="$(shasum -a 256 "$coax" | cut -d " " -f 1)"
+cp "$repo/coax/web/build/tools/oa-worker-$coax_hash" "$res/oa-worker"
+chmod +x "$res/oa-worker"
+
 cp "$here/Info.plist" "$stage/Contents/Info.plist"
 cp "$here/resources/OpenAgents.icns" "$res/OpenAgents.icns"
 codesign --force --sign - "$stage" >/dev/null

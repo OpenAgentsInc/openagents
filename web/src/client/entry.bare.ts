@@ -1,13 +1,23 @@
 import { BrowserHost } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
-import { BareApp, startNativeWindowDrag, SubmitBarePrompt } from "./BareApp.ts"
+import {
+  BareApp,
+  InterruptBareTurn,
+  startNativeWindowDrag,
+  SubmitBarePrompt
+} from "./BareApp.ts"
 
 const installBackgroundWindowDrag = () => {
   if (typeof document === "undefined") return
   document.addEventListener("mousedown", (event) => {
     if (event.button !== 0) return
     const target = event.target
-    if (target instanceof Element && target.closest(".oa-bare-bar")) return
+    if (
+      target instanceof Element &&
+      (target.closest(".oa-bare-bar") || target.closest(".oa-bare-thread-inner"))
+    ) {
+      return
+    }
     startNativeWindowDrag()
   })
 }
@@ -33,6 +43,8 @@ const focusInput = () => {
   el?.focus()
 }
 
+const BareServices = Layer.mergeAll(SubmitBarePrompt.layer, InterruptBareTurn.layer)
+
 const Main = Layer.effectDiscard(
   Effect.gen(function* () {
     installBackgroundWindowDrag()
@@ -42,7 +54,7 @@ const Main = Layer.effectDiscard(
     yield* BrowserHost.mountEffect(BareApp, {}, rootEl)
     focusInput()
   })
-).pipe(Layer.provide(SubmitBarePrompt.layer))
+).pipe(Layer.provide(BareServices))
 
 if (typeof document !== "undefined" && document.getElementById("app") !== null) {
   Layer.launch(Main).pipe(Effect.runFork)
