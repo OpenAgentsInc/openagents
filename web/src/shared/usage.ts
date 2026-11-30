@@ -49,6 +49,8 @@ export const UsageSummary = Schema.Struct({
   todayUsdMicros: Schema.Number,
   monthUsdMicros: Schema.Number,
   usdCreditsMicros: Schema.Number,
+  creditsExpiresAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
+  starterClaimed: Schema.optional(Schema.Boolean),
   activeRuns: Schema.Number,
   activeSessionContextPct: Schema.Number,
   providers: Schema.Array(ProviderQuotaSnapshot)
@@ -124,6 +126,14 @@ export const normalizeUsageSummary = (
     todayUsdMicros: num("todayUsdMicros"),
     monthUsdMicros: num("monthUsdMicros"),
     usdCreditsMicros: num("usdCreditsMicros"),
+    ...(typeof rec["creditsExpiresAtMs"] === "number" && Number.isFinite(rec["creditsExpiresAtMs"])
+      ? { creditsExpiresAtMs: rec["creditsExpiresAtMs"] }
+      : rec["creditsExpiresAtMs"] === null
+        ? { creditsExpiresAtMs: null }
+        : {}),
+    ...(typeof rec["starterClaimed"] === "boolean"
+      ? { starterClaimed: rec["starterClaimed"] }
+      : {}),
     activeRuns: num("activeRuns"),
     activeSessionContextPct: num("activeSessionContextPct"),
     providers

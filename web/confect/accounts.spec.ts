@@ -28,6 +28,49 @@ export const RevokeSessionResult = Schema.Struct({
   revokedAtMs: Schema.Number,
 });
 
+export const StarterCreditGrantView = Schema.Struct({
+  grantId: Schema.String,
+  githubUserId: Schema.String,
+  githubLogin: Schema.String,
+  initialMicros: Schema.Number,
+  remainingMicros: Schema.Number,
+  activeMicros: Schema.Number,
+  grantedAtMs: Schema.Number,
+  expiresAtMs: Schema.Number,
+  expired: Schema.Boolean,
+  exhausted: Schema.Boolean,
+});
+
+export const AccountCreditStatusResult = Schema.Struct({
+  accountId: Schema.String,
+  balanceUsdMicros: Schema.Number,
+  starterClaimed: Schema.Boolean,
+  starterGrant: Schema.NullOr(StarterCreditGrantView),
+  nearestExpiryMs: Schema.NullOr(Schema.Number),
+  updatedMs: Schema.Number,
+});
+
+export const GitHubClaimCheckResult = Schema.Struct({
+  claimed: Schema.Boolean,
+  claimedByAccountId: Schema.NullOr(Schema.String),
+  githubLogin: Schema.NullOr(Schema.String),
+});
+
+export const ClaimGitHubStarterResult = Schema.Struct({
+  ok: Schema.Boolean,
+  alreadyClaimedBySelf: Schema.Boolean,
+  code: Schema.optional(Schema.String),
+  message: Schema.optional(Schema.String),
+  status: AccountCreditStatusResult,
+});
+
+export const DeductCreditsResult = Schema.Struct({
+  ok: Schema.Boolean,
+  deductedMicros: Schema.Number,
+  balanceUsdMicros: Schema.Number,
+  nearestExpiryMs: Schema.NullOr(Schema.Number),
+});
+
 export default GroupSpec.make()
   .addFunction(
     FunctionSpec.publicQuery({
@@ -85,9 +128,59 @@ export default GroupSpec.make()
   )
   .addFunction(
     FunctionSpec.publicQuery({
+      name: "getCreditStatus",
+      returns: () => AccountCreditStatusResult,
+    }).middleware(RequireAccount),
+  )
+  .addFunction(
+    FunctionSpec.publicQuery({
       name: "getReferralStats",
       returns: () => Schema.NullOr(referralStatsTable.Doc),
     }).middleware(RequireAccount),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "getCreditStatusInternal",
+      args: () => ({
+        accountId: Schema.String,
+        nowMs: Schema.optional(Schema.Number),
+      }),
+      returns: () => AccountCreditStatusResult,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "checkGitHubClaimedInternal",
+      args: () => ({
+        githubUserId: Schema.String,
+      }),
+      returns: () => GitHubClaimCheckResult,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalMutation({
+      name: "claimGitHubStarterCreditsInternal",
+      args: () => ({
+        accountId: Schema.String,
+        githubUserId: Schema.String,
+        githubLogin: Schema.String,
+        githubCreatedAtMs: Schema.Number,
+        nowMs: Schema.optional(Schema.Number),
+      }),
+      returns: () => ClaimGitHubStarterResult,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalMutation({
+      name: "deductCreditsInternal",
+      args: () => ({
+        accountId: Schema.String,
+        amountMicros: Schema.Number,
+        reason: Schema.String,
+        nowMs: Schema.optional(Schema.Number),
+      }),
+      returns: () => DeductCreditsResult,
+    }),
   )
   .addFunction(
     FunctionSpec.internalQuery({

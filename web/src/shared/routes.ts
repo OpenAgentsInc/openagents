@@ -4,6 +4,7 @@ import { Schema } from "effect"
 export const AppRoute = Route.union({
   Home: Route.make("/"),
   Login: Route.make("/login"),
+  Claim: Route.make("/claim"),
   ChatIndex: Route.make("/chat"),
   Conversation: Route.make("/chat/:id", { params: { id: Schema.String } }),
   LegacyConversation: Route.make("/c/:id", { params: { id: Schema.String } }),

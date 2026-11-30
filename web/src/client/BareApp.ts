@@ -15,6 +15,13 @@ import {
   AppUpdateState,
   type AppUpdateStatus
 } from "../shared/app-update.ts"
+import {
+  formatCreditExpiryRemaining,
+  formatUsdCredits,
+  STARTER_CREDIT_DOLLARS,
+  STARTER_CREDIT_EXPIRY_DAYS,
+  STARTER_GITHUB_MIN_AGE_DAYS
+} from "../shared/credits.ts"
 import { ActivityGroup } from "../ui/ai/ActivityGroup.ts"
 import {
   attachmentPreviewUrl,
@@ -365,6 +372,10 @@ export const BareWorkerEvent = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("update"),
     state: AppUpdateState
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("creditsRefresh"),
+    autoClaim: Schema.Boolean
   })
 ])
 export type BareWorkerEvent = typeof BareWorkerEvent.Type
@@ -459,6 +470,11 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
         }
       }
     }
+    case "creditsRefresh":
+      return {
+        kind: "creditsRefresh",
+        autoClaim: asBool(obj["autoClaim"])
+      }
     default:
       return null
   }
@@ -697,6 +713,77 @@ export const BareConversationSyncPayload = Schema.Struct({
 })
 export type BareConversationSyncPayload = typeof BareConversationSyncPayload.Type
 
+export const BareCreditsSnapshot = Schema.Struct({
+  loaded: Schema.Boolean,
+  balanceUsdMicros: Schema.Number,
+  starterClaimed: Schema.Boolean,
+  eligibleToClaim: Schema.Boolean,
+  githubConnected: Schema.Boolean,
+  githubLogin: Schema.NullOr(Schema.String),
+  githubAlreadyClaimedByOther: Schema.Boolean,
+  githubAccountTooNew: Schema.Boolean,
+  githubAccountAgeDays: Schema.NullOr(Schema.Number),
+  nearestExpiryMs: Schema.NullOr(Schema.Number),
+  expired: Schema.Boolean
+})
+export type BareCreditsSnapshot = typeof BareCreditsSnapshot.Type
+
+const EMPTY_BARE_CREDITS: BareCreditsSnapshot = {
+  loaded: false,
+  balanceUsdMicros: 0,
+  starterClaimed: false,
+  eligibleToClaim: false,
+  githubConnected: false,
+  githubLogin: null,
+  githubAlreadyClaimedByOther: false,
+  githubAccountTooNew: false,
+  githubAccountAgeDays: null,
+  nearestExpiryMs: null,
+  expired: false
+}
+
+const parseBareCreditsPayload = (raw: unknown): BareCreditsSnapshot | null => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const rec = raw as Record<string, unknown>
+  if (rec["ok"] === false && rec["status"] === undefined && rec["balanceUsdMicros"] === undefined) {
+    return null
+  }
+  const source =
+    typeof rec["status"] === "object" && rec["status"] !== null && !Array.isArray(rec["status"])
+      ? (rec["status"] as Record<string, unknown>)
+      : rec
+  if (typeof source["balanceUsdMicros"] !== "number") return null
+  const starterGrant =
+    typeof source["starterGrant"] === "object" &&
+    source["starterGrant"] !== null &&
+    !Array.isArray(source["starterGrant"])
+      ? (source["starterGrant"] as Record<string, unknown>)
+      : null
+  return {
+    loaded: true,
+    balanceUsdMicros: Math.max(0, Math.trunc(source["balanceUsdMicros"])),
+    starterClaimed: source["starterClaimed"] === true,
+    eligibleToClaim: source["eligibleToClaim"] === true,
+    githubConnected: source["githubConnected"] === true,
+    githubLogin:
+      typeof source["githubLogin"] === "string" && source["githubLogin"].trim().length > 0
+        ? source["githubLogin"].trim()
+        : null,
+    githubAlreadyClaimedByOther: source["githubAlreadyClaimedByOther"] === true,
+    githubAccountTooNew: source["githubAccountTooNew"] === true,
+    githubAccountAgeDays:
+      typeof source["githubAccountAgeDays"] === "number" &&
+      Number.isFinite(source["githubAccountAgeDays"])
+        ? source["githubAccountAgeDays"]
+        : null,
+    nearestExpiryMs:
+      typeof source["nearestExpiryMs"] === "number" && Number.isFinite(source["nearestExpiryMs"])
+        ? source["nearestExpiryMs"]
+        : null,
+    expired: starterGrant?.["expired"] === true
+  }
+}
+
 export const BareMsg = UiSchema.TaggedEnum({
   LoginEmailChanged: { value: Schema.String },
   LoginCodeChanged: { value: Schema.String },
@@ -707,6 +794,24 @@ export const BareMsg = UiSchema.TaggedEnum({
   LoginClickedChangeEmail: {},
   LoginClickedOAuth: { provider: BareOAuthProvider },
   LoginAuthSettled: { result: BareAuthRpcAck },
+  CreditsStatusLoaded: {
+    credits: Schema.NullOr(BareCreditsSnapshot),
+    autoClaim: Schema.Boolean
+  },
+  CreditsClickedConnectGitHub: {},
+  CreditsGitHubConnectSettled: {
+    ok: Schema.Boolean,
+    message: Schema.NullOr(Schema.String)
+  },
+  CreditsClickedClaim: {},
+  CreditsClaimSettled: {
+    ok: Schema.Boolean,
+    error: Schema.NullOr(Schema.String),
+    credits: Schema.NullOr(BareCreditsSnapshot)
+  },
+  CreditsClickedRefresh: {},
+  CreditsClickedSkip: {},
+  CreditsClickedOpenClaim: {},
   ConvexHydrated: { result: BareConvexHydrateResult },
   ConversationsSynced: {
     accountId: Schema.String,
@@ -743,6 +848,66 @@ export const BareMsg = UiSchema.TaggedEnum({
   InsertedMentionText: { text: Schema.String }
 })
 export type BareMsg = typeof BareMsg.Type
+
+const fetchBareCreditsCmd = Command.make(
+  "openagents/FetchBareCredits",
+  { args: { autoClaim: Schema.Boolean } },
+  ({ autoClaim }) =>
+    Effect.promise<BareMsg>(async () => {
+      const res = await invokeNativeRpc<Record<string, unknown>>("creditsStatus", {}, 15_000)
+      const parsed = parseBareCreditsPayload(res)
+      return BareMsg.CreditsStatusLoaded({ credits: parsed, autoClaim })
+    })
+)
+
+const claimBareCreditsCmd = Command.make(
+  "openagents/ClaimBareCredits",
+  {},
+  () =>
+    Effect.promise<BareMsg>(async () => {
+      const res = await invokeNativeRpc<Record<string, unknown>>("creditsClaim", {}, 20_000)
+      if (!res) {
+        return BareMsg.CreditsClaimSettled({
+          ok: false,
+          error: "Could not reach OpenAgents credits service. Try again.",
+          credits: null
+        })
+      }
+      const credits = parseBareCreditsPayload(res)
+      const ok = res["ok"] === true
+      const error =
+        !ok && typeof res["error"] === "string" && res["error"].trim().length > 0
+          ? res["error"].trim()
+          : !ok && typeof res["message"] === "string" && res["message"].trim().length > 0
+            ? res["message"].trim()
+            : !ok
+              ? "Unable to claim $50 starter credits."
+              : null
+      return BareMsg.CreditsClaimSettled({ ok, error, credits })
+    })
+)
+
+const connectBareGitHubCmd = Command.make(
+  "openagents/ConnectBareGitHub",
+  {},
+  () =>
+    Effect.promise<BareMsg>(async () => {
+      const res = await invokeNativeRpc<Record<string, unknown>>("connectGitHub", {}, 20_000)
+      if (!res || res["ok"] !== true) {
+        return BareMsg.CreditsGitHubConnectSettled({
+          ok: false,
+          message:
+            typeof res?.["message"] === "string" && res["message"].trim().length > 0
+              ? res["message"].trim()
+              : "Could not start GitHub connection. Try again or visit openagents.com/claim."
+        })
+      }
+      return BareMsg.CreditsGitHubConnectSettled({
+        ok: true,
+        message: "Finish connecting GitHub in your browser, then return here."
+      })
+    })
+)
 
 export class StartBareMagicAuth extends Command.Service<StartBareMagicAuth>()(
   "openagents/StartBareMagicAuth",
@@ -1389,6 +1554,12 @@ export const BareModel = Schema.Struct({
   loginPendingAction: BareLoginPendingAction,
   loginError: Schema.NullOr(Schema.String),
   loginInfo: Schema.NullOr(Schema.String),
+  credits: BareCreditsSnapshot,
+  creditsClaimBusy: Schema.Boolean,
+  creditsClaimError: Schema.NullOr(Schema.String),
+  creditsClaimInfo: Schema.NullOr(Schema.String),
+  creditsClaimDismissed: Schema.Boolean,
+  creditsClaimModalOpen: Schema.Boolean,
   conversationId: Schema.String,
   activeTurnId: Schema.String,
   hydratedAccountId: Schema.String,
@@ -1639,6 +1810,9 @@ const applyWorkerEvent = (
   event: BareWorkerEvent,
   at: number
 ): WorkerUpdateResult => {
+  if (event.kind === "creditsRefresh") {
+    return { model, commands: [] }
+  }
   if (event.kind === "auth") {
     if (event.state === "signed_in") {
       const changedAccount =
@@ -1693,6 +1867,12 @@ const applyWorkerEvent = (
         loginPendingAction: "none" as const,
         loginError: null,
         loginInfo: null,
+        credits: EMPTY_BARE_CREDITS,
+        creditsClaimBusy: false,
+        creditsClaimError: null,
+        creditsClaimInfo: null,
+        creditsClaimDismissed: false,
+        creditsClaimModalOpen: false,
         conversationId: "",
         activeTurnId: "",
         hydratedAccountId: "",
@@ -2124,6 +2304,185 @@ const AppleMark = <Msg>(h: Html.H<Msg>) =>
       )
     )
 
+const renderClaimCreditsGate = (h: Html.H<BareMsg>, model: BareModel) => {
+  const cr = model.credits
+  const expiryText = formatCreditExpiryRemaining(cr.nearestExpiryMs)
+  const busy = model.creditsClaimBusy
+
+  return h.main
+    .class("lw-page")
+    .attrs({ "data-testid": "bare-claim-credits-gate" })
+    .children(
+      h.div.class("lw-card").children(
+        h.div.class("lw-brand").children(
+          OpenAgentsMark(h),
+          h.span.class("lw-brand-name").children("OpenAgents")
+        ),
+        h.h1
+          .class("m-0 text-[22px] font-semibold tracking-tight text-primary")
+          .attrs({ "data-testid": "bare-claim-heading" })
+          .children(`Claim $${STARTER_CREDIT_DOLLARS} of credits`),
+        h.p.class("m-0 text-[13px] leading-relaxed text-secondary").children(
+          `Connect your GitHub account to claim $${STARTER_CREDIT_DOLLARS} in OpenAgents credits. One $${STARTER_CREDIT_DOLLARS} batch per GitHub account (accounts must be at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old). Credits expire after ${STARTER_CREDIT_EXPIRY_DAYS} days.`
+        ),
+
+        model.creditsClaimError !== null
+          ? Alert(h, {
+              color: "danger",
+              variant: "soft",
+              title: "Cannot claim credits",
+              description: model.creditsClaimError,
+              attrs: { "data-testid": "bare-claim-error" }
+            })
+          : model.creditsClaimInfo !== null
+            ? Alert(h, {
+                color: "info",
+                variant: "soft",
+                title: "Credits",
+                description: model.creditsClaimInfo,
+                attrs: { "data-testid": "bare-claim-info" }
+              })
+            : null,
+
+        cr.starterClaimed && cr.balanceUsdMicros > 0
+          ? h.div.class("flex flex-col gap-2.5").children(
+              h.div.class("flex items-center justify-between rounded-lg border border-subtle px-3 py-2.5").children(
+                h.span.class("font-mono text-[18px] font-semibold text-primary tabular-nums").children(
+                  formatUsdCredits(cr.balanceUsdMicros)
+                ),
+                expiryText
+                  ? h.span.class("text-xs text-tertiary").children(`Expires · ${expiryText}`)
+                  : null
+              ),
+              Button(h, {
+                color: "primary",
+                variant: "solid",
+                size: "lg",
+                block: true,
+                className: "lw-primary",
+                attrs: { "data-testid": "bare-claim-continue-btn" },
+                onClick: BareMsg.CreditsClickedSkip() as BareMsg,
+                children: "Start coding"
+              })
+            )
+          : !cr.githubConnected
+            ? h.div.class("flex flex-col gap-2").children(
+                Button(h, {
+                  color: "primary",
+                  variant: "solid",
+                  size: "lg",
+                  block: true,
+                  disabled: busy,
+                  className: "lw-primary",
+                  attrs: { "data-testid": "bare-claim-connect-github-btn" },
+                  onClick: BareMsg.CreditsClickedConnectGitHub() as BareMsg,
+                  children: busy
+                    ? "Opening GitHub…"
+                    : `Connect GitHub to claim $${STARTER_CREDIT_DOLLARS}`
+                }),
+                Button(h, {
+                  color: "secondary",
+                  variant: "outline",
+                  size: "md",
+                  block: true,
+                  disabled: busy,
+                  attrs: { "data-testid": "bare-claim-refresh-btn" },
+                  onClick: BareMsg.CreditsClickedRefresh() as BareMsg,
+                  children: "I connected GitHub — Refresh"
+                }),
+                Button(h, {
+                  color: "secondary",
+                  variant: "ghost",
+                  size: "sm",
+                  block: true,
+                  attrs: { "data-testid": "bare-claim-skip-btn" },
+                  onClick: BareMsg.CreditsClickedSkip() as BareMsg,
+                  children: "Skip for now"
+                })
+              )
+            : cr.githubAlreadyClaimedByOther
+              ? h.div.class("flex flex-col gap-2").children(
+                  Alert(h, {
+                    color: "warning",
+                    variant: "soft",
+                    title: "GitHub account already claimed",
+                    description: `GitHub account @${cr.githubLogin ?? "connected"} has already claimed its $${STARTER_CREDIT_DOLLARS} credit batch.`,
+                    attrs: { "data-testid": "bare-claim-already-used" }
+                  }),
+                  Button(h, {
+                    color: "secondary",
+                    variant: "outline",
+                    size: "md",
+                    block: true,
+                    disabled: busy,
+                    attrs: { "data-testid": "bare-claim-refresh-btn" },
+                    onClick: BareMsg.CreditsClickedRefresh() as BareMsg,
+                    children: "Refresh status"
+                  }),
+                  Button(h, {
+                    color: "secondary",
+                    variant: "ghost",
+                    size: "sm",
+                    block: true,
+                    attrs: { "data-testid": "bare-claim-skip-btn" },
+                    onClick: BareMsg.CreditsClickedSkip() as BareMsg,
+                    children: "Continue to app"
+                  })
+                )
+              : cr.githubAccountTooNew
+                ? h.div.class("flex flex-col gap-2").children(
+                    Alert(h, {
+                      color: "warning",
+                      variant: "soft",
+                      title: `GitHub account must be ${STARTER_GITHUB_MIN_AGE_DAYS}+ days old`,
+                      description:
+                        cr.githubAccountAgeDays !== null
+                          ? `GitHub account @${cr.githubLogin ?? ""} is ${cr.githubAccountAgeDays} day${cr.githubAccountAgeDays === 1 ? "" : "s"} old. Starter credits require an account at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old.`
+                          : `Starter credits require a GitHub account at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old.`,
+                      attrs: { "data-testid": "bare-claim-too-new" }
+                    }),
+                    Button(h, {
+                      color: "secondary",
+                      variant: "ghost",
+                      size: "sm",
+                      block: true,
+                      attrs: { "data-testid": "bare-claim-skip-btn" },
+                      onClick: BareMsg.CreditsClickedSkip() as BareMsg,
+                      children: "Continue to app"
+                    })
+                  )
+                : h.div.class("flex flex-col gap-2").children(
+                    h.div.class("flex items-center justify-between rounded-lg border border-subtle px-3 py-2 text-xs text-secondary").children(
+                      h.span.children(`GitHub: @${cr.githubLogin ?? "connected"}`),
+                      h.span.class("font-mono text-primary").children(`$${STARTER_CREDIT_DOLLARS}.00 · ${STARTER_CREDIT_EXPIRY_DAYS}d`)
+                    ),
+                    Button(h, {
+                      color: "primary",
+                      variant: "solid",
+                      size: "lg",
+                      block: true,
+                      disabled: busy,
+                      className: "lw-primary",
+                      attrs: { "data-testid": "bare-claim-submit-btn" },
+                      onClick: BareMsg.CreditsClickedClaim() as BareMsg,
+                      children: busy
+                        ? "Claiming credits…"
+                        : `Claim $${STARTER_CREDIT_DOLLARS} of credits`
+                    }),
+                    Button(h, {
+                      color: "secondary",
+                      variant: "ghost",
+                      size: "sm",
+                      block: true,
+                      attrs: { "data-testid": "bare-claim-skip-btn" },
+                      onClick: BareMsg.CreditsClickedSkip() as BareMsg,
+                      children: "Skip for now"
+                    })
+                  )
+      )
+    )
+}
+
 const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
   const pending = model.loginPendingAction
   const anyBusy = pending !== "none"
@@ -2356,6 +2715,12 @@ export const BareApp = Html.component({
       loginPendingAction: "none" as const,
       loginError: null,
       loginInfo: null,
+      credits: EMPTY_BARE_CREDITS,
+      creditsClaimBusy: false,
+      creditsClaimError: null,
+      creditsClaimInfo: null,
+      creditsClaimDismissed: false,
+      creditsClaimModalOpen: false,
       conversationId: "",
       activeTurnId: "",
       hydratedAccountId: "",
@@ -3019,11 +3384,101 @@ export const BareApp = Html.component({
     },
 
     WorkerEvent: ($, msg) => {
+      if (msg.event.kind === "creditsRefresh") {
+        if ($.model.authState !== "signed_in") return $.model
+        return $.evolve({
+          creditsClaimBusy: true,
+          creditsClaimError: null
+        }).run(fetchBareCreditsCmd.make({ autoClaim: msg.event.autoClaim }))
+      }
+      const prevAuthState = $.model.authState
+      const prevAccountId = $.model.authAccountId
       const result = applyWorkerEvent($.model, msg.event, msg.at)
-      return result.commands.length > 0
-        ? $.set(result.model).run(...result.commands)
+      const shouldFetchCredits =
+        (msg.event.kind === "auth" &&
+          msg.event.state === "signed_in" &&
+          (prevAuthState !== "signed_in" || prevAccountId !== msg.event.accountId)) ||
+        (msg.event.kind === "ended" && result.model.authState === "signed_in")
+      const nextCommands = shouldFetchCredits
+        ? [...result.commands, fetchBareCreditsCmd.make({ autoClaim: false })]
+        : result.commands
+      return nextCommands.length > 0
+        ? $.set(result.model).run(...nextCommands)
         : result.model
     },
+
+    CreditsStatusLoaded: ($, { autoClaim, credits }) => {
+      if (!credits) {
+        return $.evolve({ creditsClaimBusy: false })
+      }
+      if (autoClaim && credits.eligibleToClaim && !credits.starterClaimed) {
+        return $.evolve({
+          credits,
+          creditsClaimBusy: true,
+          creditsClaimError: null,
+          creditsClaimInfo: null
+        }).run(claimBareCreditsCmd.make())
+      }
+      return $.evolve({
+        credits,
+        creditsClaimBusy: false,
+        ...(credits.starterClaimed && credits.balanceUsdMicros > 0
+          ? { creditsClaimModalOpen: false }
+          : {})
+      })
+    },
+
+    CreditsClickedConnectGitHub: ($) =>
+      $.evolve({
+        creditsClaimBusy: true,
+        creditsClaimError: null,
+        creditsClaimInfo: null
+      }).run(connectBareGitHubCmd.make()),
+
+    CreditsGitHubConnectSettled: ($, { message, ok }) =>
+      $.evolve({
+        creditsClaimBusy: false,
+        creditsClaimError: ok ? null : message,
+        creditsClaimInfo: ok ? message : null
+      }),
+
+    CreditsClickedClaim: ($) =>
+      $.evolve({
+        creditsClaimBusy: true,
+        creditsClaimError: null,
+        creditsClaimInfo: null
+      }).run(claimBareCreditsCmd.make()),
+
+    CreditsClaimSettled: ($, { credits, error, ok }) =>
+      $.evolve({
+        ...(credits ? { credits } : {}),
+        creditsClaimBusy: false,
+        creditsClaimError: ok ? null : error,
+        creditsClaimInfo: ok
+          ? `$${STARTER_CREDIT_DOLLARS}.00 in credits added (valid for ${STARTER_CREDIT_EXPIRY_DAYS} days).`
+          : null,
+        ...(ok ? { creditsClaimModalOpen: false, creditsClaimDismissed: true } : {})
+      }),
+
+    CreditsClickedRefresh: ($) =>
+      $.evolve({
+        creditsClaimBusy: true,
+        creditsClaimError: null
+      }).run(fetchBareCreditsCmd.make({ autoClaim: false })),
+
+    CreditsClickedSkip: ($) =>
+      $.evolve({
+        creditsClaimDismissed: true,
+        creditsClaimModalOpen: false,
+        creditsClaimError: null
+      }),
+
+    CreditsClickedOpenClaim: ($) =>
+      $.evolve({
+        creditsClaimModalOpen: true,
+        creditsClaimError: null,
+        creditsClaimBusy: true
+      }).run(fetchBareCreditsCmd.make({ autoClaim: false })),
 
     IdleFlushElapsed: ($, msg) => {
       if (msg.gen !== $.model.flushGen) {
@@ -3126,6 +3581,18 @@ export const BareApp = Html.component({
     if (model.authState !== "signed_in") {
       return renderLoginGate(h, model)
     }
+
+    const shouldShowClaimGate =
+      model.creditsClaimModalOpen ||
+      (model.credits.loaded &&
+        !model.credits.starterClaimed &&
+        model.credits.balanceUsdMicros <= 0 &&
+        !model.creditsClaimDismissed)
+    if (shouldShowClaimGate) {
+      return renderClaimCreditsGate(h, model)
+    }
+
+    const creditsExpiryLabel = formatCreditExpiryRemaining(model.credits.nearestExpiryMs)
 
     const hasMessages = model.messages.length > 0
     const isLoadingConv = model.loadingConversationId.length > 0
@@ -3319,6 +3786,48 @@ export const BareApp = Html.component({
                         )
                     )
                 })(),
+                model.credits.loaded
+                  ? h.div
+                      .attrs({
+                        "data-slot": "sidebar-credits",
+                        "data-testid": "bare-sidebar-credits"
+                      })
+                      .class("flex items-center justify-between gap-2 pb-2")
+                      .children(
+                        model.credits.balanceUsdMicros > 0
+                          ? h.div.class("flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md border border-subtle px-2.5 py-1.5 text-xs").children(
+                              h.span.class("text-tertiary").children("Credits"),
+                              h.span.class("flex items-center gap-1.5 font-mono tabular-nums").children(
+                                h.span
+                                  .class("font-medium text-primary")
+                                  .attrs({ "data-testid": "bare-sidebar-credits-amount" })
+                                  .children(formatUsdCredits(model.credits.balanceUsdMicros)),
+                                creditsExpiryLabel
+                                  ? h.span.class("text-[10px] text-tertiary").children(creditsExpiryLabel)
+                                  : null
+                              )
+                            )
+                          : !model.credits.starterClaimed
+                            ? Button(h, {
+                                size: "xs",
+                                variant: "solid",
+                                color: "primary",
+                                block: true,
+                                attrs: { "data-testid": "bare-sidebar-claim-btn" },
+                                onClick: BareMsg.CreditsClickedOpenClaim() as BareMsg,
+                                children: `Claim $${STARTER_CREDIT_DOLLARS} of credits`
+                              })
+                            : h.div.class("flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md border border-subtle px-2.5 py-1.5 text-xs").children(
+                                h.span.class("text-tertiary").children("Credits"),
+                                h.span
+                                  .class("font-mono text-secondary tabular-nums")
+                                  .attrs({ "data-testid": "bare-sidebar-credits-amount" })
+                                  .children(
+                                    model.credits.expired ? "$0.00 · Expired" : "$0.00"
+                                  )
+                              )
+                      )
+                  : null,
                 h.div
                   .attrs({
                     "data-slot": "sidebar-footer",
@@ -3640,7 +4149,39 @@ export const BareApp = Html.component({
                             RequestedBrowse: () => BareMsg.RequestedPickCwd(),
                             SelectedDirectory: ({ path }) => BareMsg.SelectedCwd({ path })
                           }
-                        })
+                        }),
+                        model.credits.loaded
+                          ? model.credits.balanceUsdMicros > 0
+                            ? h.span
+                                .class("ml-auto inline-flex items-center gap-1.5 font-mono text-[11px] text-tertiary tabular-nums")
+                                .attrs({ "data-testid": "bare-composer-credits" })
+                                .children(
+                                  h.span.class("text-secondary").children(
+                                    `${formatUsdCredits(model.credits.balanceUsdMicros)} credits`
+                                  ),
+                                  creditsExpiryLabel
+                                    ? h.span.children(`· ${creditsExpiryLabel}`)
+                                    : null
+                                )
+                            : !model.credits.starterClaimed
+                              ? Button(h, {
+                                  size: "2xs",
+                                  variant: "ghost",
+                                  color: "primary",
+                                  className: "ml-auto font-mono text-[11px]",
+                                  attrs: { "data-testid": "bare-composer-claim-btn" },
+                                  onClick: BareMsg.CreditsClickedOpenClaim() as BareMsg,
+                                  children: `Claim $${STARTER_CREDIT_DOLLARS} credits →`
+                                })
+                              : h.span
+                                  .class("ml-auto font-mono text-[11px] text-tertiary tabular-nums")
+                                  .attrs({ "data-testid": "bare-composer-credits" })
+                                  .children(
+                                    model.credits.expired
+                                      ? "$0.00 credits · Expired"
+                                      : "$0.00 credits"
+                                  )
+                          : null
                       )
                   )
               )

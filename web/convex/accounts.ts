@@ -1,7 +1,12 @@
 import registeredFunctions from "../confect/_generated/registeredFunctions/accounts";
 
+export const checkGitHubClaimedInternal = registeredFunctions.checkGitHubClaimedInternal;
 export const checkSessionRevoked = registeredFunctions.checkSessionRevoked;
+export const claimGitHubStarterCreditsInternal = registeredFunctions.claimGitHubStarterCreditsInternal;
+export const deductCreditsInternal = registeredFunctions.deductCreditsInternal;
 export const getBalance = registeredFunctions.getBalance;
+export const getCreditStatus = registeredFunctions.getCreditStatus;
+export const getCreditStatusInternal = registeredFunctions.getCreditStatusInternal;
 export const getReferralStats = registeredFunctions.getReferralStats;
 export const listDevices = registeredFunctions.listDevices;
 export const me = registeredFunctions.me;

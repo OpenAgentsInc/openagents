@@ -15,7 +15,9 @@ import fs from "node:fs"
 import { Effect, Queue, Stream } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import { resolveRequestOrigin } from "../../mcp/OAuthServer.ts"
+import { computeInferenceCostMicros } from "../../shared/credits.ts"
 import { Auth, AuthError, type AuthPrincipal } from "../Auth.ts"
+import { CreditLedgerService } from "../CreditLedgerService.ts"
 import {
   declareRoute,
   INFERENCE_ROUTE_AUTH_SPECS,
@@ -472,10 +474,56 @@ export interface InferenceRoutesOptions {
   readonly fetchImpl?: typeof fetch | undefined
 }
 
+interface ParsedInferenceUsage {
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly cachedInputTokens: number
+}
+
+const parseUsageObject = (raw: unknown): ParsedInferenceUsage | null => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const rec = raw as Record<string, unknown>
+  const inputTokens =
+    typeof rec["prompt_tokens"] === "number" && Number.isFinite(rec["prompt_tokens"])
+      ? Math.max(0, Math.trunc(rec["prompt_tokens"]))
+      : typeof rec["input_tokens"] === "number" && Number.isFinite(rec["input_tokens"])
+        ? Math.max(0, Math.trunc(rec["input_tokens"]))
+        : 0
+  const outputTokens =
+    typeof rec["completion_tokens"] === "number" && Number.isFinite(rec["completion_tokens"])
+      ? Math.max(0, Math.trunc(rec["completion_tokens"]))
+      : typeof rec["output_tokens"] === "number" && Number.isFinite(rec["output_tokens"])
+        ? Math.max(0, Math.trunc(rec["output_tokens"]))
+        : 0
+  const details =
+    typeof rec["prompt_tokens_details"] === "object" &&
+    rec["prompt_tokens_details"] !== null &&
+    !Array.isArray(rec["prompt_tokens_details"])
+      ? (rec["prompt_tokens_details"] as Record<string, unknown>)
+      : null
+  const cachedInputTokens =
+    details && typeof details["cached_tokens"] === "number" && Number.isFinite(details["cached_tokens"])
+      ? Math.max(0, Math.trunc(details["cached_tokens"]))
+      : 0
+  if (inputTokens === 0 && outputTokens === 0) return null
+  return { inputTokens, outputTokens, cachedInputTokens }
+}
+
+const extractUsageFromJsonBody = (bodyText: string): ParsedInferenceUsage | null => {
+  try {
+    const parsed = JSON.parse(bodyText) as Record<string, unknown>
+    return parseUsageObject(parsed["usage"])
+  } catch {
+    return null
+  }
+}
+
 export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
   HttpRouter.addAll(
     Effect.gen(function*() {
       const auth = yield* Auth
+      const creditLedgerOpt = yield* Effect.serviceOption(CreditLedgerService)
+      const creditLedger = creditLedgerOpt._tag === "Some" ? creditLedgerOpt.value : null
       const env = options?.env ?? process.env
       const fetchImpl = options?.fetchImpl ?? globalThis.fetch
 
@@ -492,6 +540,34 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 },
                 403
               )
+            }
+
+            const meterCredits =
+              creditLedger !== null &&
+              principal.authMethod !== "dev_local" &&
+              principal.authMethod !== "nip98" &&
+              principal.accountId.trim().length > 0
+
+            if (meterCredits && creditLedger.enforceBalance) {
+              const summary = yield* creditLedger.getAccountSummary(principal.accountId)
+              if (summary.balanceUsdMicros <= 0) {
+                const expired = Boolean(summary.starterGrant?.expired)
+                return yield* jsonResponse(
+                  {
+                    error: summary.starterClaimed
+                      ? expired
+                        ? "Your $50 starter credits have expired."
+                        : "Your OpenAgents credit balance is $0.00."
+                      : "Claim your $50 of starter credits (connect GitHub) to use OpenAgents.",
+                    code: summary.starterClaimed
+                      ? "credits_exhausted_or_expired"
+                      : "credits_claim_required",
+                    claimUrl: "/claim",
+                    balanceUsdMicros: 0
+                  },
+                  402
+                )
+              }
             }
 
             const rawText = yield* req.text.pipe(
@@ -545,30 +621,81 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               upstream.headers.get("content-type") ??
               (normalized.value.stream ? "text/event-stream; charset=utf-8" : "application/json")
 
+            const recordUsageDeduction = (usage: ParsedInferenceUsage | null) => {
+              if (!meterCredits || !usage) return
+              const costMicros = computeInferenceCostMicros({
+                model: normalized.value.model,
+                inputTokens: usage.inputTokens,
+                outputTokens: usage.outputTokens,
+                cachedInputTokens: usage.cachedInputTokens
+              })
+              if (costMicros <= 0) return
+              void Effect.runPromise(
+                creditLedger
+                  .deduct({
+                    accountId: principal.accountId,
+                    amountMicros: costMicros,
+                    reason: `inference:${normalized.value.model}`
+                  })
+                  .pipe(Effect.ignore)
+              )
+            }
+
             if (normalized.value.stream && upstream.ok && upstream.body) {
               const reader = upstream.body.getReader()
+              const decoder = new TextDecoder()
               const bytesStream = Stream.callback<Uint8Array>((queue) =>
                 Effect.acquireRelease(
                   Effect.sync(() => {
                     let active = true
+                    let sseCarry = ""
+                    let latestUsage: ParsedInferenceUsage | null = null
+                    let deducted = false
+                    const flushDeduction = () => {
+                      if (deducted) return
+                      deducted = true
+                      recordUsageDeduction(latestUsage)
+                    }
+                    const inspectSseText = (chunkText: string) => {
+                      sseCarry += chunkText
+                      const lines = sseCarry.split("\n")
+                      sseCarry = lines.pop() ?? ""
+                      for (const rawLine of lines) {
+                        const line = rawLine.trim()
+                        if (!line.startsWith("data:")) continue
+                        const payload = line.slice(5).trim()
+                        if (!payload || payload === "[DONE]") continue
+                        if (!payload.includes("usage")) continue
+                        const found = extractUsageFromJsonBody(payload)
+                        if (found) latestUsage = found
+                      }
+                    }
                     const pump = async () => {
                       try {
                         while (active) {
                           const { done, value } = await reader.read()
                           if (done) break
                           if (value && value.byteLength > 0) {
+                            if (meterCredits) {
+                              inspectSseText(decoder.decode(value, { stream: true }))
+                            }
                             Queue.offerUnsafe(queue, value)
                           }
+                        }
+                        if (meterCredits && sseCarry.trim().length > 0) {
+                          inspectSseText("\n")
                         }
                       } catch {
                         // upstream or client closed stream
                       } finally {
+                        flushDeduction()
                         Queue.endUnsafe(queue)
                       }
                     }
                     void pump()
                     return () => {
                       active = false
+                      flushDeduction()
                       controller.abort()
                       void reader.cancel().catch(() => undefined)
                     }
@@ -591,6 +718,26 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               try: () => upstream.text(),
               catch: () => new Error("Failed reading upstream inference response.")
             })
+            if (upstream.ok && meterCredits) {
+              const usage = extractUsageFromJsonBody(bodyText)
+              if (usage) {
+                const costMicros = computeInferenceCostMicros({
+                  model: normalized.value.model,
+                  inputTokens: usage.inputTokens,
+                  outputTokens: usage.outputTokens,
+                  cachedInputTokens: usage.cachedInputTokens
+                })
+                if (costMicros > 0) {
+                  yield* creditLedger
+                    .deduct({
+                      accountId: principal.accountId,
+                      amountMicros: costMicros,
+                      reason: `inference:${normalized.value.model}`
+                    })
+                    .pipe(Effect.ignore)
+                }
+              }
+            }
             return HttpServerResponse.text(bodyText, {
               status: upstream.status,
               contentType: upstreamContentType,

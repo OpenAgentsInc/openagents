@@ -245,18 +245,18 @@ final class MobileAccountController: NSObject, ObservableObject, ASWebAuthentica
         errorMessage = nil
         statusMessage = nil
         defer { isBusy = false }
-        guard let url = URL(string: auth.origin + "/api/integrations/github/connect") else { return }
+        guard let url = URL(string: auth.origin + "/api/auth/github/connect") else { return }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = Data("{\"return_to\":\"/settings\"}".utf8)
+        req.httpBody = Data("{\"returnTo\":\"/claim?auto_claim=1\",\"nativeRedirectUri\":\"openagents://github/callback\"}".utf8)
         do {
             let authed = try await auth.authorize(req)
             let (data, resp) = try await URLSession.shared.data(for: authed)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if (200..<300).contains(code),
                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let authURLStr = (obj["url"] as? String) ?? (obj["authorize_url"] as? String),
+               let authURLStr = (obj["authorizeUrl"] as? String) ?? (obj["url"] as? String) ?? (obj["authorize_url"] as? String),
                let authURL = URL(string: authURLStr) {
                 await UIApplication.shared.open(authURL)
             } else {

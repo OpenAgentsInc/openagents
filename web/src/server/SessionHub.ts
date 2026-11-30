@@ -86,6 +86,10 @@ import {
 } from "../shared/provider-accounts.ts"
 import type { EffortLevel } from "../shared/teams-projects.ts"
 import {
+  computeInferenceCostMicros
+} from "../shared/credits.ts"
+import { CreditLedgerService } from "./CreditLedgerService.ts"
+import {
   classifyProviderUsageLimit,
   isProviderHarness,
   type ProviderHarness
@@ -890,6 +894,7 @@ export class SessionHub extends Context.Service<SessionHub, {
       const agentRuntimeStoreOpt = yield* Effect.serviceOption(AgentRuntimeStore)
       const workspaceServiceOpt = yield* Effect.serviceOption(WorkspaceService)
       const mobilePushOpt = yield* Effect.serviceOption(MobilePushService)
+      const creditLedgerOpt = yield* Effect.serviceOption(CreditLedgerService)
       const fireLoopMonitorOpt = yield* Effect.serviceOption(FireLoopMonitor)
       const fireLoopMonitor =
         fireLoopMonitorOpt._tag === "Some" ? fireLoopMonitorOpt.value : FireLoopMonitor.make()
@@ -2532,6 +2537,36 @@ export class SessionHub extends Context.Service<SessionHub, {
                                 }
                         ).pipe(Effect.ignore)
                       )
+                    }
+                  }
+                  if (
+                    ev.kind === "ended" &&
+                    creditLedgerOpt._tag === "Some" &&
+                    managed.accountId.trim().length > 0 &&
+                    managed.activeProviderAccountId.trim().length === 0
+                  ) {
+                    const outTok = Math.max(0, next.stats?.outputTokens ?? 0)
+                    const estInputTok = Math.max(
+                      128,
+                      Math.round((managed.snapshot.messages.length * 320) + outTok * 2)
+                    )
+                    if (outTok > 0 || (ev.ending === "completed" && ev.text.trim().length > 0)) {
+                      const costMicros = computeInferenceCostMicros({
+                        model: managed.snapshot.model || "google/gemini-4-neon",
+                        inputTokens: estInputTok,
+                        outputTokens: Math.max(outTok, Math.ceil(ev.text.length / 4))
+                      })
+                      if (costMicros > 0) {
+                        void Effect.runPromise(
+                          creditLedgerOpt.value
+                            .deduct({
+                              accountId: managed.accountId,
+                              amountMicros: costMicros,
+                              reason: `cloud_turn:${managed.sessionId}`
+                            })
+                            .pipe(Effect.ignore)
+                        )
+                      }
                     }
                   }
                   if (

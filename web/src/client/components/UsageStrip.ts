@@ -1,5 +1,10 @@
 import type { Html } from "@effect/ui/html"
 import {
+  formatCreditExpiryRemaining,
+  formatUsdCredits,
+  STARTER_CREDIT_DOLLARS
+} from "../../shared/credits.ts"
+import {
   formatCompactTokens,
   formatResetCountdown,
   formatUsdSpend,
@@ -13,7 +18,11 @@ export interface UsageStripOptions<Msg> {
   readonly summary: UsageSummary | null
   readonly contextPct: number
   readonly creditsMicros?: number | null | undefined
+  readonly creditsExpiresAtMs?: number | null | undefined
+  readonly starterClaimed?: boolean | undefined
+  readonly signedIn?: boolean | undefined
   readonly onOpenDetails: Msg
+  readonly onClaimCredits?: Msg | undefined
   readonly onRefresh?: Msg | undefined
 }
 
@@ -66,6 +75,17 @@ export const UsageStrip = <Msg>(
     options.creditsMicros !== undefined && options.creditsMicros !== null
       ? Math.max(options.creditsMicros, summary?.usdCreditsMicros ?? 0)
       : (summary?.usdCreditsMicros ?? 0)
+  const expiresAtMs =
+    options.creditsExpiresAtMs !== undefined
+      ? options.creditsExpiresAtMs
+      : (summary?.creditsExpiresAtMs ?? null)
+  const starterClaimed = options.starterClaimed ?? summary?.starterClaimed ?? false
+  const expiryText = formatCreditExpiryRemaining(expiresAtMs)
+  const showClaimCta =
+    options.signedIn === true &&
+    creditsMicros <= 0 &&
+    !starterClaimed &&
+    options.onClaimCredits !== undefined
   const todayUsdMicros = summary?.todayUsdMicros ?? 0
   const todayTokensRaw = summary?.todayTokens ?? 0
   const activeRuns = summary?.activeRuns ?? 0
@@ -75,7 +95,14 @@ export const UsageStrip = <Msg>(
     ? highestProviderWindow(summary.providers)
     : []
   const hasTodayActivity = todayTokensRaw > 0 || todayUsdMicros > 0 || activeRuns > 0
-  const primaryLabel = creditsMicros > 0 ? `${formatUsdSpend(creditsMicros)} cr` : todaySpend
+  const primaryLabel =
+    creditsMicros > 0
+      ? expiryText && expiryText !== "Expired"
+        ? `${formatUsdCredits(creditsMicros)} · ${expiryText}`
+        : `${formatUsdCredits(creditsMicros)} cr`
+      : expiryText === "Expired"
+        ? "$0.00 · Expired"
+        : todaySpend
 
   return h.div
     .attrs({
@@ -84,6 +111,18 @@ export const UsageStrip = <Msg>(
     })
     .class("oa-usage-strip")
     .children(
+      showClaimCta
+        ? Button(h, {
+            color: "primary",
+            variant: "solid",
+            size: "xs",
+            block: true,
+            className: "mb-1.5 justify-center font-medium",
+            attrs: { "data-testid": "usage-strip-claim-btn" },
+            onClick: options.onClaimCredits!,
+            children: `Claim $${STARTER_CREDIT_DOLLARS} of credits`
+          })
+        : null,
       h.div.class("flex items-center justify-between gap-1").children(
         Button(h, {
           color: "secondary",

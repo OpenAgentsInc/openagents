@@ -1,0 +1,279 @@
+/**
+ * Shared OpenAgents v1 USD Credits & Starter Grant Policy.
+ *
+ * All v1.0 UI and API credit figures are denominated strictly in USD micros
+ * (`1 USD = 1_000_000 micros`; `$50.00 = 50_000_000 micros`).
+ */
+
+export const USD_MICROS_PER_DOLLAR = 1_000_000
+export const STARTER_CREDIT_DOLLARS = 50
+export const STARTER_CREDIT_MICROS = STARTER_CREDIT_DOLLARS * USD_MICROS_PER_DOLLAR
+export const STARTER_CREDIT_EXPIRY_DAYS = 3
+export const STARTER_CREDIT_EXPIRY_MS = STARTER_CREDIT_EXPIRY_DAYS * 24 * 60 * 60 * 1000
+export const STARTER_GITHUB_MIN_AGE_DAYS = 30
+export const STARTER_GITHUB_MIN_AGE_MS = STARTER_GITHUB_MIN_AGE_DAYS * 24 * 60 * 60 * 1000
+export const STARTER_GRANT_TYPE = "github_starter_50" as const
+
+export const evaluateGitHubAccountAge = (
+  createdAtMs: number | null | undefined,
+  nowMs: number = Date.now()
+): {
+  readonly eligible: boolean
+  readonly ageDays: number | null
+  readonly minAgeDays: number
+} => {
+  if (typeof createdAtMs !== "number" || !Number.isFinite(createdAtMs) || createdAtMs <= 0) {
+    return { eligible: false, ageDays: null, minAgeDays: STARTER_GITHUB_MIN_AGE_DAYS }
+  }
+  const ageMs = Math.max(0, nowMs - createdAtMs)
+  const ageDays = Math.floor(ageMs / (24 * 60 * 60 * 1000))
+  return {
+    eligible: ageMs >= STARTER_GITHUB_MIN_AGE_MS,
+    ageDays,
+    minAgeDays: STARTER_GITHUB_MIN_AGE_DAYS
+  }
+}
+
+export interface StarterCreditGrantSnapshot {
+  readonly grantId: string
+  readonly githubUserId: string
+  readonly githubLogin: string
+  readonly initialMicros: number
+  readonly remainingMicros: number
+  readonly activeMicros: number
+  readonly grantedAtMs: number
+  readonly expiresAtMs: number
+  readonly expired: boolean
+  readonly exhausted: boolean
+}
+
+export interface CreditStatusSnapshot {
+  readonly accountId: string
+  readonly balanceUsdMicros: number
+  readonly balanceFormatted: string
+  readonly starterAmountMicros: number
+  readonly starterExpiryDays: number
+  readonly githubMinAgeDays: number
+  readonly starterClaimed: boolean
+  readonly eligibleToClaim: boolean
+  readonly githubConnected: boolean
+  readonly githubLogin: string | null
+  readonly githubAlreadyClaimedByOther: boolean
+  readonly githubAccountTooNew: boolean
+  readonly githubAccountAgeDays: number | null
+  readonly starterGrant: StarterCreditGrantSnapshot | null
+  readonly nearestExpiryMs: number | null
+  readonly updatedMs: number
+}
+
+export interface RawCreditGrantRecord {
+  readonly grantId: string
+  readonly grantType: string
+  readonly accountId: string
+  readonly githubUserId: string
+  readonly githubLogin: string
+  readonly initialMicros: number
+  readonly remainingMicros: number
+  readonly grantedAtMs: number
+  readonly expiresAtMs: number
+  readonly updatedMs: number
+}
+
+export interface RawAccountBalanceRecord {
+  readonly promoMicros: number
+  readonly promoNearestExpiryMs: number | null
+  readonly updatedMs: number
+}
+
+export const formatUsdCredits = (micros: number): string => {
+  const safe = Number.isFinite(micros) && micros > 0 ? micros : 0
+  const dollars = safe / USD_MICROS_PER_DOLLAR
+  if (dollars > 0 && dollars < 0.01) {
+    return "<$0.01"
+  }
+  return `$${dollars.toFixed(2)}`
+}
+
+export const formatCreditExpiryRemaining = (
+  expiresAtMs: number | null | undefined,
+  nowMs: number = Date.now()
+): string | null => {
+  if (typeof expiresAtMs !== "number" || !Number.isFinite(expiresAtMs) || expiresAtMs <= 0) {
+    return null
+  }
+  const diff = expiresAtMs - nowMs
+  if (diff <= 0) return "Expired"
+  const totalMinutes = Math.ceil(diff / 60_000)
+  if (totalMinutes < 60) {
+    return `${totalMinutes}m left`
+  }
+  const totalHours = Math.ceil(diff / 3_600_000)
+  if (totalHours < 48) {
+    return `${totalHours}h left`
+  }
+  const days = Math.ceil(diff / 86_400_000)
+  return `${days}d left`
+}
+
+export const evaluateStarterGrant = (
+  grant: RawCreditGrantRecord | null | undefined,
+  nowMs: number = Date.now()
+): StarterCreditGrantSnapshot | null => {
+  if (!grant) return null
+  const remaining = Math.max(0, Math.trunc(grant.remainingMicros))
+  const expired = nowMs >= grant.expiresAtMs
+  const activeMicros = expired ? 0 : remaining
+  return {
+    grantId: grant.grantId,
+    githubUserId: grant.githubUserId,
+    githubLogin: grant.githubLogin,
+    initialMicros: Math.max(0, Math.trunc(grant.initialMicros)),
+    remainingMicros: remaining,
+    activeMicros,
+    grantedAtMs: grant.grantedAtMs,
+    expiresAtMs: grant.expiresAtMs,
+    expired,
+    exhausted: !expired && remaining <= 0
+  }
+}
+
+export const computeActiveBalanceFromRecords = (input: {
+  readonly balance: RawAccountBalanceRecord | null | undefined
+  readonly grants: ReadonlyArray<RawCreditGrantRecord>
+  readonly nowMs?: number | undefined
+}): {
+  readonly balanceUsdMicros: number
+  readonly nearestExpiryMs: number | null
+  readonly starterGrant: StarterCreditGrantSnapshot | null
+  readonly updatedMs: number
+} => {
+  const nowMs = input.nowMs ?? Date.now()
+  let activeGrantTotal = 0
+  let nearestExpiryMs: number | null = null
+  let starterGrant: StarterCreditGrantSnapshot | null = null
+  let latestUpdatedMs = input.balance?.updatedMs ?? 0
+
+  for (const grant of input.grants) {
+    if (grant.updatedMs > latestUpdatedMs) latestUpdatedMs = grant.updatedMs
+    const evaluated = evaluateStarterGrant(grant, nowMs)
+    if (grant.grantType === STARTER_GRANT_TYPE && starterGrant === null && evaluated !== null) {
+      starterGrant = evaluated
+    }
+    if (evaluated !== null && evaluated.activeMicros > 0) {
+      activeGrantTotal += evaluated.activeMicros
+      if (nearestExpiryMs === null || evaluated.expiresAtMs < nearestExpiryMs) {
+        nearestExpiryMs = evaluated.expiresAtMs
+      }
+    }
+  }
+
+  // If no explicit grant rows exist yet, respect any legacy/manual promo balance
+  // stored in `accountBalances`, while still enforcing `promoNearestExpiryMs`.
+  if (input.grants.length === 0 && input.balance) {
+    const expiry = input.balance.promoNearestExpiryMs
+    const isExpired = expiry !== null && nowMs >= expiry
+    const activePromo = isExpired ? 0 : Math.max(0, Math.trunc(input.balance.promoMicros))
+    return {
+      balanceUsdMicros: activePromo,
+      nearestExpiryMs: activePromo > 0 ? expiry : expiry,
+      starterGrant: null,
+      updatedMs: latestUpdatedMs
+    }
+  }
+
+  // Preserve nearest expiry even if expired so UI can show "Expired" accurately.
+  if (nearestExpiryMs === null && starterGrant !== null) {
+    nearestExpiryMs = starterGrant.expiresAtMs
+  }
+
+  return {
+    balanceUsdMicros: activeGrantTotal,
+    nearestExpiryMs,
+    starterGrant,
+    updatedMs: latestUpdatedMs
+  }
+}
+
+interface ModelMicrosRate {
+  /** USD micros per 1M input tokens */
+  readonly inputPerMillion: number
+  /** USD micros per 1M output tokens */
+  readonly outputPerMillion: number
+  /** USD micros per 1M cached input tokens */
+  readonly cachedInputPerMillion: number
+}
+
+const DEFAULT_MODEL_RATE: ModelMicrosRate = {
+  inputPerMillion: 2_000_000, // $2.00 / 1M input tokens
+  outputPerMillion: 8_000_000, // $8.00 / 1M output tokens
+  cachedInputPerMillion: 500_000 // $0.50 / 1M cached input tokens
+}
+
+const MODEL_RATES: Readonly<Record<string, ModelMicrosRate>> = {
+  "google/gemini-4-neon": {
+    inputPerMillion: 2_500_000,
+    outputPerMillion: 10_000_000,
+    cachedInputPerMillion: 625_000
+  },
+  "gemini-4-neon": {
+    inputPerMillion: 2_500_000,
+    outputPerMillion: 10_000_000,
+    cachedInputPerMillion: 625_000
+  },
+  "google/gemini-4-carbon": {
+    inputPerMillion: 3_000_000,
+    outputPerMillion: 12_000_000,
+    cachedInputPerMillion: 750_000
+  },
+  "google/gemini-4-hydrogen": {
+    inputPerMillion: 1_000_000,
+    outputPerMillion: 4_000_000,
+    cachedInputPerMillion: 250_000
+  },
+  "google/gemini-4-argon": {
+    inputPerMillion: 1_500_000,
+    outputPerMillion: 6_000_000,
+    cachedInputPerMillion: 375_000
+  },
+  "google/gemini-3.8-flash": {
+    inputPerMillion: 500_000,
+    outputPerMillion: 2_000_000,
+    cachedInputPerMillion: 125_000
+  }
+}
+
+/**
+ * Computes inference cost in USD micros from token usage.
+ * Always returns a non-negative integer (minimum 1 micro when any token was used).
+ */
+export const computeInferenceCostMicros = (input: {
+  readonly model?: string | undefined
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly cachedInputTokens?: number | undefined
+}): number => {
+  const safeInput = Math.max(0, Math.trunc(Number.isFinite(input.inputTokens) ? input.inputTokens : 0))
+  const safeOutput = Math.max(0, Math.trunc(Number.isFinite(input.outputTokens) ? input.outputTokens : 0))
+  const safeCached = Math.min(
+    safeInput,
+    Math.max(
+      0,
+      Math.trunc(
+        Number.isFinite(input.cachedInputTokens ?? 0) ? (input.cachedInputTokens ?? 0) : 0
+      )
+    )
+  )
+  const uncachedInput = Math.max(0, safeInput - safeCached)
+  if (safeInput === 0 && safeOutput === 0) return 0
+
+  const normalizedModel = (input.model ?? "").trim().toLowerCase()
+  const rate = MODEL_RATES[normalizedModel] ?? DEFAULT_MODEL_RATE
+
+  const rawMicros =
+    (uncachedInput * rate.inputPerMillion +
+      safeCached * rate.cachedInputPerMillion +
+      safeOutput * rate.outputPerMillion) /
+    1_000_000
+
+  return Math.max(1, Math.ceil(rawMicros))
+}

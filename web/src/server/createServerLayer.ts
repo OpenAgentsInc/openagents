@@ -52,6 +52,7 @@ import { BrowserSessionVault } from "./BrowserSessionVault.ts"
 import { CapabilityGrantService } from "./CapabilityGrantService.ts"
 import { ChatAuthGuard } from "./chatAuthGuard.ts"
 import { ConsumerOAuthService } from "./ConsumerOAuthService.ts"
+import { CreditLedgerService } from "./CreditLedgerService.ts"
 import { DesktopHostHub } from "./DesktopHostHub.ts"
 import { DocumentText } from "./DocumentText.ts"
 import { EnvironmentStore } from "./EnvironmentStore.ts"
@@ -166,6 +167,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     SessionEventStore.layerFromEnv,
     EnvironmentStore.layerFromEnv,
     GitHubConnectionStore.layerFromEnv,
+    CreditLedgerService.layerFromEnv,
     GitHubWebhookStateStore.layerFromEnv,
     MobilePushService.layerFromEnv,
     ProviderAccountService.layerFromEnv,

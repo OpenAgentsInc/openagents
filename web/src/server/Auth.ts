@@ -252,14 +252,31 @@ export const verifySessionToken = (
 
 export const OAUTH_STATE_COOKIE_NAME = "oa_oauth_state"
 
+export interface OAuthStatePayload {
+  readonly nonce: string
+  readonly returnTo: string
+  readonly accountId?: string | undefined
+  readonly workosUserId?: string | undefined
+  readonly organizationId?: string | undefined
+  readonly email?: string | undefined
+  readonly label?: string | undefined
+  readonly nativeRedirectUri?: string | undefined
+}
+
 export const signOAuthState = (
-  data: { readonly nonce: string; readonly returnTo: string },
+  data: OAuthStatePayload,
   secret: string,
   nowMs = Date.now()
 ): string => {
   const payload = {
     nonce: data.nonce,
     returnTo: data.returnTo,
+    ...(data.accountId ? { accountId: data.accountId } : {}),
+    ...(data.workosUserId ? { workosUserId: data.workosUserId } : {}),
+    ...(data.organizationId ? { organizationId: data.organizationId } : {}),
+    ...(data.email ? { email: data.email } : {}),
+    ...(data.label ? { label: data.label } : {}),
+    ...(data.nativeRedirectUri ? { nativeRedirectUri: data.nativeRedirectUri } : {}),
     exp: Math.floor(nowMs / 1000) + 600
   }
   const encoded = b64urlEncode(JSON.stringify(payload))
@@ -271,7 +288,7 @@ export const verifyOAuthState = (
   token: string,
   secret: string,
   nowMs = Date.now()
-): { readonly nonce: string; readonly returnTo: string } | null => {
+): OAuthStatePayload | null => {
   const dot = token.indexOf(".")
   if (dot <= 0 || dot >= token.length - 1 || token.indexOf(".", dot + 1) !== -1) return null
   const encoded = token.slice(0, dot)
@@ -288,6 +305,12 @@ export const verifyOAuthState = (
     const parsed = JSON.parse(b64urlDecode(encoded)) as {
       nonce?: unknown
       returnTo?: unknown
+      accountId?: unknown
+      workosUserId?: unknown
+      organizationId?: unknown
+      email?: unknown
+      label?: unknown
+      nativeRedirectUri?: unknown
       exp?: unknown
     }
     if (
@@ -298,7 +321,28 @@ export const verifyOAuthState = (
       return null
     }
     if (parsed.exp <= Math.floor(nowMs / 1000)) return null
-    return { nonce: parsed.nonce, returnTo: parsed.returnTo }
+    return {
+      nonce: parsed.nonce,
+      returnTo: parsed.returnTo,
+      ...(typeof parsed.accountId === "string" && parsed.accountId.trim().length > 0
+        ? { accountId: parsed.accountId.trim() }
+        : {}),
+      ...(typeof parsed.workosUserId === "string" && parsed.workosUserId.trim().length > 0
+        ? { workosUserId: parsed.workosUserId.trim() }
+        : {}),
+      ...(typeof parsed.organizationId === "string" && parsed.organizationId.trim().length > 0
+        ? { organizationId: parsed.organizationId.trim() }
+        : {}),
+      ...(typeof parsed.email === "string" && parsed.email.trim().length > 0
+        ? { email: parsed.email.trim() }
+        : {}),
+      ...(typeof parsed.label === "string" && parsed.label.trim().length > 0
+        ? { label: parsed.label.trim() }
+        : {}),
+      ...(typeof parsed.nativeRedirectUri === "string" && parsed.nativeRedirectUri.trim().length > 0
+        ? { nativeRedirectUri: parsed.nativeRedirectUri.trim() }
+        : {})
+    }
   } catch {
     return null
   }

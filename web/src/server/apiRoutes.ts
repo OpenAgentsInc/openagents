@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
-import { Duration, Effect, Layer, Schedule, Schema, Stream } from "effect"
+import { Duration, Effect, Layer, Redacted, Schedule, Schema, Stream } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { PreviewRoutes } from "./routes/previewRoutes.ts"
 import { isAdminEmail } from "../shared/admin.ts"
@@ -106,6 +106,7 @@ import {
   AutonomousOrchestratorError,
   type MergeQueuePrItem
 } from "./AutonomousOrchestrator.ts"
+import { buildPublicCreditStatus, CreditLedgerService } from "./CreditLedgerService.ts"
 import { DesktopHostError, DesktopHostHub } from "./DesktopHostHub.ts"
 import { EnvironmentStore, EnvironmentStoreError } from "./EnvironmentStore.ts"
 import { GitHubConnectionError, GitHubConnectionStore } from "./GitHubConnectionStore.ts"
@@ -679,6 +680,10 @@ const CoreApiRoutes = HttpRouter.addAll(
     const ghStoreOpt = yield* Effect.serviceOption(GitHubConnectionStore)
     const fallbackGhStore = GitHubConnectionStore.makeMemory()
     const ghStore = ghStoreOpt._tag === "Some" ? ghStoreOpt.value : fallbackGhStore
+    const creditLedgerOpt = yield* Effect.serviceOption(CreditLedgerService)
+    const fallbackCreditLedger = CreditLedgerService.makeMemory({ enforceBalance: false })
+    const creditLedger =
+      creditLedgerOpt._tag === "Some" ? creditLedgerOpt.value : fallbackCreditLedger
     const workosOpt = yield* Effect.serviceOption(WorkOSService)
     const fallbackWorkOS = WorkOSService.makeDisabled()
     const workos = workosOpt._tag === "Some" ? workosOpt.value : fallbackWorkOS
@@ -869,6 +874,195 @@ const CoreApiRoutes = HttpRouter.addAll(
         return disconnected
       })
 
+    const resolveVerifiedGitHubIdentity = (principal: {
+      readonly accountId: string
+      readonly workosUserId?: string | undefined
+      readonly organizationId?: string | undefined
+      readonly label?: string | undefined
+      readonly email?: string | undefined
+    }) =>
+      Effect.gen(function*() {
+        let accessToken = ""
+        let existingId = ""
+        let existingCreatedAtMs: number | null = null
+        let existingLogin = ""
+
+        if (workos.enabled && principal.workosUserId) {
+          const creds = yield* workos
+            .getGitHubCredentials({
+              userId: principal.workosUserId,
+              organizationId: principal.organizationId,
+              fallbackName: principal.label,
+              fallbackEmail: principal.email
+            })
+            .pipe(Effect.orElseSucceed(() => null))
+          if (creds !== null) {
+            accessToken = Redacted.value(creds.token)
+            existingId = (creds.id ?? "").trim()
+            existingCreatedAtMs = creds.createdAtMs ?? null
+            existingLogin = creds.login.trim()
+          }
+        }
+
+        if (accessToken.length === 0) {
+          const stored = yield* ghStore
+            .get(principal.accountId)
+            .pipe(Effect.orElseSucceed(() => null))
+          if (stored !== null) {
+            accessToken = Redacted.value(stored.token)
+            existingLogin = stored.login.trim()
+          }
+        }
+
+        if (accessToken.length === 0) {
+          return null
+        }
+
+        if (existingId.length > 0 && existingCreatedAtMs !== null && existingCreatedAtMs > 0) {
+          return {
+            id: existingId,
+            createdAtMs: existingCreatedAtMs,
+            login: existingLogin || existingId
+          }
+        }
+
+        const profile = yield* ghStore.fetchProfile({
+          accessToken,
+          fallbackName: principal.label,
+          fallbackEmail: principal.email
+        })
+        const resolvedId = (profile.id ?? "").trim()
+        if (!resolvedId) {
+          return null
+        }
+        return {
+          id: resolvedId,
+          createdAtMs: profile.createdAtMs ?? null,
+          login: profile.login || existingLogin || resolvedId
+        }
+      })
+
+    const resolveCreditStatusForPrincipal = (principal: {
+      readonly accountId: string
+      readonly workosUserId?: string | undefined
+      readonly organizationId?: string | undefined
+      readonly label?: string | undefined
+      readonly email?: string | undefined
+    }) =>
+      Effect.gen(function*() {
+        const nowMs = Date.now()
+        const [summary, github] = yield* Effect.all([
+          creditLedger.getAccountSummary(principal.accountId, nowMs),
+          resolveGitHubStatus(principal)
+        ])
+        let ghIdentity: {
+          readonly id: string
+          readonly createdAtMs: number | null
+          readonly login: string
+        } | null = null
+        let ghClaimCheck: {
+          readonly claimed: boolean
+          readonly claimedByAccountId: string | null
+          readonly githubLogin: string | null
+        } | null = null
+        if (github.connected && !summary.starterClaimed) {
+          ghIdentity = yield* resolveVerifiedGitHubIdentity(principal)
+          if (ghIdentity && ghIdentity.id) {
+            ghClaimCheck = yield* creditLedger.checkGitHubClaimed(ghIdentity.id)
+          }
+        }
+        return buildPublicCreditStatus({
+          summary,
+          githubConnected: github.connected,
+          githubLogin: ghIdentity?.login ?? github.login,
+          githubUserId: ghIdentity?.id ?? null,
+          githubCreatedAtMs: ghIdentity?.createdAtMs ?? null,
+          githubClaimCheck: ghClaimCheck,
+          nowMs
+        })
+      })
+
+    const isAllowedNativeGitHubCallback = (raw: string | undefined): string | null => {
+      if (!raw) return null
+      const trimmed = raw.trim()
+      if (
+        trimmed === "openagents://github/callback" ||
+        trimmed.startsWith("openagents://github/callback?")
+      ) {
+        return trimmed
+      }
+      return null
+    }
+
+    const handleGitHubConnectJson = (req: HttpServerRequest.HttpServerRequest) =>
+      Effect.gen(function*() {
+        if (!ghStore.oauthConfigured && !workos.enabled) {
+          return yield* jsonError(503, "GitHub integration is not configured.")
+        }
+        const principal = yield* authenticate(req)
+        const rawBody = yield* req.json.pipe(Effect.orElseSucceed(() => ({})))
+        const body =
+          typeof rawBody === "object" && rawBody !== null && !Array.isArray(rawBody)
+            ? (rawBody as Record<string, unknown>)
+            : {}
+        const returnTo = sanitizeReturnTo(
+          typeof body["returnTo"] === "string"
+            ? body["returnTo"]
+            : typeof body["return_to"] === "string"
+              ? body["return_to"]
+              : "/claim?auto_claim=1",
+          "/claim?auto_claim=1"
+        )
+        const nativeRedirectUri = isAllowedNativeGitHubCallback(
+          typeof body["nativeRedirectUri"] === "string"
+            ? body["nativeRedirectUri"]
+            : typeof body["native_redirect_uri"] === "string"
+              ? body["native_redirect_uri"]
+              : undefined
+        )
+        const origin = resolveRequestOrigin(req)
+
+        // For native apps (Bearer token, no browser cookie), prefer direct GitHub OAuth with
+        // an HMAC-signed state carrying the authenticated account identity so callback works
+        // cleanly without requiring an existing openagents.com browser cookie.
+        if (ghStore.oauthConfigured) {
+          const state = signOAuthState(
+            {
+              nonce: randomBytes(16).toString("hex"),
+              returnTo,
+              accountId: principal.accountId,
+              workosUserId: principal.workosUserId,
+              organizationId: principal.organizationId,
+              email: principal.email,
+              label: principal.label,
+              ...(nativeRedirectUri ? { nativeRedirectUri } : {})
+            },
+            auth.sessionSecret
+          )
+          const authorizeUrl = yield* ghStore.buildAuthorizeUrl({ state })
+          return yield* jsonResponse({
+            ok: true,
+            authorizeUrl,
+            url: authorizeUrl
+          })
+        }
+
+        if (workos.enabled && principal.workosUserId) {
+          const authorizeUrl = yield* workos.getGitHubAuthorizeUrl({
+            userId: principal.workosUserId,
+            organizationId: principal.organizationId,
+            returnTo: nativeRedirectUri ?? `${origin}${returnTo}`
+          })
+          return yield* jsonResponse({
+            ok: true,
+            authorizeUrl,
+            url: authorizeUrl
+          })
+        }
+
+        return yield* jsonError(503, "GitHub integration is not configured.")
+      }).pipe(Effect.catch(mapAnyError))
+
     const handleGitHubOAuthCallback = (req: HttpServerRequest.HttpServerRequest) =>
       Effect.gen(function*() {
         const origin = resolveRequestOrigin(req)
@@ -886,18 +1080,37 @@ const CoreApiRoutes = HttpRouter.addAll(
         }
 
         const cookieState = auth.readCookie(req.headers, GH_STATE_COOKIE_NAME)
-        const verifiedState =
+        let verifiedState =
           cookieState && stateParam === cookieState
             ? verifyOAuthState(cookieState, auth.sessionSecret)
             : null
+        let fromSignedNativeState = false
+        if (!verifiedState && stateParam.length > 0) {
+          const candidate = verifyOAuthState(stateParam, auth.sessionSecret)
+          if (candidate && candidate.accountId) {
+            verifiedState = candidate
+            fromSignedNativeState = true
+          }
+        }
         if (!verifiedState || code.length === 0) {
           yield* Effect.logWarning("github.callback invalid_or_missing_state")
           return redirectResponse("/login?error=github_link_failed", [clearGhState])
         }
 
         const returnTo = sanitizeReturnTo(verifiedState.returnTo, "/chat")
-        const principal = yield* authenticate(req).pipe(Effect.orElseSucceed(() => null))
-        if (!principal) {
+        const cookiePrincipal = yield* authenticate(req).pipe(Effect.orElseSucceed(() => null))
+        const targetPrincipal =
+          cookiePrincipal ??
+          (fromSignedNativeState && verifiedState.accountId
+            ? {
+                accountId: verifiedState.accountId,
+                workosUserId: verifiedState.workosUserId,
+                organizationId: verifiedState.organizationId,
+                label: verifiedState.label ?? verifiedState.email ?? verifiedState.accountId,
+                email: verifiedState.email
+              }
+            : null)
+        if (!targetPrincipal) {
           return redirectResponse(`/login?next=${encodeURIComponent(returnTo)}`, [clearGhState])
         }
 
@@ -913,13 +1126,13 @@ const CoreApiRoutes = HttpRouter.addAll(
 
         const profile = yield* ghStore.fetchProfile({
           accessToken: exchanged.accessToken,
-          fallbackName: principal.label,
-          fallbackEmail: principal.email
+          fallbackName: targetPrincipal.label,
+          fallbackEmail: targetPrincipal.email
         })
 
-        // 1. Save encrypted token durably in Neon Postgres (immediate fallback & ownership).
+        // 1. Save encrypted token durably in Convex/store (immediate fallback & ownership).
         yield* ghStore
-          .save(principal.accountId, {
+          .save(targetPrincipal.accountId, {
             token: exchanged.accessToken,
             login: profile.login,
             name: profile.name,
@@ -933,11 +1146,11 @@ const CoreApiRoutes = HttpRouter.addAll(
           )
 
         // 2. Sync into WorkOS Pipes so Desktop, iOS, and Cloud Tools share the connection too.
-        if (workos.enabled && principal.workosUserId && workos.saveGitHubConnection) {
+        if (workos.enabled && targetPrincipal.workosUserId && workos.saveGitHubConnection) {
           yield* workos
             .saveGitHubConnection({
-              userId: principal.workosUserId,
-              organizationId: principal.organizationId,
+              userId: targetPrincipal.workosUserId,
+              organizationId: targetPrincipal.organizationId,
               accessToken: exchanged.accessToken,
               scopes: exchanged.scopes,
               login: profile.login,
@@ -954,8 +1167,17 @@ const CoreApiRoutes = HttpRouter.addAll(
         }
 
         yield* Effect.logInfo(
-          `github.callback connected account=${principal.accountId} login=${profile.login} scopes=${exchanged.scopes.join(",")}`
+          `github.callback connected account=${targetPrincipal.accountId} login=${profile.login} scopes=${exchanged.scopes.join(",")}`
         )
+
+        const nativeTarget = isAllowedNativeGitHubCallback(verifiedState.nativeRedirectUri)
+        if (nativeTarget) {
+          const cbUrl = new URL(nativeTarget)
+          cbUrl.searchParams.set("connected", "1")
+          if (profile.login) cbUrl.searchParams.set("login", profile.login)
+          return redirectResponse(cbUrl.toString(), [clearGhState])
+        }
+
         return redirectResponse(returnTo, [clearGhState])
       }).pipe(Effect.catch(mapAnyError))
 
@@ -1016,6 +1238,10 @@ const CoreApiRoutes = HttpRouter.addAll(
             )
             const isAdmin = Boolean(principal && isAdminEmail(principal.email))
             const github = yield* resolveGitHubStatus(principal)
+            const creditSummary =
+              signedIn && principal
+                ? yield* creditLedger.getAccountSummary(principal.accountId)
+                : null
             return yield* jsonResponse({
               authenticated,
               signedIn,
@@ -1023,7 +1249,16 @@ const CoreApiRoutes = HttpRouter.addAll(
               mode: auth.mode,
               workosEnabled: workos.enabled,
               principal,
-              github
+              github,
+              credits: creditSummary
+                ? {
+                    balanceUsdMicros: creditSummary.balanceUsdMicros,
+                    starterClaimed: creditSummary.starterClaimed,
+                    nearestExpiryMs: creditSummary.nearestExpiryMs,
+                    claimRequired:
+                      creditSummary.balanceUsdMicros <= 0 && !creditSummary.starterClaimed
+                  }
+                : null
             })
           }).pipe(Effect.catch(mapAnyError))
       ),
@@ -1051,6 +1286,10 @@ const CoreApiRoutes = HttpRouter.addAll(
                 login: null,
                 accountIdentifier: null
               }
+            const creditSummary =
+              signedIn && principal
+                ? yield* creditLedger.getAccountSummary(principal.accountId)
+                : null
             const email = signedIn ? (principal?.email ?? "") : ""
             if (asLines) {
               const lines = [
@@ -1058,6 +1297,8 @@ const CoreApiRoutes = HttpRouter.addAll(
                 ...(email ? [`primary ${email}`, `email ${email}`] : []),
                 `github_connected ${github.connected ? 1 : 0}`,
                 ...(github.login ? [`github_login ${github.login}`] : []),
+                `credits_usd_micros ${creditSummary?.balanceUsdMicros ?? 0}`,
+                `starter_claimed ${creditSummary?.starterClaimed ? 1 : 0}`,
                 `onboarding_required 0`
               ].join("\n") + "\n"
               return HttpServerResponse.text(lines, { status: 200 })
@@ -1073,6 +1314,14 @@ const CoreApiRoutes = HttpRouter.addAll(
               workos_user_id: signedIn ? (principal?.workosUserId ?? null) : null,
               github_connected: github.connected,
               github_login: github.login,
+              usd_credits_micros: creditSummary?.balanceUsdMicros ?? 0,
+              credits_expires_at_ms: creditSummary?.nearestExpiryMs ?? null,
+              starter_claimed: creditSummary?.starterClaimed ?? false,
+              credits_claim_required: Boolean(
+                creditSummary &&
+                  creditSummary.balanceUsdMicros <= 0 &&
+                  !creditSummary.starterClaimed
+              ),
               onboarding_required: false
             })
           }).pipe(Effect.catch(mapAnyError))
@@ -1232,7 +1481,17 @@ const CoreApiRoutes = HttpRouter.addAll(
             const refreshToken = signNativeRefreshToken(principalData, auth.sessionSecret)
             const origin = resolveRequestOrigin(req)
             const secure = origin.startsWith("https://")
-            const nextPath = sanitizeReturnTo(payload.next)
+            let nextPath = sanitizeReturnTo(payload.next)
+            const creditSummary = yield* creditLedger.getAccountSummary(principalData.accountId)
+            const creditsClaimRequired =
+              !creditSummary.starterClaimed && creditSummary.balanceUsdMicros <= 0
+            if (
+              creditLedger.enforceBalance &&
+              creditsClaimRequired &&
+              (nextPath === "/chat" || nextPath === "/")
+            ) {
+              nextPath = "/claim"
+            }
             const res = yield* jsonResponse(
               {
                 ok: true,
@@ -1241,6 +1500,8 @@ const CoreApiRoutes = HttpRouter.addAll(
                 access_token: accessToken,
                 refresh_token: refreshToken,
                 expires_in: 3600,
+                credits_claim_required: creditsClaimRequired,
+                usd_credits_micros: creditSummary.balanceUsdMicros,
                 user: {
                   id: user.id,
                   email: user.email,
@@ -1595,9 +1856,10 @@ const CoreApiRoutes = HttpRouter.addAll(
             const fullName = [user.firstName, user.lastName]
               .filter((p): p is string => typeof p === "string" && p.trim().length > 0)
               .join(" ")
+            const accountId = `wos_${user.id}`
             const token = signSessionToken(
               {
-                accountId: `wos_${user.id}`,
+                accountId,
                 kind: "person",
                 label: fullName || user.email,
                 workosUserId: user.id,
@@ -1606,8 +1868,18 @@ const CoreApiRoutes = HttpRouter.addAll(
               },
               auth.sessionSecret
             )
-            yield* Effect.logInfo(`workos.callback ok userId=${user.id} next=${verifiedState.returnTo}`)
-            return redirectResponse(sanitizeReturnTo(verifiedState.returnTo), [
+            let redirectTarget = sanitizeReturnTo(verifiedState.returnTo)
+            if (
+              creditLedger.enforceBalance &&
+              (redirectTarget === "/chat" || redirectTarget === "/")
+            ) {
+              const creditSummary = yield* creditLedger.getAccountSummary(accountId)
+              if (!creditSummary.starterClaimed && creditSummary.balanceUsdMicros <= 0) {
+                redirectTarget = "/claim"
+              }
+            }
+            yield* Effect.logInfo(`workos.callback ok userId=${user.id} next=${redirectTarget}`)
+            return redirectResponse(redirectTarget, [
               sessionCookieSpec(token, secure),
               clearState
             ])
@@ -1679,8 +1951,91 @@ const CoreApiRoutes = HttpRouter.addAll(
           }).pipe(Effect.catch(mapAnyError))
       ),
 
+      HttpRouter.route("POST", "/api/auth/github/connect", handleGitHubConnectJson),
+      HttpRouter.route("POST", "/api/integrations/github/connect", handleGitHubConnectJson),
       HttpRouter.route("GET", "/auth/github/callback", handleGitHubOAuthCallback),
       HttpRouter.route("GET", "/api/auth/github/callback", handleGitHubOAuthCallback),
+
+      HttpRouter.route(
+        "GET",
+        "/api/credits/status",
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const status = yield* resolveCreditStatusForPrincipal(principal)
+            return yield* jsonResponse(status, 200, { "cache-control": "no-store" })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      HttpRouter.route(
+        "POST",
+        "/api/credits/claim",
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const identity = yield* resolveVerifiedGitHubIdentity(principal)
+            if (identity === null || !identity.id) {
+              const status = yield* resolveCreditStatusForPrincipal(principal)
+              return yield* jsonResponse(
+                {
+                  ok: false,
+                  code: "github_required",
+                  error: "Connect your GitHub account to claim $50 of credits.",
+                  status
+                },
+                400,
+                { "cache-control": "no-store" }
+              )
+            }
+            if (identity.createdAtMs === null || identity.createdAtMs <= 0) {
+              const status = yield* resolveCreditStatusForPrincipal(principal)
+              return yield* jsonResponse(
+                {
+                  ok: false,
+                  code: "github_profile_unverified",
+                  error: "Unable to verify your GitHub account creation date. Please reconnect GitHub and try again.",
+                  status
+                },
+                400,
+                { "cache-control": "no-store" }
+              )
+            }
+            const claimRes = yield* creditLedger.claimGitHubStarter({
+              accountId: principal.accountId,
+              githubUserId: identity.id,
+              githubLogin: identity.login,
+              githubCreatedAtMs: identity.createdAtMs
+            })
+            const status = yield* resolveCreditStatusForPrincipal(principal)
+            if (!claimRes.ok) {
+              const httpStatus =
+                claimRes.code === "github_already_claimed"
+                  ? 409
+                  : claimRes.code === "github_account_too_new"
+                    ? 403
+                    : 400
+              return yield* jsonResponse(
+                {
+                  ok: false,
+                  code: claimRes.code ?? "claim_failed",
+                  error: claimRes.message ?? "Unable to claim $50 starter credits.",
+                  status
+                },
+                httpStatus,
+                { "cache-control": "no-store" }
+              )
+            }
+            return yield* jsonResponse(
+              {
+                ok: true,
+                alreadyClaimedBySelf: claimRes.alreadyClaimedBySelf,
+                status
+              },
+              200,
+              { "cache-control": "no-store" }
+            )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
 
       HttpRouter.route(
         "POST",
@@ -2291,6 +2646,7 @@ const CoreApiRoutes = HttpRouter.addAll(
                 activeRuns += 1
               }
             }
+            const creditSummary = yield* creditLedger.getAccountSummary(principal.accountId, nowMs)
             return yield* jsonResponse({
               updatedAtMs: nowMs,
               source: "cloud",
@@ -2300,7 +2656,9 @@ const CoreApiRoutes = HttpRouter.addAll(
               todayCachedTokens: 0,
               todayUsdMicros: 0,
               monthUsdMicros: 0,
-              usdCreditsMicros: 0,
+              usdCreditsMicros: creditSummary.balanceUsdMicros,
+              creditsExpiresAtMs: creditSummary.nearestExpiryMs,
+              starterClaimed: creditSummary.starterClaimed,
               activeRuns,
               activeSessionContextPct: 0,
               providers: []
@@ -2410,6 +2768,35 @@ const CoreApiRoutes = HttpRouter.addAll(
               }
             }
             const payload = yield* decodeJsonBody(StartTurnRequest, req)
+            const usesByoProvider =
+              typeof payload.providerAccountId === "string" &&
+              payload.providerAccountId.trim().length > 0 &&
+              payload.providerAccountId.trim() !== "managed_credits"
+            if (
+              creditLedger.enforceBalance &&
+              principal.authMethod !== "dev_local" &&
+              !usesByoProvider
+            ) {
+              const summary = yield* creditLedger.getAccountSummary(principal.accountId)
+              if (summary.balanceUsdMicros <= 0) {
+                const expired = Boolean(summary.starterGrant?.expired)
+                return yield* jsonResponse(
+                  {
+                    error: summary.starterClaimed
+                      ? expired
+                        ? "Your $50 starter credits have expired."
+                        : "Your OpenAgents credit balance is $0.00."
+                      : "Claim your $50 of credits (connect GitHub) to start using OpenAgents.",
+                    code: summary.starterClaimed
+                      ? "credits_exhausted_or_expired"
+                      : "credits_claim_required",
+                    claimUrl: "/claim",
+                    balanceUsdMicros: 0
+                  },
+                  402
+                )
+              }
+            }
             const snap = yield* hub.startTurn(id, payload, {
               accountId: principal.accountId,
               accountKind: principal.kind,

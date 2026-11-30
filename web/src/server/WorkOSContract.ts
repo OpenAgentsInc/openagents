@@ -43,6 +43,8 @@ export interface GitHubPipeStatus {
 
 export interface GitHubSandboxCredentials {
   readonly token: Redacted.Redacted<string>
+  readonly id?: string | undefined
+  readonly createdAtMs?: number | null | undefined
   readonly login: string
   readonly name: string
   readonly email: string

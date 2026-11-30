@@ -340,6 +340,75 @@ class MobileCloudSessionBridge(
         return JSONObject().put("ok", true)
     }
 
+    suspend fun getCreditsStatus(): JSONObject {
+        if (!authVerified || !auth.isLoggedIn) {
+            return JSONObject().put("ok", false).put("error", "Not signed in.")
+        }
+        return withContext(Dispatchers.IO) {
+            try {
+                val token = auth.validAccessToken()
+                val resp = authorizedRequest("GET", "/api/credits/status", null, token, 15_000)
+                val obj = parseJson(resp.body)
+                if (resp.status in 200..299 && obj != null) {
+                    obj.put("ok", true)
+                    return@withContext obj
+                }
+                val err = obj?.optString("error", "").orEmpty().ifEmpty {
+                    "Could not load credits status (HTTP ${resp.status})."
+                }
+                JSONObject().put("ok", false).put("error", err)
+            } catch (e: Exception) {
+                JSONObject().put("ok", false).put("error", e.message ?: "Could not load credits status.")
+            }
+        }
+    }
+
+    suspend fun claimStarterCredits(): JSONObject {
+        if (!authVerified || !auth.isLoggedIn) {
+            return JSONObject().put("ok", false).put("error", "Not signed in.")
+        }
+        return withContext(Dispatchers.IO) {
+            try {
+                val token = auth.validAccessToken()
+                val resp = authorizedRequest("POST", "/api/credits/claim", "{}", token, 20_000)
+                val obj = parseJson(resp.body) ?: JSONObject()
+                val ok = resp.status in 200..299 && obj.optBoolean("ok", false)
+                obj.put("ok", ok)
+                if (!ok && obj.optString("error", "").isEmpty()) {
+                    obj.put("error", "Could not claim \$50 starter credits (HTTP ${resp.status}).")
+                }
+                obj
+            } catch (e: Exception) {
+                JSONObject().put("ok", false).put("error", e.message ?: "Could not claim \$50 starter credits.")
+            }
+        }
+    }
+
+    suspend fun requestGitHubConnectUrl(): JSONObject {
+        if (!authVerified || !auth.isLoggedIn) {
+            return JSONObject().put("ok", false).put("message", "Not signed in.")
+        }
+        return withContext(Dispatchers.IO) {
+            try {
+                val token = auth.validAccessToken()
+                val payload = JSONObject()
+                    .put("returnTo", "/claim?auto_claim=1")
+                    .put("nativeRedirectUri", "openagents://github/callback")
+                val resp = authorizedRequest("POST", "/api/auth/github/connect", payload.toString(), token, 15_000)
+                val obj = parseJson(resp.body)
+                val authUrl = obj?.optString("authorizeUrl", "").orEmpty()
+                    .ifEmpty { obj?.optString("url", "").orEmpty() }
+                if (resp.status in 200..299 && authUrl.startsWith("https://")) {
+                    return@withContext JSONObject().put("ok", true).put("authorizeUrl", authUrl)
+                }
+                val err = obj?.optString("error", "").orEmpty().ifEmpty { "Could not start GitHub connection." }
+                JSONObject().put("ok", false).put("message", err)
+            } catch (e: Exception) {
+                JSONObject().put("ok", false).put("message", e.message ?: "Could not start GitHub connection.")
+            }
+        }
+    }
+
     // ---- Bare Chat Turn Execution ----
 
     fun setConversation(rawId: String) {

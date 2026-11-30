@@ -54,7 +54,13 @@ export interface GitHubConnectionStoreApi {
     readonly accessToken: string
     readonly fallbackName?: string | undefined
     readonly fallbackEmail?: string | undefined
-  }) => Effect.Effect<{ readonly login: string; readonly name: string; readonly email: string }>
+  }) => Effect.Effect<{
+    readonly id?: string | undefined
+    readonly createdAtMs?: number | null | undefined
+    readonly login: string
+    readonly name: string
+    readonly email: string
+  }>
   readonly save: (
     account: string,
     input: SaveGitHubConnectionInput
@@ -231,7 +237,13 @@ const makeOAuthHelpers = (config: {
       readonly accessToken: string
       readonly fallbackName?: string | undefined
       readonly fallbackEmail?: string | undefined
-    }): Effect.Effect<{ readonly login: string; readonly name: string; readonly email: string }> =>
+    }): Effect.Effect<{
+      readonly id: string
+      readonly createdAtMs: number | null
+      readonly login: string
+      readonly name: string
+      readonly email: string
+    }> =>
       Effect.tryPromise({
         try: async () => {
           const controller = new AbortController()
@@ -247,12 +259,24 @@ const makeOAuthHelpers = (config: {
             })
             if (!res.ok) {
               return {
+                id: "",
+                createdAtMs: null,
                 login: "",
                 name: fallbackName || "OpenAgents User",
                 email: fallbackEmail || "user@openagents.com"
               }
             }
             const data = (await res.json()) as Record<string, unknown>
+            const rawId = data["id"]
+            const id =
+              typeof rawId === "number" && Number.isFinite(rawId)
+                ? String(Math.trunc(rawId))
+                : typeof rawId === "string"
+                  ? rawId.trim()
+                  : ""
+            const rawCreated = typeof data["created_at"] === "string" ? data["created_at"].trim() : ""
+            const parsedCreated = rawCreated.length > 0 ? Date.parse(rawCreated) : Number.NaN
+            const createdAtMs = Number.isFinite(parsedCreated) && parsedCreated > 0 ? parsedCreated : null
             const login = typeof data["login"] === "string" ? data["login"].trim() : ""
             const name =
               (typeof data["name"] === "string" && data["name"].trim().length > 0
@@ -265,7 +289,7 @@ const makeOAuthHelpers = (config: {
                 ? data["email"].trim()
                 : fallbackEmail) ||
               (login ? `${login}@users.noreply.github.com` : "user@openagents.com")
-            return { login, name, email }
+            return { id, createdAtMs, login, name, email }
           } finally {
             clearTimeout(timer)
           }
@@ -274,6 +298,8 @@ const makeOAuthHelpers = (config: {
           new GitHubConnectionError("profile fetch failed", 502)
       }).pipe(
         Effect.orElseSucceed(() => ({
+          id: "",
+          createdAtMs: null,
           login: "",
           name: fallbackName || "OpenAgents User",
           email: fallbackEmail || "user@openagents.com"

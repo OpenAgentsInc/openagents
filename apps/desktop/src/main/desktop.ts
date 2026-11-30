@@ -817,6 +817,30 @@ function handleDesktopMessage(raw: unknown): void {
       })
       return
 
+    case "creditsStatus":
+      if (!authVerified) {
+        pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
+        return
+      }
+      void authManager.getCreditsStatus().then((res) => pushRpcReplyToWeb(id, res))
+      return
+
+    case "creditsClaim":
+      if (!authVerified) {
+        pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
+        return
+      }
+      void authManager.claimStarterCredits().then((res) => pushRpcReplyToWeb(id, res))
+      return
+
+    case "connectGitHub":
+      if (!authVerified) {
+        pushRpcReplyToWeb(id, { ok: false, message: "Not signed in." })
+        return
+      }
+      void authManager.startGitHubConnect().then((res) => pushRpcReplyToWeb(id, res))
+      return
+
     case "getUpdateState":
       pushEventToWeb(getUpdateSnapshot() as unknown as Record<string, unknown>)
       return
@@ -976,6 +1000,10 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     logout: () => {
       void performLogout()
     }
+  })
+
+  authManager.setGitHubCallbackHandler(() => {
+    pushEventToWeb({ kind: "creditsRefresh", autoClaim: true })
   })
 
   const win = getEarlyWindow() ?? createEarlyWindow()

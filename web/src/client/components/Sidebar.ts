@@ -131,6 +131,8 @@ export const SidebarProps = Schema.Struct({
   usageSummary: Schema.optional(Schema.NullOr(UsageSummary)),
   sessionContextPct: Schema.optional(Schema.Number),
   creditsMicros: Schema.optional(Schema.NullOr(Schema.Number)),
+  creditsExpiresAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
+  starterClaimed: Schema.optional(Schema.Boolean),
   introspect: Schema.optional(Schema.NullOr(IntrospectListResponse)),
   activeExternalSessionId: Schema.optional(Schema.NullOr(Schema.String))
 })
@@ -233,6 +235,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ToggledTuiGroup: {},
   PickedAccountMenuAction: { action: AccountMenuAction },
   ClickedOpenUsage: {},
+  ClickedOpenClaimCredits: {},
   ClickedRefreshUsage: {},
   RequestedTalkToBriefing: { prompt: Schema.String },
   RequestedFiveVersionsBriefing: { prompt: Schema.String },
@@ -255,6 +258,7 @@ export const SidebarEmit = UiSchema.TaggedEnum({
   RequestedDesktopSignIn: {},
   RequestedOpenSettings: {},
   RequestedOpenCredits: {},
+  RequestedOpenClaimCredits: {},
   RequestedRefreshUsage: {},
   RequestedRefreshIntrospect: {},
   RequestedToggleTheme: {},
@@ -732,6 +736,7 @@ export const Sidebar = Html.component({
       }
     },
     ClickedOpenUsage: ($) => $.emit(SidebarEmit.RequestedOpenCredits()),
+    ClickedOpenClaimCredits: ($) => $.emit(SidebarEmit.RequestedOpenClaimCredits()),
     ClickedRefreshUsage: ($) => $.emit(SidebarEmit.RequestedRefreshUsage()),
     RequestedTalkToBriefing: ($, { prompt }) =>
       $.emit(SidebarEmit.RequestedTalkToBriefing({ prompt })),
@@ -1506,7 +1511,11 @@ export const Sidebar = Html.component({
             summary: h.props.usageSummary ?? null,
             contextPct: h.props.sessionContextPct ?? 0,
             creditsMicros: h.props.creditsMicros ?? null,
+            creditsExpiresAtMs: h.props.creditsExpiresAtMs ?? null,
+            starterClaimed: h.props.starterClaimed,
+            signedIn: h.props.signedIn,
             onOpenDetails: SidebarMessage.ClickedOpenUsage(),
+            onClaimCredits: SidebarMessage.ClickedOpenClaimCredits(),
             onRefresh: SidebarMessage.ClickedRefreshUsage()
           }),
           h.props.workosEnabled && h.props.authChecked

@@ -71,6 +71,10 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
         }
     }
 
+    func notifyCreditsRefresh(autoClaim: Bool = false) {
+        pushBareEvent(["kind": "creditsRefresh", "autoClaim": autoClaim])
+    }
+
     // MARK: - Native iOS Voice & Bi-Directional Duplex Bridge (#14177)
 
     private func setupVoiceBridge() {
@@ -296,6 +300,27 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let res = await self.sessionBridge.logout()
+                self.sendBareRpcReply(id: id, payload: res)
+            }
+        case "creditsStatus":
+            let id = (msg["id"] as? String) ?? ""
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let res = await self.sessionBridge.getCreditsStatus()
+                self.sendBareRpcReply(id: id, payload: res)
+            }
+        case "creditsClaim":
+            let id = (msg["id"] as? String) ?? ""
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let res = await self.sessionBridge.claimStarterCredits()
+                self.sendBareRpcReply(id: id, payload: res)
+            }
+        case "connectGitHub":
+            let id = (msg["id"] as? String) ?? ""
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let res = await self.sessionBridge.connectGitHub()
                 self.sendBareRpcReply(id: id, payload: res)
             }
         case "setConversation":

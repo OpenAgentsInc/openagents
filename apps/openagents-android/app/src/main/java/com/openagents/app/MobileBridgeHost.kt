@@ -79,6 +79,10 @@ class MobileBridgeHost(
         }
     }
 
+    fun notifyCreditsRefresh(autoClaim: Boolean = false) {
+        pushBareEvent(JSONObject().put("kind", "creditsRefresh").put("autoClaim", autoClaim))
+    }
+
     fun cancelAllStreams() {
         for ((_, job) in activeSseJobs) job.cancel()
         activeSseJobs.clear()
@@ -184,6 +188,31 @@ class MobileBridgeHost(
                 val id = msg.optString("id", "")
                 scope.launch {
                     val res = sessionBridge.logout()
+                    sendBareRpcReply(id, res)
+                }
+            }
+            "creditsStatus" -> {
+                val id = msg.optString("id", "")
+                scope.launch {
+                    val res = sessionBridge.getCreditsStatus()
+                    sendBareRpcReply(id, res)
+                }
+            }
+            "creditsClaim" -> {
+                val id = msg.optString("id", "")
+                scope.launch {
+                    val res = sessionBridge.claimStarterCredits()
+                    sendBareRpcReply(id, res)
+                }
+            }
+            "connectGitHub" -> {
+                val id = msg.optString("id", "")
+                scope.launch {
+                    val res = sessionBridge.requestGitHubConnectUrl()
+                    val url = res.optString("authorizeUrl", "")
+                    if (res.optBoolean("ok", false) && url.startsWith("https://")) {
+                        hostActions.openExternalUrl(url)
+                    }
                     sendBareRpcReply(id, res)
                 }
             }

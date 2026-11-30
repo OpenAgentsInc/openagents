@@ -164,6 +164,7 @@ import {
 import { Sidebar } from "./components/Sidebar.ts"
 import { renderTodosPanel } from "./components/TodosPanel.ts"
 import { renderEmptyHero, renderTranscript } from "./components/Transcript.ts"
+import { ClaimCreditsPage } from "./pages/ClaimCreditsPage.ts"
 import { EnvironmentsPage } from "./pages/EnvironmentsPage.ts"
 import { HomePage } from "./pages/HomePage.ts"
 import { IssuesInboxPage } from "./pages/IssuesInboxPage.ts"
@@ -416,6 +417,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedPalette: {},
   ToggledPalette: {},
   OpenedChat: {},
+  OpenedClaimCredits: {},
   OpenedChatWithPrompt: { prompt: Schema.String },
   OpenedEnvironments: {},
   OpenedTeams: {},
@@ -2333,6 +2335,11 @@ export const App = Html.component({
         paletteOpen: !$.model.paletteOpen,
         ...(!$.model.paletteOpen && $.model.isMobile ? { sidebarOpen: false } : {})
       }),
+    OpenedClaimCredits: ($) =>
+      $.evolve({
+        paletteOpen: false,
+        ...($.model.isMobile ? { sidebarOpen: false } : {})
+      }).run(Command.map(Router.push(AppRoute, AppRoute.Claim()), () => Component.noop)),
     OpenedChat: ($) => {
       const nextSessionId =
         $.model.sessionId && $.model.sessionId !== "demo"
@@ -4655,6 +4662,22 @@ export const App = Html.component({
       )
     }
 
+    if (model.route._tag === "Claim") {
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        ClaimCreditsPage(h, {
+          key: "claim-credits-page",
+          props: {},
+          onEmit: {
+            RequestedWorkspace: () => AppMessage.OpenedChat(),
+            ClaimedCredits: () => AppMessage.RefreshedBalance()
+          }
+        })
+      )
+    }
+
     const authResult = h.queries.auth
     const authStatus = AsyncResult.isSuccess(authResult) ? authResult.value : null
     const isAdmin = Boolean(authStatus?.isAdmin || isAdminEmail(authStatus?.email))
@@ -4894,10 +4917,19 @@ export const App = Html.component({
     const activeProviderLabel =
       snapshot?.providerLabel ??
       (activeProviderAccount ? providerDisplayName(activeProviderAccount.provider) : undefined)
+    const activeAccountPromoMicros =
+      accountBalance &&
+      (accountBalance.promoNearestExpiryMs === null ||
+        Date.now() < accountBalance.promoNearestExpiryMs)
+        ? Math.max(0, accountBalance.promoMicros)
+        : 0
     const effectiveCreditsMicros = Math.max(
-      accountBalance?.promoMicros ?? 0,
+      activeAccountPromoMicros,
       usageSummary?.usdCreditsMicros ?? 0
     )
+    const creditsExpiresAtMs =
+      accountBalance?.promoNearestExpiryMs ?? usageSummary?.creditsExpiresAtMs ?? null
+    const starterClaimed = usageSummary?.starterClaimed === true
     const creditsBadge =
       effectiveCreditsMicros > 0
         ? formatUsdMicros(effectiveCreditsMicros)
@@ -5365,6 +5397,8 @@ export const App = Html.component({
                 usageSummary,
                 sessionContextPct,
                 creditsMicros: effectiveCreditsMicros,
+                creditsExpiresAtMs,
+                starterClaimed,
                 introspect: introspectData,
                 activeExternalSessionId: model.activeExternalSession?.id ?? null,
                 isDesktop,
@@ -5404,6 +5438,7 @@ export const App = Html.component({
                 RequestedDesktopSignIn: () => AppMessage.RequestedDesktopSignIn(),
                 RequestedOpenSettings: () => AppMessage.OpenedSettings({ section: "general" }),
                 RequestedOpenCredits: () => AppMessage.OpenedSettings({ section: "usage" }),
+                RequestedOpenClaimCredits: () => AppMessage.OpenedClaimCredits(),
                 RequestedRefreshUsage: () => AppMessage.RefreshedBalance(),
                 RequestedRefreshIntrospect: () => AppMessage.RefreshedIntrospect(),
                 RequestedToggleTheme: () => AppMessage.ToggledTheme(),

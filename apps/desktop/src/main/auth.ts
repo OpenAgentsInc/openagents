@@ -352,7 +352,13 @@ export class BareAuthManager {
     }
   }
 
-  /** Receives an `openagents://auth/callback?...` deep link if the OS routes it directly. */
+  private onGitHubCallback: (() => void) | null = null
+
+  setGitHubCallbackHandler(handler: () => void): void {
+    this.onGitHubCallback = handler
+  }
+
+  /** Receives `openagents://auth/callback?...` and `openagents://github/callback?...` deep links. */
   handleDeepLink(rawUrl: string): void {
     try {
       const parsed = new URL(rawUrl)
@@ -360,6 +366,10 @@ export class BareAuthManager {
         const resolve = this.pendingOAuthResolve
         this.pendingOAuthResolve = null
         resolve(parsed)
+        return
+      }
+      if (parsed.protocol === "openagents:" && parsed.host === "github") {
+        this.onGitHubCallback?.()
       }
     } catch {
       // ignore invalid deep link
@@ -572,6 +582,80 @@ export class BareAuthManager {
     }
 
     return { ok: false, message: "Could not mint Convex sync token." }
+  }
+
+  private async authorizedJson(
+    method: "GET" | "POST",
+    urlPath: string,
+    body?: Record<string, unknown>
+  ): Promise<{ readonly status: number; readonly json: Record<string, unknown> | null }> {
+    let sess = this.session
+    if (!sess) return { status: 401, json: { ok: false, error: "Not signed in." } }
+    if (sess.expiresAtMs <= Date.now() + 90_000) {
+      const refreshed = await this.refreshTokens(sess)
+      if (refreshed) sess = refreshed
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await this.httpJson(method, urlPath, body, sess.accessToken)
+      if (attempt === 0 && (res.status === 401 || res.status === 403)) {
+        const refreshed = await this.refreshTokens(sess)
+        if (refreshed) {
+          sess = refreshed
+          continue
+        }
+      }
+      return res
+    }
+    return { status: 401, json: { ok: false, error: "Session expired." } }
+  }
+
+  async getCreditsStatus(): Promise<Record<string, unknown>> {
+    const res = await this.authorizedJson("GET", "/api/credits/status")
+    if (res.status >= 200 && res.status < 300 && res.json) {
+      return { ok: true, ...res.json }
+    }
+    return {
+      ok: false,
+      error:
+        typeof res.json?.["error"] === "string"
+          ? res.json["error"]
+          : "Could not load credits status."
+    }
+  }
+
+  async claimStarterCredits(): Promise<Record<string, unknown>> {
+    const res = await this.authorizedJson("POST", "/api/credits/claim", {})
+    if (res.json) {
+      return {
+        ...res.json,
+        ok: res.status >= 200 && res.status < 300 && res.json["ok"] === true
+      }
+    }
+    return { ok: false, error: "Could not claim $50 starter credits." }
+  }
+
+  async startGitHubConnect(): Promise<Record<string, unknown>> {
+    const res = await this.authorizedJson("POST", "/api/auth/github/connect", {
+      returnTo: "/claim?auto_claim=1",
+      nativeRedirectUri: "openagents://github/callback"
+    })
+    const url =
+      typeof res.json?.["authorizeUrl"] === "string"
+        ? res.json["authorizeUrl"]
+        : typeof res.json?.["url"] === "string"
+          ? res.json["url"]
+          : ""
+    if (res.status >= 200 && res.status < 300 && url.startsWith("https://")) {
+      void shell.openExternal(url).catch(() => undefined)
+      return { ok: true, authorizeUrl: url }
+    }
+    return {
+      ok: false,
+      message:
+        typeof res.json?.["error"] === "string"
+          ? res.json["error"]
+          : "Could not start GitHub connection."
+    }
   }
 
   async logout(): Promise<void> {
