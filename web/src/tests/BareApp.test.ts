@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { HtmlPlay } from "@effect/ui/html/testing"
+import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing"
 import { Locator, TestHost } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
@@ -15,6 +15,7 @@ import {
   LoadBareConversation,
   PickBareCwd,
   postNativeMessage,
+  ProcessBareImages,
   resetBareNativeBridgeForTests,
   SaveBareAssistantTurn,
   SaveBareUserMessage,
@@ -27,6 +28,13 @@ import {
   SubmitBarePrompt,
   VerifyBareMagicAuth
 } from "../client/BareApp.ts"
+import {
+  ATTACHMENTS_TOOL_NAME,
+  buildPersistedAttachments,
+  defaultImagePrompt,
+  encodeAttachmentsToolArgs,
+  type ImageAttachment
+} from "../shared/wire.ts"
 import {
   BareConvexSyncClient,
   mapConvexEventsToBareMessages,
@@ -49,8 +57,13 @@ interface BareTestSpy {
     readonly conversationId: string
     readonly turnId: string
     readonly text: string
+    readonly attachments?: ReadonlyArray<ImageAttachment> | undefined
     readonly cwd: string
     readonly isFirstMessage: boolean
+  }>
+  readonly submittedPayloads?: Array<{
+    readonly text: string
+    readonly attachments: ReadonlyArray<ImageAttachment>
   }>
   readonly savedAssistantTurns: Array<{
     readonly conversationId: string
@@ -166,10 +179,16 @@ const makeBareTestLayer = (
         })
       })
     ),
-    SubmitBarePrompt.toLayer(({ text }) =>
+    SubmitBarePrompt.toLayer(({ attachments, text }) =>
       Effect.sync(() => {
         submitted.push(text.trim())
-        return BareMsg.SubmitAck({ accepted: text.trim().length > 0 })
+        opts?.spy?.submittedPayloads?.push({
+          text: text.trim(),
+          attachments: attachments ? [...attachments] : []
+        })
+        return BareMsg.SubmitAck({
+          accepted: text.trim().length > 0 || (attachments?.length ?? 0) > 0
+        })
       })
     ),
     InterruptBareTurn.toLayer(() => Effect.void),
@@ -178,6 +197,7 @@ const makeBareTestLayer = (
         opts?.onPickCwd?.()
       })
     ),
+    ProcessBareImages.layer,
     SetBareCwd.toLayer(({ path }) =>
       Effect.sync(() => {
         opts?.onSetCwd?.(path)
@@ -891,6 +911,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           }),
           InterruptBareTurn.toLayer(() => Effect.void),
           PickBareCwd.toLayer(() => Effect.void),
+          ProcessBareImages.layer,
           SetBareCwd.toLayer(() => Effect.void),
           ScheduleBareStreamFlush.layer,
           ScheduleBareFadeSettle.layer
@@ -1062,4 +1083,216 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         }
       })
   )
+
+  it.effect(
+    "attaches images via file picker/paste/drop, validates errors, sends with/without caption, opens lightbox, and clears on new chat",
+    () =>
+      Effect.gen(function* () {
+        const submitted: Array<string> = []
+        const spy: BareTestSpy = {
+          savedUserMessages: [],
+          submittedPayloads: [],
+          savedAssistantTurns: [],
+          magicStarts: [],
+          magicVerifies: [],
+          oauthStarts: [],
+          hydrateCalls: []
+        }
+        const testLayer = makeBareTestLayer(submitted, { spy })
+        // 1x1 transparent PNG bytes
+        const tinyPngBytes = Uint8Array.from([
+          137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8,
+          6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 255, 255,
+          63, 0, 5, 254, 2, 254, 167, 53, 129, 132, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130
+        ])
+
+        resetBareNativeBridgeForTests()
+        try {
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            signInTestAccount()
+            yield* TestHost.settle
+
+            // Attach button & file input exist in the composer.
+            yield* play.expect(Locator.testId("bare-attach-image-btn")).toExist()
+            yield* play.expect(Locator.testId("bare-attach-image-input")).toExist()
+            const fileInput = Locator.testId("bare-attach-image-input")
+
+            // Unsupported file via file picker shows clear dismissible error.
+            const badFile = new File(["hello"], "notes.txt", { type: "text/plain" })
+            yield* play.change(fileInput, { files: [badFile] })
+            yield* TestClock.adjust("50 millis")
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-attachment-error")).toExist()
+            yield* play.click(HtmlLocator.role("button", { name: "Dismiss attachment error" }))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-attachment-error")).toBeAbsent()
+
+            // Stage a valid PNG image -> thumbnail strip appears and enables captionless submit.
+            const png1 = new File([tinyPngBytes], "screenshot.png", { type: "image/png" })
+            yield* play.change(fileInput, { files: [png1] })
+            yield* TestClock.adjust("50 millis")
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-composer-attachments")).toExist()
+            yield* play.expect(Locator.testId("bare-composer-thumb")).toExist()
+
+            // Submit with empty draft (captionless image send).
+            yield* play.click(Locator.testId("bare-submit"))
+            yield* TestHost.settle
+            assert.strictEqual(spy.submittedPayloads?.length, 1)
+            assert.strictEqual(spy.submittedPayloads?.[0]?.text, defaultImagePrompt(1))
+            assert.strictEqual(spy.submittedPayloads?.[0]?.attachments.length, 1)
+            assert.strictEqual(spy.submittedPayloads?.[0]?.attachments[0]?.mimeType, "image/png")
+            assert.strictEqual(spy.savedUserMessages.length, 1)
+            assert.strictEqual(spy.savedUserMessages[0]?.attachments?.length, 1)
+
+            // Staged strip clears after submit, and user bubble renders attachment gallery.
+            yield* play.expect(Locator.testId("bare-composer-attachments")).toBeAbsent()
+            yield* play.expect(Locator.testId("bare-user-msg")).toExist()
+            yield* play.expect(HtmlLocator.role("button", { name: "View screenshot.png" })).toExist()
+
+            // Clicking the message attachment thumbnail opens the full-screen lightbox.
+            yield* play.click(HtmlLocator.role("button", { name: "View screenshot.png" }))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("attachment-lightbox")).toExist()
+            yield* play.click(HtmlLocator.role("button", { name: "Close preview" }))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("attachment-lightbox")).toBeAbsent()
+
+            // Finish turn, then stage another image via clipboard paste and verify removing it works.
+            dispatchBareWorkerEvent({ kind: "ended", ending: "finished", text: "Looks good!" })
+            yield* TestHost.settle
+
+            const png2 = new File([tinyPngBytes], "pasted.png", { type: "image/png" })
+            const pasteEvt = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent
+            Object.defineProperty(pasteEvt, "clipboardData", {
+              value: {
+                items: [{ kind: "file", type: "image/png", getAsFile: () => png2 }],
+                files: [png2]
+              }
+            })
+            window.dispatchEvent(pasteEvt)
+            assert.strictEqual(pasteEvt.defaultPrevented, true)
+            yield* TestClock.adjust("50 millis")
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-composer-thumb")).toExist()
+            yield* play.click(Locator.testId("bare-composer-thumb-remove"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-composer-thumb")).toBeAbsent()
+
+            // Stage another image via drag-and-drop, then click New chat -> staged images are cleared.
+            const png3 = new File([tinyPngBytes], "dropped.png", { type: "image/png" })
+            const dropEvt = new Event("drop", { bubbles: true, cancelable: true }) as DragEvent
+            Object.defineProperty(dropEvt, "dataTransfer", {
+              value: { types: ["Files"], files: [png3] }
+            })
+            window.dispatchEvent(dropEvt)
+            assert.strictEqual(dropEvt.defaultPrevented, true)
+            yield* TestClock.adjust("50 millis")
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-composer-thumb")).toExist()
+            yield* play.click(Locator.testId("bare-new-chat"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-composer-attachments")).toBeAbsent()
+          }).pipe(Effect.provide(testLayer))
+        } finally {
+          resetBareNativeBridgeForTests()
+        }
+      })
+  )
+
+  it("persists and rehydrates user image attachments via Convex __oa_attachments without leaking into assistant activity", async () => {
+    const sampleAtt: ImageAttachment = {
+      id: "att_1",
+      name: "diagram.png",
+      mimeType: "image/png",
+      data: "iVBORw0KGgo=",
+      previewData: "abc123",
+      width: 320,
+      height: 240,
+      sizeBytes: 1200
+    }
+
+    // Verify mapConvexEventsToBareMessages attaches decoded __oa_attachments to the user message
+    // and excludes it from the assistant activity items.
+    const persisted = buildPersistedAttachments([sampleAtt])
+    const reconstructed = mapConvexEventsToBareMessages([
+      {
+        sequence: 1,
+        turnId: "turn-img-1",
+        kind: "user_message",
+        text: "What is in this diagram?",
+        createdMs: 1000
+      },
+      {
+        sequence: 2,
+        turnId: "turn-img-1",
+        kind: "tool_call",
+        toolId: "att-turn-img-1",
+        toolName: ATTACHMENTS_TOOL_NAME,
+        toolArgs: encodeAttachmentsToolArgs(persisted),
+        createdMs: 1001
+      },
+      {
+        sequence: 3,
+        turnId: "turn-img-1",
+        kind: "tool_result",
+        toolId: "att-turn-img-1",
+        text: "ok",
+        createdMs: 1002
+      },
+      {
+        sequence: 4,
+        turnId: "turn-img-1",
+        kind: "completed",
+        text: "It is a system diagram.",
+        createdMs: 1010
+      }
+    ])
+
+    assert.strictEqual(reconstructed.length, 2)
+    assert.strictEqual(reconstructed[0]?.role, "user")
+    assert.strictEqual(reconstructed[0]?.attachments?.length, 1)
+    assert.strictEqual(reconstructed[0]?.attachments?.[0]?.name, "diagram.png")
+    assert.strictEqual(reconstructed[0]?.attachments?.[0]?.data, "abc123")
+    assert.strictEqual(reconstructed[0]?.attachments?.[0]?.mimeType, "image/jpeg")
+    assert.strictEqual(reconstructed[1]?.role, "assistant")
+    assert.strictEqual(reconstructed[1]?.activity.length, 0)
+    assert.strictEqual(reconstructed[1]?.text, "It is a system diagram.")
+
+    // Verify saveUserMessage persists both user_message and __oa_attachments tool_call for captionless turns.
+    const postedBodies: Array<Record<string, unknown>> = []
+    const client = new BareConvexSyncClient({
+      getSyncToken: async () => ({
+        token: "tok_test",
+        expiresAtMs: Date.now() + 60_000,
+        accountId: "wos_user_test",
+        convexUrl: "https://convex.example.test"
+      }),
+      fetchImpl: async (_url, init) => {
+        postedBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>)
+        return new Response(JSON.stringify({ status: "success", value: { ok: true } }), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        })
+      }
+    })
+    const ok = await client.saveUserMessage({
+      conversationId: "conv-img",
+      turnId: "turn-img-2",
+      text: "",
+      attachments: [sampleAtt],
+      cwd: "/tmp",
+      isFirstMessage: true
+    })
+    assert.strictEqual(ok, true)
+    assert.strictEqual(postedBodies.length, 1)
+    const args = postedBodies[0]?.["args"] as Record<string, unknown>
+    const events = args["events"] as Array<Record<string, unknown>>
+    assert.strictEqual(events.length, 2)
+    assert.strictEqual(events[0]?.["kind"], "user_message")
+    assert.strictEqual(events[0]?.["text"], defaultImagePrompt(1))
+    assert.strictEqual(events[1]?.["kind"], "tool_call")
+    assert.strictEqual(events[1]?.["toolName"], ATTACHMENTS_TOOL_NAME)
+  })
 })

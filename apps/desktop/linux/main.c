@@ -1789,7 +1789,71 @@ static void worker_stop_process(void) {
   if (g.pending_lines) g_ptr_array_set_size(g.pending_lines, 0);
 }
 
-static void worker_send_prompt(const char *prompt) {
+static gboolean is_allowed_image_mime(const char *mime) {
+  return strcmp(mime, "image/png") == 0 ||
+         strcmp(mime, "image/jpeg") == 0 ||
+         strcmp(mime, "image/webp") == 0 ||
+         strcmp(mime, "image/gif") == 0;
+}
+
+static JsonArray *sanitize_image_attachments(JsonObject *body) {
+  if (!body || !json_object_has_member(body, "attachments")) return NULL;
+  JsonNode *node = json_object_get_member(body, "attachments");
+  if (!node || !JSON_NODE_HOLDS_ARRAY(node)) return NULL;
+  JsonArray *in = json_node_get_array(node);
+  if (!in) return NULL;
+  guint len = json_array_get_length(in);
+  if (len == 0) return NULL;
+
+  JsonArray *out = json_array_new();
+  for (guint i = 0; i < len && json_array_get_length(out) < 4; i++) {
+    JsonNode *el = json_array_get_element(in, i);
+    if (!el || !JSON_NODE_HOLDS_OBJECT(el)) continue;
+    JsonObject *item = json_node_get_object(el);
+    if (!item) continue;
+    const char *raw_mime = jobj_str(item, "mime_type", NULL);
+    if (!raw_mime || raw_mime[0] == '\0') raw_mime = jobj_str(item, "mimeType", NULL);
+    if (!raw_mime || raw_mime[0] == '\0') continue;
+    char *lower_mime = g_ascii_strdown(raw_mime, -1);
+    g_strstrip(lower_mime);
+    const char *mime = strcmp(lower_mime, "image/jpg") == 0 ? "image/jpeg" : lower_mime;
+    if (!is_allowed_image_mime(mime)) {
+      g_free(lower_mime);
+      continue;
+    }
+    const char *raw_data = jobj_str(item, "data", NULL);
+    if (!raw_data || raw_data[0] == '\0') {
+      g_free(lower_mime);
+      continue;
+    }
+    const char *data = raw_data;
+    if (g_str_has_prefix(data, "data:")) {
+      const char *comma = strchr(data, ',');
+      if (comma) data = comma + 1;
+    }
+    size_t data_len = strlen(data);
+    if (data_len == 0 || data_len > 524288) {
+      g_free(lower_mime);
+      continue;
+    }
+    JsonObject *clean = json_object_new();
+    json_object_set_string_member(clean, "mime_type", mime);
+    json_object_set_string_member(clean, "data", data);
+    const char *name = jobj_str(item, "name", NULL);
+    if (name && name[0] != '\0') {
+      json_object_set_string_member(clean, "name", name);
+    }
+    json_array_add_object_element(out, clean);
+    g_free(lower_mime);
+  }
+  if (json_array_get_length(out) == 0) {
+    json_array_unref(out);
+    return NULL;
+  }
+  return out;
+}
+
+static void worker_send_prompt(const char *prompt, JsonArray *attachments) {
   if (!g.auth_verified || g.auth.access_token[0] == '\0') {
     JsonObject *obj = json_object_new();
     json_object_set_string_member(obj, "kind", "ended");
@@ -1814,6 +1878,9 @@ static void worker_send_prompt(const char *prompt) {
   json_object_set_string_member(payload, "session", g.session_id);
   json_object_set_string_member(payload, "cwd", g.cwd);
   json_object_set_string_member(payload, "model", "google/gemini-4-neon");
+  if (attachments && json_array_get_length(attachments) > 0) {
+    json_object_set_array_member(payload, "attachments", json_array_ref(attachments));
+  }
   JsonNode *node = json_node_new(JSON_NODE_OBJECT);
   json_node_take_object(node, payload);
   char *json = json_node_to_string(node);
@@ -2076,12 +2143,20 @@ static void on_script_message(WebKitUserContentManager *ucm, JSCValue *value, gp
             push_ack_to_web(id, FALSE);
           } else {
             const char *text = jobj_str(body, "text", "");
+            JsonArray *attachments = sanitize_image_attachments(body);
             char *validated = validate_prompt_with_coax(text);
+            if (!validated && attachments && json_array_get_length(attachments) > 0) {
+              const char *fallback = json_array_get_length(attachments) == 1
+                                       ? "Analyze the attached image."
+                                       : "Analyze the attached images.";
+              validated = validate_prompt_with_coax(fallback);
+            }
             gboolean accepted = validated != NULL;
             if (validated) {
-              worker_send_prompt(validated);
+              worker_send_prompt(validated, attachments);
               g_free(validated);
             }
+            if (attachments) json_array_unref(attachments);
             push_ack_to_web(id, accepted);
           }
         }

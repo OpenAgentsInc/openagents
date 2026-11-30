@@ -11,6 +11,7 @@ import {
   InterruptBareTurn,
   LoadBareConversation,
   PickBareCwd,
+  ProcessBareImages,
   SaveBareAssistantTurn,
   SaveBareUserMessage,
   ScheduleBareFadeSettle,
@@ -93,6 +94,7 @@ const BareServices = Layer.mergeAll(
   SubmitBarePrompt.layer,
   InterruptBareTurn.layer,
   PickBareCwd.layer,
+  ProcessBareImages.layer,
   SetBareCwd.layer,
   ScheduleBareStreamFlush.layer,
   ScheduleBareFadeSettle.layer

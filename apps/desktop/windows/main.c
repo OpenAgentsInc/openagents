@@ -397,6 +397,18 @@ static char *json_get_obj(const char *json, size_t len, const char *key) {
   return out;
 }
 
+// A top-level member that is an array, as a malloc'd JSON text (NULL when absent).
+static char *json_get_array(const char *json, size_t len, const char *key) {
+  Js j;
+  if (!js_find(json, len, key, &j) || j.p >= j.end || *j.p != '[') return NULL;
+  const char *start = j.p;
+  if (!js_skip(&j)) return NULL;
+  size_t n = (size_t)(j.p - start);
+  char *out = (char *)malloc(n + 1);
+  if (out) { memcpy(out, start, n); out[n] = '\0'; }
+  return out;
+}
+
 // json_get_str into a fixed buffer: fallback when absent; returns 1 when the member was present.
 static int json_copy_str(const char *json, size_t len, const char *key, char *dst, size_t cap, const char *fallback) {
   char *v = json ? json_get_str(json, len, key) : NULL;
@@ -1916,7 +1928,7 @@ static void worker_on_exit(LONG gen, DWORD code) {
   }
 }
 
-static void worker_send_prompt(const char *prompt) {
+static void worker_send_prompt(const char *prompt, const char *attachments_json) {
   if (!g.auth_verified || !g.auth.access_token[0]) {
     push_raw_json_event_to_web("{\"kind\":\"ended\",\"ending\":\"auth_required\",\"text\":\"Sign in to OpenAgents to send messages.\"}");
     return;
@@ -1936,7 +1948,12 @@ static void worker_send_prompt(const char *prompt) {
   buf_json_str(&b, g.session_id);
   buf_str(&b, ",\"cwd\":");
   buf_json_str(&b, g.cwd);
-  buf_str(&b, ",\"model\":\"" OA_MODEL "\"}\n");
+  buf_str(&b, ",\"model\":\"" OA_MODEL "\"");
+  if (attachments_json && attachments_json[0] == '[' && attachments_json[1] != ']') {
+    buf_str(&b, ",\"attachments\":");
+    buf_str(&b, attachments_json);
+  }
+  buf_str(&b, "}\n");
   g.turn_active = TRUE;
   if (g.worker_ready) {
     worker_write_raw(b.data);
@@ -2115,10 +2132,16 @@ static void handle_page_message(const char *json) {
       push_ack_to_web(id, FALSE);
     } else {
       char *text = json_get_str(json, len, "text");
+      char *attachments = json_get_array(json, len, "attachments");
+      BOOL has_attachments = attachments && attachments[0] == '[' && attachments[1] != ']';
       char *valid = validate_prompt_with_coax(text ? text : "");
-      if (valid) worker_send_prompt(valid);
+      if (!valid && has_attachments) {
+        valid = validate_prompt_with_coax("Analyze the attached images.");
+      }
+      if (valid) worker_send_prompt(valid, has_attachments ? attachments : NULL);
       push_ack_to_web(id, valid != NULL);
       free(valid);
+      free(attachments);
       free(text);
     }
   }

@@ -1,4 +1,12 @@
 import type { ActivityItem } from "../../shared/wire.ts"
+import {
+  ATTACHMENTS_TOOL_NAME,
+  buildPersistedAttachments,
+  decodeAttachmentsToolArgs,
+  defaultImagePrompt,
+  encodeAttachmentsToolArgs,
+  type ImageAttachment
+} from "../../shared/wire.ts"
 
 export const DEFAULT_CONVEX_URL = "https://convex.openagents.com"
 const MAX_INLINE_TEXT_BYTES = 110 * 1024
@@ -15,6 +23,7 @@ export interface BareSavedMessage {
   readonly id: string
   readonly role: "user" | "assistant"
   readonly text: string
+  readonly attachments?: ReadonlyArray<ImageAttachment> | undefined
   readonly activity: ReadonlyArray<ActivityItem>
   readonly errorText: string
   readonly createdMs: number
@@ -245,6 +254,9 @@ export const mapConvexEventsToBareMessages = (
     errorText: string
     createdMs: number
   } | null = null
+  let lastUserMessageIndex = -1
+  const userMessageIndexByTurn = new Map<string, number>()
+  const attachmentToolIds = new Set<string>()
 
   const flushAssistant = () => {
     if (!activeAssistant) return
@@ -300,6 +312,10 @@ export const mapConvexEventsToBareMessages = (
           errorText: "",
           createdMs
         })
+        lastUserMessageIndex = messages.length - 1
+        if (turnId.length > 0) {
+          userMessageIndexByTurn.set(turnId, lastUserMessageIndex)
+        }
       }
       continue
     }
@@ -325,8 +341,26 @@ export const mapConvexEventsToBareMessages = (
     }
 
     if (kind === "tool_call") {
-      const a = ensureAssistant(turnId, createdMs, seq)
       const toolId = ev.toolId || `cx-tool-${seq}`
+      if ((ev.toolName ?? "") === ATTACHMENTS_TOOL_NAME) {
+        attachmentToolIds.add(toolId)
+        const decoded = decodeAttachmentsToolArgs(ev.toolName ?? "", ev.toolArgs ?? "")
+        if (decoded.length > 0) {
+          const targetIdx =
+            (turnId.length > 0 ? userMessageIndexByTurn.get(turnId) : undefined) ??
+            lastUserMessageIndex
+          if (targetIdx >= 0 && targetIdx < messages.length && messages[targetIdx]!.role === "user") {
+            const existing = messages[targetIdx]!
+            const prevAttachments = existing.attachments ?? []
+            messages[targetIdx] = {
+              ...existing,
+              attachments: [...prevAttachments, ...decoded]
+            }
+          }
+        }
+        continue
+      }
+      const a = ensureAssistant(turnId, createdMs, seq)
       if ((ev.toolName ?? "").toLowerCase() === "read") {
         a.activity.push({
           id: toolId,
@@ -348,8 +382,9 @@ export const mapConvexEventsToBareMessages = (
     }
 
     if (kind === "tool_result") {
-      const a = ensureAssistant(turnId, createdMs, seq)
       const toolId = ev.toolId ?? ""
+      if (toolId.length > 0 && attachmentToolIds.has(toolId)) continue
+      const a = ensureAssistant(turnId, createdMs, seq)
       const idx =
         toolId.length > 0 ? a.activity.findIndex((item) => item.id === toolId) : -1
       if (idx >= 0) {
@@ -496,12 +531,40 @@ export class BareConvexSyncClient {
     readonly conversationId: string
     readonly turnId: string
     readonly text: string
+    readonly attachments?: ReadonlyArray<ImageAttachment> | undefined
     readonly cwd: string
     readonly isFirstMessage: boolean
     readonly sourceDevice?: string | undefined
   }): Promise<boolean> {
-    const clipped = clipUtf8Bytes(params.text)
-    if (clipped.length === 0) return false
+    const persisted =
+      params.attachments && params.attachments.length > 0
+        ? buildPersistedAttachments(params.attachments)
+        : []
+    const effectiveText =
+      params.text.trim().length > 0
+        ? params.text
+        : persisted.length > 0
+          ? defaultImagePrompt(persisted.length)
+          : ""
+    const clipped = clipUtf8Bytes(effectiveText)
+    if (clipped.length === 0 && persisted.length === 0) return false
+    const now = Date.now()
+    const events: Array<SyncEventPayload> = [
+      {
+        kind: "user_message",
+        text: clipped,
+        createdMs: now
+      }
+    ]
+    if (persisted.length > 0) {
+      events.push({
+        kind: "tool_call",
+        toolId: `att-${params.turnId}`,
+        toolName: ATTACHMENTS_TOOL_NAME,
+        toolArgs: encodeAttachmentsToolArgs(persisted),
+        createdMs: now + 1
+      })
+    }
     const args: Record<string, unknown> = {
       operation: `bare-u:${params.conversationId}:${params.turnId}`,
       conversation: params.conversationId,
@@ -512,13 +575,7 @@ export class BareConvexSyncClient {
       sourceDevice: params.sourceDevice ?? detectBareSourceDevice(),
       workspace: params.cwd,
       userText: clipped,
-      events: [
-        {
-          kind: "user_message",
-          text: clipped,
-          createdMs: Date.now()
-        }
-      ]
+      events
     }
     if (params.isFirstMessage) {
       args["title"] = deriveBareTitle(clipped)

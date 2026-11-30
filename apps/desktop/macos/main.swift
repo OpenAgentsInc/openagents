@@ -667,7 +667,7 @@ private final class NeonWorkerSession {
         }
     }
 
-    func sendPrompt(_ prompt: String) {
+    func sendPrompt(_ prompt: String, attachments: [[String: String]] = []) {
         queue.async { [weak self] in
             guard let self else { return }
             guard self.accessToken != nil else {
@@ -686,12 +686,15 @@ private final class NeonWorkerSession {
                 ])
                 return
             }
-            let payload: [String: Any] = [
+            var payload: [String: Any] = [
                 "task": prompt,
                 "session": self.sessionID,
                 "cwd": self.cwd,
                 "model": "google/gemini-4-neon"
             ]
+            if !attachments.isEmpty {
+                payload["attachments"] = attachments
+            }
             guard let data = try? JSONSerialization.data(withJSONObject: payload),
                   let json = String(data: data, encoding: .utf8) else {
                 return
@@ -927,7 +930,7 @@ private final class NeonWorkerSession {
     }
 }
 
-private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     private static let cwdDefaultsKey = "oa.bare.cwd"
     private static let recentCwdsDefaultsKey = "oa.bare.recentCwds"
     private static let maxRecentCwds = 8
@@ -1138,6 +1141,7 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
 
         win.delegate = self
         wv.navigationDelegate = self
+        wv.uiDelegate = self
         ucc.add(self, name: "oaDesktop")
         win.contentView?.addSubview(wv)
         win.initialFirstResponder = wv
@@ -1430,14 +1434,76 @@ private final class BareWindowController: NSObject, NSWindowDelegate, WKNavigati
                 pushSubmitAckToWeb(id: id, accepted: false)
                 return
             }
-            let text = body["text"] as? String ?? ""
-            let validated = Self.validatePromptWithCoax(text)
+            let rawText = body["text"] as? String ?? ""
+            let attachments = Self.sanitizeImageAttachments(body["attachments"])
+            let candidateText: String
+            if rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !attachments.isEmpty {
+                candidateText = attachments.count == 1
+                    ? "Analyze the attached image."
+                    : "Analyze the attached images."
+            } else {
+                candidateText = rawText
+            }
+            let validated = Self.validatePromptWithCoax(candidateText)
             let accepted = validated != nil
             if let prompt = validated {
-                worker.sendPrompt(prompt)
+                worker.sendPrompt(prompt, attachments: attachments)
             }
             pushSubmitAckToWeb(id: id, accepted: accepted)
         }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping ([URL]?) -> Void
+    ) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.beginSheetModal(for: window) { response in
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
+    }
+
+    private static let allowedImageMimes: Set<String> = [
+        "image/png",
+        "image/jpeg",
+        "image/webp",
+        "image/gif"
+    ]
+
+    private static func sanitizeImageAttachments(_ raw: Any?) -> [[String: String]] {
+        guard let list = raw as? [[String: Any]], !list.isEmpty else { return [] }
+        var out: [[String: String]] = []
+        out.reserveCapacity(min(list.count, 4))
+        for item in list {
+            if out.count >= 4 { break }
+            let rawMime = ((item["mime_type"] as? String) ?? (item["mimeType"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            let mime = rawMime == "image/jpg" ? "image/jpeg" : rawMime
+            guard allowedImageMimes.contains(mime) else { continue }
+            var data = ((item["data"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if data.hasPrefix("data:"), let commaIdx = data.firstIndex(of: ",") {
+                data = String(data[data.index(after: commaIdx)...])
+            }
+            guard !data.isEmpty, data.utf8.count <= 524_288 else { continue }
+            let rawName = ((item["name"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            var entry: [String: String] = [
+                "mime_type": mime,
+                "data": data
+            ]
+            if !rawName.isEmpty {
+                entry["name"] = String(rawName.prefix(128))
+            }
+            out.append(entry)
+        }
+        return out
     }
 
     private static func validatePromptWithCoax(_ text: String) -> String? {

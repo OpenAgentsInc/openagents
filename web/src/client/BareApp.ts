@@ -1,8 +1,20 @@
 import { Command, type Component, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Duration, Effect, Queue, Schema, Stream } from "effect"
-import { ActivityItem } from "../shared/wire.ts"
+import {
+  ActivityItem,
+  defaultImagePrompt,
+  IMAGE_ATTACHMENT_MIME_TYPES,
+  ImageAttachment,
+  MAX_IMAGE_ATTACHMENTS,
+  sanitizeImageAttachments
+} from "../shared/wire.ts"
 import { ActivityGroup } from "../ui/ai/ActivityGroup.ts"
+import {
+  attachmentPreviewUrl,
+  MessageAttachmentGallery,
+  processImageFiles
+} from "../ui/ai/ImageAttachments.ts"
 import { WorkingRow } from "../ui/ai/Message.ts"
 import { Alert } from "../ui/Alert.ts"
 import { Button } from "../ui/Button.ts"
@@ -28,6 +40,8 @@ import {
   STREAM_FADE_SETTLE_MS
 } from "../ui/streamingMarkdown.ts"
 import { Textarea } from "../ui/Textarea.ts"
+
+const IMAGE_ACCEPT_ATTR = IMAGE_ATTACHMENT_MIME_TYPES.join(",")
 import { WorkingDirPicker } from "../ui/WorkingDirPicker.ts"
 import {
   BareConvexSyncClient,
@@ -389,6 +403,7 @@ export const BareMessage = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
   rawText: Schema.String,
+  attachments: Schema.optional(Schema.Array(ImageAttachment)),
   activity: Schema.Array(ActivityItem),
   errorText: Schema.String,
   startedAtMs: Schema.Number,
@@ -452,6 +467,15 @@ export const BareMsg = UiSchema.TaggedEnum({
   ClosedSidebar: {},
   ToggledRecentGroup: {},
   DraftChanged: { value: Schema.String },
+  AddedImageFiles: { files: Schema.Array(Schema.instanceOf(File)) },
+  ProcessedImages: {
+    gen: Schema.Number,
+    attachments: Schema.Array(ImageAttachment),
+    error: Schema.NullOr(Schema.String)
+  },
+  RemovedAttachment: { id: Schema.String },
+  DismissedAttachmentError: {},
+  DraggingImagesChanged: { dragging: Schema.Boolean },
   Submit: {},
   SubmitAck: { accepted: Schema.Boolean },
   Interrupt: {},
@@ -558,6 +582,7 @@ const toBareMessages = (
     readonly id: string
     readonly role: "user" | "assistant"
     readonly text: string
+    readonly attachments?: ReadonlyArray<ImageAttachment> | undefined
     readonly activity: ReadonlyArray<ActivityItem>
     readonly errorText: string
     readonly createdMs: number
@@ -568,6 +593,7 @@ const toBareMessages = (
     role: m.role,
     text: m.text,
     rawText: m.text,
+    ...(m.attachments && m.attachments.length > 0 ? { attachments: [...m.attachments] } : {}),
     activity: [...m.activity],
     errorText: m.errorText,
     startedAtMs: m.createdMs,
@@ -659,6 +685,7 @@ export class SaveBareUserMessage extends Command.Service<SaveBareUserMessage>()(
       conversationId: Schema.String,
       turnId: Schema.String,
       text: Schema.String,
+      attachments: Schema.optional(Schema.Array(ImageAttachment)),
       cwd: Schema.String,
       isFirstMessage: Schema.Boolean
     }
@@ -667,6 +694,29 @@ export class SaveBareUserMessage extends Command.Service<SaveBareUserMessage>()(
   static readonly layer = this.toLayer((args) =>
     Effect.promise(async () => {
       await defaultConvexSync.saveUserMessage(args)
+    })
+  )
+}
+
+export class ProcessBareImages extends Command.Service<ProcessBareImages>()(
+  "openagents/ProcessBareImages",
+  {
+    args: {
+      gen: Schema.Number,
+      files: Schema.Array(Schema.instanceOf(File)),
+      existingCount: Schema.Number
+    },
+    success: BareMsg
+  }
+) {
+  static readonly layer = this.toLayer(({ existingCount, files, gen }) =>
+    Effect.promise<BareMsg>(async () => {
+      const result = await processImageFiles(files, existingCount)
+      return BareMsg.ProcessedImages({
+        gen,
+        attachments: [...result.attachments],
+        error: result.error
+      })
     })
   )
 }
@@ -695,23 +745,48 @@ export class SaveBareAssistantTurn extends Command.Service<SaveBareAssistantTurn
 export class SubmitBarePrompt extends Command.Service<SubmitBarePrompt>()(
   "openagents/SubmitBarePrompt",
   {
-    args: { text: Schema.String },
+    args: {
+      text: Schema.String,
+      attachments: Schema.optional(Schema.Array(ImageAttachment))
+    },
     success: BareMsg
   }
 ) {
-  static readonly layer = this.toLayer(({ text }) =>
+  static readonly layer = this.toLayer(({ attachments, text }) =>
     Effect.promise<BareMsg>(
       () =>
         new Promise((resolve) => {
+          const sanitizedAttachments =
+            attachments && attachments.length > 0 ? sanitizeImageAttachments(attachments) : []
           const trimmed = text.trim()
-          if (trimmed.length === 0) {
+          const effectiveText =
+            trimmed.length > 0
+              ? trimmed
+              : sanitizedAttachments.length > 0
+                ? defaultImagePrompt(sanitizedAttachments.length)
+                : ""
+          if (effectiveText.length === 0) {
             resolve(BareMsg.SubmitAck({ accepted: false }))
             return
           }
           ensureNativeDispatchers()
           const id = `bare_${++nextRequestSeq}`
           pendingAcks.set(id, (accepted) => resolve(BareMsg.SubmitAck({ accepted })))
-          if (!postNativeMessage({ id, method: "submit", text })) {
+          const payload: Record<string, unknown> = {
+            id,
+            method: "submit",
+            text: effectiveText
+          }
+          if (sanitizedAttachments.length > 0) {
+            payload["attachments"] = sanitizedAttachments.map((att) => ({
+              id: att.id,
+              name: att.name,
+              mimeType: att.mimeType,
+              mime_type: att.mimeType,
+              data: att.data
+            }))
+          }
+          if (!postNativeMessage(payload)) {
             pendingAcks.delete(id)
             // Never process inference without an authenticated native host.
             resolve(BareMsg.SubmitAck({ accepted: false }))
@@ -824,6 +899,108 @@ const bareWorkerEventsSubscription = Subscription.make(
   )
 )
 
+const extractClipboardImageFiles = (dt: DataTransfer | null): ReadonlyArray<File> => {
+  if (!dt) return []
+  const files: Array<File> = []
+  if (dt.items && dt.items.length > 0) {
+    for (let i = 0; i < dt.items.length; i += 1) {
+      const item = dt.items[i]
+      if (!item || item.kind !== "file") continue
+      const file = item.getAsFile()
+      if (file && file.type.toLowerCase().startsWith("image/")) {
+        files.push(file)
+      }
+    }
+  }
+  if (files.length === 0 && dt.files && dt.files.length > 0) {
+    for (let i = 0; i < dt.files.length; i += 1) {
+      const file = dt.files[i]
+      if (file && file.type.toLowerCase().startsWith("image/")) {
+        files.push(file)
+      }
+    }
+  }
+  return files
+}
+
+const hasFileTransfer = (dt: DataTransfer | null): boolean => {
+  if (!dt) return false
+  if (dt.types) {
+    for (let i = 0; i < dt.types.length; i += 1) {
+      if (dt.types[i] === "Files") return true
+    }
+  }
+  return Boolean(dt.files && dt.files.length > 0)
+}
+
+const bareImageEventsSubscription = Subscription.make(
+  "openagents/BareImageEvents",
+  Stream.callback<BareMsg>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        if (typeof window === "undefined") {
+          return () => {}
+        }
+        let dragDepth = 0
+        const onPaste = (ev: ClipboardEvent) => {
+          const files = extractClipboardImageFiles(ev.clipboardData)
+          if (files.length === 0) return
+          ev.preventDefault()
+          Queue.offerUnsafe(queue, BareMsg.AddedImageFiles({ files }))
+        }
+        const onDragEnter = (ev: DragEvent) => {
+          if (!hasFileTransfer(ev.dataTransfer)) return
+          ev.preventDefault()
+          dragDepth += 1
+          if (dragDepth === 1) {
+            Queue.offerUnsafe(queue, BareMsg.DraggingImagesChanged({ dragging: true }))
+          }
+        }
+        const onDragOver = (ev: DragEvent) => {
+          if (!hasFileTransfer(ev.dataTransfer)) return
+          ev.preventDefault()
+          if (ev.dataTransfer) {
+            ev.dataTransfer.dropEffect = "copy"
+          }
+        }
+        const onDragLeave = (ev: DragEvent) => {
+          if (dragDepth <= 0) return
+          ev.preventDefault()
+          dragDepth = Math.max(0, dragDepth - 1)
+          if (dragDepth === 0) {
+            Queue.offerUnsafe(queue, BareMsg.DraggingImagesChanged({ dragging: false }))
+          }
+        }
+        const onDrop = (ev: DragEvent) => {
+          const hadFiles = hasFileTransfer(ev.dataTransfer)
+          if (dragDepth > 0 || hadFiles) {
+            ev.preventDefault()
+          }
+          dragDepth = 0
+          Queue.offerUnsafe(queue, BareMsg.DraggingImagesChanged({ dragging: false }))
+          const dt = ev.dataTransfer
+          if (!dt || !dt.files || dt.files.length === 0) return
+          const dropped = Array.from(dt.files)
+          Queue.offerUnsafe(queue, BareMsg.AddedImageFiles({ files: dropped }))
+        }
+        window.addEventListener("paste", onPaste)
+        window.addEventListener("dragenter", onDragEnter)
+        window.addEventListener("dragover", onDragOver)
+        window.addEventListener("dragleave", onDragLeave)
+        window.addEventListener("drop", onDrop)
+        return () => {
+          window.removeEventListener("paste", onPaste)
+          window.removeEventListener("dragenter", onDragEnter)
+          window.removeEventListener("dragover", onDragOver)
+          window.removeEventListener("dragleave", onDragLeave)
+          window.removeEventListener("drop", onDrop)
+        }
+      }),
+      (cleanup) => Effect.sync(cleanup)
+    )
+  )
+)
+
 export const BareLoginPendingAction = Schema.Literals([
   "none",
   "google",
@@ -856,6 +1033,11 @@ export const BareModel = Schema.Struct({
   sidebarOpen: Schema.Boolean,
   recentCollapsed: Schema.Boolean,
   draft: Schema.String,
+  attachments: Schema.Array(ImageAttachment),
+  processingImages: Schema.Boolean,
+  attachmentError: Schema.NullOr(Schema.String),
+  attachmentGen: Schema.Number,
+  draggingImages: Schema.Boolean,
   submitting: Schema.Boolean,
   streaming: Schema.Boolean,
   cwd: Schema.String,
@@ -1148,6 +1330,11 @@ const applyWorkerEvent = (
         loadingConversationId: "",
         conversationLoadGen: model.conversationLoadGen + 1,
         draft: "",
+        attachments: [],
+        processingImages: false,
+        attachmentError: null,
+        attachmentGen: model.attachmentGen + 1,
+        draggingImages: false,
         submitting: false,
         streaming: false,
         lastDeliveryAt: -1,
@@ -1759,6 +1946,11 @@ export const BareApp = Html.component({
       sidebarOpen: defaultSidebarOpen(),
       recentCollapsed: false,
       draft: "",
+      attachments: [],
+      processingImages: false,
+      attachmentError: null,
+      attachmentGen: 0,
+      draggingImages: false,
       submitting: false,
       streaming: false,
       cwd: initialCwd.cwd,
@@ -1771,7 +1963,7 @@ export const BareApp = Html.component({
       messages: []
     }
   },
-  subscriptions: () => [bareWorkerEventsSubscription],
+  subscriptions: () => [bareWorkerEventsSubscription, bareImageEventsSubscription],
   update: {
     LoginEmailChanged: ($, msg) =>
       $.evolve({ loginEmail: msg.value, loginError: null }),
@@ -1970,6 +2162,11 @@ export const BareApp = Html.component({
         activeTurnId: "",
         loadingConversationId: targetId,
         conversationLoadGen: nextGen,
+        attachments: [],
+        processingImages: false,
+        attachmentError: null,
+        attachmentGen: $.model.attachmentGen + 1,
+        draggingImages: false,
         lastDeliveryAt: -1,
         idleTimerArmed: false,
         idleFlushDueAt: 0,
@@ -2019,6 +2216,11 @@ export const BareApp = Html.component({
         activeTurnId: "",
         loadingConversationId: "",
         conversationLoadGen: $.model.conversationLoadGen + 1,
+        attachments: [],
+        processingImages: false,
+        attachmentError: null,
+        attachmentGen: $.model.attachmentGen + 1,
+        draggingImages: false,
         lastDeliveryAt: -1,
         idleTimerArmed: false,
         idleFlushDueAt: 0,
@@ -2043,20 +2245,87 @@ export const BareApp = Html.component({
         ? $.model
         : $.evolve({ draft: msg.value }),
 
+    AddedImageFiles: ($, { files }) => {
+      if (
+        $.model.authState !== "signed_in" ||
+        $.model.submitting ||
+        $.model.streaming ||
+        $.model.loadingConversationId.length > 0 ||
+        files.length === 0
+      ) {
+        return $.model.draggingImages ? $.evolve({ draggingImages: false }) : $.model
+      }
+      const nextGen = $.model.attachmentGen
+      return $.evolve({
+        processingImages: true,
+        attachmentError: null,
+        draggingImages: false
+      }).run(
+        ProcessBareImages.make({
+          gen: nextGen,
+          files: [...files],
+          existingCount: $.model.attachments.length
+        })
+      )
+    },
+
+    ProcessedImages: ($, { attachments, error, gen }) => {
+      if ($.model.authState !== "signed_in" || gen !== $.model.attachmentGen) {
+        return $.model
+      }
+      const nextAttachments = [...$.model.attachments, ...attachments].slice(
+        0,
+        MAX_IMAGE_ATTACHMENTS
+      )
+      return $.evolve({
+        attachments: nextAttachments,
+        processingImages: false,
+        attachmentError: error
+      })
+    },
+
+    RemovedAttachment: ($, { id }) =>
+      $.evolve({
+        attachments: $.model.attachments.filter((att) => att.id !== id),
+        attachmentError: null
+      }),
+
+    DismissedAttachmentError: ($) =>
+      $.model.attachmentError !== null ? $.evolve({ attachmentError: null }) : $.model,
+
+    DraggingImagesChanged: ($, { dragging }) => {
+      if ($.model.authState !== "signed_in") {
+        return $.model.draggingImages ? $.evolve({ draggingImages: false }) : $.model
+      }
+      return $.model.draggingImages === dragging
+        ? $.model
+        : $.evolve({ draggingImages: dragging })
+    },
+
     Submit: ($) => {
       // Strict client-side guard: never allow submitting prompts unless authenticated.
       if (
         $.model.authState !== "signed_in" ||
         $.model.submitting ||
         $.model.streaming ||
+        $.model.processingImages ||
         $.model.loadingConversationId.length > 0
       ) {
         return $.model
       }
       const trimmed = $.model.draft.trim()
-      if (trimmed.length === 0) {
+      const stagedAttachments = sanitizeImageAttachments($.model.attachments)
+      if (trimmed.length === 0 && stagedAttachments.length === 0) {
         return $.model
       }
+      const workerPrompt =
+        trimmed.length > 0 ? trimmed : defaultImagePrompt(stagedAttachments.length)
+      const titleSource =
+        trimmed.length > 0
+          ? trimmed
+          : stagedAttachments.length === 1
+            ? stagedAttachments[0]?.name || "Image"
+            : `${stagedAttachments.length} images`
       const isFirstMessage = $.model.messages.length === 0
       const conversationId =
         $.model.conversationId.length > 0 ? $.model.conversationId : generateBareUuid()
@@ -2068,7 +2337,7 @@ export const BareApp = Html.component({
         title:
           existingConv && existingConv.title.trim().length > 0
             ? existingConv.title
-            : deriveBareTitle(trimmed),
+            : deriveBareTitle(titleSource),
         workspace: $.model.cwd || existingConv?.workspace || "",
         sourceDevice: existingConv?.sourceDevice || detectBareSourceDevice(),
         updatedMs: now
@@ -2082,6 +2351,7 @@ export const BareApp = Html.component({
           role: "user",
           text: trimmed,
           rawText: trimmed,
+          ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
           activity: [],
           errorText: "",
           startedAtMs: 0,
@@ -2112,6 +2382,11 @@ export const BareApp = Html.component({
         conversations: nextConversations,
         activeTurnId: turnId,
         draft: "",
+        attachments: [],
+        processingImages: false,
+        attachmentError: null,
+        attachmentGen: $.model.attachmentGen + 1,
+        draggingImages: false,
         submitting: true,
         streaming: true,
         nextSeq: assistantSeq,
@@ -2121,11 +2396,15 @@ export const BareApp = Html.component({
         flushGen: $.model.flushGen + 1,
         messages: nextMessages
       }).run(
-        SubmitBarePrompt.make({ text: trimmed }),
+        SubmitBarePrompt.make({
+          text: workerPrompt,
+          ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {})
+        }),
         SaveBareUserMessage.make({
           conversationId,
           turnId,
           text: trimmed,
+          ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
           cwd: $.model.cwd,
           isFirstMessage
         })
@@ -2258,7 +2537,13 @@ export const BareApp = Html.component({
     const hasMessages = model.messages.length > 0
     const isLoadingConv = model.loadingConversationId.length > 0
     const isBusy = model.submitting || model.streaming
-    const canSubmit = !isBusy && !isLoadingConv && model.draft.trim().length > 0
+    const canSubmit =
+      !isBusy &&
+      !isLoadingConv &&
+      !model.processingImages &&
+      (model.draft.trim().length > 0 || model.attachments.length > 0)
+    const atAttachmentLimit = model.attachments.length >= MAX_IMAGE_ATTACHMENTS
+    const attachDisabled = isBusy || isLoadingConv || model.processingImages || atAttachmentLimit
 
     return h.div
       .class("oa-bare-workspace")
@@ -2382,11 +2667,29 @@ export const BareApp = Html.component({
                         h.div.class("oa-bare-thread-inner").children(
                           ...model.messages.map((msg) => {
                             if (msg.role === "user") {
+                              const attachments = msg.attachments ?? []
+                              const trimmedText = msg.text.trim()
+                              const hideSyntheticCaption =
+                                attachments.length > 0 &&
+                                trimmedText === defaultImagePrompt(attachments.length)
+                              const displayText = hideSyntheticCaption ? "" : msg.text
                               return h.div
                                 .key(msg.id)
                                 .class("oa-bare-msg")
                                 .attrs({ "data-role": "user", "data-testid": "bare-user-msg" })
-                                .children(h.div.class("oa-bare-user-bubble").children(msg.text))
+                                .children(
+                                  h.div.class("oa-bare-user-bubble").children(
+                                    attachments.length > 0
+                                      ? MessageAttachmentGallery(h, {
+                                          key: `att-${msg.id}`,
+                                          props: { attachments: [...attachments] }
+                                        })
+                                      : null,
+                                    displayText.trim().length > 0
+                                      ? h.div.class("oa-bare-user-bubble-text").children(displayText)
+                                      : null
+                                  )
+                                )
                             }
                             const hasActivity = msg.activity.length > 0
                             const hasReply = msg.text.length > 0
@@ -2460,59 +2763,169 @@ export const BareApp = Html.component({
                     preventDefault: true
                   })
                   .children(
-                    h.div.class("oa-bare-bar").children(
-                      Textarea(h, {
-                        value: model.draft,
-                        placeholder: "Message OpenAgents",
-                        rows: 1,
-                        maxRows: 6,
-                        autoResize: true,
-                        autoFocus: true,
-                        variant: "outline",
-                        attrs: {
-                          "aria-label": "Message",
-                          "data-testid": "bare-input"
-                        },
-                        onInput: (value): BareMsg => BareMsg.DraftChanged({ value }),
-                        onKeyDown: (evt): BareMsg | undefined => {
-                          if (evt.key === "Enter" && !evt.shift && !evt.composing) {
-                            return BareMsg.Submit()
-                          }
-                          return undefined
-                        }
-                      }),
-                      isBusy
-                        ? Button(h, {
-                            type: "button",
-                            color: "primary",
-                            variant: "solid",
-                            size: "sm",
-                            pill: true,
-                            uniform: true,
-                            className: "oa-bare-submit",
-                            onClick: BareMsg.Interrupt() as BareMsg,
+                    h.div
+                      .class("oa-bare-bar")
+                      .attrs({
+                        "data-dragging": model.draggingImages ? "true" : "false",
+                        "data-testid": "bare-composer-bar"
+                      })
+                      .children(
+                        model.draggingImages
+                          ? h.div
+                              .key("bare-drop-banner")
+                              .class("oa-bare-drop-banner")
+                              .attrs({ "data-testid": "bare-drop-banner" })
+                              .children(
+                                Icon(h, { name: "image", size: 14 }),
+                                h.span("Drop images to attach")
+                              )
+                          : null,
+                        model.attachments.length > 0 || model.processingImages
+                          ? h.div
+                              .key("bare-attachments")
+                              .class("oa-bare-attachments")
+                              .attrs({ "data-testid": "bare-composer-attachments" })
+                              .children(
+                                ...model.attachments.map((att) => {
+                                  const src = attachmentPreviewUrl(att)
+                                  return h.div
+                                    .key(att.id)
+                                    .class("oa-bare-thumb")
+                                    .attrs({
+                                      title: att.name,
+                                      "data-testid": "bare-composer-thumb"
+                                    })
+                                    .children(
+                                      src.length > 0
+                                        ? h.img.class("oa-bare-thumb-img").attrs({
+                                            src,
+                                            alt: att.name
+                                          })
+                                        : null,
+                                      h.button
+                                        .class("oa-bare-thumb-remove")
+                                        .attrs({
+                                          type: "button",
+                                          "aria-label": `Remove ${att.name}`,
+                                          "data-testid": "bare-composer-thumb-remove"
+                                        })
+                                        .on("click", BareMsg.RemovedAttachment({ id: att.id }))
+                                        .children(Icon(h, { name: "x", size: 11 }))
+                                    )
+                                }),
+                                model.processingImages
+                                  ? h.div
+                                      .key("bare-att-processing")
+                                      .class("oa-bare-att-processing")
+                                      .attrs({ "data-testid": "bare-att-processing" })
+                                      .children(
+                                        LoadingIndicator(h, { size: 12, label: "Processing image" }),
+                                        h.span("Optimizing…")
+                                      )
+                                  : null
+                              )
+                          : null,
+                        model.attachmentError !== null
+                          ? h.div
+                              .key("bare-att-error")
+                              .class("oa-bare-att-error")
+                              .attrs({
+                                role: "alert",
+                                "data-testid": "bare-attachment-error"
+                              })
+                              .children(
+                                h.span(model.attachmentError),
+                                h.button
+                                  .class("oa-bare-att-error-close")
+                                  .attrs({
+                                    type: "button",
+                                    "aria-label": "Dismiss attachment error"
+                                  })
+                                  .on("click", BareMsg.DismissedAttachmentError())
+                                  .children(Icon(h, { name: "x", size: 13 }))
+                              )
+                          : null,
+                        h.div.class("oa-bare-bar-row").children(
+                          h.label
+                            .class("oa-bare-attach-btn")
+                            .attrs({
+                              "data-disabled": attachDisabled ? "true" : "false",
+                              "data-testid": "bare-attach-image-btn",
+                              title: atAttachmentLimit
+                                ? `Maximum ${MAX_IMAGE_ATTACHMENTS} images attached`
+                                : "Attach images (or paste / drag & drop)",
+                              "aria-label": "Attach image"
+                            })
+                            .children(
+                              Icon(h, { name: "image", size: 16 }),
+                              h.input
+                                .class("oa-bare-attach-input")
+                                .attrs({
+                                  type: "file",
+                                  accept: IMAGE_ACCEPT_ATTR,
+                                  multiple: "",
+                                  "aria-label": "Attach images",
+                                  "data-testid": "bare-attach-image-input"
+                                })
+                                .prop("disabled", attachDisabled)
+                                .value("")
+                                .on("change", ({ files }): BareMsg | undefined =>
+                                  files.length > 0 ? BareMsg.AddedImageFiles({ files }) : undefined
+                                )
+                            ),
+                          Textarea(h, {
+                            value: model.draft,
+                            placeholder: "Message OpenAgents",
+                            rows: 1,
+                            maxRows: 6,
+                            autoResize: true,
+                            autoFocus: true,
+                            variant: "outline",
                             attrs: {
-                              "aria-label": "Stop",
-                              "data-testid": "bare-stop"
+                              "aria-label": "Message",
+                              "data-testid": "bare-input"
                             },
-                            children: Icon(h, { name: "stop", size: 14 })
-                          })
-                        : Button(h, {
-                            type: "submit",
-                            color: "primary",
-                            variant: "solid",
-                            size: "sm",
-                            pill: true,
-                            uniform: true,
-                            disabled: !canSubmit,
-                            className: "oa-bare-submit",
-                            attrs: {
-                              "aria-label": "Submit",
-                              "data-testid": "bare-submit"
-                            },
-                            children: Icon(h, { name: "arrow-up", size: 16 })
-                          })
-                    ),
+                            onInput: (value): BareMsg => BareMsg.DraftChanged({ value }),
+                            onKeyDown: (evt): BareMsg | undefined => {
+                              if (evt.key === "Enter" && !evt.shift && !evt.composing) {
+                                return BareMsg.Submit()
+                              }
+                              return undefined
+                            }
+                          }),
+                          isBusy
+                            ? Button(h, {
+                                type: "button",
+                                color: "primary",
+                                variant: "solid",
+                                size: "sm",
+                                pill: true,
+                                uniform: true,
+                                className: "oa-bare-submit",
+                                onClick: BareMsg.Interrupt() as BareMsg,
+                                attrs: {
+                                  "aria-label": "Stop",
+                                  "data-testid": "bare-stop"
+                                },
+                                children: Icon(h, { name: "stop", size: 14 })
+                              })
+                            : Button(h, {
+                                type: "submit",
+                                color: "primary",
+                                variant: "solid",
+                                size: "sm",
+                                pill: true,
+                                uniform: true,
+                                disabled: !canSubmit,
+                                className: "oa-bare-submit",
+                                attrs: {
+                                  "aria-label": "Submit",
+                                  "data-testid": "bare-submit"
+                                },
+                                children: Icon(h, { name: "arrow-up", size: 16 })
+                              })
+                        )
+                      ),
                     h.div
                       .class("oa-bare-context-strip")
                       .attrs({ "data-testid": "bare-context-strip" })

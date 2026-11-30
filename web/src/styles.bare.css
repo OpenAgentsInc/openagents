@@ -138,6 +138,9 @@ html[data-desktop-os="windows"] .oa-bare-thread {
 }
 
 .oa-bare-user-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   max-width: 82%;
   padding: 10px 14px;
   border-radius: 14px;
@@ -146,6 +149,11 @@ html[data-desktop-os="windows"] .oa-bare-thread {
   color: var(--color-text);
   font-size: 14.5px;
   line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.oa-bare-user-bubble-text {
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -396,16 +404,17 @@ html[data-desktop-os="windows"] .oa-bare-thread {
 
 .oa-bare-bar {
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
+  flex-direction: column;
+  gap: 0;
   width: 100%;
-  padding: 10px 10px 10px 14px;
+  padding: 10px 10px 10px 12px;
   border-radius: 16px;
   background-color: var(--color-surface-elevated);
   border: 1px solid var(--color-border);
   box-shadow: var(--shadow);
   transition:
     border-color 150ms ease,
+    box-shadow 150ms ease,
     background-color 150ms ease;
   -webkit-user-select: text;
   user-select: text;
@@ -413,6 +422,168 @@ html[data-desktop-os="windows"] .oa-bare-thread {
 
 .oa-bare-bar:focus-within {
   border-color: var(--color-border-strong);
+}
+
+.oa-bare-bar[data-dragging="true"] {
+  border-color: var(--color-text);
+  box-shadow:
+    0 0 0 1px var(--color-text),
+    var(--shadow);
+}
+
+.oa-bare-bar-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  width: 100%;
+}
+
+.oa-bare-drop-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 2px 6px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text);
+  pointer-events: none;
+}
+
+.oa-bare-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 2px 10px;
+}
+
+.oa-bare-thumb {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  flex-shrink: 0;
+}
+
+.oa-bare-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.oa-bare-thumb-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(12, 12, 14, 0.78);
+  color: #f4f4f6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  line-height: 1;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.oa-bare-thumb-remove:hover {
+  background: rgba(24, 24, 28, 0.96);
+  color: #ffffff;
+}
+
+.oa-bare-att-processing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.oa-bare-att-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 2px 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, #ef4444 35%, transparent);
+  background: color-mix(in srgb, #ef4444 10%, transparent);
+  color: #f87171;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.oa-bare-att-error-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: 4px;
+  opacity: 0.8;
+}
+
+.oa-bare-att-error-close:hover {
+  opacity: 1;
+}
+
+.oa-bare-attach-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-bottom: 2px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+@media (any-hover: hover) {
+  .oa-bare-attach-btn:hover:not([data-disabled="true"]) {
+    background-color: var(--color-background-secondary-soft-alpha);
+    color: var(--color-text);
+  }
+}
+
+.oa-bare-attach-btn[data-disabled="true"] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.oa-bare-attach-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 .oa-bare-bar .oa-textarea-container {
