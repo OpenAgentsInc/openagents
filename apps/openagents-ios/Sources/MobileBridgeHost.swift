@@ -338,7 +338,8 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
         case "submit":
             let id = (msg["id"] as? String) ?? ""
             let text = (msg["text"] as? String) ?? ""
-            let accepted = sessionBridge.submitPrompt(text)
+            let conversationId = msg["conversationId"] as? String
+            let accepted = sessionBridge.submitPrompt(text, clientConversationId: conversationId)
             if accepted {
                 lightHaptic.impactOccurred()
             }
@@ -347,7 +348,8 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             if sessionBridge.authVerified {
                 mediumHaptic.impactOccurred()
             }
-            sessionBridge.interruptTurn()
+            let conversationId = msg["conversationId"] as? String
+            sessionBridge.interruptTurn(conversationId: conversationId)
         case "getUpdateState":
             if let payload = updateStatePayload {
                 pushBareEvent(payload)

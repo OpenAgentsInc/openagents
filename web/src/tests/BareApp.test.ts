@@ -13,6 +13,7 @@ import {
   CheckBareUpdate,
   dispatchBareLiveConversations,
   dispatchBareLiveSnapshot,
+  dispatchBareNewChat,
   dispatchBareWorkerEvent,
   HydrateBareConvex,
   InterruptBareTurn,
@@ -68,6 +69,7 @@ interface BareTestSpy {
     readonly isFirstMessage: boolean
   }>
   readonly submittedPayloads?: Array<{
+    readonly conversationId?: string | undefined
     readonly text: string
     readonly attachments: ReadonlyArray<ImageAttachment>
   }>
@@ -90,6 +92,7 @@ const makeBareTestLayer = (
     readonly onPickCwd?: () => void
     readonly onSetCwd?: (path: string) => void
     readonly onSetConversation?: (conversationId: string) => void
+    readonly onInterrupt?: (conversationId: string) => void
     readonly onCheckUpdate?: () => void
     readonly onApplyUpdate?: () => void
     readonly spy?: BareTestSpy
@@ -187,19 +190,25 @@ const makeBareTestLayer = (
         })
       })
     ),
-    SubmitBarePrompt.toLayer(({ attachments, text }) =>
+    SubmitBarePrompt.toLayer(({ attachments, conversationId, text }) =>
       Effect.sync(() => {
         submitted.push(text.trim())
         opts?.spy?.submittedPayloads?.push({
+          conversationId,
           text: text.trim(),
           attachments: attachments ? [...attachments] : []
         })
         return BareMsg.SubmitAck({
-          accepted: text.trim().length > 0 || (attachments?.length ?? 0) > 0
+          accepted: text.trim().length > 0 || (attachments?.length ?? 0) > 0,
+          ...(conversationId ? { conversationId } : {})
         })
       })
     ),
-    InterruptBareTurn.toLayer(() => Effect.void),
+    InterruptBareTurn.toLayer(({ conversationId }) =>
+      Effect.sync(() => {
+        opts?.onInterrupt?.(conversationId ?? "")
+      })
+    ),
     PickBareCwd.toLayer(() =>
       Effect.sync(() => {
         opts?.onPickCwd?.()
@@ -2052,6 +2061,168 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           else win["__oaDesktopPostMessage"] = prevOverride
           if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]
           else win["__oaIdeBridge"] = prevIdeBridge
+        }
+      })
+  )
+
+  it.effect(
+    "allows clicking New chat and switching conversations while streaming without dropping or mixing background turns",
+    () =>
+      Effect.gen(function* () {
+        const submitted: Array<string> = []
+        const switchedConversations: Array<string> = []
+        const interruptedConversations: Array<string> = []
+        const spy: BareTestSpy = {
+          savedUserMessages: [],
+          submittedPayloads: [],
+          savedAssistantTurns: [],
+          magicStarts: [],
+          magicVerifies: [],
+          oauthStarts: [],
+          hydrateCalls: []
+        }
+        const testLayer = makeBareTestLayer(submitted, {
+          onSetConversation: (id) => switchedConversations.push(id),
+          onInterrupt: (id) => interruptedConversations.push(id),
+          spy
+        })
+
+        resetBareNativeBridgeForTests()
+        try {
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            signInTestAccount()
+            yield* TestHost.settle
+
+            // 1. Start Chat A and stream partial activity + reply.
+            yield* play.type(Locator.testId("bare-input"), "Read all open Psionic issues")
+            yield* play.click(Locator.testId("bare-submit"))
+            yield* TestHost.settle
+
+            const convA = spy.submittedPayloads?.[0]?.conversationId ?? ""
+            assert.ok(convA.length > 0, "Submit must carry conversationId for Chat A")
+
+            const t0 = Date.now()
+            dispatchBareWorkerEvent(
+              { kind: "thought", text: "Checking gh issue list", conversationId: convA },
+              t0 + 10
+            )
+            dispatchBareWorkerEvent(
+              { kind: "ask", command: "gh issue list", ticket: 1, conversationId: convA },
+              t0 + 50
+            )
+            dispatchBareWorkerEvent(
+              { kind: "reply", text: "Partial A reply.\n\n", conversationId: convA },
+              t0 + 100
+            )
+            yield* TestHost.settle
+
+            // New chat button MUST stay enabled while Chat A is streaming!
+            yield* play.expect(Locator.testId("bare-new-chat")).toBeDisabled(false)
+            yield* play.expect(Locator.testId("bare-stop")).toExist()
+
+            // 2. Click New chat while Chat A is STILL streaming.
+            yield* play.click(Locator.testId("bare-new-chat"))
+            yield* TestHost.settle
+
+            assert.deepStrictEqual(switchedConversations, [""])
+            yield* play.expect(Locator.testId("bare-thread")).toBeAbsent()
+            yield* play.expect(Locator.testId("bare-stop")).toBeAbsent()
+            yield* play.expect(Locator.testId("bare-submit")).toExist()
+
+            // Sidebar keeps Chat A marked as running in the background.
+            yield* play
+              .expect(
+                Locator.inside(
+                  Locator.testId(`bare-sidebar-conv-${convA}`),
+                  Locator.attr("data-slot", "session-state-dot")
+                )
+              )
+              .toHaveAttribute("data-state", "running")
+
+            // 3. Start Chat B concurrently while Chat A is still running!
+            yield* play.type(Locator.testId("bare-input"), "Summarize changelog")
+            yield* play.click(Locator.testId("bare-submit"))
+            yield* TestHost.settle
+
+            const convB = spy.submittedPayloads?.[1]?.conversationId ?? ""
+            assert.ok(convB.length > 0 && convB !== convA, "Chat B must have a distinct conversationId")
+
+            // 4. Interleave events from Chat A (background) and Chat B (foreground): zero crosstalk.
+            dispatchBareWorkerEvent(
+              { kind: "command", command: "gh issue list", exit: 0, timedOut: false, output: "9 issues", conversationId: convA },
+              t0 + 200
+            )
+            dispatchBareWorkerEvent(
+              { kind: "reply", text: "All 9 Psionic issues summarized.", conversationId: convA },
+              t0 + 250
+            )
+            dispatchBareWorkerEvent(
+              { kind: "reply", text: "Changelog highlights ready.\n\n", conversationId: convB },
+              t0 + 300
+            )
+            yield* TestHost.settle
+
+            // Foreground shows ONLY Chat B, never Chat A's background tokens.
+            yield* play.expect(Locator.text("Changelog highlights ready.")).toExist()
+            yield* play.expect(Locator.text("All 9 Psionic issues summarized.")).toBeAbsent()
+
+            // 5. Chat A finishes in the background -> persists to Convex and flips sidebar state to idle.
+            dispatchBareWorkerEvent(
+              { kind: "ended", ending: "finished", text: "", conversationId: convA },
+              t0 + 400
+            )
+            yield* TestHost.settle
+
+            assert.strictEqual(spy.savedAssistantTurns.length, 1)
+            assert.strictEqual(spy.savedAssistantTurns[0]?.conversationId, convA)
+            assert.strictEqual(spy.savedAssistantTurns[0]?.text, "All 9 Psionic issues summarized.")
+            yield* play
+              .expect(
+                Locator.inside(
+                  Locator.testId(`bare-sidebar-conv-${convA}`),
+                  Locator.attr("data-slot", "session-state-dot")
+                )
+              )
+              .toHaveAttribute("data-state", "idle")
+            // Chat B is still streaming in the foreground.
+            yield* play.expect(Locator.testId("bare-stop")).toExist()
+
+            // 6. Click back on Chat A while Chat B is still streaming -> restores completed Chat A immediately,
+            //    and Chat B keeps its running indicator in the sidebar!
+            yield* play.click(Locator.testId(`bare-sidebar-conv-${convA}-hit`))
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.text("All 9 Psionic issues summarized.")).toExist()
+            yield* play.expect(Locator.testId("bare-stop")).toBeAbsent()
+            yield* play
+              .expect(
+                Locator.inside(
+                  Locator.testId(`bare-sidebar-conv-${convB}`),
+                  Locator.attr("data-slot", "session-state-dot")
+                )
+              )
+              .toHaveAttribute("data-state", "running")
+
+            // 7. Click back on Chat B while it is still streaming -> restores live stream and stop targets ONLY Chat B.
+            yield* play.click(Locator.testId(`bare-sidebar-conv-${convB}-hit`))
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.text("Changelog highlights ready.")).toExist()
+            yield* play.expect(Locator.testId("bare-stop")).toExist()
+
+            yield* play.click(Locator.testId("bare-stop"))
+            yield* TestHost.settle
+            assert.deepStrictEqual(interruptedConversations, [convB])
+
+            // 8. Keyboard/menu shortcut dispatchBareNewChat also works immediately while streaming.
+            dispatchBareNewChat()
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-thread")).toBeAbsent()
+            yield* play.expect(Locator.testId("bare-submit")).toExist()
+          }).pipe(Effect.provide(testLayer))
+        } finally {
+          resetBareNativeBridgeForTests()
         }
       })
   )

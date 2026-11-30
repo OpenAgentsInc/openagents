@@ -52,8 +52,8 @@ import { OPENAGENTS_PROVIDER_ID } from "./neonProviderPlugin.ts"
 import { VerifiedMemoryLedger } from "./verifiedMemory.ts"
 
 export interface OaWorkerHarnessPluginOptions {
-  /** Returns the current workspace root directory. */
-  readonly getCwd: () => string
+  /** Returns the current workspace root directory (optionally scoped to a specific OpenCode session). */
+  readonly getCwd: (sessionID?: string) => string
   /** Optional dynamic pinned context (`MWW_PINNED`, non-evictable across compaction). */
   readonly getPinnedContext?: (() => string) | undefined
   /** Optional harness config overrides (defaults to hillclimbed production settings + `OA_EXP_*` env). */
@@ -598,7 +598,7 @@ export const createOaWorkerHarnessPlugin = (
   const sessions = new Map<string, SessionHarnessState>()
 
   const getSessionState = (sessionID: string): SessionHarnessState => {
-    const cwd = options.getCwd()
+    const cwd = options.getCwd(sessionID)
     let st = sessions.get(sessionID)
     if (!st) {
       st = createSessionState(cwd)
@@ -666,7 +666,7 @@ export const createOaWorkerHarnessPlugin = (
         // 2. Pre-tool hook: TCC / Global Scan Guard (`git-guard.coax`)
         yield* ctx.tool.hook("execute.before", (event) => {
           if (!cfg.tccGuard) return Effect.void
-          const cwd = options.getCwd()
+          const cwd = options.getCwd(event.sessionID)
           const refusal = checkBroadOrTccScan(event.tool, event.input, cwd)
           if (!refusal) return Effect.void
           diag.tccBlocks += 1

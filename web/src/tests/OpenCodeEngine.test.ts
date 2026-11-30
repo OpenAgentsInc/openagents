@@ -198,4 +198,117 @@ describe("OpenAgents OpenCode v2 Effect Engine", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
   }, 30_000)
+
+  it("allows starting a new chat and streaming two conversations concurrently with isolated conversationId-tagged events", async () => {
+    const workspace = makeTempDir("oa-oc-concurrent-ws-")
+    const cfgDir = makeTempDir("oa-oc-concurrent-cfg-")
+
+    let releaseFirstStream: () => void = () => {}
+    const firstStreamStarted = new Promise<void>((resolve) => {
+      let resolved = false
+      ;(globalThis as Record<string, unknown>)["__oaMarkFirstStarted"] = () => {
+        if (!resolved) {
+          resolved = true
+          resolve()
+        }
+      }
+    })
+    const firstStreamGate = new Promise<void>((resolve) => {
+      releaseFirstStream = resolve
+    })
+
+    const server = http.createServer(async (req, res) => {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      }
+      const bodyStr = Buffer.concat(chunks).toString("utf8")
+      const isA = bodyStr.includes("PROMPT_ALPHA")
+      const tag = isA ? "ALPHA" : "BETA"
+
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (delta: Record<string, unknown>, finish: string | null = null) =>
+        `data: ${JSON.stringify({
+          id: `cmpl-${tag}`,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, delta, finish_reason: finish }]
+        })}\n\n`
+
+      res.write(frame({ role: "assistant", content: `Part1-${tag} ` }))
+      if (isA) {
+        const mark = (globalThis as Record<string, unknown>)["__oaMarkFirstStarted"] as (() => void) | undefined
+        mark?.()
+        await firstStreamGate
+      }
+      res.write(frame({ content: `Part2-${tag}` }))
+      res.write(frame({}, "stop"))
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const port = (server.address() as AddressInfo).port
+
+    const events: Array<OpenAgentsEngineEvent> = []
+    const engine = new OpenAgentsEngine({
+      cwd: workspace,
+      apiOrigin: `http://127.0.0.1:${port}`,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: true,
+      initialAuthHeader: "Bearer oa_at_concurrent_test",
+      onEvent: (ev) => events.push(ev)
+    })
+
+    try {
+      // 1. Start Conversation A and wait until its SSE stream is actively in flight.
+      const promptAPromise = engine.sendPrompt("PROMPT_ALPHA", { conversationId: "conv-alpha" })
+      await firstStreamStarted
+      expect(engine.isTurnActive("conv-alpha")).toBe(true)
+
+      // 2. While Conversation A is streaming, click New chat (`setConversation("")`) and start Conversation B!
+      engine.setConversation("")
+      expect(engine.getDiagnostics().activeConversationId).toBe("")
+
+      await engine.sendPrompt("PROMPT_BETA", { conversationId: "conv-beta" })
+      await engine.waitForIdle("conv-beta")
+      expect(engine.isTurnActive("conv-beta")).toBe(false)
+      expect(engine.isTurnActive("conv-alpha")).toBe(true)
+
+      // 3. Now let Conversation A finish in the background.
+      releaseFirstStream()
+      await promptAPromise
+      await engine.waitForIdle("conv-alpha")
+      expect(engine.isTurnActive()).toBe(false)
+
+      const alphaReply = events
+        .filter((e): e is Extract<OpenAgentsEngineEvent, { kind: "reply" }> =>
+          e.kind === "reply" && e.conversationId === "conv-alpha"
+        )
+        .map((e) => e.text)
+        .join("")
+      const betaReply = events
+        .filter((e): e is Extract<OpenAgentsEngineEvent, { kind: "reply" }> =>
+          e.kind === "reply" && e.conversationId === "conv-beta"
+        )
+        .map((e) => e.text)
+        .join("")
+
+      expect(alphaReply).toBe("Part1-ALPHA Part2-ALPHA")
+      expect(betaReply).toBe("Part1-BETA Part2-BETA")
+      expect(
+        events.some((e) => e.kind === "ended" && e.conversationId === "conv-alpha" && e.ending === "finished")
+      ).toBe(true)
+      expect(
+        events.some((e) => e.kind === "ended" && e.conversationId === "conv-beta" && e.ending === "finished")
+      ).toBe(true)
+    } finally {
+      delete (globalThis as Record<string, unknown>)["__oaMarkFirstStarted"]
+      releaseFirstStream()
+      await engine.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  }, 30_000)
 })

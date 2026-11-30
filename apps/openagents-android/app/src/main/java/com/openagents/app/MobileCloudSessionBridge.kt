@@ -62,6 +62,8 @@ class MobileCloudSessionBridge(
 
     @Volatile private var authCheckInFlight: Boolean = false
     @Volatile private var activeTurnJob: Job? = null
+    @Volatile private var activeTurnClientConversationId: String? = null
+    @Volatile private var activeTurnServerConversationId: String? = null
     @Volatile private var turnGeneration: Long = 0L
     private val approvedTickets = mutableSetOf<Int>()
     private val emittedPermitTickets = mutableSetOf<Int>()
@@ -413,7 +415,6 @@ class MobileCloudSessionBridge(
 
     fun setConversation(rawId: String) {
         val trimmed = rawId.trim()
-        if (activeTurnJob?.isActive == true) return
         if (trimmed.isEmpty()) {
             activeConversationId = null
             onIdeEvent?.invoke(JSONObject().put("kind", "session").put("sessionId", ""))
@@ -424,7 +425,7 @@ class MobileCloudSessionBridge(
         onIdeEvent?.invoke(JSONObject().put("kind", "session").put("sessionId", trimmed))
     }
 
-    fun submitPrompt(rawPrompt: String): Boolean {
+    fun submitPrompt(rawPrompt: String, clientConversationId: String? = null): Boolean {
         val prompt = rawPrompt.trim()
         if (prompt.isEmpty()) return false
         if (!authVerified || !auth.isLoggedIn) {
@@ -433,122 +434,163 @@ class MobileCloudSessionBridge(
             return false
         }
 
+        val trimmedClientConv = clientConversationId?.trim().orEmpty()
+        val targetConvId = activeConversationId
         activeTurnJob?.cancel()
         turnGeneration += 1L
         val gen = turnGeneration
+        val eventConvId = trimmedClientConv.ifEmpty { targetConvId.orEmpty() }
+        activeTurnClientConversationId = eventConvId.ifEmpty { null }
+        activeTurnServerConversationId = targetConvId
         approvedTickets.clear()
         emittedPermitTickets.clear()
 
         activeTurnJob = scope.launch {
             try {
-                runCloudTurn(prompt, gen)
+                runCloudTurn(prompt, targetConvId, eventConvId, gen)
             } finally {
                 if (turnGeneration == gen) {
                     activeTurnJob = null
+                    activeTurnClientConversationId = null
+                    activeTurnServerConversationId = null
                 }
             }
         }
         return true
     }
 
-    fun interruptTurn() {
+    fun interruptTurn(conversationId: String? = null) {
+        val requested = conversationId?.trim().orEmpty()
+        if (requested.isNotEmpty()) {
+            val matchesClient = activeTurnClientConversationId == requested
+            val matchesServer = activeTurnServerConversationId == requested
+            val matchesActive = activeConversationId == requested
+            if (!matchesClient && !matchesServer && !matchesActive) return
+        }
+        val targetServerConvId = activeTurnServerConversationId ?: activeConversationId
+        val eventConvId = requested.ifEmpty { activeTurnClientConversationId ?: targetServerConvId.orEmpty() }
         turnGeneration += 1L
         activeTurnJob?.cancel()
         activeTurnJob = null
+        activeTurnClientConversationId = null
+        activeTurnServerConversationId = null
         approvedTickets.clear()
 
-        val convId = activeConversationId
-        if (!convId.isNullOrEmpty() && authVerified && auth.isLoggedIn) {
+        if (!targetServerConvId.isNullOrEmpty() && authVerified && auth.isLoggedIn) {
             scope.launch(Dispatchers.IO) {
-                sendStopRequest(convId)
+                sendStopRequest(targetServerConvId)
             }
         }
-        onBareEvent?.invoke(
-            JSONObject()
-                .put("kind", "ended")
-                .put("ending", "interrupted")
-                .put("text", "")
-        )
+        val payload = JSONObject()
+            .put("kind", "ended")
+            .put("ending", "interrupted")
+            .put("text", "")
+        if (eventConvId.isNotEmpty()) {
+            payload.put("conversationId", eventConvId)
+        }
+        onBareEvent?.invoke(payload)
     }
 
     fun cancelOnTeardown() {
         turnGeneration += 1L
         activeTurnJob?.cancel()
         activeTurnJob = null
+        activeTurnClientConversationId = null
+        activeTurnServerConversationId = null
         approvedTickets.clear()
         emittedPermitTickets.clear()
         pendingOAuthPkce = null
         pendingOAuthReply = null
     }
 
-    private suspend fun runCloudTurn(prompt: String, generation: Long) {
+    private suspend fun runCloudTurn(
+        prompt: String,
+        initialServerConversationId: String?,
+        clientConversationId: String,
+        generation: Long,
+    ) {
         if (turnGeneration != generation) return
 
         var convId: String
-        val existing = activeConversationId
-        if (existing != null && ApiSecurity.isSafeSessionId(existing)) {
-            convId = existing
+        if (initialServerConversationId != null && ApiSecurity.isSafeSessionId(initialServerConversationId)) {
+            convId = initialServerConversationId
         } else {
             when (val created = createCloudConversation()) {
                 is CreateConversationResult.Success -> {
                     convId = created.id
-                    activeConversationId = convId
-                    onIdeEvent?.invoke(JSONObject().put("kind", "session").put("sessionId", convId))
+                    if (turnGeneration == generation) {
+                        activeTurnServerConversationId = convId
+                        if (activeConversationId == null) {
+                            activeConversationId = convId
+                            onIdeEvent?.invoke(JSONObject().put("kind", "session").put("sessionId", convId))
+                        }
+                    }
                 }
                 is CreateConversationResult.Unauthorized -> {
-                    handleAuthExpiredDuringTurn(generation)
+                    handleAuthExpiredDuringTurn(clientConversationId, generation)
                     return
                 }
                 is CreateConversationResult.Failure -> {
-                    emitTurnErrorIfCurrent(created.message, generation)
+                    emitTurnErrorIfCurrent(created.message, clientConversationId, generation)
                     return
                 }
             }
         }
+        if (turnGeneration == generation) {
+            activeTurnServerConversationId = convId
+        }
+        val eventConvId = clientConversationId.ifEmpty { convId }
 
         if (turnGeneration != generation) return
 
         val startSnapshot: BareSessionSnapshot = when (val started = startCloudTurn(convId, prompt)) {
             is StartTurnResult.Success -> started.snapshot
             is StartTurnResult.NotFound -> {
-                activeConversationId = null
+                if (activeConversationId == convId) {
+                    activeConversationId = null
+                }
                 when (val recreated = createCloudConversation()) {
                     is CreateConversationResult.Success -> {
                         convId = recreated.id
-                        activeConversationId = convId
-                        onIdeEvent?.invoke(JSONObject().put("kind", "session").put("sessionId", convId))
+                        if (turnGeneration == generation) {
+                            activeTurnServerConversationId = convId
+                            if (activeConversationId == null) {
+                                activeConversationId = convId
+                                onIdeEvent?.invoke(JSONObject().put("kind", "session").put("sessionId", convId))
+                            }
+                        }
                     }
                     is CreateConversationResult.Unauthorized -> {
-                        handleAuthExpiredDuringTurn(generation)
+                        handleAuthExpiredDuringTurn(eventConvId, generation)
                         return
                     }
                     is CreateConversationResult.Failure -> {
-                        emitTurnErrorIfCurrent(recreated.message, generation)
+                        emitTurnErrorIfCurrent(recreated.message, eventConvId, generation)
                         return
                     }
                 }
                 when (val retryStart = startCloudTurn(convId, prompt)) {
                     is StartTurnResult.Success -> retryStart.snapshot
                     is StartTurnResult.Unauthorized -> {
-                        handleAuthExpiredDuringTurn(generation)
+                        handleAuthExpiredDuringTurn(eventConvId, generation)
                         return
                     }
                     is StartTurnResult.NotFound -> {
-                        emitTurnErrorIfCurrent("OpenAgents Cloud session could not be created.", generation)
+                        emitTurnErrorIfCurrent("OpenAgents Cloud session could not be created.", eventConvId, generation)
                         return
                     }
                     is StartTurnResult.Failure -> {
-                        emitTurnErrorIfCurrent(retryStart.message, generation)
+                        emitTurnErrorIfCurrent(retryStart.message, eventConvId, generation)
                         return
                     }
                 }
             }
             is StartTurnResult.Unauthorized -> {
-                handleAuthExpiredDuringTurn(generation)
+                handleAuthExpiredDuringTurn(eventConvId, generation)
                 return
             }
             is StartTurnResult.Failure -> {
-                emitTurnErrorIfCurrent(started.message, generation)
+                emitTurnErrorIfCurrent(started.message, eventConvId, generation)
                 return
             }
         }
@@ -562,10 +604,10 @@ class MobileCloudSessionBridge(
         for (attempt in 0 until maxAttempts) {
             if (turnGeneration != generation || differ.isFinished) return
 
-            when (val outcome = consumeSnapshotStream(convId, generation, differ)) {
+            when (val outcome = consumeSnapshotStream(convId, eventConvId, generation, differ)) {
                 is StreamOutcome.Finished -> return
                 is StreamOutcome.Unauthorized -> {
-                    handleAuthExpiredDuringTurn(generation)
+                    handleAuthExpiredDuringTurn(eventConvId, generation)
                     return
                 }
                 is StreamOutcome.Dropped -> {
@@ -577,7 +619,7 @@ class MobileCloudSessionBridge(
 
             val snap = fetchSessionSnapshot(convId)
             if (snap != null && turnGeneration == generation) {
-                applySnapshotAndEmit(snap, convId, differ)
+                applySnapshotAndEmit(snap, convId, eventConvId, differ)
                 if (differ.isFinished) return
             }
 
@@ -590,12 +632,13 @@ class MobileCloudSessionBridge(
 
         val finalSnap = fetchSessionSnapshot(convId)
         if (finalSnap != null) {
-            applySnapshotAndEmit(finalSnap, convId, differ)
+            applySnapshotAndEmit(finalSnap, convId, eventConvId, differ)
             if (differ.isFinished) return
         }
 
         emitTurnErrorIfCurrent(
             lastStreamError ?: "Connection to OpenAgents Cloud was interrupted.",
+            eventConvId,
             generation,
         )
     }
@@ -701,6 +744,7 @@ class MobileCloudSessionBridge(
 
     private suspend fun consumeSnapshotStream(
         conversationId: String,
+        clientConversationId: String,
         generation: Long,
         differ: BareSessionSnapshotDiffer,
     ): StreamOutcome = withContext(Dispatchers.IO) {
@@ -738,14 +782,14 @@ class MobileCloudSessionBridge(
                         if (n == 0) continue
                         val frames = parser.append(buf, n)
                         for (frame in frames) {
-                            handleSseFrame(frame, conversationId, differ)
+                            handleSseFrame(frame, conversationId, clientConversationId, differ)
                             if (differ.isFinished) return@withContext StreamOutcome.Finished
                         }
                     }
                 }
                 if (isActive && turnGeneration == generation) {
                     parser.finish()?.let { trailing ->
-                        handleSseFrame(trailing, conversationId, differ)
+                        handleSseFrame(trailing, conversationId, clientConversationId, differ)
                         if (differ.isFinished) return@withContext StreamOutcome.Finished
                     }
                 }
@@ -775,16 +819,18 @@ class MobileCloudSessionBridge(
     private fun handleSseFrame(
         frame: BareSSEFrame,
         conversationId: String,
+        clientConversationId: String,
         differ: BareSessionSnapshotDiffer,
     ) {
         if (frame.event.isNotEmpty() && frame.event != "snapshot") return
         val snap = BareSessionSnapshot.parseJson(frame.data) ?: return
-        applySnapshotAndEmit(snap, conversationId, differ)
+        applySnapshotAndEmit(snap, conversationId, clientConversationId, differ)
     }
 
     private fun applySnapshotAndEmit(
         snap: BareSessionSnapshot,
         conversationId: String,
+        clientConversationId: String,
         differ: BareSessionSnapshotDiffer,
     ) {
         if (snap.cwd.isNotEmpty()) {
@@ -835,6 +881,9 @@ class MobileCloudSessionBridge(
         }
         val events = differ.apply(snap)
         for (ev in events) {
+            if (clientConversationId.isNotEmpty()) {
+                ev.put("conversationId", clientConversationId)
+            }
             onBareEvent?.invoke(ev)
         }
     }
@@ -940,25 +989,29 @@ class MobileCloudSessionBridge(
         markSignedOut(clearVault = true)
     }
 
-    private suspend fun handleAuthExpiredDuringTurn(generation: Long) {
+    private suspend fun handleAuthExpiredDuringTurn(clientConversationId: String, generation: Long) {
         if (turnGeneration != generation) return
-        onBareEvent?.invoke(
-            JSONObject()
-                .put("kind", "ended")
-                .put("ending", "auth_required")
-                .put("text", "Your session expired. Please log in again.")
-        )
+        val payload = JSONObject()
+            .put("kind", "ended")
+            .put("ending", "auth_required")
+            .put("text", "Your session expired. Please log in again.")
+        if (clientConversationId.isNotEmpty()) {
+            payload.put("conversationId", clientConversationId)
+        }
+        onBareEvent?.invoke(payload)
         clearInvalidSessionAndSignOut()
     }
 
-    private fun emitTurnErrorIfCurrent(message: String, generation: Long) {
+    private fun emitTurnErrorIfCurrent(message: String, clientConversationId: String, generation: Long) {
         if (turnGeneration != generation) return
-        onBareEvent?.invoke(
-            JSONObject()
-                .put("kind", "ended")
-                .put("ending", "error")
-                .put("text", message)
-        )
+        val payload = JSONObject()
+            .put("kind", "ended")
+            .put("ending", "error")
+            .put("text", message)
+        if (clientConversationId.isNotEmpty()) {
+            payload.put("conversationId", clientConversationId)
+        }
+        onBareEvent?.invoke(payload)
     }
 
     private fun emitAuthEvent(state: String, accountId: String, email: String, label: String) {

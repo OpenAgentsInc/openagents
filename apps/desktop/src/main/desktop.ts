@@ -113,7 +113,7 @@ const persistedCwd = loadPersistedCwdState()
 let activeCwd = persistedCwd.cwd
 let recentCwds: ReadonlyArray<string> = persistedCwd.recentCwds
 let lastGitSnapshot: GitReviewSnapshot | null = null
-let lastReplyPreview = ""
+const replyPreviewByConv = new Map<string, string>()
 const pendingApprovalIds = new Set<string>()
 
 function primaryWindow(): BrowserWindow | null {
@@ -220,7 +220,11 @@ const engine = new OpenAgentsEngine({
       return
     }
     if (event.kind === "reply") {
-      lastReplyPreview = (lastReplyPreview + event.text).slice(0, 240)
+      const previewKey = event.conversationId || "__default__"
+      replyPreviewByConv.set(
+        previewKey,
+        ((replyPreviewByConv.get(previewKey) ?? "") + event.text).slice(0, 240)
+      )
     }
     if (event.kind === "permission_asked") {
       pendingApprovalIds.add(event.id)
@@ -248,19 +252,23 @@ const engine = new OpenAgentsEngine({
       return
     }
     if (event.kind === "ended") {
-      setDesktopStreamingProgress(windows.all(), false)
-      pendingApprovalIds.clear()
-      setDesktopBadgeCount(0)
+      const previewKey = event.conversationId || "__default__"
+      const finishedPreview = replyPreviewByConv.get(previewKey) ?? ""
+      replyPreviewByConv.delete(previewKey)
+      if (!engine.isTurnActive()) {
+        setDesktopStreamingProgress(windows.all(), false)
+        pendingApprovalIds.clear()
+        setDesktopBadgeCount(0)
+      }
       if (event.ending === "finished") {
         showBackgroundNotification(
           primaryWindow(),
           prefs.notificationsEnabled,
           "OpenAgents finished",
-          lastReplyPreview.trim() || "Turn completed."
+          finishedPreview.trim() || "Turn completed."
         )
       }
       logger.info("engine", `Turn ended (${event.ending})`)
-      lastReplyPreview = ""
       void refreshGitStatusAndPush().catch(() => undefined)
       pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
     }
@@ -339,7 +347,8 @@ async function pickWorkingDirectory(): Promise<void> {
 async function performLogout(): Promise<void> {
   authVerified = false
   engine.setAccessToken(null)
-  await engine.interrupt()
+  await engine.interruptAll()
+  replyPreviewByConv.clear()
   setDesktopStreamingProgress(windows.all(), false)
   pushAuthStateToWeb(null)
   await authManager.logout()
@@ -878,8 +887,13 @@ function handleDesktopMessage(raw: unknown): void {
 
     case "interrupt":
       if (authVerified) {
-        setDesktopStreamingProgress(windows.all(), false)
-        void engine.interrupt()
+        const conversationId =
+          typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
+        void engine.interrupt(conversationId || undefined).finally(() => {
+          if (!engine.isTurnActive()) {
+            setDesktopStreamingProgress(windows.all(), false)
+          }
+        })
       }
       return
 
@@ -889,6 +903,8 @@ function handleDesktopMessage(raw: unknown): void {
         pushSubmitAckToWeb(id, false)
         return
       }
+      const conversationId =
+        typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
       const rawText = typeof body["text"] === "string" ? body["text"] : ""
       const attachments = sanitizeImageAttachments(body["attachments"])
       const trimmed = rawText.trim()
@@ -902,10 +918,14 @@ function handleDesktopMessage(raw: unknown): void {
         pushSubmitAckToWeb(id, false)
         return
       }
-      lastReplyPreview = ""
+      replyPreviewByConv.delete(conversationId || "__default__")
       setDesktopStreamingProgress(windows.all(), true)
       pushSubmitAckToWeb(id, true)
-      void engine.sendPrompt(candidateText, { attachments, model: prefs.selectedModel })
+      void engine.sendPrompt(candidateText, {
+        ...(conversationId ? { conversationId } : {}),
+        attachments,
+        model: prefs.selectedModel
+      })
       return
     }
 

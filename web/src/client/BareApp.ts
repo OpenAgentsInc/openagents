@@ -164,10 +164,10 @@ interface PendingStreamDeltaBuffer {
   timer: ReturnType<typeof setTimeout> | null
 }
 
-let activeStreamBuffer: PendingStreamDeltaBuffer | null = null
+const streamBuffersByConv = new Map<string, PendingStreamDeltaBuffer>()
 
-const flushActiveStreamBuffer = (): void => {
-  const buf = activeStreamBuffer
+const flushStreamBuffer = (conversationId: string): void => {
+  const buf = streamBuffersByConv.get(conversationId)
   const client = liveStreamSyncClient
   if (!buf || !client || !liveSyncStreamDeltasEnabled) return
   if (buf.timer !== null) {
@@ -202,11 +202,21 @@ const flushActiveStreamBuffer = (): void => {
   }
 }
 
-const clearBareStreamDeltaBuffer = (): void => {
-  if (activeStreamBuffer?.timer !== null && activeStreamBuffer?.timer !== undefined) {
-    clearTimeout(activeStreamBuffer.timer)
+const clearBareStreamDeltaBuffer = (conversationId?: string): void => {
+  if (conversationId !== undefined && conversationId.length > 0) {
+    const buf = streamBuffersByConv.get(conversationId)
+    if (buf?.timer !== null && buf?.timer !== undefined) {
+      clearTimeout(buf.timer)
+    }
+    streamBuffersByConv.delete(conversationId)
+    return
   }
-  activeStreamBuffer = null
+  for (const buf of streamBuffersByConv.values()) {
+    if (buf.timer !== null) {
+      clearTimeout(buf.timer)
+    }
+  }
+  streamBuffersByConv.clear()
 }
 
 const queueBareStreamDelta = (
@@ -224,13 +234,10 @@ const queueBareStreamDelta = (
   ) {
     return
   }
-  if (
-    activeStreamBuffer === null ||
-    activeStreamBuffer.conversationId !== conversationId ||
-    activeStreamBuffer.turnId !== turnId
-  ) {
-    clearBareStreamDeltaBuffer()
-    activeStreamBuffer = {
+  let buf = streamBuffersByConv.get(conversationId)
+  if (!buf || buf.turnId !== turnId) {
+    clearBareStreamDeltaBuffer(conversationId)
+    buf = {
       conversationId,
       turnId,
       thoughtText: "",
@@ -238,20 +245,21 @@ const queueBareStreamDelta = (
       nextDeltaSeq: 1,
       timer: null
     }
+    streamBuffersByConv.set(conversationId, buf)
   }
   if (kind === "thinking_delta") {
-    activeStreamBuffer.thoughtText += text
+    buf.thoughtText += text
   } else {
-    activeStreamBuffer.replyText += text
+    buf.replyText += text
   }
-  const bufferedLen = activeStreamBuffer.thoughtText.length + activeStreamBuffer.replyText.length
+  const bufferedLen = buf.thoughtText.length + buf.replyText.length
   if (bufferedLen >= 2048) {
-    flushActiveStreamBuffer()
+    flushStreamBuffer(conversationId)
     return
   }
-  if (activeStreamBuffer.timer === null && typeof setTimeout === "function") {
-    activeStreamBuffer.timer = setTimeout(() => {
-      flushActiveStreamBuffer()
+  if (buf.timer === null && typeof setTimeout === "function") {
+    buf.timer = setTimeout(() => {
+      flushStreamBuffer(conversationId)
     }, 750)
   }
 }
@@ -365,18 +373,42 @@ export const BareWorkerEvent = Schema.Union([
     email: Schema.String,
     label: Schema.String
   }),
-  Schema.Struct({ kind: Schema.Literal("thought"), text: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("ask"), command: Schema.String, ticket: Schema.Number }),
+  Schema.Struct({
+    kind: Schema.Literal("thought"),
+    text: Schema.String,
+    conversationId: Schema.optional(Schema.String)
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("ask"),
+    command: Schema.String,
+    ticket: Schema.Number,
+    conversationId: Schema.optional(Schema.String)
+  }),
   Schema.Struct({
     kind: Schema.Literal("command"),
     command: Schema.String,
     exit: Schema.Number,
     timedOut: Schema.Boolean,
-    output: Schema.String
+    output: Schema.String,
+    conversationId: Schema.optional(Schema.String)
   }),
-  Schema.Struct({ kind: Schema.Literal("view"), path: Schema.String, found: Schema.Boolean }),
-  Schema.Struct({ kind: Schema.Literal("reply"), text: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("ended"), ending: Schema.String, text: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("view"),
+    path: Schema.String,
+    found: Schema.Boolean,
+    conversationId: Schema.optional(Schema.String)
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("reply"),
+    text: Schema.String,
+    conversationId: Schema.optional(Schema.String)
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("ended"),
+    ending: Schema.String,
+    text: Schema.String,
+    conversationId: Schema.optional(Schema.String)
+  }),
   Schema.Struct({
     kind: Schema.Literal("cwd"),
     cwd: Schema.String,
@@ -396,6 +428,8 @@ export type BareWorkerEvent = typeof BareWorkerEvent.Type
 export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const obj = raw as Record<string, unknown>
+  const convId = asString(obj["conversationId"]).trim()
+  const convField = convId.length > 0 ? { conversationId: convId } : {}
   switch (obj["kind"]) {
     case "auth": {
       const rawState = asString(obj["state"], "signed_out")
@@ -410,30 +444,33 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
       }
     }
     case "thought":
-      return { kind: "thought", text: asString(obj["text"]) }
+      return { kind: "thought", text: asString(obj["text"]), ...convField }
     case "ask":
-      return { kind: "ask", command: asString(obj["command"]), ticket: asNumber(obj["ticket"]) }
+      return { kind: "ask", command: asString(obj["command"]), ticket: asNumber(obj["ticket"]), ...convField }
     case "command":
       return {
         kind: "command",
         command: asString(obj["command"]),
         exit: asNumber(obj["exit"]),
         timedOut: asBool(obj["timed_out"] ?? obj["timedOut"]),
-        output: asString(obj["output"])
+        output: asString(obj["output"]),
+        ...convField
       }
     case "view":
       return {
         kind: "view",
         path: asString(obj["path"]),
-        found: asBool(obj["found"])
+        found: asBool(obj["found"]),
+        ...convField
       }
     case "reply":
-      return { kind: "reply", text: asString(obj["text"]) }
+      return { kind: "reply", text: asString(obj["text"]), ...convField }
     case "ended":
       return {
         kind: "ended",
         ending: asString(obj["ending"], "finished"),
-        text: asString(obj["text"])
+        text: asString(obj["text"]),
+        ...convField
       }
     case "cwd": {
       const rawRecent = Array.isArray(obj["recentCwds"]) ? obj["recentCwds"] : []
@@ -892,7 +929,7 @@ export const BareMsg = UiSchema.TaggedEnum({
   DismissedAttachmentError: {},
   DraggingImagesChanged: { dragging: Schema.Boolean },
   Submit: {},
-  SubmitAck: { accepted: Schema.Boolean },
+  SubmitAck: { accepted: Schema.Boolean, conversationId: Schema.optional(Schema.String) },
   Interrupt: {},
   WorkerEvent: { event: BareWorkerEvent, at: Schema.Number },
   IdleFlushElapsed: { gen: Schema.Number, at: Schema.Number },
@@ -1238,16 +1275,19 @@ export class SubmitBarePrompt extends Command.Service<SubmitBarePrompt>()(
   "openagents/SubmitBarePrompt",
   {
     args: {
+      conversationId: Schema.optional(Schema.String),
       text: Schema.String,
       attachments: Schema.optional(Schema.Array(ImageAttachment))
     },
     success: BareMsg
   }
 ) {
-  static readonly layer = this.toLayer(({ attachments, text }) =>
+  static readonly layer = this.toLayer(({ attachments, conversationId, text }) =>
     Effect.promise<BareMsg>(
       () =>
         new Promise((resolve) => {
+          const convId = conversationId?.trim() ?? ""
+          const ackConv = convId.length > 0 ? { conversationId: convId } : {}
           const sanitizedAttachments =
             attachments && attachments.length > 0 ? sanitizeImageAttachments(attachments) : []
           const trimmed = text.trim()
@@ -1258,15 +1298,16 @@ export class SubmitBarePrompt extends Command.Service<SubmitBarePrompt>()(
                 ? defaultImagePrompt(sanitizedAttachments.length)
                 : ""
           if (effectiveText.length === 0) {
-            resolve(BareMsg.SubmitAck({ accepted: false }))
+            resolve(BareMsg.SubmitAck({ accepted: false, ...ackConv }))
             return
           }
           ensureNativeDispatchers()
           const id = `bare_${++nextRequestSeq}`
-          pendingAcks.set(id, (accepted) => resolve(BareMsg.SubmitAck({ accepted })))
+          pendingAcks.set(id, (accepted) => resolve(BareMsg.SubmitAck({ accepted, ...ackConv })))
           const payload: Record<string, unknown> = {
             id,
             method: "submit",
+            ...(convId.length > 0 ? { conversationId: convId } : {}),
             text: effectiveText
           }
           if (sanitizedAttachments.length > 0) {
@@ -1281,7 +1322,7 @@ export class SubmitBarePrompt extends Command.Service<SubmitBarePrompt>()(
           if (!postNativeMessage(payload)) {
             pendingAcks.delete(id)
             // Never process inference without an authenticated native host.
-            resolve(BareMsg.SubmitAck({ accepted: false }))
+            resolve(BareMsg.SubmitAck({ accepted: false, ...ackConv }))
           }
         })
     )
@@ -1290,11 +1331,19 @@ export class SubmitBarePrompt extends Command.Service<SubmitBarePrompt>()(
 
 export class InterruptBareTurn extends Command.Service<InterruptBareTurn>()(
   "openagents/InterruptBareTurn",
-  {}
+  {
+    args: {
+      conversationId: Schema.optional(Schema.String)
+    }
+  }
 ) {
-  static readonly layer = this.toLayer(() =>
+  static readonly layer = this.toLayer(({ conversationId }) =>
     Effect.sync(() => {
-      postNativeMessage({ method: "interrupt" })
+      const convId = conversationId?.trim() ?? ""
+      postNativeMessage({
+        method: "interrupt",
+        ...(convId.length > 0 ? { conversationId: convId } : {})
+      })
     })
   )
 }
@@ -1609,6 +1658,17 @@ export const BareLoginPendingAction = Schema.Literals([
 ])
 export type BareLoginPendingAction = typeof BareLoginPendingAction.Type
 
+export const BareThreadSnapshot = Schema.Struct({
+  conversationId: Schema.String,
+  activeTurnId: Schema.String,
+  submitting: Schema.Boolean,
+  streaming: Schema.Boolean,
+  cwd: Schema.String,
+  lastSyncedSeq: Schema.Number,
+  messages: Schema.Array(BareMessage)
+})
+export type BareThreadSnapshot = typeof BareThreadSnapshot.Type
+
 export const BareModel = Schema.Struct({
   authState: BareAuthState,
   authAccountId: Schema.String,
@@ -1658,7 +1718,8 @@ export const BareModel = Schema.Struct({
   flushGen: Schema.Number,
   idleTimerArmed: Schema.Boolean,
   idleFlushDueAt: Schema.Number,
-  messages: Schema.Array(BareMessage)
+  messages: Schema.Array(BareMessage),
+  backgroundThreads: Schema.Record(Schema.String, BareThreadSnapshot)
 })
 export type BareModel = typeof BareModel.Type
 
@@ -1877,6 +1938,295 @@ const closeRunningThoughts = (items: Array<ActivityItem>, at: number): void => {
   }
 }
 
+const flushMessagesForStash = (
+  messages: ReadonlyArray<BareMessage>
+): ReadonlyArray<BareMessage> => {
+  if (messages.length === 0) return messages
+  const lastIdx = messages.length - 1
+  const last = messages[lastIdx]
+  if (!last || last.role !== "assistant") return messages
+  scanByMessageId.delete(last.id)
+  if (last.text === last.rawText) return messages
+  const next = [...messages]
+  next[lastIdx] = { ...last, text: last.rawText }
+  return next
+}
+
+const stashForegroundIfBusy = (
+  model: BareModel
+): Readonly<Record<string, BareThreadSnapshot>> => {
+  if (model.conversationId.length === 0 || (!model.submitting && !model.streaming)) {
+    return model.backgroundThreads
+  }
+  return {
+    ...model.backgroundThreads,
+    [model.conversationId]: {
+      conversationId: model.conversationId,
+      activeTurnId: model.activeTurnId,
+      submitting: model.submitting,
+      streaming: model.streaming,
+      cwd: model.cwd,
+      lastSyncedSeq: model.lastSyncedSeq,
+      messages: flushMessagesForStash(model.messages)
+    }
+  }
+}
+
+const omitBackgroundThread = (
+  threads: Readonly<Record<string, BareThreadSnapshot>>,
+  conversationId: string
+): Readonly<Record<string, BareThreadSnapshot>> => {
+  if (!(conversationId in threads)) return threads
+  const next: Record<string, BareThreadSnapshot> = {}
+  for (const [key, val] of Object.entries(threads)) {
+    if (key !== conversationId) next[key] = val
+  }
+  return next
+}
+
+type BareTurnWorkerEvent = Extract<
+  BareWorkerEvent,
+  { readonly kind: "thought" | "ask" | "command" | "view" | "reply" | "ended" }
+>
+
+const applyBackgroundWorkerEvent = (
+  model: BareModel,
+  targetConvId: string,
+  event: BareTurnWorkerEvent,
+  at: number
+): WorkerUpdateResult => {
+  const bg = model.backgroundThreads[targetConvId]
+  if (!bg || bg.messages.length === 0) return { model, commands: [] }
+  const lastIdx = bg.messages.length - 1
+  const last = bg.messages[lastIdx]
+  if (!last || last.role !== "assistant") return { model, commands: [] }
+
+  let nextSeq = model.nextSeq
+  const activity = [...last.activity]
+  let replyText = last.text
+  let replyRawText = last.rawText
+  let errorText = last.errorText
+  const startedAtMs = last.startedAtMs > 0 ? last.startedAtMs : at
+  let durationMs = last.durationMs
+  let streaming = last.streaming
+  let submitting = bg.submitting
+  let activeTurnId = bg.activeTurnId
+  const commands: Array<BareStreamCommand> = []
+
+  const promoteInterimReply = () => {
+    const trimmed = replyRawText.trim()
+    if (trimmed.length > 0) {
+      nextSeq += 1
+      activity.push({
+        id: `act-${nextSeq}`,
+        kind: "said",
+        text: trimmed,
+        running: false
+      })
+    }
+    replyText = ""
+    replyRawText = ""
+  }
+
+  switch (event.kind) {
+    case "thought": {
+      if (event.text.length === 0) return { model, commands: [] }
+      queueBareStreamDelta(bg.conversationId, bg.activeTurnId, "thinking_delta", event.text)
+      if (replyRawText.length > 0) {
+        promoteInterimReply()
+      }
+      const tail = activity[activity.length - 1]
+      if (tail && tail.kind === "thought" && tail.running === true) {
+        activity[activity.length - 1] = {
+          ...tail,
+          text: `${tail.text ?? ""}${event.text}`
+        }
+      } else {
+        nextSeq += 1
+        activity.push({
+          id: `act-${nextSeq}`,
+          kind: "thought",
+          text: event.text,
+          running: true,
+          ...(at > 0 ? { startedAtMs: at } : {})
+        })
+      }
+      break
+    }
+    case "ask": {
+      closeRunningThoughts(activity, at)
+      if (replyRawText.length > 0) {
+        promoteInterimReply()
+      }
+      nextSeq += 1
+      activity.push({
+        id: `act-${nextSeq}`,
+        kind: "command",
+        command: event.command || "command",
+        output: "",
+        running: true,
+        ...(at > 0 ? { startedAtMs: at } : {})
+      })
+      break
+    }
+    case "command": {
+      closeRunningThoughts(activity, at)
+      if (replyRawText.length > 0) {
+        promoteInterimReply()
+      }
+      let matched = -1
+      for (let i = activity.length - 1; i >= 0; i -= 1) {
+        const item = activity[i]
+        if (item && item.kind === "command" && item.running === true) {
+          if (item.command === event.command || matched === -1) {
+            matched = i
+            if (item.command === event.command) break
+          }
+        }
+      }
+      if (matched !== -1) {
+        const cur = activity[matched]!
+        const itemDuration = durationBetween(cur.startedAtMs, at)
+        activity[matched] = {
+          ...cur,
+          command: event.command || cur.command || "command",
+          exit: event.exit,
+          timedOut: event.timedOut,
+          output: event.output,
+          running: false,
+          ...(itemDuration !== undefined ? { durationMs: itemDuration } : {})
+        }
+      } else {
+        nextSeq += 1
+        activity.push({
+          id: `act-${nextSeq}`,
+          kind: "command",
+          command: event.command || "command",
+          exit: event.exit,
+          timedOut: event.timedOut,
+          output: event.output,
+          running: false
+        })
+      }
+      break
+    }
+    case "view": {
+      closeRunningThoughts(activity, at)
+      if (replyRawText.length > 0) {
+        promoteInterimReply()
+      }
+      nextSeq += 1
+      activity.push({
+        id: `act-${nextSeq}`,
+        kind: "view",
+        path: event.path,
+        found: event.found,
+        running: false
+      })
+      break
+    }
+    case "reply": {
+      if (event.text.length === 0) return { model, commands: [] }
+      queueBareStreamDelta(bg.conversationId, bg.activeTurnId, "text_delta", event.text)
+      closeRunningThoughts(activity, at)
+      replyRawText += event.text
+      replyText = replyRawText
+      break
+    }
+    case "ended": {
+      clearBareStreamDeltaBuffer(bg.conversationId)
+      closeRunningThoughts(activity, at)
+      replyText = replyRawText
+      streaming = false
+      submitting = false
+      const interrupted = event.ending === "interrupted" || event.ending === "stopped"
+      for (let i = 0; i < activity.length; i += 1) {
+        const item = activity[i]
+        if (item && item.running === true) {
+          const itemDuration = durationBetween(item.startedAtMs, at)
+          activity[i] = {
+            ...item,
+            running: false,
+            ...(interrupted ? { interrupted: true } : {}),
+            ...(itemDuration !== undefined ? { durationMs: itemDuration } : {})
+          }
+        }
+      }
+      const turnDuration = durationBetween(startedAtMs, at)
+      if (turnDuration !== undefined) {
+        durationMs = turnDuration
+      }
+      const isErr =
+        event.ending === "error" ||
+        event.ending === "failed" ||
+        event.ending === "usage_limit" ||
+        event.ending === "auth_required"
+      if (isErr && event.text.trim().length > 0) {
+        errorText = event.text.trim()
+      }
+      if (bg.conversationId.length > 0 && bg.activeTurnId.length > 0) {
+        commands.push(
+          SaveBareAssistantTurn.make({
+            conversationId: bg.conversationId,
+            turnId: bg.activeTurnId,
+            text: replyText,
+            activity,
+            errorText,
+            ending: event.ending,
+            cwd: bg.cwd
+          })
+        )
+      }
+      activeTurnId = ""
+      break
+    }
+  }
+
+  const nextMessages = [...bg.messages]
+  nextMessages[lastIdx] = {
+    ...last,
+    text: replyText,
+    rawText: replyRawText,
+    activity,
+    errorText,
+    startedAtMs,
+    durationMs,
+    streaming,
+    fadeActive: false
+  }
+
+  const nextConversations =
+    event.kind === "ended" && bg.conversationId.length > 0
+      ? (() => {
+          const existing = model.conversations.find((c) => c.id === bg.conversationId)
+          if (!existing) return model.conversations
+          return upsertConversationChronological(model.conversations, {
+            ...existing,
+            updatedMs: at > 0 ? at : Date.now()
+          })
+        })()
+      : model.conversations
+
+  return {
+    model: {
+      ...model,
+      conversations: nextConversations,
+      nextSeq,
+      backgroundThreads: {
+        ...model.backgroundThreads,
+        [targetConvId]: {
+          ...bg,
+          activeTurnId,
+          submitting,
+          streaming,
+          messages: nextMessages
+        }
+      }
+    },
+    commands
+  }
+}
+
 const applyWorkerEvent = (
   model: BareModel,
   event: BareWorkerEvent,
@@ -1965,7 +2315,8 @@ const applyWorkerEvent = (
         idleTimerArmed: false,
         idleFlushDueAt: 0,
         flushGen: model.flushGen + 1,
-        messages: []
+        messages: [],
+        backgroundThreads: {}
       },
       commands: []
     }
@@ -2002,6 +2353,19 @@ const applyWorkerEvent = (
   // Strict auth gate: never process or display inference/worker events while unauthenticated.
   if (model.authState !== "signed_in") {
     return { model, commands: [] }
+  }
+
+  const evConvId = event.conversationId?.trim() ?? ""
+  if (evConvId.length > 0 && evConvId !== model.conversationId) {
+    return applyBackgroundWorkerEvent(model, evConvId, event, at)
+  }
+  if (evConvId.length === 0 && !model.streaming && !model.submitting) {
+    const activeBg = Object.values(model.backgroundThreads).find(
+      (thread) => thread.streaming || thread.submitting
+    )
+    if (activeBg) {
+      return applyBackgroundWorkerEvent(model, activeBg.conversationId, event, at)
+    }
   }
 
   if (model.messages.length === 0) return { model, commands: [] }
@@ -2186,7 +2550,7 @@ const applyWorkerEvent = (
       break
     }
     case "ended": {
-      clearBareStreamDeltaBuffer()
+      clearBareStreamDeltaBuffer(model.conversationId)
       closeRunningThoughts(activity, at)
       const flushed = replyText !== replyRawText
       replyText = replyRawText
@@ -3026,7 +3390,8 @@ export const BareApp = Html.component({
       flushGen: 0,
       idleTimerArmed: false,
       idleFlushDueAt: 0,
-      messages: []
+      messages: [],
+      backgroundThreads: {}
     }
   },
   subscriptions: ({ model }) => [
@@ -3189,7 +3554,13 @@ export const BareApp = Html.component({
         $.model.conversations
       )
       const hydratedSeq = result.lastEventSeq ?? 0
-      if ($.model.messages.length > 0 || $.model.loadingConversationId.length > 0) {
+      if (
+        $.model.messages.length > 0 ||
+        $.model.loadingConversationId.length > 0 ||
+        $.model.submitting ||
+        $.model.streaming ||
+        Object.keys($.model.backgroundThreads).length > 0
+      ) {
         return $.evolve({
           conversations: mergedConversations,
           conversationsLoading: false,
@@ -3317,16 +3688,18 @@ export const BareApp = Html.component({
 
     SelectedConversation: ($, { id }) => {
       const targetId = id.trim()
-      if (
-        targetId.length === 0 ||
-        $.model.authState !== "signed_in" ||
-        $.model.submitting ||
-        $.model.streaming
-      ) {
+      if (targetId.length === 0 || $.model.authState !== "signed_in") {
         return $.model
       }
       const closeAfter = isNarrowViewport()
       if (targetId === $.model.conversationId && $.model.loadingConversationId.length === 0) {
+        if ($.model.submitting || $.model.streaming) {
+          queueMicrotask(() => focusBareInput(true))
+          return $.evolve({
+            settingsOpen: false,
+            ...(closeAfter ? { sidebarOpen: false } : {})
+          })
+        }
         const nextGen = $.model.conversationLoadGen + 1
         requestBareLiveRefresh(true)
         queueMicrotask(() => focusBareInput(true))
@@ -3343,12 +3716,55 @@ export const BareApp = Html.component({
         )
       }
       const nextGen = $.model.conversationLoadGen + 1
-      clearBareStreamDeltaBuffer()
-      scanByMessageId.clear()
+      const stashed = stashForegroundIfBusy($.model)
+      const cached = stashed[targetId]
+      if (cached !== undefined) {
+        const nextBackgroundThreads = omitBackgroundThread(stashed, targetId)
+        const isCachedBusy = cached.submitting || cached.streaming
+        scrollThreadToBottom(true)
+        queueMicrotask(() => {
+          scrollThreadToBottom(true)
+          focusBareInput(true)
+        })
+        const next = $.evolve({
+          settingsOpen: false,
+          conversationId: targetId,
+          activeTurnId: cached.activeTurnId,
+          submitting: cached.submitting,
+          streaming: cached.streaming,
+          lastSyncedSeq: cached.lastSyncedSeq,
+          loadingConversationId: "",
+          conversationLoadGen: nextGen,
+          attachments: [],
+          processingImages: false,
+          attachmentError: null,
+          attachmentGen: $.model.attachmentGen + 1,
+          draggingImages: false,
+          lastDeliveryAt: -1,
+          idleTimerArmed: false,
+          idleFlushDueAt: 0,
+          flushGen: $.model.flushGen + 1,
+          messages: cached.messages,
+          backgroundThreads: nextBackgroundThreads,
+          ...(closeAfter ? { sidebarOpen: false } : {})
+        })
+        return isCachedBusy
+          ? next.run(SetBareConversation.make({ conversationId: targetId }))
+          : next.run(
+              SetBareConversation.make({ conversationId: targetId }),
+              LoadBareConversation.make({
+                accountId: $.model.authAccountId,
+                conversationId: targetId,
+                gen: nextGen
+              })
+            )
+      }
       return $.evolve({
         settingsOpen: false,
         conversationId: targetId,
         activeTurnId: "",
+        submitting: false,
+        streaming: false,
         lastSyncedSeq: 0,
         loadingConversationId: targetId,
         conversationLoadGen: nextGen,
@@ -3362,6 +3778,7 @@ export const BareApp = Html.component({
         idleFlushDueAt: 0,
         flushGen: $.model.flushGen + 1,
         messages: [],
+        backgroundThreads: stashed,
         ...(closeAfter ? { sidebarOpen: false } : {})
       }).run(
         SetBareConversation.make({ conversationId: targetId }),
@@ -3419,17 +3836,21 @@ export const BareApp = Html.component({
     },
 
     StartedNewConversation: ($) => {
-      if ($.model.authState !== "signed_in" || $.model.submitting || $.model.streaming) {
+      if ($.model.authState !== "signed_in") {
         return $.model
       }
       const closeAfter = isNarrowViewport()
-      clearBareStreamDeltaBuffer()
-      scanByMessageId.clear()
+      const stashed = stashForegroundIfBusy($.model)
+      if (!$.model.streaming && !$.model.submitting && $.model.conversationId.length > 0) {
+        clearBareStreamDeltaBuffer($.model.conversationId)
+      }
       queueMicrotask(() => focusBareInput(true))
       return $.evolve({
         settingsOpen: false,
         conversationId: "",
         activeTurnId: "",
+        submitting: false,
+        streaming: false,
         lastSyncedSeq: 0,
         loadingConversationId: "",
         conversationLoadGen: $.model.conversationLoadGen + 1,
@@ -3443,6 +3864,7 @@ export const BareApp = Html.component({
         idleFlushDueAt: 0,
         flushGen: $.model.flushGen + 1,
         messages: [],
+        backgroundThreads: stashed,
         ...(closeAfter ? { sidebarOpen: false } : {})
       }).run(SetBareConversation.make({ conversationId: "" }))
     },
@@ -3616,9 +4038,11 @@ export const BareApp = Html.component({
         idleTimerArmed: false,
         idleFlushDueAt: 0,
         flushGen: $.model.flushGen + 1,
-        messages: nextMessages
+        messages: nextMessages,
+        backgroundThreads: omitBackgroundThread($.model.backgroundThreads, conversationId)
       }).run(
         SubmitBarePrompt.make({
+          conversationId,
           text: workerPrompt,
           ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {})
         }),
@@ -3634,6 +4058,37 @@ export const BareApp = Html.component({
     },
 
     SubmitAck: ($, msg) => {
+      const ackConvId = msg.conversationId?.trim() ?? ""
+      if (ackConvId.length > 0 && ackConvId !== $.model.conversationId) {
+        const bg = $.model.backgroundThreads[ackConvId]
+        if (!bg) return $.model
+        if (msg.accepted) {
+          return $.evolve({
+            backgroundThreads: {
+              ...$.model.backgroundThreads,
+              [ackConvId]: { ...bg, submitting: false }
+            }
+          })
+        }
+        const prev = bg.messages
+        const last = prev[prev.length - 1]
+        const nextBgMessages =
+          last && last.role === "assistant" && last.activity.length === 0 && last.rawText.length === 0
+            ? prev.slice(0, -1)
+            : prev
+        return $.evolve({
+          backgroundThreads: {
+            ...$.model.backgroundThreads,
+            [ackConvId]: {
+              ...bg,
+              submitting: false,
+              streaming: false,
+              activeTurnId: "",
+              messages: nextBgMessages
+            }
+          }
+        })
+      }
       scrollThreadToBottom(true)
       queueMicrotask(() => {
         scrollThreadToBottom(true)
@@ -3667,7 +4122,11 @@ export const BareApp = Html.component({
 
     Interrupt: ($) => {
       if ($.model.authState !== "signed_in" || !$.model.streaming) return $.model
-      return $.run(InterruptBareTurn.make())
+      return $.run(
+        InterruptBareTurn.make({
+          ...($.model.conversationId.length > 0 ? { conversationId: $.model.conversationId } : {})
+        })
+      )
     },
 
     WorkerEvent: ($, msg) => {
@@ -3980,7 +4439,6 @@ export const BareApp = Html.component({
                         icon: "square-pen",
                         label: "New chat",
                         shortcut: "⌃N",
-                        disabled: isBusy,
                         testId: "bare-new-chat",
                         onClick: BareMsg.StartedNewConversation()
                       })
@@ -4032,7 +4490,11 @@ export const BareApp = Html.component({
                                         meta: formatBareConversationMeta(conv),
                                         active: conv.id === model.conversationId,
                                         state:
-                                          conv.id === model.conversationId && isBusy
+                                          (conv.id === model.conversationId && isBusy) ||
+                                          Boolean(
+                                            model.backgroundThreads[conv.id]?.streaming ||
+                                              model.backgroundThreads[conv.id]?.submitting
+                                          )
                                             ? "running"
                                             : "idle",
                                         testId: `bare-sidebar-conv-${conv.id}`,

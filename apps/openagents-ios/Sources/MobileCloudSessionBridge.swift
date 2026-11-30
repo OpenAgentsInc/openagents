@@ -616,6 +616,8 @@ final class MobileCloudSessionBridge {
 
     private var authCheckInFlight: Bool = false
     private var activeTurnTask: Task<Void, Never>?
+    private var activeTurnClientConversationID: String?
+    private var activeTurnServerConversationID: String?
     private var turnGeneration: UInt64 = 0
     private var approvedTickets: Set<Int> = []
     private var emittedPermitTickets: Set<Int> = []
@@ -1033,7 +1035,6 @@ final class MobileCloudSessionBridge {
 
     func setConversation(_ rawId: String) {
         let trimmed = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard activeTurnTask == nil else { return }
         if trimmed.isEmpty {
             activeConversationID = nil
             onIdeEvent?(["kind": "session", "sessionId": ""])
@@ -1045,7 +1046,7 @@ final class MobileCloudSessionBridge {
     }
 
     /// Strict zero-unauthed-inference gate: refuses prompts unless the account is live-verified.
-    func submitPrompt(_ rawPrompt: String) -> Bool {
+    func submitPrompt(_ rawPrompt: String, clientConversationId: String? = nil) -> Bool {
         let prompt = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return false }
 
@@ -1055,44 +1056,77 @@ final class MobileCloudSessionBridge {
             return false
         }
 
+        let trimmedClientConv = (clientConversationId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetConvId = activeConversationID
         activeTurnTask?.cancel()
         turnGeneration &+= 1
         let gen = turnGeneration
+        activeTurnClientConversationID = trimmedClientConv.isEmpty ? targetConvId : trimmedClientConv
+        activeTurnServerConversationID = targetConvId
         approvedTickets.removeAll()
         emittedPermitTickets.removeAll()
 
+        let eventConvId = activeTurnClientConversationID ?? ""
         activeTurnTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.runCloudTurn(prompt: prompt, generation: gen)
+            await self.runCloudTurn(
+                prompt: prompt,
+                initialServerConversationId: targetConvId,
+                clientConversationId: eventConvId,
+                generation: gen
+            )
             if self.turnGeneration == gen {
                 self.activeTurnTask = nil
+                self.activeTurnClientConversationID = nil
+                self.activeTurnServerConversationID = nil
             }
         }
         return true
     }
 
-    func interruptTurn() {
+    func interruptTurn(conversationId: String? = nil) {
+        let requested = (conversationId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !requested.isEmpty {
+            let matchesClient = activeTurnClientConversationID == requested
+            let matchesServer = activeTurnServerConversationID == requested
+            let matchesActive = activeConversationID == requested
+            if !matchesClient && !matchesServer && !matchesActive {
+                return
+            }
+        }
+        let targetServerConvId = activeTurnServerConversationID ?? activeConversationID
+        let eventConvId = requested.isEmpty
+            ? (activeTurnClientConversationID ?? targetServerConvId ?? "")
+            : requested
         turnGeneration &+= 1
         activeTurnTask?.cancel()
         activeTurnTask = nil
+        activeTurnClientConversationID = nil
+        activeTurnServerConversationID = nil
         approvedTickets.removeAll()
 
-        if let convId = activeConversationID, !convId.isEmpty, authVerified, account.auth.loggedIn {
+        if let convId = targetServerConvId, !convId.isEmpty, authVerified, account.auth.loggedIn {
             Task { [weak self] in
                 await self?.sendStopRequest(conversationId: convId)
             }
         }
-        onBareEvent?([
+        var payload: [String: Any] = [
             "kind": "ended",
             "ending": "interrupted",
             "text": "",
-        ])
+        ]
+        if !eventConvId.isEmpty {
+            payload["conversationId"] = eventConvId
+        }
+        onBareEvent?(payload)
     }
 
     func cancelOnTeardown() {
         turnGeneration &+= 1
         activeTurnTask?.cancel()
         activeTurnTask = nil
+        activeTurnClientConversationID = nil
+        activeTurnServerConversationID = nil
         approvedTickets.removeAll()
         activeOAuthSession?.cancel()
         activeOAuthSession = nil
@@ -1101,27 +1135,41 @@ final class MobileCloudSessionBridge {
 
     // MARK: - Cloud Turn Pipeline
 
-    private func runCloudTurn(prompt: String, generation: UInt64) async {
+    private func runCloudTurn(
+        prompt: String,
+        initialServerConversationId: String?,
+        clientConversationId: String,
+        generation: UInt64
+    ) async {
         guard !Task.isCancelled, turnGeneration == generation else { return }
 
         // 1. Ensure a cloud conversation ID exists.
         var convId: String
-        if let existing = activeConversationID, Self.isSafeSessionId(existing) {
+        if let existing = initialServerConversationId, Self.isSafeSessionId(existing) {
             convId = existing
         } else {
             switch await createCloudConversation() {
             case .success(let newId):
                 convId = newId
-                activeConversationID = newId
-                onIdeEvent?(["kind": "session", "sessionId": newId])
+                if turnGeneration == generation {
+                    activeTurnServerConversationID = newId
+                    if activeConversationID == nil {
+                        activeConversationID = newId
+                        onIdeEvent?(["kind": "session", "sessionId": newId])
+                    }
+                }
             case .unauthorized:
-                await handleAuthExpiredDuringTurn(generation: generation)
+                await handleAuthExpiredDuringTurn(clientConversationId: clientConversationId, generation: generation)
                 return
             case .failure(let message):
-                emitTurnErrorIfCurrent(message, generation: generation)
+                emitTurnErrorIfCurrent(message, clientConversationId: clientConversationId, generation: generation)
                 return
             }
         }
+        if turnGeneration == generation {
+            activeTurnServerConversationID = convId
+        }
+        let eventConvId = clientConversationId.isEmpty ? convId : clientConversationId
 
         guard !Task.isCancelled, turnGeneration == generation else { return }
 
@@ -1133,37 +1181,44 @@ final class MobileCloudSessionBridge {
             startSnapshot = snap
         case .notFound:
             // Hydrated conversation ID no longer exists on server: mint a fresh conversation and retry once.
-            activeConversationID = nil
+            if activeConversationID == convId {
+                activeConversationID = nil
+            }
             switch await createCloudConversation() {
             case .success(let freshId):
                 convId = freshId
-                activeConversationID = freshId
-                onIdeEvent?(["kind": "session", "sessionId": freshId])
+                if turnGeneration == generation {
+                    activeTurnServerConversationID = freshId
+                    if activeConversationID == nil {
+                        activeConversationID = freshId
+                        onIdeEvent?(["kind": "session", "sessionId": freshId])
+                    }
+                }
             case .unauthorized:
-                await handleAuthExpiredDuringTurn(generation: generation)
+                await handleAuthExpiredDuringTurn(clientConversationId: eventConvId, generation: generation)
                 return
             case .failure(let message):
-                emitTurnErrorIfCurrent(message, generation: generation)
+                emitTurnErrorIfCurrent(message, clientConversationId: eventConvId, generation: generation)
                 return
             }
             switch await startCloudTurn(conversationId: convId, prompt: prompt) {
             case .success(let snap):
                 startSnapshot = snap
             case .unauthorized:
-                await handleAuthExpiredDuringTurn(generation: generation)
+                await handleAuthExpiredDuringTurn(clientConversationId: eventConvId, generation: generation)
                 return
             case .notFound:
-                emitTurnErrorIfCurrent("OpenAgents Cloud session could not be created.", generation: generation)
+                emitTurnErrorIfCurrent("OpenAgents Cloud session could not be created.", clientConversationId: eventConvId, generation: generation)
                 return
             case .failure(let message):
-                emitTurnErrorIfCurrent(message, generation: generation)
+                emitTurnErrorIfCurrent(message, clientConversationId: eventConvId, generation: generation)
                 return
             }
         case .unauthorized:
-            await handleAuthExpiredDuringTurn(generation: generation)
+            await handleAuthExpiredDuringTurn(clientConversationId: eventConvId, generation: generation)
             return
         case .failure(let message):
-            emitTurnErrorIfCurrent(message, generation: generation)
+            emitTurnErrorIfCurrent(message, clientConversationId: eventConvId, generation: generation)
             return
         }
 
@@ -1180,6 +1235,7 @@ final class MobileCloudSessionBridge {
 
             let outcome = await consumeSnapshotStream(
                 conversationId: convId,
+                clientConversationId: eventConvId,
                 generation: generation,
                 differ: &differ
             )
@@ -1190,7 +1246,7 @@ final class MobileCloudSessionBridge {
             case .finished:
                 return
             case .unauthorized:
-                await handleAuthExpiredDuringTurn(generation: generation)
+                await handleAuthExpiredDuringTurn(clientConversationId: eventConvId, generation: generation)
                 return
             case .dropped(let reason):
                 lastStreamError = reason
@@ -1199,7 +1255,7 @@ final class MobileCloudSessionBridge {
             // Immediately probe /snapshot on stream drop in case the turn already finished.
             if let snap = await fetchSessionSnapshot(conversationId: convId),
                !Task.isCancelled, turnGeneration == generation {
-                applySnapshotAndEmit(snap, conversationId: convId, differ: &differ)
+                applySnapshotAndEmit(snap, conversationId: convId, clientConversationId: eventConvId, differ: &differ)
                 if differ.isFinished { return }
             }
 
@@ -1213,12 +1269,13 @@ final class MobileCloudSessionBridge {
 
         // Final snapshot check before reporting connection drop.
         if let finalSnap = await fetchSessionSnapshot(conversationId: convId) {
-            applySnapshotAndEmit(finalSnap, conversationId: convId, differ: &differ)
+            applySnapshotAndEmit(finalSnap, conversationId: convId, clientConversationId: eventConvId, differ: &differ)
             if differ.isFinished { return }
         }
 
         emitTurnErrorIfCurrent(
             lastStreamError ?? "Connection to OpenAgents Cloud was interrupted.",
+            clientConversationId: eventConvId,
             generation: generation
         )
     }
@@ -1343,6 +1400,7 @@ final class MobileCloudSessionBridge {
 
     private func consumeSnapshotStream(
         conversationId: String,
+        clientConversationId: String,
         generation: UInt64,
         differ: inout BareSessionSnapshotDiffer
     ) async -> StreamOutcome {
@@ -1377,14 +1435,24 @@ final class MobileCloudSessionBridge {
                         return .finished
                     }
                     if let frame = parser.append(byte: byte) {
-                        handleSSEFrame(frame, conversationId: conversationId, differ: &differ)
+                        handleSSEFrame(
+                            frame,
+                            conversationId: conversationId,
+                            clientConversationId: clientConversationId,
+                            differ: &differ
+                        )
                         if differ.isFinished {
                             return .finished
                         }
                     }
                 }
                 if !Task.isCancelled, turnGeneration == generation, let trailing = parser.finish() {
-                    handleSSEFrame(trailing, conversationId: conversationId, differ: &differ)
+                    handleSSEFrame(
+                        trailing,
+                        conversationId: conversationId,
+                        clientConversationId: clientConversationId,
+                        differ: &differ
+                    )
                     if differ.isFinished {
                         return .finished
                     }
@@ -1410,6 +1478,7 @@ final class MobileCloudSessionBridge {
     private func handleSSEFrame(
         _ frame: BareSSEFrame,
         conversationId: String,
+        clientConversationId: String,
         differ: inout BareSessionSnapshotDiffer
     ) {
         guard frame.event.isEmpty || frame.event == "snapshot" else { return }
@@ -1417,12 +1486,18 @@ final class MobileCloudSessionBridge {
               let snap = BareSessionSnapshot.parse(data: Data(frame.data.utf8)) else {
             return
         }
-        applySnapshotAndEmit(snap, conversationId: conversationId, differ: &differ)
+        applySnapshotAndEmit(
+            snap,
+            conversationId: conversationId,
+            clientConversationId: clientConversationId,
+            differ: &differ
+        )
     }
 
     private func applySnapshotAndEmit(
         _ snap: BareSessionSnapshot,
         conversationId: String,
+        clientConversationId: String,
         differ: inout BareSessionSnapshotDiffer
     ) {
         if !snap.cwd.isEmpty {
@@ -1467,7 +1542,11 @@ final class MobileCloudSessionBridge {
         }
         let events = differ.apply(snap)
         for ev in events {
-            onBareEvent?(ev)
+            var tagged = ev
+            if !clientConversationId.isEmpty {
+                tagged["conversationId"] = clientConversationId
+            }
+            onBareEvent?(tagged)
         }
     }
 
@@ -1604,23 +1683,31 @@ final class MobileCloudSessionBridge {
         markSignedOut(clearKeychain: true)
     }
 
-    private func handleAuthExpiredDuringTurn(generation: UInt64) async {
+    private func handleAuthExpiredDuringTurn(clientConversationId: String, generation: UInt64) async {
         guard turnGeneration == generation else { return }
-        onBareEvent?([
+        var payload: [String: Any] = [
             "kind": "ended",
             "ending": "auth_required",
             "text": "Your session expired. Please log in again.",
-        ])
+        ]
+        if !clientConversationId.isEmpty {
+            payload["conversationId"] = clientConversationId
+        }
+        onBareEvent?(payload)
         await clearInvalidSessionAndSignOut()
     }
 
-    private func emitTurnErrorIfCurrent(_ message: String, generation: UInt64) {
+    private func emitTurnErrorIfCurrent(_ message: String, clientConversationId: String, generation: UInt64) {
         guard !Task.isCancelled, turnGeneration == generation else { return }
-        onBareEvent?([
+        var payload: [String: Any] = [
             "kind": "ended",
             "ending": "error",
             "text": message,
-        ])
+        ]
+        if !clientConversationId.isEmpty {
+            payload["conversationId"] = clientConversationId
+        }
+        onBareEvent?(payload)
     }
 
     private func emitAuthEvent(state: String, accountId: String, email: String, label: String) {

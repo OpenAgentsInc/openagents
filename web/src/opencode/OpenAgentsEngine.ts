@@ -69,18 +69,19 @@ export interface EngineDiagnosticsSnapshot {
 
 export type OpenAgentsEngineEvent =
   | { readonly kind: "ready" }
-  | { readonly kind: "thought"; readonly text: string }
-  | { readonly kind: "ask"; readonly command: string; readonly ticket: number }
+  | { readonly kind: "thought"; readonly text: string; readonly conversationId?: string | undefined }
+  | { readonly kind: "ask"; readonly command: string; readonly ticket: number; readonly conversationId?: string | undefined }
   | {
       readonly kind: "command"
       readonly command: string
       readonly exit: number
       readonly timed_out: boolean
       readonly output: string
+      readonly conversationId?: string | undefined
     }
-  | { readonly kind: "view"; readonly path: string; readonly found: boolean }
-  | { readonly kind: "reply"; readonly text: string }
-  | { readonly kind: "ended"; readonly ending: string; readonly text: string }
+  | { readonly kind: "view"; readonly path: string; readonly found: boolean; readonly conversationId?: string | undefined }
+  | { readonly kind: "reply"; readonly text: string; readonly conversationId?: string | undefined }
+  | { readonly kind: "ended"; readonly ending: string; readonly text: string; readonly conversationId?: string | undefined }
   | {
       readonly kind: "permission_asked"
       readonly id: string
@@ -88,14 +89,16 @@ export type OpenAgentsEngineEvent =
       readonly action: string
       readonly resources: ReadonlyArray<string>
       readonly message: string
+      readonly conversationId?: string | undefined
     }
   | {
       readonly kind: "permission_replied"
       readonly id: string
       readonly sessionId: string
       readonly reply: "once" | "always" | "reject"
+      readonly conversationId?: string | undefined
     }
-  | ({ readonly kind: "usage" } & EngineUsageSnapshot)
+  | ({ readonly kind: "usage"; readonly conversationId?: string | undefined } & EngineUsageSnapshot)
 
 export interface OpenAgentsEngineOptions {
   /** Initial workspace working directory. */
@@ -271,7 +274,7 @@ export const makeOpenAgentsOpenCodeLayer = (
   options: OpenAgentsEngineOptions & {
     readonly resolveConversationId: (sessionId: string) => string | null
     readonly getAuthHeader: () => string | null
-    readonly getCwd?: (() => string) | undefined
+    readonly getCwd?: ((sessionID?: string) => string) | undefined
     readonly getPinnedContext?: (() => string) | undefined
     readonly harnessDiagnostics?: OaHarnessDiagnostics | undefined
   }
@@ -346,15 +349,19 @@ export class OpenAgentsEngine {
 
   private activeConversationId = ""
   private activeSessionId: Session.ID | null = null
-  private turnActive = false
-  private activeTurnDone: Promise<void> | null = null
-  private resolveActiveTurnDone: (() => void) | null = null
   private nextTicket = 1
 
+  private readonly managedSessions = new Set<string>()
+  private readonly activeSessions = new Set<string>()
+  private readonly activeTurnDoneBySession = new Map<
+    string,
+    { readonly promise: Promise<void>; readonly resolve: () => void }
+  >()
   private readonly convToSession = new Map<string, Session.ID>()
   private readonly sessionToConv = new Map<string, string>()
+  private readonly sessionCwd = new Map<string, string>()
   private readonly seededRecallConversations = new Set<string>()
-  private readonly trackedTools = new Map<string, TrackedToolCall>()
+  private readonly trackedToolsBySession = new Map<string, Map<string, TrackedToolCall>>()
   private readonly recentTools: Array<{ readonly name: string; readonly command: string; readonly ok: boolean; readonly atMs: number }> = []
   private readonly harnessDiagnostics: OaHarnessDiagnostics = createEmptyHarnessDiagnostics()
   private usage: EngineUsageSnapshot = {
@@ -401,7 +408,9 @@ export class OpenAgentsEngine {
       model: this.selectedModel,
       activeConversationId: this.activeConversationId,
       activeSessionId: this.activeSessionId,
-      turnActive: this.turnActive,
+      turnActive: this.activeSessionId
+        ? this.activeSessions.has(this.activeSessionId)
+        : this.activeSessions.size > 0,
       usage: this.usage,
       recentTools: [...this.recentTools],
       harness: { ...this.harnessDiagnostics }
@@ -412,8 +421,14 @@ export class OpenAgentsEngine {
     return { ...this.harnessDiagnostics }
   }
 
-  isTurnActive(): boolean {
-    return this.turnActive
+  isTurnActive(conversationId?: string): boolean {
+    if (conversationId !== undefined) {
+      const clean = conversationId.trim()
+      if (clean.length === 0) return false
+      const sid = this.convToSession.get(clean)
+      return sid !== undefined && this.activeSessions.has(sid)
+    }
+    return this.activeSessions.size > 0
   }
 
   setAuthHeader(header: string | null): void {
@@ -431,7 +446,7 @@ export class OpenAgentsEngine {
   }
 
   setCwd(nextCwd: string): boolean {
-    if (this.turnActive) return false
+    if (this.activeSessionId && this.activeSessions.has(this.activeSessionId)) return false
     const trimmed = nextCwd.trim()
     if (trimmed.length === 0) return false
     const canonical = canonicalDir(trimmed)
@@ -442,12 +457,13 @@ export class OpenAgentsEngine {
     }
     if (canonical === this.cwd) return true
     this.cwd = canonical
-    this.activeSessionId = null
+    if (this.activeConversationId.length === 0) {
+      this.activeSessionId = null
+    }
     return true
   }
 
   setConversation(conversationId: string): void {
-    if (this.turnActive) return
     const clean = conversationId.trim()
     this.activeConversationId = clean
     this.activeSessionId = clean.length > 0 ? (this.convToSession.get(clean) ?? null) : null
@@ -494,7 +510,7 @@ export class OpenAgentsEngine {
         requireAuth: self.requireAuth,
         resolveConversationId: (sessionId) => self.sessionToConv.get(sessionId) ?? null,
         getAuthHeader: () => self.authHeader,
-        getCwd: () => self.cwd,
+        getCwd: (sessionID) => (sessionID ? (self.sessionCwd.get(sessionID) ?? self.cwd) : self.cwd),
         getPinnedContext: () => self.pinnedContext,
         harnessDiagnostics: self.harnessDiagnostics
       })
@@ -557,20 +573,70 @@ export class OpenAgentsEngine {
     })
   }
 
-  private beginActiveTurn(): void {
-    this.turnActive = true
-    this.activeTurnDone = new Promise<void>((resolve) => {
-      this.resolveActiveTurnDone = resolve
-    })
+  private resolveConversationForSession(sessionID: string): string {
+    if (sessionID.length > 0) {
+      const mapped = this.sessionToConv.get(sessionID)
+      if (mapped !== undefined) return mapped
+      if (sessionID === this.activeSessionId) return this.activeConversationId
+      return ""
+    }
+    return this.activeConversationId
   }
 
-  private finishActiveTurn(): void {
-    this.turnActive = false
-    this.trackedTools.clear()
-    const resolve = this.resolveActiveTurnDone
-    this.resolveActiveTurnDone = null
-    this.activeTurnDone = null
-    resolve?.()
+  private getTrackedTools(sessionID: string): Map<string, TrackedToolCall> {
+    const key = sessionID.length > 0 ? sessionID : "__default__"
+    let map = this.trackedToolsBySession.get(key)
+    if (!map) {
+      map = new Map<string, TrackedToolCall>()
+      this.trackedToolsBySession.set(key, map)
+    }
+    return map
+  }
+
+  private beginActiveTurn(sessionId: string): void {
+    this.managedSessions.add(sessionId)
+    this.activeSessions.add(sessionId)
+    const prev = this.activeTurnDoneBySession.get(sessionId)
+    if (prev) {
+      prev.resolve()
+    }
+    let resolveFn: () => void = () => {}
+    const promise = new Promise<void>((resolve) => {
+      resolveFn = resolve
+    })
+    this.activeTurnDoneBySession.set(sessionId, { promise, resolve: resolveFn })
+  }
+
+  private markTurnInactive(sessionId: string): void {
+    if (sessionId.length > 0) {
+      this.activeSessions.delete(sessionId)
+      this.trackedToolsBySession.delete(sessionId)
+    }
+  }
+
+  private resolveTurnDone(sessionId: string): void {
+    if (sessionId.length > 0) {
+      const entry = this.activeTurnDoneBySession.get(sessionId)
+      if (entry) {
+        this.activeTurnDoneBySession.delete(sessionId)
+        entry.resolve()
+      }
+    }
+  }
+
+  private finishActiveTurn(sessionId?: string): void {
+    if (sessionId !== undefined && sessionId.length > 0) {
+      this.markTurnInactive(sessionId)
+      this.resolveTurnDone(sessionId)
+      return
+    }
+    this.activeSessions.clear()
+    this.trackedToolsBySession.clear()
+    const entries = Array.from(this.activeTurnDoneBySession.values())
+    this.activeTurnDoneBySession.clear()
+    for (const entry of entries) {
+      entry.resolve()
+    }
   }
 
   private handleOpenCodeEvent(event: { readonly type: string; readonly data: unknown }): void {
@@ -581,20 +647,24 @@ export class OpenAgentsEngine {
     if (!data) return
 
     const sessionID = typeof data["sessionID"] === "string" ? data["sessionID"] : ""
-    if (this.activeSessionId && sessionID.length > 0 && sessionID !== this.activeSessionId) {
+    if (sessionID.length > 0 && !this.managedSessions.has(sessionID) && sessionID !== this.activeSessionId) {
       return
     }
+
+    const convId = this.resolveConversationForSession(sessionID)
+    const convField = convId.length > 0 ? { conversationId: convId } : {}
+    const trackedTools = this.getTrackedTools(sessionID)
 
     switch (event.type) {
       case "session.reasoning.delta": {
         const delta = typeof data["delta"] === "string" ? data["delta"] : ""
-        if (delta.length > 0) this.emit({ kind: "thought", text: delta })
+        if (delta.length > 0) this.emit({ kind: "thought", text: delta, ...convField })
         break
       }
 
       case "session.text.delta": {
         const delta = typeof data["delta"] === "string" ? data["delta"] : ""
-        if (delta.length > 0) this.emit({ kind: "reply", text: delta })
+        if (delta.length > 0) this.emit({ kind: "reply", text: delta, ...convField })
         break
       }
 
@@ -602,7 +672,7 @@ export class OpenAgentsEngine {
         const id = typeof data["id"] === "string" ? data["id"] : ""
         const name = typeof data["name"] === "string" ? data["name"] : "tool"
         if (id.length > 0) {
-          this.trackedTools.set(id, {
+          trackedTools.set(id, {
             id,
             name,
             ticket: this.nextTicket++,
@@ -619,7 +689,7 @@ export class OpenAgentsEngine {
           typeof data["input"] === "object" && data["input"] !== null
             ? (data["input"] as Record<string, unknown>)
             : {}
-        const tracked = this.trackedTools.get(id) ?? {
+        const tracked = trackedTools.get(id) ?? {
           id,
           name: "tool",
           ticket: this.nextTicket++,
@@ -629,17 +699,17 @@ export class OpenAgentsEngine {
         const formatted = formatToolCommandLabel(tracked.name, input)
         tracked.command = formatted.command
         tracked.filePath = formatted.filePath
-        if (id.length > 0) this.trackedTools.set(id, tracked)
+        if (id.length > 0) trackedTools.set(id, tracked)
         if (tracked.name !== "read") {
-          this.emit({ kind: "ask", command: tracked.command, ticket: tracked.ticket })
+          this.emit({ kind: "ask", command: tracked.command, ticket: tracked.ticket, ...convField })
         }
         break
       }
 
       case "session.tool.success": {
         const id = typeof data["id"] === "string" ? data["id"] : ""
-        const tracked = this.trackedTools.get(id)
-        this.trackedTools.delete(id)
+        const tracked = trackedTools.get(id)
+        trackedTools.delete(id)
         const name = tracked?.name ?? "tool"
         const output = extractToolContentText(data["content"])
         this.recentTools.unshift({
@@ -650,7 +720,7 @@ export class OpenAgentsEngine {
         })
         if (this.recentTools.length > 24) this.recentTools.length = 24
         if (name === "read") {
-          this.emit({ kind: "view", path: tracked?.filePath || "file", found: true })
+          this.emit({ kind: "view", path: tracked?.filePath || "file", found: true, ...convField })
         } else {
           const meta =
             typeof data["metadata"] === "object" && data["metadata"] !== null
@@ -663,7 +733,8 @@ export class OpenAgentsEngine {
             command: tracked?.command || name,
             exit: exitCode,
             timed_out: timedOut,
-            output
+            output,
+            ...convField
           })
         }
         break
@@ -671,8 +742,8 @@ export class OpenAgentsEngine {
 
       case "session.tool.failed": {
         const id = typeof data["id"] === "string" ? data["id"] : ""
-        const tracked = this.trackedTools.get(id)
-        this.trackedTools.delete(id)
+        const tracked = trackedTools.get(id)
+        trackedTools.delete(id)
         const name = tracked?.name ?? "tool"
         const errObj =
           typeof data["error"] === "object" && data["error"] !== null
@@ -688,14 +759,15 @@ export class OpenAgentsEngine {
         })
         if (this.recentTools.length > 24) this.recentTools.length = 24
         if (name === "read") {
-          this.emit({ kind: "view", path: tracked?.filePath || "file", found: false })
+          this.emit({ kind: "view", path: tracked?.filePath || "file", found: false, ...convField })
         } else {
           this.emit({
             kind: "command",
             command: tracked?.command || name,
             exit: 1,
             timed_out: false,
-            output: contentOut || errMsg
+            output: contentOut || errMsg,
+            ...convField
           })
         }
         break
@@ -715,7 +787,8 @@ export class OpenAgentsEngine {
             sessionId: sessionID || (this.activeSessionId ?? ""),
             action,
             resources,
-            message
+            message,
+            ...convField
           })
         }
         break
@@ -730,7 +803,8 @@ export class OpenAgentsEngine {
             kind: "permission_replied",
             id: requestID,
             sessionId: sessionID || (this.activeSessionId ?? ""),
-            reply
+            reply,
+            ...convField
           })
         }
         break
@@ -776,19 +850,21 @@ export class OpenAgentsEngine {
             costUsd: Math.max(this.usage.costUsd, cost)
           }
         }
-        this.emit({ kind: "usage", ...this.usage })
+        this.emit({ kind: "usage", ...this.usage, ...convField })
         break
       }
 
       case "session.execution.succeeded": {
-        this.emit({ kind: "ended", ending: "finished", text: "" })
-        this.finishActiveTurn()
+        this.markTurnInactive(sessionID)
+        this.emit({ kind: "ended", ending: "finished", text: "", ...convField })
+        this.resolveTurnDone(sessionID)
         break
       }
 
       case "session.execution.interrupted": {
-        this.emit({ kind: "ended", ending: "interrupted", text: "" })
-        this.finishActiveTurn()
+        this.markTurnInactive(sessionID)
+        this.emit({ kind: "ended", ending: "interrupted", text: "", ...convField })
+        this.resolveTurnDone(sessionID)
         break
       }
 
@@ -801,8 +877,9 @@ export class OpenAgentsEngine {
           typeof errObj?.["message"] === "string" && errObj["message"].trim().length > 0
             ? errObj["message"].trim()
             : "Gemini 4 Neon request failed."
-        this.emit({ kind: "ended", ending: "error", text: message })
-        this.finishActiveTurn()
+        this.markTurnInactive(sessionID)
+        this.emit({ kind: "ended", ending: "error", text: message, ...convField })
+        this.resolveTurnDone(sessionID)
         break
       }
 
@@ -821,13 +898,15 @@ export class OpenAgentsEngine {
   ): Effect.Effect<Session.ID, unknown> {
     const self = this
     return Effect.gen(function* () {
-      const convId = opts?.conversationId?.trim() || self.activeConversationId
-      if (convId.length > 0) {
-        self.activeConversationId = convId
-      }
+      const explicitConvId = opts?.conversationId?.trim() ?? ""
+      const convId = explicitConvId.length > 0 ? explicitConvId : self.activeConversationId
 
       let sessionId: Session.ID | null =
-        (convId.length > 0 ? self.convToSession.get(convId) : null) ?? self.activeSessionId
+        convId.length > 0
+          ? (self.convToSession.get(convId) ?? null)
+          : self.activeSessionId && !self.sessionToConv.has(self.activeSessionId)
+            ? self.activeSessionId
+            : null
 
       if (!sessionId && convId.length > 0) {
         const listed = yield* oc.sessions
@@ -861,7 +940,14 @@ export class OpenAgentsEngine {
         }
       }
 
-      self.activeSessionId = sessionId
+      self.managedSessions.add(sessionId)
+      self.sessionCwd.set(sessionId, self.cwd)
+      if (self.activeConversationId === "" || self.activeConversationId === convId) {
+        if (convId.length > 0) {
+          self.activeConversationId = convId
+        }
+        self.activeSessionId = sessionId
+      }
 
       yield* oc.sessions.switchModel({
         sessionID: sessionId,
@@ -912,22 +998,27 @@ export class OpenAgentsEngine {
     }
   ): Effect.Effect<void> {
     const self = this
+    const targetConvId = opts?.conversationId?.trim() || self.activeConversationId
+    const convField = targetConvId.length > 0 ? { conversationId: targetConvId } : {}
+    let boundSessionId: Session.ID | null = null
     return Effect.gen(function* () {
       if (self.requireAuth && !self.authHeader) {
         self.emit({
           kind: "ended",
           ending: "auth_required",
-          text: "Sign in to OpenAgents to send messages."
+          text: "Sign in to OpenAgents to send messages.",
+          ...convField
         })
         return
       }
 
       const oc = yield* self.startEffect
       const sessionID = yield* self.ensureSessionEffect(oc, {
-        conversationId: opts?.conversationId,
+        conversationId: targetConvId || undefined,
         model: opts?.model,
         recall: opts?.recall
       })
+      boundSessionId = sessionID
 
       const files = (opts?.attachments ?? [])
         .filter((att) => att.data.trim().length > 0 && att.mimeType.trim().length > 0)
@@ -942,7 +1033,7 @@ export class OpenAgentsEngine {
           }
         })
 
-      self.beginActiveTurn()
+      self.beginActiveTurn(sessionID)
       yield* oc.sessions.prompt({
         sessionID,
         text: prompt,
@@ -952,12 +1043,18 @@ export class OpenAgentsEngine {
     }).pipe(
       Effect.catch((err) =>
         Effect.sync(() => {
+          if (boundSessionId) {
+            self.markTurnInactive(boundSessionId)
+          }
           self.emit({
             kind: "ended",
             ending: "error",
-            text: err instanceof Error ? err.message : String(err)
+            text: err instanceof Error ? err.message : String(err),
+            ...convField
           })
-          self.finishActiveTurn()
+          if (boundSessionId) {
+            self.resolveTurnDone(boundSessionId)
+          }
         })
       )
     )
@@ -992,18 +1089,42 @@ export class OpenAgentsEngine {
     await Effect.runPromise(this.steerEffect(text))
   }
 
-  interruptEffect(): Effect.Effect<void> {
+  interruptEffect(conversationId?: string): Effect.Effect<void> {
     const self = this
     return Effect.gen(function* () {
-      if (!self.opencode || !self.activeSessionId) return
+      if (!self.opencode) return
+      const clean = conversationId?.trim() ?? ""
+      const target =
+        clean.length > 0 ? (self.convToSession.get(clean) ?? null) : self.activeSessionId
+      if (!target) return
       yield* self.opencode.sessions
-        .interrupt({ sessionID: self.activeSessionId, resume: false })
+        .interrupt({ sessionID: target, resume: false })
         .pipe(Effect.ignore)
     })
   }
 
-  async interrupt(): Promise<void> {
-    await Effect.runPromise(this.interruptEffect())
+  async interrupt(conversationId?: string): Promise<void> {
+    await Effect.runPromise(this.interruptEffect(conversationId))
+  }
+
+  interruptAllEffect(): Effect.Effect<void> {
+    const self = this
+    return Effect.gen(function* () {
+      if (!self.opencode) return
+      const targets = new Set<string>(self.activeSessions)
+      if (self.activeSessionId) {
+        targets.add(self.activeSessionId)
+      }
+      for (const sid of targets) {
+        yield* self.opencode.sessions
+          .interrupt({ sessionID: Session.ID.make(sid), resume: false })
+          .pipe(Effect.ignore)
+      }
+    })
+  }
+
+  async interruptAll(): Promise<void> {
+    await Effect.runPromise(this.interruptAllEffect())
   }
 
   async replyPermission(
@@ -1077,6 +1198,8 @@ export class OpenAgentsEngine {
     try {
       const forked = await Effect.runPromise(oc.sessions.fork({ sessionID: this.activeSessionId }))
       this.activeSessionId = forked.id
+      this.managedSessions.add(forked.id)
+      this.sessionCwd.set(forked.id, this.cwd)
       if (this.activeConversationId) {
         this.convToSession.set(this.activeConversationId, forked.id)
         this.sessionToConv.set(forked.id, this.activeConversationId)
@@ -1092,7 +1215,7 @@ export class OpenAgentsEngine {
     if (!oc || !this.activeSessionId) {
       return { ok: false, error: "No active session to revert." }
     }
-    if (this.turnActive) {
+    if (this.activeSessions.has(this.activeSessionId)) {
       return { ok: false, error: "Cannot revert while a turn is running." }
     }
     try {
@@ -1303,22 +1426,36 @@ export class OpenAgentsEngine {
     }
   }
 
-  waitForIdleEffect(): Effect.Effect<void, unknown> {
+  waitForIdleEffect(conversationId?: string): Effect.Effect<void, unknown> {
     const self = this
     return Effect.gen(function* () {
-      if (!self.opencode || !self.activeSessionId) return
-      yield* self.opencode.sessions.wait({ sessionID: self.activeSessionId })
-      const pending = self.activeTurnDone
-      if (pending) {
-        yield* Effect.promise(() => pending).pipe(
-          Effect.timeoutOption(Duration.seconds(10))
-        )
+      if (!self.opencode) return
+      const clean = conversationId?.trim() ?? ""
+      const targets: Array<Session.ID> = []
+      if (clean.length > 0) {
+        const sid = self.convToSession.get(clean)
+        if (sid) targets.push(sid)
+      } else if (self.activeSessionId) {
+        targets.push(self.activeSessionId)
+      } else {
+        for (const sid of self.activeSessions) {
+          targets.push(Session.ID.make(sid))
+        }
+      }
+      for (const sid of targets) {
+        yield* self.opencode.sessions.wait({ sessionID: sid })
+        const pending = self.activeTurnDoneBySession.get(sid)?.promise
+        if (pending) {
+          yield* Effect.promise(() => pending).pipe(
+            Effect.timeoutOption(Duration.seconds(10))
+          )
+        }
       }
     })
   }
 
-  async waitForIdle(): Promise<void> {
-    await Effect.runPromise(this.waitForIdleEffect())
+  async waitForIdle(conversationId?: string): Promise<void> {
+    await Effect.runPromise(this.waitForIdleEffect(conversationId))
   }
 
   async getSessionContext(sessionId?: Session.ID): Promise<ReadonlyArray<unknown>> {

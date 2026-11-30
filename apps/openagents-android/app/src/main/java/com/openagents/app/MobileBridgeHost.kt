@@ -234,13 +234,15 @@ class MobileBridgeHost(
             "submit" -> {
                 val id = msg.optString("id", "")
                 val text = msg.optString("text", "")
-                val accepted = sessionBridge.submitPrompt(text)
+                val conversationId = msg.optString("conversationId", "").ifEmpty { null }
+                val accepted = sessionBridge.submitPrompt(text, clientConversationId = conversationId)
                 if (accepted) hostActions.performHaptic("light")
                 sendBareAck(id, accepted)
             }
             "interrupt" -> {
                 if (sessionBridge.authVerified) hostActions.performHaptic("medium")
-                sessionBridge.interruptTurn()
+                val conversationId = msg.optString("conversationId", "").ifEmpty { null }
+                sessionBridge.interruptTurn(conversationId = conversationId)
             }
             "getUpdateState" -> {
                 val cached = updateStatePayload
