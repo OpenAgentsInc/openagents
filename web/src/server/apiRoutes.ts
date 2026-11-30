@@ -1529,12 +1529,43 @@ const CoreApiRoutes = HttpRouter.addAll(
               return redirectResponse(targetNext, [clearGhPkce])
             }
 
+            // Handle RFC 8252 native desktop loopback OAuth bridge (Linux / Windows).
+            // The authorization code is PKCE S256-bound to the local client's in-memory code_verifier
+            // and the state carries a 256-bit random nonce verified by the local loopback listener.
+            const rawStateParam = (url.searchParams.get("state") ?? "").trim()
+            const loopbackMatch = /^oa_loopback:([1-9][0-9]{3,4}):([A-Za-z0-9_-]{24,128})$/.exec(
+              rawStateParam
+            )
+            if (loopbackMatch) {
+              const port = Number(loopbackMatch[1])
+              if (Number.isInteger(port) && port >= 1024 && port <= 65535) {
+                const loopbackUrl = new URL(`http://127.0.0.1:${port}/auth/callback`)
+                loopbackUrl.searchParams.set("state", rawStateParam)
+                const cbCode = (url.searchParams.get("code") ?? "").trim()
+                if (cbCode.length > 0) {
+                  loopbackUrl.searchParams.set("code", cbCode)
+                }
+                const rawErr = url.searchParams.get("error")
+                const rawErrDesc = url.searchParams.get("error_description")
+                if (rawErr) loopbackUrl.searchParams.set("error", rawErr)
+                if (rawErrDesc) loopbackUrl.searchParams.set("error_description", rawErrDesc)
+                return HttpServerResponse.empty({
+                  status: 302,
+                  headers: {
+                    location: loopbackUrl.toString(),
+                    "cache-control": "no-store",
+                    "referrer-policy": "no-referrer"
+                  }
+                })
+              }
+            }
+
             if (errMsg) {
               yield* Effect.logError(`workos.callback provider_error=${errMsg}`)
               return redirectResponse("/login?error=oauth_failed", [clearState])
             }
             const code = (url.searchParams.get("code") ?? "").trim()
-            const stateParam = (url.searchParams.get("state") ?? "").trim()
+            const stateParam = rawStateParam
             const stateCookie = auth.readCookie(req.headers, OAUTH_STATE_COOKIE_NAME)
             if (!code || !stateParam || !stateCookie || stateParam !== stateCookie) {
               yield* Effect.logWarning(

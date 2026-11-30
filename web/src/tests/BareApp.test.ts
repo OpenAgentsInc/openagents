@@ -831,4 +831,54 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         }
       })
   )
+
+  it.effect(
+    "disables email Continue without showing 'Sending code…' while Google OAuth is pending",
+    () =>
+      Effect.gen(function* () {
+        const submitted: Array<string> = []
+        const pendingOAuthLayer = Layer.mergeAll(
+          TestHost.layer(),
+          StartBareMagicAuth.toLayer(() => Effect.never),
+          VerifyBareMagicAuth.toLayer(() => Effect.never),
+          StartBareOAuth.toLayer(() => Effect.never),
+          HydrateBareConvex.toLayer(({ accountId }) =>
+            Effect.succeed(
+              BareMsg.ConvexHydrated({
+                result: { accountId, conversationId: "", messages: [] }
+              })
+            )
+          ),
+          SaveBareUserMessage.toLayer(() => Effect.void),
+          SaveBareAssistantTurn.toLayer(() => Effect.void),
+          SubmitBarePrompt.toLayer(({ text }) => {
+            submitted.push(text)
+            return Effect.succeed(BareMsg.SubmitAck({ accepted: true }))
+          }),
+          InterruptBareTurn.toLayer(() => Effect.void),
+          PickBareCwd.toLayer(() => Effect.void),
+          SetBareCwd.toLayer(() => Effect.void),
+          ScheduleBareStreamFlush.layer,
+          ScheduleBareFadeSettle.layer
+        )
+        resetBareNativeBridgeForTests()
+        try {
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-login-gate")).toExist()
+            yield* play.click(Locator.testId("login-oauth-google"))
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.testId("login-submit-email")).toBeDisabled()
+            yield* play.expect(Locator.testId("login-oauth-google")).toBeDisabled()
+            yield* play.expect(Locator.testId("login-oauth-apple")).toBeDisabled()
+            yield* play.expect(Locator.testId("login-submit-email")).toHaveText("Continue")
+            yield* play.expect(Locator.text("Sending code…")).toBeAbsent()
+          }).pipe(Effect.provide(pendingOAuthLayer))
+        } finally {
+          resetBareNativeBridgeForTests()
+        }
+      })
+  )
 })

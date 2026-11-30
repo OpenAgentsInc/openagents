@@ -815,6 +815,30 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
       const stateParam = new URL(loc).searchParams.get("state")!
       const stateCookieHeader = loginRes.headers.get("set-cookie")!.split(";")[0]!
 
+      // 1b. GET /api/auth/workos/callback forwards strict RFC 8252 desktop loopback states to 127.0.0.1:<port>
+      const loopbackState = "oa_loopback:43123:abcdefghijklmnopqrstuvwxyz0123456789"
+      const lbRes = await handler(
+        new Request(
+          `https://openagents.test/api/auth/workos/callback?code=pkce_code_42&state=${encodeURIComponent(loopbackState)}`
+        )
+      )
+      assert.strictEqual(lbRes.status, 302)
+      assert.strictEqual(lbRes.headers.get("referrer-policy"), "no-referrer")
+      const lbLoc = new URL(lbRes.headers.get("location")!)
+      assert.strictEqual(lbLoc.origin, "http://127.0.0.1:43123")
+      assert.strictEqual(lbLoc.pathname, "/auth/callback")
+      assert.strictEqual(lbLoc.searchParams.get("code"), "pkce_code_42")
+      assert.strictEqual(lbLoc.searchParams.get("state"), loopbackState)
+
+      // Reject privileged or out-of-range loopback ports (falls through to web state check -> /login?error=oauth_failed)
+      const badPortRes = await handler(
+        new Request(
+          "https://openagents.test/api/auth/workos/callback?code=bad&state=oa_loopback:80:abcdefghijklmnopqrstuvwxyz0123456789"
+        )
+      )
+      assert.strictEqual(badPortRes.status, 302)
+      assert.strictEqual(badPortRes.headers.get("location"), "/login?error=oauth_failed")
+
       // 2. GET /api/auth/workos/callback verifies state, exchanges code, sets signed oa_session cookie
       const cbRes = await handler(
         new Request(`https://openagents.test/api/auth/workos/callback?code=ok123&state=${encodeURIComponent(stateParam)}`, {

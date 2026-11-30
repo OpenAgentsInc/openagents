@@ -704,6 +704,16 @@ const bareWorkerEventsSubscription = Subscription.make(
   )
 )
 
+export const BareLoginPendingAction = Schema.Literals([
+  "none",
+  "google",
+  "apple",
+  "email",
+  "verify",
+  "resend"
+])
+export type BareLoginPendingAction = typeof BareLoginPendingAction.Type
+
 export const BareModel = Schema.Struct({
   authState: BareAuthState,
   authAccountId: Schema.String,
@@ -713,7 +723,7 @@ export const BareModel = Schema.Struct({
   loginEmail: Schema.String,
   loginSentEmail: Schema.String,
   loginCode: Schema.String,
-  loginBusy: Schema.Boolean,
+  loginPendingAction: BareLoginPendingAction,
   loginError: Schema.NullOr(Schema.String),
   loginInfo: Schema.NullOr(Schema.String),
   conversationId: Schema.String,
@@ -863,7 +873,7 @@ const applyWorkerEvent = (
         authAccountId: event.accountId,
         authEmail: event.email,
         authLabel: event.label,
-        loginBusy: false,
+        loginPendingAction: "none" as const,
         loginError: null,
         loginInfo: null,
         loginCode: "",
@@ -896,7 +906,7 @@ const applyWorkerEvent = (
         authLabel: "",
         loginScreen: "email",
         loginCode: "",
-        loginBusy: false,
+        loginPendingAction: "none" as const,
         loginError: null,
         loginInfo: null,
         conversationId: "",
@@ -1295,6 +1305,8 @@ const AppleMark = <Msg>(h: Html.H<Msg>) =>
     )
 
 const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
+  const pending = model.loginPendingAction
+  const anyBusy = pending !== "none"
   const subtitle =
     model.loginScreen === "code"
       ? "Enter the 6-digit code we sent to your email"
@@ -1344,7 +1356,7 @@ const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
                 variant: "outline",
                 size: "lg",
                 invalid: model.loginError !== null,
-                disabled: model.loginBusy,
+                disabled: anyBusy,
                 className: "lw-input",
                 ariaLabel: "6-digit code",
                 testId: "login-code-input",
@@ -1364,30 +1376,31 @@ const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
                 variant: "solid",
                 size: "lg",
                 block: true,
-                disabled: model.loginBusy,
+                disabled: anyBusy,
                 className: "lw-primary",
                 attrs: { "data-testid": "login-submit-code" },
                 onClick: BareMsg.LoginSubmittedCode(),
-                children: model.loginBusy
-                  ? [LoadingIndicator(h, { size: 14 }), h.span("Verifying…")]
-                  : h.span("Verify code")
+                children:
+                  pending === "verify"
+                    ? [LoadingIndicator(h, { size: 14 }), h.span("Verifying…")]
+                    : h.span("Verify code")
               }),
               h.div.class("lw-aux").children(
                 Button(h, {
                   color: "secondary",
                   variant: "ghost",
                   size: "sm",
-                  disabled: model.loginBusy,
+                  disabled: anyBusy,
                   className: "lw-ghost-btn",
                   attrs: { "data-testid": "login-resend-btn" },
                   onClick: BareMsg.LoginClickedResend(),
-                  children: "Resend code"
+                  children: pending === "resend" ? "Sending…" : "Resend code"
                 }),
                 Button(h, {
                   color: "secondary",
                   variant: "ghost",
                   size: "sm",
-                  disabled: model.loginBusy,
+                  disabled: anyBusy,
                   className: "lw-ghost-btn",
                   attrs: { "data-testid": "login-change-email-btn" },
                   onClick: BareMsg.LoginClickedChangeEmail(),
@@ -1402,22 +1415,28 @@ const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
                   variant: "outline",
                   size: "lg",
                   block: true,
-                  disabled: model.loginBusy,
+                  disabled: anyBusy,
                   className: "lw-oauth-btn",
                   attrs: { "data-testid": "login-oauth-google" },
                   onClick: BareMsg.LoginClickedOAuth({ provider: "GoogleOAuth" }),
-                  children: [GoogleMark(h), h.span("Continue with Google")]
+                  children:
+                    pending === "google"
+                      ? [LoadingIndicator(h, { size: 14 }), h.span("Continue with Google")]
+                      : [GoogleMark(h), h.span("Continue with Google")]
                 }),
                 Button(h, {
                   color: "secondary",
                   variant: "outline",
                   size: "lg",
                   block: true,
-                  disabled: model.loginBusy,
+                  disabled: anyBusy,
                   className: "lw-oauth-btn",
                   attrs: { "data-testid": "login-oauth-apple" },
                   onClick: BareMsg.LoginClickedOAuth({ provider: "AppleOAuth" }),
-                  children: [AppleMark(h), h.span("Continue with Apple")]
+                  children:
+                    pending === "apple"
+                      ? [LoadingIndicator(h, { size: 14 }), h.span("Continue with Apple")]
+                      : [AppleMark(h), h.span("Continue with Apple")]
                 })
               ),
               h.div.class("lw-or").children("OR"),
@@ -1429,7 +1448,7 @@ const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
                 variant: "outline",
                 size: "lg",
                 invalid: model.loginError !== null,
-                disabled: model.loginBusy,
+                disabled: anyBusy,
                 className: "lw-input",
                 ariaLabel: "Email address",
                 testId: "login-email-input",
@@ -1448,13 +1467,14 @@ const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
                 variant: "solid",
                 size: "lg",
                 block: true,
-                disabled: model.loginBusy,
+                disabled: anyBusy,
                 className: "lw-primary",
                 attrs: { "data-testid": "login-submit-email" },
                 onClick: BareMsg.LoginSubmittedEmail(),
-                children: model.loginBusy
-                  ? [LoadingIndicator(h, { size: 14 }), h.span("Sending code…")]
-                  : h.span("Continue")
+                children:
+                  pending === "email"
+                    ? [LoadingIndicator(h, { size: 14 }), h.span("Sending code…")]
+                    : h.span("Continue")
               })
             )
       )
@@ -1478,7 +1498,7 @@ export const BareApp = Html.component({
       loginEmail: "",
       loginSentEmail: "",
       loginCode: "",
-      loginBusy: false,
+      loginPendingAction: "none" as const,
       loginError: null,
       loginInfo: null,
       conversationId: "",
@@ -1506,13 +1526,13 @@ export const BareApp = Html.component({
       $.evolve({ loginCode: msg.value, loginError: null }),
 
     LoginSubmittedEmail: ($) => {
-      if ($.model.loginBusy) return $.model
+      if ($.model.loginPendingAction !== "none") return $.model
       const email = $.model.loginEmail.trim().toLowerCase()
       if (!isValidEmail(email)) {
         return $.evolve({ loginError: "Enter a valid email address.", loginInfo: null })
       }
       return $.evolve({
-        loginBusy: true,
+        loginPendingAction: "email" as const,
         loginSentEmail: email,
         loginError: null,
         loginInfo: null
@@ -1520,7 +1540,7 @@ export const BareApp = Html.component({
     },
 
     LoginClickedResend: ($) => {
-      if ($.model.loginBusy) return $.model
+      if ($.model.loginPendingAction !== "none") return $.model
       const email = ($.model.loginSentEmail || $.model.loginEmail).trim().toLowerCase()
       if (!isValidEmail(email)) {
         return $.evolve({
@@ -1530,7 +1550,7 @@ export const BareApp = Html.component({
         })
       }
       return $.evolve({
-        loginBusy: true,
+        loginPendingAction: "resend" as const,
         loginError: null,
         loginInfo: null
       }).run(StartBareMagicAuth.make({ email }))
@@ -1540,7 +1560,7 @@ export const BareApp = Html.component({
       if (result.ok) {
         queueMicrotask(() => focusLoginField("login-code-input"))
         return $.evolve({
-          loginBusy: false,
+          loginPendingAction: "none" as const,
           loginScreen: "code" as const,
           loginCode: "",
           loginError: null,
@@ -1548,14 +1568,14 @@ export const BareApp = Html.component({
         })
       }
       return $.evolve({
-        loginBusy: false,
+        loginPendingAction: "none" as const,
         loginError: result.message || "Could not send log-in code. Try again.",
         loginInfo: null
       })
     },
 
     LoginSubmittedCode: ($) => {
-      if ($.model.loginBusy) return $.model
+      if ($.model.loginPendingAction !== "none") return $.model
       const digits = $.model.loginCode.replace(/\D/g, "")
       if (digits.length < 4) {
         return $.evolve({
@@ -1565,13 +1585,14 @@ export const BareApp = Html.component({
       }
       const email = ($.model.loginSentEmail || $.model.loginEmail).trim().toLowerCase()
       return $.evolve({
-        loginBusy: true,
+        loginPendingAction: "verify" as const,
         loginError: null,
         loginInfo: null
       }).run(VerifyBareMagicAuth.make({ email, code: digits }))
     },
 
     LoginClickedChangeEmail: ($) => {
+      if ($.model.loginPendingAction !== "none") return $.model
       queueMicrotask(() => focusLoginField("login-email-input"))
       return $.evolve({
         loginScreen: "email" as const,
@@ -1582,10 +1603,11 @@ export const BareApp = Html.component({
     },
 
     LoginClickedOAuth: ($, { provider }) => {
-      if ($.model.loginBusy) return $.model
+      if ($.model.loginPendingAction !== "none") return $.model
       const emailHint = $.model.loginEmail.trim()
+      const pendingAction = provider === "AppleOAuth" ? ("apple" as const) : ("google" as const)
       return $.evolve({
-        loginBusy: true,
+        loginPendingAction: pendingAction,
         loginError: null,
         loginInfo: null
       }).run(
@@ -1609,7 +1631,7 @@ export const BareApp = Html.component({
           authAccountId: accountId,
           authEmail: result.email ?? $.model.authEmail,
           authLabel: result.label ?? $.model.authLabel,
-          loginBusy: false,
+          loginPendingAction: "none" as const,
           loginError: null,
           loginInfo: null,
           loginCode: "",
@@ -1618,10 +1640,14 @@ export const BareApp = Html.component({
         return shouldHydrate ? next.run(HydrateBareConvex.make({ accountId })) : next
       }
       if (result.cancelled === true) {
-        return $.evolve({ loginBusy: false, loginError: null, loginInfo: null })
+        return $.evolve({
+          loginPendingAction: "none" as const,
+          loginError: null,
+          loginInfo: null
+        })
       }
       return $.evolve({
-        loginBusy: false,
+        loginPendingAction: "none" as const,
         loginError: result.message || "Log-in did not finish. Try again.",
         loginInfo: null
       })

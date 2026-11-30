@@ -2,10 +2,12 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <math.h>
+#include <netinet/in.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -13,8 +15,8 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/types.h>
-#include <sys/un.h>
 #include <unistd.h>
 
 #include <gtk/gtk.h>
@@ -30,7 +32,6 @@
 #define OA_DEFAULT_API_ORIGIN "https://openagents.com"
 #define OA_DEFAULT_CONVEX_URL "https://convex.openagents.com"
 #define OA_WORKOS_ORIGIN "https://api.workos.com"
-#define OA_OAUTH_REDIRECT_URI "openagents://auth/callback"
 
 typedef struct {
   char origin[256];
@@ -71,13 +72,15 @@ typedef struct {
   char pending_magic_token[1024];
   char pending_magic_email[320];
 
-  // Active Linux OAuth PKCE callback listener (Unix domain socket + x-scheme-handler/openagents)
+  // Active Linux OAuth PKCE loopback HTTP listener (RFC 8252: 127.0.0.1:<ephemeral-port>)
   int oauth_sock_fd;
+  uint16_t oauth_port;
   guint oauth_watch_id;
-  char oauth_sock_path[256];
+  guint oauth_timeout_id;
+  char oauth_redirect_uri[384];
   char oauth_rpc_id[128];
   char oauth_verifier[128];
-  char oauth_state[128];
+  char oauth_state[160];
   char oauth_email_hint[320];
 
   // oa-worker child process (strictly spawned only when auth_verified == TRUE)
@@ -190,15 +193,6 @@ static char *desktop_state_file_path(void) {
 
 static char *desktop_auth_file_path(void) {
   return config_file_path("desktop-auth.json");
-}
-
-static void oauth_socket_path(char *out, size_t cap) {
-  const char *rt = g_getenv("XDG_RUNTIME_DIR");
-  if (rt && rt[0] != '\0') {
-    snprintf(out, cap, "%s/openagents-auth-callback.sock", rt);
-  } else {
-    snprintf(out, cap, "/tmp/openagents-auth-%u.sock", (unsigned)getuid());
-  }
 }
 
 static char *json_node_to_string(JsonNode *node) {
@@ -918,6 +912,7 @@ typedef struct {
   char pending[1024];
   char oauth_code[512];
   char oauth_verifier[128];
+  char oauth_redirect_uri[384];
   gboolean is_oauth_exchange;
   gboolean ok;
   BareAuthSession session;
@@ -960,7 +955,9 @@ static gpointer auth_complete_thread(gpointer data) {
     json_object_set_string_member(req_obj, "client", "app");
     json_object_set_string_member(req_obj, "code", job->oauth_code);
     json_object_set_string_member(req_obj, "code_verifier", job->oauth_verifier);
-    json_object_set_string_member(req_obj, "redirect_uri", OA_OAUTH_REDIRECT_URI);
+    if (job->oauth_redirect_uri[0] != '\0') {
+      json_object_set_string_member(req_obj, "redirect_uri", job->oauth_redirect_uri);
+    }
   } else {
     endpoint = "/api/auth/workos/magic/verify";
     json_object_set_string_member(req_obj, "email", job->email);
@@ -994,21 +991,64 @@ static gpointer auth_complete_thread(gpointer data) {
   return NULL;
 }
 
-// ---------------------------------------------------------------- Linux OAuth PKCE listener
+// ---------------------------------------------------------------- Linux OAuth PKCE loopback listener (RFC 8252)
 
 static void oauth_cleanup_listener(void) {
   if (g.oauth_watch_id) {
     g_source_remove(g.oauth_watch_id);
     g.oauth_watch_id = 0;
   }
+  if (g.oauth_timeout_id) {
+    g_source_remove(g.oauth_timeout_id);
+    g.oauth_timeout_id = 0;
+  }
   if (g.oauth_sock_fd >= 0) {
     close(g.oauth_sock_fd);
     g.oauth_sock_fd = -1;
   }
-  if (g.oauth_sock_path[0] != '\0') {
-    (void)unlink(g.oauth_sock_path);
-    g.oauth_sock_path[0] = '\0';
+  g.oauth_port = 0;
+}
+
+static gboolean on_oauth_timeout(gpointer unused) {
+  (void)unused;
+  g.oauth_timeout_id = 0;
+  char rpc_id[128];
+  snprintf(rpc_id, sizeof(rpc_id), "%s", g.oauth_rpc_id);
+  oauth_cleanup_listener();
+  g.oauth_rpc_id[0] = '\0';
+  g.oauth_verifier[0] = '\0';
+  g.oauth_state[0] = '\0';
+  g.oauth_redirect_uri[0] = '\0';
+  if (rpc_id[0] != '\0') {
+    JsonObject *ack = json_object_new();
+    json_object_set_boolean_member(ack, "ok", FALSE);
+    json_object_set_boolean_member(ack, "cancelled", TRUE);
+    push_rpc_reply_to_web(rpc_id, ack);
   }
+  return G_SOURCE_REMOVE;
+}
+
+static void write_http_response(int fd, const char *status, const char *content_type, const char *body) {
+  size_t blen = body ? strlen(body) : 0;
+  char *resp = g_strdup_printf(
+      "HTTP/1.1 %s\r\n"
+      "Content-Type: %s\r\n"
+      "Content-Length: %zu\r\n"
+      "Cache-Control: no-store\r\n"
+      "Connection: close\r\n"
+      "\r\n%s",
+      status,
+      content_type,
+      blen,
+      body ? body : "");
+  size_t total = strlen(resp);
+  size_t off = 0;
+  while (off < total) {
+    ssize_t w = write(fd, resp + off, total - off);
+    if (w <= 0) break;
+    off += (size_t)w;
+  }
+  g_free(resp);
 }
 
 static char *extract_query_param(const char *query, const char *name) {
@@ -1040,14 +1080,43 @@ static gboolean on_oauth_socket_ready(GIOChannel *ch, GIOCondition cond, gpointe
   int cfd = accept(g.oauth_sock_fd, NULL, NULL);
   if (cfd < 0) return G_SOURCE_CONTINUE;
 
-  char url_buf[4096];
-  ssize_t n = read(cfd, url_buf, sizeof(url_buf) - 1);
-  close(cfd);
-  if (n <= 0) return G_SOURCE_CONTINUE;
-  url_buf[n] = '\0';
-  g_strstrip(url_buf);
+  struct timeval tv;
+  tv.tv_sec = 2;
+  tv.tv_usec = 0;
+  (void)setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  (void)setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
-  const char *qmark = strchr(url_buf, '?');
+  char req_buf[8192];
+  ssize_t n = read(cfd, req_buf, sizeof(req_buf) - 1);
+  if (n <= 0) {
+    close(cfd);
+    return G_SOURCE_CONTINUE;
+  }
+  req_buf[n] = '\0';
+
+  // Parse HTTP request line: "GET /auth/callback?code=...&state=... HTTP/1.1"
+  char *line_end = strstr(req_buf, "\r\n");
+  if (!line_end) line_end = strchr(req_buf, '\n');
+  if (line_end) *line_end = '\0';
+
+  char *sp1 = strchr(req_buf, ' ');
+  char *sp2 = sp1 ? strchr(sp1 + 1, ' ') : NULL;
+  if (!sp1 || !sp2) {
+    write_http_response(cfd, "400 Bad Request", "text/plain; charset=utf-8", "Bad request");
+    close(cfd);
+    return G_SOURCE_CONTINUE;
+  }
+  *sp2 = '\0';
+  const char *target = sp1 + 1;
+
+  // Ignore unrelated browser probes (e.g. /favicon.ico) so they never abort the real OAuth callback.
+  if (!(strcmp(target, "/auth/callback") == 0 || g_str_has_prefix(target, "/auth/callback?"))) {
+    write_http_response(cfd, "404 Not Found", "text/plain; charset=utf-8", "Not found");
+    close(cfd);
+    return G_SOURCE_CONTINUE;
+  }
+
+  const char *qmark = strchr(target, '?');
   char *err_param = qmark ? extract_query_param(qmark + 1, "error") : NULL;
   char *err_desc = qmark ? extract_query_param(qmark + 1, "error_description") : NULL;
   char *got_state = qmark ? extract_query_param(qmark + 1, "state") : NULL;
@@ -1055,17 +1124,44 @@ static gboolean on_oauth_socket_ready(GIOChannel *ch, GIOCondition cond, gpointe
 
   char rpc_id[128];
   char verifier[128];
-  char expected_state[128];
+  char expected_state[160];
+  char redirect_uri[384];
   char hint[320];
   snprintf(rpc_id, sizeof(rpc_id), "%s", g.oauth_rpc_id);
   snprintf(verifier, sizeof(verifier), "%s", g.oauth_verifier);
   snprintf(expected_state, sizeof(expected_state), "%s", g.oauth_state);
+  snprintf(redirect_uri, sizeof(redirect_uri), "%s", g.oauth_redirect_uri);
   snprintf(hint, sizeof(hint), "%s", g.oauth_email_hint);
+
+  gboolean callback_valid =
+      (!err_param || err_param[0] == '\0') &&
+      got_state && constant_time_equal(got_state, expected_state) &&
+      code && code[0] != '\0';
+
+  const char *html_ok =
+      "<!doctype html><html><head><meta charset=\"utf-8\"><title>OpenAgents</title>"
+      "<style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;"
+      "background:#000;color:#ededed;font:14px/1.5 -apple-system,system-ui,sans-serif;text-align:center}"
+      ".sub{color:#818181;margin-top:6px;font-size:13px}</style></head>"
+      "<body><div><div>Signed in to OpenAgents</div>"
+      "<div class=\"sub\">You can close this tab and return to OpenAgents.</div></div>"
+      "<script>try{window.close();}catch(e){}</script></body></html>";
+  const char *html_err =
+      "<!doctype html><html><head><meta charset=\"utf-8\"><title>OpenAgents</title>"
+      "<style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;"
+      "background:#000;color:#ededed;font:14px/1.5 -apple-system,system-ui,sans-serif;text-align:center}"
+      ".sub{color:#818181;margin-top:6px;font-size:13px}</style></head>"
+      "<body><div><div>Sign-in did not complete</div>"
+      "<div class=\"sub\">You can close this tab and try again in OpenAgents.</div></div></body></html>";
+
+  write_http_response(cfd, "200 OK", "text/html; charset=utf-8", callback_valid ? html_ok : html_err);
+  close(cfd);
 
   oauth_cleanup_listener();
   g.oauth_rpc_id[0] = '\0';
   g.oauth_verifier[0] = '\0';
   g.oauth_state[0] = '\0';
+  g.oauth_redirect_uri[0] = '\0';
 
   if (err_param && err_param[0] != '\0') {
     JsonObject *ack = json_object_new();
@@ -1089,6 +1185,7 @@ static gboolean on_oauth_socket_ready(GIOChannel *ch, GIOCondition cond, gpointe
     snprintf(job->email, sizeof(job->email), "%s", hint);
     snprintf(job->oauth_code, sizeof(job->oauth_code), "%s", code);
     snprintf(job->oauth_verifier, sizeof(job->oauth_verifier), "%s", verifier);
+    snprintf(job->oauth_redirect_uri, sizeof(job->oauth_redirect_uri), "%s", redirect_uri);
     job->is_oauth_exchange = TRUE;
     g_thread_unref(g_thread_new("oa-oauth-exchange", auth_complete_thread, job));
   }
@@ -1132,7 +1229,7 @@ static gboolean on_oauth_config_done(gpointer data) {
   }
 
   char *verifier = base64url_encode(v_raw, sizeof(v_raw));
-  char *state = base64url_encode(s_raw, sizeof(s_raw));
+  char *nonce = base64url_encode(s_raw, sizeof(s_raw));
 
   GChecksum *sha = g_checksum_new(G_CHECKSUM_SHA256);
   g_checksum_update(sha, (const guchar *)verifier, (gssize)strlen(verifier));
@@ -1143,42 +1240,60 @@ static gboolean on_oauth_config_done(gpointer data) {
   char *challenge = base64url_encode(digest, dlen);
 
   oauth_cleanup_listener();
-  oauth_socket_path(g.oauth_sock_path, sizeof(g.oauth_sock_path));
-  (void)unlink(g.oauth_sock_path);
 
-  int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-  struct sockaddr_un addr;
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  int one = 1;
+  if (fd >= 0) {
+    (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+  }
+  struct sockaddr_in addr;
   memset(&addr, 0, sizeof(addr));
-  addr.sun_family = AF_UNIX;
-  g_strlcpy(addr.sun_path, g.oauth_sock_path, sizeof(addr.sun_path));
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = htons(0);
 
-  if (fd < 0 || bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(fd, 4) != 0) {
+  struct sockaddr_in bound;
+  socklen_t blen = sizeof(bound);
+  memset(&bound, 0, sizeof(bound));
+
+  if (fd < 0 ||
+      bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
+      listen(fd, 8) != 0 ||
+      getsockname(fd, (struct sockaddr *)&bound, &blen) != 0) {
     if (fd >= 0) close(fd);
     oauth_cleanup_listener();
     g_free(verifier);
-    g_free(state);
+    g_free(nonce);
     g_free(challenge);
     JsonObject *ack = json_object_new();
     json_object_set_boolean_member(ack, "ok", FALSE);
-    json_object_set_string_member(ack, "message", "Could not start local OAuth callback listener.");
+    json_object_set_string_member(ack, "message", "Could not start local OAuth callback server.");
     push_rpc_reply_to_web(job->rpc_id, ack);
     g_free(job);
     return G_SOURCE_REMOVE;
   }
-  (void)chmod(g.oauth_sock_path, 0600);
+
+  uint16_t port = ntohs(bound.sin_port);
+  char *state = g_strdup_printf("oa_loopback:%u:%s", (unsigned)port, nonce);
+  char *redirect_uri = g_strdup_printf("%s/api/auth/workos/callback", job->origin);
+
   g.oauth_sock_fd = fd;
+  g.oauth_port = port;
   snprintf(g.oauth_rpc_id, sizeof(g.oauth_rpc_id), "%s", job->rpc_id);
   snprintf(g.oauth_verifier, sizeof(g.oauth_verifier), "%s", verifier);
   snprintf(g.oauth_state, sizeof(g.oauth_state), "%s", state);
+  snprintf(g.oauth_redirect_uri, sizeof(g.oauth_redirect_uri), "%s", redirect_uri);
   snprintf(g.oauth_email_hint, sizeof(g.oauth_email_hint), "%s", job->email_hint);
 
   GIOChannel *ch = g_io_channel_unix_new(fd);
   g.oauth_watch_id = g_io_add_watch(ch, G_IO_IN, on_oauth_socket_ready, NULL);
   g_io_channel_unref(ch);
+  g.oauth_timeout_id = g_timeout_add_seconds(300, on_oauth_timeout, NULL);
 
-  char *esc_redir = g_uri_escape_string(OA_OAUTH_REDIRECT_URI, NULL, FALSE);
+  char *esc_redir = g_uri_escape_string(redirect_uri, NULL, FALSE);
   char *esc_cid = g_uri_escape_string(job->client_id, NULL, FALSE);
   char *esc_prov = g_uri_escape_string(job->provider, NULL, FALSE);
+  char *esc_state = g_uri_escape_string(state, NULL, FALSE);
   GString *url = g_string_new(OA_WORKOS_ORIGIN "/user_management/authorize");
   g_string_append_printf(
       url,
@@ -1186,7 +1301,7 @@ static gboolean on_oauth_config_done(gpointer data) {
       esc_cid,
       esc_redir,
       challenge,
-      state,
+      esc_state,
       esc_prov);
   if (job->email_hint[0] != '\0') {
     char *esc_hint = g_uri_escape_string(job->email_hint, NULL, FALSE);
@@ -1205,7 +1320,10 @@ static gboolean on_oauth_config_done(gpointer data) {
   g_free(esc_redir);
   g_free(esc_cid);
   g_free(esc_prov);
+  g_free(esc_state);
+  g_free(redirect_uri);
   g_free(verifier);
+  g_free(nonce);
   g_free(state);
   g_free(challenge);
   g_free(job);
@@ -2168,37 +2286,8 @@ static void on_activate(GtkApplication *app, gpointer unused) {
   }
 }
 
-static int forward_oauth_callback_if_present(int argc, char **argv) {
-  for (int i = 1; i < argc; i++) {
-    if (g_str_has_prefix(argv[i], "openagents://auth/callback")) {
-      char sock_path[256];
-      oauth_socket_path(sock_path, sizeof(sock_path));
-      int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-      if (fd >= 0) {
-        struct sockaddr_un addr;
-        memset(&addr, 0, sizeof(addr));
-        addr.sun_family = AF_UNIX;
-        g_strlcpy(addr.sun_path, sock_path, sizeof(addr.sun_path));
-        if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
-          size_t len = strlen(argv[i]);
-          ssize_t n1 = write(fd, argv[i], len);
-          ssize_t n2 = write(fd, "\n", 1);
-          (void)n1;
-          (void)n2;
-        }
-        close(fd);
-      }
-      return 1;
-    }
-  }
-  return 0;
-}
-
 int main(int argc, char **argv) {
   signal(SIGPIPE, SIG_IGN);
-  if (forward_oauth_callback_if_present(argc, argv)) {
-    return 0;
-  }
 
   memset(&g, 0, sizeof(g));
   g.stdin_fd = -1;
