@@ -269,6 +269,7 @@ Sensitive authentication endpoints enforce tighter per-client (and per-email) bu
 - \`POST /api/auth/workos/magic/verify\`: \`"auth-magic-verify";q=10;w=600\` per IP (plus durable per-email caps of 5 failed attempts / 600s and 15 failed attempts / 3600s persisted in Convex)
 - \`POST /api/auth/workos/magic/start\`: \`"auth-magic-start";q=5;w=600\` per IP (plus durable per-email cap of 5 requests / 600s persisted in Convex)
 - Other \`/api/auth/*\` token/OAuth endpoints: \`"auth";q=20;w=60\` per IP
+- Public NLWeb \`GET /ask\` & \`POST /ask\`: \`"public-ask";q=60;w=60\` per IP
 - General \`/api/*\` endpoints: \`"default";q=120;w=60\` per IP
 
 When a client exceeds its quota, the API returns HTTP \`429 Too Many Requests\` with a \`Retry-After\` header (in seconds) and an RFC 9457 \`application/problem+json\` body.
@@ -751,6 +752,19 @@ export const buildRobotsTxt = (origin: string): string => {
     `schemamap: ${o}/schemamap.xml`,
     ""
   ].join("\n")
+}
+
+export const buildSecurityTxt = (origin: string): string => {
+  const o = clean(origin)
+  return (
+    [
+      "Contact: mailto:security@openagents.com",
+      "Contact: https://github.com/OpenAgentsInc/openagents/security/advisories/new",
+      "Expires: 2027-12-01T00:00:00.000Z",
+      "Preferred-Languages: en",
+      `Canonical: ${o}/.well-known/security.txt`
+    ].join("\n") + "\n"
+  )
 }
 
 export const buildSitemapXml = (origin: string): string => {
@@ -1593,8 +1607,11 @@ export const buildOpenApiSpec = (origin: string) => {
     ],
     tags: [
       { name: "System", description: "Health and public service discovery." },
-      { name: "Auth", description: "Authenticated session and identity inspection." },
+      { name: "Auth", description: "Session inspection, token exchange, refresh, revocation, and logout." },
       { name: "Conversations", description: "Versioned (/api/v1/) conversations, turns, events, and SSE streams." },
+      { name: "Workspace", description: "Tenant-authorized workspace tree, file, and diff inspection." },
+      { name: "Usage", description: "Account usage summary and active USD credit status." },
+      { name: "Briefings", description: "Daily high-signal briefings and source subscriptions." },
       { name: "Projects", description: "Multi-repo Projects v2 workspaces, teams, and environments." },
       { name: "Desktop", description: "Connected personal workstation hosts and delegated execution." },
       { name: "Memory", description: "Verifiable hash-chained Memory Ledger facts." },
@@ -1606,11 +1623,20 @@ export const buildOpenApiSpec = (origin: string) => {
           operationId: "getControlPlaneHealth",
           tags: ["System"],
           summary: "Check control plane health",
-          description: "Returns live control plane liveness, storage mode, active session count, and backend status without authentication.",
+          description: "Returns live control plane liveness and health readiness flags without authentication.",
           security: [],
           responses: {
             "200": {
               description: "Control plane health payload",
+              headers: standardRateHeaders,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/HealthResponse" }
+                }
+              }
+            },
+            "503": {
+              description: "Control plane degraded or unavailable",
               headers: standardRateHeaders,
               content: {
                 "application/json": {
@@ -1627,8 +1653,8 @@ export const buildOpenApiSpec = (origin: string) => {
           operationId: "getCurrentAuthSession",
           tags: ["Auth"],
           summary: "Get current authenticated principal",
-          description: "Returns the authenticated account identity, sign-in state, GitHub connection state, and configured auth mode.",
-          security: [{ BearerAuth: [] }],
+          description: "Returns the authenticated account identity, sign-in state, admin flag, auth mode, WorkOS flag, GitHub connection state, and active USD credits summary.",
+          security: [{}, { BearerAuth: [] }],
           responses: {
             "200": {
               description: "Authentication session status",
@@ -1640,6 +1666,184 @@ export const buildOpenApiSpec = (origin: string) => {
               }
             },
             ...authErrors
+          }
+        }
+      },
+      "/api/auth/refresh": {
+        post: {
+          operationId: "refreshAuthSession",
+          tags: ["Auth"],
+          summary: "Rotate an access and refresh token pair",
+          description: "Validates a non-revoked refresh token (oa_rt_*) and issues a fresh access_token and refresh_token pair for the same session.",
+          security: [],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/RefreshTokenRequest" }
+              }
+            }
+          },
+          responses: {
+            "200": {
+              description: "Rotated access and refresh tokens",
+              headers: standardRateHeaders,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/TokenRefreshResponse" }
+                }
+              }
+            },
+            "400": problemResp("Missing or malformed refresh_token parameter"),
+            ...authErrors
+          }
+        }
+      },
+      "/api/auth/logout": {
+        post: {
+          operationId: "logoutBrowserSession",
+          tags: ["Auth"],
+          summary: "Log out browser cookie session",
+          description: "Revokes the active authenticated browser cookie session (oa_session) and emits an expired Set-Cookie header.",
+          security: [{}, { BearerAuth: [] }],
+          responses: {
+            "200": {
+              description: "Session cookie cleared",
+              headers: standardRateHeaders,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/OkResponse" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/auth/revoke": {
+        post: {
+          operationId: "revokeAuthToken",
+          tags: ["Auth"],
+          summary: "Revoke an access or refresh token (RFC 7009)",
+          description: "Revokes a presented native access token (oa_at_*), refresh token (oa_rt_*), or scoped MCP token (oa_mcp1.*) and its session family per RFC 7009.",
+          security: [],
+          requestBody: {
+            required: true,
+            content: {
+              "application/x-www-form-urlencoded": {
+                schema: { $ref: "#/components/schemas/RevokeTokenRequest" }
+              },
+              "application/json": {
+                schema: { $ref: "#/components/schemas/RevokeTokenRequest" }
+              }
+            }
+          },
+          responses: {
+            "200": {
+              description: "Token revoked (or unrecognized per RFC 7009 Section 2.2)",
+              headers: standardRateHeaders,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/OkResponse" }
+                }
+              }
+            },
+            "400": problemResp("Missing or empty token parameter"),
+            "429": authErrors["429"]
+          }
+        }
+      },
+      "/api/auth/workos/magic/start": {
+        post: {
+          operationId: "startWorkosMagicAuth",
+          tags: ["Auth"],
+          summary: "Start email 6-digit Magic Auth sign-in",
+          description: "Sends a 6-digit WorkOS Magic Auth verification code to the supplied email address subject to per-IP and durable per-email rate limits.",
+          security: [],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/MagicStartRequest" }
+              }
+            }
+          },
+          responses: {
+            "200": {
+              description: "Verification code dispatched",
+              headers: standardRateHeaders,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/MagicStartResponse" }
+                }
+              }
+            },
+            "400": problemResp("Invalid email address"),
+            "429": authErrors["429"],
+            "503": problemResp("WorkOS Magic Auth is not configured"),
+            "504": problemResp("WorkOS Magic Auth upstream timed out")
+          }
+        }
+      },
+      "/api/auth/workos/magic/verify": {
+        post: {
+          operationId: "verifyWorkosMagicAuth",
+          tags: ["Auth"],
+          summary: "Verify email 6-digit Magic Auth code",
+          description: "Verifies a 6-digit WorkOS Magic Auth code against durable per-email lockout limits and mints session cookie, access_token, and refresh_token credentials.",
+          security: [],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/MagicVerifyRequest" }
+              }
+            }
+          },
+          responses: {
+            "200": {
+              description: "Authenticated session and native token pair",
+              headers: standardRateHeaders,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/TokenExchangeResponse" }
+                }
+              }
+            },
+            "400": problemResp("Invalid code or email payload"),
+            "429": authErrors["429"],
+            "503": problemResp("WorkOS Magic Auth is not configured"),
+            "504": problemResp("WorkOS Magic Auth upstream timed out")
+          }
+        }
+      },
+      "/api/auth/workos/exchange": {
+        post: {
+          operationId: "exchangeWorkosCode",
+          tags: ["Auth"],
+          summary: "Exchange WorkOS authorization code for session tokens",
+          description: "Exchanges a first-party WorkOS authorization code (with optional PKCE code_verifier) for an oa_session cookie, access_token, and refresh_token pair.",
+          security: [],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/WorkOSExchangeRequest" }
+              }
+            }
+          },
+          responses: {
+            "200": {
+              description: "Issued access_token and refresh_token pair",
+              headers: standardRateHeaders,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/TokenExchangeResponse" }
+                }
+              }
+            },
+            "400": problemResp("Missing or invalid authorization code"),
+            "429": authErrors["429"],
+            "503": problemResp("WorkOS is not configured")
           }
         }
       },
@@ -1655,8 +1859,8 @@ export const buildOpenApiSpec = (origin: string) => {
               name: "limit",
               in: "query",
               required: false,
-              description: "Maximum number of conversations to return (1-200).",
-              schema: { type: "integer", minimum: 1, maximum: 200, default: 50 }
+              description: "Maximum number of conversations to return (1-500).",
+              schema: { type: "integer", minimum: 1, maximum: 500, default: 100 }
             },
             {
               name: "archived",
@@ -1699,16 +1903,157 @@ export const buildOpenApiSpec = (origin: string) => {
             }
           },
           responses: {
-            "200": {
+            "201": {
               description: "Created conversation",
               headers: standardRateHeaders,
               content: {
                 "application/json": {
-                  schema: { $ref: "#/components/schemas/ConversationSummary" }
+                  schema: { $ref: "#/components/schemas/ConversationDetailResponse" }
                 }
               }
             },
             "400": problemResp("Invalid conversation payload"),
+            ...authErrors
+          }
+        }
+      },
+      "/api/v1/usage/summary": {
+        get: {
+          operationId: "getUsageSummaryV1",
+          tags: ["Usage"],
+          summary: "Get account usage and USD credits summary",
+          description: "Returns daily/monthly token and USD spend metrics, active USD credit balance, nearest credit expiry, starter credit claim state, and active run count.",
+          security: [{ BearerAuth: [] }],
+          responses: {
+            "200": {
+              description: "Usage and USD credits summary",
+              headers: standardRateHeaders,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/UsageSummaryResponse" }
+                }
+              }
+            },
+            ...authErrors
+          }
+        }
+      },
+      "/api/credits/status": {
+        get: {
+          operationId: "getCreditsStatus",
+          tags: ["Usage"],
+          summary: "Get account USD credit balance and starter grant status",
+          description: "Returns the authenticated account's active expiring USD credit balance, starter grant claim status, and GitHub verification eligibility.",
+          security: [{ BearerAuth: [] }],
+          responses: {
+            "200": {
+              description: "Account USD credits status",
+              headers: standardRateHeaders,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/CreditsStatusResponse" }
+                }
+              }
+            },
+            ...authErrors
+          }
+        }
+      },
+      "/api/credits/claim": {
+        post: {
+          operationId: "claimStarterCredits",
+          tags: ["Usage"],
+          summary: "Claim verified GitHub starter USD credits",
+          description: "Claims the time-limited USD starter credit grant for an authenticated account with a verified eligible GitHub identity.",
+          security: [{ BearerAuth: [] }],
+          responses: {
+            "200": {
+              description: "Starter credits claimed",
+              headers: standardRateHeaders,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/CreditsClaimResponse" }
+                }
+              }
+            },
+            "400": problemResp("GitHub account required or profile unverified"),
+            "409": problemResp("Starter grant already claimed or cap reached"),
+            ...authErrors
+          }
+        }
+      },
+      "/api/workspace/tree": {
+        get: {
+          operationId: "getWorkspaceTree",
+          tags: ["Workspace"],
+          summary: "List authorized workspace directory entries",
+          description: "Lists directory entries inside a tenant-authorized cloud sandbox, connected desktop host, or local dev workspace for a conversation session.",
+          security: [{ BearerAuth: [] }],
+          parameters: [
+            {
+              name: "sessionId",
+              in: "query",
+              required: false,
+              description: "Conversation or session identifier selecting the workspace plane.",
+              schema: { type: "string" }
+            },
+            {
+              name: "path",
+              in: "query",
+              required: false,
+              description: "Workspace-relative directory path to list.",
+              schema: { type: "string", default: "" }
+            }
+          ],
+          responses: {
+            "200": {
+              description: "Workspace directory tree",
+              headers: standardRateHeaders,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/WorkspaceTreeResponse" }
+                }
+              }
+            },
+            "400": problemResp("Invalid sessionId or path"),
+            "503": problemResp("Workspace sandbox or desktop host unavailable"),
+            ...authErrors
+          }
+        }
+      },
+      "/api/briefings": {
+        get: {
+          operationId: "listBriefings",
+          tags: ["Briefings"],
+          summary: "List daily high-signal briefings",
+          description: "Returns ingested daily briefing items, subscribed sources, and muted topics for the authenticated account.",
+          security: [{ BearerAuth: [] }],
+          parameters: [
+            {
+              name: "status",
+              in: "query",
+              required: false,
+              description: "Optional briefing status filter (unread, read, saved, muted).",
+              schema: { type: "string", enum: ["unread", "read", "saved", "muted"] }
+            },
+            {
+              name: "limit",
+              in: "query",
+              required: false,
+              description: "Maximum number of briefing items to return.",
+              schema: { type: "integer", minimum: 1, maximum: 200 }
+            }
+          ],
+          responses: {
+            "200": {
+              description: "Briefings list and source metadata",
+              headers: standardRateHeaders,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/BriefingsListResponse" }
+                }
+              }
+            },
             ...authErrors
           }
         }
@@ -1975,6 +2320,45 @@ export const buildOpenApiSpec = (origin: string) => {
         }
       },
       "/ask": {
+        get: {
+          operationId: "askNlWebDocumentationGet",
+          tags: ["Discovery"],
+          summary: "Query OpenAgents documentation via GET (NLWeb v0.55)",
+          description: "Answers natural-language queries supplied via ?query= over OpenAgents documentation, pricing, APIs, and MCP surfaces in NLWeb v0.55 JSON or SSE format.",
+          security: [],
+          parameters: [
+            {
+              name: "query",
+              in: "query",
+              required: true,
+              description: "Natural-language question about OpenAgents.",
+              schema: { type: "string", minLength: 1 }
+            },
+            {
+              name: "streaming",
+              in: "query",
+              required: false,
+              description: "Stream response as text/event-stream when true.",
+              schema: { type: "boolean", default: false }
+            }
+          ],
+          responses: {
+            "200": {
+              description: "NLWeb v0.55 answer payload or SSE stream",
+              headers: standardRateHeaders,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/NlWebAskResponse" }
+                },
+                "text/event-stream": {
+                  schema: { type: "string" }
+                }
+              }
+            },
+            "400": problemResp("Missing query parameter"),
+            "429": authErrors["429"]
+          }
+        },
         post: {
           operationId: "askNlWebDocumentation",
           tags: ["Discovery"],
@@ -2002,7 +2386,8 @@ export const buildOpenApiSpec = (origin: string) => {
                 }
               }
             },
-            "400": problemResp("Missing query.text parameter")
+            "400": problemResp("Missing query.text parameter"),
+            "429": authErrors["429"]
           }
         }
       }
@@ -2083,48 +2468,338 @@ export const buildOpenApiSpec = (origin: string) => {
             documentation_url: { type: "string", format: "uri" }
           }
         },
-        HealthResponse: {
+        OkResponse: {
           type: "object",
           required: ["ok"],
           properties: {
+            ok: { type: "boolean" }
+          }
+        },
+        HealthResponse: {
+          type: "object",
+          required: ["ok", "controlPlaneOk"],
+          properties: {
             ok: { type: "boolean" },
-            controlPlaneOk: { type: "boolean" },
-            storageMode: { type: "string" },
-            backendMode: { type: "string" },
-            activeSessions: { type: "integer" }
+            controlPlaneOk: { type: "boolean" }
+          }
+        },
+        AuthPrincipal: {
+          type: "object",
+          required: ["accountId", "kind", "authMethod", "label"],
+          properties: {
+            accountId: { type: "string" },
+            kind: { type: "string", enum: ["person", "dev"] },
+            authMethod: { type: "string", enum: ["session_cookie", "bearer", "nip98", "dev_local"] },
+            label: { type: "string" },
+            sessionId: { type: "string" },
+            workosUserId: { type: "string" },
+            email: { type: "string" },
+            organizationId: { type: "string" },
+            npub: { type: "string" },
+            nostrPubkey: { type: "string" }
+          }
+        },
+        GitHubConnectionSummary: {
+          type: "object",
+          required: ["connected", "needsReauth", "scopes", "missingScopes", "login", "accountIdentifier"],
+          properties: {
+            connected: { type: "boolean" },
+            needsReauth: { type: "boolean" },
+            scopes: { type: "array", items: { type: "string" } },
+            missingScopes: { type: "array", items: { type: "string" } },
+            login: { type: ["string", "null"] },
+            accountIdentifier: { type: ["string", "null"] }
+          }
+        },
+        AuthMeCreditsSummary: {
+          type: "object",
+          required: [
+            "balanceUsdMicros",
+            "starterClaimed",
+            "starterClaimsUsed",
+            "starterClaimsCap",
+            "starterCapReached",
+            "nearestExpiryMs",
+            "claimRequired"
+          ],
+          properties: {
+            balanceUsdMicros: { type: "integer" },
+            starterClaimed: { type: "boolean" },
+            starterClaimsUsed: { type: "integer" },
+            starterClaimsCap: { type: "integer" },
+            starterCapReached: { type: "boolean" },
+            nearestExpiryMs: { type: ["integer", "null"] },
+            claimRequired: { type: "boolean" }
           }
         },
         AuthMeResponse: {
           type: "object",
-          required: ["authenticated"],
+          required: [
+            "authenticated",
+            "signedIn",
+            "isAdmin",
+            "mode",
+            "workosEnabled",
+            "principal",
+            "github",
+            "credits"
+          ],
           properties: {
             authenticated: { type: "boolean" },
             signedIn: { type: "boolean" },
-            authRequired: { type: "boolean" },
-            email: { type: ["string", "null"] },
-            label: { type: "string" }
+            isAdmin: { type: "boolean" },
+            mode: { type: "string", enum: ["dev", "required"] },
+            workosEnabled: { type: "boolean" },
+            principal: {
+              oneOf: [{ $ref: "#/components/schemas/AuthPrincipal" }, { type: "null" }]
+            },
+            github: { $ref: "#/components/schemas/GitHubConnectionSummary" },
+            credits: {
+              oneOf: [{ $ref: "#/components/schemas/AuthMeCreditsSummary" }, { type: "null" }]
+            }
+          }
+        },
+        RefreshTokenRequest: {
+          type: "object",
+          required: ["refresh_token"],
+          properties: {
+            refresh_token: { type: "string", minLength: 1 }
+          }
+        },
+        TokenRefreshResponse: {
+          type: "object",
+          required: ["ok", "account", "access_token", "refresh_token", "expires_in"],
+          properties: {
+            ok: { type: "boolean" },
+            account: { type: "string" },
+            access_token: { type: "string" },
+            refresh_token: { type: "string" },
+            expires_in: { type: "integer" }
+          }
+        },
+        RevokeTokenRequest: {
+          type: "object",
+          required: ["token"],
+          properties: {
+            token: { type: "string", minLength: 1 },
+            token_type_hint: { type: "string", enum: ["access_token", "refresh_token"] }
+          }
+        },
+        MagicStartRequest: {
+          type: "object",
+          required: ["email"],
+          properties: {
+            email: { type: "string", format: "email" },
+            client: { type: "string" }
+          }
+        },
+        MagicStartResponse: {
+          type: "object",
+          required: ["ok", "state", "expires_in", "tries"],
+          properties: {
+            ok: { type: "boolean" },
+            state: { type: "string" },
+            expires_in: { type: "integer" },
+            tries: { type: "integer" },
+            pending: { type: "string" }
+          }
+        },
+        MagicVerifyRequest: {
+          type: "object",
+          required: ["code"],
+          properties: {
+            email: { type: "string", format: "email" },
+            pending: { type: "string" },
+            code: { type: "string", minLength: 6, maxLength: 6 },
+            next: { type: "string" },
+            client: { type: "string" }
+          }
+        },
+        WorkOSExchangeRequest: {
+          type: "object",
+          required: ["code"],
+          properties: {
+            code: { type: "string", minLength: 1 },
+            code_verifier: { type: "string" },
+            redirect_uri: { type: "string", format: "uri" },
+            client: { type: "string" }
+          }
+        },
+        TokenExchangeResponse: {
+          type: "object",
+          required: ["ok", "account", "access_token", "refresh_token", "expires_in", "user"],
+          properties: {
+            ok: { type: "boolean" },
+            next: { type: "string" },
+            account: { type: "string" },
+            access_token: { type: "string" },
+            refresh_token: { type: "string" },
+            expires_in: { type: "integer" },
+            credits_claim_required: { type: "boolean" },
+            usd_credits_micros: { type: "integer" },
+            user: {
+              type: "object",
+              required: ["id", "email", "label"],
+              properties: {
+                id: { type: "string" },
+                email: { type: "string" },
+                label: { type: "string" }
+              }
+            }
           }
         },
         ConversationSummary: {
           type: "object",
-          required: ["id", "title"],
+          required: [
+            "id",
+            "account",
+            "revision",
+            "title",
+            "sourceDevice",
+            "workspace",
+            "pinned",
+            "archived",
+            "lastEventId",
+            "createdAtMs",
+            "updatedAtMs"
+          ],
           properties: {
             id: { type: "string" },
+            account: { type: "string" },
+            teamId: { type: "string" },
+            projectId: { type: "string" },
+            isShared: { type: "boolean" },
+            executionTarget: { type: "string", enum: ["cloud", "desktop"] },
+            desktopHostId: { type: "string" },
+            branchName: { type: "string" },
+            revision: { type: "integer" },
             title: { type: "string" },
-            model: { type: "string" },
+            sourceDevice: { type: "string" },
+            workspace: { type: "string" },
+            pinned: { type: "boolean" },
             archived: { type: "boolean" },
+            archivedAtMs: { type: "integer" },
+            settledAtMs: { type: "integer" },
+            snoozedUntilMs: { type: "integer" },
+            autoSettleOptOut: { type: "boolean" },
+            forkedFromConversationId: { type: "string" },
+            forkedAtTurnId: { type: "string" },
+            lastReadAtMs: { type: "integer" },
+            unread: { type: "boolean" },
+            parentSessionId: { type: "string" },
+            isSideChat: { type: "boolean" },
             lastEventId: { type: "integer" },
-            updatedAt: { type: "integer" }
+            activeTurnId: { type: "string" },
+            running: { type: "boolean" },
+            createdAtMs: { type: "integer" },
+            updatedAtMs: { type: "integer" }
           }
         },
         ConversationListResponse: {
           type: "object",
-          required: ["conversations"],
+          required: ["schema", "conversations"],
           properties: {
+            schema: { type: "string" },
             conversations: {
               type: "array",
               items: { $ref: "#/components/schemas/ConversationSummary" }
             }
+          }
+        },
+        ConversationDetailResponse: {
+          type: "object",
+          required: ["schema", "conversation"],
+          properties: {
+            schema: { type: "string" },
+            conversation: { $ref: "#/components/schemas/ConversationSummary" }
+          }
+        },
+        UsageSummaryResponse: {
+          type: "object",
+          required: [
+            "updatedAtMs",
+            "source",
+            "todayTokens",
+            "todayInputTokens",
+            "todayOutputTokens",
+            "todayCachedTokens",
+            "todayUsdMicros",
+            "monthUsdMicros",
+            "usdCreditsMicros",
+            "creditsExpiresAtMs",
+            "starterClaimed",
+            "starterCapReached",
+            "activeRuns",
+            "activeSessionContextPct",
+            "providers"
+          ],
+          properties: {
+            updatedAtMs: { type: "integer" },
+            source: { type: "string" },
+            todayTokens: { type: "integer" },
+            todayInputTokens: { type: "integer" },
+            todayOutputTokens: { type: "integer" },
+            todayCachedTokens: { type: "integer" },
+            todayUsdMicros: { type: "integer" },
+            monthUsdMicros: { type: "integer" },
+            usdCreditsMicros: { type: "integer" },
+            creditsExpiresAtMs: { type: ["integer", "null"] },
+            starterClaimed: { type: "boolean" },
+            starterCapReached: { type: "boolean" },
+            activeRuns: { type: "integer" },
+            activeSessionContextPct: { type: "number" },
+            providers: { type: "array", items: { type: "object" } }
+          }
+        },
+        CreditsStatusResponse: {
+          type: "object",
+          required: ["balanceUsdMicros", "starterClaimed", "starterCapReached"],
+          properties: {
+            balanceUsdMicros: { type: "integer" },
+            starterClaimed: { type: "boolean" },
+            starterClaimsUsed: { type: "integer" },
+            starterClaimsCap: { type: "integer" },
+            starterCapReached: { type: "boolean" },
+            nearestExpiryMs: { type: ["integer", "null"] }
+          }
+        },
+        CreditsClaimResponse: {
+          type: "object",
+          required: ["ok", "status"],
+          properties: {
+            ok: { type: "boolean" },
+            alreadyClaimedBySelf: { type: "boolean" },
+            status: { $ref: "#/components/schemas/CreditsStatusResponse" }
+          }
+        },
+        WorkspaceTreeResponse: {
+          type: "object",
+          required: ["entries"],
+          properties: {
+            root: { type: "string" },
+            path: { type: "string" },
+            entries: {
+              type: "array",
+              items: {
+                type: "object",
+                required: ["name", "path", "kind"],
+                properties: {
+                  name: { type: "string" },
+                  path: { type: "string" },
+                  kind: { type: "string", enum: ["file", "directory"] },
+                  size: { type: "integer" }
+                }
+              }
+            }
+          }
+        },
+        BriefingsListResponse: {
+          type: "object",
+          required: ["items"],
+          properties: {
+            items: { type: "array", items: { type: "object" } },
+            subscriptions: { type: "array", items: { type: "object" } },
+            mutedTopics: { type: "array", items: { type: "string" } }
           }
         },
         CreateConversationRequest: {

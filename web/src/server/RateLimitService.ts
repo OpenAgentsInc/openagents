@@ -42,6 +42,12 @@ export const DEFAULT_API_RATE_LIMIT_POLICY: RateLimitPolicy = {
   windowSeconds: 60
 }
 
+export const PUBLIC_ASK_RATE_LIMIT_POLICY: RateLimitPolicy = {
+  name: "public-ask",
+  limit: 60,
+  windowSeconds: 60
+}
+
 export const AUTH_API_RATE_LIMIT_POLICY: RateLimitPolicy = {
   name: "auth",
   limit: 20,
@@ -95,6 +101,9 @@ const STRICT_AUTH_PATHS: ReadonlySet<string> = new Set([
 export const resolveRateLimitPolicy = (method: string, pathname: string): RateLimitPolicy => {
   const upper = method.toUpperCase()
   const normalized = pathname.replace(/\/+$/, "") || "/"
+  if (normalized === "/ask") {
+    return PUBLIC_ASK_RATE_LIMIT_POLICY
+  }
   if (upper === "POST" && normalized === "/api/auth/workos/magic/verify") {
     return AUTH_MAGIC_VERIFY_RATE_LIMIT_POLICY
   }

@@ -36,6 +36,7 @@ import {
   buildPublicPageMarkdown,
   buildRobotsTxt,
   buildSchemaMapXml,
+  buildSecurityTxt,
   buildSitemapXml,
   PUBLIC_PAGES,
   searchNlWebAsk
@@ -290,9 +291,11 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
         }
 
         const isApiPath = url.pathname.startsWith("/api/")
+        const isAskPath = url.pathname === "/ask" || url.pathname === "/ask/"
+        const isRateLimitedPath = isApiPath || isAskPath
         const rateLimitEnabled = process.env["OA_DISABLE_RATE_LIMIT"] !== "1"
         let rateLimitDecision: RateLimitDecision | undefined
-        if (isApiPath && rateLimitEnabled && req.method.toUpperCase() !== "OPTIONS") {
+        if (isRateLimitedPath && rateLimitEnabled && req.method.toUpperCase() !== "OPTIONS") {
           const policy = resolveRateLimitPolicy(req.method, url.pathname)
           const clientKey = extractRateLimitClientKey(headers)
           rateLimitDecision = rateLimiter.consume(`${policy.name}:${clientKey}`, policy)
@@ -360,6 +363,10 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
           if (res.status === 401) {
             res = upgradeApiUnauthorizedToProblemDetails(res, origin, url.pathname)
           }
+          return attachApiHeaders(res, origin, url.pathname, rateLimitDecision)
+        }
+
+        if (isAskPath && req.method.toUpperCase() !== "OPTIONS") {
           return attachApiHeaders(res, origin, url.pathname, rateLimitDecision)
         }
 
@@ -439,8 +446,20 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
         })
       )
 
-    // 1. Crawl, Sitemap, SchemaMap, Feeds & llms.txt
+    // 1. Crawl, RFC 9116 security.txt, Sitemap, SchemaMap, Feeds & llms.txt
     yield* registerTextRoute("/robots.txt", "text/plain; charset=utf-8", buildRobotsTxt)
+    yield* registerTextRoute(
+      "/.well-known/security.txt",
+      "text/plain; charset=utf-8",
+      buildSecurityTxt,
+      (o) => ({ link: `<${o}/.well-known/security.txt>; rel="canonical"` })
+    )
+    yield* registerTextRoute(
+      "/security.txt",
+      "text/plain; charset=utf-8",
+      buildSecurityTxt,
+      (o) => ({ link: `<${o}/.well-known/security.txt>; rel="canonical"` })
+    )
     yield* registerTextRoute("/sitemap.xml", "application/xml; charset=utf-8", buildSitemapXml)
     yield* registerTextRoute("/schemamap.xml", "application/xml; charset=utf-8", buildSchemaMapXml)
     yield* registerTextRoute("/feeds/pages.jsonl", "application/x-ndjson; charset=utf-8", buildPagesFeedJsonl)

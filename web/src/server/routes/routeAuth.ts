@@ -492,6 +492,8 @@ export const API_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
  */
 export const AGENT_READY_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
   "GET /robots.txt": "public",
+  "GET /.well-known/security.txt": "public",
+  "GET /security.txt": "public",
   "GET /sitemap.xml": "public",
   "GET /schemamap.xml": "public",
   "GET /feeds/pages.jsonl": "public",

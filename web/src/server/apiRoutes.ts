@@ -545,10 +545,6 @@ const WorkOSExchangeRequest = Schema.Struct({
   client: Schema.optional(Schema.String)
 })
 
-const RefreshTokenRequest = Schema.Struct({
-  refresh_token: Schema.String
-})
-
 const SandboxEventsIngestRequest = Schema.Struct({
   accountId: Schema.String,
   conversation: Schema.String,
@@ -1989,17 +1985,63 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
         "/api/auth/refresh",
         (req) =>
           Effect.gen(function*() {
+            const origin = resolveRequestOrigin(req)
+            const invalidRefreshPayload = (detail: string) =>
+              problemDetailsResponse({
+                origin,
+                status: 400,
+                code: "invalid_request",
+                title: "Invalid request",
+                detail,
+                instance: `${origin}/api/auth/refresh`,
+                resolution:
+                  'Send Content-Type: application/json with {"refresh_token":"<token>"} obtained from sign-in or exchange.'
+              })
+
             if (auth.sessionSecret.length === 0) {
               return yield* jsonError(500, "OA_SESSION_SECRET is required.")
             }
-            const payload = yield* decodeJsonBody(RefreshTokenRequest, req)
-            const principal = verifyRefreshToken(payload.refresh_token, auth.sessionSecret)
+            const rawJson = yield* req.json.pipe(Effect.result)
+            if (
+              rawJson._tag === "Failure" ||
+              typeof rawJson.success !== "object" ||
+              rawJson.success === null ||
+              Array.isArray(rawJson.success)
+            ) {
+              return invalidRefreshPayload(
+                "Request body must be a valid JSON object containing a non-empty 'refresh_token' string."
+              )
+            }
+            const rec = rawJson.success as Record<string, unknown>
+            const rawRefreshToken = rec["refresh_token"]
+            if (typeof rawRefreshToken !== "string" || rawRefreshToken.trim().length === 0) {
+              return invalidRefreshPayload(
+                "Missing or invalid 'refresh_token' field in request body."
+              )
+            }
+            const principal = verifyRefreshToken(rawRefreshToken.trim(), auth.sessionSecret)
             if (!principal) {
-              return yield* jsonError(401, "Log in again.")
+              return problemDetailsResponse({
+                origin,
+                status: 401,
+                code: "invalid_token",
+                title: "Authentication required",
+                detail: "Refresh token is invalid or expired. Log in again.",
+                instance: `${origin}/api/auth/refresh`,
+                resolution: `Re-authenticate to obtain a fresh refresh token. See ${origin}/auth.md.`
+              })
             }
             const sid = resolvePrincipalSessionId(principal)
             if (syncTokens.isSessionRevoked(sid)) {
-              return yield* jsonError(401, "Log in again.")
+              return problemDetailsResponse({
+                origin,
+                status: 401,
+                code: "session_revoked",
+                title: "Authentication required",
+                detail: "Session has been revoked. Log in again.",
+                instance: `${origin}/api/auth/refresh`,
+                resolution: `Re-authenticate to obtain a new session. See ${origin}/auth.md.`
+              })
             }
             const principalData = {
               accountId: principal.accountId,
