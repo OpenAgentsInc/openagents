@@ -1,0 +1,153 @@
+// Amazon Ergo stage-scoped execution entry point for multi-process pipeline
+// parallelism (Milestone B, #14242). Combines stage-wire framing with Ergo
+// layer execution so psionic/platform/stage-host.c links a single Coax unit.
+#load "stage-wire.coax";
+#load "layer.coax";
+#authority;
+
+ER_SYNTH_HIDDEN :: 16;
+ER_SYNTH_Q_HEADS :: 4;
+ER_SYNTH_KV_HEADS :: 2;
+ER_SYNTH_HEAD_DIM :: 4;
+ER_SYNTH_INTER :: 16;
+ER_SYNTH_MAX_POS :: 64;
+
+#test "in-process 2-stage Ergo split matches unsplit 4-layer forward bit for bit" {
+    // 4-layer synthetic Ergo run across 3 token positions (pos 0, 1, 2).
+    // Compare unsplit [0..4) against stage 0 [0..2) -> wire -> stage 1 [2..4).
+    kv_dim:=ER_SYNTH_KV_HEADS*ER_SYNTH_HEAD_DIM;
+    stride:=ER_SYNTH_MAX_POS*kv_dim;
+
+    k_all:[4*ER_SYNTH_MAX_POS*8]f32;
+    v_all:[4*ER_SYNTH_MAX_POS*8]f32;
+    k_s0:[2*ER_SYNTH_MAX_POS*8]f32;
+    v_s0:[2*ER_SYNTH_MAX_POS*8]f32;
+    k_s1:[2*ER_SYNTH_MAX_POS*8]f32;
+    v_s1:[2*ER_SYNTH_MAX_POS*8]f32;
+
+    frame:[256]u8;
+    for pos:0..<3 {
+        x_unsplit:[ER_SYNTH_HIDDEN]f32;
+        x_split:[ER_SYNTH_HIDDEN]f32;
+        for i:0..<ER_SYNTH_HIDDEN {
+            val:=f32(pos+1)*0.25f32+f32(i)*0.1f32-0.5f32;
+            x_unsplit[i]=val;
+            x_split[i]=val;
+        }
+        #assert er_stage_run_synthetic(0,4,pos,x_unsplit[..],k_all[..],v_all[..]);
+        #assert er_stage_run_synthetic(0,2,pos,x_split[..],k_s0[..],v_s0[..]);
+
+        // Cross the stage boundary via the exact F32 wire codec.
+        hdr:=ErWireHeader.{
+            kind=ErWireKind.activation,dtype=ErWireDtype.f32,
+            request_id=1,seq_pos=pos,stage_from=0,stage_to=1,layer_next=2,
+            rows=1,width=ER_SYNTH_HIDDEN
+        };
+        n:=er_wire_encode_f32(hdr,x_split[..],frame[..]);
+        #assert n>0;
+        x_recv:[ER_SYNTH_HIDDEN]f32;
+        dec:=er_wire_decode_f32(frame[0..<n],x_recv[..]);
+        #assert er_stage_accept(dec,1,2,ER_SYNTH_HIDDEN)==ErWireStatus.ok;
+        #assert er_stage_run_synthetic(2,4,pos,x_recv[..],k_s1[..],v_s1[..]);
+
+        for i:0..<ER_SYNTH_HIDDEN {
+            #assert f32_bits(x_unsplit[i])==f32_bits(x_recv[i]);
+        }
+    }
+    #assert stride==512;
+}
+
+er_fill_bf16_det :: (buf:[]u8,seed:int) #effects(all) {
+    n:=buf.count/2;
+    for i:0..<n {
+        // Deterministic small BF16 values in {-0.25, -0.125, +0.125, +0.25}
+        k:=(seed*131+i*17)&3;
+        hi:u8=0x3e;
+        if k==0 {hi=0xbe;}
+        else if k==1 {hi=0x3e;}
+        else if k==2 {hi=0xbe;}
+        else {hi=0x3e;}
+        lo:u8=ifx (k&1)==0 then cast(u8)0x80 else cast(u8)0x00;
+        buf[2*i]=lo;
+        buf[2*i+1]=hi;
+    }
+}
+
+// Runs deterministic synthetic Ergo layers [layer_start, layer_end) at token
+// position `pos`. k_cache and v_cache hold only this stage's local layers:
+// shape [(layer_end - layer_start) * ER_SYNTH_MAX_POS * kv_dim].
+er_stage_run_synthetic :: (
+    layer_start:int,
+    layer_end:int,
+    pos:int,
+    x:[]f32,
+    k_cache:[]f32,
+    v_cache:[]f32
+) -> bool #export_c #effects(all) {
+    if layer_start<0 || layer_end<=layer_start || layer_end>ER_LAYERS {return false;}
+    if pos<0 || pos>=ER_SYNTH_MAX_POS || x.count<ER_SYNTH_HIDDEN {return false;}
+    span:=layer_end-layer_start;
+    kv_dim:=ER_SYNTH_KV_HEADS*ER_SYNTH_HEAD_DIM;
+    layer_kv:=ER_SYNTH_MAX_POS*kv_dim;
+    if k_cache.count<span*layer_kv || v_cache.count<span*layer_kv {return false;}
+
+    q_dim:=ER_SYNTH_Q_HEADS*ER_SYNTH_HEAD_DIM;
+    qkv_dim:=q_dim+2*kv_dim;
+
+    ones_h:[ER_SYNTH_HIDDEN]f32;
+    ones_d:[ER_SYNTH_HEAD_DIM]f32;
+    resid_w:[ER_SYNTH_HIDDEN]f32;
+    for i:0..<ER_SYNTH_HIDDEN {ones_h[i]=1.0f32;}
+    for i:0..<ER_SYNTH_HEAD_DIM {ones_d[i]=1.0f32;}
+
+    wqkv:[2*32*16]u8;   // qkv_dim=32, hidden=16
+    wo:[2*16*16]u8;
+    w_up:[2*16*16]u8;
+    w_down:[2*16*16]u8;
+
+    normed:[ER_SYNTH_HIDDEN]f32;
+    qkv:[32]f32;
+    attn_out:[ER_SYNTH_HIDDEN]f32;
+    proj_out:[ER_SYNTH_HIDDEN]f32;
+    post_normed:[ER_SYNTH_HIDDEN]f32;
+    ffn_mid:[ER_SYNTH_INTER]f32;
+    scores:[ER_SYNTH_MAX_POS]f64;
+
+    sc:=ErLayerScratch.{
+        normed=normed[..],qkv=qkv[..],attn_out=attn_out[..],
+        proj_out=proj_out[..],post_normed=post_normed[..],
+        ffn_mid=ffn_mid[..],scores=scores[..]
+    };
+
+    for l:layer_start..<layer_end {
+        local_idx:=l-layer_start;
+        er_fill_bf16_det(wqkv[..],l*7+1);
+        er_fill_bf16_det(wo[..],l*7+2);
+        er_fill_bf16_det(w_up[..],l*7+3);
+        er_fill_bf16_det(w_down[..],l*7+4);
+        for i:0..<ER_SYNTH_HIDDEN {
+            resid_w[i]=f32((l+i)%5-2)*0.25f32;
+        }
+        sw:=ifx er_attn_kind(l)==ErAttnKind.global then 0 else ER_LOCAL_WINDOW;
+        cfg:=ErAttnConfig.{
+            hidden=ER_SYNTH_HIDDEN,q_heads=ER_SYNTH_Q_HEADS,
+            kv_heads=ER_SYNTH_KV_HEADS,head_dim=ER_SYNTH_HEAD_DIM,
+            sliding_window=sw,rope_theta=ER_ROPE_THETA
+        };
+        aw:=ErAttnWeights.{
+            attn_norm=ones_h[..],wqkv=wqkv[..],q_norm=ones_d[..],k_norm=ones_d[..],
+            wo=wo[..],post_attn_norm=ones_h[..],post_attn_resid_scale=resid_w[..]
+        };
+        fw:=ErDenseFfnWeights.{
+            ffn_norm=ones_h[..],w_up=w_up[..],w_down=w_down[..],
+            post_ffn_norm=ones_h[..],post_ffn_resid_scale=resid_w[..]
+        };
+        kv_off:=local_idx*layer_kv;
+        kc:=k_cache[kv_off..<kv_off+layer_kv];
+        vc:=v_cache[kv_off..<kv_off+layer_kv];
+        if !er_layer_dense_step(cfg,ER_SYNTH_INTER,pos,x,aw,fw,kc,vc,sc) {
+            return false;
+        }
+    }
+    return true;
+}
