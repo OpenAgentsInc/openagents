@@ -3627,6 +3627,16 @@
         "debug",
         "release"
       ]
+    },
+    {
+      "source": "psionic/examples/olmicro-gradcheck.coax",
+      "chapter": "psionic/book/ch277-differentiate-gated-deltanet-and-nope-blocks.md",
+      "stdout": "psionic/fixtures/olmicro-gradcheck.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
     }
   ],
   "libraries": [

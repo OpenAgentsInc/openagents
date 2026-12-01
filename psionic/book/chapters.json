@@ -6509,8 +6509,8 @@
       "number": 277,
       "title": "Differentiate Gated DeltaNet and NoPE blocks",
       "file": "ch277-differentiate-gated-deltanet-and-nope-blocks.md",
-      "status": "design draft",
-      "profile": null,
+      "status": "partly implemented",
+      "profile": "olmicro-bwd-v1, #authority binary64 CPU reverse-mode GDN/NoPE/peri-norm/fused CE+z-loss & AC planner (GPU backward kernels remain)",
       "depends_on": [
         42,
         106,
@@ -6518,8 +6518,13 @@
         129,
         276
       ],
-      "source": [],
-      "qualified_targets": [],
+      "source": [
+        "psionic/examples/olmicro-gradcheck.coax",
+        "psionic/lib/olmicro-bwd.coax"
+      ],
+      "qualified_targets": [
+        "cpu"
+      ],
       "adopted_by": []
     },
     {

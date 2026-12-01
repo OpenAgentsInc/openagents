@@ -1,0 +1,6 @@
+worked 2-step scalar GDN: L=4.78125 d_beta1=1.125 d_v1=-1.125 d_beta0=6.375 d_v0=4.78125
+GDN allow_neg_eigval d_b[0] vs central FD: err<1e-6 (missing-2x ratio=2.0)
+fused CE + z-loss (1e-5): status=ok ce_loss>1.0 z_loss>0
+AC 2.7B@64K unchunked+mat: ac_budget (full_state=3145728 MiB, mat_logits=25088 MiB)
+AC 2.7B@64K chunk64+fused: ok (chunk_state=49152 MiB, fused_logits=25 MiB, peak=49177 MiB)
+refusals: nan_grad=non_finite bf16_state=narrow_ssm_state
