@@ -1,0 +1,390 @@
+// Chapter 282: Extend Olmicro beyond its baseline:
+// #authority depth-looped 5-layer hybrid super-blocks (per-pass state slot indexing
+// and bit-exact zero-init loop identity), Branch-Train-MiX top-k sparse MoE upcycling
+// (dense-clone init equivalence + >90% router collapse diagnostic), symmetric Q8_0
+// KV block quantization, and 256K-1M hybrid SWA/global NoPE residency planning.
+#load "olmicro-rlvr.coax";
+#authority;
+
+// book:begin types
+OlmicroExtendStatus :: enum u8 {
+    ok;
+    shape;
+    capacity;
+    loop_identity_failed;
+    moe_router_collapse;
+    budget_exceeded;
+}
+
+OlmicroLoopSlot :: struct {
+    status: OlmicroExtendStatus;
+    slot_index: int;
+    total_slots: int;
+}
+
+OlmicroLongCtxPlan :: struct {
+    status: OlmicroExtendStatus;
+    global_kv_bytes: int;
+    swa_kv_bytes: int;
+    gdn_state_bytes: int;
+    total_bytes: int;
+}
+// book:end types
+
+// book:begin looping
+// Per-(layer, loop_pass) state slot index across prelude -> L-looped core -> postlude
+// 5-layer hybrid super-blocks, preventing cross-pass GDN/KV cache aliasing.
+olmicro_loop_state_slot :: (
+    n_prelude_sb: int,
+    n_core_sb: int,
+    n_postlude_sb: int,
+    loops: int,
+    layer_in_core: int,
+    pass_idx: int
+) -> OlmicroLoopSlot #export_c #effects(all) {
+    if n_prelude_sb < 0 || n_core_sb < 1 || n_postlude_sb < 0 || loops < 1 {
+        return OlmicroLoopSlot.{status = OlmicroExtendStatus.shape};
+    }
+    core_layers := n_core_sb * 5;
+    if layer_in_core < 0 || layer_in_core >= core_layers || pass_idx < 0 || pass_idx >= loops {
+        return OlmicroLoopSlot.{status = OlmicroExtendStatus.shape};
+    }
+    return OlmicroLoopSlot.{
+        status = OlmicroExtendStatus.ok,
+        slot_index = n_prelude_sb * 5 + pass_idx * core_layers + layer_in_core,
+        total_slots = (n_prelude_sb + loops * n_core_sb + n_postlude_sb) * 5
+    };
+}
+
+// Execute base pass 0 + (loops - 1) gated recurrent passes; gate_scale = 0.0 or loops = 1
+// reproduces the unlooped base checkpoint bit-for-bit at initialization.
+olmicro_loop_residual_fwd :: (
+    d_model: int,
+    loops: int,
+    gate_scale: f64,
+    x_in: []f64,
+    w_block: []f64,
+    out: []f64
+) -> OlmicroExtendStatus #export_c #effects(all) {
+    if d_model < 1 || loops < 1 || !olmicro_f64_finite(gate_scale) {
+        return OlmicroExtendStatus.shape;
+    }
+    if x_in.count < d_model || w_block.count < d_model || out.count < d_model {
+        return OlmicroExtendStatus.capacity;
+    }
+    if !olmicro_f64_prefix_finite(x_in, d_model) || !olmicro_f64_prefix_finite(w_block, d_model) {
+        return OlmicroExtendStatus.shape;
+    }
+    for i: 0..<d_model { out[i] = x_in[i] + w_block[i] * x_in[i]; }
+    for p: 1..<loops {
+        for i: 0..<d_model { out[i] += gate_scale * (w_block[i] * out[i]); }
+    }
+    return OlmicroExtendStatus.ok;
+}
+
+// Strict zero-drift loop-1 identity verification gate before training a looped fork.
+olmicro_verify_loop_identity :: (d_model: int, base_out: []f64, loop_out: []f64) -> OlmicroExtendStatus #export_c #effects(all) {
+    if d_model < 1 { return OlmicroExtendStatus.shape; }
+    if base_out.count < d_model || loop_out.count < d_model { return OlmicroExtendStatus.capacity; }
+    for i: 0..<d_model {
+        if abs(base_out[i] - loop_out[i]) > 0.0 { return OlmicroExtendStatus.loop_identity_failed; }
+    }
+    return OlmicroExtendStatus.ok;
+}
+// book:end looping
+
+// book:begin moe_upcycle
+// Branch-Train-MiX top-k sparse MoE combine (lowest-index tie-break, selected-only softmax).
+// When all experts clone the dense FFN at init, selected weights sum to 1 -> exact dense parity.
+olmicro_moe_topk_upcycle_fwd :: (
+    n_experts: int,
+    top_k: int,
+    d_model: int,
+    router_logits: []f64,
+    expert_outs: []f64,
+    sel_idx: []int,
+    sel_w: []f64,
+    out: []f64
+) -> OlmicroExtendStatus #export_c #effects(all) {
+    if n_experts < 2 || top_k < 1 || top_k > n_experts || d_model < 1 {
+        return OlmicroExtendStatus.shape;
+    }
+    if router_logits.count < n_experts || expert_outs.count < n_experts * d_model ||
+       sel_idx.count < top_k || sel_w.count < top_k || out.count < d_model {
+        return OlmicroExtendStatus.capacity;
+    }
+    if !olmicro_f64_prefix_finite(router_logits, n_experts) ||
+       !olmicro_f64_prefix_finite(expert_outs, n_experts * d_model) {
+        return OlmicroExtendStatus.shape;
+    }
+    for s: 0..<top_k {
+        best_e := -1;
+        best_v: f64 = 0.0;
+        for e: 0..<n_experts {
+            used := false;
+            for p: 0..<s { if sel_idx[p] == e { used = true; } }
+            if !used && (best_e < 0 || router_logits[e] > best_v) {
+                best_e = e;
+                best_v = router_logits[e];
+            }
+        }
+        sel_idx[s] = best_e;
+        sel_w[s] = best_v;
+    }
+    max_l := sel_w[0]; // top-k selection places maximum logit at index 0
+    sum_w: f64 = 0.0;
+    for s: 0..<top_k {
+        sel_w[s] = exp(sel_w[s] - max_l);
+        sum_w += sel_w[s];
+    }
+    for s: 0..<top_k { sel_w[s] /= sum_w; }
+    for j: 0..<d_model {
+        acc: f64 = 0.0;
+        for s: 0..<top_k { acc += sel_w[s] * expert_outs[sel_idx[s] * d_model + j]; }
+        out[j] = acc;
+    }
+    return OlmicroExtendStatus.ok;
+}
+
+// Refuse MoE router collapse when any single expert absorbs > 90% of routed tokens.
+olmicro_check_moe_collapse :: (n_experts: int, token_counts: []int) -> OlmicroExtendStatus #export_c #effects(all) {
+    if n_experts < 2 { return OlmicroExtendStatus.shape; }
+    if token_counts.count < n_experts { return OlmicroExtendStatus.capacity; }
+    total := 0;
+    max_c := 0; // mutant: equivalent // total >= 1 integer counts guarantees max_c >= 1
+    for e: 0..<n_experts {
+        c := token_counts[e];
+        if c < 0 { return OlmicroExtendStatus.shape; }
+        total += c;
+        if c > max_c { max_c = c; } // mutant: equivalent // equal max count keeps identical max_c
+    }
+    if total < 1 { return OlmicroExtendStatus.shape; }
+    if max_c * 10 > total * 9 { return OlmicroExtendStatus.moe_router_collapse; }
+    return OlmicroExtendStatus.ok;
+}
+// book:end moe_upcycle
+
+// book:begin long_ctx
+// Symmetric Q8_0 block quantizer/dequantizer (max_abs / 127.0) with bounded <= 0.5*scale error.
+olmicro_q8_0_roundtrip :: (n: int, x_in: []f64, q_out: []int, x_dequant: []f64) -> f64 #export_c #effects(all) {
+    if n < 1 || x_in.count < n || q_out.count < n || x_dequant.count < n ||
+       !olmicro_f64_prefix_finite(x_in, n) {
+        return -1.0;
+    }
+    max_a: f64 = 0.0;
+    for i: 0..<n {
+        a := abs(x_in[i]);
+        if a > max_a { max_a = a; } // mutant: equivalent // equal abs keeps identical max_a
+    }
+    if max_a == 0.0 {
+        for i: 0..<n { q_out[i] = 0; x_dequant[i] = 0.0; }
+        return 0.0;
+    }
+    scale := max_a / 127.0;
+    for i: 0..<n {
+        scaled := x_in[i] / scale;
+        q := int(scaled + 0.5);
+        if scaled < 0.0 { q = int(scaled - 0.5); } // mutant: equivalent // int(+0.5) == int(-0.5) == 0 at scaled == 0.0
+        if q > 127 { q = 127; }   // mutant: equivalent // |x_in[i]| <= max_a implies |scaled| <= 127.0
+        if q < -127 { q = -127; } // mutant: equivalent // |x_in[i]| <= max_a implies |scaled| <= 127.0
+        q_out[i] = q;
+        x_dequant[i] = f64(q) * scale;
+    }
+    return scale;
+}
+
+// 256K-1M context residency planner: global NoPE + SWA-W NoPE KV (Q8_0 or BF16) + FP32 GDN state.
+olmicro_longctx_plan :: (
+    size: OlmicroSize,
+    seq_len: int,
+    global_attn_layers: int,
+    swa_window: int,
+    q8_kv: bool,
+    budget_bytes: int
+) -> OlmicroLongCtxPlan #export_c #effects(all) {
+    spec := olmicro_spec(size);
+    n_attn := spec.n_layers / 5;
+    n_gdn := spec.n_layers - n_attn;
+    if seq_len < 1 || global_attn_layers < 0 || global_attn_layers > n_attn ||
+       swa_window < 1 || budget_bytes < 1 {
+        return OlmicroLongCtxPlan.{status = OlmicroExtendStatus.shape};
+    }
+    swa_layers := n_attn - global_attn_layers;
+    swa_len := swa_window;
+    if seq_len < swa_window { swa_len = seq_len; } // mutant: equivalent // equal seq_len and swa_window give identical swa_len
+    kv_num := 2;
+    kv_den := 1;
+    if q8_kv {
+        kv_num = 17; // 32 int8 + 2B fp16 scale = 34 B / 32 = 17/16 = 1.0625 B/elem
+        kv_den = 16;
+    }
+    g_kv := (global_attn_layers * 2 * spec.n_kv_heads * spec.head_dim * seq_len * kv_num) / kv_den;
+    s_kv := (swa_layers * 2 * spec.n_kv_heads * spec.head_dim * swa_len * kv_num) / kv_den;
+    gdn_b := n_gdn * spec.gdn_v_heads * spec.gdn_k_dim * spec.gdn_v_dim * 4;
+    tot := g_kv + s_kv + gdn_b;
+    st := OlmicroExtendStatus.ok;
+    if tot > budget_bytes { st = OlmicroExtendStatus.budget_exceeded; }
+    return OlmicroLongCtxPlan.{
+        status = st,
+        global_kv_bytes = g_kv,
+        swa_kv_bytes = s_kv,
+        gdn_state_bytes = gdn_b,
+        total_bytes = tot
+    };
+}
+// book:end long_ctx
+
+#test "Looped 5-layer super-block state slots and zero-init loop identity" {
+    // Olmicro 810M (1 prelude, 1 core, 1 postlude), L=3 passes -> total_slots = (1 + 3 + 1)*5 = 25.
+    s0 := olmicro_loop_state_slot(1, 1, 1, 3, 2, 0);
+    s1 := olmicro_loop_state_slot(1, 1, 1, 3, 2, 1);
+    s2 := olmicro_loop_state_slot(1, 1, 1, 3, 2, 2);
+    #assert s0.status == OlmicroExtendStatus.ok && s0.slot_index == 7 && s0.total_slots == 25;
+    #assert s1.slot_index == 12 && s2.slot_index == 17;
+    // Boundary zero prelude/postlude, loops=1, layer=0, pass=0 + errors.
+    #assert olmicro_loop_state_slot(0, 1, 0, 1, 0, 0).status == OlmicroExtendStatus.ok;
+    #assert olmicro_loop_state_slot(-1, 1, 0, 1, 0, 0).status == OlmicroExtendStatus.shape;
+    #assert olmicro_loop_state_slot(0, 0, 0, 1, 0, 0).status == OlmicroExtendStatus.shape;
+    #assert olmicro_loop_state_slot(0, 1, -1, 1, 0, 0).status == OlmicroExtendStatus.shape;
+    #assert olmicro_loop_state_slot(0, 1, 0, 0, 0, 0).status == OlmicroExtendStatus.shape;
+    #assert olmicro_loop_state_slot(0, 1, 0, 1, -1, 0).status == OlmicroExtendStatus.shape;
+    #assert olmicro_loop_state_slot(0, 1, 0, 1, 5, 0).status == OlmicroExtendStatus.shape;
+    #assert olmicro_loop_state_slot(0, 1, 0, 2, 0, -1).status == OlmicroExtendStatus.shape;
+    #assert olmicro_loop_state_slot(0, 1, 0, 2, 0, 2).status == OlmicroExtendStatus.shape;
+
+    // Zero-init loop identity: loops=1 AND loops=3 with gate_scale=0.0 match base bit-for-bit;
+    // non-zero gate_scale=0.5 changes output cleanly across passes!
+    x := [3]f64.[1.0, -2.0, 0.5];
+    w := [3]f64.[0.2, 0.5, -0.4];
+    o_base: [3]f64; o_zero: [3]f64; o_act: [3]f64;
+    #assert olmicro_loop_residual_fwd(3, 1, 0.5, x[..], w[..], o_base[..]) == OlmicroExtendStatus.ok;
+    #assert olmicro_loop_residual_fwd(3, 3, 0.0, x[..], w[..], o_zero[..]) == OlmicroExtendStatus.ok;
+    #assert olmicro_loop_residual_fwd(3, 3, 0.5, x[..], w[..], o_act[..]) == OlmicroExtendStatus.ok;
+    #assert olmicro_verify_loop_identity(3, o_base[..], o_zero[..]) == OlmicroExtendStatus.ok;
+    #assert olmicro_verify_loop_identity(3, o_base[..], o_act[..]) == OlmicroExtendStatus.loop_identity_failed;
+    // Check exact values on o_base and o_act (kills arithmetic mutations!).
+    // o_base[0] = 1.0 + 0.2*1.0 = 1.2; after 2 extra passes with gate=0.5: 1.2 * 1.1 * 1.1 = 1.452!
+    #assert abs(o_base[0] - 1.2) < 0.000001 && abs(o_act[0] - 1.452) < 0.000001;
+    // Verify loop_identity catches diff at index 0 specifically.
+    o_d0 := o_base; o_d0[0] += 0.0001;
+    #assert olmicro_verify_loop_identity(3, o_base[..], o_d0[..]) == OlmicroExtendStatus.loop_identity_failed;
+    // Minimal d=1 and errors.
+    #assert olmicro_loop_residual_fwd(1, 1, 0.0, x[..], w[..], o_base[..]) == OlmicroExtendStatus.ok;
+    #assert olmicro_loop_residual_fwd(0, 1, 0.0, x[..], w[..], o_base[..]) == OlmicroExtendStatus.shape;
+    #assert olmicro_loop_residual_fwd(3, 0, 0.0, x[..], w[..], o_base[..]) == OlmicroExtendStatus.shape;
+    inf_v := 1e308; inf_v = inf_v * 10.0;
+    bad := [3]f64.[inf_v, 1.0, 1.0];
+    #assert olmicro_loop_residual_fwd(3, 1, inf_v, x[..], w[..], o_base[..]) == OlmicroExtendStatus.shape;
+    #assert olmicro_loop_residual_fwd(3, 1, 0.0, bad[..], w[..], o_base[..]) == OlmicroExtendStatus.shape;
+    #assert olmicro_loop_residual_fwd(3, 1, 0.0, x[..], bad[..], o_base[..]) == OlmicroExtendStatus.shape;
+    #assert olmicro_loop_residual_fwd(3, 1, 0.0, x[0..<2], w[..], o_base[..]) == OlmicroExtendStatus.capacity;
+    #assert olmicro_loop_residual_fwd(3, 1, 0.0, x[..], w[0..<2], o_base[..]) == OlmicroExtendStatus.capacity;
+    #assert olmicro_loop_residual_fwd(3, 1, 0.0, x[..], w[..], o_base[0..<2]) == OlmicroExtendStatus.capacity;
+    #assert olmicro_verify_loop_identity(1, o_base[..], o_base[..]) == OlmicroExtendStatus.ok;
+    #assert olmicro_verify_loop_identity(0, o_base[..], o_base[..]) == OlmicroExtendStatus.shape;
+    #assert olmicro_verify_loop_identity(3, o_base[0..<2], o_base[..]) == OlmicroExtendStatus.capacity;
+    #assert olmicro_verify_loop_identity(3, o_base[..], o_base[0..<2]) == OlmicroExtendStatus.capacity;
+}
+
+#test "Branch-Train-MiX MoE upcycling preserves dense output at init and detects >90% collapse" {
+    // 1. Dense-clone upcycling equivalence: 4 experts all outputting [1.5, -0.75], top_k=2, arbitrary logits.
+    rlog := [4]f64.[0.2, 1.8, 1.8, -0.5]; // tie between e=1 and e=2 tests lowest-index tie-break
+    e_clone := [8]f64.[1.5, -0.75,  1.5, -0.75,  1.5, -0.75,  1.5, -0.75];
+    sidx: [2]int; sw: [2]f64; out: [2]f64;
+    #assert olmicro_moe_topk_upcycle_fwd(4, 2, 2, rlog[..], e_clone[..], sidx[..], sw[..], out[..]) == OlmicroExtendStatus.ok;
+    #assert sidx[0] == 1 && sidx[1] == 2 && abs(sw[0] - 0.5) < 0.000001 && abs(sw[1] - 0.5) < 0.000001;
+    #assert abs(out[0] - 1.5) < 0.000000000001 && abs(out[1] + 0.75) < 0.000000000001;
+    // Distinct experts (3 experts, d=2 -> 3*2=6 vs 3+2=5) with large logits (kills max_l subtraction & * -> +).
+    rl3 := [3]f64.[1000.0, 1000.0, 999.0]; // tie e=0 vs e=1 -> e=0 first, e=1 second, both exp(0)=1 -> 0.5 each!
+    e3 := [6]f64.[2.0, -4.0,  6.0, 8.0,  100.0, 100.0];
+    #assert olmicro_moe_topk_upcycle_fwd(3, 2, 2, rl3[..], e3[..], sidx[..], sw[..], out[..]) == OlmicroExtendStatus.ok;
+    #assert sidx[0] == 0 && sidx[1] == 1 && abs(out[0] - 4.0) < 0.000001 && abs(out[1] - 2.0) < 0.000001;
+    // All-negative logits (kills best_e: -1 -> 0) and wide-gap logits [1000, 100, 50] (kills max_l: sel_w[0] -> sel_w[1]).
+    rl_neg := [3]f64.[-10.0, -5.0, -8.0];
+    #assert olmicro_moe_topk_upcycle_fwd(3, 2, 2, rl_neg[..], e3[..], sidx[..], sw[..], out[..]) == OlmicroExtendStatus.ok;
+    #assert sidx[0] == 1 && sidx[1] == 2;
+    rl_gap := [3]f64.[1000.0, 100.0, 50.0];
+    #assert olmicro_moe_topk_upcycle_fwd(3, 2, 2, rl_gap[..], e3[..], sidx[..], sw[..], out[..]) == OlmicroExtendStatus.ok;
+    #assert abs(out[0] - 2.0) < 0.000001 && abs(out[1] + 4.0) < 0.000001;
+    // Unequal logits: rl_u = [0.0, 1.0, 2.0], top_k=2 -> selects e=2 (w=e/(e+1)) and e=1 (w=1/(e+1)).
+    rlu := [3]f64.[0.0, 1.0, 2.0];
+    #assert olmicro_moe_topk_upcycle_fwd(3, 2, 2, rlu[..], e3[..], sidx[..], sw[..], out[..]) == OlmicroExtendStatus.ok;
+    #assert sidx[0] == 2 && sidx[1] == 1 && sw[0] > 0.73 && sw[0] < 0.74;
+    // Boundary n_experts=2, top_k=1, d=1 + top_k==n_experts + errors.
+    #assert olmicro_moe_topk_upcycle_fwd(2, 1, 1, rlu[..], e3[..], sidx[..], sw[..], out[..]) == OlmicroExtendStatus.ok;
+    #assert olmicro_moe_topk_upcycle_fwd(2, 2, 1, rlu[..], e3[..], sidx[..], sw[..], out[..]) == OlmicroExtendStatus.ok;
+    #assert olmicro_moe_topk_upcycle_fwd(1, 1, 1, rlu[..], e3[..], sidx[..], sw[..], out[..]) == OlmicroExtendStatus.shape;
+    #assert olmicro_moe_topk_upcycle_fwd(2, 0, 1, rlu[..], e3[..], sidx[..], sw[..], out[..]) == OlmicroExtendStatus.shape;
+    #assert olmicro_moe_topk_upcycle_fwd(2, 3, 1, rlu[..], e3[..], sidx[..], sw[..], out[..]) == OlmicroExtendStatus.shape;
+    #assert olmicro_moe_topk_upcycle_fwd(2, 1, 0, rlu[..], e3[..], sidx[..], sw[..], out[..]) == OlmicroExtendStatus.shape;
+    #assert olmicro_moe_topk_upcycle_fwd(3, 2, 2, rlu[0..<2], e3[..], sidx[..], sw[..], out[..]) == OlmicroExtendStatus.capacity;
+    #assert olmicro_moe_topk_upcycle_fwd(3, 2, 2, rlu[..], e3[0..<5], sidx[..], sw[..], out[..]) == OlmicroExtendStatus.capacity;
+    #assert olmicro_moe_topk_upcycle_fwd(3, 2, 2, rlu[..], e3[..], sidx[0..<1], sw[..], out[..]) == OlmicroExtendStatus.capacity;
+    #assert olmicro_moe_topk_upcycle_fwd(3, 2, 2, rlu[..], e3[..], sidx[..], sw[0..<1], out[..]) == OlmicroExtendStatus.capacity;
+    #assert olmicro_moe_topk_upcycle_fwd(3, 2, 2, rlu[..], e3[..], sidx[..], sw[..], out[0..<1]) == OlmicroExtendStatus.capacity;
+    inf_v := 1e308; inf_v = inf_v * 10.0;
+    bad_r := [3]f64.[0.0, 1.0, inf_v];
+    bad_e := [6]f64.[1.0, 1.0, 1.0, 1.0, 1.0, inf_v];
+    #assert olmicro_moe_topk_upcycle_fwd(3, 2, 2, bad_r[..], e3[..], sidx[..], sw[..], out[..]) == OlmicroExtendStatus.shape;
+    #assert olmicro_moe_topk_upcycle_fwd(3, 2, 2, rlu[..], bad_e[..], sidx[..], sw[..], out[..]) == OlmicroExtendStatus.shape;
+
+    // 2. Router collapse diagnostic: 90/100 ok, 91/100 refused!
+    c_ok := [4]int.[90, 5, 3, 2];
+    c_bad := [4]int.[91, 4, 3, 2];
+    c_min := [2]int.[0, 1]; // total=1, max=1 -> 10 > 9 collapse; [1, 1] ok!
+    c_bal := [2]int.[1, 1];
+    c_zero := [2]int.[0, 0];
+    c_neg := [2]int.[-1, 5];
+    #assert olmicro_check_moe_collapse(4, c_ok[..]) == OlmicroExtendStatus.ok;
+    #assert olmicro_check_moe_collapse(4, c_bad[..]) == OlmicroExtendStatus.moe_router_collapse;
+    #assert olmicro_check_moe_collapse(2, c_bal[..]) == OlmicroExtendStatus.ok;
+    #assert olmicro_check_moe_collapse(2, c_min[..]) == OlmicroExtendStatus.moe_router_collapse;
+    #assert olmicro_check_moe_collapse(1, c_bal[..]) == OlmicroExtendStatus.shape;
+    #assert olmicro_check_moe_collapse(2, c_bal[0..<1]) == OlmicroExtendStatus.capacity;
+    #assert olmicro_check_moe_collapse(2, c_zero[..]) == OlmicroExtendStatus.shape;
+    #assert olmicro_check_moe_collapse(2, c_neg[..]) == OlmicroExtendStatus.shape;
+}
+
+#test "Q8_0 KV roundtrip error bound and 2.7B 1M hybrid SWA/global residency plan" {
+    // 1. Symmetric Q8_0 roundtrip: max_abs = 1.27 -> scale = 0.01 -> exact ints + round-half check!
+    x := [4]f64.[1.27, -0.634, 0.006, -1.27];
+    qo: [4]int; xd: [4]f64;
+    sc := olmicro_q8_0_roundtrip(4, x[..], qo[..], xd[..]);
+    #assert abs(sc - 0.01) < 0.0000001 && qo[0] == 127 && qo[1] == -63 && qo[2] == 1 && qo[3] == -127;
+    for i: 0..<4 { #assert abs(x[i] - xd[i]) <= 0.5 * sc + 0.0000001; }
+    // Zero vector returns 0.0 and zeroes outputs; minimal n=1 + errors.
+    xz := [2]f64.[0.0, 0.0]; qo2 := [2]int.[9, 9]; xd2 := [2]f64.[9.0, 9.0];
+    #assert olmicro_q8_0_roundtrip(2, xz[..], qo2[..], xd2[..]) == 0.0;
+    #assert qo2[0] == 0 && qo2[1] == 0 && xd2[0] == 0.0 && xd2[1] == 0.0;
+    #assert olmicro_q8_0_roundtrip(1, x[..], qo[..], xd[..]) > 0.0;
+    #assert olmicro_q8_0_roundtrip(0, x[..], qo[..], xd[..]) < 0.0;
+    #assert olmicro_q8_0_roundtrip(4, x[0..<3], qo[..], xd[..]) < 0.0;
+    #assert olmicro_q8_0_roundtrip(4, x[..], qo[0..<3], xd[..]) < 0.0;
+    #assert olmicro_q8_0_roundtrip(4, x[..], qo[..], xd[0..<3]) < 0.0;
+    inf_v := 1e308; inf_v = inf_v * 10.0;
+    xb := [2]f64.[1.0, inf_v];
+    #assert olmicro_q8_0_roundtrip(2, xb[..], qo2[..], xd2[..]) < 0.0;
+
+    // 2. Exact Ch 282 1M-token residency calculation for Olmicro 2.7B:
+    // 2 global NoPE + 4 SWA-32K Q8_0 layers + 24 FP32 GDN layers = 4,898,947,072 B (~4.56 GiB).
+    p1m := olmicro_longctx_plan(OlmicroSize.b2_7, 1048576, 2, 32768, true, 6442450944); // 6 GiB cap
+    #assert p1m.status == OlmicroExtendStatus.ok;
+    #assert p1m.global_kv_bytes == 4563402752 && p1m.swa_kv_bytes == 285212672 && p1m.gdn_state_bytes == 50331648;
+    #assert p1m.total_bytes == 4898947072;
+    // Exact boundary budget == total_bytes passes; total_bytes - 1 refuses budget_exceeded!
+    #assert olmicro_longctx_plan(OlmicroSize.b2_7, 1048576, 2, 32768, true, 4898947072).status == OlmicroExtendStatus.ok;
+    #assert olmicro_longctx_plan(OlmicroSize.b2_7, 1048576, 2, 32768, true, 4898947071).status == OlmicroExtendStatus.budget_exceeded;
+    // BF16 all-global 1M on 2.7B needs 25.82 GiB -> refused under 16 GiB cap; short seq < swa_window uses seq_len!
+    p_bf16 := olmicro_longctx_plan(OlmicroSize.b2_7, 1048576, 6, 32768, false, 17179869184);
+    #assert p_bf16.status == OlmicroExtendStatus.budget_exceeded && p_bf16.swa_kv_bytes == 0;
+    p_short := olmicro_longctx_plan(OlmicroSize.b2_7, 1024, 0, 32768, false, 1073741824);
+    #assert p_short.status == OlmicroExtendStatus.ok && p_short.global_kv_bytes == 0 && p_short.swa_kv_bytes == 6 * 2 * 8 * 128 * 1024 * 2;
+    // Minimal boundaries & errors.
+    #assert olmicro_longctx_plan(OlmicroSize.m275, 1, 0, 1, false, 100000000).status == OlmicroExtendStatus.ok;
+    #assert olmicro_longctx_plan(OlmicroSize.m275, 1, 2, 1, false, 1).status == OlmicroExtendStatus.budget_exceeded;
+    #assert olmicro_longctx_plan(OlmicroSize.b2_7, 0, 2, 32768, true, 1000000).status == OlmicroExtendStatus.shape;
+    #assert olmicro_longctx_plan(OlmicroSize.b2_7, 1024, -1, 32768, true, 1000000).status == OlmicroExtendStatus.shape;
+    #assert olmicro_longctx_plan(OlmicroSize.b2_7, 1024, 7, 32768, true, 1000000).status == OlmicroExtendStatus.shape;
+    #assert olmicro_longctx_plan(OlmicroSize.b2_7, 1024, 2, 0, true, 1000000).status == OlmicroExtendStatus.shape;
+    #assert olmicro_longctx_plan(OlmicroSize.b2_7, 1024, 2, 32768, true, 0).status == OlmicroExtendStatus.shape;
+}

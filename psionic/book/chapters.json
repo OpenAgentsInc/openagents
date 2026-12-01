@@ -6619,8 +6619,8 @@
       "number": 282,
       "title": "Extend Olmicro: depth looping, MoE upcycling and ultra-long context",
       "file": "ch282-extend-olmicro-beyond-its-baseline.md",
-      "status": "design draft",
-      "profile": null,
+      "status": "partly implemented",
+      "profile": "olmicro-extend-v1, #authority binary64 CPU looped super-block slot/identity, Branch-Train-MiX top-k MoE upcycling & collapse gate, Q8_0 KV & 1M residency planner (live trained extensions remain)",
       "depends_on": [
         50,
         61,
@@ -6628,8 +6628,13 @@
         279,
         280
       ],
-      "source": [],
-      "qualified_targets": [],
+      "source": [
+        "psionic/examples/olmicro-extend.coax",
+        "psionic/lib/olmicro-extend.coax"
+      ],
+      "qualified_targets": [
+        "cpu"
+      ],
       "adopted_by": []
     },
     {

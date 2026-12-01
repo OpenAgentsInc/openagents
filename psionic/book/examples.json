@@ -3677,6 +3677,16 @@
         "debug",
         "release"
       ]
+    },
+    {
+      "source": "psionic/examples/olmicro-extend.coax",
+      "chapter": "psionic/book/ch282-extend-olmicro-beyond-its-baseline.md",
+      "stdout": "psionic/fixtures/olmicro-extend.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
     }
   ],
   "libraries": [
