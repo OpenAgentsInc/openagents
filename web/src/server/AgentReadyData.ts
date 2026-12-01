@@ -1982,6 +1982,41 @@ export const buildOpenApiSpec = (origin: string) => {
           }
         }
       },
+      "/api/v1/credits/ledger": {
+        get: {
+          operationId: "listCreditsLedger",
+          tags: ["Usage"],
+          summary: "List append-only account USD credit ledger entries",
+          description: "Returns paginated credit grants and turn debits recorded atomically alongside account balance updates.",
+          security: [{ BearerAuth: [] }],
+          parameters: [
+            {
+              name: "limit",
+              in: "query",
+              required: false,
+              schema: { type: "integer", minimum: 1, maximum: 200 }
+            },
+            {
+              name: "beforeMs",
+              in: "query",
+              required: false,
+              schema: { type: "integer" }
+            }
+          ],
+          responses: {
+            "200": {
+              description: "Paginated USD credit ledger entries",
+              headers: standardRateHeaders,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/CreditsLedgerResponse" }
+                }
+              }
+            },
+            ...authErrors
+          }
+        }
+      },
       "/api/workspace/tree": {
         get: {
           operationId: "getWorkspaceTree",
@@ -2770,6 +2805,24 @@ export const buildOpenApiSpec = (origin: string) => {
             ok: { type: "boolean" },
             alreadyClaimedBySelf: { type: "boolean" },
             status: { $ref: "#/components/schemas/CreditsStatusResponse" }
+          }
+        },
+        CreditsLedgerResponse: {
+          type: "object",
+          required: ["accountId", "balanceUsdMicros", "entries", "hasMore"],
+          properties: {
+            accountId: { type: "string" },
+            balanceUsdMicros: { type: "integer" },
+            nearestExpiryMs: { type: ["integer", "null"] },
+            entries: {
+              type: "array",
+              items: {
+                type: "object",
+                additionalProperties: true
+              }
+            },
+            hasMore: { type: "boolean" },
+            nextBeforeMs: { type: ["integer", "null"] }
           }
         },
         WorkspaceTreeResponse: {
