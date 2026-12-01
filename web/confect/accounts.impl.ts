@@ -669,6 +669,121 @@ const bumpStarterCreditsTo100Internal = FunctionImpl.make(
     }),
 );
 
+const grantCreditsInternal = FunctionImpl.make(
+  schema,
+  accountsSpec,
+  "grantCreditsInternal",
+  ({ accountId, amountMicros, expiresAtMs, grantId, grantType, nowMs, reason }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const writer = yield* DatabaseWriter;
+      const now = nowMs ?? Date.now();
+      const cleanAccount = accountId.trim();
+      const cleanGrantId = grantId.trim();
+      const micros = Number.isFinite(amountMicros) ? Math.trunc(amountMicros) : 0;
+      const expiry = Number.isFinite(expiresAtMs) ? Math.trunc(expiresAtMs) : 0;
+      const cleanGrantType = (grantType ?? "").trim() || "manual_grant";
+      const cleanReason = (reason ?? "").trim() || cleanGrantType;
+
+      if (!cleanAccount || !cleanGrantId || micros <= 0 || expiry <= now) {
+        const status = yield* readAccountCreditStatus(cleanAccount, now);
+        return {
+          ok: false,
+          alreadyGranted: false,
+          grantId: cleanGrantId,
+          amountMicros: Math.max(0, micros),
+          expiresAtMs: Math.max(0, expiry),
+          code: "invalid_grant",
+          message:
+            "accountId, grantId, positive amountMicros, and future expiresAtMs are required.",
+          status,
+        };
+      }
+
+      if (isStarterGrantType(cleanGrantType)) {
+        const status = yield* readAccountCreditStatus(cleanAccount, now);
+        return {
+          ok: false,
+          alreadyGranted: false,
+          grantId: cleanGrantId,
+          amountMicros: micros,
+          expiresAtMs: expiry,
+          code: "reserved_grant_type",
+          message: "Use claimGitHubStarterCreditsInternal for starter credit grants.",
+          status,
+        };
+      }
+
+      const existing = yield* reader
+        .table("creditGrants")
+        .index("by_grantId", (q) => q.eq("grantId", cleanGrantId))
+        .first()
+        .pipe(Effect.orDie);
+
+      if (Option.isSome(existing)) {
+        const status = yield* readAccountCreditStatus(cleanAccount, now);
+        if (existing.value.accountId !== cleanAccount) {
+          return {
+            ok: false,
+            alreadyGranted: false,
+            grantId: cleanGrantId,
+            amountMicros: existing.value.initialMicros,
+            expiresAtMs: existing.value.expiresAtMs,
+            code: "grant_id_conflict",
+            message: `grantId ${cleanGrantId} is already assigned to another account.`,
+            status,
+          };
+        }
+        return {
+          ok: true,
+          alreadyGranted: true,
+          grantId: existing.value.grantId,
+          amountMicros: existing.value.initialMicros,
+          expiresAtMs: existing.value.expiresAtMs,
+          status,
+        };
+      }
+
+      yield* writer
+        .table("creditGrants")
+        .insert({
+          grantId: cleanGrantId,
+          grantType: cleanGrantType,
+          accountId: cleanAccount,
+          githubUserId: "",
+          githubLogin: "",
+          initialMicros: micros,
+          remainingMicros: micros,
+          grantedAtMs: now,
+          expiresAtMs: expiry,
+          updatedMs: now,
+        })
+        .pipe(Effect.orDie);
+
+      const synced = yield* syncAccountBalanceFromGrants(cleanAccount, now);
+      yield* recordCreditLedgerEntryInTx({
+        entryId: `grant:${cleanGrantId}`,
+        accountId: cleanAccount,
+        kind: "grant",
+        amountMicros: micros,
+        balanceAfterMicros: synced.activePromo,
+        reason: cleanReason,
+        grantId: cleanGrantId,
+        createdAtMs: now,
+      });
+
+      const status = yield* readAccountCreditStatus(cleanAccount, now);
+      return {
+        ok: true,
+        alreadyGranted: false,
+        grantId: cleanGrantId,
+        amountMicros: micros,
+        expiresAtMs: expiry,
+        status,
+      };
+    }),
+);
+
 const deductCreditsInternal = FunctionImpl.make(
   schema,
   accountsSpec,
@@ -1094,6 +1209,7 @@ export default GroupImpl.make(schema, accountsSpec)
   .pipe(
     Layer.provide(claimGitHubStarterCreditsInternal),
     Layer.provide(bumpStarterCreditsTo100Internal),
+    Layer.provide(grantCreditsInternal),
     Layer.provide(deductCreditsInternal),
     Layer.provide(listCreditLedgerInternal),
     Layer.provide(getUsageSummaryInternal),

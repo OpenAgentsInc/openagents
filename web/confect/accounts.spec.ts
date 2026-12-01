@@ -86,6 +86,17 @@ export const ClaimGitHubStarterResult = Schema.Struct({
   status: AccountCreditStatusResult,
 });
 
+export const GrantCreditsResult = Schema.Struct({
+  ok: Schema.Boolean,
+  alreadyGranted: Schema.Boolean,
+  grantId: Schema.String,
+  amountMicros: Schema.Number,
+  expiresAtMs: Schema.Number,
+  code: Schema.optional(Schema.String),
+  message: Schema.optional(Schema.String),
+  status: AccountCreditStatusResult,
+});
+
 export const DeductCreditsResult = Schema.Struct({
   ok: Schema.Boolean,
   deductedMicros: Schema.Number,
@@ -238,6 +249,21 @@ export default GroupSpec.make()
         nowMs: Schema.optional(Schema.Number),
       }),
       returns: () => BumpStarterCreditsResult,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalMutation({
+      name: "grantCreditsInternal",
+      args: () => ({
+        accountId: Schema.String,
+        grantId: Schema.String,
+        amountMicros: Schema.Number,
+        expiresAtMs: Schema.Number,
+        grantType: Schema.optional(Schema.String),
+        reason: Schema.optional(Schema.String),
+        nowMs: Schema.optional(Schema.Number),
+      }),
+      returns: () => GrantCreditsResult,
     }),
   )
   .addFunction(

@@ -1163,6 +1163,158 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
       }).pipe(Effect.provide(makeConfectTestLayer()))
   )
 
+  it.effect(
+    "grants custom expiring credits idempotently via grantCreditsInternal without consuming starter cap",
+    () =>
+      Effect.gen(function*() {
+        const testConfect = yield* TestConfect
+        const now = 1_800_000_000_000
+        const thirtyDaysMs = 30 * 86_400_000
+        const expiresAtMs = now + thirtyDaysMs
+        const accountId = "npub_a7b8d9fcd5d2173a"
+
+        // Seed an expired legacy signup_trial_2 grant on the account (mirrors production state).
+        yield* testConfect.run(
+          Effect.gen(function*() {
+            const writer = yield* DatabaseWriter
+            yield* writer
+              .table("creditGrants")
+              .insert({
+                grantId: `signup_trial_2:${accountId}`,
+                grantType: "signup_trial_2",
+                accountId,
+                githubUserId: "",
+                githubLogin: "",
+                initialMicros: 2_000_000,
+                remainingMicros: 1_755_789,
+                grantedAtMs: now - 3_600_000,
+                expiresAtMs: 0,
+                updatedMs: now - 1_800_000
+              })
+              .pipe(Effect.orDie)
+          })
+        )
+
+        const before = yield* testConfect.query(
+          refs.internal.accounts.getCreditStatusInternal,
+          { accountId, nowMs: now }
+        )
+        expect(before.balanceUsdMicros).toBe(0)
+
+        // Reject invalid/non-expiring and reserved starter grantType.
+        const badExpiry = yield* testConfect.mutation(
+          refs.internal.accounts.grantCreditsInternal,
+          {
+            accountId,
+            grantId: "manual_grant:bad_expiry",
+            amountMicros: 150_000_000,
+            expiresAtMs: now,
+            nowMs: now
+          }
+        )
+        expect(badExpiry.ok).toBe(false)
+        expect(badExpiry.code).toBe("invalid_grant")
+
+        const badType = yield* testConfect.mutation(
+          refs.internal.accounts.grantCreditsInternal,
+          {
+            accountId,
+            grantId: "manual_grant:bad_type",
+            grantType: "github_starter_100",
+            amountMicros: 150_000_000,
+            expiresAtMs,
+            nowMs: now
+          }
+        )
+        expect(badType.ok).toBe(false)
+        expect(badType.code).toBe("reserved_grant_type")
+
+        // Grant $150 expiring in 30 days.
+        const granted = yield* testConfect.mutation(
+          refs.internal.accounts.grantCreditsInternal,
+          {
+            accountId,
+            grantId: "manual_grant:offgrid:150usd",
+            amountMicros: 150_000_000,
+            expiresAtMs,
+            reason: "manual_grant_sn_offgrid",
+            nowMs: now
+          }
+        )
+        expect(granted.ok).toBe(true)
+        expect(granted.alreadyGranted).toBe(false)
+        expect(granted.amountMicros).toBe(150_000_000)
+        expect(granted.expiresAtMs).toBe(expiresAtMs)
+        expect(granted.status.balanceUsdMicros).toBe(150_000_000)
+        expect(granted.status.nearestExpiryMs).toBe(expiresAtMs)
+        expect(granted.status.starterClaimed).toBe(false)
+        expect(granted.status.starterClaimsUsed).toBe(0)
+
+        // Idempotent retry does not double-grant.
+        const retry = yield* testConfect.mutation(
+          refs.internal.accounts.grantCreditsInternal,
+          {
+            accountId,
+            grantId: "manual_grant:offgrid:150usd",
+            amountMicros: 150_000_000,
+            expiresAtMs,
+            nowMs: now + 100
+          }
+        )
+        expect(retry.ok).toBe(true)
+        expect(retry.alreadyGranted).toBe(true)
+        expect(retry.status.balanceUsdMicros).toBe(150_000_000)
+
+        // Conflicting account for same grantId is rejected.
+        const conflict = yield* testConfect.mutation(
+          refs.internal.accounts.grantCreditsInternal,
+          {
+            accountId: "acct_other",
+            grantId: "manual_grant:offgrid:150usd",
+            amountMicros: 150_000_000,
+            expiresAtMs,
+            nowMs: now + 200
+          }
+        )
+        expect(conflict.ok).toBe(false)
+        expect(conflict.code).toBe("grant_id_conflict")
+
+        // Ledger entry recorded and deduction works cleanly.
+        const deduct = yield* testConfect.mutation(
+          refs.internal.accounts.deductCreditsInternal,
+          {
+            accountId,
+            amountMicros: 1_250_000,
+            reason: "sandbox_turn:test",
+            nowMs: now + 500
+          }
+        )
+        expect(deduct.ok).toBe(true)
+        expect(deduct.deductedMicros).toBe(1_250_000)
+        expect(deduct.balanceUsdMicros).toBe(148_750_000)
+        expect(deduct.nearestExpiryMs).toBe(expiresAtMs)
+
+        const ledger = yield* testConfect.query(
+          refs.internal.accounts.listCreditLedgerInternal,
+          { accountId, limit: 10 }
+        )
+        const grantEntry = ledger.entries.find(
+          (e) => e.entryId === "grant:manual_grant:offgrid:150usd"
+        )
+        expect(grantEntry?.kind).toBe("grant")
+        expect(grantEntry?.amountMicros).toBe(150_000_000)
+        expect(grantEntry?.balanceAfterMicros).toBe(150_000_000)
+        expect(grantEntry?.reason).toBe("manual_grant_sn_offgrid")
+
+        // Expires cleanly at 30 days.
+        const afterExpiry = yield* testConfect.query(
+          refs.internal.accounts.getCreditStatusInternal,
+          { accountId, nowMs: expiresAtMs }
+        )
+        expect(afterExpiry.balanceUsdMicros).toBe(0)
+      }).pipe(Effect.provide(makeConfectTestLayer()))
+  )
+
   it("routes native POST /api/auth/github/connect through WorkOS Pipes PKCE when WorkOS is enabled (never direct github.com csrf_check_failed)", async () => {
     const now = Date.now()
     let pipesConnected = false

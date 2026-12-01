@@ -19,6 +19,7 @@ export default {
 ["checkGitHubClaimedInternal"]: RegisteredConvexFunction.register({ ...definitions["checkGitHubClaimedInternal"], handler: forward(definitions["checkGitHubClaimedInternal"].handler) }),
 ["claimGitHubStarterCreditsInternal"]: RegisteredConvexFunction.register({ ...definitions["claimGitHubStarterCreditsInternal"], handler: forward(definitions["claimGitHubStarterCreditsInternal"].handler) }),
 ["bumpStarterCreditsTo100Internal"]: RegisteredConvexFunction.register({ ...definitions["bumpStarterCreditsTo100Internal"], handler: forward(definitions["bumpStarterCreditsTo100Internal"].handler) }),
+["grantCreditsInternal"]: RegisteredConvexFunction.register({ ...definitions["grantCreditsInternal"], handler: forward(definitions["grantCreditsInternal"].handler) }),
 ["deductCreditsInternal"]: RegisteredConvexFunction.register({ ...definitions["deductCreditsInternal"], handler: forward(definitions["deductCreditsInternal"].handler) }),
 ["listCreditLedgerInternal"]: RegisteredConvexFunction.register({ ...definitions["listCreditLedgerInternal"], handler: forward(definitions["listCreditLedgerInternal"].handler) }),
 ["getUsageSummaryInternal"]: RegisteredConvexFunction.register({ ...definitions["getUsageSummaryInternal"], handler: forward(definitions["getUsageSummaryInternal"].handler) }),
