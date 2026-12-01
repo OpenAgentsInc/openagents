@@ -542,14 +542,16 @@ export const workerEventToCloudEventInput = (
       return {
         kind: "usage",
         usage: {
-          input: 0,
+          input: ev.inputTokens ?? 0,
           output: ev.outputTokens,
-          cacheRead: 0,
-          cacheWrite: 0,
-          reasoning: 0,
+          cacheRead: ev.cacheReadTokens ?? 0,
+          cacheWrite: ev.cacheWriteTokens ?? 0,
+          reasoning: ev.reasoningTokens ?? 0,
           ttftMs: ev.ttftMs,
-          decodeMs: ev.decodeMs
+          decodeMs: ev.decodeMs,
+          ...(ev.costUsdMicros !== undefined ? { costUsdMicros: ev.costUsdMicros } : {})
         },
+        ...(ev.costUsdMicros !== undefined ? { costMsat: Math.max(0, Math.trunc(ev.costUsdMicros)) } : {}),
         createdAtMs: nowMs
       }
     case "ended": {

@@ -238,11 +238,52 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                     let changed = false
                     if (isDirectVertexInferenceUrl(targetUrl)) {
                       applyVertexThinkingConfig(bodyObj, bodyObj)
+                      if (bodyObj["stream"] === true) {
+                        const existingOpts =
+                          typeof bodyObj["stream_options"] === "object" &&
+                          bodyObj["stream_options"] !== null &&
+                          !Array.isArray(bodyObj["stream_options"])
+                            ? (bodyObj["stream_options"] as Record<string, unknown>)
+                            : {}
+                        if (existingOpts["include_usage"] !== true) {
+                          bodyObj["stream_options"] = {
+                            ...existingOpts,
+                            include_usage: true
+                          }
+                        }
+                      }
                       changed = true
                     } else if (Array.isArray(bodyObj["messages"])) {
                       const sanitized = sanitizeMultimodalMessages(bodyObj["messages"])
                       if (sanitized.mutated) {
                         bodyObj["messages"] = sanitized.messages
+                        changed = true
+                      }
+                    }
+                    if (Array.isArray(bodyObj["tools"]) && bodyObj["tools"].length > 1) {
+                      const rawTools = bodyObj["tools"] as ReadonlyArray<unknown>
+                      const toolNameOf = (item: unknown): string => {
+                        if (typeof item !== "object" || item === null || Array.isArray(item)) return ""
+                        const rec = item as Record<string, unknown>
+                        const fn = rec["function"]
+                        if (typeof fn === "object" && fn !== null && !Array.isArray(fn)) {
+                          const fnName = (fn as Record<string, unknown>)["name"]
+                          if (typeof fnName === "string") return fnName
+                        }
+                        return typeof rec["name"] === "string" ? rec["name"] : ""
+                      }
+                      const sortedTools = [...rawTools].sort((a, b) =>
+                        toolNameOf(a).localeCompare(toolNameOf(b))
+                      )
+                      let orderChanged = false
+                      for (let i = 0; i < rawTools.length; i += 1) {
+                        if (rawTools[i] !== sortedTools[i]) {
+                          orderChanged = true
+                          break
+                        }
+                      }
+                      if (orderChanged) {
+                        bodyObj["tools"] = sortedTools
                         changed = true
                       }
                     }

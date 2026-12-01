@@ -190,6 +190,22 @@ export const normalizeInferenceRequestBody = (
   }
   upstreamBody["model"] = upstreamModel
   upstreamBody["max_tokens"] = maxTokens
+  if (Array.isArray(upstreamBody["tools"]) && upstreamBody["tools"].length > 1) {
+    const rawTools = upstreamBody["tools"] as ReadonlyArray<unknown>
+    const toolNameOf = (item: unknown): string => {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) return ""
+      const rec = item as Record<string, unknown>
+      const fn = rec["function"]
+      if (typeof fn === "object" && fn !== null && !Array.isArray(fn)) {
+        const fnName = (fn as Record<string, unknown>)["name"]
+        if (typeof fnName === "string") return fnName
+      }
+      return typeof rec["name"] === "string" ? rec["name"] : ""
+    }
+    upstreamBody["tools"] = [...rawTools].sort((a, b) =>
+      toolNameOf(a).localeCompare(toolNameOf(b))
+    )
+  }
   applyVertexThinkingConfig(upstreamBody, rec)
   if (stream) {
     const existingOpts =

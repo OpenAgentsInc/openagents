@@ -2761,27 +2761,38 @@ export class OpenAgentsEngine {
         const cacheWrite = num(cache?.["write"])
         const cost = num(data["cost"])
         const usageModel = (sessionID ? this.sessionModel.get(sessionID) : undefined) ?? this.selectedModel
+        const nextSessionId = sessionID || (this.activeSessionId ?? "")
+        const sameSession =
+          this.usage.sessionId === "" ||
+          nextSessionId === "" ||
+          this.usage.sessionId === nextSessionId
+        const baseInput = sameSession ? this.usage.inputTokens : 0
+        const baseOutput = sameSession ? this.usage.outputTokens : 0
+        const baseReasoning = sameSession ? this.usage.reasoningTokens : 0
+        const baseCacheRead = sameSession ? this.usage.cacheReadTokens : 0
+        const baseCacheWrite = sameSession ? this.usage.cacheWriteTokens : 0
+        const baseCost = sameSession ? this.usage.costUsd : 0
         if (event.type === "session.usage.recorded") {
           this.usage = {
-            sessionId: sessionID || (this.activeSessionId ?? ""),
+            sessionId: nextSessionId,
             model: usageModel,
-            inputTokens: this.usage.inputTokens + input,
-            outputTokens: this.usage.outputTokens + output,
-            reasoningTokens: this.usage.reasoningTokens + reasoning,
-            cacheReadTokens: this.usage.cacheReadTokens + cacheRead,
-            cacheWriteTokens: this.usage.cacheWriteTokens + cacheWrite,
-            costUsd: this.usage.costUsd + cost
+            inputTokens: baseInput + input,
+            outputTokens: baseOutput + output,
+            reasoningTokens: baseReasoning + reasoning,
+            cacheReadTokens: baseCacheRead + cacheRead,
+            cacheWriteTokens: baseCacheWrite + cacheWrite,
+            costUsd: baseCost + cost
           }
         } else {
           this.usage = {
-            sessionId: sessionID || (this.activeSessionId ?? ""),
+            sessionId: nextSessionId,
             model: usageModel,
-            inputTokens: Math.max(this.usage.inputTokens, input),
-            outputTokens: Math.max(this.usage.outputTokens, output),
-            reasoningTokens: Math.max(this.usage.reasoningTokens, reasoning),
-            cacheReadTokens: Math.max(this.usage.cacheReadTokens, cacheRead),
-            cacheWriteTokens: Math.max(this.usage.cacheWriteTokens, cacheWrite),
-            costUsd: Math.max(this.usage.costUsd, cost)
+            inputTokens: Math.max(baseInput, input),
+            outputTokens: Math.max(baseOutput, output),
+            reasoningTokens: Math.max(baseReasoning, reasoning),
+            cacheReadTokens: Math.max(baseCacheRead, cacheRead),
+            cacheWriteTokens: Math.max(baseCacheWrite, cacheWrite),
+            costUsd: Math.max(baseCost, cost)
           }
         }
         this.emit({ kind: "usage", ...this.usage, ...convField })

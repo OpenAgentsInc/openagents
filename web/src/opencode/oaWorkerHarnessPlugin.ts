@@ -1373,16 +1373,19 @@ export const createOaWorkerHarnessPlugin = (
 
               const modelIdentity = resolveHarnessModelIdentity(active.providerID)
 
+              // Freeze OpenCode's `Today's date:` system line once per session across ALL
+              // providers (local Psionic AND cloud Vertex/Anthropic/OpenAI) so midnight
+              // date rollovers never bust token-0 prefix caches (#14224, #14230).
+              if (!st.frozenSessionDate) {
+                const sysTexts = event.system.map((p) => (typeof p.text === "string" ? p.text : ""))
+                st.frozenSessionDate = extractSessionDateFromTexts(sysTexts) ?? new Date().toDateString()
+              }
+              stabilizePsionicSessionDate(event.system, event.messages, st.frozenSessionDate)
+
               if (isPsionic) {
                 const reasoningRepeated = detectConsecutiveReasoningRepeat(event.messages)
                 const shouldBump = st.samplingRepeatBump || reasoningRepeated
                 options.onSamplingRepeatBumpChange?.(event.sessionID, shouldBump)
-
-                if (!st.frozenSessionDate) {
-                  const sysTexts = event.system.map((p) => (typeof p.text === "string" ? p.text : ""))
-                  st.frozenSessionDate = extractSessionDateFromTexts(sysTexts) ?? new Date().toDateString()
-                }
-                stabilizePsionicSessionDate(event.system, event.messages, st.frozenSessionDate)
 
                 const localSysPrompt = buildCompactLocalCodingSystemPrompt({
                   cwd: st.cwd,
@@ -1397,9 +1400,9 @@ export const createOaWorkerHarnessPlugin = (
                 // with the compact < 2.2 KB local prompt for SWA recency & KV prefix cache stability.
                 event.system.splice(0, event.system.length, { type: "text", text: localSysPrompt })
                 // Prune Code Mode / subagent / skill schemas that rely on omitted default docs or
-                // concurrent GPU sessions, keeping all direct coding tools intact.
+                // concurrent GPU sessions, keeping all direct coding tools intact in sorted order.
                 const filteredTools: typeof event.tools = {}
-                for (const [name, spec] of Object.entries(event.tools)) {
+                for (const name of Object.keys(event.tools).sort()) {
                   if (name === "execute" || name === "subagent" || name === "skill") continue
                   if (
                     active.contextTokens <= 8_192 &&
@@ -1407,7 +1410,7 @@ export const createOaWorkerHarnessPlugin = (
                   ) {
                     continue
                   }
-                  filteredTools[name] = spec
+                  filteredTools[name] = event.tools[name]!
                 }
                 event.tools = filteredTools
               } else {
@@ -1422,6 +1425,13 @@ export const createOaWorkerHarnessPlugin = (
                   activeMemorySection
                 })
                 event.system.push({ type: "text", text: sysPrompt })
+                // Canonicalize tool declaration ordering across steps/turns so cloud prefix caches
+                // (Vertex AI implicit caching, Anthropic prompt cache, OpenAI prefix cache) hit.
+                const sortedTools: typeof event.tools = {}
+                for (const name of Object.keys(event.tools).sort()) {
+                  sortedTools[name] = event.tools[name]!
+                }
+                event.tools = sortedTools
               }
 
               let maskedCount = 0

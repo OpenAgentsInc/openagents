@@ -1056,7 +1056,7 @@ const applySyncInternal = FunctionImpl.make(
 
       const items: Array<{
         readonly kind: typeof turnEventsTable.Fields.Type.kind;
-        readonly text: string;
+        text: string;
         readonly toolId: string;
         readonly toolName: string;
         readonly toolArgs: string;
@@ -1101,6 +1101,21 @@ const applySyncInternal = FunctionImpl.make(
                 ev.costMsat >= 0
               ? ev.costMsat
               : costMsat;
+        // Defense-in-depth coalescing (#14230 O1): merge consecutive same-kind
+        // `text_delta`/`thinking_delta` rows in a single sync batch within the inline cap.
+        const prevItem = items[items.length - 1];
+        if (
+          (ev.kind === "text_delta" || ev.kind === "thinking_delta") &&
+          prevItem !== undefined &&
+          prevItem.kind === ev.kind &&
+          prevItem.costMsat === evCostMsat &&
+          d.length === 0 &&
+          prevItem.diff.length === 0 &&
+          utf8ByteLength(prevItem.text) + utf8ByteLength(t) <= INLINE_PAYLOAD_CAP_BYTES
+        ) {
+          prevItem.text = `${prevItem.text}${t}`;
+          continue;
+        }
         items.push({
           kind: ev.kind,
           text: t,

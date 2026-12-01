@@ -368,7 +368,17 @@ export type WorkerEvent =
     readonly pushHooks?: PushHooksApprovalDetailsData | undefined
   }
   | { readonly kind: "todos"; readonly todos: ReadonlyArray<TodoItem> }
-  | { readonly kind: "stats"; readonly ttftMs: number; readonly decodeMs: number; readonly outputTokens: number }
+  | {
+    readonly kind: "stats"
+    readonly ttftMs: number
+    readonly decodeMs: number
+    readonly outputTokens: number
+    readonly inputTokens?: number | undefined
+    readonly cacheReadTokens?: number | undefined
+    readonly cacheWriteTokens?: number | undefined
+    readonly reasoningTokens?: number | undefined
+    readonly costUsdMicros?: number | undefined
+  }
   | { readonly kind: "meta"; readonly title: string }
   | {
     readonly kind: "steer"
@@ -521,13 +531,29 @@ export const parseWorkerLine = (raw: string): WorkerEvent | null => {
       }
       return { kind: "todos", todos }
     }
-    case "stats":
+    case "stats": {
+      const inputTokens = asNumber(obj["input_tokens"] ?? obj["inputTokens"])
+      const cacheReadTokens = asNumber(
+        obj["cache_read_tokens"] ??
+          obj["cacheReadTokens"] ??
+          obj["cached_tokens"] ??
+          obj["cachedTokens"]
+      )
+      const cacheWriteTokens = asNumber(obj["cache_write_tokens"] ?? obj["cacheWriteTokens"])
+      const reasoningTokens = asNumber(obj["reasoning_tokens"] ?? obj["reasoningTokens"])
+      const costUsdMicros = asNumber(obj["cost_usd_micros"] ?? obj["costUsdMicros"])
       return {
         kind: "stats",
         ttftMs: asNumber(obj["ttft_ms"]),
         decodeMs: asNumber(obj["decode_ms"]),
-        outputTokens: asNumber(obj["output_tokens"])
+        outputTokens: asNumber(obj["output_tokens"] ?? obj["outputTokens"]),
+        ...(inputTokens > 0 ? { inputTokens } : {}),
+        ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
+        ...(cacheWriteTokens > 0 ? { cacheWriteTokens } : {}),
+        ...(reasoningTokens > 0 ? { reasoningTokens } : {}),
+        ...(costUsdMicros > 0 ? { costUsdMicros } : {})
       }
+    }
     case "meta":
       return { kind: "meta", title: asString(obj["title"]) }
     case "steer": {

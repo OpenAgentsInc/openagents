@@ -210,6 +210,14 @@ const DESKTOP_HOSTS_CACHE_TTL_MS = Math.max(
 const DEFAULT_CALLBACK_URL = (process.env["OA_CONTROL_PLANE_EVENTS_URL"] ?? "").trim()
 const MAX_HISTORY_ENTRIES = 4000
 const PERSIST_DEBOUNCE_MS = 250
+const PERSIST_DELTA_CHECKPOINT_MS = Math.max(
+  250,
+  Number(process.env["OA_PERSIST_DELTA_CHECKPOINT_MS"] ?? "4000")
+)
+const PERSIST_DELTA_CHECKPOINT_BYTES = Math.max(
+  256,
+  Number(process.env["OA_PERSIST_DELTA_CHECKPOINT_BYTES"] ?? "8192")
+)
 const PERSIST_MAX_RETRIES = 20
 const CHECKPOINT_DEBOUNCE_MS = Math.max(
   200,
@@ -822,6 +830,7 @@ interface PersistBatchItem {
   readonly workspace: string
   readonly title?: string | undefined
   readonly event?: Record<string, unknown> | undefined
+  readonly immediate?: boolean | undefined
   readonly historyEntries: Array<HistoryEntry>
 }
 
@@ -865,6 +874,7 @@ interface LiveSandboxWorker {
   convexDeltaTurnId: string
   hasUncompactedConvexDeltas: boolean
   flushTimer: ReturnType<typeof setTimeout> | null
+  flushTimerDelayMs: number
   flushing: boolean
   flushRetries: number
   checkpointTimer: ReturnType<typeof setTimeout> | null
@@ -2512,6 +2522,7 @@ const drainPersistQueue = async (live: LiveSandboxWorker, timeoutMs = 4_000): Pr
   if (live.flushTimer !== null) {
     clearTimeout(live.flushTimer)
     live.flushTimer = null
+    live.flushTimerDelayMs = 0
   }
   const deadline = Date.now() + timeoutMs
   while ((live.pendingPersist.length > 0 || live.flushing) && Date.now() < deadline) {
@@ -2523,23 +2534,70 @@ const drainPersistQueue = async (live: LiveSandboxWorker, timeoutMs = 4_000): Pr
   }
 }
 
+/**
+ * Computes the persistence flush delay for queued durable events (#14230 O1):
+ * - Immediate (`0ms`) when a boundary/terminal event (`tool_call`, `tool_result`,
+ *   `completed`, `cancelled`, `failed`, `approval`, `user_message`, `title`) is queued
+ *   or when buffered delta bytes reach `PERSIST_DELTA_CHECKPOINT_BYTES`.
+ * - Periodic checkpoint (`PERSIST_DELTA_CHECKPOINT_MS`, default 4s) when only streaming
+ *   `text_delta`/`thinking_delta` segments are pending — keeping live SSE per-token while
+ *   reducing durable Convex writes from O(tokens) to O(segments).
+ * - Standard debounce (`PERSIST_DEBOUNCE_MS`, 250ms) for non-delta deferred events (`usage`, `tool_progress`).
+ */
+const computePersistFlushDelayMs = (
+  pending: ReadonlyArray<PersistBatchItem>,
+  immediate: boolean
+): number | null => {
+  if (pending.length === 0) return null
+  if (immediate || pending.some((item) => item.immediate === true)) return 0
+  let deltaOnly = true
+  let totalDeltaBytes = 0
+  for (const item of pending) {
+    if (item.title !== undefined || item.event === undefined) {
+      deltaOnly = false
+      break
+    }
+    const kind = item.event["kind"]
+    if (kind !== "text_delta" && kind !== "thinking_delta") {
+      deltaOnly = false
+      break
+    }
+    const text = typeof item.event["text"] === "string" ? item.event["text"] : ""
+    totalDeltaBytes += Buffer.byteLength(text, "utf8")
+  }
+  if (deltaOnly) {
+    return totalDeltaBytes >= PERSIST_DELTA_CHECKPOINT_BYTES ? 0 : PERSIST_DELTA_CHECKPOINT_MS
+  }
+  return PERSIST_DEBOUNCE_MS
+}
+
 const schedulePersistFlush = (live: LiveSandboxWorker, immediate: boolean) => {
   if (live.pendingPersist.length === 0) return
   if (!isBridgePersisting(live)) return
   if (live.flushing) return
-  if (immediate) {
+  const delayMs = computePersistFlushDelayMs(live.pendingPersist, immediate)
+  if (delayMs === null) return
+  if (delayMs === 0) {
     if (live.flushTimer !== null) {
       clearTimeout(live.flushTimer)
       live.flushTimer = null
+      live.flushTimerDelayMs = 0
     }
     void flushPersistQueue(live)
     return
   }
+  if (live.flushTimer !== null && delayMs < live.flushTimerDelayMs) {
+    clearTimeout(live.flushTimer)
+    live.flushTimer = null
+    live.flushTimerDelayMs = 0
+  }
   if (live.flushTimer === null) {
+    live.flushTimerDelayMs = delayMs
     live.flushTimer = setTimeout(() => {
       live.flushTimer = null
+      live.flushTimerDelayMs = 0
       void flushPersistQueue(live)
-    }, PERSIST_DEBOUNCE_MS)
+    }, delayMs)
   }
 }
 
@@ -2698,6 +2756,22 @@ const flushPersistQueue = async (live: LiveSandboxWorker): Promise<void> => {
     if (next.accountId !== head.accountId || next.turnId !== head.turnId) break
     takeCount += 1
   }
+  // If an immediate non-delta event (e.g. `user_message`, `started`, `tool_result`) triggered
+  // this flush while a fresh streaming delta just started accumulating behind it, leave the
+  // trailing partial delta in `pendingPersist` so subsequent tokens keep coalescing into one
+  // segment until the next boundary or checkpoint (#14230 O1).
+  if (takeCount > 1 && live.running && !live.shuttingDown) {
+    const tailItem = live.pendingPersist[takeCount - 1]!
+    const tailKind = tailItem.event?.["kind"]
+    if (
+      tailItem.title === undefined &&
+      tailItem.immediate !== true &&
+      (tailKind === "text_delta" || tailKind === "thinking_delta") &&
+      Buffer.byteLength(asString(tailItem.event?.["text"]), "utf8") < PERSIST_DELTA_CHECKPOINT_BYTES
+    ) {
+      takeCount -= 1
+    }
+  }
   const batch = live.pendingPersist.splice(0, takeCount)
   const firstSeq = batch[0]!.seq
   const lastSeq = batch[batch.length - 1]!.seq
@@ -2712,7 +2786,7 @@ const flushPersistQueue = async (live: LiveSandboxWorker): Promise<void> => {
       live.flushRetries = 0
       live.flushing = false
       if (live.pendingPersist.length > 0) {
-        void flushPersistQueue(live)
+        schedulePersistFlush(live, false)
       }
       return
     }
@@ -2724,8 +2798,10 @@ const flushPersistQueue = async (live: LiveSandboxWorker): Promise<void> => {
         `[bridge] convex persist failed (attempt ${live.flushRetries}/${PERSIST_MAX_RETRIES}) session=${live.sessionId}: ${result.error instanceof Error ? result.error.message : String(result.error)}`
       )
       live.flushing = false
+      live.flushTimerDelayMs = delayMs
       live.flushTimer = setTimeout(() => {
         live.flushTimer = null
+        live.flushTimerDelayMs = 0
         void flushPersistQueue(live)
       }, delayMs)
     } else {
@@ -2735,7 +2811,7 @@ const flushPersistQueue = async (live: LiveSandboxWorker): Promise<void> => {
       live.flushRetries = 0
       live.flushing = false
       if (live.pendingPersist.length > 0) {
-        void flushPersistQueue(live)
+        schedulePersistFlush(live, false)
       }
     }
     return
@@ -2804,7 +2880,7 @@ const flushPersistQueue = async (live: LiveSandboxWorker): Promise<void> => {
       live.flushRetries = 0
       live.flushing = false
       if (live.pendingPersist.length > 0) {
-        void flushPersistQueue(live)
+        schedulePersistFlush(live, false)
       }
       return
     }
@@ -2817,7 +2893,7 @@ const flushPersistQueue = async (live: LiveSandboxWorker): Promise<void> => {
       live.flushRetries = 0
       live.flushing = false
       if (live.pendingPersist.length > 0) {
-        void flushPersistQueue(live)
+        schedulePersistFlush(live, false)
       }
       return
     }
@@ -2832,8 +2908,10 @@ const flushPersistQueue = async (live: LiveSandboxWorker): Promise<void> => {
         `[bridge] persist callback failed (attempt ${live.flushRetries}/${PERSIST_MAX_RETRIES}) session=${live.sessionId}: ${err instanceof Error ? err.message : String(err)}`
       )
       live.flushing = false
+      live.flushTimerDelayMs = delayMs
       live.flushTimer = setTimeout(() => {
         live.flushTimer = null
+        live.flushTimerDelayMs = 0
         void flushPersistQueue(live)
       }, delayMs)
     } else {
@@ -2843,7 +2921,7 @@ const flushPersistQueue = async (live: LiveSandboxWorker): Promise<void> => {
       live.flushRetries = 0
       live.flushing = false
       if (live.pendingPersist.length > 0) {
-        void flushPersistQueue(live)
+        schedulePersistFlush(live, false)
       }
     }
   }
@@ -3049,6 +3127,7 @@ const recordAndBroadcastLine = (live: LiveSandboxWorker, rawLine: string) => {
         model: live.model,
         workspace: live.cwd,
         event: syntheticCancelUsage,
+        immediate: true,
         historyEntries: []
       })
     }
@@ -3063,7 +3142,9 @@ const recordAndBroadcastLine = (live: LiveSandboxWorker, rawLine: string) => {
       tail.event !== undefined &&
       tail.event["kind"] === kind &&
       typeof tail.event["text"] === "string" &&
-      typeof parsed.event?.["text"] === "string"
+      typeof parsed.event?.["text"] === "string" &&
+      Buffer.byteLength(tail.event["text"], "utf8") + Buffer.byteLength(parsed.event["text"], "utf8") <=
+        CONVEX_INLINE_EVENT_CAP_BYTES
     ) {
       tail.event["text"] = `${tail.event["text"]}${parsed.event["text"]}`
       tail.historyEntries.push(entry)
@@ -3076,6 +3157,7 @@ const recordAndBroadcastLine = (live: LiveSandboxWorker, rawLine: string) => {
         workspace: live.cwd,
         title: parsed.title,
         event: parsed.event,
+        immediate: parsed.immediate,
         historyEntries: [entry]
       })
     }
@@ -3424,6 +3506,12 @@ const recordCanonicalNativeEvent = (live: LiveSandboxWorker, ev: CanonicalCloudE
   const syntheticCancelUsage = enrichEventForBilling(live, canonicalPayload, nowMs)
 
   if (isBridgePersisting(live)) {
+    const kind = ev.kind
+    const immediate =
+      kind !== "thinking_delta" &&
+      kind !== "text_delta" &&
+      kind !== "tool_progress" &&
+      kind !== "usage"
     if (syntheticCancelUsage !== null) {
       live.pendingPersist.push({
         seq: historyEntries[0]!.seq,
@@ -3432,10 +3520,10 @@ const recordCanonicalNativeEvent = (live: LiveSandboxWorker, ev: CanonicalCloudE
         model: live.model,
         workspace: live.cwd,
         event: syntheticCancelUsage,
+        immediate: true,
         historyEntries: []
       })
     }
-    const kind = ev.kind
     const canCoalesce = kind === "thinking_delta" || kind === "text_delta"
     const tail = live.pendingPersist[live.pendingPersist.length - 1]
     if (
@@ -3446,7 +3534,10 @@ const recordCanonicalNativeEvent = (live: LiveSandboxWorker, ev: CanonicalCloudE
       tail.event !== undefined &&
       tail.event["kind"] === kind &&
       typeof tail.event["text"] === "string" &&
-      typeof canonicalPayload["text"] === "string"
+      typeof canonicalPayload["text"] === "string" &&
+      Buffer.byteLength(tail.event["text"], "utf8") +
+        Buffer.byteLength(canonicalPayload["text"], "utf8") <=
+        CONVEX_INLINE_EVENT_CAP_BYTES
     ) {
       tail.event["text"] = `${tail.event["text"]}${canonicalPayload["text"]}`
       tail.historyEntries.push(...historyEntries)
@@ -3458,14 +3549,10 @@ const recordCanonicalNativeEvent = (live: LiveSandboxWorker, ev: CanonicalCloudE
         model: live.model,
         workspace: live.cwd,
         event: canonicalPayload,
+        immediate,
         historyEntries
       })
     }
-    const immediate =
-      kind !== "thinking_delta" &&
-      kind !== "text_delta" &&
-      kind !== "tool_progress" &&
-      kind !== "usage"
     schedulePersistFlush(live, immediate)
   }
 
@@ -3580,6 +3667,7 @@ const ensureWorker = (
     convexDeltaTurnId: "",
     hasUncompactedConvexDeltas: false,
     flushTimer: null,
+    flushTimerDelayMs: 0,
     flushing: false,
     flushRetries: 0,
     checkpointTimer: null,

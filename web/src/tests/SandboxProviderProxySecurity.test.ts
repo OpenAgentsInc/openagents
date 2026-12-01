@@ -482,7 +482,9 @@ describe("Zero-Secret Loopback Provider Proxy, Token Broker & Native Drivers (#2
     // Client authorization header MUST be stripped before hitting Anthropic!
     expect(anthUpstream.headers["authorization"]).toBeUndefined()
     expect(anthUpstream.body["model"]).toBe("claude-sonnet-4-6")
-    expect(anthUpstream.body["system"]).toBe("Be concise.")
+    expect(anthUpstream.body["system"]).toEqual([
+      { type: "text", text: "Be concise.", cache_control: { type: "ephemeral" } }
+    ])
     expect(anthUpstream.body["thinking"]).toEqual({ type: "enabled", budget_tokens: 10240 })
     // Consecutive role:tool messages merged into ONE user message with two tool_result blocks!
     const anthMsgs = anthUpstream.body["messages"] as Array<{ role: string; content: Array<{ type: string }> }>
@@ -1242,14 +1244,20 @@ rl.on("line", (line) => {
             tool_calls: Array<{ id: string; function: { name: string } }>
           }
         }>
-        usage: { prompt_tokens: number; completion_tokens: number }
+        usage: {
+          prompt_tokens: number
+          completion_tokens: number
+          prompt_tokens_details?: { cached_tokens?: number }
+        }
       }
       expect(noStreamJson.object).toBe("chat.completion")
       expect(noStreamJson.choices[0]?.message.content).toBe("Non-stream reply")
       expect(noStreamJson.choices[0]?.message.reasoning_content).toBe("Deep check")
       expect(noStreamJson.choices[0]?.message.tool_calls[0]?.function.name).toBe("Read")
       expect(noStreamJson.choices[0]?.finish_reason).toBe("tool_calls")
-      expect(noStreamJson.usage.prompt_tokens).toBe(55)
+      // Inclusive OpenAI prompt_tokens = 55 uncached + 10 cache_read_input_tokens = 65 (#14230)
+      expect(noStreamJson.usage.prompt_tokens).toBe(65)
+      expect(noStreamJson.usage.prompt_tokens_details?.cached_tokens).toBe(10)
       expect(noStreamJson.usage.completion_tokens).toBe(19)
 
       // 5. Vertex Anthropic `:streamRawPredict` + `anthropic_version: "vertex-2023-10-16"` + no `model` + 401 single retry

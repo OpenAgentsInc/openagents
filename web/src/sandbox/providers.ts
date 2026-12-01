@@ -546,6 +546,33 @@ export const openaiToAnthropicRequest = (
             : { type: "object", properties: {} }
       })
     }
+    tools.sort((a, b) => String(a["name"] ?? "").localeCompare(String(b["name"] ?? "")))
+  }
+
+  // Anthropic prompt caching: place ephemeral cache breakpoints on static system prompt,
+  // final tool definition, and the penultimate conversation message's last cacheable block
+  // (<= 3 breakpoints total, safely under Anthropic's 4-breakpoint limit).
+  const EPHEMERAL_CACHE_CONTROL = { type: "ephemeral" } as const
+  if (tools.length > 0) {
+    tools[tools.length - 1] = {
+      ...tools[tools.length - 1]!,
+      cache_control: EPHEMERAL_CACHE_CONTROL
+    }
+  }
+  if (converted.length >= 2) {
+    const prevMsg = converted[converted.length - 2]!
+    for (let bi = prevMsg.content.length - 1; bi >= 0; bi -= 1) {
+      const block = prevMsg.content[bi]!
+      const bType = typeof block["type"] === "string" ? block["type"] : ""
+      const isNonEmptyText =
+        bType === "text" && typeof block["text"] === "string" && block["text"].length > 0
+      const isCacheableBlock =
+        isNonEmptyText || bType === "tool_result" || bType === "tool_use" || bType === "image"
+      if (isCacheableBlock) {
+        prevMsg.content[bi] = { ...block, cache_control: EPHEMERAL_CACHE_CONTROL }
+        break
+      }
+    }
   }
 
   const budgetTokens = mapReasoningEffortToAnthropicBudget(body["reasoning_effort"])
@@ -567,7 +594,13 @@ export const openaiToAnthropicRequest = (
     messages: converted
   }
   if (systemParts.length > 0) {
-    out["system"] = systemParts.join("\n\n")
+    out["system"] = [
+      {
+        type: "text",
+        text: systemParts.join("\n\n"),
+        cache_control: EPHEMERAL_CACHE_CONTROL
+      }
+    ]
   }
   if (tools.length > 0) {
     out["tools"] = tools
@@ -653,6 +686,13 @@ export const anthropicJsonToOpenAiChatCompletion = (
   const outputTokens = typeof usage?.["output_tokens"] === "number" ? usage["output_tokens"] : 0
   const cacheReadTokens =
     typeof usage?.["cache_read_input_tokens"] === "number" ? usage["cache_read_input_tokens"] : 0
+  const cacheWriteTokens =
+    typeof usage?.["cache_creation_input_tokens"] === "number"
+      ? usage["cache_creation_input_tokens"]
+      : 0
+  // OpenAI Chat Completions `prompt_tokens` is inclusive of cached & cache-write tokens,
+  // whereas Anthropic's `input_tokens` excludes them.
+  const totalPromptTokens = inputTokens + cacheReadTokens + cacheWriteTokens
 
   const message: Record<string, unknown> = {
     role: "assistant",
@@ -678,10 +718,13 @@ export const anthropicJsonToOpenAiChatCompletion = (
       }
     ],
     usage: {
-      prompt_tokens: inputTokens,
+      prompt_tokens: totalPromptTokens,
       completion_tokens: outputTokens,
-      total_tokens: inputTokens + outputTokens,
-      prompt_tokens_details: { cached_tokens: cacheReadTokens }
+      total_tokens: totalPromptTokens + outputTokens,
+      prompt_tokens_details: {
+        cached_tokens: cacheReadTokens,
+        ...(cacheWriteTokens > 0 ? { cache_write_tokens: cacheWriteTokens } : {})
+      }
     }
   }
 }
@@ -786,6 +829,7 @@ export const anthropicSseToOpenAiSse = (
   let buffer = ""
   let inputTokens = 0
   let cacheReadTokens = 0
+  let cacheWriteTokens = 0
   let outputTokens = 0
   let nextToolIndex = 0
   const blockIndexToToolIndex = new Map<number, number>()
@@ -794,6 +838,7 @@ export const anthropicSseToOpenAiSse = (
   const emitDone = (controller: ReadableStreamDefaultController<Uint8Array>) => {
     if (doneSent) return
     doneSent = true
+    const totalPromptTokens = inputTokens + cacheReadTokens + cacheWriteTokens
     controller.enqueue(
       sseChunk({
         id: "chatcmpl-oa-anthropic",
@@ -801,9 +846,13 @@ export const anthropicSseToOpenAiSse = (
         model,
         choices: [],
         usage: {
-          prompt_tokens: inputTokens,
+          prompt_tokens: totalPromptTokens,
           completion_tokens: outputTokens,
-          prompt_tokens_details: { cached_tokens: cacheReadTokens }
+          total_tokens: totalPromptTokens + outputTokens,
+          prompt_tokens_details: {
+            cached_tokens: cacheReadTokens,
+            ...(cacheWriteTokens > 0 ? { cache_write_tokens: cacheWriteTokens } : {})
+          }
         }
       })
     )
@@ -830,6 +879,9 @@ export const anthropicSseToOpenAiSse = (
         if (typeof usage["input_tokens"] === "number") inputTokens = usage["input_tokens"]
         if (typeof usage["cache_read_input_tokens"] === "number") {
           cacheReadTokens = usage["cache_read_input_tokens"]
+        }
+        if (typeof usage["cache_creation_input_tokens"] === "number") {
+          cacheWriteTokens = usage["cache_creation_input_tokens"]
         }
       }
       return
@@ -912,8 +964,19 @@ export const anthropicSseToOpenAiSse = (
 
     if (evType === "message_delta") {
       const usage = asRec(parsed["usage"])
-      if (usage && typeof usage["output_tokens"] === "number") {
-        outputTokens = usage["output_tokens"]
+      if (usage) {
+        if (typeof usage["input_tokens"] === "number") {
+          inputTokens = usage["input_tokens"]
+        }
+        if (typeof usage["cache_read_input_tokens"] === "number") {
+          cacheReadTokens = usage["cache_read_input_tokens"]
+        }
+        if (typeof usage["cache_creation_input_tokens"] === "number") {
+          cacheWriteTokens = usage["cache_creation_input_tokens"]
+        }
+        if (typeof usage["output_tokens"] === "number") {
+          outputTokens = usage["output_tokens"]
+        }
       }
       const delta = asRec(parsed["delta"])
       const stopReason = typeof delta?.["stop_reason"] === "string" ? delta["stop_reason"] : ""
@@ -1143,6 +1206,9 @@ export const openaiToGeminiRequest = (
           : {})
       })
     }
+    functionDeclarations.sort((a, b) =>
+      String(a["name"] ?? "").localeCompare(String(b["name"] ?? ""))
+    )
   }
 
   const generationConfig: Record<string, unknown> = {}
