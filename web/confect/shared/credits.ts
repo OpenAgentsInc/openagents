@@ -5,6 +5,29 @@ import { DatabaseReader, DatabaseWriter } from "../_generated/services";
 export const MANAGED_PROVIDER_ACCOUNT_ID = "managed_openagents_default";
 export const LEGACY_MANAGED_PROVIDER_ACCOUNT_ID = "managed_credits";
 
+/**
+ * Standard reference BTC/USD rate ($100,000/BTC) used to project USD-micro
+ * billing amounts onto the integer `costMsat` field of `openagents.chat.event.v2`
+ * (at $100,000/BTC, 1 USD micro === 1 msat).
+ */
+export const DEFAULT_USD_PER_BTC_FOR_EVENT_COST = 100_000;
+
+export const usdMicrosToCostMsat = (
+  usdMicros: number,
+  usdPerBtc: number = DEFAULT_USD_PER_BTC_FOR_EVENT_COST,
+): number => {
+  const safeMicros = Math.max(
+    0,
+    Math.trunc(Number.isFinite(usdMicros) ? usdMicros : 0),
+  );
+  if (safeMicros === 0) return 0;
+  const safeRate =
+    Number.isFinite(usdPerBtc) && usdPerBtc > 0
+      ? usdPerBtc
+      : DEFAULT_USD_PER_BTC_FOR_EVENT_COST;
+  return Math.max(1, Math.round((safeMicros * 100_000) / safeRate));
+};
+
 export const isManagedProviderAccountId = (
   providerAccountId: string | null | undefined,
 ): boolean => {
@@ -68,6 +91,20 @@ export interface CloudTurnUsageSample {
   readonly reasoning?: number | undefined;
 }
 
+export interface CloudTurnCostBreakdown {
+  readonly costMicros: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cachedTokens: number;
+  readonly reasoningTokens: number;
+  readonly hadUsageEvents: boolean;
+}
+
+/**
+ * Computes inference cost in integer USD micros from provider token usage.
+ * Uses integer floor so `charge <= price * provider tokens` holds strictly
+ * for every single step and across any multi-step sum.
+ */
 export const computeInferenceCostMicros = (input: {
   readonly model?: string | undefined;
   readonly inputTokens: number;
@@ -105,30 +142,47 @@ export const computeInferenceCostMicros = (input: {
       safeOutput * rate.outputPerMillion) /
     1_000_000;
 
-  return Math.max(1, Math.ceil(rawMicros));
+  return Math.max(0, Math.floor(rawMicros));
 };
 
-export const computeCloudTurnCostMicros = (input: {
+export const computeCloudTurnCostBreakdown = (input: {
   readonly model?: string | undefined;
   readonly usageEvents?: ReadonlyArray<CloudTurnUsageSample> | undefined;
   readonly completionText?: string | undefined;
   readonly streamedTextChars?: number | undefined;
   readonly userPromptChars?: number | undefined;
   readonly isCancelled?: boolean | undefined;
-}): number => {
+}): CloudTurnCostBreakdown => {
   let sumInput = 0;
   let sumOutput = 0;
   let sumCacheRead = 0;
   let sumReasoning = 0;
+  let stepCostSum = 0;
+  let hadUsageEvents = false;
 
   for (const u of input.usageEvents ?? []) {
-    if (Number.isFinite(u.input) && u.input > 0) sumInput += Math.trunc(u.input);
-    if (Number.isFinite(u.output) && u.output > 0) sumOutput += Math.trunc(u.output);
-    if (typeof u.cacheRead === "number" && Number.isFinite(u.cacheRead) && u.cacheRead > 0) {
-      sumCacheRead += Math.trunc(u.cacheRead);
-    }
-    if (typeof u.reasoning === "number" && Number.isFinite(u.reasoning) && u.reasoning > 0) {
-      sumReasoning += Math.trunc(u.reasoning);
+    const inp = Number.isFinite(u.input) && u.input > 0 ? Math.trunc(u.input) : 0;
+    const out = Number.isFinite(u.output) && u.output > 0 ? Math.trunc(u.output) : 0;
+    const cached =
+      typeof u.cacheRead === "number" && Number.isFinite(u.cacheRead) && u.cacheRead > 0
+        ? Math.min(inp, Math.trunc(u.cacheRead))
+        : 0;
+    const reasoning =
+      typeof u.reasoning === "number" && Number.isFinite(u.reasoning) && u.reasoning > 0
+        ? Math.trunc(u.reasoning)
+        : 0;
+    if (inp > 0 || out > 0 || reasoning > 0) {
+      hadUsageEvents = true;
+      sumInput += inp;
+      sumOutput += out;
+      sumCacheRead += cached;
+      sumReasoning += reasoning;
+      stepCostSum += computeInferenceCostMicros({
+        model: input.model,
+        inputTokens: inp,
+        outputTokens: out + reasoning,
+        cachedInputTokens: cached,
+      });
     }
   }
 
@@ -141,32 +195,161 @@ export const computeCloudTurnCostMicros = (input: {
   const estimatedOutputFromText =
     completionChars > 0 ? Math.max(1, Math.ceil(completionChars / 4)) : 0;
 
-  // On cancelled turns with zero tokens and zero streamed output, charge $0.
-  if (input.isCancelled && sumInput === 0 && reportedOutput === 0 && completionChars === 0) {
-    return 0;
+  // When real provider usage events with input tokens were recorded, use their
+  // exact per-step sum so `Σ usage_i.cost == Δcredit <= price * provider tokens`.
+  if (hadUsageEvents && sumInput > 0) {
+    return {
+      costMicros: stepCostSum,
+      inputTokens: sumInput,
+      outputTokens: sumOutput,
+      cachedTokens: sumCacheRead,
+      reasoningTokens: sumReasoning,
+      hadUsageEvents: true,
+    };
   }
 
-  const effectiveOutput = Math.max(reportedOutput, estimatedOutputFromText);
+  // On cancelled turns with zero tokens and zero streamed output, charge $0.
+  if (input.isCancelled && sumInput === 0 && reportedOutput === 0 && completionChars === 0) {
+    return {
+      costMicros: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+      reasoningTokens: 0,
+      hadUsageEvents,
+    };
+  }
+
+  const effectiveOutput = hadUsageEvents
+    ? reportedOutput
+    : Math.max(reportedOutput, estimatedOutputFromText);
   if (sumInput === 0 && effectiveOutput === 0) {
-    return 0;
+    return {
+      costMicros: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+      reasoningTokens: 0,
+      hadUsageEvents,
+    };
   }
 
   const promptTokensEst = Math.ceil(
     Math.max(0, Math.trunc(input.userPromptChars ?? 0)) / 4,
   );
-  // If worker stats reported only output_tokens (input === 0), estimate prompt context conservatively.
+  // If worker stats reported only output_tokens (input === 0) or stream was cancelled
+  // before a final usage frame arrived, estimate prompt context conservatively.
   const effectiveInput =
     sumInput > 0
       ? sumInput
       : Math.max(128, promptTokensEst + effectiveOutput * 2);
 
-  return computeInferenceCostMicros({
+  const costMicros = computeInferenceCostMicros({
     model: input.model,
     inputTokens: effectiveInput,
     outputTokens: effectiveOutput,
     cachedInputTokens: sumInput > 0 ? sumCacheRead : 0,
   });
+
+  return {
+    costMicros,
+    inputTokens: effectiveInput,
+    outputTokens: hadUsageEvents ? sumOutput : effectiveOutput,
+    cachedTokens: sumInput > 0 ? sumCacheRead : 0,
+    reasoningTokens: sumReasoning,
+    hadUsageEvents,
+  };
 };
+
+export const computeCloudTurnCostMicros = (input: {
+  readonly model?: string | undefined;
+  readonly usageEvents?: ReadonlyArray<CloudTurnUsageSample> | undefined;
+  readonly completionText?: string | undefined;
+  readonly streamedTextChars?: number | undefined;
+  readonly userPromptChars?: number | undefined;
+  readonly isCancelled?: boolean | undefined;
+}): number => computeCloudTurnCostBreakdown(input).costMicros;
+
+export interface CreditLedgerRecordInput {
+  readonly entryId?: string | undefined;
+  readonly accountId: string;
+  readonly kind: "grant" | "debit";
+  readonly amountMicros: number;
+  readonly balanceAfterMicros: number;
+  readonly reason: string;
+  readonly model?: string | undefined;
+  readonly conversationId?: string | undefined;
+  readonly turnId?: string | undefined;
+  readonly grantId?: string | undefined;
+  readonly stopReason?: string | undefined;
+  readonly inputTokens?: number | undefined;
+  readonly outputTokens?: number | undefined;
+  readonly cachedTokens?: number | undefined;
+  readonly reasoningTokens?: number | undefined;
+  readonly createdAtMs: number;
+}
+
+export const recordCreditLedgerEntryInTx = (input: CreditLedgerRecordInput) =>
+  Effect.gen(function* () {
+    const writer = yield* DatabaseWriter;
+    const magnitude = Math.max(
+      0,
+      Math.trunc(Number.isFinite(input.amountMicros) ? input.amountMicros : 0),
+    );
+    if (magnitude <= 0) return null;
+    const deltaMicros = input.kind === "grant" ? magnitude : -magnitude;
+    const balanceAfterMicros = Math.max(
+      0,
+      Math.trunc(
+        Number.isFinite(input.balanceAfterMicros) ? input.balanceAfterMicros : 0,
+      ),
+    );
+    const refPart =
+      (input.turnId && input.turnId.trim()) ||
+      (input.grantId && input.grantId.trim()) ||
+      input.reason.trim() ||
+      "entry";
+    const entryId =
+      input.entryId && input.entryId.trim().length > 0
+        ? input.entryId.trim()
+        : `${input.kind}:${input.accountId}:${refPart}:${input.createdAtMs}:${magnitude}`;
+
+    const cleanInt = (v: number | undefined): number | undefined =>
+      typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : undefined;
+    const inp = cleanInt(input.inputTokens);
+    const out = cleanInt(input.outputTokens);
+    const cached = cleanInt(input.cachedTokens);
+    const reasoning = cleanInt(input.reasoningTokens);
+
+    return yield* writer
+      .table("creditLedger")
+      .insert({
+        entryId,
+        accountId: input.accountId,
+        kind: input.kind,
+        deltaMicros,
+        amountMicros: magnitude,
+        balanceAfterMicros,
+        reason: input.reason,
+        ...(input.model && input.model.trim().length > 0 ? { model: input.model.trim() } : {}),
+        ...(input.conversationId && input.conversationId.trim().length > 0
+          ? { conversationId: input.conversationId.trim() }
+          : {}),
+        ...(input.turnId && input.turnId.trim().length > 0 ? { turnId: input.turnId.trim() } : {}),
+        ...(input.grantId && input.grantId.trim().length > 0
+          ? { grantId: input.grantId.trim() }
+          : {}),
+        ...(input.stopReason && input.stopReason.trim().length > 0
+          ? { stopReason: input.stopReason.trim() }
+          : {}),
+        ...(inp !== undefined ? { inputTokens: inp } : {}),
+        ...(out !== undefined ? { outputTokens: out } : {}),
+        ...(cached !== undefined ? { cachedTokens: cached } : {}),
+        ...(reasoning !== undefined ? { reasoningTokens: reasoning } : {}),
+        createdAtMs: input.createdAtMs,
+      })
+      .pipe(Effect.orDie);
+  });
 
 export const syncAccountBalanceFromGrantsInTx = (
   accountId: string,
@@ -228,10 +411,23 @@ export const syncAccountBalanceFromGrantsInTx = (
     return { activePromo, nearestExpiryMs };
   });
 
+export interface CreditLedgerDebitMeta {
+  readonly reason?: string | undefined;
+  readonly model?: string | undefined;
+  readonly conversationId?: string | undefined;
+  readonly turnId?: string | undefined;
+  readonly stopReason?: string | undefined;
+  readonly inputTokens?: number | undefined;
+  readonly outputTokens?: number | undefined;
+  readonly cachedTokens?: number | undefined;
+  readonly reasoningTokens?: number | undefined;
+}
+
 export const deductAccountCreditsInTx = (
   accountId: string,
   amountMicros: number,
   nowMs: number,
+  meta?: CreditLedgerDebitMeta,
 ) =>
   Effect.gen(function* () {
     const reader = yield* DatabaseReader;
@@ -274,6 +470,24 @@ export const deductAccountCreditsInTx = (
 
     if (grants.length > 0) {
       const synced = yield* syncAccountBalanceFromGrantsInTx(accountId, nowMs);
+      if (deducted > 0) {
+        yield* recordCreditLedgerEntryInTx({
+          accountId,
+          kind: "debit",
+          amountMicros: deducted,
+          balanceAfterMicros: synced.activePromo,
+          reason: meta?.reason ?? "usage_debit",
+          model: meta?.model,
+          conversationId: meta?.conversationId,
+          turnId: meta?.turnId,
+          stopReason: meta?.stopReason,
+          inputTokens: meta?.inputTokens,
+          outputTokens: meta?.outputTokens,
+          cachedTokens: meta?.cachedTokens,
+          reasoningTokens: meta?.reasoningTokens,
+          createdAtMs: nowMs,
+        });
+      }
       return {
         ok: true,
         deductedMicros: deducted,
@@ -314,6 +528,25 @@ export const deductAccountCreditsInTx = (
       })
       .pipe(Effect.orDie);
 
+    if (take > 0) {
+      yield* recordCreditLedgerEntryInTx({
+        accountId,
+        kind: "debit",
+        amountMicros: take,
+        balanceAfterMicros: nextPromo,
+        reason: meta?.reason ?? "usage_debit",
+        model: meta?.model,
+        conversationId: meta?.conversationId,
+        turnId: meta?.turnId,
+        stopReason: meta?.stopReason,
+        inputTokens: meta?.inputTokens,
+        outputTokens: meta?.outputTokens,
+        cachedTokens: meta?.cachedTokens,
+        reasoningTokens: meta?.reasoningTokens,
+        createdAtMs: nowMs,
+      });
+    }
+
     return {
       ok: true,
       deductedMicros: take,
@@ -326,8 +559,26 @@ export interface TurnEventBillingLike {
   readonly kind: string;
   readonly text: string;
   readonly failed?: boolean | undefined;
+  readonly stopReason?: string | undefined;
   readonly usage: CloudTurnUsageSample | null;
 }
+
+export interface ManagedCloudTurnDeductionResult {
+  readonly deductedMicros: number;
+  readonly costMsat: number;
+  readonly breakdown: CloudTurnCostBreakdown;
+  readonly terminalKind: "completed" | "cancelled" | null;
+  readonly stopReason: string;
+}
+
+const ZERO_BREAKDOWN: CloudTurnCostBreakdown = {
+  costMicros: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  cachedTokens: 0,
+  reasoningTokens: 0,
+  hadUsageEvents: false,
+};
 
 /**
  * Computes and deducts managed USD credits once per completed/cancelled cloud or sandbox turn.
@@ -336,6 +587,8 @@ export interface TurnEventBillingLike {
  */
 export const deductManagedCloudTurnCreditsInTx = (input: {
   readonly accountId: string;
+  readonly conversationId?: string | undefined;
+  readonly turnId?: string | undefined;
   readonly compute: string;
   readonly providerAccountId?: string | null | undefined;
   readonly model?: string | undefined;
@@ -344,16 +597,24 @@ export const deductManagedCloudTurnCreditsInTx = (input: {
   readonly currentEvents: ReadonlyArray<TurnEventBillingLike>;
   readonly userPromptChars?: number | undefined;
   readonly nowMs: number;
-}) =>
+}): Effect.Effect<ManagedCloudTurnDeductionResult, never, DatabaseReader | DatabaseWriter> =>
   Effect.gen(function* () {
+    const empty: ManagedCloudTurnDeductionResult = {
+      deductedMicros: 0,
+      costMsat: 0,
+      breakdown: ZERO_BREAKDOWN,
+      terminalKind: null,
+      stopReason: "",
+    };
+
     if (input.compute !== "sandbox" && input.compute !== "cloud") {
-      return 0;
+      return empty;
     }
     if (!isManagedProviderAccountId(input.providerAccountId)) {
-      return 0;
+      return empty;
     }
     if (input.turnAlreadyTerminal) {
-      return 0;
+      return empty;
     }
 
     const terminalCurrent = input.currentEvents.find(
@@ -362,7 +623,7 @@ export const deductManagedCloudTurnCreditsInTx = (input: {
         ev.kind === "cancelled",
     );
     if (!terminalCurrent) {
-      return 0;
+      return empty;
     }
 
     const priorHadTerminal = input.priorTurnEvents.some(
@@ -371,7 +632,7 @@ export const deductManagedCloudTurnCreditsInTx = (input: {
         ev.kind === "cancelled",
     );
     if (priorHadTerminal) {
-      return 0;
+      return empty;
     }
 
     const allEvents = [...input.priorTurnEvents, ...input.currentEvents];
@@ -393,23 +654,56 @@ export const deductManagedCloudTurnCreditsInTx = (input: {
       }
     }
 
-    const costMicros = computeCloudTurnCostMicros({
-      model: input.model || "google/gemini-4-neon",
+    const effectiveModel = input.model || "google/gemini-4-neon";
+    const terminalKind: "completed" | "cancelled" =
+      terminalCurrent.kind === "cancelled" ? "cancelled" : "completed";
+    const stopReason =
+      (terminalCurrent.stopReason && terminalCurrent.stopReason.trim()) ||
+      (terminalKind === "cancelled" ? "stopped" : "finished");
+
+    const breakdown = computeCloudTurnCostBreakdown({
+      model: effectiveModel,
       usageEvents,
       completionText,
       streamedTextChars,
       userPromptChars,
-      isCancelled: terminalCurrent.kind === "cancelled",
+      isCancelled: terminalKind === "cancelled",
     });
 
-    if (costMicros <= 0) {
-      return 0;
+    if (breakdown.costMicros <= 0) {
+      return {
+        deductedMicros: 0,
+        costMsat: 0,
+        breakdown,
+        terminalKind,
+        stopReason,
+      };
     }
 
     const res = yield* deductAccountCreditsInTx(
       input.accountId,
-      costMicros,
+      breakdown.costMicros,
       input.nowMs,
+      {
+        reason:
+          input.turnId && input.turnId.trim().length > 0
+            ? `${input.compute}_turn:${input.turnId.trim()}`
+            : `${input.compute}_turn`,
+        model: effectiveModel,
+        conversationId: input.conversationId,
+        turnId: input.turnId,
+        stopReason,
+        inputTokens: breakdown.inputTokens,
+        outputTokens: breakdown.outputTokens,
+        cachedTokens: breakdown.cachedTokens,
+        reasoningTokens: breakdown.reasoningTokens,
+      },
     );
-    return res.deductedMicros;
+    return {
+      deductedMicros: res.deductedMicros,
+      costMsat: usdMicrosToCostMsat(res.deductedMicros),
+      breakdown,
+      terminalKind,
+      stopReason,
+    };
   });

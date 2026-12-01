@@ -1,6 +1,6 @@
 # Invariants — pay/INVARIANTS.md
 
-> Scope: Payments, Spark wallet, Lightning, LNURL, tips, voice-meter, capability economy payouts, referrals & promo credit (4 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Payments, Spark wallet, Lightning, LNURL, tips, voice-meter, capability economy payouts, referrals, promo credit & managed credit conservation (5 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## The iOS wallet seed is read, never written; sends go through Coax
 
@@ -203,4 +203,37 @@ Check: `coax/bin/coax test pay/referral-policy.coax --library`,
 `coax/bin/coax test coax/web/api/referral-wire.coax --library`,
 `coax/bin/coax mutate coax/web/api/referral-wire.coax --library --root-only` (0 survivors),
 and `coax/web/api/tests/referral_e2e_test.sh` (ASan/UBSan).
+
+## Managed USD credit accounting obeys exact conservation with zero silent debits
+
+Every managed USD credit balance change across OpenAgents Cloud (`web/confect/tables/creditLedger.ts`,
+`web/confect/shared/credits.ts`, `web/confect/accounts.impl.ts`, `web/confect/events.impl.ts`,
+`web/confect/snapshots.impl.ts`, `web/src/server/CreditLedgerService.ts`, `web/src/sandbox/bridge-server.ts`,
+and legacy C API `coax/web/api/account-chat-sandbox.c` / `cloud-tools.c`, #14229) enforces:
+
+- **Exact conservation:** For every account and active grant window,
+  `Δcredit == Σ recorded creditLedger entries` (every grant records `+amountMicros`,
+  every debit records `-amountMicros` inside the same ACID Convex transaction that
+  updates `creditGrants` / `accountBalances`; no credit debit ever occurs without an
+  auditable `creditLedger` row and, on cloud/sandbox turns, an auditable `usage`
+  event carrying real non-zero `costMsat` / `usage.costUsdMicros`).
+- **Auditable cancelled turns:** Whenever a cancelled cloud/sandbox turn incurs a
+  credit charge, an auditable `usage` event (with partial tokens, cost, and
+  `stopReason: "stopped"` / `"cancelled"`) is emitted before or with the `cancelled`
+  event so disputed runs always have a complete accounting trail.
+- **Strict pricing upper bound:** `charge ≤ price × provider tokens`. Per-step usage
+  deltas are integer-floored (`computeInferenceCostMicros`) and summed per step rather
+  than summing cumulative session totals across steps or turns.
+- **Truthful user accounting surfaces:** `GET /api/v1/usage/summary` aggregates real
+  UTC-day token counts and UTC-day/month USD-micro spend from `creditLedger` (never
+  hardcoded zeros), and `GET /api/v1/credits/ledger` exposes paginated grants, debits,
+  resulting balances, timestamps, and conversation/turn IDs.
+- **Legacy C API settlement parity:** `account-chat-sandbox.c` selects and propagates
+  `turns_v2.cost_msat` on claim-time cancels, clamps worker-reported `sandbox_seconds`
+  to `(now_ms - dispatched_ms)/1000 + 60` (max `86400`), and shares monotonic
+  cumulative high-water (`GREATEST`) settlement semantics with `cloud-tools.c` so
+  retries and runner finishes never double-count or drop costs.
+
+Check: `pnpm --dir web exec vitest run src/tests/BillingConservation.test.ts src/tests/StarterCredits.test.ts src/tests/OpenCodeWorkerCli.test.ts`.
+
 

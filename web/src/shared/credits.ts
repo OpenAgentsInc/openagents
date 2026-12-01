@@ -262,8 +262,27 @@ const MODEL_RATES: Readonly<Record<string, ModelMicrosRate>> = {
 }
 
 /**
- * Computes inference cost in USD micros from token usage.
- * Always returns a non-negative integer (minimum 1 micro when any token was used).
+ * Standard reference BTC/USD rate ($100,000/BTC) used to project USD-micro
+ * billing amounts onto the integer `costMsat` field of `openagents.chat.event.v2`
+ * (at $100,000/BTC, 1 USD micro === 1 msat).
+ */
+export const DEFAULT_USD_PER_BTC_FOR_EVENT_COST = 100_000
+
+export const usdMicrosToCostMsat = (
+  usdMicros: number,
+  usdPerBtc: number = DEFAULT_USD_PER_BTC_FOR_EVENT_COST
+): number => {
+  const safeMicros = Math.max(0, Math.trunc(Number.isFinite(usdMicros) ? usdMicros : 0))
+  if (safeMicros === 0) return 0
+  const safeRate =
+    Number.isFinite(usdPerBtc) && usdPerBtc > 0 ? usdPerBtc : DEFAULT_USD_PER_BTC_FOR_EVENT_COST
+  return Math.max(1, Math.round((safeMicros * 100_000) / safeRate))
+}
+
+/**
+ * Computes inference cost in integer USD micros from provider token usage.
+ * Uses integer floor so `charge <= price * provider tokens` holds strictly
+ * for every single call and across any multi-step sum.
  */
 export const computeInferenceCostMicros = (input: {
   readonly model?: string | undefined
@@ -294,7 +313,7 @@ export const computeInferenceCostMicros = (input: {
       safeOutput * rate.outputPerMillion) /
     1_000_000
 
-  return Math.max(1, Math.ceil(rawMicros))
+  return Math.max(0, Math.floor(rawMicros))
 }
 
 export interface CloudTurnUsageSample {
@@ -304,27 +323,53 @@ export interface CloudTurnUsageSample {
   readonly reasoning?: number | undefined
 }
 
-export const computeCloudTurnCostMicros = (input: {
+export interface CloudTurnCostBreakdown {
+  readonly costMicros: number
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly cachedTokens: number
+  readonly reasoningTokens: number
+  readonly hadUsageEvents: boolean
+}
+
+export const computeCloudTurnCostBreakdown = (input: {
   readonly model?: string | undefined
   readonly usageEvents?: ReadonlyArray<CloudTurnUsageSample> | undefined
   readonly completionText?: string | undefined
   readonly streamedTextChars?: number | undefined
   readonly userPromptChars?: number | undefined
   readonly isCancelled?: boolean | undefined
-}): number => {
+}): CloudTurnCostBreakdown => {
   let sumInput = 0
   let sumOutput = 0
   let sumCacheRead = 0
   let sumReasoning = 0
+  let stepCostSum = 0
+  let hadUsageEvents = false
 
   for (const u of input.usageEvents ?? []) {
-    if (Number.isFinite(u.input) && u.input > 0) sumInput += Math.trunc(u.input)
-    if (Number.isFinite(u.output) && u.output > 0) sumOutput += Math.trunc(u.output)
-    if (typeof u.cacheRead === "number" && Number.isFinite(u.cacheRead) && u.cacheRead > 0) {
-      sumCacheRead += Math.trunc(u.cacheRead)
-    }
-    if (typeof u.reasoning === "number" && Number.isFinite(u.reasoning) && u.reasoning > 0) {
-      sumReasoning += Math.trunc(u.reasoning)
+    const inp = Number.isFinite(u.input) && u.input > 0 ? Math.trunc(u.input) : 0
+    const out = Number.isFinite(u.output) && u.output > 0 ? Math.trunc(u.output) : 0
+    const cached =
+      typeof u.cacheRead === "number" && Number.isFinite(u.cacheRead) && u.cacheRead > 0
+        ? Math.min(inp, Math.trunc(u.cacheRead))
+        : 0
+    const reasoning =
+      typeof u.reasoning === "number" && Number.isFinite(u.reasoning) && u.reasoning > 0
+        ? Math.trunc(u.reasoning)
+        : 0
+    if (inp > 0 || out > 0 || reasoning > 0) {
+      hadUsageEvents = true
+      sumInput += inp
+      sumOutput += out
+      sumCacheRead += cached
+      sumReasoning += reasoning
+      stepCostSum += computeInferenceCostMicros({
+        model: input.model,
+        inputTokens: inp,
+        outputTokens: out + reasoning,
+        cachedInputTokens: cached
+      })
     }
   }
 
@@ -337,13 +382,40 @@ export const computeCloudTurnCostMicros = (input: {
   const estimatedOutputFromText =
     completionChars > 0 ? Math.max(1, Math.ceil(completionChars / 4)) : 0
 
-  if (input.isCancelled && sumInput === 0 && reportedOutput === 0 && completionChars === 0) {
-    return 0
+  if (hadUsageEvents && sumInput > 0) {
+    return {
+      costMicros: stepCostSum,
+      inputTokens: sumInput,
+      outputTokens: sumOutput,
+      cachedTokens: sumCacheRead,
+      reasoningTokens: sumReasoning,
+      hadUsageEvents: true
+    }
   }
 
-  const effectiveOutput = Math.max(reportedOutput, estimatedOutputFromText)
+  if (input.isCancelled && sumInput === 0 && reportedOutput === 0 && completionChars === 0) {
+    return {
+      costMicros: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+      reasoningTokens: 0,
+      hadUsageEvents
+    }
+  }
+
+  const effectiveOutput = hadUsageEvents
+    ? reportedOutput
+    : Math.max(reportedOutput, estimatedOutputFromText)
   if (sumInput === 0 && effectiveOutput === 0) {
-    return 0
+    return {
+      costMicros: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+      reasoningTokens: 0,
+      hadUsageEvents
+    }
   }
 
   const promptTokensEst = Math.ceil(
@@ -352,10 +424,64 @@ export const computeCloudTurnCostMicros = (input: {
   const effectiveInput =
     sumInput > 0 ? sumInput : Math.max(128, promptTokensEst + effectiveOutput * 2)
 
-  return computeInferenceCostMicros({
+  const costMicros = computeInferenceCostMicros({
     model: input.model,
     inputTokens: effectiveInput,
     outputTokens: effectiveOutput,
     cachedInputTokens: sumInput > 0 ? sumCacheRead : 0
   })
+
+  return {
+    costMicros,
+    inputTokens: effectiveInput,
+    outputTokens: hadUsageEvents ? sumOutput : effectiveOutput,
+    cachedTokens: sumInput > 0 ? sumCacheRead : 0,
+    reasoningTokens: sumReasoning,
+    hadUsageEvents
+  }
+}
+
+export const computeCloudTurnCostMicros = (input: {
+  readonly model?: string | undefined
+  readonly usageEvents?: ReadonlyArray<CloudTurnUsageSample> | undefined
+  readonly completionText?: string | undefined
+  readonly streamedTextChars?: number | undefined
+  readonly userPromptChars?: number | undefined
+  readonly isCancelled?: boolean | undefined
+}): number => computeCloudTurnCostBreakdown(input).costMicros
+
+export interface CreditLedgerEntrySnapshot {
+  readonly entryId: string
+  readonly accountId: string
+  readonly kind: "grant" | "debit"
+  readonly deltaMicros: number
+  readonly amountMicros: number
+  readonly balanceAfterMicros: number
+  readonly reason: string
+  readonly model: string | null
+  readonly conversationId: string | null
+  readonly turnId: string | null
+  readonly grantId: string | null
+  readonly stopReason: string | null
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly cachedTokens: number
+  readonly reasoningTokens: number
+  readonly createdAtMs: number
+}
+
+export interface CreditLedgerPage {
+  readonly accountId: string
+  readonly entries: ReadonlyArray<CreditLedgerEntrySnapshot>
+  readonly hasMore: boolean
+  readonly nextBeforeMs: number | null
+}
+
+export interface AccountUsageSummarySnapshot {
+  readonly todayTokens: number
+  readonly todayInputTokens: number
+  readonly todayOutputTokens: number
+  readonly todayCachedTokens: number
+  readonly todayUsdMicros: number
+  readonly monthUsdMicros: number
 }

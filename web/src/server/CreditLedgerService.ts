@@ -1,6 +1,9 @@
 import { Context, Effect, Layer } from "effect"
 import {
+  type AccountUsageSummarySnapshot,
   computeActiveBalanceFromRecords,
+  type CreditLedgerEntrySnapshot,
+  type CreditLedgerPage,
   evaluateGitHubAccountAge,
   formatUsdCredits,
   isStarterGrantType,
@@ -112,7 +115,26 @@ export interface CreditLedgerServiceApi {
     readonly amountMicros: number
     readonly reason: string
     readonly nowMs?: number | undefined
+    readonly model?: string | undefined
+    readonly conversationId?: string | undefined
+    readonly turnId?: string | undefined
+    readonly stopReason?: string | undefined
+    readonly inputTokens?: number | undefined
+    readonly outputTokens?: number | undefined
+    readonly cachedTokens?: number | undefined
+    readonly reasoningTokens?: number | undefined
   }) => Effect.Effect<DeductCreditsResult>
+  readonly listLedgerEntries: (
+    accountId: string,
+    opts?: {
+      readonly limit?: number | undefined
+      readonly beforeMs?: number | undefined
+    }
+  ) => Effect.Effect<CreditLedgerPage>
+  readonly getUsageSummary: (
+    accountId: string,
+    nowMs?: number
+  ) => Effect.Effect<AccountUsageSummarySnapshot>
 }
 
 export const buildPublicCreditStatus = (input: {
@@ -206,6 +228,21 @@ export class CreditLedgerService extends Context.Service<
     const grantsByAccount = new Map<string, Array<RawCreditGrantRecord>>()
     const grantByGithubUserId = new Map<string, RawCreditGrantRecord>()
     const balanceByAccount = new Map<string, RawAccountBalanceRecord>()
+    const ledgerByAccount = new Map<string, Array<CreditLedgerEntrySnapshot>>()
+    let ledgerSeq = 0
+    const appendLedgerEntry = (entry: Omit<CreditLedgerEntrySnapshot, "entryId"> & { readonly entryId?: string | undefined }) => {
+      if (entry.amountMicros <= 0) return
+      ledgerSeq += 1
+      const list = ledgerByAccount.get(entry.accountId) ?? []
+      list.push({
+        ...entry,
+        entryId:
+          entry.entryId && entry.entryId.trim().length > 0
+            ? entry.entryId.trim()
+            : `${entry.kind}:${entry.accountId}:${entry.turnId || entry.grantId || entry.reason}:${entry.createdAtMs}:${ledgerSeq}`
+      })
+      ledgerByAccount.set(entry.accountId, list)
+    }
     const maxStarterClaims =
       typeof opts?.maxStarterClaims === "number" &&
       Number.isFinite(opts.maxStarterClaims) &&
@@ -218,6 +255,28 @@ export class CreditLedgerService extends Context.Service<
       grantsByAccount.set(seed.accountId, [...existing, seed])
       if (seed.githubUserId.trim().length > 0) {
         grantByGithubUserId.set(seed.githubUserId.trim(), seed)
+      }
+      const initMicros = Math.max(0, Math.trunc(seed.initialMicros))
+      if (initMicros > 0) {
+        appendLedgerEntry({
+          entryId: `grant:${seed.grantId}`,
+          accountId: seed.accountId,
+          kind: "grant",
+          deltaMicros: initMicros,
+          amountMicros: initMicros,
+          balanceAfterMicros: Math.max(0, Math.trunc(seed.remainingMicros)),
+          reason: seed.grantType,
+          model: null,
+          conversationId: null,
+          turnId: null,
+          grantId: seed.grantId,
+          stopReason: null,
+          inputTokens: 0,
+          outputTokens: 0,
+          cachedTokens: 0,
+          reasoningTokens: 0,
+          createdAtMs: seed.grantedAtMs
+        })
       }
     }
 
@@ -368,6 +427,25 @@ export class CreditLedgerService extends Context.Service<
           grantsByAccount.set(cleanAccount, [...existingList, grant])
           grantByGithubUserId.set(cleanGhId, grant)
           const status = syncBalance(cleanAccount, now)
+          appendLedgerEntry({
+            entryId: `grant:${grant.grantId}`,
+            accountId: cleanAccount,
+            kind: "grant",
+            deltaMicros: STARTER_CREDIT_MICROS,
+            amountMicros: STARTER_CREDIT_MICROS,
+            balanceAfterMicros: status.balanceUsdMicros,
+            reason: STARTER_GRANT_TYPE,
+            model: null,
+            conversationId: null,
+            turnId: null,
+            grantId: grant.grantId,
+            stopReason: null,
+            inputTokens: 0,
+            outputTokens: 0,
+            cachedTokens: 0,
+            reasoningTokens: 0,
+            createdAtMs: now
+          })
 
           return {
             ok: true,
@@ -426,7 +504,29 @@ export class CreditLedgerService extends Context.Service<
             })
             if (accountChanged) {
               grantsByAccount.set(accountId, nextList)
-              syncBalance(accountId, now)
+              const status = syncBalance(accountId, now)
+              for (const up of upgradedAccounts) {
+                if (up.accountId !== accountId) continue
+                appendLedgerEntry({
+                  entryId: `grant_bump:${accountId}:${STARTER_CREDIT_MICROS}`,
+                  accountId,
+                  kind: "grant",
+                  deltaMicros: up.deltaMicros,
+                  amountMicros: up.deltaMicros,
+                  balanceAfterMicros: status.balanceUsdMicros,
+                  reason: "starter_upgrade_100",
+                  model: null,
+                  conversationId: null,
+                  turnId: null,
+                  grantId: `${STARTER_GRANT_TYPE}:${up.githubLogin}`,
+                  stopReason: null,
+                  inputTokens: 0,
+                  outputTokens: 0,
+                  cachedTokens: 0,
+                  reasoningTokens: 0,
+                  createdAtMs: now
+                })
+              }
             }
           }
 
@@ -440,7 +540,20 @@ export class CreditLedgerService extends Context.Service<
           }
         }),
 
-      deduct: ({ accountId, amountMicros, nowMs }) =>
+      deduct: ({
+        accountId,
+        amountMicros,
+        cachedTokens,
+        conversationId,
+        inputTokens,
+        model,
+        nowMs,
+        outputTokens,
+        reason,
+        reasoningTokens,
+        stopReason,
+        turnId
+      }) =>
         Effect.sync(() => {
           const now = nowMs ?? Date.now()
           const requested = Math.max(0, Math.trunc(Number.isFinite(amountMicros) ? amountMicros : 0))
@@ -475,11 +588,90 @@ export class CreditLedgerService extends Context.Service<
           }
 
           const status = syncBalance(accountId, now)
+          if (deducted > 0) {
+            const safeInt = (v: number | undefined): number =>
+              typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.trunc(v) : 0
+            appendLedgerEntry({
+              accountId,
+              kind: "debit",
+              deltaMicros: -deducted,
+              amountMicros: deducted,
+              balanceAfterMicros: status.balanceUsdMicros,
+              reason,
+              model: model && model.trim().length > 0 ? model.trim() : null,
+              conversationId:
+                conversationId && conversationId.trim().length > 0 ? conversationId.trim() : null,
+              turnId: turnId && turnId.trim().length > 0 ? turnId.trim() : null,
+              grantId: null,
+              stopReason: stopReason && stopReason.trim().length > 0 ? stopReason.trim() : null,
+              inputTokens: safeInt(inputTokens),
+              outputTokens: safeInt(outputTokens),
+              cachedTokens: safeInt(cachedTokens),
+              reasoningTokens: safeInt(reasoningTokens),
+              createdAtMs: now
+            })
+          }
           return {
             ok: true,
             deductedMicros: deducted,
             balanceUsdMicros: status.balanceUsdMicros,
             nearestExpiryMs: status.nearestExpiryMs
+          }
+        }),
+
+      listLedgerEntries: (accountId, listOpts) =>
+        Effect.sync(() => {
+          const cleanAccount = accountId.trim()
+          const pageSize =
+            typeof listOpts?.limit === "number" && Number.isFinite(listOpts.limit) && listOpts.limit > 0
+              ? Math.min(200, Math.max(1, Math.trunc(listOpts.limit)))
+              : 50
+          const beforeMs = listOpts?.beforeMs
+          const all = [...(ledgerByAccount.get(cleanAccount) ?? [])]
+            .filter((e) => beforeMs === undefined || e.createdAtMs < beforeMs)
+            .sort((a, b) => b.createdAtMs - a.createdAtMs)
+          const hasMore = all.length > pageSize
+          const entries = hasMore ? all.slice(0, pageSize) : all
+          const nextBeforeMs =
+            hasMore && entries.length > 0 ? entries[entries.length - 1]!.createdAtMs : null
+          return {
+            accountId: cleanAccount,
+            entries,
+            hasMore,
+            nextBeforeMs
+          }
+        }),
+
+      getUsageSummary: (accountId, nowMs) =>
+        Effect.sync(() => {
+          const cleanAccount = accountId.trim()
+          const now = nowMs ?? Date.now()
+          const d = new Date(now)
+          const todayStartMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())
+          const monthStartMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)
+          let todayInputTokens = 0
+          let todayOutputTokens = 0
+          let todayCachedTokens = 0
+          let todayUsdMicros = 0
+          let monthUsdMicros = 0
+          for (const entry of ledgerByAccount.get(cleanAccount) ?? []) {
+            if (entry.kind !== "debit") continue
+            if (entry.createdAtMs < monthStartMs) continue
+            monthUsdMicros += entry.amountMicros
+            if (entry.createdAtMs >= todayStartMs) {
+              todayUsdMicros += entry.amountMicros
+              todayInputTokens += entry.inputTokens
+              todayOutputTokens += entry.outputTokens + entry.reasoningTokens
+              todayCachedTokens += entry.cachedTokens
+            }
+          }
+          return {
+            todayTokens: todayInputTokens + todayOutputTokens,
+            todayInputTokens,
+            todayOutputTokens,
+            todayCachedTokens,
+            todayUsdMicros,
+            monthUsdMicros
           }
         })
     }
@@ -564,13 +756,36 @@ export class CreditLedgerService extends Context.Service<
             }))
           ),
 
-      deduct: ({ accountId, amountMicros, reason, nowMs }) =>
+      deduct: ({
+        accountId,
+        amountMicros,
+        cachedTokens,
+        conversationId,
+        inputTokens,
+        model,
+        nowMs,
+        outputTokens,
+        reason,
+        reasoningTokens,
+        stopReason,
+        turnId
+      }) =>
         convex
           .mutation<DeductCreditsResult>("accounts:deductCreditsInternal", {
             accountId,
             amountMicros: Math.max(0, Math.trunc(amountMicros)),
             reason,
-            ...(nowMs !== undefined ? { nowMs } : {})
+            ...(nowMs !== undefined ? { nowMs } : {}),
+            ...(model !== undefined ? { model } : {}),
+            ...(conversationId !== undefined ? { conversationId } : {}),
+            ...(turnId !== undefined ? { turnId } : {}),
+            ...(stopReason !== undefined ? { stopReason } : {}),
+            ...(inputTokens !== undefined ? { inputTokens: Math.max(0, Math.trunc(inputTokens)) } : {}),
+            ...(outputTokens !== undefined ? { outputTokens: Math.max(0, Math.trunc(outputTokens)) } : {}),
+            ...(cachedTokens !== undefined ? { cachedTokens: Math.max(0, Math.trunc(cachedTokens)) } : {}),
+            ...(reasoningTokens !== undefined
+              ? { reasoningTokens: Math.max(0, Math.trunc(reasoningTokens)) }
+              : {})
           })
           .pipe(
             Effect.orElseSucceed(() => ({
@@ -578,6 +793,39 @@ export class CreditLedgerService extends Context.Service<
               deductedMicros: 0,
               balanceUsdMicros: 0,
               nearestExpiryMs: null
+            }))
+          ),
+
+      listLedgerEntries: (accountId, listOpts) =>
+        convex
+          .query<CreditLedgerPage>("accounts:listCreditLedgerInternal", {
+            accountId,
+            ...(listOpts?.limit !== undefined ? { limit: listOpts.limit } : {}),
+            ...(listOpts?.beforeMs !== undefined ? { beforeMs: listOpts.beforeMs } : {})
+          })
+          .pipe(
+            Effect.orElseSucceed(() => ({
+              accountId,
+              entries: [],
+              hasMore: false,
+              nextBeforeMs: null
+            }))
+          ),
+
+      getUsageSummary: (accountId, nowMs) =>
+        convex
+          .query<AccountUsageSummarySnapshot>("accounts:getUsageSummaryInternal", {
+            accountId,
+            ...(nowMs !== undefined ? { nowMs } : {})
+          })
+          .pipe(
+            Effect.orElseSucceed(() => ({
+              todayTokens: 0,
+              todayInputTokens: 0,
+              todayOutputTokens: 0,
+              todayCachedTokens: 0,
+              todayUsdMicros: 0,
+              monthUsdMicros: 0
             }))
           )
     }

@@ -15,7 +15,12 @@ import {
   findAccessibleConversationDoc,
   findAccessibleTurnDoc,
 } from "./shared/conversationAccess";
-import { deductManagedCloudTurnCreditsInTx } from "./shared/credits";
+import {
+  computeInferenceCostMicros,
+  deductManagedCloudTurnCreditsInTx,
+  isManagedProviderAccountId,
+  usdMicrosToCostMsat,
+} from "./shared/credits";
 import { scheduleNotificationTransition } from "./shared/notificationTrigger";
 import {
   EVENTS_DEFAULT_PAGE_LIMIT,
@@ -167,9 +172,58 @@ const appendEvent = FunctionImpl.make(
       const resolvedConversationId = conv.externalId;
       const ownerAccountId = conv.accountId;
       const now = createdMs ?? Date.now();
-      const nextSeq = conv.lastEventSeq + 1;
+      let nextSeq = conv.lastEventSeq + 1;
       const resolvedApprovalStatus = approvalStatus ?? "";
       const resolvedStopReason = stopReason ?? "";
+
+      // Load turn doc early so managed credit billing and usage cost attribution
+      // have full provider/model/prompt context inside the same transaction.
+      const turn = yield* reader
+        .table("turns")
+        .index("by_account_turnId", (q) =>
+          q.eq("accountId", ownerAccountId).eq("turnId", turnId),
+        )
+        .first()
+        .pipe(Effect.orDie);
+
+      const effectiveProviderAccountId =
+        (Option.isSome(turn) ? turn.value.request.providerAccountId : undefined) ??
+        conv.providerAccountId;
+      const effectiveModel =
+        (model && model.trim().length > 0 ? model.trim() : undefined) ??
+        (Option.isSome(turn) && turn.value.model.trim().length > 0
+          ? turn.value.model.trim()
+          : undefined) ??
+        conv.threadModel ??
+        "google/gemini-4-neon";
+
+      let finalEventCostMsat = resolvedCostMsat;
+      let finalUsage = usage ?? null;
+
+      if (
+        kind === "usage" &&
+        finalUsage !== null &&
+        resolvedCompute !== "local" &&
+        isManagedProviderAccountId(effectiveProviderAccountId)
+      ) {
+        const computedStepMicros =
+          typeof finalUsage.costUsdMicros === "number" &&
+          Number.isFinite(finalUsage.costUsdMicros) &&
+          finalUsage.costUsdMicros > 0
+            ? Math.trunc(finalUsage.costUsdMicros)
+            : computeInferenceCostMicros({
+                model: effectiveModel,
+                inputTokens: finalUsage.input,
+                outputTokens: finalUsage.output + finalUsage.reasoning,
+                cachedInputTokens: finalUsage.cacheRead,
+              });
+        if (finalUsage.costUsdMicros === undefined && computedStepMicros > 0) {
+          finalUsage = { ...finalUsage, costUsdMicros: computedStepMicros };
+        }
+        if (finalEventCostMsat === 0 && computedStepMicros > 0) {
+          finalEventCostMsat = usdMicrosToCostMsat(computedStepMicros);
+        }
+      }
 
       const shouldDeductManagedTurn =
         (kind === "completed" && failed !== true) || kind === "cancelled";
@@ -185,6 +239,84 @@ const appendEvent = FunctionImpl.make(
               .collect()
               .pipe(Effect.orDie)
           : [];
+
+      const turnAlreadyTerminal =
+        Option.isSome(turn) &&
+        (turn.value.state === TURN_STATE_COMPLETED ||
+          turn.value.state === TURN_STATE_CANCELLED);
+
+      let deductedCostMsat = 0;
+      if (shouldDeductManagedTurn) {
+        const userPromptChars = Option.isSome(turn)
+          ? turn.value.request.task.length
+          : 0;
+        const deduction = yield* deductManagedCloudTurnCreditsInTx({
+          accountId: ownerAccountId,
+          conversationId: resolvedConversationId,
+          turnId,
+          compute: resolvedCompute,
+          providerAccountId: effectiveProviderAccountId,
+          model: effectiveModel,
+          turnAlreadyTerminal,
+          priorTurnEvents: priorTurnEventsForBilling,
+          currentEvents: [
+            {
+              kind,
+              text: inlineText,
+              failed: failed ?? false,
+              stopReason: resolvedStopReason,
+              usage: finalUsage,
+            },
+          ],
+          userPromptChars,
+          nowMs: now,
+        });
+        deductedCostMsat = deduction.costMsat;
+        if (deduction.deductedMicros > 0 && !deduction.breakdown.hadUsageEvents) {
+          // Guarantee zero silent credit debits: emit an auditable `usage` event
+          // immediately before the terminal event whenever a turn (especially a
+          // cancelled turn) incurs a credit charge without a prior usage event.
+          yield* writer
+            .table("turnEvents")
+            .insert({
+              accountId: ownerAccountId,
+              conversationId: resolvedConversationId,
+              turnId,
+              sequence: nextSeq,
+              kind: "usage",
+              text: "",
+              toolId: "",
+              toolName: "",
+              toolArgs: "",
+              diff: "",
+              failed: false,
+              approvalStatus: "",
+              compute: resolvedCompute,
+              model: model ?? effectiveModel,
+              costMsat: deduction.costMsat,
+              sourceDevice: sourceDevice ?? conv.sourceDevice,
+              workspace: workspace ?? conv.workspace,
+              usage: {
+                input: deduction.breakdown.inputTokens,
+                output: deduction.breakdown.outputTokens,
+                cacheRead: deduction.breakdown.cachedTokens,
+                cacheWrite: 0,
+                reasoning: deduction.breakdown.reasoningTokens,
+                costUsdMicros: deduction.deductedMicros,
+              },
+              stopReason:
+                kind === "cancelled"
+                  ? resolvedStopReason || "stopped"
+                  : resolvedStopReason,
+              createdMs: now,
+            })
+            .pipe(Effect.orDie);
+          nextSeq += 1;
+        }
+        if (finalEventCostMsat === 0 && deductedCostMsat > 0) {
+          finalEventCostMsat = deductedCostMsat;
+        }
+      }
 
       const eventDocId = yield* writer
         .table("turnEvents")
@@ -208,10 +340,10 @@ const appendEvent = FunctionImpl.make(
           ...(options !== undefined ? { options } : {}),
           compute: resolvedCompute,
           model: model ?? "",
-          costMsat: resolvedCostMsat,
+          costMsat: finalEventCostMsat,
           sourceDevice: sourceDevice ?? conv.sourceDevice,
           workspace: workspace ?? conv.workspace,
-          usage: usage ?? null,
+          usage: finalUsage,
           stopReason: resolvedStopReason,
           createdMs: now,
         })
@@ -246,54 +378,6 @@ const appendEvent = FunctionImpl.make(
         })
         .pipe(Effect.orDie);
 
-      // Advance turn state if this turn exists in `turns`
-      const turn = yield* reader
-        .table("turns")
-        .index("by_account_turnId", (q) =>
-          q.eq("accountId", ownerAccountId).eq("turnId", turnId),
-        )
-        .first()
-        .pipe(Effect.orDie);
-
-      const turnAlreadyTerminal =
-        Option.isSome(turn) &&
-        (turn.value.state === TURN_STATE_COMPLETED ||
-          turn.value.state === TURN_STATE_CANCELLED);
-
-      if (shouldDeductManagedTurn) {
-        const effectiveProviderAccountId =
-          (Option.isSome(turn) ? turn.value.request.providerAccountId : undefined) ??
-          conv.providerAccountId;
-        const effectiveModel =
-          (model && model.trim().length > 0 ? model.trim() : undefined) ??
-          (Option.isSome(turn) && turn.value.model.trim().length > 0
-            ? turn.value.model.trim()
-            : undefined) ??
-          conv.threadModel ??
-          "google/gemini-4-neon";
-        const userPromptChars = Option.isSome(turn)
-          ? turn.value.request.task.length
-          : 0;
-        yield* deductManagedCloudTurnCreditsInTx({
-          accountId: ownerAccountId,
-          compute: resolvedCompute,
-          providerAccountId: effectiveProviderAccountId,
-          model: effectiveModel,
-          turnAlreadyTerminal,
-          priorTurnEvents: priorTurnEventsForBilling,
-          currentEvents: [
-            {
-              kind,
-              text: inlineText,
-              failed: failed ?? false,
-              usage: usage ?? null,
-            },
-          ],
-          userPromptChars,
-          nowMs: now,
-        });
-      }
-
       if (Option.isSome(turn)) {
         if (kind === "approval") {
           const nextState =
@@ -311,7 +395,7 @@ const appendEvent = FunctionImpl.make(
               state: TURN_STATE_COMPLETED,
               stopReason: resolvedStopReason || "finished",
               costMsat:
-                resolvedCostMsat > 0 ? resolvedCostMsat : turn.value.costMsat,
+                finalEventCostMsat > 0 ? finalEventCostMsat : turn.value.costMsat,
               updatedMs: now,
             })
             .pipe(Effect.orDie);
@@ -331,6 +415,8 @@ const appendEvent = FunctionImpl.make(
             .patch(turn.value._id, {
               state: TURN_STATE_CANCELLED,
               stopReason: resolvedStopReason || "cancelled",
+              costMsat:
+                finalEventCostMsat > 0 ? finalEventCostMsat : turn.value.costMsat,
               updatedMs: now,
             })
             .pipe(Effect.orDie);

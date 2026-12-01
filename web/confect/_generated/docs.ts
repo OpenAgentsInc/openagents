@@ -13,6 +13,7 @@ export type BriefingSubscriptionsDoc = Document.Document<typeof schemaDefinition
 export type BrowserSessionsDoc = Document.Document<typeof schemaDefinition, "browserSessions">;
 export type ConversationsDoc = Document.Document<typeof schemaDefinition, "conversations">;
 export type CreditGrantsDoc = Document.Document<typeof schemaDefinition, "creditGrants">;
+export type CreditLedgerDoc = Document.Document<typeof schemaDefinition, "creditLedger">;
 export type DesktopAuditDoc = Document.Document<typeof schemaDefinition, "desktopAudit">;
 export type DesktopControlCommandsDoc = Document.Document<typeof schemaDefinition, "desktopControlCommands">;
 export type DesktopExecOpsDoc = Document.Document<typeof schemaDefinition, "desktopExecOps">;
@@ -67,6 +68,7 @@ export interface Docs {
   browserSessions: BrowserSessionsDoc;
   conversations: ConversationsDoc;
   creditGrants: CreditGrantsDoc;
+  creditLedger: CreditLedgerDoc;
   desktopAudit: DesktopAuditDoc;
   desktopControlCommands: DesktopControlCommandsDoc;
   desktopExecOps: DesktopExecOpsDoc;

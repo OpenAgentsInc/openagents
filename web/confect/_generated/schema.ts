@@ -12,6 +12,7 @@ import briefingSubscriptions from "./tables/briefingSubscriptions";
 import browserSessions from "./tables/browserSessions";
 import conversations from "./tables/conversations";
 import creditGrants from "./tables/creditGrants";
+import creditLedger from "./tables/creditLedger";
 import desktopAudit from "./tables/desktopAudit";
 import desktopControlCommands from "./tables/desktopControlCommands";
 import desktopExecOps from "./tables/desktopExecOps";
@@ -66,6 +67,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly browserSessions: typeof browserSessions;
   readonly conversations: typeof conversations;
   readonly creditGrants: typeof creditGrants;
+  readonly creditLedger: typeof creditLedger;
   readonly desktopAudit: typeof desktopAudit;
   readonly desktopControlCommands: typeof desktopControlCommands;
   readonly desktopExecOps: typeof desktopExecOps;
@@ -119,6 +121,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   browserSessions,
   conversations,
   creditGrants,
+  creditLedger,
   desktopAudit,
   desktopControlCommands,
   desktopExecOps,

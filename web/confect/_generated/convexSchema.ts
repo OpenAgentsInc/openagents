@@ -13,6 +13,7 @@ import briefingSubscriptions from "./tables/briefingSubscriptions";
 import browserSessions from "./tables/browserSessions";
 import conversations from "./tables/conversations";
 import creditGrants from "./tables/creditGrants";
+import creditLedger from "./tables/creditLedger";
 import desktopAudit from "./tables/desktopAudit";
 import desktopControlCommands from "./tables/desktopControlCommands";
 import desktopExecOps from "./tables/desktopExecOps";
@@ -67,6 +68,7 @@ export default $defineSchema({
   browserSessions: $Table.tableDefinition(browserSessions),
   conversations: $Table.tableDefinition(conversations),
   creditGrants: $Table.tableDefinition(creditGrants),
+  creditLedger: $Table.tableDefinition(creditLedger),
   desktopAudit: $Table.tableDefinition(desktopAudit),
   desktopControlCommands: $Table.tableDefinition(desktopControlCommands),
   desktopExecOps: $Table.tableDefinition(desktopExecOps),

@@ -115,9 +115,10 @@ import {
 } from "./AutonomousOrchestrator.ts"
 import { buildPublicCreditStatus, CreditLedgerService } from "./CreditLedgerService.ts"
 import {
-  computeCloudTurnCostMicros,
+  computeCloudTurnCostBreakdown,
   isManagedProviderAccountId,
-  STARTER_CREDIT_DOLLARS
+  STARTER_CREDIT_DOLLARS,
+  usdMicrosToCostMsat
 } from "../shared/credits.ts"
 import { DesktopHostError, DesktopHostHub } from "./DesktopHostHub.ts"
 import { EnvironmentStore, EnvironmentStoreError } from "./EnvironmentStore.ts"
@@ -2962,22 +2963,60 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
                     completionText = rowText
                   }
                 }
-                const costMicros = computeCloudTurnCostMicros({
-                  model: payload.model || "google/gemini-4-neon",
+                const effModel = payload.model || "google/gemini-4-neon"
+                const stopReason =
+                  terminalEv.stopReason ||
+                  (terminalEv.kind === "cancelled" ? "stopped" : "finished")
+                const breakdown = computeCloudTurnCostBreakdown({
+                  model: effModel,
                   usageEvents,
                   completionText,
                   streamedTextChars,
                   userPromptChars,
                   isCancelled: terminalEv.kind === "cancelled"
                 })
-                if (costMicros > 0) {
-                  yield* creditLedger
+                if (breakdown.costMicros > 0) {
+                  const deductRes = yield* creditLedger
                     .deduct({
                       accountId,
-                      amountMicros: costMicros,
-                      reason: `sandbox_turn:${turn}`
+                      amountMicros: breakdown.costMicros,
+                      reason: `sandbox_turn:${turn}`,
+                      model: effModel,
+                      conversationId: conversation,
+                      turnId: turn,
+                      stopReason,
+                      inputTokens: breakdown.inputTokens,
+                      outputTokens: breakdown.outputTokens,
+                      cachedTokens: breakdown.cachedTokens,
+                      reasoningTokens: breakdown.reasoningTokens
                     })
-                    .pipe(Effect.ignore)
+                    .pipe(Effect.orElseSucceed(() => null))
+                  if (deductRes && deductRes.deductedMicros > 0 && !breakdown.hadUsageEvents) {
+                    yield* store
+                      .appendEvent(accountId, {
+                        conversation,
+                        turn,
+                        event: {
+                          kind: "usage",
+                          usage: {
+                            input: breakdown.inputTokens,
+                            output: breakdown.outputTokens,
+                            cacheRead: breakdown.cachedTokens,
+                            cacheWrite: 0,
+                            reasoning: breakdown.reasoningTokens,
+                            costUsdMicros: deductRes.deductedMicros
+                          },
+                          stopReason:
+                            terminalEv.kind === "cancelled" ? stopReason : undefined
+                        },
+                        compute: "sandbox",
+                        model: effModel,
+                        costMsat: usdMicrosToCostMsat(deductRes.deductedMicros),
+                        sourceDevice: "sandbox",
+                        workspace: payload.workspace
+                      })
+                      .pipe(Effect.ignore)
+                  }
                 }
               }
             }
@@ -3436,24 +3475,73 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
                 activeRuns += 1
               }
             }
-            const creditSummary = yield* creditLedger.getAccountSummary(principal.accountId, nowMs)
-            return yield* jsonResponse({
-              updatedAtMs: nowMs,
-              source: "cloud",
-              todayTokens: 0,
-              todayInputTokens: 0,
-              todayOutputTokens: 0,
-              todayCachedTokens: 0,
-              todayUsdMicros: 0,
-              monthUsdMicros: 0,
-              usdCreditsMicros: creditSummary.balanceUsdMicros,
-              creditsExpiresAtMs: creditSummary.nearestExpiryMs,
-              starterClaimed: creditSummary.starterClaimed,
-              starterCapReached: creditSummary.starterCapReached,
-              activeRuns,
-              activeSessionContextPct: 0,
-              providers: []
-            })
+            const [creditSummary, usageAgg] = yield* Effect.all([
+              creditLedger.getAccountSummary(principal.accountId, nowMs),
+              creditLedger.getUsageSummary(principal.accountId, nowMs)
+            ])
+            return yield* jsonResponse(
+              {
+                updatedAtMs: nowMs,
+                source: "cloud",
+                todayTokens: usageAgg.todayTokens,
+                todayInputTokens: usageAgg.todayInputTokens,
+                todayOutputTokens: usageAgg.todayOutputTokens,
+                todayCachedTokens: usageAgg.todayCachedTokens,
+                todayUsdMicros: usageAgg.todayUsdMicros,
+                monthUsdMicros: usageAgg.monthUsdMicros,
+                usdCreditsMicros: creditSummary.balanceUsdMicros,
+                creditsExpiresAtMs: creditSummary.nearestExpiryMs,
+                starterClaimed: creditSummary.starterClaimed,
+                starterCapReached: creditSummary.starterCapReached,
+                activeRuns,
+                activeSessionContextPct: 0,
+                providers: []
+              },
+              200,
+              { "cache-control": "no-store" }
+            )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      HttpRouter.route(
+        "GET",
+        "/api/v1/credits/ledger",
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const nowMs = Date.now()
+            const url = new URL(req.url, "http://localhost")
+            const rawLimit = url.searchParams.get("limit")
+            const rawBefore = url.searchParams.get("beforeMs") ?? url.searchParams.get("before_ms")
+            const parsedLimit = rawLimit !== null && rawLimit.trim().length > 0 ? Number(rawLimit) : undefined
+            const parsedBefore = rawBefore !== null && rawBefore.trim().length > 0 ? Number(rawBefore) : undefined
+            const limit =
+              parsedLimit !== undefined && Number.isFinite(parsedLimit) && parsedLimit > 0
+                ? Math.min(200, Math.max(1, Math.trunc(parsedLimit)))
+                : undefined
+            const beforeMs =
+              parsedBefore !== undefined && Number.isFinite(parsedBefore) && parsedBefore > 0
+                ? Math.trunc(parsedBefore)
+                : undefined
+            const [creditSummary, page] = yield* Effect.all([
+              creditLedger.getAccountSummary(principal.accountId, nowMs),
+              creditLedger.listLedgerEntries(principal.accountId, {
+                ...(limit !== undefined ? { limit } : {}),
+                ...(beforeMs !== undefined ? { beforeMs } : {})
+              })
+            ])
+            return yield* jsonResponse(
+              {
+                accountId: principal.accountId,
+                balanceUsdMicros: creditSummary.balanceUsdMicros,
+                nearestExpiryMs: creditSummary.nearestExpiryMs,
+                entries: page.entries,
+                hasMore: page.hasMore,
+                nextBeforeMs: page.nextBeforeMs
+              },
+              200,
+              { "cache-control": "no-store" }
+            )
           }).pipe(Effect.catch(mapAnyError))
       ),
 

@@ -52,6 +52,7 @@ export const InternalSyncEventInputSchema = Schema.Struct({
   question: Schema.optional(Schema.Boolean),
   options: Schema.optional(Schema.Array(Schema.String)),
   usage: Schema.optional(Schema.NullOr(CloudUsageSchema)),
+  costMsat: Schema.optional(Schema.Number),
   stopReason: Schema.optional(Schema.String),
   createdMs: Schema.optional(Schema.Number),
 });

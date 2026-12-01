@@ -389,6 +389,7 @@ export const API_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
   "POST /api/v1/control/sessions/send": "authenticated",
   "POST /api/v1/control/sessions/stop": "authenticated",
   "GET /api/v1/usage/summary": "authenticated",
+  "GET /api/v1/credits/ledger": "authenticated",
   "GET /api/v1/account/stream": "authenticated",
   "GET /api/sessions/:id/snapshot": "authenticated",
   "GET /api/sessions/:id/goal": "authenticated",

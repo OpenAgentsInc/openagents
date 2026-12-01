@@ -13,7 +13,12 @@ import {
   findAccessibleTurnDoc,
   resolveEffectiveTeamId,
 } from "./shared/conversationAccess";
-import { deductManagedCloudTurnCreditsInTx } from "./shared/credits";
+import {
+  computeInferenceCostMicros,
+  deductManagedCloudTurnCreditsInTx,
+  isManagedProviderAccountId,
+  usdMicrosToCostMsat,
+} from "./shared/credits";
 import { scheduleNotificationTransition } from "./shared/notificationTrigger";
 import {
   DESKTOP_CONTROL_LOGS_MAX_BYTES,
@@ -1061,7 +1066,8 @@ const applySyncInternal = FunctionImpl.make(
         readonly ticket?: number;
         readonly question?: boolean;
         readonly options?: ReadonlyArray<string>;
-        readonly usage: typeof turnEventsTable.Fields.Type.usage;
+        usage: typeof turnEventsTable.Fields.Type.usage;
+        costMsat: number;
         readonly stopReason: string;
         readonly createdMs: number;
       }> = [];
@@ -1077,6 +1083,7 @@ const applySyncInternal = FunctionImpl.make(
           failed: false,
           approvalStatus: "",
           usage: null,
+          costMsat,
           stopReason: "",
           createdMs: now,
         });
@@ -1086,6 +1093,14 @@ const applySyncInternal = FunctionImpl.make(
         const t = clampUtf8(ev.text ?? "", INLINE_PAYLOAD_CAP_BYTES).text;
         const rem = Math.max(0, INLINE_PAYLOAD_CAP_BYTES - utf8ByteLength(t));
         const d = clampUtf8(ev.diff ?? "", rem).text;
+        const evCostMsat =
+          compute === "local"
+            ? 0
+            : typeof ev.costMsat === "number" &&
+                Number.isInteger(ev.costMsat) &&
+                ev.costMsat >= 0
+              ? ev.costMsat
+              : costMsat;
         items.push({
           kind: ev.kind,
           text: t,
@@ -1099,6 +1114,7 @@ const applySyncInternal = FunctionImpl.make(
           ...(ev.question !== undefined ? { question: ev.question } : {}),
           ...(ev.options !== undefined ? { options: ev.options } : {}),
           usage: ev.usage ?? null,
+          costMsat: evCostMsat,
           stopReason: ev.stopReason ?? "",
           createdMs: ev.createdMs ?? now,
         });
@@ -1119,6 +1135,7 @@ const applySyncInternal = FunctionImpl.make(
           failed: false,
           approvalStatus: "",
           usage: null,
+          costMsat,
           stopReason: args.stopReason ?? "finished",
           createdMs: now,
         });
@@ -1132,6 +1149,68 @@ const applySyncInternal = FunctionImpl.make(
       const insertedEvents = [];
 
       const ownerAccountId = conv.accountId;
+      const existingTurn =
+        turnId.length > 0
+          ? yield* reader
+              .table("turns")
+              .index("by_account_turnId", (q) =>
+                q.eq("accountId", ownerAccountId).eq("turnId", turnId),
+              )
+              .first()
+              .pipe(Effect.orDie)
+          : Option.none();
+
+      const turnAlreadyTerminalForBilling =
+        Option.isSome(existingTurn) &&
+        (existingTurn.value.state === TURN_STATE_COMPLETED ||
+          existingTurn.value.state === TURN_STATE_CANCELLED);
+      const turnProviderAccountIdForBilling = Option.isSome(existingTurn)
+        ? existingTurn.value.request.providerAccountId
+        : undefined;
+      const turnModelForBilling =
+        Option.isSome(existingTurn) && existingTurn.value.model.trim().length > 0
+          ? existingTurn.value.model.trim()
+          : undefined;
+      const turnUserPromptCharsForBilling = Option.isSome(existingTurn)
+        ? existingTurn.value.request.task.length
+        : 0;
+
+      const effectiveProviderAccountId =
+        turnProviderAccountIdForBilling ?? conv.providerAccountId;
+      const effectiveModelForBilling =
+        (model.trim().length > 0 ? model.trim() : undefined) ??
+        turnModelForBilling ??
+        conv.threadModel ??
+        "google/gemini-4-neon";
+
+      // Auto-populate per-step `costMsat` and `usage.costUsdMicros` on managed cloud/sandbox
+      // `usage` events when not already supplied by the caller.
+      if (
+        compute !== "local" &&
+        isManagedProviderAccountId(effectiveProviderAccountId)
+      ) {
+        for (const item of items) {
+          if (item.kind !== "usage" || item.usage === null) continue;
+          const stepMicros =
+            typeof item.usage.costUsdMicros === "number" &&
+            Number.isFinite(item.usage.costUsdMicros) &&
+            item.usage.costUsdMicros > 0
+              ? Math.trunc(item.usage.costUsdMicros)
+              : computeInferenceCostMicros({
+                  model: effectiveModelForBilling,
+                  inputTokens: item.usage.input,
+                  outputTokens: item.usage.output + item.usage.reasoning,
+                  cachedInputTokens: item.usage.cacheRead,
+                });
+          if (item.usage.costUsdMicros === undefined && stepMicros > 0) {
+            item.usage = { ...item.usage, costUsdMicros: stepMicros };
+          }
+          if (item.costMsat === 0 && stepMicros > 0) {
+            item.costMsat = usdMicrosToCostMsat(stepMicros);
+          }
+        }
+      }
+
       const batchHasBillableTerminal = items.some(
         (ev) =>
           (ev.kind === "completed" && ev.failed !== true) ||
@@ -1149,6 +1228,61 @@ const applySyncInternal = FunctionImpl.make(
               .collect()
               .pipe(Effect.orDie)
           : [];
+
+      let deductedCostMsat = 0;
+      if (batchHasBillableTerminal) {
+        const deduction = yield* deductManagedCloudTurnCreditsInTx({
+          accountId: ownerAccountId,
+          conversationId: resolvedConversationId,
+          turnId,
+          compute,
+          providerAccountId: effectiveProviderAccountId,
+          model: effectiveModelForBilling,
+          turnAlreadyTerminal: turnAlreadyTerminalForBilling,
+          priorTurnEvents: priorTurnEventsForBilling,
+          currentEvents: items,
+          userPromptChars: turnUserPromptCharsForBilling,
+          nowMs: now,
+        });
+        deductedCostMsat = deduction.costMsat;
+        const termIdx = items.findIndex(
+          (ev) =>
+            (ev.kind === "completed" && ev.failed !== true) ||
+            ev.kind === "cancelled",
+        );
+        if (deduction.deductedMicros > 0 && termIdx >= 0) {
+          const termEv = items[termIdx]!;
+          if (termEv.costMsat === 0) {
+            termEv.costMsat = deduction.costMsat;
+          }
+          if (!deduction.breakdown.hadUsageEvents) {
+            items.splice(termIdx, 0, {
+              kind: "usage",
+              text: "",
+              toolId: "",
+              toolName: "",
+              toolArgs: "",
+              diff: "",
+              failed: false,
+              approvalStatus: "",
+              usage: {
+                input: deduction.breakdown.inputTokens,
+                output: deduction.breakdown.outputTokens,
+                cacheRead: deduction.breakdown.cachedTokens,
+                cacheWrite: 0,
+                reasoning: deduction.breakdown.reasoningTokens,
+                costUsdMicros: deduction.deductedMicros,
+              },
+              costMsat: deduction.costMsat,
+              stopReason:
+                termEv.kind === "cancelled"
+                  ? termEv.stopReason || "stopped"
+                  : termEv.stopReason,
+              createdMs: termEv.createdMs,
+            });
+          }
+        }
+      }
 
       for (const ev of items) {
         lastEventSeq += 1;
@@ -1193,8 +1327,8 @@ const applySyncInternal = FunctionImpl.make(
             ...(ev.question !== undefined ? { question: ev.question } : {}),
             ...(ev.options !== undefined ? { options: ev.options } : {}),
             compute,
-            model,
-            costMsat,
+            model: model || effectiveModelForBilling,
+            costMsat: ev.costMsat,
             sourceDevice,
             workspace,
             usage: ev.usage,
@@ -1207,81 +1341,43 @@ const applySyncInternal = FunctionImpl.make(
         insertedEvents.push(doc);
       }
 
-      let turnAlreadyTerminalForBilling = false;
-      let turnProviderAccountIdForBilling: string | undefined;
-      let turnModelForBilling: string | undefined;
-      let turnUserPromptCharsForBilling = 0;
+      if (Option.isSome(existingTurn)) {
+        const curState = existingTurn.value.state;
+        const alreadyTerminal =
+          curState === TURN_STATE_COMPLETED ||
+          curState === TURN_STATE_FAILED ||
+          curState === TURN_STATE_CANCELLED;
+        const shouldPatchState =
+          terminalState !== undefined &&
+          (!alreadyTerminal ||
+            terminalState === TURN_STATE_COMPLETED ||
+            terminalState === TURN_STATE_FAILED ||
+            terminalState === TURN_STATE_CANCELLED);
 
-      if (turnId.length > 0) {
-        const existingTurn = yield* reader
+        yield* writer
           .table("turns")
-          .index("by_account_turnId", (q) =>
-            q.eq("accountId", ownerAccountId).eq("turnId", turnId),
-          )
-          .first()
-          .pipe(Effect.orDie);
-
-        if (Option.isSome(existingTurn)) {
-          const curState = existingTurn.value.state;
-          turnAlreadyTerminalForBilling =
-            curState === TURN_STATE_COMPLETED ||
-            curState === TURN_STATE_CANCELLED;
-          turnProviderAccountIdForBilling =
-            existingTurn.value.request.providerAccountId;
-          if (existingTurn.value.model.trim().length > 0) {
-            turnModelForBilling = existingTurn.value.model.trim();
-          }
-          turnUserPromptCharsForBilling = existingTurn.value.request.task.length;
-          const alreadyTerminal =
-            curState === TURN_STATE_COMPLETED ||
-            curState === TURN_STATE_FAILED ||
-            curState === TURN_STATE_CANCELLED;
-          const shouldPatchState =
-            terminalState !== undefined &&
-            (!alreadyTerminal ||
-              terminalState === TURN_STATE_COMPLETED ||
-              terminalState === TURN_STATE_FAILED ||
-              terminalState === TURN_STATE_CANCELLED);
-
-          yield* writer
-            .table("turns")
-            .patch(existingTurn.value._id, {
-              ...(shouldPatchState && terminalState !== undefined
-                ? { state: terminalState }
+          .patch(existingTurn.value._id, {
+            ...(shouldPatchState && terminalState !== undefined
+              ? { state: terminalState }
+              : {}),
+            ...(terminalStopReason !== undefined
+              ? { stopReason: terminalStopReason }
+              : args.stopReason !== undefined
+                ? { stopReason: args.stopReason }
                 : {}),
-              ...(terminalStopReason !== undefined
-                ? { stopReason: terminalStopReason }
-                : args.stopReason !== undefined
-                  ? { stopReason: args.stopReason }
-                  : {}),
-              ...(terminalError !== undefined
-                ? { error: terminalError }
-                : args.error !== undefined
-                  ? { error: args.error }
-                  : {}),
-              updatedMs: Math.max(existingTurn.value.updatedMs, latestTs, now),
-            })
-            .pipe(Effect.orDie);
-        }
-      }
-
-      if (batchHasBillableTerminal) {
-        yield* deductManagedCloudTurnCreditsInTx({
-          accountId: ownerAccountId,
-          compute,
-          providerAccountId:
-            turnProviderAccountIdForBilling ?? conv.providerAccountId,
-          model:
-            (model.trim().length > 0 ? model.trim() : undefined) ??
-            turnModelForBilling ??
-            conv.threadModel ??
-            "google/gemini-4-neon",
-          turnAlreadyTerminal: turnAlreadyTerminalForBilling,
-          priorTurnEvents: priorTurnEventsForBilling,
-          currentEvents: items,
-          userPromptChars: turnUserPromptCharsForBilling,
-          nowMs: now,
-        });
+            ...(terminalError !== undefined
+              ? { error: terminalError }
+              : args.error !== undefined
+                ? { error: args.error }
+                : {}),
+            ...(deductedCostMsat > 0
+              ? { costMsat: deductedCostMsat }
+              : costMsat > 0 && existingTurn.value.costMsat === 0
+                ? { costMsat }
+                : {}),
+            updatedMs: Math.max(existingTurn.value.updatedMs, latestTs, now),
+          })
+          .pipe(Effect.orDie);
       }
 
       const endedTurn =

@@ -2561,10 +2561,12 @@ export class SessionHub extends Context.Service<SessionHub, {
                       ev.ending !== "no_capacity" &&
                       ev.ending !== "usage_limit"
                     if (outTok > 0 || (isCleanEnd && ev.text.trim().length > 0)) {
+                      const effModel = managed.snapshot.model || "google/gemini-4-neon"
+                      const effOut = Math.max(outTok, Math.ceil(ev.text.length / 4))
                       const costMicros = computeInferenceCostMicros({
-                        model: managed.snapshot.model || "google/gemini-4-neon",
+                        model: effModel,
                         inputTokens: estInputTok,
-                        outputTokens: Math.max(outTok, Math.ceil(ev.text.length / 4))
+                        outputTokens: effOut
                       })
                       if (costMicros > 0) {
                         void Effect.runPromise(
@@ -2572,7 +2574,14 @@ export class SessionHub extends Context.Service<SessionHub, {
                             .deduct({
                               accountId: managed.accountId,
                               amountMicros: costMicros,
-                              reason: `cloud_turn:${managed.sessionId}`
+                              reason: `cloud_turn:${managed.sessionId}`,
+                              model: effModel,
+                              conversationId: managed.sessionId,
+                              ...(managed.currentTurnId ? { turnId: managed.currentTurnId } : {}),
+                              stopReason: ev.ending,
+                              inputTokens: estInputTok,
+                              outputTokens: effOut,
+                              cachedTokens: 0
                             })
                             .pipe(Effect.ignore)
                         )

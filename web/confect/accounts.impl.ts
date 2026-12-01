@@ -9,6 +9,7 @@ import RequireAccount from "./middleware/RequireAccount.impl";
 import { CurrentAccount } from "./middleware/RequireAccount.spec";
 import {
   deductAccountCreditsInTx,
+  recordCreditLedgerEntryInTx,
   syncAccountBalanceFromGrantsInTx,
 } from "./shared/credits";
 
@@ -556,7 +557,17 @@ const claimGitHubStarterCreditsInternal = FunctionImpl.make(
         })
         .pipe(Effect.orDie);
 
-      yield* syncAccountBalanceFromGrants(cleanAccount, now);
+      const synced = yield* syncAccountBalanceFromGrants(cleanAccount, now);
+      yield* recordCreditLedgerEntryInTx({
+        entryId: `grant:${grantId}`,
+        accountId: cleanAccount,
+        kind: "grant",
+        amountMicros: STARTER_CREDIT_MICROS,
+        balanceAfterMicros: synced.activePromo,
+        reason: STARTER_GRANT_TYPE,
+        grantId,
+        createdAtMs: now,
+      });
       const status = yield* readAccountCreditStatus(cleanAccount, now, cap);
 
       return {
@@ -622,7 +633,17 @@ const bumpStarterCreditsTo100Internal = FunctionImpl.make(
               updatedMs: now,
             })
             .pipe(Effect.orDie);
-          yield* syncAccountBalanceFromGrants(grant.accountId, now);
+          const synced = yield* syncAccountBalanceFromGrants(grant.accountId, now);
+          yield* recordCreditLedgerEntryInTx({
+            entryId: `grant_bump:${grant.grantId}:${STARTER_CREDIT_MICROS}`,
+            accountId: grant.accountId,
+            kind: "grant",
+            amountMicros: deltaMicros,
+            balanceAfterMicros: synced.activePromo,
+            reason: "starter_upgrade_100",
+            grantId: grant.grantId,
+            createdAtMs: now,
+          });
         }
         upgradedCount += 1;
         totalDeltaMicros += deltaMicros;
@@ -652,8 +673,211 @@ const deductCreditsInternal = FunctionImpl.make(
   schema,
   accountsSpec,
   "deductCreditsInternal",
-  ({ accountId, amountMicros, nowMs }) =>
-    deductAccountCreditsInTx(accountId, amountMicros, nowMs ?? Date.now()),
+  ({
+    accountId,
+    amountMicros,
+    cachedTokens,
+    conversationId,
+    inputTokens,
+    model,
+    nowMs,
+    outputTokens,
+    reason,
+    reasoningTokens,
+    stopReason,
+    turnId,
+  }) =>
+    deductAccountCreditsInTx(accountId, amountMicros, nowMs ?? Date.now(), {
+      reason,
+      model,
+      conversationId,
+      turnId,
+      stopReason,
+      inputTokens,
+      outputTokens,
+      cachedTokens,
+      reasoningTokens,
+    }),
+);
+
+const listCreditLedgerInternal = FunctionImpl.make(
+  schema,
+  accountsSpec,
+  "listCreditLedgerInternal",
+  ({ accountId, beforeMs, limit }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const cleanAccount = accountId.trim();
+      const pageSize =
+        typeof limit === "number" && Number.isFinite(limit) && limit > 0
+          ? Math.min(200, Math.max(1, Math.trunc(limit)))
+          : 50;
+
+      if (cleanAccount.length === 0) {
+        return {
+          accountId: cleanAccount,
+          entries: [],
+          hasMore: false,
+          nextBeforeMs: null,
+        };
+      }
+
+      const rows = yield* reader
+        .table("creditLedger")
+        .index(
+          "by_account_created",
+          (q) => {
+            const base = q.eq("accountId", cleanAccount);
+            return beforeMs !== undefined ? base.lt("createdAtMs", beforeMs) : base;
+          },
+          "desc",
+        )
+        .take(pageSize + 1)
+        .pipe(Effect.orDie);
+
+      const seenGrantIds = new Set<string>();
+      const mapped = rows.map((row) => {
+        if (row.kind === "grant" && row.grantId) {
+          seenGrantIds.add(row.grantId);
+        }
+        return {
+          entryId: row.entryId,
+          accountId: row.accountId,
+          kind: row.kind,
+          deltaMicros: row.deltaMicros,
+          amountMicros: row.amountMicros,
+          balanceAfterMicros: row.balanceAfterMicros,
+          reason: row.reason,
+          model: row.model ?? null,
+          conversationId: row.conversationId ?? null,
+          turnId: row.turnId ?? null,
+          grantId: row.grantId ?? null,
+          stopReason: row.stopReason ?? null,
+          inputTokens: row.inputTokens ?? 0,
+          outputTokens: row.outputTokens ?? 0,
+          cachedTokens: row.cachedTokens ?? 0,
+          reasoningTokens: row.reasoningTokens ?? 0,
+          createdAtMs: row.createdAtMs,
+        };
+      });
+
+      // Backfill legacy starter credit grants created before the `creditLedger` table existed
+      // so existing accounts see both their original grant and all new debits cleanly.
+      const grants = yield* reader
+        .table("creditGrants")
+        .index("by_accountId", (q) => q.eq("accountId", cleanAccount))
+        .collect()
+        .pipe(Effect.orDie);
+
+      for (const grant of grants) {
+        if (seenGrantIds.has(grant.grantId)) continue;
+        if (beforeMs !== undefined && grant.grantedAtMs >= beforeMs) continue;
+        const initMicros = Math.max(0, Math.trunc(grant.initialMicros));
+        if (initMicros <= 0) continue;
+        mapped.push({
+          entryId: `grant:${grant.grantId}`,
+          accountId: grant.accountId,
+          kind: "grant",
+          deltaMicros: initMicros,
+          amountMicros: initMicros,
+          balanceAfterMicros: initMicros,
+          reason: grant.grantType,
+          model: null,
+          conversationId: null,
+          turnId: null,
+          grantId: grant.grantId,
+          stopReason: null,
+          inputTokens: 0,
+          outputTokens: 0,
+          cachedTokens: 0,
+          reasoningTokens: 0,
+          createdAtMs: grant.grantedAtMs,
+        });
+      }
+
+      mapped.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      const hasMore = mapped.length > pageSize;
+      const entries = hasMore ? mapped.slice(0, pageSize) : mapped;
+      const nextBeforeMs =
+        hasMore && entries.length > 0
+          ? entries[entries.length - 1]!.createdAtMs
+          : null;
+
+      return {
+        accountId: cleanAccount,
+        entries,
+        hasMore,
+        nextBeforeMs,
+      };
+    }),
+);
+
+const getUsageSummaryInternal = FunctionImpl.make(
+  schema,
+  accountsSpec,
+  "getUsageSummaryInternal",
+  ({ accountId, nowMs }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const cleanAccount = accountId.trim();
+      if (cleanAccount.length === 0) {
+        return {
+          todayTokens: 0,
+          todayInputTokens: 0,
+          todayOutputTokens: 0,
+          todayCachedTokens: 0,
+          todayUsdMicros: 0,
+          monthUsdMicros: 0,
+        };
+      }
+
+      const now = nowMs ?? Date.now();
+      const d = new Date(now);
+      const todayStartMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+      const monthStartMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+
+      const rows = yield* reader
+        .table("creditLedger")
+        .index(
+          "by_account_created",
+          (q) => q.eq("accountId", cleanAccount).gte("createdAtMs", monthStartMs),
+          "asc",
+        )
+        .collect()
+        .pipe(Effect.orDie);
+
+      let todayInputTokens = 0;
+      let todayOutputTokens = 0;
+      let todayCachedTokens = 0;
+      let todayUsdMicros = 0;
+      let monthUsdMicros = 0;
+
+      for (const row of rows) {
+        if (row.kind !== "debit") continue;
+        const spend = Math.max(0, Math.trunc(row.amountMicros));
+        monthUsdMicros += spend;
+        if (row.createdAtMs >= todayStartMs) {
+          todayUsdMicros += spend;
+          const inp = Math.max(0, Math.trunc(row.inputTokens ?? 0));
+          const out =
+            Math.max(0, Math.trunc(row.outputTokens ?? 0)) +
+            Math.max(0, Math.trunc(row.reasoningTokens ?? 0));
+          const cached = Math.max(0, Math.trunc(row.cachedTokens ?? 0));
+          todayInputTokens += inp;
+          todayOutputTokens += out;
+          todayCachedTokens += cached;
+        }
+      }
+
+      return {
+        todayTokens: todayInputTokens + todayOutputTokens,
+        todayInputTokens,
+        todayOutputTokens,
+        todayCachedTokens,
+        todayUsdMicros,
+        monthUsdMicros,
+      };
+    }),
 );
 
 const getReferralStats = FunctionImpl.make(
@@ -854,24 +1078,29 @@ const upsertReferralStatsInternal = FunctionImpl.make(
     }),
 );
 
-export default GroupImpl.make(schema, accountsSpec).pipe(
-  Layer.provide(me),
-  Layer.provide(upsertProfile),
-  Layer.provide(registerDevice),
-  Layer.provide(listDevices),
-  Layer.provide(revokeSession),
-  Layer.provide(getBalance),
-  Layer.provide(getCreditStatus),
-  Layer.provide(getReferralStats),
-  Layer.provide(getCreditStatusInternal),
-  Layer.provide(checkGitHubClaimedInternal),
-  Layer.provide(claimGitHubStarterCreditsInternal),
-  Layer.provide(bumpStarterCreditsTo100Internal),
-  Layer.provide(deductCreditsInternal),
-  Layer.provide(checkSessionRevoked),
-  Layer.provide(revokeSessionInternal),
-  Layer.provide(upsertBalanceInternal),
-  Layer.provide(upsertReferralStatsInternal),
-  Layer.provide(RequireAccount),
-  GroupImpl.finalize,
-);
+export default GroupImpl.make(schema, accountsSpec)
+  .pipe(
+    Layer.provide(me),
+    Layer.provide(upsertProfile),
+    Layer.provide(registerDevice),
+    Layer.provide(listDevices),
+    Layer.provide(revokeSession),
+    Layer.provide(getBalance),
+    Layer.provide(getCreditStatus),
+    Layer.provide(getReferralStats),
+    Layer.provide(getCreditStatusInternal),
+    Layer.provide(checkGitHubClaimedInternal),
+  )
+  .pipe(
+    Layer.provide(claimGitHubStarterCreditsInternal),
+    Layer.provide(bumpStarterCreditsTo100Internal),
+    Layer.provide(deductCreditsInternal),
+    Layer.provide(listCreditLedgerInternal),
+    Layer.provide(getUsageSummaryInternal),
+    Layer.provide(checkSessionRevoked),
+    Layer.provide(revokeSessionInternal),
+    Layer.provide(upsertBalanceInternal),
+    Layer.provide(upsertReferralStatsInternal),
+    Layer.provide(RequireAccount),
+    GroupImpl.finalize,
+  );

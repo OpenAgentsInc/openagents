@@ -103,6 +103,7 @@ export const CloudUsageSchema = Schema.Struct({
   reasoning: Schema.Number,
   ttftMs: Schema.optional(Schema.Number),
   decodeMs: Schema.optional(Schema.Number),
+  costUsdMicros: Schema.optional(Schema.Number),
 });
 export type CloudUsage = typeof CloudUsageSchema.Type;
 

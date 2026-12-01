@@ -706,7 +706,11 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                   .deduct({
                     accountId: principal.accountId,
                     amountMicros: costMicros,
-                    reason: `inference:${normalized.value.model}`
+                    reason: `inference:${normalized.value.model}`,
+                    model: normalized.value.model,
+                    inputTokens: usage.inputTokens,
+                    outputTokens: usage.outputTokens,
+                    cachedTokens: usage.cachedInputTokens
                   })
                   .pipe(Effect.ignore)
               )
@@ -819,7 +823,11 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                     .deduct({
                       accountId: principal.accountId,
                       amountMicros: costMicros,
-                      reason: `inference:${normalized.value.model}`
+                      reason: `inference:${normalized.value.model}`,
+                      model: normalized.value.model,
+                      inputTokens: usage.inputTokens,
+                      outputTokens: usage.outputTokens,
+                      cachedTokens: usage.cachedInputTokens
                     })
                     .pipe(Effect.ignore)
                 }

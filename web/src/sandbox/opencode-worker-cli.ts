@@ -23,6 +23,7 @@ import readline from "node:readline"
 import { pathToFileURL } from "node:url"
 import { Effect } from "effect"
 import type { EngineImageAttachment, EngineRecallPair } from "../opencode/index.ts"
+import { computeInferenceCostMicros } from "../shared/credits.ts"
 import {
   mapEngineEventToWorkerEvent,
   resolveCloudApiOrigin,
@@ -400,6 +401,110 @@ export const parseInboundWireLine = (rawLine: string): InboundWireMessage | null
   return { kind: "unknown" }
 }
 
+export interface CumulativeUsageSample {
+  readonly sessionId: string
+  readonly model: string
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly cacheReadTokens: number
+  readonly cacheWriteTokens: number
+  readonly reasoningTokens: number
+  readonly costUsd: number
+}
+
+export interface StepUsageStatsEvent {
+  readonly kind: "stats"
+  readonly model: string
+  readonly input_tokens: number
+  readonly output_tokens: number
+  readonly cache_read_tokens: number
+  readonly cached_tokens: number
+  readonly cache_write_tokens: number
+  readonly reasoning_tokens: number
+  readonly cost_usd_micros: number
+}
+
+/**
+ * Converts OpenAgentsEngine's session-cumulative usage snapshot (where `inputTokens`
+ * is `@opencode/core`'s non-cached input count) into an exact per-step `stats` event
+ * whose `input_tokens` is total provider prompt tokens (`nonCached + cacheRead + cacheWrite`)
+ * so downstream billing (`computeInferenceCostMicros`) never double-counts prior steps/turns
+ * and accurately applies cached-input pricing.
+ */
+export const createStepUsageTracker = () => {
+  const highWaterBySession = new Map<
+    string,
+    {
+      inputTokens: number
+      outputTokens: number
+      cacheReadTokens: number
+      cacheWriteTokens: number
+      reasoningTokens: number
+    }
+  >()
+
+  return (sample: CumulativeUsageSample): StepUsageStatsEvent | null => {
+    const key = sample.sessionId.trim() || "__default__"
+    const prev = highWaterBySession.get(key) ?? {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      reasoningTokens: 0
+    }
+    const safe = (n: number): number => (Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0)
+    const curInput = safe(sample.inputTokens)
+    const curOutput = safe(sample.outputTokens)
+    const curCacheRead = safe(sample.cacheReadTokens)
+    const curCacheWrite = safe(sample.cacheWriteTokens)
+    const curReasoning = safe(sample.reasoningTokens)
+
+    const deltaNonCachedInput = Math.max(0, curInput - prev.inputTokens)
+    const deltaOutput = Math.max(0, curOutput - prev.outputTokens)
+    const deltaCacheRead = Math.max(0, curCacheRead - prev.cacheReadTokens)
+    const deltaCacheWrite = Math.max(0, curCacheWrite - prev.cacheWriteTokens)
+    const deltaReasoning = Math.max(0, curReasoning - prev.reasoningTokens)
+
+    highWaterBySession.set(key, {
+      inputTokens: Math.max(prev.inputTokens, curInput),
+      outputTokens: Math.max(prev.outputTokens, curOutput),
+      cacheReadTokens: Math.max(prev.cacheReadTokens, curCacheRead),
+      cacheWriteTokens: Math.max(prev.cacheWriteTokens, curCacheWrite),
+      reasoningTokens: Math.max(prev.reasoningTokens, curReasoning)
+    })
+
+    const totalPromptTokens = deltaNonCachedInput + deltaCacheRead + deltaCacheWrite
+    if (
+      totalPromptTokens === 0 &&
+      deltaOutput === 0 &&
+      deltaReasoning === 0 &&
+      deltaCacheRead === 0 &&
+      deltaCacheWrite === 0
+    ) {
+      return null
+    }
+
+    const stepCostMicros = computeInferenceCostMicros({
+      model: sample.model,
+      inputTokens: totalPromptTokens,
+      outputTokens: deltaOutput + deltaReasoning,
+      cachedInputTokens: deltaCacheRead
+    })
+
+    return {
+      kind: "stats",
+      model: sample.model,
+      input_tokens: totalPromptTokens,
+      output_tokens: deltaOutput,
+      cache_read_tokens: deltaCacheRead,
+      cached_tokens: deltaCacheRead,
+      cache_write_tokens: deltaCacheWrite,
+      reasoning_tokens: deltaReasoning,
+      cost_usd_micros: stepCostMicros
+    }
+  }
+}
+
 const writeEventLine = (event: unknown): void => {
   try {
     process.stdout.write(`${JSON.stringify(event)}\n`)
@@ -455,6 +560,7 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
   let nextPermitTicket = 1
   const pendingPermissions = new Map<number, { readonly id: string; readonly sessionId: string }>()
   let pendingRecall: ReadonlyArray<EngineRecallPair> | undefined
+  const recordStepUsage = createStepUsageTracker()
 
   const engine = new OpenAgentsEngine({
     cwd,
@@ -492,15 +598,10 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
         return
       }
       if (ev.kind === "usage") {
-        writeEventLine({
-          kind: "stats",
-          model: ev.model,
-          input_tokens: ev.inputTokens,
-          output_tokens: ev.outputTokens,
-          cached_tokens: ev.cacheReadTokens,
-          reasoning_tokens: ev.reasoningTokens,
-          cost_usd_micros: Math.round(ev.costUsd * 1_000_000)
-        })
+        const stepStats = recordStepUsage(ev)
+        if (stepStats !== null) {
+          writeEventLine(stepStats)
+        }
         return
       }
       const mapped = mapEngineEventToWorkerEvent(ev)

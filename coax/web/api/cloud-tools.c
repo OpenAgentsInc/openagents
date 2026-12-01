@@ -182,7 +182,7 @@ static void sandbox_meter_handle(const request *q) {
 
   const char *qv[2] = {p->account, turn_id};
   PGresult *tr = PQexecParams(db,
-    "SELECT compute, workspace, cost_msat, sandbox_seconds FROM chat.turns_v2 WHERE account = $1 AND id = $2 FOR UPDATE",
+    "SELECT compute, workspace, coalesce(cost_msat, 0), coalesce(sandbox_seconds, 0), coalesce(dispatched_ms, 0) FROM chat.turns_v2 WHERE account = $1 AND id = $2 FOR UPDATE",
     2, NULL, qv, NULL, NULL, 0);
   if (!tr || PQresultStatus(tr) != PGRES_TUPLES_OK) {
     if (tr) PQclear(tr);
@@ -200,7 +200,21 @@ static void sandbox_meter_handle(const request *q) {
   snprintf(compute, sizeof compute, "%s", PQgetvalue(tr, 0, 0));
   snprintf(ws, sizeof ws, "%s", PQgetvalue(tr, 0, 1));
   long long prev_cost = atoll(PQgetvalue(tr, 0, 2));
+  long long prev_secs = atoll(PQgetvalue(tr, 0, 3));
+  long long dispatched_ms = atoll(PQgetvalue(tr, 0, 4));
+  if (prev_cost < 0) prev_cost = 0;
+  if (prev_secs < 0) prev_secs = 0;
   PQclear(tr);
+
+  // Clamp reported seconds to [0, 86400] and wall-clock elapsed time since dispatch (+60s slack).
+  if (seconds < 0) seconds = 0;
+  if (seconds > 86400) seconds = 86400;
+  long long now_ms = (long long)api_now_ms();
+  if (dispatched_ms > 0 && now_ms > dispatched_ms) {
+    long long max_secs = (now_ms - dispatched_ms) / 1000LL + 60LL;
+    if (max_secs > 86400LL) max_secs = 86400LL;
+    if (seconds > max_secs) seconds = max_secs;
+  }
 
   const char *sz = *req_size ? req_size : (!strncmp(ws, "sandbox:", 8) ? ws + 8 : "small");
   long long usd_per_btc = 100000;
@@ -211,8 +225,13 @@ static void sandbox_meter_handle(const request *q) {
   }
   if (br) PQclear(br);
 
-  int64_t debit = cp_c_turn_debit_msat(ct_cs(compute), ct_cs(sz), (int64_t)seconds, (int64_t)usd_per_btc);
-  if (debit < 0) {
+  // Unified cumulative high-water (GREATEST) semantics matching account-chat-sandbox.c:604:
+  // compute target total from max(prev_secs, seconds), bill strictly the positive delta
+  // `target_debit - prev_cost`, and store monotonic GREATEST totals so retries or interleaved
+  // runner finish calls never double-count or drop costs.
+  long long target_secs = seconds > prev_secs ? seconds : prev_secs;
+  int64_t target_debit = cp_c_turn_debit_msat(ct_cs(compute), ct_cs(sz), (int64_t)target_secs, (int64_t)usd_per_btc);
+  if (target_debit < 0) {
     PQclear(PQexec(db, "ROLLBACK"));
     api_error(q->fd, 400, "Turn compute tier or sandbox size is not meterable.");
     return;
@@ -220,16 +239,17 @@ static void sandbox_meter_handle(const request *q) {
 
   bool is_sandbox = !strcmp(compute, "sandbox");
   bool free_acct = p->team || p->admin;
-  long long billed = (is_sandbox && !free_acct) ? (long long)debit : 0;
-  long long new_total = prev_cost + (is_sandbox ? (long long)debit : 0);
+  long long delta_cost = (is_sandbox && (long long)target_debit > prev_cost) ? ((long long)target_debit - prev_cost) : 0;
+  long long billed = (is_sandbox && !free_acct) ? delta_cost : 0;
+  long long new_total = prev_cost + delta_cost;
 
   if (is_sandbox) {
-    char sec_s[32], deb_s[32];
-    snprintf(sec_s, sizeof sec_s, "%lld", seconds);
-    snprintf(deb_s, sizeof deb_s, "%lld", (long long)debit);
-    const char *uv[4] = {p->account, turn_id, sec_s, deb_s};
+    char sec_s[32], tot_s[32];
+    snprintf(sec_s, sizeof sec_s, "%lld", target_secs);
+    snprintf(tot_s, sizeof tot_s, "%lld", new_total);
+    const char *uv[4] = {p->account, turn_id, sec_s, tot_s};
     PGresult *ur = PQexecParams(db,
-      "UPDATE chat.turns_v2 SET sandbox_seconds = sandbox_seconds + $3::bigint, cost_msat = cost_msat + $4::bigint WHERE account = $1 AND id = $2",
+      "UPDATE chat.turns_v2 SET sandbox_seconds = GREATEST(sandbox_seconds, $3::bigint), cost_msat = GREATEST(cost_msat, $4::bigint) WHERE account = $1 AND id = $2",
       4, NULL, uv, NULL, NULL, 0);
     if (!ur || PQresultStatus(ur) != PGRES_COMMAND_OK) {
       if (ur) PQclear(ur);
@@ -280,8 +300,8 @@ static void sandbox_meter_handle(const request *q) {
   }
 
   uint8_t out[512];
-  int64_t n = cp_c_meter_res_write(ct_cs(turn_id), ct_cs(compute), (int64_t)seconds,
-                                   is_sandbox ? debit : 0, new_total, credit_left, (coax_v_u8){out, sizeof out});
+  int64_t n = cp_c_meter_res_write(ct_cs(turn_id), ct_cs(compute), (int64_t)target_secs,
+                                   is_sandbox ? delta_cost : 0, new_total, credit_left, (coax_v_u8){out, sizeof out});
   if (n < 1) { api_error(q->fd, 503, "Could not encode metering response."); return; }
   api_respond(q->fd, 200, "application/json", "Cache-Control: private, no-store\r\nVary: Cookie, Authorization\r\n", out, (size_t)n);
 }

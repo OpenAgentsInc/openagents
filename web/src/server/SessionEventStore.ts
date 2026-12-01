@@ -1055,13 +1055,21 @@ export class SessionEventStore extends Context.Service<
             }
 
             for (const item of req.events ?? []) {
+              const itemCostMsat =
+                compute === "local"
+                  ? 0
+                  : typeof item.costMsat === "number" &&
+                      Number.isInteger(item.costMsat) &&
+                      item.costMsat >= 0
+                    ? item.costMsat
+                    : costMsat
               const ev = yield* appendEvent(account, {
                 conversation: convId,
                 turn: turnId,
                 event: item,
                 compute,
                 model: req.model,
-                costMsat,
+                costMsat: itemCostMsat,
                 sourceDevice: req.sourceDevice,
                 workspace: req.workspace
               })
@@ -2244,6 +2252,7 @@ export class SessionEventStore extends Context.Service<
                     ...(ev.question !== undefined ? { question: ev.question } : {}),
                     ...(ev.options !== undefined ? { options: [...ev.options] } : {}),
                     ...(ev.usage !== undefined ? { usage: ev.usage } : {}),
+                    ...(ev.costMsat !== undefined ? { costMsat: ev.costMsat } : {}),
                     ...(ev.stopReason !== undefined ? { stopReason: ev.stopReason } : {}),
                     ...(ev.createdAtMs !== undefined ? { createdMs: ev.createdAtMs } : {})
                   }))

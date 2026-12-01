@@ -278,7 +278,8 @@ static void sandbox_runner_begin(const request *q, PGconn *db, const char *key,
   r = PQexecParams(db,
     "SELECT t.account,t.conversation,t.state,coalesce(t.compute,''),coalesce(t.model,''),"
     "coalesce(t.workspace,''),coalesce(t.worker,''),coalesce(t.runner_key,''),coalesce(t.dispatch,''),"
-    "t.request_json,coalesce(c.project,''),t.stop_requested,t.sequence,c.revision,coalesce(t.snapshot_json,'') "
+    "t.request_json,coalesce(c.project,''),t.stop_requested,t.sequence,c.revision,coalesce(t.snapshot_json,''),"
+    "coalesce(t.cost_msat,0) "
     "FROM chat.turns_v2 t JOIN chat.conversations_v2 c ON c.account=t.account AND c.id=t.conversation "
     "WHERE t.id=$1 FOR UPDATE OF t", 1, NULL, tv, NULL, NULL, 0);
   if (!tuples(r)) goto done;
@@ -297,6 +298,8 @@ static void sandbox_runner_begin(const request *q, PGconn *db, const char *key,
   const char *project = PQgetvalue(r, 0, 10);
   bool stop_req = PQgetvalue(r, 0, 11)[0] == 't';
   long long rev = number(r, 0, 13);
+  long long turn_cost = number(r, 0, 15);
+  if (turn_cost < 0) turn_cost = 0;
 
   if (strcmp(r_worker, worker) || strcmp(r_key, key) || strcmp(r_disp, dispatch)) {
     status = 409; why = "Worker claim was replaced."; goto done;
@@ -315,8 +318,8 @@ static void sandbox_runner_begin(const request *q, PGconn *db, const char *key,
       const char *cv[] = {account, tid, ms};
       (void)exec_sql(db, "UPDATE chat.turns_v2 SET state=5,stop_reason='user_stop',updated_ms=$3::bigint,heartbeat_ms=$3::bigint WHERE account=$1 AND id=$2", 3, cv);
       (void)sb_insert_cc_event(db, account, cid, tid, number(r, 0, 12) + 1, SB_CC_CANCELLED, CANCELLED,
-                               "", "", "", "", "", false, model, 0, "cloud-sandbox", workspace, "user_stop", now);
-      (void)cloud_emit_account_event(db, account, cid, tid, "turn_cancelled", "", "sandbox", model, 0, false, false, "cloud-sandbox", rev, now);
+                               "", "", "", "", "", false, model, turn_cost, "cloud-sandbox", workspace, "user_stop", now);
+      (void)cloud_emit_account_event(db, account, cid, tid, "turn_cancelled", "", "sandbox", model, turn_cost, false, false, "cloud-sandbox", rev, now);
     }
     (void)exec_sql(db, "COMMIT", 0, NULL); tx = false;
     reply(q, 200, "{\"sandbox\":true,\"already_done\":true}", 36);
@@ -551,7 +554,7 @@ static void sandbox_runner_finish(const request *q, PGconn *db, const char *key,
   r = PQexecParams(db,
     "SELECT t.account,t.conversation,t.state,t.sequence,coalesce(t.model,''),coalesce(t.workspace,''),"
     "coalesce(t.worker,''),coalesce(t.runner_key,''),coalesce(t.dispatch,''),coalesce(t.source_device,'cloud-sandbox'),"
-    "c.revision,coalesce(c.title,''),t.output "
+    "c.revision,coalesce(c.title,''),t.output,coalesce(t.dispatched_ms,0),coalesce(t.sandbox_seconds,0),coalesce(t.cost_msat,0) "
     "FROM chat.turns_v2 t JOIN chat.conversations_v2 c ON c.account=t.account AND c.id=t.conversation "
     "WHERE t.id=$1 FOR UPDATE OF t", 1, NULL, tv, NULL, NULL, 0);
   if (!tuples(r)) goto done;
@@ -567,6 +570,11 @@ static void sandbox_runner_finish(const request *q, PGconn *db, const char *key,
   long long rev = number(r, 0, 10);
   const char *title = PQgetvalue(r, 0, 11);
   const char *existing_out = PQgetvalue(r, 0, 12);
+  long long dispatched_ms = number(r, 0, 13);
+  long long prev_secs = number(r, 0, 14);
+  long long prev_cost = number(r, 0, 15);
+  if (prev_secs < 0) prev_secs = 0;
+  if (prev_cost < 0) prev_cost = 0;
 
   if (strcmp(PQgetvalue(r, 0, 6), worker) || strcmp(PQgetvalue(r, 0, 7), key) || strcmp(PQgetvalue(r, 0, 8), dispatch)) {
     status = 409; why = "Worker claim was replaced."; goto done;
@@ -587,15 +595,27 @@ static void sandbox_runner_finish(const request *q, PGconn *db, const char *key,
     br = PQexec(db, "SELECT usd_per_btc FROM inference.btc_usd LIMIT 1");
     if (tuples(br) && PQntuples(br) == 1 && number(br, 0, 0) > 0) usd_per_btc = number(br, 0, 0);
 
+    long long now = (long long)api_now_ms();
+    // Clamp worker-reported sandbox_seconds against actual wall-clock elapsed time since dispatch (+60s slack, max 86400s).
+    if (dispatched_ms > 0 && now > dispatched_ms) {
+      long long max_secs = (now - dispatched_ms) / 1000LL + 60LL;
+      if (max_secs > 86400LL) max_secs = 86400LL;
+      if (sb_secs > max_secs) sb_secs = max_secs;
+    }
+
     char size[16], repo[130], ref[130];
     sb_parse_workspace(workspace, size, repo, ref);
     long long cost_msat = is_free ? 0 : (long long)cp_c_turn_debit_msat(ts("sandbox"), ts(size), (int64_t)sb_secs, (int64_t)usd_per_btc);
     if (cost_msat < 0) cost_msat = 0;
 
-    long long now = (long long)api_now_ms();
+    // Unified cumulative high-water (GREATEST) semantics matching cloud-tools.c (/api/chat/sandbox/meter/v1):
+    // never double-count or drop costs already metered incrementally during the turn.
+    long long final_secs = sb_secs > prev_secs ? sb_secs : prev_secs;
+    long long final_cost = cost_msat > prev_cost ? cost_msat : prev_cost;
+
     long long next_seq = seq + 1;
     char st_n[16], seq_s[32], sec_s[32], cost_s[32], ms[32];
-    num(st_n, final_st); num(seq_s, next_seq); num(sec_s, sb_secs); num(cost_s, cost_msat); num(ms, now);
+    num(st_n, final_st); num(seq_s, next_seq); num(sec_s, final_secs); num(cost_s, final_cost); num(ms, now);
 
     const char *final_out = (*out_s) ? out_s : existing_out;
     const char *uv[] = {account, tid, st_n, seq_s, final_out, stop_reason, err_s, sec_s, cost_s, eff_dev, ms};
@@ -608,13 +628,13 @@ static void sandbox_runner_finish(const request *q, PGconn *db, const char *key,
     const char *ev_text = (final_st == FAILED && *err_s) ? err_s : "";
     if (!sb_insert_cc_event(db, account, cid, tid, next_seq, ev_kind, final_st,
                             ev_text, "", "", "", "", final_st == FAILED,
-                            model, cost_msat, eff_dev, workspace, stop_reason, now)) goto done;
+                            model, final_cost, eff_dev, workspace, stop_reason, now)) goto done;
 
     const char *cv[] = {account, cid, ms, eff_dev};
     (void)exec_sql(db, "UPDATE chat.conversations_v2 SET updated_ms=$3::bigint,source_device=$4 WHERE account=$1 AND id=$2", 4, cv);
 
     if (!cloud_emit_account_event(db, account, cid, tid, acct_ev, title, "sandbox",
-                                  model && *model ? model : "google/gemini-4-neon", cost_msat,
+                                  model && *model ? model : "google/gemini-4-neon", final_cost,
                                   false, false, eff_dev, rev, now)) goto done;
   }
 

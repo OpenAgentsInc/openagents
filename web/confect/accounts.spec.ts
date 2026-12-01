@@ -93,6 +93,42 @@ export const DeductCreditsResult = Schema.Struct({
   nearestExpiryMs: Schema.NullOr(Schema.Number),
 });
 
+export const CreditLedgerEntryView = Schema.Struct({
+  entryId: Schema.String,
+  accountId: Schema.String,
+  kind: Schema.Literals(["grant", "debit"]),
+  deltaMicros: Schema.Number,
+  amountMicros: Schema.Number,
+  balanceAfterMicros: Schema.Number,
+  reason: Schema.String,
+  model: Schema.NullOr(Schema.String),
+  conversationId: Schema.NullOr(Schema.String),
+  turnId: Schema.NullOr(Schema.String),
+  grantId: Schema.NullOr(Schema.String),
+  stopReason: Schema.NullOr(Schema.String),
+  inputTokens: Schema.Number,
+  outputTokens: Schema.Number,
+  cachedTokens: Schema.Number,
+  reasoningTokens: Schema.Number,
+  createdAtMs: Schema.Number,
+});
+
+export const CreditLedgerPageResult = Schema.Struct({
+  accountId: Schema.String,
+  entries: Schema.Array(CreditLedgerEntryView),
+  hasMore: Schema.Boolean,
+  nextBeforeMs: Schema.NullOr(Schema.Number),
+});
+
+export const AccountUsageSummaryResult = Schema.Struct({
+  todayTokens: Schema.Number,
+  todayInputTokens: Schema.Number,
+  todayOutputTokens: Schema.Number,
+  todayCachedTokens: Schema.Number,
+  todayUsdMicros: Schema.Number,
+  monthUsdMicros: Schema.Number,
+});
+
 export default GroupSpec.make()
   .addFunction(
     FunctionSpec.publicQuery({
@@ -212,8 +248,37 @@ export default GroupSpec.make()
         amountMicros: Schema.Number,
         reason: Schema.String,
         nowMs: Schema.optional(Schema.Number),
+        model: Schema.optional(Schema.String),
+        conversationId: Schema.optional(Schema.String),
+        turnId: Schema.optional(Schema.String),
+        stopReason: Schema.optional(Schema.String),
+        inputTokens: Schema.optional(Schema.Number),
+        outputTokens: Schema.optional(Schema.Number),
+        cachedTokens: Schema.optional(Schema.Number),
+        reasoningTokens: Schema.optional(Schema.Number),
       }),
       returns: () => DeductCreditsResult,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "listCreditLedgerInternal",
+      args: () => ({
+        accountId: Schema.String,
+        limit: Schema.optional(Schema.Number),
+        beforeMs: Schema.optional(Schema.Number),
+      }),
+      returns: () => CreditLedgerPageResult,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "getUsageSummaryInternal",
+      args: () => ({
+        accountId: Schema.String,
+        nowMs: Schema.optional(Schema.Number),
+      }),
+      returns: () => AccountUsageSummaryResult,
     }),
   )
   .addFunction(

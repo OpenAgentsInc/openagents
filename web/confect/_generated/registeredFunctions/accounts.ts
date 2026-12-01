@@ -20,6 +20,8 @@ export default {
 ["claimGitHubStarterCreditsInternal"]: RegisteredConvexFunction.register({ ...definitions["claimGitHubStarterCreditsInternal"], handler: forward(definitions["claimGitHubStarterCreditsInternal"].handler) }),
 ["bumpStarterCreditsTo100Internal"]: RegisteredConvexFunction.register({ ...definitions["bumpStarterCreditsTo100Internal"], handler: forward(definitions["bumpStarterCreditsTo100Internal"].handler) }),
 ["deductCreditsInternal"]: RegisteredConvexFunction.register({ ...definitions["deductCreditsInternal"], handler: forward(definitions["deductCreditsInternal"].handler) }),
+["listCreditLedgerInternal"]: RegisteredConvexFunction.register({ ...definitions["listCreditLedgerInternal"], handler: forward(definitions["listCreditLedgerInternal"].handler) }),
+["getUsageSummaryInternal"]: RegisteredConvexFunction.register({ ...definitions["getUsageSummaryInternal"], handler: forward(definitions["getUsageSummaryInternal"].handler) }),
 ["checkSessionRevoked"]: RegisteredConvexFunction.register({ ...definitions["checkSessionRevoked"], handler: forward(definitions["checkSessionRevoked"].handler) }),
 ["revokeSessionInternal"]: RegisteredConvexFunction.register({ ...definitions["revokeSessionInternal"], handler: forward(definitions["revokeSessionInternal"].handler) }),
 ["upsertBalanceInternal"]: RegisteredConvexFunction.register({ ...definitions["upsertBalanceInternal"], handler: forward(definitions["upsertBalanceInternal"].handler) }),

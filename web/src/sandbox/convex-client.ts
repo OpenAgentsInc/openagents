@@ -353,6 +353,7 @@ export interface AppendTurnEventParams {
     readonly reasoning: number
     readonly ttftMs?: number | undefined
     readonly decodeMs?: number | undefined
+    readonly costUsdMicros?: number | undefined
   } | null | undefined
   readonly stopReason?: string | undefined
   readonly createdMs?: number | undefined

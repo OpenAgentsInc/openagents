@@ -142,7 +142,8 @@ export const CloudUsage = Schema.Struct({
   cacheWrite: Schema.Number,
   reasoning: Schema.Number,
   ttftMs: Schema.optional(Schema.Number),
-  decodeMs: Schema.optional(Schema.Number)
+  decodeMs: Schema.optional(Schema.Number),
+  costUsdMicros: Schema.optional(Schema.Number)
 })
 export type CloudUsage = typeof CloudUsage.Type
 
@@ -279,6 +280,7 @@ export const CloudSyncEventInput = Schema.Struct({
   question: Schema.optional(Schema.Boolean),
   options: Schema.optional(Schema.Array(Schema.String)),
   usage: Schema.optional(Schema.NullOr(CloudUsage)),
+  costMsat: Schema.optional(Schema.Number),
   stopReason: Schema.optional(Schema.String),
   createdAtMs: Schema.optional(Schema.Number)
 })
