@@ -44,7 +44,9 @@ export const flattenChildren = (
   return [input as SceneBlueprint<unknown, Effect3dError, World | GpuBackend | Scope.Scope>]
 }
 
-const resolveParentId = (explicitParent?: EntityId | undefined): Effect.Effect<EntityId | undefined> =>
+export const resolveParentId = (
+  explicitParent?: EntityId | undefined
+): Effect.Effect<EntityId | undefined> =>
   explicitParent !== undefined
     ? Effect.succeed(explicitParent)
     : Effect.serviceOption(ParentEntity).pipe(

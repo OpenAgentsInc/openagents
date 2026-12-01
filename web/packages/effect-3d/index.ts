@@ -9,13 +9,21 @@ export {
 } from "./src/errors.ts"
 
 export {
+  GRID_ACCENT_CYAN,
+  clamp,
+  expDecay,
+  lerp,
   mat4ComposeEulerTRS,
   mat4Create,
   mat4Identity,
   mat4LookAt,
   mat4Multiply,
   mat4PerspectiveZO,
+  mat4TransformPoint,
+  monochromeHeatRgba,
+  smoothstep,
   vec3Normalize,
+  type MutableVec3,
   type RgbaTuple,
   type Vec3Tuple
 } from "./src/math.ts"
@@ -44,7 +52,6 @@ export {
   evaluateStrokeHalo,
   evaluateStrokeSdf,
   packStrokeSegment,
-  smoothstep,
   type ClippedClipSegment,
   type ClippedViewSegment,
   type DirtySegmentRange,
@@ -190,6 +197,7 @@ export {
   Scene,
   flattenChildren,
   onFrame,
+  resolveParentId,
   useFrame,
   type AmbientLightProps,
   type BlueprintChild,
@@ -201,3 +209,27 @@ export {
   type SceneBlueprint,
   type SceneProps
 } from "./src/prefab.ts"
+
+export {
+  AttentionArcs,
+  BarSpectrum,
+  ExpertField,
+  MAX_TENSOR_MATRIX_TILES,
+  RingCylinder,
+  TensorMatrix,
+  wrapUnit,
+  type AttentionArcsHandle,
+  type AttentionArcsProps,
+  type BarSpectrumHandle,
+  type BarSpectrumLayout,
+  type BarSpectrumProps,
+  type ExpertFieldHandle,
+  type ExpertFieldProps,
+  type RingCylinderHandle,
+  type RingCylinderProps,
+  type TensorMatrixHandle,
+  type TensorMatrixProps,
+  type TensorTileState,
+  type TensorWavefrontMode,
+  type TensorWavefrontOptions
+} from "./src/prefabs/tensor-viz.ts"

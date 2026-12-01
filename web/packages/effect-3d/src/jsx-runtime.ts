@@ -21,6 +21,18 @@ import {
   type SceneBlueprint,
   type SceneProps
 } from "./prefab.ts"
+import {
+  AttentionArcs,
+  BarSpectrum,
+  ExpertField,
+  RingCylinder,
+  TensorMatrix,
+  type AttentionArcsProps,
+  type BarSpectrumProps,
+  type ExpertFieldProps,
+  type RingCylinderProps,
+  type TensorMatrixProps
+} from "./prefabs/tensor-viz.ts"
 
 export type JsxBlueprint = SceneBlueprint<unknown, Effect3dError, World | GpuBackend | Scope.Scope>
 
@@ -32,6 +44,11 @@ export interface IntrinsicElementsMap {
   directionalLight: DirectionalLightProps
   mesh: MeshProps
   box: BoxProps
+  "tensor-matrix": TensorMatrixProps
+  "expert-field": ExpertFieldProps
+  "attention-arcs": AttentionArcsProps
+  "ring-cylinder": RingCylinderProps
+  "bar-spectrum": BarSpectrumProps
 }
 
 export type IntrinsicTag = keyof IntrinsicElementsMap
@@ -63,6 +80,16 @@ const buildIntrinsic = (tag: IntrinsicTag, props: Record<string, unknown>): JsxB
       return Mesh(props as unknown as MeshProps)
     case "box":
       return Box(props as unknown as BoxProps)
+    case "tensor-matrix":
+      return TensorMatrix(props as unknown as TensorMatrixProps)
+    case "expert-field":
+      return ExpertField(props as unknown as ExpertFieldProps)
+    case "attention-arcs":
+      return AttentionArcs(props as unknown as AttentionArcsProps)
+    case "ring-cylinder":
+      return RingCylinder(props as unknown as RingCylinderProps)
+    case "bar-spectrum":
+      return BarSpectrum(props as unknown as BarSpectrumProps)
   }
 }
 

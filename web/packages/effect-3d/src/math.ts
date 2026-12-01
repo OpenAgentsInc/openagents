@@ -5,7 +5,79 @@
  */
 
 export type Vec3Tuple = readonly [x: number, y: number, z: number]
+export type MutableVec3 = [x: number, y: number, z: number] | Float32Array
 export type RgbaTuple = readonly [r: number, g: number, b: number, a: number]
+
+/** Sparse Grid Cyan focus accent `(0.216, 0.851, 0.851, 1.0)`. */
+export const GRID_ACCENT_CYAN: RgbaTuple = [0.216, 0.851, 0.851, 1.0]
+
+/** Clamps `x` into `[min, max]`, safely defaulting non-finite inputs to `min`. */
+export const clamp = (x: number, min: number, max: number): number => {
+  if (!Number.isFinite(x)) return min
+  if (x < min) return min
+  if (x > max) return max
+  return x
+}
+
+/** Linear interpolation `a + (b - a) * t`. */
+export const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
+
+/** Cubic Hermite smoothstep over `[edge0, edge1]`. */
+export const smoothstep = (edge0: number, edge1: number, x: number): number => {
+  const denom = edge1 - edge0
+  if (Math.abs(denom) < 1e-12) return x >= edge1 ? 1 : 0
+  const t = clamp((x - edge0) / denom, 0, 1)
+  return t * t * (3 - 2 * t)
+}
+
+/**
+ * Exact frame-rate-independent exponential half-life decay toward `target`.
+ * At `dtMs === halfLifeMs`, moves halfway from `current` to `target`.
+ */
+export const expDecay = (
+  current: number,
+  target: number,
+  dtMs: number,
+  halfLifeMs: number
+): number => {
+  if (!Number.isFinite(dtMs) || dtMs <= 0) return current
+  if (!Number.isFinite(halfLifeMs) || halfLifeMs <= 0) return target
+  const factor = Math.exp((-Math.LN2 * dtMs) / halfLifeMs)
+  return target + (current - target) * factor
+}
+
+/**
+ * Zero-allocation monochrome-first heat color mapper writing linear RGBA directly into `out[offset..offset+3]`.
+ *
+ * Maps `intensity` smoothly from matte dark core (`0.02`) to crisp Grid White (`0.94` at `1.0`)
+ * and continues linearly into HDR bloom range for `intensity > 1.0`. Optional `accentMix` (`0..1`)
+ * blends smoothly toward `accentColor` (default Grid Cyan) scaled proportionally to luminance so
+ * idle (`intensity = 0`) elements stay dark.
+ */
+export const monochromeHeatRgba = (
+  out: Float32Array,
+  offset: number,
+  intensity: number,
+  accentMix = 0,
+  alpha = 1.0,
+  accentColor: RgbaTuple = GRID_ACCENT_CYAN
+): void => {
+  const safeIntensity = Number.isFinite(intensity) && intensity > 0 ? intensity : 0
+  const lum = safeIntensity <= 1 ? 0.02 + 0.92 * safeIntensity : 0.94 * safeIntensity
+  const mix = clamp(accentMix, 0, 1)
+  if (mix <= 0) {
+    out[offset + 0] = lum
+    out[offset + 1] = lum
+    out[offset + 2] = lum
+    out[offset + 3] = clamp(alpha, 0, 1)
+    return
+  }
+  const accentScale = lum / 0.94
+  out[offset + 0] = lerp(lum, accentColor[0] * accentScale, mix)
+  out[offset + 1] = lerp(lum, accentColor[1] * accentScale, mix)
+  out[offset + 2] = lerp(lum, accentColor[2] * accentScale, mix)
+  out[offset + 3] = clamp(alpha, 0, 1)
+}
 
 export const mat4Create = (): Float32Array => {
   const out = new Float32Array(16)
@@ -209,4 +281,24 @@ export const vec3Normalize = (v: Vec3Tuple): Vec3Tuple => {
   const len = Math.hypot(v[0], v[1], v[2])
   if (len < 1e-8) return [0, 1, 0]
   return [v[0] / len, v[1] / len, v[2] / len]
+}
+
+/**
+ * Zero-allocation point transform `out[offset..offset+2] = m * (x, y, z, 1)`.
+ */
+export const mat4TransformPoint = (
+  out: MutableVec3,
+  offset: number,
+  m: Float32Array,
+  mOffset: number,
+  x: number,
+  y: number,
+  z: number
+): void => {
+  out[offset + 0] =
+    m[mOffset + 0]! * x + m[mOffset + 4]! * y + m[mOffset + 8]! * z + m[mOffset + 12]!
+  out[offset + 1] =
+    m[mOffset + 1]! * x + m[mOffset + 5]! * y + m[mOffset + 9]! * z + m[mOffset + 13]!
+  out[offset + 2] =
+    m[mOffset + 2]! * x + m[mOffset + 6]! * y + m[mOffset + 10]! * z + m[mOffset + 14]!
 }
