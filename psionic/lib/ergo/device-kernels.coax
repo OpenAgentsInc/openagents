@@ -1,0 +1,171 @@
+// Amazon Ergo GPU compute kernels (ergo-device-f32-v1).
+// Coax #export_c kernels compatible with `coax cuda` and `coax metal-compute`,
+// following psionic/lib/gptoss/device-kernels.coax conventions.
+#authority;
+
+#test "Ergo device kernels match reference math for ReLU^2, residual gate, and MXFP4 matvec" {
+    // ReLU^2
+    x:=[4]f32.[-2.0,0.0,1.5,3.0];
+    flags:[4]u8;
+    for i:0..<4 {ek_relu2(i,x[..],flags[..]);}
+    #assert x[0]==0.0f32 && x[1]==0.0f32 && x[2]==2.25f32 && x[3]==9.0f32;
+    for i:0..<4 {#assert flags[i]==0;}
+
+    // Variance-preserving residual gate at w=0: bg=0.5, rg=sqrt(0.75)
+    br:=[2]f32.[2.0,0.0];
+    res:=[2]f32.[0.0,2.0];
+    w:=[2]f32.[0.0,0.0];
+    out:[2]f32;
+    for i:0..<2 {ek_residual_gate(i,br[..],res[..],w[..],out[..],flags[..]);}
+    #assert abs(out[0]-1.0f32)<1e-6f32 && abs(f64(out[1])-2.0*sqrt(0.75))<1e-5;
+
+    // MXFP4 expert matvec: 1 expert, 2 rows, 32 cols, 1 lane, scale=127 (1.0), all nibbles 0x22 (+1.0)
+    words:[4]u64;
+    for i:0..<4 {words[i]=0x2222222222222222;}
+    scales:=[2]u8.[127,127];
+    ids:=[1]int.[0];
+    vx:[32]f32;
+    for i:0..<32 {vx[i]=1.0f32;}
+    partial:[2]f32;
+    mout:[2]f32;
+    for i:0..<2 {ek_mx_part(i,2,32,1,0,words[..],scales[..],ids[..],vx[..],partial[..]);}
+    for i:0..<2 {ek_mx_finish(i,2,1,partial[..],mout[..],flags[..]);}
+    #assert abs(mout[0]-32.0f32)<1e-5f32 && abs(mout[1]-32.0f32)<1e-5f32;
+
+    // RMSNorm device kernels (eps=1e-12)
+    nx:=[4]f32.[3.0,4.0,0.0,0.0];
+    nw:=[4]f32.[1.0,2.0,1.0,1.0];
+    npart:[2]f64;
+    nout:[4]f32;
+    for l:0..<2 {ek_rms_norm_part(l,2,nx[..],npart[..]);}
+    for i:0..<4 {ek_rms_norm(i,4,npart[..],nw[..],nx[..],nout[..],flags[..]);}
+    #assert abs(nout[0]-1.2f32)<1e-6f32 && abs(nout[1]-3.2f32)<1e-6f32;
+
+    // MoE mix kernel (2 routed experts + shared expert)
+    ex_normed:=[4]f32.[1.0,2.0, 3.0,4.0];
+    rw:=[2]f32.[0.5,1.5];
+    sh:=[2]f32.[10.0,20.0];
+    mixed:[2]f32;
+    for i:0..<2 {ek_moe_mix(i,2,2,ex_normed[..],rw[..],sh[..],mixed[..],flags[..]);}
+    // item 0: 10 + 0.5*1 + 1.5*3 = 15.0; item 1: 20 + 0.5*2 + 1.5*4 = 27.0
+    #assert abs(mixed[0]-15.0f32)<1e-6f32 && abs(mixed[1]-27.0f32)<1e-6f32;
+}
+
+ek_addr :: (a:u32,b:u32,c:u32) -> int #effects(all) {return cast(int)add_wrap(mul_wrap(a,b),c);}
+ek_fp4 :: (code:u64) -> f32 #effects(all) {
+    table:u64=0x0c08060403020100;
+    v:=f32((table>>((code&7)*8))&255)*0.5f32;
+    return f32_from_bits(f32_bits(v)|(cast,trunc(u32)(code&8)<<28));
+}
+ek_power :: (scale:u8) -> f32 #effects(all) {
+    if scale==0 {return f32_from_bits(0x00400000);}
+    return f32_from_bits(cast(u32)scale<<23);
+}
+ek_bad :: (value:f32) -> u8 #effects(all) {
+    return ifx (f32_bits(value)&0x7f800000)!=0x7f800000 then cast(u8)0 else cast(u8)1;
+}
+
+ek_relu2 :: (item:int,x:[]f32,flags:[]u8) #export_c #effects(all) {
+    v:=x[item];
+    y:=ifx v>0.0f32 then v*v else 0.0f32;
+    x[item]=y;
+    flags[item]=ek_bad(y);
+}
+
+ek_rms_norm_part :: (item:int,lanes:int,x:[]f32,partial:[]f64) #export_c #effects(all) {
+    sum:f64=0.0;
+    for j:0..<(x.count+lanes-1)/lanes {
+        i:=j*lanes+item;
+        if i<x.count {v:=f64(x[i]);sum+=v*v;}
+    }
+    partial[item]=sum;
+}
+
+ek_rms_norm :: (item:int,width:int,partial:[]f64,weight:[]f32,x:[]f32,out:[]f32,flags:[]u8) #export_c #effects(all) {
+    sum:f64=0.0;
+    for v:partial {sum+=v;}
+    den:=sqrt(sum/f64(width)+1e-12);
+    val:=f32(f64(x[item])/den*f64(weight[item]));
+    out[item]=val;
+    flags[item]=ek_bad(val);
+}
+
+ek_residual_gate :: (item:int,branch:[]f32,residual:[]f32,weight:[]f32,out:[]f32,flags:[]u8) #export_c #effects(all) {
+    w:=f64(weight[item]);
+    bg:=ifx w>=0.0 then 1.0/(1.0+exp(-w)) else exp(w)/(1.0+exp(w));
+    sp:=ifx w>40.0 then w else ifx w< -40.0 then exp(w) else log(1.0+exp(w));
+    rg:=sqrt(1.0+bg)*exp(-0.5*sp);
+    val:=f32(bg*f64(branch[item])+rg*f64(residual[item]));
+    out[item]=val;
+    flags[item]=ek_bad(val);
+}
+
+// On-device MXFP4 routed expert matvec (no bias, matching Amazon-FMR/Ergo).
+ek_mx_part :: (
+    item:int,
+    rows:int,
+    cols:int,
+    lanes:int,
+    input_stride:int,
+    w:[]u64,
+    scales:[]u8,
+    ids:[]int,
+    x:[]f32,
+    partial:[]f32
+) #export_c #effects(all) {
+    work:=cast(u32)item;nr:=cast(u32)rows;nl:=cast(u32)lanes;
+    lane:=work%nl;row:=work/nl%nr;slot:=work/(nl*nr);
+    expert:=cast(u32)ids[slot];
+    groups:=cast(u32)cols/32;parts:=(groups+nl-1)/nl;
+    input_base:=mul_wrap(slot,cast(u32)input_stride);
+    row_base:=add_wrap(mul_wrap(expert,nr),row);
+    sum:f32=0.0f32;total:f32=0.0f32;bad_scale:u32=0;
+    for k:cast(u32)0..<parts {
+        g:=add_wrap(mul_wrap(k,nl),lane);
+        if g<groups {
+            base:=cast(u32)ek_addr(row_base,groups,g);
+            scale:=scales[base];
+            if scale>252 {bad_scale=0x7f800000;}
+            power:=ek_power(scale);
+            for half:cast(u32)0..<cast(u32)2 {
+                word:=w[ek_addr(base,2,half)];
+                for j:cast(u32)0..<cast(u32)16 {
+                    coeff:=ek_fp4((word>>cast(u64)(4*j))&15)*power;
+                    at:=add_wrap(input_base,add_wrap(mul_wrap(g,cast(u32)32),half*16+j));
+                    sum+=coeff*x[cast(int)at];
+                }
+            }
+        }
+        if (k+1)%8==0 || k+1==parts {total+=sum;sum=0.0f32;}
+    }
+    partial[ek_addr(add_wrap(mul_wrap(slot,nl),lane),nr,row)]=f32_from_bits(f32_bits(total)|bad_scale);
+}
+
+ek_mx_finish :: (item:int,rows:int,lanes:int,partial:[]f32,out:[]f32,flags:[]u8) #export_c #effects(all) {
+    row:=item%rows;slot:=item/rows;
+    sum:f64=0.0;
+    for lane:0..<lanes {sum+=f64(partial[(slot*lanes+lane)*rows+row]);}
+    val:=f32(sum);
+    out[item]=val;
+    flags[item]=ek_bad(val);
+}
+
+// Mix per-expert normalized outputs with routing weights and add shared expert output.
+ek_moe_mix :: (
+    item:int,
+    width:int,
+    selected:int,
+    experts_normed:[]f32,
+    weights:[]f32,
+    shared_normed:[]f32,
+    out:[]f32,
+    flags:[]u8
+) #export_c #effects(all) {
+    sum:f64=f64(shared_normed[item]);
+    for slot:0..<selected {
+        sum+=f64(weights[slot])*f64(experts_normed[slot*width+item]);
+    }
+    val:=f32(sum);
+    out[item]=val;
+    flags[item]=ek_bad(val);
+}
