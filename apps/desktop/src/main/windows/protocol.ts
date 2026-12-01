@@ -2,6 +2,7 @@
 import { net, protocol } from "electron"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
+import { buildDesktopRendererCsp } from "./csp.ts"
 import { RENDERER_HOST, RENDERER_PROTOCOL } from "./scheme.ts"
 
 let settled = false
@@ -96,8 +97,18 @@ async function serveAsset(request: Request, rendererRoot: string): Promise<Respo
 
   try {
     const range = request.headers.get("range")
-    return await net.fetch(pathToFileURL(filePath).toString(), {
+    const upstream = await net.fetch(pathToFileURL(filePath).toString(), {
       headers: range ? { range } : undefined
+    })
+    const headers = new Headers(upstream.headers)
+    headers.set("X-Content-Type-Options", "nosniff")
+    if (effectivePath.toLowerCase().endsWith(".html")) {
+      headers.set("Content-Security-Policy", buildDesktopRendererCsp({ forMeta: false }))
+    }
+    return new Response(upstream.body, {
+      status: upstream.status,
+      statusText: upstream.statusText,
+      headers
     })
   } catch {
     return new Response("Not found", { status: 404 })

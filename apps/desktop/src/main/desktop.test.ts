@@ -33,6 +33,7 @@ vi.mock("electron", () => ({
     decryptString: (b: Buffer) => b.toString("utf8")
   },
   screen: { getAllDisplays: () => [], getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }), getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }) },
+  session: { defaultSession: { webRequest: { onHeadersReceived: () => {} } } },
   shell: { openExternal: async () => {}, openPath: async () => "", showItemInFolder: () => {} }
 }))
 
@@ -118,6 +119,7 @@ import {
   formatUpdaterError,
   readStampedBuildInfo
 } from "./updater-error.ts"
+import { buildDesktopRendererCsp } from "./windows/csp.ts"
 import { INSTITUTE_NOIR_BG } from "./windows/defaults.ts"
 import { resolveWindowState } from "./windows/window-state.ts"
 
@@ -1636,5 +1638,30 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       await new Promise<void>((resolve) => httpServer.close(() => resolve()))
       fs.rmSync(tmp, { recursive: true, force: true })
     }
+  })
+
+  it("builds a strict Desktop renderer CSP and excludes source maps from packaged app.asar (#14206)", () => {
+    const headerCsp = buildDesktopRendererCsp({ forMeta: false })
+    expect(headerCsp).toContain("default-src 'self'")
+    expect(headerCsp).toContain("script-src 'self' 'wasm-unsafe-eval'")
+    expect(headerCsp).not.toContain("script-src 'self' 'unsafe-inline'")
+    expect(headerCsp).toContain("object-src 'none'")
+    expect(headerCsp).toContain("base-uri 'self'")
+    expect(headerCsp).toContain("frame-ancestors 'none'")
+    expect(headerCsp).toContain("https://openagents.com")
+
+    const metaCsp = buildDesktopRendererCsp({ forMeta: true })
+    expect(metaCsp).toContain("default-src 'self'")
+    expect(metaCsp).not.toContain("frame-ancestors")
+
+    const customCsp = buildDesktopRendererCsp({
+      extraConnectOrigins: ["https://preview.openagents.example"]
+    })
+    expect(customCsp).toContain("https://preview.openagents.example")
+    expect(customCsp).toContain("wss://preview.openagents.example")
+
+    const builderCfg = getConfig()
+    const files = Array.isArray(builderCfg.files) ? builderCfg.files : []
+    expect(files).toContain("!out/**/*.map")
   })
 })

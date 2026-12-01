@@ -254,6 +254,7 @@ function getBase(appId: string, channel: DesktopChannel): Configuration {
       : { desktopName },
     files: [
       "out/**/*",
+      "!out/**/*.map",
       "resources/icons/**/*",
       // Strip unused cross-platform prebuilds and declaration/source-map bloat for fast ASAR header parse.
       ...DESKTOP_TARGETS.filter((item) => item.os !== target.os || item.cpu !== target.cpu).map(

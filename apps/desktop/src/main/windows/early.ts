@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url"
 import { INSTITUTE_NOIR_BG, platformWindowFrame } from "./defaults.ts"
 import { attachNativeContextMenu } from "../native.ts"
 import { getSharedDesktopStore } from "../storage.ts"
+import { installDesktopCspHeaders } from "./csp.ts"
 import { cancelRendererAssetsServed, registerRendererProtocol } from "./protocol.ts"
 import { isRendererUrl, loadRendererWindow } from "./scheme.ts"
 import { manageWindowState, readWindowState, resolveWindowState } from "./window-state.ts"
@@ -110,6 +111,7 @@ export function createEarlyWindow(): BrowserWindow {
 
   if (!protocolRegistered) {
     protocolRegistered = true
+    installDesktopCspHeaders()
     registerRendererProtocol(path.join(mainDir, "../renderer"))
   }
   loadRendererWindow(win, "index.html")
@@ -162,6 +164,7 @@ export function createAdditionalWindow(): BrowserWindow {
   })
   if (!protocolRegistered) {
     protocolRegistered = true
+    installDesktopCspHeaders()
     registerRendererProtocol(path.join(mainDir, "../renderer"))
   }
   loadRendererWindow(win, "index.html")

@@ -47,6 +47,33 @@ const initialChunk: Plugin = {
   }
 }
 
+const PRODUCTION_RENDERER_CSP_META = [
+  "default-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https://openagents.com https://*.openagents.com https://avatars.githubusercontent.com",
+  "font-src 'self' data:",
+  "media-src 'self' blob: data:",
+  "worker-src 'self' blob:",
+  "connect-src 'self' openagents://app https://openagents.com wss://openagents.com https://staging.openagents.com wss://staging.openagents.com https://convex.openagents.com wss://convex.openagents.com https://*.convex.cloud wss://*.convex.cloud http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*",
+  "frame-src 'self' blob: data:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'"
+].join("; ")
+
+const injectProductionCspMeta: Plugin = {
+  name: "openagents-desktop:inject-csp-meta",
+  apply: "build",
+  transformIndexHtml(html) {
+    if (html.includes('http-equiv="Content-Security-Policy"')) return html
+    return html.replace(
+      "<head>",
+      `<head>\n    <meta http-equiv="Content-Security-Policy" content="${PRODUCTION_RENDERER_CSP_META}" />`
+    )
+  }
+}
+
 const desktopRoot = import.meta.dirname
 const webRoot = path.resolve(desktopRoot, "../../web")
 
@@ -116,11 +143,11 @@ export default defineConfig(({ command }) => {
           allow: [desktopRoot, webRoot]
         }
       },
-      plugins: [tailwindcss(), initialChunk],
+      plugins: [tailwindcss(), initialChunk, injectProductionCspMeta],
       root: path.resolve(desktopRoot, "src/renderer"),
       build: {
         minify: command === "build",
-        sourcemap: true,
+        sourcemap: command !== "build",
         rolldownOptions: {
           input: {
             main: path.resolve(desktopRoot, "src/renderer/index.html")

@@ -2,6 +2,10 @@
 
 > Historical entries from 2026-10-29 through 2026-11-02 (95 sections) were archived verbatim to [docs/archive/needs-owner-2026-11.md](docs/archive/needs-owner-2026-11.md) (#13845).
 
+## Windows Authenticode code signing for OpenAgents Desktop (#14207, 2026-11-30)
+
+- [ ] Provision **Azure Trusted Signing** (recommended, ~$10/mo, immediate SmartScreen reputation) or an OV/EV Authenticode certificate for OpenAgents Inc., and provide the signing credentials/tenant info for the Windows Desktop release pipeline so we can Authenticode-sign `OpenAgents.exe` + `openagents-desktop-win-{x64,arm64}.exe` and flip `win.verifyUpdateCodeSignature: true` in `apps/desktop/electron-builder.config.ts`.
+
 ## Relay fallback retirement and optional admin role (#13382, 2026-11-13)
 
 The file-backed signing key and private-kind writes were approved in this
