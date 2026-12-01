@@ -8,7 +8,11 @@
 > (`olmicro-midtrain-v1`, verified to `226/228` killed / `0` surviving mutants
 > on CPU binary64, with `2` marked equivalents), its worked example
 > [`psionic/examples/olmicro-stages.coax`](../examples/olmicro-stages.coax),
-> and an independent Python oracle (`psionic/tests/olmicro_stages_oracle.py`).
+> and an independent Python oracle (`psionic/tests/olmicro_stages_oracle.py`),
+> plus live NVIDIA RTX 4080 64K-context residency and long-context decode
+> verification on real `allenai/olmicro-275m-base` (`1,456.00 MiB` total VRAM
+> at `max_seq = 65,536`, `8.38 MiB` O(1) FP32 GDN state, `301.4 tok/s` over
+> `4,096`-token prefill, finite decode at `pos = 65,535`).
 > Executing live 100B-token Stage 2/3 GPU runs and full 9-bundle `olmo-eval`
 > suites on released Olmicro weights remain open work.
 

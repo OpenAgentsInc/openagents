@@ -6,7 +6,11 @@
 > (`olmicro-optim-v1`, verified to `212/215` killed / `0` surviving mutants on
 > CPU binary64, with `3` continuous-boundary equivalents), its worked example
 > [`psionic/examples/olmicro-skipstep.coax`](../examples/olmicro-skipstep.coax),
-> and an independent Python oracle (`psionic/tests/olmicro_skipstep_oracle.py`).
+> and an independent Python oracle (`psionic/tests/olmicro_skipstep_oracle.py`),
+> plus live RTX 4080 CUDA from-scratch hybrid pretraining
+> ([`psionic/platform/olmicro-train-cuda.c`](../platform/olmicro-train-cuda.c):
+> `288K` and `1.11M` 5-layer models converging on real Coax source code with
+> live NaN-spike recovery and `0.000000e+00` checkpoint resume).
 > Streaming the 24 TB Dolma 3 `.npy` shards, running multi-GPU HSDP Stage 1
 > pretraining, and closing gates V2–V8 against Ai2's released checkpoints
 > remain open work.
@@ -396,6 +400,25 @@ runs:
 | **V5/V6 train & resume** | 20–100 training steps from released `step0` and resumed `step1000` | Open: loss within `5e-4` of `early_loss/*.csv` at every step; LR exact |
 | **V7 export** | Convert Psionic checkpoint to HF `safetensors` + Olmo 3 `TokenizersBackend` | Open: top-1 agreement `>= 99.9%` vs. Psionic native; reloadable cleanly |
 | **V8 from-scratch parity** | Full Stage 1 run of 275M (`422.5B` tokens), then 450M–2.7B on HSDP | Open: final validation perplexity and OlmoBaseEval within noise floor |
+
+## Live NVIDIA RTX 4080 from-scratch hybrid pretraining receipt
+
+Running [`psionic/tests/run_olmicro_train_cuda.sh`](../tests/run_olmicro_train_cuda.sh)
+on `coderos-4080` (NVIDIA GeForce RTX 4080, full receipt in
+[docs/verification/psionic-ch277-284-olmicro-cuda-2026-11-30.md](../../docs/verification/psionic-ch277-284-olmicro-cuda-2026-11-30.md))
+trains 5-layer 4:1 hybrid Olmicro models (`4` `allow_neg_eigval` GDN + `1` NoPE
+gated GQA) from scratch on real Coax source text with Coax `#authority`
+`olmicro_lr_at_step` and sanitized `SkipStepAdamW`:
+
+- **`288,256` params (`120` steps, `30,720` tokens, `8.00 MiB` VRAM):** train
+  loss `4.8905 -> 2.3088`, held-out validation loss `4.9022 -> 2.2897`,
+  step-30 injected `NaN` skipped cleanly (`non_finite_skips = 1`, zero 129-step
+  window poisoning), step-60 checkpoint resume **`0.000000e+00`** bit-exact,
+  `847.7 tok/s` GPU.
+- **`1,108,960` params (`40` steps, `10,240` tokens, `32.00 MiB` VRAM):** train
+  loss `4.8917 -> 2.0814`, held-out validation loss `4.8829 -> 2.9555`,
+  step-10 injected `NaN` skipped cleanly, step-20 checkpoint resume
+  **`0.000000e+00`** bit-exact, `275.6 tok/s` GPU.
 
 ## Remaining work for full promotion
 

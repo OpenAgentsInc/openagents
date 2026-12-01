@@ -10,7 +10,11 @@
 > CPU binary64, with `2` marked equivalents), its worked example
 > [`psionic/examples/olmicro-rlvr.coax`](../examples/olmicro-rlvr.coax)
 > (including a real 20-step zero-SFT GRPO policy-improvement loop), and an
-> independent Python oracle (`psionic/tests/olmicro_rlvr_oracle.py`). Running
+> independent Python oracle (`psionic/tests/olmicro_rlvr_oracle.py`), and a
+> live 300-step NVIDIA RTX 4080 zero-SFT GRPO RLVR run
+> ([`psionic/platform/olmicro-train-cuda.c`](../platform/olmicro-train-cuda.c))
+> lifting unseen held-out in-context KV recall `56.2% -> 77.1%` (peak `81.2%`)
+> with `2.374e-07` FP32 rollout drift and `0.2688` Schulman `k3` KL. Running
 > live 400-step GPU RLVR on `allenai/olmicro-275m-base` through `2.7b-base`
 > against MATH-500, AIME 2026, and sandboxed `coax` compiler environments
 > remains open work.
@@ -315,6 +319,18 @@ guards: checker_ok=ok near_miss=checker_admission_failed train=ok aime_held_out=
 rollout drift: fp32=ok bf16_ssm=logprob_drift_refused
 zero-SFT 20-step GRPO: E[reward] 0.50 -> >0.90 (improved without SFT)
 ```
+
+## Live NVIDIA RTX 4080 zero-SFT GRPO RLVR receipt
+
+Running `psionic/tests/run_olmicro_train_cuda.sh rlvr 300` on `coderos-4080`
+(NVIDIA RTX 4080) trains a `288,256`-parameter 5-layer hybrid Olmicro from a
+format-only random-bit prior (zero task SFT) using on-policy `G = 4` GRPO
+rollouts, zero-variance group skipping, and Schulman `k3` KL (`beta = 0.05`)
+for `300` steps (`169` applied updates, `27.62 s` wall): train accuracy rises
+`48.4% -> 74.5%`, strictly unseen held-out KV associative recall rises
+**`56.2% -> 77.1%`** (peaking at `81.2%`), FP32 rollout-vs-trainer logprob
+drift stays **`2.374e-07`**, and `k3` KL stays **`0.2688`**
+([receipt](../../docs/verification/psionic-ch277-284-olmicro-cuda-2026-11-30.md)).
 
 ## Remaining work for full promotion
 

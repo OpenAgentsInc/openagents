@@ -8,9 +8,13 @@
 > (`olmicro-swarm-v1`, verified to `222/225` killed / `0` surviving mutants on
 > CPU binary64, with `3` marked equivalents), its worked example
 > [`psionic/examples/olmicro-swarm.coax`](../examples/olmicro-swarm.coax),
-> and an independent Python oracle (`psionic/tests/olmicro_swarm_oracle.py`).
-> Executing live multi-node Apple Silicon Metal + NVIDIA CUDA Pylon swarm
-> rounds over WAN links remains open work.
+> and an independent Python oracle (`psionic/tests/olmicro_swarm_oracle.py`),
+> plus a live 3-round heterogeneous **Apple M5 Max (ARM64) + NVIDIA RTX 4080
+> (CUDA)** Tailscale DiLoCo swarm
+> ([`psionic/tests/run_olmicro_diloco_tailscale.sh`](../tests/run_olmicro_diloco_tailscale.sh))
+> driving RTX 4080 held-out loss `4.912816 -> 2.776835` in `11.00 MiB` WAN
+> under an active 1000x Byzantine attacker every round. Scaling live swarms to
+> 275M–2.7B checkpoints and 1F1B cross-host pipeline cuts remains open work.
 
 Ai2 trained Olmicro 275M on 32 H100s and Olmicro 2.7B on 128 B300s using
 tight InfiniBand HSDP. Independent researchers and the OpenAgents Pylon
@@ -350,6 +354,19 @@ byzantine nesterov: theta=0.9734 vel=0.0200 bad_digest=digest_mismatch late_leas
 pipeline 2.7B 3-stage: super_blocks=6 layers_per_stage=10 boundary_bytes=50331648 cut_diff=0
 btm quarantine: clean=ok regressed=quarantine_rejected
 ```
+
+## Live heterogeneous Apple M5 Max + NVIDIA RTX 4080 Tailscale DiLoCo receipt
+
+Running [`psionic/tests/run_olmicro_diloco_tailscale.sh`](../tests/run_olmicro_diloco_tailscale.sh)
+executes 3 live outer DiLoCo rounds across Tailscale (`macbook-pro-m5` Apple
+ARM64 <-> `coderos-4080` NVIDIA RTX 4080 CUDA) on a `288,256`-parameter
+5-layer hybrid Olmicro (`1.10 MiB` checkpoint, `H = 30` inner steps/worker,
+`2` RTX 4080 CUDA workers + `2` Apple M5 Max workers + `1` active 1000x
+sign-flip Byzantine attacker with L2 norm `~29,000` vs. honest `~11`). Coax
+`#authority` `olmicro_trimmed_mean_nesterov` cleanly rejects the attacker every
+round and drops RTX 4080 held-out validation loss **`4.912816 -> 3.273313 ->
+2.993461 -> 2.776835`** (`-2.136` nats) in `11.00 MiB` total Tailscale WAN
+traffic ([receipt](../../docs/verification/psionic-ch277-284-olmicro-cuda-2026-11-30.md)).
 
 ## Remaining work for full promotion
 

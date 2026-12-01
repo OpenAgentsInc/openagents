@@ -9,8 +9,14 @@
 > [`psionic/lib/olmicro-bwd.coax`](../lib/olmicro-bwd.coax) and verified by
 > central finite differences (`< 1e-6`), `985/988` mutation kills (`0`
 > survived), and an independent Python oracle
-> ([`psionic/examples/olmicro-gradcheck.coax`](../examples/olmicro-gradcheck.coax)).
-> Coax-generated CUDA and Metal chunked-WY backward kernels remain open.
+> ([`psionic/examples/olmicro-gradcheck.coax`](../examples/olmicro-gradcheck.coax)),
+> plus `#authority` Coax CUDA/Metal training kernels
+> ([`psionic/lib/device/olmicro-train-kernels.coax`](../lib/device/olmicro-train-kernels.coax),
+> `930/934` killed / `0` survived) verified live on an NVIDIA RTX 4080
+> ([`psionic/platform/olmicro-train-cuda.c`](../platform/olmicro-train-cuda.c),
+> `0.000000e+00` max gradient diff vs. Coax-C CPU across `288K` and `1.11M`
+> 5-layer hybrid parameters). Chunked-WY / 64K tiled GPU backward kernels
+> remain open.
 
 [Chapter 106](ch106-differentiate-any-tensor-program.md) and
 [chapter 127](ch127-differentiate-nanochat.md) differentiated standard
@@ -433,6 +439,15 @@ refusals: nan_grad=non_finite bf16_state=narrow_ssm_state
   kills `985/988` mutants (`0` survived, `3` marked equivalent).
 - **Independent oracle:** `python3 psionic/tests/olmicro_gradcheck_oracle.py`
   matches all 6 lines of `olmicro-gradcheck.out` and the Coax binary.
-- **Open for full implementation:** Coax-generated CUDA and Metal chunked-WY
-  GDN backward, tiled NoPE attention backward, and fused linear CE device
-  kernels with measured GPU peak-memory receipts at `seq_len = 8,192` and `65,536`.
+- **Live NVIDIA RTX 4080 CUDA backward qualification:**
+  [`psionic/lib/device/olmicro-train-kernels.coax`](../lib/device/olmicro-train-kernels.coax)
+  (`930/934` mutants killed, `0` survived; emits `1,239` lines of CUDA C and
+  `2,867` lines of Metal Shading Language) paired with
+  [`psionic/platform/olmicro-train-cuda.c`](../platform/olmicro-train-cuda.c)
+  and [`psionic/tests/run_olmicro_train_cuda.sh`](../tests/run_olmicro_train_cuda.sh)
+  matches Coax-C CPU bit-for-bit (`0.000000e+00` max gradient diff) across all
+  `288,256` (`d = 64`) and `1,108,960` (`d = 128`) parameters of a 5-layer 4:1
+  hybrid Olmicro with all 16 GPU finite-difference probes passing
+  ([receipt](../../docs/verification/psionic-ch277-284-olmicro-cuda-2026-11-30.md)).
+- **Open for full implementation:** Chunked-WY GDN backward, tiled FlashAttention
+  NoPE backward, and fused linear CE device kernels at `seq_len = 8,192` and `65,536`.

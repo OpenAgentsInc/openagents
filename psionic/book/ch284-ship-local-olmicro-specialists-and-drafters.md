@@ -9,7 +9,11 @@
 > (`olmicro-ship-v1`, verified to `116/117` killed / `0` surviving mutants on
 > CPU binary64, with `1` marked equivalent), its worked example
 > [`psionic/examples/olmicro-ship.coax`](../examples/olmicro-ship.coax),
-> and an independent Python oracle (`psionic/tests/olmicro_ship_oracle.py`).
+> and an independent Python oracle (`psionic/tests/olmicro_ship_oracle.py`),
+> plus live NVIDIA RTX 4080 `K = 4` speculative GDN state snapshot (`0.934 ms`),
+> rejection at index 2, and restore (`0.643 ms`) recovering `0.000000e+00`
+> bit-exact logits across all `100,352` vocab entries of real
+> `allenai/olmicro-275m-base` (`OLMICRO_SPEC_CHECK=1`).
 > Live quantized Metal/CUDA FIM serving, measured speculative wall-clock
 > speedup receipts on 8–16 GB Macs / NVIDIA GPUs, and end-to-end OpenAgents
 > Desktop / Pylon integration remain open work.
