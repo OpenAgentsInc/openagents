@@ -2358,15 +2358,18 @@ html[data-inference-hud-popout="true"] #app {
   color: var(--color-text-tertiary);
 }
 
-.oa-bare-local-setup-link {
+.oa-btn.oa-bare-local-setup-link {
   appearance: none;
   background: transparent;
   border: 0;
+  height: auto;
+  min-height: 0;
   padding: 2px 3px;
   margin: 0;
   border-radius: 4px;
   font: 400 12px/1.35 var(--font-sans);
   color: var(--color-text-tertiary);
+  --button-text-color: var(--color-text-tertiary);
   text-decoration: underline;
   text-underline-offset: 3px;
   text-decoration-color: var(--color-border);
@@ -2376,18 +2379,23 @@ html[data-inference-hud-popout="true"] #app {
     text-decoration-color 140ms ease;
 }
 
-.oa-bare-local-setup-link:hover:not(:disabled) {
+.oa-btn.oa-bare-local-setup-link::before {
+  display: none;
+}
+
+.oa-btn.oa-bare-local-setup-link:hover:not(:disabled) {
   color: var(--color-text);
+  --button-text-color: var(--color-text);
   text-decoration-color: var(--color-text-tertiary);
 }
 
-.oa-bare-local-setup-link:focus-visible {
+.oa-btn.oa-bare-local-setup-link:focus-visible {
   outline: 1px solid var(--color-text);
   outline-offset: 2px;
   color: var(--color-text);
 }
 
-.oa-bare-local-setup-link:disabled {
+.oa-btn.oa-bare-local-setup-link:disabled {
   opacity: 0.45;
   cursor: default;
 }

@@ -6347,15 +6347,16 @@ const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
             ),
         showLocalOnlyOption
           ? h.div.class("lw-local-only-wrap").children(
-              h.button
-                .class("lw-local-only-link")
-                .attrs({
-                  type: "button",
-                  "data-testid": "bare-local-only-btn"
-                })
-                .prop("disabled", anyBusy)
-                .on("click", BareMsg.LoginClickedUseLocally())
-                .children("Skip sign-in and use local only")
+              Button(h, {
+                color: "secondary",
+                variant: "ghost",
+                size: "xs",
+                disabled: anyBusy,
+                className: "lw-local-only-link",
+                attrs: { "data-testid": "bare-local-only-btn" },
+                onClick: BareMsg.LoginClickedUseLocally(),
+                children: "Skip sign-in and use local only"
+              })
             )
           : null
       )
@@ -6853,27 +6854,39 @@ const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) => {
           // Quiet footer text links
           h.div.class("oa-bare-local-setup-foot").children(
             !showProgress
-              ? h.button
-                  .class("oa-bare-local-setup-link")
-                  .attrs({ type: "button", "data-testid": "bare-home-local-import-link" })
-                  .prop("disabled", model.localModelActionBusy)
-                  .on("click", BareMsg.LocalModelClickedImportGguf())
-                  .children("Import .gguf")
+              ? Button(h, {
+                  color: "secondary",
+                  variant: "ghost",
+                  size: "xs",
+                  disabled: model.localModelActionBusy,
+                  className: "oa-bare-local-setup-link",
+                  attrs: { "data-testid": "bare-home-local-import-link" },
+                  onClick: BareMsg.LocalModelClickedImportGguf(),
+                  children: "Import .gguf"
+                })
               : null,
             !showProgress
               ? h.span.class("oa-bare-local-setup-sep").attrs({ "aria-hidden": "true" }).children("·")
               : null,
-            h.button
-              .class("oa-bare-local-setup-link")
-              .attrs({ type: "button", "data-testid": "bare-home-local-settings-link" })
-              .on("click", BareMsg.RequestedOpenLocalModelsSettings())
-              .children("Local settings"),
+            Button(h, {
+              color: "secondary",
+              variant: "ghost",
+              size: "xs",
+              className: "oa-bare-local-setup-link",
+              attrs: { "data-testid": "bare-home-local-settings-link" },
+              onClick: BareMsg.RequestedOpenLocalModelsSettings(),
+              children: "Local settings"
+            }),
             h.span.class("oa-bare-local-setup-sep").attrs({ "aria-hidden": "true" }).children("·"),
-            h.button
-              .class("oa-bare-local-setup-link")
-              .attrs({ type: "button", "data-testid": "bare-home-local-signin-link" })
-              .on("click", BareMsg.RequestedSignInFromLocalOnly())
-              .children("Sign in instead")
+            Button(h, {
+              color: "secondary",
+              variant: "ghost",
+              size: "xs",
+              className: "oa-bare-local-setup-link",
+              attrs: { "data-testid": "bare-home-local-signin-link" },
+              onClick: BareMsg.RequestedSignInFromLocalOnly(),
+              children: "Sign in instead"
+            })
           )
         )
     )
