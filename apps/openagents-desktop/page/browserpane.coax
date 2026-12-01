@@ -571,6 +571,10 @@ cp_br_press :: (s: [] CoderPage, act: int, id: string) -> bool {
     if cp_br_shown(s) {
       br[0].hidden = true;
       br[0].expanded = false;
+      if br[0].picking {
+        br[0].picking = false;
+        s[0].ask = CP_ASK_BR_PICK_TOGGLE;
+      }
     } else {
       if br[0].ntabs == 0 { _ := cp_br_open_tab(s, "openagents://browser/new", BR_CALLER_HUMAN, BR_PROFILE_WORKSPACE); }
       else { cp_br_bring_front(s); }
@@ -581,6 +585,10 @@ cp_br_press :: (s: [] CoderPage, act: int, id: string) -> bool {
     br[0].hidden = true;
     br[0].expanded = false;
     br[0].more_menu = false;
+    if br[0].picking {
+      br[0].picking = false;
+      s[0].ask = CP_ASK_BR_PICK_TOGGLE;
+    }
     return true;
   }
   if act == CP_BR_EXPAND {
@@ -915,6 +923,11 @@ cp_br_pane :: (s: [] CoderPage, f: [] UiFrame, px: f32, pw: f32, h: f32) {
 coder_page_br_shown :: (s: [] CoderPage) -> bool #export_c #effects(all) { return s.count > 0 && cp_br_shown(s); }
 coder_page_br_expanded :: (s: [] CoderPage) -> bool #export_c #effects(all) { return s.count > 0 && cp_br_shown(s) && s[0].br[0].expanded; }
 coder_page_br_hidden :: (s: [] CoderPage) -> bool #export_c #effects(all) { return s.count > 0 && s[0].br[0].hidden; }
+coder_page_br_picking :: (s: [] CoderPage) -> bool #export_c #effects(all) { return s.count > 0 && s[0].br[0].picking; }
+coder_page_br_set_picking :: (s: [] CoderPage, on: bool) #export_c #effects(all) {
+  if s.count < 1 { return; }
+  s[0].br[0].picking = on;
+}
 coder_page_br_tab_count :: (s: [] CoderPage) -> int #export_c #effects(all) { return ifx s.count > 0 then s[0].br[0].ntabs else 0; }
 coder_page_br_active_tab :: (s: [] CoderPage) -> int #export_c #effects(all) { return ifx s.count > 0 then s[0].br[0].active else -1; }
 
@@ -932,6 +945,7 @@ coder_page_br_show :: (s: [] CoderPage, open: bool, expand: bool) #export_c #eff
   } else {
     s[0].br[0].hidden = true;
     s[0].br[0].expanded = false;
+    s[0].br[0].picking = false;
   }
 }
 

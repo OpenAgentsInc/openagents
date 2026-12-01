@@ -237,6 +237,7 @@ cp_preview_format_dom_pick :: (selector: string, tag: string, text: string, rect
 
 // Appends formatted DOM context into the composer draft and focuses the composer.
 cp_preview_attach_dom_pick :: (s: [] CoderPage, selector: string, tag: string, text: string, rect: string, url: string, note: string) -> bool {
+  if !(s[0].br[0].picking || s[0].preview[0].picking) { return false; }
   p := cp_preview(s);
   use_url := ifx cp_trim(url).count > 0 then url else cast(string) p[0].url[0..<p[0].url_n];
   bn := cp_preview_format_dom_pick(selector, tag, text, rect, use_url, note, p[0].last_dom[..]);
@@ -244,6 +245,7 @@ cp_preview_attach_dom_pick :: (s: [] CoderPage, selector: string, tag: string, t
   p[0].last_dom_n = bn;
   p[0].note_n = cp_out(p[0].note[..], cp_trim(note));
   p[0].picking = false;
+  s[0].br[0].picking = false;
   block := cast(string) p[0].last_dom[0..<bn];
   cur := eb_text(s[0].draft[..]);
   buf: [EB_TEXT] u8;

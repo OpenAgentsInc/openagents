@@ -14,7 +14,8 @@ final class BrowserScriptRelay: NSObject, WKScriptMessageHandler {
         self.tabId = tabId
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let owner else { return }
+        guard let owner, message.frameInfo.isMainFrame else { return }
+        if message.name == "oaBrDomPick" && message.world != WKContentWorld.defaultClient { return }
         DispatchQueue.main.async {
             owner.handleScriptMessage(tabId: self.tabId, channel: message.name, body: message.body)
         }
@@ -107,12 +108,16 @@ final class BrowserViewportView: NSView {
         cfg.websiteDataStore = dataStore(for: profile)
         let ucc = WKUserContentController()
         let bridgeSrc = String(cString: oa_br_unified_bridge_js())
-        let userScript = WKUserScript(source: bridgeSrc, injectionTime: .atDocumentStart, forMainFrameOnly: false)
-        ucc.addUserScript(userScript)
+        // Inject main-frame-only bridge into .page for console/fetch DevTools capture, and into
+        // isolated .defaultClient for DOM picking so untrusted page JS cannot access oaBrDomPick.
+        let pageScript = WKUserScript(source: bridgeSrc, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page)
+        let pickerScript = WKUserScript(source: bridgeSrc, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient)
+        ucc.addUserScript(pageScript)
+        ucc.addUserScript(pickerScript)
         let relay = BrowserScriptRelay(owner: self, tabId: id)
-        ucc.add(relay, name: "oaBrConsole")
-        ucc.add(relay, name: "oaBrNetwork")
-        ucc.add(relay, name: "oaBrDomPick")
+        ucc.add(relay, contentWorld: .page, name: "oaBrConsole")
+        ucc.add(relay, contentWorld: .page, name: "oaBrNetwork")
+        ucc.add(relay, contentWorld: .defaultClient, name: "oaBrDomPick")
         cfg.userContentController = ucc
 
         let wv = WKWebView(frame: bounds, configuration: cfg)
@@ -139,9 +144,9 @@ final class BrowserViewportView: NSView {
     func closeTab(id: Int) {
         guard let entry = tabs.removeValue(forKey: id) else { return }
         entry.webView.stopLoading()
-        entry.webView.configuration.userContentController.removeScriptMessageHandler(forName: "oaBrConsole")
-        entry.webView.configuration.userContentController.removeScriptMessageHandler(forName: "oaBrNetwork")
-        entry.webView.configuration.userContentController.removeScriptMessageHandler(forName: "oaBrDomPick")
+        entry.webView.configuration.userContentController.removeScriptMessageHandler(forName: "oaBrConsole", contentWorld: .page)
+        entry.webView.configuration.userContentController.removeScriptMessageHandler(forName: "oaBrNetwork", contentWorld: .page)
+        entry.webView.configuration.userContentController.removeScriptMessageHandler(forName: "oaBrDomPick", contentWorld: .defaultClient)
         entry.webView.removeFromSuperview()
     }
 
@@ -163,7 +168,12 @@ final class BrowserViewportView: NSView {
 
     func setPicking(tabId: Int, enabled: Bool) {
         guard let wv = tabs[tabId]?.webView else { return }
-        wv.evaluateJavaScript("window.__oaBrowserBridge && window.__oaBrowserBridge.setPicking(\(enabled ? "true" : "false"))", completionHandler: nil)
+        wv.evaluateJavaScript(
+            "window.__oaBrowserBridge && window.__oaBrowserBridge.setPicking(\(enabled ? "true" : "false"))",
+            in: nil,
+            in: .defaultClient,
+            completionHandler: nil
+        )
     }
 
     func toggleHints(tabId: Int, enabled: Bool) {

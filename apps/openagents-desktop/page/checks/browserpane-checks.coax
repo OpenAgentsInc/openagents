@@ -241,3 +241,34 @@ cp_br_test_frame :: (s: [] CoderPage, w: f32, h: f32) -> bool {
   #assert cp_br_press(s, CP_BR_HIDE, "") && !cp_br_shown(s);
   #assert cp_edge(s, 800.0f32) == 0 && !coder_page_br_rect(s, r0[..]);
 }
+
+#test "browserpane: DOM picker toggle, Escape disarm, Hide disarm, and armed-only composer attachment (#14234)" {
+  p: [1] CoderPage; st: [1] CpCheckStore;
+  s := cp_check_page(p[..], st[..]);
+  cp_init(s); s[0].d = 1.0f32; s[0].ready = true;
+  s[0].flags = DC_FLAGS_ALL;
+  _ := cp_br_open_tab(s, "http://localhost:5173/app", BR_CALLER_HUMAN, BR_PROFILE_WORKSPACE);
+
+  // Initially unarmed: picking getter is false and direct DOM pick is rejected.
+  #assert !coder_page_br_picking(s);
+  #assert !coder_page_preview_dom_pick(s, "#evil", "div", "Injected", "", "https://evil.example", "");
+
+  // Toolbar toggle arms picking and emits CP_ASK_BR_PICK_TOGGLE; second toggle disarms it.
+  #assert cp_br_press(s, CP_BR_PICK, "");
+  #assert coder_page_br_picking(s) && coder_page_action(s) == CP_ASK_BR_PICK_TOGGLE;
+  #assert cp_br_press(s, CP_BR_PICK, "");
+  #assert !coder_page_br_picking(s) && coder_page_action(s) == CP_ASK_BR_PICK_TOGGLE;
+
+  // Escape disarms picking, emits CP_ASK_BR_PICK_TOGGLE, and prevents subsequent DOM attach.
+  #assert cp_br_press(s, CP_BR_PICK, "") && coder_page_br_picking(s);
+  _ := coder_page_action(s);
+  #assert cp_br_escape(s);
+  #assert !coder_page_br_picking(s) && coder_page_action(s) == CP_ASK_BR_PICK_TOGGLE;
+  #assert !coder_page_preview_dom_pick(s, "#after-esc", "button", "Click", "", "http://localhost:5173/app", "");
+
+  // Hiding the pane while picking is armed disarms picking and notifies host.
+  #assert cp_br_press(s, CP_BR_PICK, "") && coder_page_br_picking(s);
+  _ := coder_page_action(s);
+  #assert cp_br_press(s, CP_BR_HIDE, "");
+  #assert !coder_page_br_picking(s) && coder_page_action(s) == CP_ASK_BR_PICK_TOGGLE;
+}

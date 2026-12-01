@@ -2444,6 +2444,12 @@ int cd_mv_focus_viewport(void *page) {
 int cd_br_shown(void *page) { CoderHost *c = page; return c && coder_page_br_shown(cd_state(c)) ? 1 : 0; }
 int cd_br_expanded(void *page) { CoderHost *c = page; return c && coder_page_br_expanded(cd_state(c)) ? 1 : 0; }
 int cd_br_hidden(void *page) { CoderHost *c = page; return c && coder_page_br_hidden(cd_state(c)) ? 1 : 0; }
+int cd_br_picking(void *page) { CoderHost *c = page; return c && coder_page_br_picking(cd_state(c)) ? 1 : 0; }
+void cd_br_set_picking(void *page, int on) {
+  CoderHost *c = page; if (!c) return;
+  coder_page_br_set_picking(cd_state(c), on != 0);
+  cd_woke(c);
+}
 int cd_br_tab_count(void *page) { CoderHost *c = page; return c ? (int)coder_page_br_tab_count(cd_state(c)) : 0; }
 int cd_br_active_tab(void *page) { CoderHost *c = page; return c ? (int)coder_page_br_active_tab(cd_state(c)) : -1; }
 int cd_br_open_tab(void *page, const char *url, int caller, int profile) {

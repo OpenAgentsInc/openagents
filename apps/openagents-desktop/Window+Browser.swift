@@ -71,10 +71,11 @@ extension CoderWindow {
             let tag = payload["tag"] as? String ?? ""
             let txt = payload["text_excerpt"] as? String ?? ""
             let url = payload["url"] as? String ?? ""
-            _ = cd_preview_dom_pick(self.page, sel, tag, txt, "", url, "")
-            cd_toast(self.page, "DOM element attached to composer.", 0)
-            self.focusComposer()
-            self.wake()
+            var rectStr = ""
+            if let bbox = payload["bbox_px"] as? [NSNumber], bbox.count >= 4 {
+                rectStr = "\(bbox[0].intValue),\(bbox[1].intValue) \(bbox[2].intValue)x\(bbox[3].intValue)"
+            }
+            self.handleBrowserDomPick(selector: sel, tag: tag, text: txt, rect: rectStr, url: url)
         }
         vp.onHumanInteraction = { [weak self] _ in
             guard let self else { return }
@@ -95,8 +96,52 @@ extension CoderWindow {
         return vp
     }
 
+    func handleBrowserDomPick(selector: String, tag: String, text: String, rect: String, url: String) {
+        guard cd_br_picking(page) != 0, !overlay.dialogOpen else { return }
+        // Disarm the JS overlay immediately so a second click cannot fire while the confirmation
+        // dialog is open, while keeping Coax picking armed until the user confirms or cancels
+        // (cp_preview_attach_dom_pick requires picking == true and atomically clears both flags).
+        let actIdx = Int(cd_br_active_tab(page))
+        if let tid = br.indexToTabId[actIdx], tid > 0 {
+            brViewport?.setPicking(tabId: tid, enabled: false)
+        }
+        presentDomPickConfirmation(selector: selector, tag: tag, text: text, rect: rect, url: url, fromBrowser: true)
+    }
+
+    func presentDomPickConfirmation(selector: String, tag: String, text: String, rect: String, url: String, fromBrowser: Bool) {
+        var d = CoderDialog(size: .md, title: "Attach DOM Element",
+                            body: "Picked <\(tag)> (\(selector)). Add an optional annotation note before attaching to the composer.")
+        d.fields = [.init(label: "Annotation note (optional)", value: "", hint: "e.g. Increase padding or fix alignment")]
+        d.buttons = [.init(title: "Cancel"), .init(title: "Attach to Composer", kind: .primary)]
+        d.confirm = 1; d.cancel = 0
+        present(d) { [weak self] answer, values in
+            guard let self else { return }
+            defer { self.wake() }
+            guard answer == 1 else {
+                if fromBrowser {
+                    cd_br_set_picking(self.page, 0)
+                } else {
+                    cd_preview_set_picking(self.page, 0)
+                }
+                return
+            }
+            let note = (values.first ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if cd_preview_dom_pick(self.page, selector, tag, text, rect, url, note) != 0 {
+                cd_toast(self.page, "DOM element attached to composer.", 0)
+                self.focusComposer()
+            } else {
+                cd_preview_set_picking(self.page, 0)
+                cd_br_set_picking(self.page, 0)
+            }
+        }
+    }
+
     func toggleBrowserPane() {
         if cd_br_shown(page) != 0 {
+            let actIdx = Int(cd_br_active_tab(page))
+            if let tid = br.indexToTabId[actIdx], tid > 0 {
+                brViewport?.setPicking(tabId: tid, enabled: false)
+            }
             cd_br_show(page, 0, 0)
         } else {
             cd_br_show(page, 1, 0)
@@ -147,7 +192,7 @@ extension CoderWindow {
         case 237: // CP_ASK_BR_SELECT_TAB
             if tid > 0 { vp.activateTab(id: tid) }
         case 238: // CP_ASK_BR_PICK_TOGGLE
-            if tid > 0 { vp.setPicking(tabId: tid, enabled: true) }
+            if tid > 0 { vp.setPicking(tabId: tid, enabled: cd_br_picking(page) != 0) }
         case 239: // CP_ASK_BR_SHOT
             if tid > 0 {
                 let shotsDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".openagents/shots", isDirectory: true)

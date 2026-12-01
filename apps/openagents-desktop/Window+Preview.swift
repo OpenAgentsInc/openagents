@@ -8,7 +8,10 @@ final class PreviewScriptHandler: NSObject, WKScriptMessageHandler {
     weak var owner: CoderWindow?
     init(owner: CoderWindow) { self.owner = owner }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.name == "oaDomPick", let body = message.body as? [String: Any] else { return }
+        guard message.frameInfo.isMainFrame,
+              message.world == WKContentWorld.defaultClient,
+              message.name == "oaDomPick",
+              let body = message.body as? [String: Any] else { return }
         let selector = (body["selector"] as? String) ?? ""
         let tag = (body["tag"] as? String) ?? ""
         let text = (body["text"] as? String) ?? ""
@@ -183,7 +186,7 @@ extension CoderWindow {
         let config = WKWebViewConfiguration()
         let ucc = WKUserContentController()
         let handler = PreviewScriptHandler(owner: self)
-        ucc.add(handler, name: "oaDomPick")
+        ucc.add(handler, contentWorld: .defaultClient, name: "oaDomPick")
         config.userContentController = ucc
         let wv = WKWebView(frame: .zero, configuration: config)
         let nav = PreviewNavigationDelegate(owner: self)
@@ -233,24 +236,13 @@ extension CoderWindow {
     func applyPreviewPickerJS(active: Bool) {
         guard let wv = previewWebView else { return }
         let js = active ? CoderWindow.previewPickerEnableJS : CoderWindow.previewPickerDisableJS
-        wv.evaluateJavaScript(js, completionHandler: nil)
+        wv.evaluateJavaScript(js, in: nil, in: .defaultClient, completionHandler: nil)
     }
 
     func handlePreviewDomPick(selector: String, tag: String, text: String, rect: String, url: String) {
-        cd_preview_set_picking(page, 0)
-        var d = CoderDialog(size: .md, title: "Attach DOM Element",
-                            body: "Picked <\(tag)> (\(selector)). Add an optional annotation note before attaching to the composer.")
-        d.fields = [.init(label: "Annotation note (optional)", value: "", hint: "e.g. Increase padding or fix alignment")]
-        d.buttons = [.init(title: "Cancel"), .init(title: "Attach to Composer", kind: .primary)]
-        d.confirm = 1; d.cancel = 0
-        present(d) { [weak self] answer, values in
-            guard let self else { return }
-            defer { self.focusComposer(); self.wake() }
-            guard answer == 1 else { return }
-            let note = (values.first ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            _ = cd_preview_dom_pick(self.page, selector, tag, text, rect, url, note)
-            cd_toast(self.page, "DOM element attached to composer.", 0)
-        }
+        guard cd_preview_picking(page) != 0, !overlay.dialogOpen else { return }
+        applyPreviewPickerJS(active: false)
+        presentDomPickConfirmation(selector: selector, tag: tag, text: text, rect: rect, url: url, fromBrowser: false)
     }
 
     private func capturePreviewPaneShot() {
@@ -305,7 +297,7 @@ extension CoderWindow {
     }
 
     func retirePreview() {
-        previewWebView?.configuration.userContentController.removeScriptMessageHandler(forName: "oaDomPick")
+        previewWebView?.configuration.userContentController.removeScriptMessageHandler(forName: "oaDomPick", contentWorld: .defaultClient)
         previewWebView?.navigationDelegate = nil
         previewWebView?.removeFromSuperview()
         previewWebView = nil

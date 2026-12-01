@@ -855,6 +855,8 @@ int cd_mv_focus_viewport(void *page);
 int cd_br_shown(void *page);
 int cd_br_expanded(void *page);
 int cd_br_hidden(void *page);
+int cd_br_picking(void *page);
+void cd_br_set_picking(void *page, int on);
 int cd_br_tab_count(void *page);
 int cd_br_active_tab(void *page);
 int cd_br_open_tab(void *page, const char *url, int caller, int profile);
