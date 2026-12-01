@@ -117,18 +117,37 @@ const resolveRequestOrigin = (req: HttpServerRequest.HttpServerRequest): string 
   const explicit = (process.env["OA_PUBLIC_ORIGIN"] ?? "").trim().replace(/\/+$/, "")
   if (explicit.length > 0) return explicit
   const fwdHost = req.headers["x-forwarded-host"]
-  const host =
-    (typeof fwdHost === "string" && fwdHost.length > 0 ? fwdHost : req.headers["host"]) ??
-    "localhost:5173"
+  const rawHost =
+    typeof fwdHost === "string" && fwdHost.length > 0 ? fwdHost : req.headers["host"]
   const fwdProto = req.headers["x-forwarded-proto"]
+  if (
+    (!rawHost || rawHost.trim().length === 0) &&
+    (typeof fwdProto !== "string" || fwdProto.trim().length === 0) &&
+    /^https?:\/\//i.test(req.originalUrl)
+  ) {
+    try {
+      return new URL(req.originalUrl).origin
+    } catch {
+      // fall through
+    }
+  }
+  const host = rawHost && rawHost.trim().length > 0 ? rawHost : "localhost:5173"
   const proto =
     typeof fwdProto === "string" && fwdProto.length > 0
       ? fwdProto.split(",")[0]!.trim()
-      : host.startsWith("localhost") || host.startsWith("127.0.0.1")
-        ? "http"
-        : "https"
+      : /^https:/i.test(req.originalUrl)
+        ? "https"
+        : host.startsWith("localhost") || host.startsWith("127.0.0.1")
+          ? "http"
+          : "https"
   return `${proto}://${host}`
 }
+
+const isSecureCookieRequest = (req: HttpServerRequest.HttpServerRequest): boolean =>
+  process.env["VERCEL"] === "1" ||
+  process.env["NODE_ENV"] === "production" ||
+  /^https:/i.test(req.originalUrl) ||
+  resolveRequestOrigin(req).startsWith("https://")
 
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
 
@@ -303,7 +322,7 @@ export const ProviderAccountRoutes = HttpRouter.addAll(
           }
           const body = yield* readJsonObject(req).pipe(Effect.orElseSucceed(() => ({})))
           const origin = resolveRequestOrigin(req)
-          const secure = origin.startsWith("https://")
+          const secure = isSecureCookieRequest(req)
           const returnTo = sanitizeReturnTo(optionalString(body, "returnTo"), "/settings/accounts")
           const rawMode = optionalString(body, "callbackMode")
           const callbackMode: ProviderOAuthCallbackMode | undefined =
@@ -338,8 +357,7 @@ export const ProviderAccountRoutes = HttpRouter.addAll(
 
       declareRoute(ROUTE_OAUTH_CALLBACK_GET, (req) =>
         Effect.gen(function*() {
-          const origin = resolveRequestOrigin(req)
-          const secure = origin.startsWith("https://")
+          const secure = isSecureCookieRequest(req)
           const clearCookie: CookieSpec = {
             name: PROVIDER_OAUTH_STATE_COOKIE_NAME,
             value: "",
@@ -483,8 +501,7 @@ export const ProviderAccountRoutes = HttpRouter.addAll(
             ...(clientId !== undefined ? { clientId } : {})
           })
 
-          const origin = resolveRequestOrigin(req)
-          const secure = origin.startsWith("https://")
+          const secure = isSecureCookieRequest(req)
           return yield* jsonResponse(
             { ok: true, account: completed.account },
             200,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { HOME_RELEASE_TAG, HOME_RELEASE_VERSION } from "../client/pages/HomePage.ts"
 import {
   clearWorkspaceContextHint,
   readSessionEnvHint,
@@ -272,5 +273,10 @@ describe("Issue #14203 & P0 User-Scoped Environment / Sandbox Hardening", () => 
         { cloudSandbox: false }
       )
     ).toBeNull()
+  })
+
+  it("keeps homepage release version aligned with v1.0.0-rc3 (#14204)", () => {
+    expect(HOME_RELEASE_VERSION).toBe("1.0.0-rc3")
+    expect(HOME_RELEASE_TAG).toBe("v1.0.0-rc3")
   })
 })

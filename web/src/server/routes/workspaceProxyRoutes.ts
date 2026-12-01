@@ -333,7 +333,15 @@ export const WorkspaceProxyRoutes = HttpRouter.addAll(
             return jsonOk(tree)
           }
           if (target.plane === "cloud_sandbox") {
-            const tree = yield* target.client.listTree(target.sessionId, validatedDir.path)
+            const tree = yield* target.client
+              .listTree(target.sessionId, validatedDir.path)
+              .pipe(
+                Effect.catch((err) =>
+                  err instanceof WorkspaceError && err.code === "session_not_found"
+                    ? Effect.succeed({ cwd: "", dir: validatedDir.path, entries: [] })
+                    : Effect.fail(err)
+                )
+              )
             return jsonOk(tree)
           }
           const tree = yield* workspace.listTree(validatedDir.path)

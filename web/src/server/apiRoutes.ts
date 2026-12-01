@@ -560,15 +560,39 @@ const resolveRequestOrigin = (req: HttpServerRequest.HttpServerRequest): string 
   const explicit = (process.env["OA_PUBLIC_ORIGIN"] ?? "").trim().replace(/\/+$/, "")
   if (explicit.length > 0) return explicit
   const fwdHost = req.headers["x-forwarded-host"]
-  const host = (typeof fwdHost === "string" && fwdHost.length > 0 ? fwdHost : req.headers["host"]) ?? "localhost:5173"
+  const rawHost = typeof fwdHost === "string" && fwdHost.length > 0 ? fwdHost : req.headers["host"]
   const fwdProto = req.headers["x-forwarded-proto"]
+  if (
+    (!rawHost || rawHost.trim().length === 0) &&
+    (typeof fwdProto !== "string" || fwdProto.trim().length === 0) &&
+    /^https?:\/\//i.test(req.originalUrl)
+  ) {
+    try {
+      return new URL(req.originalUrl).origin
+    } catch {
+      // fall through
+    }
+  }
+  const host = rawHost && rawHost.trim().length > 0 ? rawHost : "localhost:5173"
   const proto =
     typeof fwdProto === "string" && fwdProto.length > 0
       ? fwdProto.split(",")[0]!.trim()
-      : host.startsWith("localhost") || host.startsWith("127.0.0.1")
-        ? "http"
-        : "https"
+      : /^https:/i.test(req.originalUrl)
+        ? "https"
+        : host.startsWith("localhost") || host.startsWith("127.0.0.1")
+          ? "http"
+          : "https"
   return `${proto}://${host}`
+}
+
+const isSecureCookieRequest = (req: HttpServerRequest.HttpServerRequest): boolean => {
+  if (process.env["VERCEL"] === "1" || process.env["NODE_ENV"] === "production") {
+    return true
+  }
+  if (/^https:/i.test(req.originalUrl)) {
+    return true
+  }
+  return resolveRequestOrigin(req).startsWith("https://")
 }
 
 interface CookieSpec {
@@ -1200,8 +1224,7 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
 
     const handleGitHubOAuthCallback = (req: HttpServerRequest.HttpServerRequest) =>
       Effect.gen(function*() {
-        const origin = resolveRequestOrigin(req)
-        const secure = origin.startsWith("https://")
+        const secure = isSecureCookieRequest(req)
         const clearGhState = ghStateCookieSpec("", secure, 0)
         const url = new URL(req.url, "http://localhost")
         const errorParam = (url.searchParams.get("error") ?? "").trim()
@@ -1320,10 +1343,40 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
       HttpRouter.route(
         "GET",
         "/api/health",
-        Effect.gen(function*() {
-          const data = yield* hub.health()
-          return yield* jsonResponse(data, data.controlPlaneOk ? 200 : 503)
-        })
+        (req) =>
+          Effect.gen(function*() {
+            const data = yield* hub.health()
+            const status = data.controlPlaneOk ? 200 : 503
+            let allowDiagnostics = auth.mode === "dev"
+            if (!allowDiagnostics) {
+              const principal = yield* authenticate(req).pipe(Effect.orElseSucceed(() => null))
+              allowDiagnostics = Boolean(principal && isAdminEmail(principal.email))
+            }
+            if (!allowDiagnostics) {
+              return yield* jsonResponse(
+                {
+                  ok: data.ok,
+                  controlPlaneOk: data.controlPlaneOk
+                },
+                status,
+                { "cache-control": "no-store" }
+              )
+            }
+            const sanitizedWorker = {
+              ...data.worker,
+              binary: /^https?:\/\//i.test(data.worker.binary)
+                ? data.worker.source
+                : data.worker.binary
+            }
+            return yield* jsonResponse(
+              {
+                ...data,
+                worker: sanitizedWorker
+              },
+              status,
+              { "cache-control": "no-store" }
+            )
+          })
       ),
 
       HttpRouter.route(
@@ -1513,7 +1566,7 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
             )
             const loginHint = (url.searchParams.get("login_hint") ?? "").trim() || undefined
             const origin = resolveRequestOrigin(req)
-            const secure = origin.startsWith("https://")
+            const secure = isSecureCookieRequest(req)
             const configuredRedirectUri = (process.env["WORKOS_REDIRECT_URI"] ?? "").trim()
             let redirectUri = `${origin}/api/auth/workos/callback`
             if (configuredRedirectUri) {
@@ -1629,8 +1682,7 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
             const token = signSessionToken(principalData, auth.sessionSecret)
             const accessToken = signNativeAccessToken(principalData, auth.sessionSecret)
             const refreshToken = signNativeRefreshToken(principalData, auth.sessionSecret)
-            const origin = resolveRequestOrigin(req)
-            const secure = origin.startsWith("https://")
+            const secure = isSecureCookieRequest(req)
             let nextPath = sanitizeReturnTo(payload.next)
             const creditSummary = yield* creditLedger.getAccountSummary(principalData.accountId)
             const creditsClaimRequired =
@@ -1719,8 +1771,7 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
             const token = signSessionToken(principalData, auth.sessionSecret)
             const accessToken = signNativeAccessToken(principalData, auth.sessionSecret)
             const refreshToken = signNativeRefreshToken(principalData, auth.sessionSecret)
-            const origin = resolveRequestOrigin(req)
-            const secure = origin.startsWith("https://")
+            const secure = isSecureCookieRequest(req)
             const res = yield* jsonResponse(
               {
                 ok: true,
@@ -1807,7 +1858,7 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
                 ? screenHintRaw
                 : undefined
             const origin = resolveRequestOrigin(req)
-            const secure = origin.startsWith("https://")
+            const secure = isSecureCookieRequest(req)
             const configuredRedirectUri = (process.env["WORKOS_REDIRECT_URI"] ?? "").trim()
             let redirectUri = `${origin}/api/auth/workos/callback`
             if (configuredRedirectUri) {
@@ -1907,8 +1958,7 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
             if (!workos.enabled) {
               return yield* jsonError(503, "WorkOS AuthKit is not configured.")
             }
-            const origin = resolveRequestOrigin(req)
-            const secure = origin.startsWith("https://")
+            const secure = isSecureCookieRequest(req)
             const clearState = oauthStateCookieSpec("", secure, 0)
             const clearGhPkce = ghPkceCookieSpec("", secure, 0)
             const url = new URL(req.url, "http://localhost")
@@ -2116,7 +2166,7 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
               return redirectResponse(`/login?next=${encodeURIComponent(chain)}`)
             }
             const origin = resolveRequestOrigin(req)
-            const secure = origin.startsWith("https://")
+            const secure = isSecureCookieRequest(req)
             if (workos.enabled && principal.workosUserId) {
               // Use WorkOS Pipes PKCE with our registered WorkOS callback URI so WorkOS
               // returns an immediate 302 straight to GitHub without showing its intermediate
@@ -2189,7 +2239,7 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
               return redirectResponse("/login?error=github_link_failed")
             }
             const origin = resolveRequestOrigin(req)
-            const secure = origin.startsWith("https://")
+            const secure = isSecureCookieRequest(req)
             const returnTo = sanitizeReturnTo(verified.returnTo, "/claim?auto_claim=1")
             const configuredRedirectUri = (process.env["WORKOS_REDIRECT_URI"] ?? "").trim()
             let redirectUri = `${origin}/api/auth/workos/callback`

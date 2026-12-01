@@ -124,6 +124,12 @@ describe("WP-0.2 Tenant-Scoped /api/workspace/* Proxy Routes", () => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
         const headers = new Headers(init?.headers)
         seenCalls.push({ url, token: headers.get("x-oa-sandbox-token") })
+        if (url.includes("/sessions/sess_unbooted/workspace/tree")) {
+          return new Response(
+            JSON.stringify({ error: "Workspace session not found", code: "session_not_found" }),
+            { status: 404, headers: { "content-type": "application/json" } }
+          )
+        }
         if (url.includes("/workspace/tree")) {
           return new Response(
             JSON.stringify({
@@ -229,6 +235,20 @@ describe("WP-0.2 Tenant-Scoped /api/workspace/* Proxy Routes", () => {
           seenCalls[1]!.url,
           "http://mock-bridge.internal/sessions/sess_cloud_1/workspace/file?path=src%2Findex.ts"
         )
+
+        // Owned session whose cloud sandbox hasn't booted yet (bridge 404 session_not_found)
+        // must cleanly return 200 empty tree instead of a red 404 console error (#14204).
+        await Effect.runPromise(
+          app.store.createConversation("acct_alice", { id: "sess_unbooted", title: "Empty Chat" })
+        )
+        const emptyTreeRes = await app.handler(
+          new Request("http://localhost/api/workspace/tree?sessionId=sess_unbooted&dir=", {
+            headers: { cookie: aliceCookie }
+          })
+        )
+        assert.strictEqual(emptyTreeRes.status, 200)
+        const emptyTreeJson = (await emptyTreeRes.json()) as { cwd: string; dir: string; entries: Array<unknown> }
+        assert.deepStrictEqual(emptyTreeJson, { cwd: "", dir: "", entries: [] })
         assert.strictEqual(
           seenCalls[2]!.url,
           "http://mock-bridge.internal/sessions/sess_cloud_1/workspace/diff"

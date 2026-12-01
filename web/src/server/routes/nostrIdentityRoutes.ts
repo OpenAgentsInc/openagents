@@ -186,7 +186,11 @@ export const NostrIdentityRoutes = HttpRouter.addAll(
           let secureCookie = true
           if (auth.sessionSecret.length > 0 && body.mode !== "link") {
             const origin = resolveRequestOrigin(req.headers)
-            secureCookie = origin.startsWith("https://")
+            secureCookie =
+              process.env["VERCEL"] === "1" ||
+              process.env["NODE_ENV"] === "production" ||
+              /^https:/i.test(req.originalUrl) ||
+              origin.startsWith("https://")
             sessionToken = signSessionToken(
               {
                 accountId: result.accountId,

@@ -378,13 +378,32 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
 
     const { handler, dispose } = HttpRouter.toWebHandler(testLayer)
     try {
-      // 1. Health reports 200 controlPlaneOk=true, backendMode=unattached
+      // 1. Public unauthenticated /api/health returns minimal liveness ONLY (no worker URL, activeSessions, or storage/backend internals, #14204)
       const healthRes = await handler(new Request("http://localhost/api/health"))
       assert.strictEqual(healthRes.status, 200)
       const healthBody = (await healthRes.json()) as Record<string, unknown>
       assert.strictEqual(healthBody["controlPlaneOk"], true)
-      assert.strictEqual(healthBody["backendMode"], "unattached")
-      assert.strictEqual(healthBody["storageMode"], "memory")
+      assert.isUndefined(healthBody["worker"])
+      assert.isUndefined(healthBody["activeSessions"])
+      assert.isUndefined(healthBody["backendMode"])
+      assert.isUndefined(healthBody["storageMode"])
+      assert.isUndefined(healthBody["cachedRepos"])
+
+      // Authenticated admin gets full diagnostics without exposing raw internal Cloud Run hostnames
+      const adminToken = signSessionToken(
+        { accountId: "acct_admin", kind: "person", label: "Chris", email: "chris@openagents.com" },
+        secret
+      )
+      const adminHealthRes = await handler(
+        new Request("http://localhost/api/health", {
+          headers: { cookie: `${SESSION_COOKIE_NAME}=${adminToken}` }
+        })
+      )
+      assert.strictEqual(adminHealthRes.status, 200)
+      const adminHealthBody = (await adminHealthRes.json()) as Record<string, unknown>
+      assert.strictEqual(adminHealthBody["controlPlaneOk"], true)
+      assert.strictEqual(adminHealthBody["backendMode"], "unattached")
+      assert.strictEqual(adminHealthBody["storageMode"], "memory")
 
       // 2. Unauthenticated request rejected when mode=required; /api/v2/* is retired (404)
       const unauth = await handler(new Request("http://localhost/api/v1/conversations"))
@@ -862,6 +881,9 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
       assert.isDefined(sessionSetCookie)
       assert.notInclude(sessionSetCookie, "Max-Age=0")
       assert.notInclude(sessionSetCookie, "oa_oauth_state=")
+      assert.include(sessionSetCookie, "HttpOnly")
+      assert.include(sessionSetCookie, "Secure")
+      assert.include(sessionSetCookie, "SameSite=Lax")
       const sessionCookie = sessionSetCookie.split(";")[0]!
       assert.include(sessionCookie, `${SESSION_COOKIE_NAME}=`)
 
@@ -968,7 +990,11 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
         })
       )
       assert.strictEqual(verifyMagic.status, 200)
-      assert.include(verifyMagic.headers.get("set-cookie") ?? "", `${SESSION_COOKIE_NAME}=`)
+      const magicSetCookie = verifyMagic.headers.get("set-cookie") ?? ""
+      assert.include(magicSetCookie, `${SESSION_COOKIE_NAME}=`)
+      assert.include(magicSetCookie, "HttpOnly")
+      assert.include(magicSetCookie, "Secure")
+      assert.include(magicSetCookie, "SameSite=Lax")
       const verifyJson = (await verifyMagic.json()) as { ok: boolean; next: string }
       assert.isTrue(verifyJson.ok)
       assert.strictEqual(verifyJson.next, "/chat/abc")

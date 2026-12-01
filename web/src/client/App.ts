@@ -284,6 +284,7 @@ export const AppModel = Schema.Struct({
   projectOverviewOpen: Schema.Boolean,
   projectSettingsOpen: Schema.Boolean,
   activeEnvId: Schema.NullOr(Schema.String),
+  unsavedDraftSessionId: Schema.NullOr(Schema.String),
   activeTeamId: Schema.NullOr(Schema.String),
   activeProjectId: Schema.NullOr(Schema.String),
   envRefresh: Schema.Number,
@@ -1811,7 +1812,11 @@ export const App = Html.component({
     mentionWorkspaceTree: {
       query: WorkspaceTreeQuery,
       args: ({ model }) =>
-        isChatRoute(model.route) && model.authRefresh > 0
+        isChatRoute(model.route) &&
+        model.authRefresh > 0 &&
+        model.sessionId.length > 0 &&
+        model.sessionId !== "demo" &&
+        model.sessionId !== model.unsavedDraftSessionId
           ? { sessionId: model.sessionId, dir: "", refresh: 0 }
           : undefined
     },
@@ -1888,6 +1893,7 @@ export const App = Html.component({
     projectOverviewOpen: true,
     projectSettingsOpen: false,
     activeEnvId: null,
+    unsavedDraftSessionId: null,
     activeTeamId: null,
     activeProjectId:
       $.props.route._tag === "ProjectWorkspace" ? $.props.route.params.id : null,
@@ -2084,7 +2090,7 @@ export const App = Html.component({
           ? recordMruThread($.model.mruThreadIds, nextSessionId)
           : $.model.mruThreadIds
       const evolved = $.evolve({
-        ...(needsFreshChatId ? { sessionId: nextSessionId } : {}),
+        ...(needsFreshChatId ? { sessionId: nextSessionId, unsavedDraftSessionId: nextSessionId } : {}),
         ...(savedTheme !== null ? { theme: savedTheme } : {}),
         mruThreadIds: hydratedMru,
         pinnedReferenceTabs: readLocalPinnedReferenceTabs(),
@@ -2352,13 +2358,12 @@ export const App = Html.component({
         ...($.model.isMobile ? { sidebarOpen: false } : {})
       }).run(Command.map(Router.push(AppRoute, AppRoute.Claim()), () => Component.noop)),
     OpenedChat: ($) => {
-      const nextSessionId =
-        $.model.sessionId && $.model.sessionId !== "demo"
-          ? $.model.sessionId
-          : mintFreshSessionId()
+      const minted = !($.model.sessionId && $.model.sessionId !== "demo")
+      const nextSessionId = minted ? mintFreshSessionId() : $.model.sessionId
       const target = AppRoute.Conversation({ params: { id: nextSessionId } })
       return $.evolve({
         sessionId: nextSessionId,
+        ...(minted ? { unsavedDraftSessionId: nextSessionId } : {}),
         mruThreadIds: recordMruThread($.model.mruThreadIds, nextSessionId),
         activeExternalSession: null,
         paletteOpen: false,
@@ -2443,13 +2448,12 @@ export const App = Html.component({
         Command.map(Router.push(AppRoute, AppRoute.Login()), () => Component.noop)
       ),
     SettledDesktopLogin: ($) => {
-      const nextSessionId =
-        $.model.sessionId && $.model.sessionId !== "demo"
-          ? $.model.sessionId
-          : mintFreshSessionId()
+      const minted = !($.model.sessionId && $.model.sessionId !== "demo")
+      const nextSessionId = minted ? mintFreshSessionId() : $.model.sessionId
       const target = AppRoute.Conversation({ params: { id: nextSessionId } })
       return $.evolve({
         sessionId: nextSessionId,
+        ...(minted ? { unsavedDraftSessionId: nextSessionId } : {}),
         authRefresh: $.model.authRefresh + 1,
         projectsRefresh: $.model.projectsRefresh + 1,
         teamsRefresh: $.model.teamsRefresh + 1,
@@ -2533,13 +2537,12 @@ export const App = Html.component({
             )
           )
         case "back-to-chat": {
-          const nextSessionId =
-            $.model.sessionId && $.model.sessionId !== "demo"
-              ? $.model.sessionId
-              : mintFreshSessionId()
+          const minted = !$.model.sessionId || $.model.sessionId === "demo"
+          const nextSessionId = minted ? mintFreshSessionId() : $.model.sessionId
           const target = AppRoute.Conversation({ params: { id: nextSessionId } })
           return $.evolve({
             sessionId: nextSessionId,
+            ...(minted ? { unsavedDraftSessionId: nextSessionId } : {}),
             paletteOpen: false
           }).run(
             Command.map(Router.push(AppRoute, target), () => Component.noop)
@@ -2807,7 +2810,7 @@ export const App = Html.component({
             ? AppRoute.Conversation({ params: { id: nextSessionId } })
             : null
       return $.evolve({
-        ...(needsFreshChatId ? { sessionId: nextSessionId } : {}),
+        ...(needsFreshChatId ? { sessionId: nextSessionId, unsavedDraftSessionId: nextSessionId } : {}),
         activeProjectId: projectId,
         activeEnvId: defaultEnvironmentId ?? null,
         ...(defaultModel ? { model: defaultModel } : {}),
@@ -2865,6 +2868,7 @@ export const App = Html.component({
       const acctKey = auth?.accountId ?? auth?.email ?? null
       return $.evolve({
         sessionId: id,
+        unsavedDraftSessionId: null,
         mruThreadIds: recordMruThread($.model.mruThreadIds, id),
         ...(id === $.model.splitThreadId ? { splitThreadId: null } : {}),
         activeConversationArchived: Boolean(archived),
@@ -2899,6 +2903,7 @@ export const App = Html.component({
       if (result._tag === "Created") {
         return $.evolve({
           sessionId: result.id,
+          unsavedDraftSessionId: null,
           mruThreadIds: recordMruThread($.model.mruThreadIds, result.id),
           activeExternalSession: null,
           paletteOpen: false,
@@ -2928,6 +2933,7 @@ export const App = Html.component({
       const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
       const acctKey = auth?.accountId ?? auth?.email ?? null
       const evolved = $.evolve({
+        unsavedDraftSessionId: null,
         ...(messageCount === 0 ? { sidebarRefresh: $.model.sidebarRefresh + 1 } : {}),
         pendingPrompt: {
           sessionId: $.model.sessionId,
@@ -3159,6 +3165,7 @@ export const App = Html.component({
         )
       }
       return $.evolve({
+        unsavedDraftSessionId: null,
         sidebarRefresh: $.model.sidebarRefresh + 1,
         dismissedWorkerError: null,
         dismissedStreamError: null,
@@ -3196,6 +3203,7 @@ export const App = Html.component({
     PickedSuggestion: ($, { prompt, environmentId, repos, setupCommand, messageCount }) =>
       $.model.sessionId.length > 0
         ? $.evolve({
+          unsavedDraftSessionId: null,
           sidebarRefresh: $.model.sidebarRefresh + 1,
           dismissedWorkerError: null,
           dismissedStreamError: null,
@@ -3365,6 +3373,7 @@ export const App = Html.component({
       }
       const targetProjectId = projectId ?? $.model.activeProjectId ?? undefined
       return $.evolve({
+        unsavedDraftSessionId: null,
         sidebarRefresh: $.model.sidebarRefresh + 1,
         dismissedWorkerError: null,
         dismissedStreamError: null,
@@ -3416,6 +3425,7 @@ export const App = Html.component({
           const nextId = mintFreshSessionId()
           return $.evolve({
             sessionId: nextId,
+            unsavedDraftSessionId: nextId,
             mruThreadIds: recordMruThread($.model.mruThreadIds, nextId),
             activeExternalSession: null,
             paletteOpen: false,
@@ -4245,6 +4255,7 @@ export const App = Html.component({
           const nextId = mintFreshSessionId()
           return $.evolve({
             sessionId: nextId,
+            unsavedDraftSessionId: nextId,
             mruThreadIds: recordMruThread($.model.mruThreadIds, nextId),
             activeConversationArchived: false,
             activeExternalSession: null,
@@ -5038,6 +5049,22 @@ export const App = Html.component({
       accountBalance?.promoNearestExpiryMs ?? usageSummary?.creditsExpiresAtMs ?? null
     const starterClaimed = usageSummary?.starterClaimed === true
     const starterCapReached = usageSummary?.starterCapReached === true
+    const usingManagedCloudCredits =
+      !isDesktop &&
+      activeRuntimeRecord === undefined &&
+      (activeProviderAccount === undefined ||
+        activeProviderAccount.providerAccountId === MANAGED_PROVIDER_ACCOUNT_ID)
+    const creditsBalanceLoaded =
+      AsyncResult.isSuccess(balanceResult) || AsyncResult.isSuccess(usageResult)
+    const paidMsat = accountBalance?.paidMsat ?? 0
+    const showZeroCreditsBanner =
+      authSignedIn &&
+      usingManagedCloudCredits &&
+      creditsBalanceLoaded &&
+      effectiveCreditsMicros <= 0 &&
+      paidMsat <= 0
+    const canClaimStarterCredits =
+      !starterClaimed && !starterCapReached && !(authStatus?.githubConnected ?? false)
     const creditsBadge =
       effectiveCreditsMicros > 0
         ? formatUsdMicros(effectiveCreditsMicros)
@@ -6491,6 +6518,52 @@ export const App = Html.component({
                         })
                       )
                     })(),
+
+                    showZeroCreditsBanner
+                      ? h.div
+                          .class(
+                            "mx-auto mb-2.5 flex w-full max-w-3xl flex-wrap items-center justify-between gap-2.5 rounded-xl border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs text-primary"
+                          )
+                          .attrs({
+                            role: "status",
+                            "data-testid": "zero-credits-banner"
+                          })
+                          .children(
+                            h.span.class("inline-flex items-center gap-2").children(
+                              Icon(h, { name: "warning", size: 14 }),
+                              canClaimStarterCredits
+                                ? "You have $0.00 in cloud credits. Connect GitHub to claim $100 in free starter credits, or connect your own API key."
+                                : "You have $0.00 in cloud credits remaining. Add credits or connect your own API key before sending."
+                            ),
+                            h.div.class("flex flex-wrap items-center gap-1.5").children(
+                              canClaimStarterCredits
+                                ? Button(h, {
+                                    color: "primary",
+                                    variant: "solid",
+                                    size: "2xs",
+                                    attrs: { "data-testid": "zero-credits-claim-btn" },
+                                    onClick: AppMessage.OpenedClaimCredits(),
+                                    children: "Claim $100 Free Credits"
+                                  })
+                                : Button(h, {
+                                    color: "primary",
+                                    variant: "solid",
+                                    size: "2xs",
+                                    attrs: { "data-testid": "zero-credits-billing-btn" },
+                                    onClick: AppMessage.OpenedSettings({ section: "usage" }),
+                                    children: "Billing & Credits"
+                                  }),
+                              Button(h, {
+                                color: "secondary",
+                                variant: "outline",
+                                size: "2xs",
+                                attrs: { "data-testid": "zero-credits-keys-btn" },
+                                onClick: AppMessage.OpenedSettings({ section: "accounts" }),
+                                children: "API Keys"
+                              })
+                            )
+                          )
+                      : null,
 
                     Composer(h, {
                       key: `composer-${model.sessionId}`,
