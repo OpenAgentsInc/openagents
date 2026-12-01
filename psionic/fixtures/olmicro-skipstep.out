@@ -1,0 +1,5 @@
+olmo-core 2.6.0 bug (3 spikes): skipped=387 steps (3246391296 tokens at 8.39M/step)
+Psionic sanitized SkipStepAdamW (3 spikes): skipped=3 steps (25165824 tokens)
+dataset fingerprint: ok=ok bad=fingerprint_mismatch
+step 10 span invariant: W=4 end=3520 W=16 end=3520
+tiny Olmicro 25-step AdamW training: loss_step1=1.3863 -> loss_step25<0.1 (converged)

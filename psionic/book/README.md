@@ -408,7 +408,7 @@ run examples directly without the check command.
 | [275. Olmicro architecture, pins and tokenizer](ch275-olmicro-architecture-and-pinning.md) | Runnable: olmicro-pin-v1, #authority 5-scale contract, 64K accounting & OLMo 3 tokenizer canary | Five-scale 4:1 Gated DeltaNet + NoPE `#authority` contract, pinned Hugging Face digests, verified 64K context-memory accounting (`0.51–1.55 GiB`), and OLMo 3 pre-tokenizer canary admission. |
 | [276. Execute Olmicro on CPU, Metal and CUDA](ch276-execute-olmicro-on-cpu-metal-and-cuda.md) | Partly implemented: olmicro-exec-v1, #authority CPU binary64 + Apple M5 Max Metal 275M-base parity (NVIDIA CUDA execution remains) | Seven-item delta atop Psionic's Qwen3.5 GDN kernels (`allow_neg_eigval`, `dv = 256`, peri-norm, NoPE, FP32 attention gate, `eps = 1e-5`), mandatory FP32 SSM state guard, and bit-exact real `olmicro-275m-base` Metal vs. Coax-C CPU parity (`0.000000e+00`); NVIDIA CUDA host execution remains. |
 | [277. Differentiate Gated DeltaNet and NoPE blocks](ch277-differentiate-gated-deltanet-and-nope-blocks.md) | Partly implemented: olmicro-bwd-v1, #authority binary64 CPU reverse-mode GDN/NoPE/peri-norm/fused CE+z-loss & AC planner (GPU backward kernels remain) | Exact binary64 CPU reverse-mode differentiation for GDN (`allow_neg_eigval`), NoPE gated attention, peri-norm, fused linear CE + z-loss (`1e-5`), and 64K activation-checkpointing planner; GPU backward kernels remain. |
-| [278. Pretrain Olmicro from scratch to parity](ch278-pretrain-olmicro-from-scratch-to-parity.md) | Unimplemented: design draft | Stage 1 pretraining over public Dolma 3 shards (`OLMo-mix-0925-official`), world-size-independent batching, sanitized `#authority` `SkipStepAdamW`, HSDP, and V1–V8 parity gates. |
+| [278. Pretrain Olmicro from scratch to parity](ch278-pretrain-olmicro-from-scratch-to-parity.md) | Partly implemented: olmicro-optim-v1, #authority binary64 CPU SkipStepAdamW, 3-phase LR schedule, dataset fingerprint & world-size-independent batching (live Dolma 3 HSDP GPU training & V2–V8 parity runs remain) | `#authority` sanitized `SkipStepAdamW` (reproducing the 129-step `olmo-core 2.6.0` inf-window bug vs. 1-step fix), 3-phase LR schedule, Stage 1 SHA-256 dataset fingerprint gate, and world-size-independent batching; live Dolma 3 HSDP GPU training and V2–V8 parity runs remain. |
 | [279. Midtraining, 64K long context and evaluation parity](ch279-midtraining-long-context-and-eval-parity.md) | Unimplemented: design draft | Stage 2 61-source 100B midtraining, Stage 3 64K best-fit packing with Ulysses context parallelism, and 9-bundle `olmo-eval` parity out to 128K. |
 | [280. Split Olmicro across a Pylon swarm](ch280-split-olmicro-across-a-pylon-swarm.md) | Unimplemented: design draft | Heterogeneous Mac + NVIDIA Pylon swarm training via Part XXVIII DiLoCo windows (`ch272`–`ch274`), 5-layer hybrid super-block pipeline splitting, and async branch-train-merge swarms. |
 | [281. Zero-SFT RLVR and compiler-guided post-training](ch281-zero-sft-rlvr-and-compiler-guided-post-training.md) | Unimplemented: design draft | Reproducing Ai2's 400-step zero-SFT MATH-500 / AIME 2026 RL jump and training Coax compiler-verified coding/tool-use specialists under exposure guards. |
@@ -422,8 +422,10 @@ specified in [the Olmicro target document](../docs/targets/olmicro.md) and
 plans Psionic's open-science hybrid language-model track—from native
 execution and from-scratch 3-stage parity through Pylon swarm training,
 RLVR, architectural extensions, exact compiled cores, and local Desktop
-shipping. All ten chapters remain unimplemented design drafts until their
-own source, checks, and hardware receipts land.
+shipping. Chapter 275 is implemented on CPU, chapters 276–278 are partly
+implemented with bounded CPU (and M5 Max Metal in 276) code and checks, and
+chapters 279–284 remain unimplemented design drafts until their own source,
+checks, and hardware receipts land.
 
 The selected robotics capstone is [chapter 256](ch256-build-and-teach-a-small-robot.md),
 following the [GTC Berlin pipeline specification](../../docs/nvidia/microduck-pipeline-2026-11-15.md).

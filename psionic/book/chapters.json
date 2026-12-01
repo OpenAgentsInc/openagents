@@ -6531,8 +6531,8 @@
       "number": 278,
       "title": "Pretrain Olmicro from scratch to parity",
       "file": "ch278-pretrain-olmicro-from-scratch-to-parity.md",
-      "status": "design draft",
-      "profile": null,
+      "status": "partly implemented",
+      "profile": "olmicro-optim-v1, #authority binary64 CPU SkipStepAdamW, 3-phase LR schedule, dataset fingerprint & world-size-independent batching (live Dolma 3 HSDP GPU training & V2–V8 parity runs remain)",
       "depends_on": [
         122,
         128,
@@ -6540,8 +6540,13 @@
         135,
         277
       ],
-      "source": [],
-      "qualified_targets": [],
+      "source": [
+        "psionic/examples/olmicro-skipstep.coax",
+        "psionic/lib/olmicro-optim.coax"
+      ],
+      "qualified_targets": [
+        "cpu"
+      ],
       "adopted_by": []
     },
     {

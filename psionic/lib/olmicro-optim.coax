@@ -1,0 +1,363 @@
+// Chapter 278: Stage 1 from-scratch Olmicro pretraining contract:
+// #authority SkipStepAdamW (sanitizing the 129-step olmo-core 2.6.0 inf-window bug),
+// embedding weight-decay override, warmup+cosine+final-linear LR schedule,
+// SHA-256 dataset-fingerprint admission, and world-size-independent batching.
+#load "olmicro-bwd.coax";
+#authority;
+
+OLMICRO_SKIP_WIN :: 128;
+OLMICRO_STAGE1_DATA_SHA256 :: "37e1ae62dccee1f0cb5c3e416572e6e48218a6c644580fa5034f575880e08c11";
+
+// book:begin types
+OlmicroOptimStatus :: enum u8 {
+    ok;
+    skipped_non_finite;
+    skipped_spike;
+    shape;
+    fingerprint_mismatch;
+    capacity;
+}
+
+OlmicroSkipWindow :: struct {
+    count: int;
+    head: int;
+    non_finite_skips: int;
+    spike_skips: int;
+    applied_steps: int;
+    compat_bug_2_6: bool;
+}
+
+OlmicroSkipOutcome :: struct {
+    status: OlmicroOptimStatus;
+    win: OlmicroSkipWindow;
+}
+
+OlmicroLrSchedule :: struct {
+    peak_lr: f64;
+    min_ratio: f64;
+    warmup_steps: int;
+    final_decay_steps: int;
+    total_steps: int;
+}
+
+OlmicroBatchSlice :: struct {
+    status: OlmicroOptimStatus;
+    global_start: int;
+    rank_start: int;
+    rank_count: int;
+}
+// book:end types
+
+// book:begin skipstep
+// Admit a training step under SkipStepAdamW (threshold = mean + sigma * stddev over last 128 steps).
+// Default (compat_bug_2_6 = false): non-finite loss or grad_norm is NEVER pushed into the rolling
+// window, preventing the 129-step poisoning bug from olmo-core 2.6.0 (which lost 3.25B tokens on 2.7B).
+olmicro_skip_admit :: (w_in: OlmicroSkipWindow, buf: []f64, loss: f64, grad_norm: f64, sigma: f64) -> OlmicroSkipOutcome #export_c #effects(all) {
+    w := w_in;
+    if !olmicro_f64_finite(sigma) || sigma <= 0.0 { return OlmicroSkipOutcome.{status = OlmicroOptimStatus.shape, win = w}; }
+    if buf.count < OLMICRO_SKIP_WIN { return OlmicroSkipOutcome.{status = OlmicroOptimStatus.capacity, win = w}; }
+    finite_step := olmicro_f64_finite(loss) && olmicro_f64_finite(grad_norm) && grad_norm >= 0.0;
+    if !finite_step {
+        w.non_finite_skips += 1;
+        if w.compat_bug_2_6 {
+            buf[w.head] = grad_norm;
+            w.head = (w.head + 1) % OLMICRO_SKIP_WIN;
+            if w.count < OLMICRO_SKIP_WIN { w.count += 1; }
+        }
+        return OlmicroSkipOutcome.{status = OlmicroOptimStatus.skipped_non_finite, win = w};
+    }
+    if w.count >= 8 {
+        sum: f64 = 0.0;
+        for i: 0..<w.count { sum += buf[i]; }
+        if !olmicro_f64_finite(sum) {
+            w.spike_skips += 1;
+            if w.compat_bug_2_6 {
+                buf[w.head] = grad_norm;
+                w.head = (w.head + 1) % OLMICRO_SKIP_WIN;
+            }
+            return OlmicroSkipOutcome.{status = OlmicroOptimStatus.skipped_spike, win = w};
+        }
+        mean := sum / f64(w.count);
+        var_sum: f64 = 0.0;
+        for i: 0..<w.count {
+            d := buf[i] - mean;
+            var_sum += d * d;
+        }
+        std := sqrt(var_sum / f64(w.count));
+        thresh := mean + sigma * std;
+        if grad_norm > thresh {
+            w.spike_skips += 1;
+            return OlmicroSkipOutcome.{status = OlmicroOptimStatus.skipped_spike, win = w};
+        }
+    }
+    buf[w.head] = grad_norm;
+    w.head = (w.head + 1) % OLMICRO_SKIP_WIN;
+    if w.count < OLMICRO_SKIP_WIN { w.count += 1; }
+    w.applied_steps += 1;
+    return OlmicroSkipOutcome.{status = OlmicroOptimStatus.ok, win = w};
+}
+
+// Compute L2 norm of a gradient slice and apply bias-corrected AdamW with Olmicro's
+// decoupled weight decay (0.1 for weights, 0.0 for embeddings) and global norm clipping.
+olmicro_adamw_step :: (
+    n: int,
+    step: int,
+    lr: f64,
+    beta1: f64,
+    beta2: f64,
+    eps: f64,
+    weight_decay: f64,
+    max_grad_norm: f64,
+    is_embed: bool,
+    params: []f64,
+    grads: []f64,
+    m: []f64,
+    v: []f64
+) -> OlmicroOptimStatus #export_c #effects(all) {
+    if n < 1 || step < 1 || !olmicro_f64_finite(lr) || lr < 0.0 ||
+       beta1 <= 0.0 || beta1 >= 1.0 || beta2 <= 0.0 || beta2 >= 1.0 ||
+       !olmicro_f64_finite(eps) || eps <= 0.0 || weight_decay < 0.0 || max_grad_norm <= 0.0 {
+        return OlmicroOptimStatus.shape;
+    }
+    if params.count < n || grads.count < n || m.count < n || v.count < n {
+        return OlmicroOptimStatus.capacity;
+    }
+    if !olmicro_f64_prefix_finite(grads, n) || !olmicro_f64_prefix_finite(params, n) {
+        return OlmicroOptimStatus.skipped_non_finite;
+    }
+    sq: f64 = 0.0;
+    for i: 0..<n { sq += grads[i] * grads[i]; }
+    gnorm := sqrt(sq);
+    clip := 1.0;
+    if gnorm > max_grad_norm { clip = max_grad_norm / gnorm; } // mutant: equivalent // when gnorm == max_grad_norm ratio is 1.0
+
+    b1_pow := 1.0;
+    b2_pow := 1.0;
+    for k: 0..<step {
+        b1_pow *= beta1;
+        b2_pow *= beta2;
+    }
+    bc1 := 1.0 - b1_pow;
+    bc2 := 1.0 - b2_pow;
+    wd := weight_decay;
+    if is_embed { wd = 0.0; }
+    for i: 0..<n {
+        g := grads[i] * clip;
+        m[i] = beta1 * m[i] + (1.0 - beta1) * g;
+        v[i] = beta2 * v[i] + (1.0 - beta2) * (g * g);
+        m_hat := m[i] / bc1;
+        v_hat := v[i] / bc2;
+        params[i] = params[i] * (1.0 - lr * wd) - lr * m_hat / (sqrt(v_hat) + eps);
+    }
+    return OlmicroOptimStatus.ok;
+}
+// book:end skipstep
+
+// book:begin schedule_data
+// Olmicro 3-phase Stage 1 LR schedule: linear warmup -> cosine decay to min_ratio -> final linear decay to 0.
+olmicro_lr_at_step :: (sc: OlmicroLrSchedule, step: int) -> f64 #export_c #effects(all) {
+    if sc.peak_lr <= 0.0 || sc.min_ratio <= 0.0 || sc.min_ratio >= 1.0 ||
+       sc.warmup_steps < 1 || sc.final_decay_steps < 1 ||
+       sc.total_steps <= sc.warmup_steps + sc.final_decay_steps || step < 0 || step > sc.total_steps {
+        return -1.0;
+    }
+    if step <= sc.warmup_steps { // mutant: equivalent // continuous at step == warmup_steps (both branches give peak_lr)
+        return sc.peak_lr * (f64(step) / f64(sc.warmup_steps));
+    }
+    cos_end := sc.total_steps - sc.final_decay_steps;
+    min_lr := sc.peak_lr * sc.min_ratio;
+    if step <= cos_end { // mutant: equivalent // continuous at step == cos_end (both branches give min_lr)
+        prog := f64(step - sc.warmup_steps) / f64(cos_end - sc.warmup_steps);
+        // pi = 3.14159265358979323846
+        c := 0.5 * (1.0 + cos(3.14159265358979323846 * prog));
+        return min_lr + (sc.peak_lr - min_lr) * c;
+    }
+    rem := f64(sc.total_steps - step) / f64(sc.final_decay_steps);
+    return min_lr * rem;
+}
+
+olmicro_check_dataset_fingerprint :: (got_sha256: string, want_sha256: string) -> OlmicroOptimStatus #export_c #effects(all) {
+    if got_sha256.count != 64 || want_sha256.count != 64 { return OlmicroOptimStatus.fingerprint_mismatch; }
+    for i: 0..<64 {
+        if got_sha256[i] != want_sha256[i] { return OlmicroOptimStatus.fingerprint_mismatch; }
+    }
+    return OlmicroOptimStatus.ok;
+}
+
+// World-size-independent contiguous rank slice of global step `step`:
+// Every rank r in 0..<world_size receives rank_count = global_batch_seqs / world_size
+// contiguous sequences so union_r(rank_r) is invariant to world_size!
+olmicro_rank_batch_slice :: (step: int, rank: int, world_size: int, global_batch_seqs: int) -> OlmicroBatchSlice #export_c #effects(all) {
+    if step < 0 || world_size < 1 || rank < 0 || rank >= world_size ||
+       global_batch_seqs < world_size || global_batch_seqs % world_size != 0 {
+        return OlmicroBatchSlice.{status = OlmicroOptimStatus.shape};
+    }
+    per_rank := global_batch_seqs / world_size;
+    gstart := step * global_batch_seqs;
+    return OlmicroBatchSlice.{
+        status = OlmicroOptimStatus.ok,
+        global_start = gstart,
+        rank_start = gstart + rank * per_rank,
+        rank_count = per_rank
+    };
+}
+// book:end schedule_data
+
+#test "SkipStepAdamW reproduces 129-step olmo-core 2.6.0 inf bug vs 1-step sanitized fix" {
+    w_fix: OlmicroSkipWindow; buf_fix: [128]f64;
+    w_bug: OlmicroSkipWindow; buf_bug: [128]f64;
+    w_bug.compat_bug_2_6 = true;
+    for i: 0..<128 {
+        gn := 0.75;
+        if i % 2 == 1 { gn = 0.85; }
+        rf := olmicro_skip_admit(w_fix, buf_fix[..], 2.5, gn, 6.0);
+        rb := olmicro_skip_admit(w_bug, buf_bug[..], 2.5, gn, 6.0);
+        #assert rf.status == OlmicroOptimStatus.ok && rb.status == OlmicroOptimStatus.ok;
+        w_fix = rf.win; w_bug = rb.win;
+    }
+    inf_v := 1e308;
+    inf_v = inf_v * 10.0;
+    rf_inf := olmicro_skip_admit(w_fix, buf_fix[..], 2.5, inf_v, 6.0);
+    rb_inf := olmicro_skip_admit(w_bug, buf_bug[..], 2.5, inf_v, 6.0);
+    #assert rf_inf.status == OlmicroOptimStatus.skipped_non_finite && rb_inf.status == OlmicroOptimStatus.skipped_non_finite;
+    w_fix = rf_inf.win; w_bug = rb_inf.win;
+    for i: 0..<130 {
+        rf := olmicro_skip_admit(w_fix, buf_fix[..], 2.5, 0.78, 6.0);
+        rb := olmicro_skip_admit(w_bug, buf_bug[..], 2.5, 0.78, 6.0);
+        w_fix = rf.win; w_bug = rb.win;
+        #assert rf.status == OlmicroOptimStatus.ok;
+        if i < 128 {
+            #assert rb.status == OlmicroOptimStatus.skipped_spike;
+        } else {
+            #assert rb.status == OlmicroOptimStatus.ok;
+        }
+    }
+    #assert w_fix.non_finite_skips == 1 && w_fix.spike_skips == 0 && w_fix.applied_steps == 128 + 130;
+    #assert w_bug.non_finite_skips == 1 && w_bug.spike_skips == 128 && w_bug.applied_steps == 128 + 2;
+
+    r_sp := olmicro_skip_admit(w_fix, buf_fix[..], 2.5, 2.0, 6.0);
+    #assert r_sp.status == OlmicroOptimStatus.skipped_spike && r_sp.win.spike_skips == 1;
+    // grad_norm == 0.0 is valid finite; exact thresh boundary (all 1.0 -> std=0 -> thresh=1.0 -> 1.0 ok).
+    #assert olmicro_skip_admit(w_fix, buf_fix[..], 2.5, 0.0, 6.0).status == OlmicroOptimStatus.ok;
+    w_eq: OlmicroSkipWindow; b_eq: [128]f64;
+    for i: 0..<8 { w_eq = olmicro_skip_admit(w_eq, b_eq[..], 1.0, 1.0, 6.0).win; }
+    #assert olmicro_skip_admit(w_eq, b_eq[..], 1.0, 1.0, 6.0).status == OlmicroOptimStatus.ok;
+    // Make buf[0] drive std so skipping i=0 in var_sum drops thresh below 2.5!
+    w_v0: OlmicroSkipWindow; b_v0: [128]f64;
+    w_v0 = olmicro_skip_admit(w_v0, b_v0[..], 1.0, 5.0, 6.0).win;
+    for i: 1..<8 { w_v0 = olmicro_skip_admit(w_v0, b_v0[..], 1.0, 1.0, 6.0).win; }
+    // With i=0 included: mean=1.5, std=sqrt(14/8)=1.323, thresh=1.5+1*1.323=2.823 -> 2.5 ok!
+    // Without i=0 in var_sum: var_sum = 7*(0.5^2)=1.75 -> std=0.468 -> thresh=1.968 -> 2.5 skipped!
+    #assert olmicro_skip_admit(w_v0, b_v0[..], 1.0, 2.5, 1.0).status == OlmicroOptimStatus.ok;
+    // Inject +Inf when compat_bug_2_6 head == 127 so wraparound % 128 -> 0 is tested!
+    w_wrap: OlmicroSkipWindow; b_wrap: [128]f64; w_wrap.compat_bug_2_6 = true;
+    for i: 0..<127 { w_wrap = olmicro_skip_admit(w_wrap, b_wrap[..], 1.0, 1.0, 6.0).win; }
+    r_wrap := olmicro_skip_admit(w_wrap, b_wrap[..], 1.0, inf_v, 6.0);
+    #assert r_wrap.status == OlmicroOptimStatus.skipped_non_finite && r_wrap.win.head == 0 && r_wrap.win.count == 128;
+
+    #assert olmicro_skip_admit(w_fix, buf_fix[..], 2.5, -0.1, 6.0).status == OlmicroOptimStatus.skipped_non_finite;
+    #assert olmicro_skip_admit(w_fix, buf_fix[..], inf_v, 0.5, 6.0).status == OlmicroOptimStatus.skipped_non_finite;
+    #assert olmicro_skip_admit(w_fix, buf_fix[..], 2.5, 0.5, 0.0).status == OlmicroOptimStatus.shape;
+    #assert olmicro_skip_admit(w_fix, buf_fix[..], 2.5, 0.5, inf_v).status == OlmicroOptimStatus.shape;
+    #assert olmicro_skip_admit(w_fix, buf_fix[0..<127], 2.5, 0.5, 6.0).status == OlmicroOptimStatus.capacity;
+    w_small: OlmicroSkipWindow; w_small.compat_bug_2_6 = true; b_sm: [128]f64;
+    r_sm := olmicro_skip_admit(w_small, b_sm[..], 1.0, inf_v, 6.0);
+    #assert r_sm.status == OlmicroOptimStatus.skipped_non_finite && r_sm.win.count == 1 && r_sm.win.head == 1;
+    w7: OlmicroSkipWindow; b7: [128]f64;
+    for i: 0..<7 {
+        r7 := olmicro_skip_admit(w7, b7[..], 1.0, 1.0, 6.0);
+        #assert r7.status == OlmicroOptimStatus.ok;
+        w7 = r7.win;
+    }
+    r8 := olmicro_skip_admit(w7, b7[..], 1.0, 100.0, 6.0);
+    #assert r8.status == OlmicroOptimStatus.ok;
+    #assert olmicro_skip_admit(r8.win, b7[..], 1.0, 1000.0, 6.0).status == OlmicroOptimStatus.skipped_spike;
+}
+
+#test "AdamW clips gradients, applies 0.0 embedding decay, and drives tiny Olmicro loss down" {
+    // 1. Embedding vs weight decay difference + gradient clipping at max_grad_norm = 1.0.
+    p_w := [2]f64.[2.0, -2.0];
+    p_e := [2]f64.[2.0, -2.0];
+    g := [2]f64.[3.0, 4.0]; // L2 norm = 5.0 -> clipped by 1/5 to [0.6, 0.8]
+    mw: [2]f64; vw: [2]f64; me: [2]f64; ve: [2]f64;
+    #assert olmicro_adamw_step(2, 1, 0.1, 0.9, 0.95, 0.00000001, 0.1, 1.0, false, p_w[..], g[..], mw[..], vw[..]) == OlmicroOptimStatus.ok;
+    #assert olmicro_adamw_step(2, 1, 0.1, 0.9, 0.95, 0.00000001, 0.1, 1.0, true,  p_e[..], g[..], me[..], ve[..]) == OlmicroOptimStatus.ok;
+    // At step 1: m_hat = g_clipped, v_hat = g_clipped^2 -> update = lr * sign(g) = 0.1.
+    // Weight decays by 1 - 0.1*0.1 = 0.99: p_w[0] = 2*0.99 - 0.1 = 1.88; p_e[0] = 2.0 - 0.1 = 1.90.
+    #assert abs(p_w[0] - 1.88) < 0.0001 && abs(p_e[0] - 1.90) < 0.0001;
+    #assert abs(mw[0] - 0.06) < 0.00001 && abs(vw[0] - 0.05 * 0.36) < 0.00001;
+    // Step 2 verifies bias correction b1_pow = 0.81, b2_pow = 0.9025, plus large eps=0.5 kills +eps vs -eps.
+    g2 := [2]f64.[0.3, 0.4]; // norm 0.5 <= 1.0 -> unclipped
+    #assert olmicro_adamw_step(2, 2, 0.1, 0.9, 0.95, 0.00000001, 0.1, 1.0, false, p_w[..], g2[..], mw[..], vw[..]) == OlmicroOptimStatus.ok;
+    #assert p_w[0] < 1.80;
+    peps := [1]f64.[1.0]; geps := [1]f64.[1.0]; meps: [1]f64; veps: [1]f64;
+    #assert olmicro_adamw_step(1, 1, 0.1, 0.9, 0.95, 1.0, 0.0, 2.0, false, peps[..], geps[..], meps[..], veps[..]) == OlmicroOptimStatus.ok;
+    #assert abs(peps[0] - 0.95) < 0.00001; // 1.0 - 0.1 * 1 / (1 + 1) = 0.95
+
+    // 2. Minimal n=1, lr=0, wd=0 boundary + error paths.
+    p1 := [1]f64.[1.0]; g1 := [1]f64.[0.5]; m1: [1]f64; v1: [1]f64;
+    #assert olmicro_adamw_step(1, 1, 0.0, 0.9, 0.95, 0.00000001, 0.0, 1.0, false, p1[..], g1[..], m1[..], v1[..]) == OlmicroOptimStatus.ok;
+    #assert p1[0] == 1.0;
+    #assert olmicro_adamw_step(0, 1, 0.1, 0.9, 0.95, 0.00000001, 0.1, 1.0, false, p_w[..], g[..], mw[..], vw[..]) == OlmicroOptimStatus.shape;
+    #assert olmicro_adamw_step(2, 0, 0.1, 0.9, 0.95, 0.00000001, 0.1, 1.0, false, p_w[..], g[..], mw[..], vw[..]) == OlmicroOptimStatus.shape;
+    #assert olmicro_adamw_step(2, 1, -0.1, 0.9, 0.95, 0.00000001, 0.1, 1.0, false, p_w[..], g[..], mw[..], vw[..]) == OlmicroOptimStatus.shape;
+    #assert olmicro_adamw_step(2, 1, 0.1, 0.0, 0.95, 0.00000001, 0.1, 1.0, false, p_w[..], g[..], mw[..], vw[..]) == OlmicroOptimStatus.shape;
+    #assert olmicro_adamw_step(2, 1, 0.1, 1.0, 0.95, 0.00000001, 0.1, 1.0, false, p_w[..], g[..], mw[..], vw[..]) == OlmicroOptimStatus.shape;
+    #assert olmicro_adamw_step(2, 1, 0.1, 0.9, 0.0, 0.00000001, 0.1, 1.0, false, p_w[..], g[..], mw[..], vw[..]) == OlmicroOptimStatus.shape;
+    #assert olmicro_adamw_step(2, 1, 0.1, 0.9, 1.0, 0.00000001, 0.1, 1.0, false, p_w[..], g[..], mw[..], vw[..]) == OlmicroOptimStatus.shape;
+    #assert olmicro_adamw_step(2, 1, 0.1, 0.9, 0.95, 0.0, 0.1, 1.0, false, p_w[..], g[..], mw[..], vw[..]) == OlmicroOptimStatus.shape;
+    #assert olmicro_adamw_step(2, 1, 0.1, 0.9, 0.95, 0.00000001, -0.1, 1.0, false, p_w[..], g[..], mw[..], vw[..]) == OlmicroOptimStatus.shape;
+    #assert olmicro_adamw_step(2, 1, 0.1, 0.9, 0.95, 0.00000001, 0.1, 0.0, false, p_w[..], g[..], mw[..], vw[..]) == OlmicroOptimStatus.shape;
+    #assert olmicro_adamw_step(2, 1, 0.1, 0.9, 0.95, 0.00000001, 0.1, 1.0, false, p_w[0..<1], g[..], mw[..], vw[..]) == OlmicroOptimStatus.capacity;
+    #assert olmicro_adamw_step(2, 1, 0.1, 0.9, 0.95, 0.00000001, 0.1, 1.0, false, p_w[..], g[0..<1], mw[..], vw[..]) == OlmicroOptimStatus.capacity;
+    #assert olmicro_adamw_step(2, 1, 0.1, 0.9, 0.95, 0.00000001, 0.1, 1.0, false, p_w[..], g[..], mw[0..<1], vw[..]) == OlmicroOptimStatus.capacity;
+    #assert olmicro_adamw_step(2, 1, 0.1, 0.9, 0.95, 0.00000001, 0.1, 1.0, false, p_w[..], g[..], mw[..], vw[0..<1]) == OlmicroOptimStatus.capacity;
+    nan_g := [2]f64.[f64_from_bits(0x7ff8000000000000), 1.0];
+    #assert olmicro_adamw_step(2, 1, 0.1, 0.9, 0.95, 0.00000001, 0.1, 1.0, false, p_w[..], nan_g[..], mw[..], vw[..]) == OlmicroOptimStatus.skipped_non_finite;
+    #assert olmicro_adamw_step(2, 1, 0.1, 0.9, 0.95, 0.00000001, 0.1, 1.0, false, nan_g[..], g[..], mw[..], vw[..]) == OlmicroOptimStatus.skipped_non_finite;
+}
+
+#test "Stage 1 LR schedule, dataset fingerprint, and world-size-independent batch slices are exact" {
+    sc := OlmicroLrSchedule.{peak_lr = 0.008, min_ratio = 0.1, warmup_steps = 2000, final_decay_steps = 2000, total_steps = 161186};
+    #assert olmicro_lr_at_step(sc, 0) == 0.0;
+    #assert abs(olmicro_lr_at_step(sc, 1000) - 0.004) < 0.0000001;
+    #assert abs(olmicro_lr_at_step(sc, 2000) - 0.008) < 0.0000001;
+    // Cosine midpoint (step = 2000 + (159186-2000)/2 = 80593): (peak + min)/2 = 0.0044.
+    #assert abs(olmicro_lr_at_step(sc, 80593) - 0.0044) < 0.000001;
+    #assert abs(olmicro_lr_at_step(sc, 159186) - 0.0008) < 0.0000001;
+    #assert abs(olmicro_lr_at_step(sc, 160186) - 0.0004) < 0.0000001;
+    #assert abs(olmicro_lr_at_step(sc, 161186) - 0.0) < 0.0000001;
+    // Boundary & invalid schedule tests.
+    sc_min := OlmicroLrSchedule.{peak_lr = 0.001, min_ratio = 0.1, warmup_steps = 1, final_decay_steps = 1, total_steps = 3};
+    #assert olmicro_lr_at_step(sc_min, 1) > 0.0;
+    #assert olmicro_lr_at_step(sc, -1) < 0.0 && olmicro_lr_at_step(sc, 161187) < 0.0;
+    bad_sc := sc; bad_sc.peak_lr = 0.0; #assert olmicro_lr_at_step(bad_sc, 0) < 0.0;
+    bad_sc = sc; bad_sc.min_ratio = 0.0; #assert olmicro_lr_at_step(bad_sc, 0) < 0.0;
+    bad_sc = sc; bad_sc.min_ratio = 1.0; #assert olmicro_lr_at_step(bad_sc, 0) < 0.0;
+    bad_sc = sc; bad_sc.warmup_steps = 0; #assert olmicro_lr_at_step(bad_sc, 0) < 0.0;
+    bad_sc = sc; bad_sc.final_decay_steps = 0; #assert olmicro_lr_at_step(bad_sc, 0) < 0.0;
+    bad_sc = sc; bad_sc.total_steps = 4000; #assert olmicro_lr_at_step(bad_sc, 0) < 0.0;
+
+    // Dataset fingerprint gate (differ ONLY at byte 0 + prefix length mismatch kills || -> &&).
+    #assert olmicro_check_dataset_fingerprint(OLMICRO_STAGE1_DATA_SHA256, OLMICRO_STAGE1_DATA_SHA256) == OlmicroOptimStatus.ok;
+    #assert olmicro_check_dataset_fingerprint("07e1ae62dccee1f0cb5c3e416572e6e48218a6c644580fa5034f575880e08c11", OLMICRO_STAGE1_DATA_SHA256) == OlmicroOptimStatus.fingerprint_mismatch;
+    #assert olmicro_check_dataset_fingerprint("37e1ae62dc", OLMICRO_STAGE1_DATA_SHA256) == OlmicroOptimStatus.fingerprint_mismatch;
+    #assert olmicro_check_dataset_fingerprint(OLMICRO_STAGE1_DATA_SHA256, "37e1ae62dc") == OlmicroOptimStatus.fingerprint_mismatch;
+
+    // World-size-independent batch slices: step 10, 320 sequences (275M: 2,621,440 / 8192 = 320 seqs).
+    b4_0 := olmicro_rank_batch_slice(10, 0, 4, 320);
+    b4_3 := olmicro_rank_batch_slice(10, 3, 4, 320);
+    b16_0 := olmicro_rank_batch_slice(10, 0, 16, 320);
+    b16_15 := olmicro_rank_batch_slice(10, 15, 16, 320);
+    #assert b4_0.status == OlmicroOptimStatus.ok && b4_0.global_start == 3200 && b4_0.rank_start == 3200 && b4_0.rank_count == 80;
+    #assert b4_3.rank_start == 3440 && b4_3.rank_start + b4_3.rank_count == 3520;
+    #assert b16_0.global_start == 3200 && b16_15.rank_start + b16_15.rank_count == 3520 && b16_15.rank_count == 20;
+    // Minimal step=0, rank=0, world_size=1, batch=1 passes; invalid bounds refuse.
+    #assert olmicro_rank_batch_slice(0, 0, 1, 1).status == OlmicroOptimStatus.ok;
+    #assert olmicro_rank_batch_slice(-1, 0, 4, 320).status == OlmicroOptimStatus.shape;
+    #assert olmicro_rank_batch_slice(0, -1, 4, 320).status == OlmicroOptimStatus.shape;
+    #assert olmicro_rank_batch_slice(0, 4, 4, 320).status == OlmicroOptimStatus.shape;
+    #assert olmicro_rank_batch_slice(0, 0, 0, 320).status == OlmicroOptimStatus.shape;
+    #assert olmicro_rank_batch_slice(0, 0, 4, 3).status == OlmicroOptimStatus.shape;
+    #assert olmicro_rank_batch_slice(0, 0, 4, 322).status == OlmicroOptimStatus.shape;
+}

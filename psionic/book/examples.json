@@ -3637,6 +3637,16 @@
         "debug",
         "release"
       ]
+    },
+    {
+      "source": "psionic/examples/olmicro-skipstep.coax",
+      "chapter": "psionic/book/ch278-pretrain-olmicro-from-scratch-to-parity.md",
+      "stdout": "psionic/fixtures/olmicro-skipstep.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
     }
   ],
   "libraries": [
