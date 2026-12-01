@@ -1938,6 +1938,7 @@ function ensureRuntime(): DesktopRuntime {
     apiOrigin: authManager.apiOrigin,
     requireAuth: true,
     initialAuthHeader: null,
+    refreshAuthHeader: ({ force }) => authManager.getFreshAuthHeader({ force }),
     psionic: {
       ensureServerBaseUrl: () => localModels.ensureServerBaseUrl(),
       restartServer: () => localModels.restartServerBaseUrl(),
@@ -2041,6 +2042,9 @@ function ensureRuntime(): DesktopRuntime {
     }
   })
   engineRef = engine
+  authManager.onSessionChange((session) => {
+    engine.setAccessToken(session?.accessToken ?? null)
+  })
 
   const trustedCwds = new Set<string>()
   const initCanonical = canonicalExistingDirectory(persistedCwd.cwd)

@@ -69,18 +69,57 @@ const OAUTH_HTML_DONE = `<!doctype html>
 </body>
 </html>`
 
+export interface BareAuthManagerOptions {
+  readonly apiOrigin?: string | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly authFilePath?: string | undefined
+  readonly nowMs?: (() => number) | undefined
+  readonly onSessionChange?: ((session: BareAuthSession | null) => void) | undefined
+}
+
 export class BareAuthManager {
   readonly apiOrigin: string
+  private readonly fetchImpl: typeof fetch
+  private readonly customAuthFilePath: string | null
+  private readonly nowMs: () => number
+  private readonly sessionListeners = new Set<(session: BareAuthSession | null) => void>()
   private session: BareAuthSession | null
+  private sessionGen = 0
+  private inFlightRefresh: Promise<{ readonly session: BareAuthSession | null; readonly offline: boolean }> | null = null
   private cachedSyncGrant: BareSyncGrant | null = null
   private pendingMagicToken = ""
   private pendingMagicEmail = ""
   private pendingOAuthResolve: ((callbackUrl: URL | null) => void) | null = null
   private activeOAuthServer: http.Server | null = null
 
-  constructor(apiOrigin?: string) {
-    this.apiOrigin = (apiOrigin ?? resolveApiOrigin()).replace(/\/+$/, "")
+  constructor(apiOriginOrOptions?: string | BareAuthManagerOptions) {
+    const opts: BareAuthManagerOptions =
+      typeof apiOriginOrOptions === "string" ? { apiOrigin: apiOriginOrOptions } : (apiOriginOrOptions ?? {})
+    this.apiOrigin = (opts.apiOrigin ?? resolveApiOrigin()).replace(/\/+$/, "")
+    this.fetchImpl = opts.fetchImpl ?? fetch
+    this.customAuthFilePath = opts.authFilePath?.trim() ? opts.authFilePath.trim() : null
+    this.nowMs = opts.nowMs ?? (() => Date.now())
+    if (opts.onSessionChange) {
+      this.sessionListeners.add(opts.onSessionChange)
+    }
     this.session = this.loadStoredSession()
+  }
+
+  onSessionChange(listener: (session: BareAuthSession | null) => void): () => void {
+    this.sessionListeners.add(listener)
+    return () => {
+      this.sessionListeners.delete(listener)
+    }
+  }
+
+  private notifySessionListeners(session: BareAuthSession | null): void {
+    for (const listener of this.sessionListeners) {
+      try {
+        listener(session)
+      } catch {
+        // Isolate auth session listener failures from token persistence.
+      }
+    }
   }
 
   get currentSession(): BareAuthSession | null {
@@ -92,7 +131,7 @@ export class BareAuthManager {
   }
 
   private authFilePath(): string {
-    return path.join(openagentsConfigDir(), "desktop-auth.json")
+    return this.customAuthFilePath ?? path.join(openagentsConfigDir(), "desktop-auth.json")
   }
 
   private loadStoredSession(): BareAuthSession | null {
@@ -118,6 +157,7 @@ export class BareAuthManager {
   }
 
   private persistSession(next: BareAuthSession): void {
+    this.sessionGen += 1
     this.session = next
     this.cachedSyncGrant = null
     const filePath = this.authFilePath()
@@ -137,9 +177,11 @@ export class BareAuthManager {
         // ignore write errors
       }
     }
+    this.notifySessionListeners(next)
   }
 
   clearSession(): void {
+    this.sessionGen += 1
     this.session = null
     this.cachedSyncGrant = null
     this.pendingMagicToken = ""
@@ -149,6 +191,7 @@ export class BareAuthManager {
     } catch {
       // ignore missing file
     }
+    this.notifySessionListeners(null)
   }
 
   private async httpJson(
@@ -167,7 +210,7 @@ export class BareAuthManager {
       if (body) {
         headers["content-type"] = "application/json"
       }
-      const res = await fetch(`${this.apiOrigin}${routePath}`, {
+      const res = await this.fetchImpl(`${this.apiOrigin}${routePath}`, {
         method,
         headers,
         ...(body ? { body: JSON.stringify(body) } : {}),
@@ -216,7 +259,7 @@ export class BareAuthManager {
       workosUserId,
       accessToken,
       refreshToken,
-      expiresAtMs: Date.now() + expiresIn * 1000
+      expiresAtMs: this.nowMs() + expiresIn * 1000
     }
   }
 
@@ -224,38 +267,72 @@ export class BareAuthManager {
     current: BareAuthSession
   ): Promise<{ readonly session: BareAuthSession | null; readonly offline: boolean }> {
     if (!current.refreshToken) return { session: null, offline: false }
-    const res = await this.httpJson("POST", "/api/auth/refresh", {
-      refresh_token: current.refreshToken
-    })
-    if (res.status === 0) return { session: null, offline: true }
-    if (res.status < 200 || res.status >= 300 || !res.json) return { session: null, offline: false }
-    const nextAccess = typeof res.json["access_token"] === "string" ? res.json["access_token"] : ""
-    if (!nextAccess) return { session: null, offline: false }
-    const nextRefresh =
-      typeof res.json["refresh_token"] === "string" && res.json["refresh_token"].length > 0
-        ? res.json["refresh_token"]
-        : current.refreshToken
-    const expiresIn = typeof res.json["expires_in"] === "number" ? res.json["expires_in"] : 3600
-    const updated: BareAuthSession = {
-      origin: this.apiOrigin,
-      accountId:
-        typeof res.json["account"] === "string" && res.json["account"].length > 0
-          ? res.json["account"]
-          : current.accountId,
-      email: current.email,
-      label: current.label,
-      workosUserId: current.workosUserId,
-      accessToken: nextAccess,
-      refreshToken: nextRefresh,
-      expiresAtMs: Date.now() + expiresIn * 1000
+    if (this.inFlightRefresh) {
+      return this.inFlightRefresh
     }
-    this.persistSession(updated)
-    return { session: updated, offline: false }
+    const startGen = this.sessionGen
+    const task = (async (): Promise<{ readonly session: BareAuthSession | null; readonly offline: boolean }> => {
+      const res = await this.httpJson("POST", "/api/auth/refresh", {
+        refresh_token: current.refreshToken
+      })
+      if (res.status === 0) return { session: null, offline: true }
+      if (res.status < 200 || res.status >= 300 || !res.json) return { session: null, offline: false }
+      const nextAccess = typeof res.json["access_token"] === "string" ? res.json["access_token"] : ""
+      if (!nextAccess) return { session: null, offline: false }
+      const nextRefresh =
+        typeof res.json["refresh_token"] === "string" && res.json["refresh_token"].length > 0
+          ? res.json["refresh_token"]
+          : current.refreshToken
+      const expiresIn = typeof res.json["expires_in"] === "number" ? res.json["expires_in"] : 3600
+      if (this.sessionGen !== startGen) {
+        // Session was cleared or replaced (e.g. logout or re-login) while refresh was in flight.
+        return { session: this.session, offline: false }
+      }
+      const updated: BareAuthSession = {
+        origin: this.apiOrigin,
+        accountId:
+          typeof res.json["account"] === "string" && res.json["account"].length > 0
+            ? res.json["account"]
+            : current.accountId,
+        email: current.email,
+        label: current.label,
+        workosUserId: current.workosUserId,
+        accessToken: nextAccess,
+        refreshToken: nextRefresh,
+        expiresAtMs: this.nowMs() + expiresIn * 1000
+      }
+      this.persistSession(updated)
+      return { session: updated, offline: false }
+    })().finally(() => {
+      if (this.inFlightRefresh === task) {
+        this.inFlightRefresh = null
+      }
+    })
+    this.inFlightRefresh = task
+    return task
   }
 
   private async refreshTokens(current: BareAuthSession): Promise<BareAuthSession | null> {
     const res = await this.refreshTokensWithStatus(current)
     return res.session
+  }
+
+  async getFreshAuthHeader(opts?: { readonly force?: boolean | undefined }): Promise<string | null> {
+    const current = this.session
+    if (!current) return null
+    const now = this.nowMs()
+    const shouldRefresh = opts?.force === true || current.expiresAtMs <= now + 90_000
+    if (!shouldRefresh) {
+      return current.accessToken.length > 0 ? `Bearer ${current.accessToken}` : null
+    }
+    const { session: refreshed, offline } = await this.refreshTokensWithStatus(current)
+    if (refreshed && refreshed.accessToken.length > 0) {
+      return `Bearer ${refreshed.accessToken}`
+    }
+    if (offline && opts?.force !== true && current.expiresAtMs > now && current.accessToken.length > 0) {
+      return `Bearer ${current.accessToken}`
+    }
+    return null
   }
 
   async verifyOrRefreshSessionWithStatus(): Promise<{
@@ -264,7 +341,7 @@ export class BareAuthManager {
   }> {
     let candidate = this.session
     if (!candidate) return { session: null, offline: false }
-    if (candidate.expiresAtMs <= Date.now() + 90_000) {
+    if (candidate.expiresAtMs <= this.nowMs() + 90_000) {
       const refreshed = await this.refreshTokensWithStatus(candidate)
       if (refreshed.offline) {
         // Preserve stored session while offline so local Inkling 2 Mini remains usable.
@@ -572,13 +649,13 @@ export class BareAuthManager {
   }
 
   async getSyncToken(forceRefresh: boolean): Promise<Record<string, unknown>> {
-    if (!forceRefresh && this.cachedSyncGrant && this.cachedSyncGrant.expiresAtMs > Date.now() + 60_000) {
+    if (!forceRefresh && this.cachedSyncGrant && this.cachedSyncGrant.expiresAtMs > this.nowMs() + 60_000) {
       return { ok: true, ...this.cachedSyncGrant }
     }
 
     let sess = this.session
     if (!sess) return { ok: false, message: "Not signed in." }
-    if (sess.expiresAtMs <= Date.now() + 90_000) {
+    if (sess.expiresAtMs <= this.nowMs() + 90_000) {
       const refreshed = await this.refreshTokens(sess)
       if (refreshed) sess = refreshed
     }
@@ -618,7 +695,7 @@ export class BareAuthManager {
   ): Promise<{ readonly status: number; readonly json: Record<string, unknown> | null }> {
     let sess = this.session
     if (!sess) return { status: 401, json: { ok: false, error: "Not signed in." } }
-    if (sess.expiresAtMs <= Date.now() + 90_000) {
+    if (sess.expiresAtMs <= this.nowMs() + 90_000) {
       const refreshed = await this.refreshTokens(sess)
       if (refreshed) sess = refreshed
     }

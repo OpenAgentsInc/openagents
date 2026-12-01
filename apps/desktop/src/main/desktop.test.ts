@@ -81,6 +81,7 @@ import {
   type LocalModelSnapshot
 } from "../shared/ipc.ts"
 import { app, session, type BrowserWindow } from "electron"
+import { BareAuthManager, type BareAuthSession } from "./auth.ts"
 import {
   LOCAL_MODEL_OPTION_ID,
   buildDesktopModelsList,
@@ -3376,6 +3377,185 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       expect(secondRes).toEqual({ ok: false, reason: "busy" })
       resolveGate!(false)
       expect(await firstPromise).toEqual({ ok: false, reason: "canceled" })
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("refreshes expiring or 401-rejected access tokens with single-flight coalescing and propagates updates (#14236)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-auth-refresh-"))
+    const authFile = path.join(tmp, "desktop-auth.json")
+    try {
+      const origin = "https://openagents.com"
+      let now = 1_800_000_000_000
+      const seedSession: BareAuthSession = {
+        origin,
+        accountId: "wos_user_test_refresh",
+        email: "dev@example.test",
+        label: "dev@example.test",
+        accessToken: "oa_at_initial",
+        refreshToken: "oa_rt_initial",
+        expiresAtMs: now + 3_600_000
+      }
+      fs.writeFileSync(authFile, JSON.stringify(seedSession), "utf8")
+
+      let refreshCalls = 0
+      let releaseRefresh: (() => void) | null = null
+      let nextRefreshResponse: { status: number; body: Record<string, unknown> } = {
+        status: 200,
+        body: {
+          ok: true,
+          account: seedSession.accountId,
+          access_token: "oa_at_refreshed_1",
+          refresh_token: "oa_rt_refreshed_1",
+          expires_in: 3600
+        }
+      }
+      let throwOffline = false
+
+      const fetchStub: typeof fetch = async (input) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+        if (url.endsWith("/api/auth/refresh")) {
+          refreshCalls += 1
+          if (throwOffline) {
+            throw new Error("network down")
+          }
+          if (releaseRefresh) {
+            await new Promise<void>((resolve) => {
+              const prev = releaseRefresh
+              releaseRefresh = () => {
+                prev?.()
+                resolve()
+              }
+            })
+          }
+          return new Response(JSON.stringify(nextRefreshResponse.body), {
+            status: nextRefreshResponse.status,
+            headers: { "content-type": "application/json" }
+          })
+        }
+        return new Response(JSON.stringify({ ok: false }), { status: 404 })
+      }
+
+      const observedTokens: Array<string | null> = []
+      const manager = new BareAuthManager({
+        apiOrigin: origin,
+        authFilePath: authFile,
+        fetchImpl: fetchStub,
+        nowMs: () => now,
+        onSessionChange: (s) => {
+          observedTokens.push(s?.accessToken ?? null)
+        }
+      })
+
+      // 1. Healthy token returns cached header without calling /api/auth/refresh
+      expect(await manager.getFreshAuthHeader({ force: false })).toBe("Bearer oa_at_initial")
+      expect(refreshCalls).toBe(0)
+
+      // 2. Near-expiry proactive refresh (<= 90s remaining) updates session and notifies listeners
+      now += 3_550_000
+      expect(await manager.getFreshAuthHeader({ force: false })).toBe("Bearer oa_at_refreshed_1")
+      expect(refreshCalls).toBe(1)
+      expect(observedTokens).toEqual(["oa_at_refreshed_1"])
+      expect(manager.currentSession?.accessToken).toBe("oa_at_refreshed_1")
+      expect(manager.currentSession?.refreshToken).toBe("oa_rt_refreshed_1")
+
+      // 3. Concurrent forced refreshes coalesce into a single POST /api/auth/refresh
+      nextRefreshResponse = {
+        status: 200,
+        body: {
+          ok: true,
+          account: seedSession.accountId,
+          access_token: "oa_at_refreshed_2",
+          refresh_token: "oa_rt_refreshed_2",
+          expires_in: 3600
+        }
+      }
+      let unblock!: () => void
+      const gate = new Promise<void>((resolve) => {
+        unblock = resolve
+      })
+      releaseRefresh = () => undefined
+      const gatedFetchManager = new BareAuthManager({
+        apiOrigin: origin,
+        authFilePath: authFile,
+        nowMs: () => now,
+        fetchImpl: async () => {
+          refreshCalls += 1
+          await gate
+          return new Response(JSON.stringify(nextRefreshResponse.body), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          })
+        }
+      })
+      const p1 = gatedFetchManager.getFreshAuthHeader({ force: true })
+      const p2 = gatedFetchManager.getFreshAuthHeader({ force: true })
+      unblock()
+      const [h1, h2] = await Promise.all([p1, p2])
+      expect(h1).toBe("Bearer oa_at_refreshed_2")
+      expect(h2).toBe("Bearer oa_at_refreshed_2")
+      expect(refreshCalls).toBe(2)
+
+      // 4. Logout / clearSession during an in-flight refresh does not resurrect the cleared session
+      let unblockLogoutRace!: () => void
+      const logoutGate = new Promise<void>((resolve) => {
+        unblockLogoutRace = resolve
+      })
+      const raceTokens: Array<string | null> = []
+      const raceManager = new BareAuthManager({
+        apiOrigin: origin,
+        authFilePath: authFile,
+        nowMs: () => now,
+        onSessionChange: (s) => {
+          raceTokens.push(s?.accessToken ?? null)
+        },
+        fetchImpl: async () => {
+          await logoutGate
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              account: seedSession.accountId,
+              access_token: "oa_at_stale_ghost",
+              refresh_token: "oa_rt_stale_ghost",
+              expires_in: 3600
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+      })
+      const inflight = raceManager.getFreshAuthHeader({ force: true })
+      raceManager.clearSession()
+      unblockLogoutRace()
+      expect(await inflight).toBeNull()
+      expect(raceManager.currentSession).toBeNull()
+      expect(raceTokens).toEqual([null])
+
+      // 5. Offline proactive refresh before true expiry falls back to existing token; forced 401 returns null
+      fs.writeFileSync(
+        authFile,
+        JSON.stringify({
+          ...seedSession,
+          accessToken: "oa_at_offline_valid",
+          expiresAtMs: now + 30_000
+        }),
+        "utf8"
+      )
+      throwOffline = true
+      releaseRefresh = null
+      const offlineManager = new BareAuthManager({
+        apiOrigin: origin,
+        authFilePath: authFile,
+        fetchImpl: fetchStub,
+        nowMs: () => now
+      })
+      expect(await offlineManager.getFreshAuthHeader({ force: false })).toBe("Bearer oa_at_offline_valid")
+      expect(await offlineManager.getFreshAuthHeader({ force: true })).toBeNull()
+
+      // 6. Verify desktop.ts wires refreshAuthHeader and onSessionChange to OpenAgentsEngine
+      const desktopSrc = fs.readFileSync(path.join(import.meta.dirname, "desktop.ts"), "utf8")
+      expect(desktopSrc).toContain("refreshAuthHeader: ({ force }) => authManager.getFreshAuthHeader({ force })")
+      expect(desktopSrc).toContain("authManager.onSessionChange((session) => {")
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }
