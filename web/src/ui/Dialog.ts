@@ -34,7 +34,7 @@ export const Dialog = <Msg, R = never>(h: Html.H<Msg>, options: DialogOptions<Ms
     view: (dialog) =>
       h.span.class("contents").children(
         dialog
-          .portal(h.dialog.class("oa-dialog-portal"))
+          .portal(h.div.class("oa-dialog-portal"))
           ?.children(
             dialog.backdrop(h.div.class("oa-dialog-backdrop")),
             dialog

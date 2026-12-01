@@ -173,7 +173,7 @@ export const MruThreadSwitcher = Html.component({
                         ]
                       })
                         .key(item.id)
-                        .on("mouseenter", MruThreadSwitcherMessage.HoveredItem({ index: idx }))
+                        .on("pointerenter", MruThreadSwitcherMessage.HoveredItem({ index: idx }))
                     }))
               )
           )

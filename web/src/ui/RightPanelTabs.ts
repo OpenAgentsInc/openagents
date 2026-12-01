@@ -277,7 +277,7 @@ export const RightPanelTabs = Html.component({
                     .attrs({
                       type: "button",
                       role: "tab",
-                      "aria-selected": String(isActive),
+                      "aria-selected": isActive ? "true" : "false",
                       tabindex: isActive ? "0" : "-1",
                       title: tab.path ? `${tab.title} (${tab.path})` : tab.title,
                       "data-testid": legacyTestId
@@ -349,7 +349,7 @@ export const RightPanelTabs = Html.component({
                           .attrs({
                             type: "button",
                             role: "tab",
-                            "aria-selected": String(isPinnedActive),
+                            "aria-selected": isPinnedActive ? "true" : "false",
                             title: `Pinned ${ref.tab.title} from ${ref.sourceThreadTitle}`,
                             "data-testid": `pinned-reference-tab-btn-${safeSlug}`
                           })
@@ -413,7 +413,7 @@ export const RightPanelTabs = Html.component({
                       activeTabPinned || activePinnedRefId !== null
                         ? "Unpin reference tab"
                         : "Pin reference tab across threads",
-                    "aria-pressed": String(activeTabPinned || activePinnedRefId !== null),
+                    "aria-pressed": activeTabPinned || activePinnedRefId !== null ? "true" : "false",
                     "data-pinned": activeTabPinned || activePinnedRefId !== null ? "true" : "false",
                     title:
                       activeTabPinned || activePinnedRefId !== null
@@ -441,7 +441,7 @@ export const RightPanelTabs = Html.component({
               .attrs({
                 type: "button",
                 "aria-label": "Add right panel tab",
-                "aria-expanded": String(model.addMenuOpen),
+                "aria-expanded": model.addMenuOpen ? "true" : "false",
                 "aria-haspopup": "menu",
                 title: "Add tab",
                 "data-testid": "right-panel-add-tab-btn"

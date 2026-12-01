@@ -1,5 +1,6 @@
 import type { WebSocketClient } from "@confect/js"
 import { TestConfect as TestConfect_ } from "@confect/test"
+import { Query } from "@effect/ui"
 import { assert, describe, expect, it } from "@effect/vitest"
 import { Effect, Fiber, Layer, PubSub, Redacted, Stream } from "effect"
 import convexSchema from "../../confect/_generated/convexSchema"
@@ -1229,7 +1230,7 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
         })
 
         return yield* Fiber.join(fiber)
-      }).pipe(Effect.provide(layer))
+      }).pipe(Effect.provide(Layer.mergeAll(Query.layer(), layer)))
 
       assert.strictEqual(emitted.length, 3)
       // Element 0: instant cached snapshot from LocalCache (zero spinner!)
@@ -1394,6 +1395,7 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
+            Query.layer(),
             deps,
             ConversationsQuery.layerConvex.pipe(Layer.provide(deps)),
             ConversationsStreamQuery.layerConvex.pipe(Layer.provide(deps)),
@@ -1462,7 +1464,7 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
           )
         }).pipe(
           Effect.provide(
-            Layer.mergeAll(deps, SessionStream.layerConvex.pipe(Layer.provide(deps)))
+            Layer.mergeAll(Query.layer(), deps, SessionStream.layerConvex.pipe(Layer.provide(deps)))
           )
         )
       )

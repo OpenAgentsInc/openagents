@@ -220,7 +220,7 @@ export const KeybindingsEditor = Html.component({
                 .attrs({
                   type: "button",
                   role: "tab",
-                  "aria-selected": String(active),
+                  "aria-selected": active ? "true" : "false",
                   "data-testid": `keybindings-cat-${cat.id.toLowerCase().replace(/\s+/g, "-")}`
                 })
                 .on("click", KeybindingsEditorMessage.SelectedCategory({ category: cat.id }))

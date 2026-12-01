@@ -36,6 +36,7 @@ import {
 import { dispatchDesktopIdeShortcut } from "./components/DesktopIdeWorkbench.ts"
 import { getInitialMobileMeta, subscribeMobileEvents } from "./services/MobileBridge.ts"
 import { installMobileIdeBridge } from "./services/MobileIdeBridge.ts"
+import { installMobileViewportKeyboardSync } from "./services/MobileVirtualKeyboard.ts"
 
 const applyMobileDocumentAttrs = (): void => {
   if (typeof document === "undefined" || !document.documentElement) return
@@ -61,37 +62,11 @@ const installEnterSubmitGuard = (): void => {
 }
 
 const installMobileViewportSync = (): void => {
-  if (typeof window === "undefined" || typeof document === "undefined") return
-  let lastHeight = window.visualViewport?.height ?? window.innerHeight
-
-  const sync = () => {
-    const vv = window.visualViewport
-    const root = document.documentElement
-    const innerH = window.innerHeight
-    const visibleH = vv ? vv.height : innerH
-
-    // Keep the outer document anchored at y=0 so WKWebView never shifts the header behind the status bar.
-    if (window.scrollY !== 0 || window.scrollX !== 0) {
-      window.scrollTo(0, 0)
-    }
-
-    // If UIKit did not already shrink the WKWebView frame for the software keyboard, track visualViewport height.
-    if (vv && visibleH > 0 && visibleH < innerH - 1) {
-      root.style.setProperty("--oa-mobile-vh", `${Math.round(visibleH)}px`)
-    } else {
-      root.style.removeProperty("--oa-mobile-vh")
-    }
-
-    if (visibleH < lastHeight - 24) {
-      scrollThreadToBottom(false)
-    }
-    lastHeight = visibleH
-  }
-
-  sync()
-  window.addEventListener("resize", sync, { passive: true })
-  window.visualViewport?.addEventListener("resize", sync, { passive: true })
-  window.visualViewport?.addEventListener("scroll", sync, { passive: true })
+  const isAndroid = getInitialMobileMeta()?.os === "android"
+  installMobileViewportKeyboardSync({
+    isAndroid,
+    onKeyboardOpen: () => scrollThreadToBottom(false)
+  })
 }
 
 const installMobileKeyboardDismiss = (): void => {

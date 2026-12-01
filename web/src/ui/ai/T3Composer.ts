@@ -1687,8 +1687,8 @@ const renderPermissionsSection = <Msg>(
               })
               .class("t3-permissions-segment")
               .on("click", () => onSelect(opt.mode))
-              .on("mouseenter", () => onHover(opt.mode))
-              .on("mouseleave", () => onHover(null))
+              .on("pointerenter", () => onHover(opt.mode))
+              .on("pointerleave", () => onHover(null))
               .children(Icon(h, { name: opt.icon, size: 14 }))
           )
         ),

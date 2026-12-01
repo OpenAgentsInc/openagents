@@ -6,6 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
+import { Query } from "@effect/ui"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Fiber, Layer, Stream } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
@@ -485,7 +486,7 @@ rl.on("line", (line) => {
           const stream = streamSvc({ sessionId: "reconnect-test" })
           const fiber = yield* Stream.runCollect(Stream.take(stream, 2)).pipe(Effect.forkChild)
           return yield* Fiber.join(fiber)
-        }).pipe(Effect.provide(SessionStream.layerBrowser))
+        }).pipe(Effect.provide(Layer.mergeAll(Query.layer(), SessionStream.layerBrowser)))
       )
 
       assert.strictEqual(callCount, 3)

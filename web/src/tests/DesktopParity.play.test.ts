@@ -3082,10 +3082,13 @@ describe("Issue #25 — DesktopBridge Proxy, Convex Option A1, Full Non-Noop Mat
         subscribe: () => () => {}
       })
 
-      const layer = makeDesktopClientLayers({
-        convex: ConvexBrowserClient.layerDisabled,
-        cache: LocalCache.layerMemory
-      })
+      const layer = Layer.mergeAll(
+        Query.layer(),
+        makeDesktopClientLayers({
+          convex: ConvexBrowserClient.layerDisabled,
+          cache: LocalCache.layerMemory
+        })
+      )
 
       yield* Effect.gen(function*() {
         const authQuery = yield* AuthStatusQuery
@@ -3406,7 +3409,7 @@ describe("Issue #25 — DesktopBridge Proxy, Convex Option A1, Full Non-Noop Mat
         const hostsV2 = yield* hostsQ({ refresh: 3 })
         expect(teamsV2.teams[0]?.name).toBe("Team v2")
         expect(hostsV2.hosts[0]?.label).toBe("Host v2")
-      }).pipe(Effect.provide(reloginLayer))
+      }).pipe(Effect.provide(Layer.mergeAll(Query.layer(), reloginLayer)))
 
       // 5. Native account.changed clears Convex cache & session registry via ResetCloudSyncCommand + menu new-chat forwards team/project scope
       const bridgeListeners = new Set<(ev: DesktopBridgeEvent) => void>()

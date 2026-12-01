@@ -1,4 +1,5 @@
-import { UiSchema } from "@effect/ui"
+import { Mount, UiSchema } from "@effect/ui"
+import { Swipe } from "@effect/ui-kit"
 import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
 import { ThreadUndoToastState } from "../shared/thread-hygiene.ts"
@@ -18,16 +19,20 @@ export const UndoToastEvents = UiSchema.TaggedEnum({
 })
 export type UndoToastEvents = typeof UndoToastEvents.Type
 
-const UndoToastModel = Schema.Struct({})
+const UndoToastModel = Schema.Struct({
+  swiping: Schema.Boolean
+})
 
 const UndoToastMessage = UiSchema.TaggedEnum({
   ClickedUndo: { toastId: Schema.String },
-  ClickedDismiss: { toastId: Schema.String }
+  ClickedDismiss: { toastId: Schema.String },
+  Swiped: { toastId: Schema.String, event: Swipe.Event }
 })
 
 /**
  * Monochrome 5-second Undo toast for thread lifecycle actions
- * (settle, snooze, archive, pin, delete) supporting `mod+z`.
+ * (settle, snooze, archive, pin, delete) supporting `mod+z` and horizontal
+ * swipe-to-dismiss via `@effect/ui-kit`'s `Swipe.TrackSwipe`.
  */
 export const UndoToast = Html.component({
   name: "UndoToast",
@@ -37,24 +42,44 @@ export const UndoToast = Html.component({
   events: UndoToastEvents,
   restore: false
 }).make({
-  init: () => ({}),
+  init: () => ({ swiping: false }),
   update: {
     ClickedUndo: ($, { toastId }) => $.emit(UndoToastEvents.RequestedUndo({ toastId })),
-    ClickedDismiss: ($, { toastId }) => $.emit(UndoToastEvents.RequestedDismiss({ toastId }))
+    ClickedDismiss: ($, { toastId }) =>
+      $.evolve({ swiping: false }).emit(UndoToastEvents.RequestedDismiss({ toastId })),
+    Swiped: ($, { toastId, event }) => {
+      switch (event._tag) {
+        case "Started":
+          return $.evolve({ swiping: true })
+        case "Cancelled":
+          return $.evolve({ swiping: false })
+        case "Dismissed":
+          return $.evolve({ swiping: false }).emit(
+            UndoToastEvents.RequestedDismiss({ toastId })
+          )
+      }
+    }
   },
-  view: (h) => {
+  view: (h, model) => {
     const toast = h.props.toast
     if (!toast) return h.div.class("hidden")
     const busy = Boolean(h.props.busy)
     return h.div
-      .class("oa-undo-toast fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 rounded-lg border border-strong bg-surface-elevated px-3.5 py-2 text-xs text-primary shadow-xl")
+      .key(toast.id)
+      .class("oa-undo-toast fixed bottom-5 left-1/2 z-50 flex items-center gap-2.5 rounded-lg border border-strong bg-surface-elevated px-3.5 py-2 text-xs text-primary shadow-xl")
       .attrs({
         role: "status",
         "aria-live": "polite",
         "data-slot": "undo-toast",
         "data-action": toast.action,
+        "data-swiping": model.swiping ? "" : undefined,
         "data-testid": h.props.testId ?? "thread-undo-toast"
       })
+      .onMount(
+        Swipe.TrackSwipe({ directions: ["left", "right"] }).pipe(
+          Mount.map((event) => UndoToastMessage.Swiped({ toastId: toast.id, event }))
+        )
+      )
       .children(
         Icon(h, { name: "undo-2", size: 13 }),
         h.span.class("max-w-[300px] truncate text-primary").children(toast.label),

@@ -635,7 +635,7 @@ const ActivityThoughtRow = Html.component({
               .attrs({
                 type: "button",
                 "data-slot": "act-fold-btn",
-                "aria-expanded": String(model.expanded),
+                "aria-expanded": model.expanded ? "true" : "false",
                 "data-testid": `act-thought-fold-${props.id}`
               })
               .on("click", ActivityThoughtRowMessage.Toggled())
@@ -750,7 +750,7 @@ const ActivityToolRow = Html.component({
         .attrs({
           type: "button",
           "data-slot": "act-row-trigger",
-          "aria-expanded": String(model.open),
+          "aria-expanded": model.open ? "true" : "false",
           "data-testid": `act-tool-trigger-${item.id}`
         })
         .on("click", ActivityToolRowMessage.ToggledRow())
@@ -819,7 +819,7 @@ const ActivityToolRow = Html.component({
                   .attrs({
                     type: "button",
                     "data-slot": "act-fold-btn",
-                    "aria-expanded": String(model.outputExpanded),
+                    "aria-expanded": model.outputExpanded ? "true" : "false",
                     "data-testid": `act-output-fold-${item.id}`
                   })
                   .on("click", ActivityToolRowMessage.ToggledOutput())
@@ -1078,7 +1078,7 @@ const ActivityToolBatchRow = Html.component({
             .attrs({
               type: "button",
               "data-slot": "act-row-trigger",
-              "aria-expanded": String(model.open),
+              "aria-expanded": model.open ? "true" : "false",
               "data-testid": `act-batch-trigger-${id}`
             })
             .on("click", ActivityToolBatchMessage.Toggled())
@@ -1249,7 +1249,7 @@ const ActivitySubagentRow = Html.component({
                 type: "button",
                 "data-slot": "act-row-trigger",
                 "data-subagent-row": "true",
-                "aria-expanded": canOpenPane ? undefined : String(model.open),
+                "aria-expanded": canOpenPane ? undefined : (model.open ? "true" : "false"),
                 "data-testid":
                   subId.length > 0
                     ? `act-subagent-trigger-${subId}`

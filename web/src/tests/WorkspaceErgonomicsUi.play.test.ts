@@ -359,18 +359,18 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       yield* play.expect(Locator.testId("inspector-pane")).toBeAbsent()
 
       // Exit Zen mode via mod+shift+z document shortcut
-      yield* play.keydown("document", "z", { meta: true, shift: true })
+      yield* play.press("z", { meta: true, shift: true })
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
 
       // Cycle workspace focus landmarks via F6 / Shift+F6
-      yield* play.keydown("document", "F6")
+      yield* play.press("F6")
       yield* TestClock.adjust("10 millis")
-      yield* play.keydown("document", "F6", { shift: true })
+      yield* play.press("F6", { shift: true })
       yield* TestClock.adjust("10 millis")
 
       // Open Find-in-Thread directly via mod+f keybinding
-      yield* play.keydown("document", "f", { meta: true })
+      yield* play.press("f", { meta: true })
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("thread-find-bar")).toExist()
       yield* play.click(Locator.testId("thread-find-close"))

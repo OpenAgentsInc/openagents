@@ -320,7 +320,7 @@ describe("PlatformCapabilities & SharedCloudLayers multi-surface parity", () => 
           assert.isTrue(queried.cloud.projectsV2)
           assert.isTrue(queried.cloud.teams)
           assert.isTrue(queried.cloud.environments)
-        }).pipe(Effect.provide(layer))
+        }).pipe(Effect.provide(Layer.mergeAll(Query.layer(), layer)))
 
       yield* checkPreset(
         PlatformCapabilitiesQuery.layerFromService.pipe(
@@ -464,7 +464,7 @@ describe("PlatformCapabilities & SharedCloudLayers multi-surface parity", () => 
             mcpTool: mcp.tools[0]?.name,
             paidMsat: balance[0]?.balance?.paidMsat
           }
-        }).pipe(Effect.provide(surfaceLayer))
+        }).pipe(Effect.provide(Layer.mergeAll(Query.layer(), surfaceLayer)))
 
       const webResult = yield* runSurfaceCheck(
         makeWebClientLayers({ convex: makeMockConvex(), cache: LocalCache.layerMemory }),

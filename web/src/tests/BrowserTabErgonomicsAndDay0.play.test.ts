@@ -444,7 +444,7 @@ describe("ADE-8 Browser-Grade Tab Ergonomics (HtmlPlay)", () => {
         yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Gamma Research")
 
         // Ctrl+Tab opens MruThreadSwitcher in exact MRU order and highlights previous thread (Beta)
-        yield* play.keydown("document", "Tab", { ctrl: true })
+        yield* play.press("Tab", { ctrl: true })
         yield* TestClock.adjust("20 millis")
         yield* play.expect(Locator.testId("mru-thread-switcher")).toExist()
         yield* play
@@ -461,34 +461,34 @@ describe("ADE-8 Browser-Grade Tab Ergonomics (HtmlPlay)", () => {
           .toHaveAttribute("data-mru-index", "2")
 
         // Another Ctrl+Tab advances highlight to Alpha; Ctrl+Shift+Tab retreats to Beta
-        yield* play.keydown("document", "Tab", { ctrl: true })
+        yield* play.press("Tab", { ctrl: true })
         yield* TestClock.adjust("20 millis")
         yield* play
           .expect(Locator.testId("mru-thread-item-thread_alpha"))
           .toHaveAttribute("data-highlighted", "true")
 
-        yield* play.keydown("document", "Tab", { ctrl: true, shift: true })
+        yield* play.press("Tab", { ctrl: true, shift: true })
         yield* TestClock.adjust("20 millis")
         yield* play
           .expect(Locator.testId("mru-thread-item-thread_beta"))
           .toHaveAttribute("data-highlighted", "true")
 
         // Escape cancels cleanly without switching away from Gamma
-        yield* play.keydown("document", "Escape")
+        yield* play.press("Escape")
         yield* TestClock.adjust("20 millis")
         yield* play.expect(Locator.testId("mru-thread-switcher")).toBeAbsent()
         yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Gamma Research")
 
         // Ctrl+Tab then Enter commits immediately to Beta
-        yield* play.keydown("document", "Tab", { ctrl: true })
+        yield* play.press("Tab", { ctrl: true })
         yield* TestClock.adjust("20 millis")
-        yield* play.keydown("document", "Enter")
+        yield* play.press("Enter")
         yield* TestClock.adjust("40 millis")
         yield* play.expect(Locator.testId("mru-thread-switcher")).toBeAbsent()
         yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Beta Engineering")
 
         // Ctrl+Tab then releasing Ctrl commits back to Gamma (now index 1 in MRU)
-        yield* play.keydown("document", "Tab", { ctrl: true })
+        yield* play.press("Tab", { ctrl: true })
         yield* TestClock.adjust("20 millis")
         yield* play
           .expect(Locator.testId("mru-thread-item-thread_gamma"))
@@ -510,22 +510,22 @@ describe("ADE-8 Browser-Grade Tab Ergonomics (HtmlPlay)", () => {
       yield* TestClock.adjust("80 millis")
 
       // Sidebar direct-jump order: [1: thread_pinned (pinned), 2: thread_alpha, 3: thread_beta, 4: thread_gamma]
-      yield* play.keydown("document", "1", { meta: true })
+      yield* play.press("1", { meta: true })
       yield* TestClock.adjust("40 millis")
       yield* play
         .expect(Locator.testId("workspace-header-title"))
         .toHaveText("Pinned Architecture Spec")
 
-      yield* play.keydown("document", "3", { meta: true })
+      yield* play.press("3", { meta: true })
       yield* TestClock.adjust("40 millis")
       yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Beta Engineering")
 
-      yield* play.keydown("document", "4", { meta: true })
+      yield* play.press("4", { meta: true })
       yield* TestClock.adjust("40 millis")
       yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Gamma Research")
 
       // Alt+2 cross-platform fallback jumps to Alpha
-      yield* play.keydown("document", "2", { alt: true })
+      yield* play.press("2", { alt: true })
       yield* TestClock.adjust("40 millis")
       yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Alpha Implementation")
     }).pipe(Effect.provide(makeAppPlayLayer("/chat/thread_alpha")))

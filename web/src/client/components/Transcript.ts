@@ -167,7 +167,7 @@ export const renderTranscript = <Msg>(
           itemSize: 96,
           keys,
           contentAlignment: "start",
-          followEnd: { threshold: 80 },
+          followEnd: { threshold: 80, behavior: "smooth" },
           scrollTo: { target: scrollTarget }
         },
         view: (vl) =>

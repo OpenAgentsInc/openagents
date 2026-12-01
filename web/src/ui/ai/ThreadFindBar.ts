@@ -116,7 +116,7 @@ export const ThreadFindBar = Html.component({
           )
           .attrs({
             type: "button",
-            "aria-pressed": String(caseSensitive),
+            "aria-pressed": caseSensitive ? "true" : "false",
             "aria-label": "Match case",
             title: "Match case",
             "data-testid": "thread-find-case-toggle"

@@ -299,7 +299,7 @@ export const MessageInfoToggle = Html.component({
               "data-slot": "message-lane-btn",
               "data-active": model.open ? "true" : undefined,
               "aria-label": "Model info",
-              "aria-expanded": String(model.open),
+              "aria-expanded": model.open ? "true" : "false",
               title: "Model info"
             })
             .on("click", MessageInfoToggleMessage.Toggled())

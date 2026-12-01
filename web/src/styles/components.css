@@ -4725,4 +4725,343 @@
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
+
+  /* =============================================
+    Undo Toast Swipe Dismissal (@effect/ui-kit Swipe)
+  ============================================= */
+  .oa-undo-toast {
+    transform: translateX(-50%);
+    translate: var(--swipe-movement-x, 0px) var(--swipe-movement-y, 0px);
+    transition: translate 160ms ease, opacity 160ms ease;
+    user-select: none;
+  }
+
+  .oa-undo-toast[data-swiping] {
+    cursor: grabbing;
+  }
+
+  .oa-undo-toast[data-swipe-direction="left"] {
+    translate: calc(var(--swipe-movement-x, 0px) - 100%) 0px;
+    opacity: 0;
+  }
+
+  .oa-undo-toast[data-swipe-direction="right"] {
+    translate: calc(var(--swipe-movement-x, 0px) + 100%) 0px;
+    opacity: 0;
+  }
+
+  /* =============================================
+    AlertDialog Actions (@effect/ui-kit AlertDialog)
+  ============================================= */
+  .oa-alert-dialog-body {
+    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4) 0;
+  }
+
+  .oa-alert-dialog-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: calc(var(--spacing) * 2);
+    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4) calc(var(--spacing) * 4);
+  }
+
+  /* =============================================
+    Drawer Sheet (@effect/ui-kit Drawer)
+  ============================================= */
+  .oa-drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background-color: var(--modal-backdrop-background);
+    backdrop-filter: blur(2px);
+    opacity: calc(1 - var(--drawer-swipe-progress, 0));
+    transition: opacity 200ms ease;
+  }
+
+  .oa-drawer-viewport {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    pointer-events: none;
+    padding-bottom: var(--drawer-keyboard-inset, 0px);
+  }
+
+  .oa-drawer-viewport[data-direction="down"] {
+    align-items: flex-end;
+    justify-content: center;
+  }
+
+  .oa-drawer-viewport[data-direction="up"] {
+    align-items: flex-start;
+    justify-content: center;
+  }
+
+  .oa-drawer-viewport[data-direction="left"] {
+    align-items: stretch;
+    justify-content: flex-start;
+  }
+
+  .oa-drawer-viewport[data-direction="right"] {
+    align-items: stretch;
+    justify-content: flex-end;
+  }
+
+  .oa-drawer-popup {
+    pointer-events: auto;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--color-border-strong);
+    background-color: var(--color-surface-elevated);
+    color: var(--color-text);
+    box-shadow: var(--shadow);
+    translate: var(--drawer-swipe-movement-x, 0px) var(--drawer-swipe-movement-y, 0px);
+    transition: translate calc(var(--drawer-swipe-strength, 1) * 260ms) cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .oa-drawer-popup[data-direction="down"] {
+    width: 100%;
+    max-width: 640px;
+    max-height: min(86dvh, 720px);
+    border-bottom: 0;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  }
+
+  .oa-drawer-popup[data-direction="up"] {
+    width: 100%;
+    max-width: 640px;
+    max-height: min(86dvh, 720px);
+    border-top: 0;
+    border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+  }
+
+  .oa-drawer-popup[data-direction="left"],
+  .oa-drawer-popup[data-direction="right"] {
+    width: min(90vw, 400px);
+    height: 100%;
+    border-top: 0;
+    border-bottom: 0;
+  }
+
+  .oa-drawer-grabber {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    padding: 10px 0 4px;
+    background: transparent;
+    border: 0;
+    cursor: grab;
+  }
+
+  .oa-drawer-grabber-bar {
+    width: 36px;
+    height: 4px;
+    border-radius: 9999px;
+    background-color: var(--color-border-strong);
+  }
+
+  .oa-drawer-body {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: calc(var(--spacing) * 4);
+  }
+
+  /* =============================================
+    FileDrop (@effect/ui-kit FileDrop)
+  ============================================= */
+  .oa-file-drop {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: calc(var(--spacing) * 3);
+    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 3.5);
+    border: 1px dashed var(--color-border-strong);
+    border-radius: var(--radius-lg);
+    background-color: var(--color-surface-secondary);
+    transition: border-color 140ms ease, background-color 140ms ease;
+  }
+
+  .oa-file-drop[data-drag-over] {
+    border-style: solid;
+    border-color: var(--color-text-primary);
+    background-color: var(--color-surface-elevated);
+  }
+
+  .oa-file-drop[data-disabled] {
+    opacity: 0.5;
+    pointer-events: none;
+  }
+
+  .oa-file-drop-copy {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--spacing) * 2.5);
+    min-width: 0;
+  }
+
+  /* =============================================
+    ScrollArea (@effect/ui-kit ScrollArea)
+  ============================================= */
+  .oa-scroll-area {
+    position: relative;
+    overflow: hidden;
+    min-height: 0;
+    min-width: 0;
+  }
+
+  .oa-scroll-area-viewport {
+    width: 100%;
+    height: 100%;
+    overflow: scroll;
+    scrollbar-width: none;
+  }
+
+  .oa-scroll-area-viewport::-webkit-scrollbar {
+    display: none;
+  }
+
+  .oa-scroll-area-content {
+    min-width: fit-content;
+  }
+
+  .oa-scroll-area-bar {
+    position: absolute;
+    display: flex;
+    user-select: none;
+    touch-action: none;
+    padding: 2px;
+    opacity: 0;
+    transition: opacity 150ms ease;
+  }
+
+  .oa-scroll-area-bar[data-orientation="vertical"] {
+    top: 2px;
+    right: 2px;
+    bottom: 2px;
+    width: 8px;
+  }
+
+  .oa-scroll-area-bar[data-orientation="horizontal"] {
+    left: 2px;
+    right: 2px;
+    bottom: 2px;
+    height: 8px;
+  }
+
+  .oa-scroll-area-bar[data-hovering],
+  .oa-scroll-area-bar[data-scrolling] {
+    opacity: 1;
+  }
+
+  .oa-scroll-area-thumb {
+    position: relative;
+    flex: 1;
+    border-radius: 9999px;
+    background-color: var(--color-border-strong);
+  }
+
+  .oa-scroll-area-corner {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+  }
+
+  /* =============================================
+    ToastStack (@effect/ui-kit ToastProvider + Toaster)
+  ============================================= */
+  .oa-toast-viewport {
+    position: fixed;
+    inset: auto 16px 16px auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    overflow: visible;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: min(360px, calc(100vw - 32px));
+    pointer-events: none;
+  }
+
+  .oa-toast-root {
+    pointer-events: auto;
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-lg);
+    background-color: var(--color-surface-elevated);
+    color: var(--color-text);
+    box-shadow: var(--shadow);
+    translate: var(--toast-swipe-movement-x, 0px) var(--toast-swipe-movement-y, 0px);
+    transition: translate 180ms ease, opacity 180ms ease, transform 180ms ease;
+  }
+
+  .oa-toast-root[data-starting-style],
+  .oa-toast-root[data-ending-style] {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  .oa-toast-root[data-swipe-direction="right"] {
+    translate: calc(var(--toast-swipe-movement-x, 0px) + 100%) 0px;
+    opacity: 0;
+  }
+
+  .oa-toast-root[data-swipe-direction="down"] {
+    translate: 0px calc(var(--toast-swipe-movement-y, 0px) + 100%);
+    opacity: 0;
+  }
+
+  .oa-toast-content {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: calc(var(--spacing) * 2.5);
+    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 3.5);
+  }
+
+  .oa-toast-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .oa-toast-title {
+    font-size: var(--font-text-xs-size);
+    line-height: var(--font-text-xs-line-height);
+    font-weight: 500;
+    color: var(--color-text);
+  }
+
+  .oa-toast-description {
+    margin: 0;
+    font-size: var(--font-text-xs-size);
+    line-height: var(--font-text-xs-line-height);
+    color: var(--color-text-secondary);
+  }
+
+  .oa-toast-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--color-text-tertiary);
+    cursor: pointer;
+  }
+
+  .oa-toast-close:hover {
+    color: var(--color-text);
+    background-color: var(--color-surface-secondary);
+  }
 }

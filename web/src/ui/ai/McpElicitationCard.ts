@@ -363,7 +363,7 @@ export const McpElicitationCard = Html.component({
           h.button
             .attrs({
               type: "button",
-              "aria-expanded": String(!model.collapsed),
+              "aria-expanded": !model.collapsed ? "true" : "false",
               "data-testid": "mcp-elicit-toggle"
             })
             .class(
@@ -544,7 +544,7 @@ export const McpElicitationCard = Html.component({
                                   .key(`${field.name}_${opt}`)
                                   .attrs({
                                     type: "button",
-                                    "aria-pressed": String(isSelected),
+                                    "aria-pressed": isSelected ? "true" : "false",
                                     "data-testid": `mcp-elicit-option-${field.name}-${opt}`
                                   })
                                   .prop("disabled", busy)

@@ -140,8 +140,8 @@ export const TimelineMinimap = Html.component({
                   "data-testid": `minimap-marker-${marker.messageId}`
                 })
                 .on("click", TimelineMinimapMessage.ClickedMarker({ messageId: marker.messageId }))
-                .on("mouseenter", TimelineMinimapMessage.HoveredMarker({ markerId: marker.id }))
-                .on("mouseleave", TimelineMinimapMessage.HoveredMarker({ markerId: null }))
+                .on("pointerenter", TimelineMinimapMessage.HoveredMarker({ markerId: marker.id }))
+                .on("pointerleave", TimelineMinimapMessage.HoveredMarker({ markerId: null }))
                 .on("focus", TimelineMinimapMessage.HoveredMarker({ markerId: marker.id }))
                 .on("blur", TimelineMinimapMessage.HoveredMarker({ markerId: null }))
                 .children(

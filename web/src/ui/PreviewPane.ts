@@ -1226,7 +1226,7 @@ export const PreviewPane = Html.component({
                                 )
                                 .attrs({
                                   type: "button",
-                                  "aria-expanded": String(model.showSystemPorts),
+                                  "aria-expanded": model.showSystemPorts ? "true" : "false",
                                   "data-testid": "preview-show-system-ports-toggle"
                                 })
                                 .on("click", () => PreviewPaneMessage.ToggledShowSystemPorts())

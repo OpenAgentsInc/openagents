@@ -153,7 +153,7 @@ export const ThreadDetailsCard = Html.component({
             .attrs({
               type: "button",
               "aria-haspopup": canHandoff ? "menu" : undefined,
-              "aria-expanded": canHandoff ? String(model.handoffMenuOpen) : undefined,
+              "aria-expanded": canHandoff ? (model.handoffMenuOpen ? "true" : "false") : undefined,
               title: canHandoff
                 ? "Switch or hand off execution target"
                 : props.targetLabel,
@@ -200,7 +200,7 @@ export const ThreadDetailsCard = Html.component({
                     .attrs({
                       type: "button",
                       role: "menuitemradio",
-                      "aria-checked": String(props.executionTarget !== "desktop"),
+                      "aria-checked": props.executionTarget !== "desktop" ? "true" : "false",
                       "data-testid": "thread-details-handoff-cloud"
                     })
                     .on("click", () =>
@@ -227,7 +227,7 @@ export const ThreadDetailsCard = Html.component({
                           .attrs({
                             type: "button",
                             role: "menuitemradio",
-                            "aria-checked": String(selected),
+                            "aria-checked": selected ? "true" : "false",
                             "data-testid": `thread-details-handoff-desktop-${host.id}`
                           })
                           .on("click", () =>

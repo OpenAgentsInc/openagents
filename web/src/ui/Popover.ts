@@ -66,7 +66,7 @@ export const Popover = Html.component({
               })
             })
             .children(h.span.class("oa-btn-inner").children(props.triggerLabel)),
-          popover.portal(h.dialog.class("oa-dialog-portal"))?.children(
+          popover.portal(h.div.class("oa-dialog-portal"))?.children(
             popover.positioner(h.div.class("oa-positioner")).children(
               popover.popup(h.div.class("oa-popover-popup")).children(
                 props.title !== undefined
@@ -150,7 +150,7 @@ export const ControlledPopover = <Msg, R = never>(
             })
           })
           .children(h.span.class("oa-btn-inner").children(options.triggerLabel)),
-        popover.portal(h.dialog.class("oa-dialog-portal"))?.children(
+        popover.portal(h.div.class("oa-dialog-portal"))?.children(
           popover.positioner(h.div.class("oa-positioner")).children(
             popover.popup(h.div.class("oa-popover-popup")).children(
               options.title !== undefined

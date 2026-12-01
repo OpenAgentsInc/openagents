@@ -761,7 +761,7 @@ export const ModelPicker = Html.component({
                               "data-selected": isSelected ? "true" : undefined,
                               "data-model-row-id": item.id
                             })
-                            .on("mouseenter", () =>
+                            .on("pointerenter", () =>
                               ModelPickerMessage.HoveredRow({ modelId: item.id })
                             )
                             .children(

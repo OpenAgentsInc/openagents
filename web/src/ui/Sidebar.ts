@@ -25,7 +25,7 @@ export const ServiceRailButton = <Msg>(
     "data-slot": "rail-btn",
     "data-active": options.active ? "true" : undefined,
     "aria-label": options.label,
-    "aria-current": options.active && options.href ? "page" : undefined,
+    "aria-current": (options.active && options.href ? "page" : undefined) as "page" | undefined,
     title: options.title ?? options.label,
     "data-testid": options.testId
   }
@@ -194,7 +194,7 @@ export const SidebarGroup = <Msg>(
   let toggleBtn = h.button.attrs({
     type: "button",
     "data-slot": "sidebar-group-toggle",
-    "aria-expanded": String(!isCollapsed)
+    "aria-expanded": !isCollapsed ? "true" : "false"
   })
   if (options.onToggle !== undefined) {
     toggleBtn = toggleBtn.on("click", options.onToggle)
@@ -388,7 +388,7 @@ export const SidebarLifecycleShelf = <Msg>(
             type: "button",
             "data-slot": "sidebar-shelf-btn",
             "data-active": item.active ? "true" : undefined,
-            "aria-pressed": String(item.active),
+            "aria-pressed": item.active ? "true" : "false",
             "data-testid": item.testId
           })
           .on("click", item.onClick)

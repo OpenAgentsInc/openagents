@@ -107,7 +107,7 @@ export const DatePicker = Html.component({
                 .class("oa-select-icon")
                 .children(Icon(h, { name: "chevron-down", size: 14 }))
             ),
-          popover.portal(h.dialog.class("oa-dialog-portal"))?.children(
+          popover.portal(h.div.class("oa-dialog-portal"))?.children(
             popover.positioner(h.div.class("oa-positioner")).children(
               popover.popup(h.div.class("oa-calendar-popup")).children(
                 KitCalendar(h, {

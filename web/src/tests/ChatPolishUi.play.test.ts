@@ -372,7 +372,7 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
       expect(infoMetas.some((n) => textOf(n).includes("end_turn"))).toBe(true)
 
       // Open floating ThreadFindBar and type "Neon" -> inline <mark> highlights in user & assistant prose
-      yield* play.keydown("document", "f", { meta: true })
+      yield* play.press("f", { meta: true })
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("thread-find-bar")).toHaveAttribute("data-floating", "true")
       const findBarClass = attrOf(play.root.get(Locator.testId("thread-find-bar")), "class") ?? ""
@@ -496,7 +496,7 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
       ])
 
       // Opening FindBar shifts details card down cleanly (top-14)
-      yield* play.keydown("document", "f", { meta: true })
+      yield* play.press("f", { meta: true })
       yield* TestClock.adjust("20 millis")
       const shiftedClass = attrOf(play.root.get(Locator.testId("thread-details-card")), "class") ?? ""
       expect(shiftedClass).toContain("top-14")
@@ -522,12 +522,12 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("thread-details-card")).toExist()
 
-      yield* play.keydown("document", "z", { meta: true, shift: true })
+      yield* play.press("z", { meta: true, shift: true })
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("thread-details-card")).toBeAbsent()
 
       // Command Palette includes keyboard hint footer
-      yield* play.keydown("document", "z", { meta: true, shift: true })
+      yield* play.press("z", { meta: true, shift: true })
       yield* TestClock.adjust("20 millis")
       yield* play.click(Locator.testId("sidebar-palette-btn"))
       yield* TestClock.adjust("20 millis")
