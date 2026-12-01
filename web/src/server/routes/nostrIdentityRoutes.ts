@@ -16,10 +16,6 @@ import {
   signSessionToken
 } from "../Auth.ts"
 import {
-  CreditLedgerService,
-  ensureAccountTrialSummary
-} from "../CreditLedgerService.ts"
-import {
   NostrIdentityError,
   NostrIdentityService
 } from "../NostrIdentityService.ts"
@@ -137,7 +133,6 @@ export const NostrIdentityRoutes = HttpRouter.addAll(
     const auth = yield* Auth
     const nostrIdentity = yield* NostrIdentityService
     const atifPrivacy = yield* AtifPrivacyService
-    const creditLedgerOpt = yield* Effect.serviceOption(CreditLedgerService)
 
     const authenticate = (req: HttpServerRequest.HttpServerRequest) =>
       auth.resolveHeaders(req.headers, req.method, buildExpectedRequestUrl(req))
@@ -208,13 +203,6 @@ export const NostrIdentityRoutes = HttpRouter.addAll(
             )
           }
 
-          const creditSummary =
-            body.mode !== "link" && creditLedgerOpt._tag === "Some"
-              ? yield* ensureAccountTrialSummary(creditLedgerOpt.value, result.accountId).pipe(
-                  Effect.orElseSucceed(() => null)
-                )
-              : null
-
           let response = yield* jsonResponse(
             {
               ok: true,
@@ -223,9 +211,6 @@ export const NostrIdentityRoutes = HttpRouter.addAll(
               pubkeyHex: result.pubkeyHex,
               linked: result.linked,
               sessionIssued: sessionToken !== null,
-              ...(creditSummary !== null
-                ? { usd_credits_micros: creditSummary.balanceUsdMicros }
-                : {}),
               verification: result.verification
             },
             200

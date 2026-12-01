@@ -26,6 +26,14 @@ export const isStarterGrantType = (grantType: string | null | undefined): boolea
 export const isTrialGrantType = (grantType: string | null | undefined): boolean =>
   grantType === TRIAL_GRANT_TYPE
 
+/**
+ * Only verified WorkOS accounts (Email, Google, or Apple: `wos_*`) are eligible
+ * for the automatic $2.00 signup trial. Unlinked Nostr NIP-98 keypairs (`npub_*`)
+ * have zero sybil cost to generate and must NEVER receive free hosted trial credits.
+ */
+export const isEligibleForSignupTrial = (accountId: string | null | undefined): boolean =>
+  typeof accountId === "string" && accountId.trim().startsWith("wos_")
+
 export const isNonExpiringGrant = (expiresAtMs: number | null | undefined): boolean =>
   typeof expiresAtMs !== "number" || !Number.isFinite(expiresAtMs) || expiresAtMs <= 0
 

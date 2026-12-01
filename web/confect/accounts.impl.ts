@@ -599,7 +599,9 @@ const ensureTrialCreditsInternal = FunctionImpl.make(
       const now = nowMs ?? Date.now();
       const cap = normalizeMaxClaims(maxClaims);
       const cleanAccount = accountId.trim();
-      if (!cleanAccount) {
+      // Sybil defense: only verified WorkOS accounts (Email/Google/Apple: `wos_*`)
+      // may receive the $2.00 signup trial; never grant free credits to raw keypairs (`npub_*`).
+      if (!cleanAccount || !cleanAccount.startsWith("wos_")) {
         const status = yield* readAccountCreditStatus(cleanAccount, now, cap);
         return { granted: false, status };
       }

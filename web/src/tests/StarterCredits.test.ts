@@ -956,16 +956,29 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
   })
 
   it.effect(
-    "grants $2 non-expiring trial once per account in Convex without consuming 50-tester GitHub cap and spends expiring $100 first (#14221)",
+    "grants $2 non-expiring trial only to verified wos_ accounts (blocks unlinked npub_ keypairs) and spends expiring $100 first (#14221)",
     () =>
       Effect.gen(function*() {
         const testConfect = yield* TestConfect
         const now = 1_796_200_000_000
 
-        const first = yield* testConfect.mutation(
+        // Unlinked Nostr NIP-98 keypair MUST be denied free trial credits (zero sybil cost)
+        const deniedNpub = yield* testConfect.mutation(
           refs.internal.accounts.ensureTrialCreditsInternal,
           {
             accountId: "npub_a708test",
+            nowMs: now
+          }
+        )
+        expect(deniedNpub.granted).toBe(false)
+        expect(deniedNpub.status.balanceUsdMicros).toBe(0)
+        expect(deniedNpub.status.trialGranted).toBe(false)
+
+        // Verified WorkOS account (Email/Google/Apple: wos_*) receives $2 non-expiring trial once
+        const first = yield* testConfect.mutation(
+          refs.internal.accounts.ensureTrialCreditsInternal,
+          {
+            accountId: "wos_trial_user_1",
             nowMs: now
           }
         )
@@ -980,7 +993,7 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
         const second = yield* testConfect.mutation(
           refs.internal.accounts.ensureTrialCreditsInternal,
           {
-            accountId: "npub_a708test",
+            accountId: "wos_trial_user_1",
             nowMs: now + 10_000
           }
         )
@@ -991,7 +1004,7 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
         const after100d = yield* testConfect.query(
           refs.internal.accounts.getCreditStatusInternal,
           {
-            accountId: "npub_a708test",
+            accountId: "wos_trial_user_1",
             nowMs: now + 100 * 24 * 60 * 60 * 1000
           }
         )
@@ -1002,9 +1015,9 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
         const claimed = yield* testConfect.mutation(
           refs.internal.accounts.claimGitHubStarterCreditsInternal,
           {
-            accountId: "npub_a708test",
+            accountId: "wos_trial_user_1",
             githubUserId: "gh_trial_upgrade_1",
-            githubLogin: "nostrdev",
+            githubLogin: "emaildev",
             githubCreatedAtMs: now - 120 * 24 * 60 * 60 * 1000,
             nowMs: now
           }
@@ -1018,7 +1031,7 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
         const deducted = yield* testConfect.mutation(
           refs.internal.accounts.deductCreditsInternal,
           {
-            accountId: "npub_a708test",
+            accountId: "wos_trial_user_1",
             amountMicros: 1_500_000,
             reason: "test-turn",
             nowMs: now + 1000
@@ -1030,7 +1043,7 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
         const after3d = yield* testConfect.query(
           refs.internal.accounts.getCreditStatusInternal,
           {
-            accountId: "npub_a708test",
+            accountId: "wos_trial_user_1",
             nowMs: now + STARTER_CREDIT_EXPIRY_MS + 1
           }
         )

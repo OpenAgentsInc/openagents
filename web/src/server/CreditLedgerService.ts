@@ -3,6 +3,7 @@ import {
   computeActiveBalanceFromRecords,
   evaluateGitHubAccountAge,
   formatUsdCredits,
+  isEligibleForSignupTrial,
   isGrantExpired,
   isNonExpiringGrant,
   isStarterGrantType,
@@ -226,9 +227,7 @@ export const ensureAccountTrialSummary = (
     const clean = accountId.trim()
     const summary = yield* ledger.getAccountSummary(clean, nowMs)
     if (
-      clean.length === 0 ||
-      clean === "dev-local" ||
-      clean === "local" ||
+      !isEligibleForSignupTrial(clean) ||
       summary.trialGranted ||
       summary.starterClaimed ||
       summary.balanceUsdMicros > 0
@@ -426,7 +425,7 @@ export class CreditLedgerService extends Context.Service<
         Effect.sync(() => {
           const now = nowMs ?? Date.now()
           const cleanAccount = accountId.trim()
-          if (!cleanAccount) {
+          if (!isEligibleForSignupTrial(cleanAccount)) {
             return { granted: false, status: computeSummary(cleanAccount, now) }
           }
           const existingList = grantsByAccount.get(cleanAccount) ?? []

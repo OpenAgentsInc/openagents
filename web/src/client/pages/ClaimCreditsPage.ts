@@ -459,7 +459,7 @@ export const ClaimCreditsPage = Html.component({
             .attrs({ "data-testid": "claim-credits-heading" })
             .children(`Claim $${STARTER_CREDIT_DOLLARS} of credits`),
           h.p.class("m-0 text-[13.5px] leading-relaxed text-secondary").children(
-            `Every account starts with $${TRIAL_CREDIT_DOLLARS}.00 in non-expiring trial credits (no GitHub required). Connect your GitHub account to add $${STARTER_CREDIT_DOLLARS} in OpenAgents credits (limited to the first ${st.starterClaimsCap} open beta testers; one $${STARTER_CREDIT_DOLLARS} batch per GitHub account at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old; expires after ${STARTER_CREDIT_EXPIRY_DAYS} days).`
+            `Email, Google, and Apple accounts start with $${TRIAL_CREDIT_DOLLARS}.00 in non-expiring trial credits (no GitHub required). Connect your GitHub account to add $${STARTER_CREDIT_DOLLARS} in OpenAgents credits (limited to the first ${st.starterClaimsCap} open beta testers; one $${STARTER_CREDIT_DOLLARS} batch per GitHub account at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old; expires after ${STARTER_CREDIT_EXPIRY_DAYS} days).`
           ),
           st.loaded && !st.starterClaimed
             ? h.div
