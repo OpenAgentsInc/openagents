@@ -1495,6 +1495,9 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
           Effect.gen(function*() {
             const principal = yield* authenticate(req)
             const minted = yield* syncTokens.mintSyncToken(principal)
+            yield* syncTokens
+              .syncAccountProfile(principal, minted)
+              .pipe(Effect.orElseSucceed(() => false))
             return yield* jsonResponse(
               {
                 token: minted.token,

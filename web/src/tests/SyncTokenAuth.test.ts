@@ -838,4 +838,163 @@ describe("HTTP Routes: /.well-known/jwks.json, /api/auth/sync-token, and Logout 
       await dispose()
     }
   })
+
+  it("populates Convex accounts profile via accounts:upsertProfile on /api/auth/sync-token with TTL dedup and graceful degradation (#14240)", async () => {
+    const keyPair = generateKeyPairSync("rsa", { modulusLength: 2048 })
+    const privateKeyPem = keyPair.privateKey.export({ type: "pkcs8", format: "pem" }).toString()
+    const secret = "profile-sync-test-secret-key-!!"
+    const profileCalls: Array<{
+      readonly url: string
+      readonly auth: string
+      readonly path: string
+      readonly args: Record<string, unknown>
+    }> = []
+    let failNextCall = false
+
+    const syncLayer = SyncTokenService.layer({
+      privateKeyPem,
+      issuer: "https://openagents.com",
+      audience: "openagents-sync",
+      convexUrl: "https://convex.openagents.com",
+      profileSyncTtlMs: 60_000,
+      fetchImpl: async (url, init) => {
+        if (failNextCall) {
+          failNextCall = false
+          return new Response(JSON.stringify({ status: "error", errorMessage: "transient" }), {
+            status: 500
+          })
+        }
+        const headers = (init?.headers ?? {}) as Record<string, string>
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          readonly path: string
+          readonly args: Record<string, unknown>
+        }
+        profileCalls.push({
+          url: String(url),
+          auth: headers["authorization"] ?? "",
+          path: body.path,
+          args: body.args
+        })
+        return new Response(JSON.stringify({ status: "success", value: { ok: true } }), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        })
+      }
+    })
+
+    const testLayer = Layer.mergeAll(ApiRoutes, HttpServer.layerServices).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          SessionHub.layer.pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                Layer.succeed(
+                  Auth,
+                  Auth.make({
+                    mode: "required",
+                    sessionSecret: secret,
+                    apiTokens: new Map(),
+                    defaultDevAccount: "acct_local_dev"
+                  })
+                ),
+                SessionEventStore.layerMemory,
+                WorkerBackend.layerUnattached(),
+                WorkOSService.layerDisabled
+              )
+            )
+          ),
+          syncLayer,
+          WorkspaceService.layerFromEnv
+        )
+      ),
+      Layer.provide(HttpServer.layerServices)
+    )
+
+    const { handler, dispose } = HttpRouter.toWebHandler(testLayer)
+    try {
+      const cookie = signSessionToken(
+        {
+          accountId: "wos_user_profile_test_1",
+          kind: "person",
+          label: "Test User",
+          email: "test@example.test",
+          organizationId: "org_test_1"
+        },
+        secret
+      )
+      const headers = { cookie: `${SESSION_COOKIE_NAME}=${cookie}` }
+
+      // 1. Transient Convex error never blocks /api/auth/sync-token and is NOT cached
+      failNextCall = true
+      const res1 = await handler(
+        new Request("https://openagents.com/api/auth/sync-token", { method: "POST", headers })
+      )
+      assert.strictEqual(res1.status, 200)
+      assert.strictEqual(profileCalls.length, 0)
+
+      // 2. Next request succeeds and upserts profile using the freshly minted Bearer JWT
+      const res2 = await handler(
+        new Request("https://openagents.com/api/auth/sync-token", { method: "POST", headers })
+      )
+      assert.strictEqual(res2.status, 200)
+      const body2 = (await res2.json()) as { token: string }
+      assert.strictEqual(profileCalls.length, 1)
+      assert.strictEqual(profileCalls[0]!.url, "https://convex.openagents.com/api/mutation")
+      assert.strictEqual(profileCalls[0]!.auth, `Bearer ${body2.token}`)
+      assert.strictEqual(profileCalls[0]!.path, "accounts:upsertProfile")
+      assert.deepStrictEqual(profileCalls[0]!.args, {
+        email: "test@example.test",
+        displayName: "Test User",
+        workosOrgId: "org_test_1"
+      })
+
+      // 3. Repeated request with unchanged profile within TTL is deduplicated (no extra Convex write)
+      const res3 = await handler(
+        new Request("https://openagents.com/api/auth/sync-token", { method: "POST", headers })
+      )
+      assert.strictEqual(res3.status, 200)
+      assert.strictEqual(profileCalls.length, 1)
+
+      // 4. Updated profile metadata triggers a fresh upsert
+      const updatedCookie = signSessionToken(
+        {
+          accountId: "wos_user_profile_test_1",
+          kind: "person",
+          label: "Updated User",
+          email: "test@example.test",
+          organizationId: "org_test_1"
+        },
+        secret
+      )
+      const res4 = await handler(
+        new Request("https://openagents.com/api/auth/sync-token", {
+          method: "POST",
+          headers: { cookie: `${SESSION_COOKIE_NAME}=${updatedCookie}` }
+        })
+      )
+      assert.strictEqual(res4.status, 200)
+      assert.strictEqual(profileCalls.length, 2)
+      assert.strictEqual(profileCalls[1]!.args["displayName"], "Updated User")
+
+      // 5. Non-Convex account prefixes (e.g. npub_) are skipped without failing
+      const npubCookie = signSessionToken(
+        {
+          accountId: "npub_test_no_convex_profile",
+          kind: "person",
+          label: "Nostr User"
+        },
+        secret
+      )
+      const res5 = await handler(
+        new Request("https://openagents.com/api/auth/sync-token", {
+          method: "POST",
+          headers: { cookie: `${SESSION_COOKIE_NAME}=${npubCookie}` }
+        })
+      )
+      assert.strictEqual(res5.status, 200)
+      assert.strictEqual(profileCalls.length, 2)
+    } finally {
+      await dispose()
+    }
+  })
 })

@@ -18,7 +18,11 @@ export const MAX_SYNC_JWT_TTL_SECONDS = 1800
 export const DEFAULT_MAX_REVOKED_SESSIONS = 10_000
 export const DEFAULT_REVOCATION_RETENTION_MS = 14 * 24 * 60 * 60 * 1000
 const DEFAULT_CONVEX_REVOKE_MUTATION_PATH = "accounts:revokeSessionInternal"
+const DEFAULT_CONVEX_PROFILE_MUTATION_PATH = "accounts:upsertProfile"
 const CONVEX_REVOKE_TIMEOUT_MS = 2_000
+const CONVEX_PROFILE_SYNC_TIMEOUT_MS = 2_000
+const DEFAULT_PROFILE_SYNC_TTL_MS = 15 * 60_000
+const DEFAULT_MAX_SYNCED_PROFILES = 10_000
 
 const BASE64URL_SEGMENT_RE = /^[A-Za-z0-9_-]+$/
 
@@ -138,6 +142,7 @@ export interface SyncTokenServiceConfig {
   readonly convexInternalSecret?: string | undefined
   readonly convexDeployKey?: string | undefined
   readonly convexRevokeMutationPath?: string | undefined
+  readonly profileSyncTtlMs?: number | undefined
   readonly maxRevokedSessions?: number | undefined
   readonly revocationRetentionMs?: number | undefined
   readonly fetchImpl?: typeof fetch | undefined
@@ -170,6 +175,14 @@ export interface SyncTokenServiceApi {
     accountId: string,
     sid: string
   ) => Effect.Effect<RevokeSessionResult>
+  readonly syncAccountProfile: (
+    principal: Pick<
+      AuthPrincipal,
+      "accountId" | "authMethod" | "label" | "sessionId" | "email" | "organizationId"
+    >,
+    minted: Pick<MintedSyncToken, "token" | "accountId" | "convexUrl" | "sid" | "trust">,
+    opts?: { readonly nowMs?: number | undefined }
+  ) => Effect.Effect<boolean>
   readonly isSessionRevoked: (sid: string, nowMs?: number) => boolean
 }
 
@@ -577,6 +590,12 @@ export class SyncTokenService extends Context.Service<SyncTokenService, SyncToke
     const convexDeployKey = (config.convexDeployKey ?? "").trim()
     const convexRevokeMutationPath =
       (config.convexRevokeMutationPath ?? "").trim() || DEFAULT_CONVEX_REVOKE_MUTATION_PATH
+    const profileSyncTtlMs =
+      typeof config.profileSyncTtlMs === "number" &&
+      Number.isFinite(config.profileSyncTtlMs) &&
+      config.profileSyncTtlMs >= 0
+        ? Math.floor(config.profileSyncTtlMs)
+        : DEFAULT_PROFILE_SYNC_TTL_MS
     const maxRevokedSessions =
       typeof config.maxRevokedSessions === "number" &&
       Number.isFinite(config.maxRevokedSessions) &&
@@ -610,6 +629,10 @@ export class SyncTokenService extends Context.Service<SyncTokenService, SyncToke
     const allPublicKeys: ReadonlyArray<RsaPublicJwk> = [primaryJwk, ...extraKeys]
 
     const revokedSessions = new Map<string, RevokedSessionEntry>()
+    const syncedProfiles = new Map<
+      string,
+      { readonly fingerprint: string; readonly syncedAtMs: number }
+    >()
 
     const pruneExpiredRevocations = (nowMs: number) => {
       for (const [key, entry] of revokedSessions) {
@@ -715,6 +738,116 @@ export class SyncTokenService extends Context.Service<SyncTokenService, SyncToke
       }
 
       return false
+    }
+
+    const syncAccountProfileToConvex = async (
+      principal: Pick<
+        AuthPrincipal,
+        "accountId" | "authMethod" | "label" | "sessionId" | "email" | "organizationId"
+      >,
+      minted: Pick<MintedSyncToken, "token" | "accountId" | "convexUrl" | "sid" | "trust">,
+      nowMs: number
+    ): Promise<boolean> => {
+      if (principal.authMethod === "dev_local") return false
+      const accountId = (minted.accountId || principal.accountId || "").trim()
+      if (!accountId.startsWith("acct_") && !accountId.startsWith("wos_")) return false
+
+      const targetConvexUrl = normalizeUrlOrNull(minted.convexUrl ?? convexUrl ?? undefined)
+      if (!targetConvexUrl || typeof fetchFn !== "function") return false
+
+      let authHeader = ""
+      if (!ephemeral && minted.token.trim().length > 0) {
+        authHeader = `Bearer ${minted.token.trim()}`
+      } else if (convexDeployKey.length > 0) {
+        const cleanIssuer = issuer.replace(/\/+$/, "") || DEFAULT_SYNC_JWT_ISSUER
+        const identity = {
+          subject: accountId,
+          issuer: cleanIssuer,
+          tokenIdentifier: `${cleanIssuer}|${accountId}`,
+          sid: minted.sid || "",
+          trust: minted.trust || "L1",
+          ...(typeof principal.email === "string" && principal.email.trim().length > 0
+            ? { email: principal.email.trim() }
+            : {}),
+          ...(typeof principal.organizationId === "string" &&
+          principal.organizationId.trim().length > 0
+            ? { orgId: principal.organizationId.trim() }
+            : {})
+        }
+        const encoded = Buffer.from(JSON.stringify(identity), "utf8").toString("base64")
+        authHeader = `Convex ${convexDeployKey}:${encoded}`
+      } else {
+        return false
+      }
+
+      const email =
+        typeof principal.email === "string" && principal.email.trim().length > 0
+          ? principal.email.trim()
+          : undefined
+      const displayName =
+        typeof principal.label === "string" && principal.label.trim().length > 0
+          ? principal.label.trim()
+          : undefined
+      const workosOrgId =
+        typeof principal.organizationId === "string" && principal.organizationId.trim().length > 0
+          ? principal.organizationId.trim()
+          : undefined
+
+      const args: Record<string, string> = {
+        ...(email !== undefined ? { email } : {}),
+        ...(displayName !== undefined ? { displayName } : {}),
+        ...(workosOrgId !== undefined ? { workosOrgId } : {})
+      }
+      const fingerprint = JSON.stringify(args)
+      const cached = syncedProfiles.get(accountId)
+      if (
+        cached !== undefined &&
+        cached.fingerprint === fingerprint &&
+        nowMs - cached.syncedAtMs < profileSyncTtlMs
+      ) {
+        return true
+      }
+
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), CONVEX_PROFILE_SYNC_TIMEOUT_MS)
+      try {
+        const res = await fetchFn(`${targetConvexUrl}/api/mutation`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json",
+            authorization: authHeader
+          },
+          body: JSON.stringify({
+            path: DEFAULT_CONVEX_PROFILE_MUTATION_PATH,
+            args,
+            format: "json"
+          }),
+          signal: controller.signal
+        })
+        if (!res.ok) return false
+        const text = await res.text().catch(() => "")
+        if (text.length > 0) {
+          try {
+            const parsed = JSON.parse(text) as { status?: unknown }
+            if (parsed.status === "error") return false
+          } catch {
+            // non-JSON ok response treated as success
+          }
+        }
+        if (syncedProfiles.has(accountId)) {
+          syncedProfiles.delete(accountId)
+        }
+        while (syncedProfiles.size >= DEFAULT_MAX_SYNCED_PROFILES) {
+          const oldest = syncedProfiles.keys().next().value
+          if (oldest === undefined) break
+          syncedProfiles.delete(oldest)
+        }
+        syncedProfiles.set(accountId, { fingerprint, syncedAtMs: nowMs })
+        return true
+      } finally {
+        clearTimeout(timer)
+      }
     }
 
     const getJwks = (): JwksDocument => ({
@@ -852,7 +985,19 @@ export class SyncTokenService extends Context.Service<SyncTokenService, SyncToke
             revokedLocally: true,
             notifiedConvex
           }
-        })
+        }),
+
+      syncAccountProfile: (principal, minted, opts) =>
+        Effect.tryPromise({
+          try: () => syncAccountProfileToConvex(principal, minted, opts?.nowMs ?? Date.now()),
+          catch: (err) => err
+        }).pipe(
+          Effect.catch((err) =>
+            Effect.logWarning(
+              `sync_token.profile_sync_failed account=${principal.accountId} msg=${err instanceof Error ? err.message : String(err)}`
+            ).pipe(Effect.as(false))
+          )
+        )
     })
   }
 
