@@ -19,6 +19,51 @@ export type TeamPlan = typeof TeamPlan.Type
 export const TeamStatus = Schema.Literals(["active", "archived"])
 export type TeamStatus = typeof TeamStatus.Type
 
+export const TeamVisibility = Schema.Literals(["private", "public"])
+export type TeamVisibility = typeof TeamVisibility.Type
+
+export const PublicLink = Schema.Struct({
+  label: Schema.String,
+  url: Schema.String
+})
+export type PublicLink = typeof PublicLink.Type
+
+export const ProjectIssueQuery = Schema.Struct({
+  repo: Schema.String,
+  trackingIssueNumber: Schema.optional(Schema.Number),
+  labels: Schema.optional(Schema.Array(Schema.String)),
+  issueNumbers: Schema.optional(Schema.Array(Schema.Number))
+})
+export type ProjectIssueQuery = typeof ProjectIssueQuery.Type
+
+export const ProjectDependency = Schema.Struct({
+  targetProjectSlug: Schema.String,
+  targetLabel: Schema.String,
+  milestoneKey: Schema.optional(Schema.String),
+  reason: Schema.String
+})
+export type ProjectDependency = typeof ProjectDependency.Type
+
+export const PublicProjectMilestoneStatus = Schema.Literals([
+  "completed",
+  "active",
+  "planned"
+])
+export type PublicProjectMilestoneStatus = typeof PublicProjectMilestoneStatus.Type
+
+export const PublicProjectMilestone = Schema.Struct({
+  key: Schema.String,
+  title: Schema.String,
+  status: PublicProjectMilestoneStatus,
+  issueNumber: Schema.optional(Schema.Number),
+  summary: Schema.String,
+  commitSha: Schema.optional(Schema.String),
+  deliverables: Schema.optional(Schema.Array(Schema.String)),
+  blockedBy: Schema.optional(Schema.Array(Schema.String)),
+  needsProject: Schema.optional(Schema.String)
+})
+export type PublicProjectMilestone = typeof PublicProjectMilestone.Type
+
 export const TeamInvitationStatus = Schema.Literals([
   "pending",
   "accepted",
@@ -111,8 +156,11 @@ export const TeamSummary = Schema.Struct({
   name: Schema.String,
   slug: Schema.String,
   description: Schema.String,
+  publicDescription: Schema.optional(Schema.String),
+  publicLinks: Schema.optional(Schema.Array(PublicLink)),
   plan: TeamPlan,
   status: TeamStatus,
+  visibility: Schema.optional(TeamVisibility),
   ownerAccountId: Schema.String,
   role: TeamRole,
   memberCount: Schema.Number,
@@ -161,10 +209,17 @@ export const ProjectRecord = Schema.Struct({
   id: Schema.String,
   accountId: Schema.String,
   teamId: Schema.NullOr(Schema.String),
+  parentProjectId: Schema.optional(Schema.NullOr(Schema.String)),
   name: Schema.String,
   slug: Schema.String,
   icon: Schema.optional(Schema.String),
   description: Schema.String,
+  publicSummary: Schema.optional(Schema.String),
+  license: Schema.optional(Schema.String),
+  trackedPaths: Schema.optional(Schema.Array(Schema.String)),
+  issueQuery: Schema.optional(ProjectIssueQuery),
+  dependencies: Schema.optional(Schema.Array(ProjectDependency)),
+  publicMilestones: Schema.optional(Schema.Array(PublicProjectMilestone)),
   goal: Schema.optional(Schema.String),
   githubRepo: Schema.String,
   repos: Schema.Array(EnvironmentRepo),
@@ -372,7 +427,10 @@ export type ProjectsListResponse = typeof ProjectsListResponse.Type
 export const CreateTeamRequest = Schema.Struct({
   name: Schema.String,
   description: Schema.optional(Schema.String),
+  publicDescription: Schema.optional(Schema.String),
+  publicLinks: Schema.optional(Schema.Array(PublicLink)),
   plan: Schema.optional(TeamPlan),
+  visibility: Schema.optional(TeamVisibility),
   settings: Schema.optional(TeamSettings)
 })
 export type CreateTeamRequest = typeof CreateTeamRequest.Type
@@ -380,8 +438,11 @@ export type CreateTeamRequest = typeof CreateTeamRequest.Type
 export const UpdateTeamRequest = Schema.Struct({
   name: Schema.optional(Schema.String),
   description: Schema.optional(Schema.String),
+  publicDescription: Schema.optional(Schema.String),
+  publicLinks: Schema.optional(Schema.Array(PublicLink)),
   plan: Schema.optional(TeamPlan),
   status: Schema.optional(TeamStatus),
+  visibility: Schema.optional(TeamVisibility),
   settings: Schema.optional(TeamSettings)
 })
 export type UpdateTeamRequest = typeof UpdateTeamRequest.Type
@@ -408,9 +469,17 @@ export const UpsertProjectRequest = Schema.Struct({
   id: Schema.optional(Schema.String),
   projectId: Schema.optional(Schema.String),
   teamId: Schema.optional(Schema.NullOr(Schema.String)),
+  parentProjectId: Schema.optional(Schema.NullOr(Schema.String)),
   name: Schema.String,
+  slug: Schema.optional(Schema.String),
   icon: Schema.optional(Schema.String),
   description: Schema.optional(Schema.String),
+  publicSummary: Schema.optional(Schema.String),
+  license: Schema.optional(Schema.String),
+  trackedPaths: Schema.optional(Schema.Array(Schema.String)),
+  issueQuery: Schema.optional(ProjectIssueQuery),
+  dependencies: Schema.optional(Schema.Array(ProjectDependency)),
+  publicMilestones: Schema.optional(Schema.Array(PublicProjectMilestone)),
   goal: Schema.optional(Schema.String),
   githubRepo: Schema.optional(Schema.String),
   repos: Schema.optional(Schema.Array(EnvironmentRepo)),
@@ -447,8 +516,16 @@ export type UpsertProjectRequest = typeof UpsertProjectRequest.Type
 
 export const PatchProjectRequest = Schema.Struct({
   name: Schema.optional(Schema.String),
+  slug: Schema.optional(Schema.String),
+  parentProjectId: Schema.optional(Schema.NullOr(Schema.String)),
   icon: Schema.optional(Schema.String),
   description: Schema.optional(Schema.String),
+  publicSummary: Schema.optional(Schema.String),
+  license: Schema.optional(Schema.String),
+  trackedPaths: Schema.optional(Schema.Array(Schema.String)),
+  issueQuery: Schema.optional(ProjectIssueQuery),
+  dependencies: Schema.optional(Schema.Array(ProjectDependency)),
+  publicMilestones: Schema.optional(Schema.Array(PublicProjectMilestone)),
   goal: Schema.optional(Schema.String),
   githubRepo: Schema.optional(Schema.String),
   repos: Schema.optional(Schema.Array(EnvironmentRepo)),

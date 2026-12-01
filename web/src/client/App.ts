@@ -172,6 +172,11 @@ import { IssuesInboxPage } from "./pages/IssuesInboxPage.ts"
 import { LoginPage } from "./pages/LoginPage.ts"
 import { ProjectsPage } from "./pages/ProjectsPage.ts"
 import { ProjectWorkspacePage } from "./pages/ProjectWorkspacePage.ts"
+import {
+  PublicProjectDetailPage,
+  PublicProjectsDirectoryPage,
+  PublicTeamPage
+} from "./pages/PublicProjectsPage.ts"
 import { PullRequestsInboxPage } from "./pages/PullRequestsInboxPage.ts"
 import {
   formatUsdMicros,
@@ -4740,6 +4745,67 @@ export const App = Html.component({
         theme: "dark",
         className: "min-h-screen bg-surface"
       }).children(HomePage(h, { key: "countdown-home", props: {} }))
+    }
+
+    if (model.route._tag === "PublicProjectsIndex") {
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(PublicProjectsDirectoryPage(h, { key: "public-projects-dir", props: {} }))
+    }
+
+    if (model.route._tag === "PublicTeam") {
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        PublicTeamPage(h, {
+          key: `public-team-${model.route.params.teamSlug}`,
+          props: { teamSlug: model.route.params.teamSlug }
+        })
+      )
+    }
+
+    if (model.route._tag === "OpenAgentsPublicTeam") {
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        PublicTeamPage(h, {
+          key: "public-team-openagents",
+          props: { teamSlug: "openagents" }
+        })
+      )
+    }
+
+    if (model.route._tag === "PublicProject") {
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        PublicProjectDetailPage(h, {
+          key: `public-project-${model.route.params.teamSlug}-${model.route.params.projectSlug}`,
+          props: {
+            teamSlug: model.route.params.teamSlug,
+            projectSlug: model.route.params.projectSlug
+          }
+        })
+      )
+    }
+
+    if (model.route._tag === "OpenAgentsPublicProject") {
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        PublicProjectDetailPage(h, {
+          key: `public-project-openagents-${model.route.params.projectSlug}`,
+          props: {
+            teamSlug: "openagents",
+            projectSlug: model.route.params.projectSlug
+          }
+        })
+      )
     }
 
     if (model.route._tag === "Login") {

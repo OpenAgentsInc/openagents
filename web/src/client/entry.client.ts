@@ -55,6 +55,7 @@ const installNativeServerRouteGuard = () => {
             url.pathname === "/server.json" ||
             url.pathname === "/auth.md" ||
             url.pathname === "/index.md" ||
+            url.pathname.endsWith("/index.md") ||
             url.pathname === "/robots.txt" ||
             url.pathname === "/sitemap.xml" ||
             url.pathname.startsWith("/.well-known/") ||

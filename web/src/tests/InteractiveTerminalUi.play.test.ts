@@ -19,6 +19,7 @@ import { ConsumerAppsQueriesSsr } from "../client/queries/ConsumerAppQueries.ts"
 import { SovereignIdentityQueriesSsr } from "../client/queries/SovereignIdentityQueries.ts"
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { SourceControlQueriesSsr } from "../client/queries/SourceControlQueries.ts"
+import { PublicProjectQueriesSsr } from "../client/queries/PublicProjectQueries.ts"
 import { DiagnosticsQueriesSsr } from "../client/queries/DiagnosticsQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import {
@@ -470,6 +471,7 @@ describe("WP-3.2 Interactive Terminal UI (Play + ContextChips + Lazy Code Split)
         MobilePushQueriesSsr,
         DiagnosticsQueriesSsr,
         SourceControlQueriesSsr,
+        PublicProjectQueriesSsr,
         HealthQuery.toLayer(() =>
           Effect.succeed({
             ok: true,

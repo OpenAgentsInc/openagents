@@ -4,8 +4,11 @@ import {
   EffortLevelSchema,
   EnvironmentRepoSchema,
   ProjectDefaultExecutionTargetSchema,
+  ProjectDependencySchema,
   ProjectHarnessSettingSchema,
+  ProjectIssueQuerySchema,
   ProjectVisibilitySchema,
+  PublicProjectMilestoneSchema,
 } from "../shared/schemas";
 
 export default Table.make(() =>
@@ -13,10 +16,17 @@ export default Table.make(() =>
     accountId: Schema.String,
     projectId: Schema.String,
     teamId: Schema.optional(Schema.String),
+    parentProjectId: Schema.optional(Schema.String),
     name: Schema.String,
     slug: Schema.optional(Schema.String),
     icon: Schema.optional(Schema.String),
     description: Schema.optional(Schema.String),
+    publicSummary: Schema.optional(Schema.String),
+    license: Schema.optional(Schema.String),
+    trackedPaths: Schema.optional(Schema.Array(Schema.String)),
+    issueQuery: Schema.optional(ProjectIssueQuerySchema),
+    dependencies: Schema.optional(Schema.Array(ProjectDependencySchema)),
+    publicMilestones: Schema.optional(Schema.Array(PublicProjectMilestoneSchema)),
     goal: Schema.optional(Schema.String),
     githubRepo: Schema.String,
     repos: Schema.optional(Schema.Array(EnvironmentRepoSchema)),
@@ -58,4 +68,6 @@ export default Table.make(() =>
   .index("by_account_projectId", ["accountId", "projectId"])
   .index("by_account_repo", ["accountId", "githubRepo"])
   .index("by_team", ["teamId", "updatedMs"])
+  .index("by_team_slug", ["teamId", "slug"])
+  .index("by_visibility", ["visibility", "updatedMs"])
   .index("by_projectId", ["projectId"]);

@@ -25,6 +25,7 @@ import {
   TeamRole,
   TeamStatus,
   TeamSummary,
+  TeamVisibility,
   ThreadExecutionTarget,
   ThreadTriageState
 } from "../../shared/teams-projects.ts"
@@ -1329,13 +1330,14 @@ export class CreateTeamCommand extends Command.Service<CreateTeamCommand>()(
     args: {
       name: Schema.String,
       description: Schema.optional(Schema.String),
-      plan: Schema.optional(TeamPlan)
+      plan: Schema.optional(TeamPlan),
+      visibility: Schema.optional(TeamVisibility)
     },
     success: SaveTeamAck,
     mode: "queue"
   }
 ) {
-  static readonly layerBrowser = this.toLayer(({ name, description, plan }) =>
+  static readonly layerBrowser = this.toLayer(({ name, description, plan, visibility }) =>
     Effect.promise(async (): Promise<SaveTeamAck> => {
       try {
         const res = await fetch("/api/teams", {
@@ -1344,7 +1346,8 @@ export class CreateTeamCommand extends Command.Service<CreateTeamCommand>()(
           body: JSON.stringify({
             name,
             ...(description !== undefined ? { description } : {}),
-            ...(plan !== undefined ? { plan } : {})
+            ...(plan !== undefined ? { plan } : {}),
+            ...(visibility !== undefined ? { visibility } : {})
           })
         })
         if (!res.ok) {
@@ -1376,6 +1379,7 @@ export class UpdateTeamCommand extends Command.Service<UpdateTeamCommand>()(
       description: Schema.optional(Schema.String),
       plan: Schema.optional(TeamPlan),
       status: Schema.optional(TeamStatus),
+      visibility: Schema.optional(TeamVisibility),
       defaultModel: Schema.optional(Schema.String),
       defaultEnvironmentId: Schema.optional(Schema.String)
     },
@@ -1384,7 +1388,7 @@ export class UpdateTeamCommand extends Command.Service<UpdateTeamCommand>()(
   }
 ) {
   static readonly layerBrowser = this.toLayer(
-    ({ teamId, name, description, plan, status, defaultModel, defaultEnvironmentId }) =>
+    ({ teamId, name, description, plan, status, visibility, defaultModel, defaultEnvironmentId }) =>
       Effect.promise(async (): Promise<SaveTeamAck> => {
         try {
           const settings =
@@ -1402,6 +1406,7 @@ export class UpdateTeamCommand extends Command.Service<UpdateTeamCommand>()(
               ...(description !== undefined ? { description } : {}),
               ...(plan !== undefined ? { plan } : {}),
               ...(status !== undefined ? { status } : {}),
+              ...(visibility !== undefined ? { visibility } : {}),
               ...(settings !== undefined ? { settings } : {})
             })
           })

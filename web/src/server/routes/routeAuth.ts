@@ -252,6 +252,54 @@ export const WEB_READER_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.v
 )
 
 /**
+ * Registered static authorization policy for public read-only follow-along
+ * project graph, team/project JSON API, and agent-readable Markdown mirror routes
+ * (`src/server/routes/publicProjectRoutes.ts`).
+ */
+export const PUBLIC_PROJECT_ROUTE_AUTH_SPECS = {
+  getGraph: {
+    method: "GET",
+    path: "/api/public/graph",
+    authScope: "public",
+    summary: "Fetch the allowlist-projected public teams, projects, and 3D topology graph"
+  },
+  getTeam: {
+    method: "GET",
+    path: "/api/public/teams/:teamSlug",
+    authScope: "public",
+    summary: "Fetch a public team profile, its public projects, and scoped topology graph"
+  },
+  getProject: {
+    method: "GET",
+    path: "/api/public/teams/:teamSlug/projects/:projectSlug",
+    authScope: "public",
+    summary: "Fetch a public follow-along project detail bundle with live GitHub issues, commits, milestones, and plan"
+  },
+  getDirectoryMarkdown: {
+    method: "GET",
+    path: "/p/index.md",
+    authScope: "public",
+    summary: "Serve agent-readable Markdown directory of public OpenAgents teams and projects"
+  },
+  getProjectMarkdown: {
+    method: "GET",
+    path: "/p/:teamSlug/:projectSlug/index.md",
+    authScope: "public",
+    summary: "Serve agent-readable Markdown mirror of a public follow-along project"
+  },
+  getOpenAgentsProjectMarkdown: {
+    method: "GET",
+    path: "/openagents/:projectSlug/index.md",
+    authScope: "public",
+    summary: "Serve agent-readable Markdown mirror for a flagship OpenAgents public project"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const PUBLIC_PROJECT_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  PUBLIC_PROJECT_ROUTE_AUTH_SPECS
+)
+
+/**
  * Registered static authorization policy for OpenAgents Cloud hosted inference gateway
  * (`src/server/routes/inferenceRoutes.ts`).
  */
@@ -623,7 +671,8 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "briefingRoutes",
   "nostrIdentityRoutes",
   "inferenceRoutes",
-  "updateRoutes"
+  "updateRoutes",
+  "publicProjectRoutes"
 ]
 
 /**

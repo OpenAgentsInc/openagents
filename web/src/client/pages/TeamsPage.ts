@@ -11,13 +11,15 @@ import {
   TeamInvitationSummary,
   TeamPlan,
   TeamRole,
-  TeamSummary
+  TeamSummary,
+  TeamVisibility
 } from "../../shared/teams-projects.ts"
 import {
   Alert,
   Avatar,
   Badge,
   Button,
+  ButtonLink,
   EmptyMessage,
   Icon,
   Input,
@@ -67,6 +69,7 @@ export const TeamsPageModel = Schema.Struct({
   draftName: Schema.String,
   draftDescription: Schema.String,
   draftPlan: TeamPlan,
+  draftVisibility: TeamVisibility,
   draftDefaultModel: Schema.String,
   draftDefaultEnvId: Schema.String,
   inviteEmail: Schema.String,
@@ -88,6 +91,7 @@ export const TeamsPageMessage = UiSchema.TaggedEnum({
   UpdatedName: { value: Schema.String },
   UpdatedDescription: { value: Schema.String },
   UpdatedPlan: { value: Schema.String },
+  UpdatedVisibility: { value: Schema.String },
   UpdatedDefaultModel: { value: Schema.String },
   UpdatedDefaultEnvId: { value: Schema.String },
   SubmittedTeamForm: {},
@@ -123,6 +127,14 @@ const PLAN_ITEMS = [
   { value: "pro", label: "Pro" },
   { value: "enterprise", label: "Enterprise" }
 ] as const
+
+const TEAM_VISIBILITY_ITEMS = [
+  { value: "private", label: "Private (team members only)" },
+  { value: "public", label: "Public (read-only showcase for public projects)" }
+] as const
+
+const toTeamVisibility = (raw: string): TeamVisibility =>
+  raw === "public" ? "public" : "private"
 
 const ROLE_ITEMS = [
   { value: "member", label: "Member (read & write)" },
@@ -183,6 +195,7 @@ export const TeamsPage = Html.component({
     draftName: "",
     draftDescription: "",
     draftPlan: "free" as const,
+    draftVisibility: "private" as const,
     draftDefaultModel: "__default__",
     draftDefaultEnvId: "__default__",
     inviteEmail: "",
@@ -231,6 +244,7 @@ export const TeamsPage = Html.component({
         draftName: "",
         draftDescription: "",
         draftPlan: "free",
+        draftVisibility: "private",
         draftDefaultModel: "__default__",
         draftDefaultEnvId: "__default__",
         error: null,
@@ -247,6 +261,7 @@ export const TeamsPage = Html.component({
         draftName: target.name,
         draftDescription: target.description,
         draftPlan: target.plan,
+        draftVisibility: target.visibility ?? "private",
         draftDefaultModel: target.defaultModel ?? "__default__",
         draftDefaultEnvId: target.defaultEnvironmentId ?? "__default__",
         error: null,
@@ -265,6 +280,8 @@ export const TeamsPage = Html.component({
     UpdatedName: ($, { value }) => $.evolve({ draftName: value, error: null }),
     UpdatedDescription: ($, { value }) => $.evolve({ draftDescription: value, error: null }),
     UpdatedPlan: ($, { value }) => $.evolve({ draftPlan: toPlan(value), error: null }),
+    UpdatedVisibility: ($, { value }) =>
+      $.evolve({ draftVisibility: toTeamVisibility(value), error: null }),
     UpdatedDefaultModel: ($, { value }) => $.evolve({ draftDefaultModel: value, error: null }),
     UpdatedDefaultEnvId: ($, { value }) => $.evolve({ draftDefaultEnvId: value, error: null }),
 
@@ -279,7 +296,8 @@ export const TeamsPage = Html.component({
             CreateTeamCommand.make({
               name,
               description: $.model.draftDescription.trim(),
-              plan: $.model.draftPlan
+              plan: $.model.draftPlan,
+              visibility: $.model.draftVisibility
             }),
             (result) => TeamsPageMessage.SettledSaveTeam({ result })
           )
@@ -297,6 +315,7 @@ export const TeamsPage = Html.component({
               name,
               description: $.model.draftDescription.trim(),
               plan: $.model.draftPlan,
+              visibility: $.model.draftVisibility,
               defaultModel,
               defaultEnvironmentId
             }),
@@ -541,6 +560,23 @@ export const TeamsPage = Html.component({
                   }
                 })
               ),
+              h.div.class("flex flex-col gap-1.5").children(
+                h.span.class("text-xs font-medium text-secondary").children("Visibility"),
+                Select(h, {
+                  key: "team-visibility-select",
+                  props: {
+                    value: model.draftVisibility,
+                    items: [...TEAM_VISIBILITY_ITEMS],
+                    size: "sm",
+                    block: true,
+                    ariaLabel: "Team visibility",
+                    testId: "team-visibility-select"
+                  },
+                  onEmit: {
+                    Picked: ({ value }) => TeamsPageMessage.UpdatedVisibility({ value })
+                  }
+                })
+              ),
               !model.creating
                 ? h.div.class("flex flex-col gap-1.5").children(
                   h.span.class("text-xs font-medium text-secondary").children("Default Model"),
@@ -701,6 +737,14 @@ export const TeamsPage = Html.component({
                     size: "sm",
                     children: team.role
                   }),
+                  team.visibility === "public"
+                    ? Badge(h, {
+                      color: "info",
+                      variant: "soft",
+                      size: "sm",
+                      children: "public"
+                    })
+                    : null,
                   Badge(h, {
                     color: "secondary",
                     variant: "outline",
@@ -726,6 +770,16 @@ export const TeamsPage = Html.component({
                   attrs: { "data-testid": `team-use-${team.id}` },
                   onClick: TeamsPageMessage.PickedActiveTeam({ teamId: team.id }),
                   children: "Use"
+                })
+                : null,
+              team.visibility === "public"
+                ? ButtonLink(h, {
+                  href: team.slug === "openagents" ? "/openagents" : `/p/${encodeURIComponent(team.slug)}`,
+                  color: "secondary",
+                  variant: "ghost",
+                  size: "xs",
+                  attrs: { "data-testid": `team-public-link-${team.id}` },
+                  children: [Icon(h, { name: "globe", size: 12 }), "Public"]
                 })
                 : null,
               Button(h, {

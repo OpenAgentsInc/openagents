@@ -12,16 +12,19 @@ import {
   normalizeEmail,
   slugifyName,
   TEAM_INVITATION_TTL_MS,
+  type PublicLink,
   type TeamPlan,
   type TeamRole,
   type TeamSettings,
   type TeamStatus,
+  type TeamVisibility,
 } from "./shared/schemas";
 import teamsSpec, {
   InvalidTeamError,
   TeamAccessDeniedError,
   TeamNotFoundError,
   type InviteMemberOutcomeResult,
+  type PublicTeamProjectionResult,
   type TeamDetailsResult,
   type TeamInvitationSummaryResult,
   type TeamMemberSummaryResult,
@@ -29,14 +32,31 @@ import teamsSpec, {
   type TeamSummaryResult,
 } from "./teams.spec";
 
+const normalizePublicLinks = (
+  links: ReadonlyArray<PublicLink> | undefined,
+): Array<PublicLink> | undefined => {
+  if (links === undefined) return undefined;
+  const out: Array<PublicLink> = [];
+  for (const link of links.slice(0, 12)) {
+    const label = link.label.trim().slice(0, 64);
+    const url = link.url.trim().slice(0, 512);
+    if (label.length === 0 || !/^https?:\/\//i.test(url)) continue;
+    out.push({ label, url });
+  }
+  return out;
+};
+
 const buildTeamSummary = (
   team: {
     readonly teamId: string;
     readonly name: string;
     readonly slug: string;
     readonly description?: string | undefined;
+    readonly publicDescription?: string | undefined;
+    readonly publicLinks?: ReadonlyArray<PublicLink> | undefined;
     readonly plan: TeamPlan;
     readonly status: TeamStatus;
+    readonly visibility?: TeamVisibility | undefined;
     readonly ownerAccountId: string;
     readonly settings?: TeamSettings | undefined;
     readonly createdMs: number;
@@ -50,8 +70,15 @@ const buildTeamSummary = (
   name: team.name,
   slug: team.slug,
   description: team.description ?? "",
+  ...(team.publicDescription !== undefined
+    ? { publicDescription: team.publicDescription }
+    : {}),
+  ...(team.publicLinks !== undefined
+    ? { publicLinks: [...team.publicLinks] }
+    : {}),
   plan: team.plan,
   status: team.status,
+  visibility: team.visibility ?? "private",
   ownerAccountId: team.ownerAccountId,
   role,
   memberCount,
@@ -261,7 +288,10 @@ const createTeamForAccount = (params: {
   readonly displayName?: string | undefined;
   readonly name: string;
   readonly description?: string | undefined;
+  readonly publicDescription?: string | undefined;
+  readonly publicLinks?: ReadonlyArray<PublicLink> | undefined;
   readonly plan?: TeamPlan | undefined;
+  readonly visibility?: TeamVisibility | undefined;
   readonly settings?: TeamSettings | undefined;
 }) =>
   Effect.gen(function* () {
@@ -288,7 +318,10 @@ const createTeamForAccount = (params: {
       : baseSlug;
 
     const description = params.description?.trim() ?? "";
+    const publicDescription = params.publicDescription?.trim() ?? "";
+    const publicLinks = normalizePublicLinks(params.publicLinks);
     const plan: TeamPlan = params.plan ?? "free";
+    const visibility: TeamVisibility = params.visibility ?? "private";
 
     const id = yield* writer
       .table("teams")
@@ -297,8 +330,11 @@ const createTeamForAccount = (params: {
         name: trimmedName,
         slug,
         ...(description.length > 0 ? { description } : {}),
+        ...(publicDescription.length > 0 ? { publicDescription } : {}),
+        ...(publicLinks !== undefined && publicLinks.length > 0 ? { publicLinks } : {}),
         plan,
         status: "active",
+        visibility,
         ownerAccountId: params.accountId,
         ...(params.settings !== undefined ? { settings: params.settings } : {}),
         createdMs: now,
@@ -333,8 +369,11 @@ const updateTeamForAccount = (params: {
   readonly teamId: string;
   readonly name?: string | undefined;
   readonly description?: string | undefined;
+  readonly publicDescription?: string | undefined;
+  readonly publicLinks?: ReadonlyArray<PublicLink> | undefined;
   readonly plan?: TeamPlan | undefined;
   readonly status?: TeamStatus | undefined;
+  readonly visibility?: TeamVisibility | undefined;
   readonly settings?: TeamSettings | undefined;
 }) =>
   Effect.gen(function* () {
@@ -409,6 +448,7 @@ const updateTeamForAccount = (params: {
           })()
         : undefined;
 
+    const publicLinks = normalizePublicLinks(params.publicLinks);
     const now = Date.now();
     yield* writer
       .table("teams")
@@ -417,8 +457,15 @@ const updateTeamForAccount = (params: {
         ...(params.description !== undefined
           ? { description: params.description.trim() }
           : {}),
+        ...(params.publicDescription !== undefined
+          ? { publicDescription: params.publicDescription.trim() }
+          : {}),
+        ...(publicLinks !== undefined ? { publicLinks } : {}),
         ...(params.plan !== undefined ? { plan: params.plan } : {}),
         ...(params.status !== undefined ? { status: params.status } : {}),
+        ...(params.visibility !== undefined
+          ? { visibility: params.visibility }
+          : {}),
         ...(mergedSettings !== undefined ? { settings: mergedSettings } : {}),
         updatedMs: now,
       })
@@ -913,7 +960,7 @@ const create = FunctionImpl.make(
   schema,
   teamsSpec,
   "create",
-  ({ description, name, plan, settings }) =>
+  ({ description, name, plan, publicDescription, publicLinks, settings, visibility }) =>
     Effect.gen(function* () {
       const account = yield* CurrentAccount;
       return yield* createTeamForAccount({
@@ -921,7 +968,10 @@ const create = FunctionImpl.make(
         email: account.email,
         name,
         description,
+        publicDescription,
+        publicLinks,
         plan,
+        visibility,
         settings,
       });
     }),
@@ -931,7 +981,7 @@ const update = FunctionImpl.make(
   schema,
   teamsSpec,
   "update",
-  ({ description, name, plan, settings, status, teamId }) =>
+  ({ description, name, plan, publicDescription, publicLinks, settings, status, teamId, visibility }) =>
     Effect.gen(function* () {
       const account = yield* CurrentAccount;
       return yield* updateTeamForAccount({
@@ -939,8 +989,11 @@ const update = FunctionImpl.make(
         teamId,
         name,
         description,
+        publicDescription,
+        publicLinks,
         plan,
         status,
+        visibility,
         settings,
       });
     }),
@@ -1039,14 +1092,17 @@ const createInternal = FunctionImpl.make(
   schema,
   teamsSpec,
   "createInternal",
-  ({ accountId, description, displayName, email, name, plan, settings }) =>
+  ({ accountId, description, displayName, email, name, plan, publicDescription, publicLinks, settings, visibility }) =>
     createTeamForAccount({
       accountId,
       email,
       displayName,
       name,
       description,
+      publicDescription,
+      publicLinks,
       plan,
+      visibility,
       settings,
     }),
 );
@@ -1055,15 +1111,104 @@ const updateInternal = FunctionImpl.make(
   schema,
   teamsSpec,
   "updateInternal",
-  ({ accountId, description, name, plan, settings, status, teamId }) =>
+  ({ accountId, description, name, plan, publicDescription, publicLinks, settings, status, teamId, visibility }) =>
     updateTeamForAccount({
       accountId,
       teamId,
       name,
       description,
+      publicDescription,
+      publicLinks,
       plan,
       status,
+      visibility,
       settings,
+    }),
+);
+
+const projectPublicTeam = (
+  team: {
+    readonly teamId: string;
+    readonly name: string;
+    readonly slug: string;
+    readonly description?: string | undefined;
+    readonly publicDescription?: string | undefined;
+    readonly publicLinks?: ReadonlyArray<PublicLink> | undefined;
+    readonly createdMs: number;
+    readonly updatedMs: number;
+  },
+  publicProjectCount: number,
+): PublicTeamProjectionResult => ({
+  id: team.teamId,
+  name: team.name,
+  slug: team.slug,
+  description: team.description ?? "",
+  publicDescription: team.publicDescription ?? team.description ?? "",
+  publicLinks: team.publicLinks ? [...team.publicLinks] : [],
+  visibility: "public",
+  publicProjectCount,
+  createdAtMs: team.createdMs,
+  updatedAtMs: team.updatedMs,
+});
+
+const listPublicInternal = FunctionImpl.make(
+  schema,
+  teamsSpec,
+  "listPublicInternal",
+  () =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const publicTeams = yield* reader
+        .table("teams")
+        .index("by_visibility_slug", (q) => q.eq("visibility", "public"))
+        .collect()
+        .pipe(Effect.orDie);
+      const out: Array<PublicTeamProjectionResult> = [];
+      for (const team of publicTeams) {
+        if (team.status !== "active") continue;
+        const projects = yield* reader
+          .table("projects")
+          .index("by_team", (q) => q.eq("teamId", team.teamId))
+          .collect()
+          .pipe(Effect.orDie);
+        const publicCount = projects.filter(
+          (p) => p.visibility === "public" && p.archived !== true,
+        ).length;
+        out.push(projectPublicTeam(team, publicCount));
+      }
+      out.sort((a, b) => b.updatedAtMs - a.updatedAtMs || a.name.localeCompare(b.name));
+      return out;
+    }),
+);
+
+const getPublicBySlugInternal = FunctionImpl.make(
+  schema,
+  teamsSpec,
+  "getPublicBySlugInternal",
+  ({ slug }) =>
+    Effect.gen(function* () {
+      const cleanSlug = slug.trim().toLowerCase();
+      if (cleanSlug.length === 0) return null;
+      const reader = yield* DatabaseReader;
+      const teamOpt = yield* reader
+        .table("teams")
+        .index("by_visibility_slug", (q) =>
+          q.eq("visibility", "public").eq("slug", cleanSlug),
+        )
+        .first()
+        .pipe(Effect.orDie);
+      if (Option.isNone(teamOpt) || teamOpt.value.status !== "active") {
+        return null;
+      }
+      const projects = yield* reader
+        .table("projects")
+        .index("by_team", (q) => q.eq("teamId", teamOpt.value.teamId))
+        .collect()
+        .pipe(Effect.orDie);
+      const publicCount = projects.filter(
+        (p) => p.visibility === "public" && p.archived !== true,
+      ).length;
+      return projectPublicTeam(teamOpt.value, publicCount);
     }),
 );
 
@@ -1113,25 +1258,30 @@ const removeMemberInternal = FunctionImpl.make(
     removeMemberForAccount({ accountId, teamId, memberAccountId }),
 );
 
-export default GroupImpl.make(schema, teamsSpec).pipe(
-  Layer.provide(list),
-  Layer.provide(get),
-  Layer.provide(create),
-  Layer.provide(update),
-  Layer.provide(inviteMember),
-  Layer.provide(acceptInvitation),
-  Layer.provide(revokeInvitation),
-  Layer.provide(updateMemberRole),
-  Layer.provide(removeMember),
-  Layer.provide(listInternal),
-  Layer.provide(getInternal),
-  Layer.provide(createInternal),
-  Layer.provide(updateInternal),
-  Layer.provide(inviteMemberInternal),
-  Layer.provide(acceptInvitationInternal),
-  Layer.provide(revokeInvitationInternal),
-  Layer.provide(updateMemberRoleInternal),
-  Layer.provide(removeMemberInternal),
-  Layer.provide(RequireAccount),
-  GroupImpl.finalize,
-);
+export default GroupImpl.make(schema, teamsSpec)
+  .pipe(
+    Layer.provide(list),
+    Layer.provide(get),
+    Layer.provide(create),
+    Layer.provide(update),
+    Layer.provide(inviteMember),
+    Layer.provide(acceptInvitation),
+    Layer.provide(revokeInvitation),
+    Layer.provide(updateMemberRole),
+    Layer.provide(removeMember),
+  )
+  .pipe(
+    Layer.provide(listInternal),
+    Layer.provide(getInternal),
+    Layer.provide(createInternal),
+    Layer.provide(updateInternal),
+    Layer.provide(listPublicInternal),
+    Layer.provide(getPublicBySlugInternal),
+    Layer.provide(inviteMemberInternal),
+    Layer.provide(acceptInvitationInternal),
+    Layer.provide(revokeInvitationInternal),
+    Layer.provide(updateMemberRoleInternal),
+    Layer.provide(removeMemberInternal),
+    Layer.provide(RequireAccount),
+    GroupImpl.finalize,
+  );

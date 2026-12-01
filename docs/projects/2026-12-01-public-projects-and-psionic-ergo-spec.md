@@ -1,9 +1,9 @@
 # Spec: Public Teams, Public Follow-Along Projects, and the Psionic Ergo 1.1T Public Project
 
 **Date:** 2026-12-01  
-**Status:** Proposed  
-**Target Area:** `web/` (Confect schema, server routes, public UI), `psionic/` (Ergo 1.1T project seed)  
-**Tracking Issues:** [#14246](https://github.com/OpenAgentsInc/openagents/issues/14246), [#14243](https://github.com/OpenAgentsInc/openagents/issues/14243), [#14242](https://github.com/OpenAgentsInc/openagents/issues/14242), [#14244](https://github.com/OpenAgentsInc/openagents/issues/14244), [#14245](https://github.com/OpenAgentsInc/openagents/issues/14245)
+**Status:** Phase 1 & 3D Observatory Implemented  
+**Target Area:** `web/` (Confect schema, server routes, public UI + `@openagentsinc/effect-3d` project tree), `psionic/` (Ergo 1.1T project seed)  
+**Tracking Issues:** [#14246](https://github.com/OpenAgentsInc/openagents/issues/14246), [#14243](https://github.com/OpenAgentsInc/openagents/issues/14243), [#14242](https://github.com/OpenAgentsInc/openagents/issues/14242), [#14244](https://github.com/OpenAgentsInc/openagents/issues/14244), [#14247](https://github.com/OpenAgentsInc/openagents/issues/14247), [#14245](https://github.com/OpenAgentsInc/openagents/issues/14245)
 
 ---
 
@@ -65,10 +65,11 @@ OpenAgents (Public Team: /openagents)
 │   └── Ergo 1.1T Support (Sub-Project: /openagents/psionic-ergo)  <-- Flagship launch project
 │       ├── Milestone A: Model Pin, Config, MXFP4/BF16 Layer Executor & 1-Layer Parity (#14243 — Completed in 356ab5d560)
 │       ├── Milestone B: Live Multi-Instance Pipeline-Stage Transport (#14242 — Completed in c4671e3a54)
-│       ├── Milestone C: Full 1.1T Live Deployment on GCP 8-GPU VM & Pylon Integration (#14244 — Next up)
-│       └── Follow-up: Sub-4-bit GGUF IQ2/IQ3 & Ergo-dspark Speculative Decoding (#14245)
+│       ├── Milestone C: Full 64-Layer 1.1T Live GCP Bring-Up (#14244 — Completed in 35d14b0342; 0.51 tok/s CPU verified)
+│       ├── Milestone D: 16-GPU Native CUDA Inference Engine (#14247 — Completed in c275b28d0f)
+│       └── Follow-up: Sub-4-bit GGUF IQ2/IQ3 & Ergo-dspark Speculative Decoding (#14245 — Active now)
 ├── Coax (Project: /openagents/coax)
-├── Pylon (Project: /openagents/pylon)  <-- Linked via cross-project dependency from Ergo Milestone C
+├── Pylon (Project: /openagents/pylon)  <-- Linked via cross-project dependency from Ergo Milestone D
 └── OpenAgents Web & Desktop (Project: /openagents/openagents-app)
 ```
 
@@ -200,8 +201,10 @@ Once the public team/project plumbing is in place, seed the flagship project wit
     - Landed on `main`: `psionic/docs/targets/ergo.md`, `psionic/lib/ergo/{types,router,attention,ffn,layer,tokenizer,device-kernels}.coax`, and `psionic/tests/ergo_parity.py`.
   - **Milestone B:** [#14242](https://github.com/OpenAgentsInc/openagents/issues/14242) — *Live multi-instance pipeline-stage transport (PP over TCP/Unix socket)* (`completed` in commit `c4671e3a54`)
     - Landed on `main`: `psionic/lib/ergo/{stage-wire,stage-run}.coax`, `psionic/platform/stage-host.c`, and `psionic/tests/ergo_stage_parity.py`.
-  - **Milestone C:** [#14244](https://github.com/OpenAgentsInc/openagents/issues/14244) — *Full 1.1T live deployment on GCP 8-GPU VM & Pylon integration* (`open`, unblocked now that Milestone B is complete; `needs: pylon`)
-  - **Follow-up:** [#14245](https://github.com/OpenAgentsInc/openagents/issues/14245) — *Sub-4-bit quantization (GGUF IQ2/IQ3 dynamic) & Ergo-dspark speculative decoding* (`open`, unblocked now that Milestone A is complete)
+  - **Milestone C:** [#14244](https://github.com/OpenAgentsInc/openagents/issues/14244) — *Full 64-layer 1.1T live GCP bring-up* (`completed` in commit `35d14b0342`; 0.51 tok/s native CPU end-to-end verified on `n2-highmem-128`)
+    - Landed on `main`: `psionic/platform/ergo-infer.c`, `psionic/tools/ergo_chat.py`, and updated `psionic/docs/targets/ergo.md`.
+  - **Milestone D:** [#14247](https://github.com/OpenAgentsInc/openagents/issues/14247) — *16-GPU native CUDA inference engine (`psionic/platform/ergo-cuda.cu`, fused BF16 + MXFP4 GEMV, NVLink P2P layer sharding)* (`completed` in commit `c275b28d0f`)
+  - **Follow-up:** [#14245](https://github.com/OpenAgentsInc/openagents/issues/14245) — *Sub-4-bit quantization (GGUF IQ2/IQ3 dynamic) & Ergo-dspark speculative decoding* (`open`, active next)
 
 ---
 

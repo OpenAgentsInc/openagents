@@ -19,6 +19,7 @@ import { SovereignIdentityQueriesSsr } from "../client/queries/SovereignIdentity
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import { SourceControlQueriesSsr } from "../client/queries/SourceControlQueries.ts"
+import { PublicProjectQueriesSsr } from "../client/queries/PublicProjectQueries.ts"
 import {
   AccountBalancesQuery,
   AuthStatusQuery,
@@ -206,6 +207,7 @@ const makeAppLayer = (url = "/chat/sess_ergo_34") =>
     SovereignIdentityQueriesSsr,
     MobilePushQueriesSsr,
     SourceControlQueriesSsr,
+    PublicProjectQueriesSsr,
     PlatformCapabilitiesQuery.layerWeb
   )
 

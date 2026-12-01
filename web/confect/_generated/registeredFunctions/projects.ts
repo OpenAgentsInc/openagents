@@ -19,4 +19,6 @@ export default {
 ["upsertInternal"]: RegisteredConvexFunction.register({ ...definitions["upsertInternal"], handler: forward(definitions["upsertInternal"].handler) }),
 ["setArchivedInternal"]: RegisteredConvexFunction.register({ ...definitions["setArchivedInternal"], handler: forward(definitions["setArchivedInternal"].handler) }),
 ["removeInternal"]: RegisteredConvexFunction.register({ ...definitions["removeInternal"], handler: forward(definitions["removeInternal"].handler) }),
+["listPublicInternal"]: RegisteredConvexFunction.register({ ...definitions["listPublicInternal"], handler: forward(definitions["listPublicInternal"].handler) }),
+["getPublicBySlugInternal"]: RegisteredConvexFunction.register({ ...definitions["getPublicBySlugInternal"], handler: forward(definitions["getPublicBySlugInternal"].handler) }),
 } as RegisteredFunctions.RegisteredFunctionsForGroupSpec<typeof import("../../projects.spec")["default"]>;

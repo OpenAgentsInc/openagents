@@ -20,6 +20,7 @@ import { ProviderAccountQueriesSsr } from "../client/queries/ProviderAccountQuer
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import { SourceControlQueriesSsr } from "../client/queries/SourceControlQueries.ts"
+import { PublicProjectQueriesSsr } from "../client/queries/PublicProjectQueries.ts"
 import {
   AccountBalancesQuery,
   AuthStatusQuery,
@@ -395,6 +396,7 @@ const makeAppPlayLayer = (url = "/chat/thread_alpha") =>
     BriefingsQueriesSsr,
     MobilePushQueriesSsr,
     SourceControlQueriesSsr,
+    PublicProjectQueriesSsr,
     PlatformCapabilitiesQuery.layerWeb
   )
 

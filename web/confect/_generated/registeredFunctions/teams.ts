@@ -20,6 +20,8 @@ export default {
 ["getInternal"]: RegisteredConvexFunction.register({ ...definitions["getInternal"], handler: forward(definitions["getInternal"].handler) }),
 ["createInternal"]: RegisteredConvexFunction.register({ ...definitions["createInternal"], handler: forward(definitions["createInternal"].handler) }),
 ["updateInternal"]: RegisteredConvexFunction.register({ ...definitions["updateInternal"], handler: forward(definitions["updateInternal"].handler) }),
+["listPublicInternal"]: RegisteredConvexFunction.register({ ...definitions["listPublicInternal"], handler: forward(definitions["listPublicInternal"].handler) }),
+["getPublicBySlugInternal"]: RegisteredConvexFunction.register({ ...definitions["getPublicBySlugInternal"], handler: forward(definitions["getPublicBySlugInternal"].handler) }),
 ["inviteMemberInternal"]: RegisteredConvexFunction.register({ ...definitions["inviteMemberInternal"], handler: forward(definitions["inviteMemberInternal"].handler) }),
 ["acceptInvitationInternal"]: RegisteredConvexFunction.register({ ...definitions["acceptInvitationInternal"], handler: forward(definitions["acceptInvitationInternal"].handler) }),
 ["revokeInvitationInternal"]: RegisteredConvexFunction.register({ ...definitions["revokeInvitationInternal"], handler: forward(definitions["revokeInvitationInternal"].handler) }),

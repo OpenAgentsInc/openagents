@@ -2,11 +2,13 @@ import { FunctionSpec, GroupSpec } from "@confect/core";
 import * as Schema from "effect/Schema";
 import RequireAccount from "./middleware/RequireAccount.spec";
 import {
+  PublicLinkSchema,
   TeamInvitationStatusSchema,
   TeamPlanSchema,
   TeamRoleSchema,
   TeamSettingsSchema,
   TeamStatusSchema,
+  TeamVisibilitySchema,
 } from "./shared/schemas";
 
 export class InvalidTeamError extends Schema.TaggedError<
@@ -35,8 +37,11 @@ export const TeamSummaryResult = Schema.Struct({
   name: Schema.String,
   slug: Schema.String,
   description: Schema.String,
+  publicDescription: Schema.optional(Schema.String),
+  publicLinks: Schema.optional(Schema.Array(PublicLinkSchema)),
   plan: TeamPlanSchema,
   status: TeamStatusSchema,
+  visibility: Schema.optional(TeamVisibilitySchema),
   ownerAccountId: Schema.String,
   role: TeamRoleSchema,
   memberCount: Schema.Number,
@@ -48,6 +53,20 @@ export const TeamSummaryResult = Schema.Struct({
   updatedAtMs: Schema.Number,
 });
 export type TeamSummaryResult = typeof TeamSummaryResult.Type;
+
+export const PublicTeamProjectionResult = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  slug: Schema.String,
+  description: Schema.String,
+  publicDescription: Schema.String,
+  publicLinks: Schema.Array(PublicLinkSchema),
+  visibility: Schema.Literal("public"),
+  publicProjectCount: Schema.Number,
+  createdAtMs: Schema.Number,
+  updatedAtMs: Schema.Number,
+});
+export type PublicTeamProjectionResult = typeof PublicTeamProjectionResult.Type;
 
 export const TeamMemberSummaryResult = Schema.Struct({
   teamId: Schema.String,
@@ -121,7 +140,10 @@ export default GroupSpec.make()
       args: () => ({
         name: Schema.String,
         description: Schema.optional(Schema.String),
+        publicDescription: Schema.optional(Schema.String),
+        publicLinks: Schema.optional(Schema.Array(PublicLinkSchema)),
         plan: Schema.optional(TeamPlanSchema),
+        visibility: Schema.optional(TeamVisibilitySchema),
         settings: Schema.optional(TeamSettingsSchema),
       }),
       returns: () => TeamSummaryResult,
@@ -135,8 +157,11 @@ export default GroupSpec.make()
         teamId: Schema.String,
         name: Schema.optional(Schema.String),
         description: Schema.optional(Schema.String),
+        publicDescription: Schema.optional(Schema.String),
+        publicLinks: Schema.optional(Schema.Array(PublicLinkSchema)),
         plan: Schema.optional(TeamPlanSchema),
         status: Schema.optional(TeamStatusSchema),
+        visibility: Schema.optional(TeamVisibilitySchema),
         settings: Schema.optional(TeamSettingsSchema),
       }),
       returns: () => TeamSummaryResult,
@@ -224,7 +249,10 @@ export default GroupSpec.make()
         displayName: Schema.optional(Schema.String),
         name: Schema.String,
         description: Schema.optional(Schema.String),
+        publicDescription: Schema.optional(Schema.String),
+        publicLinks: Schema.optional(Schema.Array(PublicLinkSchema)),
         plan: Schema.optional(TeamPlanSchema),
+        visibility: Schema.optional(TeamVisibilitySchema),
         settings: Schema.optional(TeamSettingsSchema),
       }),
       returns: () => TeamSummaryResult,
@@ -239,12 +267,28 @@ export default GroupSpec.make()
         teamId: Schema.String,
         name: Schema.optional(Schema.String),
         description: Schema.optional(Schema.String),
+        publicDescription: Schema.optional(Schema.String),
+        publicLinks: Schema.optional(Schema.Array(PublicLinkSchema)),
         plan: Schema.optional(TeamPlanSchema),
         status: Schema.optional(TeamStatusSchema),
+        visibility: Schema.optional(TeamVisibilitySchema),
         settings: Schema.optional(TeamSettingsSchema),
       }),
       returns: () => TeamSummaryResult,
       error: () => TeamErrorUnion,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "listPublicInternal",
+      returns: () => Schema.Array(PublicTeamProjectionResult),
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "getPublicBySlugInternal",
+      args: () => ({ slug: Schema.String }),
+      returns: () => Schema.NullOr(PublicTeamProjectionResult),
     }),
   )
   .addFunction(

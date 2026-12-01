@@ -17,6 +17,7 @@ import { ConsumerAppsQueriesSsr } from "../client/queries/ConsumerAppQueries.ts"
 import { SovereignIdentityQueriesSsr } from "../client/queries/SovereignIdentityQueries.ts"
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { SourceControlQueriesSsr } from "../client/queries/SourceControlQueries.ts"
+import { PublicProjectQueriesSsr } from "../client/queries/PublicProjectQueries.ts"
 import { DiagnosticsQueriesSsr } from "../client/queries/DiagnosticsQueries.ts"
 import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabilities.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
@@ -116,6 +117,7 @@ describe("WP-0.2 InspectorPane sessionId propagation, session switching & struct
         ProjectWorkflowsQuery.layerSsr,
         DiagnosticsQueriesSsr,
         SourceControlQueriesSsr,
+        PublicProjectQueriesSsr,
         HealthQuery.layerSsr,
         WorkspaceDiffQuery.toLayer(({ sessionId, refresh }) => {
           diffCalls.push({ sessionId, refresh })

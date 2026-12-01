@@ -11,9 +11,13 @@ import {
   type InviteTeamMemberResponse,
   type PatchProjectRequest,
   type ProjectDefaultExecutionTarget,
+  type ProjectDependency,
   type ProjectHarnessSetting,
+  type ProjectIssueQuery,
   type ProjectRecord,
   type ProjectVisibility,
+  type PublicLink,
+  type PublicProjectMilestone,
   type TeamDetails,
   type TeamInvitationSummary,
   type TeamMemberSummary,
@@ -22,6 +26,7 @@ import {
   type TeamsListResponse,
   type TeamStatus,
   type TeamSummary,
+  type TeamVisibility,
   type UpdateTeamRequest,
   type UpsertProjectRequest
 } from "../shared/teams-projects.ts"
@@ -57,6 +62,42 @@ export class TeamProjectStoreError {
 export interface ActorIdentity {
   readonly email?: string | undefined
   readonly displayName?: string | undefined
+}
+
+export interface PublicTeamProjection {
+  readonly id: string
+  readonly slug: string
+  readonly name: string
+  readonly description: string
+  readonly publicDescription: string
+  readonly publicLinks: ReadonlyArray<PublicLink>
+  readonly publicProjectCount: number
+  readonly createdAtMs: number
+  readonly updatedAtMs: number
+}
+
+export interface PublicProjectProjection {
+  readonly id: string
+  readonly teamId: string
+  readonly teamSlug: string
+  readonly teamName: string
+  readonly parentProjectId: string | null
+  readonly name: string
+  readonly slug: string
+  readonly icon?: string | undefined
+  readonly description: string
+  readonly publicSummary: string
+  readonly goal: string
+  readonly githubRepo: string
+  readonly repos: ReadonlyArray<EnvironmentRepo>
+  readonly trackedPaths: ReadonlyArray<string>
+  readonly license: string
+  readonly issueQuery?: ProjectIssueQuery | undefined
+  readonly dependencies: ReadonlyArray<ProjectDependency>
+  readonly publicMilestones: ReadonlyArray<PublicProjectMilestone>
+  readonly memoryDoc: string
+  readonly updatedAtMs: number
+  readonly createdAtMs: number
 }
 
 export interface TeamProjectStoreApi {
@@ -137,6 +178,30 @@ export interface TeamProjectStoreApi {
     accountId: string,
     projectId: string
   ) => Effect.Effect<boolean, TeamProjectStoreError>
+  /** Unauthenticated allowlist-projected public team directory (`visibility === "public"` only). */
+  readonly listPublicTeams: () => Effect.Effect<
+    ReadonlyArray<PublicTeamProjection>,
+    TeamProjectStoreError
+  >
+  /** Unauthenticated allowlist-projected public team by slug (`visibility === "public"` only). */
+  readonly getPublicTeamBySlug: (
+    slug: string
+  ) => Effect.Effect<PublicTeamProjection | null, TeamProjectStoreError>
+  /**
+   * Unauthenticated allowlist-projected public projects.
+   * Requires BOTH `team.visibility === "public"` AND `project.visibility === "public"` AND `!project.archived`.
+   */
+  readonly listPublicProjects: (
+    teamSlug?: string | undefined
+  ) => Effect.Effect<ReadonlyArray<PublicProjectProjection>, TeamProjectStoreError>
+  /**
+   * Unauthenticated allowlist-projected public project by `(teamSlug, projectSlug)`.
+   * Requires BOTH `team.visibility === "public"` AND `project.visibility === "public"` AND `!project.archived`.
+   */
+  readonly getPublicProjectBySlug: (
+    teamSlug: string,
+    projectSlug: string
+  ) => Effect.Effect<PublicProjectProjection | null, TeamProjectStoreError>
 }
 
 const normalizeEmail = (raw: string): string => raw.trim().toLowerCase()
@@ -199,6 +264,13 @@ export interface ConvexProjectDoc {
   readonly memoryUpdatedMs?: number | undefined
   readonly defaultTools?: ReadonlyArray<string> | undefined
   readonly visibility?: ProjectVisibility | undefined
+  readonly parentProjectId?: string | undefined
+  readonly trackedPaths?: ReadonlyArray<string> | undefined
+  readonly publicSummary?: string | undefined
+  readonly license?: string | undefined
+  readonly issueQuery?: ProjectIssueQuery | undefined
+  readonly dependencies?: ReadonlyArray<ProjectDependency> | undefined
+  readonly publicMilestones?: ReadonlyArray<PublicProjectMilestone> | undefined
   readonly pinned?: boolean | undefined
   readonly archived?: boolean | undefined
   readonly createdByAccountId?: string | undefined
@@ -252,6 +324,13 @@ export const mapConvexProjectDoc = (doc: ConvexProjectDoc): ProjectRecord => ({
   memoryUpdatedAtMs: doc.memoryUpdatedMs ?? null,
   defaultTools: doc.defaultTools ? [...doc.defaultTools] : [],
   visibility: doc.visibility ?? (doc.teamId ? "team" : "private"),
+  ...(doc.parentProjectId !== undefined ? { parentProjectId: doc.parentProjectId } : {}),
+  ...(doc.trackedPaths !== undefined ? { trackedPaths: [...doc.trackedPaths] } : {}),
+  ...(doc.publicSummary !== undefined ? { publicSummary: doc.publicSummary } : {}),
+  ...(doc.license !== undefined ? { license: doc.license } : {}),
+  ...(doc.issueQuery !== undefined ? { issueQuery: doc.issueQuery } : {}),
+  ...(doc.dependencies !== undefined ? { dependencies: [...doc.dependencies] } : {}),
+  ...(doc.publicMilestones !== undefined ? { publicMilestones: [...doc.publicMilestones] } : {}),
   pinned: doc.pinned ?? false,
   archived: doc.archived ?? false,
   createdByAccountId: doc.createdByAccountId ?? doc.accountId,
@@ -288,6 +367,9 @@ export class TeamProjectStore extends Context.Service<
       readonly name: string
       readonly slug: string
       readonly description: string
+      readonly visibility: TeamVisibility
+      readonly publicDescription: string
+      readonly publicLinks: ReadonlyArray<PublicLink>
       readonly plan: TeamPlan
       readonly status: TeamStatus
       readonly ownerAccountId: string
@@ -329,6 +411,9 @@ export class TeamProjectStore extends Context.Service<
         name: team.name,
         slug: team.slug,
         description: team.description,
+        visibility: team.visibility,
+        ...(team.publicDescription.length > 0 ? { publicDescription: team.publicDescription } : {}),
+        ...(team.publicLinks.length > 0 ? { publicLinks: [...team.publicLinks] } : {}),
         plan: team.plan,
         status: team.status,
         ownerAccountId: team.ownerAccountId,
@@ -431,7 +516,9 @@ export class TeamProjectStore extends Context.Service<
           const updated: ProjectRecord = {
             ...existing,
             name,
-            slug: slugify(name, "project"),
+            slug: req.slug !== undefined && req.slug.trim().length > 0
+              ? slugify(req.slug, "project")
+              : existing.slug || slugify(name, "project"),
             ...(req.icon !== undefined ? { icon: req.icon.trim() } : existing.icon !== undefined ? { icon: existing.icon } : {}),
             description: req.description !== undefined ? req.description.trim() : existing.description,
             goal: req.goal !== undefined ? req.goal.slice(0, 8000) : (existing.goal ?? ""),
@@ -517,6 +604,43 @@ export class TeamProjectStore extends Context.Service<
             defaultTools:
               req.defaultTools !== undefined ? [...req.defaultTools] : [...existing.defaultTools],
             visibility: req.visibility ?? existing.visibility,
+            ...(req.parentProjectId !== undefined
+              ? (req.parentProjectId && req.parentProjectId.trim().length > 0
+                ? { parentProjectId: req.parentProjectId.trim() }
+                : {})
+              : existing.parentProjectId !== undefined
+                ? { parentProjectId: existing.parentProjectId }
+                : {}),
+            ...(req.trackedPaths !== undefined
+              ? { trackedPaths: normalizeGlobs(req.trackedPaths) }
+              : existing.trackedPaths !== undefined
+                ? { trackedPaths: [...existing.trackedPaths] }
+                : {}),
+            ...(req.publicSummary !== undefined
+              ? { publicSummary: req.publicSummary.trim().slice(0, 2000) }
+              : existing.publicSummary !== undefined
+                ? { publicSummary: existing.publicSummary }
+                : {}),
+            ...(req.license !== undefined
+              ? { license: req.license.trim().slice(0, 80) }
+              : existing.license !== undefined
+                ? { license: existing.license }
+                : {}),
+            ...(req.issueQuery !== undefined
+              ? { issueQuery: req.issueQuery }
+              : existing.issueQuery !== undefined
+                ? { issueQuery: existing.issueQuery }
+                : {}),
+            ...(req.dependencies !== undefined
+              ? { dependencies: [...req.dependencies] }
+              : existing.dependencies !== undefined
+                ? { dependencies: [...existing.dependencies] }
+                : {}),
+            ...(req.publicMilestones !== undefined
+              ? { publicMilestones: [...req.publicMilestones] }
+              : existing.publicMilestones !== undefined
+                ? { publicMilestones: [...existing.publicMilestones] }
+                : {}),
             pinned: req.pinned ?? existing.pinned,
             archived: req.archived ?? existing.archived,
             updatedAtMs: now
@@ -530,7 +654,9 @@ export class TeamProjectStore extends Context.Service<
           accountId,
           teamId: requestedTeamId,
           name,
-          slug: slugify(name, "project"),
+          slug: req.slug !== undefined && req.slug.trim().length > 0
+            ? slugify(req.slug, "project")
+            : slugify(name, "project"),
           ...(req.icon !== undefined && req.icon.trim().length > 0 ? { icon: req.icon.trim() } : {}),
           description: (req.description ?? "").trim(),
           goal: (req.goal ?? "").slice(0, 8000),
@@ -578,6 +704,21 @@ export class TeamProjectStore extends Context.Service<
           memoryUpdatedAtMs: req.memoryDoc && req.memoryDoc.trim().length > 0 ? now : null,
           defaultTools: req.defaultTools ? [...req.defaultTools] : [],
           visibility: req.visibility ?? (requestedTeamId ? "team" : "private"),
+          ...(req.parentProjectId && req.parentProjectId.trim().length > 0
+            ? { parentProjectId: req.parentProjectId.trim() }
+            : {}),
+          ...(req.trackedPaths !== undefined
+            ? { trackedPaths: normalizeGlobs(req.trackedPaths) }
+            : {}),
+          ...(req.publicSummary !== undefined && req.publicSummary.trim().length > 0
+            ? { publicSummary: req.publicSummary.trim().slice(0, 2000) }
+            : {}),
+          ...(req.license !== undefined && req.license.trim().length > 0
+            ? { license: req.license.trim().slice(0, 80) }
+            : {}),
+          ...(req.issueQuery !== undefined ? { issueQuery: req.issueQuery } : {}),
+          ...(req.dependencies !== undefined ? { dependencies: [...req.dependencies] } : {}),
+          ...(req.publicMilestones !== undefined ? { publicMilestones: [...req.publicMilestones] } : {}),
           pinned: req.pinned ?? false,
           archived: req.archived ?? false,
           createdByAccountId: accountId,
@@ -658,6 +799,9 @@ export class TeamProjectStore extends Context.Service<
             name,
             slug,
             description: (req.description ?? "").trim(),
+            visibility: req.visibility ?? "private",
+            publicDescription: (req.publicDescription ?? "").trim().slice(0, 2000),
+            publicLinks: req.publicLinks ? [...req.publicLinks] : [],
             plan: req.plan ?? "free",
             status: "active",
             ownerAccountId: accountId,
@@ -705,6 +849,12 @@ export class TeamProjectStore extends Context.Service<
             ...team,
             name,
             description: req.description !== undefined ? req.description.trim() : team.description,
+            visibility: req.visibility ?? team.visibility,
+            publicDescription:
+              req.publicDescription !== undefined
+                ? req.publicDescription.trim().slice(0, 2000)
+                : team.publicDescription,
+            publicLinks: req.publicLinks !== undefined ? [...req.publicLinks] : team.publicLinks,
             plan: req.plan ?? team.plan,
             status: req.status ?? team.status,
             defaultModel:
@@ -991,6 +1141,14 @@ export class TeamProjectStore extends Context.Service<
             req.memoryDoc !== undefined ||
             req.defaultTools !== undefined ||
             req.visibility !== undefined ||
+            req.slug !== undefined ||
+            req.parentProjectId !== undefined ||
+            req.trackedPaths !== undefined ||
+            req.publicSummary !== undefined ||
+            req.license !== undefined ||
+            req.issueQuery !== undefined ||
+            req.dependencies !== undefined ||
+            req.publicMilestones !== undefined ||
             req.pinned !== undefined
           if (req.archived !== undefined && !hasNonArchiveFields) {
             const access = findAccessibleProject(accountId, projectId)
@@ -1115,6 +1273,42 @@ export class TeamProjectStore extends Context.Service<
             ...(req.memoryDoc !== undefined ? { memoryDoc: req.memoryDoc } : {}),
             defaultTools: req.defaultTools ?? existing.defaultTools,
             visibility: req.visibility ?? existing.visibility,
+            ...(req.slug !== undefined ? { slug: req.slug } : { slug: existing.slug }),
+            ...(req.parentProjectId !== undefined
+              ? { parentProjectId: req.parentProjectId }
+              : existing.parentProjectId !== undefined
+                ? { parentProjectId: existing.parentProjectId }
+                : {}),
+            ...(req.trackedPaths !== undefined
+              ? { trackedPaths: req.trackedPaths }
+              : existing.trackedPaths !== undefined
+                ? { trackedPaths: existing.trackedPaths }
+                : {}),
+            ...(req.publicSummary !== undefined
+              ? { publicSummary: req.publicSummary }
+              : existing.publicSummary !== undefined
+                ? { publicSummary: existing.publicSummary }
+                : {}),
+            ...(req.license !== undefined
+              ? { license: req.license }
+              : existing.license !== undefined
+                ? { license: existing.license }
+                : {}),
+            ...(req.issueQuery !== undefined
+              ? { issueQuery: req.issueQuery }
+              : existing.issueQuery !== undefined
+                ? { issueQuery: existing.issueQuery }
+                : {}),
+            ...(req.dependencies !== undefined
+              ? { dependencies: req.dependencies }
+              : existing.dependencies !== undefined
+                ? { dependencies: existing.dependencies }
+                : {}),
+            ...(req.publicMilestones !== undefined
+              ? { publicMilestones: req.publicMilestones }
+              : existing.publicMilestones !== undefined
+                ? { publicMilestones: existing.publicMilestones }
+                : {}),
             pinned: req.pinned ?? existing.pinned,
             archived: req.archived ?? existing.archived
           })
@@ -1152,6 +1346,144 @@ export class TeamProjectStore extends Context.Service<
             )
           }
           return projects.delete(projectId)
+        }),
+
+      listPublicTeams: () =>
+        Effect.sync(() => {
+          const out: Array<PublicTeamProjection> = []
+          for (const team of teams.values()) {
+            if (team.status !== "active" || team.visibility !== "public") continue
+            let publicProjectCount = 0
+            for (const p of projects.values()) {
+              if (p.teamId === team.id && !p.archived && p.visibility === "public") {
+                publicProjectCount += 1
+              }
+            }
+            out.push({
+              id: team.id,
+              slug: team.slug,
+              name: team.name,
+              description: team.description,
+              publicDescription: team.publicDescription || team.description,
+              publicLinks: [...team.publicLinks],
+              publicProjectCount,
+              createdAtMs: team.createdAtMs,
+              updatedAtMs: team.updatedAtMs
+            })
+          }
+          out.sort((a, b) => b.updatedAtMs - a.updatedAtMs || a.name.localeCompare(b.name))
+          return out
+        }),
+
+      getPublicTeamBySlug: (slug) =>
+        Effect.sync(() => {
+          const norm = slug.trim().toLowerCase()
+          for (const team of teams.values()) {
+            if (team.status !== "active" || team.visibility !== "public") continue
+            if (team.slug.toLowerCase() !== norm) continue
+            let publicProjectCount = 0
+            for (const p of projects.values()) {
+              if (p.teamId === team.id && !p.archived && p.visibility === "public") {
+                publicProjectCount += 1
+              }
+            }
+            return {
+              id: team.id,
+              slug: team.slug,
+              name: team.name,
+              description: team.description,
+              publicDescription: team.publicDescription || team.description,
+              publicLinks: [...team.publicLinks],
+              publicProjectCount,
+              createdAtMs: team.createdAtMs,
+              updatedAtMs: team.updatedAtMs
+            }
+          }
+          return null
+        }),
+
+      listPublicProjects: (teamSlug) =>
+        Effect.sync(() => {
+          const normTeam = teamSlug?.trim().toLowerCase() || null
+          const publicTeamsById = new Map<string, StoredTeam>()
+          for (const team of teams.values()) {
+            if (team.status !== "active" || team.visibility !== "public") continue
+            if (normTeam !== null && team.slug.toLowerCase() !== normTeam) continue
+            publicTeamsById.set(team.id, team)
+          }
+          const out: Array<PublicProjectProjection> = []
+          for (const p of projects.values()) {
+            if (p.archived || p.visibility !== "public" || !p.teamId) continue
+            const team = publicTeamsById.get(p.teamId)
+            if (!team) continue
+            out.push({
+              id: p.id,
+              teamId: team.id,
+              teamSlug: team.slug,
+              teamName: team.name,
+              parentProjectId: p.parentProjectId ?? null,
+              name: p.name,
+              slug: p.slug,
+              ...(p.icon !== undefined ? { icon: p.icon } : {}),
+              description: p.description,
+              publicSummary: p.publicSummary ?? p.description,
+              goal: p.goal ?? "",
+              githubRepo: p.githubRepo,
+              repos: [...p.repos],
+              trackedPaths: p.trackedPaths ? [...p.trackedPaths] : p.allowedPathGlobs ? [...p.allowedPathGlobs] : [],
+              license: p.license ?? "Apache-2.0",
+              ...(p.issueQuery !== undefined ? { issueQuery: p.issueQuery } : {}),
+              dependencies: p.dependencies ? [...p.dependencies] : [],
+              publicMilestones: p.publicMilestones ? [...p.publicMilestones] : [],
+              memoryDoc: p.memoryDoc ?? "",
+              updatedAtMs: p.updatedAtMs,
+              createdAtMs: p.createdAtMs
+            })
+          }
+          out.sort((a, b) => b.updatedAtMs - a.updatedAtMs || a.name.localeCompare(b.name))
+          return out
+        }),
+
+      getPublicProjectBySlug: (teamSlug, projectSlug) =>
+        Effect.sync(() => {
+          const normTeam = teamSlug.trim().toLowerCase()
+          const normProject = projectSlug.trim().toLowerCase()
+          let matchedTeam: StoredTeam | null = null
+          for (const team of teams.values()) {
+            if (team.status === "active" && team.visibility === "public" && team.slug.toLowerCase() === normTeam) {
+              matchedTeam = team
+              break
+            }
+          }
+          if (!matchedTeam) return null
+          for (const p of projects.values()) {
+            if (p.teamId !== matchedTeam.id || p.archived || p.visibility !== "public") continue
+            if (p.slug.toLowerCase() !== normProject) continue
+            return {
+              id: p.id,
+              teamId: matchedTeam.id,
+              teamSlug: matchedTeam.slug,
+              teamName: matchedTeam.name,
+              parentProjectId: p.parentProjectId ?? null,
+              name: p.name,
+              slug: p.slug,
+              ...(p.icon !== undefined ? { icon: p.icon } : {}),
+              description: p.description,
+              publicSummary: p.publicSummary ?? p.description,
+              goal: p.goal ?? "",
+              githubRepo: p.githubRepo,
+              repos: [...p.repos],
+              trackedPaths: p.trackedPaths ? [...p.trackedPaths] : p.allowedPathGlobs ? [...p.allowedPathGlobs] : [],
+              license: p.license ?? "Apache-2.0",
+              ...(p.issueQuery !== undefined ? { issueQuery: p.issueQuery } : {}),
+              dependencies: p.dependencies ? [...p.dependencies] : [],
+              publicMilestones: p.publicMilestones ? [...p.publicMilestones] : [],
+              memoryDoc: p.memoryDoc ?? "",
+              updatedAtMs: p.updatedAtMs,
+              createdAtMs: p.createdAtMs
+            }
+          }
+          return null
         })
     })
   }
@@ -1244,6 +1576,16 @@ export class TeamProjectStore extends Context.Service<
           ...(req.memoryDoc !== undefined ? { memoryDoc: req.memoryDoc } : {}),
           ...(req.defaultTools !== undefined ? { defaultTools: [...req.defaultTools] } : {}),
           ...(req.visibility !== undefined ? { visibility: req.visibility } : {}),
+          ...(req.slug !== undefined ? { slug: req.slug } : {}),
+          ...(req.parentProjectId !== undefined && req.parentProjectId !== null
+            ? { parentProjectId: req.parentProjectId }
+            : {}),
+          ...(req.trackedPaths !== undefined ? { trackedPaths: [...req.trackedPaths] } : {}),
+          ...(req.publicSummary !== undefined ? { publicSummary: req.publicSummary } : {}),
+          ...(req.license !== undefined ? { license: req.license } : {}),
+          ...(req.issueQuery !== undefined ? { issueQuery: req.issueQuery } : {}),
+          ...(req.dependencies !== undefined ? { dependencies: [...req.dependencies] } : {}),
+          ...(req.publicMilestones !== undefined ? { publicMilestones: [...req.publicMilestones] } : {}),
           ...(req.pinned !== undefined ? { pinned: req.pinned } : {}),
           ...(req.archived !== undefined ? { archived: req.archived } : {})
         })
@@ -1284,6 +1626,9 @@ export class TeamProjectStore extends Context.Service<
             ...(actor?.displayName !== undefined ? { displayName: actor.displayName } : {}),
             name: req.name,
             ...(req.description !== undefined ? { description: req.description } : {}),
+            ...(req.visibility !== undefined ? { visibility: req.visibility } : {}),
+            ...(req.publicDescription !== undefined ? { publicDescription: req.publicDescription } : {}),
+            ...(req.publicLinks !== undefined ? { publicLinks: [...req.publicLinks] } : {}),
             ...(req.plan !== undefined ? { plan: req.plan } : {}),
             ...(req.settings !== undefined ? { settings: req.settings } : {})
           })
@@ -1296,6 +1641,9 @@ export class TeamProjectStore extends Context.Service<
             teamId,
             ...(req.name !== undefined ? { name: req.name } : {}),
             ...(req.description !== undefined ? { description: req.description } : {}),
+            ...(req.visibility !== undefined ? { visibility: req.visibility } : {}),
+            ...(req.publicDescription !== undefined ? { publicDescription: req.publicDescription } : {}),
+            ...(req.publicLinks !== undefined ? { publicLinks: [...req.publicLinks] } : {}),
             ...(req.plan !== undefined ? { plan: req.plan } : {}),
             ...(req.status !== undefined ? { status: req.status } : {}),
             ...(req.settings !== undefined ? { settings: req.settings } : {})
@@ -1406,6 +1754,14 @@ export class TeamProjectStore extends Context.Service<
             req.memoryDoc !== undefined ||
             req.defaultTools !== undefined ||
             req.visibility !== undefined ||
+            req.slug !== undefined ||
+            req.parentProjectId !== undefined ||
+            req.trackedPaths !== undefined ||
+            req.publicSummary !== undefined ||
+            req.license !== undefined ||
+            req.issueQuery !== undefined ||
+            req.dependencies !== undefined ||
+            req.publicMilestones !== undefined ||
             req.pinned !== undefined
           if (req.archived !== undefined && !hasNonArchiveFields) {
             return yield* setProjectArchivedConvex(accountId, projectId, req.archived)
@@ -1522,6 +1878,42 @@ export class TeamProjectStore extends Context.Service<
             ...(req.memoryDoc !== undefined ? { memoryDoc: req.memoryDoc } : {}),
             defaultTools: req.defaultTools ?? existing.defaultTools,
             visibility: req.visibility ?? existing.visibility,
+            ...(req.slug !== undefined ? { slug: req.slug } : { slug: existing.slug }),
+            ...(req.parentProjectId !== undefined
+              ? { parentProjectId: req.parentProjectId }
+              : existing.parentProjectId !== undefined
+                ? { parentProjectId: existing.parentProjectId }
+                : {}),
+            ...(req.trackedPaths !== undefined
+              ? { trackedPaths: req.trackedPaths }
+              : existing.trackedPaths !== undefined
+                ? { trackedPaths: existing.trackedPaths }
+                : {}),
+            ...(req.publicSummary !== undefined
+              ? { publicSummary: req.publicSummary }
+              : existing.publicSummary !== undefined
+                ? { publicSummary: existing.publicSummary }
+                : {}),
+            ...(req.license !== undefined
+              ? { license: req.license }
+              : existing.license !== undefined
+                ? { license: existing.license }
+                : {}),
+            ...(req.issueQuery !== undefined
+              ? { issueQuery: req.issueQuery }
+              : existing.issueQuery !== undefined
+                ? { issueQuery: existing.issueQuery }
+                : {}),
+            ...(req.dependencies !== undefined
+              ? { dependencies: req.dependencies }
+              : existing.dependencies !== undefined
+                ? { dependencies: existing.dependencies }
+                : {}),
+            ...(req.publicMilestones !== undefined
+              ? { publicMilestones: req.publicMilestones }
+              : existing.publicMilestones !== undefined
+                ? { publicMilestones: existing.publicMilestones }
+                : {}),
             pinned: req.pinned ?? existing.pinned,
             archived: req.archived ?? existing.archived
           })
@@ -1535,7 +1927,79 @@ export class TeamProjectStore extends Context.Service<
             accountId,
             projectId
           })
-          .pipe(Effect.as(true), Effect.mapError(mapConvexError))
+          .pipe(Effect.as(true), Effect.mapError(mapConvexError)),
+
+      listPublicTeams: () =>
+        client
+          .query<ReadonlyArray<PublicTeamProjection>>("teams:listPublicInternal", {})
+          .pipe(
+            Effect.catch((err) => {
+              if (err.message.includes("Could not find public function") || err.message.includes("Could not find function")) {
+                return Effect.succeed<ReadonlyArray<PublicTeamProjection>>([])
+              }
+              return Effect.fail(mapConvexError(err))
+            })
+          ),
+
+      getPublicTeamBySlug: (slug) =>
+        client
+          .query<PublicTeamProjection | null>("teams:getPublicBySlugInternal", { slug })
+          .pipe(
+            Effect.catch((err) => {
+              if (err.message.includes("Could not find public function") || err.message.includes("Could not find function")) {
+                return Effect.succeed<PublicTeamProjection | null>(null)
+              }
+              return Effect.fail(mapConvexError(err))
+            })
+          ),
+
+      listPublicProjects: (teamSlug) =>
+        client
+          .query<ReadonlyArray<Omit<PublicProjectProjection, "repos" | "memoryDoc"> & { readonly memoryDoc?: string | undefined }>>(
+            "projects:listPublicInternal",
+            teamSlug !== undefined && teamSlug.trim().length > 0 ? { teamSlug: teamSlug.trim() } : {}
+          )
+          .pipe(
+            Effect.map((docs): ReadonlyArray<PublicProjectProjection> =>
+              docs.map((doc) => ({
+                ...doc,
+                repos: doc.githubRepo.length > 0 ? [{ slug: doc.githubRepo }] : [],
+                memoryDoc: doc.memoryDoc ?? ""
+              }))
+            ),
+            Effect.catch((err) => {
+              if (err.message.includes("Could not find public function") || err.message.includes("Could not find function")) {
+                return Effect.succeed<ReadonlyArray<PublicProjectProjection>>([])
+              }
+              return Effect.fail(mapConvexError(err))
+            })
+          ),
+
+      getPublicProjectBySlug: (teamSlug, projectSlug) =>
+        client
+          .query<
+            (Omit<PublicProjectProjection, "repos" | "memoryDoc"> & { readonly memoryDoc?: string | undefined }) | null
+          >("projects:getPublicBySlugInternal", {
+            teamSlug: teamSlug.trim(),
+            projectSlug: projectSlug.trim()
+          })
+          .pipe(
+            Effect.map((doc): PublicProjectProjection | null =>
+              doc === null
+                ? null
+                : {
+                    ...doc,
+                    repos: doc.githubRepo.length > 0 ? [{ slug: doc.githubRepo }] : [],
+                    memoryDoc: doc.memoryDoc ?? ""
+                  }
+            ),
+            Effect.catch((err) => {
+              if (err.message.includes("Could not find public function") || err.message.includes("Could not find function")) {
+                return Effect.succeed<PublicProjectProjection | null>(null)
+              }
+              return Effect.fail(mapConvexError(err))
+            })
+          )
     })
   }
 

@@ -581,6 +581,52 @@ export type TeamPlan = typeof TeamPlanSchema.Type;
 export const TeamStatusSchema = Schema.Literals(["active", "archived"]);
 export type TeamStatus = typeof TeamStatusSchema.Type;
 
+export const TeamVisibilitySchema = Schema.Literals(["private", "public"]);
+export type TeamVisibility = typeof TeamVisibilitySchema.Type;
+
+export const PublicLinkSchema = Schema.Struct({
+  label: Schema.String,
+  url: Schema.String,
+});
+export type PublicLink = typeof PublicLinkSchema.Type;
+
+export const ProjectIssueQuerySchema = Schema.Struct({
+  repo: Schema.String,
+  trackingIssueNumber: Schema.optional(Schema.Number),
+  labels: Schema.optional(Schema.Array(Schema.String)),
+  issueNumbers: Schema.optional(Schema.Array(Schema.Number)),
+});
+export type ProjectIssueQuery = typeof ProjectIssueQuerySchema.Type;
+
+export const ProjectDependencySchema = Schema.Struct({
+  targetProjectSlug: Schema.String,
+  targetLabel: Schema.String,
+  milestoneKey: Schema.optional(Schema.String),
+  reason: Schema.String,
+});
+export type ProjectDependency = typeof ProjectDependencySchema.Type;
+
+export const PublicProjectMilestoneStatusSchema = Schema.Literals([
+  "completed",
+  "active",
+  "planned",
+]);
+export type PublicProjectMilestoneStatus =
+  typeof PublicProjectMilestoneStatusSchema.Type;
+
+export const PublicProjectMilestoneSchema = Schema.Struct({
+  key: Schema.String,
+  title: Schema.String,
+  status: PublicProjectMilestoneStatusSchema,
+  issueNumber: Schema.optional(Schema.Number),
+  summary: Schema.String,
+  commitSha: Schema.optional(Schema.String),
+  deliverables: Schema.optional(Schema.Array(Schema.String)),
+  blockedBy: Schema.optional(Schema.Array(Schema.String)),
+  needsProject: Schema.optional(Schema.String),
+});
+export type PublicProjectMilestone = typeof PublicProjectMilestoneSchema.Type;
+
 export const TeamInvitationStatusSchema = Schema.Literals([
   "pending",
   "accepted",

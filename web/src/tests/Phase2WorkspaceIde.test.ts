@@ -25,6 +25,7 @@ import { ConsumerAppsQueriesSsr } from "../client/queries/ConsumerAppQueries.ts"
 import { SovereignIdentityQueriesSsr } from "../client/queries/SovereignIdentityQueries.ts"
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { SourceControlQueriesSsr } from "../client/queries/SourceControlQueries.ts"
+import { PublicProjectQueriesSsr } from "../client/queries/PublicProjectQueries.ts"
 import { DiagnosticsQueriesSsr } from "../client/queries/DiagnosticsQueries.ts"
 import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabilities.ts"
 import {
@@ -230,6 +231,7 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
         BriefingsQueriesSsr,
         SovereignIdentityQueriesSsr,
         SourceControlQueriesSsr,
+        PublicProjectQueriesSsr,
         HealthQuery.toLayer(() =>
           Effect.succeed({
             ok: true,

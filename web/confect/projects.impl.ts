@@ -10,6 +10,7 @@ import projectsSpec, {
   InvalidProjectError,
   ProjectAccessDeniedError,
   ProjectNotFoundError,
+  type PublicProjectProjectionResult,
 } from "./projects.spec";
 import {
   canWriteTeamRole,
@@ -19,8 +20,11 @@ import {
   type EnvironmentRepo,
   type ProjectActivityAction,
   type ProjectDefaultExecutionTarget,
+  type ProjectDependency,
   type ProjectHarnessSetting,
+  type ProjectIssueQuery,
   type ProjectVisibility,
+  type PublicProjectMilestone,
 } from "./shared/schemas";
 
 const normalizeGlobList = (globs: ReadonlyArray<string>): Array<string> =>
@@ -142,9 +146,17 @@ const upsertProjectForAccount = (params: {
   readonly accountId: string;
   readonly projectId?: string | undefined;
   readonly teamId?: string | undefined;
+  readonly parentProjectId?: string | undefined;
   readonly name: string;
+  readonly slug?: string | undefined;
   readonly icon?: string | undefined;
   readonly description?: string | undefined;
+  readonly publicSummary?: string | undefined;
+  readonly license?: string | undefined;
+  readonly trackedPaths?: ReadonlyArray<string> | undefined;
+  readonly issueQuery?: ProjectIssueQuery | undefined;
+  readonly dependencies?: ReadonlyArray<ProjectDependency> | undefined;
+  readonly publicMilestones?: ReadonlyArray<PublicProjectMilestone> | undefined;
   readonly goal?: string | undefined;
   readonly githubRepo?: string | undefined;
   readonly repos?: ReadonlyArray<EnvironmentRepo> | undefined;
@@ -266,11 +278,26 @@ const upsertProjectForAccount = (params: {
         });
       }
 
+      const nextSlug =
+        params.slug !== undefined && params.slug.trim().length > 0
+          ? slugifyName(params.slug, "project")
+          : existing.slug && existing.slug.trim().length > 0
+            ? existing.slug
+            : slugifyName(trimmedName, "project");
+
       yield* writer
         .table("projects")
         .patch(existing._id, {
           name: trimmedName,
-          slug: slugifyName(trimmedName, "project"),
+          slug: nextSlug,
+          ...(params.parentProjectId !== undefined
+            ? {
+                parentProjectId:
+                  params.parentProjectId.trim().length > 0
+                    ? params.parentProjectId.trim()
+                    : undefined,
+              }
+            : {}),
           ...(params.icon !== undefined ? { icon: params.icon.trim() } : {}),
           githubRepo: primaryRepo,
           ...(params.repos !== undefined || primaryRepo.length > 0
@@ -278,6 +305,24 @@ const upsertProjectForAccount = (params: {
             : {}),
           ...(params.description !== undefined
             ? { description: params.description.trim() }
+            : {}),
+          ...(params.publicSummary !== undefined
+            ? { publicSummary: params.publicSummary.trim().slice(0, 2000) }
+            : {}),
+          ...(params.license !== undefined
+            ? { license: params.license.trim().slice(0, 64) }
+            : {}),
+          ...(params.trackedPaths !== undefined
+            ? { trackedPaths: normalizeGlobList(params.trackedPaths).slice(0, 32) }
+            : {}),
+          ...(params.issueQuery !== undefined
+            ? { issueQuery: params.issueQuery }
+            : {}),
+          ...(params.dependencies !== undefined
+            ? { dependencies: [...params.dependencies].slice(0, 24) }
+            : {}),
+          ...(params.publicMilestones !== undefined
+            ? { publicMilestones: [...params.publicMilestones].slice(0, 24) }
             : {}),
           ...(params.goal !== undefined
             ? { goal: params.goal.slice(0, 8000) }
@@ -412,6 +457,10 @@ const upsertProjectForAccount = (params: {
     const effectiveTeamId = requestedTeamId.length > 0 ? requestedTeamId : undefined;
     const defaultVisibility: ProjectVisibility =
       params.visibility ?? (effectiveTeamId ? "team" : "private");
+    const effectiveSlug =
+      params.slug !== undefined && params.slug.trim().length > 0
+        ? slugifyName(params.slug, "project")
+        : slugifyName(trimmedName, "project");
 
     const id = yield* writer
       .table("projects")
@@ -419,13 +468,32 @@ const upsertProjectForAccount = (params: {
         accountId: params.accountId,
         projectId: targetId,
         ...(effectiveTeamId !== undefined ? { teamId: effectiveTeamId } : {}),
+        ...(params.parentProjectId !== undefined && params.parentProjectId.trim().length > 0
+          ? { parentProjectId: params.parentProjectId.trim() }
+          : {}),
         name: trimmedName,
-        slug: slugifyName(trimmedName, "project"),
+        slug: effectiveSlug,
         ...(params.icon !== undefined && params.icon.trim().length > 0
           ? { icon: params.icon.trim() }
           : {}),
         ...(params.description !== undefined && params.description.trim().length > 0
           ? { description: params.description.trim() }
+          : {}),
+        ...(params.publicSummary !== undefined && params.publicSummary.trim().length > 0
+          ? { publicSummary: params.publicSummary.trim().slice(0, 2000) }
+          : {}),
+        ...(params.license !== undefined && params.license.trim().length > 0
+          ? { license: params.license.trim().slice(0, 64) }
+          : {}),
+        ...(params.trackedPaths !== undefined && params.trackedPaths.length > 0
+          ? { trackedPaths: normalizeGlobList(params.trackedPaths).slice(0, 32) }
+          : {}),
+        ...(params.issueQuery !== undefined ? { issueQuery: params.issueQuery } : {}),
+        ...(params.dependencies !== undefined && params.dependencies.length > 0
+          ? { dependencies: [...params.dependencies].slice(0, 24) }
+          : {}),
+        ...(params.publicMilestones !== undefined && params.publicMilestones.length > 0
+          ? { publicMilestones: [...params.publicMilestones].slice(0, 24) }
           : {}),
         ...(params.goal !== undefined && params.goal.trim().length > 0
           ? { goal: params.goal.slice(0, 8000) }
@@ -739,6 +807,142 @@ const removeInternal = FunctionImpl.make(
   ({ accountId, projectId }) => removeProjectForAccount(accountId, projectId),
 );
 
+const projectPublicDoc = (
+  doc: {
+    readonly projectId: string;
+    readonly teamId?: string | undefined;
+    readonly parentProjectId?: string | undefined;
+    readonly slug?: string | undefined;
+    readonly name: string;
+    readonly icon?: string | undefined;
+    readonly description?: string | undefined;
+    readonly publicSummary?: string | undefined;
+    readonly goal?: string | undefined;
+    readonly license?: string | undefined;
+    readonly githubRepo: string;
+    readonly trackedPaths?: ReadonlyArray<string> | undefined;
+    readonly issueQuery?: ProjectIssueQuery | undefined;
+    readonly dependencies?: ReadonlyArray<ProjectDependency> | undefined;
+    readonly publicMilestones?: ReadonlyArray<PublicProjectMilestone> | undefined;
+    readonly memoryDoc?: string | undefined;
+    readonly pinned?: boolean | undefined;
+    readonly createdMs: number;
+    readonly updatedMs: number;
+  },
+  team: {
+    readonly teamId: string;
+    readonly slug: string;
+    readonly name: string;
+  },
+): PublicProjectProjectionResult => ({
+  id: doc.projectId,
+  teamId: team.teamId,
+  teamSlug: team.slug,
+  teamName: team.name,
+  parentProjectId: doc.parentProjectId ?? null,
+  slug: doc.slug && doc.slug.trim().length > 0 ? doc.slug : slugifyName(doc.name, "project"),
+  name: doc.name,
+  ...(doc.icon ? { icon: doc.icon } : {}),
+  description: doc.description ?? "",
+  publicSummary: doc.publicSummary ?? doc.description ?? "",
+  goal: doc.goal ?? "",
+  license: doc.license ?? "Apache-2.0",
+  githubRepo: doc.githubRepo,
+  trackedPaths: doc.trackedPaths ? [...doc.trackedPaths] : [],
+  ...(doc.issueQuery !== undefined ? { issueQuery: doc.issueQuery } : {}),
+  dependencies: doc.dependencies ? [...doc.dependencies] : [],
+  publicMilestones: doc.publicMilestones ? [...doc.publicMilestones] : [],
+  ...(doc.memoryDoc !== undefined ? { memoryDoc: doc.memoryDoc } : {}),
+  pinned: doc.pinned === true,
+  createdAtMs: doc.createdMs,
+  updatedAtMs: doc.updatedMs,
+});
+
+const listPublicInternal = FunctionImpl.make(
+  schema,
+  projectsSpec,
+  "listPublicInternal",
+  ({ teamSlug }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const cleanTeamSlug = teamSlug?.trim().toLowerCase() ?? "";
+      const publicTeams = yield* reader
+        .table("teams")
+        .index("by_visibility_slug", (q) =>
+          cleanTeamSlug.length > 0
+            ? q.eq("visibility", "public").eq("slug", cleanTeamSlug)
+            : q.eq("visibility", "public"),
+        )
+        .collect()
+        .pipe(Effect.orDie);
+
+      const teamById = new Map(
+        publicTeams
+          .filter((t) => t.status === "active")
+          .map((t) => [t.teamId, t] as const),
+      );
+      if (teamById.size === 0) return [];
+
+      const out: Array<PublicProjectProjectionResult> = [];
+      for (const team of teamById.values()) {
+        const docs = yield* reader
+          .table("projects")
+          .index("by_team", (q) => q.eq("teamId", team.teamId), "desc")
+          .collect()
+          .pipe(Effect.orDie);
+        for (const doc of docs) {
+          if (doc.visibility !== "public" || doc.archived === true) continue;
+          out.push(projectPublicDoc(doc, team));
+        }
+      }
+      out.sort((a, b) => {
+        const ap = a.pinned ? 1 : 0;
+        const bp = b.pinned ? 1 : 0;
+        if (ap !== bp) return bp - ap;
+        return b.updatedAtMs - a.updatedAtMs;
+      });
+      return out;
+    }),
+);
+
+const getPublicBySlugInternal = FunctionImpl.make(
+  schema,
+  projectsSpec,
+  "getPublicBySlugInternal",
+  ({ projectSlug, teamSlug }) =>
+    Effect.gen(function* () {
+      const cleanTeamSlug = teamSlug.trim().toLowerCase();
+      const cleanProjectSlug = projectSlug.trim().toLowerCase();
+      if (cleanTeamSlug.length === 0 || cleanProjectSlug.length === 0) {
+        return null;
+      }
+      const reader = yield* DatabaseReader;
+      const teamOpt = yield* reader
+        .table("teams")
+        .index("by_visibility_slug", (q) =>
+          q.eq("visibility", "public").eq("slug", cleanTeamSlug),
+        )
+        .first()
+        .pipe(Effect.orDie);
+      if (Option.isNone(teamOpt) || teamOpt.value.status !== "active") {
+        return null;
+      }
+      const team = teamOpt.value;
+      const docs = yield* reader
+        .table("projects")
+        .index("by_team_slug", (q) =>
+          q.eq("teamId", team.teamId).eq("slug", cleanProjectSlug),
+        )
+        .collect()
+        .pipe(Effect.orDie);
+      const match = docs.find(
+        (d) => d.visibility === "public" && d.archived !== true,
+      );
+      if (!match) return null;
+      return projectPublicDoc(match, team);
+    }),
+);
+
 export default GroupImpl.make(schema, projectsSpec).pipe(
   Layer.provide(list),
   Layer.provide(get),
@@ -752,6 +956,8 @@ export default GroupImpl.make(schema, projectsSpec).pipe(
   Layer.provide(upsertInternal),
   Layer.provide(setArchivedInternal),
   Layer.provide(removeInternal),
+  Layer.provide(listPublicInternal),
+  Layer.provide(getPublicBySlugInternal),
   Layer.provide(RequireAccount),
   GroupImpl.finalize,
 );

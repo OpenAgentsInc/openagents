@@ -486,6 +486,10 @@ export const HomePage = Html.component({
               h.span("OpenAgents")
             ),
           h.nav.attrs({ "aria-label": "Primary navigation" }).class("oa-lp-nav-links").children(
+            h.a
+              .attrs({ href: "/p", "data-testid": "home-public-projects-link" })
+              .class("oa-lp-nav-link")
+              .children("Public Projects"),
             h.a.attrs({ href: "/docs", "data-native-nav": "true" }).class("oa-lp-nav-link").children("Docs"),
             h.a.attrs({ href: "/download", "data-native-nav": "true" }).class("oa-lp-nav-link").children("Download"),
             h.a.attrs({ href: "/changelog", "data-native-nav": "true" }).class("oa-lp-nav-link").children("Changelog"),

@@ -17,6 +17,7 @@ import {
   Alert,
   Badge,
   Button,
+  ButtonLink,
   EmptyMessage,
   Icon,
   type IconName,
@@ -1044,6 +1045,19 @@ export const ProjectsPage = Html.component({
                             children: [h.span("Open Workspace"), Icon(h, { name: "chevron-right", size: 12 })]
                           }),
                           h.div.class("flex items-center gap-1").children(
+                            project.visibility === "public"
+                              ? ButtonLink(h, {
+                                href:
+                                  props.activeTeamName?.trim().toLowerCase() === "openagents"
+                                    ? `/openagents/${encodeURIComponent(project.slug)}`
+                                    : "/p",
+                                color: "secondary",
+                                variant: "ghost",
+                                size: "xs",
+                                attrs: { "data-testid": `project-public-link-${project.id}` },
+                                children: [Icon(h, { name: "globe", size: 12 }), "Public"]
+                              })
+                              : null,
                             Button(h, {
                               color: "secondary",
                               variant: "ghost",

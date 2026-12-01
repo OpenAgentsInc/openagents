@@ -83,6 +83,7 @@ import {
   DiagnosticsQueriesBrowser
 } from "../queries/DiagnosticsQueries.ts"
 import { MobilePushQueriesConvexBrowser } from "../queries/MobilePushQueries.ts"
+import { PublicProjectQueriesBrowser } from "../queries/PublicProjectQueries.ts"
 import { ProviderAccountQueriesConvexBrowser } from "../queries/ProviderAccountQueries.ts"
 import { RuntimeQueriesBrowser } from "../queries/RuntimeQueries.ts"
 import {
@@ -169,6 +170,7 @@ export const makeSharedCloudQueriesLayer = (hooks?: SharedCloudQueryHooks) => {
     BriefingsQueriesBrowser,
     SovereignIdentityQueriesBrowser,
     SourceControlQueriesBrowser,
+    PublicProjectQueriesBrowser,
     PlatformCapabilitiesQuery.layerFromService
   )
 }

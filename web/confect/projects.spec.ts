@@ -7,8 +7,11 @@ import {
   EffortLevelSchema,
   EnvironmentRepoSchema,
   ProjectDefaultExecutionTargetSchema,
+  ProjectDependencySchema,
   ProjectHarnessSettingSchema,
+  ProjectIssueQuerySchema,
   ProjectVisibilitySchema,
+  PublicProjectMilestoneSchema,
 } from "./shared/schemas";
 
 export class InvalidProjectError extends Schema.TaggedError<
@@ -38,6 +41,32 @@ export const ProjectDetailsResult = Schema.Struct({
   threadCount: Schema.Number,
 });
 export type ProjectDetailsResult = typeof ProjectDetailsResult.Type;
+
+export const PublicProjectProjectionResult = Schema.Struct({
+  id: Schema.String,
+  teamId: Schema.String,
+  teamSlug: Schema.String,
+  teamName: Schema.String,
+  parentProjectId: Schema.NullOr(Schema.String),
+  slug: Schema.String,
+  name: Schema.String,
+  icon: Schema.optional(Schema.String),
+  description: Schema.String,
+  publicSummary: Schema.String,
+  goal: Schema.String,
+  license: Schema.String,
+  githubRepo: Schema.String,
+  trackedPaths: Schema.Array(Schema.String),
+  issueQuery: Schema.optional(ProjectIssueQuerySchema),
+  dependencies: Schema.Array(ProjectDependencySchema),
+  publicMilestones: Schema.Array(PublicProjectMilestoneSchema),
+  memoryDoc: Schema.optional(Schema.String),
+  pinned: Schema.Boolean,
+  createdAtMs: Schema.Number,
+  updatedAtMs: Schema.Number,
+});
+export type PublicProjectProjectionResult =
+  typeof PublicProjectProjectionResult.Type;
 
 export const ProjectErrorUnion = Schema.Union([
   InvalidProjectError,
@@ -87,9 +116,17 @@ export default GroupSpec.make()
       args: () => ({
         projectId: Schema.optional(Schema.String),
         teamId: Schema.optional(Schema.String),
+        parentProjectId: Schema.optional(Schema.String),
         name: Schema.String,
+        slug: Schema.optional(Schema.String),
         icon: Schema.optional(Schema.String),
         description: Schema.optional(Schema.String),
+        publicSummary: Schema.optional(Schema.String),
+        license: Schema.optional(Schema.String),
+        trackedPaths: Schema.optional(Schema.Array(Schema.String)),
+        issueQuery: Schema.optional(ProjectIssueQuerySchema),
+        dependencies: Schema.optional(Schema.Array(ProjectDependencySchema)),
+        publicMilestones: Schema.optional(Schema.Array(PublicProjectMilestoneSchema)),
         goal: Schema.optional(Schema.String),
         githubRepo: Schema.optional(Schema.String),
         repos: Schema.optional(Schema.Array(EnvironmentRepoSchema)),
@@ -174,9 +211,17 @@ export default GroupSpec.make()
         accountId: Schema.String,
         projectId: Schema.optional(Schema.String),
         teamId: Schema.optional(Schema.String),
+        parentProjectId: Schema.optional(Schema.String),
         name: Schema.String,
+        slug: Schema.optional(Schema.String),
         icon: Schema.optional(Schema.String),
         description: Schema.optional(Schema.String),
+        publicSummary: Schema.optional(Schema.String),
+        license: Schema.optional(Schema.String),
+        trackedPaths: Schema.optional(Schema.Array(Schema.String)),
+        issueQuery: Schema.optional(ProjectIssueQuerySchema),
+        dependencies: Schema.optional(Schema.Array(ProjectDependencySchema)),
+        publicMilestones: Schema.optional(Schema.Array(PublicProjectMilestoneSchema)),
         goal: Schema.optional(Schema.String),
         githubRepo: Schema.optional(Schema.String),
         repos: Schema.optional(Schema.Array(EnvironmentRepoSchema)),
@@ -234,5 +279,24 @@ export default GroupSpec.make()
       }),
       returns: () => Schema.Null,
       error: () => ProjectErrorUnion,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "listPublicInternal",
+      args: () => ({
+        teamSlug: Schema.optional(Schema.String),
+      }),
+      returns: () => Schema.Array(PublicProjectProjectionResult),
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "getPublicBySlugInternal",
+      args: () => ({
+        teamSlug: Schema.String,
+        projectSlug: Schema.String,
+      }),
+      returns: () => Schema.NullOr(PublicProjectProjectionResult),
     }),
   );

@@ -3,6 +3,15 @@ import { Schema } from "effect"
 
 export const AppRoute = Route.union({
   Home: Route.make("/"),
+  PublicProjectsIndex: Route.make("/p"),
+  PublicTeam: Route.make("/p/:teamSlug", { params: { teamSlug: Schema.String } }),
+  PublicProject: Route.make("/p/:teamSlug/:projectSlug", {
+    params: { teamSlug: Schema.String, projectSlug: Schema.String }
+  }),
+  OpenAgentsPublicTeam: Route.make("/openagents"),
+  OpenAgentsPublicProject: Route.make("/openagents/:projectSlug", {
+    params: { projectSlug: Schema.String }
+  }),
   Login: Route.make("/login"),
   Claim: Route.make("/claim"),
   ChatIndex: Route.make("/chat"),

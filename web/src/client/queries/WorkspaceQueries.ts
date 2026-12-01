@@ -78,6 +78,7 @@ import {
   MobilePushQueriesConvexBrowser,
   MobilePushQueriesSsr
 } from "./MobilePushQueries.ts"
+import { PublicProjectQueriesSsr } from "./PublicProjectQueries.ts"
 import {
   ProviderAccountQueriesBrowser,
   ProviderAccountQueriesConvexBrowser,
@@ -2281,5 +2282,6 @@ export const WorkspaceQueriesSsr = Layer.mergeAll(
   BriefingsQueriesSsr,
   SovereignIdentityQueriesSsr,
   SourceControlQueriesSsr,
+  PublicProjectQueriesSsr,
   PlatformCapabilitiesQuery.layerAuto
 )
