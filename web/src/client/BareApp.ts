@@ -654,6 +654,134 @@ const parseBareSubagentDetail = (raw: unknown): BareSubagentState | null => {
   return { ...snap, activity }
 }
 
+export const BareBackgroundJobKind = Schema.Literals(["shell", "image", "video", "codemode"])
+export type BareBackgroundJobKind = typeof BareBackgroundJobKind.Type
+
+export const BareBackgroundJobStatus = Schema.Literals(["running", "completed", "failed", "stopped"])
+export type BareBackgroundJobStatus = typeof BareBackgroundJobStatus.Type
+
+export const BareBackgroundJobSnapshot = Schema.Struct({
+  id: Schema.String,
+  sessionId: Schema.String,
+  conversationId: Schema.String,
+  kind: BareBackgroundJobKind,
+  status: BareBackgroundJobStatus,
+  title: Schema.String,
+  command: Schema.String,
+  shellId: Schema.String,
+  cwd: Schema.String,
+  outputPath: Schema.String,
+  pid: Schema.NullOr(Schema.Number),
+  exitCode: Schema.NullOr(Schema.Number),
+  signal: Schema.String,
+  path: Schema.String,
+  model: Schema.String,
+  startedAtMs: Schema.Number,
+  endedAtMs: Schema.NullOr(Schema.Number),
+  outputPreview: Schema.String
+})
+export type BareBackgroundJobSnapshot = typeof BareBackgroundJobSnapshot.Type
+
+export const BareBackgroundJobState = Schema.Struct({
+  id: Schema.String,
+  sessionId: Schema.String,
+  conversationId: Schema.String,
+  kind: BareBackgroundJobKind,
+  status: BareBackgroundJobStatus,
+  title: Schema.String,
+  command: Schema.String,
+  shellId: Schema.String,
+  cwd: Schema.String,
+  outputPath: Schema.String,
+  pid: Schema.NullOr(Schema.Number),
+  exitCode: Schema.NullOr(Schema.Number),
+  signal: Schema.String,
+  path: Schema.String,
+  model: Schema.String,
+  startedAtMs: Schema.Number,
+  endedAtMs: Schema.NullOr(Schema.Number),
+  outputPreview: Schema.String,
+  output: Schema.String,
+  outputBytes: Schema.Number,
+  outputTruncated: Schema.Boolean,
+  detailLoaded: Schema.Boolean
+})
+export type BareBackgroundJobState = typeof BareBackgroundJobState.Type
+
+const parseBareBackgroundJobKind = (raw: unknown): BareBackgroundJobKind => {
+  if (raw === "image" || raw === "video" || raw === "codemode") return raw
+  return "shell"
+}
+
+const parseBareBackgroundJobStatus = (raw: unknown): BareBackgroundJobStatus => {
+  if (raw === "completed" || raw === "failed" || raw === "stopped") return raw
+  if (raw === "error") return "failed"
+  if (raw === "cancelled" || raw === "interrupted" || raw === "killed") return "stopped"
+  return "running"
+}
+
+const parseBareBackgroundJobSnapshot = (raw: unknown): BareBackgroundJobSnapshot | null => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  const id = asString(r["id"]).trim()
+  if (id.length === 0) return null
+  const kind = parseBareBackgroundJobKind(r["kind"])
+  const pidRaw = r["pid"]
+  const pid = typeof pidRaw === "number" && Number.isFinite(pidRaw) ? Math.trunc(pidRaw) : null
+  const exitRaw = r["exitCode"]
+  const exitCode =
+    typeof exitRaw === "number" && Number.isFinite(exitRaw) ? Math.trunc(exitRaw) : null
+  const endedRaw = r["endedAtMs"]
+  const endedAtMs =
+    typeof endedRaw === "number" && Number.isFinite(endedRaw) && endedRaw > 0 ? endedRaw : null
+  const command = asString(r["command"])
+  const path = asString(r["path"])
+  const title =
+    asString(r["title"]).trim() ||
+    command.trim() ||
+    path.trim() ||
+    (kind === "shell"
+      ? "Background shell"
+      : kind === "image"
+        ? "Image generation"
+        : kind === "video"
+          ? "Video generation"
+          : "Code task")
+  return {
+    id,
+    sessionId: asString(r["sessionId"]).trim(),
+    conversationId: asString(r["conversationId"]).trim(),
+    kind,
+    status: parseBareBackgroundJobStatus(r["status"]),
+    title,
+    command,
+    shellId: asString(r["shellId"]).trim(),
+    cwd: asString(r["cwd"]),
+    outputPath: asString(r["outputPath"]),
+    pid,
+    exitCode,
+    signal: asString(r["signal"]),
+    path,
+    model: asString(r["model"]),
+    startedAtMs: asNumber(r["startedAtMs"], 0),
+    endedAtMs,
+    outputPreview: asString(r["outputPreview"])
+  }
+}
+
+const parseBareBackgroundJobDetail = (raw: unknown): BareBackgroundJobState | null => {
+  const snap = parseBareBackgroundJobSnapshot(raw)
+  if (!snap) return null
+  const r = raw as Record<string, unknown>
+  return {
+    ...snap,
+    output: asString(r["output"]),
+    outputBytes: Math.max(0, Math.trunc(asNumber(r["outputBytes"], 0))),
+    outputTruncated: asBool(r["outputTruncated"]),
+    detailLoaded: true
+  }
+}
+
 const BareAutonomousWakeup = Schema.Struct({
   id: Schema.String,
   text: Schema.String,
@@ -822,6 +950,15 @@ export const BareWorkerEvent = Schema.Union([
     subagents: Schema.Array(BareSubagentState)
   }),
   Schema.Struct({
+    kind: Schema.Literal("job_update"),
+    job: BareBackgroundJobSnapshot
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("jobs_sync"),
+    parentSessionId: Schema.String,
+    jobs: Schema.Array(BareBackgroundJobSnapshot)
+  }),
+  Schema.Struct({
     kind: Schema.Literal("session_wakeups_sync"),
     conversationId: Schema.String,
     sessionId: Schema.String,
@@ -949,6 +1086,24 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
         kind: "subagents_sync",
         parentSessionId: asString(obj["parentSessionId"]),
         subagents
+      }
+    }
+    case "job_update": {
+      const job = parseBareBackgroundJobSnapshot(obj["job"])
+      if (!job) return null
+      return { kind: "job_update", job }
+    }
+    case "jobs_sync": {
+      const rawList = Array.isArray(obj["jobs"]) ? obj["jobs"] : []
+      const jobs: Array<BareBackgroundJobSnapshot> = []
+      for (const item of rawList) {
+        const parsed = parseBareBackgroundJobSnapshot(item)
+        if (parsed) jobs.push(parsed)
+      }
+      return {
+        kind: "jobs_sync",
+        parentSessionId: asString(obj["parentSessionId"]),
+        jobs
       }
     }
     case "session_wakeups_sync": {
@@ -2218,6 +2373,20 @@ export const BareMsg = UiSchema.TaggedEnum({
   SubagentMessageSettled: { id: Schema.String, ok: Schema.Boolean },
   SubagentClockTick: { now: Schema.Number },
 
+  // Background jobs (shell, image, video, codemode)
+  OpenedJob: { id: Schema.String },
+  ClosedJobPane: {},
+  ToggledJobPane: {},
+  ToggledJobsStrip: {},
+  RefreshedJobDetail: { id: Schema.String },
+  JobDetailLoaded: {
+    job: Schema.NullOr(BareBackgroundJobState),
+    requestedId: Schema.String
+  },
+  RequestedStopJob: { id: Schema.String },
+  StopJobSettled: { id: Schema.String, ok: Schema.Boolean },
+  JobPollTick: { jobId: Schema.String },
+
   // Electron-only Psionic Local Models management
   LocalModelSnapshotReceived: { snapshot: BareLocalModelSnapshot },
   LocalModelActionSettled: {
@@ -2254,7 +2423,7 @@ export const BareMsg = UiSchema.TaggedEnum({
   // Unified right split pane & Electron-only 3D Inference HUD
   ToggledInferenceHud: {},
   ClosedInferenceHud: {},
-  SwitchedRightPaneMode: { mode: Schema.Literals(["inference", "subagent"]) },
+  SwitchedRightPaneMode: { mode: Schema.Literals(["inference", "subagent", "jobs"]) },
   ToggledRightPaneExpanded: {},
   RightPaneResized: { widthPx: Schema.Number, commit: Schema.Boolean },
   InferenceViewerPrefsReceived: { prefs: InferenceViewerPrefs },
@@ -2349,6 +2518,35 @@ const sendBareSubagentMessageCmd = Command.make(
         15_000
       )
       return BareMsg.SubagentMessageSettled({ id: subagentId, ok: res?.["ok"] === true })
+    })
+)
+
+const fetchBareJobDetailCmd = Command.make(
+  "openagents/FetchBareJobDetail",
+  { args: { jobId: Schema.String } },
+  ({ jobId }) =>
+    Effect.promise<BareMsg>(async () => {
+      const res = await invokeNativeRpc<Record<string, unknown>>(
+        "getJobDetail",
+        { jobId },
+        15_000
+      )
+      const parsed = res?.["ok"] === true ? parseBareBackgroundJobDetail(res["job"]) : null
+      return BareMsg.JobDetailLoaded({ job: parsed, requestedId: jobId })
+    })
+)
+
+const stopBareJobCmd = Command.make(
+  "openagents/StopBareJob",
+  { args: { jobId: Schema.String } },
+  ({ jobId }) =>
+    Effect.promise<BareMsg>(async () => {
+      const res = await invokeNativeRpc<Record<string, unknown>>(
+        "stopJob",
+        { jobId },
+        15_000
+      )
+      return BareMsg.StopJobSettled({ id: jobId, ok: res?.["ok"] === true })
     })
 )
 
@@ -3576,6 +3774,23 @@ const bareSubagentClockSubscription = Subscription.make(
   )
 )
 
+const makeBareJobPollSubscription = (jobId: string) =>
+  Subscription.make(
+    `openagents/BareJobPoll:${jobId}`,
+    Stream.callback<BareMsg>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          if (typeof setInterval !== "function") return () => {}
+          const timer = setInterval(() => {
+            Queue.offerUnsafe(queue, BareMsg.JobPollTick({ jobId }))
+          }, 2000)
+          return () => clearInterval(timer)
+        }),
+        (cleanup) => Effect.sync(cleanup)
+      )
+    )
+  )
+
 const bareLocalModelSubscription = Subscription.make(
   "openagents/BareLocalModelEvents",
   Stream.callback<BareMsg>((queue) =>
@@ -4055,7 +4270,12 @@ export const BareModel = Schema.Struct({
   backgroundThreads: Schema.Record(Schema.String, BareThreadSnapshot),
   subagents: Schema.Array(BareSubagentState),
   activeSubagentId: Schema.NullOr(Schema.String),
-  rightPaneMode: Schema.Literals(["closed", "inference", "subagent"]),
+  jobs: Schema.Array(BareBackgroundJobState),
+  activeJobId: Schema.NullOr(Schema.String),
+  jobsStripExpanded: Schema.NullOr(Schema.Boolean),
+  jobStoppingId: Schema.NullOr(Schema.String),
+  jobLoadingId: Schema.NullOr(Schema.String),
+  rightPaneMode: Schema.Literals(["closed", "inference", "subagent", "jobs"]),
   rightPaneExpanded: Schema.Boolean,
   inferenceViewerPrefs: InferenceViewerPrefs,
   inferenceHudPoppedOut: Schema.Boolean,
@@ -4293,6 +4513,137 @@ const scrollSubagentPaneToBottom = (): void => {
   } else {
     run()
   }
+}
+
+const scrollJobPaneToBottom = (): void => {
+  if (typeof document === "undefined") return
+  const run = () => {
+    const el = document.querySelector<HTMLElement>('[data-testid="bare-job-scroll"]')
+    if (!el) return
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight
+    if (dist < 160) {
+      el.scrollTop = el.scrollHeight
+    }
+  }
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(run)
+  } else {
+    run()
+  }
+}
+
+const sortBareBackgroundJobs = (
+  list: ReadonlyArray<BareBackgroundJobState>
+): ReadonlyArray<BareBackgroundJobState> =>
+  [...list].sort((a, b) => {
+    if (a.status === "running" && b.status !== "running") return -1
+    if (a.status !== "running" && b.status === "running") return 1
+    return b.startedAtMs - a.startedAtMs
+  })
+
+const upsertBareBackgroundJobSnapshot = (
+  list: ReadonlyArray<BareBackgroundJobState>,
+  snap: BareBackgroundJobSnapshot
+): ReadonlyArray<BareBackgroundJobState> => {
+  const idx = list.findIndex((j) => j.id === snap.id)
+  if (idx === -1) {
+    return sortBareBackgroundJobs([
+      ...list,
+      {
+        ...snap,
+        output: "",
+        outputBytes: 0,
+        outputTruncated: false,
+        detailLoaded: false
+      }
+    ])
+  }
+  const prev = list[idx]!
+  const next = [...list]
+  next[idx] = {
+    ...prev,
+    ...snap,
+    title: snap.title || prev.title,
+    command: snap.command || prev.command,
+    shellId: snap.shellId || prev.shellId,
+    cwd: snap.cwd || prev.cwd,
+    outputPath: snap.outputPath || prev.outputPath,
+    pid: snap.pid ?? prev.pid,
+    exitCode: snap.exitCode ?? prev.exitCode,
+    signal: snap.signal || prev.signal,
+    path: snap.path || prev.path,
+    model: snap.model || prev.model,
+    startedAtMs: snap.startedAtMs > 0 ? snap.startedAtMs : prev.startedAtMs,
+    endedAtMs: snap.endedAtMs ?? prev.endedAtMs,
+    outputPreview: snap.outputPreview || prev.outputPreview,
+    output: prev.output,
+    outputBytes: prev.outputBytes,
+    outputTruncated: prev.outputTruncated,
+    detailLoaded: prev.detailLoaded
+  }
+  return sortBareBackgroundJobs(next)
+}
+
+const upsertBareBackgroundJobDetail = (
+  list: ReadonlyArray<BareBackgroundJobState>,
+  detail: BareBackgroundJobState
+): ReadonlyArray<BareBackgroundJobState> => {
+  const idx = list.findIndex((j) => j.id === detail.id)
+  if (idx === -1) {
+    return sortBareBackgroundJobs([...list, detail])
+  }
+  const prev = list[idx]!
+  const next = [...list]
+  next[idx] = {
+    ...prev,
+    ...detail,
+    title: detail.title || prev.title,
+    command: detail.command || prev.command,
+    cwd: detail.cwd || prev.cwd,
+    outputPath: detail.outputPath || prev.outputPath,
+    outputPreview: detail.outputPreview || prev.outputPreview,
+    output: detail.output.length > 0 || detail.outputBytes === 0 ? detail.output : prev.output,
+    detailLoaded: true
+  }
+  return sortBareBackgroundJobs(next)
+}
+
+const mergeBareBackgroundJobsSync = (
+  existing: ReadonlyArray<BareBackgroundJobState>,
+  incoming: ReadonlyArray<BareBackgroundJobSnapshot>
+): ReadonlyArray<BareBackgroundJobState> => {
+  const prevById = new Map<string, BareBackgroundJobState>()
+  for (const item of existing) prevById.set(item.id, item)
+  const merged = incoming.map((snap) => {
+    const prev = prevById.get(snap.id)
+    if (!prev) {
+      return {
+        ...snap,
+        output: "",
+        outputBytes: 0,
+        outputTruncated: false,
+        detailLoaded: false
+      }
+    }
+    return {
+      ...prev,
+      ...snap,
+      title: snap.title || prev.title,
+      command: snap.command || prev.command,
+      shellId: snap.shellId || prev.shellId,
+      cwd: snap.cwd || prev.cwd,
+      outputPath: snap.outputPath || prev.outputPath,
+      pid: snap.pid ?? prev.pid,
+      exitCode: snap.exitCode ?? prev.exitCode,
+      signal: snap.signal || prev.signal,
+      outputPreview: snap.outputPreview || prev.outputPreview,
+      output: prev.output,
+      outputBytes: prev.outputBytes,
+      outputTruncated: prev.outputTruncated,
+      detailLoaded: prev.detailLoaded
+    }
+  })
+  return sortBareBackgroundJobs(merged)
 }
 
 const upsertBareSubagentSnapshot = (
@@ -5271,6 +5622,11 @@ const applyWorkerEvent = (
         backgroundThreads: {},
         subagents: [],
         activeSubagentId: null,
+        jobs: [],
+        activeJobId: null,
+        jobsStripExpanded: null,
+        jobStoppingId: null,
+        jobLoadingId: null,
         rightPaneMode: "closed" as const,
         rightPaneExpanded: false,
         inferenceHudPoppedOut: false,
@@ -5384,6 +5740,49 @@ const applyWorkerEvent = (
             ? ("closed" as const)
             : model.rightPaneMode,
         messages: nextMessages
+      },
+      commands: []
+    }
+  }
+
+  if (event.kind === "job_update") {
+    const prevJob = model.jobs.find((j) => j.id === event.job.id)
+    const nextJobs = upsertBareBackgroundJobSnapshot(model.jobs, event.job)
+    const isViewingThisJob =
+      model.rightPaneMode === "jobs" && model.activeJobId === event.job.id
+    const transitionedToTerminal =
+      prevJob?.status === "running" && event.job.status !== "running"
+    const previewChanged =
+      event.job.outputPreview.length > 0 &&
+      event.job.outputPreview !== (prevJob?.outputPreview ?? "")
+    const shouldRefreshDetail = isViewingThisJob && (transitionedToTerminal || previewChanged)
+    return {
+      model: {
+        ...model,
+        jobs: nextJobs,
+        ...(model.jobStoppingId === event.job.id && event.job.status !== "running"
+          ? { jobStoppingId: null }
+          : {})
+      },
+      commands: shouldRefreshDetail
+        ? [fetchBareJobDetailCmd.make({ jobId: event.job.id })]
+        : []
+    }
+  }
+
+  if (event.kind === "jobs_sync") {
+    const nextJobs = mergeBareBackgroundJobsSync(model.jobs, event.jobs)
+    const activeStillPresent =
+      model.activeJobId !== null && nextJobs.some((j) => j.id === model.activeJobId)
+    return {
+      model: {
+        ...model,
+        jobs: nextJobs,
+        activeJobId: activeStillPresent ? model.activeJobId : null,
+        rightPaneMode:
+          !activeStillPresent && model.rightPaneMode === "jobs"
+            ? ("closed" as const)
+            : model.rightPaneMode
       },
       commands: []
     }
@@ -8546,22 +8945,518 @@ const renderInferenceHudPaneBody = (h: Html.H<BareMsg>) =>
         )
     )
 
+const formatBackgroundJobElapsed = (job: BareBackgroundJobState, nowMs: number): string => {
+  if (job.startedAtMs <= 0) return ""
+  const end =
+    job.status === "running"
+      ? Math.max(nowMs, job.startedAtMs)
+      : (job.endedAtMs ?? job.startedAtMs)
+  const secs = Math.floor(Math.max(0, end - job.startedAtMs) / 1000)
+  if (secs < 1) return job.status === "running" ? "0s" : ""
+  return formatElapsedSeconds(secs)
+}
+
+const formatBackgroundJobKindLabel = (kind: BareBackgroundJobKind): string => {
+  switch (kind) {
+    case "shell":
+      return "Shell"
+    case "image":
+      return "Image"
+    case "video":
+      return "Video"
+    case "codemode":
+      return "Code"
+  }
+}
+
+const formatBackgroundJobStatusLabel = (job: BareBackgroundJobState): string => {
+  switch (job.status) {
+    case "running":
+      return "Running"
+    case "completed":
+      return job.exitCode !== null && job.exitCode !== 0 ? `Exit ${job.exitCode}` : "Done"
+    case "failed":
+      return job.exitCode !== null ? `Failed (exit ${job.exitCode})` : "Failed"
+    case "stopped":
+      return job.signal.length > 0 ? `Stopped (${job.signal})` : "Stopped"
+  }
+}
+
+const renderBackgroundJobKindIcon = <Msg>(
+  h: Html.H<Msg>,
+  kind: BareBackgroundJobKind,
+  size = 11
+) => {
+  switch (kind) {
+    case "shell":
+      return Icon(h, { name: "terminal", size })
+    case "image":
+      return Icon(h, { name: "image", size })
+    case "video":
+      return Icon(h, { name: "camera", size })
+    case "codemode":
+      return Icon(h, { name: "code", size })
+  }
+}
+
+const renderBackgroundJobGlyph = <Msg>(
+  h: Html.H<Msg>,
+  job: BareBackgroundJobState,
+  size = 13
+) => {
+  if (job.status === "running") {
+    return Icon(h, { name: "loader", size, className: "oa-ai-spin" })
+  }
+  if (job.status === "failed") {
+    return Icon(h, { name: "alert-circle", size })
+  }
+  if (job.status === "stopped") {
+    return Icon(h, { name: "square", size: Math.max(10, size - 2) })
+  }
+  return Icon(h, { name: "check-circle", size })
+}
+
+const renderBackgroundJobsLiveStrip = (h: Html.H<BareMsg>, model: BareModel) => {
+  if (model.jobs.length === 0) return null
+  const nowMs = model.subagentClockMs > 0 ? model.subagentClockMs : Date.now()
+  const runningCount = model.jobs.filter((j) => j.status === "running").length
+  const failedCount = model.jobs.filter((j) => j.status === "failed").length
+  const expanded =
+    model.jobsStripExpanded !== null ? model.jobsStripExpanded : runningCount > 0
+
+  const summaryText =
+    runningCount > 0
+      ? runningCount === model.jobs.length
+        ? `${runningCount} background ${runningCount === 1 ? "job" : "jobs"} running`
+        : `${runningCount} of ${model.jobs.length} background jobs running`
+      : failedCount > 0
+        ? `${model.jobs.length} background ${model.jobs.length === 1 ? "job" : "jobs"} · ${failedCount} failed`
+        : `${model.jobs.length} background ${model.jobs.length === 1 ? "job" : "jobs"} completed`
+
+  return h.section
+    .key("bare-jobs-strip")
+    .class("oa-subagents-strip oa-jobs-strip")
+    .attrs({
+      "data-testid": "bare-jobs-strip",
+      "data-running": runningCount > 0 ? "true" : "false",
+      "data-expanded": expanded ? "true" : "false",
+      "aria-label": "Background jobs"
+    })
+    .children(
+      h.div.class("oa-subagents-strip-head").children(
+        Button(h, {
+          color: "secondary",
+          variant: "ghost",
+          size: "sm",
+          className: "oa-subagents-strip-toggle",
+          attrs: {
+            "aria-expanded": String(expanded),
+            "data-testid": "bare-jobs-strip-toggle"
+          },
+          onClick: BareMsg.ToggledJobsStrip(),
+          children: [
+            h.span
+              .class("oa-subagents-strip-icon")
+              .attrs({ "aria-hidden": "true" })
+              .children(
+                runningCount > 0
+                  ? Icon(h, { name: "loader", size: 13, className: "oa-ai-spin" })
+                  : Icon(h, { name: "terminal", size: 13 })
+              ),
+            h.span.class("oa-subagents-strip-title").children(summaryText),
+            h.span
+              .class("oa-subagents-strip-chevron")
+              .attrs({ "data-open": expanded ? "true" : undefined, "aria-hidden": "true" })
+              .children(Icon(h, { name: "chevron-right", size: 12 }))
+          ]
+        }),
+        Button(h, {
+          color: "secondary",
+          variant: "ghost",
+          size: "xs",
+          className: "oa-subagents-strip-inspect",
+          attrs: {
+            "data-testid": "bare-jobs-strip-open-pane"
+          },
+          onClick: BareMsg.ToggledJobPane(),
+          children: h.span(
+            model.rightPaneMode === "jobs" && model.activeJobId !== null
+              ? "Hide output"
+              : "Live output"
+          )
+        })
+      ),
+      expanded
+        ? h.div.class("oa-subagents-strip-list").children(
+            ...model.jobs.map((job) => {
+              const isSelected =
+                model.rightPaneMode === "jobs" && model.activeJobId === job.id
+              const cwdLeaf = subagentWorktreeLeaf(job.cwd)
+              const showCwd =
+                model.cwd.trim().length > 0 && cwdLeaf.length > 0 && job.cwd !== model.cwd
+              const elapsed = formatBackgroundJobElapsed(job, nowMs)
+              const stopping = model.jobStoppingId === job.id
+              const previewText =
+                job.outputPreview.trim().length > 0
+                  ? job.outputPreview.trim()
+                  : job.status === "running"
+                    ? "Running in background…"
+                    : formatBackgroundJobStatusLabel(job)
+              const displayTitle = job.title || job.command || "Background job"
+
+              return h.div
+                .key(job.id)
+                .class("oa-subagent-card oa-job-card")
+                .attrs({
+                  "data-testid": `bare-job-card-${job.id}`,
+                  "data-status": job.status,
+                  "data-job-kind": job.kind,
+                  "data-selected": isSelected ? "true" : undefined
+                })
+                .children(
+                  Button(h, {
+                    color: "secondary",
+                    variant: "ghost",
+                    size: "sm",
+                    className: "oa-subagent-card-main",
+                    attrs: {
+                      "data-testid": `bare-job-open-${job.id}`
+                    },
+                    onClick: BareMsg.OpenedJob({ id: job.id }),
+                    children: [
+                      h.span
+                        .class("oa-subagent-card-glyph")
+                        .attrs({
+                          "data-status": job.status,
+                          "aria-hidden": "true"
+                        })
+                        .children(renderBackgroundJobGlyph(h, job, 13)),
+                      h.div.class("oa-subagent-card-body").children(
+                        h.div.class("oa-subagent-card-top").children(
+                          h.span
+                            .class("oa-subagent-card-name oa-job-card-name")
+                            .attrs({ title: job.command || displayTitle })
+                            .children(displayTitle),
+                          h.span
+                            .class("oa-subagent-card-wt oa-job-card-chip oa-job-card-kind")
+                            .children(formatBackgroundJobKindLabel(job.kind)),
+                          job.pid !== null && job.status === "running"
+                            ? h.span
+                                .class("oa-subagent-card-wt oa-job-card-chip")
+                                .attrs({ title: `Process ID ${job.pid}` })
+                                .children(`PID ${job.pid}`)
+                            : null,
+                          showCwd
+                            ? h.span
+                                .class("oa-subagent-card-wt")
+                                .attrs({ title: job.cwd })
+                                .children(cwdLeaf)
+                            : null
+                        ),
+                        h.div.class("oa-subagent-card-meta").children(
+                          h.span
+                            .class("oa-subagent-card-action")
+                            .attrs({ title: previewText })
+                            .children(previewText),
+                          job.status !== "running" && job.exitCode !== null
+                            ? h.span
+                                .class("oa-subagent-card-stat")
+                                .attrs({ "data-exit": String(job.exitCode) })
+                                .children(`exit ${job.exitCode}`)
+                            : null,
+                          elapsed.length > 0
+                            ? h.span.class("oa-subagent-card-stat").children(elapsed)
+                            : null
+                        )
+                      )
+                    ]
+                  }),
+                  job.status === "running"
+                    ? Button(h, {
+                        color: "danger",
+                        variant: "ghost",
+                        size: "xs",
+                        uniform: true,
+                        disabled: stopping,
+                        className: "oa-subagent-card-stop",
+                        attrs: {
+                          title: "Stop background job",
+                          "aria-label": `Stop ${displayTitle}`,
+                          "data-testid": `bare-job-stop-${job.id}`
+                        },
+                        onClick: BareMsg.RequestedStopJob({ id: job.id }),
+                        children: Icon(h, { name: "square", size: 10 })
+                      })
+                    : null
+                )
+            })
+          )
+        : null
+    )
+}
+
+const renderBackgroundJobPane = (
+  h: Html.H<BareMsg>,
+  model: BareModel,
+  job: BareBackgroundJobState,
+  showExpandAction: boolean
+) => {
+  const nowMs = model.subagentClockMs > 0 ? model.subagentClockMs : Date.now()
+  const elapsed = formatBackgroundJobElapsed(job, nowMs)
+  const cwdLeaf = subagentWorktreeLeaf(job.cwd)
+  const statusLabel = formatBackgroundJobStatusLabel(job)
+  const stopping = model.jobStoppingId === job.id
+  const refreshing = model.jobLoadingId === job.id
+  const displayTitle = job.title || job.command || "Background job"
+  const outputBody =
+    job.output.length > 0
+      ? job.output
+      : job.outputPreview.length > 0
+        ? job.outputPreview
+        : ""
+
+  return h.div
+    .key("bare-job-pane")
+    .class("oa-subagent-pane oa-job-pane")
+    .attrs({
+      "data-testid": "bare-job-pane",
+      "data-status": job.status,
+      "data-job-kind": job.kind,
+      "aria-label": `Background job ${displayTitle}`
+    })
+    .children(
+      model.jobs.length > 1
+        ? h.div
+            .class("oa-subagent-tabs")
+            .attrs({ "data-testid": "bare-job-tabs", role: "tablist" })
+            .children(
+              ...model.jobs.map((item) => {
+                const active = item.id === job.id
+                const tabLabel = item.title || item.command || "Job"
+                return Button(h, {
+                  key: `job-tab-${item.id}`,
+                  color: "secondary",
+                  variant: "ghost",
+                  size: "xs",
+                  selected: active,
+                  className: "oa-subagent-tab",
+                  attrs: {
+                    role: "tab",
+                    "aria-selected": String(active),
+                    "data-active": active ? "true" : undefined,
+                    "data-status": item.status,
+                    "data-testid": `bare-job-tab-${item.id}`,
+                    title: item.command || tabLabel
+                  },
+                  onClick: BareMsg.OpenedJob({ id: item.id }),
+                  children: [
+                    h.span
+                      .class("oa-subagent-tab-glyph")
+                      .attrs({ "data-status": item.status, "aria-hidden": "true" })
+                      .children(renderBackgroundJobGlyph(h, item, 11)),
+                    h.span.class("oa-subagent-tab-label").children(tabLabel)
+                  ]
+                })
+              })
+            )
+        : null,
+      h.header.class("oa-subagent-pane-head").children(
+        h.div.class("oa-subagent-pane-title-row").children(
+          h.span
+            .class("oa-subagent-pane-glyph")
+            .attrs({ "data-status": job.status, "aria-hidden": "true" })
+            .children(renderBackgroundJobGlyph(h, job, 14)),
+          h.div
+            .class("oa-subagent-pane-title")
+            .attrs({ title: job.command || displayTitle })
+            .children(displayTitle),
+          h.div.class("oa-subagent-pane-actions").children(
+            Button(h, {
+              size: "xs",
+              variant: "ghost",
+              color: "secondary",
+              uniform: true,
+              disabled: refreshing,
+              attrs: {
+                "aria-label": "Refresh job output",
+                title: "Refresh live output",
+                "data-testid": "bare-job-pane-refresh"
+              },
+              onClick: BareMsg.RefreshedJobDetail({ id: job.id }),
+              children: Icon(h, {
+                name: "refresh",
+                size: 12,
+                ...(refreshing ? { className: "oa-ai-spin" } : {})
+              })
+            }),
+            job.status === "running"
+              ? Button(h, {
+                  size: "xs",
+                  variant: "outline",
+                  color: "secondary",
+                  disabled: stopping,
+                  attrs: { "data-testid": "bare-job-pane-stop" },
+                  onClick: BareMsg.RequestedStopJob({ id: job.id }),
+                  children: [
+                    Icon(h, { name: "square", size: 10 }),
+                    h.span(stopping ? "Stopping…" : "Stop")
+                  ]
+                })
+              : null,
+            showExpandAction
+              ? Button(h, {
+                  size: "xs",
+                  variant: "ghost",
+                  color: "secondary",
+                  uniform: true,
+                  attrs: {
+                    "aria-label": model.rightPaneExpanded
+                      ? "Restore right pane width"
+                      : "Expand right pane",
+                    title: model.rightPaneExpanded ? "Restore width" : "Expand to 75%",
+                    "data-expanded": model.rightPaneExpanded ? "true" : "false",
+                    "data-testid": "bare-right-pane-expand"
+                  },
+                  onClick: BareMsg.ToggledRightPaneExpanded(),
+                  children: Icon(h, {
+                    name: model.rightPaneExpanded ? "minimize-2" : "maximize-2",
+                    size: 13
+                  })
+                })
+              : null,
+            Button(h, {
+              size: "xs",
+              variant: "ghost",
+              color: "secondary",
+              uniform: true,
+              attrs: {
+                "aria-label": "Close background jobs pane",
+                "data-testid": "bare-job-pane-close"
+              },
+              onClick: BareMsg.ClosedJobPane(),
+              children: Icon(h, { name: "x", size: 14 })
+            })
+          )
+        ),
+        h.div.class("oa-subagent-pane-meta").children(
+          h.span
+            .class("oa-subagent-badge")
+            .attrs({ "data-status": job.status })
+            .children(statusLabel),
+          h.span.class("oa-subagent-meta-chip").children(
+            renderBackgroundJobKindIcon(h, job.kind, 11),
+            h.span(formatBackgroundJobKindLabel(job.kind))
+          ),
+          job.pid !== null
+            ? h.span
+                .class("oa-subagent-meta-chip")
+                .attrs({ title: `Process ID ${job.pid}` })
+                .children(`PID ${job.pid}`)
+            : null,
+          cwdLeaf.length > 0
+            ? h.span
+                .class("oa-subagent-meta-chip")
+                .attrs({ title: job.cwd })
+                .children(Icon(h, { name: "folder", size: 11 }), h.span(cwdLeaf))
+            : null,
+          elapsed.length > 0
+            ? h.span.class("oa-subagent-meta-text").children(elapsed)
+            : null
+        )
+      ),
+      h.div.class("oa-job-pane-body").children(
+        job.command.trim().length > 0
+          ? h.div
+              .class("oa-job-command-block")
+              .attrs({ "data-testid": "bare-job-command" })
+              .children(
+                h.span.class("oa-job-command-prompt").children("$"),
+                h.code.class("oa-job-command-code").children(job.command)
+              )
+          : null,
+        job.path.trim().length > 0
+          ? h.div.class("oa-job-asset-row").children(
+              h.span.class("oa-job-asset-label").children("Output"),
+              h.code.class("oa-job-asset-path").children(job.path),
+              job.model.trim().length > 0
+                ? h.span.class("oa-subagent-meta-chip").children(job.model)
+                : null
+            )
+          : null,
+        job.outputTruncated
+          ? h.div
+              .class("oa-job-truncated-note")
+              .attrs({ "data-testid": "bare-job-truncated" })
+              .children(
+                `Showing latest tail (${formatLocalBytes(job.outputBytes)} total)`
+              )
+          : null,
+        h.div
+          .key(`job-scroll-${job.id}`)
+          .class("oa-job-output-scroll")
+          .attrs({ "data-testid": "bare-job-scroll" })
+          .children(
+            outputBody.length > 0
+              ? h.pre
+                  .class("oa-job-output-pre")
+                  .attrs({ "data-testid": "bare-job-output" })
+                  .children(outputBody)
+              : h.div
+                  .class("oa-job-output-empty")
+                  .attrs({ "data-testid": "bare-job-output-empty" })
+                  .children(
+                    refreshing && !job.detailLoaded
+                      ? "Loading output…"
+                      : job.status === "running"
+                        ? "Waiting for output…"
+                        : "No output captured."
+                  )
+          )
+      ),
+      h.footer.class("oa-job-pane-foot").children(
+        h.span.class("oa-job-pane-foot-live").children(
+          job.status === "running"
+            ? "Live · auto-refreshing every 2s"
+            : job.exitCode !== null
+              ? `Exited with code ${job.exitCode}`
+              : statusLabel
+        ),
+        h.div.class("oa-job-pane-foot-right").children(
+          job.outputBytes > 0
+            ? h.span.class("oa-job-pane-foot-bytes").children(formatLocalBytes(job.outputBytes))
+            : null,
+          job.outputPath.length > 0
+            ? h.span
+                .class("oa-job-pane-foot-path")
+                .attrs({ title: job.outputPath })
+                .children(subagentWorktreeLeaf(job.outputPath))
+            : null
+        )
+      )
+    )
+}
+
 const renderRightSplitPane = (
   h: Html.H<BareMsg>,
   model: BareModel,
   opts: {
-    readonly effectiveMode: "inference" | "subagent"
+    readonly effectiveMode: "inference" | "subagent" | "jobs"
     readonly activeSubagent: BareSubagentState | null
+    readonly activeJob: BareBackgroundJobState | null
     readonly showInferenceHudControl: boolean
   }
 ) => {
-  const { activeSubagent, effectiveMode, showInferenceHudControl } = opts
+  const { activeJob, activeSubagent, effectiveMode, showInferenceHudControl } = opts
   const viewportW = typeof window !== "undefined" ? window.innerWidth : 0
   const clampedWidthPx = clampInferenceViewerWidthPx(model.inferenceViewerPrefs.widthPx, viewportW)
   const paneStyle = model.rightPaneExpanded
     ? { flexBasis: "75%", width: "75%", maxWidth: "75%" }
     : { flexBasis: `${clampedWidthPx}px`, width: `${clampedWidthPx}px` }
-  const showModeStrip = showInferenceHudControl && model.subagents.length > 0
+  const hasJobs = model.jobs.length > 0
+  const hasSubagents = model.subagents.length > 0
+  const availableModesCount =
+    (showInferenceHudControl ? 1 : 0) + (hasJobs ? 1 : 0) + (hasSubagents ? 1 : 0)
+  const showModeStrip = availableModesCount >= 2
 
   const expandButton = Button(h, {
     key: "bare-right-pane-expand",
@@ -8608,7 +9503,12 @@ const renderRightSplitPane = (
       "data-pane-mode": effectiveMode,
       "data-expanded": model.rightPaneExpanded ? "true" : "false",
       "data-width-px": String(clampedWidthPx),
-      "aria-label": effectiveMode === "inference" ? "3D Inference HUD" : "Subagent transcript"
+      "aria-label":
+        effectiveMode === "inference"
+          ? "3D Inference HUD"
+          : effectiveMode === "jobs"
+            ? "Background jobs"
+            : "Subagent transcript"
     })
     .children(
       h.div
@@ -8640,41 +9540,66 @@ const renderRightSplitPane = (
             })
             .children(
               h.div.class("oa-right-pane-mode-tabs").children(
-                Button(h, {
-                  key: "right-pane-tab-inference",
-                  color: "secondary",
-                  variant: "ghost",
-                  size: "xs",
-                  selected: effectiveMode === "inference",
-                  className: "oa-right-pane-mode-tab",
-                  attrs: {
-                    role: "tab",
-                    "aria-selected": String(effectiveMode === "inference"),
-                    "data-active": effectiveMode === "inference" ? "true" : undefined,
-                    "data-testid": "bare-right-pane-tab-inference"
-                  },
-                  onClick: BareMsg.SwitchedRightPaneMode({ mode: "inference" }),
-                  children: [Icon(h, { name: "box", size: 11 }), h.span("Inference HUD")]
-                }),
-                Button(h, {
-                  key: "right-pane-tab-subagent",
-                  color: "secondary",
-                  variant: "ghost",
-                  size: "xs",
-                  selected: effectiveMode === "subagent",
-                  className: "oa-right-pane-mode-tab",
-                  attrs: {
-                    role: "tab",
-                    "aria-selected": String(effectiveMode === "subagent"),
-                    "data-active": effectiveMode === "subagent" ? "true" : undefined,
-                    "data-testid": "bare-right-pane-tab-subagent"
-                  },
-                  onClick: BareMsg.SwitchedRightPaneMode({ mode: "subagent" }),
-                  children: [
-                    Icon(h, { name: "bot", size: 11 }),
-                    h.span(`Subagents (${model.subagents.length})`)
-                  ]
-                })
+                showInferenceHudControl
+                  ? Button(h, {
+                      key: "right-pane-tab-inference",
+                      color: "secondary",
+                      variant: "ghost",
+                      size: "xs",
+                      selected: effectiveMode === "inference",
+                      className: "oa-right-pane-mode-tab",
+                      attrs: {
+                        role: "tab",
+                        "aria-selected": String(effectiveMode === "inference"),
+                        "data-active": effectiveMode === "inference" ? "true" : undefined,
+                        "data-testid": "bare-right-pane-tab-inference"
+                      },
+                      onClick: BareMsg.SwitchedRightPaneMode({ mode: "inference" }),
+                      children: [Icon(h, { name: "box", size: 11 }), h.span("Inference HUD")]
+                    })
+                  : null,
+                hasJobs
+                  ? Button(h, {
+                      key: "right-pane-tab-jobs",
+                      color: "secondary",
+                      variant: "ghost",
+                      size: "xs",
+                      selected: effectiveMode === "jobs",
+                      className: "oa-right-pane-mode-tab",
+                      attrs: {
+                        role: "tab",
+                        "aria-selected": String(effectiveMode === "jobs"),
+                        "data-active": effectiveMode === "jobs" ? "true" : undefined,
+                        "data-testid": "bare-right-pane-tab-jobs"
+                      },
+                      onClick: BareMsg.SwitchedRightPaneMode({ mode: "jobs" }),
+                      children: [
+                        Icon(h, { name: "terminal", size: 11 }),
+                        h.span(`Jobs (${model.jobs.length})`)
+                      ]
+                    })
+                  : null,
+                hasSubagents
+                  ? Button(h, {
+                      key: "right-pane-tab-subagent",
+                      color: "secondary",
+                      variant: "ghost",
+                      size: "xs",
+                      selected: effectiveMode === "subagent",
+                      className: "oa-right-pane-mode-tab",
+                      attrs: {
+                        role: "tab",
+                        "aria-selected": String(effectiveMode === "subagent"),
+                        "data-active": effectiveMode === "subagent" ? "true" : undefined,
+                        "data-testid": "bare-right-pane-tab-subagent"
+                      },
+                      onClick: BareMsg.SwitchedRightPaneMode({ mode: "subagent" }),
+                      children: [
+                        Icon(h, { name: "bot", size: 11 }),
+                        h.span(`Subagents (${model.subagents.length})`)
+                      ]
+                    })
+                  : null
               ),
               h.div.class("oa-right-pane-strip-actions").children(
                 expandButton,
@@ -8699,9 +9624,11 @@ const renderRightSplitPane = (
           : null,
       effectiveMode === "inference"
         ? renderInferenceHudPaneBody(h)
-        : activeSubagent !== null
-          ? renderSubagentTranscriptPane(h, model, activeSubagent, !showModeStrip)
-          : null
+        : effectiveMode === "jobs" && activeJob !== null
+          ? renderBackgroundJobPane(h, model, activeJob, !showModeStrip)
+          : activeSubagent !== null
+            ? renderSubagentTranscriptPane(h, model, activeSubagent, !showModeStrip)
+            : null
     )
 }
 
@@ -8778,6 +9705,11 @@ export const BareApp = Html.component({
       backgroundThreads: {},
       subagents: [],
       activeSubagentId: null,
+      jobs: [],
+      activeJobId: null,
+      jobsStripExpanded: null,
+      jobStoppingId: null,
+      jobLoadingId: null,
       rightPaneMode: "closed" as const,
       rightPaneExpanded: false,
       inferenceViewerPrefs: { ...DEFAULT_INFERENCE_VIEWER_PREFS },
@@ -8794,24 +9726,32 @@ export const BareApp = Html.component({
       pendingWakeups: null
     }
   },
-  subscriptions: ({ model }) => [
-    bareWorkerEventsSubscription,
-    bareImageEventsSubscription,
-    ...(model.subagents.some((s) => s.status === "running")
-      ? [bareSubagentClockSubscription]
-      : []),
-    ...(isElectronLocalModelHost()
-      ? [bareLocalModelSubscription, bareInferenceHudSubscription]
-      : []),
-    ...(model.authState === "signed_in" && model.authAccountId.length > 0
-      ? [
-          makeBareConvexAccountLiveSubscription(model.authAccountId),
-          ...(model.conversationId.length > 0
-            ? [makeBareConvexConversationLiveSubscription(model.authAccountId, model.conversationId)]
-            : [])
-        ]
-      : [])
-  ],
+  subscriptions: ({ model }) => {
+    const activeRunningJob =
+      model.rightPaneMode === "jobs" && model.activeJobId !== null
+        ? (model.jobs.find((j) => j.id === model.activeJobId && j.status === "running") ?? null)
+        : null
+    return [
+      bareWorkerEventsSubscription,
+      bareImageEventsSubscription,
+      ...(model.subagents.some((s) => s.status === "running") ||
+      model.jobs.some((j) => j.status === "running")
+        ? [bareSubagentClockSubscription]
+        : []),
+      ...(activeRunningJob !== null ? [makeBareJobPollSubscription(activeRunningJob.id)] : []),
+      ...(isElectronLocalModelHost()
+        ? [bareLocalModelSubscription, bareInferenceHudSubscription]
+        : []),
+      ...(model.authState === "signed_in" && model.authAccountId.length > 0
+        ? [
+            makeBareConvexAccountLiveSubscription(model.authAccountId),
+            ...(model.conversationId.length > 0
+              ? [makeBareConvexConversationLiveSubscription(model.authAccountId, model.conversationId)]
+              : [])
+          ]
+        : [])
+    ]
+  },
   update: {
     LoginEmailChanged: ($, msg) =>
       $.evolve({ loginEmail: msg.value, loginError: null }),
@@ -11086,6 +12026,126 @@ export const BareApp = Html.component({
         messages: syncSubagentsOntoMessages($.model.messages, $.model.subagents, now)
       }),
 
+    OpenedJob: ($, { id }) => {
+      const cleanId = id.trim()
+      if (cleanId.length === 0) return $.model
+      const leavingInferenceDuringTurn =
+        $.model.rightPaneMode === "inference" && ($.model.streaming || $.model.submitting)
+      const currentTurnKey = $.model.activeTurnId || "__active__"
+      return $.evolve({
+        activeView: "chat" as const,
+        settingsOpen: false,
+        activeJobId: cleanId,
+        rightPaneMode: "jobs" as const,
+        jobLoadingId: cleanId,
+        ...(leavingInferenceDuringTurn ? { inferenceDismissedTurnId: currentTurnKey } : {})
+      }).run(fetchBareJobDetailCmd.make({ jobId: cleanId }))
+    },
+
+    ClosedJobPane: ($) =>
+      $.model.activeJobId !== null || $.model.rightPaneMode === "jobs"
+        ? $.evolve({
+            activeJobId: null,
+            ...($.model.rightPaneMode === "jobs" ? { rightPaneMode: "closed" as const } : {})
+          })
+        : $.model,
+
+    ToggledJobPane: ($) => {
+      if ($.model.rightPaneMode === "jobs" && $.model.activeJobId !== null) {
+        return $.evolve({
+          activeJobId: null,
+          rightPaneMode: "closed" as const
+        })
+      }
+      const target =
+        ($.model.activeJobId !== null
+          ? $.model.jobs.find((j) => j.id === $.model.activeJobId)
+          : undefined) ??
+        $.model.jobs.find((j) => j.status === "running") ??
+        $.model.jobs[0]
+      if (!target) return $.model
+      const leavingInferenceDuringTurn =
+        $.model.rightPaneMode === "inference" && ($.model.streaming || $.model.submitting)
+      const currentTurnKey = $.model.activeTurnId || "__active__"
+      return $.evolve({
+        activeView: "chat" as const,
+        settingsOpen: false,
+        activeJobId: target.id,
+        rightPaneMode: "jobs" as const,
+        jobLoadingId: target.id,
+        ...(leavingInferenceDuringTurn ? { inferenceDismissedTurnId: currentTurnKey } : {})
+      }).run(fetchBareJobDetailCmd.make({ jobId: target.id }))
+    },
+
+    ToggledJobsStrip: ($) => {
+      const runningCount = $.model.jobs.filter((j) => j.status === "running").length
+      const currentlyExpanded =
+        $.model.jobsStripExpanded !== null ? $.model.jobsStripExpanded : runningCount > 0
+      return $.evolve({ jobsStripExpanded: !currentlyExpanded })
+    },
+
+    RefreshedJobDetail: ($, { id }) => {
+      const cleanId = id.trim()
+      if (cleanId.length === 0) return $.model
+      return $.evolve({ jobLoadingId: cleanId }).run(
+        fetchBareJobDetailCmd.make({ jobId: cleanId })
+      )
+    },
+
+    JobDetailLoaded: ($, { job, requestedId }) => {
+      const nextLoadingId = $.model.jobLoadingId === requestedId ? null : $.model.jobLoadingId
+      if (!job) {
+        return nextLoadingId !== $.model.jobLoadingId
+          ? $.evolve({ jobLoadingId: nextLoadingId })
+          : $.model
+      }
+      const nextJobs = upsertBareBackgroundJobDetail($.model.jobs, job)
+      if ($.model.activeJobId === job.id) {
+        scrollJobPaneToBottom()
+      }
+      return $.evolve({
+        jobs: nextJobs,
+        jobLoadingId: nextLoadingId,
+        ...($.model.jobStoppingId === job.id && job.status !== "running"
+          ? { jobStoppingId: null }
+          : {})
+      })
+    },
+
+    RequestedStopJob: ($, { id }) => {
+      const cleanId = id.trim()
+      if (cleanId.length === 0 || $.model.jobStoppingId === cleanId) return $.model
+      return $.evolve({ jobStoppingId: cleanId }).run(stopBareJobCmd.make({ jobId: cleanId }))
+    },
+
+    StopJobSettled: ($, { id, ok }) => {
+      const nextJobs = ok
+        ? $.model.jobs.map((j) =>
+            j.id === id
+              ? {
+                  ...j,
+                  status: "stopped" as const,
+                  endedAtMs: j.endedAtMs ?? Date.now()
+                }
+              : j
+          )
+        : $.model.jobs
+      const tr = $.evolve({
+        jobs: nextJobs,
+        jobStoppingId: $.model.jobStoppingId === id ? null : $.model.jobStoppingId
+      })
+      return ok && $.model.rightPaneMode === "jobs" && $.model.activeJobId === id
+        ? tr.run(fetchBareJobDetailCmd.make({ jobId: id }))
+        : tr
+    },
+
+    JobPollTick: ($, { jobId }) => {
+      if ($.model.rightPaneMode !== "jobs" || $.model.activeJobId !== jobId) return $.model
+      const current = $.model.jobs.find((j) => j.id === jobId)
+      if (!current || current.status !== "running") return $.model
+      return $.run(fetchBareJobDetailCmd.make({ jobId }))
+    },
+
     // Electron-only Psionic Local Models update handlers
     LocalModelSnapshotReceived: ($, { snapshot }) => {
       const activeVar = snapshot.variants.find((v) => v.id === snapshot.activeVariantId) ?? null
@@ -11388,6 +12448,26 @@ export const BareApp = Html.component({
           rightPaneMode: "inference" as const,
           inferenceDismissedTurnId: null
         })
+      }
+      if (mode === "jobs") {
+        const target =
+          ($.model.activeJobId !== null
+            ? $.model.jobs.find((j) => j.id === $.model.activeJobId)
+            : undefined) ??
+          $.model.jobs.find((j) => j.status === "running") ??
+          $.model.jobs[0]
+        if (!target) return $.model
+        const leavingInferenceDuringTurn =
+          $.model.rightPaneMode === "inference" && ($.model.streaming || $.model.submitting)
+        const currentTurnKey = $.model.activeTurnId || "__active__"
+        return $.evolve({
+          activeView: "chat" as const,
+          settingsOpen: false,
+          activeJobId: target.id,
+          rightPaneMode: "jobs" as const,
+          jobLoadingId: target.id,
+          ...(leavingInferenceDuringTurn ? { inferenceDismissedTurnId: currentTurnKey } : {})
+        }).run(fetchBareJobDetailCmd.make({ jobId: target.id }))
       }
       const target =
         ($.model.activeSubagentId !== null
@@ -11811,6 +12891,10 @@ export const BareApp = Html.component({
                                           Boolean(
                                             model.backgroundThreads[conv.id]?.streaming ||
                                               model.backgroundThreads[conv.id]?.submitting
+                                          ) ||
+                                          model.jobs.some(
+                                            (j) =>
+                                              j.status === "running" && j.conversationId === conv.id
                                           )
                                             ? "running"
                                             : "idle",
@@ -12046,6 +13130,8 @@ export const BareApp = Html.component({
           (() => {
             const runningSubagents = model.subagents.filter((s) => s.status === "running").length
             const hasSubagents = model.subagents.length > 0
+            const runningJobs = model.jobs.filter((j) => j.status === "running").length
+            const hasJobs = model.jobs.length > 0
             const showInferenceHudControl =
               isElectronInferenceHudHost() && model.inferenceViewerPrefs.mode !== "off"
             const inferenceHeaderReadout = showInferenceHudControl
@@ -12059,6 +13145,7 @@ export const BareApp = Html.component({
               model.activeView !== "chat" ||
               ideBridgeAvailable ||
               !model.sidebarOpen ||
+              hasJobs ||
               hasSubagents ||
               showInferenceHudControl
             if (!showHeader) return null
@@ -12110,8 +13197,40 @@ export const BareApp = Html.component({
                         })
                       : null
                 ),
-                model.activeView === "chat" && (hasSubagents || showInferenceHudControl)
+                model.activeView === "chat" && (hasJobs || hasSubagents || showInferenceHudControl)
                   ? h.div.class("oa-bare-header-right").children(
+                      hasJobs
+                        ? Button(h, {
+                            key: "bare-header-jobs-btn",
+                            color: "secondary",
+                            variant: "outline",
+                            size: "xs",
+                            pill: true,
+                            selected:
+                              model.rightPaneMode === "jobs" && model.activeJobId !== null,
+                            className: "oa-subagents-header-pill oa-jobs-header-pill",
+                            attrs: {
+                              "data-active":
+                                model.rightPaneMode === "jobs" && model.activeJobId !== null
+                                  ? "true"
+                                  : undefined,
+                              "data-running": runningJobs > 0 ? "true" : undefined,
+                              "data-testid": "bare-header-jobs-btn",
+                              title: "Toggle background jobs output pane"
+                            },
+                            onClick: BareMsg.ToggledJobPane(),
+                            children: [
+                              runningJobs > 0
+                                ? Icon(h, { name: "loader", size: 12, className: "oa-ai-spin" })
+                                : Icon(h, { name: "terminal", size: 12 }),
+                              h.span(
+                                runningJobs > 0
+                                  ? `${runningJobs} ${runningJobs === 1 ? "job" : "jobs"} running`
+                                  : `${model.jobs.length} ${model.jobs.length === 1 ? "job" : "jobs"}`
+                              )
+                            ]
+                          })
+                        : null,
                       hasSubagents
                         ? Button(h, {
                             key: "bare-header-subagents-btn",
@@ -12302,18 +13421,26 @@ export const BareApp = Html.component({
                         model.activeSubagentId !== null
                           ? (model.subagents.find((s) => s.id === model.activeSubagentId) ?? null)
                           : null
-                      const effectiveRightPaneMode: "closed" | "inference" | "subagent" =
-                        model.rightPaneMode === "subagent" && activeSubagent !== null
-                          ? "subagent"
-                          : model.rightPaneMode === "inference" && showInferenceHudControl
-                            ? "inference"
-                            : "closed"
+                      const activeJob =
+                        model.activeJobId !== null
+                          ? (model.jobs.find((j) => j.id === model.activeJobId) ?? null)
+                          : null
+                      const effectiveRightPaneMode: "closed" | "inference" | "subagent" | "jobs" =
+                        model.rightPaneMode === "jobs" && activeJob !== null
+                          ? "jobs"
+                          : model.rightPaneMode === "subagent" && activeSubagent !== null
+                            ? "subagent"
+                            : model.rightPaneMode === "inference" && showInferenceHudControl
+                              ? "inference"
+                              : "closed"
                       return h.div
                         .class("oa-bare-content-split")
                         .attrs({
                           "data-right-pane-mode": effectiveRightPaneMode,
                           "data-subagent-pane-open":
-                            effectiveRightPaneMode === "subagent" ? "true" : "false"
+                            effectiveRightPaneMode === "subagent" ? "true" : "false",
+                          "data-job-pane-open":
+                            effectiveRightPaneMode === "jobs" ? "true" : "false"
                         })
                         .children(
                           h.main
@@ -12436,6 +13563,7 @@ export const BareApp = Html.component({
                     : null,
               h.div.key("bare-composer").class("oa-bare-composer-wrap").children(
                 h.div.class("oa-bare-composer-col").children(
+                  renderBackgroundJobsLiveStrip(h, model),
                   renderSubagentsLiveStrip(h, model),
                   (() => {
                     if (localCloudBlocked) {
@@ -12867,6 +13995,7 @@ export const BareApp = Html.component({
               ? renderRightSplitPane(h, model, {
                   effectiveMode: effectiveRightPaneMode,
                   activeSubagent,
+                  activeJob,
                   showInferenceHudControl
                 })
               : null

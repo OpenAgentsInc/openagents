@@ -600,4 +600,140 @@ describe("OpenAgents OpenCode v2 Effect Engine", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
   }, 30_000)
+
+  it("tracks real @opencode/sdk/effect background shell jobs, tails live output, hydrates, and stops cleanly", async () => {
+    const tmp = makeTempDir("oa-bg-job-")
+    const workspace = path.join(tmp, "ws")
+    const cfgDir = path.join(tmp, "cfg")
+    const dbPath = path.join(tmp, "opencode.db")
+    fs.mkdirSync(workspace, { recursive: true })
+    fs.mkdirSync(cfgDir, { recursive: true })
+
+    let reqCount = 0
+    const server = http.createServer(async (req, res) => {
+      for await (const _chunk of req) {
+        // drain request body
+      }
+      reqCount += 1
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive"
+      })
+      const frame = (delta: Record<string, unknown>, finish: string | null = null) =>
+        `data: ${JSON.stringify({
+          id: `chatcmpl-bg-${reqCount}`,
+          object: "chat.completion.chunk",
+          created: Math.floor(Date.now() / 1000),
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, delta, finish_reason: finish }]
+        })}\n\n`
+
+      if (reqCount === 1) {
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_bg_shell_1",
+                type: "function",
+                function: {
+                  name: "shell",
+                  arguments: JSON.stringify({
+                    command: "printf 'STAGE_1_BOOT\\nSTAGE_2_READY\\n'; sleep 20",
+                    background: true
+                  })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+
+      res.write(frame({ role: "assistant", content: "Background benchmark launched." }))
+      res.write(frame({}, "stop"))
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    const addr = server.address() as AddressInfo
+    const events: Array<OpenAgentsEngineEvent> = []
+
+    const engine = new OpenAgentsEngine({
+      cwd: workspace,
+      apiOrigin: `http://127.0.0.1:${addr.port}`,
+      configDir: cfgDir,
+      databasePath: dbPath,
+      requireAuth: true,
+      initialAuthHeader: "Bearer oa_at_bg_job_test",
+      onEvent: (ev) => {
+        events.push(ev)
+      }
+    })
+
+    try {
+      engine.setConversation("conv-bg-job-e2e")
+      await engine.sendPrompt("Run the long background benchmark", {
+        conversationId: "conv-bg-job-e2e"
+      })
+      await engine.waitForIdle()
+
+      // Live job_update should have fired for the background shell.
+      const jobUpdates = events.filter(
+        (e): e is Extract<OpenAgentsEngineEvent, { kind: "job_update" }> =>
+          e.kind === "job_update" && e.job.kind === "shell"
+      )
+      expect(jobUpdates.length).toBeGreaterThanOrEqual(1)
+      const jobId = jobUpdates[0]!.job.id
+      expect(jobId.startsWith("sh_")).toBe(true)
+      expect(jobUpdates[0]!.job.status).toBe("running")
+      expect(jobUpdates[0]!.job.command).toContain("STAGE_1_BOOT")
+
+      // Hydrate from OpenCode job/shell store and verify jobs_sync is emitted.
+      const syncsBefore = events.filter((e) => e.kind === "jobs_sync").length
+      const hydrated = await engine.hydrateJobsForConversation("conv-bg-job-e2e")
+      expect(hydrated.some((j) => j.id === jobId && j.status === "running")).toBe(true)
+      const syncsAfter = events.slice(syncsBefore).filter((e) => e.kind === "jobs_sync")
+      expect(syncsAfter.length).toBeGreaterThanOrEqual(1)
+
+      // Wait cleanly for the real OS child shell to flush printf to OpenCode's shell output buffer.
+      let detail = await engine.getJobDetail(jobId)
+      const deadline = Date.now() + 4_000
+      while (Date.now() < deadline && (!detail || !detail.output.includes("STAGE_2_READY"))) {
+        // arch-allow-timer: wait for real OS child shell stdout flush
+        await new Promise((r) => setTimeout(r, 40))
+        detail = await engine.getJobDetail(jobId)
+      }
+      expect(detail).not.toBeNull()
+      expect(detail!.status).toBe("running")
+      expect(detail!.pid).not.toBeNull()
+      expect(detail!.output).toContain("STAGE_1_BOOT")
+      expect(detail!.output).toContain("STAGE_2_READY")
+      expect(detail!.outputBytes).toBeGreaterThan(0)
+
+      // Stop the background job cleanly via OpenCode job cancel.
+      const stopRes = await engine.stopJob(jobId)
+      expect(stopRes.ok).toBe(true)
+
+      const stoppedEvents = events.filter(
+        (e): e is Extract<OpenAgentsEngineEvent, { kind: "job_update" }> =>
+          e.kind === "job_update" && e.job.id === jobId && e.job.status === "stopped"
+      )
+      expect(stoppedEvents.length).toBeGreaterThanOrEqual(1)
+
+      const afterStop = await engine.getJobDetail(jobId)
+      expect(afterStop).not.toBeNull()
+      expect(afterStop!.status).toBe("stopped")
+      expect(afterStop!.output).toContain("STAGE_2_READY")
+    } finally {
+      await engine.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  }, 30_000)
 })

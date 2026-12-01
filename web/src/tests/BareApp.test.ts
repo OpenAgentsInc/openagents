@@ -5294,4 +5294,263 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         }).pipe(Effect.provide(testLayer))
       })
   )
+
+  it.effect(
+    "renders background jobs header pill, live strip, split-pane log viewer, stop action, and mode tabs",
+    () =>
+      Effect.gen(function* () {
+        resetBareNativeBridgeForTests()
+        const win = window as unknown as Record<string, unknown>
+        const prevOverride = win["__oaDesktopPostMessage"]
+        const detailRequests: Array<string> = []
+        const stoppedJobIds: Array<string> = []
+        let detailCallCount = 0
+
+        win["__oaDesktopPostMessage"] = (raw: unknown) => {
+          if (typeof raw !== "object" || raw === null) return
+          const rec = raw as Record<string, unknown>
+          const id = typeof rec["id"] === "string" ? rec["id"] : ""
+          const method = String(rec["method"] ?? "")
+          const reply = (payload: unknown) => {
+            queueMicrotask(() => {
+              const rpc = win["__oaBareRpc"] as ((rpcId: string, res: unknown) => void) | undefined
+              rpc?.(id, payload)
+            })
+          }
+          if (method === "getAuth") {
+            dispatchBareWorkerEvent({
+              kind: "auth",
+              state: "signed_in",
+              accountId: "acc_bg_jobs",
+              email: "chris@openagents.com",
+              label: "Christopher David"
+            })
+            return
+          }
+          if (method === "creditsStatus") {
+            reply({ ok: true, balanceUsdMicros: 50_750_000, starterClaimed: true })
+            return
+          }
+          if (method === "getJobDetail") {
+            const jobId = String(rec["jobId"] ?? "")
+            detailRequests.push(jobId)
+            detailCallCount += 1
+            if (jobId === "sh_ergo_tp16") {
+              reply({
+                ok: true,
+                job: {
+                  id: "sh_ergo_tp16",
+                  sessionId: "ses_parent_bg",
+                  conversationId: "conv-bg-ui",
+                  kind: "shell",
+                  status: stoppedJobIds.includes(jobId) ? "stopped" : "running",
+                  title: "gcloud compute ssh psionic-ergo-gpu -- ./ergo-tp16 --bench",
+                  command: "gcloud compute ssh psionic-ergo-gpu -- ./ergo-tp16 --bench",
+                  shellId: "sh_ergo_tp16",
+                  cwd: "/work/openagents",
+                  outputPath: "/tmp/opencode-shells/sh_ergo_tp16.log",
+                  pid: 48210,
+                  exitCode: null,
+                  signal: stoppedJobIds.includes(jobId) ? "SIGTERM" : "",
+                  path: "",
+                  model: "",
+                  startedAtMs: 1_700_000_000_000,
+                  endedAtMs: stoppedJobIds.includes(jobId) ? 1_700_000_045_000 : null,
+                  outputPreview:
+                    detailCallCount >= 2
+                      ? "[TP16] 120 tokens decoded: 284.4 tok/s"
+                      : "[TP16] Loading 626 GB checkpoint shard 12/16...",
+                  output:
+                    detailCallCount >= 2
+                      ? "[TP16] Loading 626 GB checkpoint shard 12/16...\n[TP16] 120 tokens decoded: 284.4 tok/s\n"
+                      : "[TP16] Loading 626 GB checkpoint shard 12/16...\n",
+                  outputBytes: 98_304,
+                  outputTruncated: true
+                }
+              })
+              return
+            }
+            if (jobId === "img_hero_1") {
+              reply({
+                ok: true,
+                job: {
+                  id: "img_hero_1",
+                  sessionId: "ses_parent_bg",
+                  conversationId: "conv-bg-ui",
+                  kind: "image",
+                  status: "completed",
+                  title: "Render architecture diagram",
+                  command: "",
+                  shellId: "",
+                  cwd: "/work/openagents",
+                  outputPath: "",
+                  pid: null,
+                  exitCode: 0,
+                  signal: "",
+                  path: "assets/arch.png",
+                  model: "imagen-4",
+                  startedAtMs: 1_700_000_005_000,
+                  endedAtMs: 1_700_000_012_000,
+                  outputPreview: "",
+                  output: "",
+                  outputBytes: 0,
+                  outputTruncated: false
+                }
+              })
+              return
+            }
+            reply({ ok: false, job: null })
+            return
+          }
+          if (method === "getSubagentDetail") {
+            reply({ ok: false, subagent: null })
+            return
+          }
+          if (method === "stopJob") {
+            const jobId = String(rec["jobId"] ?? "")
+            stoppedJobIds.push(jobId)
+            reply({ ok: true })
+          }
+        }
+
+        const testLayer = makeBareTestLayer([])
+
+        try {
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            yield* TestHost.settle
+
+            // Emit a running background shell job (as emitted when OpenCode backgrounds gcloud/bench).
+            dispatchBareWorkerEvent({
+              kind: "job_update",
+              job: {
+                id: "sh_ergo_tp16",
+                sessionId: "ses_parent_bg",
+                conversationId: "conv-bg-ui",
+                kind: "shell",
+                status: "running",
+                title: "gcloud compute ssh psionic-ergo-gpu -- ./ergo-tp16 --bench",
+                command: "gcloud compute ssh psionic-ergo-gpu -- ./ergo-tp16 --bench",
+                shellId: "sh_ergo_tp16",
+                cwd: "/work/openagents",
+                outputPath: "/tmp/opencode-shells/sh_ergo_tp16.log",
+                pid: 48210,
+                exitCode: null,
+                signal: "",
+                path: "",
+                model: "",
+                startedAtMs: 1_700_000_000_000,
+                endedAtMs: null,
+                outputPreview: "[TP16] Loading 626 GB checkpoint shard 12/16..."
+              }
+            })
+            yield* TestHost.settle
+
+            // Header pill & auto-expanded live strip appear immediately.
+            yield* play.expect(Locator.testId("bare-header-jobs-btn")).toHaveText("1 job running")
+            yield* play.expect(Locator.testId("bare-jobs-strip")).toExist()
+            yield* play.expect(Locator.testId("bare-job-card-sh_ergo_tp16")).toExist()
+            yield* play.expect(Locator.testId("bare-job-stop-sh_ergo_tp16")).toExist()
+
+            // Clicking the card opens the right split pane in "jobs" mode and loads live output.
+            yield* play.click(Locator.testId("bare-job-open-sh_ergo_tp16"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-job-pane")).toExist()
+            yield* play.expect(Locator.testId("bare-job-command")).toExist()
+            yield* play.expect(Locator.testId("bare-job-truncated")).toExist()
+            yield* play.expect(
+              Locator.inside(
+                Locator.testId("bare-job-scroll"),
+                Locator.text("Loading 626 GB checkpoint shard 12/16")
+              )
+            ).toExist()
+            assert.deepStrictEqual(detailRequests, ["sh_ergo_tp16"])
+
+            // Clicking Refresh fetches updated live tail output.
+            yield* play.click(Locator.testId("bare-job-pane-refresh"))
+            yield* TestHost.settle
+            yield* play.expect(
+              Locator.inside(Locator.testId("bare-job-scroll"), Locator.text("284.4 tok/s"))
+            ).toExist()
+
+            // Add a second job + a subagent so both job tabs and right-pane mode tabs appear.
+            dispatchBareWorkerEvent({
+              kind: "job_update",
+              job: {
+                id: "img_hero_1",
+                sessionId: "ses_parent_bg",
+                conversationId: "conv-bg-ui",
+                kind: "image",
+                status: "completed",
+                title: "Render architecture diagram",
+                command: "",
+                shellId: "",
+                cwd: "/work/openagents",
+                outputPath: "",
+                pid: null,
+                exitCode: 0,
+                signal: "",
+                path: "assets/arch.png",
+                model: "imagen-4",
+                startedAtMs: 1_700_000_005_000,
+                endedAtMs: 1_700_000_012_000,
+                outputPreview: ""
+              }
+            })
+            dispatchBareWorkerEvent({
+              kind: "subagent_update",
+              subagent: {
+                id: "ses_sub_alongside",
+                parentSessionId: "ses_parent_bg",
+                agent: "general",
+                title: "Audit CUDA kernels",
+                description: "Audit CUDA kernels",
+                prompt: "Audit CUDA kernels",
+                directory: "/work/openagents",
+                status: "running",
+                startedAtMs: 1_700_000_002_000,
+                endedAtMs: null,
+                toolCount: 1,
+                currentAction: "Reading ergo-tp16.cu",
+                waitingPermission: false,
+                reply: "",
+                errorText: ""
+              }
+            })
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.testId("bare-job-tabs")).toExist()
+            yield* play.expect(Locator.testId("bare-right-pane-tab-jobs")).toExist()
+            yield* play.expect(Locator.testId("bare-right-pane-tab-subagent")).toExist()
+
+            // Switch to Subagents mode tab and back to Jobs mode tab.
+            yield* play.click(Locator.testId("bare-right-pane-tab-subagent"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-subagent-pane")).toExist()
+
+            yield* play.click(Locator.testId("bare-right-pane-tab-jobs"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-job-pane")).toExist()
+
+            // Stop the running shell job from the right pane.
+            yield* play.click(Locator.testId("bare-job-pane-stop"))
+            yield* TestHost.settle
+            assert.deepStrictEqual(stoppedJobIds, ["sh_ergo_tp16"])
+            yield* play.expect(Locator.testId("bare-header-jobs-btn")).toHaveText("2 jobs")
+
+            // Close the jobs pane cleanly.
+            yield* play.click(Locator.testId("bare-job-pane-close"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-job-pane")).toBeAbsent()
+          }).pipe(Effect.provide(testLayer))
+        } finally {
+          if (prevOverride === undefined) {
+            delete win["__oaDesktopPostMessage"]
+          } else {
+            win["__oaDesktopPostMessage"] = prevOverride
+          }
+          resetBareNativeBridgeForTests()
+        }
+      })
+  )
 })

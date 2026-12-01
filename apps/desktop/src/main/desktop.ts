@@ -2219,12 +2219,15 @@ async function verifyAuthStateAsync(): Promise<void> {
       rt.engine.setAccessToken(verified.accessToken)
       pushAuthStateToWeb(verified)
       rt.logger.info("auth", `Session verified (${verified.email || verified.accountId})`)
-      void rt.engine.start().catch((err: unknown) => {
-        rt.logger.warn(
-          "engine",
-          `Warm start failed: ${err instanceof Error ? err.message : String(err)}`
-        )
-      })
+      void rt.engine
+        .start()
+        .then(() => rt.engine.hydrateJobsForConversation())
+        .catch((err: unknown) => {
+          rt.logger.warn(
+            "engine",
+            `Warm start failed: ${err instanceof Error ? err.message : String(err)}`
+          )
+        })
     } else if (rt.localOnlyMode) {
       rt.authVerified = false
       rt.engine.setAccessToken(null)
@@ -2237,12 +2240,15 @@ async function verifyAuthStateAsync(): Promise<void> {
         pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
       }
       pushAuthLocalOnlyToWeb()
-      void rt.engine.start().catch((err: unknown) => {
-        rt.logger.warn(
-          "engine",
-          `Local-only warm start failed: ${err instanceof Error ? err.message : String(err)}`
-        )
-      })
+      void rt.engine
+        .start()
+        .then(() => rt.engine.hydrateJobsForConversation())
+        .catch((err: unknown) => {
+          rt.logger.warn(
+            "engine",
+            `Local-only warm start failed: ${err instanceof Error ? err.message : String(err)}`
+          )
+        })
       void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
     } else if (offline) {
       await rt.localModels.ensureProbed().catch(() => null)
@@ -2903,8 +2909,10 @@ function handleDesktopMessage(raw: unknown): void {
     case "getAuth":
       if (rt.authVerified && rt.authManager.currentSession) {
         pushAuthStateToWeb(rt.authManager.currentSession)
+        void rt.engine.hydrateJobsForConversation().catch(() => undefined)
       } else if (rt.localOnlyMode) {
         pushAuthLocalOnlyToWeb()
+        void rt.engine.hydrateJobsForConversation().catch(() => undefined)
       } else {
         void verifyAuthStateAsync()
       }
@@ -3100,6 +3108,7 @@ function handleDesktopMessage(raw: unknown): void {
         if (conversationId.trim().length > 0 || (knownChildIds && knownChildIds.length > 0)) {
           void rt.engine.hydrateSubagentsForConversation(conversationId, knownChildIds).catch(() => undefined)
         }
+        void rt.engine.hydrateJobsForConversation(conversationId || undefined).catch(() => undefined)
       }
       return
 
@@ -3170,6 +3179,47 @@ function handleDesktopMessage(raw: unknown): void {
       const text = typeof body["text"] === "string" ? body["text"] : ""
       void rt.engine
         .sendSubagentMessage(subagentId, text)
+        .then((res) => pushRpcReplyToWeb(id, res))
+        .catch((err: unknown) =>
+          pushRpcReplyToWeb(id, { ok: false, error: err instanceof Error ? err.message : String(err) })
+        )
+      return
+    }
+
+    case "getJobs": {
+      if (!rt.authVerified && !rt.localOnlyMode && !isLocalModelSelection(rt.prefs.selectedModel)) {
+        pushRpcReplyToWeb(id, { ok: false, jobs: [] })
+        return
+      }
+      const conversationId = typeof body["conversationId"] === "string" ? body["conversationId"] : undefined
+      void rt.engine
+        .hydrateJobsForConversation(conversationId)
+        .then((jobs) => pushRpcReplyToWeb(id, { ok: true, jobs }))
+        .catch(() => pushRpcReplyToWeb(id, { ok: false, jobs: [] }))
+      return
+    }
+
+    case "getJobDetail": {
+      if (!rt.authVerified && !rt.localOnlyMode && !isLocalModelSelection(rt.prefs.selectedModel)) {
+        pushRpcReplyToWeb(id, { ok: false, job: null })
+        return
+      }
+      const jobId = typeof body["jobId"] === "string" ? body["jobId"] : ""
+      void rt.engine
+        .getJobDetail(jobId)
+        .then((job) => pushRpcReplyToWeb(id, { ok: job !== null, job }))
+        .catch(() => pushRpcReplyToWeb(id, { ok: false, job: null }))
+      return
+    }
+
+    case "stopJob": {
+      if (!rt.authVerified && !rt.localOnlyMode && !isLocalModelSelection(rt.prefs.selectedModel)) {
+        pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
+        return
+      }
+      const jobId = typeof body["jobId"] === "string" ? body["jobId"] : ""
+      void rt.engine
+        .stopJob(jobId)
         .then((res) => pushRpcReplyToWeb(id, res))
         .catch((err: unknown) =>
           pushRpcReplyToWeb(id, { ok: false, error: err instanceof Error ? err.message : String(err) })
