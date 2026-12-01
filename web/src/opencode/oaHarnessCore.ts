@@ -154,7 +154,11 @@ export const DEFAULT_PSIONIC_CONTEXT_TOKENS = 32_768
 export const NEON_MODEL_IDENTITY = "Gemini 4 Neon"
 export const PSIONIC_MODEL_IDENTITY = "Inkling 2 Mini (Local · Psionic)"
 export const COMPACT_LOCAL_SYSTEM_PROMPT_MAX_BYTES = 2200
-export const PSIONIC_OBS_MASK_PRESSURE_RATIO = 0.65
+export const PSIONIC_OBS_MASK_PRESSURE_RATIO = 0.8
+export const PSIONIC_OBS_MASK_KEEP_RECENT = 6
+export const PSIONIC_OBS_MASK_COOLDOWN_TURNS = 10
+export const PSIONIC_OBS_MASK_MIN_BYTES_32K = 24_000
+export const PSIONIC_OBS_MASK_MIN_RECLAIM_RATIO = 0.25
 
 export interface ToolSpillBudget {
   readonly thresholdChars: number
@@ -190,6 +194,127 @@ export const shouldTriggerPsionicObsMask = (
 ): boolean => {
   if (activeCtxTokens <= 0) return false
   return estimatedPromptTokens > Math.floor(activeCtxTokens * pressureRatio)
+}
+
+export const psionicObsMaskMinBytes = (activeCtxTokens: number): number => {
+  if (activeCtxTokens <= 0 || activeCtxTokens >= 32_768) return PSIONIC_OBS_MASK_MIN_BYTES_32K
+  if (activeCtxTokens >= 16_384) return 12_000
+  return 6_000
+}
+
+/**
+ * Local prefill break-even gate for Psionic KV/shortconv prefix caches (#14224):
+ * refuses to invalidate a large cached prefix unless masking reclaims at least
+ * 25% of the prefix tokens that would need to be cold-prefilled again.
+ */
+export const psionicObsMaskBreakEven = (
+  reclaimedBytes: number,
+  invalidatedPrefixBytes: number,
+  minReclaimRatio = PSIONIC_OBS_MASK_MIN_RECLAIM_RATIO
+): boolean => {
+  if (reclaimedBytes <= 0) return false
+  if (invalidatedPrefixBytes <= 0) return true
+  const reclaimedTokens = estimateTextTokens(reclaimedBytes)
+  const invalidatedTokens = estimateTextTokens(invalidatedPrefixBytes)
+  return invalidatedTokens <= 0 || reclaimedTokens / invalidatedTokens >= minReclaimRatio
+}
+
+const CORE_DATE_INITIAL_RE = /^Today's date:\s*([^\r\n]+)$/m
+const CORE_DATE_CHANGED_LINE_RE = /^Today's date is now:\s*[^\r\n]+\r?\n?/gm
+const CORE_DATE_ANY_LINE_RE = /^Today's date(?: is now)?:\s*[^\r\n]+$/gm
+
+export const extractSessionDateFromTexts = (texts: ReadonlyArray<string>): string | null => {
+  for (const t of texts) {
+    const m = CORE_DATE_INITIAL_RE.exec(t)
+    if (m?.[1]?.trim()) return m[1].trim()
+  }
+  return null
+}
+
+/**
+ * Freezes OpenCode's `core/date` system prompt across midnight date rollovers for local
+ * Psionic sessions (#14224), stripping mid-conversation `Today's date is now: ...` delta
+ * messages and rewriting volatile date lines to `frozenDate` so token 0 stays KV-cached.
+ */
+export const stabilizePsionicSessionDate = <
+  S extends { text?: unknown },
+  M extends object
+>(
+  system: Array<S>,
+  messages: Array<M>,
+  frozenDate: string
+): number => {
+  const cleanDate = frozenDate.trim()
+  if (!cleanDate) return 0
+  let stabilized = 0
+
+  for (let i = 0; i < system.length; i++) {
+    const part = system[i]
+    if (!part || typeof part.text !== "string") continue
+    if (CORE_DATE_ANY_LINE_RE.test(part.text)) {
+      CORE_DATE_ANY_LINE_RE.lastIndex = 0
+      const next = part.text.replace(CORE_DATE_ANY_LINE_RE, `Today's date: ${cleanDate}`)
+      if (next !== part.text) {
+        part.text = next
+        stabilized += 1
+      }
+    }
+    CORE_DATE_ANY_LINE_RE.lastIndex = 0
+  }
+
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i] as unknown as Record<string, unknown>
+    const role = msg["role"]
+    if (role !== "system" && role !== "user") continue
+    const content = msg["content"]
+    if (typeof content === "string") {
+      if (!CORE_DATE_CHANGED_LINE_RE.test(content)) {
+        CORE_DATE_CHANGED_LINE_RE.lastIndex = 0
+        continue
+      }
+      CORE_DATE_CHANGED_LINE_RE.lastIndex = 0
+      const stripped = content.replace(CORE_DATE_CHANGED_LINE_RE, "").trim()
+      stabilized += 1
+      if (!stripped) {
+        messages.splice(i, 1)
+      } else {
+        messages[i] = { ...messages[i]!, content: stripped } as M
+      }
+    } else if (Array.isArray(content)) {
+      let msgChanged = false
+      const nextParts: Array<unknown> = []
+      for (const rawPart of content) {
+        const p =
+          typeof rawPart === "object" && rawPart !== null
+            ? (rawPart as Record<string, unknown>)
+            : null
+        if (p && p["type"] === "text" && typeof p["text"] === "string") {
+          const origText = p["text"]
+          if (CORE_DATE_CHANGED_LINE_RE.test(origText)) {
+            CORE_DATE_CHANGED_LINE_RE.lastIndex = 0
+            const stripped = origText.replace(CORE_DATE_CHANGED_LINE_RE, "").trim()
+            msgChanged = true
+            stabilized += 1
+            if (stripped) {
+              nextParts.push({ ...p, text: stripped })
+            }
+            continue
+          }
+          CORE_DATE_CHANGED_LINE_RE.lastIndex = 0
+        }
+        nextParts.push(rawPart)
+      }
+      if (msgChanged) {
+        if (nextParts.length === 0) {
+          messages.splice(i, 1)
+        } else {
+          messages[i] = { ...messages[i]!, content: nextParts } as M
+        }
+      }
+    }
+  }
+
+  return stabilized
 }
 
 const utf8Truncate = (text: string, maxBytes: number): string => {

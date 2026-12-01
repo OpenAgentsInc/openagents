@@ -42,9 +42,14 @@ import {
   discoverMultiRepoWorkspaceSection,
   estimateTextTokens,
   evaluateFaithCheckReply,
+  extractSessionDateFromTexts,
   findDepSyncConsumerHint,
   hashFileOnDisk,
   obsMaskBreakEven,
+  PSIONIC_OBS_MASK_COOLDOWN_TURNS,
+  PSIONIC_OBS_MASK_KEEP_RECENT,
+  psionicObsMaskBreakEven,
+  psionicObsMaskMinBytes,
   resolveHarnessModelIdentity,
   resolveOaWorkerHarnessConfig,
   resolveToolSpillBudget,
@@ -52,6 +57,7 @@ import {
   shouldDeferCompactionForCooldown,
   shouldTriggerPsionicObsMask,
   shrinkHeadTail,
+  stabilizePsionicSessionDate,
   type CompactableMessage,
   type FaithCheckReceipts,
   type OaHarnessDiagnostics,
@@ -110,6 +116,8 @@ interface SessionHarnessState {
   initialDirtyPaths: ReadonlySet<string> | null
   contextTurnCount: number
   lastCompactionTurn: number
+  lastObsMaskTurn: number
+  frozenSessionDate: string
   lastEstimatedPromptTokens: number
   justCompactedPendingCheck: boolean
   seq: number
@@ -147,6 +155,8 @@ const createSessionState = (cwd: string): SessionHarnessState => ({
   initialDirtyPaths: null,
   contextTurnCount: 0,
   lastCompactionTurn: -100,
+  lastObsMaskTurn: -100,
+  frozenSessionDate: "",
   lastEstimatedPromptTokens: 0,
   justCompactedPendingCheck: false,
   seq: 0,
@@ -375,10 +385,11 @@ interface ObsMaskContextOptions {
  * `messages` before a model request, using `state.maskedCallStubs` so previously masked
  * tool results stay byte-identical across subsequent turns.
  *
- * For `psionic` (local KV + shortconv prefix cache), message history stays strictly
- * append-only until estimated prompt tokens exceed 65% of `activeCtxTokens`; only then
- * does a single large epoch mask commit so normal multi-step tool trajectories sustain
- * 90-99% prefix cache hits.
+ * For `psionic` (local KV + shortconv prefix cache, `#14224`):
+ *   - Keeps the last `keepM = 6` tool-result turns intact so multi-file editing never re-reads.
+ *   - Stays strictly append-only below 80% of `activeCtxTokens`.
+ *   - Enforces `>= 10` turn cooldown between mask epochs, `>= 24 KiB` batch reclaim at 32K,
+ *     and a local prefill break-even gate requiring reclaimed tokens >= 25% of invalidated prefix.
  */
 const applyStickyBreakEvenObsMask = <M extends object>(
   messages: Array<M>,
@@ -387,9 +398,9 @@ const applyStickyBreakEvenObsMask = <M extends object>(
 ): number => {
   const isPsionic = opts.providerID === PSIONIC_PROVIDER_ID
   const isLocalCloudMode = !isPsionic && opts.cacheCPct >= 100
-  const keepM = isPsionic || isLocalCloudMode ? 2 : 3
+  const keepM = isPsionic ? PSIONIC_OBS_MASK_KEEP_RECENT : isLocalCloudMode ? 2 : 3
   const epochThresh = isPsionic
-    ? Math.min(8_192, Math.max(2_048, Math.floor(opts.activeCtxTokens * 0.25)))
+    ? psionicObsMaskMinBytes(opts.activeCtxTokens)
     : isLocalCloudMode
       ? 4096
       : 12_288
@@ -423,7 +434,11 @@ const applyStickyBreakEvenObsMask = <M extends object>(
   if (totTr <= keepM) return 0
 
   if (isPsionic) {
-    // Strictly append-only until estimated prompt tokens exceed 65% of activeCtxTokens.
+    // Cooldown guard: never commit another KV-invalidating mask epoch within 10 turns (#14224).
+    if (state.contextTurnCount - state.lastObsMaskTurn < PSIONIC_OBS_MASK_COOLDOWN_TURNS) {
+      return 0
+    }
+    // Strictly append-only until estimated prompt tokens exceed 80% of activeCtxTokens.
     let msgChars = 0
     for (let i = 0; i < messages.length; i++) {
       msgChars += estimateMessageChars(messages[i]!)
@@ -440,6 +455,7 @@ const applyStickyBreakEvenObsMask = <M extends object>(
 
   const maskMsgIndices = toolMsgIndices.slice(0, totTr - keepM)
   let unmaskedBytes = 0
+  let reclaimedBytes = 0
   let firstMutMsgIdx = -1
   const pendingMasks: Array<{
     readonly msgIdx: number
@@ -460,12 +476,14 @@ const applyStickyBreakEvenObsMask = <M extends object>(
       const parsed = extractTextFromResultValue(p["result"])
       if (parsed.text.length <= minBlk || parsed.text.startsWith("[Observation masked:")) continue
       if (firstMutMsgIdx < 0) firstMutMsgIdx = msgIdx
+      const stub = buildMaskedObservationStub(name, parsed.text, parsed.isError)
       unmaskedBytes += parsed.text.length
+      reclaimedBytes += Math.max(0, parsed.text.length - stub.length)
       pendingMasks.push({
         msgIdx,
         partIdx: pi,
         callId,
-        stub: buildMaskedObservationStub(name, parsed.text, parsed.isError)
+        stub
       })
     }
   }
@@ -474,12 +492,17 @@ const applyStickyBreakEvenObsMask = <M extends object>(
     return 0
   }
 
-  if (!isPsionic) {
-    let suffixBytes = 0
-    for (let i = firstMutMsgIdx; i < messages.length; i++) {
-      suffixBytes += estimateMessageChars(messages[i]!)
+  let invalidatedBytes = 0
+  for (let i = firstMutMsgIdx; i < messages.length; i++) {
+    invalidatedBytes += estimateMessageChars(messages[i]!)
+  }
+
+  if (isPsionic) {
+    if (!psionicObsMaskBreakEven(reclaimedBytes, invalidatedBytes)) {
+      return 0
     }
-    suffixBytes = Math.max(0, suffixBytes - unmaskedBytes)
+  } else {
+    const suffixBytes = Math.max(0, invalidatedBytes - unmaskedBytes)
     const estR = isLocalCloudMode ? 16 : 6
     if (!obsMaskBreakEven(unmaskedBytes, suffixBytes, estR, opts.cacheCPct)) {
       return 0
@@ -487,6 +510,9 @@ const applyStickyBreakEvenObsMask = <M extends object>(
   }
 
   // Commit the epoch masks into both the request messages and sticky session map.
+  if (isPsionic) {
+    state.lastObsMaskTurn = state.contextTurnCount
+  }
   const byMsg = new Map<number, Map<number, string>>()
   for (const pm of pendingMasks) {
     state.maskedCallStubs.set(pm.callId, pm.stub)
@@ -1102,6 +1128,12 @@ export const createOaWorkerHarnessPlugin = (
               const modelIdentity = resolveHarnessModelIdentity(active.providerID)
 
               if (isPsionic) {
+                if (!st.frozenSessionDate) {
+                  const sysTexts = event.system.map((p) => (typeof p.text === "string" ? p.text : ""))
+                  st.frozenSessionDate = extractSessionDateFromTexts(sysTexts) ?? new Date().toDateString()
+                }
+                stabilizePsionicSessionDate(event.system, event.messages, st.frozenSessionDate)
+
                 const localSysPrompt = buildCompactLocalCodingSystemPrompt({
                   cwd: st.cwd,
                   modelIdentity,
@@ -1282,6 +1314,7 @@ export const createOaWorkerHarnessPlugin = (
                 initialDirtyPaths
               })
               st.maskedCallStubs.clear()
+              st.lastObsMaskTurn = -100
               st.lastCompactionTurn = st.contextTurnCount
               st.justCompactedPendingCheck = true
               diag.compactions += 1

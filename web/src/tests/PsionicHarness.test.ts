@@ -20,13 +20,20 @@ import {
   NEON_MODEL_IDENTITY,
   OpenAgentsEngine,
   PSIONIC_MODEL_IDENTITY,
+  PSIONIC_OBS_MASK_COOLDOWN_TURNS,
+  PSIONIC_OBS_MASK_KEEP_RECENT,
+  PSIONIC_OBS_MASK_MIN_BYTES_32K,
+  PSIONIC_OBS_MASK_PRESSURE_RATIO,
   PSIONIC_PROVIDER_ID,
+  psionicObsMaskBreakEven,
+  psionicObsMaskMinBytes,
   resolveHarnessModelIdentity,
   resolveToolSpillBudget,
   restoreBudgetForWindow,
   restoreItemCap,
   shouldDeferCompactionForCooldown,
   shouldTriggerPsionicObsMask,
+  stabilizePsionicSessionDate,
   type OpenAgentsEngineEvent,
   type TrackedWorkspaceFile
 } from "../opencode/index.ts"
@@ -216,13 +223,42 @@ describe("Phase 1c Psionic 32K local harness core algorithms (#14197)", () => {
       targetChars: 36_000
     })
 
-    // KV-cache-preserving 65% pressure gate
-    expect(shouldTriggerPsionicObsMask(21_299, 32_768)).toBe(false)
-    expect(shouldTriggerPsionicObsMask(21_300, 32_768)).toBe(true)
-    expect(shouldTriggerPsionicObsMask(10_649, 16_384)).toBe(false)
-    expect(shouldTriggerPsionicObsMask(10_650, 16_384)).toBe(true)
-    expect(shouldTriggerPsionicObsMask(5_324, 8_192)).toBe(false)
-    expect(shouldTriggerPsionicObsMask(5_325, 8_192)).toBe(true)
+    // KV-cache-preserving 80% pressure gate (#14224)
+    expect(PSIONIC_OBS_MASK_PRESSURE_RATIO).toBe(0.8)
+    expect(PSIONIC_OBS_MASK_KEEP_RECENT).toBe(6)
+    expect(PSIONIC_OBS_MASK_COOLDOWN_TURNS).toBe(10)
+    expect(psionicObsMaskMinBytes(32_768)).toBe(PSIONIC_OBS_MASK_MIN_BYTES_32K)
+    expect(psionicObsMaskMinBytes(32_768)).toBe(24_000)
+    expect(shouldTriggerPsionicObsMask(26_214, 32_768)).toBe(false)
+    expect(shouldTriggerPsionicObsMask(26_215, 32_768)).toBe(true)
+    expect(shouldTriggerPsionicObsMask(13_107, 16_384)).toBe(false)
+    expect(shouldTriggerPsionicObsMask(13_108, 16_384)).toBe(true)
+    expect(shouldTriggerPsionicObsMask(6_553, 8_192)).toBe(false)
+    expect(shouldTriggerPsionicObsMask(6_554, 8_192)).toBe(true)
+
+    // Local prefill break-even gate: reject wiping 88 KB (~22K tok) prefix for an 8 KB mask, allow 24 KB / 64 KB
+    expect(psionicObsMaskBreakEven(8_000, 88_000)).toBe(false)
+    expect(psionicObsMaskBreakEven(24_000, 64_000)).toBe(true)
+    expect(psionicObsMaskBreakEven(0, 10_000)).toBe(false)
+
+    // Frozen session core/date prevents midnight KV prefix invalidations (#14224)
+    const sysParts = [{ type: "text", text: "Rules\nToday's date: Tue Dec 01 2026\nEnd" }]
+    const dateMsgs: Array<Record<string, unknown>> = [
+      { role: "user", content: "hi" },
+      { role: "system", content: "Today's date is now: Tue Dec 01 2026" },
+      {
+        role: "system",
+        content: [
+          { type: "text", text: "Today's date is now: Wed Dec 02 2026\nKeep this notice." }
+        ]
+      }
+    ]
+    const stabilized = stabilizePsionicSessionDate(sysParts, dateMsgs, "Mon Nov 30 2026")
+    expect(stabilized).toBe(3)
+    expect(sysParts[0]!.text).toContain("Today's date: Mon Nov 30 2026")
+    expect(dateMsgs.length).toBe(2) // standalone midnight delta message stripped completely
+    expect(JSON.stringify(dateMsgs)).not.toContain("Today's date is now:")
+    expect(JSON.stringify(dateMsgs)).toContain("Keep this notice.")
 
     // Restore budget & item cap stay <= 25% of context window across 8K / 16K / 32K
     for (const [ctxWin, expectedBudget, expectedItemCap] of [
@@ -687,13 +723,13 @@ describe("Phase 1c Psionic live @opencode/sdk/effect harness integration (#14197
     }
   }, 30_000)
 
-  it("keeps Psionic message prefix strictly append-only below 65% ctx and commits a single epoch mask above 65%", async () => {
+  it("keeps Psionic message prefix strictly append-only below 80% ctx, preserves keepM=6 recent tools, and enforces cooldown (#14224)", async () => {
     const ws = makeTempDir("oa-psionic-kv-ws-")
     const cfgDir1 = makeTempDir("oa-psionic-kv-cfg1-")
     const cfgDir2 = makeTempDir("oa-psionic-kv-cfg2-")
 
-    // Create 8 files (~2.35 KB each, just under the 2,500-char 8K spill cap) with distinct anchor tokens
-    for (let i = 1; i <= 8; i++) {
+    // Create 12 files (~2.35 KB each, just under the 2,500-char 8K spill cap) with distinct anchor tokens
+    for (let i = 1; i <= 12; i++) {
       fs.writeFileSync(
         path.join(ws, `chunk_${i}.txt`),
         `${`CHUNK_${i}_DATA_0123456789abcdef\n`.repeat(74)}ANCHOR_TOKEN_C${i}=VAL_${i}001\n`,
@@ -776,24 +812,34 @@ describe("Phase 1c Psionic live @opencode/sdk/effect harness integration (#14197
       await mock32k.close()
     }
 
-    // Part B: 8K ctx (65% threshold = 5,324 tokens ~= 21.3 KB) with 9 tool calls (~2.35 KB each + overhead).
-    // Early steps stay append-only; once > 65% ctx, one epoch mask fires while preserving anchors & last 2 tool turns,
-    // and the following turn replays sticky masked stubs byte-identically without re-masking!
-    const bodies8k: Array<Record<string, unknown>> = []
-    let step8k = 0
-    const mock8k = await startMockServer(async (req, res) => {
+    // Part B: 32K ctx (80% threshold = 26,214 tokens ~= 104.8 KB) with 14 tool calls (~7.6 KB each,
+    // just under the 8,000-char 32K spill cap). Early steps stay strictly append-only; once > 80% ctx
+    // with >= 24 KB maskable and >= 25% local break-even reclaim, a single epoch mask fires while
+    // preserving anchors & the last 6 tool turns (keepM = 6), and subsequent turns honor the 10-turn
+    // cooldown with byte-identical sticky prefixes!
+    for (let i = 1; i <= 16; i++) {
+      fs.writeFileSync(
+        path.join(ws, `chunk32_${i}.txt`),
+        `${`CHUNK32_${i}_DATA_0123456789abcdef0123456789abcdef\n`.repeat(145)}ANCHOR_TOKEN_C${i}=VAL_${i}001\n`,
+        "utf8"
+      )
+    }
+
+    const bodies32kPressure: Array<Record<string, unknown>> = []
+    let step32p = 0
+    const mock32p = await startMockServer(async (req, res) => {
       const body = await readJsonBody(req)
       const tools = Array.isArray(body["tools"]) ? body["tools"] : []
       res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
       if (tools.length === 0) {
-        writeSseFrame(res, "kv8-title", DEFAULT_PSIONIC_MODEL_ID, { role: "assistant", content: "Title" })
-        writeSseFrame(res, "kv8-title", DEFAULT_PSIONIC_MODEL_ID, {}, "stop")
+        writeSseFrame(res, "kv32p-title", DEFAULT_PSIONIC_MODEL_ID, { role: "assistant", content: "Title" })
+        writeSseFrame(res, "kv32p-title", DEFAULT_PSIONIC_MODEL_ID, {}, "stop")
         res.write("data: [DONE]\n\n")
         res.end()
         return
       }
-      bodies8k.push(body)
-      step8k += 1
+      bodies32kPressure.push(body)
+      step32p += 1
       // Mirror real psionic-inkling-serve usage reporting based on actual trimmed request size
       const measuredPromptTokens = Math.ceil(JSON.stringify(body).length / 4)
       const usage = {
@@ -801,44 +847,43 @@ describe("Phase 1c Psionic live @opencode/sdk/effect harness integration (#14197
         completion_tokens: 24,
         total_tokens: measuredPromptTokens + 24
       }
-      if (step8k <= 8) {
-        const idx = ((step8k - 1) % 8) + 1
-        writeSseFrame(res, `kv8-${step8k}`, DEFAULT_PSIONIC_MODEL_ID, {
+      if (step32p <= 15) {
+        writeSseFrame(res, `kv32p-${step32p}`, DEFAULT_PSIONIC_MODEL_ID, {
           role: "assistant",
           tool_calls: [
             {
               index: 0,
-              id: `call_8k_${step8k}`,
+              id: `call_32p_${step32p}`,
               type: "function",
               function: {
                 name: "shell",
                 arguments: JSON.stringify({
-                  command: `cat chunk_${idx}.txt`
+                  command: `cat chunk32_${step32p}.txt`
                 })
               }
             }
           ]
         })
-        writeSseFrame(res, `kv8-${step8k}`, DEFAULT_PSIONIC_MODEL_ID, {}, "tool_calls", usage)
+        writeSseFrame(res, `kv32p-${step32p}`, DEFAULT_PSIONIC_MODEL_ID, {}, "tool_calls", usage)
       } else {
-        writeSseFrame(res, `kv8-${step8k}`, DEFAULT_PSIONIC_MODEL_ID, {
+        writeSseFrame(res, `kv32p-${step32p}`, DEFAULT_PSIONIC_MODEL_ID, {
           role: "assistant",
-          content: "Finished reading under 8K pressure."
+          content: "Finished reading under 32K pressure."
         })
-        writeSseFrame(res, `kv8-${step8k}`, DEFAULT_PSIONIC_MODEL_ID, {}, "stop", usage)
+        writeSseFrame(res, `kv32p-${step32p}`, DEFAULT_PSIONIC_MODEL_ID, {}, "stop", usage)
       }
       res.write("data: [DONE]\n\n")
       res.end()
     })
 
-    const engine8k = new OpenAgentsEngine({
+    const engine32p = new OpenAgentsEngine({
       cwd: ws,
       configDir: cfgDir2,
       databasePath: ":memory:",
       requireAuth: false,
       psionic: {
-        ensureServerBaseUrl: async () => mock8k.baseUrl,
-        getContextLimit: () => 8_192
+        ensureServerBaseUrl: async () => mock32p.baseUrl,
+        getContextLimit: () => 32_768
       },
       harness: {
         gitSnapshot: false
@@ -846,39 +891,44 @@ describe("Phase 1c Psionic live @opencode/sdk/effect harness integration (#14197
     })
 
     try {
-      await engine8k.sendPrompt("Inspect chunks repeatedly under 8K context.", {
+      await engine32p.sendPrompt("Inspect chunks repeatedly under 32K context.", {
         model: "psionic/inkling-2-mini"
       })
-      await engine8k.waitForIdle()
+      await engine32p.waitForIdle()
 
-      expect(engine8k.getHarnessDiagnostics().obsMasks).toBeGreaterThanOrEqual(1)
-      // Early steps well below 65% of 8K remained strictly unmasked and append-only!
-      expect(JSON.stringify(bodies8k[1])).not.toContain("[Observation masked:")
-      expect(JSON.stringify(bodies8k[2])).not.toContain("[Observation masked:")
-      expect(JSON.stringify(bodies8k[3])).not.toContain("[Observation masked:")
+      expect(engine32p.getHarnessDiagnostics().obsMasks).toBeGreaterThanOrEqual(1)
+      // Early steps below 80% of 32K remained strictly unmasked and append-only!
+      expect(JSON.stringify(bodies32kPressure[1])).not.toContain("[Observation masked:")
+      expect(JSON.stringify(bodies32kPressure[5])).not.toContain("[Observation masked:")
+      expect(JSON.stringify(bodies32kPressure[8])).not.toContain("[Observation masked:")
 
-      // Final step contains masked stubs preserving high-value anchor tokens, while keeping last 2 tool outputs unmasked!
-      const finalMsgs = bodies8k[bodies8k.length - 1]!["messages"] as Array<Record<string, unknown>>
+      // Final step contains masked stubs preserving high-value anchor tokens, while keeping last 6 tool outputs unmasked (#14224)!
+      const finalMsgs = bodies32kPressure[bodies32kPressure.length - 1]!["messages"] as Array<
+        Record<string, unknown>
+      >
       const toolMsgs = finalMsgs.filter((m) => m["role"] === "tool")
-      expect(toolMsgs.length).toBe(8)
+      expect(toolMsgs.length).toBe(15)
       const maskedToolMsgs = toolMsgs.filter((m) => String(m["content"]).includes("[Observation masked:"))
-      expect(maskedToolMsgs.length).toBeGreaterThanOrEqual(3)
+      expect(maskedToolMsgs.length).toBeGreaterThanOrEqual(5)
       expect(String(toolMsgs[0]!["content"])).toContain("ANCHOR_TOKEN_C1=VAL_1001")
-      // Last 2 tool results stay intact for Inkling's 1,024-token SWA recency window
-      expect(String(toolMsgs[toolMsgs.length - 1]!["content"])).not.toContain("[Observation masked:")
-      expect(String(toolMsgs[toolMsgs.length - 2]!["content"])).not.toContain("[Observation masked:")
+      // Last 6 tool results stay intact for multi-file editing working set (keepM = 6)
+      for (let tail = 1; tail <= 6; tail++) {
+        expect(String(toolMsgs[toolMsgs.length - tail]!["content"])).not.toContain("[Observation masked:")
+      }
 
-      // Verify sticky prefix stability AFTER the epoch mask fired (next step preserves masked prefix byte-identically)
-      const firstMaskedBodyIdx = bodies8k.findIndex((b) => JSON.stringify(b).includes("[Observation masked:"))
-      expect(firstMaskedBodyIdx).toBeGreaterThan(2)
-      if (firstMaskedBodyIdx + 1 < bodies8k.length) {
-        const afterMaskPrev = bodies8k[firstMaskedBodyIdx]!["messages"] as Array<unknown>
-        const afterMaskNext = bodies8k[firstMaskedBodyIdx + 1]!["messages"] as Array<unknown>
-        expect(JSON.stringify(afterMaskNext.slice(0, afterMaskPrev.length))).toBe(JSON.stringify(afterMaskPrev))
+      // Verify sticky prefix stability & 10-turn cooldown AFTER the epoch mask fired (subsequent steps never re-wipe!)
+      const firstMaskedBodyIdx = bodies32kPressure.findIndex((b) =>
+        JSON.stringify(b).includes("[Observation masked:")
+      )
+      expect(firstMaskedBodyIdx).toBeGreaterThan(8)
+      for (let j = firstMaskedBodyIdx + 1; j < bodies32kPressure.length; j++) {
+        const prev = bodies32kPressure[j - 1]!["messages"] as Array<unknown>
+        const next = bodies32kPressure[j]!["messages"] as Array<unknown>
+        expect(JSON.stringify(next.slice(0, prev.length))).toBe(JSON.stringify(prev))
       }
     } finally {
-      await engine8k.close()
-      await mock8k.close()
+      await engine32p.close()
+      await mock32p.close()
     }
   }, 30_000)
 
