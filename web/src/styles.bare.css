@@ -1620,6 +1620,24 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-bare-header {
   color: #f0f0f0;
 }
 
+.oa-ihud-provenance[data-provenance-kind="cloud_advisory"] {
+  color: #c7c7c7;
+}
+
+.oa-ihud-advisory {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: #f0f0f0;
+  background: rgba(240, 240, 240, 0.1);
+  border-left: 2px solid #f0f0f0;
+  padding: 2px 6px;
+}
+
+.oa-ihud-root[data-accent="cyan"] .oa-ihud-advisory {
+  border-left-color: #37d9d9;
+}
+
 .oa-ihud-controls {
   display: flex;
   align-items: center;
@@ -1681,6 +1699,56 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-bare-header {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.oa-ihud-inspector {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid #2b2b2f;
+}
+
+.oa-ihud-inspector-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.oa-ihud-inspector-title {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #f0f0f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.oa-ihud-inspector-detail {
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: #999999;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.oa-ihud-open-transcript-btn {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  border-color: #c7c7c7;
+  color: #f0f0f0;
+}
+
+.oa-ihud-root[data-accent="cyan"] .oa-ihud-open-transcript-btn {
+  border-color: #37d9d9;
+  color: #37d9d9;
+  background: rgba(55, 217, 217, 0.12);
 }
 
 .oa-ihud-metrics-grid {

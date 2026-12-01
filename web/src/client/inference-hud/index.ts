@@ -1,3 +1,29 @@
+import { Context, Effect, Exit, Layer, Scope } from "effect"
+import {
+  BrowserCanvasLayer,
+  BrowserWebGpuLayer,
+  Camera,
+  GpuBackend,
+  NativeHeadlessGpuLayer,
+  World,
+  attachCameraControls,
+  createCameraRig,
+  createPickService,
+  isEditableEventTarget,
+  projectWorldToScreen,
+  startRenderLoop,
+  stepAndRender,
+  stepCameraRig,
+  type CameraRigService,
+  type EntityId,
+  type GpuBackendKind,
+  type GpuBackendService,
+  type PickEvent,
+  type PickServiceApi,
+  type RenderedFrame,
+  type Vec3Tuple,
+  type WorldService
+} from "../../../packages/effect-3d/index.ts"
 import {
   type InferencePhase,
   type InferenceTelemetryFrame,
@@ -6,11 +32,26 @@ import {
   type InferenceViewerTier,
   normalizeInferenceViewerTier
 } from "../../shared/inference-telemetry.ts"
+import { buildHudChrome, type HudChromeHandle } from "./hud-chrome.ts"
+import {
+  PHASE_LABELS,
+  TIER_BOOKMARKS,
+  TIER_SPECS,
+  createInferenceHudStore,
+  formatModelHeadline,
+  formatTokensCompact,
+  formatUsdCost,
+  resolveInferenceProvenance,
+  type SelectableEntityDescriptor
+} from "./store.ts"
+import { buildTier1Overview, type Tier1OverviewHandle } from "./tier1-overview.ts"
+import { buildTier2LoopCore, type Tier2LoopCoreHandle } from "./tier2-loop-core.ts"
+import { buildTier3TensorMath, type Tier3TensorMathHandle } from "./tier3-tensor-math.ts"
+import { buildTier4SdkPipeline, type Tier4SdkPipelineHandle } from "./tier4-sdk-pipeline.ts"
+import { buildTier5Constellation, type Tier5ConstellationHandle } from "./tier5-constellation.ts"
 
 /**
  * Stable host contract between `BareApp.ts` and the lazy-loaded 3D Inference HUD module.
- * #14218 upgrades `mountInferenceHud` in-place to the full 5-tier `@openagentsinc/effect-3d`
- * WebGPU scene graph while preserving this exact interface.
  */
 export interface InferenceHudBridge {
   readonly getLatestFrame: () => InferenceTelemetryFrame | null
@@ -28,74 +69,61 @@ export interface MountedInferenceHud {
   readonly setTier: (tier: 1 | 2 | 3 | 4 | 5) => void
 }
 
-interface TierSpec {
-  readonly id: InferenceViewerTier
-  readonly shortLabel: string
-  readonly title: string
-  readonly subtitle: string
+export type InferenceHudBackendTag = "webgpu" | "canvas2d" | "headless"
+
+export interface InferenceHudDiagnostics {
+  readonly backend: InferenceHudBackendTag
+  readonly rawBackendKind: GpuBackendKind
+  readonly activeTier: InferenceViewerTier
+  readonly accentMode: InferenceViewerAccent
+  readonly frozen: boolean
+  readonly replayMode: "live" | "frozen" | "scrub"
+  readonly replayCount: number
+  readonly replayIndex: number
+  readonly drawCalls: number
+  readonly triangles: number
+  readonly strokeSegments: number
+  readonly instanceCount: number
+  readonly hudQuads: number
+  readonly bloomActive: boolean
+  readonly vramBytes: number
+  readonly vramBudgetBytes: number
+  readonly liveResources: number
+  readonly selectedKey: string | null
+  readonly selectedSubagentId: string | null
+  readonly provenanceKind: string
+  readonly provenanceLabel: string
+  readonly advisory: string | null
+  readonly frameCount: number
 }
 
-const TIER_SPECS: ReadonlyArray<TierSpec> = [
-  {
-    id: 1,
-    shortLabel: "1 GRID",
-    title: "MACRO GRID TOPOLOGY",
-    subtitle: "Hardware Pylon · Psionic Core · OpenCode Hub · Renderer"
-  },
-  {
-    id: 2,
-    shortLabel: "2 LOOP",
-    title: "LOOPED MOE TOWER",
-    subtitle: "6 Prelude · 12×3 Recurrent Core · 6 Postlude · 5:1 SWA/Full KV"
-  },
-  {
-    id: 3,
-    shortLabel: "3 TENSOR",
-    title: "SILICON MICROSCOPE",
-    subtitle: "128-Expert Sparse MoE · DSpark Verify · Logits Telescope"
-  },
-  {
-    id: 4,
-    shortLabel: "4 PIPE",
-    title: "SDK → IPC PIPELINE",
-    subtitle: "SSE Channel · Provider · Harness 65% Gate · Electron IPC"
-  },
-  {
-    id: 5,
-    shortLabel: "5 SWARM",
-    title: "CONSTELLATION",
-    subtitle: "Coordinator · Subagent Satellites · Hybrid Local/Cloud Route"
-  }
-]
-
-const PHASE_LABELS: Record<InferencePhase, string> = {
-  idle: "IDLE",
-  booting: "BOOTING",
-  prefill: "PREFILL",
-  reasoning: "THINKING",
-  tool_call: "TOOL CALL",
-  tool_exec: "TOOL EXEC",
-  streaming: "STREAMING",
-  verifying: "VERIFYING",
-  aborted: "ABORTED",
-  error: "ERROR"
+export interface MountedInferenceHudExtended extends MountedInferenceHud {
+  readonly getDiagnostics: () => InferenceHudDiagnostics
+  readonly stepFrame: (dtSec?: number) => RenderedFrame | null
+  readonly selectEntityByKey: (key: string | null) => boolean
+  readonly pickAtClientPoint: (clientX: number, clientY: number) => Promise<PickEvent | null>
+  readonly getEntityScreenPoint: (
+    key: string
+  ) => { readonly clientX: number; readonly clientY: number; readonly inFront: boolean } | null
+  readonly toggleAccent: () => void
+  readonly toggleFreeze: () => void
+  readonly scrubDelta: (delta: number) => void
+  readonly getGpuRef: () => GpuBackendService
 }
 
-const TOKEN_WHITE = "#f0f0f0"
-const TOKEN_LIGHT = "#c7c7c7"
-const TOKEN_MID = "#999999"
-const TOKEN_DIM = "#6b6b6b"
-const TOKEN_OUTLINE = "#4d4d4d"
-const TOKEN_CYAN = "#37d9d9"
-const TOKEN_FAULT = "#f23326"
-const TRACE_CAPACITY = 96
-
-const isEditableElement = (el: Element | null): boolean => {
-  if (!el) return false
-  const tag = el.tagName
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true
-  return (el as HTMLElement).isContentEditable === true
+export interface MountInferenceHudOptions {
+  /** Optional custom `GpuBackend` layer for deterministic headless/Canvas2D testing. */
+  readonly gpuLayer?: Layer.Layer<GpuBackend> | undefined
+  /** Force Canvas2D fallback (skips WebGPU even when `navigator.gpu` exists). */
+  readonly forceCanvas2d?: boolean | undefined
+  /** Override backing canvas dimensions (used by deterministic headless tests). */
+  readonly width?: number | undefined
+  readonly height?: number | undefined
+  /** Disable `startRenderLoop` rAF fiber for purely synchronous deterministic test stepping. */
+  readonly disableRenderLoop?: boolean | undefined
 }
+
+export const INFERENCE_HUD_VRAM_BUDGET_BYTES = 64 * 1024 * 1024
 
 const prefersReducedMotion = (): boolean => {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false
@@ -106,114 +134,354 @@ const prefersReducedMotion = (): boolean => {
   }
 }
 
-const formatModelHeadline = (frame: InferenceTelemetryFrame | null): string => {
-  if (!frame) return "AWAITING INFERENCE STREAM"
-  const rawModel = frame.modelId.trim()
-  const modelName = rawModel.includes("/") ? rawModel.split("/").slice(1).join("/") : rawModel
-  const backend = frame.hardware.backend.trim() || frame.providerId.trim() || "runtime"
-  return `${modelName || "MODEL"} · ${backend}`.toUpperCase()
+const mapBackendTag = (kind: GpuBackendKind): InferenceHudBackendTag => {
+  if (kind === "webgpu") return "webgpu"
+  if (kind === "canvas2d") return "canvas2d"
+  return "headless"
 }
 
-const resolveProvenanceBadge = (
-  frame: InferenceTelemetryFrame | null,
-  tier: InferenceViewerTier
-): { readonly label: string; readonly kind: "probe" | "runtime" | "schematic" | "idle" } => {
-  if (!frame) {
-    return { label: "AWAITING TELEMETRY", kind: "idle" }
-  }
-  if (frame.tensorProbe !== null && frame.provenance === "live_tensor_probe") {
-    return { label: "LIVE TENSOR PROBE", kind: "probe" }
-  }
-  if (tier === 2 || tier === 3) {
-    return { label: "SCHEMATIC · TELEMETRY-DRIVEN", kind: "schematic" }
-  }
-  if (frame.provenance === "architectural_schematic") {
-    return { label: "SCHEMATIC · TELEMETRY-DRIVEN", kind: "schematic" }
-  }
-  return { label: "LIVE RUNTIME TELEMETRY", kind: "runtime" }
-}
-
-const formatTokensCompact = (value: number): string => {
-  if (!Number.isFinite(value) || value <= 0) return "0"
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
-  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`
-  return String(Math.round(value))
-}
-
-const formatCostLabel = (frame: InferenceTelemetryFrame | null): string => {
-  if (!frame) return "—"
-  if (frame.providerId === "psionic") return "$0.00 LOCAL"
-  if (frame.runtime.costUsd <= 0) return "$0.00"
-  if (frame.runtime.costUsd < 0.01) return `$${frame.runtime.costUsd.toFixed(4)}`
-  return `$${frame.runtime.costUsd.toFixed(2)}`
-}
-
-const drawCutCornerBox = (
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  cut: number,
-  strokeStyle: string,
-  fillStyle?: string
-): void => {
-  const c = Math.max(0, Math.min(cut, Math.min(w, h) * 0.35))
-  ctx.beginPath()
-  ctx.moveTo(x, y)
-  ctx.lineTo(x + w - c, y)
-  ctx.lineTo(x + w, y + c)
-  ctx.lineTo(x + w, y + h)
-  ctx.lineTo(x + c, y + h)
-  ctx.lineTo(x, y + h - c)
-  ctx.closePath()
-  if (fillStyle) {
-    ctx.fillStyle = fillStyle
-    ctx.fill()
-  }
-  ctx.strokeStyle = strokeStyle
-  ctx.stroke()
-}
-
-export async function mountInferenceHud(
+const computeBackingDimensions = (
   container: HTMLElement,
-  bridge: InferenceHudBridge
-): Promise<MountedInferenceHud> {
+  opts?: MountInferenceHudOptions
+): { readonly cssW: number; readonly cssH: number; readonly backingW: number; readonly backingH: number; readonly dpr: number } => {
+  const rect = typeof container.getBoundingClientRect === "function"
+    ? container.getBoundingClientRect()
+    : { width: 0, height: 0 }
+  const cssW = Math.max(
+    240,
+    Math.min(1360, Math.round(opts?.width ?? (rect.width || container.clientWidth || 460)))
+  )
+  const cssH = Math.max(
+    240,
+    Math.min(960, Math.round(opts?.height ?? (rect.height || container.clientHeight || 640)))
+  )
+  const rawDpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1
+  let dpr = opts?.forceCanvas2d ? 1 : Math.min(rawDpr, 1.5)
+  // Keep pixel count comfortably inside the <= 64 MB HDR + bloom + pick VRAM budget
+  while (Math.round(cssW * dpr) * Math.round(cssH * dpr) > 1_280_000 && dpr > 1) {
+    dpr = Math.max(1, dpr - 0.25)
+  }
+  return {
+    cssW,
+    cssH,
+    backingW: Math.round(cssW * dpr),
+    backingH: Math.round(cssH * dpr),
+    dpr
+  }
+}
+
+interface MountedSceneRuntime {
+  readonly world: WorldService
+  readonly gpu: GpuBackendService
+  readonly cameraRig: CameraRigService
+  readonly pickService: PickServiceApi
+  readonly tier1: Tier1OverviewHandle
+  readonly tier2: Tier2LoopCoreHandle
+  readonly tier3: Tier3TensorMathHandle
+  readonly tier4: Tier4SdkPipelineHandle
+  readonly tier5: Tier5ConstellationHandle
+  readonly hudChrome: HudChromeHandle
+}
+
+interface SceneCallbacks {
+  readonly getTier: () => InferenceViewerTier
+  readonly getAccentMode: () => InferenceViewerAccent
+  readonly isDisposed: () => boolean
+  readonly isFrozen: () => boolean
+  readonly isBusy: () => boolean
+  readonly getLastActivityMs: () => number
+  readonly markActivity: () => void
+  readonly onBookmarkKey: (tier: InferenceViewerTier) => void
+  readonly onToggleAccentKey: () => void
+  readonly onToggleFreezeKey: () => void
+  readonly onResetKey: () => void
+  readonly onScrubDeltaKey: (delta: number) => void
+  readonly onPickEvent: (ev: PickEvent) => void
+  readonly onDoubleClickCanvas: (xPx: number, yPx: number) => boolean
+  readonly onFrameTick: (elapsed: number, dt: number) => void
+  readonly onCaptureCamera: (viewProj: Float32Array, eye: Vec3Tuple) => void
+  readonly onFrameRendered: (frame: RenderedFrame) => void
+}
+
+/**
+ * Pure Effect scene graph builder (contains zero `Effect.runSync`/`Effect.runPromise` calls).
+ */
+const buildInferenceHudSceneEffect = (
+  canvas: HTMLCanvasElement,
+  gpuLayer: Layer.Layer<GpuBackend>,
+  outerScope: Scope.Closeable,
+  initialTier: InferenceViewerTier,
+  reducedMotion: boolean,
+  baseDpr: number,
+  disableRenderLoop: boolean,
+  callbacks: SceneCallbacks
+): Effect.Effect<MountedSceneRuntime, unknown> =>
+  Effect.gen(function* () {
+    const appLayer = Layer.mergeAll(
+      World.layer({ clearColor: [0, 0, 0, 1] }),
+      gpuLayer
+    )
+    const ctx = yield* Layer.buildWithScope(appLayer, outerScope)
+    const world = Context.get(ctx, World)
+    const gpu = Context.get(ctx, GpuBackend)
+
+    const runtime = yield* Effect.gen(function* () {
+      yield* world.setClearColor([0, 0, 0, 1])
+      yield* world.setAmbientLight(0.22)
+      yield* world.setDirectionalLight({ direction: [0.55, 0.9, 0.65], intensity: 0.9 })
+
+      const camHandle = yield* Camera({
+        position: [12, 12, 22],
+        target: [0, 1.15, -1.8],
+        fovYDegrees: 46,
+        near: 0.15,
+        far: 340
+      })
+
+      const cameraRig = createCameraRig({
+        bookmarks: TIER_BOOKMARKS,
+        prefersReducedMotion: reducedMotion,
+        idleOrbitRadPerSec: 0.032,
+        minRadius: 3.2,
+        maxRadius: 68,
+        world,
+        cameraEntityId: camHandle.id
+      })
+      cameraRig.flyToIndex(initialTier - 1, { instant: true })
+      stepCameraRig(cameraRig, 0)
+
+      // Build all 5 continuous zoom-tier zones on the unified Grid world
+      const tier1 = yield* buildTier1Overview()
+      const tier2 = yield* buildTier2LoopCore()
+      const tier3 = yield* buildTier3TensorMath()
+      const tier4 = yield* buildTier4SdkPipeline()
+      const tier5 = yield* buildTier5Constellation()
+      const hudChrome = yield* buildHudChrome()
+
+      const initialBounds = [
+        ...tier1.entities,
+        ...tier2.entities,
+        ...tier3.entities,
+        ...tier4.entities,
+        ...tier5.getEntities()
+      ].map((e) => e.bounds)
+
+      const pickService = yield* createPickService(world, gpu, {
+        hoverThrottleMs: 67,
+        cpuFallback: true,
+        bounds: initialBounds
+      })
+
+      // Attach Scope-managed interactive camera controls + keyboard shortcuts (guarded by isEditableEventTarget)
+      yield* attachCameraControls(canvas, cameraRig, {
+        flyDurationMs: 420,
+        onBookmarkSelect: (_bm, idx) => {
+          if (typeof document !== "undefined" && isEditableEventTarget(document.activeElement)) return
+          if (idx >= 0 && idx < 5) {
+            callbacks.onBookmarkKey((idx + 1) as InferenceViewerTier)
+          }
+        },
+        onReset: () => {
+          if (typeof document !== "undefined" && isEditableEventTarget(document.activeElement)) return
+          callbacks.onResetKey()
+        },
+        onToggleFreeze: () => {
+          if (typeof document !== "undefined" && isEditableEventTarget(document.activeElement)) return
+          callbacks.onToggleFreezeKey()
+        },
+        onToggleAccent: () => {
+          if (typeof document !== "undefined" && isEditableEventTarget(document.activeElement)) return
+          callbacks.onToggleAccentKey()
+        },
+        onScrubDelta: (delta) => {
+          if (typeof document !== "undefined" && isEditableEventTarget(document.activeElement)) return
+          callbacks.onScrubDeltaKey(delta)
+        },
+        onDoubleClick: (xPx, yPx) => callbacks.onDoubleClickCanvas(xPx, yPx),
+        onUserInteraction: () => {
+          callbacks.markActivity()
+        }
+      })
+
+      yield* pickService.attachDomPicking(canvas, {
+        enableHover: false,
+        onPickEvent: (ev) => {
+          callbacks.markActivity()
+          callbacks.onPickEvent(ev)
+        }
+      })
+
+      yield* world.onRenderPass("opaque", (passCtx) => {
+        callbacks.onCaptureCamera(passCtx.snapshot.viewProjMatrix, passCtx.snapshot.cameraEye)
+      })
+
+      yield* world.onFrame(({ elapsed, dt }) => {
+        stepCameraRig(cameraRig, dt)
+        callbacks.onFrameTick(elapsed, dt)
+      })
+
+      // Render warm-up frame so camera projection matrix is populated immediately
+      const firstFrame = yield* stepAndRender(1 / 60)
+      callbacks.onFrameRendered(firstFrame)
+
+      if (!disableRenderLoop && gpu.kind !== "software") {
+        const isCanvas2d = gpu.kind === "canvas2d"
+        yield* startRenderLoop({
+          maxFps: isCanvas2d ? 30 : 60,
+          idleFps: 15,
+          idleTimeoutMs: 10_000,
+          lastActivityMs: () => callbacks.getLastActivityMs(),
+          isHidden: () =>
+            callbacks.isDisposed() ||
+            callbacks.isFrozen() ||
+            (typeof document !== "undefined" && document.visibilityState === "hidden"),
+          isBusy: () => callbacks.isBusy(),
+          dprCapWhenBusy: 1.5,
+          baseDpr,
+          autoShedBloomMs: 4.0,
+          autoShedBloomFrames: 10,
+          onFrameRendered: (rendered) => callbacks.onFrameRendered(rendered)
+        })
+      }
+
+      return {
+        world,
+        gpu,
+        cameraRig,
+        pickService,
+        tier1,
+        tier2,
+        tier3,
+        tier4,
+        tier5,
+        hudChrome
+      }
+    }).pipe(
+      Effect.provideService(World, world),
+      Effect.provideService(GpuBackend, gpu),
+      Effect.provideService(Scope.Scope, outerScope)
+    )
+
+    return runtime
+  })
+
+/**
+ * Builds the tiered GPU fallback layer:
+ * 1. Explicit `opts.gpuLayer` (for deterministic tests)
+ * 2. Real `BrowserWebGpuLayer` (`<= 64 MB` VRAM, HDR + quadratic-knee bloom)
+ * 3. Automatic `BrowserCanvasLayer` (Canvas2D fallback when WebGPU is absent or fails)
+ * 4. Automatic `NativeHeadlessGpuLayer` (for non-canvas test runtimes like happy-dom)
+ */
+const makeResilientGpuLayer = (
+  canvas: HTMLCanvasElement,
+  backingW: number,
+  backingH: number,
+  dpr: number,
+  reducedMotion: boolean,
+  opts?: MountInferenceHudOptions
+): Layer.Layer<GpuBackend> => {
+  if (opts?.gpuLayer) {
+    return opts.gpuLayer
+  }
+  const renderGraph = {
+    hdrEnabled: true,
+    dpr,
+    bloom: {
+      enabled: !reducedMotion,
+      threshold: 0.85,
+      knee: 0.25,
+      mix: 0.28,
+      levels: 4
+    },
+    exposure: 1.35,
+    blackLift: 0.014,
+    reducedMotion
+  } as const
+
+  const canvas2dRenderGraph = {
+    hdrEnabled: false,
+    dpr: 1,
+    bloom: { enabled: false, levels: 0 },
+    exposure: 1.35,
+    blackLift: 0.014,
+    reducedMotion
+  } as const
+
+  const headlessFallback = NativeHeadlessGpuLayer({
+    width: Math.min(160, backingW),
+    height: Math.min(120, backingH),
+    vramBudgetBytes: INFERENCE_HUD_VRAM_BUDGET_BYTES,
+    renderGraph: canvas2dRenderGraph
+  })
+
+  if (opts?.forceCanvas2d) {
+    return BrowserCanvasLayer(canvas, {
+      width: backingW,
+      height: backingH,
+      vramBudgetBytes: INFERENCE_HUD_VRAM_BUDGET_BYTES,
+      renderGraph: canvas2dRenderGraph,
+      gpu: undefined
+    }).pipe(Layer.catch(() => headlessFallback))
+  }
+
+  const webGpuLayer = BrowserWebGpuLayer(canvas, {
+    width: backingW,
+    height: backingH,
+    vramBudgetBytes: INFERENCE_HUD_VRAM_BUDGET_BYTES,
+    powerPreference: "low-power",
+    maxStrokeSegments: 16_384,
+    maxDynamicInstances: 4096,
+    maxHudQuads: 4096,
+    renderGraph
+  })
+
+  const canvas2dFallback = BrowserCanvasLayer(canvas, {
+    width: backingW,
+    height: backingH,
+    vramBudgetBytes: INFERENCE_HUD_VRAM_BUDGET_BYTES,
+    renderGraph: canvas2dRenderGraph,
+    gpu: undefined
+  })
+
+  return webGpuLayer.pipe(
+    Layer.catch(() => canvas2dFallback),
+    Layer.catch(() => headlessFallback)
+  )
+}
+
+/**
+ * Extended internal mount entry point exposing deterministic test & E2E inspection handles
+ * while keeping `mountInferenceHud(container, bridge)` 100% compatible with `BareApp.ts`.
+ */
+export async function mountInferenceHudWithOptions(
+  container: HTMLElement,
+  bridge: InferenceHudBridge,
+  options?: MountInferenceHudOptions
+): Promise<MountedInferenceHudExtended> {
   const initialPrefs = bridge.getPrefs()
   let activeTier: InferenceViewerTier = normalizeInferenceViewerTier(initialPrefs.defaultTier, 1)
   let accentMode: InferenceViewerAccent = initialPrefs.accentMode === "mono" ? "mono" : "cyan"
-  let frozen = false
+  const reducedMotion = prefersReducedMotion()
   let disposed = false
-  let rafId: number | null = null
-  let latestFrame: InferenceTelemetryFrame | null = bridge.getLatestFrame()
-  let displayFrame: InferenceTelemetryFrame | null = latestFrame
-  let pulsePhase = 0
-  let lastDrawMs = 0
+  let lastActivityMs = typeof performance !== "undefined" ? performance.now() : Date.now()
+  let renderedFrameCount = 0
+  let lastViewProj: Float32Array | null = null
+  let lastCameraEye: Vec3Tuple = [12, 12, 22]
 
-  // Fixed-capacity ring buffer for zero-allocation sparkline rendering.
-  const tokHistory = new Float32Array(TRACE_CAPACITY)
-  const itlHistory = new Float32Array(TRACE_CAPACITY)
-  let historyHead = 0
-  let historyCount = 0
-
-  const recordTraceSample = (frame: InferenceTelemetryFrame): void => {
-    tokHistory[historyHead] = Math.max(0, frame.runtime.instantTokPerSec)
-    itlHistory[historyHead] = Math.max(0, frame.runtime.lastItlMs)
-    historyHead = (historyHead + 1) % TRACE_CAPACITY
-    if (historyCount < TRACE_CAPACITY) historyCount += 1
+  const store = createInferenceHudStore()
+  const initialFrame = bridge.getLatestFrame()
+  if (initialFrame) {
+    store.push(initialFrame)
   }
 
-  if (latestFrame) {
-    recordTraceSample(latestFrame)
-  }
-
-  // Build crisp Institute Noir container DOM (never steals focus).
+  // Build crisp Institute Noir container DOM preserving every existing data-testid
   const root = document.createElement("div")
   root.className = "oa-ihud-root"
   root.setAttribute("data-testid", "inference-hud-host")
   root.setAttribute("data-tier", String(activeTier))
   root.setAttribute("data-accent", accentMode)
   root.setAttribute("data-frozen", "false")
+  root.setAttribute("data-backend", "headless")
 
   const canvas = document.createElement("canvas")
   canvas.className = "oa-ihud-canvas"
@@ -221,7 +489,7 @@ export async function mountInferenceHud(
   canvas.setAttribute("aria-label", "Live 3D inference telemetry visualization")
   root.appendChild(canvas)
 
-  // Top HUD rail: model/phase/provenance on left, tier & accent controls on right.
+  // Top HUD rail: model/phase/provenance on left, tier/accent/freeze/reset controls on right
   const topRail = document.createElement("div")
   topRail.className = "oa-ihud-top-rail"
 
@@ -244,7 +512,13 @@ export async function mountInferenceHud(
   provenanceChip.setAttribute("data-testid", "inference-hud-provenance")
 
   badgeRow.append(phasePill, provenanceChip)
-  titleCard.append(headlineEl, badgeRow)
+
+  const advisoryStrip = document.createElement("div")
+  advisoryStrip.className = "oa-ihud-advisory"
+  advisoryStrip.setAttribute("data-testid", "inference-hud-advisory")
+  advisoryStrip.style.display = "none"
+
+  titleCard.append(headlineEl, badgeRow, advisoryStrip)
 
   const controlsBar = document.createElement("div")
   controlsBar.className = "oa-ihud-controls"
@@ -286,9 +560,39 @@ export async function mountInferenceHud(
   topRail.append(titleCard, controlsBar)
   root.appendChild(topRail)
 
-  // Bottom HUD instrumentation strip.
+  // Bottom HUD rail: selected entity inspector + tier caption + metrics + subagent chips
   const bottomRail = document.createElement("div")
   bottomRail.className = "oa-ihud-bottom-rail"
+
+  const inspectorCard = document.createElement("div")
+  inspectorCard.className = "oa-ihud-inspector"
+  inspectorCard.setAttribute("data-testid", "inference-hud-inspector")
+
+  const inspectorTextWrap = document.createElement("div")
+  inspectorTextWrap.className = "oa-ihud-inspector-text"
+
+  const inspectorTitleEl = document.createElement("div")
+  inspectorTitleEl.className = "oa-ihud-inspector-title"
+
+  const inspectorDetailEl = document.createElement("div")
+  inspectorDetailEl.className = "oa-ihud-inspector-detail"
+
+  inspectorTextWrap.append(inspectorTitleEl, inspectorDetailEl)
+
+  const openTranscriptBtn = document.createElement("button")
+  openTranscriptBtn.type = "button"
+  openTranscriptBtn.className = "oa-ihud-chip-btn oa-ihud-open-transcript-btn"
+  openTranscriptBtn.setAttribute("data-testid", "inference-hud-open-transcript")
+  openTranscriptBtn.textContent = "OPEN TRANSCRIPT"
+  openTranscriptBtn.style.display = "none"
+  openTranscriptBtn.addEventListener("click", () => {
+    const subId = selectedEntity?.subagentId
+    if (subId) {
+      bridge.onOpenSubagentTranscript?.(subId)
+    }
+  })
+
+  inspectorCard.append(inspectorTextWrap, openTranscriptBtn)
 
   const tierCaption = document.createElement("div")
   tierCaption.className = "oa-ihud-tier-caption"
@@ -297,7 +601,7 @@ export async function mountInferenceHud(
   const metricsGrid = document.createElement("div")
   metricsGrid.className = "oa-ihud-metrics-grid"
 
-  const makeMetricCell = (label: string, testId: string) => {
+  const makeMetricCell = (label: string, testId: string): HTMLSpanElement => {
     const cell = document.createElement("div")
     cell.className = "oa-ihud-metric-cell"
     const lbl = document.createElement("span")
@@ -321,21 +625,129 @@ export async function mountInferenceHud(
   subagentsRow.className = "oa-ihud-subagents-row"
   subagentsRow.setAttribute("data-testid", "inference-hud-subagents")
 
-  bottomRail.append(tierCaption, metricsGrid, subagentsRow)
+  bottomRail.append(inspectorCard, tierCaption, metricsGrid, subagentsRow)
   root.appendChild(bottomRail)
   container.appendChild(root)
 
+  const dims = computeBackingDimensions(container, options)
+  canvas.width = dims.backingW
+  canvas.height = dims.backingH
+
+  const outerScope = Effect.runSync(Scope.make())
+  const gpuLayer = makeResilientGpuLayer(
+    canvas,
+    dims.backingW,
+    dims.backingH,
+    dims.dpr,
+    reducedMotion,
+    options
+  )
+
+  let runtime: MountedSceneRuntime | null = null
+  let selectedEntity: SelectableEntityDescriptor | null = null
+  const entityById = new Map<EntityId, SelectableEntityDescriptor>()
+  const entityByKey = new Map<string, SelectableEntityDescriptor>()
+
+  const getAllEntities = (): ReadonlyArray<SelectableEntityDescriptor> => {
+    if (!runtime) return []
+    return [
+      ...runtime.tier1.entities,
+      ...runtime.tier2.entities,
+      ...runtime.tier3.entities,
+      ...runtime.tier4.entities,
+      ...runtime.tier5.getEntities()
+    ]
+  }
+
+  const rebuildEntityIndex = (): void => {
+    entityById.clear()
+    entityByKey.clear()
+    const all = getAllEntities()
+    for (let i = 0; i < all.length; i++) {
+      const ent = all[i]!
+      entityByKey.set(ent.key, ent)
+      entityById.set(ent.entityId, ent)
+      if (ent.aliasEntityIds) {
+        for (const aliasId of ent.aliasEntityIds) {
+          entityById.set(aliasId, ent)
+        }
+      }
+    }
+    if (runtime) {
+      runtime.pickService.setBounds(all.map((e) => e.bounds))
+    }
+    if (selectedEntity && !entityByKey.has(selectedEntity.key)) {
+      selectedEntity = null
+    }
+  }
+
+  const selectEntity = (ent: SelectableEntityDescriptor | null): void => {
+    selectedEntity = ent
+    const key = ent?.key ?? null
+    if (runtime) {
+      runtime.tier1.setSelectedKey(key)
+      runtime.tier2.setSelectedKey(key)
+      runtime.tier3.setSelectedKey(key)
+      runtime.tier4.setSelectedKey(key)
+      runtime.tier5.setSelectedKey(key)
+    }
+    syncDom()
+  }
+
+  const selectDefaultEntityForTier = (tier: InferenceViewerTier): void => {
+    const defaultKey =
+      tier === 1
+        ? "station:psionic"
+        : tier === 2
+          ? "tier2:loop-core"
+          : tier === 3
+            ? "tier3:expert-field"
+            : tier === 4
+              ? "tier4:stage-serve"
+              : "tier5:coordinator"
+    const match = entityByKey.get(defaultKey) ?? null
+    if (match) {
+      selectEntity(match)
+    }
+  }
+
+  const stepOneFrameSync = (dtSec = 1 / 60): RenderedFrame | null => {
+    if (disposed || !runtime) return null
+    const rendered = Effect.runSync(
+      stepAndRender(dtSec).pipe(
+        Effect.provideService(World, runtime.world),
+        Effect.provideService(GpuBackend, runtime.gpu)
+      )
+    )
+    renderedFrameCount += 1
+    return rendered
+  }
+
   const syncDom = (): void => {
     if (disposed) return
-    const frame = displayFrame
+    const frame = store.currentFrame()
     const tierSpec = TIER_SPECS.find((t) => t.id === activeTier) ?? TIER_SPECS[0]!
     const phase: InferencePhase = frame?.phase ?? "idle"
-    const provenance = resolveProvenanceBadge(frame, activeTier)
+    const provenance = resolveInferenceProvenance(frame, activeTier)
+    const backendTag: InferenceHudBackendTag = runtime
+      ? mapBackendTag(runtime.gpu.kind)
+      : "headless"
 
     root.setAttribute("data-tier", String(activeTier))
     root.setAttribute("data-accent", accentMode)
-    root.setAttribute("data-frozen", frozen ? "true" : "false")
+    root.setAttribute("data-frozen", store.isFrozen() ? "true" : "false")
     root.setAttribute("data-phase", phase)
+    root.setAttribute("data-backend", backendTag)
+    root.setAttribute("data-provenance-kind", provenance.kind)
+    if (provenance.advisory) {
+      root.setAttribute("data-advisory", provenance.advisory)
+      advisoryStrip.textContent = provenance.advisory
+      advisoryStrip.style.display = "block"
+    } else {
+      root.removeAttribute("data-advisory")
+      advisoryStrip.textContent = ""
+      advisoryStrip.style.display = "none"
+    }
 
     headlineEl.textContent = formatModelHeadline(frame)
     phasePill.textContent = PHASE_LABELS[phase]
@@ -352,10 +764,29 @@ export async function mountInferenceHud(
     accentBtn.textContent = accentMode === "cyan" ? "CYAN" : "MONO"
     accentBtn.setAttribute("data-active", accentMode === "cyan" ? "true" : "false")
 
-    freezeBtn.textContent = frozen ? "FROZEN" : "LIVE"
-    freezeBtn.setAttribute("data-active", frozen ? "true" : "false")
+    freezeBtn.textContent = store.isFrozen() ? "FROZEN" : "LIVE"
+    freezeBtn.setAttribute("data-active", store.isFrozen() ? "true" : "false")
 
     tierCaption.textContent = `${tierSpec.title} — ${tierSpec.subtitle}`
+
+    // Inspector card readout + 1-click Open Transcript for selected subagent
+    if (selectedEntity) {
+      const summary = selectedEntity.summarize(frame)
+      inspectorTitleEl.textContent = `${selectedEntity.label} · ${summary.subtitle}`
+      inspectorDetailEl.textContent = `${summary.line1} · ${summary.line2}`
+      if (selectedEntity.subagentId) {
+        openTranscriptBtn.style.display = "inline-flex"
+        openTranscriptBtn.setAttribute("data-subagent-id", selectedEntity.subagentId)
+      } else {
+        openTranscriptBtn.style.display = "none"
+        openTranscriptBtn.removeAttribute("data-subagent-id")
+      }
+    } else {
+      inspectorTitleEl.textContent = `${tierSpec.title} · INSPECTOR`
+      inspectorDetailEl.textContent = "Click any 3D station or subagent pylon to inspect"
+      openTranscriptBtn.style.display = "none"
+      openTranscriptBtn.removeAttribute("data-subagent-id")
+    }
 
     if (!frame) {
       tokVal.textContent = "—"
@@ -395,10 +826,10 @@ export async function mountInferenceHud(
           ? `${(usedMb / 1024).toFixed(1)}/${(frame.hardware.totalMb / 1024).toFixed(0)}GB`
           : frame.hardware.archetype.toUpperCase()
       const dsparkPart = frame.runtime.dsparkActive ? " · DSPARK" : ""
-      memVal.textContent = `${memPart} · ${formatCostLabel(frame)}${dsparkPart}`
+      memVal.textContent = `${memPart} · ${formatUsdCost(frame)}${dsparkPart}`
     }
 
-    // Update subagent quick-jump chips if subagents are present in telemetry.
+    // Subagent quick-jump chips (clicking selects in 3D AND invokes onOpenSubagentTranscript)
     const subs = frame?.pipeline.subagents ?? []
     subagentsRow.replaceChildren()
     if (subs.length > 0) {
@@ -411,6 +842,8 @@ export async function mountInferenceHud(
         chip.setAttribute("data-status", sub.status)
         chip.textContent = `${sub.label} · ${sub.status.toUpperCase()}`
         chip.addEventListener("click", () => {
+          const ent = entityByKey.get(`subagent:${sub.id}`) ?? null
+          if (ent) selectEntity(ent)
           bridge.onOpenSubagentTranscript?.(sub.id)
         })
         subagentsRow.appendChild(chip)
@@ -420,487 +853,358 @@ export async function mountInferenceHud(
     }
   }
 
-  let cssWidth = 0
-  let cssHeight = 0
-
-  const resizeCanvas = (): void => {
-    if (disposed) return
-    const rect = container.getBoundingClientRect()
-    const w = Math.max(240, Math.round(rect.width || container.clientWidth || 460))
-    const h = Math.max(240, Math.round(rect.height || container.clientHeight || 640))
-    // Cap DPR to 1.5x during active inference per spec §8 GPU contention budget.
-    const rawDpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1
-    const isActive = (displayFrame?.phase ?? "idle") !== "idle"
-    const dpr = Math.min(rawDpr, isActive ? 1.5 : 2)
-    cssWidth = w
-    cssHeight = h
-    const targetW = Math.round(w * dpr)
-    const targetH = Math.round(h * dpr)
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW
-      canvas.height = targetH
-    }
-  }
-
-  const drawFrame = (nowMs: number): void => {
-    if (disposed) return
-    let ctx: CanvasRenderingContext2D | null = null
-    try {
-      ctx = canvas.getContext("2d")
-    } catch {
-      return
-    }
-    if (!ctx || cssWidth <= 0 || cssHeight <= 0) return
-
-    const dpr = canvas.width / cssWidth
-    ctx.save()
-    ctx.scale(dpr, dpr)
-
-    const w = cssWidth
-    const h = cssHeight
-    const frame = displayFrame
-    const phase: InferencePhase = frame?.phase ?? "idle"
-    const isActive = phase !== "idle" && phase !== "aborted"
-    const activeAccent = accentMode === "cyan" ? TOKEN_CYAN : TOKEN_WHITE
-    const faultColor = accentMode === "cyan" ? TOKEN_FAULT : TOKEN_WHITE
-    const reduced = prefersReducedMotion()
-
-    if (!frozen && !reduced) {
-      const dt = lastDrawMs > 0 ? Math.min(0.1, (nowMs - lastDrawMs) / 1000) : 0.016
-      const speed = isActive
-        ? Math.max(0.7, Math.min(5.0, (frame?.runtime.instantTokPerSec ?? 18) / 18))
-        : 0.25
-      pulsePhase = (pulsePhase + dt * speed) % 1
-    }
-    lastDrawMs = nowMs
-
-    // 1. Pure black void ground (#000000) matching The Grid.
-    ctx.fillStyle = "#000000"
-    ctx.fillRect(0, 0, w, h)
-
-    // 2. Perspective floor grid fading smoothly into the horizon void.
-    const horizonY = Math.round(h * 0.44)
-    const floorBottom = h - 76
-    const vanishX = w * 0.5
-    ctx.lineWidth = 1
-    for (let row = 1; row <= 10; row += 1) {
-      const t = row / 10
-      const y = horizonY + t * t * (floorBottom - horizonY)
-      const alpha = Math.max(0.05, Math.min(0.38, t * 0.42))
-      ctx.strokeStyle = row % 3 === 0 ? `rgba(210, 210, 210, ${alpha})` : `rgba(120, 120, 120, ${alpha * 0.7})`
-      ctx.beginPath()
-      ctx.moveTo(16, y)
-      ctx.lineTo(w - 16, y)
-      ctx.stroke()
-    }
-    for (let col = -6; col <= 6; col += 1) {
-      const spread = col / 6
-      const bx = vanishX + spread * w * 0.72
-      const tx = vanishX + spread * w * 0.16
-      const isMajor = col % 3 === 0
-      ctx.strokeStyle = isMajor ? "rgba(180, 180, 180, 0.24)" : "rgba(105, 105, 105, 0.13)"
-      ctx.beginPath()
-      ctx.moveTo(tx, horizonY)
-      ctx.lineTo(bx, floorBottom)
-      ctx.stroke()
-    }
-
-    // 3. Tier-specific monochrome schematic scene.
-    const midY = Math.round(h * 0.5)
-    const stageLeft = Math.round(w * 0.11)
-    const stageRight = Math.round(w * 0.89)
-    const spanW = stageRight - stageLeft
-
-    if (activeTier === 1) {
-      // Tier 1: Macro Grid Pipeline Topology (4 stations + conduit + traveling packets)
-      const stations = [
-        { x: stageLeft + spanW * 0.08, label: (frame?.hardware.archetype ?? "HW").toUpperCase(), sub: frame?.hardware.backend ?? "GPU" },
-        { x: stageLeft + spanW * 0.36, label: "PSIONIC", sub: frame?.runtime.dsparkActive ? "48S·DSPARK" : "48-SLOT" },
-        { x: stageLeft + spanW * 0.65, label: "OPENCODE", sub: `${frame?.pipeline.activeTools.length ?? 0} TOOLS` },
-        { x: stageLeft + spanW * 0.92, label: "RENDERER", sub: "IPC" }
-      ]
-
-      // Conduit spine
-      ctx.strokeStyle = isActive ? activeAccent : TOKEN_OUTLINE
-      ctx.lineWidth = isActive ? 1.5 : 1
-      ctx.beginPath()
-      ctx.moveTo(stations[0]!.x, midY)
-      ctx.lineTo(stations[3]!.x, midY)
-      ctx.stroke()
-
-      // Traveling signal diamonds along conduit
-      if (isActive) {
-        for (let k = 0; k < 4; k += 1) {
-          const p = (pulsePhase + k * 0.25) % 1
-          const px = stations[0]!.x + p * (stations[3]!.x - stations[0]!.x)
-          ctx.fillStyle = activeAccent
-          ctx.beginPath()
-          ctx.moveTo(px, midY - 4)
-          ctx.lineTo(px + 4, midY)
-          ctx.lineTo(px, midY + 4)
-          ctx.lineTo(px - 4, midY)
-          ctx.closePath()
-          ctx.fill()
-        }
-      }
-
-      // Dark-core bright-edge station pylons
-      for (let i = 0; i < stations.length; i += 1) {
-        const st = stations[i]!
-        const loadBoost = isActive ? 22 + Math.sin((pulsePhase + i * 0.22) * Math.PI * 2) * 8 : 0
-        const towerH = (i === 1 ? 74 : 52) + loadBoost * 0.5
-        const towerW = i === 1 ? 34 : 26
-        const topY = midY - towerH * 0.65
-
-        // Vertical load beam
-        ctx.strokeStyle = phase === "error" ? faultColor : isActive ? activeAccent : TOKEN_DIM
-        ctx.lineWidth = 1.25
-        ctx.beginPath()
-        ctx.moveTo(st.x, topY)
-        ctx.lineTo(st.x, topY - (isActive ? 26 + loadBoost * 0.45 : 10))
-        ctx.stroke()
-
-        // Monolith body
-        ctx.lineWidth = 1.1
-        drawCutCornerBox(
-          ctx,
-          st.x - towerW / 2,
-          topY,
-          towerW,
-          towerH,
-          6,
-          isActive && i <= 2 ? TOKEN_WHITE : TOKEN_LIGHT,
-          "#060607"
-        )
-
-        // Labels
-        ctx.fillStyle = TOKEN_WHITE
-        ctx.font = "600 9px ui-monospace, SFMono-Regular, Menlo, monospace"
-        ctx.textAlign = "center"
-        ctx.fillText(st.label, st.x, topY + towerH + 14)
-        ctx.fillStyle = TOKEN_MID
-        ctx.font = "500 8px ui-monospace, SFMono-Regular, Menlo, monospace"
-        ctx.fillText(st.sub, st.x, topY + towerH + 25)
-      }
-    } else if (activeTier === 2) {
-      // Tier 2: 48-Slot Looped MoE Tower (6 Prelude -> 12x3 Loop Core -> 6 Postlude)
-      const stackW = Math.min(180, spanW * 0.48)
-      const stackX = w * 0.5 - stackW * 0.5
-      const stackTop = Math.max(92, h * 0.22)
-      const stackH = Math.max(120, floorBottom - stackTop - 68)
-      const slotCount = frame?.tensorProbe?.slotCount ?? 48
-      const activeSlot =
-        frame?.tensorProbe?.activeSlot ?? (isActive ? Math.floor(pulsePhase * slotCount) : -1)
-      const rowH = stackH / slotCount
-
-      for (let s = 0; s < slotCount; s += 1) {
-        const y = stackTop + (slotCount - 1 - s) * rowH
-        const isLoop = s >= 6 && s < 42
-        const isHot = s === activeSlot
-        ctx.fillStyle = isHot
-          ? activeAccent
-          : isLoop
-            ? "rgba(240, 240, 240, 0.22)"
-            : "rgba(153, 153, 153, 0.15)"
-        const barW = isLoop ? stackW : stackW * 0.72
-        const bx = w * 0.5 - barW * 0.5
-        ctx.fillRect(bx, y, barW, Math.max(1.5, rowH - 1))
-      }
-
-      // Helical 3-pass loop brackets on sides
-      ctx.strokeStyle = isActive ? activeAccent : TOKEN_DIM
-      ctx.lineWidth = 1
-      for (let pass = 1; pass <= 3; pass += 1) {
-        const inset = pass * 10
-        ctx.strokeRect(
-          stackX - inset,
-          stackTop + stackH * 0.14,
-          stackW + inset * 2,
-          stackH * 0.72
-        )
-      }
-    } else if (activeTier === 3) {
-      // Tier 3: 16x8 = 128-Expert Sparse MoE Router Field
-      const cols = 16
-      const rows = 8
-      const fieldW = Math.min(340, spanW)
-      const fieldH = Math.min(168, h * 0.34)
-      const ox = (w - fieldW) * 0.5
-      const oy = Math.max(108, midY - fieldH * 0.55)
-      const cellW = fieldW / cols
-      const cellH = fieldH / rows
-
-      const probeExperts = frame?.tensorProbe?.moeSample?.expertIds ?? null
-      const activeExperts = new Set<number>()
-      if (probeExperts && probeExperts.length > 0) {
-        for (const id of probeExperts) activeExperts.add(id)
-      } else if (isActive) {
-        const seed = Math.floor(pulsePhase * 16)
-        for (let k = 0; k < 8; k += 1) {
-          activeExperts.add((seed * 7 + k * 17) % 128)
-        }
-      }
-
-      for (let r = 0; r < rows; r += 1) {
-        for (let c = 0; c < cols; c += 1) {
-          const idx = r * cols + c
-          const hot = activeExperts.has(idx)
-          const x = ox + c * cellW + 1.5
-          const y = oy + r * cellH + 1.5
-          ctx.fillStyle = hot ? activeAccent : "#0c0c0e"
-          ctx.strokeStyle = hot ? TOKEN_WHITE : TOKEN_OUTLINE
-          ctx.lineWidth = hot ? 1.2 : 0.7
-          ctx.fillRect(x, y, cellW - 3, cellH - 3)
-          ctx.strokeRect(x, y, cellW - 3, cellH - 3)
-        }
-      }
-    } else if (activeTier === 4) {
-      // Tier 4: SDK -> IPC Stage Latency Waterfall
-      const lat = frame?.pipeline.stageLatencyMs
-      const stages = [
-        { label: "GPU STEP", ms: lat?.gpuStepMs ?? 0 },
-        { label: "SSE PARSE", ms: lat?.sseParseMs ?? 0 },
-        { label: "SDK DISPATCH", ms: lat?.sdkDispatchMs ?? 0 },
-        { label: "IPC HOP", ms: lat?.ipcHopMs ?? 0 }
-      ]
-      const maxMs = Math.max(10, ...stages.map((s) => s.ms))
-      const topY = Math.max(114, midY - 64)
-      const barMaxW = Math.min(240, spanW * 0.62)
-      const labelX = stageLeft + 4
-      const barX = labelX + 94
-
-      for (let i = 0; i < stages.length; i += 1) {
-        const st = stages[i]!
-        const y = topY + i * 32
-        ctx.fillStyle = TOKEN_LIGHT
-        ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace"
-        ctx.textAlign = "left"
-        ctx.fillText(st.label, labelX, y + 12)
-
-        ctx.fillStyle = "#111114"
-        ctx.strokeStyle = TOKEN_OUTLINE
-        ctx.lineWidth = 1
-        ctx.fillRect(barX, y, barMaxW, 16)
-        ctx.strokeRect(barX, y, barMaxW, 16)
-
-        const frac = Math.max(0, Math.min(1, st.ms / maxMs))
-        if (frac > 0) {
-          ctx.fillStyle = i === 0 ? activeAccent : TOKEN_LIGHT
-          ctx.fillRect(barX + 1, y + 1, Math.max(2, (barMaxW - 2) * frac), 14)
-        }
-
-        ctx.fillStyle = TOKEN_MID
-        ctx.textAlign = "right"
-        ctx.fillText(st.ms > 0 ? `${st.ms.toFixed(1)}ms` : "—", barX + barMaxW, y - 3)
-      }
-    } else {
-      // Tier 5: Constellation (Coordinator + Orbiting Subagent Satellites + Local/Cloud Nodes)
-      const cx = w * 0.5
-      const cy = midY - 6
-      const orbitR = Math.min(w * 0.28, h * 0.17, 108)
-      const subs = frame?.pipeline.subagents ?? []
-
-      ctx.strokeStyle = TOKEN_OUTLINE
-      ctx.lineWidth = 1
-      ctx.beginPath()
-      ctx.arc(cx, cy, orbitR, 0, Math.PI * 2)
-      ctx.stroke()
-
-      drawCutCornerBox(ctx, cx - 22, cy - 22, 44, 44, 8, isActive ? activeAccent : TOKEN_WHITE, "#08080a")
-      ctx.fillStyle = TOKEN_WHITE
-      ctx.font = "600 9px ui-monospace, SFMono-Regular, Menlo, monospace"
-      ctx.textAlign = "center"
-      ctx.fillText("ROOT", cx, cy + 3)
-
-      const count = Math.max(1, subs.length)
-      for (let i = 0; i < subs.length; i += 1) {
-        const sub = subs[i]!
-        const angle = (i / count) * Math.PI * 2 - Math.PI / 2 + pulsePhase * 0.25
-        const sx = cx + Math.cos(angle) * orbitR
-        const sy = cy + Math.sin(angle) * orbitR
-        ctx.strokeStyle = sub.status === "running" ? activeAccent : TOKEN_DIM
-        ctx.beginPath()
-        ctx.moveTo(cx, cy)
-        ctx.lineTo(sx, sy)
-        ctx.stroke()
-        drawCutCornerBox(
-          ctx,
-          sx - 12,
-          sy - 12,
-          24,
-          24,
-          5,
-          sub.status === "failed" ? faultColor : sub.status === "running" ? activeAccent : TOKEN_LIGHT,
-          "#08080a"
-        )
-        ctx.fillStyle = TOKEN_LIGHT
-        ctx.font = "500 8px ui-monospace, SFMono-Regular, Menlo, monospace"
-        ctx.fillText(sub.label.slice(0, 10), sx, sy + 22)
-      }
-    }
-
-    // 4. Compact scrolling tok/s oscilloscope sparkline just above the bottom HUD rail.
-    const traceH = 34
-    const traceW = Math.min(220, w - 32)
-    const traceX = 16
-    const traceY = Math.max(horizonY + 12, floorBottom - traceH - 10)
-    ctx.lineWidth = 1
-    drawCutCornerBox(ctx, traceX, traceY, traceW, traceH, 6, TOKEN_OUTLINE, "rgba(0,0,0,0.72)")
-
-    if (historyCount > 1) {
-      let peak = 20
-      for (let i = 0; i < historyCount; i += 1) {
-        const idx = (historyHead - historyCount + i + TRACE_CAPACITY) % TRACE_CAPACITY
-        const v = tokHistory[idx] ?? 0
-        if (v > peak) peak = v
-      }
-      ctx.strokeStyle = activeAccent
-      ctx.lineWidth = 1.4
-      ctx.beginPath()
-      for (let i = 0; i < historyCount; i += 1) {
-        const idx = (historyHead - historyCount + i + TRACE_CAPACITY) % TRACE_CAPACITY
-        const v = tokHistory[idx] ?? 0
-        const px = traceX + 4 + (i / (TRACE_CAPACITY - 1)) * (traceW - 8)
-        const py = traceY + traceH - 4 - (v / peak) * (traceH - 10)
-        if (i === 0) ctx.moveTo(px, py)
-        else ctx.lineTo(px, py)
-      }
-      ctx.stroke()
-    }
-
-    ctx.restore()
-  }
-
-  const scheduleFrame = (): void => {
-    if (disposed || rafId !== null) return
-    if (typeof document !== "undefined" && document.visibilityState === "hidden") return
-    if (typeof requestAnimationFrame !== "function") return
-    rafId = requestAnimationFrame((nowMs) => {
-      rafId = null
-      drawFrame(nowMs)
-      if (!disposed && !frozen && (typeof document === "undefined" || document.visibilityState !== "hidden")) {
-        scheduleFrame()
-      }
-    })
-  }
-
   const applyTier = (tier: InferenceViewerTier, persist: boolean): void => {
     const next = normalizeInferenceViewerTier(tier, activeTier)
-    if (next === activeTier && !persist) return
+    lastActivityMs = typeof performance !== "undefined" ? performance.now() : Date.now()
     activeTier = next
+    if (runtime) {
+      runtime.cameraRig.flyToIndex(next - 1, {
+        durationMs: 420,
+        instant: reducedMotion
+      })
+    }
+    selectDefaultEntityForTier(next)
     if (persist) {
       bridge.updatePrefs({ defaultTier: next })
     }
     syncDom()
-    drawFrame(typeof performance !== "undefined" ? performance.now() : Date.now())
+    if (store.isFrozen() || options?.disableRenderLoop) {
+      stepOneFrameSync(1 / 60)
+    }
   }
 
   const toggleAccent = (persist: boolean): void => {
+    lastActivityMs = typeof performance !== "undefined" ? performance.now() : Date.now()
     accentMode = accentMode === "cyan" ? "mono" : "cyan"
     if (persist) {
       bridge.updatePrefs({ accentMode })
     }
     syncDom()
-    drawFrame(typeof performance !== "undefined" ? performance.now() : Date.now())
+    if (store.isFrozen() || options?.disableRenderLoop) {
+      stepOneFrameSync(1 / 60)
+    }
   }
 
   const toggleFreeze = (): void => {
-    frozen = !frozen
-    if (!frozen) {
-      displayFrame = latestFrame
-      scheduleFrame()
-    }
+    lastActivityMs = typeof performance !== "undefined" ? performance.now() : Date.now()
+    store.toggleFreeze()
     syncDom()
-    drawFrame(typeof performance !== "undefined" ? performance.now() : Date.now())
+    stepOneFrameSync(0)
   }
 
+  const scrubDelta = (delta: number): void => {
+    lastActivityMs = typeof performance !== "undefined" ? performance.now() : Date.now()
+    store.stepDelta(delta)
+    syncDom()
+    stepOneFrameSync(0)
+  }
+
+  const handlePickResult = (ev: PickEvent, focusCamera = false): void => {
+    if (ev.entityId === null) return
+    const ent = entityById.get(ev.entityId) ?? null
+    if (!ent) return
+    selectEntity(ent)
+    if (focusCamera && runtime) {
+      if (ent.tier !== activeTier) {
+        activeTier = ent.tier
+      }
+      runtime.cameraRig.focusPoint(ent.anchor, ent.focusRadius, {
+        durationMs: 420,
+        instant: reducedMotion
+      })
+      syncDom()
+    }
+    if (store.isFrozen() || options?.disableRenderLoop) {
+      stepOneFrameSync(1 / 60)
+    }
+  }
+
+  const callbacks: SceneCallbacks = {
+    getTier: () => activeTier,
+    getAccentMode: () => accentMode,
+    isDisposed: () => disposed,
+    isFrozen: () => store.isFrozen(),
+    isBusy: () => {
+      const ph = store.currentFrame()?.phase ?? "idle"
+      return ph !== "idle" && ph !== "aborted"
+    },
+    getLastActivityMs: () => lastActivityMs,
+    markActivity: () => {
+      lastActivityMs = typeof performance !== "undefined" ? performance.now() : Date.now()
+    },
+    onBookmarkKey: (tier) => {
+      applyTier(tier, true)
+    },
+    onToggleAccentKey: () => {
+      toggleAccent(true)
+    },
+    onToggleFreezeKey: () => {
+      toggleFreeze()
+    },
+    onResetKey: () => {
+      applyTier(1, false)
+    },
+    onScrubDeltaKey: (delta) => {
+      scrubDelta(delta)
+    },
+    onPickEvent: (ev) => {
+      if (ev.kind === "select" || ev.kind === "double_click") {
+        handlePickResult(ev, ev.kind === "double_click")
+      }
+    },
+    onDoubleClickCanvas: (xPx, yPx) => {
+      if (!runtime) return false
+      const gx = (xPx / Math.max(1, canvas.clientWidth || dims.cssW)) * runtime.gpu.width
+      const gy = (yPx / Math.max(1, canvas.clientHeight || dims.cssH)) * runtime.gpu.height
+      void Effect.runPromise(
+        runtime.pickService.pickDoubleClick(gx, gy).pipe(
+          Effect.tap((ev) => Effect.sync(() => handlePickResult(ev, true))),
+          Effect.catch(() => Effect.void)
+        )
+      )
+      return true
+    },
+    onCaptureCamera: (viewProj, eye) => {
+      lastViewProj = viewProj
+      lastCameraEye = eye
+    },
+    onFrameTick: (elapsed, dt) => {
+      if (!runtime || disposed) return
+      const frame = store.currentFrame()
+      const mono = accentMode === "mono"
+      const effectiveDt = store.isFrozen() ? 0 : dt
+      runtime.tier1.update(frame, elapsed, effectiveDt, mono)
+      runtime.tier2.update(frame, elapsed, effectiveDt, mono)
+      runtime.tier3.update(frame, elapsed, effectiveDt, mono)
+      runtime.tier4.update(frame, elapsed, effectiveDt, mono)
+      const subagentsChanged = runtime.tier5.update(frame, elapsed, effectiveDt, mono)
+      if (subagentsChanged) {
+        rebuildEntityIndex()
+      }
+
+      const activeTierEntities =
+        activeTier === 1
+          ? runtime.tier1.entities
+          : activeTier === 2
+            ? runtime.tier2.entities
+            : activeTier === 3
+              ? runtime.tier3.entities
+              : activeTier === 4
+                ? runtime.tier4.entities
+                : runtime.tier5.getEntities()
+
+      const activeDpr = runtime.gpu.getRenderGraphConfig().dpr
+      const measuredTopH = topRail.offsetHeight || 0
+      const measuredBottomH = bottomRail.offsetHeight || 0
+      const scaleY = (runtime.gpu.height / activeDpr) / Math.max(1, canvas.clientHeight || dims.cssH)
+      runtime.hudChrome.render({
+        viewportWidth: runtime.gpu.width / activeDpr,
+        viewportHeight: runtime.gpu.height / activeDpr,
+        topInsetPx: measuredTopH > 0 ? Math.round((measuredTopH + 18) * scaleY) : undefined,
+        bottomInsetPx: measuredBottomH > 0 ? Math.round((measuredBottomH + 18) * scaleY) : undefined,
+        elapsed,
+        dt: effectiveDt,
+        tier: activeTier,
+        accentMode,
+        reducedMotion,
+        store,
+        frame,
+        selectedEntity,
+        tierCalloutEntities: activeTierEntities,
+        viewProj: lastViewProj,
+        cameraEye: lastCameraEye,
+        backendKind: runtime.gpu.kind,
+        timings: runtime.gpu.getFrameTimings()
+      })
+    },
+    onFrameRendered: () => {
+      renderedFrameCount += 1
+    }
+  }
+
+  // Mount full Effect Scope + 5-tier 3D scene graph
+  try {
+    runtime = await Effect.runPromise(
+      buildInferenceHudSceneEffect(
+        canvas,
+        gpuLayer,
+        outerScope,
+        activeTier,
+        reducedMotion,
+        dims.dpr,
+        options?.disableRenderLoop ?? false,
+        callbacks
+      )
+    )
+  } catch (err) {
+    await Effect.runPromise(Scope.close(outerScope, Exit.void))
+    root.remove()
+    throw err
+  }
+
+  rebuildEntityIndex()
+  selectDefaultEntityForTier(activeTier)
+  syncDom()
+  // Render one synced frame after initial selection so Reticle + Inspector are locked immediately
+  stepOneFrameSync(1 / 60)
+
+  // Subscribe to live telemetry frames
   const unsubFrames = bridge.subscribeFrames((frame) => {
     if (disposed) return
-    latestFrame = frame
-    recordTraceSample(frame)
-    if (!frozen) {
-      displayFrame = frame
+    lastActivityMs = typeof performance !== "undefined" ? performance.now() : Date.now()
+    store.push(frame)
+    if (!store.isFrozen()) {
       syncDom()
-      if (rafId === null) {
-        drawFrame(typeof performance !== "undefined" ? performance.now() : Date.now())
-        scheduleFrame()
+      if (options?.disableRenderLoop) {
+        stepOneFrameSync(1 / 60)
       }
     }
   })
 
-  const onVisibilityChange = (): void => {
-    if (disposed) return
-    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-      if (rafId !== null && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(rafId)
-        rafId = null
-      }
-    } else if (!frozen) {
-      scheduleFrame()
-    }
-  }
-
-  const onKeyDown = (event: KeyboardEvent): void => {
-    if (disposed || event.metaKey || event.ctrlKey || event.altKey) return
-    if (isEditableElement(typeof document !== "undefined" ? document.activeElement : null)) return
-    if (event.key >= "1" && event.key <= "5") {
-      const next = Number.parseInt(event.key, 10) as InferenceViewerTier
-      applyTier(next, true)
-      return
-    }
-    if (event.key === "m" || event.key === "M") {
-      toggleAccent(true)
-      return
-    }
-    if (event.key === " ") {
-      event.preventDefault()
-      toggleFreeze()
-    }
-  }
-
-  if (typeof document !== "undefined") {
-    document.addEventListener("visibilitychange", onVisibilityChange)
-    document.addEventListener("keydown", onKeyDown)
-  }
-
+  // Optional ResizeObserver keeps interaction responsive (non-destructive)
   let resizeObserver: ResizeObserver | null = null
   if (typeof ResizeObserver === "function") {
     resizeObserver = new ResizeObserver(() => {
-      resizeCanvas()
-      drawFrame(typeof performance !== "undefined" ? performance.now() : Date.now())
+      if (disposed) return
+      lastActivityMs = typeof performance !== "undefined" ? performance.now() : Date.now()
+      if (store.isFrozen() || options?.disableRenderLoop) {
+        stepOneFrameSync(0)
+      }
     })
     resizeObserver.observe(container)
   }
 
-  resizeCanvas()
-  syncDom()
-  drawFrame(typeof performance !== "undefined" ? performance.now() : Date.now())
-  scheduleFrame()
+  const getDiagnostics = (): InferenceHudDiagnostics => {
+    const frame = store.currentFrame()
+    const prov = resolveInferenceProvenance(frame, activeTier)
+    const timings = runtime
+      ? runtime.gpu.getFrameTimings()
+      : {
+          frame: 0,
+          cpuEncodeMs: 0,
+          gpuPassMs: 0,
+          drawCalls: 0,
+          triangles: 0,
+          strokeSegments: 0,
+          instanceCount: 0,
+          hudQuads: 0,
+          bloomActive: false,
+          vramAllocatedBytes: 0,
+          vramBudgetBytes: INFERENCE_HUD_VRAM_BUDGET_BYTES
+        }
+    return {
+      backend: runtime ? mapBackendTag(runtime.gpu.kind) : "headless",
+      rawBackendKind: runtime ? runtime.gpu.kind : "software",
+      activeTier,
+      accentMode,
+      frozen: store.isFrozen(),
+      replayMode: store.mode(),
+      replayCount: store.frameCount(),
+      replayIndex: store.currentIndex(),
+      drawCalls: timings.drawCalls,
+      triangles: timings.triangles,
+      strokeSegments: timings.strokeSegments,
+      instanceCount: timings.instanceCount,
+      hudQuads: timings.hudQuads,
+      bloomActive: timings.bloomActive,
+      vramBytes: runtime ? runtime.gpu.vramAllocatedBytes() : 0,
+      vramBudgetBytes: timings.vramBudgetBytes,
+      liveResources: runtime ? runtime.gpu.liveResourceCount() : 0,
+      selectedKey: selectedEntity?.key ?? null,
+      selectedSubagentId: selectedEntity?.subagentId ?? null,
+      provenanceKind: prov.kind,
+      provenanceLabel: prov.label,
+      advisory: prov.advisory,
+      frameCount: renderedFrameCount
+    }
+  }
+
+  const dispose = async (): Promise<void> => {
+    if (disposed) return
+    disposed = true
+    if (resizeObserver !== null) {
+      resizeObserver.disconnect()
+      resizeObserver = null
+    }
+    unsubFrames()
+    await Effect.runPromise(Scope.close(outerScope, Exit.void))
+    canvas.width = 0
+    canvas.height = 0
+    root.remove()
+  }
 
   return {
     getActiveTier: () => activeTier,
     setTier: (tier) => {
       applyTier(tier, false)
     },
-    dispose: async () => {
-      if (disposed) return
-      disposed = true
-      if (rafId !== null && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(rafId)
-        rafId = null
+    dispose,
+    getDiagnostics,
+    stepFrame: (dtSec = 1 / 60) => stepOneFrameSync(dtSec),
+    selectEntityByKey: (key) => {
+      if (key === null) {
+        selectEntity(null)
+        return true
       }
-      if (resizeObserver !== null) {
-        resizeObserver.disconnect()
-        resizeObserver = null
+      const ent = entityByKey.get(key) ?? null
+      if (!ent) return false
+      selectEntity(ent)
+      if (store.isFrozen() || options?.disableRenderLoop) {
+        stepOneFrameSync(1 / 60)
       }
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onVisibilityChange)
-        document.removeEventListener("keydown", onKeyDown)
+      return true
+    },
+    pickAtClientPoint: async (clientX, clientY) => {
+      if (!runtime || disposed) return null
+      const r =
+        typeof canvas.getBoundingClientRect === "function"
+          ? canvas.getBoundingClientRect()
+          : { left: 0, top: 0, width: dims.cssW, height: dims.cssH }
+      const w = Math.max(1, r.width || canvas.clientWidth || dims.cssW)
+      const h = Math.max(1, r.height || canvas.clientHeight || dims.cssH)
+      const gx = ((clientX - r.left) / w) * runtime.gpu.width
+      const gy = ((clientY - r.top) / h) * runtime.gpu.height
+      const ev = await Effect.runPromise(
+        runtime.pickService.pickClick(gx, gy).pipe(Effect.catch(() => Effect.succeed(null)))
+      )
+      if (ev) {
+        handlePickResult(ev, false)
       }
-      unsubFrames()
-      canvas.width = 0
-      canvas.height = 0
-      root.remove()
-    }
+      return ev
+    },
+    getEntityScreenPoint: (key) => {
+      if (!lastViewProj) return null
+      const ent = entityByKey.get(key)
+      if (!ent) return null
+      const r =
+        typeof canvas.getBoundingClientRect === "function"
+          ? canvas.getBoundingClientRect()
+          : { left: 0, top: 0, width: dims.cssW, height: dims.cssH }
+      const w = Math.max(1, r.width || canvas.clientWidth || dims.cssW)
+      const h = Math.max(1, r.height || canvas.clientHeight || dims.cssH)
+      const proj = projectWorldToScreen(ent.anchor, lastViewProj, w, h)
+      return {
+        clientX: r.left + proj.x,
+        clientY: r.top + proj.y,
+        inFront: proj.inFront
+      }
+    },
+    toggleAccent: () => {
+      toggleAccent(true)
+    },
+    toggleFreeze: () => {
+      toggleFreeze()
+    },
+    scrubDelta: (delta) => {
+      scrubDelta(delta)
+    },
+    getGpuRef: () => runtime!.gpu
   }
+}
+
+export async function mountInferenceHud(
+  container: HTMLElement,
+  bridge: InferenceHudBridge
+): Promise<MountedInferenceHud> {
+  return mountInferenceHudWithOptions(container, bridge)
 }
