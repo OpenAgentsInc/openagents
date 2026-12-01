@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@openagentsinc/effect-3d — Multi-Pass HDR RenderGraph & SDF Strokes</title>
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        color: #f0f0f0;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        display: grid;
+        place-items: center;
+      }
+      .shell {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        align-items: center;
+      }
+      canvas {
+        width: 640px;
+        height: 480px;
+        border: 1px solid #303034;
+        background: #000000;
+        display: block;
+      }
+      #hud {
+        font-size: 11px;
+        letter-spacing: 0.04em;
+        color: #c7c7c7;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <canvas id="viewport" width="640" height="480"></canvas>
+      <div id="hud">booting @openagentsinc/effect-3d render graph...</div>
+    </div>
+    <script type="module" src="./render-graph-main.tsx"></script>
+  </body>
+</html>

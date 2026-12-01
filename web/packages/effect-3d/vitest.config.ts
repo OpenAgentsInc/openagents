@@ -14,7 +14,7 @@ export default defineConfig({
     }
   },
   test: {
-    include: ["effect-3d.test.tsx"],
+    include: ["effect-3d.test.tsx", "render-graph.test.ts"],
     environment: "node"
   }
 })

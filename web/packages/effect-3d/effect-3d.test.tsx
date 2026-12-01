@@ -426,4 +426,60 @@ describe("@openagentsinc/effect-3d", () => {
     expect(events.some((e) => e.startsWith("destroyShader:"))).toBe(true)
     expect(events[events.length - 1]).toBe("shutdown")
   })
+
+  it("composes JSX scenes with GridPlane, glowing 3D StrokeBatch, straight-alpha HudDrawList, frame timings, and picking", async () => {
+    const AppLayer = Layer.mergeAll(
+      World.layer(),
+      NativeHeadlessGpuLayer({ width: 96, height: 72 })
+    )
+
+    const out = await Effect.runPromise(
+      Effect.gen(function* () {
+        const world = yield* World
+        const gpu = yield* GpuBackend
+
+        const inside = yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* (
+              <scene clearColor={[0.0, 0.0, 0.0, 1.0]}>
+                <camera position={[0, 1.8, 4.4]} target={[0, 0, 0]} fovYDegrees={48} />
+                <ambientLight intensity={0.2} />
+                <directionalLight direction={[0.6, 0.9, 0.7]} intensity={1.0} />
+                <box size={[1.3, 1.3, 1.3]} tint={[0.04, 0.04, 0.04, 1.0]} />
+              </scene>
+            )
+            yield* world.registerGridPlane({ minorSpacing: 4, majorEvery: 6, fogEnd: 60 })
+            const strokes = yield* world.createStrokeBatch({ label: "cage", maxSegments: 32 })
+            strokes.writer.push3d([-0.65, 0.65, 0.65], [0.65, 0.65, 0.65], [0.216, 0.851, 0.851, 1], 0.9, 4.0, 1.8, 1.8, "solid")
+            strokes.writer.push3d([-0.65, -0.65, 0.65], [0.65, -0.65, 0.65], [0.94, 0.94, 0.94, 1], 0.9, 4.0, 1.4, 1.4, "pulse", 0.5)
+            const hud = yield* world.createHudDrawList({ label: "frame" })
+            hud.pushCutRect(4, 4, 24, 10, 4, [0, 0, 0, 0.72])
+            hud.pushStroke2d(4, 4, 24, 4, [0.94, 0.94, 0.94, 1], 0.75, 2.2)
+
+            const frame = yield* stepAndRender(1 / 60)
+            const timings = gpu.getFrameTimings()
+            const pick = yield* gpu.pickEntityAt(48, 36)
+            return { frame, timings, pick }
+          })
+        )
+
+        return {
+          ...inside,
+          postEntities: world.activeEntityCount(),
+          postBatches: world.activeBatchCount(),
+          postVram: gpu.vramAllocatedBytes(),
+          postResources: gpu.liveResourceCount()
+        }
+      }).pipe(Effect.provide(AppLayer))
+    )
+
+    expect(out.frame.drawCalls).toBeGreaterThanOrEqual(4)
+    expect(out.timings.strokeSegments).toBe(3)
+    expect(out.timings.hudQuads).toBe(1)
+    expect(out.pick.entityId).not.toBeNull()
+    expect(out.postEntities).toBe(0)
+    expect(out.postBatches).toBe(0)
+    expect(out.postVram).toBe(0)
+    expect(out.postResources).toBe(0)
+  })
 })

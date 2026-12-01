@@ -19,6 +19,7 @@
     "./examples/**/*.tsx",
     "./vite.config.ts",
     "./vitest.config.ts",
-    "./effect-3d.test.tsx"
+    "./effect-3d.test.tsx",
+    "./render-graph.test.ts"
   ]
 }

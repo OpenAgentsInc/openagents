@@ -16,6 +16,23 @@ export class ShaderCompileError extends Schema.TaggedError<ShaderCompileError>()
   }
 ) {}
 
+export class PipelineCompileError extends Schema.TaggedError<PipelineCompileError>()(
+  "PipelineCompileError",
+  {
+    label: Schema.String,
+    stage: Schema.String,
+    reason: Schema.String
+  }
+) {}
+
+export class PickingError extends Schema.TaggedError<PickingError>()(
+  "PickingError",
+  {
+    backend: Schema.String,
+    reason: Schema.String
+  }
+) {}
+
 export class OutOfVramError extends Schema.TaggedError<OutOfVramError>()(
   "OutOfVramError",
   {
@@ -37,5 +54,7 @@ export class AssetLoadError extends Schema.TaggedError<AssetLoadError>()(
 export type Effect3dError =
   | GpuUnavailableError
   | ShaderCompileError
+  | PipelineCompileError
+  | PickingError
   | OutOfVramError
   | AssetLoadError
