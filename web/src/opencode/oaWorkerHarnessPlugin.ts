@@ -45,6 +45,7 @@ import {
   resolveHarnessModelIdentity,
   resolveOaWorkerHarnessConfig,
   resolveToolSpillBudget,
+  sanitizeUserGoalText,
   shouldTriggerPsionicObsMask,
   shrinkHeadTail,
   type CompactableMessage,
@@ -119,6 +120,9 @@ interface SessionHarnessState {
   // FaithCheck state
   faithRetries: number
   receipts: FaithCheckReceipts
+  // Immutable user goal memory across compactions (#14222)
+  originalUserGoal: string
+  latestUserTurnText: string
   // Break-even observation masking sticky cache (callId -> deterministic stub)
   readonly maskedCallStubs: Map<string, string>
 }
@@ -145,6 +149,8 @@ const createSessionState = (cwd: string): SessionHarnessState => ({
   pmBacktracks: 0,
   faithRetries: 0,
   receipts: createEmptyFaithCheckReceipts(),
+  originalUserGoal: "",
+  latestUserTurnText: "",
   maskedCallStubs: new Map()
 })
 
@@ -991,7 +997,7 @@ export const createOaWorkerHarnessPlugin = (
           })
         )
 
-        // 4. Prompt hook: reset per-turn FaithCheck receipts & attach bounded `.library/`/handoff recall
+        // 4. Prompt hook: capture immutable user goal, reset per-turn FaithCheck receipts & attach bounded `.library/`/handoff recall
         yield* ctx.session.hook("prompt", (event) =>
           Effect.sync(() => {
             const st = getSessionState(event.sessionID)
@@ -999,8 +1005,16 @@ export const createOaWorkerHarnessPlugin = (
             st.pmBacktracks = 0
             st.receipts = createEmptyFaithCheckReceipts()
 
-            if (!cfg.knowledgeRecall) return
             const rawText = typeof event.prompt.text === "string" ? event.prompt.text : ""
+            const cleanGoal = sanitizeUserGoalText(rawText)
+            if (cleanGoal) {
+              if (!st.originalUserGoal) {
+                st.originalUserGoal = cleanGoal
+              }
+              st.latestUserTurnText = cleanGoal
+            }
+
+            if (!cfg.knowledgeRecall) return
             if (!rawText.trim()) return
             const active = resolveSessionProviderAndContext(event.sessionID, st)
             const recallMaxBytes =
@@ -1192,7 +1206,8 @@ export const createOaWorkerHarnessPlugin = (
                 editEpoch: st.editEpoch,
                 includeMemTrace: cfg.memTrace,
                 includeWorkingSet: cfg.postCompactRestore,
-                contextWindowTokens: active.contextTokens
+                contextWindowTokens: active.contextTokens,
+                pinnedUserGoal: st.latestUserTurnText || st.originalUserGoal || undefined
               })
               st.maskedCallStubs.clear()
               diag.compactions += 1

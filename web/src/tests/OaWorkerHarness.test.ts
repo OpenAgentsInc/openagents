@@ -17,6 +17,7 @@ import {
   detectSecretInMemoryText,
   discoverMultiRepoWorkspaceSection,
   evaluateFaithCheckReply,
+  extractActiveUserGoal,
   extractHighValueAnchors,
   findDepSyncConsumerHint,
   hashFileOnDisk,
@@ -25,8 +26,10 @@ import {
   planPostCompactRestore,
   restoreBudgetForWindow,
   restoreItemCap,
+  sanitizeUserGoalText,
   scoreWorkingSetCandidate,
   shrinkHeadTail,
+  unwrapConversationCheckpoint,
   VerifiedMemoryLedger,
   type TrackedWorkspaceCmd,
   type TrackedWorkspaceFile
@@ -115,7 +118,108 @@ describe("oa-worker hillclimbed core algorithms", () => {
     expect(summary).toContain("DIAG_TOKEN=DELTA-8841")
     expect(summary).toContain("[Completed Edits (DONE — do not redo)]: ledger.py")
     expect(summary).toContain("# Restored Working Set (Post-Compaction)")
+    expect(summary).toContain("## Active User Goal (Immutable)")
     expect(summary).toContain("Current user request:")
+    expect(summary.indexOf("## Active User Goal (Immutable)")).toBeLessThan(
+      summary.indexOf("# Restored Working Set (Post-Compaction)")
+    )
+  })
+
+  it("preserves immutable user goal verbatim across nested <conversation-checkpoint> compactions (#14222)", () => {
+    const ws = makeTempDir("oa-goal-compact-ws-")
+    const targetFile = path.join(ws, "BareApp.ts")
+    fs.writeFileSync(targetFile, "export const renderFooter = () => 'ok'\n", "utf8")
+    const disk = hashFileOnDisk(targetFile)
+    const tracked: Array<TrackedWorkspaceFile> = [
+      {
+        relPath: "BareApp.ts",
+        absPath: targetFile,
+        edited: false,
+        editCount: 0,
+        recencySeq: 1,
+        existsAtLastTouch: disk.exists,
+        diskHash: disk.hash
+      }
+    ]
+    const realGoal =
+      "find in the previous version of our desktop app how we rendered the model name and tok/s under message, pull that into the bare app, and push to main"
+
+    // 1. Legacy checkpoint wrapped in <conversation-checkpoint> where `# Restored Working Set` precedes `Current user request:`
+    const legacyWrappedCheckpoint = [
+      "<conversation-checkpoint>",
+      "[Compacted earlier conversation context — 119 earlier messages summarized]",
+      "[Preserved Exact Identifiers & Paths]: BareApp.ts, BareConvexSync.ts",
+      "",
+      "# Restored Working Set (Post-Compaction)",
+      "## BareApp.ts",
+      "```ts",
+      "export const renderFooter = () => 'ok'",
+      "```",
+      "",
+      "Current user request:",
+      realGoal,
+      "</conversation-checkpoint>"
+    ].join("\n")
+
+    expect(extractActiveUserGoal([{ role: "user", text: legacyWrappedCheckpoint }])).toBe(realGoal)
+
+    // 2. Compaction #1 -> wrapped in <conversation-checkpoint> -> Compaction #2 -> wrapped -> Compaction #3
+    let summary = buildCompactBenchSummary({
+      messages: [
+        { role: "user", text: "what can you do" },
+        { role: "assistant", text: "I can help code." },
+        { role: "user", text: realGoal },
+        { role: "assistant", text: "Investigating BareApp.ts" }
+      ],
+      cwd: ws,
+      trackedFiles: tracked,
+      trackedCmds: [],
+      editEpoch: 0,
+      includeMemTrace: true,
+      includeWorkingSet: true,
+      contextWindowTokens: 32_768
+    }).summary
+
+    for (let round = 2; round <= 4; round++) {
+      const wrapped = `<conversation-checkpoint>\n${summary}\n</conversation-checkpoint>`
+      const next = buildCompactBenchSummary({
+        messages: [
+          { role: "user", text: wrapped },
+          { role: "assistant", text: `Continued round ${round}` },
+          {
+            role: "user",
+            text: "[Receipt Grounding Check (FaithCheck)] Run tests before claiming pass."
+          }
+        ],
+        cwd: ws,
+        trackedFiles: tracked,
+        trackedCmds: [],
+        editEpoch: 0,
+        includeMemTrace: true,
+        includeWorkingSet: true,
+        contextWindowTokens: 32_768
+      })
+      summary = next.summary
+      const goalPos = summary.indexOf("## Active User Goal (Immutable)")
+      const reqPos = summary.indexOf(`Current user request:\n${realGoal}`)
+      const idPos = summary.indexOf("[Preserved Exact Identifiers & Paths]:")
+      const memPos = summary.indexOf("[MemTrace Live State-Consistency Report")
+      const wsPos = summary.indexOf("# Restored Working Set (Post-Compaction)")
+      expect(goalPos).toBeGreaterThan(0)
+      expect(reqPos).toBeGreaterThan(goalPos)
+      expect(reqPos).toBeLessThan(idPos)
+      expect(reqPos).toBeLessThan(memPos)
+      expect(reqPos).toBeLessThan(wsPos)
+    }
+
+    // 3. Never allow `[Compacted earlier...]` boilerplate itself to become the extracted goal
+    const orphanedCheckpoint =
+      "<conversation-checkpoint>\n[Compacted earlier conversation context — 50 earlier messages summarized]\nUser: stuff\n</conversation-checkpoint>"
+    expect(extractActiveUserGoal([{ role: "user", text: orphanedCheckpoint }])).toBe("")
+    expect(sanitizeUserGoalText(orphanedCheckpoint)).toBe("")
+    expect(unwrapConversationCheckpoint(`<conversation-checkpoint>\n  hello  \n</conversation-checkpoint>`)).toBe(
+      "hello"
+    )
   })
 
   it("MemTrace (2610.04838): detects external file drift and invalidates superseded command verdicts", () => {
@@ -669,6 +773,91 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
       const ledger = new VerifiedMemoryLedger(memPath)
       expect(ledger.verifyAndLoad().ok).toBe(true)
       expect(ledger.search("edge_region", { projectRoot: ws }).matches[0]?.value).toBe("us-central1")
+    } finally {
+      await engine.close()
+      server.close()
+    }
+  }, 30_000)
+
+  it("preserves SessionHarnessState pinned user goal across consecutive live compactions (#14222)", async () => {
+    const ws = makeTempDir("oa-live-multi-compact-ws-")
+    const cfgDir = makeTempDir("oa-live-multi-compact-cfg-")
+    fs.writeFileSync(path.join(ws, "app.ts"), "export const x = 1\n", "utf8")
+
+    const capturedBodies: Array<Record<string, unknown>> = []
+    let turn = 0
+    const server = http.createServer(async (req, res) => {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+      const tools = Array.isArray(body["tools"]) ? body["tools"] : []
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (delta: Record<string, unknown>, finish: string | null = null) =>
+        `data: ${JSON.stringify({
+          id: `mc-${turn}`,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, delta, finish_reason: finish }]
+        })}\n\n`
+      if (tools.length === 0) {
+        res.write(frame({ role: "assistant", content: "Title" }))
+        res.write(frame({}, "stop"))
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+      turn += 1
+      capturedBodies.push(body)
+      res.write(frame({ role: "assistant", content: `Step ${turn} complete.` }))
+      res.write(frame({}, "stop"))
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const port = (server.address() as AddressInfo).port
+
+    const engine = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${port}`,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: true,
+      initialAuthHeader: "Bearer oa_at_goal_test",
+      harness: { gitSnapshot: false, knowledgeRecall: false }
+    })
+
+    const targetGoal = "Port model name and tok/s footer into BareApp.ts and verify tests"
+    try {
+      await engine.sendPrompt("what can you do")
+      await engine.waitForIdle()
+
+      await engine.sendPrompt(targetGoal)
+      await engine.waitForIdle()
+
+      // Trigger Compaction #1 over Turn 1 + Turn 2 (`targetGoal`)
+      const c1 = await engine.compactSession()
+      expect(c1.ok).toBe(true)
+      await engine.waitForIdle()
+
+      // Run a synthetic harness follow-up turn so OpenCode has fresh post-checkpoint messages to compact
+      // AND verify synthetic harness text never overwrites the pinned user goal in SessionHarnessState.
+      await engine.sendPrompt("[Receipt Grounding Check (FaithCheck)] Verify tests before concluding.")
+      await engine.waitForIdle()
+
+      // Trigger Compaction #2 consuming OpenCode's `<conversation-checkpoint>` from Compaction #1
+      const c2 = await engine.compactSession()
+      expect(c2.ok).toBe(true)
+      await engine.waitForIdle()
+
+      // Send a minimal continuation prompt and verify the compacted checkpoint preserved the exact Turn 2 goal
+      await engine.sendPrompt("status?")
+      await engine.waitForIdle()
+
+      const finalPayload = JSON.stringify(capturedBodies[capturedBodies.length - 1])
+      expect(finalPayload).toContain("## Active User Goal (Immutable)")
+      expect(finalPayload).toContain(targetGoal)
+      expect(engine.getHarnessDiagnostics().compactions).toBe(2)
     } finally {
       await engine.close()
       server.close()

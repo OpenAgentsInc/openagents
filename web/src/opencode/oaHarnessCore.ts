@@ -1789,21 +1789,118 @@ const stripRecallTail = (text: string): string => {
   return idx >= 0 ? text.slice(0, idx) : text
 }
 
+const CONVERSATION_CHECKPOINT_OPEN_RE = /^\s*<conversation-checkpoint\b[^>]*>\s*/i
+const CONVERSATION_CHECKPOINT_CLOSE_RE = /\s*<\/conversation-checkpoint>\s*$/i
+
+export const unwrapConversationCheckpoint = (text: string): string => {
+  let cur = text.trim()
+  for (let depth = 0; depth < 6; depth++) {
+    let next = cur
+    if (CONVERSATION_CHECKPOINT_OPEN_RE.test(next)) {
+      next = next.replace(CONVERSATION_CHECKPOINT_OPEN_RE, "")
+    }
+    if (CONVERSATION_CHECKPOINT_CLOSE_RE.test(next)) {
+      next = next.replace(CONVERSATION_CHECKPOINT_CLOSE_RE, "")
+    }
+    next = next.trim()
+    if (next === cur) break
+    cur = next
+  }
+  return cur
+}
+
+const isCompactedSummaryText = (text: string): boolean => {
+  const unwrapped = unwrapConversationCheckpoint(text)
+  if (!unwrapped) return false
+  return (
+    unwrapped.startsWith("[Compacted earlier") ||
+    unwrapped.includes("\n[Compacted earlier conversation context") ||
+    unwrapped.includes("## Active User Goal (Immutable)\n")
+  )
+}
+
+const isSyntheticHarnessPromptText = (text: string): boolean => {
+  const trimmed = text.trim()
+  if (!trimmed) return false
+  return (
+    trimmed.startsWith("[Receipt Grounding Check (FaithCheck)]") ||
+    trimmed.startsWith("<system-reminder>") ||
+    trimmed.startsWith("[ToolPulse:") ||
+    trimmed.startsWith("[PMCoder") ||
+    trimmed.startsWith("[FireLoop")
+  )
+}
+
+export const sanitizeUserGoalText = (text: string): string => {
+  const unwrapped = unwrapConversationCheckpoint(text)
+  if (!unwrapped) return ""
+  if (isCompactedSummaryText(unwrapped) || isSyntheticHarnessPromptText(unwrapped)) return ""
+  const clean = stripRecallTail(stripRestoredWorkingSetTail(unwrapped)).trim()
+  if (!clean || isCompactedSummaryText(clean) || isSyntheticHarnessPromptText(clean)) return ""
+  return clean
+}
+
+const trimGoalAtSummarySectionBoundary = (text: string): string => {
+  const markers = [
+    "\n## Compacted Context",
+    "\n[Preserved Exact Identifiers & Paths]:",
+    "\n[Completed Edits (DONE — do not redo)]:",
+    "\n[MemTrace Live State-Consistency Report",
+    "\n# Restored Working Set (Post-Compaction)",
+    "\n\n# Relevant Project Knowledge & Predecessor Handoffs",
+    "\nUser: ",
+    "\nAssistant: ",
+    "\nToolResult("
+  ]
+  let cut = text.length
+  for (const marker of markers) {
+    const idx = text.indexOf(marker)
+    if (idx >= 0 && idx < cut) cut = idx
+  }
+  return unwrapConversationCheckpoint(text.slice(0, cut)).trim()
+}
+
 export const extractActiveUserGoal = (messages: ReadonlyArray<CompactableMessage>): string => {
-  const marker = "Current user request:\n"
+  const immutableHeader = "## Active User Goal (Immutable)\n"
+  const legacyMarker = "Current user request:\n"
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!
     if (m.role !== "user") continue
-    const txt = m.text.trim()
+    const txt = unwrapConversationCheckpoint(m.text)
     if (!txt) continue
-    if (!txt.startsWith("[Compacted earlier")) {
-      return stripRecallTail(stripRestoredWorkingSetTail(txt)).trim()
+
+    if (isCompactedSummaryText(txt)) {
+      // 1. Prefer top-pinned immutable goal section (survives bottom truncation)
+      const immIdx = txt.indexOf(immutableHeader)
+      if (immIdx >= 0) {
+        let slice = txt.slice(immIdx + immutableHeader.length)
+        if (slice.startsWith(legacyMarker)) {
+          slice = slice.slice(legacyMarker.length)
+        }
+        const candidate = trimGoalAtSummarySectionBoundary(slice)
+        if (candidate && !isCompactedSummaryText(candidate) && !isSyntheticHarnessPromptText(candidate)) {
+          return candidate
+        }
+      }
+
+      // 2. Fallback to legacy bottom-pinned `Current user request:\n` BEFORE stripping working set tail
+      const idx = txt.lastIndexOf(legacyMarker)
+      if (idx >= 0) {
+        const candidate = trimGoalAtSummarySectionBoundary(txt.slice(idx + legacyMarker.length))
+        if (candidate && !isCompactedSummaryText(candidate) && !isSyntheticHarnessPromptText(candidate)) {
+          return candidate
+        }
+      }
+
+      // Never treat `[Compacted earlier...]` boilerplate itself as the user goal; continue scanning earlier messages.
+      continue
     }
-    const idx = txt.indexOf(marker)
-    if (idx >= 0) {
-      return stripRecallTail(txt.slice(idx + marker.length)).trim()
+
+    if (isSyntheticHarnessPromptText(txt)) continue
+    const clean = stripRecallTail(stripRestoredWorkingSetTail(txt)).trim()
+    if (clean && !isCompactedSummaryText(clean)) {
+      return clean
     }
-    return stripRecallTail(txt).trim()
   }
   return ""
 }
@@ -1835,6 +1932,7 @@ export const buildCompactBenchSummary = (opts: {
   readonly includeWorkingSet: boolean
   readonly contextWindowTokens: number
   readonly maxSummaryChars?: number | undefined
+  readonly pinnedUserGoal?: string | undefined
 }): { readonly summary: string; readonly driftCount: number; readonly restoredFiles: number } => {
   const maxSum = opts.maxSummaryChars ?? defaultMaxSummaryCharsForWindow(opts.contextWindowTokens)
   const anchorSet = new Set<string>()
@@ -1845,6 +1943,10 @@ export const buildCompactBenchSummary = (opts: {
     const found = extractHighValueAnchors(s, 1800, 48, anchorSet)
     for (const a of found) anchors.push(a)
   }
+
+  const pinnedGoal = opts.pinnedUserGoal ? sanitizeUserGoalText(opts.pinnedUserGoal) : ""
+  const goal = pinnedGoal || extractActiveUserGoal(opts.messages)
+  if (goal) harvest(goal)
 
   for (const m of opts.messages) {
     harvest(m.text)
@@ -1859,6 +1961,13 @@ export const buildCompactBenchSummary = (opts: {
   const lines: Array<string> = [
     `[Compacted earlier conversation context — ${opts.messages.length} earlier messages summarized]`
   ]
+
+  if (goal) {
+    const goalCap = Math.min(2400, Math.max(400, Math.floor(maxSum / 3)))
+    lines.push(
+      `## Active User Goal (Immutable)\nCurrent user request:\n${goal.slice(0, goalCap)}\n## Compacted Context`
+    )
+  }
 
   if (anchors.length > 0) {
     lines.push(`[Preserved Exact Identifiers & Paths]: ${anchors.join(", ")}`)
@@ -1882,7 +1991,7 @@ export const buildCompactBenchSummary = (opts: {
   for (const m of opts.messages) {
     if (bodyUsed + 160 >= bodyBudget) break
     if (m.role === "user") {
-      const clean = stripRecallTail(stripRestoredWorkingSetTail(m.text)).trim()
+      const clean = stripRecallTail(stripRestoredWorkingSetTail(unwrapConversationCheckpoint(m.text))).trim()
       if (!clean) continue
       const entry = `User: ${shrinkHeadTail(clean, 640, "mid")}`
       lines.push(entry)
@@ -1924,12 +2033,6 @@ export const buildCompactBenchSummary = (opts: {
     if (ws.section) {
       lines.push("", ws.section)
     }
-  }
-
-  const goal = extractActiveUserGoal(opts.messages)
-  if (goal) {
-    const goalCap = Math.min(2400, Math.max(400, Math.floor(maxSum / 3)))
-    lines.push("", `Current user request:\n${goal.slice(0, goalCap)}`)
   }
 
   return {
