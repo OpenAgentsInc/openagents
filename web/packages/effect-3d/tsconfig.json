@@ -1,0 +1,24 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "@openagents/effect-3d",
+    "paths": {
+      "@openagents/effect-3d": ["./index.ts"],
+      "@openagents/effect-3d/jsx-runtime": ["./jsx-runtime.ts"],
+      "@openagents/effect-3d/jsx-dev-runtime": ["./jsx-dev-runtime.ts"]
+    }
+  },
+  "include": [
+    "./index.ts",
+    "./jsx-runtime.ts",
+    "./jsx-dev-runtime.ts",
+    "./src/**/*.ts",
+    "./examples/**/*.ts",
+    "./examples/**/*.tsx",
+    "./vite.config.ts",
+    "./vitest.config.ts",
+    "./effect-3d.test.tsx"
+  ]
+}

@@ -1,0 +1,41 @@
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { defineConfig } from "vite"
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+
+export default defineConfig({
+  server: {
+    fs: {
+      allow: [path.resolve(here, "../..")]
+    }
+  },
+  resolve: {
+    alias: {
+      "@openagents/effect-3d/jsx-dev-runtime": path.resolve(here, "jsx-dev-runtime.ts"),
+      "@openagents/effect-3d/jsx-runtime": path.resolve(here, "jsx-runtime.ts"),
+      "@openagents/effect-3d": path.resolve(here, "index.ts")
+    }
+  },
+  build: {
+    outDir: path.resolve(here, "dist"),
+    emptyOutDir: false,
+    sourcemap: true,
+    target: "es2022",
+    minify: false,
+    lib: {
+      entry: {
+        index: path.resolve(here, "index.ts"),
+        "jsx-runtime": path.resolve(here, "jsx-runtime.ts"),
+        "jsx-dev-runtime": path.resolve(here, "jsx-dev-runtime.ts")
+      },
+      formats: ["es"]
+    },
+    rolldownOptions: {
+      external: (id) =>
+        id === "effect" ||
+        id.startsWith("effect/") ||
+        id.startsWith("node:")
+    }
+  }
+})

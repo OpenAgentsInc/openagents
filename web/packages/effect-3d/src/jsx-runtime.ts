@@ -1,0 +1,97 @@
+import { Effect, Scope } from "effect"
+import type { EntityHandle, World } from "./ecs.ts"
+import type { Effect3dError } from "./errors.ts"
+import type { GpuBackend } from "./gpu.ts"
+import {
+  AmbientLight,
+  Box,
+  Camera,
+  DirectionalLight,
+  Group,
+  Mesh,
+  Scene,
+  flattenChildren,
+  type AmbientLightProps,
+  type BlueprintChild,
+  type BoxProps,
+  type CameraProps,
+  type DirectionalLightProps,
+  type GroupProps,
+  type MeshProps,
+  type SceneBlueprint,
+  type SceneProps
+} from "./prefab.ts"
+
+export type JsxBlueprint = SceneBlueprint<unknown, Effect3dError, World | GpuBackend | Scope.Scope>
+
+export interface IntrinsicElementsMap {
+  scene: SceneProps
+  group: GroupProps
+  camera: CameraProps
+  ambientLight: AmbientLightProps
+  directionalLight: DirectionalLightProps
+  mesh: MeshProps
+  box: BoxProps
+}
+
+export type IntrinsicTag = keyof IntrinsicElementsMap
+
+export type ComponentFn<P = Record<string, unknown>> = (props: P) => JsxBlueprint
+
+export const Fragment = (props: {
+  readonly children?: BlueprintChild | ReadonlyArray<BlueprintChild> | undefined
+}): JsxBlueprint =>
+  Effect.gen(function* () {
+    for (const child of flattenChildren(props.children)) {
+      yield* child
+    }
+  })
+
+const buildIntrinsic = (tag: IntrinsicTag, props: Record<string, unknown>): JsxBlueprint => {
+  switch (tag) {
+    case "scene":
+      return Scene(props as unknown as SceneProps)
+    case "group":
+      return Group(props as unknown as GroupProps)
+    case "camera":
+      return Camera(props as unknown as CameraProps)
+    case "ambientLight":
+      return AmbientLight(props as unknown as AmbientLightProps)
+    case "directionalLight":
+      return DirectionalLight(props as unknown as DirectionalLightProps)
+    case "mesh":
+      return Mesh(props as unknown as MeshProps)
+    case "box":
+      return Box(props as unknown as BoxProps)
+  }
+}
+
+export const jsx = <T extends IntrinsicTag | ComponentFn<any>>(
+  type: T,
+  props: T extends IntrinsicTag
+    ? IntrinsicElementsMap[T]
+    : T extends ComponentFn<infer P>
+      ? P
+      : Record<string, unknown>,
+  _key?: string | number
+): JsxBlueprint => {
+  if (typeof type === "function") {
+    return type(props)
+  }
+  return buildIntrinsic(type as IntrinsicTag, (props ?? {}) as Record<string, unknown>)
+}
+
+export const jsxs = jsx
+export const jsxDEV = jsx
+
+export namespace JSX {
+  export type Element = Effect.Effect<
+    EntityHandle | void | unknown,
+    Effect3dError,
+    World | GpuBackend | Scope.Scope
+  >
+  export interface ElementChildrenAttribute {
+    children: {}
+  }
+  export interface IntrinsicElements extends IntrinsicElementsMap {}
+}

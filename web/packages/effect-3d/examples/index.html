@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@openagents/effect-3d — Hello World</title>
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: #070b12;
+        color: #e6eef8;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        display: grid;
+        place-items: center;
+      }
+      .shell {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        align-items: center;
+      }
+      canvas {
+        width: 640px;
+        height: 480px;
+        border: 1px solid #223047;
+        border-radius: 6px;
+        background: #0a101a;
+        display: block;
+      }
+      #hud {
+        font-size: 12px;
+        opacity: 0.85;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <canvas id="viewport" width="640" height="480"></canvas>
+      <div id="hud">booting @openagents/effect-3d...</div>
+    </div>
+    <script type="module" src="./browser-main.tsx"></script>
+  </body>
+</html>

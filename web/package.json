@@ -10,6 +10,7 @@
   },
   "exports": {
     "./acp": "./src/acp/index.ts",
+    "./effect-3d": "./packages/effect-3d/index.ts",
     "./mcp": "./src/mcp/ControlPlaneServer.ts",
     "./ui": "./src/ui/index.ts",
     "./shared/*": "./src/shared/*.ts",
@@ -25,7 +26,7 @@
     "oa:project": "node scripts/oa-project.mjs",
     "generate:acp": "node scripts/generate-acp-schemas.mjs",
     "confect:codegen": "confect codegen",
-    "check": "tsc --noEmit && tsc --noEmit -p confect/tsconfig.json && tsc --noEmit -p convex/tsconfig.json && tsc --noEmit -p packages/effect-acp/tsconfig.json",
+    "check": "tsc --noEmit && tsc --noEmit -p confect/tsconfig.json && tsc --noEmit -p convex/tsconfig.json && tsc --noEmit -p packages/effect-acp/tsconfig.json && tsc --noEmit -p packages/effect-3d/tsconfig.json",
     "check:ui": "node scripts/check-ui-only.mjs",
     "check:arch": "node scripts/check-architecture.mjs",
     "check:public-boundary": "node scripts/check-public-boundary.mjs",
@@ -46,7 +47,7 @@
     "eval:all": "node scripts/eval-all.mjs",
     "report:client": "node scripts/metrics/client-metrics.mjs",
     "scenarios:prove": "node scripts/prove-scenario.mjs",
-    "verify": "pnpm check && pnpm check:ui && pnpm check:arch && pnpm check:public-boundary && pnpm check:native-bridges && pnpm --dir packages/effect-acp test && pnpm test && pnpm build && pnpm build:desktop && pnpm build:mobile"
+    "verify": "pnpm check && pnpm check:ui && pnpm check:arch && pnpm check:public-boundary && pnpm check:native-bridges && pnpm --dir packages/effect-acp test && pnpm --dir packages/effect-3d test && pnpm test && pnpm build && pnpm build:desktop && pnpm build:mobile"
   },
   "dependencies": {
     "@confect/cli": "10.6.0",
