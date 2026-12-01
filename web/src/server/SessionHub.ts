@@ -1831,6 +1831,9 @@ export class SessionHub extends Context.Service<SessionHub, {
         SessionHubError
       > =>
         Effect.gen(function*() {
+          if (turn.compute === "local" || turn.request.local === true) {
+            return { resumed: false, reason: "local_compute", attempt: turn.snapshot.resumeAttempts }
+          }
           if (backend.mode !== "remote_sandbox" || (backend.direct === undefined && opts?.attachedWorker === undefined)) {
             return { resumed: false, reason: "backend_not_remote", attempt: turn.snapshot.resumeAttempts }
           }
@@ -2759,7 +2762,20 @@ export class SessionHub extends Context.Service<SessionHub, {
                         .getLatestTurn(managed.accountId, sessionId)
                         .pipe(Effect.orElseSucceed(() => null))
                       const nowMs = Date.now()
+                      const isLocalTurn =
+                        latestTurn !== null &&
+                        (latestTurn.compute === "local" || latestTurn.request.local === true)
+                      if (isLocalTurn && latestTurn !== null) {
+                        if (
+                          latestTurn.state === TURN_STATE_RUNNING &&
+                          !latestTurn.stopRequested &&
+                          nowMs - latestTurn.updatedAtMs <= AUTO_RESUME_MAX_AGE_MS
+                        ) {
+                          return managed
+                        }
+                      }
                       const isFreshResumable =
+                        !isLocalTurn &&
                         latestTurn !== null &&
                         latestTurn.state === TURN_STATE_RUNNING &&
                         !latestTurn.stopRequested &&

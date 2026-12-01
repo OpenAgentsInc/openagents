@@ -721,6 +721,33 @@ rl.on("line", (line) => {
       const latest = yield* store.getLatestTurn("acct_1", "conv_claim_1")
       assert.strictEqual(latest?.state, TURN_STATE_COMPLETED)
 
+      // Local Desktop turns (compute="local" or request.local=true) must never be listed or claimed for cloud recovery (#14237)
+      const localTurn = yield* store.recordTurnStart("acct_1", {
+        id: "trn_000000000000000000000000000000bb",
+        conversation: "conv_local_desktop",
+        compute: "local",
+        request: { task: "Local edit", cwd: "/local/project", local: true },
+        createdAtMs: now + 62_000
+      })
+      const sandboxTurn = yield* store.recordTurnStart("acct_1", {
+        id: "trn_000000000000000000000000000000cc",
+        conversation: "conv_sandbox_cloud",
+        compute: "sandbox",
+        request: { task: "Cloud work", cwd: "/workspace/cloud" },
+        createdAtMs: now + 63_000
+      })
+      const recoverableList = yield* store.listRecoverableTurns({ nowMs: now + 64_000 })
+      assert.deepStrictEqual(
+        recoverableList.map((t) => t.id),
+        [sandboxTurn.id]
+      )
+      const localClaim = yield* store.claimTurnForResume("acct_1", localTurn.id, {
+        reason: "bridge_startup",
+        nowMs: now + 64_000
+      })
+      assert.isFalse(localClaim.claimed)
+      assert.strictEqual(localClaim.reason, "local_compute")
+
       // Path safety checks for workspace checkpoint sanitizer
       assert.isTrue(isSafeRelativeFilePath("src/client/App.ts"))
       assert.isFalse(isSafeRelativeFilePath("../etc/passwd"))

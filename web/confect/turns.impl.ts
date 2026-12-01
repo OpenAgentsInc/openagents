@@ -285,6 +285,11 @@ const updateCheckpoint = FunctionImpl.make(
     }),
 );
 
+const isLocalComputeTurn = (turn: {
+  readonly compute: string;
+  readonly request: { readonly local?: boolean | undefined };
+}): boolean => turn.compute === "local" || turn.request.local === true;
+
 const listRecoverable = FunctionImpl.make(
   schema,
   turnsSpec,
@@ -309,14 +314,17 @@ const listRecoverable = FunctionImpl.make(
               .gte("updatedMs", minUpdatedMs),
           "desc",
         )
-        .take(200)
+        .take(500)
         .pipe(Effect.orDie);
 
-      return candidates.filter(
-        (turn) =>
-          turn.accountId === account.accountId &&
-          turn.snapshot.resumeAttempts < effectiveMaxAttempts,
-      );
+      return candidates
+        .filter(
+          (turn) =>
+            turn.accountId === account.accountId &&
+            !isLocalComputeTurn(turn) &&
+            turn.snapshot.resumeAttempts < effectiveMaxAttempts,
+        )
+        .slice(0, 200);
     }),
 );
 
@@ -362,6 +370,15 @@ const performClaimTurnForResume = (params: {
       return {
         claimed: false,
         reason: "not_running" as const,
+        attempt: turn.snapshot.resumeAttempts,
+        turn,
+      };
+    }
+
+    if (isLocalComputeTurn(turn)) {
+      return {
+        claimed: false,
+        reason: "local_compute" as const,
         attempt: turn.snapshot.resumeAttempts,
         turn,
       };
@@ -450,6 +467,8 @@ const listRecoverableInternal = FunctionImpl.make(
           : 100;
       const minUpdatedMs = now - effectiveMaxAgeMs;
 
+      const scanLimit = Math.min(maxItems * 4, 1000);
+
       const candidates = yield* reader
         .table("turns")
         .index(
@@ -461,12 +480,16 @@ const listRecoverableInternal = FunctionImpl.make(
               .gte("updatedMs", minUpdatedMs),
           "desc",
         )
-        .take(maxItems)
+        .take(scanLimit)
         .pipe(Effect.orDie);
 
-      return candidates.filter(
-        (turn) => turn.snapshot.resumeAttempts < effectiveMaxAttempts,
-      );
+      return candidates
+        .filter(
+          (turn) =>
+            !isLocalComputeTurn(turn) &&
+            turn.snapshot.resumeAttempts < effectiveMaxAttempts,
+        )
+        .slice(0, maxItems);
     }),
 );
 

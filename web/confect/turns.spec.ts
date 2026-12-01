@@ -46,6 +46,7 @@ export const ClaimResumeReason = Schema.Literals([
   "not_found",
   "not_running",
   "stop_requested",
+  "local_compute",
   "max_attempts_reached",
   "cooldown_active",
 ]);

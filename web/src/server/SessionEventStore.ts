@@ -145,6 +145,7 @@ export interface ClaimTurnResumeResult {
     | "not_found"
     | "not_running"
     | "stop_requested"
+    | "local_compute"
     | "exhausted"
     | "cooldown"
   readonly attempt: number
@@ -1347,6 +1348,7 @@ export class SessionEventStore extends Context.Service<
             for (const rec of turnsByKey.values()) {
               if (rec.state !== TURN_STATE_RUNNING) continue
               if (rec.stopRequested) continue
+              if (rec.compute === "local" || rec.request.local === true) continue
               if (rec.updatedAtMs < minUpdated) continue
               if (rec.snapshot.resumeAttempts >= maxAttempts) continue
               out.push(rec)
@@ -1377,6 +1379,14 @@ export class SessionEventStore extends Context.Service<
               return {
                 claimed: false,
                 reason: "not_running",
+                attempt: existing.snapshot.resumeAttempts,
+                turn: existing
+              }
+            }
+            if (existing.compute === "local" || existing.request.local === true) {
+              return {
+                claimed: false,
+                reason: "local_compute",
                 attempt: existing.snapshot.resumeAttempts,
                 turn: existing
               }
@@ -1845,6 +1855,7 @@ export class SessionEventStore extends Context.Service<
         | "not_found"
         | "not_running"
         | "stop_requested"
+        | "local_compute"
         | "max_attempts_reached"
         | "cooldown_active"
       readonly attempt: number
@@ -2379,7 +2390,11 @@ export class SessionEventStore extends Context.Service<
             ...(opts?.limit !== undefined ? { limit: opts.limit } : {})
           })
           .pipe(
-            Effect.map((rows) => rows.map(docToTurn)),
+            Effect.map((rows) =>
+              rows
+                .filter((doc) => doc.compute !== "local" && doc.request?.local !== true)
+                .map(docToTurn)
+            ),
             Effect.mapError(mapConvexErr)
           ),
       claimTurnForResume: (account, turnId, opts) =>

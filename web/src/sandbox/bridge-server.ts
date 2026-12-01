@@ -6624,6 +6624,7 @@ const resumeTurnFromConvex = async (
   attempt: number
 ): Promise<boolean> => {
   if (!convexBridge) return false
+  if (claimedTurn.compute === "local" || claimedTurn.request?.local === true) return false
   const sessionId = claimedTurn.conversationId
   const existing = workers.get(sessionId)
   if (existing && existing.running) return false
@@ -6963,6 +6964,7 @@ const triggerStartupRecovery = () => {
           let resumedCount = 0
           for (const candidate of candidates) {
             if (shuttingDownServer) return
+            if (candidate.compute === "local" || candidate.request?.local === true) continue
             if (workers.get(candidate.conversationId)?.running) continue
             await reclaimMemoryPressure(candidate.conversationId, PRE_HYDRATE_MEMORY_PCT)
             const claim = await convexBridge.claimTurnForResume({

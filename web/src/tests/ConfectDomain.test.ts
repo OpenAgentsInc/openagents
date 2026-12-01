@@ -627,6 +627,54 @@ describe("Confect v1 Domain Suite (docs/v1/)", () => {
               );
               expect(claimStopped.claimed).toBe(false);
               expect(claimStopped.reason).toBe("stop_requested");
+
+              // Third turn: compute="local" Desktop turn must never be listed or claimed for cloud resume (#14237)
+              yield* alice.mutation(refs.public.turns.recordStart, {
+                turnId: "trn_local_desktop",
+                conversationId: "cnv_turns",
+                request: { task: "local desktop work", cwd: "/local", local: true },
+                model: "google/gemini-4-neon",
+                compute: "local",
+                costMsat: 0,
+              });
+              yield* alice.mutation(refs.public.turns.recordStart, {
+                turnId: "trn_sandbox_still_recoverable",
+                conversationId: "cnv_turns",
+                request: { task: "cloud sandbox work", cwd: "/workspace" },
+                model: "google/gemini-4-neon",
+                compute: "sandbox",
+                costMsat: 0,
+              });
+              const recoverableAfterLocal = yield* alice.query(
+                refs.public.turns.listRecoverable,
+                { maxAttempts: 2 },
+              );
+              expect(recoverableAfterLocal.map((t) => t.turnId)).toEqual([
+                "trn_sandbox_still_recoverable",
+              ]);
+              const recoverableInternal = yield* c.query(
+                refs.internal.turns.listRecoverableInternal,
+                { maxAttempts: 2 },
+              );
+              expect(recoverableInternal.map((t) => t.turnId)).toEqual([
+                "trn_sandbox_still_recoverable",
+              ]);
+              const claimLocalPublic = yield* alice.mutation(
+                refs.public.turns.claimTurnForResume,
+                { turnId: "trn_local_desktop", reason: "client_reconnect" },
+              );
+              expect(claimLocalPublic.claimed).toBe(false);
+              expect(claimLocalPublic.reason).toBe("local_compute");
+              const claimLocalInternal = yield* c.mutation(
+                refs.internal.turns.claimTurnForResumeInternal,
+                {
+                  accountId: aliceIdentity.subject,
+                  turnId: "trn_local_desktop",
+                  reason: "bridge_startup",
+                },
+              );
+              expect(claimLocalInternal.claimed).toBe(false);
+              expect(claimLocalInternal.reason).toBe("local_compute");
             } finally {
               vi.useRealTimers();
             }
