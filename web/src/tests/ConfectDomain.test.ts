@@ -961,6 +961,44 @@ describe("Confect v1 Domain Suite (docs/v1/)", () => {
                 conflictErr.actualDigest,
               );
             }
+
+            // Starting a new local turn supersedes prior orphaned local RUNNING turns (#14239)
+            yield* alice.mutation(refs.public.sync.applySync, {
+              operation: "bare-u:cnv_offline_1:trn_orphan_1",
+              conversation: "cnv_offline_1",
+              turn: "trn_orphan_1",
+              compute: "local",
+              model: "psionic/inkling-2-mini",
+              costMsat: 0,
+              sourceDevice: "desktop-windows",
+              userText: "First local prompt interrupted by reload",
+              events: [{ kind: "user_message", text: "First local prompt interrupted by reload" }],
+            });
+            expect(
+              (yield* alice.query(refs.public.turns.get, { turnId: "trn_orphan_1" }))?.state,
+            ).toBe(TURN_STATE_RUNNING);
+
+            yield* alice.mutation(refs.public.sync.applySync, {
+              operation: "bare-u:cnv_offline_1:trn_next_2",
+              conversation: "cnv_offline_1",
+              turn: "trn_next_2",
+              compute: "local",
+              model: "psionic/inkling-2-mini",
+              costMsat: 0,
+              sourceDevice: "desktop-windows",
+              userText: "Follow-up prompt after reload",
+              events: [{ kind: "user_message", text: "Follow-up prompt after reload" }],
+            });
+            const superseded = yield* alice.query(refs.public.turns.get, {
+              turnId: "trn_orphan_1",
+            });
+            expect(superseded?.state).toBe(TURN_STATE_CANCELLED);
+            expect(superseded?.stopReason).toBe("interrupted");
+            const activeNext = yield* alice.query(refs.public.turns.get, {
+              turnId: "trn_next_2",
+            });
+            expect(activeNext?.state).toBe(TURN_STATE_RUNNING);
+            expect(activeNext?.model).toBe("psionic/inkling-2-mini");
           }),
       );
     },

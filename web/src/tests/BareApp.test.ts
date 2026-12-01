@@ -355,6 +355,7 @@ describe("BareConvexSyncClient (Convex account persistence)", () => {
       text: "Hello Convex",
       cwd: "/work/app",
       isFirstMessage: true,
+      model: "psionic/inkling-2-mini",
       sourceDevice: "desktop-macos"
     })
     assert.strictEqual(savedUser, true)
@@ -368,6 +369,7 @@ describe("BareConvexSyncClient (Convex account persistence)", () => {
     assert.strictEqual(userArgs["operation"], "bare-u:conv-1:turn-1")
     assert.strictEqual(userArgs["title"], "Hello Convex")
     assert.strictEqual(userArgs["compute"], "local")
+    assert.strictEqual(userArgs["model"], "psionic/inkling-2-mini")
     assert.strictEqual(userArgs["costMsat"], 0)
 
     const savedAssistant = await syncClient.saveAssistantTurn({
@@ -381,12 +383,14 @@ describe("BareConvexSyncClient (Convex account persistence)", () => {
       errorText: "",
       ending: "finished",
       cwd: "/work/app",
+      model: "psionic/inkling-2-mini",
       sourceDevice: "desktop-macos"
     })
     assert.strictEqual(savedAssistant, true)
     assert.strictEqual(calls.length, 3)
     const assistantArgs = calls[2]!.body["args"] as Record<string, unknown>
     assert.strictEqual(assistantArgs["operation"], "bare-a:conv-1:turn-1")
+    assert.strictEqual(assistantArgs["model"], "psionic/inkling-2-mini")
     assert.strictEqual(assistantArgs["output"], "Done!")
 
     const hydrated = mapConvexEventsToBareMessages([

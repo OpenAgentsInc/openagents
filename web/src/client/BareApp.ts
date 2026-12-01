@@ -2986,7 +2986,8 @@ export class SaveBareUserMessage extends Command.Service<SaveBareUserMessage>()(
       text: Schema.String,
       attachments: Schema.optional(Schema.Array(ImageAttachment)),
       cwd: Schema.String,
-      isFirstMessage: Schema.Boolean
+      isFirstMessage: Schema.Boolean,
+      model: Schema.optional(Schema.String)
     }
   }
 ) {
@@ -3030,7 +3031,8 @@ export class SaveBareAssistantTurn extends Command.Service<SaveBareAssistantTurn
       activity: Schema.Array(ActivityItem),
       errorText: Schema.String,
       ending: Schema.String,
-      cwd: Schema.String
+      cwd: Schema.String,
+      model: Schema.optional(Schema.String)
     }
   }
 ) {
@@ -4813,7 +4815,8 @@ const applyBackgroundWorkerEvent = (
             activity,
             errorText,
             ending: event.ending,
-            cwd: bg.cwd
+            cwd: bg.cwd,
+            model: model.selectedModel
           })
         )
       }
@@ -4929,7 +4932,8 @@ const reconcileAutonomousWakeups = (
           activity: w.activity,
           errorText: w.errorText,
           ending: w.ending || "finished",
-          cwd: model.cwd
+          cwd: model.cwd,
+          model: model.selectedModel
         })
       )
     }
@@ -5280,7 +5284,8 @@ const applyWorkerEvent = (
                 activity: w.activity,
                 errorText: w.errorText,
                 ending: w.ending || "finished",
-                cwd: model.cwd
+                cwd: model.cwd,
+                model: model.selectedModel
               })
             )
           : []
@@ -5691,7 +5696,8 @@ const applyWorkerEvent = (
             activity,
             errorText,
             ending: event.ending,
-            cwd: workingModel.cwd
+            cwd: workingModel.cwd,
+            model: workingModel.selectedModel
           })
         )
       }
@@ -8939,7 +8945,8 @@ export const BareApp = Html.component({
             text: trimmed,
             ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
             cwd: $.model.cwd,
-            isFirstMessage
+            isFirstMessage,
+            model: $.model.selectedModel
           })
         )
       }

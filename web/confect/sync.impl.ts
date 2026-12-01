@@ -362,7 +362,10 @@ const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
         .pipe(Effect.orDie);
 
       if (Option.isNone(existingTurn)) {
-        const lastTurn = yield* reader
+        const startsLocalUserTurn =
+          compute === "local" &&
+          syntheticEvents.some((ev) => ev.kind === "user_message");
+        const recentTurns = yield* reader
           .table("turns")
           .index(
             "by_conv_ordinal",
@@ -372,11 +375,29 @@ const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
                 .eq("conversationId", conversationId),
             "desc",
           )
-          .first()
+          .take(startsLocalUserTurn ? 25 : 1)
           .pipe(Effect.orDie);
-        const ordinal = Option.isSome(lastTurn)
-          ? lastTurn.value.ordinal + 1
-          : 1;
+        const lastTurn = recentTurns[0];
+        const ordinal = lastTurn !== undefined ? lastTurn.ordinal + 1 : 1;
+
+        if (startsLocalUserTurn) {
+          for (const prior of recentTurns) {
+            if (
+              prior.turnId !== turnId &&
+              prior.state === TURN_STATE_RUNNING &&
+              (prior.compute === "local" || prior.request.local === true)
+            ) {
+              yield* writer
+                .table("turns")
+                .patch(prior._id, {
+                  state: TURN_STATE_CANCELLED,
+                  stopReason: prior.stopReason || "interrupted",
+                  updatedMs: now,
+                })
+                .pipe(Effect.orDie);
+            }
+          }
+        }
 
         yield* writer
           .table("turns")

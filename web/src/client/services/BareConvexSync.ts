@@ -1031,6 +1031,7 @@ export class BareConvexSyncClient {
     readonly attachments?: ReadonlyArray<ImageAttachment> | undefined
     readonly cwd: string
     readonly isFirstMessage: boolean
+    readonly model?: string | undefined
     readonly sourceDevice?: string | undefined
   }): Promise<boolean> {
     const persisted =
@@ -1064,12 +1065,13 @@ export class BareConvexSyncClient {
           createdMs: now + 1
         })
       }
+      const resolvedModel = (params.model ?? "").trim() || "google/gemini-4-neon"
       const args: Record<string, unknown> = {
         operation: `bare-u:${params.conversationId}:${params.turnId}`,
         conversation: params.conversationId,
         turn: params.turnId,
         compute: "local",
-        model: "google/gemini-4-neon",
+        model: resolvedModel,
         costMsat: 0,
         sourceDevice: params.sourceDevice ?? detectBareSourceDevice(),
         workspace: params.cwd,
@@ -1135,6 +1137,7 @@ export class BareConvexSyncClient {
     readonly errorText: string
     readonly ending: string
     readonly cwd: string
+    readonly model?: string | undefined
     readonly sourceDevice?: string | undefined
   }): Promise<boolean> {
     const turnKey = `${params.conversationId.trim()}:${params.turnId.trim()}`
@@ -1154,11 +1157,12 @@ export class BareConvexSyncClient {
         ending: params.ending,
         createdMs: now
       })
+      const resolvedModel = (params.model ?? "").trim() || "google/gemini-4-neon"
       const baseArgs: Record<string, unknown> = {
         conversation: params.conversationId,
         turn: params.turnId,
         compute: "local",
-        model: "google/gemini-4-neon",
+        model: resolvedModel,
         costMsat: 0,
         sourceDevice: params.sourceDevice ?? detectBareSourceDevice(),
         workspace: params.cwd,
