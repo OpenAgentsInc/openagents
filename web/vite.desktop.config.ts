@@ -18,7 +18,7 @@ const resolveDesktopWebDefines = (command: "serve" | "build"): Record<string, st
         return ""
       }
     })() ||
-    "1.0.0-rc5"
+    "1.0.0-rc6"
   const commit = (() => {
     const envCommit = (process.env["VITE_OA_BUILD_COMMIT"] ?? process.env["OA_COMMIT"] ?? "")
       .trim()
