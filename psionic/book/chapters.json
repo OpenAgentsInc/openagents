@@ -6463,23 +6463,29 @@
       "number": 275,
       "title": "Olmicro architecture, pins and tokenizer",
       "file": "ch275-olmicro-architecture-and-pinning.md",
-      "status": "design draft",
-      "profile": null,
+      "status": "implemented",
+      "profile": "olmicro-pin-v1, #authority 5-scale contract, 64K accounting & OLMo 3 tokenizer canary",
       "depends_on": [
         7,
         11,
         52
       ],
-      "source": [],
-      "qualified_targets": [],
+      "source": [
+        "psionic/examples/olmicro-pin.coax",
+        "psionic/lib/olmicro-config.coax",
+        "psionic/lib/olmicro-tokens.coax"
+      ],
+      "qualified_targets": [
+        "cpu"
+      ],
       "adopted_by": []
     },
     {
       "number": 276,
       "title": "Execute Olmicro on CPU, Metal and CUDA",
       "file": "ch276-execute-olmicro-on-cpu-metal-and-cuda.md",
-      "status": "design draft",
-      "profile": null,
+      "status": "partly implemented",
+      "profile": "olmicro-exec-v1, #authority CPU binary64 + Apple M5 Max Metal 275M-base parity (NVIDIA CUDA execution remains)",
       "depends_on": [
         11,
         42,
@@ -6487,8 +6493,16 @@
         47,
         275
       ],
-      "source": [],
-      "qualified_targets": [],
+      "source": [
+        "psionic/examples/olmicro-forward.coax",
+        "psionic/lib/olmicro-layer.coax",
+        "psionic/lib/device/olmicro-kernels.coax",
+        "psionic/platform/olmicro-metal.c"
+      ],
+      "qualified_targets": [
+        "cpu",
+        "metal"
+      ],
       "adopted_by": []
     },
     {

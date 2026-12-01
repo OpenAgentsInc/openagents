@@ -1,0 +1,116 @@
+// Chapter 275: OLMo 3 pre-tokenizer canary admission and \p{N}{1,3} digit
+// chunking for Olmicro checkpoints.
+#load "olmicro-config.coax";
+#authority;
+
+// Verified directly from allenai/olmicro-275m-base@04437a6ce781aa9fbd3063f74d372cf7e1999c06
+// tokenizer.json (SHA-256 18e309ad7f9c60037eaf26aca401a96128187cad2bdfa01a508dca7526bf6300):
+// OLMo 3 splits "2024" as "202" (2366) + "4" (19); GPT-2 splits it as "20" (508) + "24" (1187).
+OLMICRO_CANARY_202 :: 2366;
+OLMICRO_CANARY_4   :: 19;
+OLMICRO_GPT2_20    :: 508;
+OLMICRO_GPT2_24    :: 1187;
+
+// book:begin tokenizer
+OlmicroTokStatus :: enum u8 {
+    ok;
+    bad_vocab;
+    unexpected_bos;
+    pretokenizer_mismatch;
+    bad_digit_run;
+    capacity;
+}
+
+OlmicroTokMeta :: struct {
+    active_vocab: int;
+    padded_vocab: int;
+    eos_id: int;
+    pad_id: int;
+    has_bos: bool;
+}
+
+olmicro_admit_tokenizer :: (meta: OlmicroTokMeta, canary_2024: []int) -> OlmicroTokStatus #export_c #effects(all) {
+    if meta.active_vocab != OLMICRO_VOCAB_ACTIVE || meta.padded_vocab != OLMICRO_VOCAB_PADDED ||
+       meta.eos_id != OLMICRO_EOS_ID || meta.pad_id != OLMICRO_PAD_ID {
+        return OlmicroTokStatus.bad_vocab;
+    }
+    if meta.has_bos { return OlmicroTokStatus.unexpected_bos; }
+    if canary_2024.count != 2 || canary_2024[0] != OLMICRO_CANARY_202 || canary_2024[1] != OLMICRO_CANARY_4 {
+        return OlmicroTokStatus.pretokenizer_mismatch;
+    }
+    return OlmicroTokStatus.ok;
+}
+
+// Implements OLMo 3's \p{N}{1,3} left-to-right digit pre-tokenizer rule over an ASCII digit run:
+// "2024" -> [3, 1] ("202", "4"); "1234567" -> [3, 3, 1]. Returns chunk count or negative error.
+olmicro_split_digits_olmo3 :: (digits: string, out_lens: []int) -> int #export_c #effects(all) {
+    if digits.count < 1 { return -1; }
+    for i: 0..<digits.count {
+        ch := digits[i];
+        if ch < 48 || ch > 57 { return -1; }
+    }
+    chunks := 0;
+    pos := 0;
+    while pos < digits.count {
+        rem := digits.count - pos;
+        take := rem;
+        if take > 3 { take = 3; } // mutant: equivalent // when take == 3 assigning 3 is a no-op
+        if chunks >= out_lens.count { return -2; }
+        out_lens[chunks] = take;
+        chunks += 1;
+        pos += take;
+    }
+    return chunks;
+}
+// book:end tokenizer
+
+#test "OLMo 3 tokenizer canary admits [2366, 19] and refuses GPT-2 [508, 1187] and BOS" {
+    good := OlmicroTokMeta.{
+        active_vocab = 100278, padded_vocab = 100352,
+        eos_id = 100257, pad_id = 100277, has_bos = false
+    };
+    olmo3_2024 := [2]int.[OLMICRO_CANARY_202, OLMICRO_CANARY_4];
+    gpt2_2024 := [2]int.[OLMICRO_GPT2_20, OLMICRO_GPT2_24];
+    short_2024 := [1]int.[OLMICRO_CANARY_202];
+    wrong_second := [2]int.[OLMICRO_CANARY_202, OLMICRO_GPT2_24];
+
+    #assert olmicro_admit_tokenizer(good, olmo3_2024[..]) == OlmicroTokStatus.ok;
+    #assert olmicro_admit_tokenizer(good, gpt2_2024[..]) == OlmicroTokStatus.pretokenizer_mismatch;
+    #assert olmicro_admit_tokenizer(good, short_2024[..]) == OlmicroTokStatus.pretokenizer_mismatch;
+    #assert olmicro_admit_tokenizer(good, wrong_second[..]) == OlmicroTokStatus.pretokenizer_mismatch;
+
+    bos := good; bos.has_bos = true;
+    #assert olmicro_admit_tokenizer(bos, olmo3_2024[..]) == OlmicroTokStatus.unexpected_bos;
+
+    bad := good; bad.active_vocab = 50257; #assert olmicro_admit_tokenizer(bad, olmo3_2024[..]) == OlmicroTokStatus.bad_vocab;
+    bad = good; bad.padded_vocab = 100278; #assert olmicro_admit_tokenizer(bad, olmo3_2024[..]) == OlmicroTokStatus.bad_vocab;
+    bad = good; bad.eos_id = 1; #assert olmicro_admit_tokenizer(bad, olmo3_2024[..]) == OlmicroTokStatus.bad_vocab;
+    bad = good; bad.pad_id = 2; #assert olmicro_admit_tokenizer(bad, olmo3_2024[..]) == OlmicroTokStatus.bad_vocab;
+}
+
+#test "OLMo 3 digit pre-tokenizer groups digits left-to-right in chunks of 1..3" {
+    lens: [4]int;
+    n := olmicro_split_digits_olmo3("2024", lens[..]);
+    #assert n == 2 && lens[0] == 3 && lens[1] == 1;
+
+    n = olmicro_split_digits_olmo3("1234567", lens[..]);
+    #assert n == 3 && lens[0] == 3 && lens[1] == 3 && lens[2] == 1;
+
+    n = olmicro_split_digits_olmo3("09", lens[..]);
+    #assert n == 1 && lens[0] == 2;
+
+    n = olmicro_split_digits_olmo3("000", lens[..]);
+    #assert n == 1 && lens[0] == 3;
+
+    n = olmicro_split_digits_olmo3("4", lens[..]);
+    #assert n == 1 && lens[0] == 1;
+
+    #assert olmicro_split_digits_olmo3("", lens[..]) == -1;
+    #assert olmicro_split_digits_olmo3("a04", lens[..]) == -1;
+    #assert olmicro_split_digits_olmo3("20a4", lens[..]) == -1;
+    #assert olmicro_split_digits_olmo3("20/4", lens[..]) == -1;
+    #assert olmicro_split_digits_olmo3("20:4", lens[..]) == -1;
+
+    tiny: [1]int;
+    #assert olmicro_split_digits_olmo3("2024", tiny[..]) == -2;
+}

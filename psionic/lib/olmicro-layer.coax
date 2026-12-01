@@ -1,0 +1,674 @@
+// Chapter 276: Bounded CPU binary64 reference for Olmicro's seven-item hybrid
+// delta over Qwen3.5 (NoPE gated attention, peri-norm multiplicative RMSNorm,
+// scaled/normalized embeddings, allow_neg_eigval beta=2*sigmoid, dv=2*dk GDN,
+// eps=1e-5 gated output norm, mandatory FP32/FP64 SSM state, and residency).
+#load "ops.coax";
+#load "olmicro-config.coax";
+#authority;
+
+// book:begin types
+OlmicroExecStatus :: enum u8 {
+    ok;
+    shape;
+    capacity;
+    alias;
+    number;
+    narrow_ssm_state;
+    oom;
+    context_limit;
+}
+
+OlmicroGdnShape :: struct {
+    heads: int;
+    key_dim: int;
+    value_dim: int;
+    conv_kernel: int;
+    norm_eps: f32;
+    ssm_dtype: OlmicroSsmDtype;
+}
+
+OlmicroAttnShape :: struct {
+    n_heads: int;
+    n_kv_heads: int;
+    head_dim: int;
+    norm_eps: f32;
+    max_seq: int;
+}
+
+OlmicroResidencySpec :: struct {
+    size: OlmicroSize;
+    device_ram_mb: int;
+    os_reserve_mb: int;
+    context_len: int;
+    scratch_mb: int;
+    ssm_dtype: OlmicroSsmDtype;
+}
+
+OlmicroResidencyPlan :: struct {
+    status: OlmicroExecStatus;
+    weights_mb: int;
+    context_mb: int;
+    all_attn_context_mb: int;
+    total_mb: int;
+    headroom_mb: int;
+}
+// book:end types
+
+olmicro_sigmoid :: (x: f64) -> f64 #effects(all) {
+    e := exp(-abs(x));
+    return exp((x - abs(x)) / 2.0) / (1.0 + e);
+}
+
+olmicro_silu :: (x: f64) -> f64 #effects(all) {
+    return x * olmicro_sigmoid(x);
+}
+
+olmicro_softplus :: (x: f64) -> f64 #effects(all) {
+    return (x + abs(x)) / 2.0 + log(1.0 + exp(-abs(x)));
+}
+
+olmicro_finite_slice :: (a: []f32) -> bool #effects(all) {
+    for x: a {
+        if !psionic_tensor_finite_bits(f32_bits(x)) { return false; }
+    }
+    return true;
+}
+
+// book:begin norm
+// Standard multiplicative RMSNorm (weight * x / sqrt(mean(x^2) + eps)).
+// Unlike Qwen3.5's (1 + weight) offset norm, Olmicro multiplies directly by weight.
+olmicro_rmsnorm :: (width: int, eps: f32, x: []f32, weight: []f32, out: []f32) -> OlmicroExecStatus #export_c #effects(all) {
+    if width < 1 || !psionic_tensor_finite_bits(f32_bits(eps)) || eps <= 0.0f32 { return OlmicroExecStatus.shape; }
+    if x.count < width || weight.count < width || out.count < width { return OlmicroExecStatus.capacity; }
+    if !olmicro_finite_slice(x[0..<width]) || !olmicro_finite_slice(weight[0..<width]) { return OlmicroExecStatus.number; }
+    sq: PsionicAccumulator;
+    for i: 0..<width {
+        v := f64(x[i]);
+        sq = psionic_ops_accumulate(sq, v * v);
+    }
+    denom := sqrt(psionic_ops_total(sq) / f64(width) + f64(eps));
+    for i: 0..<width {
+        out[i] = f32(f64(x[i]) / denom * f64(weight[i]));
+    }
+    return OlmicroExecStatus.ok;
+}
+
+// Scaled + normalized input embedding: embed_norm(embed_row * sqrt(d_model)).
+olmicro_embed_step :: (d_model: int, eps: f32, embed_row: []f32, embed_norm_w: []f32, out: []f32) -> OlmicroExecStatus #export_c #effects(all) {
+    if d_model < 1 || !psionic_tensor_finite_bits(f32_bits(eps)) || eps <= 0.0f32 { return OlmicroExecStatus.shape; }
+    if embed_row.count < d_model || embed_norm_w.count < d_model || out.count < d_model { return OlmicroExecStatus.capacity; }
+    if !olmicro_finite_slice(embed_row[0..<d_model]) || !olmicro_finite_slice(embed_norm_w[0..<d_model]) { return OlmicroExecStatus.number; }
+    scale := sqrt(f64(d_model));
+    sq: PsionicAccumulator;
+    for i: 0..<d_model {
+        v := f64(embed_row[i]) * scale;
+        sq = psionic_ops_accumulate(sq, v * v);
+    }
+    denom := sqrt(psionic_ops_total(sq) / f64(d_model) + f64(eps));
+    for i: 0..<d_model {
+        out[i] = f32((f64(embed_row[i]) * scale) / denom * f64(embed_norm_w[i]));
+    }
+    return OlmicroExecStatus.ok;
+}
+
+olmicro_swiglu :: (hidden: int, gate: []f32, up: []f32, out: []f32) -> OlmicroExecStatus #export_c #effects(all) {
+    if hidden < 1 { return OlmicroExecStatus.shape; }
+    if gate.count < hidden || up.count < hidden || out.count < hidden { return OlmicroExecStatus.capacity; }
+    for i: 0..<hidden {
+        out[i] = f32(olmicro_silu(f64(gate[i])) * f64(up[i]));
+    }
+    return OlmicroExecStatus.ok;
+}
+// book:end norm
+
+// book:begin gdn
+olmicro_gdn_valid :: (s: OlmicroGdnShape) -> OlmicroExecStatus #export_c #effects(all) {
+    if s.ssm_dtype != OlmicroSsmDtype.f32 && s.ssm_dtype != OlmicroSsmDtype.f64 {
+        return OlmicroExecStatus.narrow_ssm_state;
+    }
+    if s.heads < 1 || s.key_dim < 1 || s.value_dim != s.key_dim * 2 || s.conv_kernel != 4 ||
+       !psionic_tensor_finite_bits(f32_bits(s.norm_eps)) || s.norm_eps <= 0.0f32 {
+        return OlmicroExecStatus.shape;
+    }
+    return OlmicroExecStatus.ok;
+}
+
+olmicro_gdn_channels :: (s: OlmicroGdnShape) -> int #effects(all) {
+    return s.heads * (2 * s.key_dim + s.value_dim);
+}
+
+olmicro_gdn_state_count :: (s: OlmicroGdnShape) -> int #effects(all) {
+    return s.heads * s.key_dim * s.value_dim;
+}
+
+// Single-token Olmicro Gated DeltaNet step with allow_neg_eigval (beta = 2 * sigmoid(b)),
+// rectangular [heads, key_dim, value_dim=2*key_dim] FP32 recurrent state, 4-tap depthwise
+// causal conv1d + SiLU over concatenated [q | k | v], and gated output RMSNorm (eps = 1e-5).
+olmicro_gdn_step :: (
+    s: OlmicroGdnShape,
+    qkv: []f32,          // [channels] = [q (h*dk) | k (h*dk) | v (h*dv)]
+    conv_w: []f32,       // [channels * 4]
+    a_val: []f32,        // [heads]
+    b_val: []f32,        // [heads]
+    a_log: []f32,        // [heads]
+    dt_bias: []f32,      // [heads]
+    g_val: []f32,        // [heads * dv]
+    o_norm_w: []f32,     // [dv]
+    history: []f32,      // [channels * 3] oldest-to-newest
+    state: []f32,        // [heads * dk * dv]
+    out: []f32,          // [heads * dv]
+    conv_tmp: []f32,     // [channels]
+    overlap: bool
+) -> OlmicroExecStatus #export_c #effects(all) {
+    st := olmicro_gdn_valid(s);
+    if st != OlmicroExecStatus.ok { return st; }
+    if overlap { return OlmicroExecStatus.alias; }
+    c := olmicro_gdn_channels(s);
+    n := olmicro_gdn_state_count(s);
+    v_total := s.heads * s.value_dim;
+    if qkv.count < c || conv_w.count < 4 * c || a_val.count < s.heads || b_val.count < s.heads ||
+       a_log.count < s.heads || dt_bias.count < s.heads || g_val.count < v_total ||
+       o_norm_w.count < s.value_dim || history.count < 3 * c || state.count < n ||
+       out.count < v_total || conv_tmp.count < c {
+        return OlmicroExecStatus.capacity;
+    }
+    if !olmicro_finite_slice(qkv[0..<c]) || !olmicro_finite_slice(state[0..<n]) {
+        return OlmicroExecStatus.number;
+    }
+    // 1. 4-tap causal depthwise conv1d + SiLU over [q | k | v].
+    for ch: 0..<c {
+        acc: PsionicAccumulator;
+        h0 := history[ch * 3];
+        h1 := history[ch * 3 + 1];
+        h2 := history[ch * 3 + 2];
+        cur := qkv[ch];
+        acc = psionic_ops_accumulate(acc, f64(h0) * f64(conv_w[ch * 4]));
+        acc = psionic_ops_accumulate(acc, f64(h1) * f64(conv_w[ch * 4 + 1]));
+        acc = psionic_ops_accumulate(acc, f64(h2) * f64(conv_w[ch * 4 + 2]));
+        acc = psionic_ops_accumulate(acc, f64(cur) * f64(conv_w[ch * 4 + 3]));
+        conv_tmp[ch] = f32(olmicro_silu(psionic_ops_total(acc)));
+        history[ch * 3] = h1;
+        history[ch * 3 + 1] = h2;
+        history[ch * 3 + 2] = cur;
+    }
+    // 2. Per-head L2-norm Q/K, allow_neg_eigval beta = 2 * sigmoid(b), rectangular state update.
+    k_offset := s.heads * s.key_dim;
+    v_offset := 2 * s.heads * s.key_dim;
+    inv_sqrt_dk := 1.0 / sqrt(f64(s.key_dim));
+    for h: 0..<s.heads {
+        qb := h * s.key_dim;
+        kb := k_offset + h * s.key_dim;
+        vb := v_offset + h * s.value_dim;
+        qsq: PsionicAccumulator;
+        ksq: PsionicAccumulator;
+        for r: 0..<s.key_dim {
+            qv := f64(conv_tmp[qb + r]);
+            kv := f64(conv_tmp[kb + r]);
+            qsq = psionic_ops_accumulate(qsq, qv * qv);
+            ksq = psionic_ops_accumulate(ksq, kv * kv);
+        }
+        qdiv := sqrt(psionic_ops_total(qsq) + 0.000001);
+        kdiv := sqrt(psionic_ops_total(ksq) + 0.000001);
+
+        // allow_neg_eigval = true: beta in [0, 2] allows Householder reflections.
+        beta := 2.0 * olmicro_sigmoid(f64(b_val[h]));
+        decay := exp(-exp(f64(a_log[h])) * olmicro_softplus(f64(a_val[h]) + f64(dt_bias[h])));
+
+        sq_out: PsionicAccumulator;
+        for col: 0..<s.value_dim {
+            mem: PsionicAccumulator;
+            for r: 0..<s.key_dim {
+                idx := (h * s.key_dim + r) * s.value_dim + col;
+                sd := f64(state[idx]) * decay;
+                kn := f64(conv_tmp[kb + r]) / kdiv;
+                mem = psionic_ops_accumulate(mem, sd * kn);
+            }
+            delta := (f64(conv_tmp[vb + col]) - psionic_ops_total(mem)) * beta;
+            read_acc: PsionicAccumulator;
+            for r: 0..<s.key_dim {
+                idx := (h * s.key_dim + r) * s.value_dim + col;
+                kn := f64(conv_tmp[kb + r]) / kdiv;
+                qn := (f64(conv_tmp[qb + r]) / qdiv) * inv_sqrt_dk;
+                s_new := f32(f64(state[idx]) * decay + kn * delta);
+                state[idx] = s_new;
+                read_acc = psionic_ops_accumulate(read_acc, qn * f64(s_new));
+            }
+            raw_o := f32(psionic_ops_total(read_acc));
+            out[h * s.value_dim + col] = raw_o;
+            sq_out = psionic_ops_accumulate(sq_out, f64(raw_o) * f64(raw_o));
+        }
+        // 3. Per-head gated output RMSNorm (eps = 1e-5) * silu(g).
+        denom := sqrt(psionic_ops_total(sq_out) / f64(s.value_dim) + f64(s.norm_eps));
+        for col: 0..<s.value_dim {
+            idx := h * s.value_dim + col;
+            normed := f64(out[idx]) / denom * f64(o_norm_w[col]);
+            out[idx] = f32(normed * olmicro_silu(f64(g_val[idx])));
+        }
+    }
+    return OlmicroExecStatus.ok;
+}
+// book:end gdn
+
+// book:begin attn
+// Single-token NoPE gated full-attention step: per-head QK RMSNorm (head_dim),
+// zero RoPE, causal KV cache append + GQA softmax, and FP32 elementwise sigmoid gate.
+olmicro_attn_step :: (
+    s: OlmicroAttnShape,
+    pos: int,
+    q_in: []f32,        // [n_heads * head_dim]
+    k_in: []f32,        // [n_kv_heads * head_dim]
+    v_in: []f32,        // [n_kv_heads * head_dim]
+    gate_in: []f32,     // [n_heads * head_dim]
+    q_norm_w: []f32,    // [head_dim]
+    k_norm_w: []f32,    // [head_dim]
+    k_cache: []f32,     // [max_seq * n_kv_heads * head_dim]
+    v_cache: []f32,     // [max_seq * n_kv_heads * head_dim]
+    out: []f32,         // [n_heads * head_dim]
+    scores: []f64,      // [max_seq]
+    q_normed: []f32     // [n_heads * head_dim]
+) -> OlmicroExecStatus #export_c #effects(all) {
+    if s.n_heads < 1 || s.n_kv_heads < 1 || s.n_heads % s.n_kv_heads != 0 ||
+       s.head_dim < 1 || s.max_seq < 1 || !psionic_tensor_finite_bits(f32_bits(s.norm_eps)) || s.norm_eps <= 0.0f32 {
+        return OlmicroExecStatus.shape;
+    }
+    if pos < 0 || pos >= s.max_seq { return OlmicroExecStatus.capacity; }
+    q_size := s.n_heads * s.head_dim;
+    kv_size := s.n_kv_heads * s.head_dim;
+    if q_in.count < q_size || k_in.count < kv_size || v_in.count < kv_size || gate_in.count < q_size ||
+       q_norm_w.count < s.head_dim || k_norm_w.count < s.head_dim ||
+       k_cache.count < s.max_seq * kv_size || v_cache.count < s.max_seq * kv_size ||
+       out.count < q_size || scores.count < s.max_seq || q_normed.count < q_size {
+        return OlmicroExecStatus.capacity;
+    }
+    // 1. Per-head QK RMSNorm (NoPE: no rotary transformation).
+    for h: 0..<s.n_heads {
+        base := h * s.head_dim;
+        st := olmicro_rmsnorm(s.head_dim, s.norm_eps, q_in[base..<base + s.head_dim], q_norm_w[0..<s.head_dim], q_normed[base..<base + s.head_dim]);
+        if st != OlmicroExecStatus.ok { return st; }
+    }
+    for kh: 0..<s.n_kv_heads {
+        src_b := kh * s.head_dim;
+        dst_b := (pos * s.n_kv_heads + kh) * s.head_dim;
+        st := olmicro_rmsnorm(s.head_dim, s.norm_eps, k_in[src_b..<src_b + s.head_dim], k_norm_w[0..<s.head_dim], k_cache[dst_b..<dst_b + s.head_dim]);
+        if st != OlmicroExecStatus.ok { return st; }
+        for i: 0..<s.head_dim { v_cache[dst_b + i] = v_in[src_b + i]; }
+    }
+    // 2. Causal GQA softmax over 0..=pos + elementwise FP32 sigmoid output gate.
+    scale := 1.0 / sqrt(f64(s.head_dim));
+    groups := s.n_heads / s.n_kv_heads;
+    seq_len := pos + 1;
+    for h: 0..<s.n_heads {
+        kh := h / groups;
+        qb := h * s.head_dim;
+        max_sc: f64 = -1e300;
+        for t: 0..<seq_len {
+            kb := (t * s.n_kv_heads + kh) * s.head_dim;
+            dot: PsionicAccumulator;
+            for i: 0..<s.head_dim {
+                dot = psionic_ops_accumulate(dot, f64(q_normed[qb + i]) * f64(k_cache[kb + i]));
+            }
+            sc := psionic_ops_total(dot) * scale;
+            scores[t] = sc;
+            if sc > max_sc { max_sc = sc; } // mutant: equivalent // assigning max_sc = sc when sc == max_sc leaves max_sc unchanged
+        }
+        sum_exp: f64 = 0.0;
+        for t: 0..<seq_len {
+            e := exp(scores[t] - max_sc);
+            scores[t] = e;
+            sum_exp += e;
+        }
+        for i: 0..<s.head_dim {
+            acc: PsionicAccumulator;
+            for t: 0..<seq_len {
+                vb := (t * s.n_kv_heads + kh) * s.head_dim;
+                acc = psionic_ops_accumulate(acc, (scores[t] / sum_exp) * f64(v_cache[vb + i]));
+            }
+            g := olmicro_sigmoid(f64(gate_in[qb + i]));
+            out[qb + i] = f32(psionic_ops_total(acc) * g);
+        }
+    }
+    return OlmicroExecStatus.ok;
+}
+// book:end attn
+
+// book:begin residency
+olmicro_residency_plan :: (r: OlmicroResidencySpec) -> OlmicroResidencyPlan #export_c #effects(all) {
+    if r.ssm_dtype != OlmicroSsmDtype.f32 && r.ssm_dtype != OlmicroSsmDtype.f64 {
+        return OlmicroResidencyPlan.{status = OlmicroExecStatus.narrow_ssm_state};
+    }
+    if r.device_ram_mb < 1 || r.os_reserve_mb < 0 || r.context_len < 1 || r.scratch_mb < 0 {
+        return OlmicroResidencyPlan.{status = OlmicroExecStatus.shape};
+    }
+    spec := olmicro_spec(r.size);
+    pin := olmicro_pin(r.size);
+    spec.ssm_dtype = r.ssm_dtype;
+    acc := olmicro_account(spec, r.context_len, pin.s1_batch_tokens, pin.s2_batch_tokens, pin.s3_batch_tokens);
+    mib := 1048576;
+    w_mb := olmicro_ceil_div(acc.bf16_weight_bytes, mib);
+    ctx_mb := olmicro_ceil_div(acc.total_context_bytes, mib);
+    all_attn_mb := olmicro_ceil_div(acc.all_attn_context_bytes, mib);
+    avail := r.device_ram_mb - r.os_reserve_mb;
+    if w_mb + r.scratch_mb > avail {
+        return OlmicroResidencyPlan.{
+            status = OlmicroExecStatus.oom, weights_mb = w_mb, context_mb = ctx_mb,
+            all_attn_context_mb = all_attn_mb, total_mb = r.os_reserve_mb + w_mb + ctx_mb + r.scratch_mb,
+            headroom_mb = avail - (w_mb + ctx_mb + r.scratch_mb)
+        };
+    }
+    total := r.os_reserve_mb + w_mb + ctx_mb + r.scratch_mb;
+    if total > r.device_ram_mb {
+        return OlmicroResidencyPlan.{
+            status = OlmicroExecStatus.context_limit, weights_mb = w_mb, context_mb = ctx_mb,
+            all_attn_context_mb = all_attn_mb, total_mb = total, headroom_mb = r.device_ram_mb - total
+        };
+    }
+    return OlmicroResidencyPlan.{
+        status = OlmicroExecStatus.ok, weights_mb = w_mb, context_mb = ctx_mb,
+        all_attn_context_mb = all_attn_mb, total_mb = total, headroom_mb = r.device_ram_mb - total
+    };
+}
+// book:end residency
+
+#test "multiplicative RMSNorm, scaled embedding, and SwiGLU match closed-form math" {
+    x := [2]f32.[3.0f32, 4.0f32];
+    w := [2]f32.[2.0f32, 0.5f32];
+    out: [2]f32;
+    #assert olmicro_rmsnorm(2, 0.000001f32, x[..], w[..], out[..]) == OlmicroExecStatus.ok;
+    #assert abs(f64(out[0]) - 1.6970562) < 0.00001 && abs(f64(out[1]) - 0.5656854) < 0.00001;
+    // Width = 1 and large eps = 4.0 -> mean(x^2) = 9, +4 = 13.
+    #assert olmicro_rmsnorm(1, 4.0f32, x[..], w[..], out[..]) == OlmicroExecStatus.ok;
+    #assert abs(f64(out[0]) - (3.0 / sqrt(13.0) * 2.0)) < 0.00001;
+
+    // Scaled embed with non-2 values + large eps + d_model = 1.
+    e := [4]f32.[1.0f32, -3.0f32, 2.0f32, 0.5f32];
+    ew := [4]f32.[1.0f32, 2.0f32, 3.0f32, 4.0f32];
+    eo: [4]f32;
+    #assert olmicro_embed_step(4, 0.75f32, e[..], ew[..], eo[..]) == OlmicroExecStatus.ok;
+    #assert abs(f64(eo[0]) - (2.0 / sqrt(15.0))) < 0.00001 && abs(f64(eo[1]) - (-6.0 / sqrt(15.0) * 2.0)) < 0.00001;
+    #assert olmicro_embed_step(1, 3.0f32, x[..], w[..], out[..]) == OlmicroExecStatus.ok;
+    #assert abs(f64(out[0]) - (3.0 / sqrt(12.0) * 2.0)) < 0.00001;
+
+    // SwiGLU: non-zero negative gate at index 0, positive gate at index 1, plus hidden = 1.
+    g := [2]f32.[-1.0f32, 2.0f32];
+    u := [2]f32.[3.0f32, 3.0f32];
+    so: [2]f32;
+    #assert olmicro_swiglu(2, g[..], u[..], so[..]) == OlmicroExecStatus.ok;
+    #assert abs(f64(so[0]) - (-3.0 / (1.0 + exp(1.0)))) < 0.0001 && abs(f64(so[1]) - 5.284782) < 0.0001;
+    #assert olmicro_swiglu(1, g[..], u[..], so[..]) == OlmicroExecStatus.ok;
+
+    // Error paths.
+    nan := [2]f32.[f32_from_bits(0x7fc00000), 1.0f32];
+    #assert olmicro_rmsnorm(0, 0.000001f32, x[..], w[..], out[..]) == OlmicroExecStatus.shape;
+    #assert olmicro_rmsnorm(2, 0.0f32, x[..], w[..], out[..]) == OlmicroExecStatus.shape;
+    #assert olmicro_rmsnorm(2, 0.000001f32, x[0..<1], w[..], out[..]) == OlmicroExecStatus.capacity;
+    #assert olmicro_rmsnorm(2, 0.000001f32, nan[..], w[..], out[..]) == OlmicroExecStatus.number;
+    #assert olmicro_rmsnorm(2, 0.000001f32, x[..], nan[..], out[..]) == OlmicroExecStatus.number;
+    #assert olmicro_embed_step(0, 0.000001f32, e[..], ew[..], eo[..]) == OlmicroExecStatus.shape;
+    #assert olmicro_embed_step(4, 0.0f32, e[..], ew[..], eo[..]) == OlmicroExecStatus.shape;
+    #assert olmicro_embed_step(4, 0.000001f32, e[0..<2], ew[..], eo[..]) == OlmicroExecStatus.capacity;
+    #assert olmicro_embed_step(2, 0.000001f32, nan[..], ew[..], eo[..]) == OlmicroExecStatus.number;
+    #assert olmicro_embed_step(2, 0.000001f32, e[..], nan[..], eo[..]) == OlmicroExecStatus.number;
+    #assert olmicro_swiglu(0, g[..], u[..], so[..]) == OlmicroExecStatus.shape;
+    #assert olmicro_swiglu(2, g[0..<1], u[..], so[..]) == OlmicroExecStatus.capacity;
+}
+
+#test "allow_neg_eigval GDN flips recurrent state sign via Householder reflection and refuses BF16 state" {
+    // 1. Minimal Householder reflection sign flip (1 head, dk=1, dv=2).
+    s := OlmicroGdnShape.{heads = 1, key_dim = 1, value_dim = 2, conv_kernel = 4, norm_eps = 0.00001f32, ssm_dtype = OlmicroSsmDtype.f32};
+    qkv := [4]f32.[2.0f32, 2.0f32, 0.0f32, 0.0f32];
+    conv_w := [16]f32.[0,0,0,1, 0,0,0,1, 0,0,0,1, 0,0,0,1];
+    a_val := [1]f32.[0.0f32];
+    b_val := [1]f32.[4.0f32];
+    a_log := [1]f32.[-80.0f32];
+    dt_bias := [1]f32.[0.0f32];
+    g_val := [2]f32.[1.0f32, 1.0f32];
+    o_norm_w := [2]f32.[1.0f32, 1.0f32];
+    history: [12]f32;
+    state := [2]f32.[1.0f32, -1.0f32];
+    out: [2]f32;
+    tmp: [4]f32;
+    st := olmicro_gdn_step(s, qkv[..], conv_w[..], a_val[..], b_val[..], a_log[..], dt_bias[..], g_val[..], o_norm_w[..], history[..], state[..], out[..], tmp[..], false);
+    #assert st == OlmicroExecStatus.ok;
+    #assert abs(f64(state[0]) - (-0.96402758)) < 0.0001;
+    #assert abs(f64(state[1]) - 0.96402758) < 0.0001;
+    #assert out[0] < 0.0f32 && out[1] > 0.0f32 && abs(f64(out[0]) + f64(out[1])) < 0.00001;
+
+    // 2. Multi-head (heads=2, dk=2, dv=4, c=16) with all 4 conv taps, history shifts, +/- softplus, and exact outputs.
+    s2 := OlmicroGdnShape.{heads = 2, key_dim = 2, value_dim = 4, conv_kernel = 4, norm_eps = 0.25f32, ssm_dtype = OlmicroSsmDtype.f32};
+    c2 := 16; // q: 0..3, k: 4..7, v: 8..15
+    cw2: [64]f32;
+    for ch: 0..<16 {
+        cw2[ch * 4 + 0] = 0.1f32;
+        cw2[ch * 4 + 1] = 0.2f32;
+        cw2[ch * 4 + 2] = 0.3f32;
+        cw2[ch * 4 + 3] = 0.4f32;
+    }
+    hist2: [48]f32;
+    st2: [16]f32; // 2 heads * 2 * 4
+    out2: [8]f32;
+    tmp2: [16]f32;
+    a2 := [2]f32.[-1.5f32, 1.0f32];
+    b2 := [2]f32.[-1.0f32, 2.0f32];
+    al2 := [2]f32.[-0.5f32, 0.2f32];
+    dt2 := [2]f32.[0.25f32, -0.25f32];
+    g2 := [8]f32.[1.0f32, -1.0f32, 0.5f32, 2.0f32, 1.5f32, -0.5f32, 0.25f32, 1.0f32];
+    nw2 := [4]f32.[1.0f32, 2.0f32, 0.5f32, 1.5f32];
+    // Feed 4 steps so all 3 history slots (h0, h1, h2) and all 4 conv taps contribute!
+    for step: 0..<4 {
+        qkv2: [16]f32;
+        for ch: 0..<16 { qkv2[ch] = f32(step + 1) * 0.25f32 + f32(ch % 5) * 0.15f32; }
+        #assert olmicro_gdn_step(s2, qkv2[..], cw2[..], a2[..], b2[..], al2[..], dt2[..], g2[..], nw2[..], hist2[..], st2[..], out2[..], tmp2[..], false) == OlmicroExecStatus.ok;
+    }
+    // Verify history shifted through all 3 slots for ch = 15 (steps 2, 3, 4):
+    // ch=15 -> ch%5 = 0 -> step 2: 0.5, step 3: 0.75, step 4: 1.0.
+    #assert abs(f64(hist2[15 * 3 + 0]) - 0.5) < 0.00001;
+    #assert abs(f64(hist2[15 * 3 + 1]) - 0.75) < 0.00001;
+    #assert abs(f64(hist2[15 * 3 + 2]) - 1.0) < 0.00001;
+    // Run deterministic step with non-zero history (h0, h1, h2) and distinct weights on ch=12,
+    // plus distinct q vs k and non-zero r=1 on head 1 to verify all 4 conv taps, kb+r, and +1e-6 eps:
+    qkv_tiny: [16]f32;
+    for i: 0..<48 { hist2[i] = 0.0f32; }
+    for i: 0..<16 { st2[i] = 0.0f32; }
+    cw2[12 * 4 + 0] = 1.0f32; cw2[12 * 4 + 1] = 2.0f32; cw2[12 * 4 + 2] = 3.0f32; cw2[12 * 4 + 3] = 4.0f32;
+    hist2[12 * 3 + 0] = 0.5f32; hist2[12 * 3 + 1] = 1.0f32; hist2[12 * 3 + 2] = 1.5f32;
+    qkv_tiny[2] = 0.005f32; qkv_tiny[3] = 0.002f32; // h=1 q[0..1] (distinct from k!)
+    qkv_tiny[6] = 0.001f32; qkv_tiny[7] = 0.004f32; // h=1 k[0..1] (non-zero at r=1!)
+    qkv_tiny[12] = 2.0f32;  qkv_tiny[13] = -2.0f32; // h=1 v[0..1]
+    #assert olmicro_gdn_step(s2, qkv_tiny[..], cw2[..], a2[..], b2[..], al2[..], dt2[..], g2[..], nw2[..], hist2[..], st2[..], out2[..], tmp2[..], false) == OlmicroExecStatus.ok;
+    // Exact math for head 1:
+    c_q0 := 0.002 * (1.0 / (1.0 + exp(-0.002)));
+    c_q1 := 0.0008 * (1.0 / (1.0 + exp(-0.0008)));
+    c_k0 := 0.0004 * (1.0 / (1.0 + exp(-0.0004)));
+    c_k1 := 0.0016 * (1.0 / (1.0 + exp(-0.0016)));
+    // ch=12 conv acc = 0.5*1 + 1.0*2 + 1.5*3 + 2.0*4 = 15.0!
+    c_v0 := 15.0 * (1.0 / (1.0 + exp(-15.0)));
+    c_v1 := -0.8 * (1.0 / (1.0 + exp(0.8)));
+    qdiv1 := sqrt(c_q0 * c_q0 + c_q1 * c_q1 + 0.000001);
+    kdiv1 := sqrt(c_k0 * c_k0 + c_k1 * c_k1 + 0.000001);
+    kn0 := c_k0 / kdiv1; kn1 := c_k1 / kdiv1;
+    qn0 := (c_q0 / qdiv1) / sqrt(2.0); qn1 := (c_q1 / qdiv1) / sqrt(2.0);
+    beta1 := 2.0 / (1.0 + exp(-2.0));
+    s1_00 := kn0 * c_v0 * beta1; s1_10 := kn1 * c_v0 * beta1;
+    s1_01 := kn0 * c_v1 * beta1; s1_11 := kn1 * c_v1 * beta1;
+    r0 := qn0 * s1_00 + qn1 * s1_10;
+    r1 := qn0 * s1_01 + qn1 * s1_11;
+    den1 := sqrt((r0 * r0 + r1 * r1) / 4.0 + 0.25);
+    o4_exp := (r0 / den1) * 1.0 * (1.5 / (1.0 + exp(-1.5)));
+    o5_exp := (r1 / den1) * 2.0 * (-0.5 / (1.0 + exp(0.5)));
+    #assert abs(f64(st2[8]) - s1_00) < 0.001 && abs(f64(st2[12]) - s1_10) < 0.001;
+    #assert abs(f64(out2[4]) - o4_exp) < 0.001 && abs(f64(out2[5]) - o5_exp) < 0.001;
+    // Step again from non-zero state[12] (r=1) so mem = sum_r (state[r]*decay * kn[r]) reads conv_tmp[kb + 1]!
+    dec1 := exp(-exp(0.2) * (0.75 + log(1.0 + exp(-0.75))));
+    for i: 0..<48 { hist2[i] = 0.0f32; }
+    qkv_mem: [16]f32;
+    qkv_mem[6] = 0.001f32; qkv_mem[7] = 0.004f32; // same k as above (kn0, kn1), v = 0
+    #assert olmicro_gdn_step(s2, qkv_mem[..], cw2[..], a2[..], b2[..], al2[..], dt2[..], g2[..], nw2[..], hist2[..], st2[..], out2[..], tmp2[..], false) == OlmicroExecStatus.ok;
+    mem_exp := (s1_00 * dec1) * kn0 + (s1_10 * dec1) * kn1;
+    s1_10_next := s1_10 * dec1 + kn1 * ((0.0 - mem_exp) * beta1);
+    #assert abs(f64(st2[12]) - s1_10_next) < 0.001;
+    // Verify BOTH negative (h=0: a+dt = -1.25) AND positive (h=1: a+dt = +0.75) softplus decay!
+    st2[0] = 4.0f32;
+    st2[8] = 4.0f32;
+    for i: 0..<48 { hist2[i] = 0.0f32; }
+    qkv_zero: [16]f32;
+    #assert olmicro_gdn_step(s2, qkv_zero[..], cw2[..], a2[..], b2[..], al2[..], dt2[..], g2[..], nw2[..], hist2[..], st2[..], out2[..], tmp2[..], false) == OlmicroExecStatus.ok;
+    dec0 := exp(-exp(-0.5) * log(1.0 + exp(-1.25)));
+    #assert abs(f64(st2[0]) - (4.0 * dec0)) < 0.0001;
+    #assert abs(f64(st2[8]) - (4.0 * dec1)) < 0.0001;
+
+    // Narrow BF16/F16 SSM state is refused without mutating state.
+    saved0 := state[0];
+    bad_bf16 := s; bad_bf16.ssm_dtype = OlmicroSsmDtype.bf16;
+    #assert olmicro_gdn_step(bad_bf16, qkv[..], conv_w[..], a_val[..], b_val[..], a_log[..], dt_bias[..], g_val[..], o_norm_w[..], history[..], state[..], out[..], tmp[..], false) == OlmicroExecStatus.narrow_ssm_state;
+    #assert state[0] == saved0;
+    bad_f16 := s; bad_f16.ssm_dtype = OlmicroSsmDtype.f16;
+    #assert olmicro_gdn_valid(bad_f16) == OlmicroExecStatus.narrow_ssm_state;
+    // Bad shapes, alias, exact capacity boundaries, non-finite inputs.
+    bad_v := s; bad_v.value_dim = 1; #assert olmicro_gdn_valid(bad_v) == OlmicroExecStatus.shape;
+    bad_k := s; bad_k.conv_kernel = 3; #assert olmicro_gdn_valid(bad_k) == OlmicroExecStatus.shape;
+    bad_h := s; bad_h.heads = 0; #assert olmicro_gdn_valid(bad_h) == OlmicroExecStatus.shape;
+    bad_d := s; bad_d.key_dim = 0; #assert olmicro_gdn_valid(bad_d) == OlmicroExecStatus.shape;
+    bad_e := s; bad_e.norm_eps = 0.0f32; #assert olmicro_gdn_valid(bad_e) == OlmicroExecStatus.shape;
+    #assert olmicro_gdn_step(s, qkv[..], conv_w[..], a_val[..], b_val[..], a_log[..], dt_bias[..], g_val[..], o_norm_w[..], history[..], state[..], out[..], tmp[..], true) == OlmicroExecStatus.alias;
+    #assert olmicro_gdn_step(s, qkv[0..<2], conv_w[..], a_val[..], b_val[..], a_log[..], dt_bias[..], g_val[..], o_norm_w[..], history[..], state[..], out[..], tmp[..], false) == OlmicroExecStatus.capacity;
+    #assert olmicro_gdn_step(s, qkv[..], conv_w[0..<15], a_val[..], b_val[..], a_log[..], dt_bias[..], g_val[..], o_norm_w[..], history[..], state[..], out[..], tmp[..], false) == OlmicroExecStatus.capacity;
+    #assert olmicro_gdn_step(s, qkv[..], conv_w[..], a_val[..], b_val[..], a_log[..], dt_bias[..], g_val[..], o_norm_w[..], history[0..<11], state[..], out[..], tmp[..], false) == OlmicroExecStatus.capacity;
+    nan_qkv := qkv; nan_qkv[0] = f32_from_bits(0x7fc00000);
+    #assert olmicro_gdn_step(s, nan_qkv[..], conv_w[..], a_val[..], b_val[..], a_log[..], dt_bias[..], g_val[..], o_norm_w[..], history[..], state[..], out[..], tmp[..], false) == OlmicroExecStatus.number;
+    nan_st := state; nan_st[0] = f32_from_bits(0x7fc00000);
+    #assert olmicro_gdn_step(s, qkv[..], conv_w[..], a_val[..], b_val[..], a_log[..], dt_bias[..], g_val[..], o_norm_w[..], history[..], nan_st[..], out[..], tmp[..], false) == OlmicroExecStatus.number;
+}
+
+#test "NoPE gated attention matches exact causal softmax and FP32 sigmoid output gate" {
+    // Minimal 1x1x1x1 boundary shape succeeds.
+    s1 := OlmicroAttnShape.{n_heads = 1, n_kv_heads = 1, head_dim = 1, norm_eps = 0.000001f32, max_seq = 1};
+    one := [1]f32.[1.0f32]; zero := [1]f32.[0.0f32];
+    k1c: [1]f32; v1c: [1]f32; o1: [1]f32; sc1: [1]f64; qn1: [1]f32;
+    #assert olmicro_attn_step(s1, 0, one[..], one[..], one[..], zero[..], one[..], one[..], k1c[..], v1c[..], o1[..], sc1[..], qn1[..]) == OlmicroExecStatus.ok;
+    #assert abs(f64(o1[0]) - 0.5) < 0.0001;
+
+    // Multi-KV-head GQA: n_heads = 4, n_kv_heads = 2, head_dim = 2, max_seq = 3.
+    s := OlmicroAttnShape.{n_heads = 4, n_kv_heads = 2, head_dim = 2, norm_eps = 0.000001f32, max_seq = 3};
+    q_norm := [2]f32.[1.0f32, 1.0f32];
+    k_norm := [2]f32.[1.0f32, 1.0f32];
+    k_cache: [12]f32; // 3 * 2 * 2
+    v_cache: [12]f32;
+    out: [8]f32;
+    scores: [3]f64;
+    q_normed: [8]f32;
+
+    q0 := [8]f32.[3.0f32, 4.0f32, 1.0f32, 0.0f32, 0.0f32, 1.0f32, 2.0f32, 1.0f32];
+    k0 := [4]f32.[1.0f32, 0.0f32, 1.0f32, 0.0f32];
+    v0 := [4]f32.[2.0f32, -4.0f32, 10.0f32, 20.0f32];
+    g0 := [8]f32.[0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 1.0f32, -1.0f32];
+    #assert olmicro_attn_step(s, 0, q0[..], k0[..], v0[..], g0[..], q_norm[..], k_norm[..], k_cache[..], v_cache[..], out[..], scores[..], q_normed[..]) == OlmicroExecStatus.ok;
+    #assert abs(f64(out[0]) - 1.0) < 0.0001 && abs(f64(out[1]) - (-2.0)) < 0.0001;
+    #assert abs(f64(out[4]) - 5.0) < 0.0001 && abs(f64(out[5]) - 10.0) < 0.0001;
+
+    // Position 1: distinct k1/v1 on kv_head 0 and kv_head 1. Check exact softmax values for head 0 (kh=0) and head 3 (kh=1)!
+    k1 := [4]f32.[0.0f32, 1.0f32, 0.0f32, 1.0f32];
+    v1 := [4]f32.[6.0f32, 8.0f32, -6.0f32, 4.0f32];
+    #assert olmicro_attn_step(s, 1, q0[..], k1[..], v1[..], g0[..], q_norm[..], k_norm[..], k_cache[..], v_cache[..], out[..], scores[..], q_normed[..]) == OlmicroExecStatus.ok;
+    // Head 0 (kh=0): q0=[3,4] -> rms=sqrt(12.5) -> q_normed = [3/sqrt(12.5), 4/sqrt(12.5)] = [0.848528, 1.131371];
+    // k_cache[t=0,kh=0] = [sqrt(2), 0], k_cache[t=1,kh=0] = [0, sqrt(2)].
+    // dot0 = 0.848528*sqrt(2) = 1.2, sc0 = 1.2/sqrt(2); dot1 = 1.131371*sqrt(2) = 1.6, sc1 = 1.6/sqrt(2).
+    h0_sc0 := 1.2 / sqrt(2.0); h0_sc1 := 1.6 / sqrt(2.0);
+    h0_w0 := exp(h0_sc0 - h0_sc1); h0_ws := h0_w0 + 1.0;
+    #assert abs(f64(out[0]) - (((h0_w0 * 2.0 + 6.0) / h0_ws) * 0.5)) < 0.0005;
+    #assert abs(f64(out[1]) - (((h0_w0 * (-4.0) + 8.0) / h0_ws) * 0.5)) < 0.0005;
+    // Head 3 (kh=1): q3=[2,1] -> rms=sqrt(2.5) -> dot0 = 2/sqrt(2.5)*sqrt(2), sc0 = 2/sqrt(2.5); sc1 = 1/sqrt(2.5).
+    h3_sc0 := 2.0 / sqrt(2.5); h3_sc1 := 1.0 / sqrt(2.5);
+    h3_w1 := exp(h3_sc1 - h3_sc0); h3_ws := 1.0 + h3_w1;
+    #assert abs(f64(out[6]) - (((10.0 + h3_w1 * (-6.0)) / h3_ws) * (1.0 / (1.0 + exp(-1.0))))) < 0.0005;
+    #assert abs(f64(out[7]) - (((20.0 + h3_w1 * 4.0) / h3_ws) * (1.0 / (1.0 + exp(1.0))))) < 0.0005;
+
+    // Overflow-stability check for exp(scores[t] - max_sc): big QK norm weights give sc > 1000.
+    big_w := [2]f32.[100.0f32, 100.0f32];
+    #assert olmicro_attn_step(s, 2, q0[..], k1[..], v1[..], g0[..], big_w[..], big_w[..], k_cache[..], v_cache[..], out[..], scores[..], q_normed[..]) == OlmicroExecStatus.ok;
+    #assert abs(f64(out[0]) - 3.0) < 0.001;
+
+    // Error paths: every shape field (with pos=-1 on eps=0 so shape wins before capacity/rmsnorm) and exact capacity boundaries.
+    bad_s := s; bad_s.n_heads = 3; bad_s.n_kv_heads = 2;
+    #assert olmicro_attn_step(bad_s, 0, q0[..], k0[..], v0[..], g0[..], q_norm[..], k_norm[..], k_cache[..], v_cache[..], out[..], scores[..], q_normed[..]) == OlmicroExecStatus.shape;
+    b_nh := s; b_nh.n_heads = 0; #assert olmicro_attn_step(b_nh, 0, q0[..], k0[..], v0[..], g0[..], q_norm[..], k_norm[..], k_cache[..], v_cache[..], out[..], scores[..], q_normed[..]) == OlmicroExecStatus.shape;
+    b_hd := s; b_hd.head_dim = 0; #assert olmicro_attn_step(b_hd, 0, q0[..], k0[..], v0[..], g0[..], q_norm[..], k_norm[..], k_cache[..], v_cache[..], out[..], scores[..], q_normed[..]) == OlmicroExecStatus.shape;
+    b_ms := s; b_ms.max_seq = 0; #assert olmicro_attn_step(b_ms, 0, q0[..], k0[..], v0[..], g0[..], q_norm[..], k_norm[..], k_cache[..], v_cache[..], out[..], scores[..], q_normed[..]) == OlmicroExecStatus.shape;
+    b_ep := s; b_ep.norm_eps = 0.0f32; #assert olmicro_attn_step(b_ep, -1, q0[..], k0[..], v0[..], g0[..], q_norm[..], k_norm[..], k_cache[..], v_cache[..], out[..], scores[..], q_normed[..]) == OlmicroExecStatus.shape;
+    #assert olmicro_attn_step(s, -1, q0[..], k0[..], v0[..], g0[..], q_norm[..], k_norm[..], k_cache[..], v_cache[..], out[..], scores[..], q_normed[..]) == OlmicroExecStatus.capacity;
+    #assert olmicro_attn_step(s, 3, q0[..], k0[..], v0[..], g0[..], q_norm[..], k_norm[..], k_cache[..], v_cache[..], out[..], scores[..], q_normed[..]) == OlmicroExecStatus.capacity;
+    #assert olmicro_attn_step(s, 0, q0[0..<7], k0[..], v0[..], g0[..], q_norm[..], k_norm[..], k_cache[..], v_cache[..], out[..], scores[..], q_normed[..]) == OlmicroExecStatus.capacity;
+    #assert olmicro_attn_step(s, 0, q0[..], k0[..], v0[..], g0[..], q_norm[..], k_norm[..], k_cache[0..<11], v_cache[..], out[..], scores[..], q_normed[..]) == OlmicroExecStatus.capacity;
+    #assert olmicro_attn_step(s, 0, q0[..], k0[..], v0[..], g0[..], q_norm[..], k_norm[..], k_cache[..], v_cache[0..<11], out[..], scores[..], q_normed[..]) == OlmicroExecStatus.capacity;
+}
+
+#test "Mac residency planner admits 275M on 8GB and 2.7B on 16GB at 64K while refusing OOM and BF16 SSM" {
+    p275 := olmicro_residency_plan(OlmicroResidencySpec.{
+        size = OlmicroSize.m275, device_ram_mb = 8192, os_reserve_mb = 2048,
+        context_len = 65536, scratch_mb = 256, ssm_dtype = OlmicroSsmDtype.f32
+    });
+    #assert p275.status == OlmicroExecStatus.ok && p275.weights_mb == 526 && p275.context_mb == 521 && p275.headroom_mb == 8192 - (2048 + 526 + 521 + 256);
+
+    // FP64 SSM state doubles recurrent state footprint vs FP32 (8 MiB -> 16 MiB for 275M).
+    p275_f64 := olmicro_residency_plan(OlmicroResidencySpec.{
+        size = OlmicroSize.m275, device_ram_mb = 8192, os_reserve_mb = 2048,
+        context_len = 65536, scratch_mb = 256, ssm_dtype = OlmicroSsmDtype.f64
+    });
+    #assert p275_f64.status == OlmicroExecStatus.ok && p275_f64.context_mb == 529;
+
+    // Exact MiB boundary check (kills mib 1048576 -> 1048577): at 1,048,577 tokens, m275 all_attn = 40,960 MiB + 40,960 B -> ceil = 40,961.
+    p_mib := olmicro_residency_plan(OlmicroResidencySpec.{
+        size = OlmicroSize.m275, device_ram_mb = 131072, os_reserve_mb = 0,
+        context_len = 1048577, scratch_mb = 0, ssm_dtype = OlmicroSsmDtype.f32
+    });
+    #assert p_mib.status == OlmicroExecStatus.ok && p_mib.all_attn_context_mb == 40961;
+
+    p27b := olmicro_residency_plan(OlmicroResidencySpec.{
+        size = OlmicroSize.b2_7, device_ram_mb = 16384, os_reserve_mb = 4096,
+        context_len = 65536, scratch_mb = 512, ssm_dtype = OlmicroSsmDtype.f32
+    });
+    #assert p27b.status == OlmicroExecStatus.ok && p27b.weights_mb == 5129 && p27b.context_mb == 1586 && p27b.all_attn_context_mb == 7680;
+    #assert p27b.headroom_mb == 16384 - (4096 + 5129 + 1586 + 512);
+
+    // Exact boundary: total == device_ram_mb is ok with headroom 0; w_mb + scratch == avail hits context_limit, not oom!
+    p_exact := olmicro_residency_plan(OlmicroResidencySpec.{
+        size = OlmicroSize.m275, device_ram_mb = 526 + 9 + 100, os_reserve_mb = 100,
+        context_len = 1, scratch_mb = 0, ssm_dtype = OlmicroSsmDtype.f32
+    });
+    #assert p_exact.status == OlmicroExecStatus.ok && p_exact.headroom_mb == 0;
+    p_edge_ctx := olmicro_residency_plan(OlmicroResidencySpec.{
+        size = OlmicroSize.m275, device_ram_mb = 526 + 100, os_reserve_mb = 100,
+        context_len = 1, scratch_mb = 0, ssm_dtype = OlmicroSsmDtype.f32
+    });
+    #assert p_edge_ctx.status == OlmicroExecStatus.context_limit && p_edge_ctx.total_mb == 635 && p_edge_ctx.headroom_mb == -9;
+
+    // 2.7B on an 8GB Mac fails OOM on weights + scratch; at 512K it hits context_limit!
+    p_oom := olmicro_residency_plan(OlmicroResidencySpec.{
+        size = OlmicroSize.b2_7, device_ram_mb = 8192, os_reserve_mb = 3072,
+        context_len = 65536, scratch_mb = 512, ssm_dtype = OlmicroSsmDtype.f32
+    });
+    #assert p_oom.status == OlmicroExecStatus.oom && p_oom.total_mb == 3072 + 5129 + 1586 + 512 && p_oom.headroom_mb == 8192 - p_oom.total_mb;
+
+    p_ctx := olmicro_residency_plan(OlmicroResidencySpec.{
+        size = OlmicroSize.b2_7, device_ram_mb = 16384, os_reserve_mb = 4096,
+        context_len = 524288, scratch_mb = 512, ssm_dtype = OlmicroSsmDtype.f32
+    });
+    #assert p_ctx.status == OlmicroExecStatus.context_limit && p_ctx.headroom_mb == 16384 - p_ctx.total_mb && p_ctx.headroom_mb < 0;
+
+    // Minimal valid boundaries: device_ram_mb=1, os_reserve_mb=0, context_len=1, scratch_mb=0 passes shape check (-> oom).
+    p_min := olmicro_residency_plan(OlmicroResidencySpec.{
+        size = OlmicroSize.m275, device_ram_mb = 1, os_reserve_mb = 0,
+        context_len = 1, scratch_mb = 0, ssm_dtype = OlmicroSsmDtype.f32
+    });
+    #assert p_min.status == OlmicroExecStatus.oom;
+
+    p_bf16 := olmicro_residency_plan(OlmicroResidencySpec.{
+        size = OlmicroSize.m275, device_ram_mb = 8192, os_reserve_mb = 2048,
+        context_len = 65536, scratch_mb = 256, ssm_dtype = OlmicroSsmDtype.bf16
+    });
+    #assert p_bf16.status == OlmicroExecStatus.narrow_ssm_state;
+
+    #assert olmicro_residency_plan(OlmicroResidencySpec.{size = OlmicroSize.m275, device_ram_mb = 0, os_reserve_mb = 0, context_len = 1, scratch_mb = 0, ssm_dtype = OlmicroSsmDtype.f32}).status == OlmicroExecStatus.shape;
+    #assert olmicro_residency_plan(OlmicroResidencySpec.{size = OlmicroSize.m275, device_ram_mb = 100, os_reserve_mb = -1, context_len = 1, scratch_mb = 0, ssm_dtype = OlmicroSsmDtype.f32}).status == OlmicroExecStatus.shape;
+    #assert olmicro_residency_plan(OlmicroResidencySpec.{size = OlmicroSize.m275, device_ram_mb = 100, os_reserve_mb = 0, context_len = 0, scratch_mb = 0, ssm_dtype = OlmicroSsmDtype.f32}).status == OlmicroExecStatus.shape;
+    #assert olmicro_residency_plan(OlmicroResidencySpec.{size = OlmicroSize.m275, device_ram_mb = 100, os_reserve_mb = 0, context_len = 1, scratch_mb = -1, ssm_dtype = OlmicroSsmDtype.f32}).status == OlmicroExecStatus.shape;
+}

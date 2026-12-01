@@ -1,0 +1,397 @@
+// Chapter 275: Olmicro five-scale hybrid architecture contract, exact parameter
+// and 64K context-memory accounting, and Hugging Face pin records.
+#authority;
+
+OLMICRO_ATTENTION_EVERY :: 5;
+OLMICRO_HEAD_DIM :: 128;
+OLMICRO_KV_HEADS :: 8;
+OLMICRO_GDN_V_EXPAND :: 2;
+OLMICRO_CONV_KERNEL :: 4;
+OLMICRO_FFN_MULT :: 8;
+OLMICRO_VOCAB_ACTIVE :: 100278;
+OLMICRO_VOCAB_PADDED :: 100352;
+OLMICRO_EOS_ID :: 100257;
+OLMICRO_PAD_ID :: 100277;
+OLMICRO_CHINCHILLA_MULT :: 100;
+OLMICRO_TOKENS_PER_PARAM :: 2000;
+OLMICRO_STAGE23_TOKENS :: 100000000000;
+
+// book:begin types
+OlmicroSize :: enum u8 { m275; m450; m810; b1_4; b2_7; }
+OlmicroSsmDtype :: enum u8 { f32; f64; bf16; f16; }
+OlmicroStatus :: enum u8 {
+    ok;
+    shape;
+    cadence;
+    rope;
+    expand_v;
+    neg_eigval;
+    norm_eps;
+    ssm_dtype;
+    vocab;
+    tied_embed;
+    branch;
+}
+OlmicroSpec :: struct {
+    d_model: int;
+    n_layers: int;
+    n_heads: int;
+    n_kv_heads: int;
+    head_dim: int;
+    gdn_k_heads: int;
+    gdn_v_heads: int;
+    gdn_k_dim: int;
+    gdn_v_dim: int;
+    conv_kernel: int;
+    ffn_hidden: int;
+    vocab_size: int;
+    active_vocab_size: int;
+    eos_token_id: int;
+    pad_token_id: int;
+    max_position_embeddings: int;
+    has_rope: bool;
+    allow_neg_eigval: bool;
+    use_attention_gate: bool;
+    use_head_qk_norm: bool;
+    peri_norm: bool;
+    tie_word_embeddings: bool;
+    rms_norm_eps: f32;
+    gdn_norm_eps: f32;
+    ssm_dtype: OlmicroSsmDtype;
+}
+OlmicroAccounting :: struct {
+    status: OlmicroStatus;
+    attn_layers: int;
+    gdn_layers: int;
+    tensor_count: int;
+    total_params: int;
+    non_embed_params: int;
+    bf16_weight_bytes: int;
+    kv_cache_bytes: int;
+    gdn_state_bytes: int;
+    gdn_conv_bytes: int;
+    total_context_bytes: int;
+    all_attn_context_bytes: int;
+    stage1_tokens: int;
+    stage1_steps: int;
+    stage2_steps: int;
+    stage3_steps: int;
+}
+OlmicroPin :: struct {
+    size: OlmicroSize;
+    repo_id: string;
+    hf_commit: string;
+    config_sha256: string;
+    tokenizer_sha256: string;
+    weights_sha256: string;
+    checkpoints: int;
+    s1_batch_tokens: int;
+    s2_batch_tokens: int;
+    s3_batch_tokens: int;
+    s1_final_step: int;
+    s2_final_step: int;
+    s3_final_step: int;
+}
+// book:end types
+
+// book:begin contract
+olmicro_is_full_attn :: (layer: int) -> bool #export_c #effects(all) {
+    return layer >= 4 && layer % OLMICRO_ATTENTION_EVERY == OLMICRO_ATTENTION_EVERY - 1;
+}
+
+olmicro_spec :: (size: OlmicroSize) -> OlmicroSpec #export_c #effects(all) {
+    d := 640; layers := 10; heads := 8;
+    if size == OlmicroSize.m450 { d = 768; layers = 15; }
+    if size == OlmicroSize.m810 { d = 1024; layers = 15; heads = 16; }
+    if size == OlmicroSize.b1_4 { d = 1280; layers = 20; heads = 16; }
+    if size == OlmicroSize.b2_7 { d = 1536; layers = 30; heads = 16; }
+    return OlmicroSpec.{
+        d_model = d,
+        n_layers = layers,
+        n_heads = heads,
+        n_kv_heads = OLMICRO_KV_HEADS,
+        head_dim = OLMICRO_HEAD_DIM,
+        gdn_k_heads = heads,
+        gdn_v_heads = heads,
+        gdn_k_dim = OLMICRO_HEAD_DIM,
+        gdn_v_dim = OLMICRO_HEAD_DIM * OLMICRO_GDN_V_EXPAND,
+        conv_kernel = OLMICRO_CONV_KERNEL,
+        ffn_hidden = d * OLMICRO_FFN_MULT,
+        vocab_size = OLMICRO_VOCAB_PADDED,
+        active_vocab_size = OLMICRO_VOCAB_ACTIVE,
+        eos_token_id = OLMICRO_EOS_ID,
+        pad_token_id = OLMICRO_PAD_ID,
+        max_position_embeddings = 65536,
+        has_rope = false,
+        allow_neg_eigval = true,
+        use_attention_gate = true,
+        use_head_qk_norm = true,
+        peri_norm = true,
+        tie_word_embeddings = false,
+        rms_norm_eps = 0.000001f32,
+        gdn_norm_eps = 0.00001f32,
+        ssm_dtype = OlmicroSsmDtype.f32
+    };
+}
+
+olmicro_pin :: (size: OlmicroSize) -> OlmicroPin #export_c #effects(all) {
+    tok_sha := "18e309ad7f9c60037eaf26aca401a96128187cad2bdfa01a508dca7526bf6300";
+    if size == OlmicroSize.m275 {
+        return OlmicroPin.{
+            size = size, repo_id = "allenai/olmicro-275m-base",
+            hf_commit = "04437a6ce781aa9fbd3063f74d372cf7e1999c06",
+            config_sha256 = "1900e8c4d0650adc1a522f3f1267f33dc3bab0c1dd3bd35e8d8e967861593b45",
+            tokenizer_sha256 = tok_sha,
+            weights_sha256 = "bb77306893c698ce69e17d66c6eb855da8766147bf6ecff74f2b5afdbe31ff9d",
+            checkpoints = 212,
+            s1_batch_tokens = 2621440, s2_batch_tokens = 2621440, s3_batch_tokens = 2097152,
+            s1_final_step = 161186, s2_final_step = 38147, s3_final_step = 47684
+        };
+    }
+    if size == OlmicroSize.m450 {
+        return OlmicroPin.{
+            size = size, repo_id = "allenai/olmicro-450m-base",
+            hf_commit = "24b0186980af347b9bad0ffc5b43363fef50892b",
+            config_sha256 = "6f5c395d251680423ae7fa577fb6019e8fe7ef59e7c8dcf98ab7c68dfcbac67f",
+            tokenizer_sha256 = tok_sha,
+            weights_sha256 = "31dffca23a3a9c1d260f966943feef888b131919e9364d0cf3cf9a0e8fe78674",
+            checkpoints = 230,
+            s1_batch_tokens = 4194304, s2_batch_tokens = 2621440, s3_batch_tokens = 2097152,
+            s1_final_step = 179814, s2_final_step = 38147, s3_final_step = 47684
+        };
+    }
+    if size == OlmicroSize.m810 {
+        return OlmicroPin.{
+            size = size, repo_id = "allenai/olmicro-810m-base",
+            hf_commit = "20b0f7e2f60945e1c301a59587f093e934395854",
+            config_sha256 = "588ab87f890ba6fbea75be49734bf65943ae2b32d2dae0a8d4ba038135ff4c68",
+            tokenizer_sha256 = tok_sha,
+            weights_sha256 = "1db8f46856b6d6caaea68e2b4b278c8118100cc98977ad6f70a0471a1ecd3b83",
+            checkpoints = 300,
+            s1_batch_tokens = 5242880, s2_batch_tokens = 4194304, s3_batch_tokens = 4194304,
+            s1_final_step = 269926, s2_final_step = 23842, s3_final_step = 23842
+        };
+    }
+    if size == OlmicroSize.b1_4 {
+        return OlmicroPin.{
+            size = size, repo_id = "allenai/olmicro-1.4b-base",
+            hf_commit = "fa0993b51e6b1d0152332f4988edb7ddf9c66aeb",
+            config_sha256 = "9a7c16ad813a2569a48ec7c5914c59126cc082c1e032a3029f46eb6159d75111",
+            tokenizer_sha256 = tok_sha,
+            weights_sha256 = "4be36b5459eb8a0348f6ebf0536ec85854bee29f8fbd1cd74f021bd178305310",
+            checkpoints = 327,
+            s1_batch_tokens = 8388608, s2_batch_tokens = 8388608, s3_batch_tokens = 4194304,
+            s1_final_step = 308433, s2_final_step = 11921, s3_final_step = 23842
+        };
+    }
+    return OlmicroPin.{
+        size = OlmicroSize.b2_7, repo_id = "allenai/olmicro-2.7b-base",
+        hf_commit = "7a7826f1f95306b8e8f11da69a4ae6905dceab89",
+        config_sha256 = "5945b9c4e4ce239790f21ca05e4479ad1407caf9383274c501fa1a40ced47d67",
+        tokenizer_sha256 = tok_sha,
+        weights_sha256 = "fea6c5fff8fa33771978cdc47eab87f0e2b8f28c284734dde29f5dbdb65ad64a",
+        checkpoints = 638,
+        s1_batch_tokens = 8388608, s2_batch_tokens = 8388608, s3_batch_tokens = 4194304,
+        s1_final_step = 604266, s2_final_step = 11921, s3_final_step = 23842
+    };
+}
+
+olmicro_admit :: (s: OlmicroSpec) -> OlmicroStatus #export_c #effects(all) {
+    if s.has_rope { return OlmicroStatus.rope; }
+    if !s.allow_neg_eigval { return OlmicroStatus.neg_eigval; }
+    if s.ssm_dtype != OlmicroSsmDtype.f32 && s.ssm_dtype != OlmicroSsmDtype.f64 { return OlmicroStatus.ssm_dtype; }
+    if s.tie_word_embeddings { return OlmicroStatus.tied_embed; }
+    if s.n_layers < OLMICRO_ATTENTION_EVERY || s.n_layers % OLMICRO_ATTENTION_EVERY != 0 { return OlmicroStatus.cadence; }
+    if s.gdn_k_dim < 1 || s.gdn_v_dim != s.gdn_k_dim * OLMICRO_GDN_V_EXPAND { return OlmicroStatus.expand_v; }
+    if s.rms_norm_eps != 0.000001f32 || s.gdn_norm_eps != 0.00001f32 { return OlmicroStatus.norm_eps; }
+    if s.vocab_size != OLMICRO_VOCAB_PADDED || s.active_vocab_size != OLMICRO_VOCAB_ACTIVE ||
+       s.eos_token_id != OLMICRO_EOS_ID || s.pad_token_id != OLMICRO_PAD_ID {
+        return OlmicroStatus.vocab;
+    }
+    if s.d_model < 64 || s.n_heads < 1 || s.n_kv_heads < 1 || s.n_heads % s.n_kv_heads != 0 ||
+       s.head_dim < 1 || s.gdn_k_heads != s.n_heads || s.gdn_v_heads != s.n_heads ||
+       s.conv_kernel != OLMICRO_CONV_KERNEL || s.ffn_hidden != s.d_model * OLMICRO_FFN_MULT ||
+       s.max_position_embeddings < 1 || !s.use_attention_gate || !s.use_head_qk_norm || !s.peri_norm {
+        return OlmicroStatus.shape;
+    }
+    return OlmicroStatus.ok;
+}
+
+olmicro_check_branch :: (stage: int, step: int) -> OlmicroStatus #export_c #effects(all) {
+    if stage < 1 || stage > 3 { return OlmicroStatus.branch; }
+    if stage == 1 {
+        if step < 0 { return OlmicroStatus.branch; }
+        return OlmicroStatus.ok;
+    }
+    if step < 1 { return OlmicroStatus.branch; }
+    return OlmicroStatus.ok;
+}
+
+olmicro_ceil_div :: (num: int, den: int) -> int #effects(all) {
+    return (num + den - 1) / den;
+}
+
+olmicro_account :: (s: OlmicroSpec, seq_len: int, s1_batch: int, s2_batch: int, s3_batch: int) -> OlmicroAccounting #export_c #effects(all) {
+    st := olmicro_admit(s);
+    if st != OlmicroStatus.ok { return OlmicroAccounting.{status = st}; }
+    if seq_len < 1 || s1_batch < 1 || s2_batch < 1 || s3_batch < 1 {
+        return OlmicroAccounting.{status = OlmicroStatus.shape};
+    }
+    n_attn := s.n_layers / OLMICRO_ATTENTION_EVERY;
+    n_gdn := s.n_layers - n_attn;
+    // 4 global tensors + 20 per GDN layer + 14 per full-attention layer.
+    tensors := 4 + 20 * n_gdn + 14 * n_attn;
+
+    d := s.d_model;
+    h := s.n_heads;
+    hkv := s.n_kv_heads;
+    dk := s.gdn_k_dim;
+    dv := s.gdn_v_dim;
+
+    embed_params := s.vocab_size * d;
+    global_params := 2 * embed_params + 2 * d;
+    per_layer_mlp_norm := 3 * d * s.ffn_hidden + 4 * d;
+    attn_mixer := d * (3 * h + 2 * hkv) * s.head_dim + 2 * s.head_dim;
+    gdn_mixer := d * h * (2 * dk + 3 * dv + 2) + s.conv_kernel * h * (2 * dk + dv) + 2 * h + dv;
+
+    total := global_params + s.n_layers * per_layer_mlp_norm + n_attn * attn_mixer + n_gdn * gdn_mixer;
+    non_embed := total - embed_params;
+
+    // Context memory: BF16 KV cache on attention layers, FP32/FP64 GDN state, BF16 (conv_kernel-1)-tap conv state.
+    ssm_elem_bytes := 4;
+    if s.ssm_dtype == OlmicroSsmDtype.f64 { ssm_elem_bytes = 8; }
+    kv_per_layer := 2 * hkv * s.head_dim * seq_len * 2;
+    kv_bytes := n_attn * kv_per_layer;
+    gdn_state := n_gdn * h * dk * dv * ssm_elem_bytes;
+    gdn_conv := n_gdn * (s.conv_kernel - 1) * h * (2 * dk + dv) * 2;
+    all_attn_kv := s.n_layers * kv_per_layer;
+
+    s1_tokens := non_embed * OLMICRO_TOKENS_PER_PARAM;
+    return OlmicroAccounting.{
+        status = OlmicroStatus.ok,
+        attn_layers = n_attn,
+        gdn_layers = n_gdn,
+        tensor_count = tensors,
+        total_params = total,
+        non_embed_params = non_embed,
+        bf16_weight_bytes = total * 2,
+        kv_cache_bytes = kv_bytes,
+        gdn_state_bytes = gdn_state,
+        gdn_conv_bytes = gdn_conv,
+        total_context_bytes = kv_bytes + gdn_state + gdn_conv,
+        all_attn_context_bytes = all_attn_kv,
+        stage1_tokens = s1_tokens,
+        stage1_steps = olmicro_ceil_div(s1_tokens, s1_batch),
+        stage2_steps = olmicro_ceil_div(OLMICRO_STAGE23_TOKENS, s2_batch),
+        stage3_steps = olmicro_ceil_div(OLMICRO_STAGE23_TOKENS, s3_batch)
+    };
+}
+// book:end contract
+
+#test "all five Olmicro sizes reproduce exact parameter counts, tensor counts, 64K memory, and stage steps" {
+    sizes := [5]OlmicroSize.[OlmicroSize.m275, OlmicroSize.m450, OlmicroSize.m810, OlmicroSize.b1_4, OlmicroSize.b2_7];
+    want_total := [5]int.[275493760, 454166976, 810354816, 1422110720, 2688613632];
+    want_non_emb := [5]int.[211268480, 377096640, 707594368, 1293660160, 2534472960];
+    want_tensors := [5]int.[192, 286, 286, 380, 568];
+    want_ctx := [5]int.[545456128, 818184192, 831062016, 1108082688, 1662124032];
+    want_all_attn := [5]int.[2684354560, 4026531840, 4026531840, 5368709120, 8053063680];
+    want_s1_b := [5]int.[2621440, 4194304, 5242880, 8388608, 8388608];
+    want_s2_b := [5]int.[2621440, 2621440, 4194304, 8388608, 8388608];
+    want_s3_b := [5]int.[2097152, 2097152, 4194304, 4194304, 4194304];
+    total_ckpts := 0;
+    for i: 0..<5 {
+        spec := olmicro_spec(sizes[i]);
+        pin := olmicro_pin(sizes[i]);
+        #assert spec.max_position_embeddings == 65536;
+        #assert pin.s1_batch_tokens == want_s1_b[i] && pin.s2_batch_tokens == want_s2_b[i] && pin.s3_batch_tokens == want_s3_b[i];
+        #assert olmicro_admit(spec) == OlmicroStatus.ok;
+        acc := olmicro_account(spec, 65536, pin.s1_batch_tokens, pin.s2_batch_tokens, pin.s3_batch_tokens);
+        #assert acc.status == OlmicroStatus.ok;
+        #assert acc.total_params == want_total[i];
+        #assert acc.non_embed_params == want_non_emb[i];
+        #assert acc.tensor_count == want_tensors[i];
+        #assert acc.bf16_weight_bytes == want_total[i] * 2;
+        #assert acc.total_context_bytes == want_ctx[i];
+        #assert acc.all_attn_context_bytes == want_all_attn[i];
+        #assert acc.stage1_steps == pin.s1_final_step;
+        #assert acc.stage2_steps == pin.s2_final_step;
+        #assert acc.stage3_steps == pin.s3_final_step;
+        total_ckpts += pin.checkpoints;
+    }
+    #assert total_ckpts == 1707;
+    #assert !olmicro_is_full_attn(-1) && !olmicro_is_full_attn(0) && !olmicro_is_full_attn(3);
+    #assert olmicro_is_full_attn(4) && olmicro_is_full_attn(9) && olmicro_is_full_attn(29);
+    #assert !olmicro_is_full_attn(5) && !olmicro_is_full_attn(28);
+    #assert olmicro_ceil_div(6, 3) == 2 && olmicro_ceil_div(7, 3) == 3 && olmicro_ceil_div(5, 3) == 2;
+}
+
+#test "olmicro_admit and olmicro_check_branch refuse every invalid configuration atomically" {
+    base := olmicro_spec(OlmicroSize.m275);
+    #assert olmicro_admit(base) == OlmicroStatus.ok;
+
+    // Minimal boundary valid config exercises exact lower bounds on every field.
+    min_spec := base;
+    min_spec.d_model = 64; min_spec.n_layers = 5; min_spec.n_heads = 1; min_spec.n_kv_heads = 1;
+    min_spec.head_dim = 1; min_spec.gdn_k_heads = 1; min_spec.gdn_v_heads = 1;
+    min_spec.gdn_k_dim = 1; min_spec.gdn_v_dim = 2; min_spec.ffn_hidden = 512;
+    min_spec.max_position_embeddings = 1;
+    #assert olmicro_admit(min_spec) == OlmicroStatus.ok;
+    min_acc := olmicro_account(min_spec, 1, 1, 1, 1);
+    #assert min_acc.status == OlmicroStatus.ok && min_acc.stage2_steps == OLMICRO_STAGE23_TOKENS && min_acc.stage3_steps == OLMICRO_STAGE23_TOKENS;
+
+    // f64 SSM state is admitted for CPU reference mode and doubles GDN state bytes.
+    f64s := base; f64s.ssm_dtype = OlmicroSsmDtype.f64;
+    a_f32 := olmicro_account(base, 65536, 2621440, 2621440, 2097152);
+    a_f64 := olmicro_account(f64s, 65536, 2621440, 2621440, 2097152);
+    #assert a_f64.status == OlmicroStatus.ok && a_f64.gdn_state_bytes == a_f32.gdn_state_bytes * 2;
+
+    // RoPE, disabled negative eigenvalues, narrow SSM state, tied embeddings, bad cadence, bad expand_v, bad eps, bad vocab.
+    bad := base; bad.has_rope = true; #assert olmicro_admit(bad) == OlmicroStatus.rope;
+    bad = base; bad.allow_neg_eigval = false; #assert olmicro_admit(bad) == OlmicroStatus.neg_eigval;
+    bad = base; bad.ssm_dtype = OlmicroSsmDtype.bf16; #assert olmicro_admit(bad) == OlmicroStatus.ssm_dtype;
+    bad = base; bad.ssm_dtype = OlmicroSsmDtype.f16; #assert olmicro_admit(bad) == OlmicroStatus.ssm_dtype;
+    bad = base; bad.tie_word_embeddings = true; #assert olmicro_admit(bad) == OlmicroStatus.tied_embed;
+    bad = base; bad.n_layers = 4; #assert olmicro_admit(bad) == OlmicroStatus.cadence;
+    bad = base; bad.n_layers = 12; #assert olmicro_admit(bad) == OlmicroStatus.cadence;
+    bad = base; bad.gdn_k_dim = 0; #assert olmicro_admit(bad) == OlmicroStatus.expand_v;
+    bad = base; bad.gdn_v_dim = 128; #assert olmicro_admit(bad) == OlmicroStatus.expand_v;
+    bad = base; bad.rms_norm_eps = 0.00001f32; #assert olmicro_admit(bad) == OlmicroStatus.norm_eps;
+    bad = base; bad.gdn_norm_eps = 0.000001f32; #assert olmicro_admit(bad) == OlmicroStatus.norm_eps;
+    bad = base; bad.vocab_size = 100278; #assert olmicro_admit(bad) == OlmicroStatus.vocab;
+    bad = base; bad.active_vocab_size = 100352; #assert olmicro_admit(bad) == OlmicroStatus.vocab;
+    bad = base; bad.eos_token_id = 0; #assert olmicro_admit(bad) == OlmicroStatus.vocab;
+    bad = base; bad.pad_token_id = 0; #assert olmicro_admit(bad) == OlmicroStatus.vocab;
+
+    // Shape invariants.
+    bad = base; bad.d_model = 63; bad.ffn_hidden = 63 * 8; #assert olmicro_admit(bad) == OlmicroStatus.shape;
+    bad = base; bad.n_heads = 0; #assert olmicro_admit(bad) == OlmicroStatus.shape;
+    bad = base; bad.n_kv_heads = 0; #assert olmicro_admit(bad) == OlmicroStatus.shape;
+    bad = base; bad.n_kv_heads = 3; #assert olmicro_admit(bad) == OlmicroStatus.shape;
+    bad = base; bad.head_dim = 0; #assert olmicro_admit(bad) == OlmicroStatus.shape;
+    bad = base; bad.gdn_k_heads = 4; #assert olmicro_admit(bad) == OlmicroStatus.shape;
+    bad = base; bad.gdn_v_heads = 4; #assert olmicro_admit(bad) == OlmicroStatus.shape;
+    bad = base; bad.conv_kernel = 3; #assert olmicro_admit(bad) == OlmicroStatus.shape;
+    bad = base; bad.ffn_hidden = 2560; #assert olmicro_admit(bad) == OlmicroStatus.shape;
+    bad = base; bad.max_position_embeddings = 0; #assert olmicro_admit(bad) == OlmicroStatus.shape;
+    bad = base; bad.use_attention_gate = false; #assert olmicro_admit(bad) == OlmicroStatus.shape;
+    bad = base; bad.use_head_qk_norm = false; #assert olmicro_admit(bad) == OlmicroStatus.shape;
+    bad = base; bad.peri_norm = false; #assert olmicro_admit(bad) == OlmicroStatus.shape;
+
+    // Account error paths.
+    #assert olmicro_account(bad, 65536, 1, 1, 1).status == OlmicroStatus.shape;
+    #assert olmicro_account(base, 0, 1, 1, 1).status == OlmicroStatus.shape;
+    #assert olmicro_account(base, 1, 0, 1, 1).status == OlmicroStatus.shape;
+    #assert olmicro_account(base, 1, 1, 0, 1).status == OlmicroStatus.shape;
+    #assert olmicro_account(base, 1, 1, 1, 0).status == OlmicroStatus.shape;
+
+    // Branch stage/step rules: stage 1 allows step 0; stages 2 and 3 require step >= 1.
+    #assert olmicro_check_branch(0, 1) == OlmicroStatus.branch;
+    #assert olmicro_check_branch(4, 1) == OlmicroStatus.branch;
+    #assert olmicro_check_branch(1, -1) == OlmicroStatus.branch;
+    #assert olmicro_check_branch(1, 0) == OlmicroStatus.ok;
+    #assert olmicro_check_branch(1, 161186) == OlmicroStatus.ok;
+    #assert olmicro_check_branch(2, 0) == OlmicroStatus.branch;
+    #assert olmicro_check_branch(2, 1) == OlmicroStatus.ok;
+    #assert olmicro_check_branch(3, 0) == OlmicroStatus.branch;
+    #assert olmicro_check_branch(3, 47684) == OlmicroStatus.ok;
+}

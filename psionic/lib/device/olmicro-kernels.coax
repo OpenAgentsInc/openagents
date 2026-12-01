@@ -1,0 +1,343 @@
+// Chapter 276: Coax-generated Metal and CUDA compute kernels for Olmicro's
+// seven-item hybrid delta over Qwen3.5 (DEVICE-F32-CHUNKED-v1 / APPLE-FF-v1).
+// Compiles cleanly with both `coax metal-compute` and `coax cuda`, and runs
+// natively on Apple Silicon Metal via psionic/platform/metal-host.m.
+#authority;
+
+om_sigmoid :: (x: f64) -> f64 #effects(all) {
+    e := exp(-abs(x));
+    return exp((x - abs(x)) / 2.0) / (1.0 + e);
+}
+
+om_softplus :: (x: f64) -> f64 #effects(all) {
+    return (x + abs(x)) / 2.0 + log(1.0 + exp(-abs(x)));
+}
+
+// book:begin kernels
+// Item row: scaled + multiplicative RMS-normalized input embedding:
+// out[row, i] = (embed[row, i] * sqrt(d_model)) / rms * embed_norm_w[i].
+om_embed_norm :: (item: int, d_model: int, epsilon: f32, embed: []f32, norm_w: []f32, out: []f32) #export_c #effects(all) {
+    base := item * d_model;
+    scale := sqrt(f64(d_model));
+    sq: f64 = 0.0;
+    for i: 0..<d_model {
+        v := f64(embed[base + i]) * scale;
+        sq += v * v;
+    }
+    denom := sqrt(sq / f64(d_model) + f64(epsilon));
+    for i: 0..<d_model {
+        out[base + i] = f32((f64(embed[base + i]) * scale) / denom * f64(norm_w[i]));
+    }
+}
+
+// Item row: standard multiplicative RMSNorm (weight * x / sqrt(mean(x^2) + eps)).
+// Used for Olmicro peri-norm (4 norms per layer) and final model.norm.
+om_rmsnorm :: (item: int, width: int, epsilon: f32, x: []f32, weight: []f32, out: []f32) #export_c #effects(all) {
+    base := item * width;
+    sq: f64 = 0.0;
+    for i: 0..<width {
+        v := f64(x[base + i]);
+        sq += v * v;
+    }
+    denom := sqrt(sq / f64(width) + f64(epsilon));
+    for i: 0..<width {
+        out[base + i] = f32(f64(x[base + i]) / denom * f64(weight[i]));
+    }
+}
+
+// Item t*heads+h: Olmicro GDN gates with allow_neg_eigval = true:
+// beta = 2.0 * sigmoid(b), decay = exp(-exp(A_log) * softplus(a + dt_bias)).
+om_gdn_gates :: (item: int, heads: int, a: []f32, b: []f32, a_log: []f32, dt: []f32, beta: []f32, decay: []f32) #export_c #effects(all) {
+    h := item % heads;
+    beta[item] = f32(2.0 * om_sigmoid(f64(b[item])));
+    decay[item] = f32(exp(-exp(f64(a_log[h])) * om_softplus(f64(a[item]) + f64(dt[h]))));
+}
+
+// Item t*heads+h: L2-normalized Q (scaled by 1/sqrt(128)) and K (eps = 1e-6)
+// from convolved channels [q (heads*128) | k (heads*128) | v (heads*256)].
+om_gdn_qk :: (item: int, heads: int, channels: int, conv: []f32, q: []f32, k: []f32) #export_c #effects(all) {
+    t := item / heads;
+    h := item % heads;
+    qb := t * channels + h * 128;
+    kb := qb + heads * 128;
+    qsq: f64 = 0.0;
+    ksq: f64 = 0.0;
+    for i: 0..<128 {
+        xv := f64(conv[qb + i]);
+        yv := f64(conv[kb + i]);
+        qsq += xv * xv;
+        ksq += yv * yv;
+    }
+    qdiv := sqrt(qsq + 0.000001) * sqrt(128.0);
+    kdiv := sqrt(ksq + 0.000001);
+    for i: 0..<128 {
+        q[item * 128 + i] = f32(f64(conv[qb + i]) / qdiv);
+        k[item * 128 + i] = f32(f64(conv[kb + i]) / kdiv);
+    }
+}
+
+// Item h*256+c: rectangular dk=128, dv=256 Gated DeltaNet FP32 recurrent state scan.
+// mode bit 0 restores kept state (else zero); mode bit 1 stores updated FP32 state.
+// State column [128]f32 stays in registers across all tokens.
+om_gdn_scan_state :: (item: int, tokens: int, heads: int, channels: int, conv: []f32, q: []f32, k: []f32, beta: []f32, decay: []f32, out: []f32, kept: []f32, mode: int) #export_c #effects(all) {
+    h := item / 256;
+    c := item % 256;
+    vbase := heads * 256 + h * 256 + c;
+    state: [128]f32;
+    if (mode & 1) != 0 {
+        for r: 0..<128 { state[r] = kept[item * 128 + r]; }
+    }
+    for t: 0..<tokens {
+        kb := (t * heads + h) * 128;
+        kr := k[kb..<kb + 128];
+        qr := q[kb..<kb + 128];
+        g := decay[t * heads + h];
+        mem: f32 = 0.0f32;
+        for r: 0..<128 {
+            state[r] = state[r] * g;
+            mem += state[r] * kr[r];
+        }
+        delta := (conv[t * channels + vbase] - mem) * beta[t * heads + h];
+        res: f32 = 0.0f32;
+        for r: 0..<128 {
+            state[r] += kr[r] * delta;
+            res += qr[r] * state[r];
+        }
+        out[(t * heads + h) * 256 + c] = res;
+    }
+    if (mode & 2) != 0 {
+        for r: 0..<128 { kept[item * 128 + r] = state[r]; }
+    }
+}
+
+// Item t*heads+h: Olmicro GDN output gated RMSNorm (dv = 256, eps = 1e-5, multiplicative weight * silu(g)).
+om_gdn_gate_norm :: (item: int, epsilon: f32, draft: []f32, weight: []f32, g_in: []f32, out: []f32) #export_c #effects(all) {
+    base := item * 256;
+    sq: f64 = 0.0;
+    for i: 0..<256 {
+        x := f64(draft[base + i]);
+        sq += x * x;
+    }
+    denom := sqrt(sq / 256.0 + f64(epsilon));
+    for i: 0..<256 {
+        gv := f64(g_in[base + i]);
+        out[base + i] = f32(f64(draft[base + i]) / denom * f64(weight[i]) * (gv * om_sigmoid(gv)));
+    }
+}
+
+// Item t*(n_heads+n_kv_heads)+h: per-head multiplicative RMSNorm of width 128 (NoPE: zero RoPE).
+om_qk_norm_nope :: (item: int, n_heads: int, n_kv_heads: int, epsilon: f32, q_in: []f32, k_in: []f32, q_w: []f32, k_w: []f32, q_out: []f32, k_out: []f32) #export_c #effects(all) {
+    n := n_heads + n_kv_heads;
+    t := item / n;
+    h := item % n;
+    if h < n_heads {
+        base := (t * n_heads + h) * 128;
+        sq: f64 = 0.0;
+        for i: 0..<128 { v := f64(q_in[base + i]); sq += v * v; }
+        denom := sqrt(sq / 128.0 + f64(epsilon));
+        for i: 0..<128 { q_out[base + i] = f32(f64(q_in[base + i]) / denom * f64(q_w[i])); }
+    } else {
+        kh := h - n_heads;
+        base := (t * n_kv_heads + kh) * 128;
+        sq: f64 = 0.0;
+        for i: 0..<128 { v := f64(k_in[base + i]); sq += v * v; }
+        denom := sqrt(sq / 128.0 + f64(epsilon));
+        for i: 0..<128 { k_out[base + i] = f32(f64(k_in[base + i]) / denom * f64(k_w[i])); }
+    }
+}
+
+// Item t*n_heads+h: causal NoPE GQA attention for token `start_pos + t` attending over
+// cached KV positions `0 ..= start_pos + t`, followed by FP32 elementwise sigmoid gate.
+om_attn_causal_gated :: (item: int, start_pos: int, n_heads: int, n_kv_heads: int, q: []f32, k_cache: []f32, v_cache: []f32, gate: []f32, out: []f32) #export_c #effects(all) {
+    t := item / n_heads;
+    h := item % n_heads;
+    kh := h / (n_heads / n_kv_heads);
+    pos := start_pos + t;
+    seq_len := pos + 1;
+    qb := (t * n_heads + h) * 128;
+    scale := 1.0 / sqrt(128.0);
+
+    // Online softmax (two-pass max then weighted sum in f64) for exact causal attention.
+    max_sc: f64 = -1e300;
+    for s: 0..<seq_len {
+        kb := (s * n_kv_heads + kh) * 128;
+        dot: f64 = 0.0;
+        for i: 0..<128 { dot += f64(q[qb + i]) * f64(k_cache[kb + i]); }
+        sc := dot * scale;
+        if sc > max_sc { max_sc = sc; } // mutant: equivalent // assigning max_sc = sc when sc == max_sc leaves max_sc unchanged
+    }
+    sum_exp: f64 = 0.0;
+    acc: [128]f64;
+    for s: 0..<seq_len {
+        kb := (s * n_kv_heads + kh) * 128;
+        dot: f64 = 0.0;
+        for i: 0..<128 { dot += f64(q[qb + i]) * f64(k_cache[kb + i]); }
+        w := exp(dot * scale - max_sc);
+        sum_exp += w;
+        for i: 0..<128 { acc[i] += w * f64(v_cache[kb + i]); }
+    }
+    for i: 0..<128 {
+        gv := om_sigmoid(f64(gate[qb + i]));
+        out[qb + i] = f32((acc[i] / sum_exp) * gv);
+    }
+}
+// book:end kernels
+
+#test "Olmicro device kernels match closed-form math for allow_neg_eigval, dv=256 scan, and NoPE gated attention" {
+    // 1. om_embed_norm & om_rmsnorm (non-2 values + large epsilon + item = 1).
+    emb := [8]f32.[1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32, -3.0f32, 2.0f32, 0.5f32];
+    nw := [4]f32.[1.0f32, 2.0f32, 3.0f32, 4.0f32];
+    eo: [8]f32;
+    om_embed_norm(0, 4, 0.000001f32, emb[..], nw[..], eo[..]);
+    #assert abs(f64(eo[0]) - 1.0) < 0.00001 && abs(f64(eo[3]) - 4.0) < 0.00001;
+    // Row 1 scaled by sqrt(4)=2 -> [2,-6,4,1], sq=57, mean=14.25, +0.75=15.0, denom=sqrt(15)=3.87298335.
+    om_embed_norm(1, 4, 0.75f32, emb[..], nw[..], eo[..]);
+    #assert abs(f64(eo[4]) - (2.0 / sqrt(15.0))) < 0.00001;
+    #assert abs(f64(eo[5]) - (-6.0 / sqrt(15.0) * 2.0)) < 0.00001;
+
+    rx := [4]f32.[3.0f32, 4.0f32, 1.0f32, -3.0f32];
+    rw := [2]f32.[2.0f32, 0.5f32];
+    ro: [4]f32;
+    om_rmsnorm(0, 2, 0.000001f32, rx[..], rw[..], ro[..]);
+    #assert abs(f64(ro[0]) - 1.6970562) < 0.00001 && abs(f64(ro[1]) - 0.5656854) < 0.00001;
+    // Row 1: [1,-3], mean(x^2)=5.0, +4.0=9.0, denom=3.0 -> [2/3, -0.5].
+    om_rmsnorm(1, 2, 4.0f32, rx[..], rw[..], ro[..]);
+    #assert abs(f64(ro[2]) - (2.0 / 3.0)) < 0.00001 && abs(f64(ro[3]) - (-0.5)) < 0.00001;
+
+    // 2. om_gdn_gates across 2 heads & 2 tokens with negative and positive inputs.
+    a := [4]f32.[0.0f32, 1.0f32, -2.0f32, 0.5f32];
+    b := [4]f32.[4.0f32, -2.0f32, -1.0f32, 2.0f32];
+    alog := [2]f32.[0.0f32, -0.5f32];
+    dt := [2]f32.[0.0f32, 0.25f32];
+    beta: [4]f32;
+    decay: [4]f32;
+    for idx: 0..<4 { om_gdn_gates(idx, 2, a[..], b[..], alog[..], dt[..], beta[..], decay[..]); }
+    // item 0 (h=0): beta=2*sig(4), decay=exp(-softplus(0))=0.5.
+    #assert abs(f64(beta[0]) - 1.96402758) < 0.00001 && abs(f64(decay[0]) - 0.5) < 0.00001;
+    // item 1 (h=1): beta=2*sig(-2)=0.23840584, decay=exp(-exp(-0.5)*softplus(1.25)).
+    exp_d1 := exp(-exp(-0.5) * (1.25 + log(1.0 + exp(-1.25))));
+    #assert abs(f64(beta[1]) - 0.23840584) < 0.00001 && abs(f64(decay[1]) - exp_d1) < 0.00001;
+    // item 2 (h=0): negative softplus argument a+dt = -2.0.
+    exp_d2 := exp(-log(1.0 + exp(-2.0)));
+    #assert abs(f64(beta[2]) - (2.0 / (1.0 + exp(1.0)))) < 0.00001 && abs(f64(decay[2]) - exp_d2) < 0.00001;
+    // item 3 (h=1): a+dt = 0.75.
+    exp_d3 := exp(-exp(-0.5) * (0.75 + log(1.0 + exp(-0.75))));
+    #assert abs(f64(decay[3]) - exp_d3) < 0.00001;
+
+    // 3. om_gdn_qk across 2 heads & 2 tokens (channels = 2*512 = 1024), including tiny norm for eps check.
+    conv: [2048]f32;
+    // t=0, h=0 (item 0): tiny q[0]=0.001, tiny k[0]=0.001 so +1e-6 vs -1e-6 is exact sqrt(2e-6) vs 0!
+    conv[0] = 0.001f32;
+    conv[256] = 0.001f32;
+    // Put sentinel at conv[128] (h=1 q[0]) and conv[1280] (t=1 k[h=0,0]) so i=128 overrun blows up qsq!
+    conv[128] = 50.0f32;
+    conv[1280] = 50.0f32;
+    // t=1, h=0 (item 2 -> 2%2=0 != 2/2=1): qb = 1024, kb = 1280.
+    conv[1024] = 2.0f32;
+    // t=1, h=1 (item 3): qb = 1024 + 128 = 1152, kb = 1152 + 256 = 1408.
+    conv[1152] = 3.0f32; conv[1153] = 4.0f32; // qsq = 25, qdiv = sqrt(25+1e-6)*sqrt(128)
+    conv[1408] = 6.0f32; conv[1409] = 8.0f32; // ksq = 100, kdiv = sqrt(100+1e-6)
+    q_out: [512]f32;
+    k_out: [512]f32;
+    om_gdn_qk(0, 2, 1024, conv[..], q_out[..], k_out[..]);
+    om_gdn_qk(2, 2, 1024, conv[..], q_out[..], k_out[..]);
+    om_gdn_qk(3, 2, 1024, conv[..], q_out[..], k_out[..]);
+    #assert abs(f64(k_out[0]) - (0.001 / sqrt(0.000002))) < 0.00001;
+    #assert abs(f64(q_out[0]) - (0.001 / (sqrt(0.000002) * sqrt(128.0)))) < 0.00001;
+    #assert abs(f64(q_out[2 * 128 + 0]) - (1.0 / sqrt(128.0))) < 0.00001;
+    #assert abs(f64(q_out[3 * 128 + 0]) - (3.0 / (5.0 * sqrt(128.0)))) < 0.00001;
+    #assert abs(f64(q_out[3 * 128 + 1]) - (4.0 / (5.0 * sqrt(128.0)))) < 0.00001;
+    #assert abs(f64(k_out[3 * 128 + 0]) - 0.6) < 0.00001 && abs(f64(k_out[3 * 128 + 1]) - 0.8) < 0.00001;
+
+    // 4. om_gdn_scan_state: 2 heads, 2 tokens, test mode 0, 1, 2, 3 and h=1, c=0 (item=256) so 256/256!=256/257 and 256%256!=256/256.
+    // t=0, h=1 -> item 1 (kb = 128); t=1, h=1 -> item 3 (kb = 384).
+    q_scan: [512]f32; k_scan: [512]f32; v_conv: [2048]f32;
+    q_scan[128] = 0.5f32; q_scan[129] = 0.25f32;
+    k_scan[128] = 0.6f32; k_scan[129] = 0.8f32;
+    q_scan[384] = 0.2f32; q_scan[385] = -0.4f32;
+    k_scan[384] = 1.0f32; k_scan[385] = 0.0f32;
+    // vbase for heads=2, h=1, c=0 is 2*256 + 1*256 + 0 = 768.
+    v_conv[768] = 5.0f32;          // t=0, h=1, c=0
+    v_conv[1024 + 768] = -3.0f32;  // t=1, h=1, c=0
+    sb := [4]f32.[0.1f32, 1.5f32, 0.2f32, 1.8f32];
+    sd := [4]f32.[0.9f32, 0.5f32, 0.8f32, 0.4f32];
+    scan_out: [1024]f32; // 2 tokens * 2 heads * 256
+    kept: [65536]f32;    // 2 heads * 256 cols * 128 rows
+    it_h1c0 := 256;
+    // Dirty kept with sentinel 99.0: mode 0 must ignore kept AND not overwrite kept!
+    kept[it_h1c0 * 128] = 99.0f32;
+    om_gdn_scan_state(it_h1c0, 2, 2, 1024, v_conv[..], q_scan[..], k_scan[..], sb[..], sd[..], scan_out[..], kept[..], 0);
+    #assert kept[it_h1c0 * 128] == 99.0f32;
+    #assert abs(f64(scan_out[256]) - 3.75) < 0.0001;
+    #assert abs(f64(scan_out[512 + 256]) - (-2.328)) < 0.0001;
+    // Mode 2: starts from zero (ignores sentinel 99.0), stores updated state [-6.84, 2.4].
+    om_gdn_scan_state(it_h1c0, 2, 2, 1024, v_conv[..], q_scan[..], k_scan[..], sb[..], sd[..], scan_out[..], kept[..], 2);
+    #assert abs(f64(kept[it_h1c0 * 128]) - (-6.84)) < 0.0001 && abs(f64(kept[it_h1c0 * 128 + 1]) - 2.4) < 0.0001;
+    // Mode 1: restores kept [-6.84, 2.4], runs 1 token (t=0 of v_conv), does NOT overwrite kept!
+    om_gdn_scan_state(it_h1c0, 1, 2, 1024, v_conv[..], q_scan[..], k_scan[..], sb[..], sd[..], scan_out[..], kept[..], 1);
+    #assert abs(f64(scan_out[256]) - 3.159) < 0.001;
+    #assert abs(f64(kept[it_h1c0 * 128]) - (-6.84)) < 0.0001;
+    // Mode 3: restores kept AND stores updated state [2.0628, 8.5104].
+    om_gdn_scan_state(it_h1c0, 1, 2, 1024, v_conv[..], q_scan[..], k_scan[..], sb[..], sd[..], scan_out[..], kept[..], 3);
+    #assert abs(f64(kept[it_h1c0 * 128]) - 2.0628) < 0.001 && abs(f64(kept[it_h1c0 * 128 + 1]) - 8.5104) < 0.001;
+    // Also test c = 1 (item = 257) so +c vs -c is distinct on both vbase and out!
+    v_conv[769] = 4.0f32;
+    om_gdn_scan_state(257, 1, 2, 1024, v_conv[..], q_scan[..], k_scan[..], sb[..], sd[..], scan_out[..], kept[..], 0);
+    // t=0, h=1, c=1: delta = 4*1.5 = 6.0; s = [3.6, 4.8]; res = 0.5*3.6 + 0.25*4.8 = 3.0.
+    #assert abs(f64(scan_out[257]) - 3.0) < 0.0001;
+
+    // 5. om_gdn_gate_norm at item = 1 with non-zero eps, non-unit weights and +/- gate values.
+    gn_d: [512]f32; gn_w: [256]f32; gn_g: [512]f32; gn_out: [512]f32;
+    gn_d[256] = 3.0f32; gn_d[257] = -4.0f32; // sq = 25, sq/256 + 0.5 -> denom = sqrt(25/256 + 0.5)
+    gn_w[0] = 2.0f32; gn_w[1] = 0.5f32;
+    gn_g[256] = 1.5f32; gn_g[257] = -1.0f32;
+    om_gdn_gate_norm(1, 0.5f32, gn_d[..], gn_w[..], gn_g[..], gn_out[..]);
+    gn_den := sqrt(25.0 / 256.0 + 0.5);
+    exp_g0 := (3.0 / gn_den) * 2.0 * (1.5 / (1.0 + exp(-1.5)));
+    exp_g1 := (-4.0 / gn_den) * 0.5 * (-1.0 / (1.0 + exp(1.0)));
+    #assert abs(f64(gn_out[256]) - exp_g0) < 0.0001 && abs(f64(gn_out[257]) - exp_g1) < 0.0001;
+
+    // 6. om_qk_norm_nope & om_attn_causal_gated with GQA (n_heads=4, n_kv_heads=2, start_pos=1, 2 tokens).
+    aq: [1024]f32; ak: [512]f32; aqw: [128]f32; akw: [128]f32; aqn: [1024]f32; akn: [512]f32;
+    for i: 0..<128 { aqw[i] = 2.0f32; akw[i] = 3.0f32; }
+    // t=1, h=3 (qb = 7*128 = 896): [3, 4, 0..], sq=25, denom = sqrt(25/128 + 0.5).
+    aq[896] = 3.0f32; aq[897] = 4.0f32;
+    // t=1, kh=0 (item=10, h==n_heads==4 -> tests '<' vs '<=' boundary!): kb = 2*128 = 256.
+    ak[256] = 3.0f32; ak[257] = 4.0f32;
+    // t=1, kh=1 (item=11): kb = 3*128 = 384.
+    ak[384] = 6.0f32; ak[385] = -8.0f32;
+    om_qk_norm_nope(9, 4, 2, 0.5f32, aq[..], ak[..], aqw[..], akw[..], aqn[..], akn[..]);
+    om_qk_norm_nope(10, 4, 2, 0.5f32, aq[..], ak[..], aqw[..], akw[..], aqn[..], akn[..]);
+    om_qk_norm_nope(11, 4, 2, 0.5f32, aq[..], ak[..], aqw[..], akw[..], aqn[..], akn[..]);
+    q_den := sqrt(25.0 / 128.0 + 0.5);
+    k_den := sqrt(100.0 / 128.0 + 0.5);
+    #assert abs(f64(aqn[896]) - (3.0 / q_den * 2.0)) < 0.0001 && abs(f64(aqn[897]) - (4.0 / q_den * 2.0)) < 0.0001;
+    #assert abs(f64(akn[256]) - (3.0 / q_den * 3.0)) < 0.0001;
+    #assert abs(f64(akn[384]) - (6.0 / k_den * 3.0)) < 0.0001 && abs(f64(akn[385]) - (-8.0 / k_den * 3.0)) < 0.0001;
+
+    // Causal GQA attention: start_pos=1, tokens=2 (cache positions s=0, 1, 2; kv_heads=2 -> 6*128 = 768).
+    // Test item = 7 (t=1, h=3 -> kh = 1, pos = 2, seq_len = 3, qb = 896).
+    kc: [768]f32; vc: [768]f32; ag: [1024]f32; ao: [1024]f32;
+    aqn[896] = 4.0f32; aqn[897] = 2.0f32;
+    kc[128] = 1.0f32; vc[128] = 10.0f32; vc[129] = 20.0f32;
+    kc[384] = 2.0f32; kc[385] = 4.0f32; vc[384] = -6.0f32; vc[385] = 8.0f32;
+    kc[640] = -1.0f32; kc[641] = 1.0f32; vc[640] = 2.0f32; vc[641] = -4.0f32;
+    ag[896] = 1.0f32; ag[897] = -1.0f32;
+    om_attn_causal_gated(7, 1, 4, 2, aqn[..], kc[..], vc[..], ag[..], ao[..]);
+    sc0 := 4.0 / sqrt(128.0); sc1 := 16.0 / sqrt(128.0); sc2 := -2.0 / sqrt(128.0);
+    w0 := exp(sc0 - sc1); w1 := 1.0; w2 := exp(sc2 - sc1);
+    ws := w0 + w1 + w2;
+    exp_a0 := ((w0 * 10.0 + w1 * (-6.0) + w2 * 2.0) / ws) * (1.0 / (1.0 + exp(-1.0)));
+    exp_a1 := ((w0 * 20.0 + w1 * 8.0 + w2 * (-4.0)) / ws) * (1.0 / (1.0 + exp(1.0)));
+    #assert abs(f64(ao[896]) - exp_a0) < 0.0001 && abs(f64(ao[897]) - exp_a1) < 0.0001;
+
+    // Overflow-stability check for max_sc pass at BOTH i=0 and i=1:
+    // dot(s=0) = 200*50 + 200*50 = 20000 -> sc = 1767.77; dropping either i=0 or i=1 leaves 883.88 > 709.78 -> Inf/NaN!
+    aqn[896] = 200.0f32; aqn[897] = 200.0f32;
+    kc[128] = 50.0f32;  kc[129] = 50.0f32; // s=0, kh=1: dot = 20000 -> sc = 1767.77
+    kc[384] = 0.0f32;   kc[385] = 1.0f32;
+    kc[640] = 0.0f32;   kc[641] = 1.0f32;
+    ag[896] = 0.0f32;
+    om_attn_causal_gated(7, 1, 4, 2, aqn[..], kc[..], vc[..], ag[..], ao[..]);
+    #assert abs(f64(ao[896]) - 5.0) < 0.0001;
+}

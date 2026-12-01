@@ -1,0 +1,72 @@
+#import "Basic";
+#load "../lib/olmicro-layer.coax";
+#load "../lib/device/olmicro-kernels.coax";
+
+exec_status_name :: (s: OlmicroExecStatus) -> string {
+    if s == OlmicroExecStatus.ok { return "ok"; }
+    if s == OlmicroExecStatus.shape { return "shape"; }
+    if s == OlmicroExecStatus.capacity { return "capacity"; }
+    if s == OlmicroExecStatus.alias { return "alias"; }
+    if s == OlmicroExecStatus.number { return "number"; }
+    if s == OlmicroExecStatus.narrow_ssm_state { return "narrow_ssm_state"; }
+    if s == OlmicroExecStatus.oom { return "oom"; }
+    return "context_limit";
+}
+
+// book:begin example
+main :: () {
+    // 1. Worked negative-eigenvalue Householder reflection check:
+    //    b = 4.0 -> beta = 2 * sigmoid(4.0) = 1.964028, S_0 = +1.0 -> S_1 = -0.964028.
+    s := OlmicroGdnShape.{heads = 1, key_dim = 1, value_dim = 2, conv_kernel = 4, norm_eps = 0.00001f32, ssm_dtype = OlmicroSsmDtype.f32};
+    qkv := [4]f32.[2.0f32, 2.0f32, 0.0f32, 0.0f32];
+    conv_w := [16]f32.[0,0,0,1, 0,0,0,1, 0,0,0,1, 0,0,0,1];
+    a_val := [1]f32.[0.0f32];
+    b_val := [1]f32.[4.0f32];
+    a_log := [1]f32.[-80.0f32];
+    dt_bias := [1]f32.[0.0f32];
+    g_val := [2]f32.[1.0f32, 1.0f32];
+    o_norm_w := [2]f32.[1.0f32, 1.0f32];
+    history: [12]f32;
+    state := [2]f32.[1.0f32, -1.0f32];
+    out: [2]f32;
+    tmp: [4]f32;
+    st := olmicro_gdn_step(s, qkv[..], conv_w[..], a_val[..], b_val[..], a_log[..], dt_bias[..], g_val[..], o_norm_w[..], history[..], state[..], out[..], tmp[..], false);
+    #assert st == OlmicroExecStatus.ok;
+    print("GDN allow_neg_eigval reflection: S_0=(1, -1) -> S_1=(%, %)\n", state[0], state[1]);
+
+    // 2. Deliberately broken BF16 SSM state admission.
+    bad_s := s; bad_s.ssm_dtype = OlmicroSsmDtype.bf16;
+    refused := olmicro_gdn_step(bad_s, qkv[..], conv_w[..], a_val[..], b_val[..], a_log[..], dt_bias[..], g_val[..], o_norm_w[..], history[..], state[..], out[..], tmp[..], false);
+    print("GDN BF16 state refusal: %\n", exec_status_name(refused));
+
+    // 3. NoPE gated full attention (GQA 2:1, zero RoPE, FP32 sigmoid gate=0 -> 0.5x).
+    as := OlmicroAttnShape.{n_heads = 2, n_kv_heads = 1, head_dim = 2, norm_eps = 0.000001f32, max_seq = 4};
+    qn := [2]f32.[1.0f32, 1.0f32]; kn := [2]f32.[1.0f32, 1.0f32];
+    kc: [8]f32; vc: [8]f32; ao: [4]f32; sc: [4]f64; qbuf: [4]f32;
+    q0 := [4]f32.[1.0f32, 0.0f32, 0.0f32, 1.0f32];
+    k0 := [2]f32.[1.0f32, 0.0f32]; v0 := [2]f32.[2.0f32, -4.0f32]; g0: [4]f32;
+    ast := olmicro_attn_step(as, 0, q0[..], k0[..], v0[..], g0[..], qn[..], kn[..], kc[..], vc[..], ao[..], sc[..], qbuf[..]);
+    #assert ast == OlmicroExecStatus.ok;
+    print("NoPE gated attention pos=0 (gate=0 -> 0.5*v0): head0=(%, %) head1=(%, %)\n", ao[0], ao[1], ao[2], ao[3]);
+
+    // 4. Apple Silicon 8GB / 16GB residency planning at 64K context.
+    p275 := olmicro_residency_plan(OlmicroResidencySpec.{
+        size = OlmicroSize.m275, device_ram_mb = 8192, os_reserve_mb = 2048,
+        context_len = 65536, scratch_mb = 256, ssm_dtype = OlmicroSsmDtype.f32
+    });
+    p27b := olmicro_residency_plan(OlmicroResidencySpec.{
+        size = OlmicroSize.b2_7, device_ram_mb = 16384, os_reserve_mb = 4096,
+        context_len = 65536, scratch_mb = 512, ssm_dtype = OlmicroSsmDtype.f32
+    });
+    p27b_512k := olmicro_residency_plan(OlmicroResidencySpec.{
+        size = OlmicroSize.b2_7, device_ram_mb = 16384, os_reserve_mb = 4096,
+        context_len = 524288, scratch_mb = 512, ssm_dtype = OlmicroSsmDtype.f32
+    });
+    print("residency 275M@8GB/64K: % (weights=% MiB, ctx=% MiB vs all_attn=% MiB, headroom=% MiB)\n",
+        exec_status_name(p275.status), p275.weights_mb, p275.context_mb, p275.all_attn_context_mb, p275.headroom_mb);
+    print("residency 2.7B@16GB/64K: % (weights=% MiB, ctx=% MiB vs all_attn=% MiB, headroom=% MiB)\n",
+        exec_status_name(p27b.status), p27b.weights_mb, p27b.context_mb, p27b.all_attn_context_mb, p27b.headroom_mb);
+    print("residency 2.7B@16GB/512K: % (total=% MiB)\n",
+        exec_status_name(p27b_512k.status), p27b_512k.total_mb);
+}
+// book:end example

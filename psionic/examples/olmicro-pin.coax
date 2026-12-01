@@ -1,0 +1,72 @@
+#import "Basic";
+#load "../lib/olmicro-tokens.coax";
+
+status_name :: (s: OlmicroStatus) -> string {
+    if s == OlmicroStatus.ok { return "ok"; }
+    if s == OlmicroStatus.shape { return "shape"; }
+    if s == OlmicroStatus.cadence { return "cadence"; }
+    if s == OlmicroStatus.rope { return "rope"; }
+    if s == OlmicroStatus.expand_v { return "expand_v"; }
+    if s == OlmicroStatus.neg_eigval { return "neg_eigval"; }
+    if s == OlmicroStatus.norm_eps { return "norm_eps"; }
+    if s == OlmicroStatus.ssm_dtype { return "ssm_dtype"; }
+    if s == OlmicroStatus.vocab { return "vocab"; }
+    if s == OlmicroStatus.tied_embed { return "tied_embed"; }
+    return "branch";
+}
+
+tok_status_name :: (s: OlmicroTokStatus) -> string {
+    if s == OlmicroTokStatus.ok { return "ok"; }
+    if s == OlmicroTokStatus.bad_vocab { return "bad_vocab"; }
+    if s == OlmicroTokStatus.unexpected_bos { return "unexpected_bos"; }
+    if s == OlmicroTokStatus.pretokenizer_mismatch { return "pretokenizer_mismatch"; }
+    if s == OlmicroTokStatus.bad_digit_run { return "bad_digit_run"; }
+    return "capacity";
+}
+
+// book:begin example
+main :: () {
+    sizes := [5]OlmicroSize.[OlmicroSize.m275, OlmicroSize.m450, OlmicroSize.m810, OlmicroSize.b1_4, OlmicroSize.b2_7];
+    names := [5]string.["275M", "450M", "810M", "1.4B", "2.7B"];
+    total_ckpts := 0;
+    for i: 0..<5 {
+        spec := olmicro_spec(sizes[i]);
+        pin := olmicro_pin(sizes[i]);
+        acc := olmicro_account(spec, 65536, pin.s1_batch_tokens, pin.s2_batch_tokens, pin.s3_batch_tokens);
+        #assert acc.status == OlmicroStatus.ok;
+        total_ckpts += pin.checkpoints;
+        print("Olmicro %: params=% non_embed=% tensors=% ctx64k=% B (all_attn=% B) steps=%/%/% ckpts=%\n",
+            names[i], acc.total_params, acc.non_embed_params, acc.tensor_count,
+            acc.total_context_bytes, acc.all_attn_context_bytes,
+            acc.stage1_steps, acc.stage2_steps, acc.stage3_steps, pin.checkpoints);
+    }
+    print("total released checkpoints across 5 sizes x 3 stages: %\n", total_ckpts);
+
+    // Tokenizer admission and digit-splitting canary ("2024" -> "202" + "4").
+    tok_meta := OlmicroTokMeta.{
+        active_vocab = OLMICRO_VOCAB_ACTIVE, padded_vocab = OLMICRO_VOCAB_PADDED,
+        eos_id = OLMICRO_EOS_ID, pad_id = OLMICRO_PAD_ID, has_bos = false
+    };
+    olmo3_2024 := [2]int.[OLMICRO_CANARY_202, OLMICRO_CANARY_4];
+    gpt2_2024 := [2]int.[OLMICRO_GPT2_20, OLMICRO_GPT2_24];
+    lens: [4]int;
+    chunks := olmicro_split_digits_olmo3("2024", lens[..]);
+    print("tokenizer olmo3 canary: % (\"2024\" digit chunks: % -> [%, %])\n",
+        tok_status_name(olmicro_admit_tokenizer(tok_meta, olmo3_2024[..])), chunks, lens[0], lens[1]);
+    print("tokenizer gpt2 refusal: %\n",
+        tok_status_name(olmicro_admit_tokenizer(tok_meta, gpt2_2024[..])));
+
+    // Deliberately broken config admissions.
+    base := olmicro_spec(OlmicroSize.m275);
+    rope_bad := base; rope_bad.has_rope = true;
+    ssm_bad := base; ssm_bad.ssm_dtype = OlmicroSsmDtype.bf16;
+    cad_bad := base; cad_bad.n_layers = 12;
+    neg_bad := base; neg_bad.allow_neg_eigval = false;
+    print("refusals: rope=% ssm_bf16=% cadence12=% neg_eigval=% stage2_step0=%\n",
+        status_name(olmicro_admit(rope_bad)),
+        status_name(olmicro_admit(ssm_bad)),
+        status_name(olmicro_admit(cad_bad)),
+        status_name(olmicro_admit(neg_bad)),
+        status_name(olmicro_check_branch(2, 0)));
+}
+// book:end example

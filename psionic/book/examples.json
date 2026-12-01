@@ -3607,6 +3607,26 @@
         "debug",
         "release"
       ]
+    },
+    {
+      "source": "psionic/examples/olmicro-pin.coax",
+      "chapter": "psionic/book/ch275-olmicro-architecture-and-pinning.md",
+      "stdout": "psionic/fixtures/olmicro-pin.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "psionic/examples/olmicro-forward.coax",
+      "chapter": "psionic/book/ch276-execute-olmicro-on-cpu-metal-and-cuda.md",
+      "stdout": "psionic/fixtures/olmicro-forward.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
     }
   ],
   "libraries": [
