@@ -3657,6 +3657,16 @@
         "debug",
         "release"
       ]
+    },
+    {
+      "source": "psionic/examples/olmicro-swarm.coax",
+      "chapter": "psionic/book/ch280-split-olmicro-across-a-pylon-swarm.md",
+      "stdout": "psionic/fixtures/olmicro-swarm.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
     }
   ],
   "libraries": [

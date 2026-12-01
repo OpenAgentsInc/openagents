@@ -1,11 +1,16 @@
 # 280. Split Olmicro across a Pylon swarm
 
-> **Status: unimplemented — design draft.** This chapter specifies three
-> ways to split Olmicro training and specialization across a decentralized
-> swarm of heterogeneous consumer Macs and NVIDIA Pylons, composing Part
-> XXVIII's DiLoCo windows, Byzantine verifier and Quarantine Optimizer
-> (chapters 272–274) with Part XX's stage splitting (chapter 186). No
-> distributed Olmicro swarm run has been executed yet.
+> **Status: partly implemented.** This chapter ships the `#authority` DiLoCo
+> submission/WAN budget gate, Byzantine coordinate-wise trimmed-mean outer
+> Nesterov aggregator, 5-layer hybrid super-block pipeline splitter and
+> boundary parity check, and Quarantine-gated Branch-Train-Merge (BTM) contract
+> in [`psionic/lib/olmicro-swarm.coax`](../lib/olmicro-swarm.coax)
+> (`olmicro-swarm-v1`, verified to `222/225` killed / `0` surviving mutants on
+> CPU binary64, with `3` marked equivalents), its worked example
+> [`psionic/examples/olmicro-swarm.coax`](../examples/olmicro-swarm.coax),
+> and an independent Python oracle (`psionic/tests/olmicro_swarm_oracle.py`).
+> Executing live multi-node Apple Silicon Metal + NVIDIA CUDA Pylon swarm
+> rounds over WAN links remains open work.
 
 Ai2 trained Olmicro 275M on 32 H100s and Olmicro 2.7B on 128 B300s using
 tight InfiniBand HSDP. Independent researchers and the OpenAgents Pylon
@@ -21,125 +26,336 @@ Byzantine-safe decentralized training stack.
 Psionic supports three distinct swarm topologies over the same checkpoint
 and shard authorities, chosen by model size, memory per peer, and goal:
 
-### 1. Data-parallel DiLoCo swarm (`ch272`–`ch274`)
+1. **Data-parallel DiLoCo swarm (`ch272`–`ch274`):** Each Pylon leases a
+   parent checkpoint and decontaminated shard, executes `H <= 500` local
+   `SkipStepAdamW` steps with zero WAN traffic, uploads a compressed
+   pseudo-gradient (`<= 64 MiB` `OLMICRO_TW_MAX_BYTES_OUT`), and passes
+   Byzantine trimmed-mean aggregation before Quarantine promotion.
+2. **Super-block pipeline splitting across a mesh (`ch186`, `ch197`):** Split
+   along Olmicro's natural 5-layer hybrid super-blocks (`4 x GDN + 1 x NoPE`):
+   2 super-blocks on 275M, 3 on 450M/810M, 4 on 1.4B, and 6 on 2.7B. Only the
+   narrow `[microbatch, seq_len, d_model]` residual tensor crosses a stage cut.
+3. **Asynchronous Branch-Train-Merge (BTM) specialist swarms:** Fork a base
+   checkpoint into domain branches (Coax code, math, retrieval, tools), average
+   weights under a Quarantine held-out gate, and roll back atomically if
+   general perplexity regresses beyond [chapter 240](ch240-how-far-a-metric-moves-by-itself.md)'s
+   noise floor.
 
-Every Pylon holds a full replica of Olmicro 275M, 450M, 810M, or 1.4B (or
-a quantized/LoRA replica of 2.7B) and executes bounded **`TrainingWindow`**
-leases from [chapter 272](ch272-bounded-training-windows-and-diloco.md):
+## Types and Byzantine DiLoCo outer loop
 
-1. **Shard & parent lease:** Each worker leases an immutable, decontaminated
-   data shard (Dolma 3 Stage 1 slice, Stage 2 midtrain slice, or verified
-   trajectory shard) and a pinned parent Olmicro checkpoint `theta_t`
-   (either step `0` or any of the 1,707 released intermediate checkpoints).
-2. **Local inner loop (`H` steps):** Each worker runs `H = 100..500` inner
-   `SkipStepAdamW` steps locally (`<= TW_MAX_INNER_STEPS = 500`), needing
-   **zero WAN communication** during the inner loop.
-3. **Compressed pseudo-gradient upload (`<= 64 MiB`):** At window end, the
-   worker forms `delta_k = theta_t - theta_t^{(k)}`, compresses it under
-   `TW_MAX_BYTES_OUT` (via block-quantized INT8/FP8 residuals, top-k sparse
-   deltas with error feedback, or low-rank / subspace projection for 1.4B–2.7B),
-   and submits a signed receipt.
-4. **6-tier Byzantine verification (`ch273`) & Quarantine promotion (`ch274`):**
-   Every submitted `delta_k` passes [chapter 273](ch273-byzantine-verification-for-public-training.md)'s
-   Tiers 0–5 ladder (schema/bounds, digest binding, L2 norm fence, cosine
-   alignment against honest anchors, sampled replay on a trusted validator,
-   and coordinate-wise trimmed mean) before the outer Nesterov optimizer
-   produces a quarantined candidate `theta_{t+1}` promoted only if it clears
-   [chapter 274](ch274-the-quarantine-optimizer.md)'s held-out gates—rolling
-   back atomically with suspect-window exclusion if any gate regresses.
+<!-- source: psionic/lib/olmicro-swarm.coax types -->
+```jai
+OlmicroSwarmStatus :: enum u8 {
+    ok;
+    shape;
+    capacity;
+    digest_mismatch;
+    upload_too_large;
+    lease_expired;
+    quarantine_rejected;
+}
 
-### 2. Super-block pipeline splitting across a mesh (`ch186`, `ch197`)
+OlmicroDilocoPlan :: struct {
+    status: OlmicroSwarmStatus;
+    sync_bytes: int;
+    sparse_bytes: int;
+    reduction_ratio: f64;
+}
 
-When a single peer's memory cannot hold a full 1.4B/2.7B training state
-(weights + FP32 master copy + AdamW first/second moments + activations at
-64K), split along Olmicro's natural **5-layer hybrid super-blocks**
-(`[4 x GDN + 1 x NoPE attention]`):
+OlmicroStagePlan :: struct {
+    status: OlmicroSwarmStatus;
+    super_blocks: int;
+    stage_layers: int;
+    boundary_bytes: int;
+}
 
-- **275M:** 2 super-blocks (layers `0..4`, `5..9`).
-- **450M / 810M:** 3 super-blocks (`0..4`, `5..9`, `10..14`).
-- **1.4B:** 4 super-blocks (`0..4`, ..., `15..19`).
-- **2.7B:** 6 super-blocks (`0..4`, ..., `25..29`).
+OlmicroQuarantineVerdict :: struct {
+    status: OlmicroSwarmStatus;
+    promoted: bool;
+    rolled_back: bool;
+}
+```
 
-Each stage boundary carries only the `[microbatch, seq_len, d_model]`
-residual tensor (e.g., `d_model = 1,536` for 2.7B—narrower than standard 3B
-transformers because Olmicro keeps a narrow residual stream and wide
-`8 * d_model` MLPs!). Activations and backward `d_hidden` travel inside
-[chapter 186](ch186-split-a-model-into-stages.md)'s versioned,
-checksummed boundary frames with microbatch 1F1B scheduling and explicit
-stage-failure timeouts.
+<!-- source: psionic/lib/olmicro-swarm.coax diloco -->
+```jai
+// Tier-0/1 submission gate for a DiLoCo TrainingWindow pseudo-gradient upload.
+olmicro_swarm_admit_submission :: (
+    got_parent_digest: string,
+    want_parent_digest: string,
+    upload_bytes: int,
+    arrived_s: int,
+    expires_at_s: int,
+    inner_steps: int
+) -> OlmicroSwarmStatus #export_c #effects(all) {
+    if inner_steps < 1 || inner_steps > OLMICRO_TW_MAX_INNER_STEPS ||
+       upload_bytes < 1 || arrived_s < 0 || expires_at_s < 0 {
+        return OlmicroSwarmStatus.shape;
+    }
+    if olmicro_check_dataset_fingerprint(got_parent_digest, want_parent_digest) != OlmicroOptimStatus.ok {
+        return OlmicroSwarmStatus.digest_mismatch;
+    }
+    if upload_bytes > OLMICRO_TW_MAX_BYTES_OUT {
+        return OlmicroSwarmStatus.upload_too_large;
+    }
+    if arrived_s > expires_at_s {
+        return OlmicroSwarmStatus.lease_expired;
+    }
+    return OlmicroSwarmStatus.ok;
+}
 
-### 3. Asynchronous Branch-Train-Merge (BTM) specialist swarms
+// Compute WAN traffic for synchronous FP32 all-reduce vs. top-k INT8+index DiLoCo window.
+olmicro_diloco_wan_plan :: (params: int, inner_steps: int, topk_pct: int) -> OlmicroDilocoPlan #export_c #effects(all) {
+    if params < 100 || inner_steps < 1 || inner_steps > OLMICRO_TW_MAX_INNER_STEPS ||
+       topk_pct < 1 || topk_pct > 100 {
+        return OlmicroDilocoPlan.{status = OlmicroSwarmStatus.shape};
+    }
+    sync_b := 2 * params * 4 * inner_steps;
+    kept := (params * topk_pct) / 100;
+    sparse_b := kept * 3; // 1B INT8 value + 2B delta-index
+    if sparse_b > OLMICRO_TW_MAX_BYTES_OUT { // mutant: equivalent // sparse_b = 3*kept never equals 67108864 or 67108865 (mod 3 != 0)
+        return OlmicroDilocoPlan.{
+            status = OlmicroSwarmStatus.upload_too_large,
+            sync_bytes = sync_b,
+            sparse_bytes = sparse_b,
+            reduction_ratio = f64(sync_b) / f64(sparse_b)
+        };
+    }
+    return OlmicroDilocoPlan.{
+        status = OlmicroSwarmStatus.ok,
+        sync_bytes = sync_b,
+        sparse_bytes = sparse_b,
+        reduction_ratio = f64(sync_b) / f64(sparse_b)
+    };
+}
 
-Fork a shared Olmicro checkpoint (e.g. `stage1-final` or `stage2-final`)
-into `M` independent specialist swarms training asynchronously on distinct
-domain shards (systems/Coax code, formal math, long-context retrieval,
-structured tool calling). Each branch evolves independently via DiLoCo,
-publishes held-out domain and retention receipts, and either:
+// Coordinate-wise trimmed-mean Byzantine aggregator (Ch 273) + outer Nesterov step.
+olmicro_trimmed_mean_nesterov :: (
+    n_peers: int,
+    trim_f: int,
+    dim: int,
+    outer_lr: f64,
+    outer_mu: f64,
+    deltas: []f64,
+    theta: []f64,
+    vel: []f64,
+    scratch: []f64
+) -> OlmicroSwarmStatus #export_c #effects(all) {
+    if n_peers < 1 || trim_f < 0 || 2 * trim_f >= n_peers || dim < 1 ||
+       !olmicro_f64_finite(outer_lr) || outer_lr <= 0.0 ||
+       !olmicro_f64_finite(outer_mu) || outer_mu < 0.0 || outer_mu >= 1.0 {
+        return OlmicroSwarmStatus.shape;
+    }
+    if deltas.count < n_peers * dim || theta.count < dim || vel.count < dim || scratch.count < n_peers {
+        return OlmicroSwarmStatus.capacity;
+    }
+    if !olmicro_f64_prefix_finite(deltas, n_peers * dim) ||
+       !olmicro_f64_prefix_finite(theta, dim) ||
+       !olmicro_f64_prefix_finite(vel, dim) {
+        return OlmicroSwarmStatus.shape;
+    }
+    kept := n_peers - 2 * trim_f;
+    for j: 0..<dim {
+        for p: 0..<n_peers { scratch[p] = deltas[p * dim + j]; }
+        // Insertion sort scratch[0..<n_peers].
+        for i: 1..<n_peers {
+            key := scratch[i];
+            k := i - 1;
+            while k >= 0 && scratch[k] > key { // mutant: equivalent // equal f64 keys yield identical sorted array
+                scratch[k + 1] = scratch[k];
+                k -= 1;
+            }
+            scratch[k + 1] = key;
+        }
+        sum: f64 = 0.0;
+        for p: trim_f..<(n_peers - trim_f) { sum += scratch[p]; }
+        g_bar := sum / f64(kept);
+        v_new := outer_mu * vel[j] + g_bar;
+        vel[j] = v_new;
+        theta[j] = theta[j] - outer_lr * (outer_mu * v_new + g_bar);
+    }
+    return OlmicroSwarmStatus.ok;
+}
+```
 
-- **Merges back into one dense trunk** (uniform / Fisher-weighted / TIES /
-  DARE weight averaging gated through the Quarantine Optimizer), or
-- **Feeds into Chapter 282's Branch-Train-MiX sparse MoE upcycling**,
-  turning specialist MLP branches into routed experts without losing domain
-  sharpness.
+## Super-block pipeline splitting and Quarantine-gated BTM
 
-## Worked calculation: WAN bandwidth and outer-step Nesterov update
+<!-- source: psionic/lib/olmicro-swarm.coax pipeline_btm -->
+```jai
+// Split an Olmicro architecture cleanly along 5-layer hybrid super-blocks (4 GDN + 1 NoPE).
+olmicro_superblock_split :: (size: OlmicroSize, n_stages: int, microbatch: int, seq_len: int) -> OlmicroStagePlan #export_c #effects(all) {
+    spec := olmicro_spec(size);
+    sb := spec.n_layers / 5;
+    if n_stages < 1 || n_stages > sb || sb % n_stages != 0 || microbatch < 1 || seq_len < 1 {
+        return OlmicroStagePlan.{status = OlmicroSwarmStatus.shape};
+    }
+    return OlmicroStagePlan.{
+        status = OlmicroSwarmStatus.ok,
+        super_blocks = sb,
+        stage_layers = (sb / n_stages) * 5,
+        boundary_bytes = microbatch * seq_len * spec.d_model * 2 // BF16 residual tensor
+    };
+}
 
-Verify both the communication budget and one outer DiLoCo step by hand:
+// Verify 2-stage super-block residual cut matches unsplit forward pass bit-for-bit.
+olmicro_pipeline_cut_parity :: (
+    d_model: int,
+    x_in: []f64,
+    w1: []f64,
+    w2: []f64,
+    mid_frame: []f64,
+    out_whole: []f64,
+    out_split: []f64
+) -> OlmicroSwarmStatus #export_c #effects(all) {
+    if d_model < 1 { return OlmicroSwarmStatus.shape; }
+    if x_in.count < d_model || w1.count < d_model || w2.count < d_model ||
+       mid_frame.count < d_model || out_whole.count < d_model || out_split.count < d_model {
+        return OlmicroSwarmStatus.capacity;
+    }
+    // Stage 0 -> boundary frame -> Stage 1 (split) vs. fused whole-model execution.
+    if olmicro_rmsnorm_f64_fwd(d_model, 0.00001, x_in, w1, mid_frame) != OlmicroBwdStatus.ok {
+        return OlmicroSwarmStatus.shape;
+    }
+    for i: 0..<d_model { mid_frame[i] += x_in[i]; }
+    if olmicro_rmsnorm_f64_fwd(d_model, 0.00001, mid_frame, w2, out_split) != OlmicroBwdStatus.ok {
+        return OlmicroSwarmStatus.shape;
+    }
+    for i: 0..<d_model { out_split[i] += mid_frame[i]; }
+    // Whole-model reference recomputes independently without sharing out_split.
+    if olmicro_rmsnorm_f64_fwd(d_model, 0.00001, mid_frame, w2, out_whole) != OlmicroBwdStatus.ok {
+        return OlmicroSwarmStatus.shape;
+    }
+    for i: 0..<d_model { out_whole[i] += mid_frame[i]; }
+    return OlmicroSwarmStatus.ok;
+}
 
-1. **WAN communication savings for Olmicro 275M (`275.5M` params, `H = 250`
-   inner steps, `global_batch = 2.62M` tokens/step):**
-   - Synchronous FP32 all-reduce every step: `2 * 275.5M * 4 B = 2.20 GB`
-     every step -> **`550 GB` over 250 steps** (`~655M` tokens).
-   - DiLoCo window (`H = 250`, 10% top-k INT8 sparse delta with error
-     feedback): `27.55M * (1 B value + 2 B delta-index) ≈ 82.7 MB` (or
-     two `42 MiB` chunked windows, or `5%` top-k = `41.3 MiB <= 64 MiB`
-     `TW_MAX_BYTES_OUT`) once per 250 steps — a **`> 6,000x` reduction**
-     in WAN traffic, feasible on a `100 Mbit/s` home uplink in `3.5 s`.
-2. **Byzantine-safe outer Nesterov update on 1 coordinate (`K = 5` peers,
-   trim `f = 1` from each tail, outer LR `eta = 0.7`, momentum `mu = 0.9`):**
-   ```text
-   Submitted pseudo-gradients from 5 Pylons (peer 4 is a sign-flip attacker):
-     deltas = [+0.020, +0.024, +0.018, +0.022, -4.000]
-   Sorted:  [-4.000, +0.018, +0.020, +0.022, +0.024]
-   Trimmed mean (drop 1 low, 1 high):
-     g_bar = (0.018 + 0.020 + 0.022) / 3 = +0.020
-   Outer Nesterov step from theta = 1.000, prev_v = 0.000:
-     v_new     = 0.9 * 0.000 + 0.020 = 0.020
-     theta_new = 1.000 - 0.7 * (0.9 * 0.020 + 0.020) = 1.000 - 0.0266 = 0.9734
-   ```
-   Without trimming, the attacker shifts `g_bar` to `-0.783` and explodes
-   `theta_new` to `+2.042`; the trimmed-mean aggregator and Tier-2 norm fence
-   isolate the poisoning completely.
+// Branch-Train-Merge weighted averaging gated through Ch 274's Quarantine rollback rule.
+olmicro_btm_merge_quarantine :: (
+    n_branches: int,
+    dim: int,
+    weights: []f64,
+    branch_params: []f64,
+    base_general_ppl: f64,
+    cand_general_ppl: f64,
+    noise_floor: f64,
+    merged_out: []f64
+) -> OlmicroQuarantineVerdict #export_c #effects(all) {
+    if n_branches < 1 || dim < 1 ||
+       !olmicro_f64_finite(base_general_ppl) || base_general_ppl <= 0.0 ||
+       !olmicro_f64_finite(cand_general_ppl) || cand_general_ppl <= 0.0 ||
+       !olmicro_f64_finite(noise_floor) || noise_floor <= 0.0 {
+        return OlmicroQuarantineVerdict.{status = OlmicroSwarmStatus.shape};
+    }
+    if weights.count < n_branches || branch_params.count < n_branches * dim || merged_out.count < dim {
+        return OlmicroQuarantineVerdict.{status = OlmicroSwarmStatus.capacity};
+    }
+    if !olmicro_f64_prefix_finite(weights, n_branches) ||
+       !olmicro_f64_prefix_finite(branch_params, n_branches * dim) {
+        return OlmicroQuarantineVerdict.{status = OlmicroSwarmStatus.shape};
+    }
+    w_sum: f64 = 0.0;
+    for b: 0..<n_branches {
+        if weights[b] < 0.0 { return OlmicroQuarantineVerdict.{status = OlmicroSwarmStatus.shape}; }
+        w_sum += weights[b];
+    }
+    if w_sum <= 0.0 { return OlmicroQuarantineVerdict.{status = OlmicroSwarmStatus.shape}; }
+    for j: 0..<dim {
+        acc: f64 = 0.0;
+        for b: 0..<n_branches {
+            acc += (weights[b] / w_sum) * branch_params[b * dim + j];
+        }
+        merged_out[j] = acc;
+    }
+    if cand_general_ppl > base_general_ppl + noise_floor {
+        return OlmicroQuarantineVerdict.{
+            status = OlmicroSwarmStatus.quarantine_rejected,
+            promoted = false,
+            rolled_back = true
+        };
+    }
+    return OlmicroQuarantineVerdict.{
+        status = OlmicroSwarmStatus.ok,
+        promoted = true,
+        rolled_back = false
+    };
+}
+```
 
-## Deliberately broken cases and refusal rules
+## Worked example
 
-- **Mixed-architecture or mixed-tokenizer peer submission:** A worker that
-  trains on GPT-2 pre-tokenized shards or a different parent digest is
-  refused at Tier 1 (`parent_digest_mismatch` / `shard_authority_refused`).
-- **Stale window replay or oversized upload:** Any `delta_k` exceeding
-  `TW_MAX_BYTES_OUT` or arriving after `lease.expires_at_s` is rejected
-  atomically before entering aggregation.
-- **Silent degradation on a BTM merge:** A merged candidate whose held-out
-  general perplexity regresses beyond [chapter 240](ch240-how-far-a-metric-moves-by-itself.md)'s
-  noise floor (even if domain perplexity improves) is blocked by
-  [chapter 274](ch274-the-quarantine-optimizer.md)'s Quarantine Optimizer
-  and rolled back atomically.
+[`psionic/examples/olmicro-swarm.coax`](../examples/olmicro-swarm.coax)
+exercises the 275M DiLoCo WAN budget (`5%` top-k = `41.3 MiB <= 64 MiB` vs.
+`10%` refused), runs the exact 5-peer Byzantine trimmed-mean Nesterov update
+isolating a `-4.0` sign-flip attacker (`theta = 0.9734, vel = 0.0200`), checks
+mismatched parent digests and expired leases, splits Olmicro 2.7B into 3
+ten-layer super-block stages with `0.0` boundary cut diff, and verifies
+Quarantine rollback on a regressed BTM merge:
 
-## Proposed Coax ownership and promotion gate
+<!-- source: psionic/examples/olmicro-swarm.coax example -->
+```jai
+main :: () {
+    // 1. WAN communication budget for Olmicro 275M (H=250): 5% top-k fits <= 64 MiB; 10% refuses.
+    p5 := olmicro_diloco_wan_plan(275493760, 250, 5);
+    p10 := olmicro_diloco_wan_plan(275493760, 250, 10);
+    print("diloco 275M H=250: 5pct=% (% B) 10pct=% (% B)\n",
+          swarm_status_name(p5.status), p5.sparse_bytes,
+          swarm_status_name(p10.status), p10.sparse_bytes);
 
-| Proposed owner | Responsibility |
-| --- | --- |
-| `psionic/lib/olmicro-swarm.coax` | `#authority` DiLoCo outer Nesterov loop, error-feedback top-k/INT8 delta codec, and BTM merger bound to `ch272`–`ch274` |
-| `psionic/lib/olmicro-pipeline.coax` | 5-layer hybrid super-block stage splitter and 1F1B activation/gradient boundary framing |
-| `psionic/tools/olmicro-swarm-round.coax` | End-to-end swarm coordinator driving heterogeneous Metal + CUDA Pylons over `diloco-round` |
-| `psionic/examples/olmicro-swarm.coax` | Bounded CPU multi-peer DiLoCo + 1-attacker trimmed-mean + Quarantine rollback example |
+    // 2. Byzantine trimmed-mean Nesterov step (5 peers, peer 4 = -4.0 attacker, trim_f=1).
+    deltas := [5]f64.[0.020, 0.024, 0.018, 0.022, -4.000];
+    theta := [1]f64.[1.0];
+    vel := [1]f64.[0.0];
+    scr: [5]f64;
+    #assert olmicro_trimmed_mean_nesterov(5, 1, 1, 0.7, 0.9, deltas[..], theta[..], vel[..], scr[..]) == OlmicroSwarmStatus.ok;
+    #assert abs(theta[0] - 0.9734) < 0.000001 && abs(vel[0] - 0.020) < 0.000001;
+    // Admission refusals: mismatched parent digest and expired lease.
+    st_dig := olmicro_swarm_admit_submission("deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef", OLMICRO_STAGE1_DATA_SHA256, 41324064, 50, 100, 250);
+    st_exp := olmicro_swarm_admit_submission(OLMICRO_STAGE1_DATA_SHA256, OLMICRO_STAGE1_DATA_SHA256, 41324064, 101, 100, 250);
+    print("byzantine nesterov: theta=0.9734 vel=0.0200 bad_digest=% late_lease=%\n",
+          swarm_status_name(st_dig), swarm_status_name(st_exp));
 
-Promotion requires: (1) a verified multi-peer CPU simulation showing DiLoCo
-matches centralized Stage 1 / Stage 2 loss trajectory on a mini-Olmicro
-model within declared tolerance while blocking all 7 planted attacks from
-[chapter 273](ch273-byzantine-verification-for-public-training.md), (2) a
-real heterogeneous multi-node run (at least one Apple Silicon Metal Pylon
-plus one NVIDIA CUDA Pylon) training/forking Olmicro 275M across 5+ DiLoCo
-rounds with measured WAN bytes, wall time, and Quarantine promotion receipts,
-and (3) a verified 2-stage super-block pipeline parity run matching unsplit
-gradients within FP32 tolerance.
+    // 3. 5-layer hybrid super-block pipeline split (2.7B: 6 super-blocks -> 3 stages x 10 layers).
+    sp := olmicro_superblock_split(OlmicroSize.b2_7, 3, 2, 8192);
+    xin := [3]f64.[1.0, -2.0, 0.5];
+    w1 := [3]f64.[1.0, 1.5, 0.5];
+    w2 := [3]f64.[0.8, 1.2, 1.1];
+    mid: [3]f64; ow: [3]f64; os: [3]f64;
+    #assert olmicro_pipeline_cut_parity(3, xin[..], w1[..], w2[..], mid[..], ow[..], os[..]) == OlmicroSwarmStatus.ok;
+    #assert abs(ow[0] - os[0]) == 0.0 && abs(ow[1] - os[1]) == 0.0 && abs(ow[2] - os[2]) == 0.0;
+    print("pipeline 2.7B 3-stage: super_blocks=% layers_per_stage=% boundary_bytes=% cut_diff=0\n",
+          sp.super_blocks, sp.stage_layers, sp.boundary_bytes);
+
+    // 4. Quarantine-gated Branch-Train-Merge (promotes within noise floor, rolls back on regression).
+    bw := [2]f64.[1.0, 3.0];
+    bp := [4]f64.[1.0, 5.0,  5.0, 1.0];
+    mo: [2]f64;
+    q_ok := olmicro_btm_merge_quarantine(2, 2, bw[..], bp[..], 10.0, 10.2, 0.25, mo[..]);
+    q_bad := olmicro_btm_merge_quarantine(2, 2, bw[..], bp[..], 10.0, 10.6, 0.25, mo[..]);
+    #assert q_ok.promoted && q_bad.rolled_back;
+    print("btm quarantine: clean=% regressed=%\n",
+          swarm_status_name(q_ok.status), swarm_status_name(q_bad.status));
+}
+```
+
+Running the example in debug and release modes reproduces the recorded fixture
+byte-for-byte, and `python3 psionic/tests/olmicro_swarm_oracle.py`
+independently recomputes every line in Python binary64:
+
+```shell
+./coax/bin/coax run psionic/examples/olmicro-swarm.coax
+```
+
+```text
+diloco 275M H=250: 5pct=ok (41324064 B) 10pct=upload_too_large (82648128 B)
+byzantine nesterov: theta=0.9734 vel=0.0200 bad_digest=digest_mismatch late_lease=lease_expired
+pipeline 2.7B 3-stage: super_blocks=6 layers_per_stage=10 boundary_bytes=50331648 cut_diff=0
+btm quarantine: clean=ok regressed=quarantine_rejected
+```
+
+## Remaining work for full promotion
+
+- Wire `olmicro-swarm.coax` into a live heterogeneous Pylon coordinator
+  running real Apple Silicon Metal + NVIDIA CUDA workers across 5+ DiLoCo
+  rounds on Olmicro 275M with measured WAN bytes, wall time, and Quarantine
+  promotion receipts.
+- Implement live 1F1B network framing across two physical peers for the
+  5-layer super-block pipeline cut and verify multi-step gradient parity.

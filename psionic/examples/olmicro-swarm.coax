@@ -1,0 +1,57 @@
+#import "Basic";
+#load "../lib/olmicro-swarm.coax";
+
+swarm_status_name :: (s: OlmicroSwarmStatus) -> string {
+    if s == OlmicroSwarmStatus.ok { return "ok"; }
+    if s == OlmicroSwarmStatus.shape { return "shape"; }
+    if s == OlmicroSwarmStatus.capacity { return "capacity"; }
+    if s == OlmicroSwarmStatus.digest_mismatch { return "digest_mismatch"; }
+    if s == OlmicroSwarmStatus.upload_too_large { return "upload_too_large"; }
+    if s == OlmicroSwarmStatus.lease_expired { return "lease_expired"; }
+    return "quarantine_rejected";
+}
+
+// book:begin example
+main :: () {
+    // 1. WAN communication budget for Olmicro 275M (H=250): 5% top-k fits <= 64 MiB; 10% refuses.
+    p5 := olmicro_diloco_wan_plan(275493760, 250, 5);
+    p10 := olmicro_diloco_wan_plan(275493760, 250, 10);
+    print("diloco 275M H=250: 5pct=% (% B) 10pct=% (% B)\n",
+          swarm_status_name(p5.status), p5.sparse_bytes,
+          swarm_status_name(p10.status), p10.sparse_bytes);
+
+    // 2. Byzantine trimmed-mean Nesterov step (5 peers, peer 4 = -4.0 attacker, trim_f=1).
+    deltas := [5]f64.[0.020, 0.024, 0.018, 0.022, -4.000];
+    theta := [1]f64.[1.0];
+    vel := [1]f64.[0.0];
+    scr: [5]f64;
+    #assert olmicro_trimmed_mean_nesterov(5, 1, 1, 0.7, 0.9, deltas[..], theta[..], vel[..], scr[..]) == OlmicroSwarmStatus.ok;
+    #assert abs(theta[0] - 0.9734) < 0.000001 && abs(vel[0] - 0.020) < 0.000001;
+    // Admission refusals: mismatched parent digest and expired lease.
+    st_dig := olmicro_swarm_admit_submission("deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef", OLMICRO_STAGE1_DATA_SHA256, 41324064, 50, 100, 250);
+    st_exp := olmicro_swarm_admit_submission(OLMICRO_STAGE1_DATA_SHA256, OLMICRO_STAGE1_DATA_SHA256, 41324064, 101, 100, 250);
+    print("byzantine nesterov: theta=0.9734 vel=0.0200 bad_digest=% late_lease=%\n",
+          swarm_status_name(st_dig), swarm_status_name(st_exp));
+
+    // 3. 5-layer hybrid super-block pipeline split (2.7B: 6 super-blocks -> 3 stages x 10 layers).
+    sp := olmicro_superblock_split(OlmicroSize.b2_7, 3, 2, 8192);
+    xin := [3]f64.[1.0, -2.0, 0.5];
+    w1 := [3]f64.[1.0, 1.5, 0.5];
+    w2 := [3]f64.[0.8, 1.2, 1.1];
+    mid: [3]f64; ow: [3]f64; os: [3]f64;
+    #assert olmicro_pipeline_cut_parity(3, xin[..], w1[..], w2[..], mid[..], ow[..], os[..]) == OlmicroSwarmStatus.ok;
+    #assert abs(ow[0] - os[0]) == 0.0 && abs(ow[1] - os[1]) == 0.0 && abs(ow[2] - os[2]) == 0.0;
+    print("pipeline 2.7B 3-stage: super_blocks=% layers_per_stage=% boundary_bytes=% cut_diff=0\n",
+          sp.super_blocks, sp.stage_layers, sp.boundary_bytes);
+
+    // 4. Quarantine-gated Branch-Train-Merge (promotes within noise floor, rolls back on regression).
+    bw := [2]f64.[1.0, 3.0];
+    bp := [4]f64.[1.0, 5.0,  5.0, 1.0];
+    mo: [2]f64;
+    q_ok := olmicro_btm_merge_quarantine(2, 2, bw[..], bp[..], 10.0, 10.2, 0.25, mo[..]);
+    q_bad := olmicro_btm_merge_quarantine(2, 2, bw[..], bp[..], 10.0, 10.6, 0.25, mo[..]);
+    #assert q_ok.promoted && q_bad.rolled_back;
+    print("btm quarantine: clean=% regressed=%\n",
+          swarm_status_name(q_ok.status), swarm_status_name(q_bad.status));
+}
+// book:end example

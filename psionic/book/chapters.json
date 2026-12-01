@@ -6575,8 +6575,8 @@
       "number": 280,
       "title": "Split Olmicro across a Pylon swarm",
       "file": "ch280-split-olmicro-across-a-pylon-swarm.md",
-      "status": "design draft",
-      "profile": null,
+      "status": "partly implemented",
+      "profile": "olmicro-swarm-v1, #authority binary64 CPU DiLoCo WAN budget, Byzantine trimmed-mean Nesterov, 5-layer super-block split & Quarantine-gated BTM (live multi-node Metal+CUDA Pylon runs remain)",
       "depends_on": [
         186,
         272,
@@ -6584,8 +6584,13 @@
         274,
         278
       ],
-      "source": [],
-      "qualified_targets": [],
+      "source": [
+        "psionic/examples/olmicro-swarm.coax",
+        "psionic/lib/olmicro-swarm.coax"
+      ],
+      "qualified_targets": [
+        "cpu"
+      ],
       "adopted_by": []
     },
     {

@@ -1,0 +1,4 @@
+diloco 275M H=250: 5pct=ok (41324064 B) 10pct=upload_too_large (82648128 B)
+byzantine nesterov: theta=0.9734 vel=0.0200 bad_digest=digest_mismatch late_lease=lease_expired
+pipeline 2.7B 3-stage: super_blocks=6 layers_per_stage=10 boundary_bytes=50331648 cut_diff=0
+btm quarantine: clean=ok regressed=quarantine_rejected
