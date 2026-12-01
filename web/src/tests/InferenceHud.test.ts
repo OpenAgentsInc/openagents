@@ -13,6 +13,8 @@ import {
   INFERENCE_HUD_RING_CAPACITY,
   TIER_BOOKMARKS,
   createInferenceHudStore,
+  extractReplayPhaseMarkers,
+  findNextPhaseMarker,
   formatUsdCost,
   resolveInferenceProvenance
 } from "../client/inference-hud/store.ts"
@@ -664,4 +666,228 @@ describe("3D Inference HUD (#14218)", () => {
     },
     20_000
   )
+
+  it("extracts replay phase markers and navigates interactive scrubber, ArrowLeft/Right stepping, jump-to-phase, frozen camera orbit, export, and pop-out toggle (#14220)", async () => {
+    const container = makeContainer(520, 680)
+    const exportedBatches: Array<ReadonlyArray<InferenceTelemetryFrame>> = []
+    let popoutToggleCount = 0
+    let poppedOutFlag = false
+
+    const makeTimelineFrame = (seq: number): InferenceTelemetryFrame => {
+      const phase =
+        seq <= 15
+          ? "prefill"
+          : seq <= 55
+            ? "reasoning"
+            : seq <= 70
+              ? "tool_call"
+              : "streaming"
+      const isReject = seq === 35 || seq === 90 || seq === 130
+      return createIdleInferenceTelemetryFrame({
+        seq,
+        tsMs: 1_700_000_000_000 + seq * 100,
+        conversationId: "conv-replay-1",
+        providerId: "psionic",
+        modelId: "psionic/inkling-2-mini",
+        provenance: "live_tensor_probe",
+        phase,
+        hardware: {
+          archetype: "unified",
+          deviceName: "Apple M5 Max",
+          backend: "psionic-metal",
+          weightsMb: 17_420,
+          kvCacheMb: 1024,
+          scratchMb: 256,
+          totalMb: 131_072,
+          headroomMb: 112_372
+        },
+        runtime: {
+          promptTokens: 4096,
+          cachedTokens: 3584,
+          cacheHitRate: 0.875,
+          completionTokens: seq,
+          ctxLimit: 32_768,
+          instantTokPerSec: 150,
+          lastItlMs: 6.5,
+          dsparkEnabled: true,
+          dsparkActive: true,
+          costUsd: 0,
+          activeChannel: phase === "reasoning" ? "thinking" : phase === "tool_call" ? "tool_json" : "text",
+          lastTokenPreview: `t${seq}`
+        },
+        tensorProbe: {
+          ...makeRichTensorProbe(4096 + seq, seq % 48),
+          dsparkStep: {
+            draftedIds: [1, 2, 3, 4, 5],
+            acceptedCount: isReject ? 2 : 5,
+            draftMs: 1.4,
+            verifyMs: 3.5
+          }
+        }
+      })
+    }
+
+    const timelineFrames = Array.from({ length: 150 }, (_, idx) => makeTimelineFrame(idx + 1))
+
+    // Pure marker & jump helper checks
+    const markers = extractReplayPhaseMarkers(timelineFrames)
+    assert.ok(markers.some((m) => m.kind === "prefill" && m.index === 0))
+    assert.ok(markers.some((m) => m.kind === "reasoning" && m.index === 15))
+    assert.ok(markers.some((m) => m.kind === "tool_call" && m.index === 55))
+    assert.ok(markers.some((m) => m.kind === "streaming" && m.index === 70))
+    const rejectMarkers = markers.filter((m) => m.kind === "dspark_reject")
+    assert.deepStrictEqual(
+      rejectMarkers.map((m) => m.seq),
+      [35, 90, 130]
+    )
+    assert.strictEqual(findNextPhaseMarker(timelineFrames, 149, "dspark_reject", "prev"), 129)
+    assert.strictEqual(findNextPhaseMarker(timelineFrames, 129, "dspark_reject", "prev"), 89)
+    assert.strictEqual(findNextPhaseMarker(timelineFrames, 34, "dspark_reject", "next"), 89)
+    assert.strictEqual(findNextPhaseMarker(timelineFrames, 129, "dspark_reject", "next"), 34)
+
+    const harness = createMockBridge(timelineFrames[0]!)
+    const bridgeWithExtras: InferenceHudBridge = {
+      ...harness.bridge,
+      onExportTrace: (frames) => {
+        exportedBatches.push(frames)
+      },
+      onTogglePopout: () => {
+        popoutToggleCount += 1
+        poppedOutFlag = !poppedOutFlag
+      },
+      isPoppedOut: () => poppedOutFlag
+    }
+
+    const mounted = await mountInferenceHudWithOptions(container, bridgeWithExtras, {
+      gpuLayer: NativeHeadlessGpuLayer({
+        width: 96,
+        height: 96,
+        vramBudgetBytes: INFERENCE_HUD_VRAM_BUDGET_BYTES
+      }),
+      width: 96,
+      height: 96,
+      disableRenderLoop: true
+    })
+
+    const textarea = document.createElement("textarea")
+    document.body.appendChild(textarea)
+
+    try {
+      const store = mounted.getStore()
+      for (let i = 1; i < timelineFrames.length - 1; i += 1) {
+        store.push(timelineFrames[i]!)
+      }
+      harness.emit(timelineFrames[timelineFrames.length - 1]!)
+
+      const scrubber = container.querySelector<HTMLInputElement>('[data-testid="inference-hud-scrubber"]')!
+      const replayLabel = container.querySelector<HTMLElement>('[data-testid="inference-hud-replay-label"]')!
+      const returnLiveBtn = container.querySelector<HTMLButtonElement>('[data-testid="inference-hud-return-live"]')!
+      const jumpPrefillBtn = container.querySelector<HTMLButtonElement>('[data-testid="inference-hud-jump-prefill"]')!
+      const jumpToolBtn = container.querySelector<HTMLButtonElement>('[data-testid="inference-hud-jump-tool"]')!
+      const jumpRejectBtn = container.querySelector<HTMLButtonElement>('[data-testid="inference-hud-jump-reject"]')!
+      const exportBtn = container.querySelector<HTMLButtonElement>('[data-testid="inference-hud-export-trace"]')!
+      const popoutBtn = container.querySelector<HTMLButtonElement>('[data-testid="inference-hud-popout-toggle"]')!
+
+      assert.ok(scrubber)
+      assert.strictEqual(scrubber.max, "149")
+      assert.strictEqual(scrubber.value, "149")
+      assert.ok(replayLabel.textContent?.startsWith("LIVE"))
+      assert.strictEqual(returnLiveBtn.style.display, "none")
+      assert.strictEqual(jumpPrefillBtn.style.display, "inline-flex")
+      assert.strictEqual(jumpToolBtn.style.display, "inline-flex")
+      assert.strictEqual(jumpRejectBtn.style.display, "inline-flex")
+      assert.strictEqual(popoutBtn.textContent, "POP OUT")
+
+      // 1. Freeze via Space key
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true }))
+      assert.strictEqual(mounted.getDiagnostics().frozen, true)
+      assert.strictEqual(mounted.getDiagnostics().replaySeq, 150)
+      assert.strictEqual(returnLiveBtn.style.display, "inline-flex")
+      assert.ok(replayLabel.textContent?.includes("FROZEN -0.0s · #150"))
+
+      // 2. Scrub back 100 frames via interactive timeline range input -> seq 50
+      scrubber.value = "49"
+      scrubber.dispatchEvent(new Event("input", { bubbles: true }))
+      assert.strictEqual(mounted.getDiagnostics().replayIndex, 49)
+      assert.strictEqual(mounted.getDiagnostics().replaySeq, 50)
+      assert.ok(replayLabel.textContent?.includes("FROZEN -10.0s · #50"))
+
+      // 3. Step exact seq values via ArrowLeft / ArrowRight keyboard shortcuts
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }))
+      assert.strictEqual(mounted.getDiagnostics().replaySeq, 49)
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }))
+      assert.strictEqual(mounted.getDiagnostics().replaySeq, 50)
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }))
+      assert.strictEqual(mounted.getDiagnostics().replaySeq, 51)
+
+      // Editable target guard: ArrowLeft inside focused textarea MUST NOT scrub
+      textarea.focus()
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }))
+      assert.strictEqual(mounted.getDiagnostics().replaySeq, 51)
+      textarea.blur()
+
+      // 4. Jump-to-phase buttons (PREFILL, TOOL, REJECT)
+      jumpPrefillBtn.click()
+      assert.strictEqual(mounted.getDiagnostics().replaySeq, 1)
+      jumpToolBtn.click()
+      assert.strictEqual(mounted.getDiagnostics().replaySeq, 56)
+      jumpRejectBtn.click()
+      assert.strictEqual(mounted.getDiagnostics().replaySeq, 35)
+
+      // 5. Orbit CameraRig freely while frozen (camera moves while pinned frame stays locked at seq 35!)
+      const camBefore = mounted.getCameraState()!
+      mounted.orbitCameraBy(0.45, -0.18)
+      mounted.stepFrame(1 / 60)
+      const camAfter = mounted.getCameraState()!
+      assert.ok(Math.abs(camAfter.targetTheta - camBefore.targetTheta) > 0.3)
+      assert.ok(Math.abs(camAfter.theta - camBefore.theta) > 0.01)
+      assert.strictEqual(mounted.getDiagnostics().replaySeq, 35)
+      assert.strictEqual(mounted.getDiagnostics().frozen, true)
+
+      // 6. Export Trace & Pop Out buttons
+      exportBtn.click()
+      assert.strictEqual(exportedBatches.length, 1)
+      assert.strictEqual(exportedBatches[0]!.length, 150)
+
+      popoutBtn.click()
+      assert.strictEqual(popoutToggleCount, 1)
+
+      // 7. One-click RETURN TO LIVE snaps immediately back to live stream
+      returnLiveBtn.click()
+      assert.strictEqual(mounted.getDiagnostics().frozen, false)
+      assert.strictEqual(mounted.getDiagnostics().replaySeq, 150)
+      assert.strictEqual(returnLiveBtn.style.display, "none")
+
+      // Incoming live frame seq 151 advances live immediately
+      harness.emit(makeTimelineFrame(151))
+      assert.strictEqual(mounted.getDiagnostics().replaySeq, 151)
+      assert.strictEqual(scrubber.value, "150")
+    } finally {
+      await mounted.dispose()
+      textarea.remove()
+      container.remove()
+    }
+
+    // Pop-out button MUST be hidden when bridge.onTogglePopout is omitted (Web/iOS/non-Electron)
+    const nonPopoutContainer = makeContainer(320, 420)
+    const nonPopoutMounted = await mountInferenceHudWithOptions(nonPopoutContainer, harness.bridge, {
+      gpuLayer: NativeHeadlessGpuLayer({
+        width: 120,
+        height: 120,
+        vramBudgetBytes: INFERENCE_HUD_VRAM_BUDGET_BYTES
+      }),
+      width: 120,
+      height: 120,
+      disableRenderLoop: true
+    })
+    try {
+      assert.strictEqual(
+        nonPopoutContainer.querySelector('[data-testid="inference-hud-popout-toggle"]'),
+        null
+      )
+    } finally {
+      await nonPopoutMounted.dispose()
+      nonPopoutContainer.remove()
+    }
+  })
 })

@@ -2165,6 +2165,7 @@ export const BareMsg = UiSchema.TaggedEnum({
     defaultTier: Schema.optional(InferenceViewerTier)
   },
   SettingsSelectedInferenceViewerMode: { mode: Schema.String },
+  InferenceHudPopoutChanged: { poppedOut: Schema.Boolean, redock: Schema.Boolean },
   InferenceHeaderTelemetryUpdated: {
     phase: InferencePhase,
     tokPerSec: Schema.Number,
@@ -2362,6 +2363,34 @@ const saveInferenceViewerPrefsCmd = Command.make(
         return BareMsg.InferenceViewerPrefsSettled({ prefs: parsed })
       } catch {
         return BareMsg.InferenceViewerPrefsSettled({ prefs: null })
+      }
+    })
+)
+
+const setInferenceHudPopoutCmd = Command.make(
+  "openagents/SetInferenceHudPopout",
+  { args: { poppedOut: Schema.Boolean, redock: Schema.Boolean } },
+  ({ poppedOut, redock }) =>
+    Effect.promise<BareMsg>(async () => {
+      if (!isElectronInferenceHudHost()) {
+        return BareMsg.InferenceHudPopoutChanged({ poppedOut: false, redock: false })
+      }
+      const bridge = getBareIdeBridge()
+      if (!bridge?.invokeIde) {
+        return BareMsg.InferenceHudPopoutChanged({ poppedOut: false, redock: false })
+      }
+      try {
+        const res = await bridge.invokeIde<Record<string, unknown>>(
+          "inferenceViewerSetPopout",
+          { poppedOut, redock }
+        )
+        const nextPopped = res?.["poppedOut"] === true
+        return BareMsg.InferenceHudPopoutChanged({
+          poppedOut: nextPopped,
+          redock: !nextPopped && (res?.["redock"] === true || redock)
+        })
+      } catch {
+        return BareMsg.InferenceHudPopoutChanged({ poppedOut: false, redock: false })
       }
     })
 )
@@ -3539,6 +3568,16 @@ const bareInferenceHudSubscription = Subscription.make(
               }
               return
             }
+            if (ev["kind"] === "inferenceHudPopout") {
+              Queue.offerUnsafe(
+                queue,
+                BareMsg.InferenceHudPopoutChanged({
+                  poppedOut: ev["poppedOut"] === true,
+                  redock: ev["redock"] === true
+                })
+              )
+              return
+            }
             if (ev["kind"] === "prefs") {
               const parsed = parseInferenceViewerPrefs(
                 ev["prefs"],
@@ -3592,6 +3631,12 @@ const bareInferenceHudSubscription = Subscription.make(
               if (parsed) {
                 currentInferenceViewerPrefsMirror = parsed
                 Queue.offerUnsafe(queue, BareMsg.InferenceViewerPrefsReceived({ prefs: parsed }))
+              }
+              if (ideRes["inferenceHudPoppedOut"] === true) {
+                Queue.offerUnsafe(
+                  queue,
+                  BareMsg.InferenceHudPopoutChanged({ poppedOut: true, redock: false })
+                )
               }
             } catch {
               // Ignore probe errors; live events or Settings updates will populate prefs.
@@ -3719,7 +3764,8 @@ const AttachInferenceHudHost = Mount.makeStream(
             void bridge
               .invokeIde<Record<string, unknown>>("inferenceViewerSetSubscribed", {
                 subscribed: true,
-                wantTensorProbe: true
+                wantTensorProbe: true,
+                owner: "docked"
               })
               .then((res) => {
                 if (disposed || !res) return
@@ -3731,6 +3777,7 @@ const AttachInferenceHudHost = Mount.makeStream(
               .catch(() => undefined)
           }
 
+          const invokeIde = bridge?.invokeIde
           const hudBridge: InferenceHudBridge = {
             getLatestFrame: () => latestInferenceTelemetryFrame,
             subscribeFrames: (listener) => {
@@ -3759,7 +3806,18 @@ const AttachInferenceHudHost = Mount.makeStream(
               if (!disposed) {
                 Queue.offerUnsafe(queue, { _tag: "Close" })
               }
-            }
+            },
+            ...(invokeIde
+              ? {
+                  onExportTrace: async (frames) => {
+                    await invokeIde("inferenceViewerExportTrace", { frames })
+                  },
+                  onTogglePopout: async () => {
+                    await invokeIde("inferenceViewerSetPopout", { poppedOut: true })
+                  },
+                  isPoppedOut: () => false
+                }
+              : {})
           }
 
           if (container && typeof container.appendChild === "function") {
@@ -3790,7 +3848,8 @@ const AttachInferenceHudHost = Mount.makeStream(
               void bridge
                 .invokeIde("inferenceViewerSetSubscribed", {
                   subscribed: false,
-                  wantTensorProbe: false
+                  wantTensorProbe: false,
+                  owner: "docked"
                 })
                 .catch(() => undefined)
             }
@@ -3889,6 +3948,7 @@ export const BareModel = Schema.Struct({
   rightPaneMode: Schema.Literals(["closed", "inference", "subagent"]),
   rightPaneExpanded: Schema.Boolean,
   inferenceViewerPrefs: InferenceViewerPrefs,
+  inferenceHudPoppedOut: Schema.Boolean,
   inferenceDismissedTurnId: Schema.NullOr(Schema.String),
   inferenceLivePhase: InferencePhase,
   inferenceLiveTokPerSec: Schema.Number,
@@ -4909,6 +4969,7 @@ const reconcileAutonomousWakeups = (
 const shouldAutoOpenInferenceHud = (model: BareModel): boolean =>
   isElectronInferenceHudHost() &&
   model.inferenceViewerPrefs.mode === "auto_on_stream" &&
+  !model.inferenceHudPoppedOut &&
   model.activeView === "chat" &&
   model.rightPaneMode !== "subagent"
 
@@ -5092,6 +5153,7 @@ const applyWorkerEvent = (
         activeSubagentId: null,
         rightPaneMode: "closed" as const,
         rightPaneExpanded: false,
+        inferenceHudPoppedOut: false,
         inferenceDismissedTurnId: null,
         inferenceLivePhase: "idle" as const,
         inferenceLiveTokPerSec: 0,
@@ -7984,6 +8046,7 @@ export const BareApp = Html.component({
       rightPaneMode: "closed" as const,
       rightPaneExpanded: false,
       inferenceViewerPrefs: { ...DEFAULT_INFERENCE_VIEWER_PREFS },
+      inferenceHudPoppedOut: false,
       inferenceDismissedTurnId: null,
       inferenceLivePhase: "idle" as const,
       inferenceLiveTokPerSec: 0,
@@ -10502,6 +10565,12 @@ export const BareApp = Html.component({
       if (!isElectronInferenceHudHost() || $.model.inferenceViewerPrefs.mode === "off") {
         return $.model
       }
+      if ($.model.inferenceHudPoppedOut) {
+        return $.evolve({
+          activeView: "chat" as const,
+          settingsOpen: false
+        }).run(setInferenceHudPopoutCmd.make({ poppedOut: false, redock: true }))
+      }
       if ($.model.activeView === "chat" && $.model.rightPaneMode === "inference") {
         const currentTurnKey =
           $.model.streaming || $.model.submitting ? $.model.activeTurnId || "__active__" : null
@@ -10515,6 +10584,31 @@ export const BareApp = Html.component({
         settingsOpen: false,
         rightPaneMode: "inference" as const,
         inferenceDismissedTurnId: null
+      })
+    },
+
+    InferenceHudPopoutChanged: ($, { poppedOut, redock }) => {
+      if (poppedOut) {
+        return $.evolve({
+          inferenceHudPoppedOut: true,
+          ...( $.model.rightPaneMode === "inference" ? { rightPaneMode: "closed" as const } : {} )
+        })
+      }
+      const canRedock =
+        redock &&
+        isElectronInferenceHudHost() &&
+        $.model.inferenceViewerPrefs.mode !== "off" &&
+        isBareInteractiveAuth($.model.authState)
+      return $.evolve({
+        inferenceHudPoppedOut: false,
+        ...(canRedock
+          ? {
+              activeView: "chat" as const,
+              settingsOpen: false,
+              rightPaneMode: "inference" as const,
+              inferenceDismissedTurnId: null
+            }
+          : {})
       })
     },
 
@@ -10532,6 +10626,12 @@ export const BareApp = Html.component({
       if (mode === "inference") {
         if (!isElectronInferenceHudHost() || $.model.inferenceViewerPrefs.mode === "off") {
           return $.model
+        }
+        if ($.model.inferenceHudPoppedOut) {
+          return $.evolve({
+            activeView: "chat" as const,
+            settingsOpen: false
+          }).run(setInferenceHudPopoutCmd.make({ poppedOut: false, redock: true }))
         }
         return $.evolve({
           activeView: "chat" as const,
@@ -11278,21 +11378,25 @@ export const BareApp = Html.component({
                             variant: "outline",
                             size: "xs",
                             pill: true,
-                            selected: model.rightPaneMode === "inference",
+                            selected:
+                              model.rightPaneMode === "inference" || model.inferenceHudPoppedOut,
                             className: "oa-inference-header-pill",
                             attrs: {
                               "data-active":
                                 model.rightPaneMode === "inference" ? "true" : undefined,
+                              "data-popped-out": model.inferenceHudPoppedOut ? "true" : undefined,
                               "data-streaming":
                                 inferenceHeaderReadout !== null ? "true" : undefined,
                               "data-phase": model.inferenceLivePhase,
                               "data-testid": "bare-header-inference-btn",
-                              title: `Toggle 3D Inference HUD (${inferenceShortcutHint})`
+                              title: model.inferenceHudPoppedOut
+                                ? "3D Inference HUD is popped out — click to re-dock"
+                                : `Toggle 3D Inference HUD (${inferenceShortcutHint})`
                             },
                             onClick: BareMsg.ToggledInferenceHud(),
                             children: [
                               Icon(h, { name: "box", size: 12 }),
-                              h.span("Inference"),
+                              h.span(model.inferenceHudPoppedOut ? "HUD Popped Out" : "Inference"),
                               inferenceHeaderReadout !== null
                                 ? h.span
                                     .class("oa-inference-header-readout")

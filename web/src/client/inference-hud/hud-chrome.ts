@@ -31,6 +31,7 @@ import type {
 } from "../../shared/inference-telemetry.ts"
 import {
   PHASE_LABELS,
+  formatGpuFrozenLabel,
   formatModelHeadline,
   resolveInferenceProvenance,
   type InferenceHudStore,
@@ -142,9 +143,7 @@ export const buildHudChrome = (): Effect.Effect<HudChromeHandle, never, World | 
           theme
         })
         const vramMb = (timings.vramAllocatedBytes / (1024 * 1024)).toFixed(1)
-        const modeTag = store.isFrozen()
-          ? `SCRUB ${store.currentIndex() + 1}/${store.frameCount()}`
-          : "LIVE"
+        const modeTag = formatGpuFrozenLabel(frame, store.latestFrame(), store.isFrozen())
         drawHudText(
           drawList,
           `${backendKind.toUpperCase()} · ${timings.drawCalls} DRW · ${vramMb}MB · ${modeTag}`,
@@ -153,7 +152,7 @@ export const buildHudChrome = (): Effect.Effect<HudChromeHandle, never, World | 
           {
             sizePx: 8,
             tracking: 0.05,
-            rgba: theme.light,
+            rgba: store.isFrozen() ? theme.accent : theme.light,
             maxWidthPx: tlFrame.contentWidth
           }
         )
@@ -206,7 +205,11 @@ export const buildHudChrome = (): Effect.Effect<HudChromeHandle, never, World | 
           height: instrH,
           cut: "button",
           title: "LIVE TELEMETRY",
-          statusChip: store.isFrozen() ? "FROZEN" : provenance.kind === "probe" ? "PROBE" : "STREAM",
+          statusChip: store.isFrozen()
+            ? `FROZEN -${store.frozenOffsetSeconds().toFixed(1)}s`
+            : provenance.kind === "probe"
+              ? "PROBE"
+              : "STREAM",
           statusTone: store.isFrozen() ? "fault" : "accent",
           theme
         })

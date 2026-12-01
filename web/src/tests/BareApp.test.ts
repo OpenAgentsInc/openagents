@@ -4779,4 +4779,151 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         )
       })
   )
+
+  it.effect(
+    "collapses docked 3D Inference HUD immediately on pop-out, suppresses auto-open duplicate canvas, and re-docks on demand (#14220)",
+    () =>
+      Effect.gen(function* () {
+        const win = window as unknown as Record<string, unknown>
+        const prevHostAttr = document.documentElement.getAttribute("data-desktop-host")
+        const prevIdeBridge = win["__oaIdeBridge"]
+
+        const rootEl = document.createElement("div")
+        document.body.appendChild(rootEl)
+        const q = <T extends HTMLElement = HTMLElement>(id: string): T | null =>
+          rootEl.querySelector<T>(`[data-testid="${id}"]`)
+        const flushDom = () =>
+          Effect.promise(
+            () =>
+              new Promise<void>((resolve) => {
+                setTimeout(resolve, 30)
+              })
+          )
+
+        document.documentElement.setAttribute("data-desktop-host", "electron")
+        const ideCalls: Array<{ readonly method: string; readonly params?: Record<string, unknown> }> = []
+        const ideListeners = new Set<(ev: unknown) => void>()
+        let mountCount = 0
+        let disposeCount = 0
+
+        win["__oaIdeBridge"] = {
+          platform: "electron",
+          invokeIde: async (method: string, params?: Record<string, unknown>) => {
+            ideCalls.push({ method, ...(params ? { params } : {}) })
+            if (method === "ideGetState") {
+              return {
+                ok: true,
+                platform: "electron",
+                inferenceViewer: {
+                  mode: "auto_on_stream",
+                  widthPx: 460,
+                  accentMode: "cyan",
+                  defaultTier: 1
+                },
+                inferenceHudPoppedOut: false
+              }
+            }
+            if (method === "inferenceViewerSetPopout") {
+              return {
+                ok: true,
+                poppedOut: params?.["poppedOut"] === true,
+                redock: params?.["redock"] === true
+              }
+            }
+            return { ok: true }
+          },
+          onIdeEvent: (listener: (ev: unknown) => void) => {
+            ideListeners.add(listener)
+            return () => {
+              ideListeners.delete(listener)
+            }
+          }
+        }
+
+        __setInferenceHudLoaderForTests(async () => {
+          const real = await import("../client/inference-hud/index.ts")
+          return {
+            mountInferenceHud: async (container, bridge) => {
+              mountCount += 1
+              const mounted = await real.mountInferenceHud(container, bridge)
+              return {
+                ...mounted,
+                dispose: async () => {
+                  disposeCount += 1
+                  await mounted.dispose()
+                }
+              }
+            }
+          }
+        })
+
+        const submitted: Array<string> = []
+        const browserLayer = makeBareTestLayer(submitted, { useBrowserHost: true })
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* BrowserHost.mountEffect(BareApp, {}, rootEl)
+            signInTestAccount()
+            yield* flushDom()
+
+            // Open docked HUD
+            q("bare-header-inference-btn")!.click()
+            yield* flushDom()
+            assert.ok(q("bare-inference-hud-pane"))
+            assert.ok(q("inference-hud-popout-toggle"))
+            assert.ok(q("inference-hud-export-trace"))
+            assert.strictEqual(mountCount, 1)
+
+            // Main process pops out HUD -> docked pane immediately collapses & disposes (0 canvases left!)
+            for (const listener of ideListeners) {
+              listener({ kind: "inferenceHudPopout", poppedOut: true, redock: false })
+            }
+            yield* flushDom()
+            assert.strictEqual(q("bare-inference-hud-pane"), null)
+            assert.strictEqual(disposeCount, 1)
+            assert.strictEqual(
+              q("bare-header-inference-btn")?.getAttribute("data-popped-out"),
+              "true"
+            )
+            assert.ok(
+              q("bare-header-inference-btn")?.textContent?.includes("HUD Popped Out")
+            )
+
+            // Even with auto_on_stream, turn_started MUST NOT spawn a duplicate docked canvas while popped out
+            dispatchBareWorkerEvent({
+              kind: "turn_started",
+              turnId: "turn-popout-1",
+              conversationId: "conv-popout-1"
+            })
+            yield* flushDom()
+            assert.strictEqual(q("bare-inference-hud-pane"), null)
+            assert.strictEqual(mountCount, 1)
+
+            // Main process re-docks HUD -> docked pane cleanly remounts
+            for (const listener of ideListeners) {
+              listener({ kind: "inferenceHudPopout", poppedOut: false, redock: true })
+            }
+            yield* flushDom()
+            assert.ok(q("bare-inference-hud-pane"))
+            assert.strictEqual(mountCount, 2)
+            assert.strictEqual(
+              q("bare-header-inference-btn")?.getAttribute("data-popped-out"),
+              null
+            )
+          })
+        ).pipe(
+          Effect.provide(browserLayer),
+          Effect.ensuring(
+            Effect.sync(() => {
+              rootEl.remove()
+              resetBareNativeBridgeForTests()
+              if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]
+              else win["__oaIdeBridge"] = prevIdeBridge
+              if (prevHostAttr === null) document.documentElement.removeAttribute("data-desktop-host")
+              else document.documentElement.setAttribute("data-desktop-host", prevHostAttr)
+            })
+          )
+        )
+      })
+  )
 })

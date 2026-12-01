@@ -1804,6 +1804,215 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-bare-header {
   color: #f0f0f0;
 }
 
+.oa-ihud-chip-btn:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+
+.oa-ihud-replay-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 5px 0 6px;
+  border-bottom: 1px solid #2b2b2f;
+}
+
+.oa-ihud-replay-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.oa-ihud-replay-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid #4d4d4d;
+  background: rgba(9, 9, 10, 0.92);
+  color: #f0f0f0;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+
+.oa-ihud-replay-status[data-frozen="true"] {
+  border-color: #f0f0f0;
+  background: rgba(240, 240, 240, 0.14);
+}
+
+.oa-ihud-root[data-accent="cyan"] .oa-ihud-replay-status[data-frozen="true"] {
+  border-color: #37d9d9;
+  color: #37d9d9;
+  background: rgba(55, 217, 217, 0.14);
+}
+
+.oa-ihud-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #f0f0f0;
+  flex: 0 0 auto;
+}
+
+.oa-ihud-live-dot[data-live="true"] {
+  animation: oa-ihud-pulse 1.5s ease-in-out infinite;
+}
+
+.oa-ihud-root[data-accent="cyan"] .oa-ihud-live-dot[data-live="true"] {
+  background: #37d9d9;
+  box-shadow: 0 0 6px rgba(55, 217, 217, 0.72);
+}
+
+.oa-ihud-live-dot[data-live="false"] {
+  background: #6b6b6b;
+  animation: none;
+}
+
+@keyframes oa-ihud-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(0.84);
+  }
+}
+
+.oa-ihud-replay-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.oa-ihud-step-btn {
+  min-width: 22px;
+  padding: 0 5px;
+  font-size: 9px;
+}
+
+.oa-ihud-jump-btn {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 8.5px;
+}
+
+.oa-ihud-jump-btn[data-marker-kind="dspark_reject"] {
+  border-color: #999999;
+  color: #f0f0f0;
+}
+
+.oa-ihud-return-live-btn {
+  height: 20px;
+  padding: 0 7px;
+  border-color: #f0f0f0;
+  background: rgba(240, 240, 240, 0.16);
+  color: #f0f0f0;
+  font-size: 8.5px;
+}
+
+.oa-ihud-root[data-accent="cyan"] .oa-ihud-return-live-btn {
+  border-color: #37d9d9;
+  background: rgba(55, 217, 217, 0.18);
+  color: #37d9d9;
+}
+
+.oa-ihud-scrubber-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+}
+
+.oa-ihud-scrubber-ticks {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid #2b2b2f;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.oa-ihud-scrubber-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  transform: translateX(-1px);
+  background: #6b6b6b;
+}
+
+.oa-ihud-scrubber-tick[data-marker-kind="prefill"] {
+  background: #c7c7c7;
+}
+
+.oa-ihud-scrubber-tick[data-marker-kind="reasoning"] {
+  background: #999999;
+}
+
+.oa-ihud-scrubber-tick[data-marker-kind="tool_call"] {
+  background: #f0f0f0;
+  width: 3px;
+}
+
+.oa-ihud-root[data-accent="cyan"] .oa-ihud-scrubber-tick[data-marker-kind="streaming"] {
+  background: rgba(55, 217, 217, 0.72);
+}
+
+.oa-ihud-root[data-accent="cyan"] .oa-ihud-scrubber-tick[data-marker-kind="tool_call"] {
+  background: #37d9d9;
+}
+
+.oa-ihud-scrubber-tick[data-marker-kind="dspark_reject"] {
+  background: #ffffff;
+  width: 3px;
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.8);
+}
+
+.oa-ihud-root[data-accent="cyan"] .oa-ihud-scrubber-tick[data-marker-kind="dspark_reject"] {
+  background: #f23326;
+  box-shadow: 0 0 4px rgba(242, 51, 38, 0.75);
+}
+
+.oa-ihud-scrubber {
+  width: 100%;
+  height: 14px;
+  margin: 0;
+  accent-color: #f0f0f0;
+  cursor: pointer;
+  background: transparent;
+}
+
+.oa-ihud-root[data-accent="cyan"] .oa-ihud-scrubber {
+  accent-color: #37d9d9;
+}
+
+.oa-ihud-scrubber:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+html[data-inference-hud-popout="true"],
+html[data-inference-hud-popout="true"] body,
+html[data-inference-hud-popout="true"] #app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: #09090a;
+}
+
 .oa-bare-local-card {
   display: flex;
   flex-direction: column;

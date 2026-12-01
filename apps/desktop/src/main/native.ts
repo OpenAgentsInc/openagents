@@ -98,29 +98,69 @@ export function revealInFileManager(targetPath: string): boolean {
   }
 }
 
+export interface ExportDiagnosticsInferenceTraceSidecar {
+  readonly json: string
+  readonly frameCount: number
+  readonly bytes: number
+}
+
+export interface ExportDiagnosticsBundleOptions {
+  readonly outputPath?: string | undefined
+  readonly inferenceTrace?: ExportDiagnosticsInferenceTraceSidecar | null | undefined
+  readonly reveal?: boolean | undefined
+}
+
+export interface ExportDiagnosticsBundleResult {
+  readonly ok: boolean
+  readonly path?: string | undefined
+  readonly inferenceTracePath?: string | undefined
+  readonly inferenceTraceFrames?: number | undefined
+  readonly inferenceTraceBytes?: number | undefined
+  readonly canceled?: boolean | undefined
+  readonly error?: string | undefined
+}
+
 export async function exportDiagnosticsBundle(
   win: BrowserWindow | null,
-  buildReport: () => Record<string, unknown>
-): Promise<{ readonly ok: boolean; readonly path?: string; readonly canceled?: boolean; readonly error?: string }> {
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-")
-  const defaultPath = path.join(os.homedir(), `openagents-diagnostics-${stamp}.json`)
+  buildReport: () => Record<string, unknown>,
+  options?: ExportDiagnosticsBundleOptions
+): Promise<ExportDiagnosticsBundleResult> {
+  let targetFilePath = options?.outputPath?.trim() ?? ""
+  const interactive = targetFilePath.length === 0
 
-  const dialogOpts: Electron.SaveDialogOptions = {
-    title: "Export OpenAgents Diagnostics",
-    defaultPath,
-    filters: [{ name: "JSON", extensions: ["json"] }]
-  }
+  if (interactive) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-")
+    const defaultPath = path.join(os.homedir(), `openagents-diagnostics-${stamp}.json`)
 
-  const res =
-    win && !win.isDestroyed()
-      ? await dialog.showSaveDialog(win, dialogOpts)
-      : await dialog.showSaveDialog(dialogOpts)
+    const dialogOpts: Electron.SaveDialogOptions = {
+      title: "Export OpenAgents Diagnostics",
+      defaultPath,
+      filters: [{ name: "JSON", extensions: ["json"] }]
+    }
 
-  if (res.canceled || !res.filePath) {
-    return { ok: false, canceled: true }
+    const res =
+      win && !win.isDestroyed()
+        ? await dialog.showSaveDialog(win, dialogOpts)
+        : await dialog.showSaveDialog(dialogOpts)
+
+    if (res.canceled || !res.filePath) {
+      return { ok: false, canceled: true }
+    }
+    targetFilePath = res.filePath
   }
 
   try {
+    const trace =
+      options?.inferenceTrace && options.inferenceTrace.frameCount > 0
+        ? options.inferenceTrace
+        : null
+    let inferenceTracePath: string | undefined
+    if (trace) {
+      inferenceTracePath = path.join(path.dirname(targetFilePath), "inference-trace.oa-trace.json")
+      fs.writeFileSync(inferenceTracePath, `${trace.json}\n`, { mode: 0o600 })
+    }
+
+    const report = buildReport()
     const payload = {
       exportedAt: new Date().toISOString(),
       app: {
@@ -137,11 +177,33 @@ export async function exportDiagnosticsBundle(
         node: process.versions.node,
         chrome: process.versions.chrome
       },
-      ...buildReport()
+      ...report,
+      ...(inferenceTracePath && trace
+        ? {
+            inferenceTraceFile: {
+              fileName: path.basename(inferenceTracePath),
+              path: inferenceTracePath,
+              frameCount: trace.frameCount,
+              bytes: trace.bytes
+            }
+          }
+        : {})
     }
-    fs.writeFileSync(res.filePath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 })
-    shell.showItemInFolder(res.filePath)
-    return { ok: true, path: res.filePath }
+    fs.writeFileSync(targetFilePath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 })
+    if (options?.reveal ?? interactive) {
+      shell.showItemInFolder(targetFilePath)
+    }
+    return {
+      ok: true,
+      path: targetFilePath,
+      ...(inferenceTracePath && trace
+        ? {
+            inferenceTracePath,
+            inferenceTraceFrames: trace.frameCount,
+            inferenceTraceBytes: trace.bytes
+          }
+        : {})
+    }
   } catch (err) {
     return {
       ok: false,

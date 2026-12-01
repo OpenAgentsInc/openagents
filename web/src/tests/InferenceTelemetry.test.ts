@@ -3,16 +3,24 @@ import { describe, expect, it } from "vitest"
 import {
   INFERENCE_PHASES,
   INFERENCE_TELEMETRY_SCHEMA_VERSION,
+  INFERENCE_TRACE_MAX_BYTES,
+  INFERENCE_TRACE_SCHEMA_VERSION,
   MAX_TOKEN_PREVIEW_CHARS,
   TELEMETRY_PROVENANCES,
+  buildSanitizedInferenceTrace,
   createIdleInferenceTelemetryFrame,
   decodeInferenceTelemetryFrameEffect,
   decodeInferenceTelemetryFrameOption,
   decodeInferenceTelemetryFrameSync,
+  decodeInferenceTraceCaptureOption,
+  decodeInferenceTraceCaptureSync,
   decodeTensorProbeSampleOption,
   decodeTensorProbeSampleSync,
   encodeInferenceTelemetryFrameSync,
+  encodeInferenceTraceCaptureSync,
   encodeTensorProbeSampleSync,
+  sanitizeInferenceTelemetryFrame,
+  serializeSanitizedInferenceTrace,
   truncateTokenPreview,
   type InferenceTelemetryFrame,
   type TensorProbeSample
@@ -245,5 +253,225 @@ describe("InferenceTelemetry Effect Schema contract (#14216)", () => {
     })
     expect(frame.runtime.lastTokenPreview).toBe("0123456789abcdef")
     expect(frame.runtime.lastTokenPreview.length).toBe(16)
+  })
+
+  it("sanitizes secrets, auth headers, URLs, paths, and raw conversation IDs in .oa-trace.json (#14220)", () => {
+    const dirtyFrame = createIdleInferenceTelemetryFrame({
+      seq: 11,
+      tsMs: 1_796_050_200_000,
+      conversationId: "secret-user-conv-with-sk-secret999999",
+      providerId: "psionic",
+      modelId: "psionic/inkling-2-mini https://user:pass@evil.example/v1?token=1",
+      provenance: "live_tensor_probe",
+      phase: "tool_call",
+      hardware: {
+        archetype: "unified",
+        deviceName: "Apple M5 Max /Users/alice/private/keys.pem",
+        backend: "psionic-metal Authorization: Bearer tok_super_secret",
+        weightsMb: 17_420,
+        kvCacheMb: 1024,
+        scratchMb: 256,
+        totalMb: 131_072,
+        headroomMb: 112_372
+      },
+      runtime: {
+        promptTokens: 2048,
+        cachedTokens: 1536,
+        cacheHitRate: 0.75,
+        completionTokens: 42,
+        reasoningTokens: 10,
+        ctxLimit: 32_768,
+        instantTokPerSec: 148.5,
+        turnAvgTokPerSec: 144.0,
+        lastItlMs: 6.7,
+        prefillMs: 92,
+        dsparkEnabled: true,
+        dsparkActive: true,
+        costUsd: 0,
+        activeChannel: "tool_json",
+        lastTokenPreview: "sk-secret123456"
+      },
+      pipeline: {
+        harnessObsMaskTriggered: false,
+        harnessCtxFraction: 0.25,
+        activeTools: [
+          {
+            id: "call-ghp_abcdef1234567890",
+            name: "read /Users/alice/.ssh/id_rsa ghp_abcdef1234567890",
+            state: "running",
+            elapsedMs: 14
+          }
+        ],
+        subagents: [
+          {
+            id: "sub-AIzaSySecret1234567890",
+            label: "x-api-key: secret-val AIzaSySecret1234567890 C:\\Users\\alice\\env",
+            status: "running",
+            toolCount: 2
+          }
+        ]
+      },
+      tensorProbe: {
+        stepPos: 2090,
+        tokenId: 42,
+        tokenPiece: "Bearer tok123",
+        loopCount: 3,
+        slotCount: 48,
+        activeSlot: 12,
+        slotDeltaNorms: [0.4, 0.7, 1.0],
+        moeSample: {
+          slot: 12,
+          pass: 1,
+          expertIds: [1, 2, 3, 4, 5, 6, 7, 8],
+          expertWeights: [0.2, 0.15, 0.15, 0.1, 0.1, 0.1, 0.1, 0.1]
+        },
+        dsparkStep: {
+          draftedIds: [1, 2, 3, 4],
+          acceptedCount: 2,
+          draftMs: 1.5,
+          verifyMs: 3.4
+        },
+        logitsTopK: {
+          entropyBits: 1.12,
+          candidates: [
+            { tokenId: 42, piece: "sk-live-abc12345", prob: 0.65, chosen: true },
+            { tokenId: 43, piece: "const x = 1; // very long prompt text that must truncate", prob: 0.35, chosen: false }
+          ]
+        },
+        kernelUs: {
+          embedUs: 80,
+          attnUs: 1200,
+          moeRouterUs: 180,
+          moeFfnUs: 2200,
+          lmHeadUs: 440,
+          dsparkUs: 320
+        }
+      }
+    })
+
+    const sanitizedFrame = sanitizeInferenceTelemetryFrame(dirtyFrame)
+    // Input frame must not be mutated
+    expect(dirtyFrame.conversationId).toBe("secret-user-conv-with-sk-secret999999")
+    expect(sanitizedFrame.conversationId).toMatch(/^conv-[0-9a-f]{8}$/)
+    expect(sanitizedFrame.runtime.lastTokenPreview).toBe("")
+    expect(sanitizedFrame.tensorProbe?.tokenPiece).toBe("")
+    expect(sanitizedFrame.tensorProbe?.logitsTopK?.candidates[0]?.piece).toBe("")
+    expect(
+      (sanitizedFrame.tensorProbe?.logitsTopK?.candidates[1]?.piece.length ?? 0) <=
+        MAX_TOKEN_PREVIEW_CHARS
+    ).toBe(true)
+
+    const trace = buildSanitizedInferenceTrace({
+      frames: [dirtyFrame],
+      appVersion: "1.2.3",
+      modelId: dirtyFrame.modelId,
+      exportedAtIso: "2026-12-01T06:00:00.000Z"
+    })
+    expect(trace.schemaVersion).toBe(INFERENCE_TRACE_SCHEMA_VERSION)
+    const encoded = encodeInferenceTraceCaptureSync(trace)
+    const serialized = JSON.stringify(encoded)
+
+    // None of the sensitive patterns or raw paths/keys may survive anywhere in serialized JSON
+    for (const forbidden of [
+      "sk-secret",
+      "sk-live",
+      "Bearer",
+      "tok_super_secret",
+      "tok123",
+      "ghp_",
+      "AIza",
+      "x-api-key",
+      "Authorization",
+      "evil.example",
+      "/Users/alice",
+      "C:\\\\Users\\\\alice",
+      "secret-user-conv",
+      "very long prompt text"
+    ]) {
+      expect(serialized).not.toContain(forbidden)
+    }
+
+    // Schema round-trip & invalid schemaVersion rejection
+    const decoded = decodeInferenceTraceCaptureSync(JSON.parse(serialized))
+    expect(decoded).toEqual(trace)
+    expect(
+      Option.isNone(decodeInferenceTraceCaptureOption({ ...decoded, schemaVersion: 2 }))
+    ).toBe(true)
+  })
+
+  it("enforces <= 2 MB trace bound by trimming oldest frames from the front while preserving newest frames (#14220)", () => {
+    const richFrames: Array<InferenceTelemetryFrame> = []
+    const norms = Array.from({ length: 48 }, (_, i) => Number((0.1 + i * 0.02).toFixed(4)))
+    for (let seq = 1; seq <= 2800; seq += 1) {
+      richFrames.push(
+        createIdleInferenceTelemetryFrame({
+          seq,
+          tsMs: 1_796_050_000_000 + seq * 33,
+          providerId: "psionic",
+          modelId: "psionic/inkling-2-mini",
+          provenance: "live_tensor_probe",
+          phase: "streaming",
+          runtime: { instantTokPerSec: 150, completionTokens: seq, lastTokenPreview: "tok" },
+          tensorProbe: {
+            stepPos: 4096 + seq,
+            tokenId: seq,
+            tokenPiece: "tok",
+            loopCount: 3,
+            slotCount: 48,
+            activeSlot: seq % 48,
+            slotDeltaNorms: norms,
+            moeSample: {
+              slot: seq % 48,
+              pass: 2,
+              expertIds: [1, 8, 17, 29, 44, 67, 89, 112],
+              expertWeights: [0.22, 0.18, 0.14, 0.12, 0.11, 0.09, 0.08, 0.06]
+            },
+            dsparkStep: {
+              draftedIds: [10, 20, 30, 40, 50, 60],
+              acceptedCount: 4,
+              draftMs: 1.5,
+              verifyMs: 3.8
+            },
+            logitsTopK: {
+              entropyBits: 1.05,
+              candidates: [
+                { tokenId: 1, piece: "const", prob: 0.5, chosen: true },
+                { tokenId: 2, piece: "let", prob: 0.2, chosen: false },
+                { tokenId: 3, piece: "return", prob: 0.15, chosen: false },
+                { tokenId: 4, piece: "export", prob: 0.15, chosen: false }
+              ]
+            },
+            kernelUs: {
+              embedUs: 90,
+              attnUs: 1300,
+              moeRouterUs: 210,
+              moeFfnUs: 2400,
+              lmHeadUs: 540,
+              dsparkUs: 410
+            }
+          }
+        })
+      )
+    }
+
+    // Raw 2,800 rich tensor frames exceed 2 MB
+    expect(Buffer.byteLength(JSON.stringify(richFrames), "utf8")).toBeGreaterThan(
+      INFERENCE_TRACE_MAX_BYTES
+    )
+
+    const result = serializeSanitizedInferenceTrace({
+      frames: richFrames,
+      appVersion: "1.0.0"
+    })
+    expect(result.bytes).toBeLessThanOrEqual(INFERENCE_TRACE_MAX_BYTES)
+    expect(Buffer.byteLength(result.json, "utf8")).toBe(result.bytes)
+    expect(result.trimmedCount).toBeGreaterThan(0)
+    expect(result.capture.frames.length).toBe(richFrames.length - result.trimmedCount)
+    // Oldest frames dropped from front; most recent frame preserved at tail
+    expect(result.capture.frames[result.capture.frames.length - 1]?.seq).toBe(2800)
+    expect(result.capture.frames[0]?.seq).toBe(result.trimmedCount + 1)
+
+    const decoded = decodeInferenceTraceCaptureSync(JSON.parse(result.json))
+    expect(decoded.frames.length).toBe(result.capture.frames.length)
   })
 })

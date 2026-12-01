@@ -533,6 +533,10 @@ export class InferenceTelemetryHub {
     return [...this.ring]
   }
 
+  getReplaySnapshot(): ReadonlyArray<InferenceTelemetryFrame> {
+    return this.getRecentFrames()
+  }
+
   getLatestFrame(): InferenceTelemetryFrame | null {
     return this.ring.length > 0 ? this.ring[this.ring.length - 1]! : null
   }

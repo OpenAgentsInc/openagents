@@ -262,6 +262,136 @@ export const formatModelHeadline = (frame: InferenceTelemetryFrame | null): stri
   return `${modelName || "MODEL"} · ${backend}`.toUpperCase()
 }
 
+export type ReplayPhaseMarkerKind =
+  | "prefill"
+  | "reasoning"
+  | "tool_call"
+  | "streaming"
+  | "dspark_reject"
+
+export interface ReplayPhaseMarker {
+  readonly index: number
+  readonly seq: number
+  readonly tsMs: number
+  readonly kind: ReplayPhaseMarkerKind
+  readonly normalizedPos: number
+}
+
+const TRACKED_PHASE_MARKERS: ReadonlySet<InferencePhase> = new Set([
+  "prefill",
+  "reasoning",
+  "tool_call",
+  "streaming"
+])
+
+export const isDsparkRejectionFrame = (frame: InferenceTelemetryFrame): boolean => {
+  const step = frame.tensorProbe?.dsparkStep
+  return step !== null && step !== undefined && step.draftedIds.length > 0 && step.acceptedCount < step.draftedIds.length
+}
+
+/**
+ * Extracts chronological phase-entry and DSpark draft-rejection timeline markers across
+ * the buffered replay window (`0..frames.length - 1`).
+ */
+export const extractReplayPhaseMarkers = (
+  frames: ReadonlyArray<InferenceTelemetryFrame>
+): ReadonlyArray<ReplayPhaseMarker> => {
+  const len = frames.length
+  if (len === 0) return []
+  const denom = Math.max(1, len - 1)
+  const markers: Array<ReplayPhaseMarker> = []
+  let prevPhase: InferencePhase | null = null
+
+  for (let i = 0; i < len; i++) {
+    const frame = frames[i]!
+    const normalizedPos = len === 1 ? 1 : i / denom
+    if (TRACKED_PHASE_MARKERS.has(frame.phase) && frame.phase !== prevPhase) {
+      markers.push({
+        index: i,
+        seq: frame.seq,
+        tsMs: frame.tsMs,
+        kind: frame.phase as ReplayPhaseMarkerKind,
+        normalizedPos
+      })
+    }
+    if (isDsparkRejectionFrame(frame)) {
+      markers.push({
+        index: i,
+        seq: frame.seq,
+        tsMs: frame.tsMs,
+        kind: "dspark_reject",
+        normalizedPos
+      })
+    }
+    prevPhase = frame.phase
+  }
+  return markers
+}
+
+/**
+ * Finds the next or previous timeline index matching `kind` relative to `currentIndex`,
+ * wrapping cleanly around the 600-frame replay ring when no marker exists further in `direction`.
+ * Returns `-1` when no matching marker exists anywhere in `frames`.
+ */
+export const findNextPhaseMarker = (
+  frames: ReadonlyArray<InferenceTelemetryFrame>,
+  currentIndex: number,
+  kind: ReplayPhaseMarkerKind,
+  direction: "next" | "prev" = "next"
+): number => {
+  const matching = extractReplayPhaseMarkers(frames).filter((m) => m.kind === kind)
+  if (matching.length === 0) return -1
+
+  if (direction === "prev") {
+    for (let i = matching.length - 1; i >= 0; i--) {
+      if (matching[i]!.index < currentIndex) {
+        return matching[i]!.index
+      }
+    }
+    return matching[matching.length - 1]!.index
+  }
+
+  for (let i = 0; i < matching.length; i++) {
+    if (matching[i]!.index > currentIndex) {
+      return matching[i]!.index
+    }
+  }
+  return matching[0]!.index
+}
+
+export const formatReplayOffsetSeconds = (
+  current: InferenceTelemetryFrame | null,
+  latest: InferenceTelemetryFrame | null
+): number => {
+  if (!current || !latest) return 0
+  const deltaMs = latest.tsMs - current.tsMs
+  return Number.isFinite(deltaMs) && deltaMs > 0 ? deltaMs / 1000 : 0
+}
+
+export const formatReplayStatusLabel = (
+  current: InferenceTelemetryFrame | null,
+  latest: InferenceTelemetryFrame | null,
+  isFrozen: boolean
+): string => {
+  if (!isFrozen) {
+    return current ? `LIVE · #${current.seq}` : "LIVE"
+  }
+  const offsetSec = formatReplayOffsetSeconds(current, latest)
+  const seq = current?.seq ?? 0
+  return `FROZEN -${offsetSec.toFixed(1)}s · #${seq}`
+}
+
+export const formatGpuFrozenLabel = (
+  current: InferenceTelemetryFrame | null,
+  latest: InferenceTelemetryFrame | null,
+  isFrozen: boolean
+): string => {
+  if (!isFrozen) return "LIVE"
+  const offsetSec = formatReplayOffsetSeconds(current, latest)
+  const seq = current?.seq ?? 0
+  return `FROZEN -${offsetSec.toFixed(1)}s · SEQ ${seq}`
+}
+
 export interface InferenceHudStore {
   readonly ring: TelemetryRingBuffer<InferenceTelemetryFrame>
   readonly replay: ReplayController<InferenceTelemetryFrame>
@@ -275,12 +405,17 @@ export interface InferenceHudStore {
   readonly freeze: () => void
   readonly resume: () => void
   readonly toggleFreeze: () => ReplayMode
+  readonly seekIndex: (index: number) => number
   readonly stepDelta: (delta: number) => number
   readonly scrubNormalized: (t: number) => number
   readonly returnToLive: () => void
   readonly frameCount: () => number
   readonly currentIndex: () => number
   readonly normalizedPosition: () => number
+  readonly framesSnapshot: () => ReadonlyArray<InferenceTelemetryFrame>
+  readonly phaseMarkers: () => ReadonlyArray<ReplayPhaseMarker>
+  readonly jumpToPhase: (kind: ReplayPhaseMarkerKind, direction?: "next" | "prev") => number
+  readonly frozenOffsetSeconds: () => number
   /**
    * Populates zero-alloc trailing `TRACE_SAMPLE_COUNT` sparkline arrays ending at
    * `replay.currentIndex()` so freeze/scrub deterministically rewinds the oscilloscope.
@@ -346,12 +481,23 @@ export const createInferenceHudStore = (
     freeze: () => replay.freeze(),
     resume: () => replay.resume(),
     toggleFreeze: () => replay.toggleFreeze(),
+    seekIndex: (index) => replay.seekIndex(index),
     stepDelta: (delta) => replay.stepDelta(delta),
     scrubNormalized: (t) => replay.seekNormalized(t),
     returnToLive: () => replay.resume(),
     frameCount: () => replay.frameCount(),
     currentIndex: () => replay.currentIndex(),
     normalizedPosition: () => replay.normalizedPosition(),
+    framesSnapshot: () => ring.toArray(),
+    phaseMarkers: () => extractReplayPhaseMarkers(ring.toArray()),
+    jumpToPhase: (kind, direction = "prev") => {
+      const frames = ring.toArray()
+      const idx = findNextPhaseMarker(frames, replay.currentIndex(), kind, direction)
+      if (idx < 0) return -1
+      return replay.seekIndex(idx)
+    },
+    frozenOffsetSeconds: () =>
+      formatReplayOffsetSeconds(replay.currentFrame(), ring.latest() ?? null),
     fillTraceBuffers,
     clear: () => {
       replay.clear()

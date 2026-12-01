@@ -79,6 +79,7 @@ import {
 import {
   LOCAL_MODEL_OPTION_ID,
   buildDesktopModelsList,
+  buildDiagnosticsInferenceTraceSidecar,
   createInferenceViewerController,
   createLocalModelController,
   evaluatePackagedPsionicSmoke,
@@ -87,6 +88,15 @@ import {
   shouldEnterOfflineLocalOnlyMode
 } from "./desktop.ts"
 import { installApplicationMenu } from "./menu.ts"
+import { exportDiagnosticsBundle } from "./native.ts"
+import {
+  InferenceHudWindowManager,
+  type InferenceHudPopoutWindowLike
+} from "./windows/inference-hud-window.ts"
+import {
+  INFERENCE_TRACE_MAX_BYTES,
+  decodeInferenceTraceCaptureSync
+} from "../../../../web/src/shared/inference-telemetry.ts"
 import { detectInstalledExternalApps } from "./files/apps.ts"
 import {
   listWorkspaceDirectory,
@@ -2206,10 +2216,11 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     }
   })
 
-  it("registers View -> Toggle 3D Inference HUD (CmdOrCtrl+Shift+I) in application menu (#14217)", async () => {
+  it("registers View -> Toggle 3D Inference HUD (CmdOrCtrl+Shift+I) and Pop Out 3D Inference HUD (CmdOrCtrl+Shift+Alt+I) in application menu (#14217, #14220)", async () => {
     const { Menu } = await import("electron")
     const buildSpy = vi.spyOn(Menu, "buildFromTemplate")
     let toggleInferenceCount = 0
+    let popOutInferenceCount = 0
     const noop = () => {}
     try {
       installApplicationMenu({
@@ -2221,6 +2232,9 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         toggleSidebar: noop,
         toggleInferenceHud: () => {
           toggleInferenceCount += 1
+        },
+        popOutInferenceHud: () => {
+          popOutInferenceCount += 1
         },
         togglePanel: noop,
         openPanelTab: noop,
@@ -2247,6 +2261,12 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       expect(hudItem?.accelerator).toBe("CmdOrCtrl+Shift+I")
       hudItem?.click?.()
       expect(toggleInferenceCount).toBe(1)
+
+      const popoutItem = viewMenu?.submenu?.find((item) => item.label === "Pop Out 3D Inference HUD")
+      expect(popoutItem).toBeDefined()
+      expect(popoutItem?.accelerator).toBe("CmdOrCtrl+Shift+Alt+I")
+      popoutItem?.click?.()
+      expect(popOutInferenceCount).toBe(1)
     } finally {
       buildSpy.mockRestore()
     }
@@ -2905,6 +2925,213 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       const resolved = findCoaxBinary(repoRoot, {}, { homeDir, execFileSyncFn: mockExec })
       expect(resolved).toBe(goodBin)
     } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("manages detached pop-out HUD lifecycle, 50 dock/pop-out soak cycles with 0 leaked subscribers, sanitized .oa-trace.json export, and diagnostics trace bundling (#14220)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-14220-popout-"))
+    const dbPath = path.join(tmp, "desktop.db")
+    const store = createDesktopStore(dbPath)
+    let currentPrefs = store.getPrefs()
+    let now = 1_796_050_500_000
+    const mainEmitted: Array<InferenceTelemetryFrame> = []
+    const popoutEvents: Array<{ readonly poppedOut: boolean; readonly redock: boolean }> = []
+    const popoutMessages: Array<{ readonly channel: string; readonly payload: unknown }> = []
+
+    const createFakePopoutWindow = (): InferenceHudPopoutWindowLike => {
+      let destroyed = false
+      const closedListeners: Array<() => void> = []
+      return {
+        isDestroyed: () => destroyed,
+        show: () => {},
+        focus: () => {},
+        close: () => {
+          if (destroyed) return
+          destroyed = true
+          for (const listener of closedListeners.splice(0, closedListeners.length)) {
+            listener()
+          }
+        },
+        send: (channel, payload) => {
+          if (!destroyed) {
+            popoutMessages.push({ channel, payload })
+          }
+        },
+        onClosed: (listener) => {
+          closedListeners.push(listener)
+        }
+      }
+    }
+
+    let controllerRef: ReturnType<typeof createInferenceViewerController> | null = null
+    const hub = new InferenceTelemetryHub({
+      emitFrame: (frame) => {
+        mainEmitted.push(frame)
+        controllerRef?.popout?.sendTelemetry(OA_IPC.INFERENCE_TELEMETRY, frame)
+      },
+      getSelectedModel: () => currentPrefs.selectedModel,
+      getConversationId: () => "conv-secret-sk-abcdef123456",
+      minPushIntervalMs: 1,
+      ringCapacity: 600,
+      nowMs: () => now
+    })
+
+    const controller = createInferenceViewerController({
+      hub,
+      getPrefs: () => currentPrefs,
+      savePrefs: (patch) => {
+        currentPrefs = store.savePrefs(patch)
+        return currentPrefs
+      },
+      createPopoutWindow: createFakePopoutWindow,
+      broadcastPopoutState: (ev) => {
+        popoutEvents.push(ev)
+      },
+      getAppVersion: () => "1.4.0"
+    })
+    controllerRef = controller
+
+    try {
+      // 0. Standalone InferenceHudWindowManager sanity
+      const standaloneEvents: Array<{ readonly poppedOut: boolean; readonly redock: boolean }> = []
+      const standaloneMgr = new InferenceHudWindowManager({
+        createWindow: createFakePopoutWindow,
+        onPopoutStateChanged: (ev) => standaloneEvents.push(ev)
+      })
+      expect(standaloneMgr.isPoppedOut()).toBe(false)
+      standaloneMgr.openPopout()
+      expect(standaloneMgr.isPoppedOut()).toBe(true)
+      expect(standaloneMgr.sendTelemetry(OA_IPC.INFERENCE_TELEMETRY, { ping: 1 })).toBe(true)
+      standaloneMgr.closePopout({ redock: true })
+      expect(standaloneMgr.isPoppedOut()).toBe(false)
+      expect(standaloneEvents).toEqual([
+        { poppedOut: true, redock: false },
+        { poppedOut: false, redock: true }
+      ])
+      standaloneMgr.dispose()
+
+      // 1. Empty hub -> diagnostics bundle MUST omit inferenceTracePath and NOT write inference-trace.oa-trace.json
+      const emptyDiagPath = path.join(tmp, "empty-diag", "diagnostics.json")
+      fs.mkdirSync(path.dirname(emptyDiagPath), { recursive: true })
+      const emptySidecar = buildDiagnosticsInferenceTraceSidecar(hub, "1.4.0", currentPrefs.selectedModel)
+      expect(emptySidecar).toBeNull()
+      const emptyDiagRes = await exportDiagnosticsBundle(null, () => ({ test: true }), {
+        outputPath: emptyDiagPath,
+        inferenceTrace: emptySidecar,
+        reveal: false
+      })
+      expect(emptyDiagRes.ok).toBe(true)
+      expect(emptyDiagRes.inferenceTracePath).toBeUndefined()
+      expect(fs.existsSync(path.join(path.dirname(emptyDiagPath), "inference-trace.oa-trace.json"))).toBe(false)
+
+      // 2. Docked subscribe -> pop out -> single active canvas invariant -> telemetry flows to pop-out
+      controller.handleInvoke("inferenceViewerSetSubscribed", {
+        subscribed: true,
+        wantTensorProbe: true,
+        owner: "docked"
+      })
+      expect(controller.getActiveSubscriberCount()).toBe(1)
+      expect(hub.isSubscribed()).toBe(true)
+
+      const popRes = controller.handleInvoke("inferenceViewerSetPopout", { poppedOut: true })
+      expect(popRes?.["ok"]).toBe(true)
+      expect(popRes?.["poppedOut"]).toBe(true)
+      expect(controller.isPoppedOut()).toBe(true)
+      // Docked owner was immediately released when popout took over -> still strictly 1 owner
+      expect(controller.getActiveSubscriberCount()).toBe(1)
+      expect(popoutEvents[popoutEvents.length - 1]).toEqual({ poppedOut: true, redock: false })
+
+      // Emit frames containing secret patterns into hub -> popout window receives them
+      now += 10
+      hub.ingestStreamTick({
+        phase: "streaming",
+        activeChannel: "text",
+        instantTokPerSec: 152.5,
+        lastItlMs: 6.5,
+        completionTokensSoFar: 25,
+        reasoningTokensSoFar: 8,
+        prefillMs: 110,
+        lastTokenPreview: "sk-secret123456",
+        dsparkActive: true,
+        atMs: now
+      })
+      expect(popoutMessages.some((m) => m.channel === OA_IPC.INFERENCE_TELEMETRY)).toBe(true)
+      expect(hub.getReplaySnapshot().length).toBeGreaterThanOrEqual(2)
+
+      // 3. inferenceViewerExportTrace writes strictly sanitized <= 2 MB .oa-trace.json
+      const traceOutPath = path.join(tmp, "exported", "session.oa-trace.json")
+      const exportRes = await controller.handleInvokeAsync("inferenceViewerExportTrace", {
+        outputPath: traceOutPath
+      })
+      expect(exportRes?.["ok"]).toBe(true)
+      expect(exportRes?.["path"]).toBe(traceOutPath)
+      expect(Number(exportRes?.["frameCount"])).toBeGreaterThanOrEqual(2)
+      expect(Number(exportRes?.["bytes"])).toBeLessThanOrEqual(INFERENCE_TRACE_MAX_BYTES)
+
+      const traceRaw = fs.readFileSync(traceOutPath, "utf8")
+      expect(traceRaw).not.toContain("sk-secret")
+      expect(traceRaw).not.toContain("sk-abcdef")
+      const decodedTrace = decodeInferenceTraceCaptureSync(JSON.parse(traceRaw))
+      expect(decodedTrace.schemaVersion).toBe(1)
+      expect(decodedTrace.appVersion).toBe("1.4.0")
+      expect(decodedTrace.frames.length).toBe(Number(exportRes?.["frameCount"]))
+
+      // 4. Diagnostics bundle automatically writes sanitized inference-trace.oa-trace.json when hub has frames
+      const activeDiagPath = path.join(tmp, "active-diag", "diagnostics.json")
+      fs.mkdirSync(path.dirname(activeDiagPath), { recursive: true })
+      const activeSidecar = buildDiagnosticsInferenceTraceSidecar(hub, "1.4.0", currentPrefs.selectedModel)
+      expect(activeSidecar).not.toBeNull()
+      const activeDiagRes = await exportDiagnosticsBundle(null, () => ({ active: true }), {
+        outputPath: activeDiagPath,
+        inferenceTrace: activeSidecar,
+        reveal: false
+      })
+      expect(activeDiagRes.ok).toBe(true)
+      expect(activeDiagRes.inferenceTracePath).toBe(
+        path.join(path.dirname(activeDiagPath), "inference-trace.oa-trace.json")
+      )
+      expect(activeDiagRes.inferenceTraceFrames).toBe(decodedTrace.frames.length)
+      const sidecarRaw = fs.readFileSync(activeDiagRes.inferenceTracePath!, "utf8")
+      expect(sidecarRaw).not.toContain("sk-secret")
+      expect(decodeInferenceTraceCaptureSync(JSON.parse(sidecarRaw)).frames.length).toBe(
+        decodedTrace.frames.length
+      )
+
+      // 5. 50 dock/pop-out soak cycles -> closing without redock drops active subscribers to 0!
+      for (let cycle = 0; cycle < 50; cycle += 1) {
+        // Re-dock
+        controller.handleInvoke("inferenceViewerSetPopout", { poppedOut: false, redock: true })
+        expect(controller.isPoppedOut()).toBe(false)
+        controller.handleInvoke("inferenceViewerSetSubscribed", {
+          subscribed: true,
+          wantTensorProbe: true,
+          owner: "docked"
+        })
+        expect(controller.getActiveSubscriberCount()).toBe(1)
+
+        // Pop out again
+        controller.handleInvoke("inferenceViewerSetPopout", { poppedOut: true })
+        expect(controller.isPoppedOut()).toBe(true)
+        // Docked unmount reports subscribed:false for owner:"docked" — must NOT cancel popout!
+        controller.handleInvoke("inferenceViewerSetSubscribed", {
+          subscribed: false,
+          wantTensorProbe: false,
+          owner: "docked"
+        })
+        expect(controller.getActiveSubscriberCount()).toBe(1)
+        expect(hub.isSubscribed()).toBe(true)
+      }
+
+      // Close pop-out without redocking -> 0 subscribers, 0 timers!
+      controller.handleInvoke("inferenceViewerSetPopout", { poppedOut: false, redock: false })
+      expect(controller.isPoppedOut()).toBe(false)
+      expect(controller.getActiveSubscriberCount()).toBe(0)
+      expect(hub.isSubscribed()).toBe(false)
+      expect(hub.hasActiveTimers()).toBe(false)
+    } finally {
+      controller.dispose()
+      store.close()
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })

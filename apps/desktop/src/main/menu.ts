@@ -9,6 +9,7 @@ export interface DesktopMenuCallbacks {
   readonly openBtw: () => void
   readonly toggleSidebar: () => void
   readonly toggleInferenceHud: () => void
+  readonly popOutInferenceHud?: (() => void) | undefined
   readonly togglePanel: () => void
   readonly openPanelTab: (tab: "files" | "review" | "terminal" | "context") => void
   readonly openCommandPalette: () => void
@@ -151,6 +152,11 @@ export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {
           label: "Toggle 3D Inference HUD",
           accelerator: "CmdOrCtrl+Shift+I",
           click: () => callbacks.toggleInferenceHud()
+        },
+        {
+          label: "Pop Out 3D Inference HUD",
+          accelerator: "CmdOrCtrl+Shift+Alt+I",
+          click: () => callbacks.popOutInferenceHud?.()
         },
         ...(ENABLE_IDE_WORKBENCH_MENU
           ? [

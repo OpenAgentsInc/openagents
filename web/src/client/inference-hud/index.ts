@@ -15,6 +15,7 @@ import {
   stepAndRender,
   stepCameraRig,
   type CameraRigService,
+  type CameraRigState,
   type EntityId,
   type GpuBackendKind,
   type GpuBackendService,
@@ -30,7 +31,8 @@ import {
   type InferenceViewerAccent,
   type InferenceViewerPrefs,
   type InferenceViewerTier,
-  normalizeInferenceViewerTier
+  normalizeInferenceViewerTier,
+  serializeSanitizedInferenceTrace
 } from "../../shared/inference-telemetry.ts"
 import { buildHudChrome, type HudChromeHandle } from "./hud-chrome.ts"
 import {
@@ -39,9 +41,12 @@ import {
   TIER_SPECS,
   createInferenceHudStore,
   formatModelHeadline,
+  formatReplayStatusLabel,
   formatTokensCompact,
   formatUsdCost,
   resolveInferenceProvenance,
+  type InferenceHudStore,
+  type ReplayPhaseMarkerKind,
   type SelectableEntityDescriptor
 } from "./store.ts"
 import { buildTier1Overview, type Tier1OverviewHandle } from "./tier1-overview.ts"
@@ -61,6 +66,9 @@ export interface InferenceHudBridge {
   readonly onOpenSubagentTranscript?: (subagentId: string) => void
   readonly onToggleExpand?: () => void
   readonly onClose?: () => void
+  readonly onExportTrace?: (frames: ReadonlyArray<InferenceTelemetryFrame>) => void | Promise<void>
+  readonly onTogglePopout?: () => void | Promise<void>
+  readonly isPoppedOut?: () => boolean
 }
 
 export interface MountedInferenceHud {
@@ -80,6 +88,8 @@ export interface InferenceHudDiagnostics {
   readonly replayMode: "live" | "frozen" | "scrub"
   readonly replayCount: number
   readonly replayIndex: number
+  readonly replaySeq: number | null
+  readonly frozenOffsetSec: number
   readonly drawCalls: number
   readonly triangles: number
   readonly strokeSegments: number
@@ -108,6 +118,14 @@ export interface MountedInferenceHudExtended extends MountedInferenceHud {
   readonly toggleAccent: () => void
   readonly toggleFreeze: () => void
   readonly scrubDelta: (delta: number) => void
+  readonly seekIndex: (index: number) => number
+  readonly scrubNormalized: (t: number) => number
+  readonly jumpToPhase: (kind: ReplayPhaseMarkerKind, direction?: "next" | "prev") => number
+  readonly returnToLive: () => void
+  readonly orbitCameraBy: (deltaThetaRad: number, deltaPhiRad: number) => void
+  readonly getCameraState: () => CameraRigState | null
+  readonly exportTrace: () => Promise<void>
+  readonly getStore: () => InferenceHudStore
   readonly getGpuRef: () => GpuBackendService
 }
 
@@ -316,7 +334,9 @@ const buildInferenceHudSceneEffect = (
       })
 
       yield* world.onFrame(({ elapsed, dt }) => {
-        stepCameraRig(cameraRig, dt)
+        if (!callbacks.isFrozen() || !cameraRig.getState().isSettled) {
+          stepCameraRig(cameraRig, dt)
+        }
         callbacks.onFrameTick(elapsed, dt)
       })
 
@@ -333,8 +353,12 @@ const buildInferenceHudSceneEffect = (
           lastActivityMs: () => callbacks.getLastActivityMs(),
           isHidden: () =>
             callbacks.isDisposed() ||
-            callbacks.isFrozen() ||
-            (typeof document !== "undefined" && document.visibilityState === "hidden"),
+            (typeof document !== "undefined" && document.visibilityState === "hidden") ||
+            (callbacks.isFrozen() &&
+              cameraRig.getState().isSettled &&
+              (typeof performance !== "undefined" ? performance.now() : Date.now()) -
+                callbacks.getLastActivityMs() >
+                750),
           isBusy: () => callbacks.isBusy(),
           dprCapWhenBusy: 1.5,
           baseDpr,
@@ -556,11 +580,40 @@ export async function mountInferenceHudWithOptions(
     toggleFreeze()
   })
 
-  controlsBar.append(accentBtn, freezeBtn)
+  const exportTraceBtn = document.createElement("button")
+  exportTraceBtn.type = "button"
+  exportTraceBtn.className = "oa-ihud-chip-btn"
+  exportTraceBtn.setAttribute("data-testid", "inference-hud-export-trace")
+  exportTraceBtn.textContent = "EXPORT TRACE"
+  exportTraceBtn.title = "Export sanitized .oa-trace.json replay capture"
+  exportTraceBtn.addEventListener("click", () => {
+    void triggerExportTrace()
+  })
+
+  let popoutBtn: HTMLButtonElement | null = null
+  if (typeof bridge.onTogglePopout === "function") {
+    popoutBtn = document.createElement("button")
+    popoutBtn.type = "button"
+    popoutBtn.className = "oa-ihud-chip-btn"
+    popoutBtn.setAttribute("data-testid", "inference-hud-popout-toggle")
+    const isPopped = bridge.isPoppedOut?.() === true
+    popoutBtn.textContent = isPopped ? "DOCK" : "POP OUT"
+    popoutBtn.title = isPopped
+      ? "Dock 3D Inference HUD back into main window (Cmd+Shift+Opt+I)"
+      : "Pop out 3D Inference HUD into a separate window (Cmd+Shift+Opt+I)"
+    popoutBtn.addEventListener("click", () => {
+      void bridge.onTogglePopout?.()
+    })
+  }
+
+  controlsBar.append(accentBtn, freezeBtn, exportTraceBtn)
+  if (popoutBtn) {
+    controlsBar.appendChild(popoutBtn)
+  }
   topRail.append(titleCard, controlsBar)
   root.appendChild(topRail)
 
-  // Bottom HUD rail: selected entity inspector + tier caption + metrics + subagent chips
+  // Bottom HUD rail: selected entity inspector + interactive replay scrubber + tier caption + metrics + subagent chips
   const bottomRail = document.createElement("div")
   bottomRail.className = "oa-ihud-bottom-rail"
 
@@ -594,6 +647,151 @@ export async function mountInferenceHudWithOptions(
 
   inspectorCard.append(inspectorTextWrap, openTranscriptBtn)
 
+  // Interactive Replay Timeline Scrubber bar (connected to 600-frame TelemetryRingBuffer + ReplayController)
+  const replayBar = document.createElement("div")
+  replayBar.className = "oa-ihud-replay-bar"
+  replayBar.setAttribute("data-testid", "inference-hud-replay-bar")
+
+  const replayHeader = document.createElement("div")
+  replayHeader.className = "oa-ihud-replay-header"
+
+  const replayStatusBtn = document.createElement("button")
+  replayStatusBtn.type = "button"
+  replayStatusBtn.className = "oa-ihud-replay-status"
+  replayStatusBtn.setAttribute("data-testid", "inference-hud-replay-status")
+  replayStatusBtn.title = "Freeze or resume live replay (Space)"
+  replayStatusBtn.addEventListener("click", () => {
+    toggleFreeze()
+  })
+
+  const liveDotEl = document.createElement("span")
+  liveDotEl.className = "oa-ihud-live-dot"
+  liveDotEl.setAttribute("data-live", "true")
+
+  const replayLabelEl = document.createElement("span")
+  replayLabelEl.className = "oa-ihud-replay-label"
+  replayLabelEl.setAttribute("data-testid", "inference-hud-replay-label")
+  replayLabelEl.textContent = "LIVE"
+
+  replayStatusBtn.append(liveDotEl, replayLabelEl)
+
+  const replayActions = document.createElement("div")
+  replayActions.className = "oa-ihud-replay-actions"
+
+  const stepPrevBtn = document.createElement("button")
+  stepPrevBtn.type = "button"
+  stepPrevBtn.className = "oa-ihud-chip-btn oa-ihud-step-btn"
+  stepPrevBtn.setAttribute("data-testid", "inference-hud-step-prev")
+  stepPrevBtn.setAttribute("aria-label", "Previous telemetry frame")
+  stepPrevBtn.title = "Step backward 1 frame (←)"
+  stepPrevBtn.textContent = "◀"
+  stepPrevBtn.addEventListener("click", () => {
+    scrubDelta(-1)
+  })
+
+  const stepNextBtn = document.createElement("button")
+  stepNextBtn.type = "button"
+  stepNextBtn.className = "oa-ihud-chip-btn oa-ihud-step-btn"
+  stepNextBtn.setAttribute("data-testid", "inference-hud-step-next")
+  stepNextBtn.setAttribute("aria-label", "Next telemetry frame")
+  stepNextBtn.title = "Step forward 1 frame (→)"
+  stepNextBtn.textContent = "▶"
+  stepNextBtn.addEventListener("click", () => {
+    scrubDelta(1)
+  })
+
+  const makeJumpBtn = (
+    label: string,
+    kind: ReplayPhaseMarkerKind,
+    testId: string,
+    title: string
+  ): HTMLButtonElement => {
+    const btn = document.createElement("button")
+    btn.type = "button"
+    btn.className = "oa-ihud-chip-btn oa-ihud-jump-btn"
+    btn.setAttribute("data-testid", testId)
+    btn.setAttribute("data-marker-kind", kind)
+    btn.textContent = label
+    btn.title = title
+    btn.style.display = "none"
+    btn.addEventListener("click", (ev) => {
+      jumpToPhase(kind, ev.shiftKey ? "next" : "prev")
+    })
+    return btn
+  }
+
+  const jumpPrefillBtn = makeJumpBtn(
+    "PREFILL",
+    "prefill",
+    "inference-hud-jump-prefill",
+    "Jump to Prefill marker (Shift+Click for next)"
+  )
+  const jumpToolBtn = makeJumpBtn(
+    "TOOL",
+    "tool_call",
+    "inference-hud-jump-tool",
+    "Jump to Tool Call marker (Shift+Click for next)"
+  )
+  const jumpRejectBtn = makeJumpBtn(
+    "REJECT",
+    "dspark_reject",
+    "inference-hud-jump-reject",
+    "Jump to DSpark Reject marker (Shift+Click for next)"
+  )
+
+  const returnLiveBtn = document.createElement("button")
+  returnLiveBtn.type = "button"
+  returnLiveBtn.className = "oa-ihud-chip-btn oa-ihud-return-live-btn"
+  returnLiveBtn.setAttribute("data-testid", "inference-hud-return-live")
+  returnLiveBtn.textContent = "RETURN TO LIVE"
+  returnLiveBtn.title = "Snap back to live telemetry stream"
+  returnLiveBtn.style.display = "none"
+  returnLiveBtn.addEventListener("click", () => {
+    returnToLive()
+  })
+
+  replayActions.append(
+    stepPrevBtn,
+    stepNextBtn,
+    jumpPrefillBtn,
+    jumpToolBtn,
+    jumpRejectBtn,
+    returnLiveBtn
+  )
+  replayHeader.append(replayStatusBtn, replayActions)
+
+  const scrubberWrap = document.createElement("div")
+  scrubberWrap.className = "oa-ihud-scrubber-wrap"
+
+  const scrubberTicksEl = document.createElement("div")
+  scrubberTicksEl.className = "oa-ihud-scrubber-ticks"
+  scrubberTicksEl.setAttribute("data-testid", "inference-hud-scrubber-ticks")
+
+  const scrubberInput = document.createElement("input")
+  scrubberInput.type = "range"
+  scrubberInput.className = "oa-ihud-scrubber"
+  scrubberInput.min = "0"
+  scrubberInput.max = "0"
+  scrubberInput.step = "1"
+  scrubberInput.value = "0"
+  scrubberInput.setAttribute("data-testid", "inference-hud-scrubber")
+  scrubberInput.setAttribute("aria-label", "Inference telemetry replay timeline scrubber")
+  scrubberInput.addEventListener("input", () => {
+    const parsed = Number.parseInt(scrubberInput.value, 10)
+    if (Number.isFinite(parsed)) {
+      seekIndex(parsed)
+    }
+  })
+  scrubberInput.addEventListener("keydown", (ev) => {
+    if (ev.key === " " || ev.code === "Space") {
+      ev.preventDefault()
+      toggleFreeze()
+    }
+  })
+
+  scrubberWrap.append(scrubberTicksEl, scrubberInput)
+  replayBar.append(replayHeader, scrubberWrap)
+
   const tierCaption = document.createElement("div")
   tierCaption.className = "oa-ihud-tier-caption"
   tierCaption.setAttribute("data-testid", "inference-hud-tier-caption")
@@ -625,7 +823,7 @@ export async function mountInferenceHudWithOptions(
   subagentsRow.className = "oa-ihud-subagents-row"
   subagentsRow.setAttribute("data-testid", "inference-hud-subagents")
 
-  bottomRail.append(inspectorCard, tierCaption, metricsGrid, subagentsRow)
+  bottomRail.append(inspectorCard, replayBar, tierCaption, metricsGrid, subagentsRow)
   root.appendChild(bottomRail)
   container.appendChild(root)
 
@@ -851,6 +1049,97 @@ export async function mountInferenceHudWithOptions(
     } else {
       subagentsRow.style.display = "none"
     }
+
+    syncReplayBar()
+  }
+
+  let lastTicksSig = ""
+
+  const syncReplayBar = (): void => {
+    if (disposed) return
+    const frame = store.currentFrame()
+    const latest = store.latestFrame()
+    const frozen = store.isFrozen()
+    const count = store.frameCount()
+    const curIdx = store.currentIndex()
+    const maxIdx = Math.max(0, count - 1)
+    const displayIdx = curIdx >= 0 ? curIdx : maxIdx
+
+    liveDotEl.setAttribute("data-live", frozen ? "false" : "true")
+    replayStatusBtn.setAttribute("data-frozen", frozen ? "true" : "false")
+    replayLabelEl.textContent = formatReplayStatusLabel(frame, latest, frozen)
+
+    scrubberInput.min = "0"
+    scrubberInput.max = String(maxIdx)
+    scrubberInput.value = String(displayIdx)
+    scrubberInput.disabled = count <= 1
+
+    stepPrevBtn.disabled = count <= 1 || displayIdx <= 0
+    stepNextBtn.disabled = count <= 1 || displayIdx >= maxIdx
+    returnLiveBtn.style.display = frozen ? "inline-flex" : "none"
+    exportTraceBtn.disabled = count === 0
+
+    if (popoutBtn) {
+      const isPopped = bridge.isPoppedOut?.() === true
+      popoutBtn.textContent = isPopped ? "DOCK" : "POP OUT"
+      popoutBtn.setAttribute("data-popped-out", isPopped ? "true" : "false")
+    }
+
+    const oldestSeq = count > 0 ? (store.ring.oldest()?.seq ?? -1) : -1
+    const latestSeq = latest?.seq ?? -1
+    const ticksSig = `${count}:${oldestSeq}:${latestSeq}`
+    if (ticksSig !== lastTicksSig) {
+      lastTicksSig = ticksSig
+      const markers = store.phaseMarkers()
+      let hasPrefill = false
+      let hasTool = false
+      let hasReject = false
+      scrubberTicksEl.replaceChildren()
+      for (const marker of markers) {
+        if (marker.kind === "prefill") hasPrefill = true
+        else if (marker.kind === "tool_call") hasTool = true
+        else if (marker.kind === "dspark_reject") hasReject = true
+
+        const tick = document.createElement("span")
+        tick.className = "oa-ihud-scrubber-tick"
+        tick.setAttribute("data-marker-kind", marker.kind)
+        tick.setAttribute("data-seq", String(marker.seq))
+        tick.style.left = `${(marker.normalizedPos * 100).toFixed(2)}%`
+        scrubberTicksEl.appendChild(tick)
+      }
+      jumpPrefillBtn.style.display = hasPrefill ? "inline-flex" : "none"
+      jumpToolBtn.style.display = hasTool ? "inline-flex" : "none"
+      jumpRejectBtn.style.display = hasReject ? "inline-flex" : "none"
+    }
+  }
+
+  const triggerExportTrace = async (): Promise<void> => {
+    lastActivityMs = typeof performance !== "undefined" ? performance.now() : Date.now()
+    const frames = store.framesSnapshot()
+    if (frames.length === 0) return
+    if (typeof bridge.onExportTrace === "function") {
+      await bridge.onExportTrace(frames)
+      return
+    }
+    // Graceful browser file-download fallback when Electron IPC is absent
+    if (typeof document === "undefined" || typeof Blob !== "function" || typeof URL === "undefined") {
+      return
+    }
+    const serialized = serializeSanitizedInferenceTrace({ frames })
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-")
+    const blob = new Blob([`${serialized.json}\n`], { type: "application/json" })
+    const url = URL.createObjectURL(blob)
+    try {
+      const link = document.createElement("a")
+      link.href = url
+      link.download = `openagents-trace-${stamp}.oa-trace.json`
+      link.style.display = "none"
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+    } finally {
+      URL.revokeObjectURL(url)
+    }
   }
 
   const applyTier = (tier: InferenceViewerTier, persist: boolean): void => {
@@ -895,6 +1184,39 @@ export async function mountInferenceHudWithOptions(
   const scrubDelta = (delta: number): void => {
     lastActivityMs = typeof performance !== "undefined" ? performance.now() : Date.now()
     store.stepDelta(delta)
+    syncDom()
+    stepOneFrameSync(0)
+  }
+
+  const seekIndex = (index: number): number => {
+    lastActivityMs = typeof performance !== "undefined" ? performance.now() : Date.now()
+    const target = store.seekIndex(index)
+    syncDom()
+    stepOneFrameSync(0)
+    return target
+  }
+
+  const scrubNormalized = (t: number): number => {
+    lastActivityMs = typeof performance !== "undefined" ? performance.now() : Date.now()
+    const target = store.scrubNormalized(t)
+    syncDom()
+    stepOneFrameSync(0)
+    return target
+  }
+
+  const jumpToPhase = (kind: ReplayPhaseMarkerKind, direction: "next" | "prev" = "prev"): number => {
+    lastActivityMs = typeof performance !== "undefined" ? performance.now() : Date.now()
+    const target = store.jumpToPhase(kind, direction)
+    if (target >= 0) {
+      syncDom()
+      stepOneFrameSync(0)
+    }
+    return target
+  }
+
+  const returnToLive = (): void => {
+    lastActivityMs = typeof performance !== "undefined" ? performance.now() : Date.now()
+    store.returnToLive()
     syncDom()
     stepOneFrameSync(0)
   }
@@ -1058,6 +1380,8 @@ export async function mountInferenceHudWithOptions(
       if (options?.disableRenderLoop) {
         stepOneFrameSync(1 / 60)
       }
+    } else {
+      syncReplayBar()
     }
   })
 
@@ -1101,6 +1425,8 @@ export async function mountInferenceHudWithOptions(
       replayMode: store.mode(),
       replayCount: store.frameCount(),
       replayIndex: store.currentIndex(),
+      replaySeq: frame ? frame.seq : null,
+      frozenOffsetSec: store.isFrozen() ? store.frozenOffsetSeconds() : 0,
       drawCalls: timings.drawCalls,
       triangles: timings.triangles,
       strokeSegments: timings.strokeSegments,
@@ -1198,6 +1524,21 @@ export async function mountInferenceHudWithOptions(
     scrubDelta: (delta) => {
       scrubDelta(delta)
     },
+    seekIndex: (index) => seekIndex(index),
+    scrubNormalized: (t) => scrubNormalized(t),
+    jumpToPhase: (kind, direction) => jumpToPhase(kind, direction),
+    returnToLive: () => {
+      returnToLive()
+    },
+    orbitCameraBy: (deltaThetaRad, deltaPhiRad) => {
+      if (!runtime || disposed) return
+      lastActivityMs = typeof performance !== "undefined" ? performance.now() : Date.now()
+      runtime.cameraRig.orbitBy(deltaThetaRad, deltaPhiRad)
+      stepOneFrameSync(1 / 60)
+    },
+    getCameraState: () => (runtime ? runtime.cameraRig.getState() : null),
+    exportTrace: () => triggerExportTrace(),
+    getStore: () => store,
     getGpuRef: () => runtime!.gpu
   }
 }

@@ -207,6 +207,7 @@ export interface DesktopLocalModelIdeEvent {
 export interface InferenceViewerSubscribeParams {
   readonly subscribed: boolean
   readonly wantTensorProbe?: boolean | undefined
+  readonly owner?: "docked" | "popout" | undefined
 }
 
 export interface InferenceViewerSetPrefsParams {
@@ -214,4 +215,15 @@ export interface InferenceViewerSetPrefsParams {
   readonly widthPx?: number | undefined
   readonly accentMode?: InferenceViewerAccent | undefined
   readonly defaultTier?: InferenceViewerTier | undefined
+}
+
+export interface InferenceViewerPopoutParams {
+  readonly poppedOut?: boolean | undefined
+  readonly redock?: boolean | undefined
+  readonly toggle?: boolean | undefined
+}
+
+export interface InferenceViewerExportTraceParams {
+  readonly outputPath?: string | undefined
+  readonly frames?: ReadonlyArray<InferenceTelemetryFrame> | undefined
 }
