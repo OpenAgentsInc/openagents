@@ -23,13 +23,13 @@ integration, hardware, and production gates on partly implemented chapters.
 | [The Coax Programming Language](../../coax/book/README.md) | 47 | 21 | 12 | 0 | 14 | 0 | 0 | 14 | [coax/book/PLAN.md](../../coax/book/PLAN.md) |
 | [Building the OpenAgents Metaverse Engine](../../metaverse-engine/book/README.md) | 103 | 14 | 57 | 32 | 0 | 0 | 0 | 32 | [metaverse-engine/book/PLAN.md](../../metaverse-engine/book/PLAN.md) |
 | [Building Everglade](../../everglade/book/README.md) | 33 | 3 | 30 | 0 | 0 | 0 | 0 | **0** | [everglade/book/PLAN.md](../../everglade/book/PLAN.md) |
-| [Psionic: ML From Scratch](../../psionic/book/README.md) | 284 | 147 | 113 | 7 | 0 | 17 | 0 | 7 | [psionic/book/PLAN.md](../../psionic/book/PLAN.md) |
+| [Psionic: ML From Scratch](../../psionic/book/README.md) | 284 | 148 | 112 | 7 | 0 | 17 | 0 | 7 | [psionic/book/PLAN.md](../../psionic/book/PLAN.md) |
 | [Coder: Coding Agents From Scratch](../../coder/book/README.md) | 43 | 11 | 20 | 0 | 0 | 0 | 12 | **0** | [coder/book/PLAN.md](../../coder/book/PLAN.md) |
 | [Bitcoin From Scratch](../../bitcoin/book/README.md) | 125 | 101 | 3 | 0 | 21 | 0 | 0 | 21 | [bitcoin/book/PLAN.md](../../bitcoin/book/PLAN.md) |
 | [Nostr From Scratch](../../nostr/book/README.md) | 104 | 88 | 1 | 0 | 0 | 15 | 0 | **0** | [nostr/book/COMPLETION.md](../../nostr/book/COMPLETION.md) |
 | [The OpenAgents Book](../../openagents/book/README.md) | 78 | 0 | 45 | 32 | 1 | 0 | 0 | 33 | [openagents/book/PLAN.md](../../openagents/book/PLAN.md) |
 | [Reverse Engineering Claude Code](../../claude-code/book/README.md) | 25 | 0 | 0 | 0 | 0 | 0 | 25 | **0** | [claude-code/book/OUTLINE.md](../../claude-code/book/OUTLINE.md) |
-| **Total** | **842** | **385** | **281** | **71** | **36** | **32** | **37** | **107** | — |
+| **Total** | **842** | **386** | **280** | **71** | **36** | **32** | **37** | **107** | — |
 
 The [reader paths](paths.md) and [supported-route catalog](routes.json) now
 provide **nine executable bounded CPU routes** covering every

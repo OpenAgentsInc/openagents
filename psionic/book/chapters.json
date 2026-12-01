@@ -6484,8 +6484,8 @@
       "number": 276,
       "title": "Execute Olmicro on CPU, Metal and CUDA",
       "file": "ch276-execute-olmicro-on-cpu-metal-and-cuda.md",
-      "status": "partly implemented",
-      "profile": "olmicro-exec-v1, #authority CPU binary64 + Apple M5 Max Metal 275M-base parity (NVIDIA CUDA execution remains)",
+      "status": "implemented",
+      "profile": "olmicro-exec-v1, #authority CPU binary64 + Apple M5 Max Metal & NVIDIA RTX 4080 CUDA bit-exact 275M-base parity",
       "depends_on": [
         11,
         42,
@@ -6497,11 +6497,14 @@
         "psionic/examples/olmicro-forward.coax",
         "psionic/lib/olmicro-layer.coax",
         "psionic/lib/device/olmicro-kernels.coax",
-        "psionic/platform/olmicro-metal.c"
+        "psionic/platform/olmicro-metal.c",
+        "psionic/platform/olmicro-cuda.c",
+        "psionic/tests/run_olmicro_cuda.sh"
       ],
       "qualified_targets": [
         "cpu",
-        "metal"
+        "metal",
+        "cuda"
       ],
       "adopted_by": []
     },

@@ -348,7 +348,7 @@
 **XXIX. Open hybrid models from scratch: Olmicro**
 
 - [275. Olmicro architecture, pins and tokenizer](ch275-olmicro-architecture-and-pinning.md)
-- [276. Execute Olmicro on CPU, Metal and CUDA](ch276-execute-olmicro-on-cpu-metal-and-cuda.md) — partly implemented
+- [276. Execute Olmicro on CPU, Metal and CUDA](ch276-execute-olmicro-on-cpu-metal-and-cuda.md)
 - [277. Differentiate Gated DeltaNet and NoPE blocks](ch277-differentiate-gated-deltanet-and-nope-blocks.md) — partly implemented
 - [278. Pretrain Olmicro from scratch to parity](ch278-pretrain-olmicro-from-scratch-to-parity.md) — partly implemented
 - [279. Midtraining, 64K long context and evaluation parity](ch279-midtraining-long-context-and-eval-parity.md) — partly implemented

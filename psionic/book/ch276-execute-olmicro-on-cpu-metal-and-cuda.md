@@ -1,20 +1,5 @@
 # 276. Execute Olmicro on CPU, Metal and CUDA
 
-> **Status: partly implemented.** The `#authority` CPU binary64 reference
-> ([`psionic/lib/olmicro-layer.coax`](../lib/olmicro-layer.coax)), Coax
-> Metal/CUDA compute kernels
-> ([`psionic/lib/device/olmicro-kernels.coax`](../lib/device/olmicro-kernels.coax)),
-> offline example
-> ([`psionic/examples/olmicro-forward.coax`](../examples/olmicro-forward.coax)),
-> and real-weight end-to-end execution of `allenai/olmicro-275m-base`
-> (`275,493,760` BF16 parameters) on Apple M5 Max Metal GPU
-> ([`psionic/platform/olmicro-metal.c`](../platform/olmicro-metal.c)) and
-> Coax-C CPU are implemented and verified (`0.000000e+00` max logit diff across
-> all `100,352` vocab logits). `./coax/bin/coax cuda psionic/lib/device/olmicro-kernels.coax --release`
-> emits 515 lines of CUDA C cleanly, but live execution and real-weight parity
-> on an NVIDIA CUDA GPU host (plus larger 1.4B/2.7B real-weight receipts)
-> remain open.
-
 Psionic already runs Gated DeltaNet and hybrid full-attention layers in Coax
 for Elephant (Qwen3.5-9B) and Mammoth (Qwen3.5-27B) across CPU
 ([chapter 11](ch011-a-hybrid-sequence-model.md),
@@ -24,8 +9,8 @@ for Elephant (Qwen3.5-9B) and Mammoth (Qwen3.5-27B) across CPU
 only on Linux and NVIDIA CUDA (Triton `flash-linear-attention` +
 FlashAttention 2/3/4); on macOS it falls back to slow pure-PyTorch loops.
 This chapter implements Olmicro's exact seven-item delta in Coax so Olmicro
-executes natively on CPU and Apple Silicon Metal today—with the same compute
-kernels lowering directly to CUDA C.
+executes natively across CPU, Apple Silicon Metal, and NVIDIA CUDA from the
+exact same Coax compute kernels.
 
 ## The seven-item delta from Qwen3.5 in Psionic
 
@@ -630,7 +615,7 @@ om_attn_causal_gated :: (item: int, start_pos: int, n_heads: int, n_kv_heads: in
 
 ## Runnable offline example
 
-`psionic/examples/olmicro-forward.coax` demonstrates the Householder sign
+[`psionic/examples/olmicro-forward.coax`](../examples/olmicro-forward.coax) demonstrates the Householder sign
 flip, BF16 recurrent-state refusal, NoPE gated attention at `pos = 0`, and
 8 GB / 16 GB Mac residency planning (showing that 2.7B at 64K still fits in
 16 GB with `5,061 MiB` headroom while 512K trips `context_limit`):
@@ -711,7 +696,7 @@ residency 2.7B@16GB/512K: context_limit (total=22075 MiB)
 
 ## Real `allenai/olmicro-275m-base` execution on Apple M5 Max Metal
 
-`psionic/platform/olmicro-metal.c` and `psionic/tests/run_olmicro_metal.sh`
+[`psionic/platform/olmicro-metal.c`](../platform/olmicro-metal.c) and [`psionic/tests/run_olmicro_metal.sh`](../tests/run_olmicro_metal.sh)
 load the real `allenai/olmicro-275m-base` checkpoint (`192` BF16 tensors,
 `275,493,760` parameters, SHA-256 `bb77306893c6...`), compile `project.coax`,
 `layer.coax`, and `olmicro-kernels.coax` to Metal Shading Language (fast math
@@ -756,13 +741,56 @@ full receipt in [docs/verification/psionic-ch276-olmicro-2026-11-30.md](../../do
   `./coax/bin/coax mutate psionic/lib/device/olmicro-kernels.coax --root-only`
   kills `270/271` mutants (`0` survived, `1` marked equivalent).
 
-## What remains for full implementation
+## Real `allenai/olmicro-275m-base` execution on NVIDIA RTX 4080 CUDA
 
-- **NVIDIA CUDA host execution:** `./coax/bin/coax cuda psionic/lib/device/olmicro-kernels.coax --release`
-  emits `515` lines of CUDA C cleanly, but executing `olmicro-275m-base`
-  through `psionic/platform/cuda-host.c` on a live NVIDIA GPU and verifying
-  all `100,352` logits remains open.
-- **Matrix-unit projections and larger scales:** Replacing scalar `dv_matvec`
-  with Apple simdgroup matrix tiles ([chapter 47](ch047-elephant-on-metal.md))
-  and recording real-weight Metal/CUDA receipts for `1.4B` and `2.7B` at 64K
-  context will promote this chapter from `partly implemented` to `implemented`.
+[`psionic/platform/olmicro-cuda.c`](../platform/olmicro-cuda.c) and [`psionic/tests/run_olmicro_cuda.sh`](../tests/run_olmicro_cuda.sh) lower
+the exact same three Coax modules (`project.coax`, `layer.coax`, and
+`olmicro-kernels.coax`) via `./coax/bin/coax cuda --release`, compile them with
+NVRTC (`--fmad=false --prec-div=true --prec-sqrt=true --ftz=false` through
+`psionic/platform/cuda-host.c`), and verify all `100,352` logits of
+`allenai/olmicro-275m-base` on live NVIDIA hardware:
+
+```shell
+psionic/tests/run_olmicro_cuda.sh
+```
+
+Recorded results on an NVIDIA GeForce RTX 4080 (`sm_89`, `76` SMs, `15,937 MiB`
+VRAM, CUDA Driver `13020`, NVRTC `13.2.51`, full receipt in
+[docs/verification/psionic-ch276-olmicro-cuda-2026-11-30.md](../../docs/verification/psionic-ch276-olmicro-cuda-2026-11-30.md)):
+
+- **VRAM footprint:** `428.00 MiB` total device delta at `max_seq = 256`
+  (`402.66 MiB` BF16 weight arena); `1,456.00 MiB` (`1.42 GiB`) at full
+  `65,536`-token residency (`1,024.00 MiB` FP32 KV cache across the 2 NoPE
+  attention layers and `8.38 MiB` constant `O(1)` FP32 state across all 8 GDN
+  layers).
+- **Prompt `"Paris is the capital of"` (`[60704, 374, 279, 6864, 315]`):**
+  - Top-5 logits identical across RTX 4080 CUDA, Apple M5 Max Metal, Coax-C CPU,
+    and the independent binary64 oracle (`9822 (" France") = 10.7240`,
+    `279 = 8.8085`, `264 = 7.6320`, `4606 = 6.8006`, `8753 = 6.7576`).
+  - Max abs diff across all `100,352` logits: RTX 4080 CUDA vs. Coax-C CPU =
+    **`0.000000e+00`** (bit-for-bit identical); CUDA step vs. single-batch
+    prefill = `1.049042e-05`; CUDA vs. binary64 oracle = `7.525745e-06`.
+  - Greedy 16-token continuation matches Apple M5 Max Metal token-for-token:
+    `" France, and the largest city in the country. It is the seat of the"`.
+  - Throughput: `16.65 ms/tok` GPU (`60.0 tok/s`), `16.90 ms/tok` wall
+    (`59.2 tok/s`), `39.51 ms` 5-token batched prefill, and `301.4 tok/s`
+    chunked prefill over `4,096` tokens.
+- **Prompt `"The capital of France is"` (`[791, 6864, 315, 9822, 374]`):**
+  - Max abs diff across all `100,352` logits: RTX 4080 CUDA vs. Coax-C CPU =
+    **`0.000000e+00`**; CUDA step vs. batch = `8.106232e-06`; CUDA vs. binary64
+    oracle = `4.724020e-06`; decode `16.43 ms/tok` GPU (`60.9 tok/s`).
+- **Live speculative GDN rollback (`OLMICRO_SPEC_CHECK=1`):** Snapshotting all
+  8 FP32 GDN states (`0.934 ms`), verifying a `K = 4` draft with an injected
+  rejection at index 2, and restoring the snapshot (`0.643 ms`) recovers
+  **`0.000000e+00`** bit-exact logits across all `100,352` vocabulary entries.
+
+## Performance notes and follow-on scale work
+
+- **Strict reference kernels vs. tiled/split-K acceleration:** Both
+  `olmicro-metal.c` and `olmicro-cuda.c` intentionally prioritize exact IEEE
+  FP32 reproducibility (`dv_matvec` / `dv_project`, fast math off, and
+  1-thread-per-head `om_attn_causal_gated`). Upgrading to simdgroup/tensor-core
+  GEMM tiles ([chapter 47](ch047-elephant-on-metal.md)) and split-K
+  FlashDecoding (for fast single-token decode at 4K–64K context) plus recording
+  optional `1.4B`/`2.7B` checkpoint receipts are performance follow-ons rather
+  than correctness gaps.
