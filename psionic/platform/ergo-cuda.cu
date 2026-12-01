@@ -612,7 +612,8 @@ int main(int argc, char **argv) {
     const float *h_tok_emb = (const float *)shard_tensor(&s0, "tok_embeddings.weight", &sz);
 
     CUDA_CHECK(cudaSetDevice(15));
-    float *d_final_norm = (float *)upload_raw(shard_tensor(&s0, "norm.weight", &sz), sz);
+    const void *p_fn = shard_tensor(&s0, "norm.weight", &sz);
+    float *d_final_norm = (float *)upload_raw(p_fn, sz);
     const uint16_t *h_lm_head = (const uint16_t *)shard_tensor(&s0, "output.weight", &sz);
 
     /* Allocate per-GPU scratch & load 4 layers + 1/16th LM head per GPU in parallel */
