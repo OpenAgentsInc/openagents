@@ -1765,7 +1765,7 @@ async function handleExportDiagnostics(): Promise<Record<string, unknown>> {
   }))
 }
 
-async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<string, unknown>> {
+export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<string, unknown>> {
   const rt = ensureRuntime()
   const method = typeof req?.method === "string" ? req.method : ""
   const params = req?.params ?? {}

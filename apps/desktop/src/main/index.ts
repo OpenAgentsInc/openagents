@@ -1,6 +1,6 @@
 // Firm reason: 6 (Electron window-first lazy-boot entrypoint modeled on OpenCode packages/desktop/src/main/index.ts).
 import { app, ipcMain } from "electron"
-import { OA_IPC, type DesktopInitialState } from "../shared/ipc.ts"
+import { OA_IPC, type DesktopIdeInvokeRequest, type DesktopInitialState } from "../shared/ipc.ts"
 import { loadPersistedCwdState } from "./state.ts"
 import { currentDesktopOs } from "./windows/defaults.ts"
 import { createEarlyWindow, getEarlyWindow, isEarlyWindowClosed } from "./windows/early.ts"
@@ -73,6 +73,20 @@ if (!gotSingleInstanceLock) {
       })
     )
 
+    // Buffer early IDE_INVOKE calls (e.g. pre-sign-in localModelGetState) while desktop.ts lazy-boots.
+    let resolveDesktopReady: (mod: typeof import("./desktop.ts") | null) => void = () => {}
+    const desktopReady = new Promise<typeof import("./desktop.ts") | null>((resolve) => {
+      resolveDesktopReady = resolve
+    })
+    ipcMain.handle(
+      OA_IPC.IDE_INVOKE,
+      async (_event, payload: DesktopIdeInvokeRequest) => {
+        const desktop = await desktopReady
+        if (!desktop) return { ok: false, error: "Desktop bootstrap did not complete." }
+        return desktop.handleIdeInvoke(payload)
+      }
+    )
+
     createEarlyWindow()
 
     // Let the renderer's initial HTML/CSS/JS burst finish before evaluating the main desktop graph.
@@ -80,11 +94,15 @@ if (!gotSingleInstanceLock) {
       await rendererAssetsServed({ quietMs: 40, capMs: 400 })
     }
 
-    if (isEarlyWindowClosed()) return
+    if (isEarlyWindowClosed()) {
+      resolveDesktopReady(null)
+      return
+    }
 
     const desktop = await import("./desktop.ts")
     deepLinkHandler = desktop.handleIncomingDeepLink
     desktop.bootstrapDesktop(pendingDeepLinks.splice(0, pendingDeepLinks.length))
+    resolveDesktopReady(desktop)
   }).catch((err: unknown) => {
     console.error(
       "OpenAgents Desktop failed to boot:",
