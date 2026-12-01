@@ -97,7 +97,11 @@ const jsonErr = (
 
 const mapProxyError = (err: unknown) => {
   if (err instanceof AuthError) {
-    return jsonErr(err.status, err.message, "forbidden")
+    return jsonErr(
+      err.status,
+      err.message,
+      err.status === 401 ? "authentication_required" : "forbidden"
+    )
   }
   if (err instanceof WorkspaceError) {
     return jsonErr(err.status, err.message, err.code)

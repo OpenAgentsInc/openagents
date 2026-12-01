@@ -651,11 +651,13 @@ describe("WP-0.2 Tenant-Scoped /api/workspace/* Proxy Routes", () => {
       const bobCookie = makeCookieFor("acct_bob", "Bob")
 
       try {
-        // Unauthenticated -> 401
+        // Unauthenticated -> 401 (code must be authentication_required, never forbidden)
         const unauth = await app.handler(
           new Request("http://localhost/api/workspace/tree?sessionId=sess_alice_priv")
         )
         assert.strictEqual(unauth.status, 401)
+        const unauthBody = (await unauth.json()) as { code: string; error: string }
+        assert.strictEqual(unauthBody.code, "authentication_required")
 
         // Create team T with Alice + Carol (NOT Bob)
         const team = await Effect.runPromise(

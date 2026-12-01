@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { resolveRequestOrigin } from "../mcp/OAuthServer.ts"
 import {
   createMemoryRateLimiter,
@@ -127,6 +127,69 @@ const makeProblemResponse = (input: {
       }
     }
   )
+
+const decodeJsonRecordFromResponse = (
+  res: HttpServerResponse.HttpServerResponse
+): Record<string, unknown> | null => {
+  if (res.body._tag !== "Uint8Array") return null
+  try {
+    const raw = new TextDecoder().decode(res.body.body)
+    const parsed: unknown = JSON.parse(raw)
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
+const upgradeApiUnauthorizedToProblemDetails = (
+  res: HttpServerResponse.HttpServerResponse,
+  origin: string,
+  pathname: string
+): HttpServerResponse.HttpServerResponse => {
+  const ct = (res.headers["content-type"] ?? "").toLowerCase()
+  if (res.status !== 401 || ct.includes("application/problem+json")) {
+    return res
+  }
+  const existing = decodeJsonRecordFromResponse(res)
+  const detailRaw =
+    typeof existing?.["detail"] === "string" && existing["detail"].trim().length > 0
+      ? existing["detail"].trim()
+      : typeof existing?.["error"] === "string" && existing["error"].trim().length > 0
+        ? existing["error"].trim()
+        : "Authentication required"
+  const rawCode =
+    typeof existing?.["code"] === "string" && existing["code"].trim().length > 0
+      ? existing["code"].trim()
+      : ""
+  // 401 is unauthenticated, never "forbidden" (which belongs to 403).
+  const code =
+    rawCode.length === 0 || rawCode === "forbidden" ? "authentication_required" : rawCode
+  const problemPayload: Record<string, unknown> = {
+    ...(existing ?? {}),
+    type: `${origin}/docs/api#errors`,
+    title: "Authentication required",
+    status: 401,
+    code,
+    detail: detailRaw,
+    error: detailRaw,
+    instance: `${origin}${pathname}`,
+    resolution: `Authenticate with an oa_session cookie or Authorization: Bearer <token> header. Discover OAuth metadata at ${origin}/.well-known/oauth-protected-resource.`,
+    documentation_url: `${origin}/docs/api`
+  }
+  const body = HttpBody.text(
+    JSON.stringify(problemPayload, null, 2) + "\n",
+    "application/problem+json; charset=utf-8"
+  )
+  let next = HttpServerResponse.setBody(res, body)
+  next = HttpServerResponse.setHeader(next, "content-type", "application/problem+json; charset=utf-8")
+  next = HttpServerResponse.removeHeader(next, "content-length")
+  if (next.headers["cache-control"] === undefined) {
+    next = HttpServerResponse.setHeader(next, "cache-control", "no-store")
+  }
+  return next
+}
 
 const attachApiHeaders = (
   res: HttpServerResponse.HttpServerResponse,
@@ -282,6 +345,9 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
               resolution: `Inspect available API operations at ${origin}/openapi.json or ${origin}/.well-known/api-catalog.`,
               rateLimit: rateLimitDecision
             })
+          }
+          if (res.status === 401) {
+            res = upgradeApiUnauthorizedToProblemDetails(res, origin, url.pathname)
           }
           return attachApiHeaders(res, origin, rateLimitDecision)
         }

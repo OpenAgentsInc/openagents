@@ -176,11 +176,21 @@ describe("AgentReady v2.0 surfaces", () => {
 
       const api401 = await handler(new Request("https://openagents.com/api/v1/conversations"))
       assert.strictEqual(api401.status, 401)
+      assert.include(api401.headers.get("content-type") ?? "", "application/problem+json")
       assert.include(
         api401.headers.get("www-authenticate") ?? "",
         'resource_metadata="https://openagents.com/.well-known/oauth-protected-resource"'
       )
       assert.isNotNull(api401.headers.get("ratelimit"))
+      const api401Body = (await api401.json()) as Record<string, unknown>
+      assert.strictEqual(api401Body["type"], "https://openagents.com/docs/api#errors")
+      assert.strictEqual(api401Body["title"], "Authentication required")
+      assert.strictEqual(api401Body["status"], 401)
+      assert.strictEqual(api401Body["code"], "authentication_required")
+      assert.strictEqual(api401Body["detail"], "unauthorized")
+      assert.strictEqual(api401Body["instance"], "https://openagents.com/api/v1/conversations")
+      assert.isString(api401Body["resolution"])
+      assert.strictEqual(api401Body["documentation_url"], "https://openagents.com/docs/api")
     } finally {
       await dispose()
     }

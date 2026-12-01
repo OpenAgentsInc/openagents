@@ -20,6 +20,7 @@ export const WORKSPACE_ERROR_CODES = [
   "workspace_not_ready",
   "session_required",
   "session_not_found",
+  "authentication_required",
   "forbidden",
   "read_only",
   "conflict",
