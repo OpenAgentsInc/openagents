@@ -1616,6 +1616,28 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
     const terminal = events[events.length - 1]
     assert.strictEqual(terminal?.kind, "completed")
     assert.strictEqual(terminal?.text, "Final answer preserved in full.")
+
+    // #14238: failure/auth/limit endings classify as failed even when errorText is empty
+    for (const ending of ["error", "auth_required", "usage_limit", "timeout", "dispatch_failed"]) {
+      const failEvents = buildAssistantTurnSyncEvents({
+        text: "",
+        activity: [],
+        errorText: "",
+        ending,
+        createdMs: nowMs
+      })
+      assert.strictEqual(failEvents[0]?.kind, "failed")
+      assert.strictEqual(failEvents[0]?.failed, true)
+      assert.strictEqual(failEvents[0]?.stopReason, ending)
+    }
+    const cancelEvents = buildAssistantTurnSyncEvents({
+      text: "",
+      activity: [],
+      errorText: "",
+      ending: "interrupted",
+      createdMs: nowMs
+    })
+    assert.strictEqual(cancelEvents[0]?.kind, "cancelled")
   })
 
   it("serializes writes per conversation, retries transient errors, falls back to minimal reply, and paginates past 1250 events", async () => {

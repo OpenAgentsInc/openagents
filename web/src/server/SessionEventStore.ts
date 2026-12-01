@@ -169,12 +169,40 @@ const syncTurnStateFromEvent = (
         return { state: TURN_STATE_RUNNING }
       }
       return null
-    case "completed":
+    case "completed": {
+      const normalizedStop = (ev.stopReason ?? "").trim().toLowerCase()
+      if (
+        normalizedStop === "error" ||
+        normalizedStop === "failed" ||
+        normalizedStop === "auth_required" ||
+        normalizedStop === "bad_replies" ||
+        normalizedStop === "no_capacity" ||
+        normalizedStop === "dispatch_failed" ||
+        normalizedStop === "usage_limit" ||
+        normalizedStop === "timeout"
+      ) {
+        return {
+          state: TURN_STATE_FAILED,
+          stopReason: ev.stopReason || "error",
+          error: ev.text || ev.stopReason || "error"
+        }
+      }
+      if (
+        normalizedStop === "cancelled" ||
+        normalizedStop === "stopped" ||
+        normalizedStop === "interrupted"
+      ) {
+        return {
+          state: TURN_STATE_CANCELLED,
+          stopReason: ev.stopReason || "cancelled"
+        }
+      }
       return {
         state: TURN_STATE_COMPLETED,
         output: ev.text ?? "",
         stopReason: ev.stopReason || "finished"
       }
+    }
     case "failed":
       return {
         state: TURN_STATE_FAILED,

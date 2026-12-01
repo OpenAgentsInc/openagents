@@ -33,6 +33,32 @@ export const TURN_STATE_FAILED = 4;
 export const TURN_STATE_CANCELLED = 5;
 export const TURN_STATE_ROLLED_BACK = 6;
 
+export const resolveCompletedTurnState = (
+  stopReason?: string | undefined,
+): number => {
+  const normalized = (stopReason ?? "").trim().toLowerCase();
+  if (
+    normalized === "error" ||
+    normalized === "failed" ||
+    normalized === "auth_required" ||
+    normalized === "bad_replies" ||
+    normalized === "no_capacity" ||
+    normalized === "dispatch_failed" ||
+    normalized === "usage_limit" ||
+    normalized === "timeout"
+  ) {
+    return TURN_STATE_FAILED;
+  }
+  if (
+    normalized === "cancelled" ||
+    normalized === "stopped" ||
+    normalized === "interrupted"
+  ) {
+    return TURN_STATE_CANCELLED;
+  }
+  return TURN_STATE_COMPLETED;
+};
+
 export const DEFAULT_MAX_RESUME_ATTEMPTS = 3;
 export const DEFAULT_RESUME_COOLDOWN_MS = 10_000;
 export const DEFAULT_RESUME_MAX_AGE_MS = 45 * 60_000;

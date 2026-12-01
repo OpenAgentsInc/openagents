@@ -25,7 +25,9 @@ import {
   DESKTOP_STDOUT_INLINE_CAP_BYTES,
   INLINE_PAYLOAD_CAP_BYTES,
   sha256Hex,
+  TURN_STATE_CANCELLED,
   TURN_STATE_COMPLETED,
+  TURN_STATE_FAILED,
   TURN_STATE_RUNNING,
   TURN_STATE_WAITING_APPROVAL,
 } from "../../confect/shared/schemas";
@@ -847,6 +849,53 @@ describe("Confect v1 Domain Suite (docs/v1/)", () => {
             });
             expect(doneTurn?.state).toBe(TURN_STATE_COMPLETED);
             expect(doneTurn?.costMsat).toBe(250);
+
+            // Terminal completed events carrying error/interrupted stopReasons map to FAILED/CANCELLED (#14238)
+            yield* alice.mutation(refs.public.turns.recordStart, {
+              turnId: "trn_stream_err",
+              conversationId: "cnv_stream",
+              request: { task: "Error stopReason test", cwd: "/workspace" },
+              model: "google/gemini-4-neon",
+              compute: "sandbox",
+              costMsat: 0,
+            });
+            yield* alice.mutation(refs.public.events.appendEvent, {
+              conversationId: "cnv_stream",
+              turnId: "trn_stream_err",
+              kind: "completed",
+              stopReason: "error",
+              text: "Upstream provider error",
+              compute: "sandbox",
+            });
+            const errTurn = yield* alice.query(refs.public.turns.get, {
+              turnId: "trn_stream_err",
+            });
+            expect(errTurn?.state).toBe(TURN_STATE_FAILED);
+            expect(errTurn?.stopReason).toBe("error");
+            expect(errTurn?.error).toBe("Upstream provider error");
+
+            yield* alice.mutation(refs.public.turns.recordStart, {
+              turnId: "trn_stream_int",
+              conversationId: "cnv_stream",
+              request: { task: "Interrupted stopReason test", cwd: "/workspace" },
+              model: "google/gemini-4-neon",
+              compute: "sandbox",
+              costMsat: 0,
+            });
+            yield* c.mutation(refs.internal.snapshots.appendEventInternal, {
+              accountId: aliceIdentity.subject,
+              conversationId: "cnv_stream",
+              turnId: "trn_stream_int",
+              kind: "completed",
+              stopReason: "interrupted",
+              text: "",
+              compute: "sandbox",
+            });
+            const intTurn = yield* alice.query(refs.public.turns.get, {
+              turnId: "trn_stream_int",
+            });
+            expect(intTurn?.state).toBe(TURN_STATE_CANCELLED);
+            expect(intTurn?.stopReason).toBe("interrupted");
           }),
       );
     },

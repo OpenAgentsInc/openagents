@@ -27,6 +27,7 @@ import {
   EVENTS_MAX_PAGE_LIMIT,
   INLINE_PAYLOAD_CAP_BYTES,
   isComputeCostValid,
+  resolveCompletedTurnState,
   STREAM_DELTAS_MAX_ROWS,
   TURN_STATE_CANCELLED,
   TURN_STATE_COMPLETED,
@@ -389,11 +390,15 @@ const appendEvent = FunctionImpl.make(
             .patch(turn.value._id, { state: nextState, updatedMs: now })
             .pipe(Effect.orDie);
         } else if (kind === "completed") {
+          const resolvedState = resolveCompletedTurnState(resolvedStopReason);
           yield* writer
             .table("turns")
             .patch(turn.value._id, {
-              state: TURN_STATE_COMPLETED,
+              state: resolvedState,
               stopReason: resolvedStopReason || "finished",
+              ...(resolvedState === TURN_STATE_FAILED
+                ? { error: inlineText || resolvedStopReason || "error" }
+                : {}),
               costMsat:
                 finalEventCostMsat > 0 ? finalEventCostMsat : turn.value.costMsat,
               updatedMs: now,

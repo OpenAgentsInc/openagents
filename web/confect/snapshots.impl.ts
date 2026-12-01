@@ -30,6 +30,7 @@ import {
   normalizePosixPath,
   normalizeWorkspaceRoots,
   redactFleetSecrets,
+  resolveCompletedTurnState,
   resolveFleetTelemetryPatch,
   sha256Hex,
   STREAM_DELTAS_MAX_ROWS,
@@ -805,11 +806,15 @@ const appendEventInternal = FunctionImpl.make(
               .pipe(Effect.orDie);
           }
         } else if (kind === "completed") {
+          const resolvedState = resolveCompletedTurnState(resolvedStopReason);
           yield* writer
             .table("turns")
             .patch(turn.value._id, {
-              state: TURN_STATE_COMPLETED,
+              state: resolvedState,
               stopReason: resolvedStopReason || "finished",
+              ...(resolvedState === TURN_STATE_FAILED
+                ? { error: clampedText || resolvedStopReason || "error" }
+                : {}),
               costMsat:
                 resolvedCostMsat > 0 ? resolvedCostMsat : turn.value.costMsat,
               updatedMs: Math.max(turn.value.updatedMs, now),
@@ -1312,8 +1317,11 @@ const applySyncInternal = FunctionImpl.make(
             terminalState = TURN_STATE_RUNNING;
           }
         } else if (ev.kind === "completed") {
-          terminalState = TURN_STATE_COMPLETED;
+          terminalState = resolveCompletedTurnState(ev.stopReason);
           terminalStopReason = ev.stopReason || "finished";
+          if (terminalState === TURN_STATE_FAILED) {
+            terminalError = ev.text || ev.stopReason || "error";
+          }
         } else if (ev.kind === "failed") {
           terminalState = TURN_STATE_FAILED;
           terminalStopReason = ev.stopReason || "failed";

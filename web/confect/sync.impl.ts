@@ -12,9 +12,9 @@ import { findAccessibleConversationDoc } from "./shared/conversationAccess";
 import {
   INLINE_PAYLOAD_CAP_BYTES,
   isComputeCostValid,
+  resolveCompletedTurnState,
   sha256Hex,
   TURN_STATE_CANCELLED,
-  TURN_STATE_COMPLETED,
   TURN_STATE_FAILED,
   TURN_STATE_RUNNING,
   utf8ByteLength,
@@ -301,11 +301,20 @@ const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
     }
 
     let terminalState: number = TURN_STATE_RUNNING;
+    let derivedError: string | undefined = undefined;
     for (const ev of syntheticEvents) {
       lastEventSeq += 1;
-      if (ev.kind === "completed") terminalState = TURN_STATE_COMPLETED;
-      else if (ev.kind === "failed") terminalState = TURN_STATE_FAILED;
-      else if (ev.kind === "cancelled") terminalState = TURN_STATE_CANCELLED;
+      if (ev.kind === "completed") {
+        terminalState = resolveCompletedTurnState(ev.stopReason);
+        if (terminalState === TURN_STATE_FAILED) {
+          derivedError = ev.text || ev.stopReason || "error";
+        }
+      } else if (ev.kind === "failed") {
+        terminalState = TURN_STATE_FAILED;
+        derivedError = ev.text || ev.stopReason || "failed";
+      } else if (ev.kind === "cancelled") {
+        terminalState = TURN_STATE_CANCELLED;
+      }
 
       yield* writer
         .table("turnEvents")
@@ -392,7 +401,7 @@ const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
             costMsat,
             workspace,
             stopReason: args.stopReason ?? "",
-            error: args.error ?? "",
+            error: args.error ?? derivedError ?? "",
             createdMs: now,
             updatedMs: now,
           })
@@ -407,7 +416,7 @@ const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
                 : existingTurn.value.state,
             costMsat: costMsat > 0 ? costMsat : existingTurn.value.costMsat,
             stopReason: args.stopReason ?? existingTurn.value.stopReason,
-            error: args.error ?? existingTurn.value.error,
+            error: args.error ?? derivedError ?? existingTurn.value.error,
             updatedMs: now,
           })
           .pipe(Effect.orDie);

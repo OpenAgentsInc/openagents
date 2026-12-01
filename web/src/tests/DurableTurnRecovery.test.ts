@@ -47,7 +47,9 @@ import {
   reconcileSideEffects,
   sha256Hex,
   summarizeInterruptedTurnEvents,
+  TURN_STATE_CANCELLED,
   TURN_STATE_COMPLETED,
+  TURN_STATE_FAILED,
   TURN_STATE_RUNNING
 } from "../shared/turn-recovery.ts"
 import type { ChatMessage, SessionSnapshot } from "../shared/wire.ts"
@@ -747,6 +749,38 @@ rl.on("line", (line) => {
       })
       assert.isFalse(localClaim.claimed)
       assert.strictEqual(localClaim.reason, "local_compute")
+
+      // Completed events carrying error/interrupted stopReasons map to FAILED/CANCELLED (#14238)
+      const errTurn = yield* store.recordTurnStart("acct_1", {
+        id: "trn_000000000000000000000000000000dd",
+        conversation: "conv_err_stop",
+        compute: "sandbox",
+        request: { task: "Fail test", cwd: "/workspace/err" },
+        createdAtMs: now + 65_000
+      })
+      yield* store.appendEvent("acct_1", {
+        conversation: "conv_err_stop",
+        turn: errTurn.id,
+        event: { kind: "completed", text: "Provider error", stopReason: "error", createdAtMs: now + 66_000 }
+      })
+      const latestErr = yield* store.getLatestTurn("acct_1", "conv_err_stop")
+      assert.strictEqual(latestErr?.state, TURN_STATE_FAILED)
+      assert.strictEqual(latestErr?.error, "Provider error")
+
+      const intTurn = yield* store.recordTurnStart("acct_1", {
+        id: "trn_000000000000000000000000000000ee",
+        conversation: "conv_int_stop",
+        compute: "sandbox",
+        request: { task: "Interrupt test", cwd: "/workspace/int" },
+        createdAtMs: now + 67_000
+      })
+      yield* store.appendEvent("acct_1", {
+        conversation: "conv_int_stop",
+        turn: intTurn.id,
+        event: { kind: "completed", text: "", stopReason: "interrupted", createdAtMs: now + 68_000 }
+      })
+      const latestInt = yield* store.getLatestTurn("acct_1", "conv_int_stop")
+      assert.strictEqual(latestInt?.state, TURN_STATE_CANCELLED)
 
       // Path safety checks for workspace checkpoint sanitizer
       assert.isTrue(isSafeRelativeFilePath("src/client/App.ts"))

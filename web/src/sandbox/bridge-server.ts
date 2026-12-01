@@ -435,7 +435,7 @@ const parseWorkerLineForPersistence = (rawLine: string, nowMs = Date.now()): Par
     case "ended": {
       const ending = asString(obj["ending"], "finished")
       const text = asString(obj["text"])
-      if (ending === "cancelled" || ending === "stopped") {
+      if (ending === "cancelled" || ending === "stopped" || ending === "interrupted") {
         return {
           event: { kind: "cancelled", text, stopReason: ending, createdAtMs: nowMs },
           immediate: true,
@@ -446,6 +446,10 @@ const parseWorkerLineForPersistence = (rawLine: string, nowMs = Date.now()): Par
         ending === "usage_limit" ||
         ending === "no_capacity" ||
         ending === "failed" ||
+        ending === "error" ||
+        ending === "auth_required" ||
+        ending === "dispatch_failed" ||
+        ending === "timeout" ||
         ending === "bad_replies" ||
         obj["usageLimit"] !== undefined
       const explicitReset =
@@ -478,7 +482,15 @@ const parseWorkerLineForPersistence = (rawLine: string, nowMs = Date.now()): Par
           isEnded: true
         }
       }
-      if (ending === "failed" || ending === "bad_replies" || ending === "no_capacity") {
+      if (
+        ending === "error" ||
+        ending === "failed" ||
+        ending === "bad_replies" ||
+        ending === "no_capacity" ||
+        ending === "auth_required" ||
+        ending === "dispatch_failed" ||
+        ending === "timeout"
+      ) {
         return {
           event: { kind: "failed", text, stopReason: ending, failed: true, createdAtMs: nowMs },
           immediate: true,

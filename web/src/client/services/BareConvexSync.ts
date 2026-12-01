@@ -238,12 +238,25 @@ const buildTerminalSyncEvent = (params: {
       createdMs: params.createdMs
     }
   }
-  if (params.errorText.length > 0 || normalizedEnding === "error" || normalizedEnding === "failed") {
+  if (
+    params.errorText.length > 0 ||
+    normalizedEnding === "error" ||
+    normalizedEnding === "failed" ||
+    normalizedEnding === "auth_required" ||
+    normalizedEnding === "usage_limit" ||
+    normalizedEnding === "dispatch_failed" ||
+    normalizedEnding === "timeout" ||
+    normalizedEnding === "bad_replies" ||
+    normalizedEnding === "no_capacity"
+  ) {
     return {
       kind: "failed",
       text: clipUtf8Bytes(params.errorText || params.text || "Turn failed"),
       failed: true,
-      stopReason: "failed",
+      stopReason:
+        normalizedEnding.length > 0 && normalizedEnding !== "finished"
+          ? normalizedEnding
+          : "failed",
       createdMs: params.createdMs
     }
   }
