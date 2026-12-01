@@ -115,8 +115,30 @@ export interface LocalModelDownloadSnapshot {
 export interface LocalModelDsparkSnapshot {
   readonly enabled: boolean
   readonly installed: boolean
+  readonly active: boolean
+  readonly state: LocalModelVariantState
   readonly fileName: string
+  readonly expectedBytes: number
+  readonly downloadedBytes: number
+  readonly verifyPct: number
+  readonly sha256: string
   readonly description: string
+  readonly error: string | null
+}
+
+export interface LocalModelTelemetrySnapshot {
+  readonly decodeTokPerSec: number
+  readonly promptTokens: number
+  readonly cachedTokens: number
+  readonly cacheHitRate: number
+  readonly completionTokens: number
+  readonly reasoningTokens: number
+  readonly prefillMs: number
+  readonly decodeMs: number
+  readonly elapsedMs: number
+  readonly dsparkActive: boolean
+  readonly costUsd: 0
+  readonly atMs: number
 }
 
 export interface LocalModelServerSnapshot {
@@ -128,6 +150,7 @@ export interface LocalModelServerSnapshot {
   readonly modelId: string | null
   readonly modelFile: string | null
   readonly loraFile: string
+  readonly dsparkActive: boolean
   readonly error: string | null
 }
 
@@ -144,6 +167,7 @@ export interface LocalModelSnapshot {
   readonly verifyPct: number
   readonly dspark: LocalModelDsparkSnapshot
   readonly server: LocalModelServerSnapshot
+  readonly telemetry: LocalModelTelemetrySnapshot | null
   readonly logPath: string
   readonly modelsRootDir: string
   readonly hfTokenConfigured: boolean

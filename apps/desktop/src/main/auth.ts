@@ -220,14 +220,17 @@ export class BareAuthManager {
     }
   }
 
-  private async refreshTokens(current: BareAuthSession): Promise<BareAuthSession | null> {
-    if (!current.refreshToken) return null
+  private async refreshTokensWithStatus(
+    current: BareAuthSession
+  ): Promise<{ readonly session: BareAuthSession | null; readonly offline: boolean }> {
+    if (!current.refreshToken) return { session: null, offline: false }
     const res = await this.httpJson("POST", "/api/auth/refresh", {
       refresh_token: current.refreshToken
     })
-    if (res.status < 200 || res.status >= 300 || !res.json) return null
+    if (res.status === 0) return { session: null, offline: true }
+    if (res.status < 200 || res.status >= 300 || !res.json) return { session: null, offline: false }
     const nextAccess = typeof res.json["access_token"] === "string" ? res.json["access_token"] : ""
-    if (!nextAccess) return null
+    if (!nextAccess) return { session: null, offline: false }
     const nextRefresh =
       typeof res.json["refresh_token"] === "string" && res.json["refresh_token"].length > 0
         ? res.json["refresh_token"]
@@ -247,19 +250,35 @@ export class BareAuthManager {
       expiresAtMs: Date.now() + expiresIn * 1000
     }
     this.persistSession(updated)
-    return updated
+    return { session: updated, offline: false }
   }
 
-  async verifyOrRefreshSession(): Promise<BareAuthSession | null> {
+  private async refreshTokens(current: BareAuthSession): Promise<BareAuthSession | null> {
+    const res = await this.refreshTokensWithStatus(current)
+    return res.session
+  }
+
+  async verifyOrRefreshSessionWithStatus(): Promise<{
+    readonly session: BareAuthSession | null
+    readonly offline: boolean
+  }> {
     let candidate = this.session
-    if (!candidate) return null
+    if (!candidate) return { session: null, offline: false }
     if (candidate.expiresAtMs <= Date.now() + 90_000) {
-      const refreshed = await this.refreshTokens(candidate)
-      if (refreshed) candidate = refreshed
+      const refreshed = await this.refreshTokensWithStatus(candidate)
+      if (refreshed.offline) {
+        // Preserve stored session while offline so local Inkling 2 Mini remains usable.
+        return { session: null, offline: true }
+      }
+      if (refreshed.session) candidate = refreshed.session
     }
 
     for (let attempt = 0; attempt < 2; attempt++) {
       const res = await this.httpJson("GET", "/api/auth/account", undefined, candidate.accessToken)
+      if (res.status === 0) {
+        // Network unreachable / offline: preserve cached session instead of wiping it.
+        return { session: null, offline: true }
+      }
       if (
         res.status >= 200 &&
         res.status < 300 &&
@@ -285,12 +304,15 @@ export class BareAuthManager {
           expiresAtMs: candidate.expiresAtMs
         }
         this.persistSession(verified)
-        return verified
+        return { session: verified, offline: false }
       }
       if (attempt === 0) {
-        const refreshed = await this.refreshTokens(candidate)
-        if (refreshed) {
-          candidate = refreshed
+        const refreshed = await this.refreshTokensWithStatus(candidate)
+        if (refreshed.offline) {
+          return { session: null, offline: true }
+        }
+        if (refreshed.session) {
+          candidate = refreshed.session
           continue
         }
       }
@@ -298,7 +320,12 @@ export class BareAuthManager {
     }
 
     this.clearSession()
-    return null
+    return { session: null, offline: false }
+  }
+
+  async verifyOrRefreshSession(): Promise<BareAuthSession | null> {
+    const res = await this.verifyOrRefreshSessionWithStatus()
+    return res.session
   }
 
   async startMagicAuth(email: string): Promise<Record<string, unknown>> {

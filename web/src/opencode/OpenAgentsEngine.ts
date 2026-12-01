@@ -30,7 +30,8 @@ import {
   createPsionicProviderPlugin,
   DEFAULT_PSIONIC_MODEL_ID,
   PSIONIC_PROVIDER_ID,
-  type PsionicProviderPluginOptions
+  type PsionicProviderPluginOptions,
+  type PsionicTurnTelemetry
 } from "./psionicProviderPlugin.ts"
 import {
   createEmptyHarnessDiagnostics,
@@ -76,6 +77,7 @@ export interface EngineDiagnosticsSnapshot {
   readonly usage: EngineUsageSnapshot
   readonly recentTools: ReadonlyArray<{ readonly name: string; readonly command: string; readonly ok: boolean; readonly atMs: number }>
   readonly harness: OaHarnessDiagnostics
+  readonly localTelemetry: PsionicTurnTelemetry | null
 }
 
 export type EngineSubagentStatus = "running" | "completed" | "failed" | "stopped"
@@ -1105,6 +1107,7 @@ export class OpenAgentsEngine {
   private readonly subagentTrackedTools = new Map<string, Map<string, TrackedToolCall>>()
   private readonly recentTools: Array<{ readonly name: string; readonly command: string; readonly ok: boolean; readonly atMs: number }> = []
   private readonly harnessDiagnostics: OaHarnessDiagnostics = createEmptyHarnessDiagnostics()
+  private localTelemetry: PsionicTurnTelemetry | null = null
   private usage: EngineUsageSnapshot = {
     sessionId: "",
     model: DEFAULT_NEON_MODEL_ID,
@@ -1154,8 +1157,13 @@ export class OpenAgentsEngine {
         : this.activeSessions.size > 0,
       usage: this.usage,
       recentTools: [...this.recentTools],
-      harness: { ...this.harnessDiagnostics }
+      harness: { ...this.harnessDiagnostics },
+      localTelemetry: this.localTelemetry
     }
+  }
+
+  getLocalTelemetry(): PsionicTurnTelemetry | null {
+    return this.localTelemetry
   }
 
   getHarnessDiagnostics(): OaHarnessDiagnostics {
@@ -1268,8 +1276,19 @@ export class OpenAgentsEngine {
       const scope = yield* Scope.make()
       self.hostScope = scope
 
+      const psionicOptions: PsionicProviderPluginOptions | undefined = self.options.psionic
+        ? {
+            ...self.options.psionic,
+            onTelemetry: (telemetry) => {
+              self.localTelemetry = telemetry
+              self.options.psionic?.onTelemetry?.(telemetry)
+            }
+          }
+        : undefined
+
       const layer = makeOpenAgentsOpenCodeLayer({
         ...self.options,
+        ...(psionicOptions !== undefined ? { psionic: psionicOptions } : {}),
         apiOrigin: self.apiOrigin,
         databasePath: self.databasePath,
         configDir: self.configDir,

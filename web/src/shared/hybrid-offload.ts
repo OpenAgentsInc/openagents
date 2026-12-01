@@ -17,7 +17,9 @@ export const SYSTEM_ONE_TASK_KINDS = [
   "prompt_suggestion",
   "grep_briefing",
   "intent_classify",
-  "summary_compress"
+  "summary_compress",
+  "conversation_title",
+  "btw_question"
 ] as const
 
 export const SystemOneTaskKind = Schema.Literals([...SYSTEM_ONE_TASK_KINDS])
@@ -393,4 +395,138 @@ export const parseLocalModelCapabilityTags = (
     })
   }
   return out
+}
+
+// ---- Electron Local Psionic Loopback Discovery & Live /health Probe ----
+
+export interface LocalPsionicEndpointInfo {
+  readonly baseUrl: string
+  readonly modelLabel?: string | undefined
+  readonly gpuLabel?: string | undefined
+  readonly psionicLocalModels?: boolean | undefined
+  readonly desktopHostId?: string | undefined
+}
+
+export interface PsionicHealthProbeResult {
+  readonly ok: boolean
+  readonly busy: boolean
+  readonly engine: string | null
+  readonly model: string | null
+  readonly ctx: number | null
+  readonly latencyMs: number
+  readonly reason?: string | undefined
+}
+
+const ACCEPTED_PSIONIC_HEALTH_ENGINES = new Set(["psionic-metal", "psionic-cuda"])
+
+export const isLoopbackPsionicUrl = (raw: string): boolean => {
+  try {
+    const parsed = new URL(raw.trim())
+    if (parsed.protocol !== "http:") return false
+    const host = parsed.hostname.toLowerCase()
+    return host === "127.0.0.1" || host === "localhost" || host === "[::1]"
+  } catch {
+    return false
+  }
+}
+
+export const normalizeLoopbackPsionicBaseUrl = (raw: string): string | null => {
+  if (!isLoopbackPsionicUrl(raw)) return null
+  const trimmed = raw.trim().replace(/\/+$/, "")
+  return trimmed.endsWith("/v1") ? trimmed.slice(0, -3) : trimmed
+}
+
+/**
+ * Checks live `GET /health` on a loopback `psionic-inkling-serve` instance (`status === "ok"`
+ * and `busy === false`) within a strict timeout so System-One offload falls back immediately
+ * to Cloud Neon whenever the local server is stopped, unreachable, or busy.
+ */
+export const probeLocalPsionicHealth = async (
+  baseUrl: string,
+  opts?: {
+    readonly fetchFn?: typeof fetch | undefined
+    readonly timeoutMs?: number | undefined
+  }
+): Promise<PsionicHealthProbeResult> => {
+  const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now()
+  const elapsedMs = () =>
+    Math.max(
+      0,
+      Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt)
+    )
+
+  const cleanBase = normalizeLoopbackPsionicBaseUrl(baseUrl)
+  if (cleanBase === null) {
+    return {
+      ok: false,
+      busy: false,
+      engine: null,
+      model: null,
+      ctx: null,
+      latencyMs: elapsedMs(),
+      reason: `Local Psionic endpoint "${baseUrl}" is not a loopback http:// URL.`
+    }
+  }
+
+  const fetchImpl = opts?.fetchFn ?? fetch
+  const timeoutMs = Math.max(50, Math.min(10_000, Math.round(opts?.timeoutMs ?? 750)))
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+
+  try {
+    const res = await fetchImpl(`${cleanBase}/health`, {
+      method: "GET",
+      signal: controller.signal
+    })
+    const latencyMs = elapsedMs()
+    if (!res.ok) {
+      return {
+        ok: false,
+        busy: false,
+        engine: null,
+        model: null,
+        ctx: null,
+        latencyMs,
+        reason: `Local Psionic /health returned HTTP ${res.status}.`
+      }
+    }
+    const body = (await res.json()) as Record<string, unknown>
+    const status = typeof body["status"] === "string" ? body["status"] : ""
+    const engine = typeof body["engine"] === "string" ? body["engine"] : ""
+    if (status !== "ok" || !ACCEPTED_PSIONIC_HEALTH_ENGINES.has(engine)) {
+      return {
+        ok: false,
+        busy: false,
+        engine: engine || null,
+        model: null,
+        ctx: null,
+        latencyMs,
+        reason: `Local Psionic /health reported unexpected status/engine (${status || "unknown"}/${engine || "unknown"}).`
+      }
+    }
+    const busy = body["busy"] === true
+    const model = typeof body["model"] === "string" && body["model"].trim().length > 0 ? body["model"].trim() : null
+    const ctx = typeof body["ctx"] === "number" && Number.isFinite(body["ctx"]) ? body["ctx"] : null
+    return {
+      ok: true,
+      busy,
+      engine,
+      model,
+      ctx,
+      latencyMs,
+      ...(busy ? { reason: "Local Psionic server is currently busy." } : {})
+    }
+  } catch {
+    return {
+      ok: false,
+      busy: false,
+      engine: null,
+      model: null,
+      ctx: null,
+      latencyMs: elapsedMs(),
+      reason: `Local Psionic server at ${cleanBase} is stopped or unreachable.`
+    }
+  } finally {
+    clearTimeout(timer)
+  }
 }

@@ -11,7 +11,9 @@ import {
   parseModelRef,
   PSIONIC_PROVIDER_ID,
   resolvePsionicChatCompletionsUrl,
-  type OpenAgentsEngineEvent
+  wrapPsionicResponseForTelemetry,
+  type OpenAgentsEngineEvent,
+  type PsionicTurnTelemetry
 } from "../opencode/index.ts"
 
 const cleanupDirs: Array<string> = []
@@ -583,6 +585,106 @@ describe("Psionic Local Provider Plugin & OpenAgentsEngine routing", () => {
       await engine.close()
       await neonServer.close()
       await psionicServer.close()
+    }
+  }, 30_000)
+
+  it("captures live Psionic KV-cache hit rate, reasoning tokens, and decode tok/s telemetry across SSE and JSON responses", async () => {
+    // 1. Direct non-streaming JSON telemetry extraction
+    const jsonTelemetry: Array<PsionicTurnTelemetry> = []
+    const jsonResp = new Response(
+      JSON.stringify({
+        id: "cmpl-json-1",
+        object: "chat.completion",
+        model: DEFAULT_PSIONIC_MODEL_ID,
+        choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+        usage: {
+          prompt_tokens: 1000,
+          completion_tokens: 120,
+          total_tokens: 1120,
+          prompt_tokens_details: { cached_tokens: 940 },
+          completion_tokens_details: { reasoning_tokens: 48 }
+        }
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    )
+    const wrappedJson = wrapPsionicResponseForTelemetry(jsonResp, {
+      startPerfMs: performance.now() - 500,
+      isDsparkActive: () => false,
+      onTelemetry: (t) => jsonTelemetry.push(t)
+    })
+    const parsedJson = (await wrappedJson.json()) as Record<string, unknown>
+    expect(parsedJson["id"]).toBe("cmpl-json-1")
+    expect(jsonTelemetry).toHaveLength(1)
+    expect(jsonTelemetry[0]?.promptTokens).toBe(1000)
+    expect(jsonTelemetry[0]?.cachedTokens).toBe(940)
+    expect(jsonTelemetry[0]?.cacheHitRate).toBeCloseTo(0.94, 4)
+    expect(jsonTelemetry[0]?.completionTokens).toBe(120)
+    expect(jsonTelemetry[0]?.reasoningTokens).toBe(48)
+    expect(jsonTelemetry[0]?.decodeTokPerSec).toBeGreaterThan(0)
+    expect(jsonTelemetry[0]?.dsparkActive).toBe(false)
+    expect(jsonTelemetry[0]?.costUsd).toBe(0)
+
+    // 2. Live OpenAgentsEngine SSE streaming turn -> surfaces in onTelemetry + getDiagnostics().localTelemetry
+    const workspace = makeTempDir("oa-psionic-telemetry-ws-")
+    const cfgDir = makeTempDir("oa-psionic-telemetry-cfg-")
+    const liveTelemetry: Array<PsionicTurnTelemetry> = []
+
+    const mock = await startMockServer(async (req, res) => {
+      await readJsonBody(req)
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      writeSseFrame(res, "ps-tel-1", DEFAULT_PSIONIC_MODEL_ID, {
+        role: "assistant",
+        reasoning_content: "Checking cached KV prefix."
+      })
+      writeSseFrame(res, "ps-tel-1", DEFAULT_PSIONIC_MODEL_ID, {
+        content: "Telemetry verified cleanly."
+      })
+      writeSseFrame(res, "ps-tel-1", DEFAULT_PSIONIC_MODEL_ID, {}, "stop", {
+        prompt_tokens: 2000,
+        completion_tokens: 160,
+        total_tokens: 2160,
+        prompt_tokens_details: { cached_tokens: 1880 },
+        completion_tokens_details: { reasoning_tokens: 64 }
+      })
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    const engine = new OpenAgentsEngine({
+      cwd: workspace,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: false,
+      psionic: {
+        ensureServerBaseUrl: async () => mock.baseUrl,
+        getContextLimit: () => 32_768,
+        isDsparkActive: () => true,
+        onTelemetry: (t) => liveTelemetry.push(t)
+      }
+    })
+
+    try {
+      await engine.sendPrompt("Measure telemetry", { model: "psionic/inkling-2-mini" })
+      await engine.waitForIdle()
+
+      expect(liveTelemetry.length).toBeGreaterThanOrEqual(1)
+      const latest = liveTelemetry[liveTelemetry.length - 1]!
+      expect(latest.promptTokens).toBe(2000)
+      expect(latest.cachedTokens).toBe(1880)
+      expect(latest.cacheHitRate).toBeCloseTo(0.94, 4)
+      expect(latest.completionTokens).toBe(160)
+      expect(latest.reasoningTokens).toBe(64)
+      expect(latest.decodeTokPerSec).toBeGreaterThan(0)
+      expect(latest.elapsedMs).toBeGreaterThanOrEqual(1)
+      expect(latest.dsparkActive).toBe(true)
+      expect(latest.costUsd).toBe(0)
+      expect(latest.atMs).toBeGreaterThan(0)
+
+      expect(engine.getLocalTelemetry()).toEqual(latest)
+      expect(engine.getDiagnostics().localTelemetry).toEqual(latest)
+    } finally {
+      await engine.close()
+      await mock.close()
     }
   }, 30_000)
 })

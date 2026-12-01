@@ -104,6 +104,16 @@ const argsRecordPath = process.env.MOCK_ARGS_OUT;
 if (argsRecordPath) {
   fs.appendFileSync(argsRecordPath, JSON.stringify(args) + "\\n");
 }
+const envRecordPath = process.env.MOCK_ENV_OUT;
+if (envRecordPath) {
+  fs.appendFileSync(
+    envRecordPath,
+    JSON.stringify({
+      INK_DSPARK: process.env.INK_DSPARK ?? null,
+      INK_MTP_PATH: process.env.INK_MTP_PATH ?? null,
+    }) + "\\n",
+  );
+}
 
 if (process.env.MOCK_FAIL_BOOT === "1") {
   console.error("line 1: initializing");
@@ -190,6 +200,11 @@ describe("catalog", () => {
 
     expect(DSPARK_MTP_COMPANION.baseVariantId).toBe("inkling-2-mini");
     expect(DSPARK_MTP_COMPANION.fileName).toBe("mtp.safetensors");
+    expect(DSPARK_MTP_COMPANION.bytes).toBe(635_801_416);
+    expect(DSPARK_MTP_COMPANION.expectedBytes).toBe(635_801_416);
+    expect(DSPARK_MTP_COMPANION.sha256).toBe(
+      "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2",
+    );
   });
 
   it("selects default variant by Mac RAM tier or CUDA >= 8 GB VRAM", () => {
@@ -739,6 +754,89 @@ describe("store, resumable Range downloader, and SHA-256 verifier", () => {
     expect(serverStopped).toBe(true);
     expect(store.isInstalled("inkling-2-mini-custom")).toBe(false);
   });
+
+  it("downloads, SHA-256 verifies, rejects corrupted, and removes DSpark mtp.safetensors without deleting base weights", async () => {
+    const tmp = await makeTempDir("psionic-dspark-store-");
+    const basePayload = makeValidInklingGguf(8 * 1024);
+    const baseDigest = sha256Hex(basePayload);
+    const mtpPayload = Buffer.alloc(32 * 1024, 0x5a);
+    mtpPayload.write("SAFETENSORS_MTP_TEST", 0, "utf8");
+    const mtpDigest = sha256Hex(mtpPayload);
+
+    let serveCorruptMtp = false;
+    const { baseUrl } = await startHttpServer((req, res) => {
+      if (req.url === "/base.gguf") {
+        res.writeHead(200, { "content-length": String(basePayload.length) });
+        res.end(basePayload);
+        return;
+      }
+      if (req.url === "/mtp.safetensors") {
+        const body = serveCorruptMtp ? Buffer.alloc(mtpPayload.length, 0xee) : mtpPayload;
+        res.writeHead(200, { "content-length": String(body.length) });
+        res.end(body);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const testVariant: PsionicModelVariant = {
+      ...INKLING_2_MINI_IQ4_NL,
+      downloadURL: `${baseUrl}/base.gguf`,
+      expectedBytes: basePayload.length,
+      sha256: baseDigest,
+      diskHeadroomBytes: 1024,
+    };
+
+    const store = new PsionicModelStore({
+      rootDir: path.join(tmp, "models"),
+      catalog: [testVariant],
+      companion: {
+        ...DSPARK_MTP_COMPANION,
+        downloadURL: `${baseUrl}/mtp.safetensors`,
+        bytes: mtpPayload.length,
+        expectedBytes: mtpPayload.length,
+        sha256: mtpDigest,
+        diskHeadroomBytes: 1024,
+      },
+      retryDelayMs: 10,
+      progressIntervalMs: 10,
+    });
+
+    // Install base weights first
+    await store.download(testVariant.id);
+    expect(store.isInstalled(testVariant.id)).toBe(true);
+    expect(store.getCompanionStatus().installed).toBe(false);
+
+    // Corrupted DSpark download must fail SHA-256 verification and clean .part
+    serveCorruptMtp = true;
+    await expect(store.downloadCompanion()).rejects.toThrow(/SHA-256 mismatch/i);
+    expect(store.hasCompanionFile()).toBe(false);
+    expect(fs.existsSync(store.companionPartPath())).toBe(false);
+
+    // Good DSpark download verifies SHA-256, writes manifest, and marks ready
+    serveCorruptMtp = false;
+    await store.downloadCompanion();
+    const installedStatus = store.getCompanionStatus();
+    expect(installedStatus.installed).toBe(true);
+    expect(installedStatus.state).toBe("ready");
+    expect(installedStatus.downloadedBytes).toBe(mtpPayload.length);
+    expect(fs.existsSync(store.companionPath())).toBe(true);
+    expect(fs.existsSync(store.companionManifestPath())).toBe(true);
+
+    // Explicit verify succeeds and returns verified manifest
+    const verifiedManifest = await store.verifyCompanion();
+    expect(verifiedManifest.verified).toBe(true);
+    expect(verifiedManifest.sha256).toBe(mtpDigest);
+    expect(verifiedManifest.bytes).toBe(mtpPayload.length);
+
+    // Removing DSpark deletes mtp.safetensors without touching base GGUF weights
+    await store.deleteCompanion();
+    expect(store.hasCompanionFile()).toBe(false);
+    expect(store.getCompanionStatus().installed).toBe(false);
+    expect(store.isInstalled(testVariant.id)).toBe(true);
+    expect(fs.existsSync(store.weightsPath(testVariant))).toBe(true);
+  });
 });
 
 describe("process supervisor", () => {
@@ -906,6 +1004,82 @@ describe("process supervisor", () => {
       });
     });
     expect(idleSup.getSnapshot().state).toBe("idle");
+  });
+
+  it("passes INK_DSPARK=0 when dsparkEnabled is false, omits INK_DSPARK when true, and restarts on toggle without deleting mtp.safetensors", async () => {
+    const tmp = await makeTempDir("psionic-sup-dspark-");
+    const mockScript = await writeMockPsionicServerScript(tmp);
+    const envLog = path.join(tmp, "spawn-env.jsonl");
+    const port = await getFreeLocalPort();
+
+    const modelDir = path.join(tmp, "inkling-2-mini");
+    await fsp.mkdir(modelDir, { recursive: true });
+    const modelPath = path.join(modelDir, "Inkling-2-Mini-IQ4_NL.gguf");
+    const mtpPath = path.join(modelDir, "mtp.safetensors");
+    await fsp.writeFile(modelPath, makeValidInklingGguf(512));
+    await fsp.writeFile(mtpPath, Buffer.from("mock-mtp-weights", "utf8"));
+
+    const supervisor = new PsionicProcessSupervisor({
+      homeDir: tmp,
+      runDir: path.join(tmp, "run"),
+      logFilePath: path.join(tmp, "logs", "dspark.log"),
+      defaultPort: port,
+      portRangeStart: port,
+      portRangeEnd: port + 15,
+      healthPollMs: 30,
+      bootTimeoutMs: 4000,
+      stopTimeoutMs: 1500,
+      env: { ...process.env, MOCK_ENV_OUT: envLog, MOCK_ENGINE: "psionic-metal" },
+      spawnCommand: { command: process.execPath, prefixArgs: [mockScript] },
+    });
+    activeSupervisors.push(supervisor);
+
+    // 1. Spawn with DSpark ON -> omits INK_DSPARK so Psionic auto-discovers mtp.safetensors
+    const onSnap = await supervisor.ensureReady({
+      variantId: "inkling-2-mini",
+      modelPath,
+      ctxTokens: 16384,
+      dsparkEnabled: true,
+      dsparkMtpPath: mtpPath,
+    });
+    expect(onSnap.state).toBe("ready");
+    expect(onSnap.dsparkActive).toBe(true);
+
+    // 2. Toggle DSpark OFF while running -> restarts server with INK_DSPARK=0 and preserves file
+    const offSnap = await supervisor.ensureReady({
+      variantId: "inkling-2-mini",
+      modelPath,
+      ctxTokens: 16384,
+      dsparkEnabled: false,
+      dsparkMtpPath: mtpPath,
+    });
+    expect(offSnap.state).toBe("ready");
+    expect(offSnap.pid).not.toBe(onSnap.pid);
+    expect(offSnap.dsparkActive).toBe(false);
+    expect(fs.existsSync(mtpPath)).toBe(true);
+
+    // 3. Toggle DSpark back ON -> restarts server without INK_DSPARK
+    const backOnSnap = await supervisor.ensureReady({
+      variantId: "inkling-2-mini",
+      modelPath,
+      ctxTokens: 16384,
+      dsparkEnabled: true,
+      dsparkMtpPath: mtpPath,
+    });
+    expect(backOnSnap.state).toBe("ready");
+    expect(backOnSnap.pid).not.toBe(offSnap.pid);
+    expect(backOnSnap.dsparkActive).toBe(true);
+
+    const envLines = (await fsp.readFile(envLog, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { INK_DSPARK: string | null; INK_MTP_PATH: string | null });
+    expect(envLines).toHaveLength(3);
+    expect(envLines[0]?.INK_DSPARK).toBeNull();
+    expect(envLines[1]?.INK_DSPARK).toBe("0");
+    expect(envLines[2]?.INK_DSPARK).toBeNull();
+
+    await supervisor.stop();
   });
 });
 

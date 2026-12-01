@@ -9,12 +9,17 @@ export {
   type NeonProviderPluginOptions
 } from "./neonProviderPlugin.ts"
 export {
+  computePsionicTurnTelemetry,
   createPsionicProviderPlugin,
   DEFAULT_PSIONIC_MODEL_ID,
+  extractPsionicUsageFromPayload,
   normalizePsionicRequestBody,
   PSIONIC_PROVIDER_ID,
   resolvePsionicChatCompletionsUrl,
-  type PsionicProviderPluginOptions
+  wrapPsionicResponseForTelemetry,
+  type PsionicProviderPluginOptions,
+  type PsionicRawUsage,
+  type PsionicTurnTelemetry
 } from "./psionicProviderPlugin.ts"
 export {
   createConvexSyncPlugin,

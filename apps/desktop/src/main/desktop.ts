@@ -9,8 +9,10 @@ import {
   OpenAgentsEngine,
   PSIONIC_PROVIDER_ID,
   parseModelRef,
-  type EngineImageAttachment
+  type EngineImageAttachment,
+  type PsionicTurnTelemetry
 } from "../../../../web/src/opencode/index.ts"
+import type { LocalPsionicEndpointInfo } from "../../../../web/src/shared/hybrid-offload.ts"
 import {
   OA_IPC,
   type DesktopIdeInvokeRequest,
@@ -20,6 +22,7 @@ import {
   type LocalModelHardwareSnapshot,
   type LocalModelReasoningEffort,
   type LocalModelSnapshot,
+  type LocalModelTelemetrySnapshot,
   type LocalModelVariantSnapshot
 } from "../shared/ipc.ts"
 import { BareAuthManager, type BareAuthSession } from "./auth.ts"
@@ -55,7 +58,6 @@ import {
   showBackgroundNotification
 } from "./native.ts"
 import {
-  DSPARK_MTP_COMPANION,
   INKLING_2_MINI_CUSTOM,
   PsionicLocalModelManager,
   evaluateHardwarePolicy,
@@ -137,6 +139,15 @@ export function shouldBypassCloudAuthForSubmit(selectedModel: string): boolean {
   return isLocalModelSelection(selectedModel)
 }
 
+export function shouldEnterOfflineLocalOnlyMode(input: {
+  readonly offline: boolean
+  readonly selectedModel: string
+  readonly hasInstalledLocalWeights: boolean
+}): boolean {
+  if (!input.offline) return false
+  return input.hasInstalledLocalWeights || isLocalModelSelection(input.selectedModel)
+}
+
 export function buildDesktopModelsList(
   localSnapshot: LocalModelSnapshot | null
 ): ReadonlyArray<DesktopModelOption> {
@@ -187,6 +198,11 @@ export interface LocalModelController {
   readonly resolveActiveVariantId: () => string
   readonly getEffectiveContextTokens: () => number
   readonly getModelDisplayName: () => string
+  readonly isDsparkActive: () => boolean
+  readonly hasAnyInstalledVariant: () => boolean
+  readonly recordTelemetry: (telemetry: LocalModelTelemetrySnapshot | PsionicTurnTelemetry) => void
+  readonly getLastTelemetry: () => LocalModelTelemetrySnapshot | null
+  readonly getLocalPsionicEndpoint: () => LocalPsionicEndpointInfo | null
   readonly ensureServerBaseUrl: () => Promise<string>
   readonly restartServerBaseUrl: () => Promise<string>
   readonly ensureProbed: () => Promise<PsionicHardwareProbeResult | null>
@@ -211,6 +227,7 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
   let lastProbe: PsionicHardwareProbeResult | null = null
   let probeInFlight: Promise<PsionicHardwareProbeResult | null> | null = null
   let lastProgress: PsionicDownloadProgress | null = null
+  let lastTelemetry: LocalModelTelemetrySnapshot | null = null
   let hfTokenConfigured = false
   let lastBroadcastAt = 0
   let throttleTimer: ReturnType<typeof setTimeout> | null = null
@@ -338,6 +355,10 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
     )
     const activePaused = variants.find((v) => v.state === "paused")
     const activeVariantSnap = variants.find((v) => v.id === activeVariantId) ?? variants[0] ?? null
+    const dsparkStatus = psionic.getDsparkStatus()
+    const dsparkDownloading =
+      dsparkStatus.state === "downloading" || dsparkStatus.state === "verifying"
+    const dsparkPaused = dsparkStatus.state === "paused"
 
     let download: LocalModelDownloadSnapshot
     if (activeDownloading) {
@@ -362,6 +383,27 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
         etaSeconds: prog?.etaSeconds ?? null,
         verifyPct: prog?.verifyPct ?? activeDownloading.verifyPct
       }
+    } else if (dsparkDownloading) {
+      const prog = lastProgress && lastProgress.variantId === dsparkStatus.id ? lastProgress : null
+      const downloadedBytes = prog ? prog.downloadedBytes : dsparkStatus.downloadedBytes
+      const totalBytes = prog ? prog.totalBytes : dsparkStatus.expectedBytes
+      const pct =
+        dsparkStatus.state === "verifying"
+          ? prog?.verifyPct ?? dsparkStatus.verifyPct
+          : totalBytes > 0
+            ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100))
+            : 0
+      download = {
+        active: true,
+        variantId: dsparkStatus.id,
+        phase: dsparkStatus.state === "verifying" ? "verifying" : "downloading",
+        downloadedBytes,
+        totalBytes,
+        pct,
+        bytesPerSec: prog?.bytesPerSec ?? 0,
+        etaSeconds: prog?.etaSeconds ?? null,
+        verifyPct: prog?.verifyPct ?? dsparkStatus.verifyPct
+      }
     } else if (activePaused) {
       const pct =
         activePaused.totalBytes > 0
@@ -378,6 +420,25 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
         etaSeconds: null,
         verifyPct: activePaused.verifyPct
       }
+    } else if (dsparkPaused) {
+      const pct =
+        dsparkStatus.expectedBytes > 0
+          ? Math.min(
+              100,
+              Math.round((dsparkStatus.downloadedBytes / dsparkStatus.expectedBytes) * 100)
+            )
+          : 0
+      download = {
+        active: false,
+        variantId: dsparkStatus.id,
+        phase: "paused",
+        downloadedBytes: dsparkStatus.downloadedBytes,
+        totalBytes: dsparkStatus.expectedBytes,
+        pct,
+        bytesPerSec: 0,
+        etaSeconds: null,
+        verifyPct: dsparkStatus.verifyPct
+      }
     } else {
       download = {
         active: false,
@@ -393,6 +454,7 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
     }
 
     const sup = psionic.getSupervisorSnapshot()
+    const dsparkActive = sup.state === "ready" && sup.dsparkActive && dsparkStatus.installed
     return {
       hardware,
       activeVariantId,
@@ -406,9 +468,16 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
       verifyPct: download.verifyPct,
       dspark: {
         enabled: currentPrefs.localModelDsparkEnabled,
-        installed: psionic.store.hasCompanionFile(DSPARK_MTP_COMPANION),
-        fileName: DSPARK_MTP_COMPANION.fileName,
-        description: DSPARK_MTP_COMPANION.description
+        installed: dsparkStatus.installed,
+        active: dsparkActive,
+        state: dsparkStatus.state,
+        fileName: dsparkStatus.fileName,
+        expectedBytes: dsparkStatus.expectedBytes,
+        downloadedBytes: dsparkStatus.downloadedBytes,
+        verifyPct: dsparkStatus.verifyPct,
+        sha256: dsparkStatus.sha256,
+        description: dsparkStatus.description,
+        error: dsparkStatus.error
       },
       server: {
         state: sup.state,
@@ -419,8 +488,10 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
         modelId: sup.modelId,
         modelFile: sup.modelFile,
         loraFile: sup.loraFile,
+        dsparkActive,
         error: sup.error
       },
+      telemetry: lastTelemetry,
       logPath: psionic.supervisor.logFilePath,
       modelsRootDir: psionic.store.rootDir,
       hfTokenConfigured
@@ -473,7 +544,50 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
 
   psionic.on("download-progress", onProgress)
   psionic.on("status-change", onStatusChange)
+  psionic.on("companion-change", onStatusChange)
   psionic.on("supervisor-state", onSupervisorState)
+
+  const isDsparkActive = (): boolean => {
+    const sup = psionic.getSupervisorSnapshot()
+    return sup.state === "ready" && sup.dsparkActive && psionic.store.hasCompanionFile()
+  }
+
+  const hasAnyInstalledVariant = (): boolean =>
+    psionic.getCatalog().some((variant) => psionic.store.isInstalled(variant.id))
+
+  const recordTelemetry = (telemetry: LocalModelTelemetrySnapshot | PsionicTurnTelemetry): void => {
+    lastTelemetry = {
+      decodeTokPerSec: telemetry.decodeTokPerSec,
+      promptTokens: telemetry.promptTokens,
+      cachedTokens: telemetry.cachedTokens,
+      cacheHitRate: telemetry.cacheHitRate,
+      completionTokens: telemetry.completionTokens,
+      reasoningTokens: telemetry.reasoningTokens,
+      prefillMs: telemetry.prefillMs,
+      decodeMs: telemetry.decodeMs,
+      elapsedMs: telemetry.elapsedMs,
+      dsparkActive: telemetry.dsparkActive,
+      costUsd: 0,
+      atMs: telemetry.atMs
+    }
+    broadcastNow()
+  }
+
+  const getLastTelemetry = (): LocalModelTelemetrySnapshot | null => lastTelemetry
+
+  const getLocalPsionicEndpoint = (): LocalPsionicEndpointInfo | null => {
+    const sup = psionic.getSupervisorSnapshot()
+    if (sup.state !== "ready" || !sup.baseUrl) return null
+    const hw = buildHardwareSnapshot()
+    return {
+      baseUrl: sup.baseUrl,
+      modelLabel: getModelDisplayName(),
+      gpuLabel:
+        hw.deviceName || (sup.engine === "psionic-cuda" ? "Psionic CUDA" : "Psionic Metal"),
+      psionicLocalModels: true,
+      desktopHostId: "electron-local"
+    }
+  }
 
   const ensureProbed = async (): Promise<PsionicHardwareProbeResult | null> => {
     if (lastProbe) return lastProbe
@@ -571,18 +685,25 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
       }
     }
 
-    if (prev.localModelContextTokens !== next.localModelContextTokens) {
+    const restartRunningServerForActive = () => {
       const sup = psionic.getSupervisorSnapshot()
       if (sup.state === "ready" || sup.state === "starting") {
         const activeId = resolveActiveVariantId()
         if (psionic.store.isInstalled(activeId)) {
           void psionic.restartForVariant(activeId).catch((err: unknown) => {
             deps.logWarn?.(
-              `Restart after context change failed: ${err instanceof Error ? err.message : String(err)}`
+              `Restart after local model setting change failed: ${err instanceof Error ? err.message : String(err)}`
             )
           })
         }
       }
+    }
+
+    if (
+      prev.localModelContextTokens !== next.localModelContextTokens ||
+      prev.localModelDsparkEnabled !== next.localModelDsparkEnabled
+    ) {
+      restartRunningServerForActive()
     }
 
     const switchedToLocal =
@@ -903,6 +1024,157 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
         }
       }
 
+      case "localModelToggleDspark": {
+        await ensureProbed()
+        const enabled = params["enabled"] === true
+        const autoDownload = params["autoDownload"] !== false
+        const prevPrefs = deps.getPrefs()
+        const nextPrefs = deps.savePrefs({ localModelDsparkEnabled: enabled })
+        deps.broadcastPrefs?.(nextPrefs)
+
+        const sup = psionic.getSupervisorSnapshot()
+        const activeId = resolveActiveVariantId()
+
+        if (enabled && !psionic.store.hasCompanionFile() && autoDownload) {
+          const hw = lastProbe?.report ?? psionic.getLastHardwareReport()
+          if (hw && !evaluateHardwarePolicy(hw).supported) {
+            const snapshot = buildSnapshot()
+            broadcastNow()
+            return {
+              ok: false,
+              error: evaluateHardwarePolicy(hw).reason,
+              snapshot,
+              prefs: nextPrefs
+            }
+          }
+          if (!psionic.store.isBusy()) {
+            void psionic
+              .downloadDspark()
+              .then(() => {
+                deps.logInfo?.("Downloaded and verified DSpark mtp.safetensors")
+                broadcastNow()
+                const curSup = psionic.getSupervisorSnapshot()
+                if (
+                  (curSup.state === "ready" || curSup.state === "starting") &&
+                  psionic.store.isInstalled(activeId)
+                ) {
+                  void psionic.restartForVariant(activeId).catch((err: unknown) => {
+                    deps.logWarn?.(
+                      `Failed to restart local server after DSpark download: ${err instanceof Error ? err.message : String(err)}`
+                    )
+                  })
+                }
+              })
+              .catch((err: unknown) => {
+                const msg = err instanceof Error ? err.message : String(err)
+                if (!/paused|canceled/i.test(msg)) {
+                  deps.logWarn?.(`DSpark download failed: ${msg}`)
+                }
+                broadcastNow()
+              })
+          }
+        } else if (
+          prevPrefs.localModelDsparkEnabled !== enabled &&
+          (sup.state === "ready" || sup.state === "starting") &&
+          psionic.store.isInstalled(activeId)
+        ) {
+          await psionic.restartForVariant(activeId).catch((err: unknown) => {
+            deps.logWarn?.(
+              `Failed to restart local server after DSpark toggle: ${err instanceof Error ? err.message : String(err)}`
+            )
+          })
+        }
+
+        const snapshot = buildSnapshot()
+        broadcastNow()
+        return { ok: true, snapshot, prefs: nextPrefs }
+      }
+
+      case "localModelDownloadDspark": {
+        await ensureProbed()
+        const hw = lastProbe?.report ?? psionic.getLastHardwareReport()
+        if (hw && !evaluateHardwarePolicy(hw).supported) {
+          return {
+            ok: false,
+            error: evaluateHardwarePolicy(hw).reason,
+            snapshot: buildSnapshot()
+          }
+        }
+        if (psionic.store.isBusy()) {
+          return {
+            ok: false,
+            error: "A local model download or verification is already in progress.",
+            snapshot: buildSnapshot()
+          }
+        }
+        const nextPrefs = deps.savePrefs({ localModelDsparkEnabled: true })
+        deps.broadcastPrefs?.(nextPrefs)
+        const activeId = resolveActiveVariantId()
+
+        void psionic
+          .downloadDspark()
+          .then(() => {
+            deps.logInfo?.("Downloaded and verified DSpark mtp.safetensors")
+            broadcastNow()
+            const sup = psionic.getSupervisorSnapshot()
+            if (
+              (sup.state === "ready" || sup.state === "starting") &&
+              psionic.store.isInstalled(activeId)
+            ) {
+              void psionic.restartForVariant(activeId).catch((err: unknown) => {
+                deps.logWarn?.(
+                  `Failed to restart local server after DSpark download: ${err instanceof Error ? err.message : String(err)}`
+                )
+              })
+            }
+          })
+          .catch((err: unknown) => {
+            const msg = err instanceof Error ? err.message : String(err)
+            if (!/paused|canceled/i.test(msg)) {
+              deps.logWarn?.(`DSpark download failed: ${msg}`)
+            }
+            broadcastNow()
+          })
+
+        const snapshot = buildSnapshot()
+        broadcastNow()
+        return { ok: true, started: true, snapshot, prefs: nextPrefs }
+      }
+
+      case "localModelVerifyDspark": {
+        try {
+          const manifest = await psionic.verifyDspark()
+          const snapshot = buildSnapshot()
+          broadcastNow()
+          return { ok: true, manifest, snapshot }
+        } catch (err) {
+          const snapshot = buildSnapshot()
+          broadcastNow()
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+            snapshot
+          }
+        }
+      }
+
+      case "localModelDeleteDspark": {
+        try {
+          await psionic.deleteDspark({ isTurnActive: deps.isTurnActive })
+          const snapshot = buildSnapshot()
+          broadcastNow()
+          return { ok: true, snapshot }
+        } catch (err) {
+          const snapshot = buildSnapshot()
+          broadcastNow()
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+            snapshot
+          }
+        }
+      }
+
       default:
         return null
     }
@@ -913,6 +1185,8 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
     const logTail = await readLogTail(psionic.supervisor.logFilePath, 40)
     return {
       snapshot,
+      telemetry: lastTelemetry,
+      localPsionicEndpoint: getLocalPsionicEndpoint(),
       logPath: psionic.supervisor.logFilePath,
       logTail
     }
@@ -926,6 +1200,7 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
     }
     psionic.off("download-progress", onProgress)
     psionic.off("status-change", onStatusChange)
+    psionic.off("companion-change", onStatusChange)
     psionic.off("supervisor-state", onSupervisorState)
     await psionic.dispose()
   }
@@ -934,6 +1209,11 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
     resolveActiveVariantId,
     getEffectiveContextTokens,
     getModelDisplayName,
+    isDsparkActive,
+    hasAnyInstalledVariant,
+    recordTelemetry,
+    getLastTelemetry,
+    getLocalPsionicEndpoint,
     ensureServerBaseUrl,
     restartServerBaseUrl,
     ensureProbed,
@@ -978,6 +1258,7 @@ interface DesktopRuntime {
   readonly engine: OpenAgentsEngine
   prefs: DesktopPrefs
   authVerified: boolean
+  localOnlyMode: boolean
   authCheckInFlight: boolean
   activeCwd: string
   recentCwds: ReadonlyArray<string>
@@ -987,6 +1268,14 @@ interface DesktopRuntime {
 }
 
 let runtime: DesktopRuntime | null = null
+
+/**
+ * Returns the live loopback Psionic server endpoint (`http://127.0.0.1:<port>`) when
+ * Electron's `PsionicProcessSupervisor` is ready, for `HybridOffloadRouter` System-One offloading.
+ */
+export function getLocalPsionicEndpoint(): LocalPsionicEndpointInfo | null {
+  return runtime ? runtime.localModels.getLocalPsionicEndpoint() : null
+}
 
 function ensureRuntime(): DesktopRuntime {
   if (runtime) return runtime
@@ -1040,7 +1329,8 @@ function ensureRuntime(): DesktopRuntime {
       isPackaged: app.isPackaged,
       repoRoot
     },
-    getContextOverride: () => rt.prefs.localModelContextTokens
+    getContextOverride: () => rt.prefs.localModelContextTokens,
+    getDsparkEnabled: () => rt.prefs.localModelDsparkEnabled
   })
 
   const localModels = createLocalModelController({
@@ -1106,7 +1396,12 @@ function ensureRuntime(): DesktopRuntime {
       restartServer: () => localModels.restartServerBaseUrl(),
       getContextLimit: () => localModels.getEffectiveContextTokens(),
       getReasoningEffort: () => rt.prefs.localModelReasoningEffort,
-      getModelDisplayName: () => localModels.getModelDisplayName()
+      getModelDisplayName: () => localModels.getModelDisplayName(),
+      isDsparkActive: () => localModels.isDsparkActive(),
+      onTelemetry: (telemetry) => {
+        localModels.recordTelemetry(telemetry)
+        pushIdeEventToWeb({ kind: "diagnostics", diagnostics: rt.engine.getDiagnostics() })
+      }
     },
     onEvent: (event) => {
       if (event.kind === "ready") {
@@ -1201,6 +1496,7 @@ function ensureRuntime(): DesktopRuntime {
     engine,
     prefs: initialPrefs,
     authVerified: false,
+    localOnlyMode: false,
     authCheckInFlight: false,
     activeCwd: persistedCwd.cwd,
     recentCwds: persistedCwd.recentCwds,
@@ -1260,6 +1556,16 @@ function focusWebInput(): void {
   sendToFocusedRenderer(OA_IPC.FOCUS)
 }
 
+function pushAuthLocalOnlyToWeb(): void {
+  pushEventToWeb({
+    kind: "auth",
+    state: "local_only",
+    accountId: "",
+    email: "",
+    label: "Local Mode"
+  })
+}
+
 function pushAuthStateToWeb(session: BareAuthSession | null): void {
   if (session) {
     pushEventToWeb({
@@ -1307,9 +1613,10 @@ async function verifyAuthStateAsync(): Promise<void> {
   if (rt.authCheckInFlight) return
   rt.authCheckInFlight = true
   try {
-    const verified = await rt.authManager.verifyOrRefreshSession()
+    const { session: verified, offline } = await rt.authManager.verifyOrRefreshSessionWithStatus()
     if (verified) {
       rt.authVerified = true
+      rt.localOnlyMode = false
       rt.engine.setAccessToken(verified.accessToken)
       pushAuthStateToWeb(verified)
       rt.logger.info("auth", `Session verified (${verified.email || verified.accountId})`)
@@ -1319,6 +1626,43 @@ async function verifyAuthStateAsync(): Promise<void> {
           `Warm start failed: ${err instanceof Error ? err.message : String(err)}`
         )
       })
+    } else if (rt.localOnlyMode) {
+      rt.authVerified = false
+      rt.engine.setAccessToken(null)
+      pushAuthLocalOnlyToWeb()
+    } else if (offline) {
+      await rt.localModels.ensureProbed().catch(() => null)
+      const useLocalOffline = shouldEnterOfflineLocalOnlyMode({
+        offline: true,
+        selectedModel: rt.prefs.selectedModel,
+        hasInstalledLocalWeights: rt.localModels.hasAnyInstalledVariant()
+      })
+      rt.authVerified = false
+      rt.engine.setAccessToken(null)
+      if (useLocalOffline) {
+        rt.localOnlyMode = true
+        if (!isLocalModelSelection(rt.prefs.selectedModel)) {
+          const prevPrefs = rt.prefs
+          rt.prefs = rt.store.savePrefs({ selectedModel: LOCAL_MODEL_OPTION_ID })
+          rt.engine.setModel(rt.prefs.selectedModel)
+          rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
+          pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+        }
+        pushAuthLocalOnlyToWeb()
+        rt.logger.info(
+          "auth",
+          "Offline (WorkOS unreachable) — keeping local Inkling 2 Mini usable in local_only mode"
+        )
+        void rt.engine.start().catch((err: unknown) => {
+          rt.logger.warn(
+            "engine",
+            `Offline local warm start failed: ${err instanceof Error ? err.message : String(err)}`
+          )
+        })
+        rt.localModels.prewarmIfConfigured()
+      } else {
+        pushAuthStateToWeb(null)
+      }
     } else {
       rt.authVerified = false
       rt.engine.setAccessToken(null)
@@ -1377,6 +1721,7 @@ async function pickWorkingDirectory(): Promise<void> {
 async function performLogout(): Promise<void> {
   const rt = ensureRuntime()
   rt.authVerified = false
+  rt.localOnlyMode = false
   rt.engine.setAccessToken(null)
   await rt.engine.interruptAll()
   rt.replyPreviewByConv.clear()
@@ -1800,7 +2145,7 @@ async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Record<str
     }
 
     case "idePickFolder": {
-      if (rt.authVerified || isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (rt.authVerified || rt.localOnlyMode || isLocalModelSelection(rt.prefs.selectedModel)) {
         await pickWorkingDirectory()
       }
       return { ok: true, cwd: rt.activeCwd }
@@ -1844,10 +2189,42 @@ function handleDesktopMessage(raw: unknown): void {
     case "getAuth":
       if (rt.authVerified && rt.authManager.currentSession) {
         pushAuthStateToWeb(rt.authManager.currentSession)
+      } else if (rt.localOnlyMode) {
+        pushAuthLocalOnlyToWeb()
       } else {
         void verifyAuthStateAsync()
       }
       return
+
+    case "enterLocalOnly": {
+      rt.localOnlyMode = true
+      const prevPrefs = rt.prefs
+      if (!isLocalModelSelection(rt.prefs.selectedModel)) {
+        rt.prefs = rt.store.savePrefs({ selectedModel: LOCAL_MODEL_OPTION_ID })
+        rt.engine.setModel(rt.prefs.selectedModel)
+        rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
+        pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+      }
+      void rt.engine.start().catch((err: unknown) => {
+        rt.logger.warn(
+          "engine",
+          `Local-only warm start failed: ${err instanceof Error ? err.message : String(err)}`
+        )
+      })
+      void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
+      pushAuthLocalOnlyToWeb()
+      if (id) pushRpcReplyToWeb(id, { ok: true, selectedModel: rt.prefs.selectedModel })
+      return
+    }
+
+    case "exitLocalOnly": {
+      rt.localOnlyMode = false
+      if (!rt.authVerified) {
+        pushAuthStateToWeb(null)
+      }
+      if (id) pushRpcReplyToWeb(id, { ok: true })
+      return
+    }
 
     case "authMagicStart": {
       const email = typeof body["email"] === "string" ? body["email"] : ""
@@ -1861,6 +2238,7 @@ function handleDesktopMessage(raw: unknown): void {
       void rt.authManager.verifyMagicAuth(email, code).then(({ ack, session }) => {
         if (session) {
           rt.authVerified = true
+          rt.localOnlyMode = false
           rt.engine.setAccessToken(session.accessToken)
           pushAuthStateToWeb(session)
           void rt.engine.start().catch(() => undefined)
@@ -1876,6 +2254,7 @@ function handleDesktopMessage(raw: unknown): void {
       void rt.authManager.startOAuth(provider, emailHint).then(({ ack, session }) => {
         if (session) {
           rt.authVerified = true
+          rt.localOnlyMode = false
           rt.engine.setAccessToken(session.accessToken)
           pushAuthStateToWeb(session)
           void rt.engine.start().catch(() => undefined)
@@ -1963,14 +2342,14 @@ function handleDesktopMessage(raw: unknown): void {
       return
 
     case "pickCwd":
-      if (rt.authVerified || isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (rt.authVerified || rt.localOnlyMode || isLocalModelSelection(rt.prefs.selectedModel)) {
         void pickWorkingDirectory()
       }
       return
 
     case "setCwd":
       if (
-        (rt.authVerified || isLocalModelSelection(rt.prefs.selectedModel)) &&
+        (rt.authVerified || rt.localOnlyMode || isLocalModelSelection(rt.prefs.selectedModel)) &&
         typeof body["path"] === "string"
       ) {
         applyWorkingDirectory(body["path"])
@@ -1978,7 +2357,7 @@ function handleDesktopMessage(raw: unknown): void {
       return
 
     case "setConversation":
-      if (rt.authVerified || isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (rt.authVerified || rt.localOnlyMode || isLocalModelSelection(rt.prefs.selectedModel)) {
         const conversationId = typeof body["conversationId"] === "string" ? body["conversationId"] : ""
         const knownChildIds = Array.isArray(body["knownChildIds"])
           ? body["knownChildIds"].filter((v): v is string => typeof v === "string" && v.trim().length > 0)
@@ -2004,7 +2383,7 @@ function handleDesktopMessage(raw: unknown): void {
     }
 
     case "getSubagents": {
-      if (!rt.authVerified && !isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (!rt.authVerified && !rt.localOnlyMode && !isLocalModelSelection(rt.prefs.selectedModel)) {
         pushRpcReplyToWeb(id, { ok: false, subagents: [] })
         return
       }
@@ -2020,7 +2399,7 @@ function handleDesktopMessage(raw: unknown): void {
     }
 
     case "getSubagentDetail": {
-      if (!rt.authVerified && !isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (!rt.authVerified && !rt.localOnlyMode && !isLocalModelSelection(rt.prefs.selectedModel)) {
         pushRpcReplyToWeb(id, { ok: false, subagent: null })
         return
       }
@@ -2033,7 +2412,7 @@ function handleDesktopMessage(raw: unknown): void {
     }
 
     case "stopSubagent": {
-      if (!rt.authVerified && !isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (!rt.authVerified && !rt.localOnlyMode && !isLocalModelSelection(rt.prefs.selectedModel)) {
         pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
         return
       }
@@ -2048,7 +2427,7 @@ function handleDesktopMessage(raw: unknown): void {
     }
 
     case "sendSubagentMessage": {
-      if (!rt.authVerified && !isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (!rt.authVerified && !rt.localOnlyMode && !isLocalModelSelection(rt.prefs.selectedModel)) {
         pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
         return
       }
@@ -2064,7 +2443,7 @@ function handleDesktopMessage(raw: unknown): void {
     }
 
     case "interrupt":
-      if (rt.authVerified || isLocalModelSelection(rt.prefs.selectedModel)) {
+      if (rt.authVerified || rt.localOnlyMode || isLocalModelSelection(rt.prefs.selectedModel)) {
         const conversationId =
           typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
         void rt.engine.interrupt(conversationId || undefined).finally(() => {
@@ -2134,6 +2513,8 @@ function attachWindowListeners(win: BrowserWindow): void {
     pushCwdStateToWeb()
     if (rt.authVerified && rt.authManager.currentSession) {
       pushAuthStateToWeb(rt.authManager.currentSession)
+    } else if (rt.localOnlyMode) {
+      pushAuthLocalOnlyToWeb()
     } else {
       void verifyAuthStateAsync()
     }

@@ -23,12 +23,284 @@ const UNSUPPORTED_MEDIA_PART_TYPES = new Set([
   "video"
 ])
 
+export interface PsionicTurnTelemetry {
+  readonly decodeTokPerSec: number
+  readonly promptTokens: number
+  readonly cachedTokens: number
+  readonly cacheHitRate: number
+  readonly completionTokens: number
+  readonly reasoningTokens: number
+  readonly prefillMs: number
+  readonly decodeMs: number
+  readonly elapsedMs: number
+  readonly dsparkActive: boolean
+  readonly costUsd: 0
+  readonly atMs: number
+}
+
+export interface PsionicRawUsage {
+  readonly promptTokens: number
+  readonly cachedTokens: number
+  readonly completionTokens: number
+  readonly reasoningTokens: number
+}
+
 export interface PsionicProviderPluginOptions {
   readonly ensureServerBaseUrl: () => Promise<string>
   readonly restartServer?: (() => Promise<string>) | undefined
   readonly getContextLimit: () => number
   readonly getReasoningEffort?: (() => "low" | "medium" | "high") | undefined
   readonly getModelDisplayName?: (() => string) | undefined
+  readonly isDsparkActive?: (() => boolean) | undefined
+  readonly onTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
+}
+
+const finiteNonNegativeInt = (v: unknown): number =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : 0
+
+/**
+ * Extracts Psionic/OpenAI token + KV prefix cache + reasoning usage fields from
+ * either a `/v1/chat/completions` (SSE/JSON) or `/v1/responses` payload object.
+ */
+export const extractPsionicUsageFromPayload = (payload: unknown): PsionicRawUsage | null => {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null
+  const rec = payload as Record<string, unknown>
+  const usage = rec["usage"]
+  if (typeof usage !== "object" || usage === null || Array.isArray(usage)) return null
+  const u = usage as Record<string, unknown>
+  const hasPrompt = typeof u["prompt_tokens"] === "number" || typeof u["input_tokens"] === "number"
+  const hasCompletion =
+    typeof u["completion_tokens"] === "number" || typeof u["output_tokens"] === "number"
+  if (!hasPrompt && !hasCompletion) return null
+
+  const promptDetails =
+    typeof u["prompt_tokens_details"] === "object" && u["prompt_tokens_details"] !== null
+      ? (u["prompt_tokens_details"] as Record<string, unknown>)
+      : typeof u["input_tokens_details"] === "object" && u["input_tokens_details"] !== null
+        ? (u["input_tokens_details"] as Record<string, unknown>)
+        : null
+
+  const completionDetails =
+    typeof u["completion_tokens_details"] === "object" && u["completion_tokens_details"] !== null
+      ? (u["completion_tokens_details"] as Record<string, unknown>)
+      : typeof u["output_tokens_details"] === "object" && u["output_tokens_details"] !== null
+        ? (u["output_tokens_details"] as Record<string, unknown>)
+        : null
+
+  const promptTokens = finiteNonNegativeInt(u["prompt_tokens"] ?? u["input_tokens"])
+  const cachedTokens = finiteNonNegativeInt(promptDetails?.["cached_tokens"])
+  const completionTokens = finiteNonNegativeInt(u["completion_tokens"] ?? u["output_tokens"])
+  const reasoningTokens = finiteNonNegativeInt(completionDetails?.["reasoning_tokens"])
+  return {
+    promptTokens,
+    cachedTokens: Math.min(cachedTokens, promptTokens > 0 ? promptTokens : cachedTokens),
+    completionTokens,
+    reasoningTokens
+  }
+}
+
+export const computePsionicTurnTelemetry = (input: {
+  readonly usage: PsionicRawUsage
+  readonly startPerfMs: number
+  readonly firstTokenPerfMs: number | null
+  readonly lastTokenPerfMs: number | null
+  readonly endPerfMs: number
+  readonly dsparkActive: boolean
+  readonly atMs?: number | undefined
+}): PsionicTurnTelemetry => {
+  const rawElapsed = Math.max(0, input.endPerfMs - input.startPerfMs)
+  const elapsedMs = Math.max(1, Math.round(rawElapsed))
+  const prefillMs =
+    input.firstTokenPerfMs !== null
+      ? Math.max(0, Math.round(input.firstTokenPerfMs - input.startPerfMs))
+      : 0
+  const rawDecode =
+    input.firstTokenPerfMs !== null
+      ? Math.max(0, (input.lastTokenPerfMs ?? input.endPerfMs) - input.firstTokenPerfMs)
+      : rawElapsed
+  const decodeMs = Math.max(1, Math.round(rawDecode > 0 ? rawDecode : rawElapsed))
+
+  let decodeTokPerSec = 0
+  if (input.usage.completionTokens > 0) {
+    if (input.firstTokenPerfMs !== null && rawDecode >= 5 && input.usage.completionTokens > 1) {
+      decodeTokPerSec =
+        Math.round(((input.usage.completionTokens - 1) / (rawDecode / 1000)) * 10) / 10
+    } else {
+      const denomSec = Math.max(0.001, rawElapsed / 1000)
+      decodeTokPerSec = Math.round((input.usage.completionTokens / denomSec) * 10) / 10
+    }
+  }
+
+  const cacheHitRate =
+    input.usage.promptTokens > 0
+      ? Math.round(
+          Math.max(0, Math.min(1, input.usage.cachedTokens / input.usage.promptTokens)) * 10_000
+        ) / 10_000
+      : 0
+
+  return {
+    decodeTokPerSec,
+    promptTokens: input.usage.promptTokens,
+    cachedTokens: input.usage.cachedTokens,
+    cacheHitRate,
+    completionTokens: input.usage.completionTokens,
+    reasoningTokens: input.usage.reasoningTokens,
+    prefillMs,
+    decodeMs,
+    elapsedMs,
+    dsparkActive: input.dsparkActive,
+    costUsd: 0,
+    atMs: input.atMs ?? Date.now()
+  }
+}
+
+const sseChunkHasGeneratedDelta = (payload: unknown): boolean => {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return false
+  const choices = (payload as Record<string, unknown>)["choices"]
+  if (!Array.isArray(choices) || choices.length === 0) return false
+  const first = choices[0]
+  if (typeof first !== "object" || first === null) return false
+  const delta = (first as Record<string, unknown>)["delta"]
+  if (typeof delta !== "object" || delta === null) return false
+  const d = delta as Record<string, unknown>
+  if (typeof d["content"] === "string" && d["content"].length > 0) return true
+  if (typeof d["reasoning_content"] === "string" && d["reasoning_content"].length > 0) return true
+  if (Array.isArray(d["tool_calls"]) && d["tool_calls"].length > 0) return true
+  return false
+}
+
+const MAX_NON_STREAM_TELEMETRY_CHARS = 4 * 1024 * 1024
+
+/**
+ * Wraps a Psionic HTTP response stream in a zero-copy passthrough TransformStream that captures
+ * SSE/JSON usage, prefill/decode wall times, KV prefix cache hit rate, and decode tok/s.
+ */
+export const wrapPsionicResponseForTelemetry = (
+  response: Response,
+  opts: {
+    readonly startPerfMs: number
+    readonly isDsparkActive: () => boolean
+    readonly onTelemetry: (telemetry: PsionicTurnTelemetry) => void
+  }
+): Response => {
+  if (!response.ok || !response.body) return response
+  const contentType = (response.headers.get("content-type") ?? "").toLowerCase()
+  const isSse = contentType.includes("text/event-stream")
+  const decoder = new TextDecoder("utf-8")
+
+  let lineBuf = ""
+  let jsonBuf = ""
+  let jsonOverflow = false
+  let firstTokenPerfMs: number | null = null
+  let lastTokenPerfMs: number | null = null
+  let lastUsage: PsionicRawUsage | null = null
+  let reported = false
+
+  const processSseLine = (rawLine: string) => {
+    const trimmed = rawLine.trim()
+    if (!trimmed.startsWith("data:")) return
+    const data = trimmed.slice(5).trim()
+    if (data.length === 0) return
+    if (data === "[DONE]") {
+      emitOnce()
+      return
+    }
+    try {
+      const parsed = JSON.parse(data) as unknown
+      if (sseChunkHasGeneratedDelta(parsed)) {
+        const now = performance.now()
+        if (firstTokenPerfMs === null) firstTokenPerfMs = now
+        lastTokenPerfMs = now
+      }
+      const usage = extractPsionicUsageFromPayload(parsed)
+      if (usage !== null) {
+        lastUsage = usage
+      }
+    } catch {
+      // Ignore partial or non-JSON SSE data frames.
+    }
+  }
+
+  const emitOnce = () => {
+    if (reported || lastUsage === null) return
+    reported = true
+    const telemetry = computePsionicTurnTelemetry({
+      usage: lastUsage,
+      startPerfMs: opts.startPerfMs,
+      firstTokenPerfMs,
+      lastTokenPerfMs,
+      endPerfMs: performance.now(),
+      dsparkActive: opts.isDsparkActive()
+    })
+    try {
+      opts.onTelemetry(telemetry)
+    } catch {
+      // Telemetry listeners must never break streaming inference.
+    }
+  }
+
+  const reader = response.body.getReader()
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await reader.read()
+      if (done) {
+        const tail = decoder.decode()
+        if (isSse) {
+          if (tail.length > 0) lineBuf += tail
+          if (lineBuf.trim().length > 0) {
+            for (const line of lineBuf.split("\n")) {
+              processSseLine(line)
+            }
+          }
+        } else if (!jsonOverflow) {
+          const full = jsonBuf + tail
+          if (full.trim().length > 0) {
+            try {
+              const parsed = JSON.parse(full) as unknown
+              const usage = extractPsionicUsageFromPayload(parsed)
+              if (usage !== null) lastUsage = usage
+            } catch {
+              // Ignore non-JSON body.
+            }
+          }
+        }
+        emitOnce()
+        controller.close()
+        return
+      }
+      if (value) {
+        const text = decoder.decode(value, { stream: true })
+        if (isSse) {
+          lineBuf += text
+          let newlineIdx = lineBuf.indexOf("\n")
+          while (newlineIdx !== -1) {
+            const line = lineBuf.slice(0, newlineIdx)
+            lineBuf = lineBuf.slice(newlineIdx + 1)
+            processSseLine(line)
+            newlineIdx = lineBuf.indexOf("\n")
+          }
+        } else if (!jsonOverflow) {
+          if (jsonBuf.length + text.length <= MAX_NON_STREAM_TELEMETRY_CHARS) {
+            jsonBuf += text
+          } else {
+            jsonOverflow = true
+            jsonBuf = ""
+          }
+        }
+        controller.enqueue(value)
+      }
+    },
+    cancel(reason) {
+      emitOnce()
+      return reader.cancel(reason)
+    }
+  })
+
+  return new Response(stream, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers
+  })
 }
 
 /**
@@ -149,6 +421,7 @@ export const createPsionicProviderPlugin = (
       Effect.gen(function* () {
         const providerID = Provider.ID.make(PSIONIC_PROVIDER_ID)
         const modelID = Model.ID.make(DEFAULT_PSIONIC_MODEL_ID)
+        const requestStartPerf = new WeakMap<Request, number>()
 
         yield* ctx.provider.transform((editor) => {
           const contextLimit = Math.max(1024, Math.floor(options.getContextLimit()))
@@ -234,10 +507,27 @@ export const createPsionicProviderPlugin = (
                 }
               }
 
-              event.request = new Request(targetUrl, {
+              const nextRequest = new Request(targetUrl, {
                 method: event.request.method,
                 headers,
                 ...(bodyText !== undefined ? { body: bodyText } : {})
+              })
+              requestStartPerf.set(nextRequest, performance.now())
+              event.request = nextRequest
+            }),
+          { providerID: PSIONIC_PROVIDER_ID }
+        )
+
+        yield* ctx.session.hook(
+          "http.response",
+          (event) =>
+            Effect.sync(() => {
+              if (!options.onTelemetry) return
+              const startPerfMs = requestStartPerf.get(event.request) ?? performance.now()
+              event.response = wrapPsionicResponseForTelemetry(event.response, {
+                startPerfMs,
+                isDsparkActive: () => options.isDsparkActive?.() === true,
+                onTelemetry: options.onTelemetry
               })
             }),
           { providerID: PSIONIC_PROVIDER_ID }

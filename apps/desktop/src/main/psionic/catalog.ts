@@ -30,8 +30,16 @@ export interface PsionicModelVariant {
 
 export interface PsionicCompanionFile {
   readonly id: string;
+  readonly name: string;
   readonly baseVariantId: string;
   readonly fileName: string;
+  readonly downloadURL: string;
+  readonly sourceURL: string;
+  readonly bytes: number;
+  readonly expectedBytes: number;
+  /** Lowercase hex SHA-256 digest of the pinned companion artifact. */
+  readonly sha256: string;
+  readonly diskHeadroomBytes: number;
   readonly description: string;
   readonly optional: true;
 }
@@ -251,9 +259,17 @@ export const PSIONIC_MODEL_CATALOG: readonly PsionicModelVariant[] = [
 /** Optional DSpark multi-token prediction draft head stored beside the base checkpoint. */
 export const DSPARK_MTP_COMPANION: PsionicCompanionFile = {
   id: "dspark-mtp",
+  name: "DSpark Speculative Drafter",
   baseVariantId: INKLING_2_MINI_IQ4_NL.id,
   fileName: "mtp.safetensors",
-  description: "Optional DSpark MTP speculative draft head for Inkling 2 Mini",
+  downloadURL:
+    "https://huggingface.co/thinkingmachines/Inkling-2-Mini/resolve/main/mtp.safetensors",
+  sourceURL: "https://huggingface.co/thinkingmachines/Inkling-2-Mini",
+  bytes: 635_801_416,
+  expectedBytes: 635_801_416,
+  sha256: "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2",
+  diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
+  description: "Optional DSpark MTP speculative draft head for Inkling 2 Mini (+640 MB)",
   optional: true,
 };
 

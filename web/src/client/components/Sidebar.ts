@@ -746,6 +746,8 @@ export const Sidebar = Html.component({
           return $.emit(SidebarEmit.RequestedOpenTeams())
         case "sign-out":
           return $.emit(SidebarEmit.RequestedSignOut())
+        case "sign-in":
+          return $.model
       }
     },
     ClickedOpenUsage: ($) => $.emit(SidebarEmit.RequestedOpenCredits()),

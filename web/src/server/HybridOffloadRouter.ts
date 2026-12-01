@@ -2,19 +2,32 @@ import { Context, Effect, Layer, Option } from "effect"
 import {
   computeEstimatedSavedUsdMicros,
   DEFAULT_OFFLOAD_POLICY_CONFIG,
+  isLoopbackPsionicUrl,
+  normalizeLoopbackPsionicBaseUrl,
   normalizeOffloadPolicy,
   parseLocalModelCapabilityTags,
+  probeLocalPsionicHealth,
   SYSTEM_ONE_TASK_KINDS,
   type LocalGpuRuntimeDiscovery,
+  type LocalPsionicEndpointInfo,
   type OffloadDecision,
   type OffloadPolicyConfig,
   type OffloadPolicyPatch,
   type OffloadSavingsSummary,
   type OffloadSavingsTaskBreakdown,
+  type PsionicHealthProbeResult,
   type SystemOneTaskKind
 } from "../shared/hybrid-offload.ts"
 import { AgentRuntimeStore, type AgentRuntimeStoreApi } from "./AgentRuntimeStore.ts"
 import { DesktopHostHub, type DesktopHostHubApi } from "./DesktopHostHub.ts"
+
+export {
+  isLoopbackPsionicUrl,
+  normalizeLoopbackPsionicBaseUrl,
+  probeLocalPsionicHealth,
+  type LocalPsionicEndpointInfo,
+  type PsionicHealthProbeResult
+}
 
 /**
  * Tiered System-One Hybrid Offload Router (`HybridOffloadRouter`) — ADE-6 (#54).
@@ -48,6 +61,17 @@ export interface PylonHealthState {
 export interface HybridOffloadRouterDeps {
   readonly desktopHub?: DesktopHostHubApi | undefined
   readonly runtimeStore?: AgentRuntimeStoreApi | undefined
+  /**
+   * Optional Electron main-process hook returning the active PsionicProcessSupervisor
+   * loopback endpoint (`http://127.0.0.1:<port>`, `psionicLocalModels: true`) when running.
+   */
+  readonly getLocalPsionicEndpoint?:
+    | (() => LocalPsionicEndpointInfo | null | Promise<LocalPsionicEndpointInfo | null>)
+    | undefined
+  /** Optional fetch implementation used for live `/health` probes (defaults to global fetch). */
+  readonly fetchFn?: typeof fetch | undefined
+  /** Maximum time in ms to wait for local Psionic `/health` probe before falling back (default: 750ms). */
+  readonly psionicHealthTimeoutMs?: number | undefined
 }
 
 export interface HybridOffloadRouterApi {
@@ -129,6 +153,7 @@ interface LocalCandidate {
   readonly available: boolean
   readonly desktopHostId: string | null
   readonly latencyMs: number | undefined
+  readonly unavailableReason?: string | undefined
 }
 
 const MAX_RECENT_DECISIONS = 200
@@ -290,6 +315,71 @@ export const makeHybridOffloadRouter = (
       const candidates: Array<LocalCandidate> = []
       const seenKeys = new Set<string>()
       const onlineByHostId = new Map<string, boolean>()
+
+      // 0. Check Electron's live local PsionicProcessSupervisor loopback endpoint if wired
+      if (deps.getLocalPsionicEndpoint !== undefined) {
+        const endpoint = yield* Effect.promise(() =>
+          Promise.resolve(deps.getLocalPsionicEndpoint!())
+        ).pipe(Effect.orElseSucceed(() => null))
+        if (endpoint !== null && endpoint.psionicLocalModels !== false) {
+          const psionicHostId = endpoint.desktopHostId?.trim() || "electron-local"
+          if (!desktopHostId || desktopHostId === psionicHostId) {
+            const cleanBase = normalizeLoopbackPsionicBaseUrl(endpoint.baseUrl)
+            if (cleanBase !== null) {
+              const key = `${psionicHostId}:inkling:${cleanBase}`
+              if (!seenKeys.has(key)) {
+                seenKeys.add(key)
+                const health = yield* Effect.promise(() =>
+                  probeLocalPsionicHealth(cleanBase, {
+                    fetchFn: deps.fetchFn,
+                    timeoutMs: deps.psionicHealthTimeoutMs ?? 750
+                  })
+                ).pipe(
+                  Effect.orElseSucceed(
+                    (): PsionicHealthProbeResult => ({
+                      ok: false,
+                      busy: false,
+                      engine: null,
+                      model: null,
+                      ctx: null,
+                      latencyMs: 0,
+                      reason: `Local Psionic server at ${cleanBase} is unreachable.`
+                    })
+                  )
+                )
+                const modelLabel =
+                  endpoint.modelLabel?.trim() || health.model?.trim() || "inkling-2-mini"
+                const models =
+                  modelLabel.toLowerCase() === "inkling-2-mini"
+                    ? ["inkling-2-mini"]
+                    : ["inkling-2-mini", modelLabel]
+                const gpuLabel =
+                  endpoint.gpuLabel?.trim() ||
+                  (health.engine === "psionic-cuda" ? "Psionic CUDA" : "Psionic Metal")
+                const available = health.ok && !health.busy
+                const unavailableReason = !health.ok
+                  ? (health.reason ??
+                      `Local Psionic server at ${cleanBase} is stopped or unreachable.`)
+                  : health.busy
+                    ? `Local Psionic server (${modelLabel}) is currently busy.`
+                    : undefined
+                candidates.push({
+                  runtimeId: `local:inkling:${pickPreferredModel(models, preferredLocalRuntimeId)}`,
+                  runtimeKind: "inkling",
+                  modelLabel,
+                  models,
+                  baseUrl: cleanBase,
+                  gpuLabel,
+                  available,
+                  desktopHostId: psionicHostId,
+                  latencyMs: health.latencyMs,
+                  ...(unavailableReason !== undefined ? { unavailableReason } : {})
+                })
+              }
+            }
+          }
+        }
+      }
 
       // 1. Check live desktop hosts from DesktopHostHub if wired
       if (deps.desktopHub !== undefined) {
@@ -554,7 +644,9 @@ export const makeHybridOffloadRouter = (
 
         for (const candidate of orderedCandidates) {
           if (!candidate.available) {
-            fallbackReason = `Local open-weight runtime "${candidate.modelLabel}" (${candidate.runtimeKind}) is offline or unavailable.`
+            fallbackReason =
+              candidate.unavailableReason ??
+              `Local open-weight runtime "${candidate.modelLabel}" (${candidate.runtimeKind}) is offline or unavailable.`
             continue
           }
           const observedLatency = input.latencyMsOverride ?? candidate.latencyMs

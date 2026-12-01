@@ -74,7 +74,8 @@ import {
   createLocalModelController,
   evaluatePackagedPsionicSmoke,
   isLocalModelSelection,
-  shouldBypassCloudAuthForSubmit
+  shouldBypassCloudAuthForSubmit,
+  shouldEnterOfflineLocalOnlyMode
 } from "./desktop.ts"
 import { detectInstalledExternalApps } from "./files/apps.ts"
 import {
@@ -98,6 +99,7 @@ import {
 import { DesktopTerminalManager, stripTerminalAnsi } from "./ide/terminal.ts"
 import { DesktopLogger } from "./logging.ts"
 import {
+  DSPARK_MTP_COMPANION,
   INKLING_2_MINI_CUSTOM,
   INKLING_2_MINI_IQ4_NL,
   PsionicLocalModelManager,
@@ -1358,5 +1360,281 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     })
     expect(intelMac.ok).toBe(true)
     expect(intelMac.requiredSidecar).toBe(false)
+  })
+
+  it("supports 1-click DSpark toggle/download/remove, telemetry diagnostics export, local Psionic endpoint bridge, and offline local_only gating", async () => {
+    // 1. Offline local_only admission policy
+    expect(
+      shouldEnterOfflineLocalOnlyMode({
+        offline: true,
+        selectedModel: "google/gemini-4-neon",
+        hasInstalledLocalWeights: true
+      })
+    ).toBe(true)
+    expect(
+      shouldEnterOfflineLocalOnlyMode({
+        offline: true,
+        selectedModel: "psionic/inkling-2-mini",
+        hasInstalledLocalWeights: false
+      })
+    ).toBe(true)
+    expect(
+      shouldEnterOfflineLocalOnlyMode({
+        offline: true,
+        selectedModel: "google/gemini-4-neon",
+        hasInstalledLocalWeights: false
+      })
+    ).toBe(false)
+    expect(
+      shouldEnterOfflineLocalOnlyMode({
+        offline: false,
+        selectedModel: "psionic/inkling-2-mini",
+        hasInstalledLocalWeights: true
+      })
+    ).toBe(false)
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-desktop-dspark-"))
+    const store = createDesktopStore(path.join(tmp, "desktop.sqlite"))
+    const makeGguf = (extra = 2048): Buffer => {
+      const buf = Buffer.alloc(128 + extra, 0x42)
+      buf.write("GGUF", 0, "ascii")
+      buf.writeUInt32LE(3, 4)
+      buf.write("general.architecture\0inkling2_loop", 24, "utf8")
+      return buf
+    }
+    const basePayload = makeGguf(8 * 1024)
+    const baseDigest = crypto.createHash("sha256").update(basePayload).digest("hex")
+    const mtpPayload = Buffer.alloc(16 * 1024, 0x77)
+    const mtpDigest = crypto.createHash("sha256").update(mtpPayload).digest("hex")
+    const envLogPath = path.join(tmp, "env-log.jsonl")
+
+    const httpServer = http.createServer((req, res) => {
+      if (req.url === "/model.gguf") {
+        res.writeHead(200, { "content-length": String(basePayload.length) })
+        res.end(basePayload)
+        return
+      }
+      if (req.url === "/mtp.safetensors") {
+        res.writeHead(200, { "content-length": String(mtpPayload.length) })
+        res.end(mtpPayload)
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+    await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", () => resolve()))
+    const httpPort = (httpServer.address() as net.AddressInfo).port
+    const freePort = await new Promise<number>((resolve, reject) => {
+      const s = net.createServer()
+      s.once("error", reject)
+      s.listen(0, "127.0.0.1", () => {
+        const p = (s.address() as net.AddressInfo).port
+        s.close(() => resolve(p))
+      })
+    })
+
+    const mockServeScript = path.join(tmp, "mock-dspark-serve.mjs")
+    fs.writeFileSync(
+      mockServeScript,
+      `
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+const args = process.argv.slice(2);
+const flag = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : ""; };
+const port = Number(flag("--port"));
+const model = path.basename(flag("--model"));
+const ctx = Number(flag("--ctx") || "32768");
+fs.appendFileSync(${JSON.stringify(envLogPath)}, JSON.stringify({ INK_DSPARK: process.env.INK_DSPARK ?? null }) + "\\n");
+const srv = http.createServer((req, res) => {
+  if (req.url === "/health") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ status: "ok", engine: "psionic-metal", ctx, lora: false, busy: false, model }));
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+srv.listen(port, "127.0.0.1");
+process.on("SIGTERM", () => srv.close(() => process.exit(0)));
+`,
+      "utf8"
+    )
+
+    const testVariant: PsionicModelVariant = {
+      ...INKLING_2_MINI_IQ4_NL,
+      downloadURL: `http://127.0.0.1:${httpPort}/model.gguf`,
+      expectedBytes: basePayload.length,
+      sha256: baseDigest,
+      diskHeadroomBytes: 1024
+    }
+
+    let currentPrefs = store.savePrefs({ localModelDsparkEnabled: false })
+    const broadcasts: Array<LocalModelSnapshot> = []
+
+    const psionic = new PsionicLocalModelManager({
+      defaultVariantId: testVariant.id,
+      store: {
+        homeDir: tmp,
+        env: {},
+        rootDir: path.join(tmp, "models"),
+        catalog: [testVariant],
+        companion: {
+          ...DSPARK_MTP_COMPANION,
+          downloadURL: `http://127.0.0.1:${httpPort}/mtp.safetensors`,
+          bytes: mtpPayload.length,
+          expectedBytes: mtpPayload.length,
+          sha256: mtpDigest,
+          diskHeadroomBytes: 1024
+        },
+        progressIntervalMs: 10
+      },
+      hardware: {
+        platform: "darwin",
+        arch: "arm64",
+        env: { OA_PSIONIC_BIN: mockServeScript },
+        existsSync: (p) => p === mockServeScript || fs.existsSync(p),
+        execFileFn: async () => ({
+          stdout: JSON.stringify({
+            ok: true,
+            backend: "metal",
+            device_name: "Apple M5 Max",
+            unified_memory: true,
+            system_ram_mb: 131072,
+            working_set_mb: 98304,
+            apple_family: 10,
+            gpu_vram_total_mb: 0,
+            gpu_vram_free_mb: 0,
+            sm_major: 0,
+            sm_minor: 0,
+            has_nvrtc: false,
+            has_ptx: false,
+            recommended_ctx: 32768,
+            error: null
+          }),
+          stderr: ""
+        })
+      },
+      supervisor: {
+        homeDir: tmp,
+        runDir: path.join(tmp, "run"),
+        logFilePath: path.join(tmp, "logs", "psionic-dspark.log"),
+        defaultPort: freePort,
+        portRangeStart: freePort,
+        portRangeEnd: freePort + 15,
+        healthPollMs: 25,
+        bootTimeoutMs: 4000,
+        stopTimeoutMs: 1500,
+        spawnCommand: { command: process.execPath, prefixArgs: [mockServeScript] }
+      },
+      getContextOverride: () => currentPrefs.localModelContextTokens,
+      getDsparkEnabled: () => currentPrefs.localModelDsparkEnabled
+    })
+
+    const controller = createLocalModelController({
+      psionic,
+      getPrefs: () => currentPrefs,
+      savePrefs: (patch) => {
+        currentPrefs = store.savePrefs(patch)
+        return currentPrefs
+      },
+      isTurnActive: () => false,
+      broadcastLocalModel: (snap) => broadcasts.push(snap),
+      pickGgufFile: async () => null,
+      revealDir: () => true,
+      openLog: async () => true,
+      throttleMs: 10
+    })
+
+    try {
+      expect(controller.getLocalPsionicEndpoint()).toBeNull()
+      await psionic.download(testVariant.id)
+      expect(controller.hasAnyInstalledVariant()).toBe(true)
+
+      // Start server with DSpark disabled -> passes INK_DSPARK=0
+      const startRes = await controller.handleInvoke("localModelServerStart", {})
+      expect(startRes?.["ok"]).toBe(true)
+      const runningNoDspark = startRes?.["snapshot"] as LocalModelSnapshot
+      expect(runningNoDspark.server.state).toBe("ready")
+      expect(runningNoDspark.server.dsparkActive).toBe(false)
+      expect(runningNoDspark.dspark.installed).toBe(false)
+      expect(controller.isDsparkActive()).toBe(false)
+
+      const endpoint = controller.getLocalPsionicEndpoint()
+      expect(endpoint).not.toBeNull()
+      expect(endpoint?.baseUrl).toBe(`http://127.0.0.1:${runningNoDspark.server.port}`)
+      expect(endpoint?.psionicLocalModels).toBe(true)
+
+      // Toggle DSpark ON -> auto-downloads + SHA-256 verifies mtp.safetensors & restarts server
+      const toggleOn = await controller.handleInvoke("localModelToggleDspark", { enabled: true })
+      expect(toggleOn?.["ok"]).toBe(true)
+      const deadline = Date.now() + 5000
+      while (
+        (!psionic.store.hasCompanionFile() || !controller.isDsparkActive()) &&
+        Date.now() < deadline
+      ) {
+        await new Promise((r) => setTimeout(r, 25))
+      }
+      expect(psionic.store.hasCompanionFile()).toBe(true)
+      expect(controller.isDsparkActive()).toBe(true)
+      const snapWithDspark = controller.buildSnapshot()
+      expect(snapWithDspark.dspark.installed).toBe(true)
+      expect(snapWithDspark.dspark.active).toBe(true)
+      expect(snapWithDspark.server.dsparkActive).toBe(true)
+
+      // Record live inference telemetry -> appears in snapshot broadcast & diagnostics export
+      controller.recordTelemetry({
+        decodeTokPerSec: 158.4,
+        promptTokens: 1200,
+        cachedTokens: 1128,
+        cacheHitRate: 0.94,
+        completionTokens: 210,
+        reasoningTokens: 84,
+        prefillMs: 110,
+        decodeMs: 1325,
+        elapsedMs: 1435,
+        dsparkActive: true,
+        costUsd: 0,
+        atMs: 1_796_050_000_000
+      })
+      const latestSnap = broadcasts[broadcasts.length - 1]
+      expect(latestSnap?.telemetry?.decodeTokPerSec).toBe(158.4)
+      expect(latestSnap?.telemetry?.cacheHitRate).toBe(0.94)
+      expect(latestSnap?.telemetry?.costUsd).toBe(0)
+      const diag = await controller.getDiagnostics()
+      expect((diag["telemetry"] as Record<string, unknown> | null)?.["decodeTokPerSec"]).toBe(158.4)
+      expect((diag["localPsionicEndpoint"] as Record<string, unknown> | null)?.["baseUrl"]).toBe(
+        `http://127.0.0.1:${snapWithDspark.server.port}`
+      )
+
+      // Toggle DSpark OFF -> restarts running server with INK_DSPARK=0 without deleting file
+      const toggleOff = await controller.handleInvoke("localModelToggleDspark", { enabled: false })
+      expect(toggleOff?.["ok"]).toBe(true)
+      expect(psionic.store.hasCompanionFile()).toBe(true)
+      expect(controller.isDsparkActive()).toBe(false)
+      expect((toggleOff?.["snapshot"] as LocalModelSnapshot).server.dsparkActive).toBe(false)
+
+      const spawnEnvs = fs
+        .readFileSync(envLogPath, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { INK_DSPARK: string | null })
+      expect(spawnEnvs.map((e) => e.INK_DSPARK)).toEqual(["0", null, "0"])
+
+      // Remove DSpark -> deletes mtp.safetensors without touching base GGUF weights
+      const delDspark = await controller.handleInvoke("localModelDeleteDspark", {})
+      expect(delDspark?.["ok"]).toBe(true)
+      expect(psionic.store.hasCompanionFile()).toBe(false)
+      expect(psionic.store.isInstalled(testVariant.id)).toBe(true)
+
+      // Stop server -> local Psionic endpoint returns null
+      await controller.handleInvoke("localModelServerStop", {})
+      expect(controller.getLocalPsionicEndpoint()).toBeNull()
+    } finally {
+      await controller.dispose()
+      store.close()
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()))
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
   })
 })

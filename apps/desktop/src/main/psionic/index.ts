@@ -21,6 +21,7 @@ import {
 import {
   PsionicModelStore,
   type DeleteVariantOptions,
+  type PsionicCompanionStatus,
   type PsionicDownloadProgress,
   type PsionicManifest,
   type PsionicStoreOptions,
@@ -43,6 +44,7 @@ export interface PsionicManagerOptions {
   hardware?: ProbeHardwareOptions;
   defaultVariantId?: string;
   getContextOverride?: () => number;
+  getDsparkEnabled?: () => boolean;
 }
 
 export interface PsionicHardwareProbeResult {
@@ -60,6 +62,7 @@ export class PsionicLocalModelManager extends EventEmitter {
   readonly supervisor: PsionicProcessSupervisor;
   private readonly hardwareOpts: ProbeHardwareOptions;
   private readonly getContextOverride: (() => number) | undefined;
+  private readonly getDsparkEnabled: (() => boolean) | undefined;
   private activeVariantId: string;
   private lastHardwareReport: PsionicHardwareReport | null = null;
 
@@ -69,6 +72,7 @@ export class PsionicLocalModelManager extends EventEmitter {
     this.supervisor = new PsionicProcessSupervisor(opts.supervisor);
     this.hardwareOpts = opts.hardware ?? {};
     this.getContextOverride = opts.getContextOverride;
+    this.getDsparkEnabled = opts.getDsparkEnabled;
     this.activeVariantId = opts.defaultVariantId ?? PSIONIC_MODEL_CATALOG[0].id;
 
     this.store.on("progress", (progress: PsionicDownloadProgress) => {
@@ -76,6 +80,9 @@ export class PsionicLocalModelManager extends EventEmitter {
     });
     this.store.on("status-change", (status: PsionicVariantStatus) => {
       this.emit("status-change", status);
+    });
+    this.store.on("companion-change", (status: PsionicCompanionStatus) => {
+      this.emit("companion-change", status);
     });
     this.supervisor.on("state", (snapshot: PsionicSupervisorSnapshot) => {
       this.emit("supervisor-state", snapshot);
@@ -87,7 +94,33 @@ export class PsionicLocalModelManager extends EventEmitter {
   }
 
   getCompanionSpec(): PsionicCompanionFile {
-    return DSPARK_MTP_COMPANION;
+    return this.store.companion ?? DSPARK_MTP_COMPANION;
+  }
+
+  getDsparkStatus(): PsionicCompanionStatus {
+    return this.store.getCompanionStatus();
+  }
+
+  async downloadDspark(): Promise<PsionicManifest> {
+    return await this.store.downloadCompanion();
+  }
+
+  async verifyDspark(): Promise<PsionicManifest> {
+    return await this.store.verifyCompanion();
+  }
+
+  async deleteDspark(
+    opts: Pick<DeleteVariantOptions, "isTurnActive"> = {},
+  ): Promise<void> {
+    await this.store.deleteCompanion(this.store.companion, {
+      ...(opts.isTurnActive ? { isTurnActive: opts.isTurnActive } : {}),
+      stopServer: async () => {
+        const snap = this.supervisor.getSnapshot();
+        if (snap.state !== "idle") {
+          await this.supervisor.stop();
+        }
+      },
+    });
   }
 
   getActiveVariantId(): string {
@@ -218,11 +251,16 @@ export class PsionicLocalModelManager extends EventEmitter {
         ? Math.max(4096, Math.min(65536, Math.round(override)))
         : policy.recommendedCtx;
 
+    const dsparkEnabled = this.getDsparkEnabled?.() ?? true;
+    const hasDspark = this.store.hasCompanionFile();
+
     return {
       variantId: variant.id,
       modelPath: this.store.weightsPath(baseVariant),
       loraPath: isOverlayVariant(variant) ? this.store.weightsPath(variant) : null,
       ctxTokens,
+      dsparkEnabled,
+      dsparkMtpPath: hasDspark ? this.store.companionPath() : null,
     };
   }
 

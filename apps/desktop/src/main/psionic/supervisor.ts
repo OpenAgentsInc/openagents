@@ -31,6 +31,7 @@ export interface PsionicSupervisorSnapshot {
   loraFile: string;
   engine: string | null;
   ctx: number | null;
+  dsparkActive: boolean;
   error: string | null;
 }
 
@@ -42,6 +43,10 @@ export interface PsionicLaunchRequest {
   ctxTokens: number;
   idleExitSeconds?: number;
   maxBodyMB?: number;
+  /** When false, passes `INK_DSPARK=0` in spawn env without deleting `mtp.safetensors`. */
+  dsparkEnabled?: boolean;
+  /** Absolute path to installed `mtp.safetensors` companion file, or null when absent. */
+  dsparkMtpPath?: string | null;
 }
 
 export interface PsionicSupervisorOptions {
@@ -164,6 +169,8 @@ export class PsionicProcessSupervisor extends EventEmitter {
   private loraFile = "";
   private engine: string | null = null;
   private ctx: number | null = null;
+  private dsparkActive = false;
+  private launchedDsparkEnabled: boolean | null = null;
   private error: string | null = null;
 
   private inFlightBoot: Promise<PsionicSupervisorSnapshot> | null = null;
@@ -208,6 +215,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
       loraFile: this.loraFile,
       engine: this.engine,
       ctx: this.ctx,
+      dsparkActive: this.dsparkActive,
       error: this.error,
     };
   }
@@ -222,6 +230,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
       loraFile: string;
       engine: string | null;
       ctx: number | null;
+      dsparkActive: boolean;
       error: string | null;
     }> = {},
   ): PsionicSupervisorSnapshot {
@@ -233,6 +242,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
     if ("loraFile" in patch) this.loraFile = patch.loraFile ?? "";
     if ("engine" in patch) this.engine = patch.engine ?? null;
     if ("ctx" in patch) this.ctx = patch.ctx ?? null;
+    if ("dsparkActive" in patch) this.dsparkActive = patch.dsparkActive ?? false;
     if ("error" in patch) this.error = patch.error ?? null;
     const snap = this.getSnapshot();
     this.emit("state", snap);
@@ -351,7 +361,8 @@ export class PsionicProcessSupervisor extends EventEmitter {
   }
 
   private requestKey(request: PsionicLaunchRequest): string {
-    return `${request.variantId}|${request.modelPath}|${request.loraPath ?? ""}|${request.ctxTokens}`;
+    const dsparkFlag = request.dsparkEnabled === false ? "0" : "1";
+    return `${request.variantId}|${request.modelPath}|${request.loraPath ?? ""}|${request.ctxTokens}|${dsparkFlag}|${request.dsparkMtpPath ?? ""}`;
   }
 
   /**
@@ -407,6 +418,8 @@ export class PsionicProcessSupervisor extends EventEmitter {
   ): Promise<PsionicSupervisorSnapshot> {
     const wantModelFile = path.basename(request.modelPath);
     const wantLoraFile = request.loraPath ? path.basename(request.loraPath) : "";
+    const wantDsparkEnabled = request.dsparkEnabled !== false;
+    const wantDsparkActive = wantDsparkEnabled && Boolean(request.dsparkMtpPath);
 
     // 1. Check candidate ports for an already-healthy server.
     const candidates = this.readCandidatePorts();
@@ -416,7 +429,9 @@ export class PsionicProcessSupervisor extends EventEmitter {
       if (!health) continue;
       const gotModel = health.model ?? "";
       const gotLora = health.lora_file ?? "";
-      if (gotModel === wantModelFile && gotLora === wantLoraFile) {
+      const dsparkCompatible =
+        this.launchedDsparkEnabled === null || this.launchedDsparkEnabled === wantDsparkEnabled;
+      if (gotModel === wantModelFile && gotLora === wantLoraFile && dsparkCompatible) {
         return this.setState("ready", {
           port: candidatePort,
           pid: this.readOwnedPid(),
@@ -425,6 +440,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
           loraFile: wantLoraFile,
           engine: health.engine,
           ctx: health.ctx ?? request.ctxTokens,
+          dsparkActive: wantDsparkActive,
           error: null,
         });
       }
@@ -454,7 +470,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
           : resolvePsionicBinary(this.resolveOpts());
       if (!resolvedBinaryPath) {
         const msg = "psionic-inkling-serve binary not found.";
-        this.setState("failed", { error: msg });
+        this.setState("failed", { dsparkActive: false, error: msg });
         throw new Error(msg);
       }
       spawnBin = resolvedBinaryPath;
@@ -478,6 +494,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
       loraFile: wantLoraFile,
       engine: null,
       ctx: request.ctxTokens,
+      dsparkActive: false,
       error: null,
     });
 
@@ -486,24 +503,40 @@ export class PsionicProcessSupervisor extends EventEmitter {
 
     const logFd = fs.openSync(this.logFilePath, "a");
     const spawnArgs = [...prefixArgs, ...this.buildSpawnArgs(request, port, kernelsPath)];
+    const spawnEnv: NodeJS.ProcessEnv = { ...this.env };
+    if (!wantDsparkEnabled) {
+      spawnEnv.INK_DSPARK = "0";
+      delete spawnEnv.INK_MTP_PATH;
+    } else {
+      delete spawnEnv.INK_DSPARK;
+      if (
+        request.dsparkMtpPath &&
+        path.dirname(request.dsparkMtpPath) !== path.dirname(request.modelPath)
+      ) {
+        spawnEnv.INK_MTP_PATH = request.dsparkMtpPath;
+      } else {
+        delete spawnEnv.INK_MTP_PATH;
+      }
+    }
 
     let child: ChildProcess;
     try {
       child = spawn(spawnBin, spawnArgs, {
         stdio: ["ignore", logFd, logFd],
         windowsHide: true,
-        env: this.env,
+        env: spawnEnv,
       });
     } catch (err) {
       fs.closeSync(logFd);
       const msg = `Failed to spawn psionic-inkling-serve: ${err instanceof Error ? err.message : String(err)}`;
-      this.setState("failed", { port: null, pid: null, error: msg });
+      this.setState("failed", { port: null, pid: null, dsparkActive: false, error: msg });
       throw new Error(msg);
     }
 
     fs.closeSync(logFd);
     this.child = child;
     this.pid = child.pid ?? null;
+    this.launchedDsparkEnabled = wantDsparkEnabled;
 
     if (this.pid !== null) {
       await fsp.writeFile(this.pidFilePath, `${this.pid}\n`, "utf8").catch(() => {});
@@ -536,6 +569,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
 
       if (this.state === "ready") {
         void this.cleanupRunFiles();
+        this.launchedDsparkEnabled = null;
         if (code === 0) {
           // Clean idle exit (--idle-exit-s) transitions back to idle.
           this.setState("idle", {
@@ -543,6 +577,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
             pid: null,
             engine: null,
             ctx: null,
+            dsparkActive: false,
             error: null,
           });
         } else {
@@ -551,6 +586,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
             pid: null,
             engine: null,
             ctx: null,
+            dsparkActive: false,
             error: `psionic-inkling-serve exited unexpectedly (code=${code ?? "null"}, signal=${sig ?? "none"}).`,
           });
         }
@@ -561,13 +597,21 @@ export class PsionicProcessSupervisor extends EventEmitter {
     while (Date.now() < deadline) {
       if (exitedEarly) {
         await this.cleanupRunFiles();
+        this.launchedDsparkEnabled = null;
         const tail = await readLogTail(this.logFilePath, 5);
         const detail =
           spawnErrMessage ??
           `exited with code=${exitCode ?? "null"}, signal=${exitSignal ?? "none"}`;
         const logSummary = tail.length > 0 ? `\nLast log lines:\n${tail.join("\n")}` : "";
         const msg = `psionic-inkling-serve failed during startup (${detail}).${logSummary}`;
-        this.setState("failed", { port: null, pid: null, engine: null, ctx: null, error: msg });
+        this.setState("failed", {
+          port: null,
+          pid: null,
+          engine: null,
+          ctx: null,
+          dsparkActive: false,
+          error: msg,
+        });
         throw new Error(msg);
       }
 
@@ -581,6 +625,7 @@ export class PsionicProcessSupervisor extends EventEmitter {
           loraFile: wantLoraFile,
           engine: health.engine,
           ctx: health.ctx ?? request.ctxTokens,
+          dsparkActive: wantDsparkActive,
           error: null,
         });
       }
@@ -593,7 +638,14 @@ export class PsionicProcessSupervisor extends EventEmitter {
     const tail = await readLogTail(this.logFilePath, 5);
     const logSummary = tail.length > 0 ? `\nLast log lines:\n${tail.join("\n")}` : "";
     const msg = `psionic-inkling-serve did not become healthy within ${this.bootTimeoutMs} ms.${logSummary}`;
-    this.setState("failed", { port: null, pid: null, engine: null, ctx: null, error: msg });
+    this.setState("failed", {
+      port: null,
+      pid: null,
+      engine: null,
+      ctx: null,
+      dsparkActive: false,
+      error: msg,
+    });
     throw new Error(msg);
   }
 
@@ -650,11 +702,13 @@ export class PsionicProcessSupervisor extends EventEmitter {
       }
 
       await this.cleanupRunFiles();
+      this.launchedDsparkEnabled = null;
       this.setState("idle", {
         port: null,
         pid: null,
         engine: null,
         ctx: null,
+        dsparkActive: false,
         error: null,
       });
     } finally {

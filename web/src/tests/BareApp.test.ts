@@ -3294,6 +3294,12 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
 
             yield* Effect.gen(function* () {
               const play = yield* HtmlPlay.make(BareApp, {})
+              // Signed-out login screen on Web/iOS/Android MUST NEVER show Electron local-only button
+              dispatchBareWorkerEvent({ kind: "auth", state: "signed_out" })
+              yield* TestHost.settle
+              yield* play.expect(Locator.testId("bare-login-gate")).toExist()
+              yield* play.expect(Locator.testId("bare-local-only-btn")).toBeAbsent()
+
               signInTestAccount()
               yield* TestHost.settle
               // Ensure sidebar is open on mobile narrow mode before clicking account menu
@@ -3310,6 +3316,7 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               yield* play.expect(Locator.testId("bare-settings-local-models")).toBeAbsent()
               yield* play.expect(Locator.testId("bare-local-model-download-btn")).toBeAbsent()
               yield* play.expect(Locator.testId("bare-local-model-variant-select")).toBeAbsent()
+              yield* play.expect(Locator.testId("bare-local-model-dspark")).toBeAbsent()
               yield* play.expect(Locator.text("Local Models (Psionic)")).toBeAbsent()
               assert.strictEqual(
                 invokedMethods.some((m) => m.startsWith("localModel")),
@@ -3328,6 +3335,382 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               else document.documentElement.setAttribute("data-desktop-host", prevHostAttr)
               if (prevMobileAttr === null) document.documentElement.removeAttribute("data-mobile-os")
               else document.documentElement.setAttribute("data-mobile-os", prevMobileAttr)
+            })
+          )
+        )
+      })
+  )
+
+  it.effect(
+    "supports Electron signed-out local_only mode, DSpark 1-click install/toggle/remove UI, live telemetry readout, and Sign in for Cloud upgrade",
+    () =>
+      Effect.gen(function* () {
+        const makeLocalSnap = (
+          overrides: Partial<BareLocalModelSnapshot> = {}
+        ): BareLocalModelSnapshot => ({
+          hardware: {
+            probed: true,
+            supported: true,
+            verdict: "LM_HW_OK",
+            reason: "Apple Silicon Metal ready (128 GB unified memory).",
+            backend: "metal",
+            deviceName: "Apple M5 Max",
+            unifiedMemory: true,
+            systemRamGB: 128,
+            gpuVramTotalGB: 0,
+            appleFamily: 10,
+            smMajor: 0,
+            smMinor: 0,
+            recommendedCtx: 32768,
+            recommendedVariantId: "inkling-2-mini",
+            freeDiskBytes: 250_000_000_000,
+            binaryAvailable: true,
+            probeError: null
+          },
+          activeVariantId: "inkling-2-mini",
+          selectedVariantId: "inkling-2-mini",
+          contextTokens: 0,
+          effectiveContextTokens: 32768,
+          reasoningEffort: "medium",
+          prewarm: true,
+          variants: [
+            {
+              id: "inkling-2-mini",
+              name: "Inkling 2 Mini (IQ4_NL)",
+              shortLabel: "IQ4_NL (32 GB Mac / 8 GB CUDA)",
+              quantization: "IQ4_NL",
+              fileName: "Inkling-2-Mini-IQ4_NL.gguf",
+              expectedBytes: 17_627_940_768,
+              minRamGB: 32,
+              minVramGB: 8,
+              isCustom: false,
+              baseVariantId: null,
+              requiresHFToken: false,
+              overlayKind: null,
+              state: "not_installed",
+              installed: false,
+              supportedOnHardware: true,
+              hardwareReason: "Apple Silicon Metal ready.",
+              downloadedBytes: 0,
+              totalBytes: 17_627_940_768,
+              verifyPct: 0,
+              error: null
+            }
+          ],
+          download: {
+            active: false,
+            variantId: null,
+            phase: "idle",
+            downloadedBytes: 0,
+            totalBytes: 0,
+            pct: 0,
+            bytesPerSec: 0,
+            etaSeconds: null,
+            verifyPct: 0
+          },
+          verifyPct: 0,
+          dspark: {
+            enabled: false,
+            installed: false,
+            active: false,
+            state: "not_installed",
+            fileName: "mtp.safetensors",
+            expectedBytes: 635_801_416,
+            downloadedBytes: 0,
+            verifyPct: 0,
+            sha256: "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2",
+            description: "Optional DSpark MTP speculative draft head for Inkling 2 Mini",
+            error: null
+          },
+          server: {
+            state: "idle",
+            port: null,
+            baseUrl: null,
+            engine: null,
+            ctx: null,
+            modelId: null,
+            modelFile: null,
+            loraFile: "",
+            dsparkActive: false,
+            error: null
+          },
+          telemetry: null,
+          logPath: "/tmp/psionic-inkling-serve.log",
+          modelsRootDir: "/tmp/models",
+          hfTokenConfigured: false,
+          ...overrides
+        })
+
+        const submitted: Array<string> = []
+        const spy: BareTestSpy = {
+          savedUserMessages: [],
+          submittedPayloads: [],
+          savedAssistantTurns: [],
+          magicStarts: [],
+          magicVerifies: [],
+          oauthStarts: [],
+          hydrateCalls: []
+        }
+        const testLayer = makeBareTestLayer(submitted, { spy })
+        resetBareNativeBridgeForTests()
+        const win = window as unknown as Record<string, unknown>
+        const prevOverride = win["__oaDesktopPostMessage"]
+        const prevIdeBridge = win["__oaIdeBridge"]
+        const prevHostAttr = document.documentElement.getAttribute("data-desktop-host")
+
+        let currentSnap = makeLocalSnap()
+        const postedMessages: Array<Record<string, unknown>> = []
+        const ideCalls: Array<{ readonly method: string; readonly params?: Record<string, unknown> | undefined }> = []
+        const ideListeners = new Set<(event: unknown) => void>()
+        const emitIdeEvent = (ev: unknown) => {
+          for (const listener of ideListeners) listener(ev)
+        }
+
+        document.documentElement.setAttribute("data-desktop-host", "electron")
+        win["__oaDesktopPostMessage"] = (payload: unknown) => {
+          if (typeof payload === "object" && payload !== null) {
+            postedMessages.push(payload as Record<string, unknown>)
+          }
+        }
+        win["__oaIdeBridge"] = {
+          platform: "electron",
+          invokeIde: async (method: string, params?: Record<string, unknown>) => {
+            ideCalls.push({ method, params })
+            if (method === "ideGetState") {
+              return {
+                ok: true,
+                platform: "electron",
+                cwd: "/workspace/openagents",
+                prefs: {
+                  selectedModel: "google/gemini-4-neon",
+                  panelOpen: false,
+                  activePanelTab: "review",
+                  panelWidth: 440,
+                  notificationsEnabled: true,
+                  interactiveApprovals: false
+                },
+                models: [
+                  { id: "google/gemini-4-neon", name: "Gemini 4 Neon", contextLimit: 1_000_000, outputLimit: 65_536 },
+                  {
+                    id: "psionic/inkling-2-mini",
+                    name: "Inkling 2 Mini (Local · $0)",
+                    contextLimit: 32768,
+                    outputLimit: 8192,
+                    local: true,
+                    ready: currentSnap.variants[0]?.installed ?? false
+                  }
+                ],
+                localModel: currentSnap,
+                git: { isGitRepo: false, branch: "", totalAdditions: 0, totalDeletions: 0, files: [] }
+              }
+            }
+            if (method === "localModelGetState") {
+              return { ok: true, snapshot: currentSnap }
+            }
+            if (method === "localModelDownloadDspark") {
+              currentSnap = makeLocalSnap({
+                ...currentSnap,
+                dspark: {
+                  ...currentSnap.dspark,
+                  enabled: true,
+                  installed: true,
+                  active: true,
+                  state: "ready",
+                  downloadedBytes: 635_801_416,
+                  verifyPct: 100
+                },
+                server: { ...currentSnap.server, state: "ready", engine: "psionic-metal", dsparkActive: true }
+              })
+              return { ok: true, started: true, snapshot: currentSnap }
+            }
+            if (method === "localModelToggleDspark") {
+              const enabled = Boolean(params?.["enabled"])
+              currentSnap = makeLocalSnap({
+                ...currentSnap,
+                dspark: {
+                  ...currentSnap.dspark,
+                  enabled,
+                  active: enabled && currentSnap.dspark.installed
+                },
+                server: { ...currentSnap.server, dsparkActive: enabled && currentSnap.dspark.installed }
+              })
+              return { ok: true, snapshot: currentSnap }
+            }
+            if (method === "localModelDeleteDspark") {
+              currentSnap = makeLocalSnap({
+                ...currentSnap,
+                dspark: {
+                  ...currentSnap.dspark,
+                  installed: false,
+                  active: false,
+                  state: "not_installed",
+                  downloadedBytes: 0,
+                  verifyPct: 0
+                },
+                server: { ...currentSnap.server, dsparkActive: false }
+              })
+              return { ok: true, snapshot: currentSnap }
+            }
+            return { ok: true, snapshot: currentSnap }
+          },
+          onIdeEvent: (listener: (event: unknown) => void) => {
+            ideListeners.add(listener)
+            return () => ideListeners.delete(listener)
+          }
+        }
+
+        yield* Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(BareApp, {})
+          // Stay signed out on Electron -> bareLocalModelSubscription MUST still fetch localModelGetState
+          dispatchBareWorkerEvent({ kind: "auth", state: "signed_out" })
+          yield* TestHost.settle
+
+          assert.ok(
+            ideCalls.some((c) => c.method === "localModelGetState"),
+            "Electron login screen must fetch localModelGetState before sign-in"
+          )
+          yield* play.expect(Locator.testId("bare-login-gate")).toExist()
+          yield* play.expect(Locator.testId("bare-local-only-btn")).toExist()
+          yield* play
+            .expect(Locator.testId("bare-local-only-btn"))
+            .toHaveText("Use Inkling 2 Mini locally without signing in")
+
+          // Click local-only button before base weights are installed -> opens Settings with highlighted download card
+          yield* play.click(Locator.testId("bare-local-only-btn"))
+          yield* TestHost.settle
+
+          yield* play.expect(Locator.testId("bare-login-gate")).toBeAbsent()
+          yield* play.expect(Locator.testId("bare-settings-view")).toExist()
+          yield* play
+            .expect(Locator.testId("bare-settings-local-models"))
+            .toHaveAttribute("data-highlighted", "true")
+          assert.ok(
+            postedMessages.some((m) => m["method"] === "setModel" && m["model"] === "psionic/inkling-2-mini"),
+            "Entering local_only must select psionic/inkling-2-mini"
+          )
+          assert.ok(
+            postedMessages.some((m) => m["method"] === "enterLocalOnly"),
+            "Entering local_only must notify native host"
+          )
+          // Zero WorkOS/Convex hydration or credits RPCs in local_only mode
+          assert.strictEqual(spy.hydrateCalls.length, 0)
+          assert.strictEqual(
+            postedMessages.some((m) => m["method"] === "creditsStatus" || m["method"] === "authSyncToken"),
+            false
+          )
+
+          // Settings -> Account shows "Sign in for Cloud Models & Sync" button in local_only mode
+          yield* play.expect(Locator.testId("bare-settings-signin-btn")).toExist()
+          yield* play
+            .expect(Locator.testId("bare-settings-signin-btn"))
+            .toHaveText("Sign in for Cloud Models & Sync")
+
+          // Verify DSpark 1-click Install -> Active badge -> live telemetry readout -> Switch OFF -> Remove DSpark
+          yield* play.expect(Locator.testId("bare-local-model-dspark")).toExist()
+          yield* play.expect(Locator.testId("bare-local-model-dspark-install-btn")).toExist()
+          yield* play.click(Locator.testId("bare-local-model-dspark-install-btn"))
+          yield* TestHost.settle
+          assert.ok(ideCalls.some((c) => c.method === "localModelDownloadDspark"))
+          yield* play.expect(Locator.testId("bare-local-model-dspark-badge")).toHaveText("Active")
+          yield* play.expect(Locator.testId("bare-local-model-dspark-remove-btn")).toExist()
+
+          // Push live Psionic turn telemetry via IDE_EVENT -> verify formatted readout
+          currentSnap = makeLocalSnap({
+            ...currentSnap,
+            variants: [
+              {
+                ...currentSnap.variants[0]!,
+                state: "ready",
+                installed: true,
+                downloadedBytes: 17_627_940_768,
+                verifyPct: 100
+              }
+            ],
+            telemetry: {
+              decodeTokPerSec: 142.0,
+              promptTokens: 2000,
+              cachedTokens: 1880,
+              cacheHitRate: 0.94,
+              completionTokens: 180,
+              reasoningTokens: 42,
+              prefillMs: 120,
+              decodeMs: 1267,
+              elapsedMs: 1387,
+              dsparkActive: true,
+              costUsd: 0,
+              atMs: 1_796_050_000_000
+            }
+          })
+          emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
+          yield* TestHost.settle
+          yield* play
+            .expect(Locator.testId("bare-local-model-telemetry"))
+            .toHaveText("Last turn: 142.0 tok/s · 94% prefix cache hit · $0.00 · DSpark")
+
+          // Toggle DSpark switch OFF -> invokes localModelToggleDspark({ enabled: false })
+          yield* play.click(Locator.testId("bare-local-model-dspark-switch"))
+          yield* TestHost.settle
+          assert.ok(
+            ideCalls.some(
+              (c) => c.method === "localModelToggleDspark" && c.params?.["enabled"] === false
+            )
+          )
+          yield* play.expect(Locator.testId("bare-local-model-dspark-badge")).toHaveText("Installed (Off)")
+
+          // Click Remove DSpark -> invokes localModelDeleteDspark
+          yield* play.click(Locator.testId("bare-local-model-dspark-remove-btn"))
+          yield* TestHost.settle
+          assert.ok(ideCalls.some((c) => c.method === "localModelDeleteDspark"))
+          yield* play.expect(Locator.testId("bare-local-model-dspark-install-btn")).toExist()
+
+          // Return to Chat in local_only mode -> chat works offline with zero cloud writes or $0 claim gate
+          yield* play.click(Locator.testId("bare-settings-back"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("bare-claim-credits-gate")).toBeAbsent()
+          yield* play.expect(Locator.testId("bare-sidebar-credits-amount")).toHaveText("$0.00 (Local)")
+
+          yield* play.type(Locator.testId("bare-input"), "Refactor foo.ts locally")
+          yield* play.click(Locator.testId("bare-submit"))
+          yield* TestHost.settle
+          assert.deepStrictEqual(submitted, ["Refactor foo.ts locally"])
+          dispatchBareWorkerEvent({ kind: "reply", text: "Done offline with Inkling 2 Mini." })
+          dispatchBareWorkerEvent({
+            kind: "ended",
+            ending: "finished",
+            text: "Done offline with Inkling 2 Mini."
+          })
+          yield* TestHost.settle
+          yield* play.expect(Locator.text("Done offline with Inkling 2 Mini.")).toExist()
+          assert.strictEqual(spy.savedUserMessages.length, 0)
+          assert.strictEqual(spy.savedAssistantTurns.length, 0)
+
+          // Start New Chat and switch back to offline conversation via sidebar
+          yield* play.click(Locator.testId("bare-new-chat"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.text("Done offline with Inkling 2 Mini.")).toBeAbsent()
+          yield* play.click(HtmlLocator.role("button", { name: "Refactor foo.ts locally" }))
+          yield* TestHost.settle
+          yield* play.expect(Locator.text("Done offline with Inkling 2 Mini.")).toExist()
+
+          // Account menu in local_only mode exposes "Sign in for Cloud Models & Sync" -> returns to login gate
+          yield* play.click(Locator.testId("bare-account-menu-trigger"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("account-menu-item-sign-in")).toExist()
+          yield* play.click(Locator.testId("account-menu-item-sign-in"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("bare-login-gate")).toExist()
+          assert.ok(postedMessages.some((m) => m["method"] === "exitLocalOnly"))
+        }).pipe(
+          Effect.provide(testLayer),
+          Effect.ensuring(
+            Effect.sync(() => {
+              resetBareNativeBridgeForTests()
+              if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
+              else win["__oaDesktopPostMessage"] = prevOverride
+              if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]
+              else win["__oaIdeBridge"] = prevIdeBridge
+              if (prevHostAttr === null) document.documentElement.removeAttribute("data-desktop-host")
+              else document.documentElement.setAttribute("data-desktop-host", prevHostAttr)
             })
           )
         )

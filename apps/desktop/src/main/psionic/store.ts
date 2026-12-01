@@ -63,6 +63,23 @@ export interface PsionicVariantStatus {
   error: string | null;
 }
 
+export interface PsionicCompanionStatus {
+  id: string;
+  fileName: string;
+  state: PsionicVariantInstallState;
+  installed: boolean;
+  verified: boolean;
+  path: string;
+  partPath: string;
+  bytes: number;
+  expectedBytes: number;
+  downloadedBytes: number;
+  verifyPct: number;
+  sha256: string;
+  description: string;
+  error: string | null;
+}
+
 /**
  * Pluggable encrypted token storage callback (e.g., backed by Electron safeStorage).
  */
@@ -76,6 +93,7 @@ export interface PsionicStoreOptions {
   rootDir?: string;
   homeDir?: string;
   catalog?: readonly PsionicModelVariant[];
+  companion?: PsionicCompanionFile;
   fetchFn?: typeof fetch;
   secretStorage?: PsionicSecretStorage;
   env?: NodeJS.ProcessEnv;
@@ -233,6 +251,7 @@ async function writeAtomicFile(filePath: string, content: string): Promise<void>
 export class PsionicModelStore extends EventEmitter {
   readonly rootDir: string;
   readonly catalog: readonly PsionicModelVariant[];
+  readonly companion: PsionicCompanionFile;
   private readonly homeDir: string;
   private readonly fetchFn: typeof fetch;
   private readonly secretStorage: PsionicSecretStorage | undefined;
@@ -245,6 +264,8 @@ export class PsionicModelStore extends EventEmitter {
 
   private activeDownload: {
     variantId: string;
+    partPath: string;
+    isCompanion: boolean;
     controller: AbortController;
     mode: "running" | "pausing" | "canceling";
     promise: Promise<void>;
@@ -260,6 +281,7 @@ export class PsionicModelStore extends EventEmitter {
     this.homeDir = opts.homeDir ?? os.homedir();
     this.rootDir = opts.rootDir ?? path.join(this.homeDir, ".openagents", "models");
     this.catalog = opts.catalog ?? PSIONIC_MODEL_CATALOG;
+    this.companion = opts.companion ?? DSPARK_MTP_COMPANION;
     this.fetchFn = opts.fetchFn ?? fetch;
     this.secretStorage = opts.secretStorage;
     this.env = opts.env ?? process.env;
@@ -296,17 +318,169 @@ export class PsionicModelStore extends EventEmitter {
     return path.join(this.variantDir(variant), "manifest.json");
   }
 
-  companionPath(companion: PsionicCompanionFile = DSPARK_MTP_COMPANION): string {
+  companionPath(companion: PsionicCompanionFile = this.companion): string {
     return path.join(this.variantDir(companion.baseVariantId), companion.fileName);
   }
 
-  hasCompanionFile(companion: PsionicCompanionFile = DSPARK_MTP_COMPANION): boolean {
+  companionPartPath(companion: PsionicCompanionFile = this.companion): string {
+    return `${this.companionPath(companion)}.part`;
+  }
+
+  companionManifestPath(companion: PsionicCompanionFile = this.companion): string {
+    return path.join(this.variantDir(companion.baseVariantId), `${companion.id}.manifest.json`);
+  }
+
+  hasCompanionFile(companion: PsionicCompanionFile = this.companion): boolean {
     try {
       const st = fs.statSync(this.companionPath(companion));
       return st.isFile() && st.size > 0;
     } catch {
       return false;
     }
+  }
+
+  readVerifiedCompanionManifest(
+    companion: PsionicCompanionFile = this.companion,
+  ): PsionicManifest | null {
+    const mPath = this.companionManifestPath(companion);
+    const cPath = this.companionPath(companion);
+    let raw: string;
+    let stat: fs.Stats;
+    try {
+      raw = fs.readFileSync(mPath, "utf8");
+      stat = fs.statSync(cPath);
+    } catch {
+      return null;
+    }
+
+    let parsed: Partial<PsionicManifest>;
+    try {
+      parsed = JSON.parse(raw) as Partial<PsionicManifest>;
+    } catch {
+      return null;
+    }
+
+    if (
+      parsed.verified !== true ||
+      parsed.model_id !== companion.id ||
+      parsed.weights !== companion.fileName ||
+      typeof parsed.bytes !== "number" ||
+      typeof parsed.mtime !== "number" ||
+      typeof parsed.sha256 !== "string" ||
+      parsed.sha256.length === 0
+    ) {
+      return null;
+    }
+
+    if (companion.sha256 && parsed.sha256.toLowerCase() !== companion.sha256.toLowerCase()) {
+      return null;
+    }
+
+    const diskMtimeSec = Math.floor(stat.mtimeMs / 1000);
+    if (stat.size !== parsed.bytes || diskMtimeSec !== parsed.mtime) {
+      return null;
+    }
+
+    return {
+      model_id: parsed.model_id,
+      weights: parsed.weights,
+      bytes: parsed.bytes,
+      sha256: parsed.sha256.toLowerCase(),
+      mtime: parsed.mtime,
+      verified: true,
+      loops: typeof parsed.loops === "number" ? parsed.loops : INKLING_DEFAULT_LOOPS,
+      verified_at: typeof parsed.verified_at === "number" ? parsed.verified_at : diskMtimeSec,
+    };
+  }
+
+  private async writeVerifiedCompanionManifest(
+    companion: PsionicCompanionFile,
+    sha256: string,
+  ): Promise<PsionicManifest> {
+    const cPath = this.companionPath(companion);
+    const stat = await fsp.stat(cPath);
+    const manifest: PsionicManifest = {
+      model_id: companion.id,
+      weights: companion.fileName,
+      bytes: stat.size,
+      sha256: sha256.toLowerCase(),
+      mtime: Math.floor(stat.mtimeMs / 1000),
+      verified: true,
+      loops: INKLING_DEFAULT_LOOPS,
+      verified_at: Math.floor(Date.now() / 1000),
+    };
+    const sortedJson = `${JSON.stringify({
+      bytes: manifest.bytes,
+      loops: manifest.loops,
+      model_id: manifest.model_id,
+      mtime: manifest.mtime,
+      sha256: manifest.sha256,
+      verified: manifest.verified,
+      verified_at: manifest.verified_at,
+      weights: manifest.weights,
+    })}\n`;
+    await writeAtomicFile(this.companionManifestPath(companion), sortedJson);
+    return manifest;
+  }
+
+  getCompanionStatus(companion: PsionicCompanionFile = this.companion): PsionicCompanionStatus {
+    const cPath = this.companionPath(companion);
+    const pPath = this.companionPartPath(companion);
+    const manifest = this.readVerifiedCompanionManifest(companion);
+
+    let diskBytes = 0;
+    let installed = false;
+    try {
+      const st = fs.statSync(cPath);
+      if (st.isFile() && st.size > 0) {
+        installed = true;
+        diskBytes = st.size;
+      }
+    } catch {
+      installed = false;
+    }
+
+    let downloadedBytes = diskBytes;
+    if (!installed) {
+      try {
+        downloadedBytes = fs.statSync(pPath).size;
+      } catch {
+        downloadedBytes = 0;
+      }
+    }
+
+    const error = this.variantErrors.get(companion.id) ?? null;
+    let state: PsionicVariantInstallState;
+    if (this.activeVerifyVariantId === companion.id) {
+      state = "verifying";
+    } else if (this.activeDownload?.variantId === companion.id) {
+      state = "downloading";
+    } else if (this.pausedVariants.has(companion.id)) {
+      state = "paused";
+    } else if (installed) {
+      state = "ready";
+    } else if (error) {
+      state = "error";
+    } else {
+      state = "not_installed";
+    }
+
+    return {
+      id: companion.id,
+      fileName: companion.fileName,
+      state,
+      installed,
+      verified: manifest !== null,
+      path: cPath,
+      partPath: pPath,
+      bytes: diskBytes,
+      expectedBytes: companion.expectedBytes,
+      downloadedBytes,
+      verifyPct: this.lastVerifyPct.get(companion.id) ?? (installed ? 100 : 0),
+      sha256: companion.sha256,
+      description: companion.description,
+      error,
+    };
   }
 
   /**
@@ -640,15 +814,18 @@ export class PsionicModelStore extends EventEmitter {
 
   async cancel(): Promise<void> {
     if (!this.activeDownload) return;
-    const { variantId, controller, promise } = this.activeDownload;
+    const { variantId, partPath, isCompanion, controller, promise } = this.activeDownload;
     this.activeDownload.mode = "canceling";
     this.pausedVariants.delete(variantId);
     controller.abort();
     await promise.catch(() => {});
-    const v = this.getVariant(variantId);
-    await fsp.rm(this.partPath(v), { force: true }).catch(() => {});
+    await fsp.rm(partPath, { force: true }).catch(() => {});
     this.variantErrors.delete(variantId);
-    this.emit("status-change", this.getStatus(variantId));
+    if (isCompanion) {
+      this.emit("companion-change", this.getCompanionStatus());
+    } else {
+      this.emit("status-change", this.getStatus(variantId));
+    }
   }
 
   private async downloadSingleVariant(variant: PsionicModelVariant): Promise<PsionicManifest> {
@@ -665,6 +842,8 @@ export class PsionicModelStore extends EventEmitter {
 
     this.activeDownload = {
       variantId: variant.id,
+      partPath: this.partPath(variant),
+      isCompanion: false,
       controller,
       mode: "running",
       promise: donePromise,
@@ -698,13 +877,207 @@ export class PsionicModelStore extends EventEmitter {
     }
   }
 
-  private async runRangeDownloadAndVerify(
-    variant: PsionicModelVariant,
-    signal: AbortSignal,
+  /**
+   * Downloads and SHA-256-verifies the optional DSpark companion (`mtp.safetensors`)
+   * into `~/.openagents/models/inkling-2-mini/mtp.safetensors` with resumable Range requests.
+   */
+  async downloadCompanion(
+    companion: PsionicCompanionFile = this.companion,
   ): Promise<PsionicManifest> {
-    const dir = this.variantDir(variant);
-    const pPath = this.partPath(variant);
-    const wPath = this.weightsPath(variant);
+    const existingManifest = this.readVerifiedCompanionManifest(companion);
+    if (existingManifest) {
+      return existingManifest;
+    }
+    if (this.activeDownload) {
+      throw new Error(
+        `A download is already in progress for "${this.activeDownload.variantId}".`,
+      );
+    }
+
+    // If mtp.safetensors already exists on disk without a manifest, verify it in place first.
+    if (this.hasCompanionFile(companion)) {
+      try {
+        return await this.verifyCompanion(companion);
+      } catch {
+        // Corrupt or mismatched file on disk: proceed to re-download cleanly.
+      }
+    }
+
+    this.pausedVariants.delete(companion.id);
+    this.variantErrors.delete(companion.id);
+
+    const controller = new AbortController();
+    let resolveDone!: () => void;
+    const donePromise = new Promise<void>((res) => {
+      resolveDone = res;
+    });
+
+    const pPath = this.companionPartPath(companion);
+    const cPath = this.companionPath(companion);
+
+    this.activeDownload = {
+      variantId: companion.id,
+      partPath: pPath,
+      isCompanion: true,
+      controller,
+      mode: "running",
+      promise: donePromise,
+    };
+    this.emit("companion-change", this.getCompanionStatus(companion));
+
+    try {
+      await this.downloadUrlToPartFile({
+        id: companion.id,
+        name: companion.name,
+        fileName: companion.fileName,
+        downloadURL: companion.downloadURL,
+        expectedBytes: companion.expectedBytes,
+        diskHeadroomBytes: companion.diskHeadroomBytes,
+        requiresHFToken: false,
+        httpRangeEnd: null,
+        dir: path.dirname(cPath),
+        partPath: pPath,
+        signal: controller.signal,
+      });
+
+      this.activeVerifyVariantId = companion.id;
+      this.emit("companion-change", this.getCompanionStatus(companion));
+
+      const verified = await this.verifyFileSha256(pPath, companion.sha256, companion.id);
+      if (!verified.ok) {
+        await fsp.rm(pPath, { force: true }).catch(() => {});
+        throw new Error(verified.error ?? `Verification failed for ${companion.fileName}.`);
+      }
+      if (companion.expectedBytes > 0 && verified.bytes !== companion.expectedBytes) {
+        await fsp.rm(pPath, { force: true }).catch(() => {});
+        throw new Error(
+          `Size mismatch for ${companion.fileName} (expected ${companion.expectedBytes} bytes, got ${verified.bytes} bytes).`,
+        );
+      }
+
+      await fsp.rename(pPath, cPath);
+      const manifest = await this.writeVerifiedCompanionManifest(companion, verified.sha256);
+      this.activeVerifyVariantId = null;
+      this.variantErrors.delete(companion.id);
+      this.emit("companion-change", this.getCompanionStatus(companion));
+      return manifest;
+    } catch (err) {
+      const mode = this.activeDownload?.mode;
+      if (mode === "pausing") {
+        this.pausedVariants.add(companion.id);
+        this.emit("companion-change", this.getCompanionStatus(companion));
+        throw new Error(`Download paused for "${companion.id}".`);
+      }
+      if (mode === "canceling") {
+        this.emit("companion-change", this.getCompanionStatus(companion));
+        throw new Error(`Download canceled for "${companion.id}".`);
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      this.variantErrors.set(companion.id, message);
+      this.emit("companion-change", this.getCompanionStatus(companion));
+      throw err;
+    } finally {
+      if (this.activeDownload?.variantId === companion.id) {
+        this.activeDownload = null;
+      }
+      this.activeVerifyVariantId = null;
+      resolveDone();
+    }
+  }
+
+  /**
+   * Verifies an existing DSpark companion file (`mtp.safetensors`) on disk against its pinned SHA-256.
+   */
+  async verifyCompanion(
+    companion: PsionicCompanionFile = this.companion,
+  ): Promise<PsionicManifest> {
+    if (this.isBusy()) {
+      throw new Error("Cannot verify DSpark while another download or verification is active.");
+    }
+    const cPath = this.companionPath(companion);
+    try {
+      const st = await fsp.stat(cPath);
+      if (!st.isFile() || st.size <= 0) {
+        throw new Error(`DSpark companion file "${companion.fileName}" is missing or empty.`);
+      }
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") {
+        throw new Error(`DSpark companion file "${companion.fileName}" is not downloaded yet.`);
+      }
+      throw err;
+    }
+
+    this.activeVerifyVariantId = companion.id;
+    this.variantErrors.delete(companion.id);
+    this.emit("companion-change", this.getCompanionStatus(companion));
+
+    try {
+      const verified = await this.verifyFileSha256(cPath, companion.sha256, companion.id);
+      if (!verified.ok) {
+        throw new Error(verified.error ?? `Verification failed for ${companion.fileName}.`);
+      }
+      if (companion.expectedBytes > 0 && verified.bytes !== companion.expectedBytes) {
+        throw new Error(
+          `Size mismatch for ${companion.fileName} (expected ${companion.expectedBytes} bytes, got ${verified.bytes} bytes).`,
+        );
+      }
+      const manifest = await this.writeVerifiedCompanionManifest(companion, verified.sha256);
+      this.activeVerifyVariantId = null;
+      this.variantErrors.delete(companion.id);
+      this.emit("companion-change", this.getCompanionStatus(companion));
+      return manifest;
+    } catch (err) {
+      this.activeVerifyVariantId = null;
+      const msg = err instanceof Error ? err.message : String(err);
+      this.variantErrors.set(companion.id, msg);
+      this.emit("companion-change", this.getCompanionStatus(companion));
+      throw err;
+    }
+  }
+
+  /**
+   * Deletes `mtp.safetensors` (+ partial/manifest) without removing base model weights.
+   */
+  async deleteCompanion(
+    companion: PsionicCompanionFile = this.companion,
+    opts: DeleteVariantOptions = {},
+  ): Promise<void> {
+    if (opts.isTurnActive?.()) {
+      throw new Error("Cannot remove DSpark while an inference turn is active.");
+    }
+    if (this.isBusy(companion.id)) {
+      throw new Error(
+        `Cannot remove "${companion.fileName}" while a download or verification is in progress.`,
+      );
+    }
+    if (opts.stopServer) {
+      await opts.stopServer();
+    }
+    await fsp.rm(this.companionPath(companion), { force: true });
+    await fsp.rm(this.companionPartPath(companion), { force: true });
+    await fsp.rm(this.companionManifestPath(companion), { force: true });
+
+    this.pausedVariants.delete(companion.id);
+    this.variantErrors.delete(companion.id);
+    this.lastVerifyPct.delete(companion.id);
+    this.emit("companion-change", this.getCompanionStatus(companion));
+  }
+
+  private async downloadUrlToPartFile(target: {
+    readonly id: string;
+    readonly name: string;
+    readonly fileName: string;
+    readonly downloadURL: string;
+    readonly expectedBytes: number;
+    readonly diskHeadroomBytes: number;
+    readonly requiresHFToken: boolean;
+    readonly httpRangeEnd: number | null;
+    readonly dir: string;
+    readonly partPath: string;
+    readonly signal: AbortSignal;
+  }): Promise<void> {
+    const { dir, partPath: pPath, signal } = target;
     await fsp.mkdir(dir, { recursive: true });
 
     let curBytes = 0;
@@ -714,17 +1087,17 @@ export class PsionicModelStore extends EventEmitter {
       curBytes = 0;
     }
 
-    if (variant.expectedBytes > 0 && curBytes > variant.expectedBytes) {
+    if (target.expectedBytes > 0 && curBytes > target.expectedBytes) {
       await fsp.rm(pPath, { force: true });
       curBytes = 0;
     }
 
-    const remainingBytes = Math.max(0, variant.expectedBytes - curBytes);
-    const requiredFree = remainingBytes + variant.diskHeadroomBytes;
+    const remainingBytes = Math.max(0, target.expectedBytes - curBytes);
+    const requiredFree = remainingBytes + target.diskHeadroomBytes;
     const freeBytes = this.freeDiskBytesFn(dir);
     if (freeBytes > 0 && freeBytes < requiredFree) {
       throw new Error(
-        `Insufficient free disk space for ${variant.name}: need ${requiredFree} bytes, only ${freeBytes} bytes available.`,
+        `Insufficient free disk space for ${target.name}: need ${requiredFree} bytes, only ${freeBytes} bytes available.`,
       );
     }
 
@@ -732,9 +1105,9 @@ export class PsionicModelStore extends EventEmitter {
     const hfToken = await this.resolveHFToken();
     if (hfToken) {
       headers.Authorization = `Bearer ${hfToken}`;
-    } else if (variant.requiresHFToken) {
+    } else if (target.requiresHFToken) {
       throw new Error(
-        `${variant.name} requires a Hugging Face token. Configure a token before downloading.`,
+        `${target.name} requires a Hugging Face token. Configure a token before downloading.`,
       );
     }
 
@@ -742,20 +1115,20 @@ export class PsionicModelStore extends EventEmitter {
     let attempt = 0;
     let emaBytesPerSec = 0;
 
-    while (variant.expectedBytes === 0 || curBytes < variant.expectedBytes) {
+    while (target.expectedBytes === 0 || curBytes < target.expectedBytes) {
       if (signal.aborted) {
         throw new Error("Aborted");
       }
 
       const reqHeaders: Record<string, string> = { ...headers };
-      if (curBytes > 0 || variant.httpRangeEnd !== null) {
-        const rangeEnd = variant.httpRangeEnd !== null ? String(variant.httpRangeEnd) : "";
+      if (curBytes > 0 || target.httpRangeEnd !== null) {
+        const rangeEnd = target.httpRangeEnd !== null ? String(target.httpRangeEnd) : "";
         reqHeaders.Range = `bytes=${curBytes}-${rangeEnd}`;
       }
 
       let response: Response;
       try {
-        response = await this.fetchFn(variant.downloadURL, {
+        response = await this.fetchFn(target.downloadURL, {
           method: "GET",
           headers: reqHeaders,
           redirect: "follow",
@@ -766,7 +1139,7 @@ export class PsionicModelStore extends EventEmitter {
         attempt += 1;
         if (attempt > this.maxRetries) {
           const msg = err instanceof Error ? err.message : String(err);
-          throw new Error(`Network error downloading ${variant.fileName}: ${msg}`);
+          throw new Error(`Network error downloading ${target.fileName}: ${msg}`);
         }
         await sleep(this.retryDelayMs * attempt, signal);
         continue;
@@ -774,12 +1147,12 @@ export class PsionicModelStore extends EventEmitter {
 
       if (response.status === 401 || response.status === 403) {
         throw new Error(
-          `Access denied (HTTP ${response.status}) for ${variant.fileName}. Check your Hugging Face token.`,
+          `Access denied (HTTP ${response.status}) for ${target.fileName}. Check your Hugging Face token.`,
         );
       }
 
       if (response.status === 416) {
-        if (variant.expectedBytes > 0 && curBytes === variant.expectedBytes) {
+        if (target.expectedBytes > 0 && curBytes === target.expectedBytes) {
           break;
         }
         // Offset invalid on server: restart cleanly from byte 0.
@@ -787,7 +1160,7 @@ export class PsionicModelStore extends EventEmitter {
         curBytes = 0;
         attempt += 1;
         if (attempt > this.maxRetries) {
-          throw new Error(`HTTP 416 Range Not Satisfiable for ${variant.fileName}.`);
+          throw new Error(`HTTP 416 Range Not Satisfiable for ${target.fileName}.`);
         }
         continue;
       }
@@ -796,7 +1169,7 @@ export class PsionicModelStore extends EventEmitter {
         attempt += 1;
         if (attempt > this.maxRetries) {
           throw new Error(
-            `Download failed for ${variant.fileName} after ${this.maxRetries} retries (HTTP ${response.status}).`,
+            `Download failed for ${target.fileName} after ${this.maxRetries} retries (HTTP ${response.status}).`,
           );
         }
         await sleep(this.retryDelayMs * attempt, signal);
@@ -805,7 +1178,7 @@ export class PsionicModelStore extends EventEmitter {
 
       if (response.status !== 200 && response.status !== 206) {
         throw new Error(
-          `Unexpected HTTP ${response.status} while downloading ${variant.fileName}.`,
+          `Unexpected HTTP ${response.status} while downloading ${target.fileName}.`,
         );
       }
 
@@ -819,14 +1192,14 @@ export class PsionicModelStore extends EventEmitter {
       const contentLengthHeader = response.headers.get("content-length");
       const contentLength = contentLengthHeader ? Number(contentLengthHeader) : 0;
       const totalBytes =
-        variant.expectedBytes > 0
-          ? variant.expectedBytes
+        target.expectedBytes > 0
+          ? target.expectedBytes
           : contentLength > 0
             ? curBytes + contentLength
             : 0;
 
       if (!response.body) {
-        throw new Error(`Empty response body while downloading ${variant.fileName}.`);
+        throw new Error(`Empty response body while downloading ${target.fileName}.`);
       }
 
       const writer = fs.createWriteStream(pPath, { flags: append ? "a" : "w" });
@@ -855,7 +1228,7 @@ export class PsionicModelStore extends EventEmitter {
         const etaSeconds =
           totalBytes > 0 && emaBytesPerSec > 0 ? Math.ceil(rem / emaBytesPerSec) : null;
         this.emit("progress", {
-          variantId: variant.id,
+          variantId: target.id,
           phase: "downloading",
           downloadedBytes: curBytes,
           totalBytes,
@@ -896,28 +1269,51 @@ export class PsionicModelStore extends EventEmitter {
         attempt += 1;
         if (attempt > this.maxRetries) {
           const msg = err instanceof Error ? err.message : String(err);
-          throw new Error(`Stream interrupted downloading ${variant.fileName}: ${msg}`);
+          throw new Error(`Stream interrupted downloading ${target.fileName}: ${msg}`);
         }
         await sleep(this.retryDelayMs * attempt, signal);
       }
 
       if (!streamFailed) {
-        if (variant.expectedBytes === 0) {
+        if (target.expectedBytes === 0) {
           break;
         }
-        if (curBytes >= variant.expectedBytes) {
+        if (curBytes >= target.expectedBytes) {
           break;
         }
         // Premature EOF before expectedBytes: retry Range from new curBytes.
         attempt += 1;
         if (attempt > this.maxRetries) {
           throw new Error(
-            `Download truncated for ${variant.fileName}: received ${curBytes} of ${variant.expectedBytes} bytes.`,
+            `Download truncated for ${target.fileName}: received ${curBytes} of ${target.expectedBytes} bytes.`,
           );
         }
         await sleep(this.retryDelayMs * attempt, signal);
       }
     }
+  }
+
+  private async runRangeDownloadAndVerify(
+    variant: PsionicModelVariant,
+    signal: AbortSignal,
+  ): Promise<PsionicManifest> {
+    const dir = this.variantDir(variant);
+    const pPath = this.partPath(variant);
+    const wPath = this.weightsPath(variant);
+
+    await this.downloadUrlToPartFile({
+      id: variant.id,
+      name: variant.name,
+      fileName: variant.fileName,
+      downloadURL: variant.downloadURL,
+      expectedBytes: variant.expectedBytes,
+      diskHeadroomBytes: variant.diskHeadroomBytes,
+      requiresHFToken: variant.requiresHFToken,
+      httpRangeEnd: variant.httpRangeEnd,
+      dir,
+      partPath: pPath,
+      signal,
+    });
 
     // Verification phase (streaming SHA-256 + GGUF/overlay header check when unpinned).
     this.activeVerifyVariantId = variant.id;

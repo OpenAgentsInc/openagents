@@ -463,7 +463,8 @@ export const AccountMenuAction = Schema.Literals([
   "credits",
   "environments",
   "teams",
-  "sign-out"
+  "sign-out",
+  "sign-in"
 ])
 export type AccountMenuAction = typeof AccountMenuAction.Type
 
@@ -478,6 +479,7 @@ export const SidebarAccountMenuProps = Schema.Struct({
   showCredits: Schema.optional(Schema.Boolean),
   showEnvironments: Schema.optional(Schema.Boolean),
   showTeams: Schema.optional(Schema.Boolean),
+  authAction: Schema.optional(Schema.Literals(["sign-out", "sign-in"])),
   testId: Schema.optional(Schema.String)
 })
 export type SidebarAccountMenuProps = typeof SidebarAccountMenuProps.Type
@@ -504,6 +506,7 @@ const toAccountMenuAction = (value: string): AccountMenuAction | null => {
     case "environments":
     case "teams":
     case "sign-out":
+    case "sign-in":
       return value
     default:
       return null
@@ -572,13 +575,22 @@ export const SidebarAccountMenu = Html.component({
         separatorBefore: props.showEnvironments === false && rawMenuItems.length > 0
       })
     }
-    rawMenuItems.push({
-      value: "sign-out",
-      label: "Sign out",
-      icon: "log-out",
-      separatorBefore: rawMenuItems.length > 0,
-      danger: true
-    })
+    if (props.authAction === "sign-in") {
+      rawMenuItems.push({
+        value: "sign-in",
+        label: "Sign in for Cloud Models & Sync",
+        icon: "cloud",
+        separatorBefore: rawMenuItems.length > 0
+      })
+    } else {
+      rawMenuItems.push({
+        value: "sign-out",
+        label: "Sign out",
+        icon: "log-out",
+        separatorBefore: rawMenuItems.length > 0,
+        danger: true
+      })
+    }
     const menuItems = rawMenuItems
 
     return KitMenu(h, {
