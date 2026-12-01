@@ -203,7 +203,18 @@ static PmStatus compile_impl(const char *source, size_t length, const char *name
         else options.languageVersion = MTLLanguageVersion3_1;
         NSError *error = nil;
         id<MTLLibrary> library = [device newLibraryWithSource:text options:options error:&error];
-        if (!library) { note("%s: %s", name, error.localizedDescription.UTF8String); return PM_COMPILE; }
+        if (!library) {
+            const char *desc = error.localizedDescription.UTF8String;
+            if (!desc) desc = "unknown Metal compile error";
+            const char *err_hit = strstr(desc, "error:");
+            if (err_hit) {
+                const char *line_start = err_hit;
+                while (line_start > desc && line_start[-1] != '\n') line_start--;
+                desc = line_start;
+            }
+            note("%s: %s", name, desc);
+            return PM_COMPILE;
+        }
         PmModuleImpl *m = (PmModuleImpl *)calloc(1, sizeof *m);
         if (!m) return PM_MEMORY;
         m->lib = (__bridge_retained void *)library;

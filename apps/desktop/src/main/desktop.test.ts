@@ -62,6 +62,7 @@ import {
   writeBuildInfoJson
 } from "../../electron-builder.config.ts"
 import {
+  findCoaxBinary,
   resolveCudaKernelPolicy,
   resolveStagePlan,
   stagePsionic,
@@ -2865,6 +2866,46 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         new Promise<void>((resolve) => server1.close(() => resolve())),
         new Promise<void>((resolve) => server2.close(() => resolve()))
       ])
+    }
+  })
+
+  it("rejects stale local or main-worktree coax binaries and picks the provenance-verified release cache entry", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-coax-prov-"))
+    try {
+      const repoRoot = path.join(tmp, "wt")
+      const mainRoot = path.join(tmp, "main")
+      const homeDir = path.join(tmp, "home")
+      const fp = "deadbeef0123456789"
+      const staleDir = path.join(repoRoot, "coax", "bin")
+      const staleMainDir = path.join(mainRoot, "coax", "bin")
+      const goodCacheDir = path.join(homeDir, ".cache", "coax-release", fp)
+
+      for (const d of [staleDir, staleMainDir, goodCacheDir]) {
+        fs.mkdirSync(d, { recursive: true })
+        fs.writeFileSync(path.join(d, "coax"), "#!/bin/sh\n", { mode: 0o755 })
+        fs.writeFileSync(path.join(d, "provenance-check"), "#!/bin/sh\n", { mode: 0o755 })
+        fs.writeFileSync(path.join(d, "provenance.record"), "coax-provenance-v1\n")
+      }
+      const provScript = path.join(repoRoot, "coax", "provenance.sh")
+      fs.writeFileSync(provScript, "#!/bin/sh\n", { mode: 0o755 })
+
+      const goodBin = path.join(goodCacheDir, "coax")
+      const mockExec = ((cmd: string, args?: ReadonlyArray<string>) => {
+        if (cmd === "bash" && args?.[0] === provScript) {
+          if (args[1] === "fingerprint") return `${fp}\n`
+          if (args[1] === "verify") {
+            if (args[3] === goodBin) return ""
+            throw new Error("stale compiler provenance mismatch")
+          }
+        }
+        if (cmd === "git") return `worktree ${mainRoot}\n`
+        throw new Error(`unexpected command: ${cmd}`)
+      }) as unknown as typeof execFileSync
+
+      const resolved = findCoaxBinary(repoRoot, {}, { homeDir, execFileSyncFn: mockExec })
+      expect(resolved).toBe(goodBin)
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
 })

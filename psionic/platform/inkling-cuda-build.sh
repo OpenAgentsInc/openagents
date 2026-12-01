@@ -18,7 +18,37 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
-coax="${COAX:-$repo/coax/bin/coax}"
+coax="${COAX:-}"
+if [[ -z "$coax" ]]; then
+  prov="$repo/coax/provenance.sh"
+  verify_coax_dir() {
+    local dir="$1"
+    [[ -x "$dir/coax" && -x "$dir/provenance-check" && -f "$dir/provenance.record" ]] || return 1
+    "$prov" verify "$repo" "$dir/coax" "$dir/provenance-check" "$dir/provenance.record" >/dev/null 2>&1
+  }
+  if [[ -x "$prov" ]]; then
+    if verify_coax_dir "$repo/coax/bin"; then
+      coax="$repo/coax/bin/coax"
+    else
+      fp="$("$prov" fingerprint "$repo" 2>/dev/null || true)"
+      cache_dir="${COAX_RELEASE_CACHE:-$HOME/.cache/coax-release}/$fp"
+      if [[ -n "$fp" ]] && verify_coax_dir "$cache_dir"; then
+        coax="$cache_dir/coax"
+      else
+        main_wt="$(git -C "$repo" worktree list --porcelain 2>/dev/null | awk '/^worktree /{print substr($0, 10); exit}')"
+        if [[ -n "$main_wt" ]] && verify_coax_dir "$main_wt/coax/bin"; then
+          coax="$main_wt/coax/bin/coax"
+        elif [[ -x "$repo/coax/build.sh" ]]; then
+          "$repo/coax/build.sh"
+          coax="$repo/coax/bin/coax"
+        fi
+      fi
+    fi
+  elif [[ -x "$repo/coax/bin/coax" ]]; then
+    coax="$repo/coax/bin/coax"
+  fi
+fi
+[[ -x "$coax" ]] || { echo "inkling-cuda-build.sh: coax not found at ${coax:-$repo/coax/bin/coax} (run coax/build.sh or set COAX)" >&2; exit 1; }
 target="${TARGET:-linux}"
 ptx_bundle="${PTX_BUNDLE:-0}"
 out="${1:-$repo/psionic/build}"

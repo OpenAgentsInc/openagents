@@ -417,12 +417,58 @@ export function findCoaxBinary(
     return envCoax
   }
 
-  const localCoax = path.join(repoRoot, "coax", "bin", "coax")
-  if (isExecutableFile(localCoax)) {
-    return localCoax
+  const runExec = opts?.execFileSyncFn ?? execFileSync
+  const homeDir = opts?.homeDir ?? os.homedir()
+  const cacheRoot = env["COAX_RELEASE_CACHE"]?.trim() || path.join(homeDir, ".cache", "coax-release")
+  const provenanceScript = path.join(repoRoot, "coax", "provenance.sh")
+  const hasProvenance = isExecutableFile(provenanceScript)
+
+  const verifyCoaxDir = (dir: string): string | null => {
+    const bin = path.join(dir, "coax")
+    if (!isExecutableFile(bin)) return null
+    if (!hasProvenance) return bin
+    const helper = path.join(dir, "provenance-check")
+    const record = path.join(dir, "provenance.record")
+    if (!isExecutableFile(helper) || !fs.existsSync(record)) return null
+    try {
+      runExec("bash", [provenanceScript, "verify", repoRoot, bin, helper, record], {
+        cwd: repoRoot,
+        env,
+        stdio: ["ignore", "ignore", "ignore"]
+      })
+      return bin
+    } catch {
+      return null
+    }
   }
 
-  const runExec = opts?.execFileSyncFn ?? execFileSync
+  // 1. Prefer repoRoot/coax/bin/coax only when its provenance matches this tree's coax/ sources.
+  const localVerified = verifyCoaxDir(path.join(repoRoot, "coax", "bin"))
+  if (localVerified) {
+    return localVerified
+  }
+
+  // 2. Check the exact provenance-fingerprinted release cache entry before touching other worktrees.
+  if (hasProvenance) {
+    try {
+      const fp = runExec("bash", [provenanceScript, "fingerprint", repoRoot], {
+        cwd: repoRoot,
+        env,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"]
+      }).trim()
+      if (fp) {
+        const cachedVerified = verifyCoaxDir(path.join(cacheRoot, fp))
+        if (cachedVerified) {
+          return cachedVerified
+        }
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  // 3. Check primary git worktree ONLY if its compiler matches this tree's provenance.
   try {
     const out = runExec("git", ["-C", repoRoot, "worktree", "list", "--porcelain"], {
       encoding: "utf8",
@@ -434,17 +480,37 @@ export function findCoaxBinary(
       ?.slice("worktree ".length)
       .trim()
     if (firstWorktree) {
-      const mainCoax = path.join(firstWorktree, "coax", "bin", "coax")
-      if (isExecutableFile(mainCoax)) {
-        return mainCoax
+      const mainVerified = verifyCoaxDir(path.join(firstWorktree, "coax", "bin"))
+      if (mainVerified) {
+        return mainVerified
       }
     }
   } catch {
     // ignore if git metadata unavailable
   }
 
-  const homeDir = opts?.homeDir ?? os.homedir()
-  const cacheRoot = path.join(homeDir, ".cache", "coax-release")
+  // 4. When provenance enforcement is active, let coax/build.sh install/build the exact matching compiler.
+  if (hasProvenance) {
+    const buildSh = path.join(repoRoot, "coax", "build.sh")
+    if (isExecutableFile(buildSh)) {
+      try {
+        runExec("bash", [buildSh], {
+          cwd: repoRoot,
+          env,
+          stdio: "inherit"
+        })
+        const builtVerified = verifyCoaxDir(path.join(repoRoot, "coax", "bin"))
+        if (builtVerified) {
+          return builtVerified
+        }
+      } catch {
+        // fall through and report missing compiler
+      }
+    }
+    return null
+  }
+
+  // Fallback for synthetic test directories without coax/provenance.sh.
   if (fs.existsSync(cacheRoot)) {
     try {
       const entries = fs
