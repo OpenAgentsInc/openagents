@@ -2759,6 +2759,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     openSettings: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "open-settings"),
     openBtw: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "open-btw"),
     toggleSidebar: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "toggle-sidebar"),
+    toggleInferenceHud: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "toggle-inference-hud"),
     togglePanel: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "toggle-panel"),
     openPanelTab: (tab) => sendToFocusedRenderer(OA_IPC.SHORTCUT, `panel-${tab}`),
     openCommandPalette: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "command-palette"),

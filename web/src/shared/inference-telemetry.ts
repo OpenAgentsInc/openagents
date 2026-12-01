@@ -227,6 +227,100 @@ export const decodeTensorProbeSampleSync = Schema.decodeUnknownSync(TensorProbeS
 export const decodeTensorProbeSampleOption = Schema.decodeUnknownOption(TensorProbeSample)
 export const encodeTensorProbeSampleSync = Schema.encodeSync(TensorProbeSample)
 
+export const INFERENCE_VIEWER_MODES = ["manual", "auto_on_stream", "off"] as const
+export const InferenceViewerMode = Schema.Literals([...INFERENCE_VIEWER_MODES])
+export type InferenceViewerMode = typeof InferenceViewerMode.Type
+
+export const INFERENCE_VIEWER_ACCENTS = ["mono", "cyan"] as const
+export const InferenceViewerAccent = Schema.Literals([...INFERENCE_VIEWER_ACCENTS])
+export type InferenceViewerAccent = typeof InferenceViewerAccent.Type
+
+export const INFERENCE_VIEWER_TIERS = [1, 2, 3, 4, 5] as const
+export const InferenceViewerTier = Schema.Literals([...INFERENCE_VIEWER_TIERS])
+export type InferenceViewerTier = typeof InferenceViewerTier.Type
+
+export const InferenceViewerPrefs = Schema.Struct({
+  mode: InferenceViewerMode,
+  widthPx: Schema.Number,
+  accentMode: InferenceViewerAccent,
+  defaultTier: InferenceViewerTier
+})
+export type InferenceViewerPrefs = typeof InferenceViewerPrefs.Type
+
+export const INFERENCE_VIEWER_MIN_WIDTH_PX = 340
+export const INFERENCE_VIEWER_DEFAULT_WIDTH_PX = 460
+export const INFERENCE_VIEWER_MAX_WIDTH_RATIO = 0.6
+export const INFERENCE_VIEWER_FALLBACK_MAX_WIDTH_PX = 900
+
+export const DEFAULT_INFERENCE_VIEWER_PREFS: InferenceViewerPrefs = {
+  mode: "manual",
+  widthPx: INFERENCE_VIEWER_DEFAULT_WIDTH_PX,
+  accentMode: "cyan",
+  defaultTier: 1
+}
+
+/**
+ * Clamps right-pane width to `[340px, 60% of window width]` (falling back to `900px`
+ * when no positive viewport width is provided, e.g. headless/SSR).
+ */
+export const clampInferenceViewerWidthPx = (
+  widthPx: number,
+  viewportWidthPx?: number
+): number => {
+  const maxPx =
+    typeof viewportWidthPx === "number" && Number.isFinite(viewportWidthPx) && viewportWidthPx > 0
+      ? Math.max(INFERENCE_VIEWER_MIN_WIDTH_PX, Math.round(viewportWidthPx * INFERENCE_VIEWER_MAX_WIDTH_RATIO))
+      : INFERENCE_VIEWER_FALLBACK_MAX_WIDTH_PX
+  if (!Number.isFinite(widthPx)) {
+    return Math.min(maxPx, INFERENCE_VIEWER_DEFAULT_WIDTH_PX)
+  }
+  return Math.max(INFERENCE_VIEWER_MIN_WIDTH_PX, Math.min(maxPx, Math.round(widthPx)))
+}
+
+export const normalizeInferenceViewerTier = (
+  raw: unknown,
+  fallback: InferenceViewerTier = 1
+): InferenceViewerTier => {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return fallback
+  const clamped = Math.max(1, Math.min(5, Math.round(raw)))
+  return clamped as InferenceViewerTier
+}
+
+export const parseInferenceViewerPrefs = (
+  raw: unknown,
+  fallback: InferenceViewerPrefs = DEFAULT_INFERENCE_VIEWER_PREFS
+): InferenceViewerPrefs | null => {
+  if (typeof raw !== "object" || raw === null) return null
+  const rec = raw as Record<string, unknown>
+  const rawMode = rec["mode"] ?? rec["inferenceViewerMode"]
+  const rawWidth = rec["widthPx"] ?? rec["inferenceViewerWidthPx"]
+  const rawAccent = rec["accentMode"] ?? rec["inferenceViewerAccent"]
+  const rawTier = rec["defaultTier"] ?? rec["inferenceViewerDefaultTier"]
+  const hasAny =
+    rawMode !== undefined ||
+    rawWidth !== undefined ||
+    rawAccent !== undefined ||
+    rawTier !== undefined
+  if (!hasAny) return null
+
+  const mode: InferenceViewerMode =
+    rawMode === "manual" || rawMode === "auto_on_stream" || rawMode === "off"
+      ? rawMode
+      : fallback.mode
+  const widthPx =
+    typeof rawWidth === "number" && Number.isFinite(rawWidth)
+      ? Math.max(
+          INFERENCE_VIEWER_MIN_WIDTH_PX,
+          Math.min(INFERENCE_VIEWER_FALLBACK_MAX_WIDTH_PX, Math.round(rawWidth))
+        )
+      : fallback.widthPx
+  const accentMode: InferenceViewerAccent =
+    rawAccent === "mono" || rawAccent === "cyan" ? rawAccent : fallback.accentMode
+  const defaultTier = normalizeInferenceViewerTier(rawTier, fallback.defaultTier)
+
+  return { mode, widthPx, accentMode, defaultTier }
+}
+
 /**
  * Formats a generated token preview cleanly for single-line HUD display,
  * strictly bounded to `maxChars` characters (default `16`).

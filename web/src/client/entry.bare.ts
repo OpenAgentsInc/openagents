@@ -5,6 +5,7 @@ import {
   BareApp,
   CheckBareUpdate,
   dispatchBareNewChat,
+  dispatchBareToggleInferenceHud,
   dispatchBareToggleSidebar,
   enableBareLiveConvexSync,
   ensureNativeDispatchers,
@@ -50,6 +51,8 @@ const installBackgroundWindowDrag = () => {
         target.closest('[data-slot="sidebar-footer"]') ||
         target.closest('[data-slot="sidebar-menu"]') ||
         target.closest('[data-slot="sidebar-icon-btn"]') ||
+        target.closest(".oa-right-pane") ||
+        target.closest(".oa-right-pane-splitter") ||
         target.closest("button, a, input, textarea") ||
         target.closest(".lw-box"))
     ) {
@@ -65,6 +68,17 @@ const installKeyboardShortcuts = () => {
     "keydown",
     (event) => {
       if (event.isComposing) return
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "i" &&
+        document.documentElement?.getAttribute("data-desktop-host") === "electron"
+      ) {
+        event.preventDefault()
+        dispatchBareToggleInferenceHud()
+        return
+      }
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
         const lower = event.key.toLowerCase()
         if (lower === "b") {

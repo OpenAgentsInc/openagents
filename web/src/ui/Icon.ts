@@ -115,7 +115,8 @@ export const IconName = Schema.Literals([
   "git-fork",
   "keyboard",
   "undo-2",
-  "bell-off"
+  "bell-off",
+  "box"
 ])
 export type IconName = typeof IconName.Type
 
@@ -596,6 +597,11 @@ const iconPaths: Record<IconName, ReadonlyArray<string>> = {
     "M17 17H3s3 -2 3 -9a4.67 4.67 0 0 1 .3 -1.7",
     "M10.3 21a1.94 1.94 0 0 0 3.4 0",
     "M2 2l20 20"
+  ],
+  box: [
+    "M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z",
+    "M3.27 6.96L12 12.01l8.73-5.05",
+    "M12 22.08V12"
   ]
 }
 

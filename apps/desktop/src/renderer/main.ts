@@ -2,8 +2,10 @@
 import "../../../../web/src/styles.bare.css"
 import "./electron.css"
 import {
+  dispatchBareInferenceTelemetry,
   dispatchBareNewChat,
   dispatchBareOpenModelPicker,
+  dispatchBareToggleInferenceHud,
   dispatchBareToggleSidebar,
   ensureNativeDispatchers
 } from "../../../../web/src/client/BareApp.ts"
@@ -11,7 +13,12 @@ import {
   dispatchDesktopIdeShortcut,
   type IdeShortcutAction
 } from "../../../../web/src/client/components/DesktopIdeWorkbench.ts"
-import type { DesktopAckPayload, DesktopInitialState, DesktopRpcPayload } from "../shared/ipc.ts"
+import type {
+  DesktopAckPayload,
+  DesktopInitialState,
+  DesktopRpcPayload,
+  InferenceTelemetryFrame
+} from "../shared/ipc.ts"
 
 interface ElectronBridgeApi {
   readonly platform: string
@@ -22,6 +29,7 @@ interface ElectronBridgeApi {
   readonly onRpc: (listener: (payload: DesktopRpcPayload) => void) => () => void
   readonly onFocus: (listener: () => void) => () => void
   readonly onShortcut: (listener: (action: string) => void) => () => void
+  readonly onInferenceTelemetry?: (listener: (frame: InferenceTelemetryFrame) => void) => () => void
 }
 
 interface ElectronRendererWindow extends Window {
@@ -32,6 +40,7 @@ interface ElectronRendererWindow extends Window {
   __oaBareRpc?: (id: string, result: unknown) => void
   __oaBareFocus?: () => void
   __oaBareInitialCwd?: unknown
+  __oaInferenceTelemetryWired?: boolean
 }
 
 const win = window as unknown as ElectronRendererWindow
@@ -65,10 +74,17 @@ if (electronApi) {
   electronApi.onFocus(() => {
     win.__oaBareFocus?.()
   })
+  if (typeof electronApi.onInferenceTelemetry === "function") {
+    win.__oaInferenceTelemetryWired = true
+    electronApi.onInferenceTelemetry((frame) => {
+      dispatchBareInferenceTelemetry(frame)
+    })
+  }
   electronApi.onShortcut((action) => {
     if (action === "new-chat") dispatchBareNewChat()
     else if (action === "toggle-sidebar") dispatchBareToggleSidebar()
     else if (action === "choose-model") dispatchBareOpenModelPicker()
+    else if (action === "toggle-inference-hud") dispatchBareToggleInferenceHud()
     else if (
       action === "toggle-panel" ||
       action === "panel-files" ||

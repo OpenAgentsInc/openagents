@@ -85,6 +85,7 @@ import {
   shouldBypassCloudAuthForSubmit,
   shouldEnterOfflineLocalOnlyMode
 } from "./desktop.ts"
+import { installApplicationMenu } from "./menu.ts"
 import { detectInstalledExternalApps } from "./files/apps.ts"
 import {
   listWorkspaceDirectory,
@@ -2198,6 +2199,52 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       controller.dispose()
       store.close()
       await new Promise<void>((resolve) => metricsServer.close(() => resolve()))
+    }
+  })
+
+  it("registers View -> Toggle 3D Inference HUD (CmdOrCtrl+Shift+I) in application menu (#14217)", async () => {
+    const { Menu } = await import("electron")
+    const buildSpy = vi.spyOn(Menu, "buildFromTemplate")
+    let toggleInferenceCount = 0
+    const noop = () => {}
+    try {
+      installApplicationMenu({
+        newChat: noop,
+        newWindow: noop,
+        chooseModel: noop,
+        openSettings: noop,
+        openBtw: noop,
+        toggleSidebar: noop,
+        toggleInferenceHud: () => {
+          toggleInferenceCount += 1
+        },
+        togglePanel: noop,
+        openPanelTab: noop,
+        openCommandPalette: noop,
+        pickFolder: noop,
+        revealFolder: noop,
+        exportDiagnostics: noop,
+        checkForUpdates: noop,
+        logout: noop
+      })
+      expect(buildSpy).toHaveBeenCalled()
+      const template = buildSpy.mock.calls[buildSpy.mock.calls.length - 1]?.[0] as ReadonlyArray<{
+        readonly label?: string
+        readonly submenu?: ReadonlyArray<{
+          readonly label?: string
+          readonly accelerator?: string
+          readonly click?: () => void
+        }>
+      }>
+      const viewMenu = template.find((item) => item.label === "View")
+      expect(viewMenu).toBeDefined()
+      const hudItem = viewMenu?.submenu?.find((item) => item.label === "Toggle 3D Inference HUD")
+      expect(hudItem).toBeDefined()
+      expect(hudItem?.accelerator).toBe("CmdOrCtrl+Shift+I")
+      hudItem?.click?.()
+      expect(toggleInferenceCount).toBe(1)
+    } finally {
+      buildSpy.mockRestore()
     }
   })
 })

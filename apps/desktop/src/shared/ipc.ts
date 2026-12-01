@@ -1,7 +1,19 @@
 // Firm reason: 6 (Electron IPC channel definitions shared across main, preload, and renderer).
-import type { InferenceTelemetryFrame } from "../../../../web/src/shared/inference-telemetry.ts"
+import type {
+  InferenceTelemetryFrame,
+  InferenceViewerAccent,
+  InferenceViewerMode,
+  InferenceViewerPrefs,
+  InferenceViewerTier
+} from "../../../../web/src/shared/inference-telemetry.ts"
 
-export type { InferenceTelemetryFrame }
+export type {
+  InferenceTelemetryFrame,
+  InferenceViewerAccent,
+  InferenceViewerMode,
+  InferenceViewerPrefs,
+  InferenceViewerTier
+}
 
 export const OA_IPC = {
   MESSAGE: "oa:desktop:message",
@@ -190,17 +202,6 @@ export interface DesktopModelOption {
 export interface DesktopLocalModelIdeEvent {
   readonly kind: "local_model"
   readonly snapshot: LocalModelSnapshot
-}
-
-export type InferenceViewerMode = "manual" | "auto_on_stream" | "off"
-export type InferenceViewerAccent = "mono" | "cyan"
-export type InferenceViewerTier = 1 | 2 | 3 | 4 | 5
-
-export interface InferenceViewerPrefs {
-  readonly mode: InferenceViewerMode
-  readonly widthPx: number
-  readonly accentMode: InferenceViewerAccent
-  readonly defaultTier: InferenceViewerTier
 }
 
 export interface InferenceViewerSubscribeParams {
