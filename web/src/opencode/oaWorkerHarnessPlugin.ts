@@ -29,6 +29,7 @@ import {
   buildQueryKnowledgeRecall,
   canonicalizeToolCallInput,
   captureCacheStableGitSnapshot,
+  captureShellMutationSnapshot,
   checkBroadOrTccScan,
   checkEditIntegrity,
   collectGitDirtyPaths,
@@ -41,6 +42,7 @@ import {
   DEFAULT_PSIONIC_CONTEXT_TOKENS,
   defaultMaxSummaryCharsForWindow,
   detectConsecutiveReasoningRepeat,
+  detectShellModifiedFiles,
   discoverMultiRepoWorkspaceSection,
   DUPLICATE_TOOL_HARD_BLOCK_MESSAGE,
   estimateTextTokens,
@@ -51,6 +53,7 @@ import {
   formatFireLoopStatusSummary,
   hashFileOnDisk,
   isGoalModePrompt,
+  isPotentiallyMutatingShellCommand,
   LOOP_WINDOW_SIZE,
   obsMaskBreakEven,
   PSIONIC_OBS_MASK_COOLDOWN_TURNS,
@@ -70,6 +73,7 @@ import {
   type FaithCheckReceipts,
   type OaHarnessDiagnostics,
   type OaWorkerHarnessConfig,
+  type ShellMutationSnapshot,
   type ToolCallWindowEntry,
   type ToolSpillBudget,
   type TrackedWorkspaceCmd,
@@ -152,6 +156,7 @@ interface SessionHarnessState {
   // Sliding-window loop breaker + step/spin budget state (#14225)
   readonly recentToolWindow: Array<ToolCallWindowEntry>
   readonly pendingLoopWarnByCallId: Map<string, string>
+  readonly pendingShellSnapshots: Map<string, ShellMutationSnapshot>
   consecutiveHardBlocks: number
   turnStepCount: number
   consecutiveReadOnlySteps: number
@@ -199,6 +204,7 @@ const createSessionState = (cwd: string): SessionHarnessState => ({
   trackedCmds: [],
   recentToolWindow: [],
   pendingLoopWarnByCallId: new Map(),
+  pendingShellSnapshots: new Map(),
   consecutiveHardBlocks: 0,
   turnStepCount: 0,
   consecutiveReadOnlySteps: 0,
@@ -999,6 +1005,22 @@ export const createOaWorkerHarnessPlugin = (
             }
           }
 
+          // Snapshot workspace state before potentially mutating shell commands (#14227)
+          if (event.tool === "shell" || event.tool === "bash") {
+            const shellCmd = strField(asRecord(event.input), "command")
+            if (shellCmd && isPotentiallyMutatingShellCommand(shellCmd)) {
+              ensureInitialDirtyPaths(st)
+              st.pendingShellSnapshots.set(
+                String(event.id),
+                captureShellMutationSnapshot({
+                  cwd: st.cwd,
+                  command: shellCmd,
+                  trackedRelPaths: [...st.trackedFiles.keys()]
+                })
+              )
+            }
+          }
+
           return Effect.void
         })
 
@@ -1115,9 +1137,29 @@ export const createOaWorkerHarnessPlugin = (
               }
             }
 
-            // Shell / Bash receipt & MemTrace command tracking
+            // Shell / Bash receipt, shell-mutation tracking (#14227) & MemTrace command tracking
+            let shellEditedFiles: Array<string> = []
             if (toolName === "shell" || toolName === "bash") {
               const cmd = strField(inp, "command")
+              const shellSnap = st.pendingShellSnapshots.get(String(event.id))
+              st.pendingShellSnapshots.delete(String(event.id))
+              if (!isErr && shellSnap && cmd) {
+                const initialDirty = ensureInitialDirtyPaths(st)
+                shellEditedFiles = detectShellModifiedFiles({
+                  cwd: st.cwd,
+                  command: cmd,
+                  before: shellSnap,
+                  initialDirtyPaths: initialDirty
+                })
+                for (const rel of shellEditedFiles) {
+                  recordTrackedFile(st, rel, true)
+                }
+                if (shellEditedFiles.length > 0 && cfg.toolPulse) {
+                  st.lastErrorSig = ""
+                  st.errorInertiaCount = 0
+                }
+              }
+
               const repoHash = computeTrackedRepoHash([...st.trackedFiles.values()])
               if (cmd) {
                 st.trackedCmds.push({
@@ -1133,13 +1175,23 @@ export const createOaWorkerHarnessPlugin = (
               const isGit = /(?:^|[;&|]\s*)git\s/.test(lowCmd)
               const hasCommit = isGit && /\bcommit\b/.test(lowCmd)
               const hasPush = isGit && /\bpush\b/.test(lowCmd)
-              st.receipts = {
-                ...st.receipts,
-                ranTest: true,
-                lastTestOk: !isErr,
-                editedAfterTest: false,
-                ...(hasCommit ? { gitCommitted: !isErr || st.receipts.gitCommitted, gitCommitFailed: isErr } : {}),
-                ...(hasPush ? { gitPushed: !isErr || st.receipts.gitPushed, gitPushFailed: isErr } : {})
+              if (shellEditedFiles.length > 0) {
+                st.receipts = {
+                  ...st.receipts,
+                  hasEdited: true,
+                  editedAfterTest: true,
+                  ...(hasCommit ? { gitCommitted: !isErr || st.receipts.gitCommitted, gitCommitFailed: isErr } : {}),
+                  ...(hasPush ? { gitPushed: !isErr || st.receipts.gitPushed, gitPushFailed: isErr } : {})
+                }
+              } else {
+                st.receipts = {
+                  ...st.receipts,
+                  ranTest: true,
+                  lastTestOk: !isErr,
+                  editedAfterTest: false,
+                  ...(hasCommit ? { gitCommitted: !isErr || st.receipts.gitCommitted, gitCommitFailed: isErr } : {}),
+                  ...(hasPush ? { gitPushed: !isErr || st.receipts.gitPushed, gitPushFailed: isErr } : {})
+                }
               }
 
               if (cfg.pmCoder) {
@@ -1159,7 +1211,8 @@ export const createOaWorkerHarnessPlugin = (
 
             // Read-only spin budget (for `psionic` / local <= 32K) and per-turn step budget wrap-up (#14225)
             const isMutatingTool =
-              (toolName === "edit" || toolName === "write" || toolName === "patch") && !isErr
+              ((toolName === "edit" || toolName === "write" || toolName === "patch") && !isErr) ||
+              shellEditedFiles.length > 0
             if (isMutatingTool) {
               st.consecutiveReadOnlySteps = 0
               st.readOnlySpinCueSent = false
@@ -1239,6 +1292,7 @@ export const createOaWorkerHarnessPlugin = (
             st.receipts = createEmptyFaithCheckReceipts()
             st.recentToolWindow.length = 0
             st.pendingLoopWarnByCallId.clear()
+            st.pendingShellSnapshots.clear()
             st.consecutiveHardBlocks = 0
             st.turnStepCount = 0
             st.consecutiveReadOnlySteps = 0

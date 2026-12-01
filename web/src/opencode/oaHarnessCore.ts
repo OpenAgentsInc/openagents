@@ -411,9 +411,9 @@ export const buildCompactLocalCodingSystemPrompt = (
     "",
     "How to work:",
     "- For plain questions or conversation, answer directly without calling tools.",
-    "- Inspect files with `glob`, `grep`, and `read` instead of `shell`. Reserve `shell` for builds, tests, git, and scripts.",
-    "- Read relevant lines with `read` before modifying any file. Use `edit` for minimal targeted diffs and `write` for new files—never use `sed`, `awk`, or heredocs in `shell` to edit files.",
-    "- Keep tool calls focused and outputs concise; rely on recent tool output directly without re-reading unchanged ranges or repeating identical commands.",
+    "- Use `read`, `grep`, and `edit` tools instead of `shell` `sed`/`python3` scripts. Reserve `shell` for builds, tests, and git.",
+    "- Do not inspect more than ~8–10 slices before starting edits; keep changes scoped to the user's request.",
+    "- Read relevant lines with `read` before modifying any file. Use `edit` for minimal targeted diffs and `write` for new files; rely on recent tool output without re-reading unchanged ranges.",
     "- After code changes, run the relevant test or verification command once via `shell` before claiming success.",
     "- Stay inside the workspace directory below. Never run global filesystem searches (`find /`, `find ~`, `rg ~`, `mdfind`).",
     "- Never run `git commit` or `git push` unless the user explicitly asks you to.",
@@ -1409,6 +1409,124 @@ export const detectConsecutiveReasoningRepeat = (messages: ReadonlyArray<unknown
     recentHashes[0]!.length > 0 &&
     recentHashes[0] === recentHashes[1]
   )
+}
+
+export const isPotentiallyMutatingShellCommand = (command: string): boolean => {
+  const cmd = command.trim()
+  if (!cmd) return false
+  if (
+    /\b(?:python3?|node\s+-e|perl\s+-i|sed\s+-i|tee|mv|cp|rm|touch|patch|git\s+(?:apply|checkout\s+--|restore))\b/i.test(
+      cmd
+    )
+  ) {
+    return true
+  }
+  // Check file redirection (`>` or `>>`) while ignoring `2>&1`, `1>&2`, and `/dev/null`
+  const strippedRedirects = cmd
+    .replace(/\b[12]?>&\s*[12]\b/g, "")
+    .replace(/>>?\s*\/dev\/null\b/g, "")
+  return /(?:^|[^0-9&<>=])>>?\s*[^\s&|;>]+/.test(strippedRedirects)
+}
+
+export const extractShellTargetPaths = (command: string, cwd: string): Array<string> => {
+  if (!command.trim() || !cwd) return []
+  const found = new Set<string>()
+  const addCandidate = (raw: string) => {
+    const cleaned = raw.trim().replace(/^['"]|['"]$/g, "").replace(/[),;:\]]+$/, "")
+    if (!cleaned || cleaned.startsWith("-") || cleaned === "/dev/null" || cleaned.includes("://")) return
+    if (cleaned.length > 260 || cleaned.includes("\n")) return
+    const abs = path.isAbsolute(cleaned) ? path.resolve(cleaned) : path.resolve(cwd, cleaned)
+    const rel = path.relative(cwd, abs).replace(/\\/g, "/")
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return
+    if (isIgnoredWorkspaceDir(rel.split("/")[0] ?? "")) return
+    found.add(rel)
+  }
+
+  // 1. Shell redirection targets (`> path`, `>> path`) and `tee [-a] path`
+  const redirRe = /(?:^|[^0-9&<>=])>>?\s*(['"]?[^\s'"|;&)]+['"]?)/g
+  let m: RegExpExecArray | null
+  while ((m = redirRe.exec(command)) !== null) {
+    addCandidate(m[1]!)
+  }
+  const teeRe = /\btee(?:\s+-a)?\s+(['"]?[^\s'"|;&)]+['"]?)/g
+  while ((m = teeRe.exec(command)) !== null) {
+    addCandidate(m[1]!)
+  }
+  // 2. Quoted path literals with file extensions (covers python3 open("..."), Path("..."), sed -i '...' path, etc.)
+  const quotedPathRe = /['"]([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,10})['"]/g
+  while ((m = quotedPathRe.exec(command)) !== null) {
+    addCandidate(m[1]!)
+  }
+  // 3. Unquoted relative file paths with extensions
+  const barePathRe = /(?:^|[\s=])([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.[A-Za-z0-9]{1,10})(?=$|[\s;|&)])/g
+  while ((m = barePathRe.exec(command)) !== null) {
+    addCandidate(m[1]!)
+  }
+
+  return [...found].slice(0, 32)
+}
+
+export interface ShellMutationSnapshot {
+  readonly dirtyPaths: ReadonlySet<string>
+  readonly fileStates: ReadonlyMap<string, { readonly exists: boolean; readonly hash: string }>
+}
+
+export const captureShellMutationSnapshot = (opts: {
+  readonly cwd: string
+  readonly command: string
+  readonly trackedRelPaths: ReadonlyArray<string>
+}): ShellMutationSnapshot => {
+  const dirtyList = collectGitDirtyPaths(opts.cwd).map((p) => p.replace(/\\/g, "/").replace(/^\.\//, ""))
+  const dirtyPaths = new Set(dirtyList)
+  const candidates = new Set<string>()
+  for (const p of dirtyList.slice(0, 64)) candidates.add(p)
+  for (const p of opts.trackedRelPaths.slice(0, 64)) {
+    candidates.add(p.replace(/\\/g, "/").replace(/^\.\//, ""))
+  }
+  for (const p of extractShellTargetPaths(opts.command, opts.cwd)) {
+    candidates.add(p)
+  }
+
+  const fileStates = new Map<string, { readonly exists: boolean; readonly hash: string }>()
+  for (const rel of candidates) {
+    if (!rel) continue
+    const abs = path.resolve(opts.cwd, rel)
+    fileStates.set(rel, hashFileOnDisk(abs))
+  }
+  return { dirtyPaths, fileStates }
+}
+
+/**
+ * Compares post-shell workspace state against a pre-command snapshot + session-start dirty
+ * baseline (`#14227`) to identify files actually created or modified by a `shell` command
+ * without false-positiving on unrelated pre-existing dirty files.
+ */
+export const detectShellModifiedFiles = (opts: {
+  readonly cwd: string
+  readonly command: string
+  readonly before: ShellMutationSnapshot
+  readonly initialDirtyPaths: ReadonlySet<string>
+}): Array<string> => {
+  const afterDirtyList = collectGitDirtyPaths(opts.cwd).map((p) => p.replace(/\\/g, "/").replace(/^\.\//, ""))
+  const checkSet = new Set<string>(opts.before.fileStates.keys())
+  for (const p of afterDirtyList.slice(0, 64)) checkSet.add(p)
+  for (const p of extractShellTargetPaths(opts.command, opts.cwd)) checkSet.add(p)
+
+  const modified: Array<string> = []
+  for (const rel of checkSet) {
+    if (!rel) continue
+    const abs = path.resolve(opts.cwd, rel)
+    const afterState = hashFileOnDisk(abs)
+    const beforeState = opts.before.fileStates.get(rel)
+    if (beforeState) {
+      if (afterState.exists && (!beforeState.exists || afterState.hash !== beforeState.hash)) {
+        modified.push(rel)
+      }
+    } else if (afterState.exists && !opts.before.dirtyPaths.has(rel) && !opts.initialDirtyPaths.has(rel)) {
+      modified.push(rel)
+    }
+  }
+  return modified
 }
 
 export const isGoalModePrompt = (promptText: string): boolean => {

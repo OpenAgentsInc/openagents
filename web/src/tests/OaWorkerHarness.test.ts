@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import http from "node:http"
 import type { AddressInfo } from "node:net"
@@ -10,6 +11,7 @@ import {
   buildPostCompactWorkingSetSection,
   buildQueryKnowledgeRecall,
   canonicalizeToolCallInput,
+  captureShellMutationSnapshot,
   checkBroadOrTccScan,
   checkEditIntegrity,
   computeToolCallSig,
@@ -17,15 +19,18 @@ import {
   computeTrackedRepoHash,
   createEmptyFaithCheckReceipts,
   detectSecretInMemoryText,
+  detectShellModifiedFiles,
   discoverMultiRepoWorkspaceSection,
   DUPLICATE_TOOL_HARD_BLOCK_MESSAGE,
   evaluateFaithCheckReply,
   evaluateToolCallLoopWindow,
   extractActiveUserGoal,
   extractHighValueAnchors,
+  extractShellTargetPaths,
   findDepSyncConsumerHint,
   hashFileOnDisk,
   isGoalModePrompt,
+  isPotentiallyMutatingShellCommand,
   obsMaskBreakEven,
   OpenAgentsEngine,
   type OpenAgentsEngineEvent,
@@ -273,6 +278,36 @@ describe("oa-worker hillclimbed core algorithms", () => {
 
     expect(isGoalModePrompt("/goal finish all issues")).toBe(true)
     expect(isGoalModePrompt("fix BareApp.ts")).toBe(false)
+  })
+
+  it("classifies mutating shell commands and detects only newly modified files relative to dirty baseline (#14227)", () => {
+    expect(isPotentiallyMutatingShellCommand("python3 -c 'open(\"a.ts\",\"w\").write(\"x\")'")).toBe(true)
+    expect(isPotentiallyMutatingShellCommand("sed -i '' 's/a/b/' src/app.ts")).toBe(true)
+    expect(isPotentiallyMutatingShellCommand("echo hi > out.txt")).toBe(true)
+    expect(isPotentiallyMutatingShellCommand("git status --short")).toBe(false)
+    expect(isPotentiallyMutatingShellCommand("cat src/app.ts 2>&1")).toBe(false)
+    expect(isPotentiallyMutatingShellCommand("rg foo src/ >/dev/null")).toBe(false)
+
+    const ws = makeTempDir("oa-shell-mut-unit-")
+    fs.writeFileSync(path.join(ws, "unrelated.txt"), "dirty-before\n", "utf8")
+    fs.writeFileSync(path.join(ws, "target.ts"), "export const v = 1\n", "utf8")
+
+    const paths = extractShellTargetPaths(`python3 -c 'open("target.ts","w").write("v=2")'`, ws)
+    expect(paths).toContain("target.ts")
+
+    const snap = captureShellMutationSnapshot({
+      cwd: ws,
+      command: `python3 -c 'open("target.ts","w").write("v=2")'`,
+      trackedRelPaths: ["target.ts"]
+    })
+    fs.writeFileSync(path.join(ws, "target.ts"), "export const v = 2\n", "utf8")
+    const changed = detectShellModifiedFiles({
+      cwd: ws,
+      command: `python3 -c 'open("target.ts","w").write("v=2")'`,
+      before: snap,
+      initialDirtyPaths: new Set(["unrelated.txt"])
+    })
+    expect(changed).toEqual(["target.ts"])
   })
 
   it("MemTrace (2610.04838): detects external file drift and invalidates superseded command verdicts", () => {
@@ -1177,6 +1212,143 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
     } finally {
       await engineGoal.close()
       serverGoal.close()
+    }
+  }, 30_000)
+
+  it("tracks shell python3 edits into editEpoch, Completed Edits, and Working Set while ignoring pre-existing dirty files (#14227)", async () => {
+    const ws = makeTempDir("oa-shell-edit-live-ws-")
+    const cfgDir = makeTempDir("oa-shell-edit-live-cfg-")
+    execFileSync("git", ["init", "-q"], { cwd: ws })
+    execFileSync("git", ["config", "user.email", "test@openagents.com"], { cwd: ws })
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: ws })
+    fs.writeFileSync(path.join(ws, "unrelated.txt"), "base\n", "utf8")
+    fs.writeFileSync(path.join(ws, "target.ts"), "export const version = 1\n", "utf8")
+    execFileSync("git", ["add", "."], { cwd: ws })
+    execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: ws })
+    // Dirty unrelated.txt BEFORE session starts
+    fs.writeFileSync(path.join(ws, "unrelated.txt"), "pre-existing dirty change\n", "utf8")
+
+    const bodies: Array<Record<string, unknown>> = []
+    let step = 0
+    const server = http.createServer(async (req, res) => {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+      const tools = Array.isArray(body["tools"]) ? body["tools"] : []
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (delta: Record<string, unknown>, finish: string | null = null) =>
+        `data: ${JSON.stringify({
+          id: `sh-${step}`,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, delta, finish_reason: finish }]
+        })}\n\n`
+      if (tools.length === 0) {
+        res.write(frame({ role: "assistant", content: "Title" }))
+        res.write(frame({}, "stop"))
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+      step += 1
+      bodies.push(body)
+      if (step === 1 || step === 2) {
+        // Two identical shell reads before edit (next identical read would hard-block unless editEpoch increments!)
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: `call_sh_${step}`,
+                type: "function",
+                function: { name: "shell", arguments: JSON.stringify({ command: "cat target.ts" }) }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      } else if (step === 3) {
+        // Edit target.ts via python3 in shell -> MUST increment editEpoch and mark target.ts edited!
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_sh_edit",
+                type: "function",
+                function: {
+                  name: "shell",
+                  arguments: JSON.stringify({
+                    command: `python3 -c 'open("target.ts","w").write("export const version = 2\\n")'`
+                  })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      } else if (step === 4) {
+        // Re-read target.ts AFTER shell edit -> MUST succeed (not hard-blocked because editEpoch incremented!)
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_sh_reread",
+                type: "function",
+                function: { name: "shell", arguments: JSON.stringify({ command: "cat target.ts" }) }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      } else {
+        res.write(frame({ role: "assistant", content: "Updated target.ts to version 2." }))
+        res.write(frame({}, "stop"))
+      }
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const port = (server.address() as AddressInfo).port
+
+    const engine = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${port}`,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: true,
+      initialAuthHeader: "Bearer oa_at_shell_edit_test",
+      harness: { gitSnapshot: false }
+    })
+
+    try {
+      await engine.sendPrompt("Update version in target.ts to 2.")
+      await engine.waitForIdle()
+
+      // Re-read at step 4 succeeded without hard-blocking because python3 edit incremented editEpoch!
+      expect(engine.getHarnessDiagnostics().loopHardBlocks).toBe(0)
+      expect(JSON.stringify(bodies[4])).toContain("export const version = 2")
+
+      // Compact and check Completed Edits & Working Set include target.ts and exclude unrelated.txt
+      const compactRes = await engine.compactSession()
+      expect(compactRes.ok).toBe(true)
+      await engine.waitForIdle()
+
+      await engine.sendPrompt("Verify post-compaction edits list.")
+      await engine.waitForIdle()
+
+      const postCompactStr = JSON.stringify(bodies[bodies.length - 1])
+      expect(postCompactStr).toContain("[Completed Edits (DONE — do not redo)]: target.ts")
+      expect(postCompactStr).toContain("File: target.ts")
+      expect(postCompactStr).not.toContain("File: unrelated.txt")
+    } finally {
+      await engine.close()
+      server.close()
     }
   }, 30_000)
 })

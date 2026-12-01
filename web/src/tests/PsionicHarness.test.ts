@@ -139,6 +139,8 @@ describe("Phase 1c Psionic 32K local harness core algorithms (#14197)", () => {
     expect(p1).toContain("read")
     expect(p1).toContain("edit")
     expect(p1).toContain("shell")
+    expect(p1).toContain("Use `read`, `grep`, and `edit` tools instead of `shell` `sed`/`python3` scripts.")
+    expect(p1).toContain("Do not inspect more than ~8–10 slices before starting edits")
 
     // Static rules precede Environment so cross-worktree KV prefixes match and Workspace stays in SWA recency window.
     const pb = buildCompactLocalCodingSystemPrompt({ cwd: "/work/repo-beta", platform: "macOS" })
