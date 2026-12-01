@@ -19,7 +19,8 @@ export default defineConfig({
       "render-graph.test.ts",
       "tensor-viz.test.tsx",
       "grid-pylon.test.tsx",
-      "hud.test.tsx"
+      "hud.test.tsx",
+      "camera-picking-stream.test.tsx"
     ],
     environment: "node"
   }

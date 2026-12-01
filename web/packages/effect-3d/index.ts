@@ -192,11 +192,82 @@ export {
 } from "./src/gpu.ts"
 
 export {
+  BloomShedMonitor,
+  DEFAULT_AUTO_SHED_BLOOM_FRAMES,
+  DEFAULT_AUTO_SHED_BLOOM_MS,
+  DEFAULT_BUSY_DPR_CAP,
+  DEFAULT_IDLE_FPS,
+  DEFAULT_MAX_FPS,
+  computeAdaptiveFrameIntervalMs,
+  computeEffectiveDpr,
   runFrames,
   startRenderLoop,
   stepAndRender,
+  type AdaptivePacingInput,
   type LoopOptions
 } from "./src/engine.ts"
+
+export {
+  CameraRig,
+  DEFAULT_CAMERA_FOV_Y_DEGREES,
+  DEFAULT_CAMERA_MAX_PHI,
+  DEFAULT_CAMERA_MAX_RADIUS,
+  DEFAULT_CAMERA_MIN_PHI,
+  DEFAULT_CAMERA_MIN_RADIUS,
+  DEFAULT_CAMERA_STIFFNESS,
+  attachCameraControls,
+  cartesianToSpherical,
+  createCameraRig,
+  isEditableEventTarget,
+  sphericalToCartesian,
+  stepCameraRig,
+  stepSpringScalar,
+  wrapAngleDelta,
+  type CameraBookmark,
+  type CameraControlsOptions,
+  type CameraFlyToOptions,
+  type CameraRigConfig,
+  type CameraRigService,
+  type CameraRigState,
+  type DomEventListenerOptionsLike,
+  type DomEventTargetLike,
+  type DomRectLike,
+  type SpringStepResult
+} from "./src/camera.ts"
+
+export {
+  DEFAULT_CLICK_DRAG_THRESHOLD_PX,
+  DEFAULT_HOVER_THROTTLE_MS,
+  PickService,
+  createPickService,
+  intersectRayAabb,
+  mat4Invert,
+  raycastAllWorldEntities,
+  raycastWorldEntities,
+  screenPointToRay,
+  type CameraRaySource,
+  type DomPickingOptions,
+  type PickEvent,
+  type PickEventKind,
+  type PickServiceApi,
+  type PickServiceOptions,
+  type PickableBounds,
+  type Ray3,
+  type RayHit
+} from "./src/picking.ts"
+
+export {
+  DEFAULT_TELEMETRY_RING_CAPACITY,
+  ReplayController,
+  TelemetryRingBuffer,
+  bindStreamToWorld,
+  createReplayController,
+  createTelemetryRingBuffer,
+  type BindStreamOptions,
+  type ReplayControllerOptions,
+  type ReplayMode,
+  type StreamBindingHandle
+} from "./src/stream.ts"
 
 export {
   AdvisoryBanner,

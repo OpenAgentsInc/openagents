@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@openagentsinc/effect-3d — Grid & Sci-Fi HUD Showcase</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #000000;
+        color: #f0f0f0;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      }
+      .shell {
+        display: flex;
+        flex-direction: column;
+        width: 100vw;
+        height: 100vh;
+        background: #09090a;
+      }
+      .stage {
+        position: relative;
+        flex: 1 1 auto;
+        min-height: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #000000;
+      }
+      canvas#viewport {
+        width: 100%;
+        height: 100%;
+        display: block;
+        background: #000000;
+        cursor: grab;
+        touch-action: none;
+      }
+      canvas#viewport:active {
+        cursor: grabbing;
+      }
+      .bar {
+        flex: 0 0 auto;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 12px;
+        background: #09090a;
+        border-top: 1px solid #26262a;
+        font-size: 11px;
+        letter-spacing: 0.06em;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        align-items: center;
+      }
+      .controls button {
+        appearance: none;
+        background: #0f0f12;
+        color: #b8b8be;
+        border: 1px solid #303036;
+        padding: 4px 8px;
+        font: inherit;
+        font-size: 10px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        cursor: pointer;
+        clip-path: polygon(0 0, calc(100% - 5px) 0, 100% 5px, 100% 100%, 5px 100%, 0 calc(100% - 5px));
+      }
+      .controls button:hover {
+        color: #f0f0f0;
+        border-color: #6b6b74;
+      }
+      .controls button.active {
+        color: #37d9d9;
+        border-color: #37d9d9;
+        background: rgba(55, 217, 217, 0.12);
+      }
+      #hud-status {
+        color: #9999a2;
+        font-size: 10px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        flex: 1 1 260px;
+        text-align: right;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="stage">
+        <canvas id="viewport"></canvas>
+      </div>
+      <div class="bar">
+        <div id="controls" class="controls"></div>
+        <div id="hud-status">booting @openagentsinc/effect-3d Grid &amp; HUD showcase...</div>
+      </div>
+    </div>
+    <script type="module" src="./grid-hud.tsx"></script>
+  </body>
+</html>

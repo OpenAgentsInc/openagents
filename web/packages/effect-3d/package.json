@@ -1,6 +1,6 @@
 {
   "name": "@openagentsinc/effect-3d",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Cross-platform declarative 3D & game engine built on Effect v4 — Scope-safe GPU resources, SoA ECS, R3F-style prefabs & zero-VDOM JSX across Browser (WebGPU/Canvas) and Native/Headless.",
   "license": "Apache-2.0",
   "type": "module",
@@ -62,6 +62,7 @@
     "test": "pnpm run build && vitest run --config vitest.config.ts",
     "hello": "node --experimental-strip-types ./examples/hello-world.ts",
     "dev": "vite serve examples --config vite.config.ts --port 4179",
+    "dev:grid": "vite serve examples --config vite.config.ts --port 4179 --open /grid-hud.html",
     "pack:check": "pnpm run build && npm pack --dry-run"
   }
 }

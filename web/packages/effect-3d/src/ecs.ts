@@ -46,6 +46,7 @@ export interface CameraSpec {
   readonly near?: number | undefined
   readonly far?: number | undefined
   readonly target?: Vec3Tuple | undefined
+  readonly position?: Vec3Tuple | undefined
 }
 
 export interface FrameState {
@@ -387,6 +388,7 @@ export interface WorldService {
   ) => Effect.Effect<void, never, Scope.Scope>
   readonly onFrame: (callback: FrameCallback) => Effect.Effect<void, never, Scope.Scope>
   readonly stepFrame: (dt: number, aspect?: number) => Effect.Effect<SceneSnapshot>
+  readonly getLastSnapshot: () => SceneSnapshot | null
 }
 
 const makeInstancedBatch = (id: number, opts: InstancedBatchInit): InstancedBatch => {
@@ -844,6 +846,12 @@ export class World extends Context.Service<World, WorldService>()(
       if (spec.near !== undefined) existing.near = spec.near
       if (spec.far !== undefined) existing.far = spec.far
       if (spec.target !== undefined) existing.target = spec.target
+      if (spec.position !== undefined && alive[entityId] === 1) {
+        const base3 = entityId * 3
+        positions[base3 + 0] = spec.position[0]
+        positions[base3 + 1] = spec.position[1]
+        positions[base3 + 2] = spec.position[2]
+      }
     }
 
     const createInstancedBatch: WorldService["createInstancedBatch"] = (opts) =>
@@ -1091,6 +1099,8 @@ export class World extends Context.Service<World, WorldService>()(
       }
     }
 
+    let lastSnapshot: SceneSnapshot | null = null
+
     const stepFrame: WorldService["stepFrame"] = (dt, aspect = 1) =>
       Effect.sync(() => {
         frameCounter += 1
@@ -1103,7 +1113,8 @@ export class World extends Context.Service<World, WorldService>()(
         for (const cb of frameSystems) {
           cb(state)
         }
-        return computeSnapshot(aspect)
+        lastSnapshot = computeSnapshot(aspect)
+        return lastSnapshot
       })
 
     return World.of({
@@ -1144,7 +1155,8 @@ export class World extends Context.Service<World, WorldService>()(
       registerGridPlane,
       onRenderPass,
       onFrame,
-      stepFrame
+      stepFrame,
+      getLastSnapshot: () => lastSnapshot
     })
   }
 
