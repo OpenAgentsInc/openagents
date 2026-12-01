@@ -508,4 +508,94 @@ describe("AgentReady v2.0 surfaces", () => {
     cleanup()
     assert.isTrue(aborted)
   })
+
+  it("enforces live decrementing RateLimit headers, RateLimit-Reset, and 429 Problem Details (#14208)", async () => {
+    const { handler, dispose } = makeTestHandler()
+    try {
+      const first = await handler(
+        new Request("https://openagents.com/api/v1/conversations", {
+          headers: { "x-forwarded-for": "198.51.100.10" }
+        })
+      )
+      assert.strictEqual(first.headers.get("ratelimit-limit"), "120")
+      assert.strictEqual(first.headers.get("ratelimit-remaining"), "119")
+      assert.isAbove(Number(first.headers.get("ratelimit-reset")), 0)
+      assert.include(first.headers.get("ratelimit") ?? "", '"default";r=119;t=')
+
+      const second = await handler(
+        new Request("https://openagents.com/api/v1/conversations", {
+          headers: { "x-forwarded-for": "198.51.100.10" }
+        })
+      )
+      assert.strictEqual(second.headers.get("ratelimit-remaining"), "118")
+      assert.include(second.headers.get("ratelimit") ?? "", '"default";r=118;t=')
+
+      // Distinct client IP gets its own fresh quota bucket
+      const otherClient = await handler(
+        new Request("https://openagents.com/api/v1/conversations", {
+          headers: { "x-forwarded-for": "198.51.100.11" }
+        })
+      )
+      assert.strictEqual(otherClient.headers.get("ratelimit-remaining"), "119")
+
+      // Exhaust remaining 118 requests for 198.51.100.10 and assert 121st returns HTTP 429 Problem Details
+      for (let i = 0; i < 118; i++) {
+        const res = await handler(
+          new Request("https://openagents.com/api/v1/conversations", {
+            headers: { "x-forwarded-for": "198.51.100.10" }
+          })
+        )
+        assert.notStrictEqual(res.status, 429)
+      }
+      const limited = await handler(
+        new Request("https://openagents.com/api/v1/conversations", {
+          headers: { "x-forwarded-for": "198.51.100.10" }
+        })
+      )
+      assert.strictEqual(limited.status, 429)
+      assert.strictEqual(limited.headers.get("ratelimit-remaining"), "0")
+      assert.isAbove(Number(limited.headers.get("retry-after")), 0)
+      assert.isAbove(Number(limited.headers.get("ratelimit-reset")), 0)
+      assert.include(limited.headers.get("content-type") ?? "", "application/problem+json")
+      const limitedBody = (await limited.json()) as Record<string, unknown>
+      assert.strictEqual(limitedBody["status"], 429)
+      assert.strictEqual(limitedBody["code"], "rate_limit_exceeded")
+      assert.strictEqual(limitedBody["title"], "Too Many Requests")
+      assert.isString(limitedBody["type"])
+      assert.isString(limitedBody["detail"])
+      assert.isString(limitedBody["instance"])
+
+      // Strict auth-magic-verify bucket caps at 10 / 600s per IP
+      for (let i = 0; i < 10; i++) {
+        const r = await handler(
+          new Request("https://openagents.com/api/auth/workos/magic/verify", {
+            method: "POST",
+            headers: {
+              "x-forwarded-for": "198.51.100.25",
+              "content-type": "application/json"
+            },
+            body: JSON.stringify({ email: "a@example.com", code: "000000" })
+          })
+        )
+        assert.strictEqual(r.headers.get("ratelimit-limit"), "10")
+        assert.strictEqual(r.headers.get("ratelimit-remaining"), String(9 - i))
+        assert.strictEqual(r.headers.get("ratelimit-policy"), '"auth-magic-verify";q=10;w=600')
+      }
+      const blockedMagic = await handler(
+        new Request("https://openagents.com/api/auth/workos/magic/verify", {
+          method: "POST",
+          headers: {
+            "x-forwarded-for": "198.51.100.25",
+            "content-type": "application/json"
+          },
+          body: JSON.stringify({ email: "a@example.com", code: "000000" })
+        })
+      )
+      assert.strictEqual(blockedMagic.status, 429)
+      assert.strictEqual(blockedMagic.headers.get("ratelimit-remaining"), "0")
+      assert.isAbove(Number(blockedMagic.headers.get("retry-after")), 0)
+    } finally {
+      await dispose()
+    }
+  })
 })

@@ -1,6 +1,13 @@
 import { Effect } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { resolveRequestOrigin } from "../mcp/OAuthServer.ts"
+import {
+  createMemoryRateLimiter,
+  extractRateLimitClientKey,
+  formatRateLimitHeaders,
+  resolveRateLimitPolicy,
+  type RateLimitDecision
+} from "./RateLimitService.ts"
 import { addDeclaredRoute } from "./routes/routeAuth.ts"
 import {
   API_VERSION,
@@ -90,6 +97,7 @@ const makeProblemResponse = (input: {
   readonly detail: string
   readonly instance: string
   readonly resolution: string
+  readonly rateLimit?: RateLimitDecision | undefined
   readonly extraHeaders?: Record<string, string> | undefined
 }) =>
   HttpServerResponse.text(
@@ -100,6 +108,7 @@ const makeProblemResponse = (input: {
         status: input.status,
         code: input.code,
         detail: input.detail,
+        error: input.detail,
         instance: input.instance,
         resolution: input.resolution,
         documentation_url: `${input.origin}/docs/api`
@@ -112,10 +121,7 @@ const makeProblemResponse = (input: {
       headers: {
         "content-type": "application/problem+json; charset=utf-8",
         "cache-control": "no-store",
-        "ratelimit-policy": '"default";q=120;w=60',
-        ratelimit: '"default";r=119;t=60',
-        "ratelimit-limit": "120",
-        "ratelimit-remaining": "119",
+        ...(input.rateLimit ? formatRateLimitHeaders(input.rateLimit) : {}),
         "api-version": API_VERSION,
         ...(input.extraHeaders ?? {})
       }
@@ -124,20 +130,16 @@ const makeProblemResponse = (input: {
 
 const attachApiHeaders = (
   res: HttpServerResponse.HttpServerResponse,
-  origin: string
+  origin: string,
+  rateLimit?: RateLimitDecision
 ): HttpServerResponse.HttpServerResponse => {
   let next = res
-  if (next.headers["ratelimit-policy"] === undefined) {
-    next = HttpServerResponse.setHeader(next, "ratelimit-policy", '"default";q=120;w=60')
-  }
-  if (next.headers["ratelimit"] === undefined) {
-    next = HttpServerResponse.setHeader(next, "ratelimit", '"default";r=119;t=60')
-  }
-  if (next.headers["ratelimit-limit"] === undefined) {
-    next = HttpServerResponse.setHeader(next, "ratelimit-limit", "120")
-  }
-  if (next.headers["ratelimit-remaining"] === undefined) {
-    next = HttpServerResponse.setHeader(next, "ratelimit-remaining", "119")
+  if (rateLimit) {
+    for (const [k, v] of Object.entries(formatRateLimitHeaders(rateLimit))) {
+      if (next.headers[k] === undefined) {
+        next = HttpServerResponse.setHeader(next, k, v)
+      }
+    }
   }
   if (next.headers["api-version"] === undefined) {
     next = HttpServerResponse.setHeader(next, "api-version", API_VERSION)
@@ -188,8 +190,10 @@ const formatNlWebSse = (origin: string, queryText: string): string => {
  */
 export const AgentReadyRoutes = HttpRouter.use((router) =>
   Effect.gen(function*() {
+    const rateLimiter = createMemoryRateLimiter()
+
     // Global middleware for Markdown content negotiation, RFC 8288 Link headers,
-    // IETF RateLimit + WWW-Authenticate headers on /api/*, and agent-friendly 404s.
+    // real per-client IETF RateLimit enforcement + WWW-Authenticate headers on /api/*, and agent-friendly 404s.
     yield* router.addGlobalMiddleware((httpEffect) =>
       Effect.gen(function*() {
         const req = yield* HttpServerRequest.HttpServerRequest
@@ -211,10 +215,31 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
           })
         }
 
+        const isApiPath = url.pathname.startsWith("/api/")
+        const rateLimitEnabled = process.env["OA_DISABLE_RATE_LIMIT"] !== "1"
+        let rateLimitDecision: RateLimitDecision | undefined
+        if (isApiPath && rateLimitEnabled && req.method.toUpperCase() !== "OPTIONS") {
+          const policy = resolveRateLimitPolicy(req.method, url.pathname)
+          const clientKey = extractRateLimitClientKey(headers)
+          rateLimitDecision = rateLimiter.consume(`${policy.name}:${clientKey}`, policy)
+          if (!rateLimitDecision.allowed) {
+            return makeProblemResponse({
+              origin,
+              status: 429,
+              code: "rate_limit_exceeded",
+              title: "Too Many Requests",
+              detail: `Rate limit exceeded for policy "${policy.name}" (${policy.limit} requests per ${policy.windowSeconds}s). Retry after ${rateLimitDecision.resetSeconds}s.`,
+              instance: `${origin}${url.pathname}`,
+              resolution: `Wait ${rateLimitDecision.resetSeconds} seconds (see Retry-After and RateLimit-Reset headers) before retrying.`,
+              rateLimit: rateLimitDecision
+            })
+          }
+        }
+
         const result = yield* httpEffect.pipe(Effect.result)
         if (result._tag === "Failure") {
           if (isRouteNotFoundError(result.failure)) {
-            if (url.pathname.startsWith("/api/")) {
+            if (isApiPath) {
               return makeProblemResponse({
                 origin,
                 status: 404,
@@ -222,7 +247,8 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
                 title: "API route not found",
                 detail: `No OpenAgents Control Plane API route matches ${req.method} ${url.pathname}.`,
                 instance: `${origin}${url.pathname}`,
-                resolution: `Inspect available API operations at ${origin}/openapi.json or ${origin}/.well-known/api-catalog.`
+                resolution: `Inspect available API operations at ${origin}/openapi.json or ${origin}/.well-known/api-catalog.`,
+                rateLimit: rateLimitDecision
               })
             }
             if (wantsMd) {
@@ -243,7 +269,7 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
         let res = result.success
 
         // Convert HTML 404 fallbacks on /api/* into RFC 9457 application/problem+json
-        if (url.pathname.startsWith("/api/")) {
+        if (isApiPath) {
           const ct = (res.headers["content-type"] ?? "").toLowerCase()
           if (res.status === 404 && !ct.includes("json")) {
             return makeProblemResponse({
@@ -253,10 +279,11 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
               title: "API route not found",
               detail: `No OpenAgents Control Plane API route matches ${req.method} ${url.pathname}.`,
               instance: `${origin}${url.pathname}`,
-              resolution: `Inspect available API operations at ${origin}/openapi.json or ${origin}/.well-known/api-catalog.`
+              resolution: `Inspect available API operations at ${origin}/openapi.json or ${origin}/.well-known/api-catalog.`,
+              rateLimit: rateLimitDecision
             })
           }
-          return attachApiHeaders(res, origin)
+          return attachApiHeaders(res, origin, rateLimitDecision)
         }
 
         // Convert HTML 404 responses to agent-friendly Markdown when Accept: text/markdown

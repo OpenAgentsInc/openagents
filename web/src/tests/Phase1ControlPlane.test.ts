@@ -999,6 +999,34 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
       assert.isTrue(verifyJson.ok)
       assert.strictEqual(verifyJson.next, "/chat/abc")
 
+      // Per-email magic-verify brute-force cap (5 attempts / 600s, even across rotating IPs)
+      for (let i = 0; i < 5; i++) {
+        const badAttempt = await handler(
+          new Request("https://openagents.test/api/auth/workos/magic/verify", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-forwarded-for": `203.0.113.${10 + i}`
+            },
+            body: JSON.stringify({ email: "victim@openagents.com", code: "12345" })
+          })
+        )
+        assert.strictEqual(badAttempt.status, 400)
+      }
+      const lockedEmail = await handler(
+        new Request("https://openagents.test/api/auth/workos/magic/verify", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-forwarded-for": "203.0.113.99"
+          },
+          body: JSON.stringify({ email: "victim@openagents.com", code: "654321" })
+        })
+      )
+      assert.strictEqual(lockedEmail.status, 429)
+      assert.include(lockedEmail.headers.get("content-type") ?? "", "application/problem+json")
+      assert.isAbove(Number(lockedEmail.headers.get("retry-after")), 0)
+
       // 7. GET /api/auth/account (JSON & ?as=lines) matches previous OpenAgents contract
       const acctRes = await handler(
         new Request("https://openagents.test/api/auth/account", { headers: { cookie: sessionCookie } })

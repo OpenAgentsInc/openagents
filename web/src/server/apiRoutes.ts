@@ -2,6 +2,12 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { Duration, Effect, Layer, Redacted, Schedule, Schema, Stream } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { PreviewRoutes } from "./routes/previewRoutes.ts"
+import {
+  AUTH_MAGIC_START_EMAIL_RATE_LIMIT_POLICY,
+  AUTH_MAGIC_VERIFY_EMAIL_RATE_LIMIT_POLICY,
+  createMemoryRateLimiter,
+  formatRateLimitHeaders
+} from "./RateLimitService.ts"
 import { isAdminEmail } from "../shared/admin.ts"
 import {
   ApproveRequest,
@@ -767,6 +773,7 @@ const CoreApiRoutes = HttpRouter.addAll(
       webhookStateStoreOpt._tag === "Some"
         ? webhookStateStoreOpt.value
         : fallbackWebhookStateStore
+    const emailMagicLimiter = createMemoryRateLimiter()
 
     const parseAtifSourceParam = (raw: string | null): AtifTraceSource | undefined | "invalid" => {
       if (raw === null || raw.trim().length === 0 || raw.trim().toLowerCase() === "all") {
@@ -1603,6 +1610,41 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
             if (!isValidEmail(email)) {
               return yield* jsonError(400, "Enter a valid email address.")
             }
+            if (process.env["OA_DISABLE_RATE_LIMIT"] !== "1") {
+              const emailLimit = emailMagicLimiter.consume(
+                `magic-start:${email}`,
+                AUTH_MAGIC_START_EMAIL_RATE_LIMIT_POLICY
+              )
+              if (!emailLimit.allowed) {
+                const origin = resolveRequestOrigin(req)
+                const detail = `Too many sign-in codes requested for this email. Wait ${emailLimit.resetSeconds}s before requesting another code.`
+                return HttpServerResponse.text(
+                  JSON.stringify(
+                    {
+                      type: `${origin}/docs/api#errors`,
+                      title: "Too Many Requests",
+                      status: 429,
+                      code: "rate_limit_exceeded",
+                      detail,
+                      error: detail,
+                      instance: `${origin}/api/auth/workos/magic/start`,
+                      resolution: `Wait ${emailLimit.resetSeconds} seconds (see Retry-After) before requesting another verification code.`,
+                      documentation_url: `${origin}/docs/api`
+                    },
+                    null,
+                    2
+                  ) + "\n",
+                  {
+                    status: 429,
+                    headers: {
+                      "content-type": "application/problem+json; charset=utf-8",
+                      "cache-control": "no-store",
+                      ...formatRateLimitHeaders(emailLimit)
+                    }
+                  }
+                )
+              }
+            }
             const ipAddress = readClientIp(req)
             const ua = req.headers["user-agent"]
             const userAgent = typeof ua === "string" && ua.trim().length > 0 ? ua.trim() : undefined
@@ -1649,6 +1691,41 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
               return yield* jsonError(400, "Enter a valid email address or request a new code.")
             }
             const email = rawEmail
+            if (process.env["OA_DISABLE_RATE_LIMIT"] !== "1") {
+              const emailLimit = emailMagicLimiter.consume(
+                `magic-verify:${email}`,
+                AUTH_MAGIC_VERIFY_EMAIL_RATE_LIMIT_POLICY
+              )
+              if (!emailLimit.allowed) {
+                const origin = resolveRequestOrigin(req)
+                const detail = `Too many verification attempts for this email. Request a new code or retry after ${emailLimit.resetSeconds}s.`
+                return HttpServerResponse.text(
+                  JSON.stringify(
+                    {
+                      type: `${origin}/docs/api#errors`,
+                      title: "Too Many Requests",
+                      status: 429,
+                      code: "rate_limit_exceeded",
+                      detail,
+                      error: detail,
+                      instance: `${origin}/api/auth/workos/magic/verify`,
+                      resolution: `Wait ${emailLimit.resetSeconds} seconds (see Retry-After) or request a new sign-in code.`,
+                      documentation_url: `${origin}/docs/api`
+                    },
+                    null,
+                    2
+                  ) + "\n",
+                  {
+                    status: 429,
+                    headers: {
+                      "content-type": "application/problem+json; charset=utf-8",
+                      "cache-control": "no-store",
+                      ...formatRateLimitHeaders(emailLimit)
+                    }
+                  }
+                )
+              }
+            }
             const digits = payload.code.replace(/\D/g, "")
             if (digits.length !== 6) {
               return yield* jsonError(400, "Enter the 6-digit verification code from your email.")
@@ -1668,6 +1745,7 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
                 )
               )
             )
+            emailMagicLimiter.reset(`magic-verify:${email}`)
             const fullName = [user.firstName, user.lastName]
               .filter((p): p is string => typeof p === "string" && p.trim().length > 0)
               .join(" ")

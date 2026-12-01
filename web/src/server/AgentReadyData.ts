@@ -254,14 +254,22 @@ Unauthenticated requests to protected endpoints return \`401 Unauthorized\` with
 
 ## Rate limits
 
-All \`/api/*\` responses include standard IETF RateLimit headers so agents can throttle proactively:
+All \`/api/*\` responses include live IETF RateLimit headers computed from active per-client quota buckets so agents can throttle proactively:
 
 \`\`\`http
 RateLimit-Policy: "default";q=120;w=60
 RateLimit: "default";r=119;t=60
 RateLimit-Limit: 120
 RateLimit-Remaining: 119
+RateLimit-Reset: 60
 \`\`\`
+
+Sensitive authentication endpoints enforce tighter per-client (and per-email) buckets:
+
+- \`POST /api/auth/workos/magic/verify\`: \`"auth-magic-verify";q=10;w=600\` per IP (plus 5 attempts / 600s per email)
+- \`POST /api/auth/workos/magic/start\`: \`"auth-magic-start";q=5;w=600\` per IP (plus 5 requests / 600s per email)
+- Other \`/api/auth/*\` token/OAuth endpoints: \`"auth";q=20;w=60\` per IP
+- General \`/api/*\` endpoints: \`"default";q=120;w=60\` per IP
 
 When a client exceeds its quota, the API returns HTTP \`429 Too Many Requests\` with a \`Retry-After\` header (in seconds) and an RFC 9457 \`application/problem+json\` body.
 
@@ -1512,6 +1520,7 @@ export const buildOpenApiSpec = (origin: string) => {
     RateLimit: { $ref: "#/components/headers/RateLimit" },
     "RateLimit-Limit": { $ref: "#/components/headers/RateLimitLimit" },
     "RateLimit-Remaining": { $ref: "#/components/headers/RateLimitRemaining" },
+    "RateLimit-Reset": { $ref: "#/components/headers/RateLimitReset" },
     "API-Version": { $ref: "#/components/headers/ApiVersion" }
   }
   const problemResp = (description: string) => ({
@@ -2053,6 +2062,10 @@ export const buildOpenApiSpec = (origin: string) => {
         RateLimitRemaining: {
           description: "Remaining requests in the current window.",
           schema: { type: "integer", example: 119 }
+        },
+        RateLimitReset: {
+          description: "Seconds remaining until the active rate-limit window resets.",
+          schema: { type: "integer", example: 60 }
         },
         RetryAfter: {
           description: "Seconds to wait before retrying after HTTP 429.",
