@@ -360,6 +360,199 @@ const analyticsStatsRoute = HttpRouter.add(
   }),
 );
 
+const readOptionalPositiveNumber = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.floor(value)
+    : undefined;
+
+const authRateLimitMagicStartRoute = HttpRouter.add(
+  "POST",
+  "/internal/auth-rate-limit/magic-start",
+  Effect.gen(function* () {
+    const req = yield* HttpServerRequest.HttpServerRequest;
+    const authErr = verifyInternalSecret(req.headers);
+    if (authErr !== null) return authErr;
+
+    const bodyResult = yield* req.json.pipe(Effect.result);
+    if (
+      bodyResult._tag === "Failure" ||
+      typeof bodyResult.success !== "object" ||
+      bodyResult.success === null
+    ) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_json" },
+        { status: 400 },
+      );
+    }
+    const body = bodyResult.success as Record<string, unknown>;
+    const emailHash =
+      typeof body["emailHash"] === "string" ? body["emailHash"].trim() : "";
+    if (emailHash.length === 0) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "emailHash is required" },
+        { status: 400 },
+      );
+    }
+    const limit = readOptionalPositiveNumber(body["limit"]);
+    const windowMs = readOptionalPositiveNumber(body["windowMs"]);
+    const nowMs = readOptionalPositiveNumber(body["nowMs"]);
+
+    const { runMutation } = yield* MutationRunner;
+    const decision = yield* runMutation(
+      refs.internal.authRateLimits.checkAndConsumeMagicStart,
+      {
+        emailHash,
+        ...(limit !== undefined ? { limit } : {}),
+        ...(windowMs !== undefined ? { windowMs } : {}),
+        ...(nowMs !== undefined ? { nowMs } : {}),
+      },
+    ).pipe(Effect.orDie);
+
+    return HttpServerResponse.jsonUnsafe(decision);
+  }),
+);
+
+const authRateLimitMagicVerifyCheckRoute = HttpRouter.add(
+  "POST",
+  "/internal/auth-rate-limit/magic-verify/check",
+  Effect.gen(function* () {
+    const req = yield* HttpServerRequest.HttpServerRequest;
+    const authErr = verifyInternalSecret(req.headers);
+    if (authErr !== null) return authErr;
+
+    const bodyResult = yield* req.json.pipe(Effect.result);
+    if (
+      bodyResult._tag === "Failure" ||
+      typeof bodyResult.success !== "object" ||
+      bodyResult.success === null
+    ) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_json" },
+        { status: 400 },
+      );
+    }
+    const body = bodyResult.success as Record<string, unknown>;
+    const emailHash =
+      typeof body["emailHash"] === "string" ? body["emailHash"].trim() : "";
+    if (emailHash.length === 0) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "emailHash is required" },
+        { status: 400 },
+      );
+    }
+    const shortLimit = readOptionalPositiveNumber(body["shortLimit"]);
+    const shortWindowMs = readOptionalPositiveNumber(body["shortWindowMs"]);
+    const hourlyLimit = readOptionalPositiveNumber(body["hourlyLimit"]);
+    const hourlyWindowMs = readOptionalPositiveNumber(body["hourlyWindowMs"]);
+    const nowMs = readOptionalPositiveNumber(body["nowMs"]);
+
+    const { runQuery } = yield* QueryRunner;
+    const decision = yield* runQuery(
+      refs.internal.authRateLimits.checkMagicVerifyAllowed,
+      {
+        emailHash,
+        ...(shortLimit !== undefined ? { shortLimit } : {}),
+        ...(shortWindowMs !== undefined ? { shortWindowMs } : {}),
+        ...(hourlyLimit !== undefined ? { hourlyLimit } : {}),
+        ...(hourlyWindowMs !== undefined ? { hourlyWindowMs } : {}),
+        ...(nowMs !== undefined ? { nowMs } : {}),
+      },
+    ).pipe(Effect.orDie);
+
+    return HttpServerResponse.jsonUnsafe(decision);
+  }),
+);
+
+const authRateLimitMagicVerifyFailRoute = HttpRouter.add(
+  "POST",
+  "/internal/auth-rate-limit/magic-verify/fail",
+  Effect.gen(function* () {
+    const req = yield* HttpServerRequest.HttpServerRequest;
+    const authErr = verifyInternalSecret(req.headers);
+    if (authErr !== null) return authErr;
+
+    const bodyResult = yield* req.json.pipe(Effect.result);
+    if (
+      bodyResult._tag === "Failure" ||
+      typeof bodyResult.success !== "object" ||
+      bodyResult.success === null
+    ) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_json" },
+        { status: 400 },
+      );
+    }
+    const body = bodyResult.success as Record<string, unknown>;
+    const emailHash =
+      typeof body["emailHash"] === "string" ? body["emailHash"].trim() : "";
+    if (emailHash.length === 0) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "emailHash is required" },
+        { status: 400 },
+      );
+    }
+    const shortLimit = readOptionalPositiveNumber(body["shortLimit"]);
+    const shortWindowMs = readOptionalPositiveNumber(body["shortWindowMs"]);
+    const hourlyLimit = readOptionalPositiveNumber(body["hourlyLimit"]);
+    const hourlyWindowMs = readOptionalPositiveNumber(body["hourlyWindowMs"]);
+    const nowMs = readOptionalPositiveNumber(body["nowMs"]);
+
+    const { runMutation } = yield* MutationRunner;
+    const recorded = yield* runMutation(
+      refs.internal.authRateLimits.recordMagicVerifyFailure,
+      {
+        emailHash,
+        ...(shortLimit !== undefined ? { shortLimit } : {}),
+        ...(shortWindowMs !== undefined ? { shortWindowMs } : {}),
+        ...(hourlyLimit !== undefined ? { hourlyLimit } : {}),
+        ...(hourlyWindowMs !== undefined ? { hourlyWindowMs } : {}),
+        ...(nowMs !== undefined ? { nowMs } : {}),
+      },
+    ).pipe(Effect.orDie);
+
+    return HttpServerResponse.jsonUnsafe(recorded);
+  }),
+);
+
+const authRateLimitMagicVerifyResetRoute = HttpRouter.add(
+  "POST",
+  "/internal/auth-rate-limit/magic-verify/reset",
+  Effect.gen(function* () {
+    const req = yield* HttpServerRequest.HttpServerRequest;
+    const authErr = verifyInternalSecret(req.headers);
+    if (authErr !== null) return authErr;
+
+    const bodyResult = yield* req.json.pipe(Effect.result);
+    if (
+      bodyResult._tag === "Failure" ||
+      typeof bodyResult.success !== "object" ||
+      bodyResult.success === null
+    ) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_json" },
+        { status: 400 },
+      );
+    }
+    const body = bodyResult.success as Record<string, unknown>;
+    const emailHash =
+      typeof body["emailHash"] === "string" ? body["emailHash"].trim() : "";
+    if (emailHash.length === 0) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "emailHash is required" },
+        { status: 400 },
+      );
+    }
+
+    const { runMutation } = yield* MutationRunner;
+    const cleared = yield* runMutation(
+      refs.internal.authRateLimits.resetMagicVerify,
+      { emailHash },
+    ).pipe(Effect.orDie);
+
+    return HttpServerResponse.jsonUnsafe(cleared);
+  }),
+);
+
 export default ConfectHttpRouter.make(
   Layer.mergeAll(
     HttpRouter.add(
@@ -376,6 +569,10 @@ export default ConfectHttpRouter.make(
     exportTurnsRoute,
     exportDesktopAuditRoute,
     analyticsStatsRoute,
+    authRateLimitMagicStartRoute,
+    authRateLimitMagicVerifyCheckRoute,
+    authRateLimitMagicVerifyFailRoute,
+    authRateLimitMagicVerifyResetRoute,
     HttpRouter.middleware(flow(HttpMiddleware.cors(), HttpMiddleware.logger), {
       global: true,
     }),

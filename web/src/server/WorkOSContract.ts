@@ -95,12 +95,14 @@ export interface WorkOSServiceApi {
     readonly email: string
     readonly ipAddress?: string | undefined
     readonly userAgent?: string | undefined
+    readonly signal?: AbortSignal | undefined
   }) => Effect.Effect<{ readonly id: string; readonly email: string }, WorkOSError>
   readonly verifyMagicAuth: (opts: {
     readonly email: string
     readonly code: string
     readonly ipAddress?: string | undefined
     readonly userAgent?: string | undefined
+    readonly signal?: AbortSignal | undefined
   }) => Effect.Effect<WorkOSUserProfile, WorkOSError>
   readonly handleAction: (opts: {
     readonly rawBody: string

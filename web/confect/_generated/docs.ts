@@ -7,6 +7,7 @@ export type AgentRuntimesDoc = Document.Document<typeof schemaDefinition, "agent
 export type AtifTraceUploadChunksDoc = Document.Document<typeof schemaDefinition, "atifTraceUploadChunks">;
 export type AtifTraceUploadsDoc = Document.Document<typeof schemaDefinition, "atifTraceUploads">;
 export type AtifTracesDoc = Document.Document<typeof schemaDefinition, "atifTraces">;
+export type AuthRateLimitsDoc = Document.Document<typeof schemaDefinition, "authRateLimits">;
 export type BriefingItemsDoc = Document.Document<typeof schemaDefinition, "briefingItems">;
 export type BriefingSubscriptionsDoc = Document.Document<typeof schemaDefinition, "briefingSubscriptions">;
 export type BrowserSessionsDoc = Document.Document<typeof schemaDefinition, "browserSessions">;
@@ -60,6 +61,7 @@ export interface Docs {
   atifTraceUploadChunks: AtifTraceUploadChunksDoc;
   atifTraceUploads: AtifTraceUploadsDoc;
   atifTraces: AtifTracesDoc;
+  authRateLimits: AuthRateLimitsDoc;
   briefingItems: BriefingItemsDoc;
   briefingSubscriptions: BriefingSubscriptionsDoc;
   browserSessions: BrowserSessionsDoc;

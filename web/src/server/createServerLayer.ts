@@ -85,6 +85,7 @@ import { PreviewService } from "./PreviewService.ts"
 import { ProjectCoordinator } from "./ProjectCoordinator.ts"
 import { ProjectWorkspaceStore } from "./ProjectWorkspaceStore.ts"
 import { ProviderAccountService } from "./ProviderAccountService.ts"
+import { AuthRateLimitStore } from "./RateLimitService.ts"
 import { BriefingRoutes } from "./routes/briefingRoutes.ts"
 import { BrowserSessionRoutes } from "./routes/browserSessionRoutes.ts"
 import { CapabilityRoutes } from "./routes/capabilityRoutes.ts"
@@ -168,6 +169,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     EnvironmentStore.layerFromEnv,
     GitHubConnectionStore.layerFromEnv,
     CreditLedgerService.layerFromEnv,
+    AuthRateLimitStore.layerFromEnv,
     GitHubWebhookStateStore.layerFromEnv,
     MobilePushService.layerFromEnv,
     ProviderAccountService.layerFromEnv,

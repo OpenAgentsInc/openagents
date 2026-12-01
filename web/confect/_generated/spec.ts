@@ -2,6 +2,7 @@ import { GroupSpec, Spec } from "@confect/core";
 import accounts from "../accounts.spec";
 import agentRuntimes from "../agentRuntimes.spec";
 import analytics from "../analytics.spec";
+import authRateLimits from "../authRateLimits.spec";
 import briefings from "../briefings.spec";
 import browserSessions from "../browserSessions.spec";
 import conversations from "../conversations.spec";
@@ -28,6 +29,7 @@ const spec: Spec.Spec<{
   readonly accounts: GroupSpec.NamedAt<typeof accounts, "accounts">;
   readonly agentRuntimes: GroupSpec.NamedAt<typeof agentRuntimes, "agentRuntimes">;
   readonly analytics: GroupSpec.NamedAt<typeof analytics, "analytics">;
+  readonly authRateLimits: GroupSpec.NamedAt<typeof authRateLimits, "authRateLimits">;
   readonly briefings: GroupSpec.NamedAt<typeof briefings, "briefings">;
   readonly browserSessions: GroupSpec.NamedAt<typeof browserSessions, "browserSessions">;
   readonly conversations: GroupSpec.NamedAt<typeof conversations, "conversations">;
@@ -53,6 +55,7 @@ const spec: Spec.Spec<{
   ["accounts"]: accounts,
   ["agentRuntimes"]: agentRuntimes,
   ["analytics"]: analytics,
+  ["authRateLimits"]: authRateLimits,
   ["briefings"]: briefings,
   ["browserSessions"]: browserSessions,
   ["conversations"]: conversations,

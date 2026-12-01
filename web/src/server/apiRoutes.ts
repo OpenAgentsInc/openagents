@@ -1,11 +1,9 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
-import { Duration, Effect, Layer, Redacted, Schedule, Schema, Stream } from "effect"
+import { Duration, Effect, Layer, Option, Redacted, Schedule, Schema, Stream } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { PreviewRoutes } from "./routes/previewRoutes.ts"
 import {
-  AUTH_MAGIC_START_EMAIL_RATE_LIMIT_POLICY,
-  AUTH_MAGIC_VERIFY_EMAIL_RATE_LIMIT_POLICY,
-  createMemoryRateLimiter,
+  AuthRateLimitStore,
   formatRateLimitHeaders
 } from "./RateLimitService.ts"
 import { isAdminEmail } from "../shared/admin.ts"
@@ -773,7 +771,65 @@ const CoreApiRoutes = HttpRouter.addAll(
       webhookStateStoreOpt._tag === "Some"
         ? webhookStateStoreOpt.value
         : fallbackWebhookStateStore
-    const emailMagicLimiter = createMemoryRateLimiter()
+    const authRateLimitStoreOpt = yield* Effect.serviceOption(AuthRateLimitStore)
+    const fallbackAuthRateLimitStore = AuthRateLimitStore.makeMemory()
+    const authRateLimitStore =
+      authRateLimitStoreOpt._tag === "Some"
+        ? authRateLimitStoreOpt.value
+        : fallbackAuthRateLimitStore
+
+    const resolveWorkosMagicTimeoutMs = (): number => {
+      const raw = (process.env["OA_WORKOS_MAGIC_TIMEOUT_MS"] ?? "").trim()
+      if (raw.length > 0) {
+        const parsed = Number(raw)
+        if (Number.isFinite(parsed) && parsed >= 10) {
+          return Math.min(60_000, Math.floor(parsed))
+        }
+      }
+      return 10_000
+    }
+
+    const withWorkosMagicTimeout = <A>(
+      opName: string,
+      run: (signal: AbortSignal) => Effect.Effect<A, WorkOSError>
+    ): Effect.Effect<A, WorkOSError> =>
+      Effect.gen(function*() {
+        const timeoutMs = resolveWorkosMagicTimeoutMs()
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), timeoutMs)
+        timer.unref?.()
+        const timedOpt = yield* run(controller.signal).pipe(
+          Effect.catch((err) =>
+            controller.signal.aborted
+              ? Effect.fail(
+                  new WorkOSError(
+                    "Sign-in provider timed out. Please try again in a moment.",
+                    504,
+                    "workos_timeout"
+                  )
+                )
+              : Effect.fail(err)
+          ),
+          Effect.timeoutOption(Duration.millis(timeoutMs)),
+          Effect.ensuring(
+            Effect.sync(() => {
+              clearTimeout(timer)
+              controller.abort()
+            })
+          )
+        )
+        if (Option.isNone(timedOpt)) {
+          yield* Effect.logError(`workos.${opName} timed_out after=${timeoutMs}ms`)
+          return yield* Effect.fail(
+            new WorkOSError(
+              "Sign-in provider timed out. Please try again in a moment.",
+              504,
+              "workos_timeout"
+            )
+          )
+        }
+        return timedOpt.value
+      })
 
     const parseAtifSourceParam = (raw: string | null): AtifTraceSource | undefined | "invalid" => {
       if (raw === null || raw.trim().length === 0 || raw.trim().toLowerCase() === "all") {
@@ -1611,10 +1667,7 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
               return yield* jsonError(400, "Enter a valid email address.")
             }
             if (process.env["OA_DISABLE_RATE_LIMIT"] !== "1") {
-              const emailLimit = emailMagicLimiter.consume(
-                `magic-start:${email}`,
-                AUTH_MAGIC_START_EMAIL_RATE_LIMIT_POLICY
-              )
+              const emailLimit = yield* authRateLimitStore.checkAndConsumeMagicStart(email)
               if (!emailLimit.allowed) {
                 const origin = resolveRequestOrigin(req)
                 const detail = `Too many sign-in codes requested for this email. Wait ${emailLimit.resetSeconds}s before requesting another code.`
@@ -1648,7 +1701,9 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
             const ipAddress = readClientIp(req)
             const ua = req.headers["user-agent"]
             const userAgent = typeof ua === "string" && ua.trim().length > 0 ? ua.trim() : undefined
-            yield* workos.startMagicAuth({ email, ipAddress, userAgent }).pipe(
+            yield* withWorkosMagicTimeout("magic_start", (signal) =>
+              workos.startMagicAuth({ email, ipAddress, userAgent, signal })
+            ).pipe(
               Effect.tapError((err) =>
                 Effect.logError(
                   `workos.magic_start failed status=${err.status} code=${err.code} msg=${err.message}`
@@ -1691,11 +1746,9 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
               return yield* jsonError(400, "Enter a valid email address or request a new code.")
             }
             const email = rawEmail
-            if (process.env["OA_DISABLE_RATE_LIMIT"] !== "1") {
-              const emailLimit = emailMagicLimiter.consume(
-                `magic-verify:${email}`,
-                AUTH_MAGIC_VERIFY_EMAIL_RATE_LIMIT_POLICY
-              )
+            const rateLimitActive = process.env["OA_DISABLE_RATE_LIMIT"] !== "1"
+            if (rateLimitActive) {
+              const emailLimit = yield* authRateLimitStore.checkMagicVerifyAllowed(email)
               if (!emailLimit.allowed) {
                 const origin = resolveRequestOrigin(req)
                 const detail = `Too many verification attempts for this email. Request a new code or retry after ${emailLimit.resetSeconds}s.`
@@ -1728,24 +1781,44 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
             }
             const digits = payload.code.replace(/\D/g, "")
             if (digits.length !== 6) {
+              if (rateLimitActive) {
+                yield* authRateLimitStore.recordMagicVerifyFailure(email)
+              }
               return yield* jsonError(400, "Enter the 6-digit verification code from your email.")
             }
             const ipAddress = readClientIp(req)
             const ua = req.headers["user-agent"]
             const userAgent = typeof ua === "string" && ua.trim().length > 0 ? ua.trim() : undefined
-            const user = yield* workos.verifyMagicAuth({
-              email,
-              code: digits,
-              ipAddress,
-              userAgent
-            }).pipe(
+            const user = yield* withWorkosMagicTimeout("magic_verify", (signal) =>
+              workos.verifyMagicAuth({
+                email,
+                code: digits,
+                ipAddress,
+                userAgent,
+                signal
+              })
+            ).pipe(
               Effect.tapError((err) =>
-                Effect.logError(
-                  `workos.magic_verify failed status=${err.status} code=${err.code} msg=${err.message}`
-                )
+                Effect.gen(function*() {
+                  yield* Effect.logError(
+                    `workos.magic_verify failed status=${err.status} code=${err.code} msg=${err.message}`
+                  )
+                  // Record verification failure across short (10m) and durable hourly (1h) buckets
+                  // for rejected codes (never penalize upstream 503/504 outages/timeouts).
+                  if (
+                    rateLimitActive &&
+                    err.code !== "workos_timeout" &&
+                    err.status !== 503 &&
+                    err.status !== 504
+                  ) {
+                    yield* authRateLimitStore.recordMagicVerifyFailure(email)
+                  }
+                })
               )
             )
-            emailMagicLimiter.reset(`magic-verify:${email}`)
+            if (rateLimitActive) {
+              yield* authRateLimitStore.resetMagicVerify(email)
+            }
             const fullName = [user.firstName, user.lastName]
               .filter((p): p is string => typeof p === "string" && p.trim().length > 0)
               .join(" ")

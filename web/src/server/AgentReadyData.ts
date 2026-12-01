@@ -266,8 +266,8 @@ RateLimit-Reset: 60
 
 Sensitive authentication endpoints enforce tighter per-client (and per-email) buckets:
 
-- \`POST /api/auth/workos/magic/verify\`: \`"auth-magic-verify";q=10;w=600\` per IP (plus 5 attempts / 600s per email)
-- \`POST /api/auth/workos/magic/start\`: \`"auth-magic-start";q=5;w=600\` per IP (plus 5 requests / 600s per email)
+- \`POST /api/auth/workos/magic/verify\`: \`"auth-magic-verify";q=10;w=600\` per IP (plus durable per-email caps of 5 failed attempts / 600s and 15 failed attempts / 3600s persisted in Convex)
+- \`POST /api/auth/workos/magic/start\`: \`"auth-magic-start";q=5;w=600\` per IP (plus durable per-email cap of 5 requests / 600s persisted in Convex)
 - Other \`/api/auth/*\` token/OAuth endpoints: \`"auth";q=20;w=60\` per IP
 - General \`/api/*\` endpoints: \`"default";q=120;w=60\` per IP
 

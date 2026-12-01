@@ -7,6 +7,7 @@ import agentRuntimes from "./tables/agentRuntimes";
 import atifTraceUploadChunks from "./tables/atifTraceUploadChunks";
 import atifTraceUploads from "./tables/atifTraceUploads";
 import atifTraces from "./tables/atifTraces";
+import authRateLimits from "./tables/authRateLimits";
 import briefingItems from "./tables/briefingItems";
 import briefingSubscriptions from "./tables/briefingSubscriptions";
 import browserSessions from "./tables/browserSessions";
@@ -60,6 +61,7 @@ export default $defineSchema({
   atifTraceUploadChunks: $Table.tableDefinition(atifTraceUploadChunks),
   atifTraceUploads: $Table.tableDefinition(atifTraceUploads),
   atifTraces: $Table.tableDefinition(atifTraces),
+  authRateLimits: $Table.tableDefinition(authRateLimits),
   briefingItems: $Table.tableDefinition(briefingItems),
   briefingSubscriptions: $Table.tableDefinition(briefingSubscriptions),
   browserSessions: $Table.tableDefinition(browserSessions),
