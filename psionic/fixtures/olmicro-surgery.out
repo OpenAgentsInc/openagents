@@ -1,0 +1,3 @@
+beta surgery: neg_heads 2->0->2 parity -0.729->0.000->-0.729 no_ctrl=control_missing bad_base=base_digest_mismatch
+exact core seam: in_range=ok (prod=8369910) overflow=core_range_exceeded unrouted=ok
+H2_ROUTING_ONLY: clean=ok (core_bits_exact) tampered_1ulp=frozen_core_digest_changed

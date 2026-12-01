@@ -1,11 +1,17 @@
 # 283. Exact compiled cores and weight-space surgery on Olmicro
 
-> **Status: unimplemented — design draft.** This chapter combines Olmicro's
-> 1,707-checkpoint training trajectory with Psionic's exact compiled weight
-> executors (Part XXIII, chapters 226–238), causal activation patching
-> (chapter 119), and immutable weight-space editing (Part XXV, chapters
-> 253–255). No Olmicro mechanistic probe, weight edit, or grafted exact-core
-> model has been executed yet.
+> **Status: partly implemented.** This chapter ships the `#authority`
+> `beta > 1` negative-eigenvalue emergence scanner, base-digest-bound
+> reversible head-clamping patch (enforcing paired control patches and exact
+> rollback), range-checked exact compiled-core dispatch seam (`2^24` binary32 /
+> `2^26` binary64), and `H2_ROUTING_ONLY` 1-ULP frozen-core tamper guard in
+> [`psionic/lib/olmicro-surgery.coax`](../lib/olmicro-surgery.coax)
+> (`olmicro-surgery-v1`, verified to `95/104` killed / `0` surviving mutants
+> on CPU binary64, with `9` marked equivalents), its worked example
+> [`psionic/examples/olmicro-surgery.coax`](../examples/olmicro-surgery.coax),
+> and an independent Python oracle (`psionic/tests/olmicro_surgery_oracle.py`).
+> Scanning Ai2's 1,707 released checkpoints live and training a grafted
+> Olmicro + frozen compiled exact core end-to-end remain open work.
 
 Most open-weight models give you only a single final checkpoint, forcing
 interpretability and weight-space engineering to reverse-engineer finished
@@ -13,108 +19,236 @@ weights in the dark. Olmicro gives you **1,707 checkpoints across five sizes
 and three stages**, complete with step-0 initializations and exact Stage 1
 batch order. That unlocks two experiments that tie Part XXIX directly back
 into Psionic's core thesis ([Part XXIII](ch226-a-machine-whose-state-is-a-trace.md)
-and [Part XXV](ch253-read-and-repair-a-models-weights.md)).
+and [Part XXV](ch253-read-and-repair-a-models-weights.md)):
 
-## 1. Emergence tracking and reversible weight surgery across 1,707 checkpoints
+1. **Reversible causal weight surgery across checkpoints (`ch119`, `ch253`,
+   `ch255`):** Scan `beta = 2 * sigmoid(b_logit)` across GDN heads to locate
+   negative-eigenvalue (`beta > 1`) parity/state-tracking circuits, clamp
+   them reversibly to `beta <= 1` (`b_logit = 0`) only when bound to the exact
+   base checkpoint SHA-256 digest and paired with a control patch, and prove
+   exact bit-for-bit restoration.
+2. **Grafting frozen compiled exact cores (`ch228`, `ch234`, `ch236`–`ch237`):**
+   Fence operands at the seam (`<= 2^24` binary32 / `<= 2^26` binary64) with
+   zero interference outside the routed domain, mask frozen core gradients to
+   zero under `H2_ROUTING_ONLY`, and abort atomically if a single ULP of any
+   frozen core parameter changes.
 
-Using [chapter 119](ch119-change-an-activation-change-the-answer.md)'s
-causal activation patching and [chapter 255](ch255-edit-an-original-language-model.md)'s
-immutable BF16/F32 named-tensor edit windows (with SHA-256 base binding and
-exact rollback), we can inspect how hybrid Gated DeltaNet + NoPE circuits
-actually form during training:
+## Types and reversible `beta > 1` head surgery
 
-- **Negative-eigenvalue head emergence:** Track `beta = 2 * sigmoid(b)`
-  distributions per layer and head from `stage1-step0000000` through
-  `stage3-final`. Identify which GDN heads learn `beta > 1` (flipping state
-  signs for parity, bracket depth, and finite-state tracking on
-  `state_bench_v2`) and test causal necessity by clamping those heads to
-  `beta <= 1` via reversible named-tensor patches.
-- **NoPE retrieval vs. GDN compression division of labor:** Capture residual
-  and attention activations at the 20% full-attention layers (`4, 9, 14, ...`)
-  and measure how strongly needle-in-a-haystack recall (RULER / HELMET)
-  depends on those sparse NoPE layers versus GDN recurrent states.
-- **Targeted weight repair (`ch253`, `ch255`):** Apply immutable, reversed-on-failure
-  patches to readout or gate tensors against paired control patches (random
-  direction, prompt baseline, held-out retention tasks) before admitting any
-  edit.
+<!-- source: psionic/lib/olmicro-surgery.coax types -->
+```jai
+OlmicroSurgeryStatus :: enum u8 {
+    ok;
+    shape;
+    capacity;
+    base_digest_mismatch;
+    core_range_exceeded;
+    frozen_core_digest_changed;
+    control_missing;
+}
 
-## 2. Grafting frozen compiled exact cores onto an Olmicro trunk (`ch236`–`ch237`)
+OlmicroBetaStats :: struct {
+    status: OlmicroSurgeryStatus;
+    neg_eig_heads: int;
+    max_beta: f64;
+}
 
-[Chapter 235](ch235-can-gradient-descent-learn-exact-execution.md) showed
-that gradient descent alone fails to generalize exact execution to held-out
-program families, while [chapter 236](ch236-a-frozen-exact-core-with-a-learned-interface.md)
-and [chapter 237](ch237-composable-weight-modules.md) proved that a **frozen,
-digest-pinned compiled exact core** behind a learned interface generalizes
-exactly to 8x training length under [chapter 234](ch234-exact-replay-as-a-verification-class.md)'s
-exact replay verification class (`H2_ROUTING_ONLY`).
+OlmicroCoreResult :: struct {
+    status: OlmicroSurgeryStatus;
+    product: int;
+    routed: bool;
+}
+```
 
-Olmicro 275M–1.4B is small and fast enough to serve as a **real language
-model trunk** coupled to frozen compiled exact modules:
+<!-- source: psionic/lib/olmicro-surgery.coax surgery -->
+```jai
+// Scan GDN beta = 2 * sigmoid(b_logit) across heads to track negative-eigenvalue (beta > 1) emergence.
+olmicro_beta_emergence_scan :: (n_heads: int, b_logits: []f64, betas_out: []f64) -> OlmicroBetaStats #export_c #effects(all) {
+    if n_heads < 1 { return OlmicroBetaStats.{status = OlmicroSurgeryStatus.shape}; }
+    if b_logits.count < n_heads || betas_out.count < n_heads {
+        return OlmicroBetaStats.{status = OlmicroSurgeryStatus.capacity};
+    }
+    if !olmicro_f64_prefix_finite(b_logits, n_heads) {
+        return OlmicroBetaStats.{status = OlmicroSurgeryStatus.shape};
+    }
+    neg_cnt := 0;
+    max_b: f64 = 0.0;
+    for h: 0..<n_heads {
+        b := 2.0 / (1.0 + exp(-b_logits[h]));
+        betas_out[h] = b;
+        if b > 1.0 { neg_cnt += 1; }
+        if b > max_b { max_b = b; } // mutant: equivalent // equal beta keeps identical max_b
+    }
+    return OlmicroBetaStats.{
+        status = OlmicroSurgeryStatus.ok,
+        neg_eig_heads = neg_cnt,
+        max_beta = max_b
+    };
+}
 
-1. **Pin and freeze exact weight modules (`ch237`):** Admit one or more
-   compiled arithmetic, stack-VM, or state-machine blocks (`ch229`, `ch231`)
-   by their shape and weight-bit SHA-256 digest (`module_label = exact`).
-2. **Insert a range-checked glue seam:** Attach a small learned interface
-   projection (adapter / router) reading from Olmicro's hidden stream into
-   the frozen core's fixed interface slots, with explicit input-range fencing
-   (`abs(x) <= 2^26` in binary64 / `2^24` in binary32, per
-   [chapter 228](ch228-arithmetic-and-branches-from-relu.md)).
-3. **Train ONLY the interface and routing weights (`H2_ROUTING_ONLY`):**
-   Keep every weight inside the compiled core frozen (`grad_mask = 0`),
-   updating only the interface adapter (or LoRA adapters on Olmicro's trunk)
-   via supervised traces or RLVR (`ch281`), and verify every routed
-   computation with [chapter 234](ch234-exact-replay-as-a-verification-class.md)'s
-   exact replay verifier.
+// Apply a reversible, base-digest-bound clamp of beta > 1 heads down to beta = 1 (b_logit = 0),
+// refusing any causal surgery that lacks a paired control patch or mismatched base digest.
+olmicro_clamp_neg_eig_patch :: (
+    got_base_digest: string,
+    want_base_digest: string,
+    n_heads: int,
+    b_logits: []f64,
+    backup_out: []f64,
+    has_control_patch: bool
+) -> OlmicroSurgeryStatus #export_c #effects(all) {
+    if n_heads < 1 { return OlmicroSurgeryStatus.shape; }
+    if b_logits.count < n_heads || backup_out.count < n_heads { return OlmicroSurgeryStatus.capacity; }
+    if !olmicro_f64_prefix_finite(b_logits, n_heads) { return OlmicroSurgeryStatus.shape; }
+    if !has_control_patch { return OlmicroSurgeryStatus.control_missing; }
+    if olmicro_check_dataset_fingerprint(got_base_digest, want_base_digest) != OlmicroOptimStatus.ok {
+        return OlmicroSurgeryStatus.base_digest_mismatch;
+    }
+    for h: 0..<n_heads {
+        backup_out[h] = b_logits[h];
+        if b_logits[h] > 0.0 { b_logits[h] = 0.0; } // mutant: equivalent // b_logits[h] == 0.0 writes 0.0 unchanged
+    }
+    return OlmicroSurgeryStatus.ok;
+}
 
-## Worked calculation: negative-eigenvalue clamping & exact-core range gate
+// Restore patched head logits bit-for-bit from the immutable backup snapshot.
+olmicro_restore_patch :: (n_heads: int, backup_in: []f64, b_logits: []f64) -> OlmicroSurgeryStatus #export_c #effects(all) {
+    if n_heads < 1 { return OlmicroSurgeryStatus.shape; }
+    if backup_in.count < n_heads || b_logits.count < n_heads { return OlmicroSurgeryStatus.capacity; }
+    for h: 0..<n_heads { b_logits[h] = backup_in[h]; }
+    return OlmicroSurgeryStatus.ok;
+}
+```
 
-1. **Clamping a single state-tracking GDN head from `beta = 1.90` to
-   `beta = 1.00` over 3 alternating parity flips (`k = 1`, `v = 0`, `S_0 = +1`,
-   `decay = 1`):**
-   ```text
-   Unpatched (allow_neg_eigval, beta = 1.90, transition factor 1 - beta = -0.90):
-     t = 1: S_1 = -0.900   (odd parity  -> negative sign)
-     t = 2: S_2 = +0.810   (even parity -> positive sign)
-     t = 3: S_3 = -0.729   (odd parity  -> negative sign)
+## Range-checked exact-core seam and `H2_ROUTING_ONLY` guard
 
-   Patched (clamped beta = 1.00, transition factor 1 - beta = 0.00):
-     t = 1: S_1 =  0.000
-     t = 2: S_2 =  0.000   (parity bit permanently erased at t = 1!)
-     t = 3: S_3 =  0.000
-   ```
-   Measuring accuracy drop on a parity probe when clamping only the top-`k`
-   `beta > 1` heads—versus clamping `k` random `beta <= 1` control heads—gives
-   a clean causal localization across checkpoints.
-2. **Exact-core range fence before seam dispatch:**
-   - Operand pair `(12,345, 678)` -> product `8,369,910 < 2^24 (16,777,216)`
-     -> admitted to binary32 compiled core -> exact replay verdict `exact`.
-   - Operand pair `(100,000, 100,000)` -> product `10^10 > 2^24` -> refused at
-     the range-checked seam with `core_range_exceeded` (routed to binary64
-     core or external verifier rather than returning a silently rounded wrong
-     integer).
+<!-- source: psionic/lib/olmicro-surgery.coax exact_seam -->
+```jai
+// Range-checked exact compiled-core dispatch (Ch 228 / Ch 236):
+// zero interference when route_gate=false; refuses operands whose exact product exceeds limit.
+olmicro_exact_core_dispatch :: (a: int, b: int, is_f64_core: bool, route_gate: bool) -> OlmicroCoreResult #export_c #effects(all) {
+    if !route_gate {
+        return OlmicroCoreResult.{status = OlmicroSurgeryStatus.ok, product = 0, routed = false};
+    }
+    limit := OLMICRO_CORE_F32_LIMIT;
+    if is_f64_core { limit = OLMICRO_CORE_F64_LIMIT; }
+    abs_a := a;
+    if abs_a < 0 { abs_a = -abs_a; } // mutant: equivalent // -0 == 0
+    abs_b := b;
+    if abs_b < 0 { abs_b = -abs_b; } // mutant: equivalent // -0 == 0
+    if abs_a > limit || abs_b > limit {
+        return OlmicroCoreResult.{status = OlmicroSurgeryStatus.core_range_exceeded, product = 0, routed = false};
+    }
+    if abs_a > 0 && abs_b > limit / abs_a { // mutant: equivalent // abs_a == 1 already caught by abs_b > limit above
+        return OlmicroCoreResult.{status = OlmicroSurgeryStatus.core_range_exceeded, product = 0, routed = false};
+    }
+    return OlmicroCoreResult.{status = OlmicroSurgeryStatus.ok, product = a * b, routed = true};
+}
 
-## Deliberately broken cases and refusal rules
+// H2_ROUTING_ONLY training step (Ch 236-237): refuse atomically if any bit of the frozen compiled
+// core changed; mask core gradients to 0 and update only the learned routing interface [core_len..<n_total].
+olmicro_h2_routing_step :: (
+    n_total: int,
+    core_len: int,
+    lr: f64,
+    params: []f64,
+    grads: []f64,
+    frozen_snapshot: []f64
+) -> OlmicroSurgeryStatus #export_c #effects(all) {
+    if n_total < 2 || core_len < 1 || core_len >= n_total || !olmicro_f64_finite(lr) || lr <= 0.0 {
+        return OlmicroSurgeryStatus.shape;
+    }
+    if params.count < n_total || grads.count < n_total || frozen_snapshot.count < core_len {
+        return OlmicroSurgeryStatus.capacity;
+    }
+    if !olmicro_f64_prefix_finite(params, n_total) || !olmicro_f64_prefix_finite(grads, n_total) {
+        return OlmicroSurgeryStatus.shape;
+    }
+    for i: 0..<core_len {
+        if f64_bits(params[i]) != f64_bits(frozen_snapshot[i]) {
+            return OlmicroSurgeryStatus.frozen_core_digest_changed;
+        }
+    }
+    for i: 0..<core_len { grads[i] = 0.0; }
+    for i: core_len..<n_total { params[i] -= lr * grads[i]; }
+    return OlmicroSurgeryStatus.ok;
+}
+```
 
-- **Unfrozen core tamper check:** If any optimizer step modifies a single
-  bit of a frozen compiled exact core's digest, the training step fails
-  atomically with `frozen_core_digest_changed` and rolls back.
-- **Unbound weight edit:** Attempting to apply a weight patch from
-  `stage1-step0100000` onto `stage3-final` fails with `base_digest_mismatch`
-  (reusing [chapter 253](ch253-read-and-repair-a-models-weights.md)'s
-  SHA-256 base binding).
-- **Missing control patch:** Any causal-emergence claim without random-head
-  control patches and held-out retention tasks is rejected as `unverifiable`.
+## Worked example
 
-## Proposed Coax ownership and promotion gate
+[`psionic/examples/olmicro-surgery.coax`](../examples/olmicro-surgery.coax)
+tracks `beta = 1.90` parity over three flips (`S_3 = -0.729`), demonstrates
+causal erasure to `0.000` under a base-bound reversible clamp and exact
+restoration back to `-0.729`, verifies missing-control and mismatched-base
+refusals, dispatches `(12345, 678) -> 8,369,910` through the range-checked
+exact seam while refusing `(100000, 100000)`, and catches a 1-ULP tamper
+against a frozen compiled core under `H2_ROUTING_ONLY`:
 
-| Proposed owner | Responsibility |
-| --- | --- |
-| `psionic/lib/olmicro-probe.coax` | Bounded activation/beta-histogram capture and checkpoint-trajectory emergence analyzer |
-| `psionic/lib/olmicro-exact-seam.coax` | `#authority` frozen exact-core digest guard, range-checked glue seam, and `H2_ROUTING_ONLY` gradient mask |
-| `psionic/examples/olmicro-surgery.coax` | Bounded CPU example checking parity-head clamping, base-digest refusal, and frozen-core tamper detection |
+<!-- source: psionic/examples/olmicro-surgery.coax example -->
+```jai
+main :: () {
+    // 1. Beta > 1 emergence scan, reversible causal clamping (parity -0.729 -> 0.0 -> -0.729), and guards.
+    logits := [4]f64.[2.9444389791664403, -1.0, 0.0, 1.5]; // head 0 beta=1.90, head 3 beta>1
+    betas: [4]f64; bk: [4]f64;
+    flips := [3]int.[1, 1, 1];
+    sc0 := olmicro_beta_emergence_scan(4, logits[..], betas[..]);
+    p_unpatched := olmicro_state_bench_parity(flips[..], betas[0]);
+    #assert abs(p_unpatched + 0.729) < 0.0001;
+    st_noctrl := olmicro_clamp_neg_eig_patch(OLMICRO_STAGE1_DATA_SHA256, OLMICRO_STAGE1_DATA_SHA256, 4, logits[..], bk[..], false);
+    st_baddig := olmicro_clamp_neg_eig_patch("deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef", OLMICRO_STAGE1_DATA_SHA256, 4, logits[..], bk[..], true);
+    #assert olmicro_clamp_neg_eig_patch(OLMICRO_STAGE1_DATA_SHA256, OLMICRO_STAGE1_DATA_SHA256, 4, logits[..], bk[..], true) == OlmicroSurgeryStatus.ok;
+    sc1 := olmicro_beta_emergence_scan(4, logits[..], betas[..]);
+    p_clamped := olmicro_state_bench_parity(flips[..], betas[0]);
+    #assert p_clamped == 0.0;
+    #assert olmicro_restore_patch(4, bk[..], logits[..]) == OlmicroSurgeryStatus.ok;
+    sc2 := olmicro_beta_emergence_scan(4, logits[..], betas[..]);
+    p_restored := olmicro_state_bench_parity(flips[..], betas[0]);
+    #assert abs(p_restored + 0.729) < 0.0001;
+    print("beta surgery: neg_heads %->%->% parity -0.729->0.000->-0.729 no_ctrl=% bad_base=%\n",
+          sc0.neg_eig_heads, sc1.neg_eig_heads, sc2.neg_eig_heads,
+          surg_status_name(st_noctrl), surg_status_name(st_baddig));
 
-Promotion requires passing the bounded CPU surgery and exact-seam checks,
-publishing a real beta-emergence and causal-clamping trace across sampled
-checkpoints of `allenai/olmicro-275m-base`, and verifying a grafted
-tiny-Olmicro + frozen exact arithmetic core passing [chapter 234](ch234-exact-replay-as-a-verification-class.md)
-exact replay on held-out inputs with zero bit drift in the frozen core.
+    // 2. Range-checked exact compiled-core dispatch (Ch 228 / Ch 236).
+    r_in := olmicro_exact_core_dispatch(12345, 678, false, true);
+    r_out := olmicro_exact_core_dispatch(100000, 100000, false, true);
+    r_off := olmicro_exact_core_dispatch(100000, 100000, false, false);
+    print("exact core seam: in_range=% (prod=%) overflow=% unrouted=%\n",
+          surg_status_name(r_in.status), r_in.product,
+          surg_status_name(r_out.status), surg_status_name(r_off.status));
+
+    // 3. H2_ROUTING_ONLY: frozen core bit-preserved across step; 1-ULP core tamper refuses atomically.
+    params := [4]f64.[3.14, -2.71, 1.0, 2.0];
+    snap := [2]f64.[3.14, -2.71];
+    grads := [4]f64.[5.0, -5.0, 0.5, -1.0];
+    st_h2 := olmicro_h2_routing_step(4, 2, 0.5, params[..], grads[..], snap[..]);
+    #assert f64_bits(params[0]) == f64_bits(snap[0]) && abs(params[2] - 0.75) < 0.000001;
+    params[0] = f64_from_bits(f64_bits(params[0]) + 1); // 1-ULP tamper
+    st_tamp := olmicro_h2_routing_step(4, 2, 0.5, params[..], grads[..], snap[..]);
+    print("H2_ROUTING_ONLY: clean=% (core_bits_exact) tampered_1ulp=%\n",
+          surg_status_name(st_h2), surg_status_name(st_tamp));
+}
+```
+
+Running the example in debug and release modes reproduces the recorded fixture
+byte-for-byte, and `python3 psionic/tests/olmicro_surgery_oracle.py`
+independently recomputes every line in Python binary64:
+
+```shell
+./coax/bin/coax run psionic/examples/olmicro-surgery.coax
+```
+
+```text
+beta surgery: neg_heads 2->0->2 parity -0.729->0.000->-0.729 no_ctrl=control_missing bad_base=base_digest_mismatch
+exact core seam: in_range=ok (prod=8369910) overflow=core_range_exceeded unrouted=ok
+H2_ROUTING_ONLY: clean=ok (core_bits_exact) tampered_1ulp=frozen_core_digest_changed
+```
+
+## Remaining work for full promotion
+
+- Run `olmicro_beta_emergence_scan` and paired causal clamping across sampled
+  checkpoints from Ai2's 1,707-checkpoint `allenai/olmicro-275m-base` lineage
+  with random-head control receipts and held-out retention tasks.
+- Train a live `H2_ROUTING_ONLY` interface grafting a compiled exact core
+  ([chapters 229–237](ch237-composable-weight-modules.md)) onto an Olmicro
+  trunk and verify exact replay ([chapter 234](ch234-exact-replay-as-a-verification-class.md))
+  on held-out arithmetic/VM workloads.

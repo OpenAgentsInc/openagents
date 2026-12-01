@@ -1,0 +1,56 @@
+#import "Basic";
+#load "../lib/olmicro-surgery.coax";
+
+surg_status_name :: (s: OlmicroSurgeryStatus) -> string {
+    if s == OlmicroSurgeryStatus.ok { return "ok"; }
+    if s == OlmicroSurgeryStatus.shape { return "shape"; }
+    if s == OlmicroSurgeryStatus.capacity { return "capacity"; }
+    if s == OlmicroSurgeryStatus.base_digest_mismatch { return "base_digest_mismatch"; }
+    if s == OlmicroSurgeryStatus.core_range_exceeded { return "core_range_exceeded"; }
+    if s == OlmicroSurgeryStatus.frozen_core_digest_changed { return "frozen_core_digest_changed"; }
+    return "control_missing";
+}
+
+// book:begin example
+main :: () {
+    // 1. Beta > 1 emergence scan, reversible causal clamping (parity -0.729 -> 0.0 -> -0.729), and guards.
+    logits := [4]f64.[2.9444389791664403, -1.0, 0.0, 1.5]; // head 0 beta=1.90, head 3 beta>1
+    betas: [4]f64; bk: [4]f64;
+    flips := [3]int.[1, 1, 1];
+    sc0 := olmicro_beta_emergence_scan(4, logits[..], betas[..]);
+    p_unpatched := olmicro_state_bench_parity(flips[..], betas[0]);
+    #assert abs(p_unpatched + 0.729) < 0.0001;
+    st_noctrl := olmicro_clamp_neg_eig_patch(OLMICRO_STAGE1_DATA_SHA256, OLMICRO_STAGE1_DATA_SHA256, 4, logits[..], bk[..], false);
+    st_baddig := olmicro_clamp_neg_eig_patch("deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef", OLMICRO_STAGE1_DATA_SHA256, 4, logits[..], bk[..], true);
+    #assert olmicro_clamp_neg_eig_patch(OLMICRO_STAGE1_DATA_SHA256, OLMICRO_STAGE1_DATA_SHA256, 4, logits[..], bk[..], true) == OlmicroSurgeryStatus.ok;
+    sc1 := olmicro_beta_emergence_scan(4, logits[..], betas[..]);
+    p_clamped := olmicro_state_bench_parity(flips[..], betas[0]);
+    #assert p_clamped == 0.0;
+    #assert olmicro_restore_patch(4, bk[..], logits[..]) == OlmicroSurgeryStatus.ok;
+    sc2 := olmicro_beta_emergence_scan(4, logits[..], betas[..]);
+    p_restored := olmicro_state_bench_parity(flips[..], betas[0]);
+    #assert abs(p_restored + 0.729) < 0.0001;
+    print("beta surgery: neg_heads %->%->% parity -0.729->0.000->-0.729 no_ctrl=% bad_base=%\n",
+          sc0.neg_eig_heads, sc1.neg_eig_heads, sc2.neg_eig_heads,
+          surg_status_name(st_noctrl), surg_status_name(st_baddig));
+
+    // 2. Range-checked exact compiled-core dispatch (Ch 228 / Ch 236).
+    r_in := olmicro_exact_core_dispatch(12345, 678, false, true);
+    r_out := olmicro_exact_core_dispatch(100000, 100000, false, true);
+    r_off := olmicro_exact_core_dispatch(100000, 100000, false, false);
+    print("exact core seam: in_range=% (prod=%) overflow=% unrouted=%\n",
+          surg_status_name(r_in.status), r_in.product,
+          surg_status_name(r_out.status), surg_status_name(r_off.status));
+
+    // 3. H2_ROUTING_ONLY: frozen core bit-preserved across step; 1-ULP core tamper refuses atomically.
+    params := [4]f64.[3.14, -2.71, 1.0, 2.0];
+    snap := [2]f64.[3.14, -2.71];
+    grads := [4]f64.[5.0, -5.0, 0.5, -1.0];
+    st_h2 := olmicro_h2_routing_step(4, 2, 0.5, params[..], grads[..], snap[..]);
+    #assert f64_bits(params[0]) == f64_bits(snap[0]) && abs(params[2] - 0.75) < 0.000001;
+    params[0] = f64_from_bits(f64_bits(params[0]) + 1); // 1-ULP tamper
+    st_tamp := olmicro_h2_routing_step(4, 2, 0.5, params[..], grads[..], snap[..]);
+    print("H2_ROUTING_ONLY: clean=% (core_bits_exact) tampered_1ulp=%\n",
+          surg_status_name(st_h2), surg_status_name(st_tamp));
+}
+// book:end example

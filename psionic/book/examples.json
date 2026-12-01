@@ -3687,6 +3687,16 @@
         "debug",
         "release"
       ]
+    },
+    {
+      "source": "psionic/examples/olmicro-surgery.coax",
+      "chapter": "psionic/book/ch283-exact-cores-and-weight-space-surgery-on-olmicro.md",
+      "stdout": "psionic/fixtures/olmicro-surgery.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
     }
   ],
   "libraries": [

@@ -6641,8 +6641,8 @@
       "number": 283,
       "title": "Exact compiled cores and weight-space surgery on Olmicro",
       "file": "ch283-exact-cores-and-weight-space-surgery-on-olmicro.md",
-      "status": "design draft",
-      "profile": null,
+      "status": "partly implemented",
+      "profile": "olmicro-surgery-v1, #authority binary64 CPU beta>1 emergence scan, reversible base-bound head clamping, range-checked exact-core seam & H2_ROUTING_ONLY tamper guard (live 1,707-checkpoint traces & grafted training remain)",
       "depends_on": [
         119,
         234,
@@ -6651,8 +6651,13 @@
         255,
         279
       ],
-      "source": [],
-      "qualified_targets": [],
+      "source": [
+        "psionic/examples/olmicro-surgery.coax",
+        "psionic/lib/olmicro-surgery.coax"
+      ],
+      "qualified_targets": [
+        "cpu"
+      ],
       "adopted_by": []
     },
     {
