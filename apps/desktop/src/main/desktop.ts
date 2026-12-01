@@ -122,6 +122,7 @@ import {
   type InferenceHudPopoutWindowLike
 } from "./windows/inference-hud-window.ts"
 import { DesktopWindowRegistry } from "./windows/registry.ts"
+import { isTrustedIpcSender, type IpcSenderEventLike } from "./windows/scheme.ts"
 
 export const LOCAL_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${DEFAULT_PSIONIC_MODEL_ID}`
 
@@ -1579,6 +1580,137 @@ function resolveDevRepoRoot(): string {
   return process.cwd()
 }
 
+export interface TrustedIpcHandlerDeps {
+  readonly getInitialState: () => DesktopInitialState
+  readonly handleIdeInvoke: (
+    payload: DesktopIdeInvokeRequest
+  ) => Promise<Record<string, unknown>> | Record<string, unknown>
+  readonly handleMessage: (payload: unknown) => void
+  readonly onUntrustedSender?: (channel: string, senderUrl: string | null | undefined) => void
+}
+
+export function createTrustedIpcHandlers(deps: TrustedIpcHandlerDeps) {
+  return {
+    getInitialState: (event: IpcSenderEventLike): DesktopInitialState => {
+      if (!isTrustedIpcSender(event)) {
+        deps.onUntrustedSender?.(OA_IPC.GET_INITIAL_STATE, event?.senderFrame?.url)
+        throw new Error("Untrusted sender.")
+      }
+      return deps.getInitialState()
+    },
+    ideInvoke: async (
+      event: IpcSenderEventLike,
+      payload: DesktopIdeInvokeRequest
+    ): Promise<Record<string, unknown>> => {
+      if (!isTrustedIpcSender(event)) {
+        deps.onUntrustedSender?.(OA_IPC.IDE_INVOKE, event?.senderFrame?.url)
+        return { ok: false, error: "Untrusted sender." }
+      }
+      return await deps.handleIdeInvoke(payload)
+    },
+    message: (event: IpcSenderEventLike, payload: unknown): void => {
+      if (!isTrustedIpcSender(event)) {
+        deps.onUntrustedSender?.(OA_IPC.MESSAGE, event?.senderFrame?.url)
+        return
+      }
+      deps.handleMessage(payload)
+    }
+  }
+}
+
+export type WorkingDirectorySwitchResult =
+  | { readonly ok: true; readonly prompted: boolean; readonly cwd: string }
+  | { readonly ok: false; readonly reason: "invalid" | "canceled" | "busy" | "apply_failed" }
+
+export interface WorkingDirectorySwitcher {
+  readonly requestSwitch: (rawPath: string) => Promise<WorkingDirectorySwitchResult>
+}
+
+export interface WorkingDirectorySwitchDeps {
+  readonly getActiveCwd: () => string
+  readonly getRecentCwds: () => ReadonlyArray<string>
+  readonly trustedCwds: Set<string>
+  readonly confirmNewDirectory: (canonicalPath: string) => Promise<boolean>
+  readonly applyDirectory: (canonicalPath: string) => boolean | void
+  readonly onRejected?: (
+    pathOrRaw: string,
+    reason: "invalid" | "canceled" | "busy" | "apply_failed"
+  ) => void
+}
+
+function isCanonicalDirectoryTrusted(
+  canonical: string,
+  activeCwd: string,
+  recentCwds: ReadonlyArray<string>,
+  trustedCwds: ReadonlySet<string>
+): boolean {
+  if (trustedCwds.has(canonical)) return true
+  if (activeCwd === canonical || canonicalExistingDirectory(activeCwd) === canonical) return true
+  for (const recent of recentCwds) {
+    if (recent === canonical || canonicalExistingDirectory(recent) === canonical) return true
+  }
+  return false
+}
+
+export function createWorkingDirectorySwitcher(
+  deps: WorkingDirectorySwitchDeps
+): WorkingDirectorySwitcher {
+  let confirmInFlight = false
+
+  return {
+    requestSwitch: async (rawPath: string): Promise<WorkingDirectorySwitchResult> => {
+      const canonical = canonicalExistingDirectory(rawPath)
+      if (!canonical) {
+        deps.onRejected?.(rawPath, "invalid")
+        return { ok: false, reason: "invalid" }
+      }
+
+      if (
+        isCanonicalDirectoryTrusted(
+          canonical,
+          deps.getActiveCwd(),
+          deps.getRecentCwds(),
+          deps.trustedCwds
+        )
+      ) {
+        deps.trustedCwds.add(canonical)
+        const applied = deps.applyDirectory(canonical)
+        if (applied === false) {
+          deps.onRejected?.(canonical, "apply_failed")
+          return { ok: false, reason: "apply_failed" }
+        }
+        return { ok: true, prompted: false, cwd: canonical }
+      }
+
+      if (confirmInFlight) {
+        deps.onRejected?.(canonical, "busy")
+        return { ok: false, reason: "busy" }
+      }
+
+      let approved = false
+      confirmInFlight = true
+      try {
+        approved = await deps.confirmNewDirectory(canonical)
+      } finally {
+        confirmInFlight = false
+      }
+
+      if (!approved) {
+        deps.onRejected?.(canonical, "canceled")
+        return { ok: false, reason: "canceled" }
+      }
+
+      const applied = deps.applyDirectory(canonical)
+      if (applied === false) {
+        deps.onRejected?.(canonical, "apply_failed")
+        return { ok: false, reason: "apply_failed" }
+      }
+      deps.trustedCwds.add(canonical)
+      return { ok: true, prompted: true, cwd: canonical }
+    }
+  }
+}
+
 interface DesktopRuntime {
   readonly logger: ReturnType<typeof getDesktopLogger>
   readonly store: ReturnType<typeof getSharedDesktopStore>
@@ -1595,6 +1727,8 @@ interface DesktopRuntime {
   authCheckInFlight: boolean
   activeCwd: string
   recentCwds: ReadonlyArray<string>
+  readonly trustedCwds: Set<string>
+  readonly cwdSwitcher: WorkingDirectorySwitcher
   lastGitSnapshot: GitReviewSnapshot | null
   readonly replyPreviewByConv: Map<string, string>
   readonly pendingApprovalIds: Set<string>
@@ -1908,6 +2042,30 @@ function ensureRuntime(): DesktopRuntime {
   })
   engineRef = engine
 
+  const trustedCwds = new Set<string>()
+  const initCanonical = canonicalExistingDirectory(persistedCwd.cwd)
+  if (initCanonical) trustedCwds.add(initCanonical)
+  for (const recent of persistedCwd.recentCwds) {
+    const canonicalRecent = canonicalExistingDirectory(recent)
+    if (canonicalRecent) trustedCwds.add(canonicalRecent)
+  }
+
+  const cwdSwitcher = createWorkingDirectorySwitcher({
+    getActiveCwd: () => ensureRuntime().activeCwd,
+    getRecentCwds: () => ensureRuntime().recentCwds,
+    trustedCwds,
+    confirmNewDirectory: async (canonicalPath) => confirmWorkingDirectorySwitchDialog(canonicalPath),
+    applyDirectory: (canonicalPath) => applyWorkingDirectory(canonicalPath),
+    onRejected: (pathOrRaw, reason) => {
+      if (reason === "canceled") {
+        logger.warn("security", `User declined workspace re-root to ${pathOrRaw}`)
+      } else if (reason === "busy") {
+        logger.warn("security", `Ignored concurrent workspace re-root request to ${pathOrRaw}`)
+      }
+      pushCwdStateToWeb()
+    }
+  })
+
   rt = {
     logger,
     store,
@@ -1924,6 +2082,8 @@ function ensureRuntime(): DesktopRuntime {
     authCheckInFlight: false,
     activeCwd: persistedCwd.cwd,
     recentCwds: persistedCwd.recentCwds,
+    trustedCwds,
+    cwdSwitcher,
     lastGitSnapshot: null,
     replyPreviewByConv: new Map<string, string>(),
     pendingApprovalIds: new Set<string>()
@@ -2100,17 +2260,43 @@ async function verifyAuthStateAsync(): Promise<void> {
   }
 }
 
-function applyWorkingDirectory(rawPath: string): void {
+export function buildWorkingDirectoryConfirmDialogOptions(
+  canonicalPath: string
+): Electron.MessageBoxOptions {
+  return {
+    type: "warning",
+    title: "Change Working Directory",
+    message: "Allow OpenAgents to switch to a new workspace folder?",
+    detail: `OpenAgents was asked to change the active working directory to:\n\n${canonicalPath}\n\nOnly allow this if you recognize this folder.`,
+    buttons: ["Cancel", "Switch Folder"],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true
+  }
+}
+
+async function confirmWorkingDirectorySwitchDialog(canonicalPath: string): Promise<boolean> {
+  const win = primaryWindow()
+  const options = buildWorkingDirectoryConfirmDialogOptions(canonicalPath)
+  const result =
+    win && !win.isDestroyed()
+      ? await dialog.showMessageBox(win, options)
+      : await dialog.showMessageBox(options)
+  return result.response === 1
+}
+
+function applyWorkingDirectory(rawPath: string): boolean {
   const rt = ensureRuntime()
   const canonical = canonicalExistingDirectory(rawPath)
   if (!canonical) {
     pushCwdStateToWeb()
-    return
+    return false
   }
   if (!rt.engine.setCwd(canonical)) {
     pushCwdStateToWeb()
-    return
+    return false
   }
+  rt.trustedCwds.add(canonical)
   rt.activeCwd = canonical
   const updated = [canonical, ...rt.recentCwds.filter((p) => p !== canonical)].slice(0, 8)
   rt.recentCwds = savePersistedCwdState(canonical, updated)
@@ -2121,6 +2307,7 @@ function applyWorkingDirectory(rawPath: string): void {
     void rt.terminalManager.restart(canonical).catch(() => undefined)
   }
   focusWebInput()
+  return true
 }
 
 async function pickWorkingDirectory(): Promise<void> {
@@ -2625,7 +2812,26 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
 
     case "ideSwitchFolder": {
       const target = typeof params["path"] === "string" ? params["path"] : ""
-      if (target) applyWorkingDirectory(target)
+      if (!target) {
+        return { ok: false, error: "Folder path is required.", cwd: rt.activeCwd }
+      }
+      if (!(rt.authVerified || rt.localOnlyMode || isLocalModelSelection(rt.prefs.selectedModel))) {
+        return { ok: false, error: "Authentication required.", cwd: rt.activeCwd }
+      }
+      const res = await rt.cwdSwitcher.requestSwitch(target)
+      if (!res.ok) {
+        return {
+          ok: false,
+          canceled: res.reason === "canceled",
+          error:
+            res.reason === "invalid"
+              ? "Folder does not exist."
+              : res.reason === "canceled"
+                ? "Workspace switch canceled."
+                : "Could not switch workspace folder.",
+          cwd: rt.activeCwd
+        }
+      }
       return { ok: true, cwd: rt.activeCwd }
     }
 
@@ -2825,7 +3031,7 @@ function handleDesktopMessage(raw: unknown): void {
         (rt.authVerified || rt.localOnlyMode || isLocalModelSelection(rt.prefs.selectedModel)) &&
         typeof body["path"] === "string"
       ) {
-        applyWorkingDirectory(body["path"])
+        void rt.cwdSwitcher.requestSwitch(body["path"])
       }
       return
 
@@ -3018,25 +3224,34 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
   rt.logger.info("boot", `OpenAgents Desktop ${app.getVersion()} starting`)
   void resolveLoginShellEnv().catch(() => undefined)
 
-  ipcMain.removeHandler(OA_IPC.GET_INITIAL_STATE)
-  ipcMain.handle(
-    OA_IPC.GET_INITIAL_STATE,
-    (): DesktopInitialState => ({
+  const ipcHandlers = createTrustedIpcHandlers({
+    getInitialState: () => ({
       os: currentDesktopOs(),
       cwd: rt.activeCwd,
       recentCwds: rt.recentCwds,
       version: app.getVersion(),
       channel: String(import.meta.env.OA_CHANNEL ?? "prod")
-    })
-  )
+    }),
+    handleIdeInvoke,
+    handleMessage: handleDesktopMessage,
+    onUntrustedSender: (channel, senderUrl) => {
+      rt.logger.warn(
+        "security",
+        `Rejected IPC ${channel} from untrusted sender: ${senderUrl ?? "(none)"}`
+      )
+    }
+  })
+
+  ipcMain.removeHandler(OA_IPC.GET_INITIAL_STATE)
+  ipcMain.handle(OA_IPC.GET_INITIAL_STATE, (event) => ipcHandlers.getInitialState(event))
 
   ipcMain.removeHandler(OA_IPC.IDE_INVOKE)
-  ipcMain.handle(OA_IPC.IDE_INVOKE, (_event, payload: DesktopIdeInvokeRequest) =>
-    handleIdeInvoke(payload)
+  ipcMain.handle(OA_IPC.IDE_INVOKE, (event, payload: DesktopIdeInvokeRequest) =>
+    ipcHandlers.ideInvoke(event, payload)
   )
 
-  ipcMain.on(OA_IPC.MESSAGE, (_event, payload: unknown) => {
-    handleDesktopMessage(payload)
+  ipcMain.on(OA_IPC.MESSAGE, (event, payload: unknown) => {
+    ipcHandlers.message(event, payload)
   })
 
   installApplicationMenu({

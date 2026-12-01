@@ -5,7 +5,11 @@ import { loadPersistedCwdState } from "./state.ts"
 import { currentDesktopOs } from "./windows/defaults.ts"
 import { createEarlyWindow, getEarlyWindow, isEarlyWindowClosed } from "./windows/early.ts"
 import { rendererAssetsServed } from "./windows/protocol.ts"
-import { registerRendererScheme } from "./windows/scheme.ts"
+import {
+  getDevRendererUrl,
+  isTrustedIpcSender,
+  registerRendererScheme
+} from "./windows/scheme.ts"
 
 const pendingDeepLinks: Array<string> = []
 let deepLinkHandler: ((url: string) => void) | null = null
@@ -64,13 +68,18 @@ if (!gotSingleInstanceLock) {
     const initialCwd = loadPersistedCwdState()
     ipcMain.handle(
       OA_IPC.GET_INITIAL_STATE,
-      (): DesktopInitialState => ({
-        os: currentDesktopOs(),
-        cwd: initialCwd.cwd,
-        recentCwds: initialCwd.recentCwds,
-        version: app.getVersion(),
-        channel: String(import.meta.env.OA_CHANNEL ?? "prod")
-      })
+      (event): DesktopInitialState => {
+        if (!isTrustedIpcSender(event)) {
+          throw new Error("Untrusted sender.")
+        }
+        return {
+          os: currentDesktopOs(),
+          cwd: initialCwd.cwd,
+          recentCwds: initialCwd.recentCwds,
+          version: app.getVersion(),
+          channel: String(import.meta.env.OA_CHANNEL ?? "prod")
+        }
+      }
     )
 
     // Buffer early IDE_INVOKE calls (e.g. pre-sign-in localModelGetState) while desktop.ts lazy-boots.
@@ -80,7 +89,10 @@ if (!gotSingleInstanceLock) {
     })
     ipcMain.handle(
       OA_IPC.IDE_INVOKE,
-      async (_event, payload: DesktopIdeInvokeRequest) => {
+      async (event, payload: DesktopIdeInvokeRequest) => {
+        if (!isTrustedIpcSender(event)) {
+          return { ok: false, error: "Untrusted sender." }
+        }
         const desktop = await desktopReady
         if (!desktop) return { ok: false, error: "Desktop bootstrap did not complete." }
         return desktop.handleIdeInvoke(payload)
@@ -90,7 +102,7 @@ if (!gotSingleInstanceLock) {
     createEarlyWindow()
 
     // Let the renderer's initial HTML/CSS/JS burst finish before evaluating the main desktop graph.
-    if (!process.env["ELECTRON_RENDERER_URL"]) {
+    if (!getDevRendererUrl()) {
       await rendererAssetsServed({ quietMs: 40, capMs: 400 })
     }
 

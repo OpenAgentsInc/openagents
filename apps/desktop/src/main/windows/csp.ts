@@ -1,6 +1,6 @@
 // Firm reason: 6 (Electron desktop renderer Content-Security-Policy header builder & session webRequest hook — Electron API exists only in JS/TS).
 import { session } from "electron"
-import { RENDERER_HOST, RENDERER_PROTOCOL } from "./scheme.ts"
+import { getDevRendererUrl, RENDERER_HOST, RENDERER_PROTOCOL } from "./scheme.ts"
 
 export interface DesktopCspOptions {
   /** Omit directives unsupported in `<meta http-equiv>` (`frame-ancestors`) when generating HTML meta tags. */
@@ -84,13 +84,17 @@ export function buildDesktopRendererCsp(options?: DesktopCspOptions): string {
 
 let cspInstalled = false
 
+export function resetDesktopCspHeadersForTests(): void {
+  cspInstalled = false
+}
+
 /**
  * Installs a session-level `onHeadersReceived` hook that enforces the desktop
  * Content-Security-Policy on every `openagents://app/*` response.
  */
 export function installDesktopCspHeaders(): void {
   if (cspInstalled) return
-  if (process.env["ELECTRON_RENDERER_URL"]) return
+  if (getDevRendererUrl()) return
   cspInstalled = true
 
   const csp = buildDesktopRendererCsp({ forMeta: false })

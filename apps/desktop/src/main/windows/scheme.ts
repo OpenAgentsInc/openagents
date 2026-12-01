@@ -1,11 +1,26 @@
 // Firm reason: 6 (Electron privileged custom renderer scheme registration — Electron API exists only in JS/TS).
-import { protocol, type BrowserWindow } from "electron"
+import { app, protocol, type BrowserWindow } from "electron"
 
 export const RENDERER_PROTOCOL = "openagents"
 export const RENDERER_HOST = "app"
 
+export interface IpcSenderEventLike {
+  readonly senderFrame?: { readonly url?: string | null } | null | undefined
+}
+
+/**
+ * Returns the dev server renderer URL only in unpackaged development builds.
+ * Packaged apps always ignore `ELECTRON_RENDERER_URL` so environment injection
+ * cannot load remote content into the preload bridge or bypass CSP headers.
+ */
+export function getDevRendererUrl(): string | undefined {
+  if (app?.isPackaged) return undefined
+  const raw = process.env["ELECTRON_RENDERER_URL"]?.trim()
+  return raw && raw.length > 0 ? raw : undefined
+}
+
 export function loadRendererWindow(win: BrowserWindow, html = "index.html"): void {
-  const devUrl = process.env["ELECTRON_RENDERER_URL"]
+  const devUrl = getDevRendererUrl()
   if (devUrl) {
     void win.loadURL(new URL(html, devUrl).toString())
     return
@@ -20,7 +35,7 @@ export function isRendererUrl(value?: string | null): boolean {
     if (url.protocol === `${RENDERER_PROTOCOL}:` && url.host === RENDERER_HOST) {
       return true
     }
-    const devUrl = process.env["ELECTRON_RENDERER_URL"]
+    const devUrl = getDevRendererUrl()
     if (devUrl) {
       return url.origin === new URL(devUrl).origin
     }
@@ -28,6 +43,10 @@ export function isRendererUrl(value?: string | null): boolean {
   } catch {
     return false
   }
+}
+
+export function isTrustedIpcSender(event: IpcSenderEventLike | null | undefined): boolean {
+  return isRendererUrl(event?.senderFrame?.url)
 }
 
 /**

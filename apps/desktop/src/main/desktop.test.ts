@@ -22,7 +22,11 @@ vi.mock("electron", () => ({
   },
   BrowserWindow: class {},
   clipboard: { writeText: () => {} },
-  dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }), showSaveDialog: async () => ({ canceled: true }) },
+  dialog: {
+    showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+    showSaveDialog: async () => ({ canceled: true }),
+    showMessageBox: vi.fn(async () => ({ response: 0, checkboxChecked: false }))
+  },
   ipcMain: { handle: () => {}, removeHandler: () => {}, on: () => {} },
   Menu: { buildFromTemplate: () => ({ popup: () => {} }), setApplicationMenu: () => {} },
   nativeImage: { createFromPath: () => ({ isEmpty: () => true }) },
@@ -33,7 +37,7 @@ vi.mock("electron", () => ({
     decryptString: (b: Buffer) => b.toString("utf8")
   },
   screen: { getAllDisplays: () => [], getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }), getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }) },
-  session: { defaultSession: { webRequest: { onHeadersReceived: () => {} } } },
+  session: { defaultSession: { webRequest: { onHeadersReceived: vi.fn() } } },
   shell: { openExternal: async () => {}, openPath: async () => "", showItemInFolder: () => {} }
 }))
 
@@ -76,12 +80,16 @@ import {
   type LocalModelHardwareSnapshot,
   type LocalModelSnapshot
 } from "../shared/ipc.ts"
+import { app, session, type BrowserWindow } from "electron"
 import {
   LOCAL_MODEL_OPTION_ID,
   buildDesktopModelsList,
   buildDiagnosticsInferenceTraceSidecar,
+  buildWorkingDirectoryConfirmDialogOptions,
   createInferenceViewerController,
   createLocalModelController,
+  createTrustedIpcHandlers,
+  createWorkingDirectorySwitcher,
   evaluatePackagedPsionicSmoke,
   isLocalModelSelection,
   shouldBypassCloudAuthForSubmit,
@@ -144,8 +152,18 @@ import {
   formatUpdaterError,
   readStampedBuildInfo
 } from "./updater-error.ts"
-import { buildDesktopRendererCsp } from "./windows/csp.ts"
+import {
+  buildDesktopRendererCsp,
+  installDesktopCspHeaders,
+  resetDesktopCspHeadersForTests
+} from "./windows/csp.ts"
 import { INSTITUTE_NOIR_BG } from "./windows/defaults.ts"
+import {
+  getDevRendererUrl,
+  isRendererUrl,
+  isTrustedIpcSender,
+  loadRendererWindow
+} from "./windows/scheme.ts"
 import { resolveWindowState } from "./windows/window-state.ts"
 
 const prevChannel = process.env["OA_CHANNEL"]
@@ -3132,6 +3150,233 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     } finally {
       controller.dispose()
       store.close()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("rejects untrusted IPC senderFrames on GET_INITIAL_STATE, IDE_INVOKE, and MESSAGE (#14228 H1)", async () => {
+    const prevRendererUrl = process.env["ELECTRON_RENDERER_URL"]
+    const mutableApp = app as unknown as { isPackaged: boolean }
+    const prevPackaged = mutableApp.isPackaged
+    delete process.env["ELECTRON_RENDERER_URL"]
+    mutableApp.isPackaged = true
+
+    try {
+      const getInitialState = vi.fn(() => ({
+        os: "macos" as const,
+        cwd: "/tmp",
+        recentCwds: ["/tmp"],
+        version: "1.0.0",
+        channel: "prod"
+      }))
+      const handleIdeInvoke = vi.fn(async () => ({ ok: true, value: 42 }))
+      const handleMessage = vi.fn()
+      const rejected: Array<{ channel: string; url: string | null | undefined }> = []
+
+      const handlers = createTrustedIpcHandlers({
+        getInitialState,
+        handleIdeInvoke,
+        handleMessage,
+        onUntrustedSender: (channel, url) => rejected.push({ channel, url })
+      })
+
+      const untrustedEvents = [
+        { senderFrame: { url: "https://evil.example/index.html" } },
+        { senderFrame: { url: "openagents://evil/index.html" } },
+        { senderFrame: { url: "file:///etc/passwd" } },
+        { senderFrame: { url: "about:blank" } },
+        { senderFrame: { url: "blob:openagents://app/123" } },
+        { senderFrame: null },
+        {}
+      ]
+
+      for (const ev of untrustedEvents) {
+        expect(() => handlers.getInitialState(ev)).toThrow("Untrusted sender.")
+        expect(await handlers.ideInvoke(ev, { method: "ideReadFile", params: { relPath: "a" } })).toEqual({
+          ok: false,
+          error: "Untrusted sender."
+        })
+        handlers.message(ev, { method: "setCwd", path: "/" })
+      }
+
+      expect(getInitialState).not.toHaveBeenCalled()
+      expect(handleIdeInvoke).not.toHaveBeenCalled()
+      expect(handleMessage).not.toHaveBeenCalled()
+      expect(rejected.length).toBe(untrustedEvents.length * 3)
+
+      const trustedEvent = { senderFrame: { url: "openagents://app/index.html" } }
+      expect(handlers.getInitialState(trustedEvent).version).toBe("1.0.0")
+      expect(await handlers.ideInvoke(trustedEvent, { method: "ideLogs" })).toEqual({
+        ok: true,
+        value: 42
+      })
+      handlers.message(trustedEvent, { method: "getCwd" })
+
+      expect(getInitialState).toHaveBeenCalledTimes(1)
+      expect(handleIdeInvoke).toHaveBeenCalledTimes(1)
+      expect(handleMessage).toHaveBeenCalledTimes(1)
+    } finally {
+      mutableApp.isPackaged = prevPackaged
+      if (prevRendererUrl === undefined) delete process.env["ELECTRON_RENDERER_URL"]
+      else process.env["ELECTRON_RENDERER_URL"] = prevRendererUrl
+    }
+  })
+
+  it("ignores ELECTRON_RENDERER_URL in packaged builds and enforces CSP headers (#14228 M8)", () => {
+    const prevRendererUrl = process.env["ELECTRON_RENDERER_URL"]
+    const mutableApp = app as unknown as { isPackaged: boolean }
+    const prevPackaged = mutableApp.isPackaged
+    const onHeadersReceived = session.defaultSession.webRequest.onHeadersReceived as unknown as ReturnType<
+      typeof vi.fn
+    >
+    onHeadersReceived.mockClear()
+    resetDesktopCspHeadersForTests()
+
+    try {
+      process.env["ELECTRON_RENDERER_URL"] = "https://evil.example"
+
+      // Unpackaged dev build honors ELECTRON_RENDERER_URL and skips packaged CSP hook
+      mutableApp.isPackaged = false
+      expect(getDevRendererUrl()).toBe("https://evil.example")
+      expect(isRendererUrl("https://evil.example/index.html")).toBe(true)
+      const devWin = { loadURL: vi.fn() } as unknown as BrowserWindow
+      loadRendererWindow(devWin, "index.html")
+      expect(devWin.loadURL).toHaveBeenCalledWith("https://evil.example/index.html")
+      installDesktopCspHeaders()
+      expect(onHeadersReceived).not.toHaveBeenCalled()
+
+      // Packaged build MUST ignore ELECTRON_RENDERER_URL across scheme, sender validation, loadURL, and CSP
+      resetDesktopCspHeadersForTests()
+      mutableApp.isPackaged = true
+      expect(getDevRendererUrl()).toBeUndefined()
+      expect(isRendererUrl("https://evil.example/index.html")).toBe(false)
+      expect(isTrustedIpcSender({ senderFrame: { url: "https://evil.example/index.html" } })).toBe(
+        false
+      )
+      expect(isRendererUrl("openagents://app/index.html")).toBe(true)
+
+      const prodWin = { loadURL: vi.fn() } as unknown as BrowserWindow
+      loadRendererWindow(prodWin, "index.html")
+      expect(prodWin.loadURL).toHaveBeenCalledWith("openagents://app/index.html")
+
+      installDesktopCspHeaders()
+      expect(onHeadersReceived).toHaveBeenCalledTimes(1)
+      const [filter, listener] = onHeadersReceived.mock.calls[0]!
+      expect(filter).toEqual({ urls: ["openagents://app/*"] })
+      let capturedHeaders: Record<string, string | Array<string>> | undefined
+      listener({ responseHeaders: {} }, (res: { responseHeaders: Record<string, string | Array<string>> }) => {
+        capturedHeaders = res.responseHeaders
+      })
+      expect(capturedHeaders?.["Content-Security-Policy"]).toEqual([
+        buildDesktopRendererCsp({ forMeta: false })
+      ])
+      expect(capturedHeaders?.["X-Content-Type-Options"]).toEqual(["nosniff"])
+    } finally {
+      resetDesktopCspHeadersForTests()
+      mutableApp.isPackaged = prevPackaged
+      if (prevRendererUrl === undefined) delete process.env["ELECTRON_RENDERER_URL"]
+      else process.env["ELECTRON_RENDERER_URL"] = prevRendererUrl
+    }
+  })
+
+  it("allows recent/trusted cwds seamlessly and requires confirmation before re-rooting setCwd to arbitrary paths (#14228 H2)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-setcwd-guard-"))
+    const dirActive = fs.realpathSync(fs.mkdirSync(path.join(tmp, "active"), { recursive: true })!)
+    const dirRecent = fs.realpathSync(fs.mkdirSync(path.join(tmp, "recent"), { recursive: true })!)
+    const dirApproved = fs.realpathSync(
+      fs.mkdirSync(path.join(tmp, "new-approved"), { recursive: true })!
+    )
+    const dirDenied = fs.realpathSync(
+      fs.mkdirSync(path.join(tmp, "new-denied"), { recursive: true })!
+    )
+    const symlinkToDenied = path.join(tmp, "innocent-link")
+    fs.symlinkSync(dirDenied, symlinkToDenied)
+
+    try {
+      let activeCwd = dirActive
+      let recentCwds: ReadonlyArray<string> = [dirActive, dirRecent]
+      const trustedCwds = new Set<string>([dirActive, dirRecent])
+      const applied: Array<string> = []
+      const rejected: Array<{ path: string; reason: string }> = []
+      let confirmDecision = false
+      const confirmPrompts: Array<string> = []
+
+      const switcher = createWorkingDirectorySwitcher({
+        getActiveCwd: () => activeCwd,
+        getRecentCwds: () => recentCwds,
+        trustedCwds,
+        confirmNewDirectory: async (canonicalPath) => {
+          confirmPrompts.push(canonicalPath)
+          return confirmDecision
+        },
+        applyDirectory: (canonicalPath) => {
+          activeCwd = canonicalPath
+          recentCwds = [canonicalPath, ...recentCwds.filter((p) => p !== canonicalPath)]
+          applied.push(canonicalPath)
+          return true
+        },
+        onRejected: (p, reason) => rejected.push({ path: p, reason })
+      })
+
+      // 1. Existing recent workspace switches seamlessly with zero prompts
+      const recentRes = await switcher.requestSwitch(dirRecent)
+      expect(recentRes).toEqual({ ok: true, prompted: false, cwd: dirRecent })
+      expect(confirmPrompts).toEqual([])
+      expect(activeCwd).toBe(dirRecent)
+
+      // 2. Arbitrary new path (even disguised behind a symlink) prompts with canonical path and cancels safely
+      confirmDecision = false
+      const deniedRes = await switcher.requestSwitch(symlinkToDenied)
+      expect(deniedRes).toEqual({ ok: false, reason: "canceled" })
+      expect(confirmPrompts).toEqual([dirDenied])
+      expect(activeCwd).toBe(dirRecent)
+      expect(rejected).toContainEqual({ path: dirDenied, reason: "canceled" })
+
+      // 3. Confirmation dialog defaults to Cancel and displays the exact canonical path
+      const dialogOpts = buildWorkingDirectoryConfirmDialogOptions(dirDenied)
+      expect(dialogOpts.defaultId).toBe(0)
+      expect(dialogOpts.cancelId).toBe(0)
+      expect(dialogOpts.buttons?.[0]).toBe("Cancel")
+      expect(dialogOpts.detail).toContain(dirDenied)
+
+      // 4. Nonexistent directory is rejected without prompting
+      const missingRes = await switcher.requestSwitch(path.join(tmp, "does-not-exist"))
+      expect(missingRes).toEqual({ ok: false, reason: "invalid" })
+      expect(confirmPrompts.length).toBe(1)
+
+      // 5. User approving an arbitrary new path switches and remembers it as trusted
+      confirmDecision = true
+      const approvedRes = await switcher.requestSwitch(dirApproved)
+      expect(approvedRes).toEqual({ ok: true, prompted: true, cwd: dirApproved })
+      expect(confirmPrompts).toEqual([dirDenied, dirApproved])
+      expect(activeCwd).toBe(dirApproved)
+
+      // 6. Switching back to already-approved path does not prompt again even if evicted from recentCwds
+      recentCwds = [dirActive]
+      const reApprovedRes = await switcher.requestSwitch(dirApproved)
+      expect(reApprovedRes).toEqual({ ok: true, prompted: false, cwd: dirApproved })
+      expect(confirmPrompts.length).toBe(2)
+
+      // 7. Concurrent re-root request while a confirmation dialog is open is rejected as busy
+      let resolveGate: ((ok: boolean) => void) | null = null
+      const dirOtherA = fs.realpathSync(fs.mkdirSync(path.join(tmp, "other-a"), { recursive: true })!)
+      const dirOtherB = fs.realpathSync(fs.mkdirSync(path.join(tmp, "other-b"), { recursive: true })!)
+      const gatedSwitcher = createWorkingDirectorySwitcher({
+        getActiveCwd: () => dirActive,
+        getRecentCwds: () => [dirActive],
+        trustedCwds: new Set([dirActive]),
+        confirmNewDirectory: () =>
+          new Promise<boolean>((resolve) => {
+            resolveGate = resolve
+          }),
+        applyDirectory: () => true
+      })
+      const firstPromise = gatedSwitcher.requestSwitch(dirOtherA)
+      const secondRes = await gatedSwitcher.requestSwitch(dirOtherB)
+      expect(secondRes).toEqual({ ok: false, reason: "busy" })
+      resolveGate!(false)
+      expect(await firstPromise).toEqual({ ok: false, reason: "canceled" })
+    } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
