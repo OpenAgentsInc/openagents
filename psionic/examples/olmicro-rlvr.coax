@@ -1,0 +1,79 @@
+#import "Basic";
+#load "../lib/olmicro-rlvr.coax";
+
+rlvr_status_name :: (s: OlmicroRlvrStatus) -> string {
+    if s == OlmicroRlvrStatus.ok { return "ok"; }
+    if s == OlmicroRlvrStatus.shape { return "shape"; }
+    if s == OlmicroRlvrStatus.capacity { return "capacity"; }
+    if s == OlmicroRlvrStatus.zero_variance_skipped { return "zero_variance_skipped"; }
+    if s == OlmicroRlvrStatus.checker_admission_failed { return "checker_admission_failed"; }
+    if s == OlmicroRlvrStatus.eval_leakage { return "eval_leakage"; }
+    return "logprob_drift_refused";
+}
+
+// book:begin example
+main :: () {
+    // 1. Hand-worked 4-rollout group advantages and degenerate zero-variance skip.
+    r4 := [4]f64.[1.0, 0.0, 1.0, 0.0];
+    a4: [4]f64;
+    st := olmicro_grpo_advantages(4, 0.0, r4[..], a4[..]);
+    #assert st.status == OlmicroRlvrStatus.ok && abs(a4[0] - 1.0) < 0.000001 && abs(a4[1] + 1.0) < 0.000001;
+    r_deg := [4]f64.[0.0, 0.0, 0.0, 0.0];
+    a_deg: [4]f64;
+    st_deg := olmicro_grpo_advantages(4, 0.0, r_deg[..], a_deg[..]);
+    print("grpo group: mixed=% (A=[+1,-1,+1,-1]) all_zero=%\n",
+          rlvr_status_name(st.status), rlvr_status_name(st_deg.status));
+
+    // 2. Three-way verifier admission (Ch 242) and held-out exposure ledger (Ch 247).
+    chk_ok := olmicro_admit_checker(0.0, 1.0, 0.0);
+    chk_hack := olmicro_admit_checker(0.0, 1.0, 0.5); // near-miss reward hack rejected
+    led := [2]OlmicroExposureEntry.[
+        OlmicroExposureEntry.{digest_lo = 101, digest_hi = 202, is_held_out = false},
+        OlmicroExposureEntry.{digest_lo = 500, digest_hi = 2026, is_held_out = true}
+    ];
+    exp_tr := olmicro_exposure_admit(101, 202, led[..]);
+    exp_ho := olmicro_exposure_admit(500, 2026, led[..]);
+    print("guards: checker_ok=% near_miss=% train=% aime_held_out=%\n",
+          rlvr_status_name(chk_ok), rlvr_status_name(chk_hack),
+          rlvr_status_name(exp_tr), rlvr_status_name(exp_ho));
+
+    // 3. Rollout-vs-train logprob drift guard under FP32 vs. forbidden BF16 SSM state.
+    lpr := [2]f64.[-1.0, -2.0];
+    lpt := [2]f64.[-1.0002, -2.0003];
+    dr_fp32 := olmicro_check_rollout_drift(2, 0.001, 32, lpr[..], lpt[..]);
+    dr_bf16 := olmicro_check_rollout_drift(2, 0.001, 16, lpr[..], lpt[..]);
+    print("rollout drift: fp32=% bf16_ssm=%\n",
+          rlvr_status_name(dr_fp32), rlvr_status_name(dr_bf16));
+
+    // 4. Real 20-step zero-SFT GRPO policy-improvement loop (4 actions, verifier r=[1,0,1,0]).
+    logits: [4]f64; // starts uniform -> initial E[r] = 0.50
+    lp_ref := [4]f64.[-log(4.0), -log(4.0), -log(4.0), -log(4.0)];
+    lp_new: [4]f64; lp_old: [4]f64; d_lp: [4]f64; probs: [4]f64;
+    er0: f64 = 0.0;
+    er_end: f64 = 0.0;
+    for step: 0..<20 {
+        // Softmax & log-softmax.
+        m := logits[0];
+        for i: 1..<4 { if logits[i] > m { m = logits[i]; } }
+        s_exp: f64 = 0.0;
+        for i: 0..<4 { probs[i] = exp(logits[i] - m); s_exp += probs[i]; }
+        lse := m + log(s_exp);
+        er: f64 = 0.0;
+        for i: 0..<4 {
+            probs[i] /= s_exp;
+            lp_new[i] = logits[i] - lse;
+            lp_old[i] = lp_new[i]; // on-policy step
+            er += probs[i] * r4[i];
+        }
+        if step == 0 { er0 = er; }
+        er_end = er;
+        #assert olmicro_grpo_loss_and_grad(4, 0.2, 0.02, lp_new[..], lp_old[..], lp_ref[..], a4[..], d_lp[..]).status == OlmicroRlvrStatus.ok;
+        // Chain rule through log-softmax: dL/d(logit_j) = d_lp[j] - probs[j] * sum_k d_lp[k].
+        sum_dlp: f64 = 0.0;
+        for i: 0..<4 { sum_dlp += d_lp[i]; }
+        for i: 0..<4 { logits[i] -= 0.8 * (d_lp[i] - probs[i] * sum_dlp); }
+    }
+    #assert abs(er0 - 0.5) < 0.000001 && er_end > 0.90;
+    print("zero-SFT 20-step GRPO: E[reward] 0.50 -> >0.90 (improved without SFT)\n");
+}
+// book:end example

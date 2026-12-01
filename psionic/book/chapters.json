@@ -6597,8 +6597,8 @@
       "number": 281,
       "title": "Zero-SFT RLVR and compiler-guided post-training",
       "file": "ch281-zero-sft-rlvr-and-compiler-guided-post-training.md",
-      "status": "design draft",
-      "profile": null,
+      "status": "partly implemented",
+      "profile": "olmicro-rlvr-v1, #authority binary64 CPU GRPO advantages/loss/grad, FP32 rollout drift guard, 3-way checker & exposure ledger (live 400-step MATH-500/AIME 2026 & Coax compiler GPU RLVR runs remain)",
       "depends_on": [
         136,
         139,
@@ -6606,8 +6606,13 @@
         247,
         279
       ],
-      "source": [],
-      "qualified_targets": [],
+      "source": [
+        "psionic/examples/olmicro-rlvr.coax",
+        "psionic/lib/olmicro-rlvr.coax"
+      ],
+      "qualified_targets": [
+        "cpu"
+      ],
       "adopted_by": []
     },
     {
