@@ -156,6 +156,62 @@ export interface MintedGcpToken {
   readonly expiresAtMs: number
 }
 
+export interface VertexTokenManager {
+  readonly getAuthHeader: (opts?: { readonly force?: boolean | undefined }) => Promise<string>
+  readonly getExpiresAtMs: () => number
+}
+
+export const VERTEX_PROACTIVE_REFRESH_MARGIN_MS = 10 * 60_000
+
+/**
+ * Single-flight Vertex ADC token cache with dynamic proactive refresh margin and
+ * forced refresh support (used on every outgoing inference request and on HTTP 401).
+ */
+export const createVertexTokenManager = (opts: {
+  readonly mint: () => Promise<MintedGcpToken>
+  readonly now?: (() => number) | undefined
+  readonly refreshMarginMs?: number | undefined
+  readonly onRefreshed?: ((header: string, expiresAtMs: number) => void) | undefined
+}): VertexTokenManager => {
+  const nowFn = opts.now ?? Date.now
+  const maxMarginMs = Math.max(60_000, opts.refreshMarginMs ?? VERTEX_PROACTIVE_REFRESH_MARGIN_MS)
+  let cachedHeader: string | null = null
+  let expiresAtMs = 0
+  let refreshAtMs = 0
+  let inFlight: Promise<string> | null = null
+
+  const getAuthHeader = async (req?: { readonly force?: boolean | undefined }): Promise<string> => {
+    const force = req?.force === true
+    if (!force && cachedHeader !== null && nowFn() < refreshAtMs) {
+      return cachedHeader
+    }
+    if (inFlight !== null) {
+      return inFlight
+    }
+    const run = (async () => {
+      const startedAt = nowFn()
+      const minted = await opts.mint()
+      const header = `Bearer ${minted.accessToken}`
+      const ttlMs = Math.max(0, minted.expiresAtMs - startedAt)
+      const effectiveMarginMs = Math.min(maxMarginMs, Math.max(60_000, Math.floor(ttlMs * 0.35)))
+      cachedHeader = header
+      expiresAtMs = minted.expiresAtMs
+      refreshAtMs = Math.max(startedAt + 1_000, minted.expiresAtMs - effectiveMarginMs)
+      opts.onRefreshed?.(header, minted.expiresAtMs)
+      return header
+    })().finally(() => {
+      inFlight = null
+    })
+    inFlight = run
+    return run
+  }
+
+  return {
+    getAuthHeader,
+    getExpiresAtMs: () => expiresAtMs
+  }
+}
+
 export const mintGcpAccessToken = async (opts: {
   readonly credentialsPath?: string | undefined
   readonly fetchImpl?: typeof fetch | undefined
@@ -357,19 +413,28 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
   const config = resolveWorkerInferenceConfig(process.env)
   const cfgDir = path.join(os.tmpdir(), `openagents-opencode-sandbox-${process.pid}`)
 
-  let vertexTokenExpiresAtMs = 0
   let initialAuthHeader = config.initialAuthHeader
+  let activeEngine: { setAuthHeader: (header: string | null) => void } | null = null
+
+  const vertexTokenManager =
+    config.mode === "vertex_adc"
+      ? createVertexTokenManager({
+          mint: () => mintGcpAccessToken({ credentialsPath: config.credentialsPath }),
+          onRefreshed: (header) => {
+            initialAuthHeader = header
+            activeEngine?.setAuthHeader(header)
+          }
+        })
+      : null
 
   const refreshVertexTokenIfNeeded = async (
-    setHeader?: (header: string) => void
-  ): Promise<void> => {
-    if (config.mode !== "vertex_adc") return
-    if (Date.now() < vertexTokenExpiresAtMs - 120_000) return
-    const minted = await mintGcpAccessToken({ credentialsPath: config.credentialsPath })
-    vertexTokenExpiresAtMs = minted.expiresAtMs
-    const header = `Bearer ${minted.accessToken}`
-    initialAuthHeader = header
+    setHeader?: (header: string) => void,
+    force = false
+  ): Promise<string | null> => {
+    if (!vertexTokenManager) return initialAuthHeader
+    const header = await vertexTokenManager.getAuthHeader({ force })
     setHeader?.(header)
+    return header
   }
 
   if (config.mode === "vertex_adc") {
@@ -399,6 +464,12 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
     configDir: cfgDir,
     requireAuth: config.mode === "vertex_adc" || initialAuthHeader !== null,
     initialAuthHeader,
+    ...(vertexTokenManager
+      ? {
+          refreshAuthHeader: ({ force }: { readonly force: boolean }) =>
+            vertexTokenManager.getAuthHeader({ force })
+        }
+      : {}),
     onEvent: (ev) => {
       if (ev.kind === "permission_asked") {
         if (autoApprovePermissions) {
@@ -442,6 +513,7 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
     }
   })
 
+  activeEngine = engine
   await Effect.runPromise(engine.startEffect)
 
   if (!readyEmitted) {

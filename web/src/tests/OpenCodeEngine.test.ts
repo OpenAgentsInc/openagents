@@ -500,4 +500,104 @@ describe("OpenAgents OpenCode v2 Effect Engine", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
   }, 30_000)
+
+  it("self-heals mid-turn HTTP 401 ACCESS_TOKEN_EXPIRED via refreshAuthHeader(force: true) and retries once transparently", async () => {
+    const tmp = makeTempDir("oa-401-heal-")
+    const workspace = path.join(tmp, "ws")
+    const cfgDir = path.join(tmp, "cfg")
+    const dbPath = path.join(tmp, "opencode.db")
+    fs.mkdirSync(workspace, { recursive: true })
+    fs.mkdirSync(cfgDir, { recursive: true })
+
+    const seenAuthHeaders: Array<string> = []
+    const refreshCalls: Array<boolean> = []
+
+    const server = http.createServer(async (req, res) => {
+      for await (const _chunk of req) {
+        // drain request body
+      }
+      const auth = String(req.headers.authorization ?? "")
+      seenAuthHeaders.push(auth)
+
+      if (auth === "Bearer ya29.expired") {
+        res.writeHead(401, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify([
+            {
+              error: {
+                code: 401,
+                message: "Request had invalid authentication credentials.",
+                status: "UNAUTHENTICATED",
+                details: [{ reason: "ACCESS_TOKEN_EXPIRED" }]
+              }
+            }
+          ])
+        )
+        return
+      }
+
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      res.write(
+        `data: ${JSON.stringify({
+          id: "cmpl-401-recovered",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, delta: { role: "assistant", content: "AUTH_401_RECOVERED_OK" }, finish_reason: null }]
+        })}\n\n`
+      )
+      res.write(
+        `data: ${JSON.stringify({
+          id: "cmpl-401-recovered",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, delta: {}, finish_reason: "stop" }]
+        })}\n\n`
+      )
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const port = (server.address() as AddressInfo).port
+    const events: Array<OpenAgentsEngineEvent> = []
+
+    const engine = new OpenAgentsEngine({
+      cwd: workspace,
+      apiOrigin: `http://127.0.0.1:${port}`,
+      configDir: cfgDir,
+      databasePath: dbPath,
+      requireAuth: true,
+      initialAuthHeader: "Bearer ya29.expired",
+      refreshAuthHeader: async ({ force }) => {
+        refreshCalls.push(force)
+        return force ? "Bearer ya29.fresh" : "Bearer ya29.expired"
+      },
+      onEvent: (ev) => {
+        events.push(ev)
+      }
+    })
+
+    try {
+      engine.setConversation("conv-401-self-heal")
+      await engine.sendPrompt("Reply with AUTH_401_RECOVERED_OK", { conversationId: "conv-401-self-heal" })
+      await engine.waitForIdle()
+
+      expect(seenAuthHeaders).toEqual(["Bearer ya29.expired", "Bearer ya29.fresh"])
+      expect(refreshCalls).toEqual([false, true])
+      const replies = events
+        .filter((e): e is Extract<OpenAgentsEngineEvent, { kind: "reply" }> => e.kind === "reply")
+        .map((e) => e.text)
+        .join("")
+      expect(replies).toContain("AUTH_401_RECOVERED_OK")
+      const ended = events.find(
+        (e): e is Extract<OpenAgentsEngineEvent, { kind: "ended" }> => e.kind === "ended"
+      )
+      expect(ended?.ending).toBe("finished")
+    } finally {
+      await engine.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  }, 30_000)
 })

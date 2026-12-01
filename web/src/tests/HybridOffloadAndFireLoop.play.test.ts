@@ -612,6 +612,58 @@ describe("ADE-6 Fire Loop Early Failure Stopping", () => {
       { kind: "tool_result", toolName: "Read", toolArgs: "README.md", failed: false, createdAtMs: t0 + 9_000 }
     ]
     expect(evaluateFireLoopEvents(normalTurn).shouldHalt).toBe(false)
+
+    // Regression: productive multi-file Write batch followed 1ms later by the step's
+    // trailing usage/stats event (e.g. 9.65k or 18.1k output tokens) MUST NOT halt as a
+    // 0ms token_burn_spike (root cause of conversation 220cf65b premature halts).
+    const multiFileWriteBatch: ReadonlyArray<FireLoopEvent> = [
+      { kind: "started", createdAtMs: t0 },
+      { kind: "thinking_delta", output: "Planning core package files...", createdAtMs: t0 + 40_000 },
+      {
+        kind: "tool_result",
+        toolName: "Bash",
+        toolArgs: "Write /workspace/openagents/web/packages/effect-3d/src/errors.ts",
+        output: "Created file successfully",
+        failed: false,
+        exitCode: 0,
+        createdAtMs: t0 + 250_000
+      },
+      {
+        kind: "tool_result",
+        toolName: "Bash",
+        toolArgs: "Write /workspace/openagents/web/packages/effect-3d/src/math.ts",
+        output: "Created file successfully",
+        failed: false,
+        exitCode: 0,
+        createdAtMs: t0 + 250_001
+      },
+      {
+        kind: "tool_result",
+        toolName: "Bash",
+        toolArgs: "Write /workspace/openagents/web/packages/effect-3d/src/ecs.ts",
+        output: "Created file successfully",
+        failed: false,
+        exitCode: 0,
+        createdAtMs: t0 + 250_002
+      },
+      // Trailing stats event emitted right after the tool results of the same step
+      { kind: "usage", outputTokens: 18_127, createdAtMs: t0 + 250_003 },
+      // Follow-up concise assistant summary step
+      { kind: "usage", outputTokens: 1_200, createdAtMs: t0 + 260_000 }
+    ]
+    expect(evaluateFireLoopEvents(multiFileWriteBatch, { maxTokenVelocityPerMin: 24_000 }).shouldHalt).toBe(
+      false
+    )
+
+    // Regression: a single long reasoning/code-gen step with no second unproductive step
+    // must not trigger a single-sample velocity spike.
+    const singleLargeStep: ReadonlyArray<FireLoopEvent> = [
+      { kind: "started", createdAtMs: t0 },
+      { kind: "usage", outputTokens: 18_127, createdAtMs: t0 + 180_000 }
+    ]
+    expect(evaluateFireLoopEvents(singleLargeStep, { maxTokenVelocityPerMin: 24_000 }).shouldHalt).toBe(
+      false
+    )
   })
 
   it.effect(

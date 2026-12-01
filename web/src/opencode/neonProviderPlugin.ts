@@ -72,6 +72,14 @@ export interface NeonProviderPluginOptions {
    * strictly refuses outbound inference.
    */
   readonly getAuthHeader: () => string | null
+  /**
+   * Optional async auth header refresher invoked proactively before each HTTP request
+   * (`force: false`) and reactively once on HTTP 401 (`force: true`) to self-heal
+   * expiring short-lived OAuth / Vertex ADC tokens during long multi-step turns.
+   */
+  readonly refreshAuthHeader?:
+    | ((opts: { readonly force: boolean }) => Promise<string | null> | string | null)
+    | undefined
   /** Enforce authentication before any inference request is sent (default: true). */
   readonly requireAuth?: boolean | undefined
   /** Optional dynamic pinned context appended to system instructions (used by Cloud sessions). */
@@ -185,7 +193,16 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
           "http.request",
           (event) =>
             Effect.gen(function* () {
-              const authHeader = options.getAuthHeader()?.trim() ?? ""
+              let authHeader = ""
+              if (options.refreshAuthHeader) {
+                const refreshed = yield* Effect.promise(() =>
+                  Promise.resolve(options.refreshAuthHeader!({ force: false })).catch(() => null)
+                )
+                authHeader = refreshed?.trim() ?? ""
+              }
+              if (authHeader.length === 0) {
+                authHeader = options.getAuthHeader()?.trim() ?? ""
+              }
               if (requireAuth && authHeader.length === 0) {
                 return yield* Effect.die(
                   new Error("Sign in to OpenAgents to run Gemini 4 Neon inference.")
@@ -255,6 +272,35 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
           "http.response",
           (event) =>
             Effect.gen(function* () {
+              // Reactive self-healing on HTTP 401 (e.g. GCE metadata / Vertex ADC access token
+              // expiring mid-turn during a long reasoning/tool step): force-refresh the auth
+              // header and replay the request once transparently.
+              if (event.response.status === 401 && options.refreshAuthHeader) {
+                const freshHeader =
+                  (
+                    yield* Effect.promise(() =>
+                      Promise.resolve(options.refreshAuthHeader!({ force: true })).catch(() => null)
+                    )
+                  )?.trim() ?? ""
+                if (freshHeader.length > 0) {
+                  const retryHeaders = new Headers(event.request.headers)
+                  retryHeaders.set("authorization", freshHeader)
+                  retryHeaders.delete("content-length")
+                  const origBodyText = outgoingJsonBodies.get(event.request)
+                  yield* Effect.promise(() =>
+                    Promise.resolve(event.response.body?.cancel().catch(() => undefined))
+                  )
+                  const retried = yield* Effect.promise(() =>
+                    fetch(event.request.url, {
+                      method: event.request.method,
+                      headers: retryHeaders,
+                      ...(origBodyText !== undefined ? { body: origBodyText } : {})
+                    })
+                  )
+                  event.response = retried
+                }
+              }
+
               // Reactive self-healing on HTTP 400 malformed/corrupted media errors:
               // strip inline media from the outgoing request and retry once transparently
               // so a single broken image/PDF never crashes or poisons a running session.

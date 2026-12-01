@@ -99,7 +99,10 @@ const isEditOrWriteAction = (toolName: string, toolArgs: string): boolean => {
     return true
   }
   const lowerArgs = toolArgs.trim().toLowerCase()
-  return /\b(?:sed\s+-i|apply_patch|git\s+apply|tee\s+)\b/.test(lowerArgs)
+  return (
+    /^(?:write|edit|patch|create_file|write_file|edit_file)\s+\S/.test(lowerArgs) ||
+    /\b(?:sed\s+-i|apply_patch|git\s+apply|tee\s+)\b/.test(lowerArgs)
+  )
 }
 
 const isEventFailure = (ev: FireLoopEvent): boolean =>
@@ -331,12 +334,24 @@ export const evaluateFireLoopEvents = (
 
   // Token-burn velocity without tool progress
   let tokensSinceProgress = 0
+  let unproductiveTokenEvents = 0
+  let sawProductiveToolSinceLastUsage = false
   let windowStartMs: number | null = null
   let latestMs = events[0]!.createdAtMs
   const recentActionSigs = new Set<string>()
 
   for (const ev of events) {
     if (ev.createdAtMs > latestMs) latestMs = ev.createdAtMs
+
+    // Anchor the start of the current unproductive window as soon as a turn or model
+    // reasoning/text stream begins so real step duration is measured accurately rather
+    // than collapsing elapsed time to 0ms when the step's trailing `usage` event arrives.
+    if (
+      windowStartMs === null &&
+      (ev.kind === "started" || ev.kind === "thinking_delta" || ev.kind === "text_delta")
+    ) {
+      windowStartMs = ev.createdAtMs
+    }
 
     if (ev.turnIndex !== undefined && ev.turnIndex !== lastSeenTurnIndex) {
       if (lastSeenTurnIndex !== undefined) {
@@ -359,22 +374,38 @@ export const evaluateFireLoopEvents = (
       lastTestDigest = ""
       actionSeq.length = 0
       tokensSinceProgress = 0
+      unproductiveTokenEvents = 0
+      sawProductiveToolSinceLastUsage = true
       windowStartMs = null
     }
 
-    // Accumulate tokens since last productive tool progress
+    // Accumulate tokens since last productive tool progress.
+    // Note: agent workers emit step `usage`/`stats` right AFTER executing that step's
+    // tool calls. When productive tool progress already occurred before this usage
+    // receipt arrived, consume the flag instead of misattributing productive code-gen
+    // tokens as an unproductive burn spike.
     const evTok = eventTokenCount(ev)
+    const isExplicitUsageEvent =
+      ev.kind === "usage" ||
+      (typeof ev.tokens === "number" && ev.tokens > 0) ||
+      (typeof ev.inputTokens === "number" && ev.inputTokens > 0) ||
+      (typeof ev.outputTokens === "number" && ev.outputTokens > 0)
     const countThisTokenEvent =
       explicitUsageTokens > 0
-        ? ev.kind === "usage" ||
-          (typeof ev.tokens === "number" && ev.tokens > 0) ||
-          (typeof ev.inputTokens === "number" && ev.inputTokens > 0) ||
-          (typeof ev.outputTokens === "number" && ev.outputTokens > 0)
+        ? isExplicitUsageEvent
         : ev.kind === "text_delta" || ev.kind === "thinking_delta"
 
     if (countThisTokenEvent && evTok > 0) {
-      if (windowStartMs === null) windowStartMs = ev.createdAtMs
-      tokensSinceProgress += evTok
+      if (isExplicitUsageEvent && sawProductiveToolSinceLastUsage) {
+        sawProductiveToolSinceLastUsage = false
+        tokensSinceProgress = 0
+        unproductiveTokenEvents = 0
+        windowStartMs = null
+      } else {
+        if (windowStartMs === null) windowStartMs = ev.createdAtMs
+        tokensSinceProgress += evTok
+        unproductiveTokenEvents += 1
+      }
     }
 
     // Tool & step outcome handling
@@ -439,6 +470,16 @@ export const evaluateFireLoopEvents = (
           consecutiveFailCount = 0
           lastFailSig = ""
           consecutiveFailEvidence = []
+          // Novel successful file writes/edits count as productive workspace progress for
+          // token-burn velocity tracking (while still letting edit->failing-test loops
+          // trigger `zero_progress` above).
+          if (!recentActionSigs.has(actionSig)) {
+            turnHadProductiveProgress = true
+            tokensSinceProgress = 0
+            unproductiveTokenEvents = 0
+            sawProductiveToolSinceLastUsage = true
+            windowStartMs = null
+          }
         } else if (isTest) {
           // A passing test/check is definitive progress!
           turnHadProductiveProgress = true
@@ -451,6 +492,8 @@ export const evaluateFireLoopEvents = (
           consecutiveFailEvidence = []
           actionSeq.length = 0
           tokensSinceProgress = 0
+          unproductiveTokenEvents = 0
+          sawProductiveToolSinceLastUsage = true
           windowStartMs = null
         } else {
           // Any non-failing tool call breaks consecutive failure streak on a different tool.
@@ -461,6 +504,8 @@ export const evaluateFireLoopEvents = (
           if (!recentActionSigs.has(actionSig)) {
             turnHadProductiveProgress = true
             tokensSinceProgress = 0
+            unproductiveTokenEvents = 0
+            sawProductiveToolSinceLastUsage = true
             windowStartMs = null
           }
         }
@@ -559,7 +604,9 @@ export const evaluateFireLoopEvents = (
     }
 
     // 5. Check token-burn velocity spike without tool progress
-    if (windowStartMs !== null && tokensSinceProgress > 0) {
+    // Require at least 2 unproductive token events so a single legitimate long generation
+    // step (e.g. reasoning + multi-file Write output) cannot fabricate a 0ms velocity spike.
+    if (windowStartMs !== null && tokensSinceProgress > 0 && unproductiveTokenEvents >= 2) {
       const elapsedMs = Math.max(0, latestMs - windowStartMs)
       const elapsedMin = Math.max(elapsedMs, 15_000) / 60_000
       const velocityPerMin = Math.round(tokensSinceProgress / elapsedMin)

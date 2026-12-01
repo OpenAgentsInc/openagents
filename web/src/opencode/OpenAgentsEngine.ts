@@ -239,6 +239,13 @@ export interface OpenAgentsEngineOptions {
   readonly requireAuth?: boolean | undefined
   /** Initial authorization header value (`Bearer oa_at_...` or `Nostr ...`). */
   readonly initialAuthHeader?: string | null | undefined
+  /**
+   * Optional async auth header refresher invoked proactively before each HTTP inference
+   * step (`force: false`) and reactively once on HTTP 401 (`force: true`).
+   */
+  readonly refreshAuthHeader?:
+    | ((opts: { readonly force: boolean }) => Promise<string | null> | string | null)
+    | undefined
   /** Event sink receiving normalized OpenAgents turn/tool/streaming events. */
   readonly onEvent?: ((event: OpenAgentsEngineEvent) => void) | undefined
   /** Optional terminal turn hook for Convex persistence. */
@@ -1015,6 +1022,9 @@ export const makeOpenAgentsOpenCodeLayer = (
     getApiOrigin: () => apiOrigin,
     ...(options.inferenceUrl !== undefined ? { getInferenceUrl: () => options.inferenceUrl ?? "" } : {}),
     getAuthHeader: options.getAuthHeader,
+    ...(options.refreshAuthHeader !== undefined
+      ? { refreshAuthHeader: options.refreshAuthHeader }
+      : {}),
     requireAuth: options.requireAuth,
     ...(options.getPinnedContext !== undefined ? { getPinnedContext: options.getPinnedContext } : {}),
     includeDefaultSystemNotice: !resolvedHarness.enabled
@@ -1295,6 +1305,17 @@ export class OpenAgentsEngine {
         requireAuth: self.requireAuth,
         resolveConversationId: (sessionId) => self.sessionToConv.get(sessionId) ?? null,
         getAuthHeader: () => self.authHeader,
+        ...(self.options.refreshAuthHeader !== undefined
+          ? {
+              refreshAuthHeader: async (opts: { readonly force: boolean }) => {
+                const header = await Promise.resolve(self.options.refreshAuthHeader!(opts))
+                if (typeof header === "string" && header.trim().length > 0) {
+                  self.setAuthHeader(header)
+                }
+                return header
+              }
+            }
+          : {}),
         getCwd: (sessionID) => (sessionID ? (self.sessionCwd.get(sessionID) ?? self.cwd) : self.cwd),
         getPinnedContext: () => self.pinnedContext,
         getActiveProviderAndContext: (sessionID) => self.resolveActiveProviderAndContext(sessionID),

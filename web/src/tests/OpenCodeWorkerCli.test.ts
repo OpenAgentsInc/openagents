@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   buildVertexOpenAiChatCompletionsUrl,
+  createVertexTokenManager,
   mintGcpAccessToken,
   parseInboundWireLine,
   resolveWorkerInferenceConfig
@@ -130,5 +131,51 @@ describe("opencode-worker-cli", () => {
     expect(seenHeader).toBe("Google")
     expect(minted.accessToken).toBe("ya29.test-token")
     expect(minted.expiresAtMs).toBeGreaterThan(Date.now())
+  })
+
+  it("proactively refreshes Vertex ADC tokens well before expiry, dedups concurrent calls, and honors force=true on 401", async () => {
+    let nowMs = 1_000_000
+    let mintCalls = 0
+    const refreshedHeaders: Array<string> = []
+
+    const mgr = createVertexTokenManager({
+      now: () => nowMs,
+      mint: async () => {
+        mintCalls += 1
+        return {
+          accessToken: `ya29.token-${mintCalls}`,
+          expiresAtMs: nowMs + 30 * 60_000 // 30-minute GCE metadata TTL
+        }
+      },
+      onRefreshed: (h) => {
+        refreshedHeaders.push(h)
+      }
+    })
+
+    // Initial mint + concurrent single-flight dedup
+    const [h1, h2] = await Promise.all([mgr.getAuthHeader(), mgr.getAuthHeader()])
+    expect(h1).toBe("Bearer ya29.token-1")
+    expect(h2).toBe("Bearer ya29.token-1")
+    expect(mintCalls).toBe(1)
+
+    // At +15 min: still cached
+    nowMs += 15 * 60_000
+    expect(await mgr.getAuthHeader()).toBe("Bearer ya29.token-1")
+    expect(mintCalls).toBe(1)
+
+    // At +21 min (9 min left, inside 10-min proactive margin): proactively refreshes
+    // BEFORE a 4-6 min reasoning step can run past the 30-min expiry!
+    nowMs += 6 * 60_000
+    expect(await mgr.getAuthHeader()).toBe("Bearer ya29.token-2")
+    expect(mintCalls).toBe(2)
+
+    // Forced refresh (e.g. reactive HTTP 401 ACCESS_TOKEN_EXPIRED) bypasses cache immediately
+    expect(await mgr.getAuthHeader({ force: true })).toBe("Bearer ya29.token-3")
+    expect(mintCalls).toBe(3)
+    expect(refreshedHeaders).toEqual([
+      "Bearer ya29.token-1",
+      "Bearer ya29.token-2",
+      "Bearer ya29.token-3"
+    ])
   })
 })
