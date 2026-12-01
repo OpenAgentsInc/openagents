@@ -166,6 +166,10 @@ export const PSIONIC_OBS_MASK_KEEP_RECENT = 6
 export const PSIONIC_OBS_MASK_COOLDOWN_TURNS = 10
 export const PSIONIC_OBS_MASK_MIN_BYTES_32K = 24_000
 export const PSIONIC_OBS_MASK_MIN_RECLAIM_RATIO = 0.25
+export const CLOUD_OBS_MASK_PRESSURE_RATIO = 0.65
+export const CLOUD_OBS_MASK_HIGH_WATER_TOKENS = 200_000
+export const CLOUD_OBS_MASK_KEEP_RECENT = 6
+export const CLOUD_OBS_MASK_COOLDOWN_TURNS = 6
 export const PSIONIC_REPEAT_BUMP_TEMPERATURE = 0.85
 export const PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY = 0.4
 
@@ -203,6 +207,23 @@ export const shouldTriggerPsionicObsMask = (
 ): boolean => {
   if (activeCtxTokens <= 0) return false
   return estimatedPromptTokens > Math.floor(activeCtxTokens * pressureRatio)
+}
+
+/**
+ * Context-pressure gate for cloud observation masking: never wipe early tool
+ * observations (such as multi-chat lists or file reads) on a large-context cloud
+ * model when total prompt utilization is tiny (e.g. 38K / 1M tokens). Only permit
+ * cloud masking once estimated prompt tokens exceed 65% of the window or 200K tokens.
+ */
+export const shouldTriggerCloudObsMask = (
+  estimatedPromptTokens: number,
+  activeCtxTokens: number,
+  pressureRatio = CLOUD_OBS_MASK_PRESSURE_RATIO,
+  highWaterTokens = CLOUD_OBS_MASK_HIGH_WATER_TOKENS
+): boolean => {
+  if (activeCtxTokens <= 0) return false
+  const threshold = Math.min(highWaterTokens, Math.floor(activeCtxTokens * pressureRatio))
+  return estimatedPromptTokens >= threshold
 }
 
 export const psionicObsMaskMinBytes = (activeCtxTokens: number): number => {

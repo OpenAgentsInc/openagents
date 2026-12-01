@@ -22,6 +22,7 @@ import {
 } from "./shared/conversationAccess";
 import {
   AUTO_SETTLE_DEFAULT_INACTIVE_DAYS,
+  canWriteTeamRole,
   CASCADE_DELETE_BATCH_SIZE,
   SIDEBAR_DEFAULT_LIMIT,
   SIDEBAR_MAX_LIMIT,
@@ -817,19 +818,35 @@ const autoSettleForMergedPrInternal = FunctionImpl.make(
       const targetBranch = branchName?.trim() ?? "";
       const targetProject = projectId?.trim() ?? "";
 
-      const candidates =
+      const docs =
         targetConvId.length > 0
-          ? (() =>
-              findAccessibleConversationDoc(accountId, targetConvId, false).pipe(
-                Effect.map((doc) => (doc !== null ? [doc] : [])),
-              ))()
+          ? yield* findAccessibleConversationDoc(accountId, targetConvId, true).pipe(
+              Effect.map((doc) => (doc !== null ? [doc] : [])),
+            )
           : targetProject.length > 0
-            ? reader
-                .table("conversations")
-                .index("by_project", (q) => q.eq("projectId", targetProject), "desc")
-                .take(200)
-                .pipe(Effect.orDie)
-            : reader
+            ? yield* Effect.gen(function* () {
+                const proj = yield* reader
+                  .table("projects")
+                  .index("by_projectId", (q) => q.eq("projectId", targetProject))
+                  .first()
+                  .pipe(Effect.orDie);
+                if (Option.isNone(proj)) return [];
+                const p = proj.value;
+                if (p.teamId && p.teamId.length > 0) {
+                  const membership = yield* checkTeamMember(accountId, p.teamId);
+                  if (Option.isNone(membership) || !canWriteTeamRole(membership.value.role)) {
+                    return [];
+                  }
+                } else if (p.accountId !== accountId) {
+                  return [];
+                }
+                return yield* reader
+                  .table("conversations")
+                  .index("by_project", (q) => q.eq("projectId", targetProject), "desc")
+                  .take(200)
+                  .pipe(Effect.orDie);
+              })
+            : yield* reader
                 .table("conversations")
                 .index(
                   "by_account_sidebar",
@@ -839,7 +856,6 @@ const autoSettleForMergedPrInternal = FunctionImpl.make(
                 .take(200)
                 .pipe(Effect.orDie);
 
-      const docs = yield* candidates;
       const settledConversationIds: Array<string> = [];
       let skippedOptOutCount = 0;
 

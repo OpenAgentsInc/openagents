@@ -5,6 +5,7 @@
  * IMPORTANT: Zero `effect` imports! Runs natively under `node --experimental-strip-types`
  * inside `Dockerfile.sandbox` where only `convex` is installed.
  */
+import { AsyncLocalStorage } from "node:async_hooks"
 import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { constants as fsConstants } from "node:fs"
@@ -13,6 +14,10 @@ import type http from "node:http"
 import os from "node:os"
 import path from "node:path"
 import { buildSanitizedChildEnv } from "../shared/provider-security.ts"
+import {
+  buildSessionIsolationEnv,
+  type SessionIsolationContext
+} from "./session-isolation.ts"
 import {
   buildBaselineCheckpointRef,
   buildBinaryUntrackedPatch,
@@ -93,8 +98,39 @@ const GIT_MAX_BUFFER_BYTES = 2 * 1024 * 1024
 const MAX_HOOK_OUTPUT_LINES = 400
 const MAX_REQUEST_BODY_BYTES = 1024 * 1024
 
-const buildNonInteractiveGitEnv = (extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
-  buildSanitizedChildEnv(process.env, {
+export interface WorkspaceExecContext {
+  readonly uid?: number | undefined
+  readonly gid?: number | undefined
+  readonly isolationEnv?: Readonly<Record<string, string>> | undefined
+}
+
+const workspaceExecStorage = new AsyncLocalStorage<WorkspaceExecContext>()
+
+/**
+ * Runs a workspace git/file operation under a session's unprivileged OS UID/GID and
+ * isolated `HOME`/`TMPDIR` so git hooks never execute as root and written files match
+ * the session owner's UID/GID.
+ */
+export const runWithWorkspaceExecContext = <T>(
+  ctx: WorkspaceExecContext | SessionIsolationContext | undefined,
+  fn: () => Promise<T>
+): Promise<T> => {
+  if (!ctx) return fn()
+  const execCtx: WorkspaceExecContext =
+    "homeDir" in ctx
+      ? {
+          uid: ctx.uid,
+          gid: ctx.gid,
+          isolationEnv: buildSessionIsolationEnv(ctx)
+        }
+      : ctx
+  return workspaceExecStorage.run(execCtx, fn)
+}
+
+const buildNonInteractiveGitEnv = (extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
+  const ctx = workspaceExecStorage.getStore()
+  return buildSanitizedChildEnv(process.env, {
+    ...(ctx?.isolationEnv ?? {}),
     GIT_TERMINAL_PROMPT: "0",
     GIT_ASKPASS: "",
     GCM_INTERACTIVE: "never",
@@ -103,6 +139,7 @@ const buildNonInteractiveGitEnv = (extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv
     SSH_CONNECTION: "1",
     ...(extra ?? {})
   })
+}
 
 const CANONICAL_GIT_DIFF_FLAGS = [
   "-c",
@@ -153,9 +190,14 @@ const runGit = (
   opts?: {
     readonly env?: NodeJS.ProcessEnv | undefined
     readonly timeoutMs?: number | undefined
+    readonly uid?: number | undefined
+    readonly gid?: number | undefined
   }
 ): Promise<{ readonly ok: boolean; readonly stdout: string; readonly stderr: string; readonly exitCode: number }> =>
   new Promise((resolve) => {
+    const ctx = workspaceExecStorage.getStore()
+    const uid = opts?.uid ?? ctx?.uid
+    const gid = opts?.gid ?? ctx?.gid
     execFile(
       "git",
       [...args],
@@ -163,7 +205,9 @@ const runGit = (
         cwd,
         timeout: opts?.timeoutMs ?? GIT_TIMEOUT_MS,
         maxBuffer: GIT_MAX_BUFFER_BYTES,
-        env: opts?.env ?? buildNonInteractiveGitEnv()
+        env: opts?.env ?? buildNonInteractiveGitEnv(),
+        ...(uid !== undefined ? { uid } : {}),
+        ...(gid !== undefined ? { gid } : {})
       },
       (err, stdout, stderr) => {
         const out = typeof stdout === "string" ? stdout : String(stdout ?? "")
@@ -195,6 +239,8 @@ const runGitStreaming = (
     readonly timeoutMs?: number | undefined
     readonly defaultHookName?: string | undefined
     readonly onLine?: ((line: WorkspaceGitHookLineCore) => void) | undefined
+    readonly uid?: number | undefined
+    readonly gid?: number | undefined
   }
 ): Promise<{
   readonly ok: boolean
@@ -204,9 +250,14 @@ const runGitStreaming = (
   readonly lines: ReadonlyArray<WorkspaceGitHookLineCore>
 }> =>
   new Promise((resolve) => {
+    const ctx = workspaceExecStorage.getStore()
+    const uid = opts?.uid ?? ctx?.uid
+    const gid = opts?.gid ?? ctx?.gid
     const child = spawn("git", [...args], {
       cwd,
       env: opts?.env ?? buildNonInteractiveGitEnv(),
+      ...(uid !== undefined ? { uid } : {}),
+      ...(gid !== undefined ? { gid } : {}),
       stdio: ["ignore", "pipe", "pipe"]
     })
     const lines: Array<WorkspaceGitHookLineCore> = []
@@ -312,9 +363,12 @@ const runGitBounded = (
       resolve(res)
     }
 
+    const ctx = workspaceExecStorage.getStore()
     const child = spawn("git", [...args], {
       cwd,
       env: buildNonInteractiveGitEnv(),
+      ...(ctx?.uid !== undefined ? { uid: ctx.uid } : {}),
+      ...(ctx?.gid !== undefined ? { gid: ctx.gid } : {}),
       stdio: ["ignore", "pipe", "pipe"]
     })
 
@@ -865,8 +919,12 @@ export const writeWorkspaceFileAtRoot = async (
   }
 
   const tmpPath = path.join(realParent, `.oa-edit-${randomBytes(8).toString("hex")}.tmp`)
+  const execCtx = workspaceExecStorage.getStore()
   try {
     await fs.writeFile(tmpPath, content, { encoding: "utf8", mode: existingStat ? existingStat.mode & 0o777 : 0o644 })
+    if (execCtx?.uid !== undefined && execCtx?.gid !== undefined) {
+      await fs.chown(tmpPath, execCtx.uid, execCtx.gid).catch(() => undefined)
+    }
     await fs.rename(tmpPath, absTarget)
   } catch (err) {
     await fs.rm(tmpPath, { force: true }).catch(() => undefined)
@@ -2294,6 +2352,11 @@ export const runWorkspaceGitActionAtRoot = async (
     const repoName = path.basename(realRepoRoot).replace(/[^a-zA-Z0-9._-]/g, "_") || "repo"
     const wtPath = path.join(wtBaseRoot, safeThread, repoName)
     await fs.mkdir(path.dirname(wtPath), { recursive: true })
+    const execCtx = workspaceExecStorage.getStore()
+    if (execCtx?.uid !== undefined && execCtx?.gid !== undefined) {
+      await fs.chown(wtBaseRoot, execCtx.uid, execCtx.gid).catch(() => undefined)
+      await fs.chown(path.dirname(wtPath), execCtx.uid, execCtx.gid).catch(() => undefined)
+    }
 
     const targetBranch =
       req.branch && isValidGitBranchOrRef(req.branch.trim())
@@ -2734,6 +2797,9 @@ export const handleSandboxWorkspaceRequest = async (
     readonly getLiveSession?: ((sessionId: string) => LiveSessionWorkspaceHint | undefined) | undefined
     readonly getGitEnv?: ((sessionId: string) => NodeJS.ProcessEnv | undefined) | undefined
     readonly worktreeRoot?: string | undefined
+    readonly getWorktreeRoot?: ((sessionId: string) => string | undefined) | undefined
+    readonly getSessionIsolation?: ((sessionId: string) => SessionIsolationContext | undefined) | undefined
+    readonly assertSessionAccount?: ((req: http.IncomingMessage, sessionId: string) => { readonly ok: boolean; readonly error?: string }) | undefined
   }
 ): Promise<boolean> => {
   if (rejectRawSessionPathIfInvalid(req, res)) {
@@ -2789,6 +2855,16 @@ export const handleSandboxWorkspaceRequest = async (
   try {
     if (!isValidWorkspaceSessionId(rawSessionId)) {
       throw new SandboxWorkspaceError("Invalid sessionId", 400, "invalid_path")
+    }
+    if (opts.assertSessionAccount) {
+      const check = opts.assertSessionAccount(req, rawSessionId)
+      if (!check.ok) {
+        sendWorkspaceJson(res, 403, {
+          error: check.error ?? "Session belongs to a different account",
+          code: "forbidden"
+        })
+        return true
+      }
     }
 
     // Validate path/dir lexically BEFORE checking session hydration so traversal always gets 400/403
@@ -2857,6 +2933,16 @@ export const handleSandboxWorkspaceRequest = async (
       })
       return true
     }
+
+    // Allocate/resolve per-session OS UID/GID ONLY after verifying the session workspace exists,
+    // keeping passive checks on unhydrated sessions lightweight while ensuring every git/write op
+    // drops privileges to the session's UID/GID.
+    const iso = opts.getSessionIsolation?.(rawSessionId)
+    const effectiveWorktreeRoot =
+      opts.getWorktreeRoot?.(rawSessionId) ??
+      (iso ? path.join(iso.homeDir, ".worktrees") : opts.worktreeRoot)
+
+    return await runWithWorkspaceExecContext(iso, async () => {
 
     if (route === "tree") {
       const data = await listWorkspaceTreeAtRoot(sessionDir, validatedDir, {
@@ -2958,7 +3044,7 @@ export const handleSandboxWorkspaceRequest = async (
           const result = await runWorkspaceGitActionAtRoot(sessionDir, actionReq, {
             threadId: rawSessionId,
             gitEnv: opts.getGitEnv?.(rawSessionId),
-            worktreeRoot: opts.worktreeRoot,
+            worktreeRoot: effectiveWorktreeRoot,
             source: "cloud_sandbox",
             knownRepos: live?.knownRepos,
             onOutputLine: (line) => writeSse("line", line)
@@ -2985,7 +3071,7 @@ export const handleSandboxWorkspaceRequest = async (
       const result = await runWorkspaceGitActionAtRoot(sessionDir, actionReq, {
         threadId: rawSessionId,
         gitEnv: opts.getGitEnv?.(rawSessionId),
-        worktreeRoot: opts.worktreeRoot,
+        worktreeRoot: effectiveWorktreeRoot,
         source: "cloud_sandbox",
         knownRepos: live?.knownRepos
       })
@@ -3034,6 +3120,7 @@ export const handleSandboxWorkspaceRequest = async (
     })
     sendWorkspaceJson(res, 200, result)
     return true
+    })
   } catch (err) {
     if (err instanceof SandboxWorkspaceError) {
       sendWorkspaceJson(res, err.status, { error: err.message, code: err.code })

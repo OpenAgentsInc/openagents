@@ -38,6 +38,11 @@ import {
 } from "../shared/pty-protocol.ts"
 import { buildSanitizedChildEnv } from "../shared/provider-security.ts"
 import { isValidWorkspaceSessionId } from "../shared/workspace-core.ts"
+import {
+  buildSessionIsolationEnv,
+  chownSessionPath,
+  type SessionIsolationContext
+} from "./session-isolation.ts"
 import { rejectRawSessionPathIfInvalid, type LiveSessionWorkspaceHint } from "./workspace.ts"
 
 export class PtyManagerError extends Error {
@@ -450,6 +455,8 @@ export interface PtySpawnParams {
   readonly cols: number
   readonly rows: number
   readonly env: Readonly<Record<string, string | undefined>>
+  readonly uid?: number | undefined
+  readonly gid?: number | undefined
 }
 
 export type PtySpawnDriverFn = (params: PtySpawnParams) => PtyProcessDriver
@@ -463,6 +470,8 @@ export const spawnPythonPosixPty: PtySpawnDriverFn = (params) => {
     {
       cwd: params.cwd,
       env: params.env as NodeJS.ProcessEnv,
+      ...(params.uid !== undefined ? { uid: params.uid } : {}),
+      ...(params.gid !== undefined ? { gid: params.gid } : {}),
       stdio: ["pipe", "pipe", "pipe"]
     }
   )
@@ -609,6 +618,8 @@ export interface CreatePtyTerminalOptions {
   readonly shell?: string | undefined
   readonly splitParentId?: string | undefined
   readonly extraEnv?: Readonly<Record<string, string | undefined>> | undefined
+  readonly uid?: number | undefined
+  readonly gid?: number | undefined
 }
 
 export class HostPtyManager {
@@ -778,7 +789,9 @@ export class HostPtyManager {
         cwd: resolvedCwd,
         cols,
         rows,
-        env: childEnv
+        env: childEnv,
+        ...(opts.uid !== undefined ? { uid: opts.uid } : {}),
+        ...(opts.gid !== undefined ? { gid: opts.gid } : {})
       })
     } catch (err) {
       throw new PtyManagerError(
@@ -1255,31 +1268,36 @@ const resolveSandboxPtyCwd = async (opts: {
   readonly workspaceRoot: string
   readonly sessionId: string
   readonly liveCwd?: string | undefined
+  readonly isolation?: SessionIsolationContext | undefined
 }): Promise<string> => {
+  const realRoot = await fs.realpath(opts.workspaceRoot).catch(() => path.resolve(opts.workspaceRoot))
   const candidates: Array<string> = []
+  if (opts.isolation?.cwd && opts.isolation.cwd.trim().length > 0) {
+    candidates.push(opts.isolation.cwd.trim())
+  }
   if (opts.liveCwd && opts.liveCwd.trim().length > 0) {
     candidates.push(opts.liveCwd.trim())
   }
-  candidates.push(path.join(opts.workspaceRoot, opts.sessionId))
-  candidates.push(opts.workspaceRoot)
+  candidates.push(path.join(realRoot, opts.sessionId))
 
-  const realRoot = await fs.realpath(opts.workspaceRoot).catch(() => path.resolve(opts.workspaceRoot))
   for (const candidate of candidates) {
     try {
       const real = await fs.realpath(candidate)
       const stat = await fs.stat(real)
       if (!stat.isDirectory()) continue
       const rel = path.relative(realRoot, real)
-      const inside = rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
+      // Strictly inside workspaceRoot — NEVER allow the shared parent root itself.
+      const inside = rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
       if (inside) return real
     } catch {
       // try next candidate
     }
   }
 
-  // Ensure session directory exists under workspaceRoot so fresh sessions can open an interactive shell immediately
+  // Ensure session directory exists strictly under workspaceRoot with private permissions
   const sessionDir = path.join(realRoot, opts.sessionId)
-  await fs.mkdir(sessionDir, { recursive: true })
+  await fs.mkdir(sessionDir, { recursive: true, mode: 0o700 })
+  chownSessionPath(opts.isolation, sessionDir, 0o700)
   return await fs.realpath(sessionDir)
 }
 
@@ -1294,6 +1312,8 @@ export const handleSandboxPtyRequest = async (
     readonly workspaceRoot: string
     readonly ptyManager: HostPtyManager
     readonly getLiveSession?: ((sessionId: string) => LiveSessionWorkspaceHint | undefined) | undefined
+    readonly getSessionIsolation?: ((sessionId: string) => SessionIsolationContext | undefined) | undefined
+    readonly assertSessionAccount?: ((req: http.IncomingMessage, sessionId: string) => { readonly ok: boolean; readonly error?: string }) | undefined
   }
 ): Promise<boolean> => {
   if (rejectRawSessionPathIfInvalid(req, res)) {
@@ -1328,6 +1348,13 @@ export const handleSandboxPtyRequest = async (
     if (!isValidWorkspaceSessionId(sessionId)) {
       throw new PtyManagerError("Invalid sessionId", 400, "invalid_request")
     }
+    if (opts.assertSessionAccount) {
+      const check = opts.assertSessionAccount(req, sessionId)
+      if (!check.ok) {
+        sendPtyJson(res, 403, { error: check.error ?? "Session belongs to a different account", code: "forbidden" })
+        return true
+      }
+    }
 
     // Collection routes: GET /sessions/:id/pty, POST /sessions/:id/pty
     if (colMatch) {
@@ -1338,10 +1365,12 @@ export const handleSandboxPtyRequest = async (
       if (req.method === "POST") {
         const body = await readJsonBody(req)
         const live = opts.getLiveSession?.(sessionId)
+        const iso = opts.getSessionIsolation?.(sessionId)
         const cwd = await resolveSandboxPtyCwd({
           workspaceRoot: opts.workspaceRoot,
           sessionId,
-          liveCwd: live?.cwd
+          liveCwd: live?.cwd,
+          isolation: iso
         })
         const created = await opts.ptyManager.createOrGetTerminal({
           sessionId,
@@ -1350,7 +1379,8 @@ export const handleSandboxPtyRequest = async (
           cwd,
           cols: typeof body["cols"] === "number" ? body["cols"] : undefined,
           rows: typeof body["rows"] === "number" ? body["rows"] : undefined,
-          splitParentId: typeof body["splitParentId"] === "string" ? body["splitParentId"] : undefined
+          splitParentId: typeof body["splitParentId"] === "string" ? body["splitParentId"] : undefined,
+          ...(iso ? { extraEnv: buildSessionIsolationEnv(iso), uid: iso.uid, gid: iso.gid } : {})
         })
         sendPtyJson(res, 201, { terminal: created })
         return true

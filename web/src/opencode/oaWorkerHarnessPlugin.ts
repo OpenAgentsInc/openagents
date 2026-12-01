@@ -32,6 +32,8 @@ import {
   captureShellMutationSnapshot,
   checkBroadOrTccScan,
   checkEditIntegrity,
+  CLOUD_OBS_MASK_COOLDOWN_TURNS,
+  CLOUD_OBS_MASK_KEEP_RECENT,
   collectGitDirtyPaths,
   COMPACTION_32K_POST_TARGET_TOKENS,
   computeToolCallSig,
@@ -66,6 +68,7 @@ import {
   resolveToolSpillBudget,
   sanitizeUserGoalText,
   shouldDeferCompactionForCooldown,
+  shouldTriggerCloudObsMask,
   shouldTriggerPsionicObsMask,
   shrinkHeadTail,
   stabilizePsionicSessionDate,
@@ -444,7 +447,11 @@ const applyStickyBreakEvenObsMask = <M extends object>(
 ): number => {
   const isPsionic = opts.providerID === PSIONIC_PROVIDER_ID
   const isLocalCloudMode = !isPsionic && opts.cacheCPct >= 100
-  const keepM = isPsionic ? PSIONIC_OBS_MASK_KEEP_RECENT : isLocalCloudMode ? 2 : 3
+  const keepM = isPsionic
+    ? PSIONIC_OBS_MASK_KEEP_RECENT
+    : isLocalCloudMode
+      ? 2
+      : CLOUD_OBS_MASK_KEEP_RECENT
   const epochThresh = isPsionic
     ? psionicObsMaskMinBytes(opts.activeCtxTokens)
     : isLocalCloudMode
@@ -493,10 +500,26 @@ const applyStickyBreakEvenObsMask = <M extends object>(
     if (!shouldTriggerPsionicObsMask(estPromptTokens, opts.activeCtxTokens)) {
       return 0
     }
-  } else if (!isLocalCloudMode && totTr < 8) {
+  } else if (!isLocalCloudMode) {
     // Conservative cloud remaining-turns gate (`fd030ccc1b`): never bust a warm cloud cache
     // on short trajectories (< 8 tool-result turns) where remaining turns cannot amortize (1-c)*S.
-    return 0
+    if (totTr < 8) {
+      return 0
+    }
+    // Cooldown guard: never mask repeatedly across consecutive synthesis turns.
+    if (state.contextTurnCount - state.lastObsMaskTurn < CLOUD_OBS_MASK_COOLDOWN_TURNS) {
+      return 0
+    }
+    // Context-pressure gate: never wipe retrieved tool outputs (e.g. chat lists/dumps)
+    // on a 200K–1M context cloud model while total prompt utilization is low.
+    let msgChars = 0
+    for (let i = 0; i < messages.length; i++) {
+      msgChars += estimateMessageChars(messages[i]!)
+    }
+    const estPromptTokens = estimateTextTokens(opts.extraPromptChars + msgChars)
+    if (!shouldTriggerCloudObsMask(estPromptTokens, opts.activeCtxTokens)) {
+      return 0
+    }
   }
 
   const maskMsgIndices = toolMsgIndices.slice(0, totTr - keepM)
@@ -556,7 +579,7 @@ const applyStickyBreakEvenObsMask = <M extends object>(
   }
 
   // Commit the epoch masks into both the request messages and sticky session map.
-  if (isPsionic) {
+  if (isPsionic || !isLocalCloudMode) {
     state.lastObsMaskTurn = state.contextTurnCount
   }
   const byMsg = new Map<number, Map<number, string>>()

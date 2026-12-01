@@ -996,17 +996,24 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
     const activeByAccount = new Map<string, Map<string, number>>()
     const activeGlobalSessions = new Map<string, number>()
 
-    const authHeaders = (): Record<string, string> => ({
+    const authHeaders = (accountId?: string | undefined): Record<string, string> => ({
       "content-type": "application/json",
-      ...(config.token.length > 0 ? { "x-oa-sandbox-token": config.token } : {})
+      ...(config.token.length > 0 ? { "x-oa-sandbox-token": config.token } : {}),
+      ...(accountId && accountId.trim().length > 0
+        ? { "x-oa-account-id": accountId.trim() }
+        : {})
     })
 
-    const postJson = (path: string, body: unknown): Effect.Effect<void, SandboxBridgeError> =>
+    const postJson = (
+      path: string,
+      body: unknown,
+      accountId?: string | undefined
+    ): Effect.Effect<void, SandboxBridgeError> =>
       Effect.tryPromise({
         try: async () => {
           const res = await fetchFn(`${base}${path}`, {
             method: "POST",
-            headers: authHeaders(),
+            headers: authHeaders(accountId),
             body: JSON.stringify(body)
           })
           if (!res.ok) {
@@ -1025,52 +1032,56 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
 
     const directCommands: DirectRemoteCommands = {
       sendTask: (sessionId, req) =>
-        postJson(`/sessions/${encodeURIComponent(sessionId)}/turn`, {
-          task: req.task,
-          ...(req.attachments && req.attachments.length > 0
-            ? { attachments: req.attachments }
-            : {}),
-          cwd: req.cwd,
-          gated: req.gated ?? false,
-          model: req.model,
-          effort: req.effort,
-          mode: req.mode ?? "auto",
-          accountId: req.accountId,
-          ...(req.projectId !== undefined ? { projectId: req.projectId } : {}),
-          turnId: req.turnId,
-          callbackUrl: req.callbackUrl,
-          repo: req.repo,
-          ref: req.ref,
-          repos: req.repos,
-          setupCommand: req.setupCommand,
-          gitAuth: req.gitAuth,
-          recall: req.recall,
-          ...(req.forceRecall === true ? { forceRecall: true } : {}),
-          ...(req.pinned !== undefined ? { pinned: req.pinned } : {}),
-          resume: req.resume,
-          workspaceCheckpoint: req.workspaceCheckpoint,
-          workspaceCheckpointStorageId: req.workspaceCheckpointStorageId,
-          ...(req.sideEffectLedger && req.sideEffectLedger.length > 0
-            ? { sideEffectLedger: req.sideEffectLedger }
-            : {}),
-          bootSandbox: req.bootSandbox,
-          loadDesktopHosts: req.loadDesktopHosts,
-          executionRoute: req.executionRoute,
-          targetHostId: req.targetHostId,
-          targetHostLabel: req.targetHostLabel,
-          ...(req.branchName !== undefined ? { branchName: req.branchName } : {}),
-          ...(req.memoryDoc !== undefined ? { memoryDoc: req.memoryDoc } : {}),
-          ...(req.libraryFiles && req.libraryFiles.length > 0
-            ? { libraryFiles: req.libraryFiles }
-            : {}),
-          ...(req.providerAccountId !== undefined
-            ? { providerAccountId: req.providerAccountId }
-            : {}),
-          ...(req.harness !== undefined ? { harness: req.harness } : {}),
-          ...(req.providerExecution !== undefined
-            ? { providerExecution: req.providerExecution }
-            : {})
-        }),
+        postJson(
+          `/sessions/${encodeURIComponent(sessionId)}/turn`,
+          {
+            task: req.task,
+            ...(req.attachments && req.attachments.length > 0
+              ? { attachments: req.attachments }
+              : {}),
+            cwd: req.cwd,
+            gated: req.gated ?? false,
+            model: req.model,
+            effort: req.effort,
+            mode: req.mode ?? "auto",
+            accountId: req.accountId,
+            ...(req.projectId !== undefined ? { projectId: req.projectId } : {}),
+            turnId: req.turnId,
+            callbackUrl: req.callbackUrl,
+            repo: req.repo,
+            ref: req.ref,
+            repos: req.repos,
+            setupCommand: req.setupCommand,
+            gitAuth: req.gitAuth,
+            recall: req.recall,
+            ...(req.forceRecall === true ? { forceRecall: true } : {}),
+            ...(req.pinned !== undefined ? { pinned: req.pinned } : {}),
+            resume: req.resume,
+            workspaceCheckpoint: req.workspaceCheckpoint,
+            workspaceCheckpointStorageId: req.workspaceCheckpointStorageId,
+            ...(req.sideEffectLedger && req.sideEffectLedger.length > 0
+              ? { sideEffectLedger: req.sideEffectLedger }
+              : {}),
+            bootSandbox: req.bootSandbox,
+            loadDesktopHosts: req.loadDesktopHosts,
+            executionRoute: req.executionRoute,
+            targetHostId: req.targetHostId,
+            targetHostLabel: req.targetHostLabel,
+            ...(req.branchName !== undefined ? { branchName: req.branchName } : {}),
+            ...(req.memoryDoc !== undefined ? { memoryDoc: req.memoryDoc } : {}),
+            ...(req.libraryFiles && req.libraryFiles.length > 0
+              ? { libraryFiles: req.libraryFiles }
+              : {}),
+            ...(req.providerAccountId !== undefined
+              ? { providerAccountId: req.providerAccountId }
+              : {}),
+            ...(req.harness !== undefined ? { harness: req.harness } : {}),
+            ...(req.providerExecution !== undefined
+              ? { providerExecution: req.providerExecution }
+              : {})
+          },
+          req.accountId
+        ),
       sendAnswer: (sessionId, req) =>
         postJson(`/sessions/${encodeURIComponent(sessionId)}/approve`, req),
       sendSteer: (sessionId, req) =>
@@ -1885,10 +1896,17 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
               bridgePersists,
               workerRunning,
               detach: () => Effect.sync(closeUpstream),
-              sendTask: (req) => directCommands.sendTask(opts.sessionId, req),
-              sendAnswer: (req) => directCommands.sendAnswer(opts.sessionId, req),
-              sendSteer: (req) => directCommands.sendSteer(opts.sessionId, req),
-              sendStop: (req) => directCommands.sendStop(opts.sessionId, req)
+              sendTask: (req) =>
+                directCommands.sendTask(opts.sessionId, {
+                  ...req,
+                  accountId: req.accountId ?? opts.accountId
+                }),
+              sendAnswer: (req) =>
+                postJson(`/sessions/${sid}/approve`, req, opts.accountId),
+              sendSteer: (req) =>
+                postJson(`/sessions/${sid}/steer`, req, opts.accountId),
+              sendStop: (req) =>
+                postJson(`/sessions/${sid}/stop`, req ?? {}, opts.accountId)
             }
 
             return { closeUpstream, session }

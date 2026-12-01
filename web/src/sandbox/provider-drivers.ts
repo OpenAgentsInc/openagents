@@ -102,6 +102,9 @@ export interface SandboxDriverStartTurnInput {
   readonly resumeSessionId?: string | undefined
   readonly forkSession?: boolean | undefined
   readonly runtimeLaunch?: AcpRuntimeLaunchSpec | undefined
+  readonly uid?: number | undefined
+  readonly gid?: number | undefined
+  readonly isolationEnv?: Readonly<Record<string, string>> | undefined
 }
 
 export interface SandboxDriverApproveInput {
@@ -527,9 +530,16 @@ const createClaudeCodeDriver = (opts: CreateSandboxDriverOptions): SandboxDriver
 
     let proc: ChildProcessWithoutNullStreams
     try {
-      const tmpDir = resolveTempDir(opts.tempRoot)
+      const tmpDir = resolveTempDir(input.isolationEnv?.["TMPDIR"] ?? opts.tempRoot)
       const mcpPath = path.join(tmpDir, `oa-claude-mcp-${randomBytes(8).toString("hex")}.json`)
       fs.writeFileSync(mcpPath, JSON.stringify(mcpCfg.claudeMcpConfig, null, 2), { mode: 0o600 })
+      if (input.uid !== undefined && input.gid !== undefined) {
+        try {
+          fs.chownSync(mcpPath, input.uid, input.gid)
+        } catch {
+          // ignore if non-root
+        }
+      }
       procMcpPath = mcpPath
       tempMcpConfigPath = mcpPath
 
@@ -561,6 +571,7 @@ const createClaudeCodeDriver = (opts: CreateSandboxDriverOptions): SandboxDriver
       }
 
       const envOverrides: Record<string, string | undefined> = {
+        ...(input.isolationEnv ?? {}),
         SSH_CONNECTION: "1",
         GIT_TERMINAL_PROMPT: "0",
         OA_CLOUD_SANDBOX: "1",
@@ -586,7 +597,9 @@ const createClaudeCodeDriver = (opts: CreateSandboxDriverOptions): SandboxDriver
       proc = spawn(binary, args, {
         cwd,
         stdio: ["pipe", "pipe", "pipe"],
-        env: childEnv
+        env: childEnv,
+        ...(input.uid !== undefined ? { uid: input.uid } : {}),
+        ...(input.gid !== undefined ? { gid: input.gid } : {})
       })
       trackChildLifecycle(proc)
       child = proc
@@ -842,6 +855,7 @@ const createCodexAppServerDriver = (opts: CreateSandboxDriverOptions): SandboxDr
     const args = [...(opts.args ?? ["app-server"])]
 
     const envOverrides: Record<string, string | undefined> = {
+      ...(input.isolationEnv ?? {}),
       SSH_CONNECTION: "1",
       GIT_TERMINAL_PROMPT: "0",
       OA_CLOUD_SANDBOX: "1",
@@ -886,9 +900,16 @@ const createCodexAppServerDriver = (opts: CreateSandboxDriverOptions): SandboxDr
       })
       if (userStopped) return
       try {
-        const tmpBase = resolveTempDir(opts.tempRoot)
+        const tmpBase = resolveTempDir(input.isolationEnv?.["TMPDIR"] ?? opts.tempRoot)
         const homeDir = fs.mkdtempSync(path.join(tmpBase, "oa-codex-home-"))
         fs.chmodSync(homeDir, 0o700)
+        if (input.uid !== undefined && input.gid !== undefined) {
+          try {
+            fs.chownSync(homeDir, input.uid, input.gid)
+          } catch {
+            // ignore if non-root
+          }
+        }
         procHomeDir = homeDir
         tempCodexHomeDir = homeDir
         const authJsonPath = path.join(homeDir, "auth.json")
@@ -902,6 +923,13 @@ const createCodexAppServerDriver = (opts: CreateSandboxDriverOptions): SandboxDr
           }),
           { mode: 0o600 }
         )
+        if (input.uid !== undefined && input.gid !== undefined) {
+          try {
+            fs.chownSync(authJsonPath, input.uid, input.gid)
+          } catch {
+            // ignore if non-root
+          }
+        }
         procAuthFilePath = authJsonPath
         tempAuthFilePath = authJsonPath
         envOverrides["CODEX_HOME"] = homeDir
@@ -924,7 +952,9 @@ const createCodexAppServerDriver = (opts: CreateSandboxDriverOptions): SandboxDr
       proc = spawn(binary, args, {
         cwd,
         stdio: ["pipe", "pipe", "pipe"],
-        env: childEnv
+        env: childEnv,
+        ...(input.uid !== undefined ? { uid: input.uid } : {}),
+        ...(input.gid !== undefined ? { gid: input.gid } : {})
       })
       trackChildLifecycle(proc)
     } catch (err) {
@@ -1435,6 +1465,7 @@ export const createAcpSandboxDriver = (
     activeLaunchKey = nextLaunchKey
 
     const envOverrides: Record<string, string | undefined> = {
+      ...(input.isolationEnv ?? {}),
       SSH_CONNECTION: "1",
       GIT_TERMINAL_PROMPT: "0",
       OA_CLOUD_SANDBOX: "1",
@@ -1484,6 +1515,9 @@ export const createAcpSandboxDriver = (
             args: [...args],
             cwd,
             env: childEnv,
+            exactEnv: true,
+            ...(input.uid !== undefined ? { uid: input.uid } : {}),
+            ...(input.gid !== undefined ? { gid: input.gid } : {}),
             gracefulShutdownMs: 250
           })
 

@@ -35,6 +35,11 @@ import {
 } from "../shared/git-handoff.ts"
 import { buildSanitizedChildEnv } from "../shared/provider-security.ts"
 import { isValidWorkspaceSessionId } from "../shared/workspace-core.ts"
+import {
+  buildSessionIsolationEnv,
+  chownSessionPath,
+  type SessionIsolationContext
+} from "./session-isolation.ts"
 
 export const SANDBOX_HANDOFF_ROUTE_RE =
   /^\/sessions\/([^/]+)\/handoff\/(snapshot|apply)$/
@@ -62,6 +67,8 @@ const execGit = (
   opts?: {
     readonly timeoutMs?: number | undefined
     readonly env?: NodeJS.ProcessEnv | undefined
+    readonly uid?: number | undefined
+    readonly gid?: number | undefined
   }
 ): Promise<{ readonly ok: boolean; readonly stdout: string; readonly stderr: string }> =>
   new Promise((resolve) => {
@@ -72,7 +79,9 @@ const execGit = (
         cwd,
         timeout: opts?.timeoutMs ?? GIT_TIMEOUT_MS,
         maxBuffer: GIT_MAX_BUFFER_BYTES,
-        env: opts?.env ?? buildGitEnv()
+        env: opts?.env ?? buildGitEnv(),
+        ...(opts?.uid !== undefined ? { uid: opts.uid } : {}),
+        ...(opts?.gid !== undefined ? { gid: opts.gid } : {})
       },
       (err, stdout, stderr) => {
         resolve({
@@ -156,18 +165,21 @@ export const captureSandboxGitHandoff = async (
     readonly branchName?: string | undefined
     readonly pushBranch?: boolean | undefined
     readonly env?: NodeJS.ProcessEnv | undefined
+    readonly isolation?: SessionIsolationContext | undefined
   }
 ): Promise<GitHandoffSnapshot> => {
-  const env = opts.env ?? buildGitEnv()
+  const iso = opts.isolation
+  const env = opts.env ?? buildGitEnv(iso ? buildSessionIsolationEnv(iso) : undefined)
+  const gitIdentity = { env, uid: iso?.uid, gid: iso?.gid }
   const reposList = discoverGitRepos(sessionCwd, opts.preferredRepoDirs)
   const repoSnapshots: Array<GitHandoffRepoSnapshot> = []
   let totalBytes = 0
 
   for (const { repoDir, repoPath } of reposList) {
     const [branchRes, headRes, remoteRes, diffRes, untrackedRes, statusNamesRes] = await Promise.all([
-      execGit(repoPath, ["rev-parse", "--abbrev-ref", "HEAD"], { env }),
-      execGit(repoPath, ["rev-parse", "HEAD"], { env }),
-      execGit(repoPath, ["remote", "get-url", "origin"], { env }),
+      execGit(repoPath, ["rev-parse", "--abbrev-ref", "HEAD"], gitIdentity),
+      execGit(repoPath, ["rev-parse", "HEAD"], gitIdentity),
+      execGit(repoPath, ["remote", "get-url", "origin"], gitIdentity),
       execGit(
         repoPath,
         [
@@ -179,10 +191,10 @@ export const captureSandboxGitHandoff = async (
           "--binary",
           "HEAD"
         ],
-        { env }
+        gitIdentity
       ),
-      execGit(repoPath, ["ls-files", "--others", "--exclude-standard"], { env }),
-      execGit(repoPath, ["diff", "--name-only", "HEAD"], { env })
+      execGit(repoPath, ["ls-files", "--others", "--exclude-standard"], gitIdentity),
+      execGit(repoPath, ["diff", "--name-only", "HEAD"], gitIdentity)
     ])
 
     const rawBranch = branchRes.ok ? branchRes.stdout.trim() : ""
@@ -202,7 +214,7 @@ export const captureSandboxGitHandoff = async (
       const pushRes = await execGit(
         repoPath,
         ["push", "-u", "origin", `HEAD:refs/heads/${effectiveBranch}`],
-        { env, timeoutMs: GIT_PUSH_TIMEOUT_MS }
+        { ...gitIdentity, timeoutMs: GIT_PUSH_TIMEOUT_MS }
       )
       if (pushRes.ok) {
         pushed = true
@@ -301,9 +313,12 @@ export const applySandboxGitHandoff = async (
     readonly target?: "cloud" | "desktop" | undefined
     readonly branchName?: string | undefined
     readonly env?: NodeJS.ProcessEnv | undefined
+    readonly isolation?: SessionIsolationContext | undefined
   }
 ): Promise<GitHandoffApplyResult> => {
-  const env = opts?.env ?? buildGitEnv()
+  const iso = opts?.isolation
+  const env = opts?.env ?? buildGitEnv(iso ? buildSessionIsolationEnv(iso) : undefined)
+  const gitIdentity = { env, uid: iso?.uid, gid: iso?.gid }
   const appliedRepos: Array<GitHandoffAppliedRepo> = []
   const failedRepos: Array<GitHandoffFailedRepo> = []
 
@@ -361,10 +376,10 @@ export const applySandboxGitHandoff = async (
             : "main"
 
     let fetched = false
-    const remoteRes = await execGit(realRepo, ["remote", "get-url", "origin"], { env })
+    const remoteRes = await execGit(realRepo, ["remote", "get-url", "origin"], gitIdentity)
     if (remoteRes.ok && remoteRes.stdout.trim().length > 0) {
       const fetchRes = await execGit(realRepo, ["fetch", "origin", desiredBranch], {
-        env,
+        ...gitIdentity,
         timeoutMs: GIT_PUSH_TIMEOUT_MS
       })
       fetched = fetchRes.ok
@@ -373,14 +388,14 @@ export const applySandboxGitHandoff = async (
     // Checkout/create branch cleanly at fetched remote tip if present, else matching commit/HEAD.
     let checkoutRes: { readonly ok: boolean; readonly stdout: string; readonly stderr: string }
     if (fetched) {
-      checkoutRes = await execGit(realRepo, ["checkout", "-B", desiredBranch, "FETCH_HEAD"], { env })
+      checkoutRes = await execGit(realRepo, ["checkout", "-B", desiredBranch, "FETCH_HEAD"], gitIdentity)
     } else if (repo.headSha && /^[0-9a-f]{7,40}$/i.test(repo.headSha)) {
-      const hasSha = await execGit(realRepo, ["cat-file", "-e", `${repo.headSha}^{commit}`], { env })
+      const hasSha = await execGit(realRepo, ["cat-file", "-e", `${repo.headSha}^{commit}`], gitIdentity)
       checkoutRes = hasSha.ok
-        ? await execGit(realRepo, ["checkout", "-B", desiredBranch, repo.headSha], { env })
-        : await execGit(realRepo, ["checkout", "-B", desiredBranch], { env })
+        ? await execGit(realRepo, ["checkout", "-B", desiredBranch, repo.headSha], gitIdentity)
+        : await execGit(realRepo, ["checkout", "-B", desiredBranch], gitIdentity)
     } else {
-      checkoutRes = await execGit(realRepo, ["checkout", "-B", desiredBranch], { env })
+      checkoutRes = await execGit(realRepo, ["checkout", "-B", desiredBranch], gitIdentity)
     }
 
     if (!checkoutRes.ok) {
@@ -394,19 +409,21 @@ export const applySandboxGitHandoff = async (
     let patchApplied = false
     let patchError: string | null = null
     if (repo.patch.length > 0) {
-      const patchFile = path.join(os.tmpdir(), `oa-handoff-${randomBytes(8).toString("hex")}.patch`)
+      const patchDir = iso?.tmpDir ?? os.tmpdir()
+      const patchFile = path.join(patchDir, `oa-handoff-${randomBytes(8).toString("hex")}.patch`)
       try {
-        await fsp.writeFile(patchFile, repo.patch, "utf8")
+        await fsp.writeFile(patchFile, repo.patch, { encoding: "utf8", mode: 0o600 })
+        chownSessionPath(iso, patchFile, 0o600)
         let applyRes = await execGit(
           realRepo,
           ["apply", "--whitespace=nowarn", "--3way", patchFile],
-          { env }
+          gitIdentity
         )
         if (!applyRes.ok) {
           applyRes = await execGit(
             realRepo,
             ["apply", "--whitespace=nowarn", patchFile],
-            { env }
+            gitIdentity
           )
         }
         if (applyRes.ok) {
@@ -429,11 +446,13 @@ export const applySandboxGitHandoff = async (
       try {
         const parentDir = path.dirname(targetPath)
         await fsp.mkdir(parentDir, { recursive: true })
+        chownSessionPath(iso, parentDir)
         const realParent = fs.realpathSync(parentDir)
         if (!isInsideRoot(realRepo, realParent, true)) continue
         const existingStat = await fsp.lstat(targetPath).catch(() => null)
         if (existingStat && existingStat.isSymbolicLink()) continue
         await fsp.writeFile(targetPath, uf.content, "utf8")
+        chownSessionPath(iso, targetPath)
         untrackedWritten += 1
       } catch {
         // ignore individual untracked write error
@@ -446,8 +465,8 @@ export const applySandboxGitHandoff = async (
     }
 
     const [finalBranchRes, finalHeadRes] = await Promise.all([
-      execGit(realRepo, ["rev-parse", "--abbrev-ref", "HEAD"], { env }),
-      execGit(realRepo, ["rev-parse", "HEAD"], { env })
+      execGit(realRepo, ["rev-parse", "--abbrev-ref", "HEAD"], gitIdentity),
+      execGit(realRepo, ["rev-parse", "HEAD"], gitIdentity)
     ])
 
     appliedRepos.push({
@@ -511,6 +530,8 @@ export const handleSandboxHandoffRequest = async (
       readonly resetRecall?: (() => void) | undefined
       readonly gitEnv?: NodeJS.ProcessEnv | undefined
     } | undefined) | undefined
+    readonly getSessionIsolation?: ((sessionId: string) => SessionIsolationContext | undefined) | undefined
+    readonly assertSessionAccount?: ((req: http.IncomingMessage, sessionId: string) => { readonly ok: boolean; readonly error?: string }) | undefined
   }
 ): Promise<boolean> => {
   if (req.method !== "POST") return false
@@ -529,6 +550,13 @@ export const handleSandboxHandoffRequest = async (
     sendJson(res, 400, { ok: false, error: "Invalid sessionId" })
     return true
   }
+  if (opts.assertSessionAccount) {
+    const check = opts.assertSessionAccount(req, sessionId)
+    if (!check.ok) {
+      sendJson(res, 403, { ok: false, error: check.error ?? "Session belongs to a different account" })
+      return true
+    }
+  }
 
   let body: Record<string, unknown>
   try {
@@ -539,7 +567,8 @@ export const handleSandboxHandoffRequest = async (
   }
 
   const live = opts.getLiveSession?.(sessionId)
-  const sessionCwd = live?.cwd || path.join(opts.workspaceRoot, sessionId)
+  const iso = opts.getSessionIsolation?.(sessionId)
+  const sessionCwd = live?.cwd || iso?.cwd || path.join(opts.workspaceRoot, sessionId)
 
   if (action === "snapshot") {
     const branchName = typeof body["branchName"] === "string" ? body["branchName"].trim() : undefined
@@ -550,7 +579,8 @@ export const handleSandboxHandoffRequest = async (
       preferredRepoDirs: live?.activeRepos?.map((r) => r.dir),
       ...(branchName ? { branchName } : {}),
       pushBranch,
-      ...(live?.gitEnv ? { env: live.gitEnv } : {})
+      ...(live?.gitEnv ? { env: live.gitEnv } : {}),
+      ...(iso ? { isolation: iso } : {})
     })
     sendJson(res, 200, { ok: true, snapshot })
     return true
@@ -567,7 +597,8 @@ export const handleSandboxHandoffRequest = async (
   const result = await applySandboxGitHandoff(sessionCwd, snapshot, {
     target: "cloud",
     ...(branchName ? { branchName } : {}),
-    ...(live?.gitEnv ? { env: live.gitEnv } : {})
+    ...(live?.gitEnv ? { env: live.gitEnv } : {}),
+    ...(iso ? { isolation: iso } : {})
   })
   // Reset worker recall flag so the next turn primes the new portable context handoff.
   live?.resetRecall?.()

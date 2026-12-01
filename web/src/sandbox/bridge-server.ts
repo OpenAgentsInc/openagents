@@ -31,8 +31,17 @@ import { fileURLToPath } from "node:url"
 import {
   captureGitCheckpointAtRoot,
   handleSandboxWorkspaceRequest,
-  rejectRawSessionPathIfInvalid
+  rejectRawSessionPathIfInvalid,
+  runWithWorkspaceExecContext
 } from "./workspace.ts"
+import {
+  buildSessionIsolationEnv,
+  chownSessionPath,
+  chownSessionTree,
+  SessionIsolationManager,
+  SessionTenantConflictError,
+  type SessionIsolationContext
+} from "./session-isolation.ts"
 import { handleSandboxHandoffRequest } from "./handoff.ts"
 import {
   handleSandboxPtyRequest,
@@ -155,10 +164,20 @@ import {
 
 const PORT = Number(process.env["PORT"] ?? process.env["OA_SANDBOX_BRIDGE_PORT"] ?? "8787")
 const HOST = process.env["OA_SANDBOX_BRIDGE_HOST"] ?? "0.0.0.0"
+const RUNNING_AS_LINUX_ROOT =
+  process.platform === "linux" && typeof process.getuid === "function" && process.getuid() === 0
+const PREVIEW_CHROME_UID = RUNNING_AS_LINUX_ROOT
+  ? Math.max(1, Number(process.env["OA_PREVIEW_UID"] ?? "1000"))
+  : undefined
+const PREVIEW_CHROME_GID = RUNNING_AS_LINUX_ROOT
+  ? Math.max(1, Number(process.env["OA_PREVIEW_GID"] ?? String(PREVIEW_CHROME_UID ?? 1000)))
+  : undefined
 const previewManager = createPreviewManager({
   blockedPorts: [PORT],
   source: "cloud_sandbox",
-  allowLoopbackOnly: true
+  allowLoopbackOnly: true,
+  chromeUid: PREVIEW_CHROME_UID,
+  chromeGid: PREVIEW_CHROME_GID
 })
 const TOKEN = (process.env["OA_SANDBOX_BRIDGE_TOKEN"] ?? "").trim()
 const CONVEX_URL = (process.env["CONVEX_URL"] ?? process.env["OA_CONVEX_URL"] ?? "")
@@ -172,11 +191,31 @@ const convexBridge =
         adminKey: CONVEX_DEPLOY_KEY
       })
     : null
-const WORKER_BIN = process.env["OA_WORKER_BIN"] || "/usr/local/bin/oa-worker"
+// Scrub sensitive control-plane secrets from `process.env` immediately after reading
+// so no child process or diagnostic dump inside the container can inherit them.
+for (const secretKey of [
+  "OA_SANDBOX_BRIDGE_TOKEN",
+  "CONVEX_DEPLOY_KEY",
+  "OA_CONVEX_DEPLOY_KEY",
+  "OA_CONVEX_INTERNAL_SECRET",
+  "OA_GEMINI_DECISIONS_KEY",
+  "OA_WORKOS_API_KEY",
+  "WORKOS_API_KEY"
+]) {
+  delete process.env[secretKey]
+}
+const RAW_WORKER_BIN = (process.env["OA_WORKER_BIN"] ?? "").trim()
+const WORKER_BIN = RAW_WORKER_BIN || "/usr/local/bin/oa-worker"
 const BRIDGE_DIR = path.dirname(fileURLToPath(import.meta.url))
+const EXPLICIT_WORKER_ENGINE = (process.env["OA_SANDBOX_WORKER_ENGINE"] ?? "").trim().toLowerCase()
+const CUSTOM_WORKER_BIN_OVERRIDE =
+  RAW_WORKER_BIN.length > 0 &&
+  RAW_WORKER_BIN !== "/usr/local/bin/oa-worker" &&
+  EXPLICIT_WORKER_ENGINE.length === 0
 const LEGACY_OA_WORKER_REQUESTED =
   process.env["OA_LEGACY_OA_WORKER"] === "1" ||
-  (process.env["OA_SANDBOX_WORKER_ENGINE"] ?? "").trim().toLowerCase() === "oa-worker"
+  EXPLICIT_WORKER_ENGINE === "oa-worker" ||
+  CUSTOM_WORKER_BIN_OVERRIDE
 const resolveOpenCodeWorkerCliPath = (): string | null => {
   const explicit = (process.env["OA_OPENCODE_WORKER_CLI"] ?? "").trim()
   if (explicit.length > 0 && fs.existsSync(explicit)) return explicit
@@ -192,6 +231,14 @@ const OPENCODE_WORKER_CLI = resolveOpenCodeWorkerCliPath()
 const ACTIVE_WORKER_ENGINE: "opencode" | "oa-worker" =
   !LEGACY_OA_WORKER_REQUESTED && OPENCODE_WORKER_CLI !== null ? "opencode" : "oa-worker"
 const WORKSPACE_ROOT = path.resolve(process.env["OA_SANDBOX_WORKSPACE"] || process.cwd())
+const sessionIsolation = new SessionIsolationManager({
+  workspaceRoot: WORKSPACE_ROOT,
+  ...(process.env["OA_SANDBOX_HOMES_ROOT"] ? { homesRoot: process.env["OA_SANDBOX_HOMES_ROOT"] } : {}),
+  ...(process.env["OA_SANDBOX_TMP_ROOT"] ? { tmpRoot: process.env["OA_SANDBOX_TMP_ROOT"] } : {}),
+  ...(process.env["OA_SANDBOX_META_ROOT"] ? { metaRoot: process.env["OA_SANDBOX_META_ROOT"] } : {}),
+  ...(process.env["OA_SANDBOX_UID_BASE"] ? { uidBase: Number(process.env["OA_SANDBOX_UID_BASE"]) } : {}),
+  ...(process.env["OA_SANDBOX_UID_COUNT"] ? { uidCount: Number(process.env["OA_SANDBOX_UID_COUNT"]) } : {})
+})
 const REPO_CACHE_ROOT = path.resolve(process.env["OA_SANDBOX_REPO_CACHE"] || "/workspace-cache")
 const MAX_IDLE_SESSION_DIRS = Math.max(2, Number(process.env["OA_MAX_SESSION_DIRS"] ?? "6"))
 const MEMORY_PRESSURE_PCT = Math.min(
@@ -613,7 +660,9 @@ const sessionGitEnv = (sessionId: string, auth?: GitAuthPayload): NodeJS.Process
   }
   const gitSecret = ensureSessionGitSecret(sessionId)
   const loopbackBaseUrl = `http://127.0.0.1:${PORT}`
+  const iso = sessionIsolation.getSession(sessionId)
   return buildSanitizedChildEnv(process.env, {
+    ...(iso ? buildSessionIsolationEnv(iso) : {}),
     GIT_TERMINAL_PROMPT: "0",
     SSH_CONNECTION: "1",
     OA_GIT_CREDENTIAL_URL: `${loopbackBaseUrl}/local/git-credential`,
@@ -712,7 +761,13 @@ const parseRequestedRepos = (raw: unknown): ReadonlyArray<RepoSpec> | undefined 
 const runExec = (
   cmd: string,
   args: ReadonlyArray<string>,
-  opts: { readonly cwd?: string; readonly timeoutMs?: number; readonly env?: NodeJS.ProcessEnv } = {}
+  opts: {
+    readonly cwd?: string
+    readonly timeoutMs?: number
+    readonly env?: NodeJS.ProcessEnv
+    readonly uid?: number | undefined
+    readonly gid?: number | undefined
+  } = {}
 ): Promise<{ readonly ok: boolean; readonly stdout: string; readonly stderr: string }> =>
   new Promise((resolve) => {
     execFile(
@@ -722,7 +777,9 @@ const runExec = (
         cwd: opts.cwd,
         timeout: opts.timeoutMs ?? 60_000,
         maxBuffer: 2 * 1024 * 1024,
-        env: opts.env ?? buildSanitizedChildEnv(process.env, { GIT_TERMINAL_PROMPT: "0", SSH_CONNECTION: "1" })
+        env: opts.env ?? buildSanitizedChildEnv(process.env, { GIT_TERMINAL_PROMPT: "0", SSH_CONNECTION: "1" }),
+        ...(opts.uid !== undefined ? { uid: opts.uid } : {}),
+        ...(opts.gid !== undefined ? { gid: opts.gid } : {})
       },
       (err, stdout, stderr) => {
         resolve({
@@ -1021,6 +1078,7 @@ const reclaimMemoryPressure = async (
         .sort((a, b) => a.mtimeMs - b.mtimeMs)
 
       for (const entry of entries) {
+        sessionIsolation.reapSession(entry.name, { removeWorkspace: false })
         await fs.promises.rm(entry.full, { recursive: true, force: true }).catch(() => {})
         evictedDirs += 1
         cur = readCgroupMemory()
@@ -1083,6 +1141,8 @@ const reclaimMemoryPressure = async (
         }
         idle.clients.clear()
         idle.primaryClient = null
+        void sandboxPtyManager.closeSessionTerminals(idle.sessionId).catch(() => undefined)
+        sessionIsolation.reapSession(idle.sessionId, { removeWorkspace: false })
         await fs.promises.rm(idle.cwd, { recursive: true, force: true }).catch(() => {})
         evictedWorkers += 1
       } catch {
@@ -1500,6 +1560,7 @@ const pruneOldWorkspaces = (keepSessionId: string) => {
         continue
       }
       if (kept >= MAX_IDLE_SESSION_DIRS) {
+        sessionIsolation.reapSession(entry.name, { removeWorkspace: false })
         // Rename out of the way in <1ms and delete asynchronously so Turn 1 never stalls
         // synchronously removing 27k+ files from old session workspaces.
         const trashPath = path.join(
@@ -1521,25 +1582,39 @@ const pruneOldWorkspaces = (keepSessionId: string) => {
   }
 }
 
-const resolveSessionCwd = (sessionId: string, requested?: string): string => {
+const resolveSessionCwd = (
+  sessionId: string,
+  requested?: string,
+  accountId?: string
+): string => {
   const rawSafe = sessionId.replace(/[^a-zA-Z0-9._-]/g, "_")
   const safeId = isValidWorkspaceSessionId(rawSafe) ? rawSafe : "default"
-  let target = path.resolve(WORKSPACE_ROOT, safeId)
-  if (target === WORKSPACE_ROOT || !target.startsWith(`${WORKSPACE_ROOT}${path.sep}`)) {
-    target = path.join(WORKSPACE_ROOT, "default")
+  let sessionRoot = path.resolve(WORKSPACE_ROOT, safeId)
+  if (sessionRoot === WORKSPACE_ROOT || !sessionRoot.startsWith(`${WORKSPACE_ROOT}${path.sep}`)) {
+    sessionRoot = path.join(WORKSPACE_ROOT, "default")
   }
+  let target = sessionRoot
+  // Strictly confine any requested cwd to subdirectories INSIDE this session's own root
+  // (never allow pointing at a sibling session directory under WORKSPACE_ROOT).
   if (requested && requested.trim().length > 0) {
     const trimmed = requested.trim()
     const resolved = trimmed.startsWith("/")
       ? path.resolve(trimmed)
-      : path.resolve(WORKSPACE_ROOT, trimmed)
-    if (resolved !== WORKSPACE_ROOT && resolved.startsWith(`${WORKSPACE_ROOT}${path.sep}`)) {
+      : path.resolve(sessionRoot, trimmed)
+    if (resolved === sessionRoot || resolved.startsWith(`${sessionRoot}${path.sep}`)) {
       target = resolved
     }
   }
-  if (!fs.existsSync(target)) {
-    pruneOldWorkspaces(sessionId)
-    fs.mkdirSync(target, { recursive: true })
+  if (!fs.existsSync(sessionRoot)) {
+    pruneOldWorkspaces(safeId)
+  }
+  const iso = sessionIsolation.ensureSession(safeId, {
+    cwd: sessionRoot,
+    ...(accountId && accountId.trim().length > 0 ? { accountId: accountId.trim() } : {})
+  })
+  if (target !== sessionRoot && !fs.existsSync(target)) {
+    fs.mkdirSync(target, { recursive: true, mode: 0o700 })
+    chownSessionTree(iso, target)
   }
   return target
 }
@@ -1547,11 +1622,22 @@ const resolveSessionCwd = (sessionId: string, requested?: string): string => {
 const configureRepoIdentity = async (
   targetDir: string,
   auth: GitAuthPayload | undefined,
-  env: NodeJS.ProcessEnv
+  env: NodeJS.ProcessEnv,
+  iso?: SessionIsolationContext
 ) => {
   if (!auth) return
-  await runExec("git", ["-C", targetDir, "config", "user.name", auth.name], { timeoutMs: 5_000, env })
-  await runExec("git", ["-C", targetDir, "config", "user.email", auth.email], { timeoutMs: 5_000, env })
+  await runExec("git", ["-C", targetDir, "config", "user.name", auth.name], {
+    timeoutMs: 5_000,
+    env,
+    uid: iso?.uid,
+    gid: iso?.gid
+  })
+  await runExec("git", ["-C", targetDir, "config", "user.email", auth.email], {
+    timeoutMs: 5_000,
+    env,
+    uid: iso?.uid,
+    gid: iso?.gid
+  })
 }
 
 const willSeedCachedCoaxBin = (cachedDir: string | undefined, targetDir: string): boolean => {
@@ -1566,7 +1652,11 @@ const willSeedCachedCoaxBin = (cachedDir: string | undefined, targetDir: string)
   )
 }
 
-const seedCachedCoaxBin = (cachedDir: string | undefined, targetDir: string): boolean => {
+const seedCachedCoaxBin = (
+  cachedDir: string | undefined,
+  targetDir: string,
+  iso?: SessionIsolationContext
+): boolean => {
   if (!willSeedCachedCoaxBin(cachedDir, targetDir)) return false
   const srcBin = path.join(cachedDir!, "coax", "bin")
   const dstBin = path.join(targetDir, "coax", "bin")
@@ -1585,6 +1675,7 @@ const seedCachedCoaxBin = (cachedDir: string | undefined, targetDir: string): bo
         fs.cpSync(srcPath, dstPath, { recursive: true })
       }
     }
+    chownSessionTree(iso, dstBin)
     return true
   } catch {
     // non-fatal; agent can still run ./coax/build.sh with installed C/C++ toolchain
@@ -1652,7 +1743,8 @@ const hydrateFromCachedRepoZeroCopy = async (
   targetDir: string,
   targetRef: string,
   remoteUrl: string,
-  env: NodeJS.ProcessEnv
+  env: NodeJS.ProcessEnv,
+  iso?: SessionIsolationContext
 ): Promise<boolean> => {
   const objectsDir = path.resolve(cachedDir, ".git", "objects")
   if (!fs.existsSync(objectsDir)) return false
@@ -1686,44 +1778,51 @@ const hydrateFromCachedRepoZeroCopy = async (
   const sha = shaRes.ok ? shaRes.stdout.trim() : ""
   if (!/^[0-9a-f]{40}$/i.test(sha)) return false
 
+  const sessionExec = { env, uid: iso?.uid, gid: iso?.gid }
   try {
     fs.mkdirSync(targetDir, { recursive: true })
+    chownSessionPath(iso, targetDir)
     const initRes = await runExec("git", ["init", "-q", "-b", branch, targetDir], {
       timeoutMs: 10_000,
-      env
+      ...sessionExec
     })
     if (!initRes.ok) throw new Error("git init failed")
 
     const infoDir = path.join(targetDir, ".git", "objects", "info")
     fs.mkdirSync(infoDir, { recursive: true })
-    fs.writeFileSync(path.join(infoDir, "alternates"), `${objectsDir}\n`, "utf8")
+    const altPath = path.join(infoDir, "alternates")
+    fs.writeFileSync(altPath, `${objectsDir}\n`, "utf8")
+    chownSessionPath(iso, infoDir)
+    chownSessionPath(iso, altPath)
 
     const cachedShallow = path.join(cachedDir, ".git", "shallow")
     if (fs.existsSync(cachedShallow)) {
-      fs.copyFileSync(cachedShallow, path.join(targetDir, ".git", "shallow"))
+      const targetShallow = path.join(targetDir, ".git", "shallow")
+      fs.copyFileSync(cachedShallow, targetShallow)
+      chownSessionPath(iso, targetShallow)
     }
 
     const r1 = await runExec("git", ["-C", targetDir, "remote", "add", "origin", remoteUrl], {
       timeoutMs: 5_000,
-      env
+      ...sessionExec
     })
     const r2 = await runExec("git", ["-C", targetDir, "config", `branch.${branch}.remote`, "origin"], {
       timeoutMs: 5_000,
-      env
+      ...sessionExec
     })
     const r3 = await runExec(
       "git",
       ["-C", targetDir, "config", `branch.${branch}.merge`, `refs/heads/${branch}`],
-      { timeoutMs: 5_000, env }
+      { timeoutMs: 5_000, ...sessionExec }
     )
     const [r4, r5] = await Promise.all([
       runExec("git", ["-C", targetDir, "update-ref", `refs/heads/${branch}`, sha], {
         timeoutMs: 5_000,
-        env
+        ...sessionExec
       }),
       runExec("git", ["-C", targetDir, "update-ref", `refs/remotes/origin/${branch}`, sha], {
         timeoutMs: 5_000,
-        env
+        ...sessionExec
       })
     ])
     if (!r1.ok || !r2.ok || !r3.ok || !r4.ok || !r5.ok) {
@@ -1732,7 +1831,7 @@ const hydrateFromCachedRepoZeroCopy = async (
 
     const checkoutRes = await runExec("git", ["-C", targetDir, "checkout", "-q", "-f", branch], {
       timeoutMs: 30_000,
-      env
+      ...sessionExec
     })
     if (!checkoutRes.ok) throw new Error(`git checkout failed: ${checkoutRes.stderr}`)
     return true
@@ -1754,14 +1853,16 @@ const hydrateSingleRepo = async (
   auth?: GitAuthPayload,
   onStage?: (stage: "cloning" | "syncing" | "seeding") => void
 ): Promise<boolean> => {
+  const iso = sessionIsolation.getSession(sessionId)
   const targetDir = path.join(sessionCwd, repo.dir)
   const env = sessionGitEnv(sessionId, auth)
+  const sessionExec = { env, uid: iso?.uid, gid: iso?.gid }
   const cachedDir = cacheMap.get(repo.slug.toLowerCase())
   if (fs.existsSync(path.join(targetDir, ".git"))) {
-    await configureRepoIdentity(targetDir, auth, env)
+    await configureRepoIdentity(targetDir, auth, env, iso)
     if (willSeedCachedCoaxBin(cachedDir, targetDir)) {
       onStage?.("seeding")
-      seedCachedCoaxBin(cachedDir, targetDir)
+      seedCachedCoaxBin(cachedDir, targetDir, iso)
     }
     return true
   }
@@ -1781,7 +1882,8 @@ const hydrateSingleRepo = async (
       targetDir,
       targetRef,
       remoteUrl,
-      env
+      env,
+      iso
     )
     if (!hydrated) {
       const cloneArgs = ["clone", "--local", "--shared", "--quiet"]
@@ -1789,27 +1891,27 @@ const hydrateSingleRepo = async (
         cloneArgs.push("--branch", targetRef)
       }
       cloneArgs.push(cachedDir, targetDir)
-      let cloned = await runExec("git", cloneArgs, { timeoutMs: 30_000, env })
+      let cloned = await runExec("git", cloneArgs, { timeoutMs: 30_000, ...sessionExec })
       if (!cloned.ok && targetRef.length > 0) {
         cloned = await runExec(
           "git",
           ["clone", "--local", "--shared", "--quiet", cachedDir, targetDir],
-          { timeoutMs: 30_000, env }
+          { timeoutMs: 30_000, ...sessionExec }
         )
       }
       if (cloned.ok) {
         await runExec("git", ["-C", targetDir, "remote", "set-url", "origin", remoteUrl], {
           timeoutMs: 5_000,
-          env
+          ...sessionExec
         })
         hydrated = true
       }
     }
     if (hydrated) {
-      await configureRepoIdentity(targetDir, auth, env)
+      await configureRepoIdentity(targetDir, auth, env, iso)
       if (willSeedCachedCoaxBin(cachedDir, targetDir)) {
         onStage?.("seeding")
-        seedCachedCoaxBin(cachedDir, targetDir)
+        seedCachedCoaxBin(cachedDir, targetDir, iso)
       }
       return true
     }
@@ -1822,9 +1924,9 @@ const hydrateSingleRepo = async (
     args.push("--branch", repo.ref)
   }
   args.push(remoteUrl, targetDir)
-  const res = await runExec("git", args, { timeoutMs: 60_000, env })
+  const res = await runExec("git", args, { timeoutMs: 60_000, ...sessionExec })
   if (res.ok) {
-    await configureRepoIdentity(targetDir, auth, env)
+    await configureRepoIdentity(targetDir, auth, env, iso)
     return true
   }
 
@@ -1833,10 +1935,10 @@ const hydrateSingleRepo = async (
     const retry = await runExec(
       "git",
       ["clone", "--depth=1", "--single-branch", "--quiet", remoteUrl, targetDir],
-      { timeoutMs: 60_000, env }
+      { timeoutMs: 60_000, ...sessionExec }
     )
     if (retry.ok) {
-      await configureRepoIdentity(targetDir, auth, env)
+      await configureRepoIdentity(targetDir, auth, env, iso)
     }
     return retry.ok
   }
@@ -1989,15 +2091,26 @@ const writeWorkspaceManifest = async (
   repos: ReadonlyArray<RepoSpec>,
   env: NodeJS.ProcessEnv,
   desktopHosts?: ReadonlyArray<ConnectedDesktopSummary>,
-  manifestOpts?: WorkspaceManifestOptions
+  manifestOpts?: WorkspaceManifestOptions,
+  iso?: SessionIsolationContext
 ) => {
   const summaries: Array<HydratedRepoSummary> = []
   for (const repo of repos) {
     const dirPath = path.join(sessionCwd, repo.dir)
     if (!fs.existsSync(path.join(dirPath, ".git"))) continue
     const [branchRes, headRes] = await Promise.all([
-      runExec("git", ["-C", dirPath, "rev-parse", "--abbrev-ref", "HEAD"], { timeoutMs: 5_000, env }),
-      runExec("git", ["-C", dirPath, "log", "-1", "--format=%h %s"], { timeoutMs: 5_000, env })
+      runExec("git", ["-C", dirPath, "rev-parse", "--abbrev-ref", "HEAD"], {
+        timeoutMs: 5_000,
+        env,
+        uid: iso?.uid,
+        gid: iso?.gid
+      }),
+      runExec("git", ["-C", dirPath, "log", "-1", "--format=%h %s"], {
+        timeoutMs: 5_000,
+        env,
+        uid: iso?.uid,
+        gid: iso?.gid
+      })
     ])
     summaries.push({
       dir: repo.dir,
@@ -2010,7 +2123,8 @@ const writeWorkspaceManifest = async (
   const content = formatWorkspaceManifest(sessionCwd, summaries, desktopHosts, manifestOpts)
   if (content.length > 0) {
     try {
-      fs.writeFileSync(manifestPath, content, "utf8")
+      fs.writeFileSync(manifestPath, content, { encoding: "utf8", mode: 0o600 })
+      chownSessionPath(iso, manifestPath, 0o600)
     } catch {
       // non-fatal manifest write failure
     }
@@ -2034,6 +2148,7 @@ const prepareSessionRepos = async (
   if (gitAuth) {
     writeSessionGitAuth(live.sessionId, gitAuth)
   }
+  const iso = sessionIsolation.getSession(live.sessionId)
   const missing = repos.filter(
     (r) => !live.hydratedDirs.has(r.dir) && !fs.existsSync(path.join(live.cwd, r.dir, ".git"))
   )
@@ -2048,14 +2163,14 @@ const prepareSessionRepos = async (
     await Promise.all(
       repos
         .filter((r) => fs.existsSync(path.join(live.cwd, r.dir, ".git")))
-        .map((r) => configureRepoIdentity(path.join(live.cwd, r.dir), gitAuth, env))
+        .map((r) => configureRepoIdentity(path.join(live.cwd, r.dir), gitAuth, env, iso))
     )
     live.gitAuthSig = nextAuthSig
   }
 
   if (missing.length === 0 && !shouldRunSetup) {
     if (!opts?.skipManifest && repos.length > 0 && !fs.existsSync(path.join(live.cwd, "AGENTS.md"))) {
-      await writeWorkspaceManifest(live.cwd, repos, env)
+      await writeWorkspaceManifest(live.cwd, repos, env, undefined, undefined, iso)
     }
     return repos.map((r) => r.dir).filter((d) => fs.existsSync(path.join(live.cwd, d, ".git")))
   }
@@ -2133,12 +2248,18 @@ const prepareSessionRepos = async (
         live.gitAuthSig = nextAuthSig
       }
       if (!opts?.skipManifest) {
-        await writeWorkspaceManifest(live.cwd, repos, env)
+        await writeWorkspaceManifest(live.cwd, repos, env, undefined, undefined, iso)
       }
       if (shouldRunSetup && setupCommand) {
         live.setupRan = true
         opts?.onPhase?.("running_setup", "Running setup command…", setupCommand.trim().slice(0, 60))
-        await runExec("bash", ["-lc", setupCommand], { cwd: live.cwd, timeoutMs: 60_000, env })
+        await runExec("bash", ["-lc", setupCommand], {
+          cwd: live.cwd,
+          timeoutMs: 60_000,
+          env,
+          uid: iso?.uid,
+          gid: iso?.gid
+        })
       }
       return repos.map((r) => r.dir).filter((d) => fs.existsSync(path.join(live.cwd, d, ".git")))
     } finally {
@@ -2417,13 +2538,16 @@ const enqueueTurnGitCheckpoint = (
   const run = live.gitCheckpointQueue.then(async () => {
     if (live.shuttingDown) return
     try {
-      const captured = await captureGitCheckpointAtRoot(live.cwd, {
-        threadId: live.sessionId,
-        turnId: isBaseline ? CHECKPOINT_BASELINE_TURN : turnId,
-        isBaseline,
-        source: "cloud_sandbox",
-        knownRepos: discoverSessionRepoDirs(live)
-      })
+      const iso = sessionIsolation.getSession(live.sessionId)
+      const captured = await runWithWorkspaceExecContext(iso, () =>
+        captureGitCheckpointAtRoot(live.cwd, {
+          threadId: live.sessionId,
+          turnId: isBaseline ? CHECKPOINT_BASELINE_TURN : turnId,
+          isBaseline,
+          source: "cloud_sandbox",
+          knownRepos: discoverSessionRepoDirs(live)
+        })
+      )
       if (isBaseline || captured.status !== "ready" || captured.repos.length === 0) {
         return
       }
@@ -2462,11 +2586,16 @@ const enqueueTurnGitCheckpoint = (
 
 const restoreWorkspaceCheckpoint = async (
   sessionCwd: string,
-  checkpoint: WorkspaceCheckpoint
+  checkpoint: WorkspaceCheckpoint,
+  iso?: SessionIsolationContext
 ): Promise<{ readonly appliedRepos: ReadonlyArray<string>; readonly failedRepos: ReadonlyArray<string> }> => {
   const appliedRepos: Array<string> = []
   const failedRepos: Array<string> = []
-  const env = buildSanitizedChildEnv(process.env, { GIT_TERMINAL_PROMPT: "0", SSH_CONNECTION: "1" })
+  const env = buildSanitizedChildEnv(process.env, {
+    ...(iso ? buildSessionIsolationEnv(iso) : {}),
+    GIT_TERMINAL_PROMPT: "0",
+    SSH_CONNECTION: "1"
+  })
 
   for (const repo of checkpoint.repos) {
     if (!isSafeRepoDir(repo.dir)) continue
@@ -2480,21 +2609,22 @@ const restoreWorkspaceCheckpoint = async (
     let ok = true
     if (repo.patch.length > 0) {
       const patchFile = path.join(
-        "/tmp",
+        iso?.tmpDir ?? "/tmp",
         `oa-ckpt-${randomBytes(8).toString("hex")}.patch`
       )
       try {
-        fs.writeFileSync(patchFile, repo.patch, "utf8")
+        fs.writeFileSync(patchFile, repo.patch, { encoding: "utf8", mode: 0o600 })
+        chownSessionPath(iso, patchFile, 0o600)
         let applied = await runExec(
           "git",
           ["-C", repoPath, "apply", "--whitespace=nowarn", "--3way", patchFile],
-          { timeoutMs: 10_000, env }
+          { timeoutMs: 10_000, env, uid: iso?.uid, gid: iso?.gid }
         )
         if (!applied.ok) {
           applied = await runExec(
             "git",
             ["-C", repoPath, "apply", "--whitespace=nowarn", patchFile],
-            { timeoutMs: 10_000, env }
+            { timeoutMs: 10_000, env, uid: iso?.uid, gid: iso?.gid }
           )
         }
         if (!applied.ok) {
@@ -2516,8 +2646,11 @@ const restoreWorkspaceCheckpoint = async (
       const target = path.resolve(repoPath, uf.path)
       if (!target.startsWith(`${repoPath}${path.sep}`)) continue
       try {
-        fs.mkdirSync(path.dirname(target), { recursive: true })
+        const parentDir = path.dirname(target)
+        fs.mkdirSync(parentDir, { recursive: true })
+        chownSessionTree(iso, parentDir)
         fs.writeFileSync(target, uf.content, "utf8")
+        chownSessionPath(iso, target)
       } catch {
         ok = false
       }
@@ -3225,6 +3358,7 @@ const spawnOaWorkerChildForSession = (opts: {
   readonly provider: SandboxProviderKind
   readonly providerAccountId: string
 }): ChildProcessWithoutNullStreams => {
+  const iso = sessionIsolation.ensureSession(opts.sessionId, { cwd: opts.cwd })
   const gitSecret = ensureSessionGitSecret(opts.sessionId)
   const loopbackBaseUrl = `http://127.0.0.1:${PORT}`
   const loopbackMcpUrl = `${loopbackBaseUrl}/local/mcp`
@@ -3238,6 +3372,7 @@ const spawnOaWorkerChildForSession = (opts: {
     (opts.provider === "anthropic" || opts.provider === "openai" || opts.provider === "google")
 
   const envOverrides: Record<string, string | undefined> = {
+    ...buildSessionIsolationEnv(iso),
     SSH_CONNECTION: "1",
     GIT_TERMINAL_PROMPT: "0",
     OA_CLOUD_SANDBOX: "1",
@@ -3272,6 +3407,11 @@ const spawnOaWorkerChildForSession = (opts: {
     stripGoogleAppCredentials: isByoProvider
   })
 
+  const spawnIsolation = {
+    ...(iso.uid !== undefined ? { uid: iso.uid } : {}),
+    ...(iso.gid !== undefined ? { gid: iso.gid } : {})
+  }
+
   if (ACTIVE_WORKER_ENGINE === "opencode" && OPENCODE_WORKER_CLI !== null) {
     const cliArgs = OPENCODE_WORKER_CLI.endsWith(".ts")
       ? ["--experimental-strip-types", OPENCODE_WORKER_CLI]
@@ -3279,14 +3419,16 @@ const spawnOaWorkerChildForSession = (opts: {
     return spawn(process.execPath, cliArgs, {
       cwd: opts.cwd,
       stdio: ["pipe", "pipe", "pipe"],
-      env: childEnv
+      env: childEnv,
+      ...spawnIsolation
     })
   }
 
   return spawn(WORKER_BIN, [], {
     cwd: opts.cwd,
     stdio: ["pipe", "pipe", "pipe"],
-    env: childEnv
+    env: childEnv,
+    ...spawnIsolation
   })
 }
 
@@ -3593,7 +3735,10 @@ const recordCanonicalNativeEvent = (live: LiveSandboxWorker, ev: CanonicalCloudE
 const ensureWorker = (
   sessionId: string,
   requestedCwd?: string,
-  opts?: { readonly spawnOaWorker?: boolean | undefined }
+  opts?: {
+    readonly spawnOaWorker?: boolean | undefined
+    readonly accountId?: string | undefined
+  }
 ): LiveSandboxWorker => {
   const existing = workers.get(sessionId)
   if (
@@ -3601,6 +3746,12 @@ const ensureWorker = (
     (existing.child === null || (existing.child.exitCode === null && !existing.child.killed))
   ) {
     existing.lastActiveAt = Date.now()
+    if (opts?.accountId && opts.accountId.trim().length > 0) {
+      sessionIsolation.bindAccount(sessionId, opts.accountId.trim())
+      if (existing.accountId.length === 0) {
+        existing.accountId = opts.accountId.trim()
+      }
+    }
     if (opts?.spawnOaWorker === true && existing.child === null) {
       recycleOaWorkerForRuntime(
         existing,
@@ -3612,7 +3763,8 @@ const ensureWorker = (
     return existing
   }
 
-  const cwd = resolveSessionCwd(sessionId, requestedCwd)
+  const boundAccount = (opts?.accountId ?? "").trim() || sessionIsolation.getOwnerAccount(sessionId)
+  const cwd = resolveSessionCwd(sessionId, requestedCwd, boundAccount)
   const desktopSecret = randomBytes(24).toString("hex")
   const providerProxySecret = generateProviderProxySecret()
   const providerTokenSecret = generateProviderTokenSecret()
@@ -3669,7 +3821,7 @@ const ensureWorker = (
     gated: false,
     userStopped: false,
     shuttingDown: false,
-    accountId: "",
+    accountId: boundAccount,
     projectId: "",
     currentTurnId: makeTurnId(),
     model: "",
@@ -3708,8 +3860,8 @@ const ensureWorker = (
   workers.set(sessionId, live)
   workersByDesktopSecret.set(desktopSecret, live)
 
-  // Adopt any passive stream viewers waiting on this sessionId so live events
-  // start flowing immediately without spawning idle workers ahead of time.
+  // Adopt any passive stream viewers waiting on this sessionId ONLY if they belong to the
+  // same account (never attach a foreign-account passive viewer to a bound session).
   const waiting = passiveStreams.get(sessionId)
   if (waiting && waiting.size > 0) {
     passiveStreams.delete(sessionId)
@@ -3718,7 +3870,19 @@ const ensureWorker = (
         p.detachTimers()
         continue
       }
-      if (!live.accountId && p.accountId.length > 0) live.accountId = p.accountId
+      if (live.accountId.length > 0 && p.accountId.length > 0 && p.accountId !== live.accountId) {
+        p.detachTimers()
+        try {
+          p.res.end()
+        } catch {
+          // ignore
+        }
+        continue
+      }
+      if (!live.accountId && p.accountId.length > 0) {
+        sessionIsolation.bindAccount(sessionId, p.accountId)
+        live.accountId = p.accountId
+      }
       if (!live.callbackUrl && p.callbackUrl.length > 0) live.callbackUrl = p.callbackUrl
       live.clients.add(p.res)
       if (!isBridgePersisting(live) && live.primaryClient === null) {
@@ -5076,6 +5240,7 @@ const handleBridgeHttpRequest = async (
     }
 
     const configuredRepos = live.activeRepos.length > 0 ? live.activeRepos : DEFAULT_REPOS
+    const iso = sessionIsolation.getSession(live.sessionId)
     const buildStatusPayload = async () => {
       const env = sessionGitEnv(live.sessionId, live.lastGitAuth)
       const hydratedRepos: Array<HydratedRepoSummary> = []
@@ -5083,8 +5248,18 @@ const handleBridgeHttpRequest = async (
         const dirPath = path.join(live.cwd, repo.dir)
         if (!fs.existsSync(path.join(dirPath, ".git"))) continue
         const [branchRes, headRes] = await Promise.all([
-          runExec("git", ["-C", dirPath, "rev-parse", "--abbrev-ref", "HEAD"], { timeoutMs: 5_000, env }),
-          runExec("git", ["-C", dirPath, "log", "-1", "--format=%h %s"], { timeoutMs: 5_000, env })
+          runExec("git", ["-C", dirPath, "rev-parse", "--abbrev-ref", "HEAD"], {
+            timeoutMs: 5_000,
+            env,
+            uid: iso?.uid,
+            gid: iso?.gid
+          }),
+          runExec("git", ["-C", dirPath, "log", "-1", "--format=%h %s"], {
+            timeoutMs: 5_000,
+            env,
+            uid: iso?.uid,
+            gid: iso?.gid
+          })
         ])
         hydratedRepos.push({
           dir: repo.dir,
@@ -5145,7 +5320,9 @@ const handleBridgeHttpRequest = async (
         live.cwd,
         targetRepos,
         sessionGitEnv(live.sessionId, live.lastGitAuth),
-        liveDesktopHosts
+        liveDesktopHosts,
+        undefined,
+        iso
       )
       console.log(
         `[bridge] on_demand_workspace_boot session=${live.sessionId} repos=${targetRepos.map((r) => r.slug).join(",")}`
@@ -5289,11 +5466,65 @@ const handleBridgeHttpRequest = async (
       passiveStreams: passiveStreamCount,
       memory,
       convexEnabled: convexBridge !== null,
+      ...sessionIsolation.healthSummary(),
       cachedRepos,
       defaultRepos: DEFAULT_REPOS.map((r) => r.slug),
       toolchain
     })
     return
+  }
+
+  const readHeaderAccountId = (incoming: http.IncomingMessage): string => {
+    const raw = incoming.headers["x-oa-account-id"]
+    return typeof raw === "string" ? raw.trim() : ""
+  }
+
+  const assertSessionAccountAccess = (
+    incoming: http.IncomingMessage,
+    sid: string,
+    opts?: { readonly bodyAccountId?: string | undefined; readonly requireAccountWhenBound?: boolean | undefined }
+  ): { readonly ok: boolean; readonly accountId: string; readonly error?: string } => {
+    const headerAcct = readHeaderAccountId(incoming)
+    const bodyAcct = (opts?.bodyAccountId ?? "").trim()
+    if (headerAcct.length > 0 && bodyAcct.length > 0 && headerAcct !== bodyAcct) {
+      return { ok: false, accountId: "", error: "Account header/body mismatch" }
+    }
+    const candidate = headerAcct || bodyAcct
+
+    // Check persisted/isolated owner metadata
+    const isoCheck = sessionIsolation.checkAccountAccess(sid, candidate, {
+      requireAccountWhenBound: opts?.requireAccountWhenBound
+    })
+    if (!isoCheck.ok) {
+      return { ok: false, accountId: "", error: "Session belongs to a different account" }
+    }
+
+    // Check live worker owner
+    const liveOwner = workers.get(sid)?.accountId ?? ""
+    if (liveOwner.length > 0) {
+      if (candidate.length === 0 && opts?.requireAccountWhenBound) {
+        return { ok: false, accountId: "", error: "Account identity is required for bound session" }
+      }
+      if (candidate.length > 0 && liveOwner !== candidate) {
+        return { ok: false, accountId: "", error: "Session belongs to a different account" }
+      }
+    }
+
+    // Check any active passive stream viewers on this sessionId
+    const passiveSet = passiveStreams.get(sid)
+    if (passiveSet && passiveSet.size > 0) {
+      for (const viewer of passiveSet) {
+        if (viewer.accountId.length === 0) continue
+        if (candidate.length === 0 && opts?.requireAccountWhenBound) {
+          return { ok: false, accountId: "", error: "Account identity is required for bound session" }
+        }
+        if (candidate.length > 0 && viewer.accountId !== candidate) {
+          return { ok: false, accountId: "", error: "Session belongs to a different account" }
+        }
+      }
+    }
+
+    return { ok: true, accountId: candidate }
   }
 
   const handledWorkspace = await handleSandboxWorkspaceRequest(req, res, {
@@ -5303,14 +5534,20 @@ const handleBridgeHttpRequest = async (
       const live = workers.get(sid)
       return sessionGitEnv(sid, live?.lastGitAuth)
     },
-    getLiveSession: handledWorkspaceRoutesHint
+    getLiveSession: handledWorkspaceRoutesHint,
+    getSessionIsolation: (sid) =>
+      sessionIsolation.ensureSession(sid, { accountId: readHeaderAccountId(req) || undefined }),
+    assertSessionAccount: (incoming, sid) => assertSessionAccountAccess(incoming, sid)
   })
   if (handledWorkspace) return
 
   const handledPty = await handleSandboxPtyRequest(req, res, {
     workspaceRoot: WORKSPACE_ROOT,
     ptyManager: sandboxPtyManager,
-    getLiveSession: handledWorkspaceRoutesHint
+    getLiveSession: handledWorkspaceRoutesHint,
+    getSessionIsolation: (sid) =>
+      sessionIsolation.ensureSession(sid, { accountId: readHeaderAccountId(req) || undefined }),
+    assertSessionAccount: (incoming, sid) => assertSessionAccountAccess(incoming, sid)
   })
   if (handledPty) return
 
@@ -5320,8 +5557,17 @@ const handleBridgeHttpRequest = async (
       const live = workers.get(sid)
       if (live) return live.cwd
       const candidate = path.join(WORKSPACE_ROOT, sid)
-      return fs.existsSync(candidate) ? candidate : WORKSPACE_ROOT
-    }
+      // NEVER fall back to WORKSPACE_ROOT (would allow reading assets across sibling sessions).
+      return fs.existsSync(candidate) ? candidate : undefined
+    },
+    getSessionUid: (sid) => {
+      const uid = sessionIsolation.getSession(sid)?.uid
+      if (uid !== undefined) return uid
+      // When OS UID isolation is active and this session has not spawned yet, pass an
+      // impossible UID (-1) so port discovery never returns sibling tenants' dev servers.
+      return sessionIsolation.enableUidIsolation ? -1 : undefined
+    },
+    assertSessionAccount: (incoming, sid) => assertSessionAccountAccess(incoming, sid)
   })
   if (handledPreview) return
 
@@ -5333,11 +5579,15 @@ const handleBridgeHttpRequest = async (
       return {
         cwd: w.cwd,
         activeRepos: w.activeRepos,
+        gitEnv: sessionGitEnv(sid, w.lastGitAuth),
         resetRecall: () => {
           w.recalled = false
         }
       }
-    }
+    },
+    getSessionIsolation: (sid) =>
+      sessionIsolation.ensureSession(sid, { accountId: readHeaderAccountId(req) || undefined }),
+    assertSessionAccount: (incoming, sid) => assertSessionAccountAccess(incoming, sid)
   })
   if (handledHandoff) return
 
@@ -5354,8 +5604,17 @@ const handleBridgeHttpRequest = async (
 
   try {
     if (req.method === "GET" && action === "stream") {
-      const headerAcctRaw = req.headers["x-oa-account-id"]
-      const headerAcct = typeof headerAcctRaw === "string" ? headerAcctRaw.trim() : ""
+      const streamAccess = assertSessionAccountAccess(req, sessionId, {
+        requireAccountWhenBound: true
+      })
+      if (!streamAccess.ok) {
+        sendJson(res, 403, { error: streamAccess.error ?? "Session belongs to a different account" })
+        return
+      }
+      const headerAcct = streamAccess.accountId
+      if (headerAcct.length > 0) {
+        sessionIsolation.bindAccount(sessionId, headerAcct)
+      }
       const headerCbRaw = req.headers["x-oa-callback-url"]
       const headerCb =
         typeof headerCbRaw === "string" && isAllowedCallbackUrl(headerCbRaw)
@@ -5479,7 +5738,8 @@ const handleBridgeHttpRequest = async (
 
       const live = existing
       live.lastActiveAt = Date.now()
-      if (headerAcct.length > 0) {
+      // Immutable account binding: bind ONLY if unset, NEVER overwrite an existing owner!
+      if (headerAcct.length > 0 && live.accountId.length === 0) {
         live.accountId = headerAcct
       }
       if (headerCb.length > 0) {
@@ -5596,26 +5856,31 @@ const handleBridgeHttpRequest = async (
     }
 
     const body = await readBody(req)
-    const reqAccountId =
+    const bodyAccountId =
       typeof body["accountId"] === "string" && body["accountId"].trim().length > 0
         ? body["accountId"].trim()
         : ""
-    const existingWorker = workers.get(sessionId)
-    if (
-      existingWorker &&
-      existingWorker.accountId.length > 0 &&
-      reqAccountId.length > 0 &&
-      existingWorker.accountId !== reqAccountId
-    ) {
-      sendJson(res, 403, { error: "Session belongs to a different account" })
+    const postAccess = assertSessionAccountAccess(req, sessionId, {
+      bodyAccountId,
+      requireAccountWhenBound: action === "turn" || action === "prepare"
+    })
+    if (!postAccess.ok) {
+      sendJson(res, 403, { error: postAccess.error ?? "Session belongs to a different account" })
       return
     }
+    const reqAccountId = postAccess.accountId
     const reqCwd = typeof body["cwd"] === "string" && body["cwd"].length > 0 ? body["cwd"] : undefined
     const spawnOaWorkerEarly =
       action === "turn" || action === "prepare" ? false : undefined
-    const live = ensureWorker(sessionId, reqCwd, { spawnOaWorker: spawnOaWorkerEarly })
-    if (reqAccountId.length > 0 && live.accountId.length === 0) {
-      live.accountId = reqAccountId
+    const live = ensureWorker(sessionId, reqCwd, {
+      spawnOaWorker: spawnOaWorkerEarly,
+      accountId: reqAccountId || undefined
+    })
+    if (reqAccountId.length > 0) {
+      sessionIsolation.bindAccount(sessionId, reqAccountId)
+      if (live.accountId.length === 0) {
+        live.accountId = reqAccountId
+      }
     }
 
     const gitAuth = parseGitAuth(body["gitAuth"])
@@ -5643,9 +5908,7 @@ const handleBridgeHttpRequest = async (
       }
       const task = rawTask.length > 0 ? rawTask : defaultImagePrompt(attachments.length)
       const persistedAttachments = buildPersistedAttachments(attachments)
-      if (typeof body["accountId"] === "string" && body["accountId"].trim().length > 0) {
-        live.accountId = body["accountId"].trim()
-      }
+      // Immutable account binding already verified above; never overwrite live.accountId!
       if (typeof body["projectId"] === "string" && body["projectId"].trim().length > 0) {
         live.projectId = body["projectId"].trim()
       }
@@ -5789,6 +6052,7 @@ const handleBridgeHttpRequest = async (
         readonly mode: string
       }) => {
         if (live.harness !== "oa-worker" && live.nativeDriver) {
+          const iso = sessionIsolation.ensureSession(sessionId, { cwd: live.cwd })
           const loopbackBaseUrl = `http://127.0.0.1:${PORT}`
           void live.nativeDriver.sendTurn({
             sessionId,
@@ -5812,7 +6076,10 @@ const handleBridgeHttpRequest = async (
             providerTokenSecret: live.providerTokenSecret,
             desktopAuthFile: live.desktopAuthFile,
             mcpGatewayUrl: `${loopbackBaseUrl}/local/gateway`,
-            mcpGatewaySecret: live.desktopSecret
+            mcpGatewaySecret: live.desktopSecret,
+            uid: iso.uid,
+            gid: iso.gid,
+            isolationEnv: buildSessionIsolationEnv(iso)
           })
           return
         }
@@ -5938,8 +6205,12 @@ const handleBridgeHttpRequest = async (
       // so sandbox tools (python, imagemagick, Read, etc.) can also inspect or transform them on disk.
       if (attachments.length > 0) {
         try {
-          const attDir = path.join(live.cwd, ".openagents", "attachments")
-          fs.mkdirSync(attDir, { recursive: true })
+          const iso = sessionIsolation.getSession(live.sessionId)
+          const oaDir = path.join(live.cwd, ".openagents")
+          const attDir = path.join(oaDir, "attachments")
+          fs.mkdirSync(attDir, { recursive: true, mode: 0o700 })
+          chownSessionPath(iso, oaDir, 0o700)
+          chownSessionPath(iso, attDir, 0o700)
           for (let i = 0; i < attachments.length; i += 1) {
             const att: ImageAttachmentWire = attachments[i]!
             const ext =
@@ -5955,7 +6226,8 @@ const handleBridgeHttpRequest = async (
               .replace(/\.[^.]+$/, "")
               .slice(0, 48) || `image-${i + 1}`
             const filePath = path.join(attDir, `turn-${live.turnCount}-${i + 1}-${safeBase}.${ext}`)
-            fs.writeFileSync(filePath, Buffer.from(att.data, "base64"))
+            fs.writeFileSync(filePath, Buffer.from(att.data, "base64"), { mode: 0o600 })
+            chownSessionPath(iso, filePath, 0o600)
           }
         } catch {
           // non-fatal disk materialization failure; inline multimodal wire attachments still pass through
@@ -6104,6 +6376,7 @@ const handleBridgeHttpRequest = async (
           hostsMs = Date.now() - reposStartMs
         }
         const manifestStartMs = Date.now()
+        const isoLight = sessionIsolation.getSession(live.sessionId)
         await writeWorkspaceManifest(
           live.cwd,
           [],
@@ -6114,7 +6387,8 @@ const handleBridgeHttpRequest = async (
             executionRoute,
             targetHostId,
             targetHostLabel
-          }
+          },
+          isoLight
         )
         const manifestMs = Date.now() - manifestStartMs
 
@@ -6259,7 +6533,11 @@ const handleBridgeHttpRequest = async (
             "Restoring workspace checkpoint…",
             workspaceCheckpoint.repos.map((r) => r.dir).join(", ")
           )
-          checkpointRestored = await restoreWorkspaceCheckpoint(live.cwd, workspaceCheckpoint)
+          checkpointRestored = await restoreWorkspaceCheckpoint(
+            live.cwd,
+            workspaceCheckpoint,
+            sessionIsolation.getSession(live.sessionId)
+          )
         }
         if (isResume) {
           const restoredNote =
@@ -6282,6 +6560,7 @@ const handleBridgeHttpRequest = async (
             })
           )
         }
+        const turnIso = sessionIsolation.getSession(live.sessionId)
         // Materialize thread branch and shared MEMORY.md when running inside a Project thread
         if (
           requestedBranch.length > 0 &&
@@ -6296,19 +6575,23 @@ const handleBridgeHttpRequest = async (
             const curBranch = await runExec(
               "git",
               ["-C", dirPath, "rev-parse", "--abbrev-ref", "HEAD"],
-              { timeoutMs: 5_000, env: gitEnv }
+              { timeoutMs: 5_000, env: gitEnv, uid: turnIso?.uid, gid: turnIso?.gid }
             )
             if (curBranch.ok && curBranch.stdout.trim() !== requestedBranch) {
               await runExec("git", ["-C", dirPath, "checkout", "-B", requestedBranch], {
                 timeoutMs: 8_000,
-                env: gitEnv
+                env: gitEnv,
+                uid: turnIso?.uid,
+                gid: turnIso?.gid
               })
             }
           }
         }
         if (requestedMemory.length > 0) {
           try {
-            fs.writeFileSync(path.join(live.cwd, "MEMORY.md"), `${requestedMemory}\n`, "utf8")
+            const memoryPath = path.join(live.cwd, "MEMORY.md")
+            fs.writeFileSync(memoryPath, `${requestedMemory}\n`, { encoding: "utf8", mode: 0o600 })
+            chownSessionPath(turnIso, memoryPath, 0o600)
           } catch {
             // non-fatal memory write failure
           }
@@ -6319,15 +6602,16 @@ const handleBridgeHttpRequest = async (
             if (libraryPlan.writes.length > 0) {
               const libraryRoot = path.resolve(live.cwd, ".library")
               const libraryPrefix = `${libraryRoot}${path.sep}`
-              fs.mkdirSync(libraryRoot, { recursive: true })
+              fs.mkdirSync(libraryRoot, { recursive: true, mode: 0o700 })
               for (const entry of libraryPlan.writes) {
                 const resolvedPath = path.resolve(libraryRoot, entry.relativePath)
                 if (!resolvedPath.startsWith(libraryPrefix)) continue
                 const parentDir = path.dirname(resolvedPath)
                 if (parentDir !== libraryRoot && !parentDir.startsWith(libraryPrefix)) continue
-                fs.mkdirSync(parentDir, { recursive: true })
-                fs.writeFileSync(resolvedPath, entry.content, "utf8")
+                fs.mkdirSync(parentDir, { recursive: true, mode: 0o700 })
+                fs.writeFileSync(resolvedPath, entry.content, { encoding: "utf8", mode: 0o600 })
               }
+              chownSessionTree(turnIso, libraryRoot)
             }
           } catch {
             // non-fatal project library materialization failure
@@ -6348,7 +6632,14 @@ const handleBridgeHttpRequest = async (
           nextManifestSig !== live.manifestSignature ||
           !fs.existsSync(manifestPath)
         if (needsManifestWrite) {
-          await writeWorkspaceManifest(live.cwd, repos, sessionGitEnv(live.sessionId, gitAuth), liveDesktopHosts)
+          await writeWorkspaceManifest(
+            live.cwd,
+            repos,
+            sessionGitEnv(live.sessionId, gitAuth),
+            liveDesktopHosts,
+            undefined,
+            turnIso
+          )
           live.manifestSignature = nextManifestSig
         }
         const manifestMs = Date.now() - manifestStartMs
@@ -6508,6 +6799,10 @@ const handleBridgeHttpRequest = async (
       return
     }
   } catch (err) {
+    if (err instanceof SessionTenantConflictError) {
+      sendJson(res, 403, { error: err.message, code: err.code })
+      return
+    }
     sendJson(res, 500, {
       error: redactProviderSecrets(err instanceof Error ? err.message : String(err))
     })
@@ -6846,7 +7141,11 @@ const resumeTurnFromConvex = async (
       "Restoring workspace checkpoint…",
       checkpoint.repos.map((r) => r.dir).join(", ")
     )
-    checkpointRestored = await restoreWorkspaceCheckpoint(live.cwd, checkpoint)
+    checkpointRestored = await restoreWorkspaceCheckpoint(
+      live.cwd,
+      checkpoint,
+      sessionIsolation.getSession(live.sessionId)
+    )
   }
 
   const restoredNote =
@@ -6861,7 +7160,14 @@ const resumeTurnFromConvex = async (
     })
   )
 
-  await writeWorkspaceManifest(live.cwd, repos, sessionGitEnv(live.sessionId), liveDesktopHosts)
+  await writeWorkspaceManifest(
+    live.cwd,
+    repos,
+    sessionGitEnv(live.sessionId),
+    liveDesktopHosts,
+    undefined,
+    sessionIsolation.getSession(live.sessionId)
+  )
 
   if (requestedHarness === "oa-worker") {
     if (live.nativeDriver) {
@@ -6934,6 +7240,7 @@ const resumeTurnFromConvex = async (
       : claimedTurn.request.gated === true
         ? "default"
         : "bypass"
+    const resumeIso = sessionIsolation.ensureSession(sessionId, { cwd: live.cwd })
     void live.nativeDriver.sendTurn({
       sessionId,
       turnId: live.currentTurnId,
@@ -6953,7 +7260,10 @@ const resumeTurnFromConvex = async (
       providerTokenSecret: live.providerTokenSecret,
       desktopAuthFile: live.desktopAuthFile,
       mcpGatewayUrl: `${loopbackBaseUrl}/local/gateway`,
-      mcpGatewaySecret: live.desktopSecret
+      mcpGatewaySecret: live.desktopSecret,
+      uid: resumeIso.uid,
+      gid: resumeIso.gid,
+      isolationEnv: buildSessionIsolationEnv(resumeIso)
     })
   }
   return true
@@ -7092,6 +7402,7 @@ const idleReaper = setInterval(() => {
           // ignore
         }
       }
+      sessionIsolation.reapSession(sid, { removeWorkspace: false })
     }
   }
   if (reaped > 0) {

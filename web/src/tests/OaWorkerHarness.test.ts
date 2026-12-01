@@ -39,6 +39,7 @@ import {
   restoreItemCap,
   sanitizeUserGoalText,
   scoreWorkingSetCandidate,
+  shouldTriggerCloudObsMask,
   shrinkHeadTail,
   unwrapConversationCheckpoint,
   VerifiedMemoryLedger,
@@ -407,7 +408,7 @@ describe("oa-worker hillclimbed core algorithms", () => {
     expect(recall.length).toBeLessThanOrEqual(2400)
   })
 
-  it("Break-Even Observation Masking (2611.22238 Eq. 2): protects warm cloud prompt cache", () => {
+  it("Break-Even Observation Masking (2611.22238 Eq. 2): protects warm cloud prompt cache and gates cloud masking on real context pressure", () => {
     // Local (c=100%): any removal saves compute
     expect(obsMaskBreakEven(4096, 16_384, 10, 100)).toBe(true)
     // Cloud (c=10%): removing 4KB before 20KB suffix over 10 turns loses -> MUST NOT MASK
@@ -416,7 +417,106 @@ describe("oa-worker hillclimbed core algorithms", () => {
     expect(obsMaskBreakEven(16_384, 16_384, 6, 10)).toBe(false)
     // Cloud (c=10%): removing huge 64KB block before 10KB suffix over 6 turns pays -> MASKS
     expect(obsMaskBreakEven(65_536, 10_240, 6, 10)).toBe(true)
+
+    // Cloud context-pressure gate: never wipe early observations at low utilization (e.g. 38K / 1M)
+    expect(shouldTriggerCloudObsMask(38_895, 1_000_000)).toBe(false)
+    expect(shouldTriggerCloudObsMask(199_999, 1_000_000)).toBe(false)
+    expect(shouldTriggerCloudObsMask(200_000, 1_000_000)).toBe(true)
+    expect(shouldTriggerCloudObsMask(129_999, 200_000)).toBe(false)
+    expect(shouldTriggerCloudObsMask(130_000, 200_000)).toBe(true)
+    expect(shouldTriggerCloudObsMask(83_200, 128_000)).toBe(true)
   })
+
+  it("cloud mode never masks early tool results at 38K / 1M tokens across 8+ tool calls (prevents summary confabulation)", async () => {
+    const ws = makeTempDir("oa-cloud-obsmask-ws-")
+    const cfgDir = makeTempDir("oa-cloud-obsmask-cfg-")
+
+    // Create 8 distinct ~12KB data files simulating multi-page chat reads
+    for (let i = 1; i <= 8; i++) {
+      fs.writeFileSync(
+        path.join(ws, `page_${i}.txt`),
+        `ANCHOR_CHAT_PAGE_${i}=REAL_TOPIC_${i}\n${`detail row ${i} padding text for realistic payload size\n`.repeat(220)}`,
+        "utf8"
+      )
+    }
+
+    let step = 0
+    const capturedBodies: Array<Record<string, unknown>> = []
+    const server = http.createServer(async (req, res) => {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      }
+      capturedBodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>)
+      step += 1
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (delta: Record<string, unknown>, finish: string | null = null, usage?: Record<string, number>) =>
+        `data: ${JSON.stringify({
+          id: `cmpl-cloud-${step}`,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, delta, finish_reason: finish }],
+          ...(usage ? { usage } : {})
+        })}\n\n`
+
+      if (step <= 8) {
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: `tc_${step}`,
+                type: "function",
+                function: {
+                  name: "read",
+                  arguments: JSON.stringify({ path: `page_${step}.txt` })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls", { prompt_tokens: 4500 * step, completion_tokens: 40 }))
+      } else {
+        res.write(frame({ role: "assistant", content: "All 8 pages intact: REAL_TOPIC_1 through REAL_TOPIC_8." }))
+        res.write(frame({}, "stop", { prompt_tokens: 39_000, completion_tokens: 20 }))
+      }
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const port = (server.address() as AddressInfo).port
+
+    const engine = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${port}`,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: true,
+      initialAuthHeader: "Bearer oa_at_cloud_obsmask",
+      harness: {
+        gitSnapshot: false,
+        obsMaskCacheCPct: 10 // cloud prompt-cache mode (default)
+      }
+    })
+
+    try {
+      await engine.sendPrompt("Read page_1.txt through page_8.txt and summarize all of them.")
+      await engine.waitForIdle()
+
+      const diag = engine.getHarnessDiagnostics()
+      expect(diag.obsMasks).toBe(0)
+      const finalReqStr = JSON.stringify(capturedBodies[capturedBodies.length - 1])
+      expect(finalReqStr).toContain("ANCHOR_CHAT_PAGE_1=REAL_TOPIC_1")
+      expect(finalReqStr).toContain("ANCHOR_CHAT_PAGE_2=REAL_TOPIC_2")
+      expect(finalReqStr).toContain("ANCHOR_CHAT_PAGE_8=REAL_TOPIC_8")
+      expect(finalReqStr).not.toContain("[Observation masked:")
+    } finally {
+      await engine.close()
+      server.close()
+    }
+  }, 30_000)
 
   it("Edit Integrity (2608.06811 III-E) & DepSync (2611.29242): catches broken JSON/Py and surfaces untouched consumers", () => {
     const ws = makeTempDir("oa-edit-dep-")

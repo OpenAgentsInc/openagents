@@ -157,7 +157,9 @@ const runQuickExec = (
 
 const DEVTOOLS_CMDLINE_RE = /--remote-debugging-(?:port|pipe)/
 
-const readLinuxProcListeners = async (): Promise<ReadonlyArray<RawListeningPortEntry> | null> => {
+const readLinuxProcListeners = async (
+  ownerUid?: number | undefined
+): Promise<ReadonlyArray<RawListeningPortEntry> | null> => {
   if (process.platform !== "linux") return null
   const tables: Array<string> = []
   for (const procPath of ["/proc/net/tcp", "/proc/net/tcp6"]) {
@@ -172,7 +174,15 @@ const readLinuxProcListeners = async (): Promise<ReadonlyArray<RawListeningPortE
   const entries = tables.flatMap((t) => parseProcNetTcpListeningPorts(t))
   if (entries.length === 0) return []
 
-  const inodeMap = new Map<string, { readonly pid: number; readonly name: string | null; readonly isDevTools: boolean }>()
+  const inodeMap = new Map<
+    string,
+    {
+      readonly pid: number
+      readonly name: string | null
+      readonly isDevTools: boolean
+      readonly uid: number | null
+    }
+  >()
   const wantedInodes = new Set(entries.map((e) => e.inode).filter((i): i is string => Boolean(i)))
   try {
     const procDirs = await fs.readdir("/proc")
@@ -193,10 +203,14 @@ const readLinuxProcListeners = async (): Promise<ReadonlyArray<RawListeningPortE
       if (matched.length === 0) continue
       const comm = (await fs.readFile(`/proc/${dir}/comm`, "utf8").catch(() => "")).trim() || null
       const cmdline = await fs.readFile(`/proc/${dir}/cmdline`, "utf8").catch(() => "")
+      const statusText =
+        ownerUid !== undefined ? await fs.readFile(`/proc/${dir}/status`, "utf8").catch(() => "") : ""
+      const uidMatch = statusText ? /^Uid:\s+(\d+)/m.exec(statusText) : null
+      const procUid = uidMatch ? Number.parseInt(uidMatch[1]!, 10) : null
       const isDevTools = DEVTOOLS_CMDLINE_RE.test(cmdline)
       const pid = Number.parseInt(dir, 10)
       for (const inode of matched) {
-        inodeMap.set(inode, { pid, name: comm, isDevTools })
+        inodeMap.set(inode, { pid, name: comm, isDevTools, uid: procUid })
       }
     }
   } catch {
@@ -207,6 +221,7 @@ const readLinuxProcListeners = async (): Promise<ReadonlyArray<RawListeningPortE
   for (const entry of entries) {
     const owner = entry.inode ? inodeMap.get(entry.inode) : undefined
     if (owner?.isDevTools) continue
+    if (ownerUid !== undefined && owner?.uid !== ownerUid) continue
     out.push({
       port: entry.port,
       pid: owner?.pid ?? null,
@@ -263,6 +278,7 @@ export interface DiscoverPortsOptions {
   readonly source?: PreviewTargetPlane | undefined
   readonly probeHttp?: boolean | undefined
   readonly includeNonHttp?: boolean | undefined
+  readonly ownerUid?: number | undefined
 }
 
 /**
@@ -280,7 +296,7 @@ export const discoverListeningPorts = async (
   const source: PreviewTargetPlane = opts.source ?? "local"
   const probeHttp = opts.probeHttp !== false
 
-  let raw: ReadonlyArray<RawListeningPortEntry> | null = await readLinuxProcListeners()
+  let raw: ReadonlyArray<RawListeningPortEntry> | null = await readLinuxProcListeners(opts.ownerUid)
   if (raw === null) {
     const lsof = await runQuickExec("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"])
     if (lsof.ok && lsof.stdout.trim().length > 0) {
@@ -505,10 +521,18 @@ class LazyChromiumHost {
   private launching: Promise<RunningChromium | null> | null = null
   private readonly extraBlockedPorts: Set<number>
   private readonly chromeBinOverride: string | null | undefined
+  private readonly chromeUid: number | undefined
+  private readonly chromeGid: number | undefined
 
-  constructor(extraBlockedPorts: Set<number>, chromeBinOverride?: string | null | undefined) {
+  constructor(
+    extraBlockedPorts: Set<number>,
+    chromeBinOverride?: string | null | undefined,
+    opts?: { readonly chromeUid?: number | undefined; readonly chromeGid?: number | undefined }
+  ) {
     this.extraBlockedPorts = extraBlockedPorts
     this.chromeBinOverride = chromeBinOverride
+    this.chromeUid = opts?.chromeUid
+    this.chromeGid = opts?.chromeGid
   }
 
   get devtoolsPort(): number | null {
@@ -536,6 +560,10 @@ class LazyChromiumHost {
           : detectChromiumExecutable()
     if (!bin) return null
     const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "oa-preview-chrome-"))
+    await fs.chmod(userDataDir, 0o700).catch(() => undefined)
+    if (this.chromeUid !== undefined && this.chromeGid !== undefined) {
+      await fs.chown(userDataDir, this.chromeUid, this.chromeGid).catch(() => undefined)
+    }
     const noSandbox =
       process.env["OA_PREVIEW_NO_SANDBOX"] === "1" ||
       process.env["OA_PREVIEW_NO_SANDBOX"] === "true" ||
@@ -560,7 +588,14 @@ class LazyChromiumHost {
 
     const proc = spawn(bin, args, {
       stdio: ["ignore", "ignore", "pipe"],
-      env: buildSanitizedChildEnv(process.env)
+      env: buildSanitizedChildEnv(process.env, {
+        HOME: userDataDir,
+        TMPDIR: userDataDir,
+        XDG_CONFIG_HOME: userDataDir,
+        XDG_CACHE_HOME: userDataDir
+      }),
+      ...(this.chromeUid !== undefined ? { uid: this.chromeUid } : {}),
+      ...(this.chromeGid !== undefined ? { gid: this.chromeGid } : {})
     })
 
     const wsUrl = await new Promise<string | null>((resolve) => {
@@ -814,6 +849,7 @@ interface ManagedPreviewSession {
   networkLogs: Array<PreviewNetworkEntry>
   lastHtml: string
   updatedAtMs: number
+  cdpBrowserContextId?: string | undefined
   cdpTargetId?: string | undefined
   cdpSessionId?: string | undefined
   cdpUnsubscribers: Array<() => void>
@@ -826,10 +862,16 @@ export interface PreviewManagerOptions {
   readonly allowLoopbackOnly?: boolean | undefined
   readonly idleTimeoutMs?: number | undefined
   readonly chromeBin?: string | null | undefined
+  readonly chromeUid?: number | undefined
+  readonly chromeGid?: number | undefined
 }
 
 export interface SandboxPreviewManager {
-  readonly discoverServers: (opts?: { readonly probeHttp?: boolean | undefined; readonly includeNonHttp?: boolean | undefined }) => Promise<ReadonlyArray<DiscoveredPreviewServer>>
+  readonly discoverServers: (opts?: {
+    readonly probeHttp?: boolean | undefined
+    readonly includeNonHttp?: boolean | undefined
+    readonly ownerUid?: number | undefined
+  }) => Promise<ReadonlyArray<DiscoveredPreviewServer>>
   readonly openSession: (input: {
     readonly sessionId: string
     readonly url: string
@@ -980,7 +1022,10 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
   const dynamicBlockedPorts = new Set<number>(buildBlockedPreviewPorts(opts.blockedPorts))
   const source: PreviewTargetPlane = opts.source ?? "local"
   const allowLoopbackOnly = opts.allowLoopbackOnly !== false
-  const chromiumHost = new LazyChromiumHost(dynamicBlockedPorts, opts.chromeBin)
+  const chromiumHost = new LazyChromiumHost(dynamicBlockedPorts, opts.chromeBin, {
+    chromeUid: opts.chromeUid,
+    chromeGid: opts.chromeGid
+  })
   const sessions = new Map<string, ManagedPreviewSession>()
 
   const makeKey = (sessionId: string, previewId: string): string => `${sessionId}\u0000${previewId}`
@@ -1231,14 +1276,30 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
     chrome: RunningChromium,
     s: ManagedPreviewSession
   ): Promise<void> => {
+    // Isolate cookies, localStorage, IndexedDB, and HTTP cache per preview session
+    // using a dedicated incognito BrowserContext.
+    let browserContextId: string | undefined
+    try {
+      const ctx = await chrome.cdp.send<{ readonly browserContextId?: string }>(
+        "Target.createBrowserContext",
+        { disposeOnDetach: true }
+      )
+      if (typeof ctx.browserContextId === "string" && ctx.browserContextId.length > 0) {
+        browserContextId = ctx.browserContextId
+      }
+    } catch {
+      // fall back to default context if unsupported
+    }
     const created = await chrome.cdp.send<{ readonly targetId: string }>("Target.createTarget", {
-      url: "about:blank"
+      url: "about:blank",
+      ...(browserContextId ? { browserContextId } : {})
     })
     const attached = await chrome.cdp.send<{ readonly sessionId: string }>("Target.attachToTarget", {
       targetId: created.targetId,
       flatten: true
     })
     const cdpSid = attached.sessionId
+    s.cdpBrowserContextId = browserContextId
     s.cdpTargetId = created.targetId
     s.cdpSessionId = cdpSid
     s.backend = "cdp"
@@ -1384,7 +1445,8 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
         ...(discoverOpts?.probeHttp !== undefined ? { probeHttp: discoverOpts.probeHttp } : {}),
         ...(discoverOpts?.includeNonHttp !== undefined
           ? { includeNonHttp: discoverOpts.includeNonHttp }
-          : {})
+          : {}),
+        ...(discoverOpts?.ownerUid !== undefined ? { ownerUid: discoverOpts.ownerUid } : {})
       }),
 
     openSession: async (input) => {
@@ -1787,12 +1849,19 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
       s.status = "closed"
       for (const unsub of s.cdpUnsubscribers) unsub()
       s.cdpUnsubscribers.length = 0
-      if (s.cdpTargetId) {
+      if (s.cdpTargetId || s.cdpBrowserContextId) {
         const chrome = await chromiumHost.ensure().catch(() => null)
         if (chrome) {
-          await chrome.cdp
-            .send("Target.closeTarget", { targetId: s.cdpTargetId })
-            .catch(() => undefined)
+          if (s.cdpTargetId) {
+            await chrome.cdp
+              .send("Target.closeTarget", { targetId: s.cdpTargetId })
+              .catch(() => undefined)
+          }
+          if (s.cdpBrowserContextId) {
+            await chrome.cdp
+              .send("Target.disposeBrowserContext", { browserContextId: s.cdpBrowserContextId })
+              .catch(() => undefined)
+          }
         }
       }
       notify(s)
@@ -2009,6 +2078,8 @@ export const handleSandboxPreviewRequest = async (
   opts: {
     readonly manager: SandboxPreviewManager
     readonly resolveSessionCwd: (sessionId: string) => string | undefined
+    readonly getSessionUid?: ((sessionId: string) => number | undefined) | undefined
+    readonly assertSessionAccount?: ((req: http.IncomingMessage, sessionId: string) => { readonly ok: boolean; readonly error?: string }) | undefined
   }
 ): Promise<boolean> => {
   let url: URL
@@ -2029,10 +2100,20 @@ export const handleSandboxPreviewRequest = async (
     writeJson(res, 400, { error: "Invalid session id", code: "session_required" })
     return true
   }
+  if (opts.assertSessionAccount) {
+    const check = opts.assertSessionAccount(req, sessionId)
+    if (!check.ok) {
+      writeJson(res, 403, { error: check.error ?? "Session belongs to a different account", code: "forbidden" })
+      return true
+    }
+  }
 
   try {
     if (req.method === "GET" && resource === "servers") {
-      const servers = await opts.manager.discoverServers()
+      const ownerUid = opts.getSessionUid?.(sessionId)
+      const servers = await opts.manager.discoverServers(
+        ownerUid !== undefined ? { ownerUid } : undefined
+      )
       writeJson(res, 200, { ok: true, servers })
       return true
     }

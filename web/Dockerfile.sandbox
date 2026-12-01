@@ -98,6 +98,7 @@ RUN CONVEX_VER="$(node -e 'const p = require("./package.root.json"); process.std
  && npm cache clean --force
 
 COPY src/sandbox/convex-client.ts ./src/sandbox/convex-client.ts
+COPY src/sandbox/session-isolation.ts ./src/sandbox/session-isolation.ts
 COPY src/sandbox/workspace.ts ./src/sandbox/workspace.ts
 COPY src/sandbox/pty-manager.ts ./src/sandbox/pty-manager.ts
 COPY src/sandbox/preview-manager.ts ./src/sandbox/preview-manager.ts
@@ -107,20 +108,41 @@ COPY src/sandbox/provider-drivers.ts ./src/sandbox/provider-drivers.ts
 COPY src/sandbox/bridge-server.ts ./src/sandbox/bridge-server.ts
 COPY src/shared/ ./src/shared/
 
-RUN mkdir -p /workspace && chown -R node:node /workspace /opt/openagents-bridge
-USER node
+# Pre-create 128 dedicated unprivileged sandbox tenant accounts (`oasbx000`..`oasbx127`,
+# UID/GID 20000..20127) and lock down shared parent roots (`0711` traverse-only) so
+# PID 1 (`bridge-server.ts`) runs as root to drop each session's worker/shell/git/PTY
+# subprocess to its own isolated UID, hiding `/proc/1/environ` and sibling workspaces.
+RUN for i in $(seq 0 127); do \
+      uid=$((20000 + i)); \
+      name=$(printf "oasbx%03d" "$i"); \
+      groupadd -g "$uid" "$name"; \
+      useradd -M -u "$uid" -g "$uid" -d /nonexistent -s /bin/bash "$name"; \
+    done \
+ && mkdir -p /workspace /var/oa-homes /var/oa-tmp /var/oa-meta \
+ && chown root:root /workspace /var/oa-homes /var/oa-tmp /var/oa-meta \
+ && chmod 0711 /workspace /var/oa-homes /var/oa-tmp \
+ && chmod 0700 /var/oa-meta \
+ && chown -R root:root /opt/openagents-bridge \
+ && chmod 0600 /opt/openagents-bridge/src/sandbox/bridge-server.ts
+USER root
 
 ENV NODE_ENV=production \
     NODE_PATH=/opt/openagents-bridge/node_modules \
     PORT=8080 \
     OA_SANDBOX_BRIDGE_HOST=0.0.0.0 \
     OA_SANDBOX_WORKSPACE=/workspace \
+    OA_SANDBOX_HOMES_ROOT=/var/oa-homes \
+    OA_SANDBOX_TMP_ROOT=/var/oa-tmp \
+    OA_SANDBOX_META_ROOT=/var/oa-meta \
+    OA_SANDBOX_UID_BASE=20000 \
+    OA_SANDBOX_UID_COUNT=128 \
     OA_SANDBOX_REPO_CACHE=/workspace-cache \
     OA_WORKER_BIN=/usr/local/bin/oa-worker \
     OA_AGENT_PERMISSION_MODE=bypass \
     OA_PREVIEW_CHROME_BIN=/usr/bin/chromium \
     OA_PREVIEW_NO_SANDBOX=1 \
-    COAX_RELEASE_CACHE=/home/node/.cache/coax-release \
+    OA_PREVIEW_UID=1000 \
+    OA_PREVIEW_GID=1000 \
     SSH_CONNECTION=1
 
 EXPOSE 8080

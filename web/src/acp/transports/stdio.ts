@@ -32,6 +32,9 @@ export interface AcpStdioTransportOptions {
   readonly args?: ReadonlyArray<string> | undefined
   readonly cwd?: string | undefined
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly exactEnv?: boolean | undefined
+  readonly uid?: number | undefined
+  readonly gid?: number | undefined
   readonly maxLineBytes?: number | undefined
   readonly maxStderrBytes?: number | undefined
   readonly gracefulShutdownMs?: number | undefined
@@ -152,7 +155,13 @@ export const makeAcpStdioTransport = (
       try: () =>
         spawn(options.command, [...(options.args ?? [])], {
           cwd: options.cwd,
-          env: options.env ? { ...process.env, ...options.env } : process.env,
+          env: options.env
+            ? options.exactEnv
+              ? (options.env as NodeJS.ProcessEnv)
+              : { ...process.env, ...options.env }
+            : process.env,
+          ...(options.uid !== undefined ? { uid: options.uid } : {}),
+          ...(options.gid !== undefined ? { gid: options.gid } : {}),
           stdio: ["pipe", "pipe", "pipe"]
         }),
       catch: (cause) =>

@@ -33,6 +33,7 @@ import {
   ProjectAccessDeniedError,
   ProjectNotFoundError,
 } from "./projects.spec";
+import { findAccessibleConversationDoc } from "./shared/conversationAccess";
 import {
   computeNextCronRunMs,
   inferCronFromScheduleLabel,
@@ -147,20 +148,31 @@ const ensureCoordinatorForAccount = (accountId: string, projectId: string) =>
     const project = yield* requireProjectWrite(accountId, projectId);
     const reader = yield* DatabaseReader;
     const writer = yield* DatabaseWriter;
-    const coordId =
+    let coordId =
       project.coordinatorConversationId &&
       project.coordinatorConversationId.trim().length > 0
         ? project.coordinatorConversationId.trim()
         : globalThis.crypto.randomUUID();
 
-    const existingConv = yield* reader
+    const existingConvs = yield* reader
       .table("conversations")
       .index("by_externalId", (q) => q.eq("externalId", coordId))
-      .first()
+      .take(64)
       .pipe(Effect.orDie);
 
+    const matchingProjectConv = existingConvs.find(
+      (doc) => doc.deleting !== true && doc.projectId === project.projectId,
+    );
+    const hasForeignCollision =
+      matchingProjectConv === undefined &&
+      existingConvs.some((doc) => doc.deleting !== true);
+    if (hasForeignCollision) {
+      // Never reuse or hijack a conversation externalId belonging to another tenant/project.
+      coordId = globalThis.crypto.randomUUID();
+    }
+
     const now = Date.now();
-    if (Option.isNone(existingConv)) {
+    if (matchingProjectConv === undefined) {
       yield* writer
         .table("conversations")
         .insert({
@@ -330,11 +342,40 @@ const spawnThreadForAccount = (params: {
         ? params.externalId.trim()
         : globalThis.crypto.randomUUID();
 
-    const existing = yield* reader
+    const existingCandidates = yield* reader
       .table("conversations")
       .index("by_externalId", (q) => q.eq("externalId", externalId))
-      .first()
+      .take(64)
       .pipe(Effect.orDie);
+
+    const activeExistingCandidates = existingCandidates.filter(
+      (doc) => doc.deleting !== true,
+    );
+    let existingDoc: (typeof existingCandidates)[number] | null = null;
+    if (activeExistingCandidates.length > 0) {
+      // Strict cross-tenant protection: never allow createThread to attach or hijack
+      // an externalId owned by another account, team, or different project.
+      const accessible = yield* findAccessibleConversationDoc(
+        params.accountId,
+        externalId,
+        true,
+      );
+      if (accessible === null) {
+        return yield* ProjectAccessDeniedError.make({
+          reason: "Conversation belongs to a different account or team.",
+        });
+      }
+      if (
+        accessible.projectId !== undefined &&
+        accessible.projectId.length > 0 &&
+        accessible.projectId !== project.projectId
+      ) {
+        return yield* ProjectAccessDeniedError.make({
+          reason: "Conversation already belongs to a different project.",
+        });
+      }
+      existingDoc = accessible;
+    }
 
     const branchName =
       params.branchName && params.branchName.trim().length > 0
@@ -356,10 +397,10 @@ const spawnThreadForAccount = (params: {
         ? project.threadHarness
         : undefined);
 
-    if (Option.isSome(existing)) {
+    if (existingDoc !== null) {
       yield* writer
         .table("conversations")
-        .patch(existing.value._id, {
+        .patch(existingDoc._id, {
           projectId: project.projectId,
           ...(project.teamId !== undefined && project.teamId.length > 0
             ? { teamId: project.teamId }
@@ -405,7 +446,7 @@ const spawnThreadForAccount = (params: {
 
       return yield* reader
         .table("conversations")
-        .get(existing.value._id)
+        .get(existingDoc._id)
         .pipe(Effect.orDie);
     }
 
@@ -499,19 +540,19 @@ const updateThreadStateForAccount = (params: {
     );
     const reader = yield* DatabaseReader;
     const writer = yield* DatabaseWriter;
-    const found = yield* reader
+    const foundCandidates = yield* reader
       .table("conversations")
       .index("by_externalId", (q) => q.eq("externalId", params.conversationId))
-      .first()
+      .take(64)
       .pipe(Effect.orDie);
-    if (Option.isNone(found)) return null;
-    if (found.value.projectId !== project.projectId) {
+    const activeCandidates = foundCandidates.filter((doc) => doc.deleting !== true);
+    if (activeCandidates.length === 0) return null;
+    const prev = activeCandidates.find((doc) => doc.projectId === project.projectId);
+    if (prev === undefined) {
       return yield* ProjectAccessDeniedError.make({
         reason: "Thread does not belong to this project.",
       });
     }
-
-    const prev = found.value;
     const now = Date.now();
     const patch: Record<string, unknown> = { updatedMs: now };
     if (params.title !== undefined && params.title.trim().length > 0) {
@@ -670,6 +711,7 @@ const updateThreadStateForAccount = (params: {
   });
 
 const syncThreadTriageFromPr = (
+  projectId: string,
   conversationId: string,
   status: PullRequestStatus,
   now: number,
@@ -677,13 +719,15 @@ const syncThreadTriageFromPr = (
   Effect.gen(function* () {
     const reader = yield* DatabaseReader;
     const writer = yield* DatabaseWriter;
-    const convOpt = yield* reader
+    const convCandidates = yield* reader
       .table("conversations")
       .index("by_externalId", (q) => q.eq("externalId", conversationId))
-      .first()
+      .take(64)
       .pipe(Effect.orDie);
-    if (Option.isNone(convOpt)) return;
-    const conv = convOpt.value;
+    const conv = convCandidates.find(
+      (doc) => doc.deleting !== true && doc.projectId === projectId,
+    );
+    if (conv === undefined) return;
     if (status === "open" || status === "approved") {
       if (conv.triageState !== "waiting_on_user") {
         const nextSummary =
@@ -854,7 +898,7 @@ const upsertPullRequestForAccount = (params: {
           updatedMs: now,
         })
         .pipe(Effect.orDie);
-      yield* syncThreadTriageFromPr(params.conversationId, status, now);
+      yield* syncThreadTriageFromPr(project.projectId, params.conversationId, status, now);
       return yield* reader
         .table("projectPullRequests")
         .get(existing.value._id)
@@ -893,7 +937,7 @@ const upsertPullRequestForAccount = (params: {
       summary: `${status === "merged" ? "Merged" : "Opened"} PR #${Math.floor(params.prNumber)} (${repoSlug}): ${title}`,
       createdMs: now,
     });
-    yield* syncThreadTriageFromPr(params.conversationId, status, now);
+    yield* syncThreadTriageFromPr(project.projectId, params.conversationId, status, now);
     return yield* reader
       .table("projectPullRequests")
       .get(id)
@@ -960,6 +1004,7 @@ const updatePullRequestForAccount = (params: {
 
     if (params.status !== undefined) {
       yield* syncThreadTriageFromPr(
+        project.projectId,
         existing.value.conversationId,
         params.status,
         now,
