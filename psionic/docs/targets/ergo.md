@@ -58,7 +58,8 @@ From `config.json`, `tokenizer_config.json`, and safetensors headers of shards
   - **Per-expert output norm.** `moe_expert_output_rms_norm = true` with
     `expert_output_norm.scale: F32 [256, 8192]`.
   - **Shared expert.** 1 dense shared expert (`shared_intermediate_size = 8192`,
-    `shared_up_proj: BF16 [8192, 8192]`, `shared_down_proj: BF16 [8192, 8192]`,
+    `shared_up_proj: BF16 [8192, 8192]` stored `[in, out]`,
+    `shared_down_proj: BF16 [8192, 8192]` stored `[in, out]`,
     `shared_expert_output_norm.scale: F32 [8192]`).
 - **MXFP4 expert packing.** Only the routed MoE experts (`up_proj`, `down_proj`)
   are quantized in `Amazon-FMR/Ergo`; all attention, shared expert, dense layer
