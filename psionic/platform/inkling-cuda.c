@@ -552,6 +552,24 @@ struct InkSession {
     uint64_t prof_calls[K_COUNT];
     double prof_stream_seconds;
     struct { uint32_t type; int64_t rows, cols; double seconds; uint64_t calls; } prof_mv[24];
+    /* Opt-in low-overhead tensor probe telemetry (0 overhead when telemetry_enabled == 0). */
+    int telemetry_enabled;
+    int telemetry_stride;
+    int telemetry_has_sample;
+    int telemetry_next_moe_slot;
+    int telemetry_probe_valid;
+    int telemetry_probe_moe_slot;
+    int telemetry_probe_moe_pass;
+    int telemetry_probe_pos;
+    int telem_cap_active;
+    int telem_cap_exec_slot;
+    int telem_cap_target_moe_slot;
+    double telem_verify_gpu_s;
+    PcEvent telem_ev[8];
+    uint32_t *telem_moe_ids_host;
+    float    *telem_moe_wts_host;
+    float    *telem_res_host;
+    InkTelemetrySample last_telemetry;
     char error[512];
 };
 
@@ -1801,6 +1819,9 @@ static int dispatch_layer_pre(InkSession *s, int il, int ip, int64_t np, int *n_
         }
     }
     if (block_start) (*n_blocks)++;
+    if (s->telem_cap_active && s->telem_cap_exec_slot == s->telem_cap_target_moe_slot && s->telem_ev[3]) {
+        pc_record(s->telem_ev[3], s->stream);
+    }
 
     /* MoE input: mix -> optional control -> RMSNorm. */
     CALL(s, K_MIX, np, a_int(d), a_int(*n_blocks), a_int(1), a_int(stack),
@@ -1826,6 +1847,16 @@ static int dispatch_layer_pre(InkSession *s, int il, int ip, int64_t np, int *n_
          L->ffn_exp_probs_b.present ? a_tensor_f32(s, &L->ffn_exp_probs_b) : a_f32v(s->dummy_f32, 0, 64),
          a_u32v(s->moe_ids, 0, np * n_used),
          a_f32v(s->moe_wts, 0, np * n_used));
+    if (s->telem_cap_active && s->telem_cap_exec_slot == s->telem_cap_target_moe_slot) {
+        if (s->telem_ev[4]) pc_record(s->telem_ev[4], s->stream);
+        int64_t copy_k = n_used > 16 ? 16 : n_used;
+        if (s->telem_moe_ids_host && s->telem_moe_wts_host && copy_k > 0) {
+            if (pc_download(s->telem_moe_ids_host, s->moe_ids, (size_t)copy_k * 4, s->stream) != PC_OK ||
+                pc_download(s->telem_moe_wts_host, s->moe_wts, (size_t)copy_k * 4, s->stream) != PC_OK) {
+                return host_fail(s, "download telemetry moe");
+            }
+        }
+    }
     return 0;
 }
 
@@ -3570,6 +3601,12 @@ void ink_close(InkSession *s) {
             &s->dev_pos, &s->dummy_f32, &s->oracle_x, &s->ablate_dirs,
         };
         ink_dspark_close(s);
+        for (int i = 0; i < 8; i++) {
+            if (s->telem_ev[i]) { pc_destroy_event(s->telem_ev[i]); s->telem_ev[i] = NULL; }
+        }
+        if (s->telem_moe_ids_host) { pc_host_free(s->telem_moe_ids_host); s->telem_moe_ids_host = NULL; }
+        if (s->telem_moe_wts_host) { pc_host_free(s->telem_moe_wts_host); s->telem_moe_wts_host = NULL; }
+        if (s->telem_res_host) { pc_host_free(s->telem_res_host); s->telem_res_host = NULL; }
         for (size_t i = 0; i < sizeof scratch / sizeof *scratch; i++) free_buf(scratch[i]);
         if (s->module) pc_unload(s->module);
         if (s->stream) pc_destroy_stream(s->stream);
@@ -3616,6 +3653,9 @@ void ink_reset(InkSession *s) {
     s->argmax_valid = 0;
     s->logits_host_valid = 0;
     s->hidden_host_valid = 0;
+    s->telemetry_has_sample = 0;
+    s->telemetry_probe_valid = 0;
+    s->telem_cap_active = 0;
     for (int i = 0; i < INK_MAX_SNAPS; i++) {
         s->snaps[i].valid = 0;
         s->snaps[i].pinned = 0;
@@ -3812,6 +3852,7 @@ int ink_prefix_restore(InkSession *s, const int32_t *tokens, int n_tokens) {
     if (best < 0) { ink_reset(s); return 0; }
     s->spec_head = 0;
     s->spec_tail = 0;
+    s->telemetry_has_sample = 0;
     s->spec_active_idx = -1;
     s->conv_pending_nb = 0;
     s->conv_pending_n = 0;
@@ -4007,6 +4048,134 @@ static int dispatch_spec_logits(InkSession *s, int64_t np, int n_blocks) {
     return 0;
 }
 
+static int telem_gcd_cuda(int a, int b) {
+    while (b != 0) { int t = a % b; a = b; b = t; }
+    return a > 0 ? a : 1;
+}
+
+static int telem_pick_next_moe_slot_cuda(InkSession *s) {
+    int n = s->n_slots > 0 ? s->n_slots : 1;
+    int slot = s->telemetry_next_moe_slot % n;
+    int step = 7;
+    while (n > 1 && telem_gcd_cuda(step, n) != 1) step++;
+    s->telemetry_next_moe_slot = (slot + step) % n;
+    return slot;
+}
+
+static int telem_exec_slot_pass_cuda(const InkHParams *hp, int exec_slot) {
+    int start = (int)hp->loop_start;
+    int end = (int)hp->loop_end;
+    int loop_len = end - start;
+    int loop_count = (int)hp->loop_count;
+    if (loop_len <= 0 || loop_count <= 0) return 0;
+    if (exec_slot < start) return 0;
+    int off = exec_slot - start;
+    if (off < loop_count * loop_len) return (off / loop_len) + 1;
+    return 0;
+}
+
+static void ink_finalize_telemetry_sample_cuda(InkSession *s, int step_pos, int32_t token_id,
+                                               double total_s, int dspark_ran, int dspark_m,
+                                               const int32_t *dspark_ids, int dspark_acc,
+                                               double dspark_draft_ms, double dspark_verify_ms) {
+    if (!s || !s->telemetry_enabled) return;
+    const InkHParams *hp = &s->gguf.hp;
+    InkTelemetrySample out;
+    memset(&out, 0, sizeof out);
+    out.step_pos = step_pos;
+    out.token_id = token_id;
+    out.active_channel = 0;
+    int n_slots = s->n_slots;
+    if (n_slots > 64) n_slots = 64;
+    if (n_slots < 0) n_slots = 0;
+    out.slot_count = n_slots;
+    out.loop_count = (int)hp->loop_count;
+
+    if (s->telem_res_host && hp->n_embd > 0) {
+        const float *res = s->telem_res_host;
+        int64_t d = hp->n_embd;
+        int start = (int)hp->loop_start;
+        int end = (int)hp->loop_end;
+        int loop_len = end - start;
+        int loop_count = (int)hp->loop_count;
+        for (int i = 0; i < n_slots; i++) {
+            int in_idx = i;
+            if (loop_len > 0 && i >= start && i < start + loop_count * loop_len) {
+                int off = i - start;
+                if (off > 0 && (off % loop_len) == 0) in_idx = start;
+            }
+            const float *hin = res + (int64_t)in_idx * d;
+            const float *hout = res + (int64_t)(i + 1) * d;
+            double sum2 = 0.0;
+            for (int64_t j = 0; j < d; j++) {
+                double diff = (double)hout[j] - (double)hin[j];
+                sum2 += diff * diff;
+            }
+            out.slot_delta_norms[i] = (float)sqrt(sum2);
+        }
+    }
+
+    int moe_k = (int)hp->n_expert_used;
+    if (moe_k > 16) moe_k = 16;
+    if (moe_k > 0 && s->telem_moe_ids_host && s->telem_moe_wts_host) {
+        out.moe_has_sample = 1;
+        out.moe_slot = s->telemetry_probe_moe_slot;
+        out.moe_pass = s->telemetry_probe_moe_pass;
+        out.moe_k = moe_k;
+        for (int k = 0; k < moe_k; k++) {
+            out.moe_expert_ids[k] = (int32_t)s->telem_moe_ids_host[k];
+            out.moe_expert_weights[k] = s->telem_moe_wts_host[k];
+        }
+    }
+
+    if (dspark_ran) {
+        out.dspark_has_sample = 1;
+        int dc = dspark_m;
+        if (dc < 0) dc = 0;
+        if (dc > 8) dc = 8;
+        out.dspark_drafted_count = dc;
+        if (dspark_ids) {
+            for (int k = 0; k < dc; k++) out.dspark_drafted_ids[k] = dspark_ids[k];
+        }
+        out.dspark_accepted_count = dspark_acc;
+        out.dspark_draft_ms = dspark_draft_ms;
+        out.dspark_verify_ms = dspark_verify_ms;
+    }
+
+    double ev_embed = 0.0, ev_attn = 0.0, ev_router = 0.0, ev_ffn = 0.0, ev_lm = 0.0, ev_total = 0.0;
+    if (s->telem_ev[0] && s->telem_ev[7] && pc_event_seconds(s->telem_ev[0], s->telem_ev[7], &ev_total) == PC_OK && ev_total > 0.0) {
+        total_s = ev_total;
+    }
+    if (s->telem_ev[0] && s->telem_ev[1]) (void)pc_event_seconds(s->telem_ev[0], s->telem_ev[1], &ev_embed);
+    if (s->telem_ev[2] && s->telem_ev[3]) (void)pc_event_seconds(s->telem_ev[2], s->telem_ev[3], &ev_attn);
+    if (s->telem_ev[3] && s->telem_ev[4]) (void)pc_event_seconds(s->telem_ev[3], s->telem_ev[4], &ev_router);
+    if (s->telem_ev[4] && s->telem_ev[5]) (void)pc_event_seconds(s->telem_ev[4], s->telem_ev[5], &ev_ffn);
+    if (s->telem_ev[6] && s->telem_ev[7]) (void)pc_event_seconds(s->telem_ev[6], s->telem_ev[7], &ev_lm);
+
+    double total_us = total_s * 1e6;
+    out.kernel_total_us = total_us;
+    out.kernel_dspark_us = out.dspark_has_sample ? (out.dspark_draft_ms * 1000.0) : 0.0;
+    double ns = (double)(n_slots > 0 ? n_slots : 1);
+    double raw[5] = {
+        ev_embed > 0.0 ? ev_embed : 0.0,
+        (ev_attn > 0.0 ? ev_attn : 0.0) * ns,
+        (ev_router > 0.0 ? ev_router : 0.0) * ns,
+        (ev_ffn > 0.0 ? ev_ffn : 0.0) * ns,
+        ev_lm > 0.0 ? ev_lm : 0.0
+    };
+    double rsum = raw[0] + raw[1] + raw[2] + raw[3] + raw[4];
+    if (rsum > 1e-9 && total_us > 0.0) {
+        out.kernel_embed_us      = total_us * (raw[0] / rsum);
+        out.kernel_attn_us       = total_us * (raw[1] / rsum);
+        out.kernel_moe_router_us = total_us * (raw[2] / rsum);
+        out.kernel_moe_ffn_us    = total_us * (raw[3] / rsum);
+        out.kernel_lm_head_us    = total_us * (raw[4] / rsum);
+    }
+
+    s->last_telemetry = out;
+    s->telemetry_has_sample = 1;
+}
+
 /* Device-side body of a batch (embedding norm through optional logit softcap).
    Safe to capture into one CUDA Graph when !s->streaming and (np == 1 || np <= 8). */
 static int enqueue_body(InkSession *s, int64_t np, int compute_logits) {
@@ -4014,6 +4183,7 @@ static int enqueue_body(InkSession *s, int64_t np, int compute_logits) {
     int64_t d = hp->n_embd;
     int64_t nd = np * d;
     int64_t stack = (int64_t)s->batch * d;
+    int do_probe = s->telem_cap_active;
 
     if (s->spec_recording) {
         CALL(s, K_COPY, (int64_t)s->conv_all_elems, a_int((int64_t)s->conv_all_elems),
@@ -4021,11 +4191,19 @@ static int enqueue_body(InkSession *s, int64_t np, int compute_logits) {
              a_f32v(s->spec_conv_bak, 0, (int64_t)s->conv_all_elems));
     }
 
+    if (do_probe && s->telem_ev[0]) pc_record(s->telem_ev[0], s->stream);
     if (enqueue_embed(s, np, s->cur) != 0) return 1;
+    if (do_probe) {
+        if (s->telem_ev[1]) pc_record(s->telem_ev[1], s->stream);
+        if (s->telem_res_host && pc_download(s->telem_res_host, s->cur, (size_t)d * 4, s->stream) != PC_OK) {
+            return host_fail(s, "download telemetry embed");
+        }
+    }
 
     int n_blocks = 0;
     int start = (int)hp->loop_start;
     int end = (int)hp->loop_end;
+    int loop_len = end - start;
     int cap_taps = s->dspark.ready ? 1 : 0;
 
     /* 2. Prelude layers [0 .. start). */
@@ -4033,7 +4211,17 @@ static int enqueue_body(InkSession *s, int64_t np, int compute_logits) {
         if (cap_taps && il == 5) {
             CALL(s, K_COPY, nd, a_int(nd), a_f32v(s->cur, 0, nd), a_f32v(s->dspark.taps, 0, nd));
         }
+        if (do_probe) {
+            s->telem_cap_exec_slot = il;
+            if (il == s->telem_cap_target_moe_slot && s->telem_ev[2]) pc_record(s->telem_ev[2], s->stream);
+        }
         if (dispatch_layer(s, il, il, np, &n_blocks, 0) != 0) return 1;
+        if (do_probe) {
+            if (il == s->telem_cap_target_moe_slot && s->telem_ev[5]) pc_record(s->telem_ev[5], s->stream);
+            if (s->telem_res_host && pc_download(s->telem_res_host + (size_t)(il + 1) * (size_t)d, s->cur, (size_t)d * 4, s->stream) != PC_OK) {
+                return host_fail(s, "download telemetry slot");
+            }
+        }
     }
 
     /* Save the prelude's output and blocks. */
@@ -4069,7 +4257,8 @@ static int enqueue_body(InkSession *s, int64_t np, int compute_logits) {
             } else if (cap_taps && pass == 2 && ip == 17) {
                 CALL(s, K_COPY, nd, a_int(nd), a_f32v(s->cur, 0, nd), a_f32v(s->dspark.taps, 2 * nd, nd));
             }
-            int il = (pass == 0) ? ip : (int)hp->n_phys + (pass - 1) * (end - start) + (ip - start);
+            int il = (pass == 0) ? ip : (int)hp->n_phys + (pass - 1) * loop_len + (ip - start);
+            int exec_slot = start + pass * loop_len + (ip - start);
             if (pass > 0) {
                 /* The four messages of this layer, from the previous pass. */
                 const InkLayerTensors *L = &s->gguf.layers[ip];
@@ -4079,16 +4268,38 @@ static int enqueue_body(InkSession *s, int64_t np, int compute_logits) {
                      a_tensor_f32(s, &L->loop_msg_query),
                      a_f32v(s->messages, 0, 4 * stack));
             }
+            if (do_probe) {
+                s->telem_cap_exec_slot = exec_slot;
+                if (exec_slot == s->telem_cap_target_moe_slot && s->telem_ev[2]) pc_record(s->telem_ev[2], s->stream);
+            }
             if (dispatch_layer(s, il, ip, np, &n_blocks, pass > 0) != 0) return 1;
+            if (do_probe) {
+                if (exec_slot == s->telem_cap_target_moe_slot && s->telem_ev[5]) pc_record(s->telem_ev[5], s->stream);
+                if (s->telem_res_host && pc_download(s->telem_res_host + (size_t)(exec_slot + 1) * (size_t)d, s->cur, (size_t)d * 4, s->stream) != PC_OK) {
+                    return host_fail(s, "download telemetry slot");
+                }
+            }
         }
     }
 
     /* 4. Coda layers [end .. n_phys). */
     for (int il = end; il < hp->n_phys; il++) {
+        int exec_slot = start + (int)hp->loop_count * loop_len + (il - end);
+        if (do_probe) {
+            s->telem_cap_exec_slot = exec_slot;
+            if (exec_slot == s->telem_cap_target_moe_slot && s->telem_ev[2]) pc_record(s->telem_ev[2], s->stream);
+        }
         if (dispatch_layer(s, il, il, np, &n_blocks, 0) != 0) return 1;
+        if (do_probe) {
+            if (exec_slot == s->telem_cap_target_moe_slot && s->telem_ev[5]) pc_record(s->telem_ev[5], s->stream);
+            if (s->telem_res_host && pc_download(s->telem_res_host + (size_t)(exec_slot + 1) * (size_t)d, s->cur, (size_t)d * 4, s->stream) != PC_OK) {
+                return host_fail(s, "download telemetry slot");
+            }
+        }
     }
 
     /* 5. Output mix -> output_norm -> lm_head -> logit softcap (+ DSpark tap 3). */
+    if (do_probe && s->telem_ev[6]) pc_record(s->telem_ev[6], s->stream);
     if (compute_logits == 2) {
         if (dispatch_spec_logits(s, np, n_blocks) != 0) return 1;
         if (cap_taps) {
@@ -4115,6 +4326,7 @@ static int enqueue_body(InkSession *s, int64_t np, int compute_logits) {
              a_f32v(s->dspark.taps, 3 * nd, nd), a_tensor_f32(s, &s->gguf.out_norm),
              a_f32v(s->dspark.taps, 3 * nd, nd));
     }
+    if (do_probe && s->telem_ev[7]) pc_record(s->telem_ev[7], s->stream);
     return 0;
 }
 
@@ -4301,7 +4513,23 @@ static int enqueue_batch(InkSession *s, const int32_t *tokens, int np_tokens, in
         if (upload_embd_row(s, b, tokens[b]) != 0) return 1;
     }
 
-    if (np_tokens == 1 && !s->no_graph && !s->profile) {
+    int t_stride = s->telemetry_stride > 0 ? s->telemetry_stride : 4;
+    int do_probe = (np_tokens == 1 && compute_logits && s->telemetry_enabled &&
+                    s->telem_res_host && s->telem_moe_ids_host && s->telem_moe_wts_host &&
+                    (((s->pos % t_stride) == 0) || !s->telemetry_has_sample));
+    s->telemetry_probe_valid = do_probe;
+    if (do_probe) {
+        int mslot = telem_pick_next_moe_slot_cuda(s);
+        s->telem_cap_active = 1;
+        s->telem_cap_exec_slot = -1;
+        s->telem_cap_target_moe_slot = mslot;
+        s->telemetry_probe_moe_slot = mslot;
+        s->telemetry_probe_moe_pass = telem_exec_slot_pass_cuda(hp, mslot);
+        s->telemetry_probe_pos = s->pos;
+        int rc = enqueue_body(s, np, compute_logits);
+        s->telem_cap_active = 0;
+        if (rc != 0) return 1;
+    } else if (np_tokens == 1 && !s->no_graph && !s->profile) {
         s->pos_host = (uint32_t)s->pos;
         if (pc_upload(s->dev_pos, &s->pos_host, 4, s->stream) != PC_OK)
             return host_fail(s, "upload position");
@@ -4474,7 +4702,25 @@ static int ink_verify_batch_cuda(InkSession *s, const int32_t *tokens, int nb) {
     if (pc_upload(s->dev_pos, &s->pos_host, 4, s->stream) != PC_OK)
         return host_fail(s, "upload verify position");
 
-    if (!s->no_graph && !s->profile) {
+    int t_stride = s->telemetry_stride > 0 ? s->telemetry_stride : 4;
+    int do_probe = (s->telemetry_enabled &&
+                    s->telem_res_host && s->telem_moe_ids_host && s->telem_moe_wts_host &&
+                    (((s->pos % t_stride) == 0) || ((s->pos / t_stride) != ((s->pos + nb - 1) / t_stride)) || !s->telemetry_has_sample));
+    s->telemetry_probe_valid = do_probe;
+    if (do_probe) {
+        int mslot = telem_pick_next_moe_slot_cuda(s);
+        s->telem_cap_active = 1;
+        s->telem_cap_exec_slot = -1;
+        s->telem_cap_target_moe_slot = mslot;
+        s->telemetry_probe_moe_slot = mslot;
+        s->telemetry_probe_moe_pass = telem_exec_slot_pass_cuda(hp, mslot);
+        s->telemetry_probe_pos = s->pos;
+        s->spec_recording = 1;
+        int rc = enqueue_body(s, nb, 2);
+        s->spec_recording = 0;
+        s->telem_cap_active = 0;
+        if (rc != 0) return 1;
+    } else if (!s->no_graph && !s->profile) {
         if (!s->verify_graph[nb]) {
             if (pc_capture_begin(s->stream) != PC_OK) return host_fail(s, "capture verify begin");
             s->capturing = 1;
@@ -4505,6 +4751,7 @@ static int ink_verify_batch_cuda(InkSession *s, const int32_t *tokens, int nb) {
     double dt = pc_seconds() - began;
     s->total_gpu_seconds += dt;
     s->queue_seconds += queued - began;
+    s->telem_verify_gpu_s = dt;
     s->dspark.last_verify_s = dt;
     ink_mark_written_cuda(s, s->pos + nb);
     return 0;
@@ -4779,6 +5026,13 @@ int ink_step(InkSession *s, int32_t token_id, int compute_logits) {
             s->spec_rounds++;
             s->spec_drafted += (uint64_t)m;
             s->spec_accepted += (uint64_t)n_acc;
+            if (s->telemetry_enabled && s->telemetry_probe_valid) {
+                ink_finalize_telemetry_sample_cuda(s, pos0, token_id, s->telem_verify_gpu_s,
+                                                   used_dspark, m, draft, n_acc,
+                                                   used_dspark ? (s->dspark.last_draft_s * 1000.0) : 0.0,
+                                                   s->dspark.last_verify_s * 1000.0);
+                s->telemetry_probe_valid = 0;
+            }
 
             ink_sess_hist_push(s, token_id);
             if (s->tok_hist && pos0 < s->max_ctx) {
@@ -4835,6 +5089,10 @@ int ink_step(InkSession *s, int32_t token_id, int compute_logits) {
     double dt = pc_seconds() - began;
     s->total_gpu_seconds += dt;
     s->queue_seconds += queued - began;
+    if (s->telemetry_enabled && s->telemetry_probe_valid) {
+        ink_finalize_telemetry_sample_cuda(s, step_pos0, token_id, dt, 0, 0, NULL, 0, 0.0, 0.0);
+        s->telemetry_probe_valid = 0;
+    }
     if (compute_logits && dt > 0.002 && dt < 0.25) {
         s->dspark.b1_ema_s = (s->dspark.b1_ema_s > 1e-4) ? (0.8 * s->dspark.b1_ema_s + 0.2 * dt) : dt;
     }
@@ -4917,6 +5175,12 @@ int ink_verify_draft(InkSession *s, const int32_t *tokens, int n_tokens,
     s->hidden_host_valid = 0;
     s->pos = pos0 + a;
     s->total_steps += a;
+    if (s->telemetry_enabled && s->telemetry_probe_valid) {
+        ink_finalize_telemetry_sample_cuda(s, pos0, tokens[0], s->telem_verify_gpu_s,
+                                           1, n_tokens - 1, tokens + 1, accepted, 0.0,
+                                           s->dspark.last_verify_s * 1000.0);
+        s->telemetry_probe_valid = 0;
+    }
     *out_next_token = next_tok;
     return accepted;
 }
@@ -5072,6 +5336,41 @@ int32_t ink_sample(const InkSession *s, const InkSampleParams *p, uint64_t *rng_
 
 const char *ink_error(const InkSession *s) { return s ? s->error : "null session"; }
 double ink_last_gpu_seconds(const InkSession *s) { return s ? s->total_gpu_seconds : 0.0; }
+
+void ink_set_telemetry_enabled(InkSession *s, int enabled, int stride) {
+    if (!s) return;
+    int en = enabled ? 1 : 0;
+    if (stride < 1) stride = 1;
+    if (stride > 64) stride = 64;
+    if (en == s->telemetry_enabled && (!en || stride == s->telemetry_stride)) return;
+    if (en) {
+        int ok = 1;
+        size_t res_bytes = (size_t)(s->n_slots + 1) * (size_t)s->gguf.hp.n_embd * sizeof(float);
+        if (!s->telem_moe_ids_host && pc_host_alloc(16 * sizeof(uint32_t), (void **)&s->telem_moe_ids_host) != PC_OK) ok = 0;
+        if (!s->telem_moe_wts_host && pc_host_alloc(16 * sizeof(float), (void **)&s->telem_moe_wts_host) != PC_OK) ok = 0;
+        if (!s->telem_res_host && pc_host_alloc(res_bytes, (void **)&s->telem_res_host) != PC_OK) ok = 0;
+        for (int i = 0; i < 8 && ok; i++) {
+            if (!s->telem_ev[i] && pc_event(&s->telem_ev[i]) != PC_OK) ok = 0;
+        }
+        if (!ok) {
+            s->telemetry_enabled = 0;
+            return;
+        }
+        s->telemetry_probe_valid = 0;
+        s->telemetry_has_sample = 0;
+    } else {
+        s->telemetry_probe_valid = 0;
+        s->telem_cap_active = 0;
+    }
+    s->telemetry_enabled = en;
+    s->telemetry_stride = stride;
+}
+
+int ink_get_last_telemetry(const InkSession *s, InkTelemetrySample *out) {
+    if (!s || !out || !s->telemetry_has_sample) return 0;
+    *out = s->last_telemetry;
+    return 1;
+}
 
 /* ---- --test-quant-kernels: the device's register-dequantizing matvecs
    against the same arithmetic on the host, in the same order. ---- */

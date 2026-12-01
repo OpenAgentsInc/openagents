@@ -130,6 +130,51 @@ int32_t     ink_sample(const InkSession *s, const InkSampleParams *p, uint64_t *
 const char *ink_error(const InkSession *s);
 double      ink_last_gpu_seconds(const InkSession *s);
 
+/* Opt-in low-overhead tensor probe telemetry (disabled by default: 0 GPU work
+   and 0 readbacks when enabled == 0). */
+typedef struct {
+    int     step_pos;
+    int32_t token_id;
+    int     active_channel;
+    int     slot_count;
+    int     loop_count;
+    float   slot_delta_norms[64];
+    int     moe_has_sample;
+    int     moe_slot;
+    int     moe_pass;
+    int     moe_k;
+    int32_t moe_expert_ids[16];
+    float   moe_expert_weights[16];
+    int     dspark_has_sample;
+    int     dspark_drafted_count;
+    int32_t dspark_drafted_ids[8];
+    int     dspark_accepted_count;
+    double  dspark_draft_ms;
+    double  dspark_verify_ms;
+    double  kernel_embed_us;
+    double  kernel_attn_us;
+    double  kernel_moe_router_us;
+    double  kernel_moe_ffn_us;
+    double  kernel_lm_head_us;
+    double  kernel_dspark_us;
+    double  kernel_total_us;
+} InkTelemetrySample;
+
+typedef struct {
+    int    chunk_start;
+    int    chunk_len;
+    int    prefill_b;
+    int    cached_tokens;
+    double elapsed_us;
+} InkTelemetryPrefillEvent;
+
+/* Enable or disable strided tensor probe readbacks (stride clamped to [1..64]).
+   Must be called under the session's exclusive lock (same as ink_step/ink_prefill). */
+void ink_set_telemetry_enabled(InkSession *s, int enabled, int stride);
+/* Copy the most recently captured telemetry sample into *out. Returns 1 if a
+   sample is available, 0 otherwise. */
+int  ink_get_last_telemetry(const InkSession *s, InkTelemetrySample *out);
+
 /* Fast hardware capability probe (no weight loading, no socket binding). */
 typedef struct {
     int ok;                    /* 1 if a usable Psionic GPU backend is present, 0 otherwise */

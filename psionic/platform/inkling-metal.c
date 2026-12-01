@@ -1031,6 +1031,40 @@ struct InkSession {
     int disk_q_len;
     double total_gpu_seconds;
     int total_steps;
+    /* Opt-in low-overhead tensor probe telemetry (0 overhead when telemetry_enabled == 0). */
+    int telemetry_enabled;
+    int telemetry_stride;
+    int telemetry_has_sample;
+    int telemetry_next_moe_slot;
+    int telemetry_sample_seq;
+    int telemetry_probe_valid[2];
+    int telemetry_probe_cal[2];
+    int telemetry_probe_moe_slot[2];
+    int telemetry_probe_moe_pass[2];
+    int telemetry_probe_pos[2];
+    int telem_cap_active;
+    int telem_cap_slot;
+    int telem_cap_exec_slot;
+    int telem_cap_target_moe_slot;
+    int telem_cap_do_cal;
+    double telem_cal_embed_s;
+    double telem_cal_attn_s;
+    double telem_cal_router_s;
+    double telem_cal_ffn_s;
+    double telem_cal_extra_s;
+    double telem_verify_gpu_s;
+    int telem_phase_cal_valid;
+    double telem_phase_share[5];
+    PmBuffer telem_moe_ids[2];
+    PmBuffer telem_moe_wts[2];
+    PmBuffer telem_res[2];
+    int telem_pending_dspark;
+    int telem_dspark_drafted_count;
+    int32_t telem_dspark_drafted_ids[8];
+    int telem_dspark_accepted_count;
+    double telem_dspark_draft_ms;
+    double telem_dspark_verify_ms;
+    InkTelemetrySample last_telemetry;
     char error[512];
 };
 
@@ -1218,6 +1252,177 @@ static void prof_mark(PmBatch *bp, int slot) {
     pm_wait(*bp, &dt);
     prof_ms[slot] += dt * 1000.0;
     pm_begin_concurrent(bp);
+}
+
+static int telem_gcd(int a, int b) {
+    while (b != 0) { int t = a % b; a = b; b = t; }
+    return a > 0 ? a : 1;
+}
+
+static int telem_pick_next_moe_slot(InkSession *s) {
+    int n = s->n_slots > 0 ? s->n_slots : 1;
+    int slot = s->telemetry_next_moe_slot % n;
+    int step = 7;
+    while (n > 1 && telem_gcd(step, n) != 1) step++;
+    s->telemetry_next_moe_slot = (slot + step) % n;
+    return slot;
+}
+
+static int telem_exec_slot_pass(const InkHParams *hp, int exec_slot) {
+    int start = (int)hp->loop_start;
+    int end = (int)hp->loop_end;
+    int loop_len = end - start;
+    int loop_count = (int)hp->loop_count;
+    if (loop_len <= 0 || loop_count <= 0) return 0;
+    if (exec_slot < start) return 0;
+    int off = exec_slot - start;
+    if (off < loop_count * loop_len) return (off / loop_len) + 1;
+    return 0;
+}
+
+static double telem_split_wait(InkSession *s, PmBatch *bp, int slot) {
+    double dt = 0.0;
+    if (pm_wait(*bp, &dt) != PM_OK) {
+        snprintf(s->error, sizeof s->error, "pm_wait telemetry cal: %s", pm_log());
+        *bp = NULL;
+        return -1.0;
+    }
+    PmStatus st = pm_is_m4() ? pm_begin_concurrent_slot(bp, slot) : pm_begin_concurrent(bp);
+    if (st != PM_OK) {
+        snprintf(s->error, sizeof s->error, "pm_begin telemetry cal: %s", pm_log());
+        *bp = NULL;
+        return -1.0;
+    }
+    return dt;
+}
+
+static inline double telem_cal_pre_s(const InkSession *s) {
+    return s->telem_cal_embed_s + s->telem_cal_attn_s + s->telem_cal_router_s +
+           s->telem_cal_ffn_s + s->telem_cal_extra_s;
+}
+
+static void ink_finalize_telemetry_sample(InkSession *s, int slot, int step_pos, int32_t token_id,
+                                          double gpu_s, int dspark_ran, int dspark_m,
+                                          const int32_t *dspark_ids, int dspark_acc,
+                                          double dspark_draft_ms, double dspark_verify_ms) {
+    if (!s || !s->telemetry_enabled) return;
+    int sl = slot & 1;
+    const InkHParams *hp = &s->gguf.hp;
+    InkTelemetrySample out;
+    memset(&out, 0, sizeof out);
+    out.step_pos = step_pos;
+    out.token_id = token_id;
+    out.active_channel = 0;
+    int n_slots = s->n_slots;
+    if (n_slots > 64) n_slots = 64;
+    if (n_slots < 0) n_slots = 0;
+    out.slot_count = n_slots;
+    out.loop_count = (int)hp->loop_count;
+
+    if (s->telem_res[sl]) {
+        const float *res = (const float *)pm_contents(s->telem_res[sl]);
+        int64_t d = hp->n_embd;
+        int start = (int)hp->loop_start;
+        int end = (int)hp->loop_end;
+        int loop_len = end - start;
+        int loop_count = (int)hp->loop_count;
+        if (res && d > 0) {
+            for (int i = 0; i < n_slots; i++) {
+                int in_idx = i;
+                if (loop_len > 0 && i >= start && i < start + loop_count * loop_len) {
+                    int off = i - start;
+                    if (off > 0 && (off % loop_len) == 0) in_idx = start;
+                }
+                const float *hin = res + (int64_t)in_idx * d;
+                const float *hout = res + (int64_t)(i + 1) * d;
+                double sum2 = 0.0;
+                for (int64_t j = 0; j < d; j++) {
+                    double diff = (double)hout[j] - (double)hin[j];
+                    sum2 += diff * diff;
+                }
+                out.slot_delta_norms[i] = (float)sqrt(sum2);
+            }
+        }
+    }
+
+    int moe_k = (int)hp->n_expert_used;
+    if (moe_k > 16) moe_k = 16;
+    if (moe_k > 0 && s->telem_moe_ids[sl] && s->telem_moe_wts[sl]) {
+        const uint32_t *mids = (const uint32_t *)pm_contents(s->telem_moe_ids[sl]);
+        const float *mwts = (const float *)pm_contents(s->telem_moe_wts[sl]);
+        if (mids && mwts) {
+            out.moe_has_sample = 1;
+            out.moe_slot = s->telemetry_probe_moe_slot[sl];
+            out.moe_pass = s->telemetry_probe_moe_pass[sl];
+            out.moe_k = moe_k;
+            for (int k = 0; k < moe_k; k++) {
+                out.moe_expert_ids[k] = (int32_t)mids[k];
+                out.moe_expert_weights[k] = mwts[k];
+            }
+        }
+    }
+
+    if (dspark_ran) {
+        out.dspark_has_sample = 1;
+        int dc = dspark_m;
+        if (dc < 0) dc = 0;
+        if (dc > 8) dc = 8;
+        out.dspark_drafted_count = dc;
+        if (dspark_ids) {
+            for (int k = 0; k < dc; k++) out.dspark_drafted_ids[k] = dspark_ids[k];
+        }
+        out.dspark_accepted_count = dspark_acc;
+        out.dspark_draft_ms = dspark_draft_ms;
+        out.dspark_verify_ms = dspark_verify_ms;
+        s->telem_pending_dspark = 0;
+    } else if (s->telem_pending_dspark) {
+        out.dspark_has_sample = 1;
+        out.dspark_drafted_count = s->telem_dspark_drafted_count;
+        memcpy(out.dspark_drafted_ids, s->telem_dspark_drafted_ids, sizeof out.dspark_drafted_ids);
+        out.dspark_accepted_count = s->telem_dspark_accepted_count;
+        out.dspark_draft_ms = s->telem_dspark_draft_ms;
+        out.dspark_verify_ms = s->telem_dspark_verify_ms;
+        s->telem_pending_dspark = 0;
+    }
+
+    double step_s = gpu_s;
+    if (s->telemetry_probe_cal[sl]) {
+        double cal_lm_s = gpu_s;
+        double cal_pre_s = telem_cal_pre_s(s);
+        step_s = cal_pre_s + cal_lm_s;
+        double ns = (double)(n_slots > 0 ? n_slots : 1);
+        double raw[5] = {
+            s->telem_cal_embed_s > 0.0 ? s->telem_cal_embed_s : 0.0,
+            (s->telem_cal_attn_s > 0.0 ? s->telem_cal_attn_s : 0.0) * ns,
+            (s->telem_cal_router_s > 0.0 ? s->telem_cal_router_s : 0.0) * ns,
+            (s->telem_cal_ffn_s > 0.0 ? s->telem_cal_ffn_s : 0.0) * ns,
+            cal_lm_s > 0.0 ? cal_lm_s : 0.0
+        };
+        double rsum = raw[0] + raw[1] + raw[2] + raw[3] + raw[4];
+        if (rsum > 1e-9) {
+            for (int k = 0; k < 5; k++) {
+                double sh = raw[k] / rsum;
+                if (!s->telem_phase_cal_valid) s->telem_phase_share[k] = sh;
+                else s->telem_phase_share[k] = 0.70 * s->telem_phase_share[k] + 0.30 * sh;
+            }
+            s->telem_phase_cal_valid = 1;
+        }
+        s->telemetry_probe_cal[sl] = 0;
+    }
+    double total_us = step_s * 1e6;
+    out.kernel_total_us = total_us;
+    out.kernel_dspark_us = out.dspark_has_sample ? (out.dspark_draft_ms * 1000.0) : 0.0;
+    if (s->telem_phase_cal_valid && total_us > 0.0) {
+        out.kernel_embed_us      = total_us * s->telem_phase_share[0];
+        out.kernel_attn_us       = total_us * s->telem_phase_share[1];
+        out.kernel_moe_router_us = total_us * s->telem_phase_share[2];
+        out.kernel_moe_ffn_us    = total_us * s->telem_phase_share[3];
+        out.kernel_lm_head_us    = total_us * s->telem_phase_share[4];
+    }
+
+    s->last_telemetry = out;
+    s->telemetry_has_sample = 1;
+    s->telemetry_sample_seq++;
 }
 
 static int64_t ink_choose_attn_splits(const InkSession *s, int64_t n_keys, int64_t nb) {
@@ -1844,6 +2049,13 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
     }
     pm_barrier(batch);
     prof_mark(bp, 3); batch = *bp; /* 3: attn_output (Q8_0+conv) */
+    int cap_moe = (s->telem_cap_active && s->telem_cap_exec_slot == s->telem_cap_target_moe_slot);
+    if (cap_moe && s->telem_cap_do_cal) {
+        double dt = telem_split_wait(s, bp, s->telem_cap_slot);
+        if (dt < 0.0) return 1;
+        batch = *bp;
+        s->telem_cal_attn_s = dt;
+    }
 
     /* ffn_inp = cur (skip K_COPY when fused MoE down updates cur in-place -> -48 dispatches/tok!) */
     int moe_dn_inplace = ((s->fast_buf && (FL->moe_dn_q4s.qs.off >= 0 || FL->moe_dn_q4.off >= 0)) ||
@@ -1992,16 +2204,24 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
     int64_t n_ff = hp->n_ff_exp;
     int64_t gu_items_2r = (int64_t)hp->n_expert_used * ((n_ff + 7) / 8);
     int64_t gu_items_q8 = (int64_t)hp->n_expert_used * ((n_ff + 3) / 4);
+    PmBuffer layer_moe_ids = (cap_moe && s->telem_moe_ids[s->telem_cap_slot]) ? s->telem_moe_ids[s->telem_cap_slot] : s->moe_ids;
+    PmBuffer layer_moe_wts = (cap_moe && s->telem_moe_wts[s->telem_cap_slot]) ? s->telem_moe_wts[s->telem_cap_slot] : s->moe_wts;
     if (!use_fused_rtr) {
         CALL(s, batch, K_ROUTER, 1, a_int(hp->n_expert), a_int(hp->n_expert_used),
              a_int(L->ffn_exp_probs_b.present ? 1 : 0), a_f32(hp->expert_weights_scale),
              a_f32v(s->router_logits, 0, hp->n_expert),
              L->ffn_exp_probs_b.present ? a_tensor_f32(s, &L->ffn_exp_probs_b) : a_f32v(s->dummy_f32, 0, 64),
-             a_u32v(s->moe_ids, 0, hp->n_expert_used),
-             a_f32v(s->moe_wts, 0, hp->n_expert_used));
+             a_u32v(layer_moe_ids, 0, hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, hp->n_expert_used));
         pm_barrier(batch);
     }
     prof_mark(bp, 4); batch = *bp; /* 4: moe prep (mix+norm+router_gemv) */
+    if (cap_moe && s->telem_cap_do_cal) {
+        double dt = telem_split_wait(s, bp, s->telem_cap_slot);
+        if (dt < 0.0) return 1;
+        batch = *bp;
+        s->telem_cal_router_s = dt;
+    }
 
     PmBuffer moe_x_in = (ffn_deferred_rms != 0) ? s->o_raw : s->norm_buf;
     int64_t ffn_n_parts = (ffn_deferred_rms > 0) ? (int64_t)ffn_deferred_rms : 0;
@@ -2016,8 +2236,8 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
              a_f32v(s->rms_parts, 0, 3 * 128),
              a_f32v(s->router_logits, 0, hp->n_expert),
              L->ffn_exp_probs_b.present ? a_tensor_f32(s, &L->ffn_exp_probs_b) : a_f32v(s->dummy_f32, 0, 64),
-             a_u32v(s->moe_ids, 0, hp->n_expert_used),
-             a_f32v(s->moe_wts, 0, hp->n_expert_used),
+             a_u32v(layer_moe_ids, 0, hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, hp->n_expert_used),
              a_f32v(s->moe_hid, 0, hp->n_expert_used * n_ff));
     } else if (s->fast_buf && FL->moe_gu_q4.off >= 0) {
         CALL(s, batch, K_MOE_GU_Q4, gu_items_2r, a_int(n_ff), a_int(d),
@@ -2030,8 +2250,8 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
              a_f32v(s->rms_parts, 0, 3 * 128),
              a_f32v(s->router_logits, 0, hp->n_expert),
              L->ffn_exp_probs_b.present ? a_tensor_f32(s, &L->ffn_exp_probs_b) : a_f32v(s->dummy_f32, 0, 64),
-             a_u32v(s->moe_ids, 0, hp->n_expert_used),
-             a_f32v(s->moe_wts, 0, hp->n_expert_used),
+             a_u32v(layer_moe_ids, 0, hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, hp->n_expert_used),
              a_f32v(s->moe_hid, 0, hp->n_expert_used * n_ff));
     } else if (s->iq4s_buf && FL->moe_gu_iq4s.qs.off >= 0) {
         CALL(s, batch, K_MOE_GU_IQ4S, gu_items_2r, a_int(n_ff), a_int(d),
@@ -2044,8 +2264,8 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
              a_f32v(s->rms_parts, 0, 3 * 128),
              a_f32v(s->router_logits, 0, hp->n_expert),
              L->ffn_exp_probs_b.present ? a_tensor_f32(s, &L->ffn_exp_probs_b) : a_f32v(s->dummy_f32, 0, 64),
-             a_u32v(s->moe_ids, 0, hp->n_expert_used),
-             a_f32v(s->moe_wts, 0, hp->n_expert_used),
+             a_u32v(layer_moe_ids, 0, hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, hp->n_expert_used),
              a_f32v(s->moe_hid, 0, hp->n_expert_used * n_ff));
     } else if (L->ffn_gate_up_exps.type == INK_GGML_IQ4_NL) {
         CALL(s, batch, K_MOE_GU_IQ4, gu_items_2r, a_int(n_ff), a_int(d),
@@ -2058,8 +2278,8 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
              a_f32v(s->rms_parts, 0, 3 * 128),
              a_f32v(s->router_logits, 0, hp->n_expert),
              L->ffn_exp_probs_b.present ? a_tensor_f32(s, &L->ffn_exp_probs_b) : a_f32v(s->dummy_f32, 0, 64),
-             a_u32v(s->moe_ids, 0, hp->n_expert_used),
-             a_f32v(s->moe_wts, 0, hp->n_expert_used),
+             a_u32v(layer_moe_ids, 0, hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, hp->n_expert_used),
              a_f32v(s->moe_hid, 0, hp->n_expert_used * n_ff));
     } else if (use_mma_b1 && L->ffn_gate_up_exps.type == INK_GGML_Q8_0) {
         int64_t gpe = (n_ff + 7) / 8;
@@ -2067,7 +2287,7 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
              a_int(L->ffn_exp_probs_b.present ? 1 : 0), a_f32(hp->expert_weights_scale),
              a_f32v(s->router_logits, 0, hp->n_expert),
              L->ffn_exp_probs_b.present ? a_tensor_f32(s, &L->ffn_exp_probs_b) : a_f32v(s->dummy_f32, 0, 64),
-             a_u32v(s->moe_ids, 0, hp->n_expert_used), a_f32v(s->moe_wts, 0, hp->n_expert_used),
+             a_u32v(layer_moe_ids, 0, hp->n_expert_used), a_f32v(layer_moe_wts, 0, hp->n_expert_used),
              a_u32v(s->spec_u_eids, 0, 64), a_u32v(s->spec_u_mask, 0, 64),
              a_u32v(s->spec_u_slot, 0, 64 * 8), a_u32v(s->spec_u_cnt, 0, 4));
         pm_barrier(batch);
@@ -2082,14 +2302,14 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
              a_f32(hp->situ_beta), a_f32(hp->situ_linear_beta),
              a_tensor_u16(s, &L->ffn_gate_up_exps),
              a_f32v(s->norm_buf, 0, d),
-             a_u32v(s->moe_ids, 0, hp->n_expert_used),
+             a_u32v(layer_moe_ids, 0, hp->n_expert_used),
              a_f32v(s->moe_hid, 0, hp->n_expert_used * n_ff));
     } else if (ink_ggml_type_supported(L->ffn_gate_up_exps.type)) {
         CALL(s, batch, K_MOE_GU_GGML, gu_items_q8, a_int(n_ff), a_int(d), a_int((int64_t)L->ffn_gate_up_exps.type),
              a_f32(hp->situ_beta), a_f32(hp->situ_linear_beta),
              a_tensor_ggml_u16(s, &L->ffn_gate_up_exps), a_ggml_grids(s),
              a_f32v(s->norm_buf, 0, d),
-             a_u32v(s->moe_ids, 0, hp->n_expert_used),
+             a_u32v(layer_moe_ids, 0, hp->n_expert_used),
              a_f32v(s->moe_hid, 0, hp->n_expert_used * n_ff));
     } else {
         snprintf(s->error, sizeof s->error, "unsupported gate_up type %u (%s)", L->ffn_gate_up_exps.type, ink_ggml_type_name(L->ffn_gate_up_exps.type));
@@ -2110,7 +2330,7 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
                  a_int(L->ffn_exp_probs_b.present ? 1 : 0), a_f32(hp->expert_weights_scale),
                  a_f32v(s->router_logits, 0, hp->n_expert),
                  L->ffn_exp_probs_b.present ? a_tensor_f32(s, &L->ffn_exp_probs_b) : a_f32v(s->dummy_f32, 0, 64),
-                 a_u32v(s->moe_ids, 0, hp->n_expert_used), a_f32v(s->moe_wts, 0, hp->n_expert_used),
+                 a_u32v(layer_moe_ids, 0, hp->n_expert_used), a_f32v(layer_moe_wts, 0, hp->n_expert_used),
                  a_u32v(s->spec_u_eids, 0, 64), a_u32v(s->spec_u_mask, 0, 64),
                  a_u32v(s->spec_u_slot, 0, 64 * 8), a_u32v(s->spec_u_cnt, 0, 4));
             pm_barrier(batch);
@@ -2139,7 +2359,7 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
             pm_barrier(batch);
             CALL(s, batch, K_MOE_SUM_ABLATE_CONV_NB, 1, a_int(d), a_int(1), a_int(hp->n_expert_used), a_int(1),
                  a_f32v(s->moe_slot_out, 0, hp->n_expert_used * d),
-                 a_f32v(s->moe_wts, 0, hp->n_expert_used),
+                 a_f32v(layer_moe_wts, 0, hp->n_expert_used),
                  a_int((int64_t)(1 + ip) * d), a_ablate_dirs(s),
                  a_tensor_f32(s, &L->ffn_post_conv), a_conv_fo(s, il),
                  a_f32v(ffn_res, 0, d), a_raw_fo(s, il), a_f32v(s->cur, 0, d));
@@ -2148,8 +2368,8 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
                  a_int((int64_t)L->ffn_down_exps.type), a_int(0),
                  a_tensor_ggml_u16(s, &L->ffn_down_exps), a_ggml_grids(s),
                  a_f32v(s->moe_hid, 0, hp->n_expert_used * n_ff),
-                 a_u32v(s->moe_ids, 0, hp->n_expert_used),
-                 a_f32v(s->moe_wts, 0, hp->n_expert_used),
+                 a_u32v(layer_moe_ids, 0, hp->n_expert_used),
+                 a_f32v(layer_moe_wts, 0, hp->n_expert_used),
                  a_tensor_f32(s, &L->ffn_post_conv), a_conv_fo(s, il),
                  a_f32v(ffn_res, 0, d), a_f32v(s->moe_out, 0, d));
             pm_barrier(batch);
@@ -2167,8 +2387,8 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
         CALL(s, batch, s->fast_is_q8s ? K_MOE_DOWN_Q8S : K_MOE_DOWN_Q4S, (d + 7) / 8, a_int(d), a_int(n_ff), a_int(hp->n_expert_used),
              a_fast_u32(s, &FL->moe_dn_q4s.qs), a_fast_u16(s, &FL->moe_dn_q4s.ds),
              a_f32v(s->moe_hid, 0, hp->n_expert_used * n_ff),
-             a_u32v(s->moe_ids, 0, hp->n_expert_used),
-             a_f32v(s->moe_wts, 0, hp->n_expert_used),
+             a_u32v(layer_moe_ids, 0, hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, hp->n_expert_used),
              a_tensor_f32(s, &L->ffn_post_conv),
              a_conv_fo(s, il),
              a_f32v(s->cur, 0, d),
@@ -2179,8 +2399,8 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
         CALL(s, batch, K_MOE_DOWN_Q4, (d + 7) / 8, a_int(d), a_int(n_ff), a_int(hp->n_expert_used),
              a_fast_u16(s, &FL->moe_dn_q4),
              a_f32v(s->moe_hid, 0, hp->n_expert_used * n_ff),
-             a_u32v(s->moe_ids, 0, hp->n_expert_used),
-             a_f32v(s->moe_wts, 0, hp->n_expert_used),
+             a_u32v(layer_moe_ids, 0, hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, hp->n_expert_used),
              a_tensor_f32(s, &L->ffn_post_conv),
              a_conv_fo(s, il),
              a_f32v(s->cur, 0, d),
@@ -2191,8 +2411,8 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
         CALL(s, batch, K_MOE_DOWN_IQ4S, (d + 7) / 8, a_int(d), a_int(n_ff), a_int(hp->n_expert_used),
              a_iq4s_u32(s, &FL->moe_dn_iq4s.qs), a_iq4s_u16(s, &FL->moe_dn_iq4s.ds),
              a_f32v(s->moe_hid, 0, hp->n_expert_used * n_ff),
-             a_u32v(s->moe_ids, 0, hp->n_expert_used),
-             a_f32v(s->moe_wts, 0, hp->n_expert_used),
+             a_u32v(layer_moe_ids, 0, hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, hp->n_expert_used),
              a_tensor_f32(s, &L->ffn_post_conv),
              a_conv_fo(s, il),
              a_f32v(s->cur, 0, d),
@@ -2203,8 +2423,8 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
         CALL(s, batch, K_MOE_DOWN_IQ4, (d + 7) / 8, a_int(d), a_int(n_ff), a_int(hp->n_expert_used),
              a_tensor_u16(s, &L->ffn_down_exps),
              a_f32v(s->moe_hid, 0, hp->n_expert_used * n_ff),
-             a_u32v(s->moe_ids, 0, hp->n_expert_used),
-             a_f32v(s->moe_wts, 0, hp->n_expert_used),
+             a_u32v(layer_moe_ids, 0, hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, hp->n_expert_used),
              a_tensor_f32(s, &L->ffn_post_conv),
              a_conv_fo(s, il),
              a_f32v(s->cur, 0, d),
@@ -2222,7 +2442,7 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
         pm_barrier(batch);
         CALL(s, batch, K_MOE_DOWN_P2_NB, (d + 63) / 64, a_int(d), a_int(1), a_int(hp->n_expert_used), a_int(1),
              a_f32v(s->moe_slot_out, 0, hp->n_expert_used * d),
-             a_f32v(s->moe_wts, 0, hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, hp->n_expert_used),
              a_u32v(s->spec_u_mask, 0, 64), a_u32v(s->spec_u_slot, 0, 64 * 8), a_u32v(s->spec_u_cnt, 0, 4),
              a_tensor_f32(s, &L->ffn_post_conv), a_conv_fo(s, il),
              a_f32v(s->ffn_inp, 0, d), a_raw_fo(s, il), a_f32v(s->cur, 0, d));
@@ -2232,8 +2452,8 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
         CALL(s, batch, K_MOE_DOWN_Q8, dn_items, a_int(d), a_int(n_ff), a_int(hp->n_expert_used),
              a_tensor_u16(s, &L->ffn_down_exps),
              a_f32v(s->moe_hid, 0, hp->n_expert_used * n_ff),
-             a_u32v(s->moe_ids, 0, hp->n_expert_used),
-             a_f32v(s->moe_wts, 0, hp->n_expert_used),
+             a_u32v(layer_moe_ids, 0, hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, hp->n_expert_used),
              a_tensor_f32(s, &L->ffn_post_conv),
              a_conv_fo(s, il),
              a_f32v(s->ffn_inp, 0, d),
@@ -2245,8 +2465,8 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
              a_int((int64_t)L->ffn_down_exps.type), a_int(1),
              a_tensor_ggml_u16(s, &L->ffn_down_exps), a_ggml_grids(s),
              a_f32v(s->moe_hid, 0, hp->n_expert_used * n_ff),
-             a_u32v(s->moe_ids, 0, hp->n_expert_used),
-             a_f32v(s->moe_wts, 0, hp->n_expert_used),
+             a_u32v(layer_moe_ids, 0, hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, hp->n_expert_used),
              a_tensor_f32(s, &L->ffn_post_conv),
              a_conv_fo(s, il),
              a_f32v(ffn_res, 0, d),
@@ -2256,6 +2476,12 @@ static int dispatch_layer(InkSession *s, PmBatch *bp, int il, int ip, int *n_blo
     } else {
         snprintf(s->error, sizeof s->error, "unsupported down type %u (%s)", L->ffn_down_exps.type, ink_ggml_type_name(L->ffn_down_exps.type));
         return 1;
+    }
+    if (cap_moe && s->telem_cap_do_cal) {
+        double dt = telem_split_wait(s, bp, s->telem_cap_slot);
+        if (dt < 0.0) return 1;
+        batch = *bp;
+        s->telem_cal_ffn_s = dt;
     }
     return 0;
 }
@@ -4354,6 +4580,8 @@ static void ink_discard_prep(InkSession *s) {
     if (s && s->prep_batch) {
         pm_abort(s->prep_batch);
         s->prep_batch = NULL;
+        s->telemetry_probe_valid[s->prep_slot & 1] = 0;
+        s->telemetry_probe_cal[s->prep_slot & 1] = 0;
     }
 }
 
@@ -4365,6 +4593,8 @@ static void ink_cancel_inflight(InkSession *s) {
         if (s->conv_all && s->conv_backup && s->conv_all_elems > 0) {
             memcpy(pm_contents(s->conv_all), pm_contents(s->conv_backup), (size_t)s->conv_all_elems * sizeof(float));
         }
+        s->telemetry_probe_valid[s->inflight_slot & 1] = 0;
+        s->telemetry_probe_cal[s->inflight_slot & 1] = 0;
         s->next_m4_slot = s->inflight_slot ^ 1;
         s->inflight_active = 0;
     }
@@ -4434,6 +4664,9 @@ void ink_close(InkSession *s) {
     pm_free(s->weights_buf);
     pm_free(s->ablate_dirs);
     pm_free(s->ggml_grids);
+    pm_free(s->telem_moe_ids[0]); pm_free(s->telem_moe_ids[1]);
+    pm_free(s->telem_moe_wts[0]); pm_free(s->telem_moe_wts[1]);
+    pm_free(s->telem_res[0]); pm_free(s->telem_res[1]);
     for (int k = 0; k < K_COUNT; k++) pm_kernel_free(s->kernels[k]);
     pm_unload(s->module);
     ink_lora_close(&s->lora);
@@ -4510,6 +4743,12 @@ void ink_reset(InkSession *s) {
     s->dspark.draft_gpu_s = 0.0;
     s->sampled_mode = 0;
     s->spec_round_open = 0;
+    s->telemetry_has_sample = 0;
+    s->telemetry_probe_valid[0] = 0;
+    s->telemetry_probe_valid[1] = 0;
+    s->telemetry_probe_cal[0] = 0;
+    s->telemetry_probe_cal[1] = 0;
+    s->telem_pending_dspark = 0;
     s->ema_base_ms = s->fast_is_q8s ? 10.5f : 9.2f;
     {
         static const float init_vr[9] = {1.0f, 1.0f, 1.55f, 1.95f, 2.30f, 2.60f, 2.90f, 3.18f, 3.45f};
@@ -5135,6 +5374,8 @@ int ink_prefix_restore(InkSession *s, const int32_t *tokens, int n_tokens) {
     s->spec_head = 0;
     s->spec_tail = 0;
     s->spec_active_idx = -1;
+    s->telemetry_has_sample = 0;
+    s->telem_pending_dspark = 0;
     const InkHParams *hp = &s->gguf.hp;
     int best = -1;
     int best_need_swa = 0;
@@ -5290,6 +5531,34 @@ static int enqueue_step(InkSession *s, PmBatch *bp, int32_t token_id, PmBuffer i
     int64_t tap_slot = (cap_taps && s->dspark.pending_got > 0) ? (int64_t)s->dspark.pending_got : 0;
 
     int64_t d = hp->n_embd;
+    int os_t = out_slot & 1;
+    int t_stride = s->telemetry_stride > 0 ? s->telemetry_stride : 4;
+    int do_probe = (s->telemetry_enabled && compute_logits && !do_prof &&
+                    s->telem_res[os_t] && s->telem_moe_ids[os_t] && s->telem_moe_wts[os_t] &&
+                    ((s->pos % t_stride) == 0 || !s->telemetry_has_sample));
+    int do_cal = (do_probe && advance_state && !indirect_tok_buf &&
+                  (!s->telem_phase_cal_valid || (s->telemetry_sample_seq > 0 && (s->telemetry_sample_seq % 32) == 0)));
+    s->telemetry_probe_valid[os_t] = do_probe;
+    s->telemetry_probe_cal[os_t] = do_cal;
+    s->telem_cap_active = do_probe;
+    s->telem_cap_slot = os_t;
+    s->telem_cap_do_cal = do_cal;
+    s->telem_cap_exec_slot = -1;
+    s->telem_cap_target_moe_slot = -1;
+    if (do_probe) {
+        int mslot = telem_pick_next_moe_slot(s);
+        s->telem_cap_target_moe_slot = mslot;
+        s->telemetry_probe_moe_slot[os_t] = mslot;
+        s->telemetry_probe_moe_pass[os_t] = telem_exec_slot_pass(hp, mslot);
+        s->telemetry_probe_pos[os_t] = s->pos;
+        if (do_cal) {
+            s->telem_cal_embed_s = 0.0;
+            s->telem_cal_attn_s = 0.0;
+            s->telem_cal_router_s = 0.0;
+            s->telem_cal_ffn_s = 0.0;
+            s->telem_cal_extra_s = 0.0;
+        }
+    }
     /* 1. Embedding lookup + token_embd_norm (+ concurrent conv_all backup when GPU-chained speculatively) */
     if (indirect_tok_buf) {
         if (save_conv_backup && s->conv_all_elems > 0) {
@@ -5328,10 +5597,21 @@ static int enqueue_step(InkSession *s, PmBatch *bp, int32_t token_id, PmBuffer i
         }
     }
     pm_barrier(batch);
+    if (do_probe) {
+        CALL(s, batch, K_COPY, (d + INK_NT - 1) / INK_NT, a_int(d),
+             a_f32v(s->cur, 0, d), a_f32v(s->telem_res[os_t], 0, d));
+        if (do_cal) {
+            double dt = telem_split_wait(s, bp, os_t);
+            if (dt < 0.0) { s->telem_cap_active = 0; s->telem_cap_do_cal = 0; return 1; }
+            batch = *bp;
+            s->telem_cal_embed_s = dt;
+        }
+    }
 
     int n_blocks = 0;
     int start = (int)hp->loop_start;
     int end = (int)hp->loop_end;
+    int loop_len = end - start;
 
     /* 2. Prelude layers [0 .. start) */
     for (int il = 0; il < start; il++) {
@@ -5340,8 +5620,21 @@ static int enqueue_step(InkSession *s, PmBatch *bp, int32_t token_id, PmBuffer i
                  a_f32v(s->cur, 0, d), a_f32v(s->dspark.taps, (0 * tap_stride + tap_slot) * d, d));
             pm_barrier(batch);
         }
-        if (dispatch_layer(s, bp, il, il, &n_blocks, 0, -1, tau) != 0) return 1;
+        if (do_probe) {
+            s->telem_cap_exec_slot = il;
+            if (do_cal && il == s->telem_cap_target_moe_slot && il > 0) {
+                double dt = telem_split_wait(s, bp, os_t);
+                if (dt < 0.0) { s->telem_cap_active = 0; s->telem_cap_do_cal = 0; return 1; }
+                batch = *bp;
+                s->telem_cal_extra_s += dt;
+            }
+        }
+        if (dispatch_layer(s, bp, il, il, &n_blocks, 0, -1, tau) != 0) { s->telem_cap_active = 0; s->telem_cap_do_cal = 0; return 1; }
         batch = *bp;
+        if (do_probe) {
+            CALL(s, batch, K_COPY, (d + INK_NT - 1) / INK_NT, a_int(d),
+                 a_f32v(s->cur, 0, d), a_f32v(s->telem_res[os_t], (int64_t)(il + 1) * d, d));
+        }
     }
 
     /* Save prelude output and prelude blocks (concurrent) */
@@ -5401,21 +5694,52 @@ static int enqueue_step(InkSession *s, PmBatch *bp, int32_t token_id, PmBuffer i
                      a_f32v(s->cur, 0, d), a_f32v(s->dspark.taps, (2 * tap_stride + tap_slot) * d, d));
                 pm_barrier(batch);
             }
-            int il = (pass == 0) ? ip : (int)hp->n_phys + (pass - 1) * (end - start) + (ip - start);
+            int il = (pass == 0) ? ip : (int)hp->n_phys + (pass - 1) * loop_len + (ip - start);
+            int exec_slot = start + pass * loop_len + (ip - start);
+            if (do_probe) {
+                s->telem_cap_exec_slot = exec_slot;
+                if (do_cal && exec_slot == s->telem_cap_target_moe_slot && exec_slot > 0) {
+                    double dt = telem_split_wait(s, bp, os_t);
+                    if (dt < 0.0) { s->telem_cap_active = 0; s->telem_cap_do_cal = 0; return 1; }
+                    batch = *bp;
+                    s->telem_cal_extra_s += dt;
+                }
+            }
             if (pass == 0) {
-                if (dispatch_layer(s, bp, il, ip, &n_blocks, 0, -1, tau) != 0) return 1;
+                if (dispatch_layer(s, bp, il, ip, &n_blocks, 0, -1, tau) != 0) { s->telem_cap_active = 0; s->telem_cap_do_cal = 0; return 1; }
             } else {
-                if (dispatch_layer(s, bp, il, ip, &n_blocks, 1, bank_n_blocks, tau) != 0) return 1;
+                if (dispatch_layer(s, bp, il, ip, &n_blocks, 1, bank_n_blocks, tau) != 0) { s->telem_cap_active = 0; s->telem_cap_do_cal = 0; return 1; }
             }
             batch = *bp;
+            if (do_probe) {
+                CALL(s, batch, K_COPY, (d + INK_NT - 1) / INK_NT, a_int(d),
+                     a_f32v(s->cur, 0, d), a_f32v(s->telem_res[os_t], (int64_t)(exec_slot + 1) * d, d));
+            }
         }
     }
 
     /* 4. Coda layers [end .. n_phys) */
     for (int il = end; il < hp->n_phys; il++) {
-        if (dispatch_layer(s, bp, il, il, &n_blocks, 0, -1, tau) != 0) return 1;
+        int exec_slot = start + (int)hp->loop_count * loop_len + (il - end);
+        if (do_probe) {
+            s->telem_cap_exec_slot = exec_slot;
+            if (do_cal && exec_slot == s->telem_cap_target_moe_slot && exec_slot > 0) {
+                double dt = telem_split_wait(s, bp, os_t);
+                if (dt < 0.0) { s->telem_cap_active = 0; s->telem_cap_do_cal = 0; return 1; }
+                batch = *bp;
+                s->telem_cal_extra_s += dt;
+            }
+        }
+        if (dispatch_layer(s, bp, il, il, &n_blocks, 0, -1, tau) != 0) { s->telem_cap_active = 0; s->telem_cap_do_cal = 0; return 1; }
+        batch = *bp;
+        if (do_probe) {
+            CALL(s, batch, K_COPY, (d + INK_NT - 1) / INK_NT, a_int(d),
+                 a_f32v(s->cur, 0, d), a_f32v(s->telem_res[os_t], (int64_t)(exec_slot + 1) * d, d));
+        }
     }
     batch = *bp;
+    s->telem_cap_active = 0;
+    s->telem_cap_do_cal = 0;
 
     /* 5. Output mix -> output_norm -> lm_head -> logit softcap -> GPU argmax */
     if (compute_logits) {
@@ -5424,6 +5748,12 @@ static int enqueue_step(InkSession *s, PmBatch *bp, int32_t token_id, PmBuffer i
         PmBuffer l_dst = s->logits_buf[os];
         PmBuffer a_dst = s->argmax_out_buf[os];
         prof_mark(bp, 9); batch = *bp;
+        if (do_cal && s->telem_cap_target_moe_slot < s->n_slots - 1) {
+            double dt = telem_split_wait(s, bp, os_t);
+            if (dt < 0.0) return 1;
+            batch = *bp;
+            s->telem_cal_extra_s += dt;
+        }
         CALL(s, batch, K_MIX_RMSNORM, 1, a_int(d), a_int(n_blocks), a_f32(hp->rms_eps),
              a_f32v(s->blocks, 0, INK_MAX_BLOCKS * d),
              a_f32v(s->cur, 0, d),
@@ -6789,8 +7119,9 @@ static int run_chunk(InkSession *s, const int32_t *tokens, int nb, int compute_l
 
 /* ---- Sprint 71B: 100% lossless bit-exact tiny-batch (B=2..8) grouped-MoE verify + adaptive PLD ---- */
 
-static int dispatch_layer_nb(InkSession *s, PmBatch batch, int il, int ip, int *n_blocks,
+static int dispatch_layer_nb(InkSession *s, PmBatch *bp, int il, int ip, int *n_blocks,
                              int has_messages, int64_t nb) {
+    PmBatch batch = *bp;
     const InkHParams *hp = &s->gguf.hp;
     const InkLayerTensors *L = &s->gguf.layers[ip];
     const FastLayer *FL = &s->fast_layers[ip];
@@ -7061,6 +7392,13 @@ static int dispatch_layer_nb(InkSession *s, PmBatch batch, int il, int ip, int *
     }
     if (is_blk) (*n_blocks)++;
     pm_barrier(batch);
+    int cap_moe = (s->telem_cap_active && s->telem_cap_exec_slot == s->telem_cap_target_moe_slot);
+    if (cap_moe && s->telem_cap_do_cal) {
+        double dt = telem_split_wait(s, bp, s->telem_cap_slot);
+        if (dt < 0.0) return 1;
+        batch = *bp;
+        s->telem_cal_attn_s = dt;
+    }
 
     /* Wave 7: FFN fused depth-attention mix (+ RMSNorm or ctrl_prep + deferred rms_parts!) */
     int64_t ffn_n_parts = 0;
@@ -7122,14 +7460,22 @@ static int dispatch_layer_nb(InkSession *s, PmBatch batch, int il, int ip, int *
              a_f32v(s->o_raw, 0, bd), a_f32v(s->router_logits, 0, nb * hp->n_expert));
     }
     pm_barrier(batch);
+    PmBuffer layer_moe_ids = (cap_moe && s->telem_moe_ids[s->telem_cap_slot]) ? s->telem_moe_ids[s->telem_cap_slot] : s->moe_ids;
+    PmBuffer layer_moe_wts = (cap_moe && s->telem_moe_wts[s->telem_cap_slot]) ? s->telem_moe_wts[s->telem_cap_slot] : s->moe_wts;
     CALL(s, batch, K_MOE_PLAN_NB, 1, a_int(hp->n_expert), a_int(hp->n_expert_used), a_int(nb), a_int(gpe),
          a_int(L->ffn_exp_probs_b.present ? 1 : 0), a_f32(hp->expert_weights_scale),
          a_f32v(s->router_logits, 0, nb * hp->n_expert),
          L->ffn_exp_probs_b.present ? a_tensor_f32(s, &L->ffn_exp_probs_b) : a_f32v(s->dummy_f32, 0, 64),
-         a_u32v(s->moe_ids, 0, nb * hp->n_expert_used), a_f32v(s->moe_wts, 0, nb * hp->n_expert_used),
+         a_u32v(layer_moe_ids, 0, nb * hp->n_expert_used), a_f32v(layer_moe_wts, 0, nb * hp->n_expert_used),
          a_u32v(s->spec_u_eids, 0, 64), a_u32v(s->spec_u_mask, 0, 64),
          a_u32v(s->spec_u_slot, 0, 64 * 8), a_u32v(s->spec_u_cnt, 0, 4));
     pm_barrier(batch);
+    if (cap_moe && s->telem_cap_do_cal) {
+        double dt = telem_split_wait(s, bp, s->telem_cap_slot);
+        if (dt < 0.0) return 1;
+        batch = *bp;
+        s->telem_cal_router_s = dt;
+    }
 
     /* Wave 9: Indirect grouped unique-expert MoE GU (dequant-ONCE + aligned Q8S/Q4S/IQ4S + deferred rms_parts!) */
     int64_t max_u = nb * hp->n_expert_used;
@@ -7257,7 +7603,7 @@ static int dispatch_layer_nb(InkSession *s, PmBatch batch, int il, int ip, int *
         pm_barrier(batch);
         CALL(s, batch, K_MOE_SUM_ABLATE_CONV_NB, 1, a_int(d), a_int(nb), a_int(hp->n_expert_used), a_int(0),
              a_f32v(s->moe_slot_out, 0, nb * hp->n_expert_used * d),
-             a_f32v(s->moe_wts, 0, nb * hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, nb * hp->n_expert_used),
              a_int((int64_t)(1 + ip) * d), a_ablate_dirs(s),
              a_tensor_f32(s, &L->ffn_post_conv), a_conv_fo(s, il),
              a_f32v(s->cur, 0, bd), a_raw_fo(s, il), a_f32v(s->cur, 0, bd));
@@ -7281,7 +7627,7 @@ static int dispatch_layer_nb(InkSession *s, PmBatch batch, int il, int ip, int *
         pm_barrier(batch);
         CALL(s, batch, K_MOE_DOWN_P2_NB, (d + 63) / 64, a_int(d), a_int(nb), a_int(hp->n_expert_used), a_int(0),
              a_f32v(s->moe_slot_out, 0, nb * hp->n_expert_used * d),
-             a_f32v(s->moe_wts, 0, nb * hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, nb * hp->n_expert_used),
              a_u32v(s->spec_u_mask, 0, 64), a_u32v(s->spec_u_slot, 0, 64 * 8), a_u32v(s->spec_u_cnt, 0, 4),
              a_tensor_f32(s, &L->ffn_post_conv), a_conv_fo(s, il),
              a_f32v(s->cur, 0, bd), a_raw_fo(s, il), a_f32v(s->cur, 0, bd));
@@ -7291,7 +7637,7 @@ static int dispatch_layer_nb(InkSession *s, PmBatch batch, int il, int ip, int *
              a_f32v(s->moe_hid, 0, nb * hp->n_expert_used * n_ff),
              a_u32v(s->spec_u_eids, 0, 64), a_u32v(s->spec_u_mask, 0, 64),
              a_u32v(s->spec_u_slot, 0, 64 * 8), a_u32v(s->spec_u_cnt, 0, 4),
-             a_f32v(s->moe_wts, 0, nb * hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, nb * hp->n_expert_used),
              a_tensor_f32(s, &L->ffn_post_conv), a_conv_fo(s, il),
              a_f32v(s->cur, 0, bd), a_raw_fo(s, il), a_f32v(s->cur, 0, bd));
     } else if (s->iq4s_buf && FL->moe_dn_iq4s.qs.off >= 0) {
@@ -7314,7 +7660,7 @@ static int dispatch_layer_nb(InkSession *s, PmBatch batch, int il, int ip, int *
         pm_barrier(batch);
         CALL(s, batch, K_MOE_DOWN_P2_NB, (d + 63) / 64, a_int(d), a_int(nb), a_int(hp->n_expert_used), a_int(0),
              a_f32v(s->moe_slot_out, 0, nb * hp->n_expert_used * d),
-             a_f32v(s->moe_wts, 0, nb * hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, nb * hp->n_expert_used),
              a_u32v(s->spec_u_mask, 0, 64), a_u32v(s->spec_u_slot, 0, 64 * 8), a_u32v(s->spec_u_cnt, 0, 4),
              a_tensor_f32(s, &L->ffn_post_conv), a_conv_fo(s, il),
              a_f32v(s->cur, 0, bd), a_raw_fo(s, il), a_f32v(s->cur, 0, bd));
@@ -7338,7 +7684,7 @@ static int dispatch_layer_nb(InkSession *s, PmBatch batch, int il, int ip, int *
         pm_barrier(batch);
         CALL(s, batch, K_MOE_DOWN_P2_NB, (d + 63) / 64, a_int(d), a_int(nb), a_int(hp->n_expert_used), a_int(0),
              a_f32v(s->moe_slot_out, 0, nb * hp->n_expert_used * d),
-             a_f32v(s->moe_wts, 0, nb * hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, nb * hp->n_expert_used),
              a_u32v(s->spec_u_mask, 0, 64), a_u32v(s->spec_u_slot, 0, 64 * 8), a_u32v(s->spec_u_cnt, 0, 4),
              a_tensor_f32(s, &L->ffn_post_conv), a_conv_fo(s, il),
              a_f32v(s->cur, 0, bd), a_raw_fo(s, il), a_f32v(s->cur, 0, bd));
@@ -7348,7 +7694,7 @@ static int dispatch_layer_nb(InkSession *s, PmBatch batch, int il, int ip, int *
              a_f32v(s->moe_hid, 0, nb * hp->n_expert_used * n_ff),
              a_u32v(s->spec_u_eids, 0, 64), a_u32v(s->spec_u_mask, 0, 64),
              a_u32v(s->spec_u_slot, 0, 64 * 8), a_u32v(s->spec_u_cnt, 0, 4),
-             a_f32v(s->moe_wts, 0, nb * hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, nb * hp->n_expert_used),
              a_tensor_f32(s, &L->ffn_post_conv), a_conv_fo(s, il),
              a_f32v(s->cur, 0, bd), a_raw_fo(s, il), a_f32v(s->cur, 0, bd));
     } else {
@@ -7361,12 +7707,18 @@ static int dispatch_layer_nb(InkSession *s, PmBatch batch, int il, int ip, int *
         pm_barrier(batch);
         CALL(s, batch, K_MOE_DOWN_P2_NB, (d + 63) / 64, a_int(d), a_int(nb), a_int(hp->n_expert_used), a_int(0),
              a_f32v(s->moe_slot_out, 0, nb * hp->n_expert_used * d),
-             a_f32v(s->moe_wts, 0, nb * hp->n_expert_used),
+             a_f32v(layer_moe_wts, 0, nb * hp->n_expert_used),
              a_u32v(s->spec_u_mask, 0, 64), a_u32v(s->spec_u_slot, 0, 64 * 8), a_u32v(s->spec_u_cnt, 0, 4),
              a_tensor_f32(s, &L->ffn_post_conv), a_conv_fo(s, il),
              a_f32v(s->cur, 0, bd), a_raw_fo(s, il), a_f32v(s->cur, 0, bd));
     }
     pm_barrier(batch);
+    if (cap_moe && s->telem_cap_do_cal) {
+        double dt = telem_split_wait(s, bp, s->telem_cap_slot);
+        if (dt < 0.0) return 1;
+        batch = *bp;
+        s->telem_cal_ffn_s = dt;
+    }
     return 0;
 }
 
@@ -7385,18 +7737,46 @@ static int ink_verify_batch(InkSession *s, const int32_t *tokens, int nb) {
         taus[t] = 1.0f + hp->log_scale_alpha * logf(ratio);
     }
 
+    int t_stride = s->telemetry_stride > 0 ? s->telemetry_stride : 4;
+    int do_probe = (s->telemetry_enabled &&
+                    s->telem_res[0] && s->telem_moe_ids[0] && s->telem_moe_wts[0] &&
+                    (((s->pos % t_stride) == 0) || ((s->pos / t_stride) != ((s->pos + nb - 1) / t_stride)) || !s->telemetry_has_sample));
+    int do_cal = (do_probe && (!s->telem_phase_cal_valid || (s->telemetry_sample_seq > 0 && (s->telemetry_sample_seq % 32) == 0)));
+    s->telemetry_probe_valid[0] = do_probe;
+    s->telemetry_probe_cal[0] = do_cal;
+    s->telem_cap_active = do_probe;
+    s->telem_cap_slot = 0;
+    s->telem_cap_do_cal = do_cal;
+    s->telem_cap_exec_slot = -1;
+    s->telem_cap_target_moe_slot = -1;
+    if (do_probe) {
+        int mslot = telem_pick_next_moe_slot(s);
+        s->telem_cap_target_moe_slot = mslot;
+        s->telemetry_probe_moe_slot[0] = mslot;
+        s->telemetry_probe_moe_pass[0] = telem_exec_slot_pass(hp, mslot);
+        s->telemetry_probe_pos[0] = s->pos;
+        if (do_cal) {
+            s->telem_cal_embed_s = 0.0;
+            s->telem_cal_attn_s = 0.0;
+            s->telem_cal_router_s = 0.0;
+            s->telem_cal_ffn_s = 0.0;
+            s->telem_cal_extra_s = 0.0;
+        }
+    }
+
     PmBatch batch = NULL;
     if (pm_begin_concurrent(&batch) != PM_OK) {
+        s->telem_cap_active = 0; s->telem_cap_do_cal = 0;
         snprintf(s->error, sizeof s->error, "pm_begin_concurrent: %s", pm_log());
         return 1;
     }
     /* Lazy commit of any previous pending verify raw log + DSpark taps in the same command buffer! */
     if (s->conv_pending_n > 0) {
-        if (ink_enqueue_conv_commit(s, batch) != 0) { pm_abort(batch); return 1; }
+        if (ink_enqueue_conv_commit(s, batch) != 0) { s->telem_cap_active = 0; s->telem_cap_do_cal = 0; pm_abort(batch); return 1; }
     }
     int cap_taps = (s->dspark.ready && s->dspark.pos + s->dspark.pending_got == s->pos);
     if (cap_taps && s->dspark.pending_got > 0) {
-        if (ink_dspark_flush_pending(s, batch) != 0) { pm_abort(batch); return 1; }
+        if (ink_dspark_flush_pending(s, batch) != 0) { s->telem_cap_active = 0; s->telem_cap_do_cal = 0; pm_abort(batch); return 1; }
     }
 
     /* 1. Batched embedding lookup */
@@ -7416,10 +7796,20 @@ static int ink_verify_batch(InkSession *s, const int32_t *tokens, int nb) {
              a_f32v(s->cur, 0, bd));
     }
     pm_barrier(batch);
+    if (do_probe) {
+        CALL(s, batch, K_COPY, (d + INK_NT - 1) / INK_NT, a_int(d),
+             a_f32v(s->cur, 0, d), a_f32v(s->telem_res[0], 0, d));
+        if (do_cal) {
+            double dt = telem_split_wait(s, &batch, 0);
+            if (dt < 0.0) { s->telem_cap_active = 0; s->telem_cap_do_cal = 0; return 1; }
+            s->telem_cal_embed_s = dt;
+        }
+    }
 
     int n_blocks = 0;
     int start = (int)hp->loop_start;
     int end = (int)hp->loop_end;
+    int loop_len = end - start;
 
     /* 2. Prelude layers [0 .. start) */
     for (int il = 0; il < start; il++) {
@@ -7428,7 +7818,19 @@ static int ink_verify_batch(InkSession *s, const int32_t *tokens, int nb) {
                  a_f32v(s->cur, 0, bd), a_f32v(s->dspark.taps, 0, bd));
             pm_barrier(batch);
         }
-        if (dispatch_layer_nb(s, batch, il, il, &n_blocks, 0, nb) != 0) { pm_abort(batch); return 1; }
+        if (do_probe) {
+            s->telem_cap_exec_slot = il;
+            if (do_cal && il == s->telem_cap_target_moe_slot && il > 0) {
+                double dt = telem_split_wait(s, &batch, 0);
+                if (dt < 0.0) { s->telem_cap_active = 0; s->telem_cap_do_cal = 0; return 1; }
+                s->telem_cal_extra_s += dt;
+            }
+        }
+        if (dispatch_layer_nb(s, &batch, il, il, &n_blocks, 0, nb) != 0) { s->telem_cap_active = 0; s->telem_cap_do_cal = 0; if (batch) pm_abort(batch); return 1; }
+        if (do_probe) {
+            CALL(s, batch, K_COPY, (d + INK_NT - 1) / INK_NT, a_int(d),
+                 a_f32v(s->cur, 0, d), a_f32v(s->telem_res[0], (int64_t)(il + 1) * d, d));
+        }
     }
     /* Save prelude output & blocks */
     CALL(s, batch, K_COPY, (bd + INK_NT - 1) / INK_NT, a_int(bd), a_f32v(s->cur, 0, bd), a_f32v(s->prelude, 0, bd));
@@ -7483,14 +7885,48 @@ static int ink_verify_batch(InkSession *s, const int32_t *tokens, int nb) {
                      a_f32v(s->cur, 0, bd), a_f32v(s->dspark.taps, 2 * bd, bd));
                 pm_barrier(batch);
             }
-            int il = (pass == 0) ? ip : (int)hp->n_phys + (pass - 1) * (end - start) + (ip - start);
-            if (dispatch_layer_nb(s, batch, il, ip, &n_blocks, pass > 0 ? 1 : 0, nb) != 0) { pm_abort(batch); return 1; }
+            int il = (pass == 0) ? ip : (int)hp->n_phys + (pass - 1) * loop_len + (ip - start);
+            int exec_slot = start + pass * loop_len + (ip - start);
+            if (do_probe) {
+                s->telem_cap_exec_slot = exec_slot;
+                if (do_cal && exec_slot == s->telem_cap_target_moe_slot && exec_slot > 0) {
+                    double dt = telem_split_wait(s, &batch, 0);
+                    if (dt < 0.0) { s->telem_cap_active = 0; s->telem_cap_do_cal = 0; return 1; }
+                    s->telem_cal_extra_s += dt;
+                }
+            }
+            if (dispatch_layer_nb(s, &batch, il, ip, &n_blocks, pass > 0 ? 1 : 0, nb) != 0) { s->telem_cap_active = 0; s->telem_cap_do_cal = 0; if (batch) pm_abort(batch); return 1; }
+            if (do_probe) {
+                CALL(s, batch, K_COPY, (d + INK_NT - 1) / INK_NT, a_int(d),
+                     a_f32v(s->cur, 0, d), a_f32v(s->telem_res[0], (int64_t)(exec_slot + 1) * d, d));
+            }
         }
     }
 
     /* 4. Coda layers [end .. n_phys) */
     for (int il = end; il < hp->n_phys; il++) {
-        if (dispatch_layer_nb(s, batch, il, il, &n_blocks, 0, nb) != 0) { pm_abort(batch); return 1; }
+        int exec_slot = start + (int)hp->loop_count * loop_len + (il - end);
+        if (do_probe) {
+            s->telem_cap_exec_slot = exec_slot;
+            if (do_cal && exec_slot == s->telem_cap_target_moe_slot && exec_slot > 0) {
+                double dt = telem_split_wait(s, &batch, 0);
+                if (dt < 0.0) { s->telem_cap_active = 0; s->telem_cap_do_cal = 0; return 1; }
+                s->telem_cal_extra_s += dt;
+            }
+        }
+        if (dispatch_layer_nb(s, &batch, il, il, &n_blocks, 0, nb) != 0) { s->telem_cap_active = 0; s->telem_cap_do_cal = 0; if (batch) pm_abort(batch); return 1; }
+        if (do_probe) {
+            CALL(s, batch, K_COPY, (d + INK_NT - 1) / INK_NT, a_int(d),
+                 a_f32v(s->cur, 0, d), a_f32v(s->telem_res[0], (int64_t)(exec_slot + 1) * d, d));
+        }
+    }
+    s->telem_cap_active = 0;
+    s->telem_cap_do_cal = 0;
+
+    if (do_cal && s->telem_cap_target_moe_slot < s->n_slots - 1) {
+        double dt = telem_split_wait(s, &batch, 0);
+        if (dt < 0.0) return 1;
+        s->telem_cal_extra_s += dt;
     }
 
     /* 5. Fused Output mix+norm -> lm_head_nb (259 MB read ONCE for all nb tokens!) -> concurrent GPU argmax */
@@ -7542,9 +7978,11 @@ static int ink_verify_batch(InkSession *s, const int32_t *tokens, int nb) {
         snprintf(s->error, sizeof s->error, "pm_wait verify_batch: %s", pm_log());
         return 1;
     }
-    s->total_gpu_seconds += gpu_s;
-    s->dspark.last_verify_s = gpu_s;
-    s->last_verify_ms = (float)(gpu_s * 1000.0);
+    double full_gpu_s = gpu_s + (s->telemetry_probe_cal[0] ? telem_cal_pre_s(s) : 0.0);
+    s->total_gpu_seconds += full_gpu_s;
+    s->telem_verify_gpu_s = gpu_s;
+    s->dspark.last_verify_s = full_gpu_s;
+    s->last_verify_ms = (float)(full_gpu_s * 1000.0);
     if (nb >= 2 && nb <= 8 && s->last_verify_ms > 0.5f && s->last_verify_ms < 500.0f && s->ema_base_ms > 1.0f) {
         float vr = s->last_verify_ms / s->ema_base_ms;
         if (vr < 1.0f) vr = 1.0f;
@@ -7777,6 +8215,13 @@ static void ink_record_spec_outcome(InkSession *s, int used_dspark, int m, int m
 static void ink_finish_spec_round(InkSession *s) {
     if (!s || !s->spec_round_open) return;
     s->spec_round_open = 0;
+    if (s->telemetry_enabled && s->spec_round_dspark) {
+        s->telem_dspark_accepted_count = s->spec_round_hits;
+        s->telem_pending_dspark = 1;
+        if (s->telemetry_has_sample && s->last_telemetry.dspark_has_sample) {
+            s->last_telemetry.dspark_accepted_count = s->spec_round_hits;
+        }
+    }
     ink_record_spec_outcome(s, s->spec_round_dspark, s->spec_round_m, s->spec_round_match_n,
                             s->spec_round_hits, s->spec_round_pred, s->spec_round_cost_ms, s->pos);
 }
@@ -7795,7 +8240,15 @@ int ink_step(InkSession *s, int32_t token_id, int compute_logits) {
     if (s->spec_head < s->spec_tail && compute_logits && token_id == s->spec_q[s->spec_head]) {
         int idx = s->spec_head++;
         ink_sess_hist_push(s, token_id);
-        if (s->spec_round_open) s->spec_round_hits++;
+        if (s->spec_round_open) {
+            s->spec_round_hits++;
+            if (s->telemetry_enabled && s->spec_round_dspark) {
+                s->telem_dspark_accepted_count = s->spec_round_hits;
+                if (s->telemetry_has_sample && s->last_telemetry.dspark_has_sample) {
+                    s->last_telemetry.dspark_accepted_count = s->spec_round_hits;
+                }
+            }
+        }
         if (s->tok_hist && s->pos < s->max_ctx) {
             s->tok_hist[s->pos] = token_id;
             if (s->pos + 1 > s->tok_hist_len) s->tok_hist_len = s->pos + 1;
@@ -7961,6 +8414,25 @@ int ink_step(InkSession *s, int32_t token_id, int compute_logits) {
                 s->spec_round_cost_ms = round_cost_ms;
             }
 
+            if (s->telemetry_enabled) {
+                if (used_dspark) {
+                    int dc = m < 8 ? m : 8;
+                    s->telem_dspark_drafted_count = dc;
+                    for (int k = 0; k < dc; k++) s->telem_dspark_drafted_ids[k] = draft[k];
+                    s->telem_dspark_accepted_count = (!s->sampled_mode) ? q_end : 0;
+                    s->telem_dspark_draft_ms = (double)s->dspark.last_draft_ms;
+                    s->telem_dspark_verify_ms = (double)s->last_verify_ms;
+                    if (!s->sampled_mode) s->telem_pending_dspark = 1;
+                }
+                if (s->telemetry_probe_valid[0]) {
+                    ink_finalize_telemetry_sample(s, 0, pos0, token_id, s->telem_verify_gpu_s,
+                                                  used_dspark, m, draft, (!s->sampled_mode) ? q_end : 0,
+                                                  used_dspark ? (double)s->dspark.last_draft_ms : 0.0,
+                                                  (double)s->last_verify_ms);
+                    s->telemetry_probe_valid[0] = 0;
+                }
+            }
+
             /* Record token 0 in history & advance pos by 1; queue verified slots 1..q_end for instant 0.000ms hits! */
             ink_sess_hist_push(s, token_id);
             if (s->tok_hist && pos0 < s->max_ctx) {
@@ -8069,7 +8541,11 @@ int ink_step(InkSession *s, int32_t token_id, int compute_logits) {
         int dspark_want = (allow_spec && s->dspark.ready && !s->dspark.req_disabled &&
                            s->dspark.pos + s->dspark.pending_got == s->pos);
         int hold_for_spec = (allow_spec && (ink_pld_has_bigram(s->tok_hist, s->pos) || dspark_want));
-        if (compute_logits && s->pos < s->max_ctx && !dspark_want) {
+        int t_stride_next = s->telemetry_stride > 0 ? s->telemetry_stride : 4;
+        int want_next_cal = (s->telemetry_enabled && compute_logits &&
+                             (!s->telem_phase_cal_valid || (s->telemetry_sample_seq > 0 && (s->telemetry_sample_seq % 32) == 0)) &&
+                             (((s->pos % t_stride_next) == 0) || !s->telemetry_has_sample));
+        if (compute_logits && s->pos < s->max_ctx && !dspark_want && !want_next_cal) {
             s->next_m4_slot = cur_slot;
             PmBatch next_batch = NULL;
             if (pm_begin_concurrent_slot(&next_batch, next_slot) == PM_OK) {
@@ -8100,10 +8576,16 @@ int ink_step(InkSession *s, int32_t token_id, int compute_logits) {
             snprintf(s->error, sizeof s->error, "pm_wait_ticket: %s", pm_log());
             return 1;
         }
-        s->total_gpu_seconds += gpu_s;
-        if (gpu_s > 0.001 && gpu_s < 0.25) {
-            s->dspark.b1_ema_s = (s->dspark.b1_ema_s > 1e-4) ? (0.8 * s->dspark.b1_ema_s + 0.2 * gpu_s) : gpu_s;
-            s->ema_base_ms = 0.80f * s->ema_base_ms + 0.20f * (float)(gpu_s * 1000.0);
+        double full_gpu_s = gpu_s + (s->telemetry_probe_cal[cur_slot & 1] ? telem_cal_pre_s(s) : 0.0);
+        s->total_gpu_seconds += full_gpu_s;
+        if (s->telemetry_enabled && s->telemetry_probe_valid[cur_slot & 1]) {
+            ink_finalize_telemetry_sample(s, cur_slot & 1, s->telemetry_probe_pos[cur_slot & 1],
+                                          token_id, gpu_s, 0, 0, NULL, 0, 0.0, 0.0);
+            s->telemetry_probe_valid[cur_slot & 1] = 0;
+        }
+        if (full_gpu_s > 0.001 && full_gpu_s < 0.25) {
+            s->dspark.b1_ema_s = (s->dspark.b1_ema_s > 1e-4) ? (0.8 * s->dspark.b1_ema_s + 0.2 * full_gpu_s) : full_gpu_s;
+            s->ema_base_ms = 0.80f * s->ema_base_ms + 0.20f * (float)(full_gpu_s * 1000.0);
         }
         if (compute_logits) {
             int32_t next_tok = (int32_t)((const uint32_t *)pm_contents(s->argmax_out_buf[cur_slot]))[0];
@@ -8134,13 +8616,19 @@ int ink_step(InkSession *s, int32_t token_id, int compute_logits) {
         return 1;
     }
     if (enqueue_step(s, &batch, token_id, NULL, 0, 0, compute_logits, 1) != 0) {
-        pm_wait(batch, NULL);
+        if (batch) pm_wait(batch, NULL);
         return 1;
     }
     double gpu_s = 0.0;
     if (pm_wait(batch, &gpu_s) != PM_OK) {
         snprintf(s->error, sizeof s->error, "pm_wait: %s", pm_log());
         return 1;
+    }
+    double full_gpu_s = gpu_s + (s->telemetry_probe_cal[0] ? telem_cal_pre_s(s) : 0.0);
+    if (s->telemetry_enabled && s->telemetry_probe_valid[0]) {
+        ink_finalize_telemetry_sample(s, 0, s->telemetry_probe_pos[0], token_id, gpu_s,
+                                      0, 0, NULL, 0, 0.0, 0.0);
+        s->telemetry_probe_valid[0] = 0;
     }
     if (compute_logits) {
         s->prev_argmax = (int32_t)((const uint32_t *)pm_contents(s->argmax_out_buf[0]))[0];
@@ -8149,7 +8637,7 @@ int ink_step(InkSession *s, int32_t token_id, int compute_logits) {
         s->has_prev_argmax = 0;
     }
     s->greedy_streak = 0;
-    s->total_gpu_seconds += gpu_s;
+    s->total_gpu_seconds += full_gpu_s;
     return 0;
 }
 
@@ -8506,6 +8994,11 @@ int ink_verify_draft(InkSession *s, const int32_t *tokens, int nb,
         s->pos = pos0 + a;
         ink_mark_written(s, pos0 + nb);
         s->total_steps += a;
+        if (s->telemetry_enabled && s->telemetry_probe_valid[0]) {
+            ink_finalize_telemetry_sample(s, 0, pos0, tokens[0], s->telem_verify_gpu_s,
+                                          1, nb - 1, tokens + 1, accepted, 0.0, (double)s->last_verify_ms);
+            s->telemetry_probe_valid[0] = 0;
+        }
         *out_next_token = next_tok;
         return accepted;
     }
@@ -8585,6 +9078,52 @@ const char *ink_error(const InkSession *s) { return s ? s->error : "null session
 const char *ink_backend_name(const InkSession *s) { (void)s; return "psionic-metal"; }
 double ink_last_gpu_seconds(const InkSession *s) { return s ? s->total_gpu_seconds : 0.0; }
 const InkMemoryBudget *ink_memory_budget(const InkSession *s) { return s ? &s->budget : NULL; }
+
+void ink_set_telemetry_enabled(InkSession *s, int enabled, int stride) {
+    if (!s) return;
+    int en = enabled ? 1 : 0;
+    if (stride < 1) stride = 1;
+    if (stride > 64) stride = 64;
+    if (en == s->telemetry_enabled && (!en || stride == s->telemetry_stride)) return;
+    ink_cancel_inflight(s);
+    if (en) {
+        size_t res_bytes = (size_t)(s->n_slots + 1) * (size_t)s->gguf.hp.n_embd * sizeof(float);
+        size_t moe_bytes = (size_t)INK_SPEC_MAX_NB * 16u * sizeof(uint32_t);
+        int ok = 1;
+        for (int sl = 0; sl < 2; sl++) {
+            if (!s->telem_moe_ids[sl] && alloc_buf_unset(s, &s->telem_moe_ids[sl], moe_bytes) != 0) ok = 0;
+            if (!s->telem_moe_wts[sl] && alloc_buf_unset(s, &s->telem_moe_wts[sl], moe_bytes) != 0) ok = 0;
+            if (!s->telem_res[sl] && alloc_buf_unset(s, &s->telem_res[sl], res_bytes) != 0) ok = 0;
+        }
+        if (!ok) {
+            s->telemetry_enabled = 0;
+            return;
+        }
+        pm_commit_residency();
+        s->telemetry_probe_valid[0] = 0;
+        s->telemetry_probe_valid[1] = 0;
+        s->telemetry_probe_cal[0] = 0;
+        s->telemetry_probe_cal[1] = 0;
+        s->telemetry_has_sample = 0;
+        s->telem_pending_dspark = 0;
+    } else {
+        s->telemetry_probe_valid[0] = 0;
+        s->telemetry_probe_valid[1] = 0;
+        s->telemetry_probe_cal[0] = 0;
+        s->telemetry_probe_cal[1] = 0;
+        s->telem_cap_active = 0;
+        s->telem_cap_do_cal = 0;
+        s->telem_pending_dspark = 0;
+    }
+    s->telemetry_enabled = en;
+    s->telemetry_stride = stride;
+}
+
+int ink_get_last_telemetry(const InkSession *s, InkTelemetrySample *out) {
+    if (!s || !out || !s->telemetry_has_sample) return 0;
+    *out = s->last_telemetry;
+    return 1;
+}
 
 static float cpu_nvfp4_val(uint32_t nib) {
     static const float t[8] = {0.0f, 0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f};

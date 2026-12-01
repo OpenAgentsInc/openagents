@@ -52,6 +52,21 @@ static void ink_mutex_init(InkMutex *m) { InitializeCriticalSection(m); }
 static void ink_mutex_destroy(InkMutex *m) { DeleteCriticalSection(m); }
 static void ink_mutex_lock(InkMutex *m) { EnterCriticalSection(m); }
 static void ink_mutex_unlock(InkMutex *m) { LeaveCriticalSection(m); }
+typedef CONDITION_VARIABLE InkCond;
+static void ink_cond_init(InkCond *c) { InitializeConditionVariable(c); }
+static void ink_cond_destroy(InkCond *c) { (void)c; }
+static void ink_cond_broadcast(InkCond *c) { WakeAllConditionVariable(c); }
+static void ink_cond_timedwait_ms(InkCond *c, InkMutex *m, int ms) { SleepConditionVariableCS(c, m, (DWORD)ms); }
+typedef volatile LONG InkAtomicInt;
+static inline int ink_atomic_load(const InkAtomicInt *p) { return (int)InterlockedCompareExchange((volatile LONG *)p, 0, 0); }
+static inline void ink_atomic_store(InkAtomicInt *p, int v) { InterlockedExchange(p, (LONG)v); }
+#if defined(__GNUC__) || defined(__clang__)
+#define INK_LIKELY(x)   __builtin_expect(!!(x), 1)
+#define INK_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#else
+#define INK_LIKELY(x)   (x)
+#define INK_UNLIKELY(x) (x)
+#endif
 typedef void (*InkThreadFn)(void *);
 typedef struct { InkThreadFn fn; void *arg; } InkWinThread;
 static DWORD WINAPI ink_win_thread(LPVOID p) {
@@ -132,12 +147,64 @@ static double now_sec(void) {
     QueryPerformanceCounter(&c);
     return (double)c.QuadPart / (double)f.QuadPart;
 }
+static int64_t now_epoch_ms(void) {
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    uint64_t t = ((uint64_t)ft.dwHighDateTime << 32) | (uint64_t)ft.dwLowDateTime;
+    return (int64_t)((t / 10000ULL) - 11644473600000ULL);
+}
+static void sock_set_nonblocking(int fd, int nb) {
+    u_long mode = nb ? 1UL : 0UL;
+    ioctlsocket((SOCKET)fd, FIONBIO, &mode);
+}
+static int sock_would_block(void) { return WSAGetLastError() == WSAEWOULDBLOCK; }
+static int sock_poll_rw(int fd, int want_write, int timeout_ms, int *can_write, int *peer_gone) {
+    if (can_write) *can_write = 0;
+    if (peer_gone) *peer_gone = 0;
+    fd_set rfds, wfds, efds;
+    FD_ZERO(&rfds); FD_ZERO(&wfds); FD_ZERO(&efds);
+    FD_SET((SOCKET)fd, &rfds);
+    FD_SET((SOCKET)fd, &efds);
+    if (want_write) FD_SET((SOCKET)fd, &wfds);
+    struct timeval tv;
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    int r = select(0, &rfds, want_write ? &wfds : NULL, &efds, &tv);
+    if (r < 0) { if (peer_gone) *peer_gone = 1; return -1; }
+    if (r == 0) return 0;
+    if (FD_ISSET((SOCKET)fd, &efds)) { if (peer_gone) *peer_gone = 1; return 1; }
+    if (FD_ISSET((SOCKET)fd, &rfds)) {
+        char b = 0;
+        int n = recv((SOCKET)fd, &b, 1, MSG_PEEK);
+        if (n == 0 || (n < 0 && WSAGetLastError() != WSAEWOULDBLOCK)) {
+            if (peer_gone) *peer_gone = 1;
+            return 1;
+        }
+    }
+    if (want_write && FD_ISSET((SOCKET)fd, &wfds)) { if (can_write) *can_write = 1; }
+    return 1;
+}
+static int sock_peer_is_loopback(int fd) {
+    struct sockaddr_storage ss;
+    int slen = (int)sizeof ss;
+    if (getpeername((SOCKET)fd, (struct sockaddr *)&ss, &slen) != 0) return 0;
+    if (ss.ss_family == AF_INET) {
+        uint32_t ip = ntohl(((const struct sockaddr_in *)&ss)->sin_addr.s_addr);
+        return (ip >> 24) == 127u;
+    }
+    if (ss.ss_family == AF_INET6) {
+        return IN6_IS_ADDR_LOOPBACK(&((const struct sockaddr_in6 *)&ss)->sin6_addr) ? 1 : 0;
+    }
+    return 0;
+}
 #else
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <strings.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -146,6 +213,23 @@ static void ink_mutex_init(InkMutex *m) { pthread_mutex_init(m, NULL); }
 static void ink_mutex_destroy(InkMutex *m) { pthread_mutex_destroy(m); }
 static void ink_mutex_lock(InkMutex *m) { pthread_mutex_lock(m); }
 static void ink_mutex_unlock(InkMutex *m) { pthread_mutex_unlock(m); }
+typedef pthread_cond_t InkCond;
+static void ink_cond_init(InkCond *c) { pthread_cond_init(c, NULL); }
+static void ink_cond_destroy(InkCond *c) { pthread_cond_destroy(c); }
+static void ink_cond_broadcast(InkCond *c) { pthread_cond_broadcast(c); }
+static void ink_cond_timedwait_ms(InkCond *c, InkMutex *m, int ms) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += ms / 1000;
+    ts.tv_nsec += (long)(ms % 1000) * 1000000L;
+    if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+    (void)pthread_cond_timedwait(c, m, &ts);
+}
+typedef _Atomic int InkAtomicInt;
+static inline int ink_atomic_load(const InkAtomicInt *p) { return atomic_load_explicit(p, memory_order_relaxed); }
+static inline void ink_atomic_store(InkAtomicInt *p, int v) { atomic_store_explicit(p, v, memory_order_release); }
+#define INK_LIKELY(x)   __builtin_expect(!!(x), 1)
+#define INK_UNLIKELY(x) __builtin_expect(!!(x), 0)
 typedef void (*InkThreadFn)(void *);
 typedef struct { InkThreadFn fn; void *arg; } InkPosixThread;
 static void *ink_posix_thread(void *p) {
@@ -224,6 +308,66 @@ static double now_sec(void) {
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
 }
+static int64_t now_epoch_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
+}
+static void sock_set_nonblocking(int fd, int nb) {
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0) return;
+    if (nb) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    else fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+}
+static int sock_would_block(void) { return errno == EAGAIN || errno == EWOULDBLOCK; }
+static int sock_poll_rw(int fd, int want_write, int timeout_ms, int *can_write, int *peer_gone) {
+    if (can_write) *can_write = 0;
+    if (peer_gone) *peer_gone = 0;
+    struct pollfd pfd;
+    pfd.fd = fd;
+    pfd.events = POLLIN | (want_write ? POLLOUT : 0);
+    pfd.revents = 0;
+    int pr = poll(&pfd, 1, timeout_ms);
+    if (pr < 0) {
+        if (errno == EINTR) return 0;
+        if (peer_gone) *peer_gone = 1;
+        return -1;
+    }
+    if (pr == 0) return 0;
+    if (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) {
+        if (peer_gone) *peer_gone = 1;
+        return 1;
+    }
+    if (pfd.revents & POLLIN) {
+        char b = 0;
+#ifdef MSG_DONTWAIT
+        ssize_t n = recv(fd, &b, 1, MSG_PEEK | MSG_DONTWAIT);
+#else
+        ssize_t n = recv(fd, &b, 1, MSG_PEEK);
+#endif
+        if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+            if (peer_gone) *peer_gone = 1;
+            return 1;
+        }
+    }
+    if (want_write && (pfd.revents & POLLOUT)) {
+        if (can_write) *can_write = 1;
+    }
+    return 1;
+}
+static int sock_peer_is_loopback(int fd) {
+    struct sockaddr_storage ss;
+    socklen_t slen = sizeof ss;
+    if (getpeername(fd, (struct sockaddr *)&ss, &slen) != 0) return 0;
+    if (ss.ss_family == AF_INET) {
+        uint32_t ip = ntohl(((const struct sockaddr_in *)&ss)->sin_addr.s_addr);
+        return (ip >> 24) == 127u;
+    }
+    if (ss.ss_family == AF_INET6) {
+        return IN6_IS_ADDR_LOOPBACK(&((const struct sockaddr_in6 *)&ss)->sin6_addr) ? 1 : 0;
+    }
+    return 0;
+}
 #endif
 
 /* ---------------- Dynamic byte buffer ---------------- */
@@ -273,6 +417,50 @@ static int buf_add_json_escaped(Buf *b, const char *s, size_t n) {
             if (buf_adds(b, esc)) return 1;
         } else {
             if (buf_addc(b, (char)c)) return 1;
+        }
+    }
+    return 0;
+}
+
+static int buf_add_json_escaped_utf8_safe(Buf *b, const char *s, size_t n) {
+    size_t i = 0;
+    while (i < n) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x80) {
+            if (c == '"') { if (buf_adds(b, "\\\"")) return 1; }
+            else if (c == '\\') { if (buf_adds(b, "\\\\")) return 1; }
+            else if (c == '\n') { if (buf_adds(b, "\\n")) return 1; }
+            else if (c == '\r') { if (buf_adds(b, "\\r")) return 1; }
+            else if (c == '\t') { if (buf_adds(b, "\\t")) return 1; }
+            else if (c < 0x20 || c == 0x7f) {
+                char esc[8];
+                snprintf(esc, sizeof esc, "\\u%04x", (unsigned)c);
+                if (buf_adds(b, esc)) return 1;
+            } else {
+                if (buf_addc(b, (char)c)) return 1;
+            }
+            i++;
+        } else {
+            size_t seq = 0;
+            if ((c & 0xE0) == 0xC0 && c >= 0xC2 && i + 1 < n && ((unsigned char)s[i + 1] & 0xC0) == 0x80) {
+                seq = 2;
+            } else if ((c & 0xF0) == 0xE0 && i + 2 < n &&
+                       ((unsigned char)s[i + 1] & 0xC0) == 0x80 && ((unsigned char)s[i + 2] & 0xC0) == 0x80) {
+                unsigned char c1 = (unsigned char)s[i + 1];
+                if (!((c == 0xE0 && c1 < 0xA0) || (c == 0xED && c1 >= 0xA0))) seq = 3;
+            } else if ((c & 0xF8) == 0xF0 && c <= 0xF4 && i + 3 < n &&
+                       ((unsigned char)s[i + 1] & 0xC0) == 0x80 && ((unsigned char)s[i + 2] & 0xC0) == 0x80 &&
+                       ((unsigned char)s[i + 3] & 0xC0) == 0x80) {
+                unsigned char c1 = (unsigned char)s[i + 1];
+                if (!((c == 0xF0 && c1 < 0x90) || (c == 0xF4 && c1 >= 0x90))) seq = 4;
+            }
+            if (seq > 0) {
+                if (buf_append(b, s + i, seq)) return 1;
+                i += seq;
+            } else {
+                if (buf_adds(b, "\\ufffd")) return 1;
+                i++;
+            }
         }
     }
     return 0;
@@ -1603,10 +1791,38 @@ static const double k_itl_le[15] = {
     0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.15, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0
 };
 
+#define TELEM_MAX_CLIENTS 2
+#define TELEM_RING_CAP    64
+#define TELEM_FRAME_MAX   6144
+
+typedef struct {
+    int      fd;
+    int      stride;
+    int      max_hz;
+    int      sse_format;
+    double   min_interval_s;
+    double   last_push_s;
+    uint64_t dropped;
+    int      head;
+    int      tail;
+    int      count;
+    size_t   lens[TELEM_RING_CAP];
+    char     frames[TELEM_RING_CAP][TELEM_FRAME_MAX];
+} TelemetrySub;
+
 typedef struct {
     InkSession     *sess;
     InkMutex        sess_mu;
     InkMutex        state_mu;
+    /* Opt-in tensor probe telemetry sideband (GET /v1/telemetry/stream). */
+    InkAtomicInt    telemetry_clients;
+    InkAtomicInt    telemetry_stride;
+    InkMutex        telem_mu;
+    InkCond         telem_cv;
+    TelemetrySub   *telem_subs[TELEM_MAX_CLIENTS];
+    uint64_t        telem_seq;
+    int             sess_telem_enabled; /* protected by sess_mu */
+    int             sess_telem_stride;  /* protected by sess_mu */
     const char     *engine;
     int             in_flight;
     int             running;
@@ -1659,6 +1875,556 @@ static void sv_record_itl(Server *sv, double dt_s) {
     sv->m_itl_count++;
     sv->m_itl_sum += dt_s;
     ink_mutex_unlock(&sv->state_mu);
+}
+
+/* ---------------- Tensor probe telemetry sideband (/v1/telemetry/stream) ---------------- */
+
+static inline int sv_telemetry_active(const Server *sv) {
+    return INK_UNLIKELY(ink_atomic_load(&sv->telemetry_clients) > 0);
+}
+
+static void sv_sync_telemetry_state(Server *sv) {
+    int clients = ink_atomic_load(&sv->telemetry_clients);
+    if (INK_LIKELY(clients == 0)) {
+        if (INK_UNLIKELY(sv->sess_telem_enabled)) {
+            ink_set_telemetry_enabled(sv->sess, 0, 4);
+            sv->sess_telem_enabled = 0;
+            sv->sess_telem_stride = 4;
+        }
+        return;
+    }
+    int want_stride = ink_atomic_load(&sv->telemetry_stride);
+    if (want_stride < 1) want_stride = 4;
+    if (want_stride > 64) want_stride = 64;
+    if (!sv->sess_telem_enabled || sv->sess_telem_stride != want_stride) {
+        ink_set_telemetry_enabled(sv->sess, 1, want_stride);
+        sv->sess_telem_enabled = 1;
+        sv->sess_telem_stride = want_stride;
+    }
+}
+
+static const char *telem_channel_name(int ch) {
+    switch (ch) {
+        case 1: return "thinking";
+        case 2: return "text";
+        case 3: return "tool_json";
+        case 4: return "tool_text";
+        default: return "none";
+    }
+}
+
+static size_t telem_decode_piece(const InkSession *sess, int32_t id, char *out, size_t cap) {
+    if (!sess || !out || cap == 0) return 0;
+    int len = ink_decode_piece(sess, id, out, (int)(cap - 1));
+    if (len > 0) {
+        if ((size_t)len >= cap) len = (int)(cap - 1);
+        out[len] = '\0';
+        return (size_t)len;
+    }
+    const char *s = ink_token_str(sess, id);
+    if (s && s[0]) {
+        size_t sl = strlen(s);
+        if (sl >= cap) sl = cap - 1;
+        memcpy(out, s, sl);
+        out[sl] = '\0';
+        return sl;
+    }
+    out[0] = '\0';
+    return 0;
+}
+
+static int telem_any_ready(Server *sv, double now_s) {
+    if (INK_LIKELY(ink_atomic_load(&sv->telemetry_clients) == 0)) return 0;
+    int ready = 0;
+    ink_mutex_lock(&sv->telem_mu);
+    for (int i = 0; i < TELEM_MAX_CLIENTS; i++) {
+        TelemetrySub *sub = sv->telem_subs[i];
+        if (!sub) continue;
+        if (sub->last_push_s <= 0.0 || (now_s - sub->last_push_s) >= sub->min_interval_s) {
+            ready = 1;
+            break;
+        }
+    }
+    ink_mutex_unlock(&sv->telem_mu);
+    return ready;
+}
+
+static void telem_broadcast_frame(Server *sv, const char *json, size_t len, int force_push, double now_s) {
+    if (!json || len == 0) return;
+    if (len > TELEM_FRAME_MAX) len = TELEM_FRAME_MAX;
+    if (INK_LIKELY(ink_atomic_load(&sv->telemetry_clients) == 0)) return;
+    int pushed = 0;
+    ink_mutex_lock(&sv->telem_mu);
+    for (int i = 0; i < TELEM_MAX_CLIENTS; i++) {
+        TelemetrySub *sub = sv->telem_subs[i];
+        if (!sub) continue;
+        if (!force_push && sub->last_push_s > 0.0 && (now_s - sub->last_push_s) < sub->min_interval_s) {
+            continue;
+        }
+        if (sub->count >= TELEM_RING_CAP) {
+            sub->head = (sub->head + 1) % TELEM_RING_CAP;
+            sub->count--;
+            sub->dropped++;
+        }
+        memcpy(sub->frames[sub->tail], json, len);
+        sub->lens[sub->tail] = len;
+        sub->tail = (sub->tail + 1) % TELEM_RING_CAP;
+        sub->count++;
+        if (!force_push) sub->last_push_s = now_s;
+        pushed = 1;
+    }
+    if (pushed) ink_cond_broadcast(&sv->telem_cv);
+    ink_mutex_unlock(&sv->telem_mu);
+}
+
+static uint64_t telem_next_seq(Server *sv) {
+    ink_mutex_lock(&sv->telem_mu);
+    uint64_t seq = ++sv->telem_seq;
+    ink_mutex_unlock(&sv->telem_mu);
+    return seq;
+}
+
+static void sv_emit_prefill_telemetry(Server *sv, const InkTelemetryPrefillEvent *ev) {
+    if (!sv || !ev || !sv_telemetry_active(sv)) return;
+    char buf[512];
+    uint64_t seq = telem_next_seq(sv);
+    int n = snprintf(buf, sizeof buf,
+                     "{\"schema_version\":1,\"kind\":\"prefill\",\"seq\":%llu,\"ts_ms\":%lld,\"req_seq\":%d,"
+                     "\"chunk_start\":%d,\"chunk_len\":%d,\"prefill_b\":%d,\"cached_tokens\":%d,\"elapsed_us\":%.2f}",
+                     (unsigned long long)seq, (long long)now_epoch_ms(), sv->req_seq,
+                     ev->chunk_start, ev->chunk_len, ev->prefill_b, ev->cached_tokens, ev->elapsed_us);
+    if (n > 0 && (size_t)n < sizeof buf) {
+        telem_broadcast_frame(sv, buf, (size_t)n, 1, now_sec());
+    }
+}
+
+typedef struct {
+    int32_t id;
+    float   logit;
+    float   prob;
+} TelemLogitCand;
+
+static int compute_logits_top8(const float *logits, int n_vocab, TelemLogitCand out[8], double *out_entropy_bits) {
+    if (!logits || n_vocab <= 0) return 0;
+    enum { K = 8 };
+    int32_t ids[K];
+    float vals[K];
+    int nt = 0;
+    float min_v = -1e30f;
+    int min_idx = 0;
+    for (int i = 0; i < n_vocab; i++) {
+        float v = logits[i];
+        if (!isfinite(v)) continue;
+        if (nt < K) {
+            ids[nt] = (int32_t)i;
+            vals[nt] = v;
+            if (nt == 0 || v < min_v) { min_v = v; min_idx = nt; }
+            nt++;
+        } else if (v > min_v) {
+            ids[min_idx] = (int32_t)i;
+            vals[min_idx] = v;
+            min_v = vals[0]; min_idx = 0;
+            for (int j = 1; j < K; j++) {
+                if (vals[j] < min_v) { min_v = vals[j]; min_idx = j; }
+            }
+        }
+    }
+    if (nt == 0) return 0;
+    /* Sort top-8 descending by logit. */
+    for (int i = 0; i < nt; i++) {
+        for (int j = i + 1; j < nt; j++) {
+            if (vals[j] > vals[i]) {
+                float tv = vals[i]; vals[i] = vals[j]; vals[j] = tv;
+                int32_t ti = ids[i]; ids[i] = ids[j]; ids[j] = ti;
+            }
+        }
+    }
+    float max_l = vals[0];
+    float cut = max_l - 25.0f;
+    double z = 0.0;
+    double ex = 0.0;
+    for (int i = 0; i < n_vocab; i++) {
+        float v = logits[i];
+        if (v >= cut && isfinite(v)) {
+            double d = (double)(v - max_l);
+            double e = exp(d);
+            z += e;
+            ex += e * d;
+        }
+    }
+    if (z <= 0.0) z = 1.0;
+    double h_nats = log(z) - (ex / z);
+    if (h_nats < 0.0) h_nats = 0.0;
+    if (out_entropy_bits) *out_entropy_bits = h_nats * 1.4426950408889634; /* 1 / ln(2) */
+    for (int i = 0; i < nt; i++) {
+        double p = exp((double)(vals[i] - max_l)) / z;
+        if (p < 0.0) p = 0.0;
+        if (p > 1.0) p = 1.0;
+        out[i].id = ids[i];
+        out[i].logit = vals[i];
+        out[i].prob = (float)p;
+    }
+    return nt;
+}
+
+static void sv_maybe_emit_step_telemetry(Server *sv, int32_t sampled_tok, int active_channel,
+                                         int *last_pos, int *last_has_ds, int *last_ds_acc) {
+    if (INK_LIKELY(ink_atomic_load(&sv->telemetry_clients) == 0)) {
+        if (INK_UNLIKELY(sv->sess_telem_enabled)) {
+            ink_set_telemetry_enabled(sv->sess, 0, 4);
+            sv->sess_telem_enabled = 0;
+            sv->sess_telem_stride = 4;
+        }
+        return;
+    }
+    sv_sync_telemetry_state(sv);
+    InkTelemetrySample ts;
+    if (!ink_get_last_telemetry(sv->sess, &ts)) return;
+    int is_new = (ts.step_pos != *last_pos) ||
+                 (ts.dspark_has_sample && (!(*last_has_ds) || ts.dspark_accepted_count != *last_ds_acc));
+    if (!is_new) return;
+    double now_s = now_sec();
+    if (!telem_any_ready(sv, now_s)) return;
+
+    ts.active_channel = active_channel;
+    char tok_piece[128];
+    size_t tok_piece_len = telem_decode_piece(sv->sess, sampled_tok, tok_piece, sizeof tok_piece);
+
+    TelemLogitCand top8[8];
+    double entropy_bits = 0.0;
+    const float *logits = ink_logits(sv->sess);
+    int n_vocab = ink_vocab_unpadded(sv->sess);
+    int n_top = (logits && n_vocab > 0) ? compute_logits_top8(logits, n_vocab, top8, &entropy_bits) : 0;
+
+    Buf b = {0};
+    if (buf_reserve(&b, 2048)) return;
+    uint64_t seq = telem_next_seq(sv);
+    char hdr[320];
+    snprintf(hdr, sizeof hdr,
+             "{\"schema_version\":1,\"kind\":\"step\",\"seq\":%llu,\"ts_ms\":%lld,\"req_seq\":%d,"
+             "\"step_pos\":%d,\"token_id\":%d,\"token_piece\":\"",
+             (unsigned long long)seq, (long long)now_epoch_ms(), sv->req_seq,
+             ts.step_pos, (int)sampled_tok);
+    buf_adds(&b, hdr);
+    buf_add_json_escaped_utf8_safe(&b, tok_piece, tok_piece_len);
+    char mid[192];
+    snprintf(mid, sizeof mid,
+             "\",\"active_channel\":\"%s\",\"slot_count\":%d,\"loop_count\":%d,\"slot_delta_norms\":[",
+             telem_channel_name(ts.active_channel), ts.slot_count, ts.loop_count);
+    buf_adds(&b, mid);
+    int sc = ts.slot_count;
+    if (sc < 0) sc = 0;
+    if (sc > 64) sc = 64;
+    for (int i = 0; i < sc; i++) {
+        char num[32];
+        float v = isfinite(ts.slot_delta_norms[i]) ? ts.slot_delta_norms[i] : 0.0f;
+        snprintf(num, sizeof num, "%s%.4f", i ? "," : "", (double)v);
+        buf_adds(&b, num);
+    }
+    buf_adds(&b, "],\"moe_sample\":");
+    if (ts.moe_has_sample && ts.moe_k > 0) {
+        int mk = ts.moe_k > 16 ? 16 : ts.moe_k;
+        char mh[96];
+        snprintf(mh, sizeof mh, "{\"slot\":%d,\"pass\":%d,\"expert_ids\":[", ts.moe_slot, ts.moe_pass);
+        buf_adds(&b, mh);
+        for (int k = 0; k < mk; k++) {
+            char num[24];
+            snprintf(num, sizeof num, "%s%d", k ? "," : "", (int)ts.moe_expert_ids[k]);
+            buf_adds(&b, num);
+        }
+        buf_adds(&b, "],\"expert_weights\":[");
+        for (int k = 0; k < mk; k++) {
+            char num[32];
+            float w = isfinite(ts.moe_expert_weights[k]) ? ts.moe_expert_weights[k] : 0.0f;
+            snprintf(num, sizeof num, "%s%.5f", k ? "," : "", (double)w);
+            buf_adds(&b, num);
+        }
+        buf_adds(&b, "]}");
+    } else {
+        buf_adds(&b, "null");
+    }
+
+    buf_adds(&b, ",\"dspark_step\":");
+    if (ts.dspark_has_sample) {
+        int dc = ts.dspark_drafted_count;
+        if (dc < 0) dc = 0;
+        if (dc > 8) dc = 8;
+        buf_adds(&b, "{\"drafted_ids\":[");
+        for (int k = 0; k < dc; k++) {
+            char num[24];
+            snprintf(num, sizeof num, "%s%d", k ? "," : "", (int)ts.dspark_drafted_ids[k]);
+            buf_adds(&b, num);
+        }
+        char dtail[160];
+        snprintf(dtail, sizeof dtail,
+                 "],\"accepted_count\":%d,\"draft_ms\":%.3f,\"verify_ms\":%.3f}",
+                 ts.dspark_accepted_count, ts.dspark_draft_ms, ts.dspark_verify_ms);
+        buf_adds(&b, dtail);
+    } else {
+        buf_adds(&b, "null");
+    }
+
+    buf_adds(&b, ",\"logits_top_k\":");
+    if (n_top > 0) {
+        char lh[96];
+        snprintf(lh, sizeof lh, "{\"entropy_bits\":%.5f,\"candidates\":[", entropy_bits);
+        buf_adds(&b, lh);
+        for (int k = 0; k < n_top; k++) {
+            char cp[96];
+            size_t cplen = telem_decode_piece(sv->sess, top8[k].id, cp, sizeof cp);
+            char c0[64];
+            snprintf(c0, sizeof c0, "%s{\"token_id\":%d,\"piece\":\"", k ? "," : "", (int)top8[k].id);
+            buf_adds(&b, c0);
+            buf_add_json_escaped_utf8_safe(&b, cp, cplen);
+            char c1[128];
+            snprintf(c1, sizeof c1, "\",\"logit\":%.4f,\"prob\":%.6f,\"chosen\":%s}",
+                     (double)top8[k].logit, (double)top8[k].prob,
+                     top8[k].id == sampled_tok ? "true" : "false");
+            buf_adds(&b, c1);
+        }
+        buf_adds(&b, "]}");
+    } else {
+        buf_adds(&b, "null");
+    }
+
+    char ku[256];
+    snprintf(ku, sizeof ku,
+             ",\"kernel_us\":{\"embed_us\":%.2f,\"attn_us\":%.2f,\"moe_router_us\":%.2f,"
+             "\"moe_ffn_us\":%.2f,\"lm_head_us\":%.2f,\"dspark_us\":%.2f,\"total_us\":%.2f}}",
+             ts.kernel_embed_us, ts.kernel_attn_us, ts.kernel_moe_router_us,
+             ts.kernel_moe_ffn_us, ts.kernel_lm_head_us, ts.kernel_dspark_us, ts.kernel_total_us);
+    buf_adds(&b, ku);
+
+    if (b.data && b.len > 0) {
+        telem_broadcast_frame(sv, b.data, b.len, 0, now_s);
+        *last_pos = ts.step_pos;
+        *last_has_ds = ts.dspark_has_sample;
+        *last_ds_acc = ts.dspark_accepted_count;
+    }
+    buf_free(&b);
+}
+
+static void parse_telemetry_query(const char *q, int *stride_out, int *max_hz_out, int *sse_out) {
+    int stride = 4;
+    int max_hz = 20;
+    int sse = 0;
+    if (q && q[0]) {
+        const char *p = q;
+        while (*p) {
+            const char *amp = strchr(p, '&');
+            size_t len = amp ? (size_t)(amp - p) : strlen(p);
+            if (len > 7 && strncmp(p, "stride=", 7) == 0) {
+                stride = atoi(p + 7);
+            } else if (len > 7 && strncmp(p, "max_hz=", 7) == 0) {
+                max_hz = atoi(p + 7);
+            } else if (len >= 10 && strncmp(p, "format=sse", 10) == 0) {
+                sse = 1;
+            }
+            if (!amp) break;
+            p = amp + 1;
+        }
+    }
+    if (stride < 1) stride = 1;
+    if (stride > 64) stride = 64;
+    if (max_hz < 1) max_hz = 1;
+    if (max_hz > 60) max_hz = 60;
+    *stride_out = stride;
+    *max_hz_out = max_hz;
+    *sse_out = sse;
+}
+
+static void telem_recompute_locked(Server *sv) {
+    int active = 0;
+    int min_stride = 64;
+    for (int i = 0; i < TELEM_MAX_CLIENTS; i++) {
+        if (sv->telem_subs[i]) {
+            active++;
+            if (sv->telem_subs[i]->stride < min_stride) min_stride = sv->telem_subs[i]->stride;
+        }
+    }
+    if (active == 0) min_stride = 4;
+    ink_atomic_store(&sv->telemetry_stride, min_stride);
+    ink_atomic_store(&sv->telemetry_clients, active);
+}
+
+static int handle_telemetry_stream(Server *sv, int cfd, const char *query, const char *origin) {
+    if (!sock_peer_is_loopback(cfd)) {
+        const char *fb = "{\"error\":{\"message\":\"telemetry stream is loopback-only\",\"type\":\"permission_error\"}}";
+        send_http_json(cfd, 403, "Forbidden", NULL, fb, strlen(fb));
+        return 0;
+    }
+    int stride = 4, max_hz = 20, sse_fmt = 0;
+    parse_telemetry_query(query, &stride, &max_hz, &sse_fmt);
+
+    TelemetrySub *sub = (TelemetrySub *)calloc(1, sizeof *sub);
+    if (!sub) {
+        const char *om = "{\"error\":{\"message\":\"out of memory\"}}";
+        send_http_json(cfd, 500, "Internal Server Error", origin, om, strlen(om));
+        return 0;
+    }
+    sub->fd = cfd;
+    sub->stride = stride;
+    sub->max_hz = max_hz;
+    sub->sse_format = sse_fmt;
+    sub->min_interval_s = 1.0 / (double)max_hz;
+
+    int slot = -1;
+    ink_mutex_lock(&sv->telem_mu);
+    for (int i = 0; i < TELEM_MAX_CLIENTS; i++) {
+        if (!sv->telem_subs[i]) {
+            sv->telem_subs[i] = sub;
+            slot = i;
+            break;
+        }
+    }
+    if (slot >= 0) telem_recompute_locked(sv);
+    ink_mutex_unlock(&sv->telem_mu);
+
+    if (slot < 0) {
+        free(sub);
+        const char *rl = "{\"error\":{\"message\":\"too many telemetry subscribers (max 2)\",\"type\":\"rate_limit_error\"}}";
+        send_http_json(cfd, 429, "Too Many Requests", origin, rl, strlen(rl));
+        return 0;
+    }
+
+    /* Send HTTP streaming headers. */
+    char hdr[1024];
+    const char *ctype = sse_fmt ? "text/event-stream; charset=utf-8" : "application/x-ndjson; charset=utf-8";
+    int hn;
+    if (origin && origin[0]) {
+        hn = snprintf(hdr, sizeof hdr,
+                      "HTTP/1.1 200 OK\r\n"
+                      "Content-Type: %s\r\n"
+                      "Cache-Control: no-cache\r\n"
+                      "X-Content-Type-Options: nosniff\r\n"
+                      "Connection: close\r\n"
+                      "Access-Control-Allow-Origin: %s\r\n"
+                      "Vary: Origin\r\n"
+                      "\r\n",
+                      ctype, origin);
+    } else {
+        hn = snprintf(hdr, sizeof hdr,
+                      "HTTP/1.1 200 OK\r\n"
+                      "Content-Type: %s\r\n"
+                      "Cache-Control: no-cache\r\n"
+                      "X-Content-Type-Options: nosniff\r\n"
+                      "Connection: close\r\n"
+                      "\r\n",
+                      ctype);
+    }
+    int ok = (hn > 0 && (size_t)hn < sizeof hdr && send_all(cfd, hdr, (size_t)hn) == 0);
+
+    /* Immediately emit the initial "kind": "header" frame with real InkMemoryBudget & InkHParams topology. */
+    if (ok) {
+        const InkMemoryBudget *mb = sv->sess ? ink_memory_budget(sv->sess) : NULL;
+        const InkHParams *hp = sv->sess ? ink_hparams(sv->sess) : NULL;
+        const char *mid = (sv->model_id && sv->model_id[0]) ? sv->model_id : "inkling-2-mini";
+        Buf hb = {0};
+        if (sse_fmt) buf_adds(&hb, "data: ");
+        char h0[256];
+        snprintf(h0, sizeof h0,
+                 "{\"schema_version\":1,\"kind\":\"header\",\"seq\":0,\"ts_ms\":%lld,\"engine\":\"%s\",\"model_id\":\"",
+                 (long long)now_epoch_ms(), sv->engine ? sv->engine : "psionic");
+        buf_adds(&hb, h0);
+        buf_add_json_escaped(&hb, mid, strlen(mid));
+        char h1[512];
+        snprintf(h1, sizeof h1,
+                 "\",\"stride\":%d,\"max_hz\":%d,\"memory_budget\":{"
+                 "\"device_ram_mb\":%lld,\"os_reserve_mb\":%lld,\"weights_mb\":%lld,"
+                 "\"kv_cache_mb\":%lld,\"scratchpad_mb\":%lld,\"total_mb\":%lld,"
+                 "\"headroom_mb\":%lld,\"max_context_len\":%lld,\"full_slots\":%d,\"swa_slots\":%d},\"topology\":{",
+                 stride, max_hz,
+                 (long long)(mb ? mb->device_ram_mb : 0),
+                 (long long)(mb ? mb->os_reserve_mb : 0),
+                 (long long)(mb ? mb->weights_mb : 0),
+                 (long long)(mb ? mb->kv_cache_mb : 0),
+                 (long long)(mb ? mb->scratchpad_mb : 0),
+                 (long long)(mb ? mb->total_mb : 0),
+                 (long long)(mb ? mb->headroom_mb : 0),
+                 (long long)(mb ? mb->max_context_len : sv->max_ctx),
+                 mb ? mb->full_slots : 0,
+                 mb ? mb->swa_slots : 0);
+        buf_adds(&hb, h1);
+        char h2[320];
+        snprintf(h2, sizeof h2,
+                 "\"n_phys\":%lld,\"n_slot\":%lld,\"loop_start\":%lld,\"loop_end\":%lld,"
+                 "\"loop_count\":%lld,\"n_expert\":%lld,\"n_expert_used\":%lld,\"swa\":%lld,\"is_swa\":[",
+                 (long long)(hp ? hp->n_phys : 0),
+                 (long long)(hp ? hp->n_slot : 0),
+                 (long long)(hp ? hp->loop_start : 0),
+                 (long long)(hp ? hp->loop_end : 0),
+                 (long long)(hp ? hp->loop_count : 0),
+                 (long long)(hp ? hp->n_expert : 0),
+                 (long long)(hp ? hp->n_expert_used : 0),
+                 (long long)(hp ? hp->swa : 0));
+        buf_adds(&hb, h2);
+        int np = hp ? (int)hp->n_phys : 0;
+        if (np > 64) np = 64;
+        for (int i = 0; i < np; i++) {
+            buf_adds(&hb, i ? (hp->is_swa[i] ? ",1" : ",0") : (hp->is_swa[i] ? "1" : "0"));
+        }
+        buf_adds(&hb, sse_fmt ? "]}}\n\n" : "]}}\n");
+        if (!hb.data || send_all(cfd, hb.data, hb.len) != 0) ok = 0;
+        buf_free(&hb);
+    }
+
+    if (ok) {
+        sock_set_nonblocking(cfd, 1);
+        char pending[TELEM_FRAME_MAX + 16];
+        size_t pend_len = 0, pend_off = 0;
+        while (!g_stop) {
+            if (pend_off < pend_len) {
+                ssize_t w = sock_send(cfd, pending + pend_off, pend_len - pend_off);
+                if (w > 0) {
+                    pend_off += (size_t)w;
+                    if (pend_off == pend_len) { pend_off = pend_len = 0; }
+                    continue;
+                }
+                if (w == 0) break;
+                if (sock_interrupted()) continue;
+                if (!sock_would_block()) break;
+                int can_w = 0, gone = 0;
+                (void)sock_poll_rw(cfd, 1, 50, &can_w, &gone);
+                if (gone) break;
+                continue;
+            }
+            ink_mutex_lock(&sv->telem_mu);
+            if (sub->count == 0 && !g_stop) {
+                ink_cond_timedwait_ms(&sv->telem_cv, &sv->telem_mu, 50);
+            }
+            if (sub->count > 0) {
+                size_t flen = sub->lens[sub->head];
+                if (flen > TELEM_FRAME_MAX) flen = TELEM_FRAME_MAX;
+                if (sub->sse_format) {
+                    memcpy(pending, "data: ", 6);
+                    memcpy(pending + 6, sub->frames[sub->head], flen);
+                    pending[6 + flen] = '\n';
+                    pending[7 + flen] = '\n';
+                    pend_len = 8 + flen;
+                } else {
+                    memcpy(pending, sub->frames[sub->head], flen);
+                    pending[flen] = '\n';
+                    pend_len = flen + 1;
+                }
+                pend_off = 0;
+                sub->head = (sub->head + 1) % TELEM_RING_CAP;
+                sub->count--;
+            }
+            ink_mutex_unlock(&sv->telem_mu);
+            if (pend_len == 0) {
+                int gone = 0;
+                (void)sock_poll_rw(cfd, 0, 0, NULL, &gone);
+                if (gone) break;
+            }
+        }
+    }
+
+    ink_mutex_lock(&sv->telem_mu);
+    if (sv->telem_subs[slot] == sub) sv->telem_subs[slot] = NULL;
+    telem_recompute_locked(sv);
+    ink_mutex_unlock(&sv->telem_mu);
+    free(sub);
+    return 0;
 }
 
 static int vocab_table_build(Server *sv) {
@@ -2489,6 +3255,7 @@ static int handle_inference(Server *sv, int fd, int is_responses, const char *or
     }
 
     double t0 = now_sec();
+    sv_sync_telemetry_state(sv);
     int cached = 0;
     int client_gone = 0;
     if (r.cache_prompt) {
@@ -2521,6 +3288,7 @@ static int handle_inference(Server *sv, int fd, int is_responses, const char *or
         pre_end = n_prompt - 1;
     }
     int last_ckpt = cached;
+    int telem_prefill_emitted = 0;
     for (int i = cached; i < pre_end && !g_stop; ) {
         if (sock_disconnected(fd)) {
             client_gone = 1;
@@ -2534,6 +3302,8 @@ static int handle_inference(Server *sv, int fd, int is_responses, const char *or
         }
         if (chunk > 3072) chunk = 3072;
         int need_logits = (i + chunk == n_prompt);
+        int t_on = sv_telemetry_active(sv);
+        double t_pre_c0 = t_on ? now_sec() : 0.0;
         if (ink_prefill(sv->sess, toks + i, chunk, need_logits) != 0) {
             if (!r.stream) {
                 char ebuf[512];
@@ -2544,6 +3314,16 @@ static int handle_inference(Server *sv, int fd, int is_responses, const char *or
             ink_mutex_lock(&sv->state_mu); sv->running--; sv->in_flight--; sv->last_active = now_sec(); ink_mutex_unlock(&sv->state_mu);
             free(toks); buf_free(&prompt); free(js_sc); req_free(&r);
             return 0;
+        }
+        if (t_on || sv_telemetry_active(sv)) {
+            InkTelemetryPrefillEvent pev;
+            pev.chunk_start = i;
+            pev.chunk_len = chunk;
+            pev.prefill_b = 3072;
+            pev.cached_tokens = cached;
+            pev.elapsed_us = t_on ? ((now_sec() - t_pre_c0) * 1e6) : 0.0;
+            sv_emit_prefill_telemetry(sv, &pev);
+            telem_prefill_emitted = 1;
         }
         i += chunk;
         if (r.cache_prompt && !g_stop && i < n_prompt) {
@@ -2566,6 +3346,9 @@ static int handle_inference(Server *sv, int fd, int is_responses, const char *or
         }
     }
     if (!client_gone && !g_stop && pre_end < n_prompt) {
+        sv_sync_telemetry_state(sv);
+        int t_on = sv_telemetry_active(sv);
+        double t_pre_s0 = t_on ? now_sec() : 0.0;
         if (ink_step(sv->sess, toks[n_prompt - 1], 1) != 0) {
             if (!r.stream) {
                 char ebuf[512];
@@ -2577,6 +3360,24 @@ static int handle_inference(Server *sv, int fd, int is_responses, const char *or
             free(toks); buf_free(&prompt); free(js_sc); req_free(&r);
             return 0;
         }
+        if ((t_on || sv_telemetry_active(sv)) && !telem_prefill_emitted) {
+            InkTelemetryPrefillEvent pev;
+            pev.chunk_start = pre_end;
+            pev.chunk_len = 1;
+            pev.prefill_b = 3072;
+            pev.cached_tokens = cached;
+            pev.elapsed_us = t_on ? ((now_sec() - t_pre_s0) * 1e6) : 0.0;
+            sv_emit_prefill_telemetry(sv, &pev);
+            telem_prefill_emitted = 1;
+        }
+    } else if (!client_gone && !g_stop && !telem_prefill_emitted && sv_telemetry_active(sv)) {
+        InkTelemetryPrefillEvent pev;
+        pev.chunk_start = cached;
+        pev.chunk_len = 0;
+        pev.prefill_b = 3072;
+        pev.cached_tokens = cached;
+        pev.elapsed_us = 0.0;
+        sv_emit_prefill_telemetry(sv, &pev);
     }
     if (client_gone) {
         fprintf(stderr, "[psionic-inkling-serve] req#%d aborted during prefill (client disconnected)\n", sv->req_seq);
@@ -2697,6 +3498,7 @@ static int handle_inference(Server *sv, int fd, int is_responses, const char *or
     int32_t prefetched_tok = -1;
     int has_prefetched = 0;
     int spec_calls = 0, spec_drafted = 0, spec_accepted = 0;
+    int last_telem_pos = -1, last_telem_has_ds = 0, last_telem_ds_acc = -1;
 
     for (int i = 0; i < max_gen && !g_stop && !client_gone; i++) {
         if ((i & 15) == 15 && sock_disconnected(fd)) {
@@ -2809,6 +3611,16 @@ static int handle_inference(Server *sv, int fd, int is_responses, const char *or
                 if (np) { gen_toks = np; cap_gen_toks = nc; }
             }
             if (n_gen_toks < cap_gen_toks) gen_toks[n_gen_toks++] = tok;
+        }
+        if (sv_telemetry_active(sv) || INK_UNLIKELY(sv->sess_telem_enabled)) {
+            int tch = channel;
+            if (tok == sv->tok_thinking) tch = 1;
+            else if (tok == sv->tok_text) tch = 2;
+            else if (sv->tok_invoke_tool >= 0 && tok == sv->tok_invoke_tool) tch = 3;
+            else if (sv->tok_invoke_tool_text >= 0 && tok == sv->tok_invoke_tool_text) tch = 4;
+            else if (tok == sv->tok_model || tok == sv->tok_end_msg) tch = 0;
+            else if (tch == 0 && !in_header && tok < 200000) tch = 2;
+            sv_maybe_emit_step_telemetry(sv, tok, tch, &last_telem_pos, &last_telem_has_ds, &last_telem_ds_acc);
         }
 
         if (tok == sv->tok_eog || ink_is_eog(sv->sess, tok)) {
@@ -3044,6 +3856,7 @@ static int handle_inference(Server *sv, int fd, int is_responses, const char *or
                     }
                 }
                 if (!used_spec) {
+                    if (sv_telemetry_active(sv) || INK_UNLIKELY(sv->sess_telem_enabled)) sv_sync_telemetry_state(sv);
                     if (ink_step(sv->sess, tok, 1) != 0) {
                         fprintf(stderr, "[psionic-inkling-serve] step error: %s\n", ink_error(sv->sess));
                         break;
@@ -3561,10 +4374,13 @@ static int handle_metrics(Server *sv, int fd, const char *origin, int keep_alive
     snprintf(line, sizeof line,
              "vllm:inter_token_latency_seconds_bucket{model_name=\"%s\",le=\"+Inf\"} %llu\n"
              "vllm:inter_token_latency_seconds_count{model_name=\"%s\"} %llu\n"
-             "vllm:inter_token_latency_seconds_sum{model_name=\"%s\"} %.6f\n",
+             "vllm:inter_token_latency_seconds_sum{model_name=\"%s\"} %.6f\n"
+             "# TYPE psionic_telemetry_subscribers gauge\n"
+             "psionic_telemetry_subscribers{model_name=\"%s\"} %d\n",
              mid, (unsigned long long)itl_b[15],
              mid, (unsigned long long)itl_cnt,
-             mid, itl_sum);
+             mid, itl_sum,
+             mid, ink_atomic_load(&sv->telemetry_clients));
     buf_adds(&out, line);
     if (!out.data || send_http_text_ex(fd, 200, "OK", "text/plain; version=0.0.4; charset=utf-8", origin, out.data, out.len, keep_alive) != 0) keep_alive = 0;
     buf_free(&out);
@@ -3581,7 +4397,8 @@ static void copy_trimmed_hdr(const char *val, const char *eol, char *dst, size_t
 }
 
 static int read_http_request(int fd, size_t max_body_bytes, char *method, size_t mcap, char *path, size_t pcap,
-                             char *host, size_t hcap, char *origin, size_t ocap, Buf *body, int *want_keepalive, int *want_chunked_sse) {
+                             char *query, size_t qcap, char *host, size_t hcap, char *origin, size_t ocap,
+                             Buf *body, int *want_keepalive, int *want_chunked_sse) {
     Buf raw = {0};
     char tmp[8192];
     size_t hdr_end = 0;
@@ -3590,6 +4407,7 @@ static int read_http_request(int fd, size_t max_body_bytes, char *method, size_t
     int ka = 1;
     int csse = 0;
     size_t max_total = max_body_bytes > 0 ? max_body_bytes : (4 * 1024 * 1024);
+    if (query && qcap) query[0] = '\0';
     if (host && hcap) host[0] = '\0';
     if (origin && ocap) origin[0] = '\0';
     if (want_keepalive) *want_keepalive = 0;
@@ -3663,7 +4481,15 @@ static int read_http_request(int fd, size_t max_body_bytes, char *method, size_t
     memcpy(path, pstart, plen);
     path[plen] = '\0';
     char *q = strchr(path, '?');
-    if (q) *q = '\0';
+    if (q) {
+        if (query && qcap) {
+            size_t qlen = strlen(q + 1);
+            if (qlen >= qcap) qlen = qcap - 1;
+            memcpy(query, q + 1, qlen);
+            query[qlen] = '\0';
+        }
+        *q = '\0';
+    }
 
     size_t blen = raw.len > hdr_end ? raw.len - hdr_end : 0;
     if (blen > content_len) { ka = 0; blen = content_len; }
@@ -3689,12 +4515,12 @@ static void conn_thread(void *arg) {
         if (req_i > 0) {
             if (sock_poll_read(cfd, 15000) <= 0) break;
         }
-        char method[16] = {0}, path[256] = {0}, host[256] = {0}, origin[256] = {0};
+        char method[16] = {0}, path[256] = {0}, query[256] = {0}, host[256] = {0}, origin[256] = {0};
         Buf body = {0};
         int ka = 0;
         int csse = 0;
         if (read_http_request(cfd, sv->max_body_bytes, method, sizeof method, path, sizeof path,
-                              host, sizeof host, origin, sizeof origin, &body, &ka, &csse) != 0) {
+                              query, sizeof query, host, sizeof host, origin, sizeof origin, &body, &ka, &csse) != 0) {
             buf_free(&body);
             break;
         }
@@ -3731,10 +4557,11 @@ static void conn_thread(void *arg) {
             int busy = sv->in_flight > 0;
             ink_mutex_unlock(&sv->state_mu);
             Buf ok = {0};
-            char head[256];
+            char head[288];
             snprintf(head, sizeof head,
-                     "{\"status\":\"ok\",\"engine\":\"%s\",\"ctx\":%d,\"lora\":%s,\"busy\":%s,\"model\":\"",
-                     sv->engine, sv->max_ctx, sv->has_lora ? "true" : "false", busy ? "true" : "false");
+                     "{\"status\":\"ok\",\"engine\":\"%s\",\"ctx\":%d,\"lora\":%s,\"busy\":%s,\"telemetry_clients\":%d,\"model\":\"",
+                     sv->engine, sv->max_ctx, sv->has_lora ? "true" : "false", busy ? "true" : "false",
+                     ink_atomic_load(&sv->telemetry_clients));
             buf_adds(&ok, head);
             if (sv->model_name && sv->model_name[0]) buf_add_json_escaped(&ok, sv->model_name, strlen(sv->model_name));
             buf_adds(&ok, "\",\"lora_file\":\"");
@@ -3754,6 +4581,8 @@ static void conn_thread(void *arg) {
             buf_adds(&ms, tail);
             if (!ms.data || send_http_json_ex(cfd, 200, "OK", origin, ms.data, ms.len, ka) != 0) keep = 0;
             buf_free(&ms);
+        } else if (!strcmp(method, "GET") && !strcmp(path, "/v1/telemetry/stream")) {
+            keep = handle_telemetry_stream(sv, cfd, query, origin);
         } else if (!strcmp(method, "GET") && !strcmp(path, "/metrics")) {
             keep = handle_metrics(sv, cfd, origin, ka);
         } else if (!strcmp(method, "POST") && !strcmp(path, "/tokenize")) {
@@ -3920,6 +4749,11 @@ int main(int argc, char **argv) {
     memset(&sv, 0, sizeof sv);
     ink_mutex_init(&sv.sess_mu);
     ink_mutex_init(&sv.state_mu);
+    ink_mutex_init(&sv.telem_mu);
+    ink_cond_init(&sv.telem_cv);
+    ink_atomic_store(&sv.telemetry_clients, 0);
+    ink_atomic_store(&sv.telemetry_stride, 4);
+    sv.sess_telem_stride = 4;
     sv.last_active = t0;
     sv.idle_exit_s = idle_exit_s;
     sv.max_ctx = max_ctx;
@@ -3934,6 +4768,8 @@ int main(int argc, char **argv) {
     char err[512];
     if (ink_open_lora(gguf, metal, sv.has_lora ? lora : NULL, max_ctx, 0, &sv.sess, err, sizeof err) != 0) {
         fprintf(stderr, "[psionic-inkling-serve] ink_open failed: %s\n", err);
+        ink_cond_destroy(&sv.telem_cv);
+        ink_mutex_destroy(&sv.telem_mu);
         ink_mutex_destroy(&sv.sess_mu);
         ink_mutex_destroy(&sv.state_mu);
         return 1;
@@ -3941,6 +4777,8 @@ int main(int argc, char **argv) {
     if (vocab_table_build(&sv) != 0) {
         fprintf(stderr, "[psionic-inkling-serve] failed to build vocab table\n");
         ink_close(sv.sess);
+        ink_cond_destroy(&sv.telem_cv);
+        ink_mutex_destroy(&sv.telem_mu);
         ink_mutex_destroy(&sv.sess_mu);
         ink_mutex_destroy(&sv.state_mu);
         return 1;
@@ -3985,7 +4823,7 @@ int main(int argc, char **argv) {
             gguf, sv.engine, now_sec() - t0, load_s, warm_s, sv.max_ctx, sv.n_vocab, sv.tok_eog, idle_exit_s);
 
     int srv = (int)socket(AF_INET, SOCK_STREAM, 0);
-    if (srv < 0) { sock_error("socket"); vocab_table_free(&sv); ink_close(sv.sess); ink_mutex_destroy(&sv.sess_mu); ink_mutex_destroy(&sv.state_mu); return 1; }
+    if (srv < 0) { sock_error("socket"); vocab_table_free(&sv); ink_close(sv.sess); ink_cond_destroy(&sv.telem_cv); ink_mutex_destroy(&sv.telem_mu); ink_mutex_destroy(&sv.sess_mu); ink_mutex_destroy(&sv.state_mu); return 1; }
     sock_reuse_port(srv);
 
     struct sockaddr_in addr;
@@ -3994,13 +4832,13 @@ int main(int argc, char **argv) {
     addr.sin_port = htons((uint16_t)port);
     if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) {
         fprintf(stderr, "[psionic-inkling-serve] invalid host %s\n", host);
-        sock_close(srv); vocab_table_free(&sv); ink_close(sv.sess); ink_mutex_destroy(&sv.sess_mu); ink_mutex_destroy(&sv.state_mu); return 1;
+        sock_close(srv); vocab_table_free(&sv); ink_close(sv.sess); ink_cond_destroy(&sv.telem_cv); ink_mutex_destroy(&sv.telem_mu); ink_mutex_destroy(&sv.sess_mu); ink_mutex_destroy(&sv.state_mu); return 1;
     }
     if (bind(srv, (struct sockaddr *)&addr, sizeof addr) != 0) {
-        sock_error("bind"); sock_close(srv); vocab_table_free(&sv); ink_close(sv.sess); ink_mutex_destroy(&sv.sess_mu); ink_mutex_destroy(&sv.state_mu); return 1;
+        sock_error("bind"); sock_close(srv); vocab_table_free(&sv); ink_close(sv.sess); ink_cond_destroy(&sv.telem_cv); ink_mutex_destroy(&sv.telem_mu); ink_mutex_destroy(&sv.sess_mu); ink_mutex_destroy(&sv.state_mu); return 1;
     }
     if (listen(srv, 32) != 0) {
-        sock_error("listen"); sock_close(srv); vocab_table_free(&sv); ink_close(sv.sess); ink_mutex_destroy(&sv.sess_mu); ink_mutex_destroy(&sv.state_mu); return 1;
+        sock_error("listen"); sock_close(srv); vocab_table_free(&sv); ink_close(sv.sess); ink_cond_destroy(&sv.telem_cv); ink_mutex_destroy(&sv.telem_mu); ink_mutex_destroy(&sv.sess_mu); ink_mutex_destroy(&sv.state_mu); return 1;
     }
     stop_signals(srv);
     fprintf(stderr, "[psionic-inkling-serve] listening on http://%s:%d (%s, ctx=%d)\n", host, port, sv.engine, sv.max_ctx);
@@ -4046,12 +4884,21 @@ int main(int argc, char **argv) {
     }
 
     sock_close_listener(srv);
+    /* Wake any active telemetry subscribers and wait briefly for clean detach before destroying mutexes. */
+    ink_mutex_lock(&sv.telem_mu);
+    ink_cond_broadcast(&sv.telem_cv);
+    for (int wait_i = 0; wait_i < 20 && ink_atomic_load(&sv.telemetry_clients) > 0; wait_i++) {
+        ink_cond_timedwait_ms(&sv.telem_cv, &sv.telem_mu, 25);
+    }
+    ink_mutex_unlock(&sv.telem_mu);
     /* Wait for any in-flight inference thread (already winding down because g_stop=1) before freeing the engine. */
     ink_mutex_lock(&sv.sess_mu);
     vocab_table_free(&sv);
     ink_close(sv.sess);
     sv.sess = NULL;
     ink_mutex_unlock(&sv.sess_mu);
+    ink_cond_destroy(&sv.telem_cv);
+    ink_mutex_destroy(&sv.telem_mu);
     ink_mutex_destroy(&sv.sess_mu);
     ink_mutex_destroy(&sv.state_mu);
     return 0;
