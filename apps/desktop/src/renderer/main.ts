@@ -3,6 +3,7 @@ import "../../../../web/src/styles.bare.css"
 import "./electron.css"
 import {
   dispatchBareNewChat,
+  dispatchBareOpenModelPicker,
   dispatchBareToggleSidebar,
   ensureNativeDispatchers
 } from "../../../../web/src/client/BareApp.ts"
@@ -67,6 +68,7 @@ if (electronApi) {
   electronApi.onShortcut((action) => {
     if (action === "new-chat") dispatchBareNewChat()
     else if (action === "toggle-sidebar") dispatchBareToggleSidebar()
+    else if (action === "choose-model") dispatchBareOpenModelPicker()
     else if (
       action === "toggle-panel" ||
       action === "panel-files" ||

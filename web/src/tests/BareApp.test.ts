@@ -15,6 +15,7 @@ import {
   dispatchBareLiveConversations,
   dispatchBareLiveSnapshot,
   dispatchBareNewChat,
+  dispatchBareOpenModelPicker,
   dispatchBareWorkerEvent,
   HydrateBareConvex,
   InterruptBareTurn,
@@ -3705,6 +3706,297 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           Effect.ensuring(
             Effect.sync(() => {
               resetBareNativeBridgeForTests()
+              if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
+              else win["__oaDesktopPostMessage"] = prevOverride
+              if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]
+              else win["__oaIdeBridge"] = prevIdeBridge
+              if (prevHostAttr === null) document.documentElement.removeAttribute("data-desktop-host")
+              else document.documentElement.setAttribute("data-desktop-host", prevHostAttr)
+            })
+          )
+        )
+      })
+  )
+
+  it.effect(
+    "renders OpenCode-style composer model picker with search, favorites, /model command, shortcut, and inline local weights download banner",
+    () =>
+      Effect.gen(function* () {
+        resetBareNativeBridgeForTests()
+        const win = window as unknown as Record<string, unknown>
+        const prevOverride = win["__oaDesktopPostMessage"]
+        const prevIdeBridge = win["__oaIdeBridge"]
+        const prevHostAttr = document.documentElement.getAttribute("data-desktop-host")
+        document.documentElement.setAttribute("data-desktop-host", "electron")
+        try {
+          window.localStorage?.removeItem?.("oa.modelPicker.favorites.v1")
+          window.localStorage?.removeItem?.("oa.modelPicker.recent.v1")
+        } catch {
+          // ignore
+        }
+
+        const postedMessages: Array<Record<string, unknown>> = []
+        const ideCalls: Array<{ readonly method: string; readonly params?: Record<string, unknown> }> = []
+        const ideListeners = new Set<(event: unknown) => void>()
+        const emitIdeEvent = (event: unknown) => {
+          for (const listener of ideListeners) listener(event)
+        }
+
+        let currentSnap: BareLocalModelSnapshot = {
+          hardware: {
+            probed: true,
+            supported: true,
+            verdict: "ok",
+            reason: "Apple M5 Max unified memory ready.",
+            backend: "metal",
+            deviceName: "Apple M5 Max",
+            unifiedMemory: true,
+            systemRamGB: 128,
+            gpuVramTotalGB: 0,
+            appleFamily: 10,
+            smMajor: 0,
+            smMinor: 0,
+            recommendedCtx: 32768,
+            recommendedVariantId: "inkling-2-mini",
+            freeDiskBytes: 250_000_000_000,
+            binaryAvailable: true,
+            probeError: null
+          },
+          activeVariantId: "inkling-2-mini",
+          selectedVariantId: "inkling-2-mini",
+          contextTokens: 0,
+          effectiveContextTokens: 32768,
+          reasoningEffort: "medium",
+          prewarm: true,
+          variants: [
+            {
+              id: "inkling-2-mini",
+              name: "Inkling 2 Mini (IQ4_NL)",
+              shortLabel: "IQ4_NL (32 GB Mac / 8 GB CUDA)",
+              quantization: "IQ4_NL",
+              fileName: "Inkling-2-Mini-IQ4_NL.gguf",
+              expectedBytes: 17_627_940_768,
+              minRamGB: 32,
+              minVramGB: 8,
+              isCustom: false,
+              baseVariantId: null,
+              requiresHFToken: false,
+              overlayKind: null,
+              state: "not_installed",
+              installed: false,
+              supportedOnHardware: true,
+              hardwareReason: "Apple Silicon Metal ready.",
+              downloadedBytes: 0,
+              totalBytes: 17_627_940_768,
+              verifyPct: 0,
+              error: null
+            }
+          ],
+          download: {
+            active: false,
+            variantId: null,
+            phase: "idle",
+            downloadedBytes: 0,
+            totalBytes: 0,
+            pct: 0,
+            bytesPerSec: 0,
+            etaSeconds: null,
+            verifyPct: 0
+          },
+          verifyPct: 0,
+          dspark: {
+            enabled: true,
+            installed: false,
+            active: false,
+            state: "not_installed",
+            fileName: "mtp.safetensors",
+            expectedBytes: 635_801_416,
+            downloadedBytes: 0,
+            verifyPct: 0,
+            sha256: "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2",
+            description: "Optional DSpark MTP speculative draft head for Inkling 2 Mini",
+            error: null
+          },
+          server: {
+            state: "idle",
+            port: null,
+            baseUrl: null,
+            engine: null,
+            ctx: null,
+            modelId: null,
+            modelFile: null,
+            loraFile: "",
+            dsparkActive: false,
+            error: null
+          },
+          telemetry: null,
+          logPath: "/tmp/psionic-inkling-serve.log",
+          modelsRootDir: "/tmp/psionic-models",
+          hfTokenConfigured: false
+        }
+
+        win["__oaIdeBridge"] = {
+          platform: "electron",
+          invokeIde: async (method: string, params?: Record<string, unknown>) => {
+            ideCalls.push({ method, ...(params ? { params } : {}) })
+            if (method === "ideGetState") {
+              return {
+                platform: "electron",
+                cwd: "/Users/alice/work/openagents",
+                prefs: {
+                  selectedModel: "google/gemini-4-neon",
+                  interactiveApprovals: false
+                },
+                models: [
+                  { id: "google/gemini-4-neon", name: "Gemini 4 Neon", contextLimit: 1_000_000, outputLimit: 65_536 },
+                  { id: "google/gemini-4-carbon", name: "Gemini 4 Carbon", contextLimit: 1_000_000, outputLimit: 65_536 },
+                  {
+                    id: "psionic/inkling-2-mini",
+                    name: "Inkling 2 Mini (Local · $0)",
+                    contextLimit: 32_768,
+                    outputLimit: 8_192,
+                    local: true,
+                    ready: currentSnap.variants[0]!.installed
+                  }
+                ],
+                localModel: currentSnap
+              }
+            }
+            if (method === "localModelGetState") {
+              return { ok: true, snapshot: currentSnap }
+            }
+            if (method === "localModelStartDownload") {
+              currentSnap = {
+                ...currentSnap,
+                download: {
+                  active: true,
+                  variantId: "inkling-2-mini",
+                  phase: "downloading",
+                  downloadedBytes: 7_403_735_122,
+                  totalBytes: 17_627_940_768,
+                  pct: 42,
+                  bytesPerSec: 120_000_000,
+                  etaSeconds: 85,
+                  verifyPct: 0
+                }
+              }
+              emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
+              return { ok: true, snapshot: currentSnap }
+            }
+            return { ok: true, snapshot: currentSnap }
+          },
+          onIdeEvent: (listener: (event: unknown) => void) => {
+            ideListeners.add(listener)
+            return () => ideListeners.delete(listener)
+          }
+        }
+
+        win["__oaDesktopPostMessage"] = (payload: unknown) => {
+          const rec = payload as Record<string, unknown>
+          postedMessages.push(rec)
+          const method = String(rec["method"] ?? "")
+          const id = String(rec["id"] ?? "")
+          if (method === "getAuth") {
+            dispatchBareWorkerEvent({
+              kind: "auth",
+              state: "signed_in",
+              accountId: "wos_user_picker",
+              email: "chris@openagents.com",
+              label: "Christopher David"
+            })
+            return
+          }
+          if (method === "creditsStatus") {
+            queueMicrotask(() => {
+              const rpc = win["__oaBareRpc"] as ((id: string, res: unknown) => void) | undefined
+              rpc?.(id, { ok: true, balanceUsdMicros: 50_000_000, starterClaimed: true })
+            })
+          }
+        }
+
+        const submitted: Array<string> = []
+        const testLayer = makeBareTestLayer(submitted)
+
+        yield* Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(BareApp, {})
+          yield* TestHost.settle
+
+          // 1. Composer shows the OpenCode-style model chip next to the working dir picker.
+          yield* play.expect(Locator.testId("bare-model-trigger")).toExist()
+          yield* play.expect(Locator.testId("bare-model-trigger")).toHaveText("Google/Gemini 4 Neon")
+
+          // 2. Clicking the trigger opens the searchable grouped model picker dialog.
+          yield* play.click(Locator.testId("bare-model-trigger"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("bare-model-picker-dialog")).toExist()
+          yield* play.expect(Locator.testId("model-picker-section-provider:google")).toExist()
+          yield* play.expect(Locator.testId("model-picker-section-provider:psionic")).toExist()
+
+          // 3. Favoriting Inkling 2 Mini pins it into the Favorites section without closing the dialog.
+          yield* play.click(Locator.testId("model-picker-fav-psionic/inkling-2-mini"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("model-picker-section-favorite")).toExist()
+          yield* play.expect(Locator.testId("bare-model-picker-dialog")).toExist()
+
+          // 4. Searching narrows to matching models (compact query works too).
+          yield* play.type(Locator.testId("model-picker-search"), "2mini")
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("model-picker-row-psionic/inkling-2-mini")).toExist()
+          yield* play.expect(Locator.testId("model-picker-row-google/gemini-4-neon")).toBeAbsent()
+          yield* play.expect(Locator.testId("model-picker-details")).toHaveText(/Apple M5 Max/)
+          yield* play.expect(Locator.testId("model-picker-download-local-btn")).toExist()
+
+          // 5. Clicking Inkling 2 Mini selects it, syncs setModel, closes dialog, and shows inline download banner.
+          yield* play.click(Locator.testId("model-picker-row-psionic/inkling-2-mini"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("bare-model-picker-dialog")).toBeAbsent()
+          yield* play.expect(Locator.testId("bare-model-trigger")).toHaveText(/Inkling 2 Mini/)
+          assert.ok(
+            postedMessages.some(
+              (m) => m["method"] === "setModel" && m["model"] === "psionic/inkling-2-mini"
+            )
+          )
+          yield* play.expect(Locator.testId("bare-local-download-banner")).toExist()
+          yield* play.expect(Locator.testId("bare-local-composer-download-btn")).toExist()
+
+          // 6. Clicking inline Download kicks off localModelStartDownload and shows live progress.
+          yield* play.click(Locator.testId("bare-local-composer-download-btn"))
+          yield* TestHost.settle
+          assert.ok(ideCalls.some((c) => c.method === "localModelStartDownload"))
+          yield* play.expect(Locator.testId("bare-local-download-banner")).toHaveText(/42%/)
+          yield* play.expect(Locator.testId("bare-local-composer-pause-btn")).toExist()
+
+          // 7. Typing /model opens the picker without submitting a prompt.
+          yield* play.type(Locator.testId("bare-input"), "/model")
+          yield* play.click(Locator.testId("bare-submit"))
+          yield* TestHost.settle
+          assert.deepStrictEqual(submitted, [])
+          yield* play.expect(Locator.testId("bare-model-picker-dialog")).toExist()
+
+          // 8. Clicking the Manage (sliders) button opens Settings with Local Models visible.
+          yield* play.click(Locator.testId("model-picker-manage-btn"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("bare-model-picker-dialog")).toBeAbsent()
+          yield* play.expect(Locator.testId("bare-settings-view")).toExist()
+          yield* play.expect(Locator.testId("bare-settings-local-models")).toExist()
+
+          // 9. Returning to chat and dispatching Electron menu shortcut opens the picker.
+          yield* play.click(Locator.testId("bare-settings-back"))
+          yield* TestHost.settle
+          dispatchBareOpenModelPicker()
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("bare-model-picker-dialog")).toExist()
+        }).pipe(
+          Effect.provide(testLayer),
+          Effect.ensuring(
+            Effect.sync(() => {
+              resetBareNativeBridgeForTests()
+              try {
+                window.localStorage?.removeItem?.("oa.modelPicker.favorites.v1")
+                window.localStorage?.removeItem?.("oa.modelPicker.recent.v1")
+              } catch {
+                // ignore
+              }
               if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
               else win["__oaDesktopPostMessage"] = prevOverride
               if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]

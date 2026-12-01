@@ -70,6 +70,16 @@ import {
 import { Textarea } from "../ui/Textarea.ts"
 
 const IMAGE_ACCEPT_ATTR = IMAGE_ATTACHMENT_MIME_TYPES.join(",")
+import {
+  MODEL_PICKER_FAVORITES_STORAGE_KEY,
+  MODEL_PICKER_RECENT_STORAGE_KEY,
+  ModelPicker,
+  type ModelPickerOption,
+  pushRecentModelId,
+  readStoredModelIds,
+  toggleFavoriteModelId,
+  writeStoredModelIds
+} from "../ui/ModelPicker.ts"
 import { WorkingDirPicker } from "../ui/WorkingDirPicker.ts"
 import {
   DesktopIdeWorkbench,
@@ -166,6 +176,7 @@ const pendingRpcs = new Map<string, (result: unknown) => void>()
 const eventListeners = new Set<(event: BareWorkerEvent, at: number) => void>()
 const sidebarToggleListeners = new Set<() => void>()
 const newChatListeners = new Set<() => void>()
+const modelPickerListeners = new Set<() => void>()
 const liveConversationsListeners = new Set<
   (accountId: string, conversations: ReadonlyArray<BareConversationItem>) => void
 >()
@@ -345,6 +356,12 @@ export const dispatchBareToggleSidebar = (): void => {
 
 export const dispatchBareNewChat = (): void => {
   for (const listener of newChatListeners) {
+    listener()
+  }
+}
+
+export const dispatchBareOpenModelPicker = (): void => {
+  for (const listener of modelPickerListeners) {
     listener()
   }
 }
@@ -1672,18 +1689,151 @@ const formatContextK = (ctx: number | null): string => {
 const BareModelOption = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
+  contextLimit: Schema.optional(Schema.Number),
+  outputLimit: Schema.optional(Schema.Number),
   local: Schema.optional(Schema.Boolean),
   ready: Schema.optional(Schema.Boolean)
 })
 type BareModelOption = typeof BareModelOption.Type
 
 const DEFAULT_BARE_MODELS: ReadonlyArray<BareModelOption> = [
-  { id: "google/gemini-4-neon", name: "Gemini 4 Neon" },
-  { id: "google/gemini-4-carbon", name: "Gemini 4 Carbon" },
-  { id: "google/gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
-  { id: "google/gemini-4-argon", name: "Gemini 4 Argon" },
-  { id: "google/gemini-3.8-flash", name: "Gemini 3.8 Flash" }
+  { id: "google/gemini-4-neon", name: "Gemini 4 Neon", contextLimit: 1_000_000, outputLimit: 65_536 },
+  { id: "google/gemini-4-carbon", name: "Gemini 4 Carbon", contextLimit: 1_000_000, outputLimit: 65_536 },
+  { id: "google/gemini-4-hydrogen", name: "Gemini 4 Hydrogen", contextLimit: 1_000_000, outputLimit: 65_536 },
+  { id: "google/gemini-4-argon", name: "Gemini 4 Argon", contextLimit: 1_000_000, outputLimit: 65_536 },
+  { id: "google/gemini-3.8-flash", name: "Gemini 3.8 Flash", contextLimit: 1_000_000, outputLimit: 65_536 }
 ]
+
+const syncAvailableModelsWithLocalSnapshot = (
+  models: ReadonlyArray<BareModelOption>,
+  lm: BareLocalModelSnapshot | null
+): Array<BareModelOption> => {
+  const base = models.length > 0 ? [...models] : [...DEFAULT_BARE_MODELS]
+  if (lm === null) return base
+  const activeVariant = lm.variants.find((v) => v.id === lm.activeVariantId) ?? null
+  const ready = Boolean(
+    lm.hardware.supported && activeVariant && activeVariant.installed && activeVariant.supportedOnHardware
+  )
+  const ctx = Math.max(4096, lm.effectiveContextTokens || 32768)
+  const out = Math.min(8192, Math.floor(ctx / 4))
+  const localEntry: BareModelOption = {
+    id: "psionic/inkling-2-mini",
+    name: "Inkling 2 Mini (Local · $0)",
+    contextLimit: ctx,
+    outputLimit: out,
+    local: true,
+    ready
+  }
+  const existingIdx = base.findIndex((m) => isLocalPsionicModel(m.id))
+  if (existingIdx >= 0) {
+    base[existingIdx] = { ...base[existingIdx]!, ...localEntry }
+  } else {
+    base.push(localEntry)
+  }
+  return base
+}
+
+const buildBareModelPickerOptions = (model: BareModel): Array<ModelPickerOption> => {
+  const source = syncAvailableModelsWithLocalSnapshot(
+    model.availableModels.length > 0 ? model.availableModels : DEFAULT_BARE_MODELS,
+    model.localModel
+  )
+  const lm = model.localModel
+  const activeVariant = lm
+    ? lm.variants.find((v) => v.id === lm.activeVariantId) ?? lm.variants[0] ?? null
+    : null
+
+  return source.map((m): ModelPickerOption => {
+    const isLocal = m.local === true || isLocalPsionicModel(m.id)
+    if (!isLocal) {
+      return {
+        id: m.id,
+        name: m.name,
+        providerId: "google",
+        providerName: "OpenAgents Cloud",
+        contextLimit: m.contextLimit ?? 1_000_000,
+        outputLimit: m.outputLimit ?? 65_536,
+        local: false,
+        ready: true,
+        supported: true,
+        supportsImages: true,
+        supportsTools: true,
+        supportsReasoning: true,
+        detailNote: "OpenAgents Cloud · USD credits"
+      }
+    }
+
+    const hwSupported = lm ? lm.hardware.supported : true
+    const dl = lm?.download ?? null
+    const isDownloading = dl?.phase === "downloading"
+    const isVerifying = dl?.phase === "verifying"
+    const isPaused = dl?.phase === "paused"
+    const isRunning = lm?.server.state === "ready"
+    const isStarting = lm?.server.state === "starting"
+    const installed = Boolean(activeVariant?.installed ?? m.ready)
+
+    let statusBadge: string | undefined
+    let statusTone: ModelPickerOption["statusTone"] = "neutral"
+    if (lm && !hwSupported) {
+      statusBadge = "Unsupported"
+      statusTone = "warning"
+    } else if (isDownloading && dl) {
+      statusBadge = `Downloading ${Math.round(dl.pct)}%`
+      statusTone = "info"
+    } else if (isVerifying && dl) {
+      statusBadge = `Verifying ${Math.round(dl.verifyPct)}%`
+      statusTone = "info"
+    } else if (isPaused) {
+      statusBadge = "Paused"
+      statusTone = "warning"
+    } else if (isStarting) {
+      statusBadge = "Starting…"
+      statusTone = "info"
+    } else if (isRunning) {
+      statusBadge = "Running"
+      statusTone = "success"
+    } else if (installed) {
+      statusBadge = "Ready"
+      statusTone = "success"
+    } else if (lm !== null) {
+      statusBadge = "Download"
+      statusTone = "info"
+    }
+
+    const variantDetail = activeVariant
+      ? `${activeVariant.name}${activeVariant.expectedBytes > 0 ? ` (${formatLocalBytes(activeVariant.expectedBytes)})` : ""}`
+      : "Local weights"
+    const hardwareSummary = lm && lm.hardware.probed ? formatLocalHardwareSummary(lm.hardware) : undefined
+
+    return {
+      id: m.id,
+      name: m.name,
+      providerId: "psionic",
+      providerName: "Local · Psionic",
+      contextLimit: m.contextLimit ?? lm?.effectiveContextTokens ?? 32_768,
+      outputLimit: m.outputLimit ?? 8_192,
+      local: true,
+      ready: installed && hwSupported,
+      supported: hwSupported,
+      costBadge: "$0",
+      ...(statusBadge !== undefined ? { statusBadge, statusTone } : {}),
+      ...(hardwareSummary !== undefined ? { hardwareSummary } : {}),
+      detailNote: `${variantDetail} · Text-only`,
+      supportsImages: false,
+      supportsTools: true,
+      supportsReasoning: true,
+      searchTokens: [
+        "inkling",
+        "psionic",
+        "local",
+        "offline",
+        "free",
+        "$0",
+        ...(activeVariant ? [activeVariant.id, activeVariant.name] : [])
+      ]
+    }
+  })
+}
 
 export const BareMsg = UiSchema.TaggedEnum({
   LoginEmailChanged: { value: Schema.String },
@@ -1749,8 +1899,13 @@ export const BareMsg = UiSchema.TaggedEnum({
   RequestedCheckForUpdate: {},
   RequestedApplyUpdate: {},
   RequestedOpenSettings: {},
+  RequestedOpenLocalModelsSettings: {},
   ToggledSettings: {},
   ClosedSettings: {},
+  OpenedModelPicker: {},
+  ClosedModelPicker: {},
+  ToggledFavoriteModel: { modelId: Schema.String },
+  ModelPickerRequestedDownloadLocal: {},
   SettingsSelectedModel: { model: Schema.String },
   SettingsToggledApprovals: { enabled: Schema.Boolean },
   IdePreferencesSynced: {
@@ -2877,6 +3032,15 @@ const bareWorkerEventsSubscription = Subscription.make(
         const onNewChat = () => {
           Queue.offerUnsafe(queue, BareMsg.StartedNewConversation())
         }
+        const onOpenModelPicker = () => {
+          Queue.offerUnsafe(queue, BareMsg.OpenedModelPicker())
+        }
+        const onWindowKeyDown = (ev: KeyboardEvent) => {
+          if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key === "'") {
+            ev.preventDefault()
+            Queue.offerUnsafe(queue, BareMsg.OpenedModelPicker())
+          }
+        }
         const onLiveConversations = (
           accountId: string,
           conversations: ReadonlyArray<BareConversationItem>
@@ -2892,8 +3056,12 @@ const bareWorkerEventsSubscription = Subscription.make(
         eventListeners.add(listener)
         sidebarToggleListeners.add(onToggleSidebar)
         newChatListeners.add(onNewChat)
+        modelPickerListeners.add(onOpenModelPicker)
         liveConversationsListeners.add(onLiveConversations)
         liveSnapshotListeners.add(onLiveSnapshot)
+        if (typeof window !== "undefined") {
+          window.addEventListener("keydown", onWindowKeyDown)
+        }
         if (lastAuthEvent !== null) {
           Queue.offerUnsafe(
             queue,
@@ -2915,15 +3083,35 @@ const bareWorkerEventsSubscription = Subscription.make(
         requestNativeAuth()
         requestNativeCwd()
         requestNativeUpdateState()
-        return { listener, onToggleSidebar, onNewChat, onLiveConversations, onLiveSnapshot }
+        return {
+          listener,
+          onToggleSidebar,
+          onNewChat,
+          onOpenModelPicker,
+          onWindowKeyDown,
+          onLiveConversations,
+          onLiveSnapshot
+        }
       }),
-      ({ listener, onToggleSidebar, onNewChat, onLiveConversations, onLiveSnapshot }) =>
+      ({
+        listener,
+        onToggleSidebar,
+        onNewChat,
+        onOpenModelPicker,
+        onWindowKeyDown,
+        onLiveConversations,
+        onLiveSnapshot
+      }) =>
         Effect.sync(() => {
           eventListeners.delete(listener)
           sidebarToggleListeners.delete(onToggleSidebar)
           newChatListeners.delete(onNewChat)
+          modelPickerListeners.delete(onOpenModelPicker)
           liveConversationsListeners.delete(onLiveConversations)
           liveSnapshotListeners.delete(onLiveSnapshot)
+          if (typeof window !== "undefined") {
+            window.removeEventListener("keydown", onWindowKeyDown)
+          }
         })
     )
   )
@@ -3221,6 +3409,9 @@ export const BareModel = Schema.Struct({
   selectedModel: Schema.String,
   interactiveApprovals: Schema.Boolean,
   availableModels: Schema.Array(BareModelOption),
+  modelPickerOpen: Schema.Boolean,
+  favoriteModels: Schema.Array(Schema.String),
+  recentModels: Schema.Array(Schema.String),
   localModel: Schema.NullOr(BareLocalModelSnapshot),
   localModelActionBusy: Schema.Boolean,
   localModelError: Schema.NullOr(Schema.String),
@@ -6961,6 +7152,9 @@ export const BareApp = Html.component({
       selectedModel: "google/gemini-4-neon",
       interactiveApprovals: false,
       availableModels: [...DEFAULT_BARE_MODELS],
+      modelPickerOpen: false,
+      favoriteModels: [...readStoredModelIds(MODEL_PICKER_FAVORITES_STORAGE_KEY)],
+      recentModels: [...readStoredModelIds(MODEL_PICKER_RECENT_STORAGE_KEY)],
       localModel: null,
       localModelActionBusy: false,
       localModelError: null,
@@ -7754,6 +7948,17 @@ export const BareApp = Html.component({
       if (trimmed.length === 0 && stagedAttachments.length === 0) {
         return $.model
       }
+      if (trimmed.toLowerCase() === "/model" && stagedAttachments.length === 0) {
+        const cmds =
+          isElectronLocalModelHost() && $.model.localModel === null
+            ? [fetchLocalModelStateCmd.make()]
+            : []
+        const tr = $.evolve({
+          draft: "",
+          modelPickerOpen: true
+        })
+        return cmds.length > 0 ? tr.run(...cmds) : tr
+      }
       const workerPrompt =
         trimmed.length > 0 ? trimmed : defaultImagePrompt(stagedAttachments.length)
       const titleSource =
@@ -8116,6 +8321,38 @@ export const BareApp = Html.component({
       const tr = $.evolve({
         settingsOpen: true,
         activeView: "settings" as const,
+        modelPickerOpen: false,
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      })
+      return cmds.length > 0 ? tr.run(...cmds) : tr
+    },
+
+    RequestedOpenLocalModelsSettings: ($) => {
+      const closeAfter = isNarrowViewport()
+      const lm = $.model.localModel
+      const activeVariant = lm
+        ? lm.variants.find((v) => v.id === lm.activeVariantId) ?? null
+        : null
+      const shouldHighlight = lm !== null && (!activeVariant || !activeVariant.installed)
+      if (typeof document !== "undefined") {
+        queueMicrotask(() => {
+          const el = document.querySelector<HTMLElement>('[data-testid="bare-settings-local-models"]')
+          if (el && typeof el.scrollIntoView === "function") {
+            el.scrollIntoView({ behavior: "smooth", block: "nearest" })
+          }
+        })
+      }
+      const cmds = [
+        ...($.model.authState === "signed_in"
+          ? [fetchBareCreditsCmd.make({ autoClaim: false })]
+          : []),
+        ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
+      ]
+      const tr = $.evolve({
+        settingsOpen: true,
+        activeView: "settings" as const,
+        modelPickerOpen: false,
+        localModelHighlight: shouldHighlight,
         ...(closeAfter ? { sidebarOpen: false } : {})
       })
       return cmds.length > 0 ? tr.run(...cmds) : tr
@@ -8127,6 +8364,7 @@ export const BareApp = Html.component({
       const tr = $.evolve({
         settingsOpen: nextOpen,
         activeView: nextOpen ? ("settings" as const) : ("chat" as const),
+        ...(nextOpen ? { modelPickerOpen: false } : {}),
         ...(closeAfter ? { sidebarOpen: false } : {})
       })
       if (!nextOpen) return tr
@@ -8146,11 +8384,77 @@ export const BareApp = Html.component({
         localModelHighlight: false
       }),
 
+    OpenedModelPicker: ($) => {
+      if (!isBareInteractiveAuth($.model.authState) || $.model.submitting || $.model.streaming) {
+        return $.model
+      }
+      if (typeof document !== "undefined") {
+        const tryFocus = () => {
+          const input = document.querySelector<HTMLInputElement>('[data-testid="model-picker-search"]')
+          input?.focus({ preventScroll: true })
+        }
+        queueMicrotask(tryFocus)
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(tryFocus)
+        }
+      }
+      const cmds =
+        isElectronLocalModelHost() && $.model.localModel === null
+          ? [fetchLocalModelStateCmd.make()]
+          : []
+      const tr = $.evolve({
+        modelPickerOpen: true,
+        ...( $.model.activeView === "settings" ? { settingsOpen: false, activeView: "chat" as const } : {})
+      })
+      return cmds.length > 0 ? tr.run(...cmds) : tr
+    },
+
+    ClosedModelPicker: ($) => {
+      if (!$.model.modelPickerOpen) return $.model
+      queueMicrotask(() => focusBareInput(true))
+      return $.evolve({ modelPickerOpen: false })
+    },
+
+    ToggledFavoriteModel: ($, { modelId }) => {
+      const next = toggleFavoriteModelId($.model.favoriteModels, modelId)
+      writeStoredModelIds(MODEL_PICKER_FAVORITES_STORAGE_KEY, next)
+      return $.evolve({ favoriteModels: [...next] })
+    },
+
+    ModelPickerRequestedDownloadLocal: ($) => {
+      const localId = "psionic/inkling-2-mini"
+      syncDesktopIdePreferences({ selectedModel: localId })
+      postNativeMessage({ method: "setModel", model: localId, id: `model_${Date.now()}` })
+      const nextRecent = pushRecentModelId($.model.recentModels, localId)
+      writeStoredModelIds(MODEL_PICKER_RECENT_STORAGE_KEY, nextRecent)
+      queueMicrotask(() => focusBareInput(true))
+      return $.evolve({
+        selectedModel: localId,
+        modelPickerOpen: false,
+        recentModels: [...nextRecent],
+        localModelActionBusy: true,
+        localModelError: null,
+        attachments: [],
+        draggingImages: false,
+        attachmentError: null,
+        attachmentGen: $.model.attachmentGen + 1
+      }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelStartDownload",
+          paramsJson: JSON.stringify({
+            includeDspark: $.model.localModel?.dspark.enabled ?? true
+          })
+        })
+      )
+    },
+
     SettingsSelectedModel: ($, { model }) => {
       const next = model.trim()
       if (next.length === 0) return $.model
       syncDesktopIdePreferences({ selectedModel: next })
       postNativeMessage({ method: "setModel", model: next, id: `model_${Date.now()}` })
+      const nextRecent = pushRecentModelId($.model.recentModels, next)
+      writeStoredModelIds(MODEL_PICKER_RECENT_STORAGE_KEY, nextRecent)
       const selectingLocal = isLocalPsionicModel(next)
       const lm = $.model.localModel
       const activeVariant = lm
@@ -8158,7 +8462,7 @@ export const BareApp = Html.component({
         : null
       const needsDownloadHighlight =
         selectingLocal && lm !== null && (!activeVariant || !activeVariant.installed)
-      if (needsDownloadHighlight && typeof document !== "undefined") {
+      if (needsDownloadHighlight && $.model.settingsOpen && typeof document !== "undefined") {
         queueMicrotask(() => {
           const el = document.querySelector<HTMLElement>('[data-testid="bare-settings-local-models"]')
           if (el && typeof el.scrollIntoView === "function") {
@@ -8166,8 +8470,13 @@ export const BareApp = Html.component({
           }
         })
       }
+      if ($.model.modelPickerOpen && !$.model.settingsOpen) {
+        queueMicrotask(() => focusBareInput(true))
+      }
       return $.evolve({
         selectedModel: next,
+        modelPickerOpen: false,
+        recentModels: [...nextRecent],
         localModelHighlight: needsDownloadHighlight,
         ...(selectingLocal
           ? {
@@ -8189,7 +8498,14 @@ export const BareApp = Html.component({
       $.evolve({
         selectedModel: msg.selectedModel || $.model.selectedModel,
         interactiveApprovals: msg.interactiveApprovals,
-        ...(msg.models.length > 0 ? { availableModels: [...msg.models] } : {})
+        ...(msg.models.length > 0
+          ? {
+              availableModels: syncAvailableModelsWithLocalSnapshot(
+                msg.models,
+                $.model.localModel
+              )
+            }
+          : {})
       }),
 
     RequestedLogout: ($) => {
@@ -9116,6 +9432,7 @@ export const BareApp = Html.component({
       const activeVar = snapshot.variants.find((v) => v.id === snapshot.activeVariantId) ?? null
       return $.evolve({
         localModel: snapshot,
+        availableModels: syncAvailableModelsWithLocalSnapshot($.model.availableModels, snapshot),
         ...(activeVar?.installed ? { localModelHighlight: false } : {})
       })
     },
@@ -9127,7 +9444,12 @@ export const BareApp = Html.component({
         : null
       return $.evolve({
         localModelActionBusy: false,
-        ...(snapshot !== null ? { localModel: snapshot } : {}),
+        ...(snapshot !== null
+          ? {
+              localModel: snapshot,
+              availableModels: syncAvailableModelsWithLocalSnapshot($.model.availableModels, snapshot)
+            }
+          : {}),
         localModelError: error,
         ...(activeVar?.installed ? { localModelHighlight: false } : {}),
         ...(clearHfDraft ? { localModelHfTokenDraft: "" } : {})
@@ -10136,10 +10458,11 @@ export const BareApp = Html.component({
               h.div.key("bare-composer").class("oa-bare-composer-wrap").children(
                 h.div.class("oa-bare-composer-col").children(
                   renderSubagentsLiveStrip(h, model),
-                  activeModelIsLocal &&
-                  model.localModel !== null &&
-                  model.localModel.server.state === "starting"
-                    ? h.div
+                  (() => {
+                    if (!activeModelIsLocal || model.localModel === null) return null
+                    const lm = model.localModel
+                    if (lm.server.state === "starting") {
+                      return h.div
                         .key("bare-local-warmup")
                         .class("oa-bare-local-warmup")
                         .attrs({
@@ -10150,12 +10473,131 @@ export const BareApp = Html.component({
                           LoadingIndicator(h, { size: 12, label: "Loading Inkling 2 Mini" }),
                           h.span(
                             `Loading Inkling 2 Mini on ${formatServerEngineLabel(
-                              model.localModel.server.engine,
-                              model.localModel.hardware.backend
+                              lm.server.engine,
+                              lm.hardware.backend
                             )}…`
                           )
                         )
-                    : null,
+                    }
+                    const activeVariant =
+                      lm.variants.find((v) => v.id === lm.activeVariantId) ?? lm.variants[0] ?? null
+                    const dl = lm.download
+                    if (dl.phase === "downloading" || dl.phase === "verifying" || dl.phase === "paused") {
+                      const pct =
+                        dl.phase === "verifying"
+                          ? Math.max(0, Math.min(100, Math.round(dl.verifyPct)))
+                          : Math.max(0, Math.min(100, Math.round(dl.pct)))
+                      const etaText = formatLocalEta(dl.etaSeconds)
+                      const detail =
+                        dl.phase === "verifying"
+                          ? `Verifying Inkling 2 Mini SHA-256… ${pct}%`
+                          : dl.phase === "paused"
+                            ? `Download paused at ${pct}% (${formatLocalBytes(dl.downloadedBytes)} / ${formatLocalBytes(dl.totalBytes)})`
+                            : `Downloading Inkling 2 Mini… ${pct}% · ${formatLocalSpeed(dl.bytesPerSec)}${etaText ? ` · ${etaText} left` : ""}`
+                      return h.div
+                        .key("bare-local-download-banner")
+                        .class("oa-bare-local-composer-banner")
+                        .attrs({
+                          role: "status",
+                          "data-testid": "bare-local-download-banner"
+                        })
+                        .children(
+                          h.div.class("oa-bare-local-composer-banner-copy").children(
+                            h.div.class("oa-bare-local-composer-banner-title").children(
+                              dl.phase === "paused"
+                                ? Icon(h, { name: "download", size: 13 })
+                                : LoadingIndicator(h, { size: 12, label: "Downloading local model" }),
+                              h.span(detail)
+                            ),
+                            h.div.class("oa-bare-local-progress-track").children(
+                              h.div
+                                .class("oa-bare-local-progress-fill")
+                                .attrs({ style: `width: ${pct}%` })
+                            )
+                          ),
+                          h.div.class("oa-bare-local-composer-banner-actions").children(
+                            dl.phase === "downloading"
+                              ? Button(h, {
+                                  color: "secondary",
+                                  variant: "outline",
+                                  size: "xs",
+                                  attrs: { "data-testid": "bare-local-composer-pause-btn" },
+                                  onClick: BareMsg.LocalModelClickedPause(),
+                                  children: "Pause"
+                                })
+                              : dl.phase === "paused"
+                                ? Button(h, {
+                                    color: "primary",
+                                    variant: "solid",
+                                    size: "xs",
+                                    attrs: { "data-testid": "bare-local-composer-resume-btn" },
+                                    onClick: BareMsg.LocalModelClickedResume({
+                                      variantId: activeVariant?.id
+                                    }),
+                                    children: "Resume"
+                                  })
+                                : null,
+                            Button(h, {
+                              color: "secondary",
+                              variant: "ghost",
+                              size: "xs",
+                              attrs: { "data-testid": "bare-local-composer-settings-btn" },
+                              onClick: BareMsg.RequestedOpenLocalModelsSettings(),
+                              children: "Local Models"
+                            })
+                          )
+                        )
+                    }
+                    if (activeVariant && !activeVariant.installed) {
+                      const supported = lm.hardware.supported
+                      return h.div
+                        .key("bare-local-download-banner")
+                        .class("oa-bare-local-composer-banner")
+                        .attrs({
+                          role: "status",
+                          "data-testid": "bare-local-download-banner"
+                        })
+                        .children(
+                          h.div.class("oa-bare-local-composer-banner-copy").children(
+                            h.div.class("oa-bare-local-composer-banner-title").children(
+                              Icon(h, { name: supported ? "download" : "warning", size: 13 }),
+                              h.span(
+                                supported
+                                  ? `Download ${activeVariant.name} (${formatLocalBytes(activeVariant.expectedBytes)}) to run locally at $0.`
+                                  : "Local inference requires Apple Silicon ≥ 12 GB RAM or NVIDIA GPU ≥ 8 GB VRAM."
+                              )
+                            )
+                          ),
+                          h.div.class("oa-bare-local-composer-banner-actions").children(
+                            supported
+                              ? Button(h, {
+                                  color: "primary",
+                                  variant: "solid",
+                                  size: "xs",
+                                  disabled: model.localModelActionBusy,
+                                  attrs: { "data-testid": "bare-local-composer-download-btn" },
+                                  onClick: BareMsg.LocalModelClickedDownload({
+                                    variantId: activeVariant.id
+                                  }),
+                                  children: [
+                                    Icon(h, { name: "download", size: 12 }),
+                                    h.span("Download")
+                                  ]
+                                })
+                              : null,
+                            Button(h, {
+                              color: "secondary",
+                              variant: "outline",
+                              size: "xs",
+                              attrs: { "data-testid": "bare-local-composer-settings-btn" },
+                              onClick: BareMsg.RequestedOpenLocalModelsSettings(),
+                              children: "Local Models"
+                            })
+                          )
+                        )
+                    }
+                    return null
+                  })(),
                   h.form
                     .class("oa-bare-form")
                     .on("submit", () => (isBusy ? BareMsg.Interrupt() : BareMsg.Submit()), {
@@ -10336,6 +10778,43 @@ export const BareApp = Html.component({
                             RequestedBrowse: () => BareMsg.RequestedPickCwd(),
                             SelectedDirectory: ({ path }) => BareMsg.SelectedCwd({ path })
                           }
+                        }),
+                        h.span
+                          .class("oa-bare-context-sep")
+                          .attrs({ "aria-hidden": "true" }),
+                        ModelPicker(h, {
+                          key: "bare-model-picker",
+                          props: {
+                            open: model.modelPickerOpen,
+                            selectedModel: model.selectedModel,
+                            models: buildBareModelPickerOptions(model),
+                            favoriteModels: [...model.favoriteModels],
+                            recentModels: [...model.recentModels],
+                            disabled: isBusy,
+                            showManageButton: true,
+                            manageLabel: isElectronLocalModelHost()
+                              ? "Manage models & local weights"
+                              : "Model settings",
+                            canDownloadLocal:
+                              isElectronLocalModelHost() &&
+                              model.localModel !== null &&
+                              model.localModel.hardware.supported,
+                            testId: "bare-model-trigger"
+                          },
+                          onEmit: {
+                            RequestedOpen: () => BareMsg.OpenedModelPicker(),
+                            RequestedClose: () => BareMsg.ClosedModelPicker(),
+                            SelectedModel: ({ modelId }) =>
+                              BareMsg.SettingsSelectedModel({ model: modelId }),
+                            ToggledFavorite: ({ modelId }) =>
+                              BareMsg.ToggledFavoriteModel({ modelId }),
+                            RequestedManage: () =>
+                              isElectronLocalModelHost()
+                                ? BareMsg.RequestedOpenLocalModelsSettings()
+                                : BareMsg.RequestedOpenSettings(),
+                            RequestedDownloadLocal: () =>
+                              BareMsg.ModelPickerRequestedDownloadLocal()
+                          }
                         })
                       )
                   )
@@ -10364,7 +10843,14 @@ export const BareApp = Html.component({
                   BareMsg.IdePreferencesSynced({
                     selectedModel,
                     interactiveApprovals,
-                    models: models.map((m) => ({ id: m.id, name: m.name }))
+                    models: models.map((m) => ({
+                      id: m.id,
+                      name: m.name,
+                      contextLimit: m.contextLimit,
+                      outputLimit: m.outputLimit,
+                      ...(m.local !== undefined ? { local: m.local } : {}),
+                      ...(m.ready !== undefined ? { ready: m.ready } : {})
+                    }))
                   })
               }
             })

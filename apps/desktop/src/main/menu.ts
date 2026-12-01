@@ -4,6 +4,7 @@ import { app, Menu, shell, type MenuItemConstructorOptions } from "electron"
 export interface DesktopMenuCallbacks {
   readonly newChat: () => void
   readonly newWindow: () => void
+  readonly chooseModel: () => void
   readonly openSettings: () => void
   readonly openBtw: () => void
   readonly toggleSidebar: () => void
@@ -135,6 +136,11 @@ export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {
               { type: "separator" as const }
             ]
           : []),
+        {
+          label: "Choose Model…",
+          accelerator: "CmdOrCtrl+'",
+          click: () => callbacks.chooseModel()
+        },
         {
           label: "Toggle Sidebar",
           accelerator: "CmdOrCtrl+B",

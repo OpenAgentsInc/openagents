@@ -137,7 +137,9 @@ const NeonModelOption = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   contextLimit: Schema.Number,
-  outputLimit: Schema.Number
+  outputLimit: Schema.Number,
+  local: Schema.optional(Schema.Boolean),
+  ready: Schema.optional(Schema.Boolean)
 })
 type NeonModelOption = typeof NeonModelOption.Type
 
@@ -1086,7 +1088,9 @@ const ideEventsSubscription = Subscription.make(
                   id: String(m["id"] ?? "google/gemini-4-neon"),
                   name: String(m["name"] ?? "Gemini 4 Neon"),
                   contextLimit: Number(m["contextLimit"] ?? 1_000_000) || 1_000_000,
-                  outputLimit: Number(m["outputLimit"] ?? 65_536) || 65_536
+                  outputLimit: Number(m["outputLimit"] ?? 65_536) || 65_536,
+                  ...(typeof m["local"] === "boolean" ? { local: m["local"] } : {}),
+                  ...(typeof m["ready"] === "boolean" ? { ready: m["ready"] } : {})
                 }))
             : []
           const externalApps = Array.isArray(res["externalApps"])

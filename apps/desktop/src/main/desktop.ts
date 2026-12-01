@@ -2755,6 +2755,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
       const extra = createAdditionalWindow()
       attachWindowListeners(extra)
     },
+    chooseModel: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "choose-model"),
     openSettings: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "open-settings"),
     openBtw: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "open-btw"),
     toggleSidebar: () => sendToFocusedRenderer(OA_IPC.SHORTCUT, "toggle-sidebar"),
