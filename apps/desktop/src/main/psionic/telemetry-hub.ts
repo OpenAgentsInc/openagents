@@ -215,14 +215,50 @@ export function parsePsionicPrometheusMetrics(raw: string): PsionicPrometheusMet
   }
 }
 
+export interface TensorProbeMemoryBudget {
+  readonly deviceRamMb?: number | undefined
+  readonly osReserveMb?: number | undefined
+  readonly weightsMb: number
+  readonly kvCacheMb: number
+  readonly scratchMb: number
+  readonly totalMb: number
+  readonly allocatedMb?: number | undefined
+  readonly headroomMb: number
+  readonly maxContextLen?: number | undefined
+  readonly fullSlots?: number | undefined
+  readonly swaSlots?: number | undefined
+  readonly engine?: string | undefined
+  readonly modelId?: string | undefined
+}
+
+export interface TensorProbePrefillUpdate {
+  readonly reqSeq?: number | undefined
+  readonly chunkStart?: number | undefined
+  readonly chunkLen?: number | undefined
+  readonly prefillBatch?: number | undefined
+  readonly cachedTokens: number
+  readonly elapsedUs?: number | undefined
+  readonly prefillMs: number
+}
+
+export interface TensorProbeSampleMeta {
+  readonly activeChannel?: InferenceActiveChannel | undefined
+  readonly totalKernelUs?: number | undefined
+  readonly reqSeq?: number | undefined
+  readonly seq?: number | undefined
+  readonly tsMs?: number | undefined
+}
+
 export interface TensorProbeSourceHandle {
   readonly stop: () => void
 }
 
 export type TensorProbeSourceFactory = (opts: {
   readonly baseUrl: string
-  readonly onSample: (sample: TensorProbeSample) => void
-  readonly onError?: (err: unknown) => void
+  readonly onSample: (sample: TensorProbeSample, meta?: TensorProbeSampleMeta) => void
+  readonly onMemoryBudget?: ((budget: TensorProbeMemoryBudget) => void) | undefined
+  readonly onPrefill?: ((prefill: TensorProbePrefillUpdate) => void) | undefined
+  readonly onError?: ((err: unknown) => void) | undefined
 }) => TensorProbeSourceHandle | Promise<TensorProbeSourceHandle>
 
 export interface InferenceTelemetrySubscription {
@@ -439,6 +475,9 @@ export class InferenceTelemetryHub {
   private ipcHopMs = 0
 
   private latestTensorProbe: TensorProbeSample | null = null
+  private liveMemoryBudget: TensorProbeMemoryBudget | null = null
+  private lastPrefillReqSeq: number | null = null
+  private lastPrefillChunkStart = -1
   private readonly cloudTokenWindow: Array<{ readonly tsMs: number; readonly tokens: number }> = []
   private lastCloudDeltaAtMs: number | null = null
 
@@ -478,6 +517,14 @@ export class InferenceTelemetryHub {
     return this.flushTimer !== null || this.metricsTimer !== null
   }
 
+  hasActiveTensorProbe(): boolean {
+    return this.activeTensorProbeHandle !== null
+  }
+
+  getLiveMemoryBudget(): TensorProbeMemoryBudget | null {
+    return this.liveMemoryBudget
+  }
+
   getMetricsSnapshot(): PsionicPrometheusMetrics | null {
     return this.latestMetrics
   }
@@ -500,6 +547,7 @@ export class InferenceTelemetryHub {
     if (!factory) {
       this.detachTensorProbeSource()
       this.latestTensorProbe = null
+      this.liveMemoryBudget = null
       this.scheduleEmit()
       return
     }
@@ -507,10 +555,143 @@ export class InferenceTelemetryHub {
   }
 
   /**
+   * Ingests a real `InkMemoryBudget` snapshot from `/v1/telemetry/stream`'s initial `header` frame
+   * so `frame.hardware.{weightsMb,kvCacheMb,scratchMb,totalMb,headroomMb}` reflects exact GPU allocations.
+   */
+  ingestMemoryBudget(budget: TensorProbeMemoryBudget): boolean {
+    if (this.disposed) return false
+    const weightsMb =
+      typeof budget.weightsMb === "number" && Number.isFinite(budget.weightsMb) && budget.weightsMb >= 0
+        ? Math.round(budget.weightsMb)
+        : 0
+    const kvCacheMb =
+      typeof budget.kvCacheMb === "number" && Number.isFinite(budget.kvCacheMb) && budget.kvCacheMb >= 0
+        ? Math.round(budget.kvCacheMb)
+        : 0
+    const scratchMb =
+      typeof budget.scratchMb === "number" && Number.isFinite(budget.scratchMb) && budget.scratchMb >= 0
+        ? Math.round(budget.scratchMb)
+        : 0
+    const totalMb =
+      typeof budget.totalMb === "number" && Number.isFinite(budget.totalMb) && budget.totalMb >= 0
+        ? Math.round(budget.totalMb)
+        : 0
+    const headroomMb =
+      typeof budget.headroomMb === "number" && Number.isFinite(budget.headroomMb) && budget.headroomMb >= 0
+        ? Math.round(budget.headroomMb)
+        : 0
+    if (weightsMb === 0 && kvCacheMb === 0 && scratchMb === 0 && totalMb === 0 && headroomMb === 0) {
+      return false
+    }
+    const maxContextLen =
+      typeof budget.maxContextLen === "number" &&
+      Number.isFinite(budget.maxContextLen) &&
+      budget.maxContextLen > 0
+        ? Math.round(budget.maxContextLen)
+        : undefined
+    const engine =
+      typeof budget.engine === "string" && budget.engine.trim().length > 0
+        ? budget.engine.trim()
+        : undefined
+    const modelId =
+      typeof budget.modelId === "string" && budget.modelId.trim().length > 0
+        ? budget.modelId.trim()
+        : undefined
+    this.liveMemoryBudget = {
+      ...budget,
+      weightsMb,
+      kvCacheMb,
+      scratchMb,
+      totalMb,
+      headroomMb,
+      ...(maxContextLen !== undefined ? { maxContextLen } : {}),
+      ...(engine !== undefined ? { engine } : {}),
+      ...(modelId !== undefined ? { modelId } : {})
+    }
+    this.scheduleEmit()
+    return true
+  }
+
+  /**
+   * Ingests a real prefill chunk event from `/v1/telemetry/stream` (`kind: "prefill"`),
+   * updating `prefillMs`, `cachedTokens`, and prompt/cache-hit telemetry.
+   */
+  ingestPrefillTelemetry(prefill: TensorProbePrefillUpdate): boolean {
+    if (this.disposed) return false
+    const prefillMs =
+      typeof prefill.prefillMs === "number" && Number.isFinite(prefill.prefillMs) && prefill.prefillMs >= 0
+        ? Math.round(prefill.prefillMs * 100) / 100
+        : null
+    const cachedTokens =
+      typeof prefill.cachedTokens === "number" &&
+      Number.isFinite(prefill.cachedTokens) &&
+      prefill.cachedTokens >= 0
+        ? Math.round(prefill.cachedTokens)
+        : null
+    if (prefillMs === null || cachedTokens === null) return false
+
+    const reqSeq =
+      typeof prefill.reqSeq === "number" && Number.isFinite(prefill.reqSeq) && prefill.reqSeq > 0
+        ? Math.trunc(prefill.reqSeq)
+        : null
+    const chunkStart =
+      typeof prefill.chunkStart === "number" &&
+      Number.isFinite(prefill.chunkStart) &&
+      prefill.chunkStart >= 0
+        ? Math.trunc(prefill.chunkStart)
+        : -1
+    const chunkLen =
+      typeof prefill.chunkLen === "number" &&
+      Number.isFinite(prefill.chunkLen) &&
+      prefill.chunkLen >= 0
+        ? Math.trunc(prefill.chunkLen)
+        : 0
+
+    const isSameRequestNextChunk =
+      reqSeq !== null &&
+      this.lastPrefillReqSeq === reqSeq &&
+      chunkStart > this.lastPrefillChunkStart
+
+    if (isSameRequestNextChunk) {
+      this.prefillMs = Math.round((this.prefillMs + prefillMs) * 100) / 100
+    } else {
+      this.prefillMs = prefillMs
+    }
+    this.lastPrefillReqSeq = reqSeq
+    this.lastPrefillChunkStart = chunkStart
+
+    this.cachedTokens = cachedTokens
+    if (chunkStart >= 0) {
+      const seenPrompt = Math.max(chunkStart + chunkLen, cachedTokens)
+      if (seenPrompt > 0) {
+        this.promptTokens = isSameRequestNextChunk
+          ? Math.max(this.promptTokens, seenPrompt)
+          : seenPrompt
+        this.cacheHitRate =
+          Math.round(Math.max(0, Math.min(1, this.cachedTokens / this.promptTokens)) * 10_000) /
+          10_000
+      }
+    } else if (this.promptTokens > 0) {
+      this.cacheHitRate =
+        Math.round(Math.max(0, Math.min(1, this.cachedTokens / this.promptTokens)) * 10_000) /
+        10_000
+    }
+
+    if ((this.phase === "idle" || this.phase === "booting") && chunkLen > 0) {
+      this.phase = "prefill"
+    }
+    this.scheduleEmit()
+    return true
+  }
+
+  /**
    * Ingests a real `TensorProbeSample` from Phase 3's `/v1/telemetry/stream` sideband.
    * Validates via Effect Schema before flipping `provenance` to `"live_tensor_probe"`.
    */
-  ingestTensorProbe(rawSample: TensorProbeSample | unknown): boolean {
+  ingestTensorProbe(
+    rawSample: TensorProbeSample | unknown,
+    meta?: TensorProbeSampleMeta
+  ): boolean {
     if (this.disposed) return false
     const decoded = decodeTensorProbeSampleOption(rawSample)
     if (Option.isNone(decoded)) return false
@@ -525,9 +706,25 @@ export class InferenceTelemetryHub {
       sample.kernelUs.dsparkUs
     if (totalKernelUs > 0) {
       this.gpuStepMs = Math.round((totalKernelUs / 1000) * 100) / 100
+    } else if (
+      meta?.totalKernelUs !== undefined &&
+      Number.isFinite(meta.totalKernelUs) &&
+      meta.totalKernelUs > 0
+    ) {
+      this.gpuStepMs = Math.round((meta.totalKernelUs / 1000) * 100) / 100
     }
     if (sample.tokenPiece.length > 0) {
       this.lastTokenPreview = truncateTokenPreview(sample.tokenPiece)
+    }
+    if (
+      meta?.activeChannel &&
+      meta.activeChannel !== "none" &&
+      (this.activeChannel === "none" || this.nowMs() - this.lastPsionicTickAtMs > 250)
+    ) {
+      this.activeChannel = meta.activeChannel
+    }
+    if (sample.dsparkStep !== null && this.dsparkActiveOverride === null) {
+      this.dsparkActiveOverride = true
     }
     this.scheduleEmit()
     return true
@@ -549,6 +746,7 @@ export class InferenceTelemetryHub {
       this.wantTensorProbe = false
       this.stopAllTimersAndProbes()
       this.latestTensorProbe = null
+      this.liveMemoryBudget = null
       return this.getSubscriptionState()
     }
 
@@ -615,6 +813,10 @@ export class InferenceTelemetryHub {
       } else if (snapshot.server.state === "failed" && this.phase === "booting") {
         this.phase = "error"
       }
+    }
+    if (snapshot.server.state !== "ready") {
+      this.latestTensorProbe = null
+      this.liveMemoryBudget = null
     }
     if (this.subscribed) {
       this.reconcileMetricsPolling()
@@ -844,9 +1046,22 @@ export class InferenceTelemetryHub {
     const isLocal = providerId === PSIONIC_PROVIDER_ID
     const snap = this.localSnapshot
 
-    const hardware = isLocal
-      ? estimateLocalHardwareTelemetry(snap)
-      : CLOUD_HARDWARE_TELEMETRY
+    const estimatedHw = isLocal ? estimateLocalHardwareTelemetry(snap) : CLOUD_HARDWARE_TELEMETRY
+    const hardware: InferenceHardwareTelemetry =
+      isLocal && this.liveMemoryBudget !== null
+        ? {
+            ...estimatedHw,
+            ...(this.liveMemoryBudget.engine ? { backend: this.liveMemoryBudget.engine } : {}),
+            weightsMb: this.liveMemoryBudget.weightsMb,
+            kvCacheMb: this.liveMemoryBudget.kvCacheMb,
+            scratchMb: this.liveMemoryBudget.scratchMb,
+            totalMb:
+              this.liveMemoryBudget.totalMb > 0
+                ? this.liveMemoryBudget.totalMb
+                : estimatedHw.totalMb,
+            headroomMb: this.liveMemoryBudget.headroomMb
+          }
+        : estimatedHw
 
     const ctxLimit = isLocal
       ? Math.max(
@@ -854,6 +1069,7 @@ export class InferenceTelemetryHub {
           snap?.server.ctx ??
             snap?.effectiveContextTokens ??
             this.latestMetrics?.maxModelLen ??
+            this.liveMemoryBudget?.maxContextLen ??
             32_768
         )
       : 1_000_000
@@ -920,6 +1136,7 @@ export class InferenceTelemetryHub {
     this.wantTensorProbe = false
     this.stopAllTimersAndProbes()
     this.latestTensorProbe = null
+    this.liveMemoryBudget = null
   }
 
   private resolveProviderAndModel(): { readonly providerId: string; readonly modelId: string } {
@@ -1195,9 +1412,17 @@ export class InferenceTelemetryHub {
     try {
       const maybeHandle = factory({
         baseUrl,
-        onSample: (sample) => {
+        onSample: (sample, meta) => {
           if (gen !== this.tensorProbeConnectGen || !this.subscribed || !this.wantTensorProbe) return
-          this.ingestTensorProbe(sample)
+          this.ingestTensorProbe(sample, meta)
+        },
+        onMemoryBudget: (budget) => {
+          if (gen !== this.tensorProbeConnectGen || !this.subscribed || !this.wantTensorProbe) return
+          this.ingestMemoryBudget(budget)
+        },
+        onPrefill: (prefill) => {
+          if (gen !== this.tensorProbeConnectGen || !this.subscribed || !this.wantTensorProbe) return
+          this.ingestPrefillTelemetry(prefill)
         },
         onError: () => {
           if (gen !== this.tensorProbeConnectGen) return
@@ -1242,10 +1467,15 @@ export class InferenceTelemetryHub {
   }
 
   private detachTensorProbeSource(): void {
+    const hadSource =
+      this.activeTensorProbeHandle !== null || this.activeTensorProbeBaseUrl !== null
     this.tensorProbeConnectGen += 1
     const handle = this.activeTensorProbeHandle
     this.activeTensorProbeHandle = null
     this.activeTensorProbeBaseUrl = null
+    if (hadSource) {
+      this.liveMemoryBudget = null
+    }
     if (handle) {
       try {
         handle.stop()

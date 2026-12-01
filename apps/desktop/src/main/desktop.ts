@@ -65,6 +65,7 @@ import {
   INKLING_2_MINI_CUSTOM,
   InferenceTelemetryHub,
   PsionicLocalModelManager,
+  createPsionicTensorProbeSourceFactory,
   evaluateHardwarePolicy,
   getVariantById,
   psionicExeName,
@@ -1498,7 +1499,10 @@ function ensureRuntime(): DesktopRuntime {
       const conv = engineRef?.getDiagnostics().activeConversationId ?? ""
       return conv.length > 0 ? conv : null
     },
-    getPipelineTelemetry: () => engineRef?.getPipelineTelemetry() ?? null
+    getPipelineTelemetry: () => engineRef?.getPipelineTelemetry() ?? null,
+    tensorProbeSourceFactory: createPsionicTensorProbeSourceFactory({
+      logWarn: (msg) => logger.warn("psionic-telemetry", msg)
+    })
   })
   telemetryHubRef = inferenceTelemetryHub
 

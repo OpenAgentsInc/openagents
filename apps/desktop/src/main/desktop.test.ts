@@ -113,7 +113,10 @@ import {
   INKLING_2_MINI_IQ4_NL,
   InferenceTelemetryHub,
   PsionicLocalModelManager,
+  buildPsionicTelemetryStreamUrl,
+  createPsionicTensorProbeSourceFactory,
   parsePsionicPrometheusMetrics,
+  parsePsionicTelemetryLine,
   type PsionicModelVariant
 } from "./psionic/index.ts"
 import { isNushell, parseShellEnv, resolveUserShell } from "./shell-env.ts"
@@ -2245,6 +2248,623 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       expect(toggleInferenceCount).toBe(1)
     } finally {
       buildSpy.mockRestore()
+    }
+  })
+
+  it("parses Psionic /v1/telemetry/stream header, prefill, and step NDJSON payloads and enforces loopback-only URLs (#14219)", () => {
+    expect(buildPsionicTelemetryStreamUrl("http://127.0.0.1:41234")).toBe(
+      "http://127.0.0.1:41234/v1/telemetry/stream?stride=4&max_hz=20"
+    )
+    expect(
+      buildPsionicTelemetryStreamUrl("http://127.0.0.1:41234/", { stride: 0, maxHz: 120 })
+    ).toBe("http://127.0.0.1:41234/v1/telemetry/stream?stride=1&max_hz=60")
+    expect(buildPsionicTelemetryStreamUrl("http://localhost:8080", { stride: 8, maxHz: 15 })).toBe(
+      "http://localhost:8080/v1/telemetry/stream?stride=8&max_hz=15"
+    )
+    expect(buildPsionicTelemetryStreamUrl("http://[::1]:8080")).toBe(
+      "http://[::1]:8080/v1/telemetry/stream?stride=4&max_hz=20"
+    )
+
+    // Strictly refuse non-loopback hosts, HTTPS, credentials, and malformed URLs
+    expect(buildPsionicTelemetryStreamUrl("http://192.168.1.42:8080")).toBeNull()
+    expect(buildPsionicTelemetryStreamUrl("http://10.0.0.5:8080")).toBeNull()
+    expect(buildPsionicTelemetryStreamUrl("http://0.0.0.0:8080")).toBeNull()
+    expect(buildPsionicTelemetryStreamUrl("http://127.0.0.2:8080")).toBeNull()
+    expect(buildPsionicTelemetryStreamUrl("http://example.com:8080")).toBeNull()
+    expect(buildPsionicTelemetryStreamUrl("https://127.0.0.1:8080")).toBeNull()
+    expect(buildPsionicTelemetryStreamUrl("http://user:pass@127.0.0.1:8080")).toBeNull()
+    expect(buildPsionicTelemetryStreamUrl("not-a-url")).toBeNull()
+    expect(buildPsionicTelemetryStreamUrl("")).toBeNull()
+
+    // Direct factory invocation refuses non-loopback baseUrl without calling fetch
+    let fetchCalls = 0
+    let capturedErr: unknown = null
+    const factory = createPsionicTensorProbeSourceFactory({
+      fetchFn: (async () => {
+        fetchCalls += 1
+        throw new Error("should not be called")
+      }) as typeof fetch
+    })
+    const refusedHandle = factory({
+      baseUrl: "http://192.168.1.99:8080",
+      onSample: () => {},
+      onError: (err) => {
+        capturedErr = err
+      }
+    })
+    expect(fetchCalls).toBe(0)
+    expect(capturedErr).toBeInstanceOf(Error)
+    if ("stop" in refusedHandle) refusedHandle.stop()
+
+    // Exact inkling-serve.c "header" payload
+    const headerEvent = parsePsionicTelemetryLine(
+      JSON.stringify({
+        schema_version: 1,
+        kind: "header",
+        seq: 0,
+        ts_ms: 1_796_050_000_000,
+        engine: "psionic-metal",
+        model_id: "inkling-2-mini",
+        stride: 4,
+        max_hz: 20,
+        memory_budget: {
+          device_ram_mb: 131_072,
+          os_reserve_mb: 4_096,
+          weights_mb: 17_510,
+          kv_cache_mb: 1_280,
+          scratchpad_mb: 512,
+          total_mb: 23_398,
+          headroom_mb: 107_674,
+          max_context_len: 32_768,
+          full_slots: 8,
+          swa_slots: 40
+        },
+        topology: {
+          n_phys: 24,
+          n_slot: 48,
+          loop_start: 6,
+          loop_end: 18,
+          loop_count: 3,
+          n_expert: 128,
+          n_expert_used: 8,
+          swa: 1024,
+          is_swa: [1, 1, 1, 1, 1, 0]
+        }
+      })
+    )
+    expect(headerEvent?.kind).toBe("header")
+    if (headerEvent?.kind === "header") {
+      expect(headerEvent.engine).toBe("psionic-metal")
+      expect(headerEvent.memoryBudget.weightsMb).toBe(17_510)
+      expect(headerEvent.memoryBudget.kvCacheMb).toBe(1_280)
+      expect(headerEvent.memoryBudget.scratchMb).toBe(512)
+      expect(headerEvent.memoryBudget.totalMb).toBe(131_072)
+      expect(headerEvent.memoryBudget.allocatedMb).toBe(23_398)
+      expect(headerEvent.memoryBudget.headroomMb).toBe(107_674)
+      expect(headerEvent.topology?.nSlot).toBe(48)
+      expect(headerEvent.topology?.isSwa).toEqual([true, true, true, true, true, false])
+    }
+
+    // Exact inkling-serve.c "prefill" payload
+    const prefillEvent = parsePsionicTelemetryLine(
+      JSON.stringify({
+        schema_version: 1,
+        kind: "prefill",
+        seq: 1,
+        ts_ms: 1_796_050_000_100,
+        req_seq: 7,
+        chunk_start: 2048,
+        chunk_len: 512,
+        prefill_b: 3072,
+        cached_tokens: 2048,
+        elapsed_us: 42_560.4
+      })
+    )
+    expect(prefillEvent?.kind).toBe("prefill")
+    if (prefillEvent?.kind === "prefill") {
+      expect(prefillEvent.prefill.reqSeq).toBe(7)
+      expect(prefillEvent.prefill.prefillMs).toBeCloseTo(42.56, 2)
+      expect(prefillEvent.prefill.cachedTokens).toBe(2048)
+    }
+
+    // Exact inkling-serve.c "step" payload (with unnormalized MoE weights & extra logit field)
+    const stepEvent = parsePsionicTelemetryLine(
+      JSON.stringify({
+        schema_version: 1,
+        kind: "step",
+        seq: 2,
+        ts_ms: 1_796_050_000_200,
+        req_seq: 7,
+        step_pos: 2561,
+        token_id: 12844,
+        token_piece: "function",
+        active_channel: "tool_call",
+        slot_count: 48,
+        loop_count: 3,
+        slot_delta_norms: [0.42, 0.85, 1.13],
+        moe_sample: {
+          slot: 17,
+          pass: 2,
+          expert_ids: [3, 14, 29, 44],
+          expert_weights: [1.0, 0.5, 0.25, 0.25]
+        },
+        dspark_step: {
+          drafted_ids: [12844, 220, 914],
+          accepted_count: 2,
+          draft_ms: 1.75,
+          verify_ms: 4.85
+        },
+        logits_top_k: {
+          entropy_bits: 1.12,
+          candidates: [
+            { token_id: 12844, piece: "function", logit: 15.2, prob: 0.72, chosen: true },
+            { token_id: 9102, piece: "const", logit: 13.8, prob: 0.18, chosen: false }
+          ]
+        },
+        kernel_us: {
+          embed_us: 70,
+          attn_us: 1450,
+          moe_router_us: 210,
+          moe_ffn_us: 2350,
+          lm_head_us: 420,
+          dspark_us: 500,
+          total_us: 5000
+        }
+      })
+    )
+    expect(stepEvent?.kind).toBe("step")
+    if (stepEvent?.kind === "step") {
+      expect(stepEvent.activeChannel).toBe("tool_json")
+      expect(stepEvent.sample.stepPos).toBe(2561)
+      expect(stepEvent.sample.activeSlot).toBe(17)
+      expect(stepEvent.sample.moeSample?.expertWeights).toEqual([0.5, 0.25, 0.125, 0.125])
+      expect(stepEvent.sample.dsparkStep?.acceptedCount).toBe(2)
+      expect(stepEvent.sample.logitsTopK?.candidates).toEqual([
+        { tokenId: 12844, piece: "function", prob: 0.72, chosen: true },
+        { tokenId: 9102, piece: "const", prob: 0.18, chosen: false }
+      ])
+      expect(stepEvent.sample.kernelUs.moeFfnUs).toBe(2350)
+    }
+
+    // Rejects invalid schema_version, unknown kinds, malformed JSON
+    expect(parsePsionicTelemetryLine("")).toBeNull()
+    expect(parsePsionicTelemetryLine("{broken")).toBeNull()
+    expect(parsePsionicTelemetryLine(JSON.stringify({ schema_version: 2, kind: "header" }))).toBeNull()
+    expect(parsePsionicTelemetryLine(JSON.stringify({ schema_version: 1, kind: "unknown" }))).toBeNull()
+  })
+
+  it("streams real /v1/telemetry/stream NDJSON from loopback HTTP server into InferenceTelemetryHub with partial chunks, reconnect, port switch, and clean abort (#14219)", async () => {
+    const makeReadySnapshot = (port: number): LocalModelSnapshot => ({
+      hardware: {
+        probed: true,
+        supported: true,
+        verdict: "LM_HW_OK",
+        reason: "ok",
+        backend: "metal",
+        deviceName: "Apple M5 Max",
+        unifiedMemory: true,
+        systemRamGB: 128,
+        gpuVramTotalGB: 0,
+        appleFamily: 10,
+        smMajor: 0,
+        smMinor: 0,
+        recommendedCtx: 32768,
+        recommendedVariantId: INKLING_2_MINI_IQ4_NL.id,
+        freeDiskBytes: 100 * 1024 * 1024 * 1024,
+        binaryAvailable: true,
+        probeError: null
+      },
+      activeVariantId: INKLING_2_MINI_IQ4_NL.id,
+      selectedVariantId: INKLING_2_MINI_IQ4_NL.id,
+      contextTokens: 32768,
+      effectiveContextTokens: 32768,
+      reasoningEffort: "medium",
+      prewarm: true,
+      variants: [
+        {
+          id: INKLING_2_MINI_IQ4_NL.id,
+          name: INKLING_2_MINI_IQ4_NL.name,
+          shortLabel: INKLING_2_MINI_IQ4_NL.shortLabel,
+          quantization: INKLING_2_MINI_IQ4_NL.quantization,
+          fileName: INKLING_2_MINI_IQ4_NL.fileName,
+          expectedBytes: INKLING_2_MINI_IQ4_NL.expectedBytes,
+          minRamGB: INKLING_2_MINI_IQ4_NL.minRamGB,
+          minVramGB: INKLING_2_MINI_IQ4_NL.minVramGB,
+          isCustom: false,
+          baseVariantId: null,
+          requiresHFToken: false,
+          overlayKind: null,
+          state: "ready",
+          installed: true,
+          supportedOnHardware: true,
+          hardwareReason: "ok",
+          downloadedBytes: INKLING_2_MINI_IQ4_NL.expectedBytes,
+          totalBytes: INKLING_2_MINI_IQ4_NL.expectedBytes,
+          verifyPct: 100,
+          error: null
+        }
+      ],
+      download: {
+        active: false,
+        variantId: null,
+        phase: "idle",
+        downloadedBytes: 0,
+        totalBytes: 0,
+        pct: 0,
+        bytesPerSec: 0,
+        etaSeconds: null,
+        verifyPct: 100
+      },
+      verifyPct: 100,
+      dspark: {
+        enabled: true,
+        installed: true,
+        active: true,
+        state: "ready",
+        fileName: DSPARK_MTP_COMPANION.fileName,
+        expectedBytes: DSPARK_MTP_COMPANION.expectedBytes,
+        downloadedBytes: DSPARK_MTP_COMPANION.expectedBytes,
+        verifyPct: 100,
+        sha256: DSPARK_MTP_COMPANION.sha256,
+        description: DSPARK_MTP_COMPANION.description,
+        error: null
+      },
+      server: {
+        state: "ready",
+        port,
+        baseUrl: `http://127.0.0.1:${port}`,
+        engine: "psionic-metal",
+        ctx: 32768,
+        modelId: INKLING_2_MINI_IQ4_NL.id,
+        modelFile: INKLING_2_MINI_IQ4_NL.fileName,
+        loraFile: "",
+        dsparkActive: true,
+        error: null
+      },
+      telemetry: null,
+      logPath: "",
+      modelsRootDir: "",
+      hfTokenConfigured: false
+    })
+
+    const waitUntil = async (predicate: () => boolean, timeoutMs: number = 2500): Promise<void> => {
+      const deadline = Date.now() + timeoutMs
+      while (!predicate() && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 15))
+      }
+      expect(predicate()).toBe(true)
+    }
+
+    let server1Connections = 0
+    let server1ClosedCount = 0
+    const server1Urls: Array<string> = []
+    const server1State: { activeRes: http.ServerResponse | null } = { activeRes: null }
+
+    const server1 = http.createServer((req, res) => {
+      if (req.url === "/metrics") {
+        res.writeHead(200, { "content-type": "text/plain; charset=utf-8" })
+        res.end("")
+        return
+      }
+      if (req.url?.startsWith("/v1/telemetry/stream")) {
+        server1Connections += 1
+        server1Urls.push(req.url)
+        server1State.activeRes = res
+        req.on("close", () => {
+          server1ClosedCount += 1
+          if (server1State.activeRes === res) server1State.activeRes = null
+        })
+        res.writeHead(200, {
+          "content-type": "application/x-ndjson; charset=utf-8",
+          "cache-control": "no-cache",
+          connection: "close"
+        })
+        res.flushHeaders()
+
+        const connNum = server1Connections
+        const headerLine =
+          JSON.stringify({
+            schema_version: 1,
+            kind: "header",
+            seq: 0,
+            ts_ms: Date.now(),
+            engine: "psionic-metal",
+            model_id: "inkling-2-mini",
+            stride: 4,
+            max_hz: 20,
+            memory_budget: {
+              device_ram_mb: 131_072,
+              os_reserve_mb: 4_096,
+              weights_mb: 18_111,
+              kv_cache_mb: 1_536,
+              scratchpad_mb: 448,
+              total_mb: 24_191,
+              headroom_mb: 106_881,
+              max_context_len: 32_768,
+              full_slots: 8,
+              swa_slots: 40
+            },
+            topology: {
+              n_phys: 24,
+              n_slot: 48,
+              loop_start: 6,
+              loop_end: 18,
+              loop_count: 3,
+              n_expert: 128,
+              n_expert_used: 8,
+              swa: 1024,
+              is_swa: [1, 1, 1, 1, 1, 0]
+            }
+          }) + "\n"
+
+        const prefillLine =
+          JSON.stringify({
+            schema_version: 1,
+            kind: "prefill",
+            seq: connNum * 10 + 1,
+            ts_ms: Date.now(),
+            req_seq: connNum,
+            chunk_start: 1024,
+            chunk_len: 512,
+            prefill_b: 3072,
+            cached_tokens: 1024,
+            elapsed_us: 31_250.0
+          }) + "\n"
+
+        const stepLine =
+          JSON.stringify({
+            schema_version: 1,
+            kind: "step",
+            seq: connNum * 10 + 2,
+            ts_ms: Date.now(),
+            req_seq: connNum,
+            step_pos: connNum === 1 ? 1536 : 1600,
+            token_id: connNum === 1 ? 777 : 888,
+            token_piece: connNum === 1 ? "π_tok" : "reconn",
+            active_channel: "text",
+            slot_count: 48,
+            loop_count: 3,
+            slot_delta_norms: [0.35, 0.62, 0.91],
+            moe_sample: {
+              slot: connNum === 1 ? 14 : 21,
+              pass: 1,
+              expert_ids: [1, 4, 9, 16, 25, 36, 49, 64],
+              expert_weights: [0.22, 0.18, 0.15, 0.13, 0.11, 0.09, 0.07, 0.05]
+            },
+            dspark_step: {
+              drafted_ids: [777, 778, 779],
+              accepted_count: 2,
+              draft_ms: 1.5,
+              verify_ms: 4.1
+            },
+            logits_top_k: {
+              entropy_bits: 0.88,
+              candidates: [
+                {
+                  token_id: connNum === 1 ? 777 : 888,
+                  piece: connNum === 1 ? "π_tok" : "reconn",
+                  logit: 14.5,
+                  prob: 0.81,
+                  chosen: true
+                }
+              ]
+            },
+            kernel_us: {
+              embed_us: 60,
+              attn_us: 1300,
+              moe_router_us: 190,
+              moe_ffn_us: 2200,
+              lm_head_us: 350,
+              dspark_us: 400,
+              total_us: 4500
+            }
+          }) + "\n"
+
+        // Deliberately split NDJSON frames across chunk & multi-byte UTF-8 boundaries
+        const combined = Buffer.from(headerLine + prefillLine + stepLine, "utf8")
+        const splitA = Math.floor(headerLine.length + 18)
+        const splitB = Math.floor(headerLine.length + prefillLine.length + stepLine.indexOf("π") + 1)
+        res.write(combined.subarray(0, splitA))
+        setTimeout(() => {
+          if (!res.destroyed) res.write(combined.subarray(splitA, splitB))
+        }, 12)
+        setTimeout(() => {
+          if (!res.destroyed) res.write(combined.subarray(splitB))
+        }, 24)
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+
+    let server2Connections = 0
+    let server2ClosedCount = 0
+    const server2 = http.createServer((req, res) => {
+      if (req.url === "/metrics") {
+        res.writeHead(200, { "content-type": "text/plain; charset=utf-8" })
+        res.end("")
+        return
+      }
+      if (req.url?.startsWith("/v1/telemetry/stream")) {
+        server2Connections += 1
+        req.on("close", () => {
+          server2ClosedCount += 1
+        })
+        res.writeHead(200, {
+          "content-type": "application/x-ndjson; charset=utf-8",
+          "cache-control": "no-cache",
+          connection: "close"
+        })
+        res.flushHeaders()
+        res.write(
+          JSON.stringify({
+            schema_version: 1,
+            kind: "header",
+            seq: 0,
+            ts_ms: Date.now(),
+            engine: "psionic-metal",
+            model_id: "inkling-2-mini",
+            stride: 4,
+            max_hz: 20,
+            memory_budget: {
+              device_ram_mb: 131_072,
+              os_reserve_mb: 4_096,
+              weights_mb: 19_222,
+              kv_cache_mb: 2_048,
+              scratchpad_mb: 512,
+              total_mb: 25_878,
+              headroom_mb: 105_194,
+              max_context_len: 32_768,
+              full_slots: 8,
+              swa_slots: 40
+            },
+            topology: null
+          }) + "\n"
+        )
+        res.write(
+          JSON.stringify({
+            schema_version: 1,
+            kind: "step",
+            seq: 1,
+            ts_ms: Date.now(),
+            req_seq: 9,
+            step_pos: 2048,
+            token_id: 999,
+            token_piece: "port2",
+            active_channel: "thinking",
+            slot_count: 48,
+            loop_count: 3,
+            slot_delta_norms: [0.5, 0.7],
+            moe_sample: {
+              slot: 30,
+              pass: 3,
+              expert_ids: [2, 8],
+              expert_weights: [0.6, 0.4]
+            },
+            dspark_step: null,
+            logits_top_k: null,
+            kernel_us: {
+              embed_us: 50,
+              attn_us: 1000,
+              moe_router_us: 150,
+              moe_ffn_us: 1800,
+              lm_head_us: 300,
+              dspark_us: 0,
+              total_us: 3300
+            }
+          }) + "\n"
+        )
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+
+    await new Promise<void>((resolve) => server1.listen(0, "127.0.0.1", () => resolve()))
+    await new Promise<void>((resolve) => server2.listen(0, "127.0.0.1", () => resolve()))
+    const port1 = (server1.address() as net.AddressInfo).port
+    const port2 = (server2.address() as net.AddressInfo).port
+
+    let currentSnapshot = makeReadySnapshot(port1)
+    const emittedFrames: Array<InferenceTelemetryFrame> = []
+
+    const hub = new InferenceTelemetryHub({
+      emitFrame: (frame) => emittedFrames.push(frame),
+      getLocalModelSnapshot: () => currentSnapshot,
+      getSelectedModel: () => LOCAL_MODEL_OPTION_ID,
+      getConversationId: () => "conv-probe-live",
+      minPushIntervalMs: 5,
+      metricsPollIntervalMs: 5000,
+      tensorProbeSourceFactory: createPsionicTensorProbeSourceFactory({
+        initialReconnectDelayMs: 40,
+        maxReconnectDelayMs: 120
+      })
+    })
+
+    try {
+      // 1. Unsubscribed: must NOT connect to /v1/telemetry/stream
+      hub.ingestLocalModelSnapshot(currentSnapshot)
+      await new Promise((r) => setTimeout(r, 80))
+      expect(server1Connections).toBe(0)
+      expect(emittedFrames).toHaveLength(0)
+      expect(hub.hasActiveTensorProbe()).toBe(false)
+
+      // 2. Subscribe with wantTensorProbe: true -> connects, ingests header + split prefill + split step
+      hub.setSubscribed({ subscribed: true, wantTensorProbe: true })
+      await waitUntil(() => {
+        const last = emittedFrames[emittedFrames.length - 1]
+        return last?.provenance === "live_tensor_probe" && last.tensorProbe?.stepPos === 1536
+      })
+
+      expect(server1Connections).toBe(1)
+      expect(server1Urls[0]).toBe("/v1/telemetry/stream?stride=4&max_hz=20")
+      const frame1 = emittedFrames[emittedFrames.length - 1]!
+      expect(frame1.provenance).toBe("live_tensor_probe")
+      expect(frame1.hardware.weightsMb).toBe(18_111)
+      expect(frame1.hardware.kvCacheMb).toBe(1_536)
+      expect(frame1.hardware.scratchMb).toBe(448)
+      expect(frame1.hardware.totalMb).toBe(131_072)
+      expect(frame1.hardware.headroomMb).toBe(106_881)
+      expect(frame1.runtime.prefillMs).toBeCloseTo(31.25, 2)
+      expect(frame1.runtime.cachedTokens).toBe(1024)
+      expect(frame1.tensorProbe?.tokenPiece).toBe("π_tok")
+      expect(frame1.tensorProbe?.activeSlot).toBe(14)
+      expect(frame1.pipeline.stageLatencyMs.gpuStepMs).toBeCloseTo(4.5, 2)
+
+      // 3. Transient server EOF -> drops back to live_runtime_telemetry then reconnects automatically
+      server1State.activeRes?.end()
+      await waitUntil(() => server1Connections >= 2)
+      await waitUntil(() => {
+        const last = emittedFrames[emittedFrames.length - 1]
+        return last?.provenance === "live_tensor_probe" && last.tensorProbe?.stepPos === 1600
+      })
+      const frameReconn = emittedFrames[emittedFrames.length - 1]!
+      expect(frameReconn.tensorProbe?.tokenPiece).toBe("reconn")
+      expect(frameReconn.tensorProbe?.activeSlot).toBe(21)
+
+      // 4. Supervisor restarts Psionic on a new port -> aborts server 1 and connects to server 2
+      const closedBeforeSwitch = server1ClosedCount
+      currentSnapshot = makeReadySnapshot(port2)
+      hub.ingestLocalModelSnapshot(currentSnapshot)
+      await waitUntil(() => {
+        const last = emittedFrames[emittedFrames.length - 1]
+        return (
+          last?.provenance === "live_tensor_probe" &&
+          last.tensorProbe?.stepPos === 2048 &&
+          last.hardware.weightsMb === 19_222
+        )
+      })
+      await waitUntil(() => server1ClosedCount > closedBeforeSwitch)
+      const framePort2 = emittedFrames[emittedFrames.length - 1]!
+      expect(server2Connections).toBe(1)
+      expect(framePort2.hardware.weightsMb).toBe(19_222)
+      expect(framePort2.hardware.kvCacheMb).toBe(2_048)
+      expect(framePort2.hardware.scratchMb).toBe(512)
+      expect(framePort2.hardware.headroomMb).toBe(105_194)
+      expect(framePort2.tensorProbe?.tokenPiece).toBe("port2")
+      expect(framePort2.runtime.activeChannel).toBe("thinking")
+
+      // 5. Unsubscribe -> immediately aborts stream with zero leaked connections or reconnect timers
+      hub.setSubscribed({ subscribed: false })
+      expect(hub.hasActiveTensorProbe()).toBe(false)
+      expect(hub.hasActiveTimers()).toBe(false)
+      await waitUntil(() => server2ClosedCount >= 1)
+
+      const s1AfterUnsub = server1Connections
+      const s2AfterUnsub = server2Connections
+      const framesAfterUnsub = emittedFrames.length
+      await new Promise((r) => setTimeout(r, 150))
+      expect(server1Connections).toBe(s1AfterUnsub)
+      expect(server2Connections).toBe(s2AfterUnsub)
+      expect(emittedFrames.length).toBe(framesAfterUnsub)
+    } finally {
+      hub.dispose()
+      server1.closeAllConnections?.()
+      server2.closeAllConnections?.()
+      await Promise.all([
+        new Promise<void>((resolve) => server1.close(() => resolve())),
+        new Promise<void>((resolve) => server2.close(() => resolve()))
+      ])
     }
   })
 })
