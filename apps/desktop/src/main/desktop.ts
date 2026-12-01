@@ -101,8 +101,11 @@ import {
 import {
   applyDownloadedUpdateNow,
   checkForUpdatesNow,
+  getBuildIdentity,
+  getDisplayAppVersion,
   getUpdateSnapshot,
-  initAutoUpdater
+  initAutoUpdater,
+  isDesktopDevBuild
 } from "./updater.ts"
 import {
   requestWindowAttention,
@@ -1912,7 +1915,7 @@ function ensureRuntime(): DesktopRuntime {
     revealFile: (filePath) => {
       revealInFileManager(filePath)
     },
-    getAppVersion: () => app.getVersion()
+    getAppVersion: () => getBuildIdentity().version
   })
   inferenceViewerRef = inferenceViewer
 
@@ -2387,7 +2390,7 @@ async function handleExportDiagnostics(
   ])
   const inferenceTrace = buildDiagnosticsInferenceTraceSidecar(
     rt.inferenceViewer.hub,
-    app.getVersion(),
+    getBuildIdentity().version,
     rt.prefs.selectedModel
   )
   const outputPath =
@@ -2474,8 +2477,11 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
         terminalStatus: rt.terminalManager.getStatus(),
         terminalScrollback: rt.terminalManager.getScrollback(),
         updater: getUpdateSnapshot(),
-        version: app.getVersion(),
-        channel: String(import.meta.env.OA_CHANNEL ?? "prod"),
+        version: getBuildIdentity().version,
+        channel: getBuildIdentity().channel,
+        commit: getBuildIdentity().commit,
+        isDevBuild: isDesktopDevBuild(),
+        appVersionLabel: getDisplayAppVersion(),
         os: currentDesktopOs(),
         versions: {
           electron: process.versions.electron,
@@ -3274,7 +3280,10 @@ export function handleIncomingDeepLink(url: string): void {
 
 export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void {
   const rt = ensureRuntime()
-  rt.logger.info("boot", `OpenAgents Desktop ${app.getVersion()} starting`)
+  const buildIdentity = getBuildIdentity()
+  const isDevBuild = isDesktopDevBuild()
+  const appVersionLabel = getDisplayAppVersion()
+  rt.logger.info("boot", `OpenAgents Desktop ${appVersionLabel} starting`)
   void resolveLoginShellEnv().catch(() => undefined)
 
   const ipcHandlers = createTrustedIpcHandlers({
@@ -3282,8 +3291,11 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
       os: currentDesktopOs(),
       cwd: rt.activeCwd,
       recentCwds: rt.recentCwds,
-      version: app.getVersion(),
-      channel: String(import.meta.env.OA_CHANNEL ?? "prod")
+      version: buildIdentity.version,
+      channel: buildIdentity.channel,
+      commit: buildIdentity.commit,
+      isDevBuild,
+      appVersionLabel
     }),
     handleIdeInvoke,
     handleMessage: handleDesktopMessage,
@@ -3642,6 +3654,8 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
         appChildren: domCheck.appChildren,
         os: domCheck.initialState?.os ?? null,
         channel: domCheck.initialState?.channel ?? null,
+        version: domCheck.initialState?.version ?? null,
+        appVersionLabel: domCheck.initialState?.appVersionLabel ?? null,
         ideOk: domCheck.ideOk,
         dirOk: domCheck.dirOk,
         appsCount: domCheck.appsCount,

@@ -2,6 +2,7 @@
 import { app, ipcMain } from "electron"
 import { OA_IPC, type DesktopIdeInvokeRequest, type DesktopInitialState } from "../shared/ipc.ts"
 import { loadPersistedCwdState } from "./state.ts"
+import { formatDesktopDisplayVersion, readStampedBuildInfo } from "./updater-error.ts"
 import { currentDesktopOs } from "./windows/defaults.ts"
 import { createEarlyWindow, getEarlyWindow, isEarlyWindowClosed } from "./windows/early.ts"
 import { rendererAssetsServed } from "./windows/protocol.ts"
@@ -66,6 +67,18 @@ if (!gotSingleInstanceLock) {
   void app.whenReady().then(async () => {
     // Register initial-state IPC before creating the early window (matching OpenCode's registerStorageSnapshotHandler).
     const initialCwd = loadPersistedCwdState()
+    const rawChannel = String(import.meta.env.OA_CHANNEL ?? "prod")
+    const earlyBuildIdentity = readStampedBuildInfo(app.isPackaged ? process.resourcesPath : undefined, {
+      channel: rawChannel === "dev" ? "dev" : "production",
+      version: String(import.meta.env.OA_VERSION ?? "").trim() || app.getVersion(),
+      build: Number.parseInt(String(import.meta.env.OA_BUILD ?? "0"), 10) || 0,
+      commit: String(import.meta.env.OA_COMMIT ?? "")
+    })
+    const earlyIsDevBuild =
+      !app.isPackaged ||
+      earlyBuildIdentity.channel === "dev" ||
+      String(import.meta.env.OA_IS_DEV_BUILD ?? "") === "true"
+    const earlyVersionLabel = formatDesktopDisplayVersion(earlyBuildIdentity, earlyIsDevBuild)
     ipcMain.handle(
       OA_IPC.GET_INITIAL_STATE,
       (event): DesktopInitialState => {
@@ -76,8 +89,11 @@ if (!gotSingleInstanceLock) {
           os: currentDesktopOs(),
           cwd: initialCwd.cwd,
           recentCwds: initialCwd.recentCwds,
-          version: app.getVersion(),
-          channel: String(import.meta.env.OA_CHANNEL ?? "prod")
+          version: earlyBuildIdentity.version,
+          channel: earlyBuildIdentity.channel,
+          commit: earlyBuildIdentity.commit,
+          isDevBuild: earlyIsDevBuild,
+          appVersionLabel: earlyVersionLabel
         }
       }
     )

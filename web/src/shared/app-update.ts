@@ -214,3 +214,54 @@ export const defaultUpdateState = (
   autoApplyMode: "none",
   detail: ""
 })
+
+const PLACEHOLDER_VERSION_STRINGS = new Set([
+  "web",
+  "ssr",
+  "desktop",
+  "mobile",
+  "unknown"
+])
+
+export interface FormatAppVersionInput {
+  readonly version?: string | null | undefined
+  readonly channel?: string | null | undefined
+  readonly commit?: string | null | undefined
+  readonly isDevBuild?: boolean | undefined
+}
+
+/**
+ * Formats the version string displayed in the expanded bottom-left account menu:
+ *   - Release build: `v1.0.0-rc5` (and nothing else)
+ *   - Dev build:     `v1.0.0-rc5-dev.<shortSha>` (or `v1.0.0-rc5-dev` if commit unavailable)
+ */
+export const formatAppVersionLabel = (input: FormatAppVersionInput): string | null => {
+  const rawVersion = (input.version ?? "").trim()
+  const lowerVersion = rawVersion.toLowerCase()
+  const cleanVersion =
+    rawVersion.length > 0 && !PLACEHOLDER_VERSION_STRINGS.has(lowerVersion)
+      ? rawVersion.replace(/^[vV]/, "")
+      : ""
+
+  const normalizedCommit = normalizeCommitSha(input.commit ?? "")
+  const shortCommit = normalizedCommit ? normalizedCommit.slice(0, 7) : null
+
+  const ch = (input.channel ?? "").trim().toLowerCase()
+  const isDev = input.isDevBuild === true || ch === "dev" || ch === "local"
+
+  if (cleanVersion.length === 0) {
+    return isDev && shortCommit ? `dev.${shortCommit}` : null
+  }
+
+  if (!isDev) {
+    return `v${cleanVersion}`
+  }
+
+  if (/(?:^|-)dev\.[0-9a-f]{7,40}$/i.test(cleanVersion)) {
+    return `v${cleanVersion}`
+  }
+  if (/(?:^|-)dev$/i.test(cleanVersion)) {
+    return shortCommit ? `v${cleanVersion}.${shortCommit}` : `v${cleanVersion}`
+  }
+  return shortCommit ? `v${cleanVersion}-dev.${shortCommit}` : `v${cleanVersion}-dev`
+}

@@ -2284,6 +2284,23 @@
     border-bottom: 1px solid var(--menu-separator-background-color);
   }
 
+  .oa-account-menu-footer {
+    display: flex;
+    align-items: center;
+    padding: 6px 10px 4px;
+    margin-top: 4px;
+    border-top: 1px solid var(--menu-separator-background-color);
+    user-select: text;
+  }
+
+  .oa-account-menu-version {
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    line-height: 1rem;
+    color: var(--color-text-tertiary);
+    font-variant-numeric: tabular-nums;
+  }
+
   .oa-menu-separator {
     height: 1px;
     margin: var(--menu-separator-gutter);

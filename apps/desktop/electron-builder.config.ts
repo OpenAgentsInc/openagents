@@ -8,6 +8,7 @@ import {
   DESKTOP_TARGETS,
   getCurrentTarget,
   resolveChannel,
+  resolveDesktopVersion,
   type DesktopChannel,
   type DesktopTarget
 } from "./script/utils.ts"
@@ -242,6 +243,7 @@ export function resolvePsionicExtraResources(target: DesktopTarget): Array<{
 function getBase(appId: string, channel: DesktopChannel): Configuration {
   const target = getCurrentTarget()
   const desktopName = `${appId}.desktop`
+  const resolvedVersion = resolveDesktopVersion(packageDir)
 
   return {
     artifactName: "openagents-desktop-${os}-${arch}.${ext}",
@@ -249,9 +251,7 @@ function getBase(appId: string, channel: DesktopChannel): Configuration {
       output: "dist",
       buildResources: "resources"
     },
-    extraMetadata: process.env["OA_VERSION"]
-      ? { desktopName, version: process.env["OA_VERSION"] }
-      : { desktopName },
+    extraMetadata: { desktopName, version: resolvedVersion },
     files: [
       "out/**/*",
       "!out/**/*.map",
@@ -300,7 +300,7 @@ function getBase(appId: string, channel: DesktopChannel): Configuration {
       const version =
         (process.env["OA_VERSION"] ?? "").trim() ||
         context.packager.appInfo?.version ||
-        "1.0.0"
+        resolvedVersion
       await writeBuildInfoJson(resources, {
         channel,
         version,

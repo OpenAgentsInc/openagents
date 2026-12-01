@@ -14,6 +14,7 @@ import {
   type IdeShortcutAction
 } from "../../../../web/src/client/components/DesktopIdeWorkbench.ts"
 import { Option } from "effect"
+import { formatAppVersionLabel } from "../../../../web/src/shared/app-update.ts"
 import {
   DEFAULT_INFERENCE_VIEWER_PREFS,
   decodeInferenceTelemetryFrameOption,
@@ -52,6 +53,7 @@ interface ElectronRendererWindow extends Window {
   __oaBareRpc?: (id: string, result: unknown) => void
   __oaBareFocus?: () => void
   __oaBareInitialCwd?: unknown
+  __oaBareInitialAppVersion?: string
   __oaInferenceTelemetryWired?: boolean
 }
 
@@ -234,6 +236,20 @@ if (isInferenceHudPopout) {
 
     void electronApi.initialState.then((state) => {
       document.documentElement.setAttribute("data-desktop-os", state.os)
+      const versionLabel =
+        (typeof state.appVersionLabel === "string" && state.appVersionLabel.trim().length > 0
+          ? state.appVersionLabel.trim()
+          : null) ??
+        formatAppVersionLabel({
+          version: state.version,
+          channel: state.channel,
+          commit: state.commit,
+          isDevBuild: state.isDevBuild
+        })
+      if (versionLabel) {
+        win.__oaBareInitialAppVersion = versionLabel
+        win.__oaBareEvent?.({ kind: "appVersion", version: versionLabel })
+      }
       if (state.cwd) {
         const payload = { kind: "cwd", cwd: state.cwd, recentCwds: state.recentCwds }
         win.__oaBareInitialCwd = payload

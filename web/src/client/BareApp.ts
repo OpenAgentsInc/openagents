@@ -30,7 +30,8 @@ import {
   type AppUpdateApplyMode,
   type AppUpdateChannel,
   AppUpdateState,
-  type AppUpdateStatus
+  type AppUpdateStatus,
+  formatAppVersionLabel
 } from "../shared/app-update.ts"
 import {
   formatCreditExpiryRemaining,
@@ -148,11 +149,14 @@ interface NativeDesktopWindow {
   readonly chrome?: {
     readonly webview?: NativeDesktopMessageHandler | undefined
   } | undefined
+  readonly __OA_DESKTOP_INIT__?: Record<string, unknown> | undefined
+  readonly __OA_MOBILE_INIT__?: Record<string, unknown> | undefined
   __oaBareAck?: ((id: string, accepted: boolean) => void) | undefined
   __oaBareRpc?: ((id: string, result: unknown) => void) | undefined
   __oaBareEvent?: ((raw: unknown) => void) | undefined
   __oaBareFocus?: (() => void) | undefined
   __oaBareInitialCwd?: unknown
+  __oaBareInitialAppVersion?: string | undefined
 }
 
 export const focusBareInput = (force = true): void => {
@@ -445,9 +449,11 @@ export const dispatchBareInferenceTelemetry = (frame: InferenceTelemetryFrame): 
 type BareAuthEvent = Extract<BareWorkerEvent, { readonly kind: "auth" }>
 type BareCwdEvent = Extract<BareWorkerEvent, { readonly kind: "cwd" }>
 type BareUpdateEvent = Extract<BareWorkerEvent, { readonly kind: "update" }>
+type BareAppVersionEvent = Extract<BareWorkerEvent, { readonly kind: "appVersion" }>
 let lastAuthEvent: { readonly event: BareAuthEvent; readonly at: number } | null = null
 let lastCwdEvent: { readonly event: BareCwdEvent; readonly at: number } | null = null
 let lastUpdateEvent: { readonly event: BareUpdateEvent; readonly at: number } | null = null
+let lastAppVersionEvent: { readonly event: BareAppVersionEvent; readonly at: number } | null = null
 let nextRequestSeq = 0
 
 export const postNativeMessage = (payload: unknown): boolean => {
@@ -824,6 +830,10 @@ export const BareWorkerEvent = Schema.Union([
     state: AppUpdateState
   }),
   Schema.Struct({
+    kind: Schema.Literal("appVersion"),
+    version: Schema.String
+  }),
+  Schema.Struct({
     kind: Schema.Literal("creditsRefresh"),
     autoClaim: Schema.Boolean
   })
@@ -987,6 +997,14 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
         }
       }
     }
+    case "appVersion": {
+      const version = asString(obj["version"]).trim()
+      if (version.length === 0) return null
+      return {
+        kind: "appVersion",
+        version
+      }
+    }
     case "creditsRefresh":
       return {
         kind: "creditsRefresh",
@@ -1030,10 +1048,72 @@ const readInitialCwdState = (): { readonly cwd: string; readonly recentCwds: Rea
   return { cwd: "", recentCwds: [] }
 }
 
+const readBakedBuildVersionLabel = (): string | null => {
+  const env = (import.meta as unknown as { readonly env?: Record<string, unknown> }).env
+  if (!env) return null
+  const version =
+    typeof env["VITE_OA_BUILD_VERSION"] === "string" && env["VITE_OA_BUILD_VERSION"].trim().length > 0
+      ? env["VITE_OA_BUILD_VERSION"].trim()
+      : typeof env["OA_VERSION"] === "string" && env["OA_VERSION"].trim().length > 0
+        ? env["OA_VERSION"].trim()
+        : ""
+  const commit =
+    typeof env["VITE_OA_BUILD_COMMIT"] === "string" && env["VITE_OA_BUILD_COMMIT"].trim().length > 0
+      ? env["VITE_OA_BUILD_COMMIT"].trim()
+      : typeof env["OA_COMMIT"] === "string" && env["OA_COMMIT"].trim().length > 0
+        ? env["OA_COMMIT"].trim()
+        : ""
+  const channel =
+    typeof env["VITE_OA_BUILD_CHANNEL"] === "string" && env["VITE_OA_BUILD_CHANNEL"].trim().length > 0
+      ? env["VITE_OA_BUILD_CHANNEL"].trim()
+      : typeof env["VITE_OA_CHANNEL"] === "string" && env["VITE_OA_CHANNEL"].trim().length > 0
+        ? env["VITE_OA_CHANNEL"].trim()
+        : ""
+  const isTestEnv = env["MODE"] === "test" || env["VITEST"] === true
+  const isDevBuild =
+    env["OA_IS_DEV_BUILD"] === "true" ||
+    env["VITE_OA_IS_DEV_BUILD"] === "true" ||
+    (!isTestEnv && env["DEV"] === true)
+  return formatAppVersionLabel({ version, channel, commit, isDevBuild })
+}
+
+const readNativeInitVersionLabel = (): string | null => {
+  if (typeof window === "undefined") return null
+  const win = window as unknown as NativeDesktopWindow
+  const initMeta = win.__OA_DESKTOP_INIT__ ?? win.__OA_MOBILE_INIT__
+  if (initMeta && typeof initMeta === "object") {
+    const rec = initMeta as Record<string, unknown>
+    return formatAppVersionLabel({
+      version: typeof rec["appVersion"] === "string" ? rec["appVersion"] : undefined,
+      channel: typeof rec["channel"] === "string" ? rec["channel"] : undefined,
+      commit: typeof rec["commit"] === "string" ? rec["commit"] : undefined,
+      isDevBuild: rec["isDevBuild"] === true
+    })
+  }
+  return null
+}
+
+const readExplicitInitialAppVersion = (): string | null => {
+  if (typeof window !== "undefined") {
+    const win = window as unknown as NativeDesktopWindow
+    if (
+      typeof win.__oaBareInitialAppVersion === "string" &&
+      win.__oaBareInitialAppVersion.trim().length > 0
+    ) {
+      return win.__oaBareInitialAppVersion.trim()
+    }
+  }
+  if (lastAppVersionEvent !== null && lastAppVersionEvent.event.version.trim().length > 0) {
+    return lastAppVersionEvent.event.version.trim()
+  }
+  return null
+}
+
 export const resetBareNativeBridgeForTests = (): void => {
   lastAuthEvent = null
   lastCwdEvent = null
   lastUpdateEvent = null
+  lastAppVersionEvent = null
   latestInferenceTelemetryFrame = null
   currentInferenceViewerPrefsMirror = DEFAULT_INFERENCE_VIEWER_PREFS
   lastInferenceHeaderEmitAt = 0
@@ -1055,6 +1135,7 @@ export const resetBareNativeBridgeForTests = (): void => {
       __oaInferenceTelemetryWired?: boolean | undefined
     }
     delete win.__oaBareInitialCwd
+    delete win.__oaBareInitialAppVersion
     delete win.__oaInferenceTelemetryWired
   }
 }
@@ -1070,6 +1151,9 @@ export const dispatchBareWorkerEvent = (raw: unknown, at = Date.now()): void => 
   }
   if (ev.kind === "update") {
     lastUpdateEvent = { event: ev, at }
+  }
+  if (ev.kind === "appVersion") {
+    lastAppVersionEvent = { event: ev, at }
   }
   for (const listener of eventListeners) {
     listener(ev, at)
@@ -3255,6 +3339,12 @@ const bareWorkerEventsSubscription = Subscription.make(
             BareMsg.WorkerEvent({ event: lastUpdateEvent.event, at: lastUpdateEvent.at })
           )
         }
+        if (lastAppVersionEvent !== null) {
+          Queue.offerUnsafe(
+            queue,
+            BareMsg.WorkerEvent({ event: lastAppVersionEvent.event, at: lastAppVersionEvent.at })
+          )
+        }
         requestNativeAuth()
         requestNativeCwd()
         requestNativeUpdateState()
@@ -3938,6 +4028,7 @@ export const BareModel = Schema.Struct({
   cwd: Schema.String,
   recentCwds: Schema.Array(Schema.String),
   updateState: Schema.NullOr(AppUpdateState),
+  appVersion: Schema.NullOr(Schema.String),
   nextSeq: Schema.Number,
   lastDeliveryAt: Schema.Number,
   flushGen: Schema.Number,
@@ -5196,6 +5287,16 @@ const applyWorkerEvent = (
       model: {
         ...model,
         updateState: event.state
+      },
+      commands: []
+    }
+  }
+
+  if (event.kind === "appVersion") {
+    return {
+      model: {
+        ...model,
+        appVersion: event.version
       },
       commands: []
     }
@@ -8113,6 +8214,7 @@ export const BareApp = Html.component({
       cwd: initialCwd.cwd,
       recentCwds: [...initialCwd.recentCwds],
       updateState: null,
+      appVersion: readExplicitInitialAppVersion(),
       nextSeq: 0,
       lastDeliveryAt: -1,
       flushGen: 0,
@@ -11348,6 +11450,17 @@ export const BareApp = Html.component({
                         userEmail: accountEmail,
                         initials: accountInitials,
                         creditsBadge: sidebarCreditsBadge,
+                        appVersion:
+                          model.appVersion ??
+                          (model.updateState !== null
+                            ? formatAppVersionLabel({
+                                version: model.updateState.currentVersion,
+                                channel: model.updateState.channel,
+                                commit: model.updateState.currentCommit
+                              })
+                            : null) ??
+                          readNativeInitVersionLabel() ??
+                          readBakedBuildVersionLabel(),
                         showSettings: true,
                         showCredits: !isLocalOnly && model.credits.loaded,
                         showEnvironments: false,

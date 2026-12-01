@@ -3,8 +3,10 @@ import { app, dialog } from "electron"
 import electronUpdater from "electron-updater"
 import {
   evaluateDesktopManifestUpdate,
+  formatDesktopDisplayVersion,
   formatUpdaterError,
   readStampedBuildInfo,
+  type DesktopBuildIdentity,
   type DesktopManifestPayload
 } from "./updater-error.ts"
 
@@ -40,10 +42,26 @@ const resolvedChannel = (): "dev" | "production" => {
 
 const buildIdentity = readStampedBuildInfo(app.isPackaged ? process.resourcesPath : undefined, {
   channel: resolvedChannel(),
-  version: app.getVersion(),
+  version: String(import.meta.env.OA_VERSION ?? "").trim() || app.getVersion(),
   build: Number.parseInt(String(import.meta.env.OA_BUILD ?? "0"), 10) || 0,
   commit: String(import.meta.env.OA_COMMIT ?? "")
 })
+
+export function getBuildIdentity(): DesktopBuildIdentity {
+  return buildIdentity
+}
+
+export function isDesktopDevBuild(): boolean {
+  return (
+    !app.isPackaged ||
+    buildIdentity.channel === "dev" ||
+    String(import.meta.env.OA_IS_DEV_BUILD ?? "") === "true"
+  )
+}
+
+export function getDisplayAppVersion(): string {
+  return formatDesktopDisplayVersion(buildIdentity, isDesktopDevBuild())
+}
 
 let currentState: DesktopUpdateSnapshot = {
   kind: "update",
@@ -99,7 +117,7 @@ async function checkDevMainManifest(manual: boolean): Promise<boolean> {
 }
 
 function setState(patch: Partial<DesktopUpdateSnapshot>): void {
-  currentState = { ...currentState, ...patch, kind: "update", currentVersion: app.getVersion() }
+  currentState = { ...currentState, ...patch, kind: "update", currentVersion: buildIdentity.version }
   onStateChange?.(currentState)
 }
 

@@ -1,7 +1,10 @@
 // Firm reason: 6 (Pure error sanitizer & #14189 channel-policy helpers for Electron auto-updater — Node/Electron only).
 import fs from "node:fs"
 import path from "node:path"
-import { evaluateAppUpdate } from "../../../../web/src/shared/app-update.ts"
+import {
+  evaluateAppUpdate,
+  formatAppVersionLabel
+} from "../../../../web/src/shared/app-update.ts"
 
 export interface SanitizedUpdaterError {
   readonly missingFeed: boolean
@@ -92,6 +95,20 @@ export function readStampedBuildInfo(
   } catch {
     return base
   }
+}
+
+export function formatDesktopDisplayVersion(
+  identity: Pick<DesktopBuildIdentity, "version" | "channel" | "commit">,
+  isDevBuild: boolean
+): string {
+  return (
+    formatAppVersionLabel({
+      version: identity.version,
+      channel: identity.channel,
+      commit: identity.commit,
+      isDevBuild
+    }) ?? `v${identity.version}`
+  )
 }
 
 /**

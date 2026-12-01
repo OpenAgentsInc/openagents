@@ -1927,13 +1927,41 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* play.click(Locator.testId("bare-sidebar-open-btn"))
             yield* TestHost.settle
 
-            // Bottom-left account row opens the flyout popover and Sign out posts authLogout.
+            // Bottom-left account row opens the flyout popover, shows formatted version, and Sign out posts authLogout.
+            dispatchBareWorkerEvent({
+              kind: "update",
+              status: "up_to_date",
+              channel: "production",
+              currentVersion: "1.0.0-rc5",
+              currentBuild: 0,
+              currentCommit: "68d411734ab44eb692342ab033e8a205c84b0261",
+              latestVersion: "1.0.0-rc5",
+              latestBuild: 0,
+              latestCommit: "68d411734ab44eb692342ab033e8a205c84b0261",
+              summary: "",
+              canAutoApply: false,
+              autoApplyMode: "none",
+              detail: ""
+            })
+            yield* TestHost.settle
+
             yield* play.expect(Locator.testId("bare-account-menu-trigger")).toExist()
             yield* play.expect(Locator.testId("bare-logout-btn")).toBeAbsent()
             yield* play.click(Locator.testId("bare-account-menu-trigger"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("sidebar-account-menu-popup")).toExist()
             yield* play.expect(Locator.testId("account-menu-item-sign-out")).toExist()
+            yield* play.expect(Locator.testId("sidebar-account-menu-version")).toHaveText("v1.0.0-rc5")
+
+            // Dev builds append -dev.<shortHash> cleanly in the same expanded bottom-left slot.
+            dispatchBareWorkerEvent({
+              kind: "appVersion",
+              version: "v1.0.0-rc5-dev.74efe16"
+            })
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("sidebar-account-menu-version")).toHaveText(
+              "v1.0.0-rc5-dev.74efe16"
+            )
 
             yield* play.click(Locator.testId("account-menu-item-sign-out"))
             yield* TestHost.settle

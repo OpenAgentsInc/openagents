@@ -72,7 +72,12 @@ import {
   stagePsionic,
   validateBinaryHeader
 } from "../../script/stage-psionic.ts"
-import { DESKTOP_TARGETS, type DesktopChannel } from "../../script/utils.ts"
+import {
+  DESKTOP_TARGETS,
+  resolveDesktopVersion,
+  resolveIsDevBuild,
+  type DesktopChannel
+} from "../../script/utils.ts"
 import {
   OA_IPC,
   type InferenceTelemetryFrame,
@@ -150,6 +155,7 @@ import {
 } from "./storage.ts"
 import {
   evaluateDesktopManifestUpdate,
+  formatDesktopDisplayVersion,
   formatUpdaterError,
   readStampedBuildInfo
 } from "./updater-error.ts"
@@ -410,6 +416,78 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
           latest: { version: "1.0.0", build: 3, commit: "deadbeef12" }
         }).decision
       ).toBe("available")
+
+      // Release vs dev display version formatting for the bottom-left account popover.
+      const desktopRoot = path.resolve(import.meta.dirname, "../..")
+      expect(resolveDesktopVersion(desktopRoot, {})).toBe("1.0.0-rc5")
+      expect(resolveDesktopVersion(desktopRoot, { OA_VERSION: "v1.0.0-rc6" })).toBe("1.0.0-rc6")
+
+      expect(
+        resolveIsDevBuild({
+          channel: "prod",
+          command: "build",
+          cwd: desktopRoot,
+          env: { OA_VERSION: "1.0.0-rc5" },
+          exactReleaseTag: false
+        })
+      ).toBe(false)
+      expect(
+        resolveIsDevBuild({
+          channel: "prod",
+          command: "build",
+          cwd: desktopRoot,
+          env: {},
+          exactReleaseTag: true
+        })
+      ).toBe(false)
+      expect(
+        resolveIsDevBuild({
+          channel: "prod",
+          command: "build",
+          cwd: desktopRoot,
+          env: {},
+          exactReleaseTag: false
+        })
+      ).toBe(true)
+      expect(
+        resolveIsDevBuild({
+          channel: "dev",
+          command: "build",
+          cwd: desktopRoot,
+          env: { OA_VERSION: "1.0.0-rc5" },
+          exactReleaseTag: true
+        })
+      ).toBe(true)
+      expect(
+        resolveIsDevBuild({
+          channel: "prod",
+          command: "serve",
+          cwd: desktopRoot,
+          env: { OA_VERSION: "1.0.0-rc5" },
+          exactReleaseTag: true
+        })
+      ).toBe(true)
+
+      expect(
+        formatDesktopDisplayVersion(
+          {
+            version: "1.0.0-rc5",
+            channel: "production",
+            commit: "68d411734ab44eb692342ab033e8a205c84b0261"
+          },
+          false
+        )
+      ).toBe("v1.0.0-rc5")
+      expect(
+        formatDesktopDisplayVersion(
+          {
+            version: "1.0.0-rc5",
+            channel: "production",
+            commit: "74efe1639f01ee235a8ec6fc6b515ace85c4e49f"
+          },
+          true
+        )
+      ).toBe("v1.0.0-rc5-dev.74efe16")
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }

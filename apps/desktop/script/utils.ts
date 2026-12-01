@@ -1,4 +1,8 @@
 // Firm reason: 5 (Electron desktop target/channel resolution helper for build and pack scripts).
+import { execFileSync } from "node:child_process"
+import fs from "node:fs"
+import path from "node:path"
+
 export type DesktopChannel = "dev" | "beta" | "prod"
 
 export interface DesktopTarget {
@@ -21,6 +25,76 @@ export function resolveChannel(): DesktopChannel {
   if (raw === "dev" || raw === "beta" || raw === "prod") return raw
   if (raw === "latest") return "prod"
   return "prod"
+}
+
+export function resolveDesktopVersion(
+  packageDir: string,
+  env: NodeJS.ProcessEnv = process.env
+): string {
+  const envVersion = (env["OA_VERSION"] ?? "").trim().replace(/^[vV]/, "")
+  if (envVersion.length > 0) return envVersion
+  try {
+    const fileVersion = fs
+      .readFileSync(path.join(packageDir, "VERSION"), "utf8")
+      .trim()
+      .replace(/^[vV]/, "")
+    if (fileVersion.length > 0) return fileVersion
+  } catch {
+    // fallback below
+  }
+  return "1.0.0"
+}
+
+export function resolveGitCommitSha(
+  cwd: string,
+  env: NodeJS.ProcessEnv = process.env
+): string {
+  const envCommit = (env["OA_COMMIT"] ?? "").trim().toLowerCase()
+  if (/^[0-9a-f]{7,40}$/.test(envCommit)) return envCommit
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"]
+    })
+      .trim()
+      .toLowerCase()
+  } catch {
+    return ""
+  }
+}
+
+export function isExactReleaseGitTag(cwd: string): boolean {
+  try {
+    const tag = execFileSync("git", ["describe", "--tags", "--exact-match", "HEAD"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"]
+    }).trim()
+    return /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag)
+  } catch {
+    return false
+  }
+}
+
+export function resolveIsDevBuild(opts: {
+  readonly channel: string
+  readonly command?: "serve" | "build"
+  readonly cwd: string
+  readonly env?: NodeJS.ProcessEnv
+  readonly exactReleaseTag?: boolean
+}): boolean {
+  if (opts.command === "serve") return true
+  const ch = opts.channel.trim().toLowerCase()
+  if (ch === "dev" || ch === "local") return true
+  const env = opts.env ?? process.env
+  const explicitVersion = (env["OA_VERSION"] ?? "").trim()
+  if (explicitVersion.length > 0) {
+    return /(?:^|-)dev(?:\.|$)/i.test(explicitVersion)
+  }
+  if ((env["OA_RELEASE_BUILD"] ?? "").trim() === "1") return false
+  const exactTag = opts.exactReleaseTag ?? isExactReleaseGitTag(opts.cwd)
+  return !exactTag
 }
 
 export function getCurrentTarget(): DesktopTarget {

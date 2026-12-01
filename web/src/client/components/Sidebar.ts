@@ -129,6 +129,7 @@ export const SidebarProps = Schema.Struct({
   signedIn: Schema.optional(Schema.Boolean),
   theme: Schema.optional(Schema.Literals(["dark", "light"])),
   creditsBadge: Schema.optional(Schema.NullOr(Schema.String)),
+  appVersion: Schema.optional(Schema.NullOr(Schema.String)),
   isDesktop: Schema.optional(Schema.Boolean),
   canPickLocalFolder: Schema.optional(Schema.Boolean),
   showProjects: Schema.optional(Schema.Boolean),
@@ -1603,6 +1604,7 @@ export const Sidebar = Html.component({
                     initials: getInitials(h.props.userLabel || h.props.userEmail || "Account"),
                     theme: h.props.theme ?? "dark",
                     creditsBadge: h.props.creditsBadge ?? null,
+                    appVersion: h.props.appVersion ?? null,
                     showTeams: teamsProjectsUi,
                     ...(h.props.envCount !== undefined ? { envCount: h.props.envCount } : {}),
                     testId: "sidebar-account-menu-trigger"

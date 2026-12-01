@@ -9,6 +9,7 @@ import {
   type AppUpdateManifest,
   type AppUpdateState,
   evaluateAppUpdate,
+  formatAppVersionLabel,
   normalizeCommitSha,
   parseSemVer
 } from "../shared/app-update.ts"
@@ -377,5 +378,83 @@ describe("Unified auto-updater decision core & GET /api/updates/manifest (#14189
     } finally {
       prodWatcher.stop()
     }
+  })
+
+  it("formats release builds as v<version> only and dev builds as v<version>-dev.<shortHash>", () => {
+    // Release builds show v<version> and nothing else (no commit hash, no prefix label).
+    expect(
+      formatAppVersionLabel({
+        version: "1.0.0-rc5",
+        channel: "production",
+        commit: "68d411734ab44eb692342ab033e8a205c84b0261"
+      })
+    ).toBe("v1.0.0-rc5")
+    expect(
+      formatAppVersionLabel({
+        version: "v1.0.0-rc5",
+        channel: "prod",
+        commit: "68d411734a"
+      })
+    ).toBe("v1.0.0-rc5")
+    expect(
+      formatAppVersionLabel({
+        version: "1.0.0",
+        channel: "production",
+        commit: "abcdef123456"
+      })
+    ).toBe("v1.0.0")
+
+    // Dev builds append -dev.<7-char-commit> cleanly without duplicating -dev.
+    expect(
+      formatAppVersionLabel({
+        version: "1.0.0-rc5",
+        channel: "dev",
+        commit: "74efe1639f01ee235a8ec6fc6b515ace85c4e49f"
+      })
+    ).toBe("v1.0.0-rc5-dev.74efe16")
+    expect(
+      formatAppVersionLabel({
+        version: "1.0.0-rc5",
+        channel: "local",
+        commit: "74efe1639f"
+      })
+    ).toBe("v1.0.0-rc5-dev.74efe16")
+    expect(
+      formatAppVersionLabel({
+        version: "1.0.0-rc5",
+        channel: "production",
+        commit: "74efe1639f",
+        isDevBuild: true
+      })
+    ).toBe("v1.0.0-rc5-dev.74efe16")
+    expect(
+      formatAppVersionLabel({
+        version: "1.0.0-rc5",
+        channel: "dev",
+        commit: ""
+      })
+    ).toBe("v1.0.0-rc5-dev")
+    expect(
+      formatAppVersionLabel({
+        version: "1.0.0-rc5-dev.74efe16",
+        channel: "dev",
+        commit: "74efe1639f"
+      })
+    ).toBe("v1.0.0-rc5-dev.74efe16")
+    expect(
+      formatAppVersionLabel({
+        version: "1.0.0-rc5-dev",
+        channel: "dev",
+        commit: "74efe1639f"
+      })
+    ).toBe("v1.0.0-rc5-dev.74efe16")
+
+    // Generic placeholders are ignored.
+    expect(formatAppVersionLabel({ version: "web" })).toBeNull()
+    expect(formatAppVersionLabel({ version: "ssr" })).toBeNull()
+    expect(formatAppVersionLabel({ version: "desktop" })).toBeNull()
+    expect(formatAppVersionLabel({ version: "", channel: "dev", commit: "74efe1639f" })).toBe(
+      "dev.74efe16"
+    )
   })
 })

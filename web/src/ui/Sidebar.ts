@@ -475,6 +475,7 @@ export const SidebarAccountMenuProps = Schema.Struct({
   theme: Schema.optional(Schema.Literals(["dark", "light"])),
   creditsBadge: Schema.optional(Schema.NullOr(Schema.String)),
   envCount: Schema.optional(Schema.Number),
+  appVersion: Schema.optional(Schema.NullOr(Schema.String)),
   showSettings: Schema.optional(Schema.Boolean),
   showCredits: Schema.optional(Schema.Boolean),
   showEnvironments: Schema.optional(Schema.Boolean),
@@ -538,6 +539,8 @@ export const SidebarAccountMenu = Html.component({
       props.userEmail && props.userEmail.trim().length > 0 && props.userEmail.trim() !== displayName
         ? props.userEmail.trim()
         : null
+    const versionLabel =
+      props.appVersion && props.appVersion.trim().length > 0 ? props.appVersion.trim() : null
     const rawMenuItems: Array<{
       readonly value: AccountMenuAction
       readonly label: string
@@ -672,7 +675,18 @@ export const SidebarAccountMenu = Html.component({
                           .children(item.trailing)
                         : null
                     )
-                ])
+                ]),
+                versionLabel
+                  ? h.div
+                    .class("oa-account-menu-footer")
+                    .attrs({
+                      "data-testid": "sidebar-account-menu-version",
+                      title: versionLabel
+                    })
+                    .children(
+                      h.span.class("oa-account-menu-version truncate").children(versionLabel)
+                    )
+                  : null
               )
           )
         )

@@ -35,7 +35,7 @@ import {
   type SandboxEnvironment
 } from "../shared/environments.ts"
 import { AppRoute } from "../shared/routes.ts"
-import { AppUpdateState } from "../shared/app-update.ts"
+import { AppUpdateState, formatAppVersionLabel } from "../shared/app-update.ts"
 import { startWebUpdateWatcher } from "./services/WebUpdateWatcher.ts"
 import {
   askWebBtwInference,
@@ -167,7 +167,7 @@ import { renderTodosPanel } from "./components/TodosPanel.ts"
 import { renderEmptyHero, renderTranscript } from "./components/Transcript.ts"
 import { ClaimCreditsPage } from "./pages/ClaimCreditsPage.ts"
 import { EnvironmentsPage } from "./pages/EnvironmentsPage.ts"
-import { HomePage } from "./pages/HomePage.ts"
+import { HOME_RELEASE_VERSION, HomePage } from "./pages/HomePage.ts"
 import { IssuesInboxPage } from "./pages/IssuesInboxPage.ts"
 import { LoginPage } from "./pages/LoginPage.ts"
 import { ProjectsPage } from "./pages/ProjectsPage.ts"
@@ -5541,6 +5541,37 @@ export const App = Html.component({
                 signedIn: authStatus?.signedIn ?? false,
                 theme: resolveTheme(model.theme),
                 creditsBadge,
+                appVersion:
+                  formatAppVersionLabel({ version: platform.appVersion }) ??
+                  (model.webUpdate !== null
+                    ? formatAppVersionLabel({
+                        version: model.webUpdate.currentVersion,
+                        channel: model.webUpdate.channel,
+                        commit: model.webUpdate.currentCommit
+                      })
+                    : null) ??
+                  (() => {
+                    const env = (import.meta as unknown as { readonly env?: Record<string, unknown> })
+                      .env
+                    const version =
+                      typeof env?.["VITE_OA_BUILD_VERSION"] === "string" &&
+                      env["VITE_OA_BUILD_VERSION"].trim().length > 0
+                        ? env["VITE_OA_BUILD_VERSION"].trim()
+                        : HOME_RELEASE_VERSION
+                    const commit =
+                      typeof env?.["VITE_OA_BUILD_COMMIT"] === "string"
+                        ? env["VITE_OA_BUILD_COMMIT"].trim()
+                        : ""
+                    const channel =
+                      typeof env?.["VITE_OA_BUILD_CHANNEL"] === "string"
+                        ? env["VITE_OA_BUILD_CHANNEL"].trim()
+                        : ""
+                    const isTestEnv = env?.["MODE"] === "test" || env?.["VITEST"] === true
+                    const isDevBuild =
+                      env?.["VITE_OA_IS_DEV_BUILD"] === "true" ||
+                      (!isTestEnv && env?.["DEV"] === true)
+                    return formatAppVersionLabel({ version, channel, commit, isDevBuild })
+                  })(),
                 usageSummary,
                 sessionContextPct,
                 creditsMicros: effectiveCreditsMicros,

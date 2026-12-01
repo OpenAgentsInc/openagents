@@ -38,6 +38,9 @@ export interface DesktopInitialState {
   readonly recentCwds: ReadonlyArray<string>
   readonly version: string
   readonly channel: string
+  readonly commit?: string | undefined
+  readonly isDevBuild?: boolean | undefined
+  readonly appVersionLabel?: string | undefined
 }
 
 export interface DesktopAckPayload {
