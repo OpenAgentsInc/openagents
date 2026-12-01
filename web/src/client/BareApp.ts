@@ -6178,11 +6178,7 @@ const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
     model.loginScreen === "code"
       ? "Enter the 6-digit code we sent to your email"
       : "Log in or create an account"
-  const canUseLocalOnly =
-    isElectronLocalModelHost() &&
-    model.localModel !== null &&
-    (model.localModel.hardware.supported ||
-      model.localModel.variants.some((v) => v.installed))
+  const showLocalOnlyOption = isElectronLocalModelHost()
 
   return h.main
     .class("lw-page")
@@ -6349,25 +6345,537 @@ const renderLoginGate = (h: Html.H<BareMsg>, model: BareModel) => {
                     : h.span("Continue")
               })
             ),
-        canUseLocalOnly
+        showLocalOnlyOption
           ? h.div.class("lw-local-only-wrap").children(
-              Button(h, {
-                color: "secondary",
-                variant: "ghost",
-                size: "sm",
-                block: true,
-                disabled: anyBusy,
-                className: "lw-ghost-btn",
-                attrs: { "data-testid": "bare-local-only-btn" },
-                onClick: BareMsg.LoginClickedUseLocally(),
-                children: [
-                  Icon(h, { name: "laptop", size: 13 }),
-                  h.span("Use Inkling 2 Mini locally without signing in")
-                ]
-              })
+              h.button
+                .class("lw-local-only-link")
+                .attrs({
+                  type: "button",
+                  "data-testid": "bare-local-only-btn"
+                })
+                .prop("disabled", anyBusy)
+                .on("click", BareMsg.LoginClickedUseLocally())
+                .children("Skip sign-in and use local only")
             )
           : null
       )
+    )
+}
+
+const renderLocalOnlyHomeWidget = (h: Html.H<BareMsg>, model: BareModel) => {
+  const lm = model.localModel
+  const hw = lm?.hardware ?? null
+  const activeVariant =
+    lm !== null
+      ? (lm.variants.find((v) => v.id === lm.activeVariantId) ?? lm.variants[0] ?? null)
+      : null
+  const dlMatchesActive = lm !== null && activeVariant !== null && lm.download.variantId === activeVariant.id
+  const isDownloading =
+    activeVariant?.state === "downloading" ||
+    (dlMatchesActive && lm !== null && lm.download.phase === "downloading")
+  const isVerifying =
+    activeVariant?.state === "verifying" ||
+    (dlMatchesActive && lm !== null && lm.download.phase === "verifying")
+  const isPaused =
+    !isDownloading &&
+    !isVerifying &&
+    (activeVariant?.state === "paused" ||
+      (dlMatchesActive && lm !== null && lm.download.phase === "paused"))
+  const showProgress = isDownloading || isVerifying || isPaused
+  const dsparkBusy =
+    lm !== null &&
+    (lm.dspark.state === "downloading" ||
+      lm.dspark.state === "verifying" ||
+      (lm.download.variantId === "dspark-mtp" &&
+        (lm.download.phase === "downloading" || lm.download.phase === "verifying")))
+
+  const variantDownloadedBytes =
+    dlMatchesActive && lm !== null
+      ? lm.download.downloadedBytes
+      : (activeVariant?.downloadedBytes ?? 0)
+  const variantTotalBytes =
+    dlMatchesActive && lm !== null
+      ? lm.download.totalBytes
+      : (activeVariant?.expectedBytes ?? 0)
+  const progressPct =
+    dlMatchesActive && lm !== null
+      ? Math.max(
+          0,
+          Math.min(100, Math.round(isVerifying ? lm.download.verifyPct : lm.download.pct))
+        )
+      : variantTotalBytes > 0
+        ? Math.max(0, Math.min(100, Math.round((variantDownloadedBytes / variantTotalBytes) * 100)))
+        : 0
+  const etaText = dlMatchesActive && lm !== null ? formatLocalEta(lm.download.etaSeconds) : ""
+  const progressMeta = isVerifying
+    ? `Checking SHA-256 integrity… ${progressPct}%`
+    : isPaused
+      ? `${formatLocalBytes(variantDownloadedBytes)} of ${formatLocalBytes(variantTotalBytes)} downloaded · resumable`
+      : `${formatLocalBytes(variantDownloadedBytes)} / ${formatLocalBytes(variantTotalBytes)}${lm && lm.download.bytesPerSec > 0 ? ` · ${formatLocalSpeed(lm.download.bytesPerSec)}` : ""}${etaText ? ` · ETA ${etaText}` : ""}`
+
+  const hwProbed = hw !== null && hw.probed
+  const hwSupported = hwProbed && hw.supported
+  const activeError = model.localModelError ?? activeVariant?.error ?? null
+  const needsHfToken =
+    lm !== null &&
+    activeVariant !== null &&
+    activeVariant.requiresHFToken &&
+    !lm.hfTokenConfigured &&
+    !activeVariant.installed
+  const downloadDisabled =
+    !hwSupported ||
+    activeVariant === null ||
+    !activeVariant.supportedOnHardware ||
+    activeVariant.isCustom ||
+    needsHfToken ||
+    dsparkBusy ||
+    model.localModelActionBusy
+
+  const step1State: "done" | "active" | "pending" = hwSupported ? "done" : "active"
+  const step2State: "done" | "active" | "pending" = hwSupported ? "active" : "pending"
+  const step3State: "done" | "active" | "pending" = "pending"
+
+  const variantItems =
+    lm !== null
+      ? lm.variants.map((v) => {
+          const sizeText = v.expectedBytes > 0 ? formatLocalBytes(v.expectedBytes) : "Local file"
+          const floorText = `${v.minRamGB} GB Mac / ${v.minVramGB} GB CUDA`
+          const readySuffix = v.installed ? " · Ready" : ""
+          return {
+            value: v.id,
+            label: `${v.name} · ${sizeText} · ${floorText}${readySuffix}`
+          }
+        })
+      : []
+
+  const heading = !hwProbed
+    ? "Checking local hardware…"
+    : !hwSupported
+      ? "Local model unavailable on this device"
+      : isVerifying
+        ? "Verifying model weights…"
+        : isDownloading
+          ? "Downloading local weights"
+          : isPaused
+            ? "Download paused"
+            : "Set up local Inkling 2 Mini"
+
+  const subtitle = !hwProbed
+    ? "Detecting your GPU, memory, and available disk space."
+    : !hwSupported
+      ? "Local inference requires Apple Silicon with ≥ 12 GB unified memory or an NVIDIA GPU with ≥ 8 GB VRAM."
+      : isVerifying
+        ? "Confirming SHA-256 integrity before starting the local inference engine."
+        : isDownloading
+          ? "Weights are downloaded once and cached locally. You can pause and resume anytime."
+          : isPaused
+            ? "Progress is saved on disk. Resume whenever you're ready to finish setup."
+            : "Download the weights once to code privately and offline on your machine."
+
+  const freeDiskLabel =
+    hw !== null && hw.freeDiskBytes > 0 ? `${formatLocalBytes(hw.freeDiskBytes)} free` : null
+  const ctxLabel = lm !== null ? formatContextK(lm.effectiveContextTokens) : "32K ctx"
+  const sizeLabel =
+    activeVariant && activeVariant.expectedBytes > 0
+      ? formatLocalBytes(activeVariant.expectedBytes)
+      : null
+  const shortVariantName =
+    activeVariant !== null
+      ? activeVariant.name.replace(/\s*\([^)]*\)\s*$/, "").trim() || activeVariant.name
+      : "Inkling 2 Mini"
+
+  const renderStep = (
+    num: string,
+    label: string,
+    state: "done" | "active" | "pending"
+  ) =>
+    h.div
+      .class("oa-bare-local-setup-step")
+      .attrs({ "data-step-state": state })
+      .children(
+        h.span
+          .class("oa-bare-local-setup-step-dot")
+          .children(state === "done" ? Icon(h, { name: "check", size: 11 }) : num),
+        h.span(label)
+      )
+
+  return h.div
+    .key("bare-home-local-stage")
+    .class("oa-bare-home-stage")
+    .attrs({ "data-testid": "bare-home-local-stage" })
+    .children(
+      h.section
+        .class("oa-bare-local-setup")
+        .attrs({
+          "data-testid": "bare-home-local-setup",
+          "data-setup-phase": !hwProbed
+            ? "probing"
+            : !hwSupported
+              ? "unsupported"
+              : isVerifying
+                ? "verifying"
+                : isDownloading
+                  ? "downloading"
+                  : isPaused
+                    ? "paused"
+                    : "ready_to_download"
+        })
+        .children(
+          // Guided 3-step progress rail
+          h.div
+            .class("oa-bare-local-setup-steps")
+            .attrs({ "data-testid": "bare-home-local-steps", "aria-label": "Local setup steps" })
+            .children(
+              renderStep("1", "Hardware", step1State),
+              h.span
+                .class("oa-bare-local-setup-step-line")
+                .attrs({ "data-done": step1State === "done" ? "true" : "false", "aria-hidden": "true" }),
+              renderStep("2", "Download", step2State),
+              h.span
+                .class("oa-bare-local-setup-step-line")
+                .attrs({ "data-done": "false", "aria-hidden": "true" }),
+              renderStep("3", "Start coding", step3State)
+            ),
+
+          // Title + cost badge + concise guidance
+          h.div.class("oa-bare-local-setup-head").children(
+            h.div.class("oa-bare-local-setup-title-row").children(
+              h.h2
+                .class("oa-bare-local-setup-title")
+                .attrs({ "data-testid": "bare-home-local-title" })
+                .children(heading),
+              Badge(h, {
+                color: "secondary",
+                variant: "soft",
+                size: "sm",
+                pill: true,
+                attrs: { "data-testid": "bare-home-local-cost-badge" },
+                children: "$0.00 Local"
+              })
+            ),
+            h.p.class("oa-bare-local-setup-sub").children(subtitle)
+          ),
+
+          // Hardware summary row
+          !hwProbed
+            ? h.div
+                .class("oa-bare-local-hw-row")
+                .attrs({ "data-testid": "bare-home-local-hardware" })
+                .children(
+                  h.div.class("flex items-center gap-2 min-w-0").children(
+                    LoadingIndicator(h, { size: 13, label: "Checking hardware" }),
+                    h.span.class("text-xs text-secondary").children("Probing GPU and unified memory…")
+                  )
+                )
+            : hwSupported && hw !== null
+              ? h.div
+                  .class("oa-bare-local-hw-row")
+                  .attrs({ "data-testid": "bare-home-local-hardware" })
+                  .children(
+                    h.div.class("flex items-center gap-2 min-w-0").children(
+                      Icon(h, { name: "laptop", size: 14 }),
+                      h.span
+                        .class("text-xs text-primary truncate")
+                        .children(formatLocalHardwareSummary(hw))
+                    ),
+                    Badge(h, {
+                      color: "success",
+                      variant: "soft",
+                      size: "sm",
+                      pill: true,
+                      children: "Compatible"
+                    })
+                  )
+              : Alert(h, {
+                  color: "warning",
+                  variant: "soft",
+                  title: hw && hw.deviceName ? `Detected: ${hw.deviceName}` : "Hardware requirement not met",
+                  description:
+                    hw?.reason && hw.reason.trim().length > 0
+                      ? hw.reason
+                      : "Sign in to use cloud models, or import a compatible local .gguf file.",
+                  attrs: { "data-testid": "bare-home-local-unsupported" }
+                }),
+
+          // Active download / verify / paused progress panel OR model details & variant selector
+          hwSupported && showProgress
+            ? h.div
+                .class("oa-bare-local-setup-panel")
+                .attrs({ "data-testid": "bare-home-local-progress" })
+                .children(
+                  h.div.class("oa-bare-local-setup-progress-head").children(
+                    h.div.class("flex items-center gap-2 text-xs font-medium text-primary").children(
+                      isPaused
+                        ? Icon(h, { name: "download", size: 13 })
+                        : LoadingIndicator(h, {
+                            size: 13,
+                            label: isVerifying ? "Verifying weights" : "Downloading weights"
+                          }),
+                      h.span(
+                        isVerifying
+                          ? "Verifying SHA-256"
+                          : isPaused
+                            ? "Paused"
+                            : activeVariant?.name ?? "Inkling 2 Mini"
+                      )
+                    ),
+                    h.span
+                      .class("oa-bare-local-setup-progress-pct")
+                      .attrs({ "data-testid": "bare-home-local-progress-pct" })
+                      .children(`${progressPct}%`)
+                  ),
+                  h.div
+                    .class("oa-bare-local-setup-progress-track")
+                    .attrs({
+                      role: "progressbar",
+                      "aria-valuemin": "0",
+                      "aria-valuemax": "100",
+                      "aria-valuenow": String(progressPct),
+                      "aria-label": isVerifying ? "Verification progress" : "Download progress"
+                    })
+                    .children(
+                      h.div
+                        .class("oa-bare-local-progress-fill")
+                        .style({ width: `${progressPct}%` })
+                    ),
+                  h.div
+                    .class("oa-bare-local-progress-meta")
+                    .attrs({ "data-testid": "bare-home-local-progress-meta" })
+                    .children(progressMeta)
+                )
+            : hwSupported && activeVariant !== null && lm !== null
+              ? h.div
+                  .class("oa-bare-local-setup-panel")
+                  .attrs({ "data-testid": "bare-home-local-model-card" })
+                  .children(
+                    h.div.class("oa-bare-local-setup-meta-row").children(
+                      h.span.class("text-xs font-medium text-primary").children(activeVariant.name),
+                      sizeLabel !== null
+                        ? h.span.class("font-mono text-xs text-secondary tabular-nums").children(sizeLabel)
+                        : null
+                    ),
+                    h.div.class("oa-bare-local-setup-specs").children(
+                      h.span(activeVariant.quantization || "GGUF"),
+                      h.span("·"),
+                      h.span(ctxLabel || "32K ctx"),
+                      ...(freeDiskLabel !== null ? [h.span("·"), h.span(freeDiskLabel)] : []),
+                      h.span("·"),
+                      h.span("SHA-256 verified")
+                    ),
+                    variantItems.length > 1
+                      ? Select(h, {
+                          key: "bare-home-local-variant-select",
+                          props: {
+                            value: lm.activeVariantId,
+                            items: variantItems,
+                            size: "sm",
+                            variant: "outline",
+                            block: true,
+                            ariaLabel: "Choose local model variant",
+                            testId: "bare-home-local-variant-select"
+                          },
+                          onEmit: {
+                            Picked: ({ value }) =>
+                              BareMsg.LocalModelSelectedVariant({ variantId: value })
+                          }
+                        })
+                      : null,
+                    !activeVariant.supportedOnHardware && activeVariant.hardwareReason.length > 0
+                      ? h.p.class("text-xs text-tertiary").children(activeVariant.hardwareReason)
+                      : null
+                  )
+              : null,
+
+          // Inline Hugging Face token prompt if a gated variant is selected
+          hwSupported && needsHfToken
+            ? h.div
+                .class("oa-bare-local-setup-hf")
+                .attrs({ "data-testid": "bare-home-local-hf-prompt" })
+                .children(
+                  h.span
+                    .class("text-xs text-secondary")
+                    .children("This variant requires a Hugging Face read token:"),
+                  h.div.class("oa-bare-local-setup-hf-row").children(
+                    h.div.class("flex-1 min-w-0").children(
+                      Input(h, {
+                        value: model.localModelHfTokenDraft,
+                        placeholder: "hf_…",
+                        type: "password",
+                        size: "sm",
+                        variant: "outline",
+                        ariaLabel: "Hugging Face read token",
+                        testId: "bare-home-local-hf-input",
+                        onInput: (value) => BareMsg.LocalModelHfTokenDraftChanged({ value })
+                      })
+                    ),
+                    Button(h, {
+                      color: "primary",
+                      variant: "solid",
+                      size: "sm",
+                      disabled:
+                        model.localModelActionBusy || model.localModelHfTokenDraft.trim().length === 0,
+                      attrs: { "data-testid": "bare-home-local-hf-save" },
+                      onClick: BareMsg.LocalModelClickedSaveHfToken(),
+                      children: "Save token"
+                    })
+                  )
+                )
+            : null,
+
+          // Error notice if a download or verification failed
+          activeError !== null
+            ? Alert(h, {
+                color: "danger",
+                variant: "soft",
+                title: "Download interrupted",
+                description: activeError,
+                actions: Button(h, {
+                  color: "secondary",
+                  variant: "ghost",
+                  size: "xs",
+                  onClick: BareMsg.LocalModelDismissedError(),
+                  children: "Dismiss"
+                }),
+                attrs: { "data-testid": "bare-home-local-error" }
+              })
+            : null,
+
+          // Primary CTA row
+          !hwProbed
+            ? null
+            : !hwSupported
+              ? h.div.class("oa-bare-local-setup-actions").children(
+                  Button(h, {
+                    color: "primary",
+                    variant: "solid",
+                    size: "md",
+                    block: true,
+                    attrs: { "data-testid": "bare-home-local-signin-primary-btn" },
+                    onClick: BareMsg.RequestedSignInFromLocalOnly(),
+                    children: "Sign in for cloud models"
+                  })
+                )
+              : isDownloading
+                ? h.div.class("oa-bare-local-setup-actions").children(
+                    Button(h, {
+                      color: "secondary",
+                      variant: "outline",
+                      size: "md",
+                      attrs: { "data-testid": "bare-home-local-pause-btn" },
+                      onClick: BareMsg.LocalModelClickedPause(),
+                      children: "Pause download"
+                    }),
+                    Button(h, {
+                      color: "danger",
+                      variant: "outline",
+                      size: "md",
+                      attrs: { "data-testid": "bare-home-local-cancel-btn" },
+                      onClick: BareMsg.LocalModelClickedCancel(),
+                      children: "Cancel"
+                    })
+                  )
+                : isVerifying
+                  ? h.div.class("oa-bare-local-setup-actions").children(
+                      Button(h, {
+                        color: "secondary",
+                        variant: "outline",
+                        size: "md",
+                        block: true,
+                        disabled: true,
+                        attrs: { "data-testid": "bare-home-local-verifying-btn" },
+                        children: [
+                          LoadingIndicator(h, { size: 13, label: "Verifying weights" }),
+                          h.span("Verifying SHA-256…")
+                        ]
+                      })
+                    )
+                  : isPaused
+                    ? h.div.class("oa-bare-local-setup-actions").children(
+                        Button(h, {
+                          color: "primary",
+                          variant: "solid",
+                          size: "md",
+                          disabled: dsparkBusy || model.localModelActionBusy,
+                          attrs: { "data-testid": "bare-home-local-resume-btn" },
+                          onClick: BareMsg.LocalModelClickedResume({
+                            variantId: activeVariant?.id
+                          }),
+                          children: "Resume download"
+                        }),
+                        Button(h, {
+                          color: "danger",
+                          variant: "outline",
+                          size: "md",
+                          disabled: dsparkBusy || model.localModelActionBusy,
+                          attrs: { "data-testid": "bare-home-local-cancel-btn" },
+                          onClick: BareMsg.LocalModelClickedCancel(),
+                          children: "Cancel"
+                        })
+                      )
+                    : activeVariant?.isCustom
+                      ? h.div.class("oa-bare-local-setup-actions").children(
+                          Button(h, {
+                            color: "primary",
+                            variant: "solid",
+                            size: "md",
+                            block: true,
+                            disabled: model.localModelActionBusy,
+                            attrs: { "data-testid": "bare-home-local-import-primary-btn" },
+                            onClick: BareMsg.LocalModelClickedImportGguf(),
+                            children: [
+                              Icon(h, { name: "upload", size: 14 }),
+                              h.span("Import local .gguf…")
+                            ]
+                          })
+                        )
+                      : h.div.class("oa-bare-local-setup-actions").children(
+                          Button(h, {
+                            color: "primary",
+                            variant: "solid",
+                            size: "md",
+                            block: true,
+                            disabled: downloadDisabled,
+                            attrs: { "data-testid": "bare-home-local-download-btn" },
+                            onClick: BareMsg.LocalModelClickedDownload({
+                              variantId: activeVariant?.id
+                            }),
+                            children: [
+                              Icon(h, { name: "download", size: 14 }),
+                              h.span(
+                                sizeLabel !== null
+                                  ? `Download ${shortVariantName} (${sizeLabel})`
+                                  : `Download ${shortVariantName}`
+                              )
+                            ]
+                          })
+                        ),
+
+          // Quiet footer text links
+          h.div.class("oa-bare-local-setup-foot").children(
+            !showProgress
+              ? h.button
+                  .class("oa-bare-local-setup-link")
+                  .attrs({ type: "button", "data-testid": "bare-home-local-import-link" })
+                  .prop("disabled", model.localModelActionBusy)
+                  .on("click", BareMsg.LocalModelClickedImportGguf())
+                  .children("Import .gguf")
+              : null,
+            !showProgress
+              ? h.span.class("oa-bare-local-setup-sep").attrs({ "aria-hidden": "true" }).children("·")
+              : null,
+            h.button
+              .class("oa-bare-local-setup-link")
+              .attrs({ type: "button", "data-testid": "bare-home-local-settings-link" })
+              .on("click", BareMsg.RequestedOpenLocalModelsSettings())
+              .children("Local settings"),
+            h.span.class("oa-bare-local-setup-sep").attrs({ "aria-hidden": "true" }).children("·"),
+            h.button
+              .class("oa-bare-local-setup-link")
+              .attrs({ type: "button", "data-testid": "bare-home-local-signin-link" })
+              .on("click", BareMsg.RequestedSignInFromLocalOnly())
+              .children("Sign in instead")
+          )
+        )
     )
 }
 
@@ -8381,14 +8889,7 @@ export const BareApp = Html.component({
               outputLimit: Math.min(8192, Math.floor((lm?.effectiveContextTokens ?? 32768) / 4))
             }
           ]
-      if (!anyInstalled && typeof document !== "undefined") {
-        queueMicrotask(() => {
-          const el = document.querySelector<HTMLElement>('[data-testid="bare-settings-local-models"]')
-          if (el && typeof el.scrollIntoView === "function") {
-            el.scrollIntoView({ behavior: "smooth", block: "nearest" })
-          }
-        })
-      } else {
+      if (anyInstalled) {
         queueMicrotask(() => focusBareInput(true))
       }
       return $.evolve({
@@ -8405,9 +8906,9 @@ export const BareApp = Html.component({
         conversationsLoading: false,
         selectedModel: localModelId,
         availableModels: nextModels,
-        settingsOpen: !anyInstalled,
-        activeView: anyInstalled ? ("chat" as const) : ("settings" as const),
-        localModelHighlight: !anyInstalled,
+        settingsOpen: false,
+        activeView: "chat" as const,
+        localModelHighlight: false,
         attachments: [],
         draggingImages: false,
         attachmentError: null
@@ -11029,6 +11530,19 @@ export const BareApp = Html.component({
 
     const hasMessages = model.messages.length > 0
     const isLoadingConv = model.loadingConversationId.length > 0
+    const localActiveVariant =
+      model.localModel !== null
+        ? (model.localModel.variants.find((v) => v.id === model.localModel?.activeVariantId) ??
+            model.localModel.variants[0] ??
+            null)
+        : null
+    const showLocalOnlyHomeWidget =
+      isElectronLocalModelHost() &&
+      isLocalOnly &&
+      activeModelIsLocal &&
+      !hasMessages &&
+      !isLoadingConv &&
+      !Boolean(localActiveVariant?.installed)
     const isBusy = model.submitting || model.streaming
     const localCloudBlocked = isLocalOnly && !activeModelIsLocal
     const canSubmit =
@@ -11871,7 +12385,9 @@ export const BareApp = Html.component({
                           })
                         )
                       )
-                  : null,
+                  : showLocalOnlyHomeWidget
+                    ? renderLocalOnlyHomeWidget(h, model)
+                    : null,
               h.div.key("bare-composer").class("oa-bare-composer-wrap").children(
                 h.div.class("oa-bare-composer-col").children(
                   renderSubagentsLiveStrip(h, model),
@@ -11943,6 +12459,9 @@ export const BareApp = Html.component({
                     const dl = lm.download
                     if (dl.phase === "downloading" || dl.phase === "verifying" || dl.phase === "paused") {
                       const isDsparkDl = dl.variantId === "dspark-mtp"
+                      if (showLocalOnlyHomeWidget && !isDsparkDl) {
+                        return null
+                      }
                       const dlLabel = isDsparkDl
                         ? "Fast Decode (DSpark)"
                         : (lm.variants.find((v) => v.id === dl.variantId)?.name ?? "Inkling 2 Mini")
@@ -12021,6 +12540,7 @@ export const BareApp = Html.component({
                         )
                     }
                     if (activeVariant && !activeVariant.installed) {
+                      if (showLocalOnlyHomeWidget) return null
                       const supported = lm.hardware.supported
                       return h.div
                         .key("bare-local-download-banner")
@@ -12183,7 +12703,11 @@ export const BareApp = Html.component({
                             ),
                           Textarea(h, {
                             value: model.draft,
-                            placeholder: "Message OpenAgents",
+                            placeholder: showLocalOnlyHomeWidget
+                              ? model.localModel?.hardware.probed && !model.localModel.hardware.supported
+                                ? "Sign in or import a local model to chat"
+                                : "Download Inkling 2 Mini above to start chatting locally"
+                              : "Message OpenAgents",
                             rows: 1,
                             maxRows: 6,
                             autoResize: true,

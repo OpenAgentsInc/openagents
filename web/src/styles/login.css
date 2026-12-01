@@ -296,3 +296,43 @@
 .lw-foot a:hover {
   color: #ededed;
 }
+
+.lw-local-only-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: 14px;
+}
+
+.lw-local-only-link {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 4px 6px;
+  margin: 0;
+  border-radius: 6px;
+  font: 400 12.5px/1.4 var(--lw-font-sans);
+  color: #818181;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: #303030;
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    text-decoration-color 140ms ease;
+}
+
+.lw-local-only-link:hover:not(:disabled) {
+  color: #ededed;
+  text-decoration-color: #787878;
+}
+
+.lw-local-only-link:focus-visible {
+  outline: 1px solid #ffffff;
+  outline-offset: 2px;
+  color: #ededed;
+}
+
+.lw-local-only-link:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

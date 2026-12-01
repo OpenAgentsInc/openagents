@@ -3585,6 +3585,84 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             if (method === "localModelGetState") {
               return { ok: true, snapshot: currentSnap }
             }
+            if (method === "localModelStartDownload") {
+              currentSnap = makeLocalSnap({
+                ...currentSnap,
+                variants: [
+                  {
+                    ...currentSnap.variants[0]!,
+                    state: "downloading",
+                    installed: false,
+                    downloadedBytes: 7_403_735_122,
+                    verifyPct: 0
+                  }
+                ],
+                download: {
+                  active: true,
+                  variantId: "inkling-2-mini",
+                  phase: "downloading",
+                  downloadedBytes: 7_403_735_122,
+                  totalBytes: 17_627_940_768,
+                  pct: 42,
+                  bytesPerSec: 84_200_000,
+                  etaSeconds: 121,
+                  verifyPct: 0
+                }
+              })
+              return { ok: true, started: true, snapshot: currentSnap }
+            }
+            if (method === "localModelPauseDownload") {
+              currentSnap = makeLocalSnap({
+                ...currentSnap,
+                variants: [
+                  {
+                    ...currentSnap.variants[0]!,
+                    state: "paused",
+                    installed: false,
+                    downloadedBytes: 7_403_735_122,
+                    verifyPct: 0
+                  }
+                ],
+                download: {
+                  active: false,
+                  variantId: "inkling-2-mini",
+                  phase: "paused",
+                  downloadedBytes: 7_403_735_122,
+                  totalBytes: 17_627_940_768,
+                  pct: 42,
+                  bytesPerSec: 0,
+                  etaSeconds: null,
+                  verifyPct: 0
+                }
+              })
+              return { ok: true, snapshot: currentSnap }
+            }
+            if (method === "localModelCancelDownload") {
+              currentSnap = makeLocalSnap({
+                ...currentSnap,
+                variants: [
+                  {
+                    ...currentSnap.variants[0]!,
+                    state: "not_installed",
+                    installed: false,
+                    downloadedBytes: 0,
+                    verifyPct: 0
+                  }
+                ],
+                download: {
+                  active: false,
+                  variantId: null,
+                  phase: "idle",
+                  downloadedBytes: 0,
+                  totalBytes: 0,
+                  pct: 0,
+                  bytesPerSec: 0,
+                  etaSeconds: null,
+                  verifyPct: 0
+                }
+              })
+              return { ok: true, snapshot: currentSnap }
+            }
             if (method === "localModelDownloadDspark") {
               currentSnap = makeLocalSnap({
                 ...currentSnap,
@@ -3651,17 +3729,25 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           yield* play.expect(Locator.testId("bare-local-only-btn")).toExist()
           yield* play
             .expect(Locator.testId("bare-local-only-btn"))
-            .toHaveText("Use Inkling 2 Mini locally without signing in")
+            .toHaveText("Skip sign-in and use local only")
 
-          // Click local-only button before base weights are installed -> opens Settings with highlighted download card
+          // Click bottom skip text link before base weights are installed -> lands on Home screen with centered guided download widget (NOT Settings)
           yield* play.click(Locator.testId("bare-local-only-btn"))
           yield* TestHost.settle
 
           yield* play.expect(Locator.testId("bare-login-gate")).toBeAbsent()
-          yield* play.expect(Locator.testId("bare-settings-view")).toExist()
+          yield* play.expect(Locator.testId("bare-settings-view")).toBeAbsent()
+          yield* play.expect(Locator.testId("bare-home-local-setup")).toExist()
           yield* play
-            .expect(Locator.testId("bare-settings-local-models"))
-            .toHaveAttribute("data-highlighted", "true")
+            .expect(Locator.testId("bare-home-local-setup"))
+            .toHaveAttribute("data-setup-phase", "ready_to_download")
+          yield* play.expect(Locator.testId("bare-home-local-steps")).toExist()
+          yield* play
+            .expect(Locator.testId("bare-home-local-hardware"))
+            .toHaveText(/Apple M5 Max/)
+          yield* play.expect(Locator.testId("bare-home-local-download-btn")).toExist()
+          // Suppress duplicate base-model banner above composer while centered widget is showing
+          yield* play.expect(Locator.testId("bare-local-download-banner")).toBeAbsent()
           assert.ok(
             postedMessages.some((m) => m["method"] === "setModel" && m["model"] === "psionic/inkling-2-mini"),
             "Entering local_only must select psionic/inkling-2-mini"
@@ -3676,6 +3762,57 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             postedMessages.some((m) => m["method"] === "creditsStatus" || m["method"] === "authSyncToken"),
             false
           )
+
+          // Start download directly from the centered home widget -> shows guided live progress + Pause/Cancel
+          yield* play.click(Locator.testId("bare-home-local-download-btn"))
+          yield* TestHost.settle
+          assert.ok(ideCalls.some((c) => c.method === "localModelStartDownload"))
+          yield* play
+            .expect(Locator.testId("bare-home-local-setup"))
+            .toHaveAttribute("data-setup-phase", "downloading")
+          yield* play.expect(Locator.testId("bare-home-local-progress-pct")).toHaveText("42%")
+          yield* play.expect(Locator.testId("bare-home-local-pause-btn")).toExist()
+          yield* play.expect(Locator.testId("bare-local-download-banner")).toBeAbsent()
+
+          // Pause & Cancel inside the centered home widget
+          yield* play.click(Locator.testId("bare-home-local-pause-btn"))
+          yield* TestHost.settle
+          yield* play
+            .expect(Locator.testId("bare-home-local-setup"))
+            .toHaveAttribute("data-setup-phase", "paused")
+          yield* play.expect(Locator.testId("bare-home-local-resume-btn")).toExist()
+          yield* play.click(Locator.testId("bare-home-local-cancel-btn"))
+          yield* TestHost.settle
+          yield* play
+            .expect(Locator.testId("bare-home-local-setup"))
+            .toHaveAttribute("data-setup-phase", "ready_to_download")
+
+          // Unsupported hardware renders clear explanation + primary Sign in CTA inside the centered home widget
+          emitIdeEvent({
+            kind: "local_model",
+            snapshot: makeLocalSnap({
+              ...currentSnap,
+              hardware: {
+                ...currentSnap.hardware,
+                supported: false,
+                verdict: "LM_HW_UNSUPPORTED",
+                reason: "Requires Apple Silicon ≥ 12 GB RAM or NVIDIA GPU ≥ 8 GB VRAM."
+              }
+            })
+          })
+          yield* TestHost.settle
+          yield* play
+            .expect(Locator.testId("bare-home-local-setup"))
+            .toHaveAttribute("data-setup-phase", "unsupported")
+          yield* play.expect(Locator.testId("bare-home-local-unsupported")).toExist()
+          yield* play.expect(Locator.testId("bare-home-local-signin-primary-btn")).toExist()
+          // Restore supported snapshot and open Local settings via footer link
+          emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
+          yield* TestHost.settle
+          yield* play.click(Locator.testId("bare-home-local-settings-link"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("bare-settings-view")).toExist()
+          yield* play.expect(Locator.testId("bare-settings-local-models")).toExist()
 
           // Settings -> Account shows "Sign in for Cloud Models & Sync" button in local_only mode
           yield* play.expect(Locator.testId("bare-settings-signin-btn")).toExist()
@@ -3813,9 +3950,10 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           assert.ok(ideCalls.some((c) => c.method === "localModelDeleteDspark"))
           yield* play.expect(Locator.testId("bare-local-model-dspark-install-btn")).toExist()
 
-          // Return to Chat in local_only mode -> chat works offline with zero cloud writes or $0 claim gate
+          // Return to Chat in local_only mode -> installed weights clear the centered setup widget & chat works offline with zero cloud writes or $0 claim gate
           yield* play.click(Locator.testId("bare-settings-back"))
           yield* TestHost.settle
+          yield* play.expect(Locator.testId("bare-home-local-setup")).toBeAbsent()
           yield* play.expect(Locator.testId("bare-claim-credits-gate")).toBeAbsent()
           yield* play.expect(Locator.testId("bare-sidebar-credits-amount")).toHaveText("$0.00 (Local)")
 
