@@ -837,6 +837,63 @@ describe("store, resumable Range downloader, and SHA-256 verifier", () => {
     expect(store.isInstalled(testVariant.id)).toBe(true);
     expect(fs.existsSync(store.weightsPath(testVariant))).toBe(true);
   });
+
+  it("does not leak WriteStream error listeners across backpressure drain events during multi-MB downloads", async () => {
+    const tmp = await makeTempDir("psionic-drain-leak-");
+    // 4 MiB payload streamed in 64 KiB chunks guarantees > 10 write/drain cycles on default 16 KiB highWaterMark.
+    const totalBytes = 4 * 1024 * 1024;
+    const payload = makeValidInklingGguf(totalBytes - 128);
+    const digest = sha256Hex(payload);
+
+    const { baseUrl } = await startHttpServer((_req, res) => {
+      res.writeHead(200, { "content-length": String(payload.length) });
+      const chunkSize = 64 * 1024;
+      let offset = 0;
+      const pump = () => {
+        while (offset < payload.length) {
+          const end = Math.min(offset + chunkSize, payload.length);
+          const ok = res.write(payload.subarray(offset, end));
+          offset = end;
+          if (!ok) {
+            res.once("drain", pump);
+            return;
+          }
+        }
+        res.end();
+      };
+      pump();
+    });
+
+    const variant: PsionicModelVariant = {
+      ...INKLING_2_MINI_IQ4_NL,
+      downloadURL: `${baseUrl}/large.gguf`,
+      expectedBytes: payload.length,
+      sha256: digest,
+      diskHeadroomBytes: 1024,
+    };
+    const store = new PsionicModelStore({
+      rootDir: path.join(tmp, "models"),
+      catalog: [variant],
+      retryDelayMs: 10,
+      progressIntervalMs: 25,
+    });
+
+    const warnings: Array<Error> = [];
+    const onWarning = (w: Error) => {
+      if (w.name === "MaxListenersExceededWarning") {
+        warnings.push(w);
+      }
+    };
+    process.on("warning", onWarning);
+    try {
+      await store.download(variant.id);
+    } finally {
+      process.off("warning", onWarning);
+    }
+
+    expect(store.isInstalled(variant.id)).toBe(true);
+    expect(warnings).toHaveLength(0);
+  });
 });
 
 describe("process supervisor", () => {
@@ -1152,6 +1209,11 @@ describe("PsionicLocalModelManager facade", () => {
 
     const hw = await manager.probeHardware(variant.id);
     expect(hw.policy.verdict).toBe("LM_HW_OK");
+
+    // Pre-download server boot reports a clear, user-facing action rather than internal variant IDs.
+    await expect(manager.ensureServerReady(variant.id)).rejects.toThrow(
+      /isn't downloaded yet\. Click Download below to install it locally\./,
+    );
 
     await manager.download(variant.id);
     expect(manager.getStatus(variant.id).installed).toBe(true);

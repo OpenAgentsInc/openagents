@@ -1245,8 +1245,16 @@ export class PsionicModelStore extends EventEmitter {
           if (value && value.byteLength > 0) {
             if (!writer.write(value)) {
               await new Promise<void>((resolve, reject) => {
-                writer.once("drain", resolve);
-                writer.once("error", reject);
+                const onDrain = () => {
+                  writer.off("error", onError);
+                  resolve();
+                };
+                const onError = (err: Error) => {
+                  writer.off("drain", onDrain);
+                  reject(err);
+                };
+                writer.once("drain", onDrain);
+                writer.once("error", onError);
               });
             }
             curBytes += value.byteLength;
@@ -1254,8 +1262,16 @@ export class PsionicModelStore extends EventEmitter {
           }
         }
         await new Promise<void>((resolve, reject) => {
-          writer.once("finish", resolve);
-          writer.once("error", reject);
+          const onFinish = () => {
+            writer.off("error", onError);
+            resolve();
+          };
+          const onError = (err: Error) => {
+            writer.off("finish", onFinish);
+            reject(err);
+          };
+          writer.once("finish", onFinish);
+          writer.once("error", onError);
           writer.end();
         });
         emitDownloadProgress(true);

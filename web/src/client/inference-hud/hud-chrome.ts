@@ -192,9 +192,10 @@ export const buildHudChrome = (): Effect.Effect<HudChromeHandle, never, World | 
       }
 
       // 3. Lower-left live tok/s & ITL TelemetryTrace + 4 SegmentedMeter bars
-      // Positioned cleanly above the bottom DOM strip using live measured DOM inset
+      // Positioned cleanly above the bottom DOM strip using live measured DOM inset.
+      // Reserve >= 20px per horizontal meter row (13px label header + 6px bar + 2px gap).
       const bottomReserve = Math.max(compact ? 196 : 186, input.bottomInsetPx ?? 0)
-      const instrH = compact ? 92 : 104
+      const instrH = compact ? 116 : 128
       const instrY = vh - bottomReserve - instrH
       if (instrY > topY + headerH + 12) {
         const instrW = Math.min(compact ? vw - 24 : 420, vw - 24)

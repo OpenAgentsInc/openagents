@@ -39,6 +39,7 @@ export interface DesktopPrefs {
   readonly localModelReasoningEffort: LocalModelReasoningEffort
   readonly localModelPrewarm: boolean
   readonly localModelDsparkEnabled: boolean
+  readonly localOnlyMode: boolean
   readonly inferenceViewerMode: InferenceViewerMode
   readonly inferenceViewerWidthPx: number
   readonly inferenceViewerAccent: InferenceViewerAccent
@@ -58,6 +59,7 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   localModelReasoningEffort: "medium",
   localModelPrewarm: true,
   localModelDsparkEnabled: true,
+  localOnlyMode: false,
   inferenceViewerMode: "manual",
   inferenceViewerWidthPx: 460,
   inferenceViewerAccent: "cyan",
@@ -357,6 +359,10 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         typeof raw["localModelDsparkEnabled"] === "boolean"
           ? raw["localModelDsparkEnabled"]
           : DEFAULT_DESKTOP_PREFS.localModelDsparkEnabled,
+      localOnlyMode:
+        typeof raw["localOnlyMode"] === "boolean"
+          ? raw["localOnlyMode"]
+          : DEFAULT_DESKTOP_PREFS.localOnlyMode,
       inferenceViewerMode:
         typeof raw["inferenceViewerMode"] === "string" &&
         VALID_INFERENCE_VIEWER_MODES.has(raw["inferenceViewerMode"] as InferenceViewerMode)
@@ -429,6 +435,10 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         typeof patch.localModelDsparkEnabled === "boolean"
           ? patch.localModelDsparkEnabled
           : prev.localModelDsparkEnabled,
+      localOnlyMode:
+        typeof patch.localOnlyMode === "boolean"
+          ? patch.localOnlyMode
+          : prev.localOnlyMode,
       inferenceViewerMode:
         patch.inferenceViewerMode && VALID_INFERENCE_VIEWER_MODES.has(patch.inferenceViewerMode)
           ? patch.inferenceViewerMode

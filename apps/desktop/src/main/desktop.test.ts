@@ -3560,4 +3560,30 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it("persists localOnlyMode in DesktopPrefs across SQLite store reopen", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-desktop-local-only-pref-"))
+    try {
+      const dbPath = path.join(tmp, "desktop.sqlite")
+      const store1 = createDesktopStore(dbPath)
+      expect(store1.getPrefs().localOnlyMode).toBe(false)
+
+      const updated = store1.savePrefs({ localOnlyMode: true })
+      expect(updated.localOnlyMode).toBe(true)
+      store1.close()
+
+      const store2 = createDesktopStore(dbPath)
+      expect(store2.getPrefs().localOnlyMode).toBe(true)
+
+      const cleared = store2.savePrefs({ localOnlyMode: false })
+      expect(cleared.localOnlyMode).toBe(false)
+      store2.close()
+
+      const store3 = createDesktopStore(dbPath)
+      expect(store3.getPrefs().localOnlyMode).toBe(false)
+      store3.close()
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

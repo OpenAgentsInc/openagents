@@ -2082,7 +2082,7 @@ function ensureRuntime(): DesktopRuntime {
     engine,
     prefs: initialPrefs,
     authVerified: false,
-    localOnlyMode: false,
+    localOnlyMode: initialPrefs.localOnlyMode,
     authCheckInFlight: false,
     activeCwd: persistedCwd.cwd,
     recentCwds: persistedCwd.recentCwds,
@@ -2206,6 +2206,10 @@ async function verifyAuthStateAsync(): Promise<void> {
     if (verified) {
       rt.authVerified = true
       rt.localOnlyMode = false
+      if (rt.prefs.localOnlyMode) {
+        rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
+        pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+      }
       rt.engine.setAccessToken(verified.accessToken)
       pushAuthStateToWeb(verified)
       rt.logger.info("auth", `Session verified (${verified.email || verified.accountId})`)
@@ -2218,7 +2222,22 @@ async function verifyAuthStateAsync(): Promise<void> {
     } else if (rt.localOnlyMode) {
       rt.authVerified = false
       rt.engine.setAccessToken(null)
+      if (!isLocalModelSelection(rt.prefs.selectedModel)) {
+        const prevPrefs = rt.prefs
+        rt.prefs = rt.store.savePrefs({ selectedModel: LOCAL_MODEL_OPTION_ID })
+        rt.engine.setModel(rt.prefs.selectedModel)
+        rt.inferenceViewer.hub.setSelectedModel(rt.prefs.selectedModel)
+        rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
+        pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+      }
       pushAuthLocalOnlyToWeb()
+      void rt.engine.start().catch((err: unknown) => {
+        rt.logger.warn(
+          "engine",
+          `Local-only warm start failed: ${err instanceof Error ? err.message : String(err)}`
+        )
+      })
+      void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
     } else if (offline) {
       await rt.localModels.ensureProbed().catch(() => null)
       const useLocalOffline = shouldEnterOfflineLocalOnlyMode({
@@ -2339,6 +2358,10 @@ async function performLogout(): Promise<void> {
   const rt = ensureRuntime()
   rt.authVerified = false
   rt.localOnlyMode = false
+  if (rt.prefs.localOnlyMode) {
+    rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
+    pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+  }
   rt.engine.setAccessToken(null)
   await rt.engine.interruptAll()
   rt.replyPreviewByConv.clear()
@@ -2881,11 +2904,17 @@ function handleDesktopMessage(raw: unknown): void {
     case "enterLocalOnly": {
       rt.localOnlyMode = true
       const prevPrefs = rt.prefs
-      if (!isLocalModelSelection(rt.prefs.selectedModel)) {
-        rt.prefs = rt.store.savePrefs({ selectedModel: LOCAL_MODEL_OPTION_ID })
-        rt.engine.setModel(rt.prefs.selectedModel)
-        rt.inferenceViewer.hub.setSelectedModel(rt.prefs.selectedModel)
-        rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
+      const needsModel = !isLocalModelSelection(rt.prefs.selectedModel)
+      if (needsModel || !rt.prefs.localOnlyMode) {
+        rt.prefs = rt.store.savePrefs({
+          localOnlyMode: true,
+          ...(needsModel ? { selectedModel: LOCAL_MODEL_OPTION_ID } : {})
+        })
+        if (needsModel) {
+          rt.engine.setModel(rt.prefs.selectedModel)
+          rt.inferenceViewer.hub.setSelectedModel(rt.prefs.selectedModel)
+          rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
+        }
         pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
       }
       void rt.engine.start().catch((err: unknown) => {
@@ -2902,6 +2931,10 @@ function handleDesktopMessage(raw: unknown): void {
 
     case "exitLocalOnly": {
       rt.localOnlyMode = false
+      if (rt.prefs.localOnlyMode) {
+        rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
+        pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+      }
       if (!rt.authVerified) {
         pushAuthStateToWeb(null)
       }
@@ -2922,6 +2955,10 @@ function handleDesktopMessage(raw: unknown): void {
         if (session) {
           rt.authVerified = true
           rt.localOnlyMode = false
+          if (rt.prefs.localOnlyMode) {
+            rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
+            pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+          }
           rt.engine.setAccessToken(session.accessToken)
           pushAuthStateToWeb(session)
           void rt.engine.start().catch(() => undefined)
@@ -2938,6 +2975,10 @@ function handleDesktopMessage(raw: unknown): void {
         if (session) {
           rt.authVerified = true
           rt.localOnlyMode = false
+          if (rt.prefs.localOnlyMode) {
+            rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
+            pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+          }
           rt.engine.setAccessToken(session.accessToken)
           pushAuthStateToWeb(session)
           void rt.engine.start().catch(() => undefined)
@@ -3142,7 +3183,15 @@ function handleDesktopMessage(raw: unknown): void {
     case "submit": {
       const localBypass = shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)
       if (!localBypass && (!rt.authVerified || !rt.authManager.isAuthenticated)) {
-        pushAuthStateToWeb(null)
+        if (rt.localOnlyMode) {
+          pushEventToWeb({
+            kind: "error",
+            message:
+              "Sign in to run OpenAgents Cloud models, or switch back to Inkling 2 Mini (Local · $0)."
+          })
+        } else {
+          pushAuthStateToWeb(null)
+        }
         pushSubmitAckToWeb(id, false)
         return
       }

@@ -3655,9 +3655,66 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             .expect(Locator.testId("bare-settings-signin-btn"))
             .toHaveText("Sign in for Cloud Models & Sync")
 
-          // Verify DSpark 1-click Install -> Active badge -> live telemetry readout -> Switch OFF -> Remove DSpark
+          // Verify DSpark switch starts OFF while not installed (never falsely checked)
           yield* play.expect(Locator.testId("bare-local-model-dspark")).toExist()
           yield* play.expect(Locator.testId("bare-local-model-dspark-install-btn")).toExist()
+          yield* play
+            .expect(Locator.testId("bare-local-model-dspark-switch"))
+            .toHaveAttribute("aria-checked", "false")
+
+          // Verify DSpark download while base model is paused does NOT clobber Model Variant progress or Resume button
+          emitIdeEvent({
+            kind: "local_model",
+            snapshot: makeLocalSnap({
+              ...currentSnap,
+              variants: [
+                {
+                  ...currentSnap.variants[0]!,
+                  state: "paused",
+                  installed: false,
+                  downloadedBytes: 524_288_000,
+                  verifyPct: 0
+                }
+              ],
+              download: {
+                active: true,
+                variantId: "dspark-mtp",
+                phase: "downloading",
+                downloadedBytes: 47_600_000,
+                totalBytes: 635_801_416,
+                pct: 7,
+                bytesPerSec: 12_000_000,
+                etaSeconds: 49,
+                verifyPct: 0
+              },
+              dspark: {
+                ...currentSnap.dspark,
+                installed: false,
+                active: false,
+                state: "downloading",
+                downloadedBytes: 47_600_000,
+                verifyPct: 0
+              }
+            })
+          })
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("bare-local-model-resume-btn")).toExist()
+          yield* play.expect(Locator.testId("bare-local-model-pause-btn")).toBeAbsent()
+          yield* play.expect(Locator.testId("bare-local-model-dspark-progress")).toExist()
+          yield* play.expect(Locator.text("Paused · 524.3 MB / 17.63 GB (3%)")).toExist()
+          // Composer banner labels DSpark download explicitly instead of Inkling 2 Mini
+          yield* play.click(Locator.testId("bare-settings-back"))
+          yield* TestHost.settle
+          yield* play
+            .expect(Locator.testId("bare-local-download-banner"))
+            .toHaveText(/Downloading Fast Decode \(DSpark\)…/)
+          // Return to Settings and restore idle snapshot before 1-click Install DSpark
+          yield* play.click(Locator.testId("bare-local-composer-settings-btn"))
+          yield* TestHost.settle
+          emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
+          yield* TestHost.settle
+
+          // Verify DSpark 1-click Install -> Active badge -> live telemetry readout -> Switch OFF -> Remove DSpark
           yield* play.click(Locator.testId("bare-local-model-dspark-install-btn"))
           yield* TestHost.settle
           assert.ok(ideCalls.some((c) => c.method === "localModelDownloadDspark"))
@@ -3707,6 +3764,21 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           )
           yield* play.expect(Locator.testId("bare-local-model-dspark-badge")).toHaveText("Installed (Off)")
 
+          // While server is restarting (starting), DSpark switch is disabled to avoid dropped toggles
+          emitIdeEvent({
+            kind: "local_model",
+            snapshot: makeLocalSnap({
+              ...currentSnap,
+              server: { ...currentSnap.server, state: "starting" }
+            })
+          })
+          yield* TestHost.settle
+          yield* play
+            .expect(Locator.testId("bare-local-model-dspark-switch"))
+            .toHaveAttribute("disabled", "")
+          emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
+          yield* TestHost.settle
+
           // Click Remove DSpark -> invokes localModelDeleteDspark
           yield* play.click(Locator.testId("bare-local-model-dspark-remove-btn"))
           yield* TestHost.settle
@@ -3719,7 +3791,21 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
           yield* play.expect(Locator.testId("bare-claim-credits-gate")).toBeAbsent()
           yield* play.expect(Locator.testId("bare-sidebar-credits-amount")).toHaveText("$0.00 (Local)")
 
+          // Selecting a Cloud model in local_only mode displays inline sign-in / switch-to-local CTA and blocks black-holing
+          yield* play.click(Locator.testId("bare-model-trigger"))
+          yield* TestHost.settle
+          yield* play.click(Locator.testId("model-picker-row-google/gemini-4-neon"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("bare-local-cloud-auth-banner")).toExist()
+          yield* play
+            .expect(Locator.testId("bare-local-cloud-auth-banner"))
+            .toHaveText(/Sign in to run Gemini 4 Neon on OpenAgents Cloud/)
           yield* play.type(Locator.testId("bare-input"), "Refactor foo.ts locally")
+          yield* play.expect(Locator.testId("bare-submit")).toHaveAttribute("aria-disabled", "true")
+          // Clicking "Use Inkling 2 Mini ($0)" switches back to local and preserves the user's draft
+          yield* play.click(Locator.testId("bare-local-cloud-switch-local-btn"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("bare-local-cloud-auth-banner")).toBeAbsent()
           yield* play.click(Locator.testId("bare-submit"))
           yield* TestHost.settle
           assert.deepStrictEqual(submitted, ["Refactor foo.ts locally"])

@@ -234,7 +234,9 @@ export class PsionicLocalModelManager extends EventEmitter {
   private async buildLaunchRequest(variantId: string) {
     const variant = this.store.getVariant(variantId);
     if (!this.store.isInstalled(variant.id)) {
-      throw new Error(`Variant "${variant.id}" is not installed and verified.`);
+      throw new Error(
+        `${variant.name} isn't downloaded yet. Click Download below to install it locally.`
+      );
     }
 
     const hw = this.lastHardwareReport ?? (await this.probeHardware(variant.id)).report;

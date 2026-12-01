@@ -6278,18 +6278,37 @@ const renderLocalModelsSettingsCard = (
   const hw = lm.hardware
   const activeVariant =
     lm.variants.find((v) => v.id === lm.activeVariantId) ?? lm.variants[0] ?? null
+  const dlMatchesActive = activeVariant !== null && lm.download.variantId === activeVariant.id
   const isDownloading =
-    lm.download.phase === "downloading" || activeVariant?.state === "downloading"
-  const isVerifying = lm.download.phase === "verifying" || activeVariant?.state === "verifying"
-  const isPaused = lm.download.phase === "paused" || activeVariant?.state === "paused"
+    activeVariant?.state === "downloading" ||
+    (dlMatchesActive && lm.download.phase === "downloading")
+  const isVerifying =
+    activeVariant?.state === "verifying" ||
+    (dlMatchesActive && lm.download.phase === "verifying")
+  const isPaused =
+    !isDownloading &&
+    !isVerifying &&
+    (activeVariant?.state === "paused" || (dlMatchesActive && lm.download.phase === "paused"))
   const showProgress = isDownloading || isVerifying || isPaused
-  const progressPct = isVerifying ? lm.download.verifyPct : lm.download.pct
-  const etaText = formatLocalEta(lm.download.etaSeconds)
+  const variantDownloadedBytes = dlMatchesActive
+    ? lm.download.downloadedBytes
+    : activeVariant?.downloadedBytes ?? 0
+  const variantTotalBytes = dlMatchesActive
+    ? lm.download.totalBytes
+    : activeVariant?.expectedBytes ?? 0
+  const progressPct = dlMatchesActive
+    ? isVerifying
+      ? lm.download.verifyPct
+      : lm.download.pct
+    : variantTotalBytes > 0
+      ? Math.min(100, Math.round((variantDownloadedBytes / variantTotalBytes) * 100))
+      : 0
+  const etaText = dlMatchesActive ? formatLocalEta(lm.download.etaSeconds) : ""
   const progressLabel = isVerifying
-    ? `Verifying SHA-256… ${lm.download.verifyPct}%`
+    ? `Verifying SHA-256… ${progressPct}%`
     : isPaused
-      ? `Paused · ${formatLocalBytes(lm.download.downloadedBytes)} / ${formatLocalBytes(lm.download.totalBytes)} (${lm.download.pct}%)`
-      : `${formatLocalBytes(lm.download.downloadedBytes)} / ${formatLocalBytes(lm.download.totalBytes)} · ${formatLocalSpeed(lm.download.bytesPerSec)}${etaText ? ` · ETA ${etaText}` : ""}`
+      ? `Paused · ${formatLocalBytes(variantDownloadedBytes)} / ${formatLocalBytes(variantTotalBytes)} (${progressPct}%)`
+      : `${formatLocalBytes(variantDownloadedBytes)} / ${formatLocalBytes(variantTotalBytes)} · ${formatLocalSpeed(lm.download.bytesPerSec)}${etaText ? ` · ETA ${etaText}` : ""}`
 
   const variantItems = lm.variants.map((v) => {
     const sizeText = v.expectedBytes > 0 ? formatLocalBytes(v.expectedBytes) : "Local file"
@@ -6348,6 +6367,30 @@ const renderLocalModelsSettingsCard = (
   const dsparkBusy = dsparkDownloading || dsparkVerifying
   const dsparkActive = lm.dspark.active === true || lm.server.dsparkActive === true
   const dsparkSizeLabel = formatLocalBytes(lm.dspark.expectedBytes ?? 635_801_416)
+  const dsparkDlActive = lm.download.variantId === "dspark-mtp"
+  const dsparkDownloadedBytes = dsparkDlActive
+    ? lm.download.downloadedBytes
+    : (lm.dspark.downloadedBytes ?? 0)
+  const dsparkTotalBytes = dsparkDlActive
+    ? lm.download.totalBytes
+    : (lm.dspark.expectedBytes ?? 635_801_416)
+  const dsparkProgressPct = dsparkVerifying
+    ? Math.max(
+        0,
+        Math.min(
+          100,
+          Math.round(dsparkDlActive ? lm.download.verifyPct : (lm.dspark.verifyPct ?? 0))
+        )
+      )
+    : dsparkDlActive
+      ? Math.max(0, Math.min(100, Math.round(lm.download.pct)))
+      : dsparkTotalBytes > 0
+        ? Math.min(100, Math.round((dsparkDownloadedBytes / dsparkTotalBytes) * 100))
+        : 0
+  const dsparkEtaText = dsparkDlActive ? formatLocalEta(lm.download.etaSeconds) : ""
+  const dsparkProgressLabel = dsparkVerifying
+    ? `Verifying DSpark SHA-256… ${dsparkProgressPct}%`
+    : `${formatLocalBytes(dsparkDownloadedBytes)} / ${formatLocalBytes(dsparkTotalBytes)}${dsparkDlActive && lm.download.bytesPerSec > 0 ? ` · ${formatLocalSpeed(lm.download.bytesPerSec)}` : ""}${dsparkEtaText ? ` · ETA ${dsparkEtaText}` : ""}`
   const dsparkBadge: {
     readonly label: string
     readonly color: "secondary" | "success" | "warning" | "danger" | "info"
@@ -6372,6 +6415,7 @@ const renderLocalModelsSettingsCard = (
     !activeVariant ||
     !activeVariant.supportedOnHardware ||
     activeVariant.isCustom ||
+    dsparkBusy ||
     model.localModelActionBusy
   const serverStartDisabled =
     !hw.supported ||
@@ -6546,6 +6590,7 @@ const renderLocalModelsSettingsCard = (
                           color: "primary",
                           variant: "solid",
                           size: "xs",
+                          disabled: dsparkBusy || model.localModelActionBusy,
                           attrs: { "data-testid": "bare-local-model-resume-btn" },
                           onClick: BareMsg.LocalModelClickedResume({
                             variantId: activeVariant?.id
@@ -6556,6 +6601,7 @@ const renderLocalModelsSettingsCard = (
                           color: "danger",
                           variant: "ghost",
                           size: "xs",
+                          disabled: dsparkBusy || model.localModelActionBusy,
                           attrs: { "data-testid": "bare-local-model-cancel-btn" },
                           onClick: BareMsg.LocalModelClickedCancel(),
                           children: "Cancel"
@@ -6712,7 +6758,34 @@ const renderLocalModelsSettingsCard = (
                     ? `${lm.dspark.fileName} (${dsparkSizeLabel}) verified alongside base weights.`
                     : `${lm.dspark.fileName} installed on disk (disabled via INK_DSPARK=0).`
                   : `Downloads ${lm.dspark.fileName} (${dsparkSizeLabel}) with SHA-256 verification for 1.5–2.6× faster decode.`
-            )
+            ),
+            dsparkBusy
+              ? h.div
+                  .class("oa-bare-local-progress")
+                  .attrs({ "data-testid": "bare-local-model-dspark-progress" })
+                  .children(
+                    h.div
+                      .class("oa-bare-local-progress-track")
+                      .attrs({
+                        role: "progressbar",
+                        "aria-valuemin": "0",
+                        "aria-valuemax": "100",
+                        "aria-valuenow": String(dsparkProgressPct),
+                        "aria-label": dsparkVerifying
+                          ? "DSpark verification progress"
+                          : "DSpark download progress"
+                      })
+                      .children(
+                        h.div
+                          .class("oa-bare-local-progress-fill")
+                          .style({ width: `${dsparkProgressPct}%` })
+                      ),
+                    h.div
+                      .class("oa-bare-local-progress-meta")
+                      .attrs({ "data-testid": "bare-local-model-dspark-progress-text" })
+                      .children(dsparkProgressLabel)
+                  )
+              : null
           ),
           h.div.class("flex items-center gap-2 shrink-0").children(
             dsparkBusy
@@ -6744,8 +6817,8 @@ const renderLocalModelsSettingsCard = (
                     children: [Icon(h, { name: "download", size: 12 }), h.span("Install DSpark")]
                   }),
             Switch(h, {
-              checked: lm.dspark.enabled,
-              disabled: !hw.supported || model.localModelActionBusy,
+              checked: lm.dspark.installed && lm.dspark.enabled,
+              disabled: !hw.supported || model.localModelActionBusy || lm.server.state === "starting",
               ariaLabel: "Enable Fast Decode (DSpark)",
               testId: "bare-local-model-dspark-switch",
               onCheckedChange: (checked) => BareMsg.LocalModelToggledDspark({ enabled: checked })
@@ -8839,6 +8912,9 @@ export const BareApp = Html.component({
         return $.model
       }
       if (trimmed.toLowerCase() === "/model" && stagedAttachments.length === 0) {
+        if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur()
+        }
         const cmds =
           isElectronLocalModelHost() && $.model.localModel === null
             ? [fetchLocalModelStateCmd.make()]
@@ -8848,6 +8924,11 @@ export const BareApp = Html.component({
           modelPickerOpen: true
         })
         return cmds.length > 0 ? tr.run(...cmds) : tr
+      }
+      // In signed-out Local Mode, never silently black-hole a prompt sent to a cloud model.
+      // Keep the user's draft intact so the inline sign-in / switch-to-local banner handles it cleanly.
+      if ($.model.authState === "local_only" && !isLocalPsionicModel($.model.selectedModel)) {
+        return $.model
       }
       const workerPrompt =
         trimmed.length > 0 ? trimmed : defaultImagePrompt(stagedAttachments.length)
@@ -9283,6 +9364,10 @@ export const BareApp = Html.component({
         return $.model
       }
       if (typeof document !== "undefined") {
+        // Blur composer textarea before Dialog marks background main aria-hidden="true".
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur()
+        }
         const tryFocus = () => {
           const input = document.querySelector<HTMLInputElement>('[data-testid="model-picker-search"]')
           input?.focus({ preventScroll: true })
@@ -9388,9 +9473,16 @@ export const BareApp = Html.component({
       return $.evolve({ interactiveApprovals: enabled })
     },
 
-    IdePreferencesSynced: ($, msg) =>
-      $.evolve({
-        selectedModel: msg.selectedModel || $.model.selectedModel,
+    IdePreferencesSynced: ($, msg) => {
+      const keepLocalModel =
+        $.model.authState === "local_only" &&
+        isLocalPsionicModel($.model.selectedModel) &&
+        msg.selectedModel.length > 0 &&
+        !isLocalPsionicModel(msg.selectedModel)
+      return $.evolve({
+        selectedModel: keepLocalModel
+          ? $.model.selectedModel
+          : msg.selectedModel || $.model.selectedModel,
         interactiveApprovals: msg.interactiveApprovals,
         ...(msg.models.length > 0
           ? {
@@ -9400,7 +9492,8 @@ export const BareApp = Html.component({
               )
             }
           : {})
-      }),
+      })
+    },
 
     RequestedLogout: ($) => {
       const sent = postNativeMessage({ method: "authLogout", id: `logout_${Date.now()}` })
@@ -10835,10 +10928,12 @@ export const BareApp = Html.component({
     const hasMessages = model.messages.length > 0
     const isLoadingConv = model.loadingConversationId.length > 0
     const isBusy = model.submitting || model.streaming
+    const localCloudBlocked = isLocalOnly && !activeModelIsLocal
     const canSubmit =
       !isBusy &&
       !isLoadingConv &&
       !model.processingImages &&
+      !localCloudBlocked &&
       (model.draft.trim().length > 0 || (!activeModelIsLocal && model.attachments.length > 0))
     const atAttachmentLimit = model.attachments.length >= MAX_IMAGE_ATTACHMENTS
     const attachDisabled =
@@ -11668,6 +11763,48 @@ export const BareApp = Html.component({
                 h.div.class("oa-bare-composer-col").children(
                   renderSubagentsLiveStrip(h, model),
                   (() => {
+                    if (localCloudBlocked) {
+                      const selectedCloudName =
+                        model.availableModels.find((m) => m.id === model.selectedModel)?.name ??
+                        model.selectedModel
+                      return h.div
+                        .key("bare-local-cloud-auth-banner")
+                        .class("oa-bare-local-composer-banner")
+                        .attrs({
+                          role: "status",
+                          "data-testid": "bare-local-cloud-auth-banner"
+                        })
+                        .children(
+                          h.div.class("oa-bare-local-composer-banner-copy").children(
+                            h.div.class("oa-bare-local-composer-banner-title").children(
+                              Icon(h, { name: "lock", size: 13 }),
+                              h.span(
+                                `Sign in to run ${selectedCloudName} on OpenAgents Cloud, or switch back to Inkling 2 Mini ($0 Local).`
+                              )
+                            )
+                          ),
+                          h.div.class("oa-bare-local-composer-banner-actions").children(
+                            Button(h, {
+                              color: "primary",
+                              variant: "solid",
+                              size: "xs",
+                              attrs: { "data-testid": "bare-local-cloud-signin-btn" },
+                              onClick: BareMsg.RequestedSignInFromLocalOnly(),
+                              children: "Sign in"
+                            }),
+                            Button(h, {
+                              color: "secondary",
+                              variant: "outline",
+                              size: "xs",
+                              attrs: { "data-testid": "bare-local-cloud-switch-local-btn" },
+                              onClick: BareMsg.SettingsSelectedModel({
+                                model: "psionic/inkling-2-mini"
+                              }),
+                              children: "Use Inkling 2 Mini ($0)"
+                            })
+                          )
+                        )
+                    }
                     if (!activeModelIsLocal || model.localModel === null) return null
                     const lm = model.localModel
                     if (lm.server.state === "starting") {
@@ -11692,6 +11829,10 @@ export const BareApp = Html.component({
                       lm.variants.find((v) => v.id === lm.activeVariantId) ?? lm.variants[0] ?? null
                     const dl = lm.download
                     if (dl.phase === "downloading" || dl.phase === "verifying" || dl.phase === "paused") {
+                      const isDsparkDl = dl.variantId === "dspark-mtp"
+                      const dlLabel = isDsparkDl
+                        ? "Fast Decode (DSpark)"
+                        : (lm.variants.find((v) => v.id === dl.variantId)?.name ?? "Inkling 2 Mini")
                       const pct =
                         dl.phase === "verifying"
                           ? Math.max(0, Math.min(100, Math.round(dl.verifyPct)))
@@ -11699,10 +11840,10 @@ export const BareApp = Html.component({
                       const etaText = formatLocalEta(dl.etaSeconds)
                       const detail =
                         dl.phase === "verifying"
-                          ? `Verifying Inkling 2 Mini SHA-256… ${pct}%`
+                          ? `Verifying ${dlLabel} SHA-256… ${pct}%`
                           : dl.phase === "paused"
-                            ? `Download paused at ${pct}% (${formatLocalBytes(dl.downloadedBytes)} / ${formatLocalBytes(dl.totalBytes)})`
-                            : `Downloading Inkling 2 Mini… ${pct}% · ${formatLocalSpeed(dl.bytesPerSec)}${etaText ? ` · ${etaText} left` : ""}`
+                            ? `${dlLabel} paused at ${pct}% (${formatLocalBytes(dl.downloadedBytes)} / ${formatLocalBytes(dl.totalBytes)})`
+                            : `Downloading ${dlLabel}… ${pct}% · ${formatLocalSpeed(dl.bytesPerSec)}${etaText ? ` · ${etaText} left` : ""}`
                       return h.div
                         .key("bare-local-download-banner")
                         .class("oa-bare-local-composer-banner")
@@ -11715,7 +11856,7 @@ export const BareApp = Html.component({
                             h.div.class("oa-bare-local-composer-banner-title").children(
                               dl.phase === "paused"
                                 ? Icon(h, { name: "download", size: 13 })
-                                : LoadingIndicator(h, { size: 12, label: "Downloading local model" }),
+                                : LoadingIndicator(h, { size: 12, label: `Downloading ${dlLabel}` }),
                               h.span(detail)
                             ),
                             h.div.class("oa-bare-local-progress-track").children(
@@ -11726,14 +11867,23 @@ export const BareApp = Html.component({
                           ),
                           h.div.class("oa-bare-local-composer-banner-actions").children(
                             dl.phase === "downloading"
-                              ? Button(h, {
-                                  color: "secondary",
-                                  variant: "outline",
-                                  size: "xs",
-                                  attrs: { "data-testid": "bare-local-composer-pause-btn" },
-                                  onClick: BareMsg.LocalModelClickedPause(),
-                                  children: "Pause"
-                                })
+                              ? isDsparkDl
+                                ? Button(h, {
+                                    color: "secondary",
+                                    variant: "outline",
+                                    size: "xs",
+                                    attrs: { "data-testid": "bare-local-composer-cancel-btn" },
+                                    onClick: BareMsg.LocalModelClickedCancel(),
+                                    children: "Cancel"
+                                  })
+                                : Button(h, {
+                                    color: "secondary",
+                                    variant: "outline",
+                                    size: "xs",
+                                    attrs: { "data-testid": "bare-local-composer-pause-btn" },
+                                    onClick: BareMsg.LocalModelClickedPause(),
+                                    children: "Pause"
+                                  })
                               : dl.phase === "paused"
                                 ? Button(h, {
                                     color: "primary",
@@ -11741,7 +11891,7 @@ export const BareApp = Html.component({
                                     size: "xs",
                                     attrs: { "data-testid": "bare-local-composer-resume-btn" },
                                     onClick: BareMsg.LocalModelClickedResume({
-                                      variantId: activeVariant?.id
+                                      variantId: dl.variantId || activeVariant?.id
                                     }),
                                     children: "Resume"
                                   })
