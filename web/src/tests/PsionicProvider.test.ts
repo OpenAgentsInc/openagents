@@ -8,12 +8,17 @@ import {
   computeNormalizedReasoningHash,
   DEFAULT_PSIONIC_MODEL_ID,
   detectConsecutiveReasoningRepeat,
+  detectReasoningRepeatSeverity,
   normalizePsionicRequestBody,
   OpenAgentsEngine,
   parseModelRef,
   PSIONIC_PROVIDER_ID,
+  PSIONIC_REPEAT_BUMP_FREQUENCY_PENALTY,
   PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY,
   PSIONIC_REPEAT_BUMP_TEMPERATURE,
+  PSIONIC_REPEAT_HARD_BUMP_FREQUENCY_PENALTY,
+  PSIONIC_REPEAT_HARD_BUMP_PRESENCE_PENALTY,
+  PSIONIC_REPEAT_HARD_BUMP_TEMPERATURE,
   resolvePsionicChatCompletionsUrl,
   wrapPsionicResponseForTelemetry,
   type EnginePipelineTelemetrySnapshot,
@@ -224,7 +229,26 @@ describe("Psionic Local Provider Plugin & OpenAgentsEngine routing", () => {
       ])
     ).toBe(false)
 
-    // Auto-bump triggered by matching consecutive reasoning_content in messages
+    // Shared continuation block detection (catches prepending "I'm stuck in a read loop..." onto identical memorized block)
+    const copiedTail =
+      "Options:\n1. Wait and retry us-central1-f (stockout may clear)\n2. Create a new instance in us-central1-a or us-central1-b with the same config\n\nActually, let me first check the instance's disks more carefully. The describe output didn't show disks. Let me check the disk."
+    expect(
+      detectReasoningRepeatSeverity([
+        { role: "assistant", reasoning_content: `The zone is out of stock.\n\n${copiedTail}`, content: "" },
+        { role: "assistant", reasoning_content: `I'm stuck in a read loop. Let me think.\n\n${copiedTail}`, content: "" }
+      ])
+    ).toBe(2)
+
+    // Non-consecutive repeat within the 6-turn sliding window triggers severity 1
+    expect(
+      detectReasoningRepeatSeverity([
+        { role: "assistant", reasoning_content: repeatedReasoning1, content: "" },
+        { role: "assistant", reasoning_content: distinctReasoning, content: "" },
+        { role: "assistant", reasoning_content: repeatedReasoning2, content: "" }
+      ])
+    ).toBe(1)
+
+    // Auto-bump triggered by matching consecutive reasoning_content in messages -> hard bump (level 2)
     const bumpedByReasoning = normalizePsionicRequestBody(
       {
         model: DEFAULT_PSIONIC_MODEL_ID,
@@ -235,16 +259,27 @@ describe("Psionic Local Provider Plugin & OpenAgentsEngine routing", () => {
       },
       { reasoningEffort: "medium", deterministic: false }
     )
-    expect(bumpedByReasoning["temperature"]).toBe(PSIONIC_REPEAT_BUMP_TEMPERATURE)
-    expect(bumpedByReasoning["presence_penalty"]).toBe(PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY)
+    expect(bumpedByReasoning["temperature"]).toBe(PSIONIC_REPEAT_HARD_BUMP_TEMPERATURE)
+    expect(bumpedByReasoning["presence_penalty"]).toBe(PSIONIC_REPEAT_HARD_BUMP_PRESENCE_PENALTY)
+    expect(bumpedByReasoning["frequency_penalty"]).toBe(PSIONIC_REPEAT_HARD_BUMP_FREQUENCY_PENALTY)
 
-    // Auto-bump triggered by explicit repeatSamplingBump signal from harness (e.g. repeatCount >= 2)
+    // Auto-bump triggered by explicit repeatSamplingBump signal from harness (level 1 warn/carry-over)
     const bumpedBySignal = normalizePsionicRequestBody(
       { model: DEFAULT_PSIONIC_MODEL_ID, messages: [] },
       { reasoningEffort: "medium", deterministic: false, repeatSamplingBump: true }
     )
-    expect(bumpedBySignal["temperature"]).toBe(0.85)
-    expect(bumpedBySignal["presence_penalty"]).toBe(0.4)
+    expect(bumpedBySignal["temperature"]).toBe(PSIONIC_REPEAT_BUMP_TEMPERATURE)
+    expect(bumpedBySignal["presence_penalty"]).toBe(PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY)
+    expect(bumpedBySignal["frequency_penalty"]).toBe(PSIONIC_REPEAT_BUMP_FREQUENCY_PENALTY)
+
+    // Explicit level-2 signal triggers escalated hard bump
+    const bumpedHardSignal = normalizePsionicRequestBody(
+      { model: DEFAULT_PSIONIC_MODEL_ID, messages: [] },
+      { reasoningEffort: "medium", deterministic: false, repeatSamplingBump: 2 }
+    )
+    expect(bumpedHardSignal["temperature"]).toBe(PSIONIC_REPEAT_HARD_BUMP_TEMPERATURE)
+    expect(bumpedHardSignal["presence_penalty"]).toBe(PSIONIC_REPEAT_HARD_BUMP_PRESENCE_PENALTY)
+    expect(bumpedHardSignal["frequency_penalty"]).toBe(PSIONIC_REPEAT_HARD_BUMP_FREQUENCY_PENALTY)
 
     // Deterministic mode must stay unbumped
     const detNoBump = normalizePsionicRequestBody(
@@ -323,9 +358,10 @@ describe("Psionic Local Provider Plugin & OpenAgentsEngine routing", () => {
       // Step 1 uses default 0.6 temperature and no presence_penalty
       expect(receivedBodies[0]?.["temperature"]).toBe(0.6)
       expect(receivedBodies[0]?.["presence_penalty"]).toBeUndefined()
-      // Step 3 (after 2 identical reasoning/tool steps) auto-bumps to 0.85 + presence_penalty 0.4!
-      expect(receivedBodies[2]?.["temperature"]).toBe(0.85)
-      expect(receivedBodies[2]?.["presence_penalty"]).toBe(0.4)
+      // Step 3 (after 2 identical reasoning/tool steps) auto-bumps with escalated penalties!
+      expect(receivedBodies[2]?.["temperature"]).toBe(PSIONIC_REPEAT_HARD_BUMP_TEMPERATURE)
+      expect(receivedBodies[2]?.["presence_penalty"]).toBe(PSIONIC_REPEAT_HARD_BUMP_PRESENCE_PENALTY)
+      expect(receivedBodies[2]?.["frequency_penalty"]).toBe(PSIONIC_REPEAT_HARD_BUMP_FREQUENCY_PENALTY)
     } finally {
       await engine.close()
       await mock.close()

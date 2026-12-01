@@ -14,9 +14,13 @@ import {
   type InferenceActiveChannel
 } from "../shared/inference-telemetry.ts"
 import {
-  detectConsecutiveReasoningRepeat,
+  detectReasoningRepeatSeverity,
+  PSIONIC_REPEAT_BUMP_FREQUENCY_PENALTY,
   PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY,
-  PSIONIC_REPEAT_BUMP_TEMPERATURE
+  PSIONIC_REPEAT_BUMP_TEMPERATURE,
+  PSIONIC_REPEAT_HARD_BUMP_FREQUENCY_PENALTY,
+  PSIONIC_REPEAT_HARD_BUMP_PRESENCE_PENALTY,
+  PSIONIC_REPEAT_HARD_BUMP_TEMPERATURE
 } from "./oaHarnessCore.ts"
 
 export const PSIONIC_PROVIDER_ID = "psionic"
@@ -79,8 +83,8 @@ export interface PsionicProviderPluginOptions {
   readonly isDsparkActive?: (() => boolean) | undefined
   readonly onTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
   readonly onStreamTick?: ((tick: PsionicStreamTick) => void) | undefined
-  /** Optional predicate signaling that the harness detected a repeat/loop on this session (`#14226`). */
-  readonly shouldBumpSampling?: ((sessionID?: string) => boolean) | undefined
+  /** Optional predicate signaling that the harness detected a repeat/loop on this session (`#14226`). Returns boolean or severity level `0 | 1 | 2`. */
+  readonly shouldBumpSampling?: ((sessionID?: string) => boolean | 0 | 1 | 2) | undefined
 }
 
 const finiteNonNegativeInt = (v: unknown): number =>
@@ -558,7 +562,7 @@ export const normalizePsionicRequestBody = (
   options: {
     readonly reasoningEffort: "low" | "medium" | "high"
     readonly deterministic: boolean
-    readonly repeatSamplingBump?: boolean | undefined
+    readonly repeatSamplingBump?: boolean | 0 | 1 | 2 | undefined
   }
 ): Record<string, unknown> => {
   const next: Record<string, unknown> = { ...bodyObj }
@@ -577,20 +581,51 @@ export const normalizePsionicRequestBody = (
     }
   }
 
-  // Break cross-turn induction-head verbatim copying (#14226) by bumping temperature &
-  // presence_penalty whenever consecutive assistant reasoning hashes match or harness signals repeat >= 2.
-  const reasoningRepeated =
-    Array.isArray(next["messages"]) && detectConsecutiveReasoningRepeat(next["messages"])
-  if (!options.deterministic && (options.repeatSamplingBump === true || reasoningRepeated)) {
+  // Break cross-turn induction-head verbatim copying (#14226) by escalating temperature,
+  // presence_penalty, and frequency_penalty whenever recent assistant reasoning repeats or
+  // the harness signals tool/loop repetition (level 1 = warn/carry-over, level 2 = hard-block/consecutive repeat).
+  const signalLevel: 0 | 1 | 2 =
+    options.repeatSamplingBump === true
+      ? 1
+      : options.repeatSamplingBump === 2
+        ? 2
+        : options.repeatSamplingBump === 1
+          ? 1
+          : 0
+  const reasoningSeverity: 0 | 1 | 2 = Array.isArray(next["messages"])
+    ? detectReasoningRepeatSeverity(next["messages"])
+    : 0
+  const repeatLevel: 0 | 1 | 2 =
+    signalLevel >= 2 || reasoningSeverity >= 2
+      ? 2
+      : signalLevel >= 1 || reasoningSeverity >= 1
+        ? 1
+        : 0
+  if (!options.deterministic && repeatLevel > 0) {
+    const targetTemp =
+      repeatLevel >= 2 ? PSIONIC_REPEAT_HARD_BUMP_TEMPERATURE : PSIONIC_REPEAT_BUMP_TEMPERATURE
+    const targetPres =
+      repeatLevel >= 2
+        ? PSIONIC_REPEAT_HARD_BUMP_PRESENCE_PENALTY
+        : PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY
+    const targetFreq =
+      repeatLevel >= 2
+        ? PSIONIC_REPEAT_HARD_BUMP_FREQUENCY_PENALTY
+        : PSIONIC_REPEAT_BUMP_FREQUENCY_PENALTY
     const curTemp = typeof next["temperature"] === "number" && Number.isFinite(next["temperature"])
       ? next["temperature"]
       : 0
-    next["temperature"] = Math.max(curTemp, PSIONIC_REPEAT_BUMP_TEMPERATURE)
+    next["temperature"] = Math.max(curTemp, targetTemp)
     const curPres =
       typeof next["presence_penalty"] === "number" && Number.isFinite(next["presence_penalty"])
         ? next["presence_penalty"]
         : 0
-    next["presence_penalty"] = Math.max(curPres, PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY)
+    next["presence_penalty"] = Math.max(curPres, targetPres)
+    const curFreq =
+      typeof next["frequency_penalty"] === "number" && Number.isFinite(next["frequency_penalty"])
+        ? next["frequency_penalty"]
+        : 0
+    next["frequency_penalty"] = Math.max(curFreq, targetFreq)
     if (next["top_p"] === undefined) next["top_p"] = 0.95
     if (next["top_k"] === undefined) next["top_k"] = 40
   }
@@ -719,12 +754,15 @@ export const createPsionicProviderPlugin = (
                 try {
                   const parsed = JSON.parse(bodyText) as unknown
                   if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+                    const rawBump = options.shouldBumpSampling?.(event.sessionID)
+                    const repeatBump: boolean | 0 | 1 | 2 =
+                      rawBump === true || rawBump === 1 || rawBump === 2 ? rawBump : 0
                     const normalized = normalizePsionicRequestBody(
                       parsed as Record<string, unknown>,
                       {
                         reasoningEffort: options.getReasoningEffort?.() ?? "medium",
                         deterministic: process.env["OA_PSIONIC_DETERMINISTIC"] === "1",
-                        repeatSamplingBump: options.shouldBumpSampling?.(event.sessionID) === true
+                        repeatSamplingBump: repeatBump
                       }
                     )
                     bodyText = JSON.stringify(normalized)

@@ -899,6 +899,7 @@ struct InkSession {
     PmBuffer spec_topk_vals;    /* [8 * 64] f32 sorted top-64 for B=2..8 verify slots */
     PmBuffer spec_topk_ids;     /* [8 * 64] u32 */
     int sampled_mode;           /* 1 when ink_sample called with temp > 1e-6f */
+    int pen_active;             /* 1 when presence/frequency penalty active (disables PLD prompt-copying) */
     float ema_base_ms;          /* Ch 102 online EMA of B=1 decode step GPU time (ms) */
     float ema_vratio[9];        /* Ch 102 online EMA of t_verify(nb) / ema_base_ms for nb=2..8 */
     float last_verify_ms;
@@ -4742,6 +4743,7 @@ void ink_reset(InkSession *s) {
     s->dspark.accepted = 0;
     s->dspark.draft_gpu_s = 0.0;
     s->sampled_mode = 0;
+    s->pen_active = 0;
     s->spec_round_open = 0;
     s->telemetry_has_sample = 0;
     s->telemetry_probe_valid[0] = 0;
@@ -5211,6 +5213,7 @@ static int ink_disk_cache_restore(InkSession *s, const int32_t *tokens, int n_to
     s->dspark.util_ema = 1.15f;
     s->dspark.ema_net_speedup = 1.15f;
     s->sampled_mode = 0;
+    s->pen_active = 0;
     s->spec_round_open = 0;
     return best_sp;
 }
@@ -5453,6 +5456,7 @@ int ink_prefix_restore(InkSession *s, const int32_t *tokens, int n_tokens) {
     s->dspark.consec_unprof = 0;
     s->dspark.ema_net_speedup = 1.15f;
     s->sampled_mode = 0;
+    s->pen_active = 0;
     s->spec_round_open = 0;
     if (s->dspark.ready) {
         int ds_ok = (s->snaps[best].dspark_last_taps && s->snaps[best].dspark_pos == sp && sp <= s->dspark_live_len);
@@ -8285,7 +8289,7 @@ int ink_step(InkSession *s, int32_t token_id, int compute_logits) {
         int32_t draft[7];
         float ds_probs[7] = {0};
         int match_n = 0;
-        int m = ink_pld_draft(s, token_id, draft, &match_n);
+        int m = s->pen_active ? 0 : ink_pld_draft(s, token_id, draft, &match_n);
         int used_dspark = 0;
         float pred_e = 0.0f;
         float t_base = s->ema_base_ms > 1.0f ? s->ema_base_ms : 10.5f;
@@ -8906,6 +8910,7 @@ int32_t ink_sample(const InkSession *s, const InkSampleParams *p, uint64_t *rng_
     float temp = p ? p->temperature : 0.0f;
     int has_pen = ink_has_penalties(p);
     ((InkSession *)s)->sampled_mode = (temp > 1e-6f || has_pen) ? 1 : 0;
+    ((InkSession *)s)->pen_active = has_pen ? 1 : 0;
     if (temp <= 1e-6f && !has_pen) {
         if (s->spec_active_idx >= 0) {
             return s->spec_argmax[s->spec_active_idx];

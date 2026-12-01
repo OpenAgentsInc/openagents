@@ -171,7 +171,11 @@ export const CLOUD_OBS_MASK_HIGH_WATER_TOKENS = 200_000
 export const CLOUD_OBS_MASK_KEEP_RECENT = 6
 export const CLOUD_OBS_MASK_COOLDOWN_TURNS = 6
 export const PSIONIC_REPEAT_BUMP_TEMPERATURE = 0.85
-export const PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY = 0.4
+export const PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY = 0.8
+export const PSIONIC_REPEAT_BUMP_FREQUENCY_PENALTY = 0.25
+export const PSIONIC_REPEAT_HARD_BUMP_TEMPERATURE = 1.0
+export const PSIONIC_REPEAT_HARD_BUMP_PRESENCE_PENALTY = 1.4
+export const PSIONIC_REPEAT_HARD_BUMP_FREQUENCY_PENALTY = 0.5
 
 export interface ToolSpillBudget {
   readonly thresholdChars: number
@@ -1186,6 +1190,13 @@ export const TURN_STEP_HARD_CAP = 80
 export const DUPLICATE_TOOL_HARD_BLOCK_MESSAGE =
   "Duplicate read/command blocked (already executed 2× since last edit with unchanged result). Use the information you already have to edit code now, change strategy, or reply to the user."
 
+export const formatDuplicateToolHardBlockMessage = (priorOutputSnippet?: string): string => {
+  const clean = (priorOutputSnippet ?? "").trim()
+  if (!clean) return DUPLICATE_TOOL_HARD_BLOCK_MESSAGE
+  const bounded = clean.length > 420 ? `${clean.slice(0, 417).trimEnd()}...` : clean
+  return `${DUPLICATE_TOOL_HARD_BLOCK_MESSAGE}\n\nPrior observed output from this exact call:\n${bounded}`
+}
+
 const normalizeShellCommandForLoopSig = (rawCommand: string): string => {
   let cmd = rawCommand.replace(/\s+/g, " ").trim()
   // Strip outer display-only tail/head/cat/stderr-redirect wrappers so repeated identical
@@ -1412,25 +1423,94 @@ const extractAssistantReasoningFromMessage = (raw: unknown): string => {
   return ""
 }
 
+const normalizeReasoningForBlockCompare = (reasoningText: string): string =>
+  reasoningText
+    .toLowerCase()
+    .replace(/\b\d+\b/g, "#")
+    .replace(/\s+/g, " ")
+    .trim()
+
+const extractReasoningFingerprints = (reasoningText: string): ReadonlySet<string> => {
+  const fps = new Set<string>()
+  const norm = normalizeReasoningForBlockCompare(reasoningText)
+  if (norm.length < 24) return fps
+  fps.add(crypto.createHash("sha256").update(norm.slice(0, 1200)).digest("hex").slice(0, 16))
+  // Also fingerprint trailing 220-char block and >=110-char paragraphs so prepending
+  // "I'm stuck in a read loop..." onto an identical memorized continuation still triggers.
+  if (norm.length >= 220) {
+    fps.add(
+      `tail:${crypto.createHash("sha256").update(norm.slice(-220)).digest("hex").slice(0, 16)}`
+    )
+  }
+  const rawParas = reasoningText.split(/\n\s*\n/)
+  for (const para of rawParas) {
+    const pNorm = normalizeReasoningForBlockCompare(para)
+    if (pNorm.length >= 110) {
+      fps.add(
+        `para:${crypto.createHash("sha256").update(pNorm.slice(0, 400)).digest("hex").slice(0, 16)}`
+      )
+    }
+  }
+  return fps
+}
+
+const hasSharedReasoningFingerprint = (
+  a: ReadonlySet<string>,
+  b: ReadonlySet<string>
+): boolean => {
+  for (const fp of a) {
+    if (b.has(fp)) return true
+  }
+  return false
+}
+
 /**
- * Returns true when the two most recent assistant turns in `messages` produced matching
- * normalized `reasoning_content` hashes (indicating cross-turn induction-head copying, `#14226`).
+ * Measures cross-turn induction-head reasoning repetition severity across the last 6 assistant
+ * messages (`#14226`):
+ *   - `0`: no recent repetition
+ *   - `1`: latest assistant reasoning matches 1 earlier assistant message in the 6-turn window
+ *   - `2`: latest assistant reasoning repeats the immediately preceding assistant turn OR >=2
+ *          earlier assistant turns in the window (full hash OR shared paragraph/tail continuation).
  */
-export const detectConsecutiveReasoningRepeat = (messages: ReadonlyArray<unknown>): boolean => {
-  const recentHashes: Array<string> = []
-  for (let i = messages.length - 1; i >= 0 && recentHashes.length < 2; i--) {
+export const detectReasoningRepeatSeverity = (messages: ReadonlyArray<unknown>): 0 | 1 | 2 => {
+  const recent: Array<{ readonly hash: string; readonly fps: ReadonlySet<string> }> = []
+  for (let i = messages.length - 1; i >= 0 && recent.length < 6; i--) {
     const raw = messages[i]
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue
     if ((raw as Record<string, unknown>)["role"] !== "assistant") continue
     const reasoning = extractAssistantReasoningFromMessage(raw)
-    recentHashes.push(computeNormalizedReasoningHash(reasoning))
+    recent.push({
+      hash: computeNormalizedReasoningHash(reasoning),
+      fps: extractReasoningFingerprints(reasoning)
+    })
   }
-  return (
-    recentHashes.length === 2 &&
-    recentHashes[0]!.length > 0 &&
-    recentHashes[0] === recentHashes[1]
-  )
+  if (recent.length < 2) return 0
+  const latest = recent[0]!
+  if (latest.fps.size === 0) return 0
+
+  let matchCount = 0
+  let matchedImmediatePrev = false
+  for (let i = 1; i < recent.length; i++) {
+    const prior = recent[i]!
+    const matched =
+      (latest.hash.length > 0 && latest.hash === prior.hash) ||
+      hasSharedReasoningFingerprint(latest.fps, prior.fps)
+    if (matched) {
+      matchCount += 1
+      if (i === 1) matchedImmediatePrev = true
+    }
+  }
+  if (matchCount >= 2 || matchedImmediatePrev) return 2
+  if (matchCount === 1) return 1
+  return 0
 }
+
+/**
+ * Returns true when recent assistant turns in `messages` exhibit cross-turn reasoning copying
+ * (either consecutive or within the last 6 assistant turns, full hash or repeated continuation block).
+ */
+export const detectConsecutiveReasoningRepeat = (messages: ReadonlyArray<unknown>): boolean =>
+  detectReasoningRepeatSeverity(messages) > 0
 
 export const isPotentiallyMutatingShellCommand = (command: string): boolean => {
   const cmd = command.trim()
@@ -1869,9 +1949,21 @@ export const hashFileOnDisk = (absPath: string): { readonly exists: boolean; rea
   }
 }
 
+export const isExternalOrReadOnlyShellCommand = (command: string): boolean => {
+  const cmd = command.trim().toLowerCase()
+  if (!cmd) return false
+  if (isPotentiallyMutatingShellCommand(cmd)) return false
+  // External cloud/remote inspection or pure local read-only probes that are NOT local build/test verdicts
+  return /^(?:gcloud\s+|gsutil\s+|kubectl\s+(?:get|describe|logs)\b|aws\s+.*\b(?:describe|list|get)-|ssh\s+|ls\b|wc\b|cat\b|head\b|tail\b|pwd\b|uname\b|sysctl\b|sw_vers\b|df\b|du\b|ps\b|which\b|env\b|git\s+(?:status|log|diff|show|branch|rev-parse)\b)/.test(
+    cmd
+  )
+}
+
 export const computeTrackedRepoHash = (files: ReadonlyArray<TrackedWorkspaceFile>): string => {
   const h = crypto.createHash("sha256")
-  const sorted = [...files].sort((a, b) => a.relPath.localeCompare(b.relPath))
+  // Hash only edited workspace files so merely viewing additional read-only files never
+  // mutates the repo hash and falsely invalidates prior commands.
+  const sorted = files.filter((f) => f.edited).sort((a, b) => a.relPath.localeCompare(b.relPath))
   for (const f of sorted) {
     const cur = hashFileOnDisk(f.absPath)
     h.update(`${f.relPath}|${cur.exists ? "1" : "0"}|${cur.hash}\n`)
@@ -1910,6 +2002,12 @@ export const buildMemTraceReport = (
   }
   const liveRepoHash = computeTrackedRepoHash(trackedFiles)
   for (const tc of trackedCmds.slice(-10)) {
+    if (isExternalOrReadOnlyShellCommand(tc.command)) {
+      lines.push(
+        `- CMD RECORDED (external/read-only, exit=${tc.exitOk ? "OK" : "ERR"}): \`${tc.command}\``
+      )
+      continue
+    }
     const superseded = tc.editEpoch !== currentEditEpoch || tc.repoHash !== liveRepoHash || driftCount > 0
     if (superseded) {
       lines.push(
@@ -2568,14 +2666,25 @@ export const buildCompactBenchSummary = (opts: {
     harvest(tf.relPath)
   }
 
-  for (const m of opts.messages) {
-    harvest(m.text)
-    for (const tc of m.toolCalls ?? []) {
-      harvest(`${tc.name} ${tc.args}`)
+  // Harvest anchors in priority order: user messages first (preserving explicit issue IDs like
+  // OA-14197 and user constraints), then newest-first assistant/tool outputs so active snapshot
+  // names, cloud zones, and recent paths are never crowded out by old HTML/asset links.
+  for (let i = opts.messages.length - 1; i >= 0; i--) {
+    const m = opts.messages[i]!
+    if (m.role === "user") {
+      harvest(m.text)
     }
+  }
+  for (let i = opts.messages.length - 1; i >= 0; i--) {
+    const m = opts.messages[i]!
+    if (m.role === "user") continue
     for (const tr of m.toolResults ?? []) {
       harvest(tr.text)
     }
+    for (const tc of m.toolCalls ?? []) {
+      harvest(`${tc.name} ${tc.args}`)
+    }
+    harvest(m.text)
   }
 
   const lines: Array<string> = [
@@ -2608,19 +2717,22 @@ export const buildCompactBenchSummary = (opts: {
     }
   }
 
-  // Chronological message log within a unified single-budget ceiling so working set + body never exceed `maxSum` (#14223)
+  // Head+Tail chronological message log within a unified single-budget ceiling (#14223):
+  // reserve ~80% of the remaining body budget for the MOST RECENT messages (tail) so active
+  // plans, external resource states, and background job IDs survive compaction, plus ~20% for
+  // the earliest anchor exchange(s) at the head.
   const bodyBudget = opts.includeWorkingSet ? Math.floor(maxSum * 0.5) : maxSum - 16
-  let bodyUsed = lines.join("\n").length
-  for (const m of opts.messages) {
-    if (bodyUsed + 120 >= bodyBudget) break
+  const headerLen = lines.join("\n").length
+  const availBody = Math.max(0, bodyBudget - headerLen)
+
+  const formatCompactEntries = (m: CompactableMessage, entryCap: number): Array<string> => {
+    const out: Array<string> = []
     if (m.role === "user") {
       const clean = stripRecallTail(stripRestoredWorkingSetTail(unwrapConversationCheckpoint(m.text))).trim()
-      if (!clean) continue
-      const maxEntry = Math.min(isSmallWindow ? 320 : 640, Math.max(80, bodyBudget - bodyUsed - 16))
-      const entry = `User: ${shrinkHeadTail(clean, maxEntry, "mid")}`
-      if (bodyUsed + entry.length + 1 > bodyBudget) break
-      lines.push(entry)
-      bodyUsed += entry.length + 1
+      if (clean) {
+        const maxEntry = Math.min(isSmallWindow ? 320 : 640, Math.max(80, entryCap))
+        out.push(`User: ${shrinkHeadTail(clean, maxEntry, "mid")}`)
+      }
     } else if (m.role === "assistant") {
       const bits: Array<string> = []
       if (m.text.trim()) bits.push(shrinkHeadTail(m.text.trim(), isSmallWindow ? 200 : 360, "mid"))
@@ -2628,20 +2740,63 @@ export const buildCompactBenchSummary = (opts: {
         bits.push(`[${tc.name}(${tc.args.slice(0, isSmallWindow ? 90 : 140)})]`)
       }
       if (bits.length === 0) bits.push("(step)")
-      const entry = `Assistant: ${bits.join(" ")}`
-      if (bodyUsed + entry.length + 1 > bodyBudget) break
-      lines.push(entry)
-      bodyUsed += entry.length + 1
+      out.push(`Assistant: ${bits.join(" ")}`)
     } else if (m.role === "tool") {
       for (const tr of m.toolResults ?? []) {
-        if (bodyUsed + 100 >= bodyBudget) break
         const errTag = tr.isError ? ",err" : ""
-        const maxTool = Math.min(isSmallWindow ? 240 : 480, Math.max(80, bodyBudget - bodyUsed - 32))
-        const entry = `ToolResult(${tr.name || "tool"}${errTag}): ${shrinkHeadTail(tr.text.trim(), maxTool, "mid")}`
-        if (bodyUsed + entry.length + 1 > bodyBudget) break
-        lines.push(entry)
-        bodyUsed += entry.length + 1
+        const maxTool = Math.min(isSmallWindow ? 240 : 480, Math.max(80, entryCap))
+        out.push(`ToolResult(${tr.name || "tool"}${errTag}): ${shrinkHeadTail(tr.text.trim(), maxTool, "mid")}`)
       }
+    }
+    return out
+  }
+
+  if (availBody > 120 && opts.messages.length > 0) {
+    const headBudget = Math.floor(availBody * 0.22)
+    const headLines: Array<string> = []
+    let headUsed = 0
+    let headIdx = 0
+    while (headIdx < opts.messages.length && headUsed + 100 < headBudget) {
+      const entries = formatCompactEntries(opts.messages[headIdx]!, headBudget - headUsed - 16)
+      let addedAny = false
+      for (const entry of entries) {
+        if (headUsed + entry.length + 1 > headBudget) break
+        headLines.push(entry)
+        headUsed += entry.length + 1
+        addedAny = true
+      }
+      if (!addedAny && entries.length > 0) break
+      headIdx += 1
+    }
+
+    const tailBudget = Math.max(0, availBody - headUsed - 48)
+    const tailBlocks: Array<Array<string>> = []
+    let tailUsed = 0
+    let tailIdx = opts.messages.length - 1
+    while (tailIdx >= headIdx && tailUsed + 100 < tailBudget) {
+      const entries = formatCompactEntries(opts.messages[tailIdx]!, tailBudget - tailUsed - 16)
+      const blockLines: Array<string> = []
+      let blockChars = 0
+      for (const entry of entries) {
+        if (tailUsed + blockChars + entry.length + 1 > tailBudget) break
+        blockLines.push(entry)
+        blockChars += entry.length + 1
+      }
+      if (blockLines.length === 0 && entries.length > 0) break
+      if (blockLines.length > 0) {
+        tailBlocks.push(blockLines)
+        tailUsed += blockChars
+      }
+      tailIdx -= 1
+    }
+
+    for (const line of headLines) lines.push(line)
+    const omittedCount = tailIdx - headIdx + 1
+    if (omittedCount > 0 && tailBlocks.length > 0) {
+      lines.push(`... [${omittedCount} earlier messages omitted — showing most recent state below] ...`)
+    }
+    for (let b = tailBlocks.length - 1; b >= 0; b--) {
+      for (const line of tailBlocks[b]!) lines.push(line)
     }
   }
 

@@ -1189,7 +1189,8 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly harnessDiagnostics?: OaHarnessDiagnostics | undefined
     readonly isManualCompactionInFlight?: ((sessionID?: string) => boolean) | undefined
     readonly onFireLoopHalt?: ((event: FireLoopHaltEvent) => void) | undefined
-    readonly onSamplingRepeatBumpChange?: ((sessionID: string, active: boolean) => void) | undefined
+    readonly onSamplingRepeatBumpChange?: ((sessionID: string, active: boolean, level?: 0 | 1 | 2) => void) | undefined
+    readonly registerTurnHaltReset?: ((resetFn: (sessionID: string) => void) => void) | undefined
   }
 ) => {
   const baseCfg = defaultConfigBaseDir()
@@ -1231,6 +1232,9 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(options.onFireLoopHalt !== undefined ? { onFireLoopHalt: options.onFireLoopHalt } : {}),
     ...(options.onSamplingRepeatBumpChange !== undefined
       ? { onSamplingRepeatBumpChange: options.onSamplingRepeatBumpChange }
+      : {}),
+    ...(options.registerTurnHaltReset !== undefined
+      ? { registerTurnHaltReset: options.registerTurnHaltReset }
       : {})
   })
 
@@ -1321,7 +1325,8 @@ export class OpenAgentsEngine {
   private readonly fireLoopHaltSummaryBySession = new Map<string, string>()
   private readonly fireLoopReplyEmittedSessions = new Set<string>()
   private readonly emptyOutputStreakBySession = new Map<string, { sig: string; count: number }>()
-  private readonly samplingRepeatBumpSessions = new Set<string>()
+  private readonly samplingRepeatBumpLevelBySession = new Map<string, 1 | 2>()
+  private harnessTurnHaltResetter: ((sessionID: string) => void) | null = null
   private harnessObsMaskTriggered = false
   private harnessCtxFraction = 0
   private localTelemetry: PsionicTurnTelemetry | null = null
@@ -1579,9 +1584,12 @@ export class OpenAgentsEngine {
       const psionicOptions: PsionicProviderPluginOptions | undefined = self.options.psionic
         ? {
             ...self.options.psionic,
-            shouldBumpSampling: (sessionID) =>
-              (sessionID ? self.samplingRepeatBumpSessions.has(sessionID) : false) ||
-              self.options.psionic?.shouldBumpSampling?.(sessionID) === true,
+            shouldBumpSampling: (sessionID) => {
+              const harnessLevel = sessionID ? (self.samplingRepeatBumpLevelBySession.get(sessionID) ?? 0) : 0
+              const ext = self.options.psionic?.shouldBumpSampling?.(sessionID)
+              const extLevel = ext === 2 ? 2 : ext === true || ext === 1 ? 1 : 0
+              return Math.max(harnessLevel, extLevel) as 0 | 1 | 2
+            },
             onTelemetry: (telemetry) => {
               self.localTelemetry = telemetry
               self.options.psionic?.onTelemetry?.(telemetry)
@@ -1617,10 +1625,16 @@ export class OpenAgentsEngine {
         onFireLoopHalt: (halt) => {
           self.triggerFireLoopHalt(halt.sessionId, halt.triggerKind, halt.reason, halt.summary)
         },
-        onSamplingRepeatBumpChange: (sessionID, active) => {
+        onSamplingRepeatBumpChange: (sessionID, active, level) => {
           if (!sessionID) return
-          if (active) self.samplingRepeatBumpSessions.add(sessionID)
-          else self.samplingRepeatBumpSessions.delete(sessionID)
+          if (active) {
+            self.samplingRepeatBumpLevelBySession.set(sessionID, level === 2 ? 2 : 1)
+          } else {
+            self.samplingRepeatBumpLevelBySession.delete(sessionID)
+          }
+        },
+        registerTurnHaltReset: (resetFn) => {
+          self.harnessTurnHaltResetter = resetFn
         },
         ...(self.options.onHarnessMetrics !== undefined || self.options.onPipelineTelemetry !== undefined
           ? {
@@ -1865,6 +1879,12 @@ export class OpenAgentsEngine {
     if (sessionId.length > 0) {
       this.activeSessions.delete(sessionId)
       this.trackedToolsBySession.delete(sessionId)
+      this.fireLoopHaltedSessions.delete(sessionId)
+      this.fireLoopHaltReasonBySession.delete(sessionId)
+      this.fireLoopHaltSummaryBySession.delete(sessionId)
+      this.fireLoopReplyEmittedSessions.delete(sessionId)
+      this.emptyOutputStreakBySession.delete(sessionId)
+      this.harnessTurnHaltResetter?.(sessionId)
     }
   }
 

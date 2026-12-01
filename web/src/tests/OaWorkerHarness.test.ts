@@ -43,6 +43,7 @@ import {
   shrinkHeadTail,
   unwrapConversationCheckpoint,
   VerifiedMemoryLedger,
+  type CompactableMessage,
   type ToolCallWindowEntry,
   type TrackedWorkspaceCmd,
   type TrackedWorkspaceFile
@@ -1665,6 +1666,232 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
     } finally {
       await engineCap.close()
       serverCap.close()
+    }
+  }, 30_000)
+
+  it("preserves recent tail plans in compaction, avoids false MemTrace invalidation on read-only views/gcloud, includes prior output on duplicate hard-blocks, and clears FireLoop halt latch on turn end", async () => {
+    const ws = makeTempDir("oa-ergo-regressions-")
+    const cfgDir = makeTempDir("oa-ergo-regressions-cfg-")
+    const cuFile = path.join(ws, "ergo-tp8pp2.cu")
+    fs.writeFileSync(cuFile, "// ergo engine\n", "utf8")
+
+    // 1. MemTrace must NOT mark prior commands superseded when only read-only files are added (editEpoch=0, driftCount=0)
+    //    or for external read-only gcloud commands.
+    const hashBeforeRead = computeTrackedRepoHash([])
+    const readFileHash = hashFileOnDisk(cuFile)
+    const trackedAfterRead: Array<TrackedWorkspaceFile> = [
+      {
+        relPath: "ergo-tp8pp2.cu",
+        absPath: cuFile,
+        edited: false,
+        editCount: 0,
+        recencySeq: 1,
+        existsAtLastTouch: readFileHash.exists,
+        diskHash: readFileHash.hash
+      }
+    ]
+    const cmdsBeforeRead: Array<TrackedWorkspaceCmd> = [
+      {
+        command: "gcloud compute instances list --format=table(name,zone,status)",
+        exitOk: true,
+        editEpoch: 0,
+        repoHash: hashBeforeRead
+      },
+      {
+        command: "pnpm test",
+        exitOk: true,
+        editEpoch: 0,
+        repoHash: hashBeforeRead
+      }
+    ]
+    const mt = buildMemTraceReport(trackedAfterRead, cmdsBeforeRead, 0)
+    expect(mt.driftCount).toBe(0)
+    expect(mt.report).not.toContain("CMD SUPERSEDED / INVALIDATED")
+    expect(mt.report).toContain("CMD RECORDED (external/read-only")
+    expect(mt.report).toContain("CMD VALID")
+
+    // 2. Tail-priority compaction preserves the latest migration plan & anchors even when early messages exceed budget
+    const fillerMessages: Array<CompactableMessage> = []
+    for (let i = 0; i < 20; i++) {
+      fillerMessages.push({
+        role: "tool",
+        text: "",
+        toolResults: [
+          {
+            name: "shell",
+            text: `old-local-chatter-${i} ` + "x".repeat(300),
+            isError: false
+          }
+        ]
+      })
+    }
+    fillerMessages.push(
+      {
+        role: "assistant",
+        text: "Plan: snapshot psionic-ergo-gpu-backup-20261201 to migrate disk into us-central1-c",
+        toolCalls: [
+          {
+            name: "shell",
+            args: JSON.stringify({
+              command:
+                "gcloud compute disks snapshot psionic-ergo-gpu --zone us-central1-f --snapshot-names psionic-ergo-gpu-backup-20261201"
+            })
+          }
+        ]
+      },
+      {
+        role: "tool",
+        text: "",
+        toolResults: [
+          {
+            name: "shell",
+            text: "zonesAvailable: us-central1-c; Command moved to the background (shell ID: sh_snap_99)",
+            isError: false
+          }
+        ]
+      }
+    )
+    const compacted = buildCompactBenchSummary({
+      cwd: ws,
+      messages: fillerMessages,
+      trackedFiles: trackedAfterRead,
+      trackedCmds: cmdsBeforeRead,
+      editEpoch: 0,
+      includeMemTrace: true,
+      includeWorkingSet: true,
+      contextWindowTokens: 32_768,
+      pinnedUserGoal: "keep going on the gcloud work from here"
+    })
+    expect(compacted.summary).toContain("psionic-ergo-gpu-backup-20261201")
+    expect(compacted.summary).toContain("us-central1-c")
+    expect(compacted.summary).toContain("sh_snap_99")
+
+    // 3. Live OpenAgentsEngine check: duplicate hard-block surfaces prior observed output inline,
+    //    AND after a FireLoop halt ends, a subsequent turn's fresh valid command is NOT killed by a stale halt latch.
+    let turn = 0
+    let stepInTurn = 0
+    const receivedToolMessages: Array<string> = []
+    const server = http.createServer(async (req, res) => {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+      const msgs = Array.isArray(body["messages"]) ? body["messages"] : []
+      for (const m of msgs) {
+        if (m && typeof m === "object" && (m as Record<string, unknown>)["role"] === "tool") {
+          const txt = JSON.stringify(m)
+          if (!receivedToolMessages.includes(txt)) receivedToolMessages.push(txt)
+        }
+      }
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (id: string, delta: Record<string, unknown>, finish: string | null = null) =>
+        `data: ${JSON.stringify({
+          id,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, delta, finish_reason: finish }]
+        })}\n\n`
+      const tools = Array.isArray(body["tools"]) ? body["tools"] : []
+      if (tools.length === 0) {
+        res.write(frame("t-reg", { role: "assistant", content: "Regression check" }))
+        res.write(frame("t-reg", {}, "stop"))
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+      stepInTurn += 1
+      if (turn === 1) {
+        // Repeat identical shell command 4x to trigger warn -> hard_block (with inline output!) -> FireLoop halt
+        res.write(
+          frame(`r1-${stepInTurn}`, {
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: `call_dup_${stepInTurn}`,
+                type: "function",
+                function: {
+                  name: "shell",
+                  arguments: JSON.stringify({ command: "echo DISK_URL_US_CENTRAL1_F" })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame(`r1-${stepInTurn}`, {}, "tool_calls"))
+      } else if (turn === 2 && stepInTurn === 1) {
+        // Fresh valid command on next turn after FireLoop halt — must execute cleanly, NOT hit "Turn already halted"
+        res.write(
+          frame("r2-1", {
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_fresh_after_halt",
+                type: "function",
+                function: {
+                  name: "shell",
+                  arguments: JSON.stringify({ command: "echo FRESH_AFTER_HALT_OK" })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame("r2-1", {}, "tool_calls"))
+      } else {
+        res.write(frame("r2-2", { role: "assistant", content: "Recovered cleanly after halt." }))
+        res.write(frame("r2-2", {}, "stop"))
+      }
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    const port = (server.address() as AddressInfo).port
+
+    const events: Array<OpenAgentsEngineEvent> = []
+    const engine = new OpenAgentsEngine({
+      cwd: ws,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      inferenceUrl: `http://127.0.0.1:${port}/v1/chat/completions`,
+      requireAuth: false,
+      harness: { gitSnapshot: false, multiRepoDiscovery: false, faithCheck: false },
+      onEvent: (ev) => events.push(ev)
+    })
+    try {
+      turn = 1
+      stepInTurn = 0
+      await engine.sendPrompt("Loop on describe")
+      await engine.waitForIdle()
+
+      // Duplicate hard-block must include the previously observed output inline
+      const joinedTools = receivedToolMessages.join("\n")
+      expect(joinedTools).toContain(DUPLICATE_TOOL_HARD_BLOCK_MESSAGE)
+      expect(joinedTools).toContain("Prior observed output from this exact call:")
+      expect(joinedTools).toContain("DISK_URL_US_CENTRAL1_F")
+      expect(events.some((e) => e.kind === "fire_loop_halted")).toBe(true)
+
+      // Turn 2 (simulating wakeup/next turn): fresh command must execute cleanly with zero stale halt error
+      turn = 2
+      stepInTurn = 0
+      await engine.sendPrompt("Continue with fresh step")
+      await engine.waitForIdle()
+
+      const freshCmd = events.find(
+        (e) => e.kind === "command" && e.command.includes("FRESH_AFTER_HALT_OK")
+      )
+      expect(freshCmd).toBeDefined()
+      if (freshCmd && freshCmd.kind === "command") {
+        expect(freshCmd.exit).toBe(0)
+        expect(freshCmd.output).toContain("FRESH_AFTER_HALT_OK")
+        expect(freshCmd.output).not.toContain("Turn already halted")
+      }
+      expect(events.some((e) => e.kind === "reply" && e.text.includes("Recovered cleanly after halt."))).toBe(
+        true
+      )
+    } finally {
+      await engine.close()
+      server.close()
     }
   }, 30_000)
 })

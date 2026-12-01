@@ -43,15 +43,15 @@ import {
   createEmptyHarnessDiagnostics,
   DEFAULT_PSIONIC_CONTEXT_TOKENS,
   defaultMaxSummaryCharsForWindow,
-  detectConsecutiveReasoningRepeat,
+  detectReasoningRepeatSeverity,
   detectShellModifiedFiles,
   discoverMultiRepoWorkspaceSection,
-  DUPLICATE_TOOL_HARD_BLOCK_MESSAGE,
   estimateTextTokens,
   evaluateFaithCheckReply,
   evaluateToolCallLoopWindow,
   extractSessionDateFromTexts,
   findDepSyncConsumerHint,
+  formatDuplicateToolHardBlockMessage,
   formatFireLoopStatusSummary,
   hashFileOnDisk,
   isGoalModePrompt,
@@ -134,7 +134,9 @@ export interface OaWorkerHarnessPluginOptions {
   /** Optional circuit-breaker callback invoked when the sliding-window loop breaker or step cap trips `FireLoop` (#14225). */
   readonly onFireLoopHalt?: ((event: FireLoopHaltEvent) => void) | undefined
   /** Optional callback notifying the Psionic provider when repeat/reasoning duplication warrants bumping sampling (`#14226`). */
-  readonly onSamplingRepeatBumpChange?: ((sessionID: string, active: boolean) => void) | undefined
+  readonly onSamplingRepeatBumpChange?: ((sessionID: string, active: boolean, level?: 0 | 1 | 2) => void) | undefined
+  /** Optional registration callback receiving a per-session turn-halt resetter invoked by the engine when a turn terminates. */
+  readonly registerTurnHaltReset?: ((resetFn: (sessionID: string) => void) => void) | undefined
 }
 
 interface SessionHarnessState {
@@ -160,6 +162,7 @@ interface SessionHarnessState {
   readonly recentToolWindow: Array<ToolCallWindowEntry>
   readonly pendingLoopWarnByCallId: Map<string, string>
   readonly pendingShellSnapshots: Map<string, ShellMutationSnapshot>
+  readonly lastToolOutputBySig: Map<string, string>
   consecutiveHardBlocks: number
   turnStepCount: number
   readonly seenTurnStepKeys: Set<string>
@@ -169,7 +172,8 @@ interface SessionHarnessState {
   stepWrapUpCueSent: boolean
   isGoalModeTurn: boolean
   fireLoopHaltedReason: string | null
-  samplingRepeatBump: boolean
+  samplingRepeatBumpLevel: 0 | 1 | 2
+  carryOverRepeatBumpAfterHalt: boolean
   // ToolPulse Failure Inertia state
   lastErrorSig: string
   errorInertiaCount: number
@@ -210,6 +214,7 @@ const createSessionState = (cwd: string): SessionHarnessState => ({
   recentToolWindow: [],
   pendingLoopWarnByCallId: new Map(),
   pendingShellSnapshots: new Map(),
+  lastToolOutputBySig: new Map(),
   consecutiveHardBlocks: 0,
   turnStepCount: 0,
   seenTurnStepKeys: new Set(),
@@ -219,7 +224,8 @@ const createSessionState = (cwd: string): SessionHarnessState => ({
   stepWrapUpCueSent: false,
   isGoalModeTurn: false,
   fireLoopHaltedReason: null,
-  samplingRepeatBump: false,
+  samplingRepeatBumpLevel: 0,
+  carryOverRepeatBumpAfterHalt: false,
   lastErrorSig: "",
   errorInertiaCount: 0,
   failStreak: 0,
@@ -912,6 +918,35 @@ export const createOaWorkerHarnessPlugin = (
           })
         }
 
+        const clearHaltedTurnState = (st: SessionHarnessState): void => {
+          st.fireLoopHaltedReason = null
+          st.consecutiveHardBlocks = 0
+          st.turnStepCount = 0
+          st.seenTurnStepKeys.clear()
+          st.pendingLoopWarnByCallId.clear()
+          st.recentToolWindow.length = 0
+          st.consecutiveReadOnlySteps = 0
+          st.seenReadOnlyStepKeys.clear()
+          st.readOnlySpinCueSent = false
+          st.stepWrapUpCueSent = false
+        }
+
+        const setRepeatBumpLevel = (
+          sessionID: string,
+          st: SessionHarnessState,
+          level: 0 | 1 | 2
+        ): void => {
+          st.samplingRepeatBumpLevel = level
+          options.onSamplingRepeatBumpChange?.(sessionID, level > 0, level)
+        }
+
+        options.registerTurnHaltReset?.((sessionID) => {
+          const st = sessions.get(sessionID)
+          if (st && st.fireLoopHaltedReason !== null) {
+            clearHaltedTurnState(st)
+          }
+        })
+
         const tripFireLoop = (
           sessionID: string,
           st: SessionHarnessState,
@@ -927,6 +962,10 @@ export const createOaWorkerHarnessPlugin = (
             viewedFiles,
             toolSteps: st.turnStepCount
           })
+          if (triggerKind !== "step_cap") {
+            st.carryOverRepeatBumpAfterHalt = true
+            setRepeatBumpLevel(sessionID, st, 2)
+          }
           if (!st.fireLoopHaltedReason) {
             st.fireLoopHaltedReason = reason
             diag.fireLoopHalts += 1
@@ -1019,26 +1058,27 @@ export const createOaWorkerHarnessPlugin = (
 
             if (evalRes.action === "hard_block") {
               st.consecutiveHardBlocks += 1
-              st.samplingRepeatBump = true
-              options.onSamplingRepeatBumpChange?.(event.sessionID, true)
+              setRepeatBumpLevel(event.sessionID, st, 2)
               diag.loopHardBlocks += 1
               diag.toolPulseCues += 1
-              return Effect.fail(new Tool.Error({ message: DUPLICATE_TOOL_HARD_BLOCK_MESSAGE }))
+              const priorSnippet = st.lastToolOutputBySig.get(`${st.editEpoch}:${csig}`)
+              return Effect.fail(new Tool.Error({ message: formatDuplicateToolHardBlockMessage(priorSnippet) }))
             }
 
             st.consecutiveHardBlocks = 0
             if (evalRes.action === "warn") {
-              st.samplingRepeatBump = true
-              options.onSamplingRepeatBumpChange?.(event.sessionID, true)
+              const nextLevel: 1 | 2 = st.samplingRepeatBumpLevel >= 2 ? 2 : 1
+              setRepeatBumpLevel(event.sessionID, st, nextLevel)
               st.pendingLoopWarnByCallId.set(
                 String(event.id),
                 evalRes.isPeriodicCycle
                   ? "[ToolPulse: Calling Repetition — periodic duplicate inspection cycle detected since last edit. Next repeat will be blocked; edit code now, change strategy, or reply to the user.]"
                   : "[ToolPulse: Calling Repetition — duplicate tool call detected since last edit. Next identical call will be blocked; edit code now, change strategy, or reply to the user.]"
               )
-            } else if (st.samplingRepeatBump) {
-              st.samplingRepeatBump = false
-              options.onSamplingRepeatBumpChange?.(event.sessionID, false)
+            } else if (st.samplingRepeatBumpLevel > 0) {
+              // A genuinely distinct tool call succeeded after a carry-over or repeat bump: step down cleanly.
+              st.carryOverRepeatBumpAfterHalt = false
+              setRepeatBumpLevel(event.sessionID, st, 0)
             }
           }
 
@@ -1087,6 +1127,20 @@ export const createOaWorkerHarnessPlugin = (
             if (isCompleted && (isPsionic || toolName !== "read")) {
               const spillBudget = resolveToolSpillBudget(active.providerID, active.contextTokens)
               event.result = replaceOversizedToolResult(event.result, spillBudget)
+            }
+
+            // Cache concise observed output per (editEpoch, callSig) so any subsequent duplicate
+            // hard-block can remind the model inline what this exact call already returned.
+            if (isCompleted && !isErr && cfg.toolPulse) {
+              const obsText = readToolResultText(event.result).trim()
+              if (obsText.length > 0) {
+                const sigKey = `${st.editEpoch}:${computeToolCallSig(toolName, event.input)}`
+                st.lastToolOutputBySig.set(sigKey, obsText.slice(0, 420))
+                if (st.lastToolOutputBySig.size > 48) {
+                  const oldestKey = st.lastToolOutputBySig.keys().next().value
+                  if (oldestKey !== undefined) st.lastToolOutputBySig.delete(oldestKey)
+                }
+              }
             }
 
             // Read tracking
@@ -1336,19 +1390,12 @@ export const createOaWorkerHarnessPlugin = (
             st.faithRetries = 0
             st.pmBacktracks = 0
             st.receipts = createEmptyFaithCheckReceipts()
-            st.recentToolWindow.length = 0
-            st.pendingLoopWarnByCallId.clear()
             st.pendingShellSnapshots.clear()
-            st.consecutiveHardBlocks = 0
-            st.turnStepCount = 0
-            st.seenTurnStepKeys.clear()
-            st.consecutiveReadOnlySteps = 0
-            st.seenReadOnlyStepKeys.clear()
-            st.readOnlySpinCueSent = false
-            st.stepWrapUpCueSent = false
-            st.fireLoopHaltedReason = null
-            st.samplingRepeatBump = false
-            options.onSamplingRepeatBumpChange?.(event.sessionID, false)
+            clearHaltedTurnState(st)
+            // Keep level-1 anti-loop sampling carried over into the next turn after a loop halt
+            // so replying "keep going" doesn't snap straight back into the same induction groove.
+            const nextBumpLevel: 0 | 1 | 2 = st.carryOverRepeatBumpAfterHalt ? 1 : 0
+            setRepeatBumpLevel(event.sessionID, st, nextBumpLevel)
 
             const rawText = typeof event.prompt.text === "string" ? event.prompt.text : ""
             st.isGoalModeTurn = isGoalModePrompt(rawText)
@@ -1401,6 +1448,16 @@ export const createOaWorkerHarnessPlugin = (
               st.lastProviderID = active.providerID
               st.lastContextTokens = active.contextTokens
 
+              // If a prior turn halted via FireLoop and a fresh user or synthetic background-job
+              // message woke the session without going through the `prompt` hook, clear the stale
+              // halt latch immediately so the new turn's valid commands are never killed on step 1.
+              if (st.fireLoopHaltedReason !== null && event.messages.length > 0) {
+                const lastMsg = event.messages[event.messages.length - 1]
+                if (lastMsg && lastMsg.role === "user") {
+                  clearHaltedTurnState(st)
+                }
+              }
+
               const isPsionic = active.providerID === PSIONIC_PROVIDER_ID
               const includeWorkspaceDumps = !isPsionic || active.contextTokens > 16_384
 
@@ -1431,9 +1488,14 @@ export const createOaWorkerHarnessPlugin = (
               stabilizePsionicSessionDate(event.system, event.messages, st.frozenSessionDate)
 
               if (isPsionic) {
-                const reasoningRepeated = detectConsecutiveReasoningRepeat(event.messages)
-                const shouldBump = st.samplingRepeatBump || reasoningRepeated
-                options.onSamplingRepeatBumpChange?.(event.sessionID, shouldBump)
+                const reasoningSeverity = detectReasoningRepeatSeverity(event.messages)
+                const effectiveLevel: 0 | 1 | 2 =
+                  st.samplingRepeatBumpLevel >= 2 || reasoningSeverity >= 2
+                    ? 2
+                    : st.samplingRepeatBumpLevel >= 1 || reasoningSeverity >= 1
+                      ? 1
+                      : 0
+                options.onSamplingRepeatBumpChange?.(event.sessionID, effectiveLevel > 0, effectiveLevel)
 
                 const localSysPrompt = buildCompactLocalCodingSystemPrompt({
                   cwd: st.cwd,
@@ -1660,12 +1722,15 @@ export const createOaWorkerHarnessPlugin = (
           providerHookFilter
         )
 
-        // 7. Idle hook: FaithCheck End-of-Turn Receipt Grounding (`2611.25760` + `#14170`)
+        // 7. Idle hook: Clear stale FireLoop halt latches + FaithCheck End-of-Turn Receipt Grounding (`2611.25760` + `#14170`)
         yield* ctx.session.hook("experimental.idle", (event) =>
           Effect.gen(function* () {
+            const st = getSessionState(event.sessionID)
+            if (st.fireLoopHaltedReason !== null) {
+              clearHaltedTurnState(st)
+            }
             if (!cfg.faithCheck) return
             if (event.background.length > 0) return
-            const st = getSessionState(event.sessionID)
             const active = resolveSessionProviderAndContext(event.sessionID, st)
             if (!isProviderAllowed(active.providerID)) return
             if (st.faithRetries >= 1) return

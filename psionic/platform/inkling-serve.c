@@ -3455,21 +3455,22 @@ static int handle_inference(Server *sv, int fd, int is_responses, const char *or
     memset(&stc, 0, sizeof stc);
     ToolCall *emitted_tcs = NULL;
     int n_emitted_tcs = 0, cap_emitted_tcs = 0;
-    int32_t pen_toks[512];
+    int32_t pen_toks[2048];
     int n_pen_toks = 0;
     int pen_active = (fabsf(r.presence_penalty) > 1e-6f || fabsf(r.frequency_penalty) > 1e-6f);
     if (pen_active && n_prompt > 0) {
-        /* Seed penalty window with up to 256 recent non-special prompt tokens so
-           cross-turn presence_penalty breaks verbatim induction-head copying from token 0 (#14226). */
-        int start = n_prompt > 384 ? (n_prompt - 384) : 0;
+        /* Seed penalty window with up to 1536 recent non-special prompt tokens (from the last
+           2048 prompt tokens) so cross-turn presence/frequency penalty covers full multi-turn
+           reasoning+tool blocks and breaks verbatim induction-head copying from token 0 (#14226). */
+        int start = n_prompt > 2048 ? (n_prompt - 2048) : 0;
         for (int pi = start; pi < n_prompt; pi++) {
             int32_t pt = all_toks[pi];
             if (pt >= 0 && pt < sv->n_vocab && !sv->vocab_special[pt]) {
-                if (n_pen_toks < 256) {
+                if (n_pen_toks < 1536) {
                     pen_toks[n_pen_toks++] = pt;
                 } else {
-                    memmove(pen_toks, pen_toks + 1, 255 * sizeof(int32_t));
-                    pen_toks[255] = pt;
+                    memmove(pen_toks, pen_toks + 1, 1535 * sizeof(int32_t));
+                    pen_toks[1535] = pt;
                 }
             }
         }
@@ -3908,11 +3909,11 @@ static int handle_inference(Server *sv, int fd, int is_responses, const char *or
             }
             if (n_all < max_ctx) all_toks[n_all++] = tok;
             if (pen_active && tok >= 0 && tok < sv->n_vocab && !sv->vocab_special[tok]) {
-                if (n_pen_toks < 512) {
+                if (n_pen_toks < 2048) {
                     pen_toks[n_pen_toks++] = tok;
                 } else {
-                    memmove(pen_toks, pen_toks + 1, 511 * sizeof(int32_t));
-                    pen_toks[511] = tok;
+                    memmove(pen_toks, pen_toks + 1, 2047 * sizeof(int32_t));
+                    pen_toks[2047] = tok;
                 }
                 sp.n_recent_tokens = n_pen_toks;
             }
