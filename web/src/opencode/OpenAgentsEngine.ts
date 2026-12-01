@@ -43,7 +43,8 @@ import {
 } from "./oaHarnessCore.ts"
 import {
   createOaWorkerHarnessPlugin,
-  type ActiveProviderAndContext
+  type ActiveProviderAndContext,
+  type OaHarnessMetricsEvent
 } from "./oaWorkerHarnessPlugin.ts"
 
 export interface EngineImageAttachment {
@@ -66,6 +67,30 @@ export interface EngineUsageSnapshot {
   readonly cacheReadTokens: number
   readonly cacheWriteTokens: number
   readonly costUsd: number
+}
+
+export interface EngineActiveToolTelemetry {
+  readonly id: string
+  readonly name: string
+  readonly state: "running" | "done" | "error"
+  readonly elapsedMs: number
+}
+
+export interface EngineSubagentTelemetrySummary {
+  readonly id: string
+  readonly label: string
+  readonly status: "running" | "completed" | "failed"
+  readonly toolCount: number
+}
+
+export interface EnginePipelineTelemetrySnapshot {
+  readonly conversationId: string | null
+  readonly sessionId: string | null
+  readonly harnessObsMaskTriggered: boolean
+  readonly harnessCtxFraction: number
+  readonly activeTools: ReadonlyArray<EngineActiveToolTelemetry>
+  readonly subagents: ReadonlyArray<EngineSubagentTelemetrySummary>
+  readonly atMs: number
 }
 
 export interface EngineDiagnosticsSnapshot {
@@ -263,12 +288,17 @@ export interface OpenAgentsEngineOptions {
   readonly psionic?: PsionicProviderPluginOptions | undefined
   /** Optional hillclimbed `oa-worker` harness feature flags (default: all validated mechanisms enabled). */
   readonly harness?: Partial<OaWorkerHarnessConfig> | undefined
+  /** Optional harness context / observation-masking metrics callback (zero overhead when unset). */
+  readonly onHarnessMetrics?: ((metrics: OaHarnessMetricsEvent) => void) | undefined
+  /** Optional pipeline telemetry callback (harness, active tools, subagents; zero overhead when unset). */
+  readonly onPipelineTelemetry?: ((snapshot: EnginePipelineTelemetrySnapshot) => void) | undefined
 }
 
 interface TrackedToolCall {
   readonly id: string
   readonly name: string
   readonly ticket: number
+  readonly startedAtMs: number
   command: string
   filePath: string
   subagentInput?: {
@@ -1037,7 +1067,8 @@ export const makeOpenAgentsOpenCodeLayer = (
       ? { getActiveProviderAndContext: options.getActiveProviderAndContext }
       : {}),
     config: resolvedHarness,
-    ...(options.harnessDiagnostics !== undefined ? { diagnostics: options.harnessDiagnostics } : {})
+    ...(options.harnessDiagnostics !== undefined ? { diagnostics: options.harnessDiagnostics } : {}),
+    ...(options.onHarnessMetrics !== undefined ? { onHarnessMetrics: options.onHarnessMetrics } : {})
   })
 
   const convexPlugin = createConvexSyncPlugin({
@@ -1116,7 +1147,10 @@ export class OpenAgentsEngine {
   private readonly subagents = new Map<string, TrackedSubagentState>()
   private readonly subagentTrackedTools = new Map<string, Map<string, TrackedToolCall>>()
   private readonly recentTools: Array<{ readonly name: string; readonly command: string; readonly ok: boolean; readonly atMs: number }> = []
+  private readonly settledTurnTools: Array<EngineActiveToolTelemetry> = []
   private readonly harnessDiagnostics: OaHarnessDiagnostics = createEmptyHarnessDiagnostics()
+  private harnessObsMaskTriggered = false
+  private harnessCtxFraction = 0
   private localTelemetry: PsionicTurnTelemetry | null = null
   private usage: EngineUsageSnapshot = {
     sessionId: "",
@@ -1178,6 +1212,88 @@ export class OpenAgentsEngine {
 
   getHarnessDiagnostics(): OaHarnessDiagnostics {
     return { ...this.harnessDiagnostics }
+  }
+
+  getPipelineTelemetry(sessionID?: string): EnginePipelineTelemetrySnapshot {
+    const now = Date.now()
+    const activeTools: Array<EngineActiveToolTelemetry> = []
+    const seenIds = new Set<string>()
+
+    for (const toolMap of this.trackedToolsBySession.values()) {
+      for (const t of toolMap.values()) {
+        if (seenIds.has(t.id)) continue
+        seenIds.add(t.id)
+        activeTools.push({
+          id: t.id,
+          name: t.name,
+          state: "running",
+          elapsedMs: Math.max(0, now - t.startedAtMs)
+        })
+      }
+    }
+
+    for (const settled of this.settledTurnTools) {
+      if (activeTools.length >= 12) break
+      if (seenIds.has(settled.id)) continue
+      seenIds.add(settled.id)
+      activeTools.push(settled)
+    }
+
+    const subagents: Array<EngineSubagentTelemetrySummary> = []
+    for (const sub of this.subagents.values()) {
+      subagents.push({
+        id: sub.id,
+        label: sub.title || sub.description || sub.agent || sub.id,
+        status: sub.status === "stopped" ? "failed" : sub.status,
+        toolCount: sub.toolCount
+      })
+    }
+
+    const convId = this.resolveConversationForSession(sessionID ?? "") || this.activeConversationId
+    return {
+      conversationId: convId.length > 0 ? convId : null,
+      sessionId: sessionID && sessionID.length > 0 ? sessionID : this.activeSessionId,
+      harnessObsMaskTriggered: this.harnessObsMaskTriggered,
+      harnessCtxFraction: this.harnessCtxFraction,
+      activeTools,
+      subagents,
+      atMs: now
+    }
+  }
+
+  private emitPipelineTelemetry(sessionID?: string): void {
+    const listener = this.options.onPipelineTelemetry
+    if (!listener) return
+    try {
+      listener(this.getPipelineTelemetry(sessionID))
+    } catch {
+      // Pipeline telemetry listeners must never break agent execution.
+    }
+  }
+
+  private recordSettledToolTelemetry(
+    id: string,
+    name: string,
+    state: "done" | "error",
+    startedAtMs: number
+  ): void {
+    if (!this.options.onPipelineTelemetry) return
+    const elapsedMs = Math.max(0, Date.now() - startedAtMs)
+    const entry: EngineActiveToolTelemetry = {
+      id: id.length > 0 ? id : `tool-${this.nextTicket}`,
+      name,
+      state,
+      elapsedMs
+    }
+    const existingIdx = this.settledTurnTools.findIndex((t) => t.id === entry.id)
+    if (existingIdx >= 0) {
+      this.settledTurnTools[existingIdx] = entry
+    } else {
+      this.settledTurnTools.unshift(entry)
+      if (this.settledTurnTools.length > 8) {
+        this.settledTurnTools.length = 8
+      }
+    }
   }
 
   isTurnActive(conversationId?: string): boolean {
@@ -1319,7 +1435,21 @@ export class OpenAgentsEngine {
         getCwd: (sessionID) => (sessionID ? (self.sessionCwd.get(sessionID) ?? self.cwd) : self.cwd),
         getPinnedContext: () => self.pinnedContext,
         getActiveProviderAndContext: (sessionID) => self.resolveActiveProviderAndContext(sessionID),
-        harnessDiagnostics: self.harnessDiagnostics
+        harnessDiagnostics: self.harnessDiagnostics,
+        ...(self.options.onHarnessMetrics !== undefined || self.options.onPipelineTelemetry !== undefined
+          ? {
+              onHarnessMetrics: (metrics: OaHarnessMetricsEvent) => {
+                self.harnessObsMaskTriggered = metrics.harnessObsMaskTriggered
+                self.harnessCtxFraction = metrics.harnessCtxFraction
+                try {
+                  self.options.onHarnessMetrics?.(metrics)
+                } catch {
+                  // Ignore telemetry listener errors.
+                }
+                self.emitPipelineTelemetry(metrics.sessionId)
+              }
+            }
+          : {})
       })
 
       const services = yield* Layer.buildWithScope(layer, scope).pipe(
@@ -1406,6 +1536,7 @@ export class OpenAgentsEngine {
   private beginActiveTurn(sessionId: string): void {
     this.managedSessions.add(sessionId)
     this.activeSessions.add(sessionId)
+    this.settledTurnTools.length = 0
     const prev = this.activeTurnDoneBySession.get(sessionId)
     if (prev) {
       prev.resolve()
@@ -1559,6 +1690,7 @@ export class OpenAgentsEngine {
     if (this.belongsToActiveSession(sub.parentSessionId)) {
       this.emit({ kind: "subagent_update", subagent: this.snapshotSubagent(sub) })
     }
+    this.emitPipelineTelemetry(sub.parentSessionId)
   }
 
   private emitSubagentActivityIfActive(sub: TrackedSubagentState, delta: EngineSubagentActivityDelta): void {
@@ -1688,6 +1820,7 @@ export class OpenAgentsEngine {
             id,
             name,
             ticket: this.nextTicket++,
+            startedAtMs: now,
             command: name,
             filePath: ""
           })
@@ -1705,6 +1838,7 @@ export class OpenAgentsEngine {
           id: id || `sub-call-${++sub.nextActSeq}`,
           name: "tool",
           ticket: this.nextTicket++,
+          startedAtMs: now,
           command: "tool",
           filePath: ""
         }
@@ -2157,9 +2291,11 @@ export class OpenAgentsEngine {
             id,
             name,
             ticket: this.nextTicket++,
+            startedAtMs: Date.now(),
             command: name,
             filePath: ""
           })
+          this.emitPipelineTelemetry(sessionID)
         }
         break
       }
@@ -2174,6 +2310,7 @@ export class OpenAgentsEngine {
           id,
           name: "tool",
           ticket: this.nextTicket++,
+          startedAtMs: Date.now(),
           command: "tool",
           filePath: ""
         }
@@ -2222,6 +2359,7 @@ export class OpenAgentsEngine {
         if (tracked.name !== "read") {
           this.emit({ kind: "ask", command: tracked.command, ticket: tracked.ticket, ...convField })
         }
+        this.emitPipelineTelemetry(sessionID)
         break
       }
 
@@ -2271,13 +2409,15 @@ export class OpenAgentsEngine {
         trackedTools.delete(id)
         const name = tracked?.name ?? "tool"
         const output = extractToolContentText(data["content"])
+        const now = Date.now()
         this.recentTools.unshift({
           name,
           command: tracked?.command || tracked?.filePath || name,
           ok: true,
-          atMs: Date.now()
+          atMs: now
         })
         if (this.recentTools.length > 24) this.recentTools.length = 24
+        this.recordSettledToolTelemetry(id, name, "done", tracked?.startedAtMs ?? now)
         if (name === "read") {
           this.emit({ kind: "view", path: tracked?.filePath || "file", found: true, ...convField })
         } else if (name === "subagent") {
@@ -2342,6 +2482,7 @@ export class OpenAgentsEngine {
             ...convField
           })
         }
+        this.emitPipelineTelemetry(sessionID)
         break
       }
 
@@ -2356,13 +2497,15 @@ export class OpenAgentsEngine {
             : null
         const errMsg = typeof errObj?.["message"] === "string" ? errObj["message"] : "Tool failed."
         const contentOut = extractToolContentText(data["content"])
+        const now = Date.now()
         this.recentTools.unshift({
           name,
           command: tracked?.command || tracked?.filePath || name,
           ok: false,
-          atMs: Date.now()
+          atMs: now
         })
         if (this.recentTools.length > 24) this.recentTools.length = 24
+        this.recordSettledToolTelemetry(id, name, "error", tracked?.startedAtMs ?? now)
         if (name === "read") {
           this.emit({ kind: "view", path: tracked?.filePath || "file", found: false, ...convField })
         } else if (name === "subagent") {
@@ -2391,6 +2534,7 @@ export class OpenAgentsEngine {
             ...convField
           })
         }
+        this.emitPipelineTelemetry(sessionID)
         break
       }
 
@@ -2478,6 +2622,7 @@ export class OpenAgentsEngine {
 
       case "session.execution.succeeded": {
         this.markTurnInactive(sessionID)
+        this.emitPipelineTelemetry(sessionID)
         this.emit({ kind: "ended", ending: "finished", text: "", ...convField })
         this.resolveTurnDone(sessionID)
         break
@@ -2485,6 +2630,7 @@ export class OpenAgentsEngine {
 
       case "session.execution.interrupted": {
         this.markTurnInactive(sessionID)
+        this.emitPipelineTelemetry(sessionID)
         this.emit({ kind: "ended", ending: "interrupted", text: "", ...convField })
         this.resolveTurnDone(sessionID)
         break
@@ -2508,6 +2654,7 @@ export class OpenAgentsEngine {
             ? errObj["message"].trim()
             : `${providerLabel} request failed.`
         this.markTurnInactive(sessionID)
+        this.emitPipelineTelemetry(sessionID)
         this.emit({ kind: "ended", ending: "error", text: message, ...convField })
         this.resolveTurnDone(sessionID)
         break

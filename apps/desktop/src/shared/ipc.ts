@@ -1,4 +1,8 @@
 // Firm reason: 6 (Electron IPC channel definitions shared across main, preload, and renderer).
+import type { InferenceTelemetryFrame } from "../../../../web/src/shared/inference-telemetry.ts"
+
+export type { InferenceTelemetryFrame }
+
 export const OA_IPC = {
   MESSAGE: "oa:desktop:message",
   EVENT: "oa:desktop:event",
@@ -8,7 +12,8 @@ export const OA_IPC = {
   SHORTCUT: "oa:desktop:shortcut",
   GET_INITIAL_STATE: "oa:desktop:initial-state",
   IDE_INVOKE: "oa:desktop:ide-invoke",
-  IDE_EVENT: "oa:desktop:ide-event"
+  IDE_EVENT: "oa:desktop:ide-event",
+  INFERENCE_TELEMETRY: "oa:desktop:inference-telemetry"
 } as const
 
 export type DesktopOsName = "macos" | "linux" | "windows"
@@ -185,4 +190,27 @@ export interface DesktopModelOption {
 export interface DesktopLocalModelIdeEvent {
   readonly kind: "local_model"
   readonly snapshot: LocalModelSnapshot
+}
+
+export type InferenceViewerMode = "manual" | "auto_on_stream" | "off"
+export type InferenceViewerAccent = "mono" | "cyan"
+export type InferenceViewerTier = 1 | 2 | 3 | 4 | 5
+
+export interface InferenceViewerPrefs {
+  readonly mode: InferenceViewerMode
+  readonly widthPx: number
+  readonly accentMode: InferenceViewerAccent
+  readonly defaultTier: InferenceViewerTier
+}
+
+export interface InferenceViewerSubscribeParams {
+  readonly subscribed: boolean
+  readonly wantTensorProbe?: boolean | undefined
+}
+
+export interface InferenceViewerSetPrefsParams {
+  readonly mode?: InferenceViewerMode | undefined
+  readonly widthPx?: number | undefined
+  readonly accentMode?: InferenceViewerAccent | undefined
+  readonly defaultTier?: InferenceViewerTier | undefined
 }

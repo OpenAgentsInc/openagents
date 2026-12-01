@@ -72,6 +72,8 @@ export interface HybridOffloadRouterDeps {
   readonly fetchFn?: typeof fetch | undefined
   /** Maximum time in ms to wait for local Psionic `/health` probe before falling back (default: 750ms). */
   readonly psionicHealthTimeoutMs?: number | undefined
+  /** Optional lightweight callback invoked whenever a System-One offload decision is recorded. */
+  readonly onDecision?: ((decision: OffloadDecision, accountId: string) => void) | undefined
 }
 
 export interface HybridOffloadRouterApi {
@@ -303,6 +305,13 @@ export const makeHybridOffloadRouter = (
     ledger.recentDecisions.push(decision)
     if (ledger.recentDecisions.length > MAX_RECENT_DECISIONS) {
       ledger.recentDecisions.splice(0, ledger.recentDecisions.length - MAX_RECENT_DECISIONS)
+    }
+    if (deps.onDecision !== undefined) {
+      try {
+        deps.onDecision(decision, accountId)
+      } catch {
+        // Offload telemetry observers must never affect routing decisions.
+      }
     }
   }
 

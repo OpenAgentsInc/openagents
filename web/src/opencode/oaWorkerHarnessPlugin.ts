@@ -64,6 +64,17 @@ export interface ActiveProviderAndContext {
   readonly contextTokens: number
 }
 
+export interface OaHarnessMetricsEvent {
+  readonly sessionId: string
+  readonly providerId: string
+  readonly contextTokens: number
+  readonly estimatedPromptTokens: number
+  readonly harnessCtxFraction: number
+  readonly harnessObsMaskTriggered: boolean
+  readonly maskedCount: number
+  readonly atMs: number
+}
+
 export interface OaWorkerHarnessPluginOptions {
   /** Returns the current workspace root directory (optionally scoped to a specific OpenCode session). */
   readonly getCwd: (sessionID?: string) => string
@@ -79,6 +90,8 @@ export interface OaWorkerHarnessPluginOptions {
   readonly providerIDs?: ReadonlyArray<string> | null | undefined
   /** Dynamic active provider & context window lookup per session (used by `execute.after`, `context`, and `compaction`). */
   readonly getActiveProviderAndContext?: ((sessionID?: string) => ActiveProviderAndContext) | undefined
+  /** Optional lightweight harness context/obs-mask telemetry callback (zero overhead when unset). */
+  readonly onHarnessMetrics?: ((metrics: OaHarnessMetricsEvent) => void) | undefined
 }
 
 interface SessionHarnessState {
@@ -1087,20 +1100,67 @@ export const createOaWorkerHarnessPlugin = (
                 event.system.push({ type: "text", text: sysPrompt })
               }
 
+              let maskedCount = 0
+              let extraPromptChars = 0
+              let computedExtraPromptChars = false
+
               if (cfg.obsMask) {
                 const systemChars = event.system.reduce(
                   (acc, part) => acc + (typeof part.text === "string" ? part.text.length : 0),
                   0
                 )
                 const toolsChars = estimateMessageChars(event.tools)
-                const maskedCount = applyStickyBreakEvenObsMask(event.messages, st, {
+                extraPromptChars = systemChars + toolsChars
+                computedExtraPromptChars = true
+                maskedCount = applyStickyBreakEvenObsMask(event.messages, st, {
                   cacheCPct: cfg.obsMaskCacheCPct,
                   providerID: active.providerID,
                   activeCtxTokens: active.contextTokens,
-                  extraPromptChars: systemChars + toolsChars
+                  extraPromptChars
                 })
                 if (maskedCount > 0) {
                   diag.obsMasks += maskedCount
+                }
+              }
+
+              if (options.onHarnessMetrics) {
+                if (!computedExtraPromptChars) {
+                  const systemChars = event.system.reduce(
+                    (acc, part) => acc + (typeof part.text === "string" ? part.text.length : 0),
+                    0
+                  )
+                  const toolsChars = estimateMessageChars(event.tools)
+                  extraPromptChars = systemChars + toolsChars
+                }
+                let msgChars = 0
+                for (let i = 0; i < event.messages.length; i++) {
+                  msgChars += estimateMessageChars(event.messages[i]!)
+                }
+                const estimatedPromptTokens = estimateTextTokens(extraPromptChars + msgChars)
+                const harnessCtxFraction =
+                  active.contextTokens > 0
+                    ? Math.max(
+                        0,
+                        Math.min(1, Math.round((estimatedPromptTokens / active.contextTokens) * 10_000) / 10_000)
+                      )
+                    : 0
+                const harnessObsMaskTriggered =
+                  maskedCount > 0 ||
+                  st.maskedCallStubs.size > 0 ||
+                  (isPsionic && shouldTriggerPsionicObsMask(estimatedPromptTokens, active.contextTokens))
+                try {
+                  options.onHarnessMetrics({
+                    sessionId: event.sessionID,
+                    providerId: active.providerID,
+                    contextTokens: active.contextTokens,
+                    estimatedPromptTokens,
+                    harnessCtxFraction,
+                    harnessObsMaskTriggered,
+                    maskedCount,
+                    atMs: Date.now()
+                  })
+                } catch {
+                  // Harness metrics listeners must never break context preparation.
                 }
               }
             }),
@@ -1140,6 +1200,30 @@ export const createOaWorkerHarnessPlugin = (
               diag.workingSetRestores += built.restoredFiles
               event.result = {
                 summary: built.summary
+              }
+              if (options.onHarnessMetrics) {
+                const summaryTokens = estimateTextTokens(built.summary.length)
+                const harnessCtxFraction =
+                  active.contextTokens > 0
+                    ? Math.max(
+                        0,
+                        Math.min(1, Math.round((summaryTokens / active.contextTokens) * 10_000) / 10_000)
+                      )
+                    : 0
+                try {
+                  options.onHarnessMetrics({
+                    sessionId: event.sessionID,
+                    providerId: active.providerID,
+                    contextTokens: active.contextTokens,
+                    estimatedPromptTokens: summaryTokens,
+                    harnessCtxFraction,
+                    harnessObsMaskTriggered: false,
+                    maskedCount: 0,
+                    atMs: Date.now()
+                  })
+                } catch {
+                  // Ignore telemetry listener errors.
+                }
               }
             }),
           providerHookFilter

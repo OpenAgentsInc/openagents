@@ -19,6 +19,9 @@ export {
   wrapPsionicResponseForTelemetry,
   type PsionicProviderPluginOptions,
   type PsionicRawUsage,
+  type PsionicStreamChannel,
+  type PsionicStreamPhase,
+  type PsionicStreamTick,
   type PsionicTurnTelemetry
 } from "./psionicProviderPlugin.ts"
 export {
@@ -90,6 +93,7 @@ export {
 export {
   createOaWorkerHarnessPlugin,
   type ActiveProviderAndContext,
+  type OaHarnessMetricsEvent,
   type OaWorkerHarnessPluginOptions
 } from "./oaWorkerHarnessPlugin.ts"
 export {
@@ -115,15 +119,18 @@ export {
   parseModelRef,
   parseSessionContextToAutonomousWakeups,
   parseSessionContextToSubagentTranscript,
+  type EngineActiveToolTelemetry,
   type EngineAutonomousWakeupTurn,
   type EngineDiagnosticsSnapshot,
   type EngineImageAttachment,
+  type EnginePipelineTelemetrySnapshot,
   type EngineRecallPair,
   type EngineSubagentActivityDelta,
   type EngineSubagentActivityItem,
   type EngineSubagentDetail,
   type EngineSubagentSnapshot,
   type EngineSubagentStatus,
+  type EngineSubagentTelemetrySummary,
   type EngineUsageSnapshot,
   type OpenAgentsEngineEvent,
   type OpenAgentsEngineOptions

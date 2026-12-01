@@ -68,10 +68,17 @@ import {
   validateBinaryHeader
 } from "../../script/stage-psionic.ts"
 import { DESKTOP_TARGETS, type DesktopChannel } from "../../script/utils.ts"
-import type { LocalModelHardwareSnapshot, LocalModelSnapshot } from "../shared/ipc.ts"
+import {
+  OA_IPC,
+  type InferenceTelemetryFrame,
+  type InferenceViewerPrefs,
+  type LocalModelHardwareSnapshot,
+  type LocalModelSnapshot
+} from "../shared/ipc.ts"
 import {
   LOCAL_MODEL_OPTION_ID,
   buildDesktopModelsList,
+  createInferenceViewerController,
   createLocalModelController,
   evaluatePackagedPsionicSmoke,
   isLocalModelSelection,
@@ -103,7 +110,9 @@ import {
   DSPARK_MTP_COMPANION,
   INKLING_2_MINI_CUSTOM,
   INKLING_2_MINI_IQ4_NL,
+  InferenceTelemetryHub,
   PsionicLocalModelManager,
+  parsePsionicPrometheusMetrics,
   type PsionicModelVariant
 } from "./psionic/index.ts"
 import { isNushell, parseShellEnv, resolveUserShell } from "./shell-env.ts"
@@ -112,6 +121,7 @@ import {
   DEFAULT_DESKTOP_PREFS,
   createDesktopSecretStorage,
   createDesktopStore,
+  extractInferenceViewerPrefs,
   type DesktopSecretCipher
 } from "./storage.ts"
 import {
@@ -1663,5 +1673,531 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     const builderCfg = getConfig()
     const files = Array.isArray(builderCfg.files) ? builderCfg.files : []
     expect(files).toContain("!out/**/*.map")
+  })
+
+  it("persists and clamps inferenceViewer* SQLite prefs with backward-compatible defaults (#14216)", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-viewer-prefs-"))
+    const dbPath = path.join(tmp, "desktop.db")
+    try {
+      // Seed a legacy desktop.db without any inferenceViewer* fields
+      const legacyStore = createDesktopStore(dbPath)
+      legacyStore.savePrefs({ selectedModel: "google/gemini-4-neon", panelWidth: 420 })
+      legacyStore.close()
+
+      const rawDb = new DatabaseSync(dbPath)
+      rawDb
+        .prepare("UPDATE kv SET value = ? WHERE key = 'desktop.prefs'")
+        .run(
+          JSON.stringify({
+            selectedModel: "google/gemini-4-neon",
+            panelOpen: false,
+            activePanelTab: "review",
+            panelWidth: 420,
+            notificationsEnabled: true,
+            preferredEditor: "cursor",
+            fontSize: 13
+          })
+        )
+      rawDb.close()
+
+      const store = createDesktopStore(dbPath)
+      try {
+        const migrated = store.getPrefs()
+        expect(migrated.inferenceViewerMode).toBe("manual")
+        expect(migrated.inferenceViewerWidthPx).toBe(460)
+        expect(migrated.inferenceViewerAccent).toBe("cyan")
+        expect(migrated.inferenceViewerDefaultTier).toBe(1)
+        expect(extractInferenceViewerPrefs(migrated)).toEqual({
+          mode: "manual",
+          widthPx: 460,
+          accentMode: "cyan",
+          defaultTier: 1
+        })
+
+        // Clamp width (340..900) and defaultTier (1..5), persist mode/accent
+        const saved = store.savePrefs({
+          inferenceViewerMode: "auto_on_stream",
+          inferenceViewerWidthPx: 1400,
+          inferenceViewerAccent: "mono",
+          inferenceViewerDefaultTier: 9 as unknown as 1
+        })
+        expect(saved.inferenceViewerMode).toBe("auto_on_stream")
+        expect(saved.inferenceViewerWidthPx).toBe(900)
+        expect(saved.inferenceViewerAccent).toBe("mono")
+        expect(saved.inferenceViewerDefaultTier).toBe(5)
+
+        expect(store.savePrefs({ inferenceViewerWidthPx: 120 }).inferenceViewerWidthPx).toBe(340)
+        expect(
+          store.savePrefs({ inferenceViewerDefaultTier: 0 as unknown as 1 })
+            .inferenceViewerDefaultTier
+        ).toBe(1)
+
+        const roundTripped = store.savePrefs({
+          inferenceViewerMode: "manual",
+          inferenceViewerWidthPx: 540,
+          inferenceViewerAccent: "cyan",
+          inferenceViewerDefaultTier: 3
+        })
+        expect(store.getPrefs()).toEqual(roundTripped)
+      } finally {
+        store.close()
+      }
+
+      const reopened = createDesktopStore(dbPath)
+      try {
+        expect(reopened.getPrefs().inferenceViewerMode).toBe("manual")
+        expect(reopened.getPrefs().inferenceViewerWidthPx).toBe(540)
+        expect(reopened.getPrefs().inferenceViewerAccent).toBe("cyan")
+        expect(reopened.getPrefs().inferenceViewerDefaultTier).toBe(3)
+      } finally {
+        reopened.close()
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("parses real inkling-serve.c Prometheus /metrics output and psionic_* aliases (#14216)", () => {
+    const sampleVllmMetrics = [
+      "# TYPE vllm:prompt_tokens_total counter",
+      'vllm:prompt_tokens_total{model_name="inkling-2-mini"} 2400',
+      "# TYPE vllm:generation_tokens_total counter",
+      'vllm:generation_tokens_total{model_name="inkling-2-mini"} 480',
+      "# TYPE vllm:prefix_cache_hits_total counter",
+      'vllm:prefix_cache_hits_total{model_name="inkling-2-mini"} 2160',
+      "# TYPE vllm:prefix_cache_queries_total counter",
+      'vllm:prefix_cache_queries_total{model_name="inkling-2-mini"} 2400',
+      "# TYPE vllm:request_success_total counter",
+      'vllm:request_success_total{model_name="inkling-2-mini"} 4',
+      "# TYPE vllm:spec_decode_num_draft_tokens_total counter",
+      'vllm:spec_decode_num_draft_tokens_total{model_name="inkling-2-mini"} 312',
+      "# TYPE vllm:num_requests_running gauge",
+      'vllm:num_requests_running{model_name="inkling-2-mini"} 1',
+      "# TYPE vllm:num_requests_waiting gauge",
+      'vllm:num_requests_waiting{model_name="inkling-2-mini"} 0',
+      "# TYPE vllm:cache_config_info gauge",
+      'vllm:cache_config_info{enable_prefix_caching="True",engine="psionic-metal",max_model_len="32768"} 1',
+      "# TYPE vllm:inter_token_latency_seconds histogram",
+      'vllm:inter_token_latency_seconds_bucket{model_name="inkling-2-mini",le="0.005"} 100',
+      'vllm:inter_token_latency_seconds_bucket{model_name="inkling-2-mini",le="0.01"} 300',
+      'vllm:inter_token_latency_seconds_bucket{model_name="inkling-2-mini",le="0.025"} 480',
+      'vllm:inter_token_latency_seconds_bucket{model_name="inkling-2-mini",le="+Inf"} 480',
+      'vllm:inter_token_latency_seconds_count{model_name="inkling-2-mini"} 480',
+      'vllm:inter_token_latency_seconds_sum{model_name="inkling-2-mini"} 3.840000'
+    ].join("\n")
+
+    const parsed = parsePsionicPrometheusMetrics(sampleVllmMetrics)
+    expect(parsed.promptTokensTotal).toBe(2400)
+    expect(parsed.generationTokensTotal).toBe(480)
+    expect(parsed.prefixCacheHitsTotal).toBe(2160)
+    expect(parsed.prefixCacheQueriesTotal).toBe(2400)
+    expect(parsed.requestSuccessTotal).toBe(4)
+    expect(parsed.specDraftTokensTotal).toBe(312)
+    expect(parsed.numRequestsRunning).toBe(1)
+    expect(parsed.numRequestsWaiting).toBe(0)
+    expect(parsed.engine).toBe("psionic-metal")
+    expect(parsed.maxModelLen).toBe(32768)
+    expect(parsed.itlCount).toBe(480)
+    expect(parsed.itlAvgMs).toBe(8)
+    expect(parsed.itlP50Ms).not.toBeNull()
+    expect(parsed.itlP50Ms!).toBeGreaterThanOrEqual(5)
+    expect(parsed.itlP50Ms!).toBeLessThanOrEqual(10)
+
+    const aliasParsed = parsePsionicPrometheusMetrics(
+      [
+        "psionic_prefix_cache_hits_total 900",
+        "psionic_prefix_cache_queries_total 1000",
+        "psionic_spec_draft_tokens_total 128"
+      ].join("\n")
+    )
+    expect(aliasParsed.prefixCacheHitsTotal).toBe(900)
+    expect(aliasParsed.prefixCacheQueriesTotal).toBe(1000)
+    expect(aliasParsed.specDraftTokensTotal).toBe(128)
+  })
+
+  it("enforces zero overhead when unsubscribed, <=30 Hz coalescing, 2 Hz /metrics polling, tensor-probe hook, and IPC handlers (#14216)", async () => {
+    expect(OA_IPC.INFERENCE_TELEMETRY).toBe("oa:desktop:inference-telemetry")
+
+    let metricsRequests = 0
+    let currentHits = 900
+    let currentQueries = 1000
+    let currentItlCount = 100
+    let currentItlSum = 0.7
+
+    const metricsServer = http.createServer((req, res) => {
+      if (req.url === "/metrics") {
+        metricsRequests += 1
+        res.writeHead(200, { "content-type": "text/plain; version=0.0.4; charset=utf-8" })
+        res.end(
+          [
+            `vllm:prefix_cache_hits_total{model_name="inkling-2-mini"} ${currentHits}`,
+            `vllm:prefix_cache_queries_total{model_name="inkling-2-mini"} ${currentQueries}`,
+            `vllm:spec_decode_num_draft_tokens_total{model_name="inkling-2-mini"} 240`,
+            `vllm:cache_config_info{enable_prefix_caching="True",engine="psionic-metal",max_model_len="32768"} 1`,
+            `vllm:inter_token_latency_seconds_count{model_name="inkling-2-mini"} ${currentItlCount}`,
+            `vllm:inter_token_latency_seconds_sum{model_name="inkling-2-mini"} ${currentItlSum.toFixed(6)}`
+          ].join("\n")
+        )
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+    await new Promise<void>((resolve) => metricsServer.listen(0, "127.0.0.1", () => resolve()))
+    const metricsPort = (metricsServer.address() as net.AddressInfo).port
+
+    const readyLocalSnapshot: LocalModelSnapshot = {
+      hardware: {
+        probed: true,
+        supported: true,
+        verdict: "LM_HW_OK",
+        reason: "ok",
+        backend: "metal",
+        deviceName: "Apple M5 Max",
+        unifiedMemory: true,
+        systemRamGB: 128,
+        gpuVramTotalGB: 0,
+        appleFamily: 10,
+        smMajor: 0,
+        smMinor: 0,
+        recommendedCtx: 32768,
+        recommendedVariantId: INKLING_2_MINI_IQ4_NL.id,
+        freeDiskBytes: 100 * 1024 * 1024 * 1024,
+        binaryAvailable: true,
+        probeError: null
+      },
+      activeVariantId: INKLING_2_MINI_IQ4_NL.id,
+      selectedVariantId: INKLING_2_MINI_IQ4_NL.id,
+      contextTokens: 32768,
+      effectiveContextTokens: 32768,
+      reasoningEffort: "medium",
+      prewarm: true,
+      variants: [
+        {
+          id: INKLING_2_MINI_IQ4_NL.id,
+          name: INKLING_2_MINI_IQ4_NL.name,
+          shortLabel: INKLING_2_MINI_IQ4_NL.shortLabel,
+          quantization: INKLING_2_MINI_IQ4_NL.quantization,
+          fileName: INKLING_2_MINI_IQ4_NL.fileName,
+          expectedBytes: INKLING_2_MINI_IQ4_NL.expectedBytes,
+          minRamGB: INKLING_2_MINI_IQ4_NL.minRamGB,
+          minVramGB: INKLING_2_MINI_IQ4_NL.minVramGB,
+          isCustom: false,
+          baseVariantId: null,
+          requiresHFToken: false,
+          overlayKind: null,
+          state: "ready",
+          installed: true,
+          supportedOnHardware: true,
+          hardwareReason: "ok",
+          downloadedBytes: INKLING_2_MINI_IQ4_NL.expectedBytes,
+          totalBytes: INKLING_2_MINI_IQ4_NL.expectedBytes,
+          verifyPct: 100,
+          error: null
+        }
+      ],
+      download: {
+        active: false,
+        variantId: null,
+        phase: "idle",
+        downloadedBytes: 0,
+        totalBytes: 0,
+        pct: 0,
+        bytesPerSec: 0,
+        etaSeconds: null,
+        verifyPct: 100
+      },
+      verifyPct: 100,
+      dspark: {
+        enabled: true,
+        installed: true,
+        active: true,
+        state: "ready",
+        fileName: DSPARK_MTP_COMPANION.fileName,
+        expectedBytes: DSPARK_MTP_COMPANION.expectedBytes,
+        downloadedBytes: DSPARK_MTP_COMPANION.expectedBytes,
+        verifyPct: 100,
+        sha256: DSPARK_MTP_COMPANION.sha256,
+        description: DSPARK_MTP_COMPANION.description,
+        error: null
+      },
+      server: {
+        state: "ready",
+        port: metricsPort,
+        baseUrl: `http://127.0.0.1:${metricsPort}`,
+        engine: "psionic-metal",
+        ctx: 32768,
+        modelId: INKLING_2_MINI_IQ4_NL.id,
+        modelFile: INKLING_2_MINI_IQ4_NL.fileName,
+        loraFile: "",
+        dsparkActive: true,
+        error: null
+      },
+      telemetry: null,
+      logPath: "",
+      modelsRootDir: "",
+      hfTokenConfigured: false
+    }
+
+    const store = createDesktopStore(":memory:")
+    let currentPrefs = store.savePrefs({ selectedModel: LOCAL_MODEL_OPTION_ID })
+    const emittedFrames: Array<InferenceTelemetryFrame> = []
+    const viewerPrefsBroadcasts: Array<InferenceViewerPrefs> = []
+
+    let fakeNowMs = 1_796_050_000_000
+    const hub = new InferenceTelemetryHub({
+      emitFrame: (frame) => emittedFrames.push(frame),
+      getLocalModelSnapshot: () => readyLocalSnapshot,
+      getSelectedModel: () => currentPrefs.selectedModel,
+      getConversationId: () => "conv-hub-1",
+      minPushIntervalMs: 34,
+      metricsPollIntervalMs: 80,
+      ringCapacity: 600,
+      nowMs: () => fakeNowMs
+    })
+
+    const controller = createInferenceViewerController({
+      hub,
+      getPrefs: () => currentPrefs,
+      savePrefs: (patch) => {
+        currentPrefs = store.savePrefs(patch)
+        return currentPrefs
+      },
+      broadcastInferenceViewerPrefs: (p) => viewerPrefsBroadcasts.push(p)
+    })
+
+    try {
+      // 1. Unsubscribed baseline: 0 frames, 0 /metrics polls, 0 timers even during active traffic
+      expect(hub.isSubscribed()).toBe(false)
+      expect(hub.hasActiveTimers()).toBe(false)
+
+      hub.ingestLocalModelSnapshot(readyLocalSnapshot)
+      hub.ingestStreamTick({
+        phase: "streaming",
+        activeChannel: "text",
+        instantTokPerSec: 140,
+        lastItlMs: 7.1,
+        completionTokensSoFar: 42,
+        reasoningTokensSoFar: 12,
+        prefillMs: 85,
+        lastTokenPreview: "hello",
+        dsparkActive: true,
+        atMs: fakeNowMs
+      })
+      hub.recordOffloadDecision({
+        taskKind: "conversation_title",
+        routedTo: "local_open_weight",
+        targetRuntimeId: "local:inkling:inkling-2-mini",
+        modelLabel: "inkling-2-mini",
+        reason: "local",
+        fallbackUsed: false,
+        estimatedTokens: 200,
+        estimatedSavedUsdMicros: 3000,
+        decidedAtMs: fakeNowMs
+      })
+      hub.recordOffloadDecision({
+        taskKind: "grep_briefing",
+        routedTo: "frontier",
+        targetRuntimeId: "google/gemini-4-neon",
+        modelLabel: "google/gemini-4-neon",
+        reason: "fallback",
+        fallbackUsed: true,
+        estimatedTokens: 300,
+        estimatedSavedUsdMicros: 0,
+        decidedAtMs: fakeNowMs
+      })
+
+      await new Promise((r) => setTimeout(r, 120))
+      expect(emittedFrames).toHaveLength(0)
+      expect(metricsRequests).toBe(0)
+      expect(hub.hasActiveTimers()).toBe(false)
+
+      // 2. Subscribe via IPC handler -> immediate snapshot frame + /metrics polling starts
+      const subRes = controller.handleInvoke("inferenceViewerSetSubscribed", {
+        subscribed: true,
+        wantTensorProbe: false
+      })
+      expect(subRes?.["ok"]).toBe(true)
+      expect(subRes?.["subscribed"]).toBe(true)
+      expect(subRes?.["wantTensorProbe"]).toBe(false)
+      expect(emittedFrames).toHaveLength(1)
+      expect(emittedFrames[0]?.schemaVersion).toBe(1)
+      expect(emittedFrames[0]?.provenance).toBe("live_runtime_telemetry")
+      expect(emittedFrames[0]?.tensorProbe).toBeNull()
+      expect(emittedFrames[0]?.providerId).toBe("psionic")
+      expect(emittedFrames[0]?.hardware.archetype).toBe("unified")
+      expect(emittedFrames[0]?.hardware.weightsMb).toBeGreaterThan(15_000)
+      expect(emittedFrames[0]?.runtime.costUsd).toBe(0)
+      expect(emittedFrames[0]?.pipeline.hybridOffload).toEqual({
+        localOffloadCount: 1,
+        cloudFallbackCount: 1,
+        lastRoute: "cloud"
+      })
+
+      // Wait for at least 1 real /metrics poll from the loopback server
+      const pollDeadline = Date.now() + 1000
+      while (metricsRequests < 1 && Date.now() < pollDeadline) {
+        await new Promise((r) => setTimeout(r, 15))
+      }
+      expect(metricsRequests).toBeGreaterThanOrEqual(1)
+      expect(hub.getMetricsSnapshot()?.prefixCacheHitsTotal).toBe(900)
+      expect(hub.getMetricsSnapshot()?.specDraftTokensTotal).toBe(240)
+
+      // 3. Burst coalescing <= 30 Hz (20 rapid updates in 10ms -> at most 1 immediate + 1 trailing flush)
+      const countBeforeBurst = emittedFrames.length
+      fakeNowMs += 50
+      for (let i = 0; i < 20; i += 1) {
+        fakeNowMs += 1
+        hub.ingestStreamTick({
+          phase: "streaming",
+          activeChannel: "text",
+          instantTokPerSec: 140 + i,
+          lastItlMs: 7.0,
+          completionTokensSoFar: 50 + i,
+          reasoningTokensSoFar: 12,
+          prefillMs: 85,
+          lastTokenPreview: `tok${i}`,
+          dsparkActive: true,
+          atMs: fakeNowMs
+        })
+      }
+      // During the 20ms burst (< 34ms), only the 1st tick emitted immediately; the rest coalesce into 1 timer
+      expect(emittedFrames.length - countBeforeBurst).toBe(1)
+      fakeNowMs += 40
+      await new Promise((r) => setTimeout(r, 50))
+      expect(emittedFrames.length - countBeforeBurst).toBeLessThanOrEqual(3)
+      expect(emittedFrames[emittedFrames.length - 1]?.runtime.completionTokens).toBe(69)
+
+      // 4. Phase 3 Tensor Probe hook: attaches only when wantTensorProbe === true & flips provenance cleanly
+      let probeAttachCount = 0
+      let probeStopCount = 0
+      let pushProbeSample: ((s: NonNullable<InferenceTelemetryFrame["tensorProbe"]>) => void) | null = null
+      hub.attachTensorProbeSource(({ onSample }) => {
+        probeAttachCount += 1
+        pushProbeSample = onSample
+        return {
+          stop: () => {
+            probeStopCount += 1
+          }
+        }
+      })
+      // Still wantTensorProbe === false -> must not attach yet
+      expect(probeAttachCount).toBe(0)
+
+      controller.handleInvoke("inferenceViewerSetSubscribed", {
+        subscribed: true,
+        wantTensorProbe: true
+      })
+      expect(probeAttachCount).toBe(1)
+      expect(pushProbeSample).not.toBeNull()
+
+      fakeNowMs += 50
+      pushProbeSample!({
+        stepPos: 512,
+        tokenId: 42,
+        tokenPiece: "const",
+        loopCount: 3,
+        slotCount: 48,
+        activeSlot: 12,
+        slotDeltaNorms: [0.5, 0.8, 1.1],
+        moeSample: {
+          slot: 12,
+          pass: 1,
+          expertIds: [0, 5, 11, 22, 33, 44, 55, 66],
+          expertWeights: [0.2, 0.15, 0.15, 0.1, 0.1, 0.1, 0.1, 0.1]
+        },
+        dsparkStep: {
+          draftedIds: [42, 43, 44],
+          acceptedCount: 2,
+          draftMs: 1.8,
+          verifyMs: 5.2
+        },
+        logitsTopK: {
+          entropyBits: 0.95,
+          candidates: [{ tokenId: 42, piece: "const", prob: 0.74, chosen: true }]
+        },
+        kernelUs: {
+          embedUs: 50,
+          attnUs: 1200,
+          moeRouterUs: 200,
+          moeFfnUs: 2100,
+          lmHeadUs: 350,
+          dsparkUs: 400
+        }
+      })
+
+      const probeFrame = emittedFrames[emittedFrames.length - 1]!
+      expect(probeFrame.provenance).toBe("live_tensor_probe")
+      expect(probeFrame.tensorProbe?.tokenPiece).toBe("const")
+      expect(probeFrame.pipeline.stageLatencyMs.gpuStepMs).toBeCloseTo(4.3, 2)
+
+      // Ring buffer tracks recent frames in chronological seq order and enforces bounded capacity
+      const ring = hub.getRecentFrames()
+      expect(ring.length).toBeGreaterThanOrEqual(2)
+      expect(ring[ring.length - 1]?.seq).toBe(probeFrame.seq)
+
+      let ringClock = 1000
+      const tinyRingHub = new InferenceTelemetryHub({
+        emitFrame: () => {},
+        ringCapacity: 4,
+        minPushIntervalMs: 1,
+        nowMs: () => ringClock
+      })
+      tinyRingHub.setSubscribed({ subscribed: true, wantTensorProbe: false })
+      for (let k = 0; k < 8; k += 1) {
+        ringClock += 10
+        tinyRingHub.setConversationId(`conv-ring-${k}`)
+      }
+      const tinyFrames = tinyRingHub.getRecentFrames()
+      expect(tinyFrames).toHaveLength(4)
+      expect(tinyFrames.map((f) => f.seq)).toEqual([6, 7, 8, 9])
+      tinyRingHub.dispose()
+
+      // 5. inferenceViewerSetPrefs updates SQLite and setting mode="off" immediately stops polling & probes
+      const prefRes = controller.handleInvoke("inferenceViewerSetPrefs", {
+        mode: "auto_on_stream",
+        widthPx: 620,
+        accentMode: "mono",
+        defaultTier: 3
+      })
+      expect(prefRes?.["ok"]).toBe(true)
+      expect(prefRes?.["inferenceViewer"]).toEqual({
+        mode: "auto_on_stream",
+        widthPx: 620,
+        accentMode: "mono",
+        defaultTier: 3
+      })
+      expect(viewerPrefsBroadcasts[viewerPrefsBroadcasts.length - 1]).toEqual(
+        prefRes?.["inferenceViewer"]
+      )
+
+      const offRes = controller.handleInvoke("inferenceViewerSetPrefs", { mode: "off" })
+      expect(offRes?.["ok"]).toBe(true)
+      expect(hub.isSubscribed()).toBe(false)
+      expect(hub.hasActiveTimers()).toBe(false)
+      expect(probeStopCount).toBe(1)
+
+      // Attempting to subscribe while mode === "off" remains disabled with zero work
+      const blockedSub = controller.handleInvoke("inferenceViewerSetSubscribed", {
+        subscribed: true,
+        wantTensorProbe: true
+      })
+      expect(blockedSub?.["subscribed"]).toBe(false)
+      expect(blockedSub?.["disabledByMode"]).toBe(true)
+
+      const metricsAfterOff = metricsRequests
+      const framesAfterOff = emittedFrames.length
+      currentHits = 1500
+      currentQueries = 1600
+      currentItlCount = 200
+      currentItlSum = 1.5
+      await new Promise((r) => setTimeout(r, 150))
+      expect(metricsRequests).toBe(metricsAfterOff)
+      expect(emittedFrames.length).toBe(framesAfterOff)
+    } finally {
+      controller.dispose()
+      store.close()
+      await new Promise<void>((resolve) => metricsServer.close(() => resolve()))
+    }
   })
 })

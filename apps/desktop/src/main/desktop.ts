@@ -18,6 +18,10 @@ import {
   type DesktopIdeInvokeRequest,
   type DesktopInitialState,
   type DesktopModelOption,
+  type InferenceViewerAccent,
+  type InferenceViewerMode,
+  type InferenceViewerPrefs,
+  type InferenceViewerTier,
   type LocalModelDownloadSnapshot,
   type LocalModelHardwareSnapshot,
   type LocalModelReasoningEffort,
@@ -59,6 +63,7 @@ import {
 } from "./native.ts"
 import {
   INKLING_2_MINI_CUSTOM,
+  InferenceTelemetryHub,
   PsionicLocalModelManager,
   evaluateHardwarePolicy,
   getVariantById,
@@ -78,6 +83,7 @@ import {
 } from "./state.ts"
 import {
   createDesktopSecretStorage,
+  extractInferenceViewerPrefs,
   getSharedDesktopStore,
   type DesktopPanelTab,
   type DesktopPrefs
@@ -1229,6 +1235,103 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
   }
 }
 
+export interface InferenceViewerControllerDeps {
+  readonly hub: InferenceTelemetryHub
+  readonly getPrefs: () => DesktopPrefs
+  readonly savePrefs: (patch: Partial<DesktopPrefs>) => DesktopPrefs
+  readonly broadcastPrefs?: ((prefs: DesktopPrefs) => void) | undefined
+  readonly broadcastInferenceViewerPrefs?: ((prefs: InferenceViewerPrefs) => void) | undefined
+}
+
+export interface InferenceViewerController {
+  readonly hub: InferenceTelemetryHub
+  readonly getPrefs: () => InferenceViewerPrefs
+  readonly handleInvoke: (
+    method: string,
+    params: Record<string, unknown>
+  ) => Record<string, unknown> | null
+  readonly dispose: () => void
+}
+
+function parseInferenceViewerPrefsPatch(params: Record<string, unknown>): Partial<DesktopPrefs> {
+  const rawMode = params["mode"] ?? params["inferenceViewerMode"]
+  const rawWidth = params["widthPx"] ?? params["inferenceViewerWidthPx"]
+  const rawAccent = params["accentMode"] ?? params["inferenceViewerAccent"]
+  const rawTier = params["defaultTier"] ?? params["inferenceViewerDefaultTier"]
+  return {
+    ...(rawMode === "manual" || rawMode === "auto_on_stream" || rawMode === "off"
+      ? { inferenceViewerMode: rawMode as InferenceViewerMode }
+      : {}),
+    ...(typeof rawWidth === "number" && Number.isFinite(rawWidth)
+      ? { inferenceViewerWidthPx: rawWidth }
+      : {}),
+    ...(rawAccent === "mono" || rawAccent === "cyan"
+      ? { inferenceViewerAccent: rawAccent as InferenceViewerAccent }
+      : {}),
+    ...(typeof rawTier === "number" && Number.isFinite(rawTier)
+      ? { inferenceViewerDefaultTier: Math.max(1, Math.min(5, Math.round(rawTier))) as InferenceViewerTier }
+      : {})
+  }
+}
+
+export function createInferenceViewerController(
+  deps: InferenceViewerControllerDeps
+): InferenceViewerController {
+  const getPrefs = (): InferenceViewerPrefs => extractInferenceViewerPrefs(deps.getPrefs())
+
+  const handleInvoke = (
+    method: string,
+    params: Record<string, unknown>
+  ): Record<string, unknown> | null => {
+    switch (method) {
+      case "inferenceViewerSetSubscribed": {
+        const requested = params["subscribed"] === true
+        const wantTensorProbe = params["wantTensorProbe"] === true
+        const disabledByMode = requested && deps.getPrefs().inferenceViewerMode === "off"
+        const state = deps.hub.setSubscribed({
+          subscribed: disabledByMode ? false : requested,
+          wantTensorProbe: disabledByMode ? false : wantTensorProbe
+        })
+        return {
+          ok: true,
+          subscribed: state.subscribed,
+          wantTensorProbe: state.wantTensorProbe,
+          ...(disabledByMode ? { disabledByMode: true } : {}),
+          frame: deps.hub.getLatestFrame()
+        }
+      }
+
+      case "inferenceViewerSetPrefs": {
+        const patch = parseInferenceViewerPrefsPatch(params)
+        const nextPrefs = deps.savePrefs(patch)
+        if (nextPrefs.inferenceViewerMode === "off") {
+          deps.hub.setSubscribed({ subscribed: false, wantTensorProbe: false })
+        }
+        const inferenceViewer = extractInferenceViewerPrefs(nextPrefs)
+        deps.broadcastPrefs?.(nextPrefs)
+        deps.broadcastInferenceViewerPrefs?.(inferenceViewer)
+        return {
+          ok: true,
+          inferenceViewer,
+          prefs: nextPrefs
+        }
+      }
+
+      default:
+        return null
+    }
+  }
+
+  return {
+    hub: deps.hub,
+    getPrefs,
+    handleInvoke,
+    dispose: () => {
+      deps.hub.dispose()
+    }
+  }
+}
+
 function resolveDevRepoRoot(): string {
   try {
     const here = path.dirname(fileURLToPath(import.meta.url))
@@ -1255,6 +1358,7 @@ interface DesktopRuntime {
   readonly terminalManager: DesktopTerminalManager
   readonly psionic: PsionicLocalModelManager
   readonly localModels: LocalModelController
+  readonly inferenceViewer: InferenceViewerController
   readonly engine: OpenAgentsEngine
   prefs: DesktopPrefs
   authVerified: boolean
@@ -1275,6 +1379,14 @@ let runtime: DesktopRuntime | null = null
  */
 export function getLocalPsionicEndpoint(): LocalPsionicEndpointInfo | null {
   return runtime ? runtime.localModels.getLocalPsionicEndpoint() : null
+}
+
+/**
+ * Returns the main-process `InferenceTelemetryHub` when the desktop runtime is initialized
+ * (used by Phase 3 `/v1/telemetry/stream` tensor probe wiring and HybridOffloadRouter hooks).
+ */
+export function getInferenceTelemetryHub(): InferenceTelemetryHub | null {
+  return runtime ? runtime.inferenceViewer.hub : null
 }
 
 function ensureRuntime(): DesktopRuntime {
@@ -1312,7 +1424,11 @@ function ensureRuntime(): DesktopRuntime {
 
   const hfSecretStorage = createDesktopSecretStorage(store, "psionic.hf_token", safeStorage)
 
-  let rt!: DesktopRuntime
+  let rt: DesktopRuntime | null = null
+  let engineRef: OpenAgentsEngine | null = null
+  let telemetryHubRef: InferenceTelemetryHub | null = null
+
+  const getCurrentPrefs = (): DesktopPrefs => (rt ? rt.prefs : initialPrefs)
 
   const psionic = new PsionicLocalModelManager({
     ...(initialPrefs.localModelVariantId ? { defaultVariantId: initialPrefs.localModelVariantId } : {}),
@@ -1329,19 +1445,21 @@ function ensureRuntime(): DesktopRuntime {
       isPackaged: app.isPackaged,
       repoRoot
     },
-    getContextOverride: () => rt.prefs.localModelContextTokens,
-    getDsparkEnabled: () => rt.prefs.localModelDsparkEnabled
+    getContextOverride: () => getCurrentPrefs().localModelContextTokens,
+    getDsparkEnabled: () => getCurrentPrefs().localModelDsparkEnabled
   })
 
   const localModels = createLocalModelController({
     psionic,
-    getPrefs: () => rt.prefs,
+    getPrefs: () => getCurrentPrefs(),
     savePrefs: (patch) => {
-      rt.prefs = store.savePrefs(patch)
-      return rt.prefs
+      const next = store.savePrefs(patch)
+      if (rt) rt.prefs = next
+      return next
     },
-    isTurnActive: () => rt.engine.isTurnActive(),
+    isTurnActive: () => engineRef?.isTurnActive() ?? false,
     broadcastLocalModel: (snapshot) => {
+      telemetryHubRef?.ingestLocalModelSnapshot(snapshot)
       pushIdeEventToWeb({ kind: "local_model", snapshot })
     },
     broadcastPrefs: (nextPrefs) => {
@@ -1370,6 +1488,36 @@ function ensureRuntime(): DesktopRuntime {
     logWarn: (msg) => logger.warn("psionic", msg)
   })
 
+  const inferenceTelemetryHub = new InferenceTelemetryHub({
+    emitFrame: (frame) => {
+      sendToAllRenderers(OA_IPC.INFERENCE_TELEMETRY, frame)
+    },
+    getLocalModelSnapshot: () => localModels.buildSnapshot(),
+    getSelectedModel: () => getCurrentPrefs().selectedModel,
+    getConversationId: () => {
+      const conv = engineRef?.getDiagnostics().activeConversationId ?? ""
+      return conv.length > 0 ? conv : null
+    },
+    getPipelineTelemetry: () => engineRef?.getPipelineTelemetry() ?? null
+  })
+  telemetryHubRef = inferenceTelemetryHub
+
+  const inferenceViewer = createInferenceViewerController({
+    hub: inferenceTelemetryHub,
+    getPrefs: () => getCurrentPrefs(),
+    savePrefs: (patch) => {
+      const next = store.savePrefs(patch)
+      if (rt) rt.prefs = next
+      return next
+    },
+    broadcastPrefs: (nextPrefs) => {
+      pushIdeEventToWeb({ kind: "prefs", prefs: nextPrefs })
+    },
+    broadcastInferenceViewerPrefs: (prefs) => {
+      pushIdeEventToWeb({ kind: "inference_viewer_prefs", inferenceViewer: prefs })
+    }
+  })
+
   const terminalManager = new DesktopTerminalManager(persistedCwd.cwd, {
     onData: (chunk, tabId) => {
       pushIdeEventToWeb({ kind: "term_data", tabId, chunk })
@@ -1380,8 +1528,9 @@ function ensureRuntime(): DesktopRuntime {
   })
 
   const refreshGitStatusAndPush = async (): Promise<GitReviewSnapshot> => {
-    const snapshot = await getGitReviewSnapshot(rt.activeCwd)
-    rt.lastGitSnapshot = snapshot
+    const curRt = rt!
+    const snapshot = await getGitReviewSnapshot(curRt.activeCwd)
+    curRt.lastGitSnapshot = snapshot
     pushIdeEventToWeb({ kind: "git", snapshot })
     return snapshot
   }
@@ -1395,21 +1544,30 @@ function ensureRuntime(): DesktopRuntime {
       ensureServerBaseUrl: () => localModels.ensureServerBaseUrl(),
       restartServer: () => localModels.restartServerBaseUrl(),
       getContextLimit: () => localModels.getEffectiveContextTokens(),
-      getReasoningEffort: () => rt.prefs.localModelReasoningEffort,
+      getReasoningEffort: () => getCurrentPrefs().localModelReasoningEffort,
       getModelDisplayName: () => localModels.getModelDisplayName(),
       isDsparkActive: () => localModels.isDsparkActive(),
+      onStreamTick: (tick) => {
+        inferenceTelemetryHub.ingestStreamTick(tick)
+      },
       onTelemetry: (telemetry) => {
         localModels.recordTelemetry(telemetry)
-        pushIdeEventToWeb({ kind: "diagnostics", diagnostics: rt.engine.getDiagnostics() })
+        inferenceTelemetryHub.ingestTurnTelemetry(telemetry)
+        pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
       }
     },
+    onPipelineTelemetry: (snapshot) => {
+      inferenceTelemetryHub.ingestPipelineTelemetry(snapshot)
+    },
     onEvent: (event) => {
+      inferenceTelemetryHub.ingestEngineEvent(event)
       if (event.kind === "ready") {
         logger.info("engine", "OpenCode v2 Effect SDK engine ready")
         return
       }
+      const curRt = rt!
       if (event.kind === "turn_started") {
-        rt.replyPreviewByConv.delete(event.conversationId || "__default__")
+        curRt.replyPreviewByConv.delete(event.conversationId || "__default__")
         setDesktopStreamingProgress(windows.all(), true)
         pushEventToWeb(event as unknown as Record<string, unknown>)
         return
@@ -1420,7 +1578,7 @@ function ensureRuntime(): DesktopRuntime {
           const preview = (latest?.text || latest?.errorText || "Subagent update ready.").slice(0, 240)
           showBackgroundNotification(
             primaryWindow(),
-            rt.prefs.notificationsEnabled,
+            curRt.prefs.notificationsEnabled,
             "OpenAgents finished",
             preview
           )
@@ -1430,19 +1588,19 @@ function ensureRuntime(): DesktopRuntime {
       }
       if (event.kind === "reply") {
         const previewKey = event.conversationId || "__default__"
-        rt.replyPreviewByConv.set(
+        curRt.replyPreviewByConv.set(
           previewKey,
-          ((rt.replyPreviewByConv.get(previewKey) ?? "") + event.text).slice(0, 240)
+          ((curRt.replyPreviewByConv.get(previewKey) ?? "") + event.text).slice(0, 240)
         )
       }
       if (event.kind === "permission_asked") {
-        rt.pendingApprovalIds.add(event.id)
-        setDesktopBadgeCount(rt.pendingApprovalIds.size)
+        curRt.pendingApprovalIds.add(event.id)
+        setDesktopBadgeCount(curRt.pendingApprovalIds.size)
         requestWindowAttention(primaryWindow())
         pushIdeEventToWeb({ kind: "permission_asked", request: event })
         showBackgroundNotification(
           primaryWindow(),
-          rt.prefs.notificationsEnabled,
+          curRt.prefs.notificationsEnabled,
           "OpenAgents needs approval",
           event.message || `${event.action}: ${event.resources.join(", ")}`
         )
@@ -1450,8 +1608,8 @@ function ensureRuntime(): DesktopRuntime {
         return
       }
       if (event.kind === "permission_replied") {
-        rt.pendingApprovalIds.delete(event.id)
-        setDesktopBadgeCount(rt.pendingApprovalIds.size)
+        curRt.pendingApprovalIds.delete(event.id)
+        setDesktopBadgeCount(curRt.pendingApprovalIds.size)
         pushIdeEventToWeb({ kind: "permission_replied", id: event.id, reply: event.reply })
         logger.info("permission", `Replied ${event.reply} (${event.id})`)
         return
@@ -1462,17 +1620,17 @@ function ensureRuntime(): DesktopRuntime {
       }
       if (event.kind === "ended") {
         const previewKey = event.conversationId || "__default__"
-        const finishedPreview = rt.replyPreviewByConv.get(previewKey) ?? ""
-        rt.replyPreviewByConv.delete(previewKey)
+        const finishedPreview = curRt.replyPreviewByConv.get(previewKey) ?? ""
+        curRt.replyPreviewByConv.delete(previewKey)
         if (!engine.isTurnActive()) {
           setDesktopStreamingProgress(windows.all(), false)
-          rt.pendingApprovalIds.clear()
+          curRt.pendingApprovalIds.clear()
           setDesktopBadgeCount(0)
         }
         if (event.ending === "finished") {
           showBackgroundNotification(
             primaryWindow(),
-            rt.prefs.notificationsEnabled,
+            curRt.prefs.notificationsEnabled,
             "OpenAgents finished",
             finishedPreview.trim() || "Turn completed."
           )
@@ -1484,6 +1642,7 @@ function ensureRuntime(): DesktopRuntime {
       pushEventToWeb(event as unknown as Record<string, unknown>)
     }
   })
+  engineRef = engine
 
   rt = {
     logger,
@@ -1493,6 +1652,7 @@ function ensureRuntime(): DesktopRuntime {
     terminalManager,
     psionic,
     localModels,
+    inferenceViewer,
     engine,
     prefs: initialPrefs,
     authVerified: false,
@@ -1506,6 +1666,7 @@ function ensureRuntime(): DesktopRuntime {
   }
 
   engine.setModel(rt.prefs.selectedModel)
+  inferenceTelemetryHub.setSelectedModel(rt.prefs.selectedModel)
   runtime = rt
   return rt
 }
@@ -1645,6 +1806,7 @@ async function verifyAuthStateAsync(): Promise<void> {
           const prevPrefs = rt.prefs
           rt.prefs = rt.store.savePrefs({ selectedModel: LOCAL_MODEL_OPTION_ID })
           rt.engine.setModel(rt.prefs.selectedModel)
+          rt.inferenceViewer.hub.setSelectedModel(rt.prefs.selectedModel)
           rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
           pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
         }
@@ -1753,6 +1915,11 @@ async function handleExportDiagnostics(): Promise<Record<string, unknown>> {
     prefs: rt.prefs,
     engine: rt.engine.getDiagnostics(),
     psionic: psionicDiag,
+    inferenceViewer: {
+      prefs: rt.inferenceViewer.getPrefs(),
+      subscription: rt.inferenceViewer.hub.getSubscriptionState(),
+      recentFrames: rt.inferenceViewer.hub.getRecentFrames().slice(-60)
+    },
     updater: getUpdateSnapshot(),
     terminalTabs: rt.terminalManager.listTabs().map((t) => ({
       id: t.id,
@@ -1775,6 +1942,11 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
     return localResult
   }
 
+  const viewerResult = rt.inferenceViewer.handleInvoke(method, params)
+  if (viewerResult !== null) {
+    return viewerResult
+  }
+
   switch (method) {
     case "ideGetState": {
       const [git, worktreeInfo, localModel] = await Promise.all([
@@ -1787,6 +1959,7 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
         cwd: rt.activeCwd,
         recentCwds: rt.recentCwds,
         prefs: rt.prefs,
+        inferenceViewer: rt.inferenceViewer.getPrefs(),
         models: buildDesktopModelsList(localModel),
         localModel,
         git,
@@ -1854,13 +2027,23 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
           : {}),
         ...(typeof params["localModelDsparkEnabled"] === "boolean"
           ? { localModelDsparkEnabled: params["localModelDsparkEnabled"] }
-          : {})
+          : {}),
+        ...parseInferenceViewerPrefsPatch(params)
       }
       rt.prefs = rt.store.savePrefs(patch)
       rt.engine.setModel(rt.prefs.selectedModel)
+      rt.inferenceViewer.hub.setSelectedModel(rt.prefs.selectedModel)
+      if (rt.prefs.inferenceViewerMode === "off") {
+        rt.inferenceViewer.hub.setSubscribed({ subscribed: false, wantTensorProbe: false })
+      }
       rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
       pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
-      return { ok: true, prefs: rt.prefs, localModel: rt.localModels.buildSnapshot() }
+      return {
+        ok: true,
+        prefs: rt.prefs,
+        inferenceViewer: rt.inferenceViewer.getPrefs(),
+        localModel: rt.localModels.buildSnapshot()
+      }
     }
 
     case "ideListDir": {
@@ -2202,6 +2385,7 @@ function handleDesktopMessage(raw: unknown): void {
       if (!isLocalModelSelection(rt.prefs.selectedModel)) {
         rt.prefs = rt.store.savePrefs({ selectedModel: LOCAL_MODEL_OPTION_ID })
         rt.engine.setModel(rt.prefs.selectedModel)
+        rt.inferenceViewer.hub.setSelectedModel(rt.prefs.selectedModel)
         rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
         pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
       }
@@ -2363,6 +2547,7 @@ function handleDesktopMessage(raw: unknown): void {
           ? body["knownChildIds"].filter((v): v is string => typeof v === "string" && v.trim().length > 0)
           : undefined
         rt.engine.setConversation(conversationId)
+        rt.inferenceViewer.hub.setConversationId(conversationId || null)
         if (conversationId.trim().length > 0 || (knownChildIds && knownChildIds.length > 0)) {
           void rt.engine.hydrateSubagentsForConversation(conversationId, knownChildIds).catch(() => undefined)
         }
@@ -2375,6 +2560,7 @@ function handleDesktopMessage(raw: unknown): void {
         const prevPrefs = rt.prefs
         rt.prefs = rt.store.savePrefs({ selectedModel: nextModel })
         rt.engine.setModel(rt.prefs.selectedModel)
+        rt.inferenceViewer.hub.setSelectedModel(rt.prefs.selectedModel)
         rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
         pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
       }
@@ -2495,6 +2681,11 @@ function handleDesktopMessage(raw: unknown): void {
 function attachWindowListeners(win: BrowserWindow): void {
   const rt = ensureRuntime()
   rt.windows.register(win)
+  win.once("closed", () => {
+    if (rt.windows.all().length === 0) {
+      rt.inferenceViewer.hub.setSubscribed({ subscribed: false, wantTensorProbe: false })
+    }
+  })
   win.on("focus", () => {
     focusWebInput()
     void refreshGitStatusAndPush().catch(() => undefined)
@@ -2639,6 +2830,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     quitCleanupInFlight = true
     setDesktopStreamingProgress(rt.windows.all(), false)
     setDesktopBadgeCount(0)
+    rt.inferenceViewer.dispose()
     rt.terminalManager.kill()
     void Promise.allSettled([rt.localModels.dispose(), rt.engine.close()]).finally(() => {
       rt.store.close()
@@ -2918,6 +3110,7 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
         clientReady
       })}`
     )
+    rt.inferenceViewer.dispose()
     rt.terminalManager.kill()
     await rt.localModels.dispose().catch(() => undefined)
     await rt.engine.close()
@@ -2925,6 +3118,7 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
     app.exit(ok ? 0 : 1)
   } catch (err) {
     console.error("OA_SMOKE_ERROR", err instanceof Error ? err.stack ?? err.message : String(err))
+    rt.inferenceViewer.dispose()
     rt.terminalManager.kill()
     await rt.localModels.dispose().catch(() => undefined)
     await rt.engine.close().catch(() => undefined)

@@ -3,10 +3,22 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import type {
+  InferenceViewerAccent,
+  InferenceViewerMode,
+  InferenceViewerPrefs,
+  InferenceViewerTier
+} from "../shared/ipc.ts"
 import type { WindowState } from "./windows/window-state.ts"
 
 export type DesktopPanelTab = "files" | "review" | "terminal" | "context"
 export type LocalModelReasoningEffort = "low" | "medium" | "high"
+export type {
+  InferenceViewerAccent,
+  InferenceViewerMode,
+  InferenceViewerPrefs,
+  InferenceViewerTier
+}
 
 export interface DesktopSecretCipher {
   readonly isEncryptionAvailable: () => boolean
@@ -27,6 +39,10 @@ export interface DesktopPrefs {
   readonly localModelReasoningEffort: LocalModelReasoningEffort
   readonly localModelPrewarm: boolean
   readonly localModelDsparkEnabled: boolean
+  readonly inferenceViewerMode: InferenceViewerMode
+  readonly inferenceViewerWidthPx: number
+  readonly inferenceViewerAccent: InferenceViewerAccent
+  readonly inferenceViewerDefaultTier: InferenceViewerTier
 }
 
 export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
@@ -41,7 +57,20 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   localModelContextTokens: 0,
   localModelReasoningEffort: "medium",
   localModelPrewarm: true,
-  localModelDsparkEnabled: true
+  localModelDsparkEnabled: true,
+  inferenceViewerMode: "manual",
+  inferenceViewerWidthPx: 460,
+  inferenceViewerAccent: "cyan",
+  inferenceViewerDefaultTier: 1
+}
+
+export function extractInferenceViewerPrefs(prefs: DesktopPrefs): InferenceViewerPrefs {
+  return {
+    mode: prefs.inferenceViewerMode,
+    widthPx: prefs.inferenceViewerWidthPx,
+    accentMode: prefs.inferenceViewerAccent,
+    defaultTier: prefs.inferenceViewerDefaultTier
+  }
 }
 
 export interface DesktopStore {
@@ -61,6 +90,26 @@ export interface DesktopStore {
 
 const VALID_TABS = new Set<DesktopPanelTab>(["files", "review", "terminal", "context"])
 const VALID_REASONING_EFFORTS = new Set<LocalModelReasoningEffort>(["low", "medium", "high"])
+const VALID_INFERENCE_VIEWER_MODES = new Set<InferenceViewerMode>([
+  "manual",
+  "auto_on_stream",
+  "off"
+])
+const VALID_INFERENCE_VIEWER_ACCENTS = new Set<InferenceViewerAccent>(["mono", "cyan"])
+
+function normalizeInferenceViewerWidthPx(raw: unknown, fallback: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return fallback
+  return Math.max(340, Math.min(900, Math.round(raw)))
+}
+
+function normalizeInferenceViewerTier(
+  raw: unknown,
+  fallback: InferenceViewerTier
+): InferenceViewerTier {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return fallback
+  const clamped = Math.max(1, Math.min(5, Math.round(raw)))
+  return clamped as InferenceViewerTier
+}
 
 function normalizeLocalModelContextTokens(raw: unknown, fallback: number): number {
   if (typeof raw !== "number" || !Number.isFinite(raw)) return fallback
@@ -307,7 +356,25 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       localModelDsparkEnabled:
         typeof raw["localModelDsparkEnabled"] === "boolean"
           ? raw["localModelDsparkEnabled"]
-          : DEFAULT_DESKTOP_PREFS.localModelDsparkEnabled
+          : DEFAULT_DESKTOP_PREFS.localModelDsparkEnabled,
+      inferenceViewerMode:
+        typeof raw["inferenceViewerMode"] === "string" &&
+        VALID_INFERENCE_VIEWER_MODES.has(raw["inferenceViewerMode"] as InferenceViewerMode)
+          ? (raw["inferenceViewerMode"] as InferenceViewerMode)
+          : DEFAULT_DESKTOP_PREFS.inferenceViewerMode,
+      inferenceViewerWidthPx: normalizeInferenceViewerWidthPx(
+        raw["inferenceViewerWidthPx"],
+        DEFAULT_DESKTOP_PREFS.inferenceViewerWidthPx
+      ),
+      inferenceViewerAccent:
+        typeof raw["inferenceViewerAccent"] === "string" &&
+        VALID_INFERENCE_VIEWER_ACCENTS.has(raw["inferenceViewerAccent"] as InferenceViewerAccent)
+          ? (raw["inferenceViewerAccent"] as InferenceViewerAccent)
+          : DEFAULT_DESKTOP_PREFS.inferenceViewerAccent,
+      inferenceViewerDefaultTier: normalizeInferenceViewerTier(
+        raw["inferenceViewerDefaultTier"],
+        DEFAULT_DESKTOP_PREFS.inferenceViewerDefaultTier
+      )
     }
   }
 
@@ -361,7 +428,30 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       localModelDsparkEnabled:
         typeof patch.localModelDsparkEnabled === "boolean"
           ? patch.localModelDsparkEnabled
-          : prev.localModelDsparkEnabled
+          : prev.localModelDsparkEnabled,
+      inferenceViewerMode:
+        patch.inferenceViewerMode && VALID_INFERENCE_VIEWER_MODES.has(patch.inferenceViewerMode)
+          ? patch.inferenceViewerMode
+          : prev.inferenceViewerMode,
+      inferenceViewerWidthPx:
+        patch.inferenceViewerWidthPx !== undefined
+          ? normalizeInferenceViewerWidthPx(
+              patch.inferenceViewerWidthPx,
+              prev.inferenceViewerWidthPx
+            )
+          : prev.inferenceViewerWidthPx,
+      inferenceViewerAccent:
+        patch.inferenceViewerAccent &&
+        VALID_INFERENCE_VIEWER_ACCENTS.has(patch.inferenceViewerAccent)
+          ? patch.inferenceViewerAccent
+          : prev.inferenceViewerAccent,
+      inferenceViewerDefaultTier:
+        patch.inferenceViewerDefaultTier !== undefined
+          ? normalizeInferenceViewerTier(
+              patch.inferenceViewerDefaultTier,
+              prev.inferenceViewerDefaultTier
+            )
+          : prev.inferenceViewerDefaultTier
     }
     setJson("desktop.prefs", next)
     return next
