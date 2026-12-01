@@ -3647,6 +3647,16 @@
         "debug",
         "release"
       ]
+    },
+    {
+      "source": "psionic/examples/olmicro-stages.coax",
+      "chapter": "psionic/book/ch279-midtraining-long-context-and-eval-parity.md",
+      "stdout": "psionic/fixtures/olmicro-stages.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
     }
   ],
   "libraries": [

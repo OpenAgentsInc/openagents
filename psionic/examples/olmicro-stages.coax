@@ -1,0 +1,60 @@
+#import "Basic";
+#load "../lib/olmicro-midtrain.coax";
+
+mid_status_name :: (s: OlmicroMidStatus) -> string {
+    if s == OlmicroMidStatus.ok { return "ok"; }
+    if s == OlmicroMidStatus.shape { return "shape"; }
+    if s == OlmicroMidStatus.capacity { return "capacity"; }
+    if s == OlmicroMidStatus.stage2_drift_refused { return "stage2_drift_refused"; }
+    if s == OlmicroMidStatus.cp_eval_refused { return "cp_eval_refused"; }
+    if s == OlmicroMidStatus.narrow_ssm_state_refused { return "narrow_ssm_state_refused"; }
+    if s == OlmicroMidStatus.extrapolation_undeclared { return "extrapolation_undeclared"; }
+    return "parity_failed";
+}
+
+// book:begin example
+main :: () {
+    // 1. Exact Stage 2 (275M) and Stage 3 (64K) batch-rounded budgets.
+    b2 := olmicro_stage_budget(100000000000, 2621440);
+    b3 := olmicro_stage_budget(100000000000, 2097152);
+    print("stage2 275M: steps=% exact_tokens=%\n", b2.steps, b2.exact_tokens);
+    print("stage3 64K: steps=% exact_tokens=%\n", b3.steps, b3.exact_tokens);
+
+    // 2. Documented 810M/1.4B 55-file Stage 2 drift gate.
+    d_ref := olmicro_stage2_check_files(OlmicroSize.m810, 12252, false);
+    d_ok := olmicro_stage2_check_files(OlmicroSize.m810, 12252, true);
+    print("stage2 810M public 12252 files: default=% override=%\n",
+          mid_status_name(d_ref), mid_status_name(d_ok));
+
+    // 3. Best-fit 64K document packing and Ulysses CP=2 bit-exact NoPE attention parity.
+    docs := [4]int.[24576, 49152, 16384, 40960];
+    bin_of: [4]int; bin_used: [4]int;
+    pk := olmicro_bestfit_pack(4, 65536, 4, docs[..], bin_of[..], bin_used[..]);
+    #assert pk.status == OlmicroMidStatus.ok && pk.bins_used == 2 && pk.total_doc_tokens == 131072;
+    cp_bad := olmicro_cp_config_admit(65536, 16, 4, 4, true);
+    q: [48]f64; k: [24]f64; v: [24]f64; out1: [48]f64; out2: [48]f64;
+    for i: 0..<48 { q[i] = f64((i * 7) % 13 - 6) * 0.15; }
+    for i: 0..<24 { k[i] = f64((i * 5) % 11 - 5) * 0.15; v[i] = f64((i * 11) % 17 - 8) * 0.12; }
+    #assert olmicro_ulysses_nope_attn(4, 4, 2, 3, 1, q[..], k[..], v[..], out1[..]) == OlmicroMidStatus.ok;
+    #assert olmicro_ulysses_nope_attn(4, 4, 2, 3, 2, q[..], k[..], v[..], out2[..]) == OlmicroMidStatus.ok;
+    max_diff: f64 = 0.0;
+    for i: 0..<48 {
+        d := abs(out1[i] - out2[i]);
+        if d > max_diff { max_diff = d; }
+    }
+    #assert max_diff == 0.0;
+    print("stage3 pack: bins=% tokens=% cp_inloop_eval=% ulysses_diff=0\n",
+          pk.bins_used, pk.total_doc_tokens, mid_status_name(cp_bad));
+
+    // 4. 9-bundle eval guards (FP32 SSM + 128K extrapolation) & state_bench_v2 parity probe.
+    v_narrow := olmicro_eval_verdict(56.5, 56.5, 0.3, 65536, 65536, false, 16);
+    v_extrap := olmicro_eval_verdict(56.5, 56.5, 0.3, 131072, 65536, false, 32);
+    v_pass := olmicro_eval_verdict(56.3, 56.5, 0.3, 131072, 65536, true, 32);
+    bits := [7]int.[1, 0, 1, 0, 1, 0, 0]; // 3 ones (odd parity)
+    p_neg := olmicro_state_bench_parity(bits[..], 2.0);
+    p_std := olmicro_state_bench_parity(bits[..], 1.0);
+    #assert p_neg == -1.0 && p_std == 0.0;
+    print("eval gates: bf16_ssm=% undeclared_128k=% declared_128k=% parity_beta2=-1 parity_beta1=0\n",
+          mid_status_name(v_narrow), mid_status_name(v_extrap), mid_status_name(v_pass));
+}
+// book:end example

@@ -1,0 +1,418 @@
+// Chapter 279: Stage 2 100B midtraining, Stage 3 64K best-fit packing,
+// Ulysses context parallelism (cp_degree), 9-bundle evaluation parity gate,
+// and state_bench_v2 parity-tracking verification under allow_neg_eigval (beta = 2).
+#load "olmicro-optim.coax";
+#authority;
+
+OLMICRO_STAGE2_PUBLIC_FILES :: 12252;
+OLMICRO_STAGE2_DRIFT_FILES :: 12197;
+
+// book:begin types
+OlmicroMidStatus :: enum u8 {
+    ok;
+    shape;
+    capacity;
+    stage2_drift_refused;
+    cp_eval_refused;
+    narrow_ssm_state_refused;
+    extrapolation_undeclared;
+    parity_failed;
+}
+
+OlmicroStageBudget :: struct {
+    status: OlmicroMidStatus;
+    steps: int;
+    exact_tokens: int;
+}
+
+OlmicroPackResult :: struct {
+    status: OlmicroMidStatus;
+    bins_used: int;
+    total_doc_tokens: int;
+    efficiency: f64;
+}
+// book:end types
+
+// book:begin stages_pack
+// Exact ceil-rounded Stage 2 / Stage 3 step and token budget.
+olmicro_stage_budget :: (target_tokens: int, global_batch_tokens: int) -> OlmicroStageBudget #export_c #effects(all) {
+    if target_tokens < 1 || global_batch_tokens < 1 {
+        return OlmicroStageBudget.{status = OlmicroMidStatus.shape};
+    }
+    steps := (target_tokens + global_batch_tokens - 1) / global_batch_tokens;
+    return OlmicroStageBudget.{
+        status = OlmicroMidStatus.ok,
+        steps = steps,
+        exact_tokens = steps * global_batch_tokens
+    };
+}
+
+// Admit Stage 2 file count against Ai2's documented 810M/1.4B 55-file cluster drift.
+olmicro_stage2_check_files :: (size: OlmicroSize, file_count: int, allow_documented_drift: bool) -> OlmicroMidStatus #export_c #effects(all) {
+    is_drift_size := size == OlmicroSize.m810 || size == OlmicroSize.b1_4;
+    if is_drift_size {
+        if file_count == OLMICRO_STAGE2_DRIFT_FILES { return OlmicroMidStatus.ok; }
+        if file_count == OLMICRO_STAGE2_PUBLIC_FILES && allow_documented_drift { return OlmicroMidStatus.ok; }
+        return OlmicroMidStatus.stage2_drift_refused;
+    }
+    if file_count == OLMICRO_STAGE2_PUBLIC_FILES { return OlmicroMidStatus.ok; }
+    return OlmicroMidStatus.stage2_drift_refused;
+}
+
+// Best-fit decreasing/online document packing into seq_len bins with zero cross-doc leakage.
+olmicro_bestfit_pack :: (
+    n_docs: int,
+    seq_len: int,
+    max_bins: int,
+    doc_lens: []int,
+    bin_of: []int,
+    bin_used: []int
+) -> OlmicroPackResult #export_c #effects(all) {
+    if n_docs < 1 || seq_len < 1 || max_bins < 1 {
+        return OlmicroPackResult.{status = OlmicroMidStatus.shape};
+    }
+    if doc_lens.count < n_docs || bin_of.count < n_docs || bin_used.count < max_bins {
+        return OlmicroPackResult.{status = OlmicroMidStatus.capacity};
+    }
+    for b: 0..<max_bins { bin_used[b] = 0; }
+    bins := 1;
+    total_toks := 0;
+    for d: 0..<n_docs {
+        dl := doc_lens[d];
+        if dl < 1 || dl > seq_len { return OlmicroPackResult.{status = OlmicroMidStatus.shape}; }
+        best_b := -1;
+        best_rem := seq_len + 1; // mutant: equivalent // any rem <= seq_len < seq_len + 1 < seq_len + 2
+        for b: 0..<bins {
+            rem := seq_len - bin_used[b];
+            if rem >= dl && rem < best_rem {
+                best_rem = rem;
+                best_b = b;
+            }
+        }
+        if best_b < 0 {
+            if bins >= max_bins { return OlmicroPackResult.{status = OlmicroMidStatus.capacity}; }
+            best_b = bins;
+            bins += 1;
+        }
+        bin_of[d] = best_b;
+        bin_used[best_b] += dl;
+        total_toks += dl;
+    }
+    eff := f64(total_toks) / f64(bins * seq_len);
+    return OlmicroPackResult.{
+        status = OlmicroMidStatus.ok,
+        bins_used = bins,
+        total_doc_tokens = total_toks,
+        efficiency = eff
+    };
+}
+
+// Intra-document causal attention mask for packed Stage 3 sequences.
+olmicro_doc_causal_allowed :: (pos_q: int, pos_k: int, doc_ids: []int) -> bool #export_c #effects(all) {
+    if pos_q < 0 || pos_k < 0 || pos_q >= doc_ids.count || pos_k > pos_q { return false; }
+    return doc_ids[pos_q] == doc_ids[pos_k];
+}
+// book:end stages_pack
+
+// book:begin ulysses_eval
+// Admit Ulysses context-parallel training config; refuse full-logit in-loop eval when cp_degree > 1.
+olmicro_cp_config_admit :: (
+    seq_len: int,
+    n_heads: int,
+    kv_heads: int,
+    cp_degree: int,
+    in_loop_full_logit_eval: bool
+) -> OlmicroMidStatus #export_c #effects(all) {
+    if seq_len < 1 || n_heads < 1 || kv_heads < 1 || cp_degree < 1 ||
+       n_heads % kv_heads != 0 || seq_len % cp_degree != 0 ||
+       n_heads % cp_degree != 0 || kv_heads % cp_degree != 0 {
+        return OlmicroMidStatus.shape;
+    }
+    if cp_degree > 1 && in_loop_full_logit_eval {
+        return OlmicroMidStatus.cp_eval_refused;
+    }
+    return OlmicroMidStatus.ok;
+}
+
+// Ulysses context-parallel NoPE GQA attention: each CP rank r owns a disjoint head shard
+// over the full gathered sequence, reproducing single-rank attention bit-for-bit.
+olmicro_ulysses_nope_attn :: (
+    seq_len: int,
+    n_heads: int,
+    kv_heads: int,
+    dk: int,
+    cp_degree: int,
+    q: []f64,
+    k: []f64,
+    v: []f64,
+    out: []f64
+) -> OlmicroMidStatus #export_c #effects(all) {
+    if dk < 1 || olmicro_cp_config_admit(seq_len, n_heads, kv_heads, cp_degree, false) != OlmicroMidStatus.ok {
+        return OlmicroMidStatus.shape;
+    }
+    q_need := seq_len * n_heads * dk;
+    kv_need := seq_len * kv_heads * dk;
+    if q.count < q_need || k.count < kv_need || v.count < kv_need || out.count < q_need {
+        return OlmicroMidStatus.capacity;
+    }
+    h_per_rank := n_heads / cp_degree;
+    group := n_heads / kv_heads;
+    scale := 1.0 / sqrt(f64(dk));
+    for r: 0..<cp_degree {
+        h_start := r * h_per_rank;
+        for lh: 0..<h_per_rank {
+            h := h_start + lh;
+            kvh := h / group;
+            for t: 0..<seq_len {
+                q_off := (t * n_heads + h) * dk;
+                max_s: f64 = -1e300;
+                for s: 0..<(t + 1) {
+                    k_off := (s * kv_heads + kvh) * dk;
+                    dot: f64 = 0.0;
+                    for d: 0..<dk { dot += q[q_off + d] * k[k_off + d]; }
+                    sc := dot * scale;
+                    if sc > max_s { max_s = sc; } // mutant: equivalent // equal score keeps identical max_s
+                }
+                sum_w: f64 = 0.0;
+                for d: 0..<dk { out[q_off + d] = 0.0; }
+                for s: 0..<(t + 1) {
+                    k_off := (s * kv_heads + kvh) * dk;
+                    dot: f64 = 0.0;
+                    for d: 0..<dk { dot += q[q_off + d] * k[k_off + d]; }
+                    w := exp(dot * scale - max_s);
+                    sum_w += w;
+                    for d: 0..<dk { out[q_off + d] += w * v[k_off + d]; }
+                }
+                for d: 0..<dk { out[q_off + d] /= sum_w; }
+            }
+        }
+    }
+    return OlmicroMidStatus.ok;
+}
+
+// 9-bundle evaluation parity verdict gate enforcing FP32 SSM state, extrapolation disclosure, and noise floor.
+olmicro_eval_verdict :: (
+    candidate: f64,
+    reference: f64,
+    noise_floor: f64,
+    eval_len: int,
+    train_max_pos: int,
+    declared_extrapolation: bool,
+    ssm_state_bits: int
+) -> OlmicroMidStatus #export_c #effects(all) {
+    if !olmicro_f64_finite(candidate) || !olmicro_f64_finite(reference) ||
+       !olmicro_f64_finite(noise_floor) || noise_floor <= 0.0 ||
+       eval_len < 1 || train_max_pos < 1 {
+        return OlmicroMidStatus.shape;
+    }
+    if ssm_state_bits < 32 { return OlmicroMidStatus.narrow_ssm_state_refused; }
+    if eval_len > train_max_pos && !declared_extrapolation {
+        return OlmicroMidStatus.extrapolation_undeclared;
+    }
+    if abs(candidate - reference) <= noise_floor { return OlmicroMidStatus.ok; }
+    return OlmicroMidStatus.parity_failed;
+}
+
+// State-tracking parity probe (state_bench_v2 mechanism):
+// With allow_neg_eigval (beta = 2.0), state update S_t = (1 - beta * bit) * S_{t-1}
+// flips sign cleanly on every 1-bit (+1 <-> -1); without it (beta = 1.0), S collapses to 0.
+olmicro_state_bench_parity :: (bits: []int, beta: f64) -> f64 #export_c #effects(all) {
+    if !olmicro_f64_finite(beta) || beta <= 0.0 || beta > 2.0 { return 0.0; }
+    s: f64 = 1.0;
+    for i: 0..<bits.count {
+        if bits[i] != 0 {
+            s = (1.0 - beta) * s;
+        }
+    }
+    return s;
+}
+// book:end ulysses_eval
+
+#test "Stage 2 and Stage 3 budgets and 810M/1.4B documented drift gate" {
+    // 275M Stage 2: 100B / 2,621,440 = 38,147 steps (100,000,071,680 tokens).
+    b2 := olmicro_stage_budget(100000000000, 2621440);
+    #assert b2.status == OlmicroMidStatus.ok && b2.steps == 38147 && b2.exact_tokens == 100000071680;
+    // Stage 3: 100B / 2,097,152 = 47,684 steps.
+    b3 := olmicro_stage_budget(100000000000, 2097152);
+    #assert b3.status == OlmicroMidStatus.ok && b3.steps == 47684 && b3.exact_tokens == 47684 * 2097152;
+    // Exact division check (no off-by-one +1 step).
+    b_eq := olmicro_stage_budget(100, 10);
+    #assert b_eq.status == OlmicroMidStatus.ok && b_eq.steps == 10 && b_eq.exact_tokens == 100;
+    b_min := olmicro_stage_budget(1, 1);
+    #assert b_min.status == OlmicroMidStatus.ok && b_min.steps == 1;
+    #assert olmicro_stage_budget(0, 10).status == OlmicroMidStatus.shape;
+    #assert olmicro_stage_budget(10, 0).status == OlmicroMidStatus.shape;
+
+    // Stage 2 file-count drift gate across scales.
+    #assert olmicro_stage2_check_files(OlmicroSize.m275, 12252, false) == OlmicroMidStatus.ok;
+    #assert olmicro_stage2_check_files(OlmicroSize.m450, 12252, false) == OlmicroMidStatus.ok;
+    #assert olmicro_stage2_check_files(OlmicroSize.b2_7, 12252, false) == OlmicroMidStatus.ok;
+    #assert olmicro_stage2_check_files(OlmicroSize.m275, 12197, true) == OlmicroMidStatus.stage2_drift_refused;
+    #assert olmicro_stage2_check_files(OlmicroSize.m810, 12197, false) == OlmicroMidStatus.ok;
+    #assert olmicro_stage2_check_files(OlmicroSize.b1_4, 12197, false) == OlmicroMidStatus.ok;
+    #assert olmicro_stage2_check_files(OlmicroSize.m810, 12252, false) == OlmicroMidStatus.stage2_drift_refused;
+    #assert olmicro_stage2_check_files(OlmicroSize.b1_4, 12252, false) == OlmicroMidStatus.stage2_drift_refused;
+    #assert olmicro_stage2_check_files(OlmicroSize.m810, 12252, true) == OlmicroMidStatus.ok;
+    #assert olmicro_stage2_check_files(OlmicroSize.b1_4, 12252, true) == OlmicroMidStatus.ok;
+    #assert olmicro_stage2_check_files(OlmicroSize.m810, 12000, true) == OlmicroMidStatus.stage2_drift_refused;
+}
+
+#test "Stage 3 best-fit packing beats first-fit and enforces zero cross-document leakage" {
+    // Docs [4, 7, 3, 6] into seq_len = 10:
+    // bin0=4 (rem 6), bin1=7 (rem 3); doc2=3 best-fits bin1 (rem 3 == 3, tighter than bin0 rem 6)!
+    // Then doc3=6 fits bin0 (rem 6 == 6) -> 2 bins at 100% efficiency! (First-fit would use 3 bins!)
+    lens := [4]int.[4, 7, 3, 6];
+    bin_of: [4]int;
+    bin_used := [4]int.[99, 99, 99, 99]; // pre-dirty to verify zeroing
+    pr := olmicro_bestfit_pack(4, 10, 4, lens[..], bin_of[..], bin_used[..]);
+    #assert pr.status == OlmicroMidStatus.ok && pr.bins_used == 2 && pr.total_doc_tokens == 20;
+    #assert abs(pr.efficiency - 1.0) < 0.000001;
+    #assert bin_of[0] == 0 && bin_of[1] == 1 && bin_of[2] == 1 && bin_of[3] == 0;
+    #assert bin_used[0] == 10 && bin_used[1] == 10 && bin_used[2] == 0 && bin_used[3] == 0;
+
+    // Exact boundary docs: dl == seq_len fits bin 0 (kills seq_len + 1 -> seq_len - 1),
+    // 3-bin best-fit tie-break and tightest middle bin (kills best_rem=rem removal, '<'->'<=' and bins+=2).
+    d1 := [1]int.[10]; bo1: [1]int; bu1: [2]int;
+    p1 := olmicro_bestfit_pack(1, 10, 2, d1[..], bo1[..], bu1[..]);
+    #assert p1.status == OlmicroMidStatus.ok && p1.bins_used == 1 && bo1[0] == 0;
+    // Bins opened: bin0=5 (rem 5), bin1=8 (rem 2), bin2=6 (rem 4). Doc 2 fits tightest bin1!
+    d3 := [4]int.[5, 8, 6, 2]; bo3: [4]int; bu3: [4]int;
+    p3 := olmicro_bestfit_pack(4, 10, 4, d3[..], bo3[..], bu3[..]);
+    #assert p3.status == OlmicroMidStatus.ok && p3.bins_used == 3 && bo3[3] == 1;
+    // Equal-rem tie-break: bin0=5 (rem 5), bin1=5 (rem 5) -> doc 6 opens bin1, doc 2 breaks tie to bin0.
+    dtie := [3]int.[6, 6, 3]; bot: [3]int; but: [3]int;
+    ptie := olmicro_bestfit_pack(3, 10, 2, dtie[..], bot[..], but[..]);
+    #assert ptie.status == OlmicroMidStatus.ok && ptie.bins_used == 2 && bot[2] == 0;
+    // Overflow max_bins exactly at boundary bins == max_bins (kills >= -> >).
+    dov := [3]int.[6, 6, 6]; bo_ov: [3]int; bu_ov: [2]int;
+    #assert olmicro_bestfit_pack(3, 10, 2, dov[..], bo_ov[..], bu_ov[..]).status == OlmicroMidStatus.capacity;
+    dmin := [1]int.[1]; bomin: [1]int; bumin: [1]int;
+    #assert olmicro_bestfit_pack(1, 1, 1, dmin[..], bomin[..], bumin[..]).status == OlmicroMidStatus.ok;
+    // Error paths: invalid counts, capacity, doc_len bounds, overflowing max_bins.
+    #assert olmicro_bestfit_pack(0, 10, 4, lens[..], bin_of[..], bin_used[..]).status == OlmicroMidStatus.shape;
+    #assert olmicro_bestfit_pack(4, 0, 4, lens[..], bin_of[..], bin_used[..]).status == OlmicroMidStatus.shape;
+    #assert olmicro_bestfit_pack(4, 10, 0, lens[..], bin_of[..], bin_used[..]).status == OlmicroMidStatus.shape;
+    #assert olmicro_bestfit_pack(4, 10, 4, lens[0..<3], bin_of[..], bin_used[..]).status == OlmicroMidStatus.capacity;
+    #assert olmicro_bestfit_pack(4, 10, 4, lens[..], bin_of[0..<3], bin_used[..]).status == OlmicroMidStatus.capacity;
+    #assert olmicro_bestfit_pack(4, 10, 4, lens[..], bin_of[..], bin_used[0..<3]).status == OlmicroMidStatus.capacity;
+    #assert olmicro_bestfit_pack(4, 10, 1, lens[..], bin_of[..], bin_used[..]).status == OlmicroMidStatus.capacity;
+    bad0 := [1]int.[0];
+    #assert olmicro_bestfit_pack(1, 10, 1, bad0[..], bo1[..], bu1[..]).status == OlmicroMidStatus.shape;
+    badhi := [1]int.[11];
+    #assert olmicro_bestfit_pack(1, 10, 1, badhi[..], bo1[..], bu1[..]).status == OlmicroMidStatus.shape;
+
+    // Cross-document attention mask: doc 0 at [0,1,2], doc 1 at [3,4].
+    dids := [5]int.[0, 0, 0, 1, 1];
+    #assert olmicro_doc_causal_allowed(0, 0, dids[..]);
+    #assert olmicro_doc_causal_allowed(2, 0, dids[..]);
+    #assert !olmicro_doc_causal_allowed(1, 2, dids[..]);
+    #assert !olmicro_doc_causal_allowed(3, 2, dids[..]);
+    #assert olmicro_doc_causal_allowed(4, 3, dids[..]);
+    #assert !olmicro_doc_causal_allowed(-1, 0, dids[..]);
+    #assert !olmicro_doc_causal_allowed(0, -1, dids[..]);
+    #assert !olmicro_doc_causal_allowed(5, 0, dids[..]);
+    #assert !olmicro_doc_causal_allowed(0, 5, dids[..]);
+}
+
+#test "Ulysses CP matches single-rank NoPE attention bit-for-bit and refuses invalid in-loop eval" {
+    // Admission checks: minimal 1s + 64K cp=4 + cp=2 in-loop eval refusal.
+    #assert olmicro_cp_config_admit(1, 1, 1, 1, false) == OlmicroMidStatus.ok;
+    #assert olmicro_cp_config_admit(65536, 16, 4, 4, false) == OlmicroMidStatus.ok;
+    #assert olmicro_cp_config_admit(65536, 16, 4, 1, true) == OlmicroMidStatus.ok;
+    #assert olmicro_cp_config_admit(4, 2, 2, 2, true) == OlmicroMidStatus.cp_eval_refused;
+    #assert olmicro_cp_config_admit(0, 16, 4, 4, false) == OlmicroMidStatus.shape;
+    #assert olmicro_cp_config_admit(8, 0, 4, 1, false) == OlmicroMidStatus.shape;
+    #assert olmicro_cp_config_admit(8, 4, 0, 1, false) == OlmicroMidStatus.shape;
+    #assert olmicro_cp_config_admit(8, 4, 2, 0, false) == OlmicroMidStatus.shape;
+    #assert olmicro_cp_config_admit(8, 5, 2, 1, false) == OlmicroMidStatus.shape;
+    #assert olmicro_cp_config_admit(7, 4, 2, 2, false) == OlmicroMidStatus.shape;
+    #assert olmicro_cp_config_admit(8, 6, 2, 4, false) == OlmicroMidStatus.shape;
+    #assert olmicro_cp_config_admit(8, 4, 2, 4, false) == OlmicroMidStatus.shape;
+
+    // Minimal dk=1 case + large-logit numerical stability case (dot*scale > 800 overflows exp without max_s!).
+    q1 := [1]f64.[1.0]; k1 := [1]f64.[1.0]; v1 := [1]f64.[3.5]; o1 := [1]f64.[99.0];
+    #assert olmicro_ulysses_nope_attn(1, 1, 1, 1, 1, q1[..], k1[..], v1[..], o1[..]) == OlmicroMidStatus.ok;
+    #assert abs(o1[0] - 3.5) < 0.000001;
+    // Large-magnitude 2-token, 2-head, 2-kv, dk=3 case: dot*scale = (40*40)/sqrt(3) ~ 923 -> overflows without max_s!
+    // Position s=0 has large dot on d=0 (40*40=1600), s=1 has larger dot on d=2 (42*42=1764) -> picks v[s=1] cleanly.
+    qb := [12]f64.[40.0, 1.0, 42.0,   1.0, 40.0, 2.0,
+                   40.0, 1.0, 42.0,   1.0, 40.0, 2.0];
+    kb := [12]f64.[40.0, 0.0,  0.0,   0.0, 40.0, 0.0,
+                    0.0, 0.0, 42.0,   0.0,  0.0, 42.0];
+    vb := [12]f64.[1.0, 2.0, 3.0,     4.0, 5.0, 6.0,
+                   7.0, 8.0, 9.0,    10.0, 11.0, 12.0];
+    ob := [12]f64.[99.0, 99.0, 99.0, 99.0, 99.0, 99.0, 99.0, 99.0, 99.0, 99.0, 99.0, 99.0];
+    #assert olmicro_ulysses_nope_attn(2, 2, 2, 3, 2, qb[..], kb[..], vb[..], ob[..]) == OlmicroMidStatus.ok;
+    // For t=1, head 0: s=1 score (1764/sqrt3 ~ 1018) dominates s=0 (1600/sqrt3 ~ 924), so ob[t=1,h=0] == [7,8,9]!
+    // For t=1, head 1: s=0 score (1600/sqrt3 ~ 924) dominates s=1 (84/sqrt3 ~ 48), so ob[t=1,h=1] == [4,5,6]!
+    #assert abs(ob[6] - 7.0) < 0.0001 && abs(ob[7] - 8.0) < 0.0001 && abs(ob[8] - 9.0) < 0.0001;
+    #assert abs(ob[9] - 4.0) < 0.0001 && abs(ob[10] - 5.0) < 0.0001 && abs(ob[11] - 6.0) < 0.0001;
+
+    // Bit-exact comparison: seq_len=4, n_heads=4, kv_heads=2, dk=3, cp_degree=1 vs cp_degree=2.
+    q: [48]f64; k: [24]f64; v: [24]f64;
+    for i: 0..<48 { q[i] = f64((i * 7) % 13 - 6) * 0.15; }
+    for i: 0..<24 { k[i] = f64((i * 5) % 11 - 5) * 0.15; v[i] = f64((i * 11) % 17 - 8) * 0.12; }
+    out1: [48]f64; out2: [48]f64;
+    for i: 0..<48 { out1[i] = 99.0; out2[i] = 99.0; }
+    #assert olmicro_ulysses_nope_attn(4, 4, 2, 3, 1, q[..], k[..], v[..], out1[..]) == OlmicroMidStatus.ok;
+    #assert olmicro_ulysses_nope_attn(4, 4, 2, 3, 2, q[..], k[..], v[..], out2[..]) == OlmicroMidStatus.ok;
+    sum_abs: f64 = 0.0;
+    for i: 0..<48 {
+        #assert abs(out1[i] - out2[i]) == 0.0;
+        sum_abs += abs(out2[i]);
+    }
+    #assert sum_abs > 1.0;
+    // Compare directly against Ch 277 olmicro_attn_seq_fwd on a 2-head, 2-kv, dk=3 case!
+    q2 := [12]f64.[0.3, -0.2, 0.5, -0.1, 0.4, 0.2, -0.4, 0.6, -0.3, 0.2, -0.5, 0.1];
+    k2 := [12]f64.[0.2, 0.4, -0.1, 0.5, -0.2, 0.3, -0.3, 0.1, 0.4, 0.1, 0.6, -0.2];
+    v2 := [12]f64.[1.0, -0.5, 0.2, -0.3, 0.8, -0.4, 0.7, 0.2, -0.9, -0.6, 0.4, 0.5];
+    g2: [12]f64; nw := [3]f64.[1.0, 1.0, 1.0];
+    qn: [12]f64; kn: [12]f64; probs: [8]f64; araw: [12]f64; aout: [12]f64; uo: [12]f64;
+    for i: 0..<12 { uo[i] = 99.0; }
+    sh := OlmicroAttnShape.{n_heads = 2, n_kv_heads = 2, head_dim = 3, norm_eps = 0.00001, max_seq = 8};
+    #assert olmicro_attn_seq_fwd(sh, 2, q2[..], k2[..], v2[..], g2[..], nw[..], nw[..], qn[..], kn[..], probs[..], araw[..], aout[..]) == OlmicroBwdStatus.ok;
+    #assert olmicro_ulysses_nope_attn(2, 2, 2, 3, 2, qn[..], kn[..], v2[..], uo[..]) == OlmicroMidStatus.ok;
+    for i: 0..<12 { #assert abs(uo[i] - araw[i]) < 0.000000000001; }
+
+    // Error paths on Ulysses attention.
+    #assert olmicro_ulysses_nope_attn(4, 4, 2, 0, 2, q[..], k[..], v[..], out2[..]) == OlmicroMidStatus.shape;
+    #assert olmicro_ulysses_nope_attn(4, 4, 2, 3, 4, q[..], k[..], v[..], out2[..]) == OlmicroMidStatus.shape;
+    #assert olmicro_ulysses_nope_attn(4, 4, 2, 3, 2, q[0..<47], k[..], v[..], out2[..]) == OlmicroMidStatus.capacity;
+    #assert olmicro_ulysses_nope_attn(4, 4, 2, 3, 2, q[..], k[0..<23], v[..], out2[..]) == OlmicroMidStatus.capacity;
+    #assert olmicro_ulysses_nope_attn(4, 4, 2, 3, 2, q[..], k[..], v[0..<23], out2[..]) == OlmicroMidStatus.capacity;
+    #assert olmicro_ulysses_nope_attn(4, 4, 2, 3, 2, q[..], k[..], v[..], out2[0..<47]) == OlmicroMidStatus.capacity;
+}
+
+#test "Evaluation parity verdict gate and allow_neg_eigval state_bench_v2 parity tracking" {
+    // Parity pass / exact dyadic boundary / fail / guards.
+    #assert olmicro_eval_verdict(56.3, 56.5, 0.3, 65536, 65536, false, 32) == OlmicroMidStatus.ok;
+    #assert olmicro_eval_verdict(56.75, 56.5, 0.25, 65536, 65536, false, 32) == OlmicroMidStatus.ok;
+    #assert olmicro_eval_verdict(56.0, 56.5, 0.3, 65536, 65536, false, 32) == OlmicroMidStatus.parity_failed;
+    #assert olmicro_eval_verdict(56.5, 56.5, 0.3, 131072, 65536, true, 32) == OlmicroMidStatus.ok;
+    #assert olmicro_eval_verdict(56.5, 56.5, 0.3, 131072, 65536, false, 32) == OlmicroMidStatus.extrapolation_undeclared;
+    #assert olmicro_eval_verdict(56.5, 56.5, 0.3, 65536, 65536, false, 16) == OlmicroMidStatus.narrow_ssm_state_refused;
+    #assert olmicro_eval_verdict(56.5, 56.5, 0.3, 1, 1, false, 32) == OlmicroMidStatus.ok;
+    #assert olmicro_eval_verdict(56.5, 56.5, 0.0, 65536, 65536, false, 32) == OlmicroMidStatus.shape;
+    #assert olmicro_eval_verdict(56.5, 56.5, 0.3, 0, 65536, false, 32) == OlmicroMidStatus.shape;
+    #assert olmicro_eval_verdict(56.5, 56.5, 0.3, 65536, 0, false, 32) == OlmicroMidStatus.shape;
+    inf_v := 1e308; inf_v = inf_v * 10.0;
+    #assert olmicro_eval_verdict(inf_v, 56.5, 0.3, 65536, 65536, false, 32) == OlmicroMidStatus.shape;
+    #assert olmicro_eval_verdict(56.5, inf_v, 0.3, 65536, 65536, false, 32) == OlmicroMidStatus.shape;
+    #assert olmicro_eval_verdict(56.5, 56.5, inf_v, 65536, 65536, false, 32) == OlmicroMidStatus.shape;
+
+    // state_bench_v2 parity probe: odd length (7 bits -> 3 ones [odd] and 4 zeros [even]) kills !=0 -> ==0!
+    // Also a 1-element [1] sequence kills !=0 -> !=1.
+    odd_bits := [7]int.[1, 0, 1, 0, 1, 0, 0];
+    even_bits := [7]int.[1, 0, 1, 1, 0, 1, 0];
+    one_bit := [1]int.[1];
+    #assert olmicro_state_bench_parity(odd_bits[..], 2.0) == -1.0;
+    #assert olmicro_state_bench_parity(even_bits[..], 2.0) == 1.0;
+    #assert olmicro_state_bench_parity(one_bit[..], 2.0) == -1.0;
+    // Standard beta = 1.0 (no negative eigenvalues) collapses to 0.0 and loses parity!
+    #assert olmicro_state_bench_parity(odd_bits[..], 1.0) == 0.0;
+    #assert olmicro_state_bench_parity(even_bits[..], 1.0) == 0.0;
+    // Invalid beta bounds.
+    #assert olmicro_state_bench_parity(odd_bits[..], 0.0) == 0.0;
+    #assert olmicro_state_bench_parity(odd_bits[..], 2.1) == 0.0;
+    #assert olmicro_state_bench_parity(odd_bits[..], inf_v) == 0.0;
+}

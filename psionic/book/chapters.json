@@ -6553,8 +6553,8 @@
       "number": 279,
       "title": "Midtraining, 64K long context and evaluation parity",
       "file": "ch279-midtraining-long-context-and-eval-parity.md",
-      "status": "design draft",
-      "profile": null,
+      "status": "partly implemented",
+      "profile": "olmicro-midtrain-v1, #authority binary64 CPU Stage 2/3 budgeting, 64K best-fit packing, Ulysses CP attention parity & eval guards (live 100B GPU Stage 2/3 & 9-bundle eval runs remain)",
       "depends_on": [
         137,
         239,
@@ -6562,8 +6562,13 @@
         241,
         278
       ],
-      "source": [],
-      "qualified_targets": [],
+      "source": [
+        "psionic/examples/olmicro-stages.coax",
+        "psionic/lib/olmicro-midtrain.coax"
+      ],
+      "qualified_targets": [
+        "cpu"
+      ],
       "adopted_by": []
     },
     {
