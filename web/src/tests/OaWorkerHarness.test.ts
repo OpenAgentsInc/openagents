@@ -9,20 +9,26 @@ import {
   buildMemTraceReport,
   buildPostCompactWorkingSetSection,
   buildQueryKnowledgeRecall,
+  canonicalizeToolCallInput,
   checkBroadOrTccScan,
   checkEditIntegrity,
+  computeToolCallSig,
   computeToolPulseErrorSig,
   computeTrackedRepoHash,
   createEmptyFaithCheckReceipts,
   detectSecretInMemoryText,
   discoverMultiRepoWorkspaceSection,
+  DUPLICATE_TOOL_HARD_BLOCK_MESSAGE,
   evaluateFaithCheckReply,
+  evaluateToolCallLoopWindow,
   extractActiveUserGoal,
   extractHighValueAnchors,
   findDepSyncConsumerHint,
   hashFileOnDisk,
+  isGoalModePrompt,
   obsMaskBreakEven,
   OpenAgentsEngine,
+  type OpenAgentsEngineEvent,
   planPostCompactRestore,
   restoreBudgetForWindow,
   restoreItemCap,
@@ -31,6 +37,7 @@ import {
   shrinkHeadTail,
   unwrapConversationCheckpoint,
   VerifiedMemoryLedger,
+  type ToolCallWindowEntry,
   type TrackedWorkspaceCmd,
   type TrackedWorkspaceFile
 } from "../opencode/index.ts"
@@ -220,6 +227,52 @@ describe("oa-worker hillclimbed core algorithms", () => {
     expect(unwrapConversationCheckpoint(`<conversation-checkpoint>\n  hello  \n</conversation-checkpoint>`)).toBe(
       "hello"
     )
+  })
+
+  it("sliding-window loop breaker catches A-A-A, periodic A-B-A-B cycles, shell head/tail normalization, editEpoch resets, and FireLoop trips (#14225)", () => {
+    // Whitespace & head/tail wrapper normalization on shell commands
+    const s1 = computeToolCallSig("shell", { command: "git diff web/src/client/BareApp.ts | grep tok" })
+    const s2 = computeToolCallSig("shell", {
+      command: "git   diff   web/src/client/BareApp.ts | grep tok | head -n 40 2>&1"
+    })
+    expect(s1).toBe(s2)
+    expect(canonicalizeToolCallInput("shell", { command: "sed -n '1,50p' a.ts | tail -n 20" })).toBe(
+      "sed -n '1,50p' a.ts"
+    )
+
+    // 1. Consecutive A -> A -> A -> A: allow -> warn -> hard_block -> fire_loop (2 consecutive hard blocks)
+    const entryA = (editEpoch = 0): ToolCallWindowEntry => ({
+      sig: s1,
+      tool: "shell",
+      summary: "shell(git diff)",
+      editEpoch
+    })
+    const w1: Array<ToolCallWindowEntry> = []
+    expect(evaluateToolCallLoopWindow(w1, entryA(0), 0).action).toBe("allow")
+    w1.push(entryA(0))
+    expect(evaluateToolCallLoopWindow(w1, entryA(0), 0).action).toBe("warn")
+    w1.push(entryA(0))
+    expect(evaluateToolCallLoopWindow(w1, entryA(0), 0).action).toBe("hard_block")
+    w1.push(entryA(0))
+    expect(evaluateToolCallLoopWindow(w1, entryA(0), 1).action).toBe("fire_loop")
+
+    // Edit increments editEpoch -> identical command is allowed again!
+    expect(evaluateToolCallLoopWindow(w1, entryA(1), 0).action).toBe("allow")
+
+    // 2. Periodic cycle A, B, A, B, A, B (unchanged editEpoch) -> hard_block on 3rd A, fire_loop on 3rd B
+    const sB = computeToolCallSig("read", { path: "BareConvexSync.ts" })
+    const entryB: ToolCallWindowEntry = { sig: sB, tool: "read", summary: "read(BareConvexSync.ts)", editEpoch: 0 }
+    const w2: Array<ToolCallWindowEntry> = [entryA(0), entryB, entryA(0), entryB]
+    const thirdA = evaluateToolCallLoopWindow(w2, entryA(0), 0)
+    expect(thirdA.action).toBe("hard_block")
+    expect(thirdA.isPeriodicCycle).toBe(true)
+    w2.push(entryA(0))
+    const thirdB = evaluateToolCallLoopWindow(w2, entryB, 1)
+    expect(thirdB.action).toBe("fire_loop")
+    expect(thirdB.isPeriodicCycle).toBe(true)
+
+    expect(isGoalModePrompt("/goal finish all issues")).toBe(true)
+    expect(isGoalModePrompt("fix BareApp.ts")).toBe(false)
   })
 
   it("MemTrace (2610.04838): detects external file drift and invalidates superseded command verdicts", () => {
@@ -861,6 +914,269 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
     } finally {
       await engine.close()
       server.close()
+    }
+  }, 30_000)
+
+  it("hard-blocks periodic A-B-A-B-A cycles in execute.before, trips FireLoop on consecutive hard blocks, and enforces read-only spin + step cap (#14225)", async () => {
+    const ws = makeTempDir("oa-loop-breaker-ws-")
+    const cfgDir1 = makeTempDir("oa-loop-breaker-cfg1-")
+    const cfgDir2 = makeTempDir("oa-loop-breaker-cfg2-")
+    const cfgDir3 = makeTempDir("oa-loop-breaker-cfg3-")
+    fs.writeFileSync(path.join(ws, "a.txt"), "alpha\n", "utf8")
+    fs.writeFileSync(path.join(ws, "b.txt"), "beta\n", "utf8")
+    const counterPath = path.join(ws, "exec_count.txt")
+
+    // Part A: Periodic cycle A, B, A, B, A (hard-blocked: zero shell execution!), B (2nd hard-block -> FireLoop halt!)
+    const bodiesCycle: Array<Record<string, unknown>> = []
+    const eventsCycle: Array<OpenAgentsEngineEvent> = []
+    let cycleStep = 0
+    const serverCycle = http.createServer(async (req, res) => {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+      const tools = Array.isArray(body["tools"]) ? body["tools"] : []
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (delta: Record<string, unknown>, finish: string | null = null) =>
+        `data: ${JSON.stringify({
+          id: `cyc-${cycleStep}`,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, delta, finish_reason: finish }]
+        })}\n\n`
+      if (tools.length === 0) {
+        res.write(frame({ role: "assistant", content: "Title" }))
+        res.write(frame({}, "stop"))
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+      cycleStep += 1
+      bodiesCycle.push(body)
+      if (cycleStep <= 10) {
+        const isA = cycleStep % 2 === 1
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: `call_cyc_${cycleStep}`,
+                type: "function",
+                function: {
+                  name: "shell",
+                  arguments: JSON.stringify({
+                    command: isA
+                      ? `printf x >> ${JSON.stringify(counterPath)} && cat a.txt`
+                      : "cat b.txt"
+                  })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      } else {
+        res.write(frame({ role: "assistant", content: "Should never reach step 11." }))
+        res.write(frame({}, "stop"))
+      }
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+    await new Promise<void>((resolve) => serverCycle.listen(0, "127.0.0.1", () => resolve()))
+    const portCycle = (serverCycle.address() as AddressInfo).port
+
+    const engineCycle = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${portCycle}`,
+      configDir: cfgDir1,
+      databasePath: ":memory:",
+      requireAuth: true,
+      initialAuthHeader: "Bearer oa_at_loop_test",
+      harness: { gitSnapshot: false },
+      onEvent: (ev) => eventsCycle.push(ev)
+    })
+
+    try {
+      await engineCycle.sendPrompt("Inspect a.txt and b.txt")
+      await engineCycle.waitForIdle()
+
+      const diag = engineCycle.getHarnessDiagnostics()
+      expect(diag.loopHardBlocks).toBeGreaterThanOrEqual(2)
+      expect(diag.fireLoopHalts).toBeGreaterThanOrEqual(1)
+      // Command A ran ONLY twice (#1 and #3); #5 was hard-blocked BEFORE shell execution!
+      expect(fs.readFileSync(counterPath, "utf8")).toBe("xx")
+      // Model received the exact hard-block message on step 6 after step 5 was blocked
+      expect(JSON.stringify(bodiesCycle)).toContain(DUPLICATE_TOOL_HARD_BLOCK_MESSAGE)
+      // FireLoop surfaced a direct status reply and halted the turn well before step 10
+      expect(cycleStep).toBeLessThanOrEqual(7)
+      expect(eventsCycle.some((e) => e.kind === "fire_loop_halted")).toBe(true)
+      expect(eventsCycle.some((e) => e.kind === "reply" && e.text.includes("[FireLoop]"))).toBe(true)
+    } finally {
+      await engineCycle.close()
+      serverCycle.close()
+    }
+
+    // Part B: Read-only spin cue at 18 calls + step wrap-up cue + hard step cap (bypassed in /goal mode)
+    const bodiesSpin: Array<Record<string, unknown>> = []
+    const eventsSpin: Array<OpenAgentsEngineEvent> = []
+    let spinStep = 0
+    const serverSpin = http.createServer(async (req, res) => {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+      const tools = Array.isArray(body["tools"]) ? body["tools"] : []
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (delta: Record<string, unknown>, finish: string | null = null) =>
+        `data: ${JSON.stringify({
+          id: `spin-${spinStep}`,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, delta, finish_reason: finish }]
+        })}\n\n`
+      if (tools.length === 0) {
+        res.write(frame({ role: "assistant", content: "Title" }))
+        res.write(frame({}, "stop"))
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+      spinStep += 1
+      bodiesSpin.push(body)
+      if (spinStep <= 24) {
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: `call_spin_${spinStep}`,
+                type: "function",
+                function: {
+                  name: "shell",
+                  arguments: JSON.stringify({ command: `echo probe_${spinStep}` })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      } else {
+        res.write(frame({ role: "assistant", content: "Done." }))
+        res.write(frame({}, "stop"))
+      }
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+    await new Promise<void>((resolve) => serverSpin.listen(0, "127.0.0.1", () => resolve()))
+    const portSpin = (serverSpin.address() as AddressInfo).port
+
+    const engineSpin = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${portSpin}`,
+      configDir: cfgDir2,
+      databasePath: ":memory:",
+      requireAuth: true,
+      initialAuthHeader: "Bearer oa_at_spin_test",
+      harness: {
+        gitSnapshot: false,
+        contextWindowTokens: 32_768,
+        maxTurnSteps: 20
+      },
+      onEvent: (ev) => eventsSpin.push(ev)
+    })
+
+    try {
+      await engineSpin.sendPrompt("Explore files endlessly")
+      await engineSpin.waitForIdle()
+
+      const allSpinJson = JSON.stringify(bodiesSpin)
+      // Wrap-up cue at step 10 (maxTurnSteps - 10) AND Read-Only Spin Budget cue at step 18
+      expect(allSpinJson).toContain("[Harness: Step Budget] 10/20")
+      expect(allSpinJson).toContain("[Harness: Read-Only Spin Budget]")
+      // Hard step cap tripped at step 21 before step 24!
+      expect(spinStep).toBeLessThanOrEqual(22)
+      expect(engineSpin.getHarnessDiagnostics().fireLoopHalts).toBeGreaterThanOrEqual(1)
+      expect(eventsSpin.some((e) => e.kind === "fire_loop_halted" && e.triggerKind === "step_cap")).toBe(true)
+    } finally {
+      await engineSpin.close()
+      serverSpin.close()
+    }
+
+    // Part C: `/goal` mode bypasses hard per-turn step cap
+    let goalStep = 0
+    const serverGoal = http.createServer(async (req, res) => {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+      const tools = Array.isArray(body["tools"]) ? body["tools"] : []
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (delta: Record<string, unknown>, finish: string | null = null) =>
+        `data: ${JSON.stringify({
+          id: `goal-${goalStep}`,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, delta, finish_reason: finish }]
+        })}\n\n`
+      if (tools.length === 0) {
+        res.write(frame({ role: "assistant", content: "Title" }))
+        res.write(frame({}, "stop"))
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+      goalStep += 1
+      if (goalStep <= 4) {
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: `call_goal_${goalStep}`,
+                type: "function",
+                function: {
+                  name: "shell",
+                  arguments: JSON.stringify({ command: `echo goal_step_${goalStep}` })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      } else {
+        res.write(frame({ role: "assistant", content: "Goal finished cleanly." }))
+        res.write(frame({}, "stop"))
+      }
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+    await new Promise<void>((resolve) => serverGoal.listen(0, "127.0.0.1", () => resolve()))
+    const portGoal = (serverGoal.address() as AddressInfo).port
+
+    const engineGoal = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${portGoal}`,
+      configDir: cfgDir3,
+      databasePath: ":memory:",
+      requireAuth: true,
+      initialAuthHeader: "Bearer oa_at_goal_cap_test",
+      harness: {
+        gitSnapshot: false,
+        maxTurnSteps: 2
+      }
+    })
+
+    try {
+      await engineGoal.sendPrompt("/goal run 4 distinct steps cleanly")
+      await engineGoal.waitForIdle()
+      expect(goalStep).toBe(5)
+      expect(engineGoal.getHarnessDiagnostics().fireLoopHalts).toBe(0)
+    } finally {
+      await engineGoal.close()
+      serverGoal.close()
     }
   }, 30_000)
 })

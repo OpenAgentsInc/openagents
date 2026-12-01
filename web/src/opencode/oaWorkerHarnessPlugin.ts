@@ -27,6 +27,7 @@ import {
   buildHillclimbedCodingSystemPrompt,
   buildMaskedObservationStub,
   buildQueryKnowledgeRecall,
+  canonicalizeToolCallInput,
   captureCacheStableGitSnapshot,
   checkBroadOrTccScan,
   checkEditIntegrity,
@@ -40,14 +41,20 @@ import {
   DEFAULT_PSIONIC_CONTEXT_TOKENS,
   defaultMaxSummaryCharsForWindow,
   discoverMultiRepoWorkspaceSection,
+  DUPLICATE_TOOL_HARD_BLOCK_MESSAGE,
   estimateTextTokens,
   evaluateFaithCheckReply,
+  evaluateToolCallLoopWindow,
   extractSessionDateFromTexts,
   findDepSyncConsumerHint,
+  formatFireLoopStatusSummary,
   hashFileOnDisk,
+  isGoalModePrompt,
+  LOOP_WINDOW_SIZE,
   obsMaskBreakEven,
   PSIONIC_OBS_MASK_COOLDOWN_TURNS,
   PSIONIC_OBS_MASK_KEEP_RECENT,
+  PSIONIC_READ_ONLY_SPIN_CUE_STEPS,
   psionicObsMaskBreakEven,
   psionicObsMaskMinBytes,
   resolveHarnessModelIdentity,
@@ -62,6 +69,7 @@ import {
   type FaithCheckReceipts,
   type OaHarnessDiagnostics,
   type OaWorkerHarnessConfig,
+  type ToolCallWindowEntry,
   type ToolSpillBudget,
   type TrackedWorkspaceCmd,
   type TrackedWorkspaceFile
@@ -86,6 +94,16 @@ export interface OaHarnessMetricsEvent {
   readonly atMs: number
 }
 
+export interface FireLoopHaltEvent {
+  readonly sessionId: string
+  readonly triggerKind: "duplicate_hard_block" | "circular_actions" | "step_cap"
+  readonly reason: string
+  readonly summary: string
+  readonly editedFiles: ReadonlyArray<string>
+  readonly viewedFiles: ReadonlyArray<string>
+  readonly toolSteps: number
+}
+
 export interface OaWorkerHarnessPluginOptions {
   /** Returns the current workspace root directory (optionally scoped to a specific OpenCode session). */
   readonly getCwd: (sessionID?: string) => string
@@ -105,6 +123,8 @@ export interface OaWorkerHarnessPluginOptions {
   readonly onHarnessMetrics?: ((metrics: OaHarnessMetricsEvent) => void) | undefined
   /** Optional predicate identifying explicit manual compactions so auto-compaction cooldown does not apply. */
   readonly isManualCompactionInFlight?: ((sessionID?: string) => boolean) | undefined
+  /** Optional circuit-breaker callback invoked when the sliding-window loop breaker or step cap trips `FireLoop` (#14225). */
+  readonly onFireLoopHalt?: ((event: FireLoopHaltEvent) => void) | undefined
 }
 
 interface SessionHarnessState {
@@ -126,9 +146,17 @@ interface SessionHarnessState {
   readonly editedAbsPaths: Set<string>
   readonly trackedFiles: Map<string, TrackedWorkspaceFile>
   readonly trackedCmds: Array<TrackedWorkspaceCmd>
-  // ToolPulse state
-  lastCallSig: string
-  repeatCount: number
+  // Sliding-window loop breaker + step/spin budget state (#14225)
+  readonly recentToolWindow: Array<ToolCallWindowEntry>
+  readonly pendingLoopWarnByCallId: Map<string, string>
+  consecutiveHardBlocks: number
+  turnStepCount: number
+  consecutiveReadOnlySteps: number
+  readOnlySpinCueSent: boolean
+  stepWrapUpCueSent: boolean
+  isGoalModeTurn: boolean
+  fireLoopHaltedReason: string | null
+  // ToolPulse Failure Inertia state
   lastErrorSig: string
   errorInertiaCount: number
   // PMCoder anti-spiral state
@@ -165,8 +193,15 @@ const createSessionState = (cwd: string): SessionHarnessState => ({
   editedAbsPaths: new Set(),
   trackedFiles: new Map(),
   trackedCmds: [],
-  lastCallSig: "",
-  repeatCount: 0,
+  recentToolWindow: [],
+  pendingLoopWarnByCallId: new Map(),
+  consecutiveHardBlocks: 0,
+  turnStepCount: 0,
+  consecutiveReadOnlySteps: 0,
+  readOnlySpinCueSent: false,
+  stepWrapUpCueSent: false,
+  isGoalModeTurn: false,
+  fireLoopHaltedReason: null,
   lastErrorSig: "",
   errorInertiaCount: 0,
   failStreak: 0,
@@ -839,14 +874,120 @@ export const createOaWorkerHarnessPlugin = (
           })
         }
 
-        // 2. Pre-tool hook: TCC / Global Scan Guard (`git-guard.coax`)
+        const tripFireLoop = (
+          sessionID: string,
+          st: SessionHarnessState,
+          triggerKind: FireLoopHaltEvent["triggerKind"],
+          reason: string
+        ): string => {
+          const editedFiles = [...st.trackedFiles.values()].filter((f) => f.edited).map((f) => f.relPath)
+          const viewedFiles = [...st.trackedFiles.values()].map((f) => f.relPath)
+          const summary = formatFireLoopStatusSummary({
+            reason,
+            editedFiles,
+            viewedFiles,
+            toolSteps: st.turnStepCount
+          })
+          if (!st.fireLoopHaltedReason) {
+            st.fireLoopHaltedReason = reason
+            diag.fireLoopHalts += 1
+            try {
+              options.onFireLoopHalt?.({
+                sessionId: sessionID,
+                triggerKind,
+                reason,
+                summary,
+                editedFiles,
+                viewedFiles,
+                toolSteps: st.turnStepCount
+              })
+            } catch {
+              // Circuit breaker callback errors must never crash tool hooks.
+            }
+          }
+          return summary
+        }
+
+        // 2. Pre-tool hook: TCC / Global Scan Guard + Sliding-Window Loop Hard-Block + Step Cap (#14225)
         yield* ctx.tool.hook("execute.before", (event) => {
-          if (!cfg.tccGuard) return Effect.void
           const cwd = options.getCwd(event.sessionID)
-          const refusal = checkBroadOrTccScan(event.tool, event.input, cwd)
-          if (!refusal) return Effect.void
-          diag.tccBlocks += 1
-          return Effect.fail(new Tool.Error({ message: refusal }))
+          if (cfg.tccGuard) {
+            const refusal = checkBroadOrTccScan(event.tool, event.input, cwd)
+            if (refusal) {
+              diag.tccBlocks += 1
+              return Effect.fail(new Tool.Error({ message: refusal }))
+            }
+          }
+
+          const st = getSessionState(event.sessionID)
+          if (st.fireLoopHaltedReason) {
+            return Effect.fail(
+              new Tool.Error({
+                message: `[FireLoop] Turn already halted (${st.fireLoopHaltedReason}). Reply concisely to the user.`
+              })
+            )
+          }
+
+          st.turnStepCount += 1
+          const maxSteps = cfg.maxTurnSteps
+          if (!st.isGoalModeTurn && maxSteps > 0 && st.turnStepCount > maxSteps) {
+            const summary = tripFireLoop(
+              event.sessionID,
+              st,
+              "step_cap",
+              `Per-turn tool step cap reached (${maxSteps} steps without completing turn).`
+            )
+            return Effect.fail(new Tool.Error({ message: summary }))
+          }
+
+          if (cfg.toolPulse) {
+            const csig = computeToolCallSig(event.tool, event.input)
+            const canonical = canonicalizeToolCallInput(event.tool, event.input)
+            const callSummary = `${event.tool}(${canonical.slice(0, 72)})`
+            const entry: ToolCallWindowEntry = {
+              sig: csig,
+              tool: event.tool,
+              summary: callSummary,
+              editEpoch: st.editEpoch
+            }
+            const evalRes = evaluateToolCallLoopWindow(st.recentToolWindow, entry, st.consecutiveHardBlocks)
+            st.recentToolWindow.push(entry)
+            if (st.recentToolWindow.length > LOOP_WINDOW_SIZE) {
+              st.recentToolWindow.shift()
+            }
+
+            if (evalRes.action === "fire_loop") {
+              st.consecutiveHardBlocks += 1
+              diag.loopHardBlocks += 1
+              diag.toolPulseCues += 1
+              const summary = tripFireLoop(
+                event.sessionID,
+                st,
+                evalRes.isPeriodicCycle ? "circular_actions" : "duplicate_hard_block",
+                evalRes.reason
+              )
+              return Effect.fail(new Tool.Error({ message: summary }))
+            }
+
+            if (evalRes.action === "hard_block") {
+              st.consecutiveHardBlocks += 1
+              diag.loopHardBlocks += 1
+              diag.toolPulseCues += 1
+              return Effect.fail(new Tool.Error({ message: DUPLICATE_TOOL_HARD_BLOCK_MESSAGE }))
+            }
+
+            st.consecutiveHardBlocks = 0
+            if (evalRes.action === "warn") {
+              st.pendingLoopWarnByCallId.set(
+                String(event.id),
+                evalRes.isPeriodicCycle
+                  ? "[ToolPulse: Calling Repetition — periodic duplicate inspection cycle detected since last edit. Next repeat will be blocked; edit code now, change strategy, or reply to the user.]"
+                  : "[ToolPulse: Calling Repetition — duplicate tool call detected since last edit. Next identical call will be blocked; edit code now, change strategy, or reply to the user.]"
+              )
+            }
+          }
+
+          return Effect.void
         })
 
         // 3. Post-tool hook: Edit-Ground, DepSync, ToolPulse, PMCoder, FaithCheck receipts, MemTrace, Spill guard
@@ -995,21 +1136,49 @@ export const createOaWorkerHarnessPlugin = (
               }
             }
 
-            // ToolPulse 3x Calling Repetition Detection (`fd030ccc1b`)
-            if (cfg.toolPulse) {
-              const csig = computeToolCallSig(toolName, event.input)
-              if (csig === st.lastCallSig) {
-                st.repeatCount += 1
-                if (st.repeatCount >= 3) {
-                  diag.toolPulseCues += 1
-                  cues.push(
-                    "[ToolPulse: Calling Repetition — identical tool call repeated 3+ times in a row. Change parameters or strategy instead of repeating.]"
-                  )
-                }
-              } else {
-                st.lastCallSig = csig
-                st.repeatCount = 1
+            // ToolPulse Sliding-Window Warning (2nd occurrence queued in execute.before, #14225)
+            const callKey = String(event.id)
+            const pendingLoopWarn = st.pendingLoopWarnByCallId.get(callKey)
+            if (pendingLoopWarn) {
+              st.pendingLoopWarnByCallId.delete(callKey)
+              diag.toolPulseCues += 1
+              cues.push(pendingLoopWarn)
+            }
+
+            // Read-only spin budget (for `psionic` / local <= 32K) and per-turn step budget wrap-up (#14225)
+            const isMutatingTool =
+              (toolName === "edit" || toolName === "write" || toolName === "patch") && !isErr
+            if (isMutatingTool) {
+              st.consecutiveReadOnlySteps = 0
+              st.readOnlySpinCueSent = false
+            } else if (isCompleted) {
+              st.consecutiveReadOnlySteps += 1
+              if (
+                (isPsionic || active.contextTokens <= 32_768) &&
+                st.consecutiveReadOnlySteps >= PSIONIC_READ_ONLY_SPIN_CUE_STEPS &&
+                !st.readOnlySpinCueSent
+              ) {
+                st.readOnlySpinCueSent = true
+                diag.toolPulseCues += 1
+                cues.push(
+                  `[Harness: Read-Only Spin Budget] You have run ${st.consecutiveReadOnlySteps} read-only calls without making an edit. Summarize your plan and apply your first edit now, or answer the user.`
+                )
               }
+            }
+
+            const maxSteps = cfg.maxTurnSteps
+            if (
+              isCompleted &&
+              !st.isGoalModeTurn &&
+              maxSteps > 10 &&
+              st.turnStepCount === maxSteps - 10 &&
+              !st.stepWrapUpCueSent
+            ) {
+              st.stepWrapUpCueSent = true
+              diag.toolPulseCues += 1
+              cues.push(
+                `[Harness: Step Budget] ${st.turnStepCount}/${maxSteps} tool steps used in this turn. Wrap up your remaining edit/verification and reply concisely within the next 10 steps.`
+              )
             }
 
             // ToolPulse Failure Inertia Detection (`2611.19275` Eq. 8-9)
@@ -1056,8 +1225,17 @@ export const createOaWorkerHarnessPlugin = (
             st.faithRetries = 0
             st.pmBacktracks = 0
             st.receipts = createEmptyFaithCheckReceipts()
+            st.recentToolWindow.length = 0
+            st.pendingLoopWarnByCallId.clear()
+            st.consecutiveHardBlocks = 0
+            st.turnStepCount = 0
+            st.consecutiveReadOnlySteps = 0
+            st.readOnlySpinCueSent = false
+            st.stepWrapUpCueSent = false
+            st.fireLoopHaltedReason = null
 
             const rawText = typeof event.prompt.text === "string" ? event.prompt.text : ""
+            st.isGoalModeTurn = isGoalModePrompt(rawText)
             const cleanGoal = sanitizeUserGoalText(rawText)
             if (cleanGoal) {
               if (!st.originalUserGoal) {

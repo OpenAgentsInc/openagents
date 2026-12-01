@@ -44,8 +44,11 @@ import {
 import {
   createOaWorkerHarnessPlugin,
   type ActiveProviderAndContext,
+  type FireLoopHaltEvent,
   type OaHarnessMetricsEvent
 } from "./oaWorkerHarnessPlugin.ts"
+import { makeFireLoopMonitor, type FireLoopMonitorApi } from "../server/FireLoopMonitor.ts"
+import type { FireLoopConfig } from "../shared/hybrid-offload.ts"
 
 export interface EngineImageAttachment {
   readonly mimeType: string
@@ -248,6 +251,14 @@ export type OpenAgentsEngineEvent =
       readonly conversationId?: string | undefined
     }
   | ({ readonly kind: "usage"; readonly conversationId?: string | undefined } & EngineUsageSnapshot)
+  | {
+      readonly kind: "fire_loop_halted"
+      readonly sessionId: string
+      readonly triggerKind: string
+      readonly reason: string
+      readonly summary: string
+      readonly conversationId?: string | undefined
+    }
 
 export interface OpenAgentsEngineOptions {
   /** Initial workspace working directory. */
@@ -288,6 +299,8 @@ export interface OpenAgentsEngineOptions {
   readonly psionic?: PsionicProviderPluginOptions | undefined
   /** Optional hillclimbed `oa-worker` harness feature flags (default: all validated mechanisms enabled). */
   readonly harness?: Partial<OaWorkerHarnessConfig> | undefined
+  /** Optional FireLoop circuit-breaker configuration (`FireLoopMonitor`, enabled by default, `#14225`). */
+  readonly fireLoop?: Partial<FireLoopConfig> | undefined
   /** Optional harness context / observation-masking metrics callback (zero overhead when unset). */
   readonly onHarnessMetrics?: ((metrics: OaHarnessMetricsEvent) => void) | undefined
   /** Optional pipeline telemetry callback (harness, active tools, subagents; zero overhead when unset). */
@@ -1035,6 +1048,7 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly getActiveProviderAndContext?: ((sessionID?: string) => ActiveProviderAndContext) | undefined
     readonly harnessDiagnostics?: OaHarnessDiagnostics | undefined
     readonly isManualCompactionInFlight?: ((sessionID?: string) => boolean) | undefined
+    readonly onFireLoopHalt?: ((event: FireLoopHaltEvent) => void) | undefined
   }
 ) => {
   const baseCfg = defaultConfigBaseDir()
@@ -1072,7 +1086,8 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(options.onHarnessMetrics !== undefined ? { onHarnessMetrics: options.onHarnessMetrics } : {}),
     ...(options.isManualCompactionInFlight !== undefined
       ? { isManualCompactionInFlight: options.isManualCompactionInFlight }
-      : {})
+      : {}),
+    ...(options.onFireLoopHalt !== undefined ? { onFireLoopHalt: options.onFireLoopHalt } : {})
   })
 
   const convexPlugin = createConvexSyncPlugin({
@@ -1154,6 +1169,10 @@ export class OpenAgentsEngine {
   private readonly settledTurnTools: Array<EngineActiveToolTelemetry> = []
   private readonly harnessDiagnostics: OaHarnessDiagnostics = createEmptyHarnessDiagnostics()
   private readonly manualCompactionSessions = new Set<string>()
+  private readonly fireLoopMonitor: FireLoopMonitorApi
+  private readonly fireLoopHaltedSessions = new Set<string>()
+  private readonly fireLoopHaltSummaryBySession = new Map<string, string>()
+  private readonly emptyOutputStreakBySession = new Map<string, { sig: string; count: number }>()
   private harnessObsMaskTriggered = false
   private harnessCtxFraction = 0
   private localTelemetry: PsionicTurnTelemetry | null = null
@@ -1177,6 +1196,7 @@ export class OpenAgentsEngine {
     this.configDir = options.configDir ?? path.join(baseCfg, "opencode")
     this.requireAuth = options.requireAuth !== false
     this.authHeader = options.initialAuthHeader?.trim() || null
+    this.fireLoopMonitor = makeFireLoopMonitor(options.fireLoop)
   }
 
   getCwd(): string {
@@ -1442,6 +1462,9 @@ export class OpenAgentsEngine {
         getActiveProviderAndContext: (sessionID) => self.resolveActiveProviderAndContext(sessionID),
         harnessDiagnostics: self.harnessDiagnostics,
         isManualCompactionInFlight: (sessionID) => !!sessionID && self.manualCompactionSessions.has(sessionID),
+        onFireLoopHalt: (halt) => {
+          self.triggerFireLoopHalt(halt.sessionId, halt.triggerKind, halt.reason, halt.summary)
+        },
         ...(self.options.onHarnessMetrics !== undefined || self.options.onPipelineTelemetry !== undefined
           ? {
               onHarnessMetrics: (metrics: OaHarnessMetricsEvent) => {
@@ -1539,10 +1562,110 @@ export class OpenAgentsEngine {
     return map
   }
 
+  private triggerFireLoopHalt(
+    sessionID: string,
+    triggerKind: string,
+    reason: string,
+    summary: string
+  ): void {
+    const cleanSid = sessionID.trim()
+    if (!cleanSid || this.fireLoopHaltedSessions.has(cleanSid)) return
+    this.fireLoopHaltedSessions.add(cleanSid)
+    this.fireLoopHaltSummaryBySession.set(cleanSid, summary)
+    const convId = this.resolveConversationForSession(cleanSid)
+    const convField = convId ? { conversationId: convId } : {}
+    this.emit({
+      kind: "fire_loop_halted",
+      sessionId: cleanSid,
+      triggerKind,
+      reason,
+      summary,
+      ...convField
+    })
+    this.emit({
+      kind: "reply",
+      text: summary,
+      ...convField
+    })
+    if (this.opencode) {
+      const oc = this.opencode
+      void Effect.runPromise(
+        oc.sessions.interrupt({ sessionID: Session.ID.make(cleanSid), resume: false }).pipe(Effect.ignore)
+      )
+    }
+  }
+
+  private evaluateEngineFireLoopToolOutcome(
+    sessionID: string,
+    toolName: string,
+    toolArgs: string,
+    output: string,
+    failed: boolean,
+    exitCode: number,
+    nowMs: number
+  ): void {
+    if (!sessionID || this.fireLoopHaltedSessions.has(sessionID)) return
+    if (this.options.fireLoop?.enabled === false) return
+
+    // Catch repeated identical empty-output commands even if harness loop breaker is disabled
+    const cleanOut = output.trim()
+    const isEmptyShell =
+      !failed &&
+      (toolName === "shell" || toolName === "bash") &&
+      (cleanOut === "" || cleanOut === "(no output)")
+    if (isEmptyShell) {
+      const sig = `${toolName}::${toolArgs.replace(/\s+/g, " ").trim()}`
+      const prev = this.emptyOutputStreakBySession.get(sessionID)
+      const count = prev && prev.sig === sig ? prev.count + 1 : 1
+      this.emptyOutputStreakBySession.set(sessionID, { sig, count })
+      if (count >= 4) {
+        this.harnessDiagnostics.fireLoopHalts += 1
+        this.triggerFireLoopHalt(
+          sessionID,
+          "empty_output_loop",
+          `Shell command "${toolArgs.slice(0, 80)}" returned empty output ${count} consecutive times.`,
+          `[FireLoop] Stopped this turn automatically after "${toolArgs.slice(0, 80)}" returned empty output ${count} consecutive times without progress. How would you like to proceed?`
+        )
+        return
+      }
+    } else {
+      this.emptyOutputStreakBySession.delete(sessionID)
+    }
+
+    const verdict = this.fireLoopMonitor.recordEventSync(sessionID, {
+      kind: "tool_result",
+      toolName,
+      toolArgs,
+      output,
+      failed,
+      exitCode,
+      createdAtMs: nowMs
+    })
+    if (verdict.shouldHalt) {
+      this.harnessDiagnostics.fireLoopHalts += 1
+      const summary = [
+        `[FireLoop] Stopped this turn automatically (${verdict.triggerKind ?? "loop"}).`,
+        `- ${verdict.summary}`,
+        ...(verdict.rootCause ? [`- Root cause: ${verdict.rootCause}`] : []),
+        ...(verdict.suggestedNextStep ? [`- Next step: ${verdict.suggestedNextStep}`] : [])
+      ].join("\n")
+      this.triggerFireLoopHalt(
+        sessionID,
+        verdict.triggerKind ?? "fire_loop",
+        verdict.rootCause || verdict.summary,
+        summary
+      )
+    }
+  }
+
   private beginActiveTurn(sessionId: string): void {
     this.managedSessions.add(sessionId)
     this.activeSessions.add(sessionId)
     this.settledTurnTools.length = 0
+    this.fireLoopMonitor.resetRunSync(sessionId)
+    this.fireLoopHaltedSessions.delete(sessionId)
+    this.fireLoopHaltSummaryBySession.delete(sessionId)
+    this.emptyOutputStreakBySession.delete(sessionId)
     const prev = this.activeTurnDoneBySession.get(sessionId)
     if (prev) {
       prev.resolve()
@@ -2489,6 +2612,23 @@ export class OpenAgentsEngine {
           })
         }
         this.emitPipelineTelemetry(sessionID)
+        {
+          const meta =
+            typeof data["metadata"] === "object" && data["metadata"] !== null
+              ? (data["metadata"] as Record<string, unknown>)
+              : null
+          const exitCode = typeof meta?.["exit"] === "number" ? meta["exit"] : 0
+          const timedOut = meta?.["timeout"] === true
+          this.evaluateEngineFireLoopToolOutcome(
+            sessionID,
+            name,
+            tracked?.command || tracked?.filePath || "",
+            output,
+            exitCode !== 0 || timedOut,
+            timedOut ? -1 : exitCode,
+            now
+          )
+        }
         break
       }
 
@@ -2541,6 +2681,15 @@ export class OpenAgentsEngine {
           })
         }
         this.emitPipelineTelemetry(sessionID)
+        this.evaluateEngineFireLoopToolOutcome(
+          sessionID,
+          name,
+          tracked?.command || tracked?.filePath || "",
+          contentOut || errMsg,
+          true,
+          1,
+          now
+        )
         break
       }
 
@@ -2635,9 +2784,10 @@ export class OpenAgentsEngine {
       }
 
       case "session.execution.interrupted": {
+        const haltSummary = this.fireLoopHaltSummaryBySession.get(sessionID) ?? ""
         this.markTurnInactive(sessionID)
         this.emitPipelineTelemetry(sessionID)
-        this.emit({ kind: "ended", ending: "interrupted", text: "", ...convField })
+        this.emit({ kind: "ended", ending: "interrupted", text: haltSummary, ...convField })
         this.resolveTurnDone(sessionID)
         break
       }

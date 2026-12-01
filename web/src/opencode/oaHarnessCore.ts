@@ -61,6 +61,8 @@ export interface OaWorkerHarnessConfig {
   readonly gitSnapshot: boolean
   /** Effective context window for working-set restoration budget scaling (default: 200_000). */
   readonly contextWindowTokens: number
+  /** Hard per-turn tool step cap unless `/goal` mode is active (default: 50; 0 disables). */
+  readonly maxTurnSteps: number
 }
 
 export interface OaHarnessDiagnostics {
@@ -71,6 +73,8 @@ export interface OaHarnessDiagnostics {
   editGroundWarnings: number
   depSyncHints: number
   toolPulseCues: number
+  loopHardBlocks: number
+  fireLoopHalts: number
   pmCoderBacktracks: number
   faithCheckRetries: number
   memTraceDrifts: number
@@ -87,6 +91,8 @@ export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
   editGroundWarnings: 0,
   depSyncHints: 0,
   toolPulseCues: 0,
+  loopHardBlocks: 0,
+  fireLoopHalts: 0,
   pmCoderBacktracks: 0,
   faithCheckRetries: 0,
   memTraceDrifts: 0,
@@ -141,7 +147,8 @@ export const resolveOaWorkerHarnessConfig = (
     tccGuard: override?.tccGuard ?? envBool(env, "OA_TCC_GUARD", true),
     multiRepoDiscovery: override?.multiRepoDiscovery ?? true,
     gitSnapshot: override?.gitSnapshot ?? true,
-    contextWindowTokens: override?.contextWindowTokens ?? DEFAULT_NEON_CONTEXT_TOKENS
+    contextWindowTokens: override?.contextWindowTokens ?? DEFAULT_NEON_CONTEXT_TOKENS,
+    maxTurnSteps: override?.maxTurnSteps ?? envInt(env, "OA_HARNESS_MAX_TURN_STEPS", TURN_STEP_HARD_CAP)
   }
 }
 
@@ -1145,17 +1152,234 @@ export const findDepSyncConsumerHint = (opts: {
 }
 
 // ============================================================================
-// 7. ToolPulse Runtime Cueing (`2611.19275`)
+// 7. ToolPulse Runtime Cueing & Sliding-Window Loop Breaker (`2611.19275`, `#14225`)
 // ============================================================================
 
-export const computeToolCallSig = (toolName: string, input: unknown): string => {
-  let serialized = ""
-  try {
-    serialized = typeof input === "string" ? input : JSON.stringify(input ?? {})
-  } catch {
-    serialized = String(input)
+export const LOOP_WINDOW_SIZE = 16
+export const LOOP_CYCLE_LOOKBACK = 12
+export const PSIONIC_READ_ONLY_SPIN_CUE_STEPS = 18
+export const TURN_STEP_WRAPUP_CUE = 40
+export const TURN_STEP_HARD_CAP = 50
+export const DUPLICATE_TOOL_HARD_BLOCK_MESSAGE =
+  "Duplicate read/command blocked (already executed 2× since last edit with unchanged result). Use the information you already have to edit code now, change strategy, or reply to the user."
+
+const normalizeShellCommandForLoopSig = (rawCommand: string): string => {
+  let cmd = rawCommand.replace(/\s+/g, " ").trim()
+  // Strip outer display-only tail/head/cat/stderr-redirect wrappers so repeated identical
+  // inspections with minor pagination tweaks collapse to the same loop signature (#14225).
+  let prev = ""
+  while (cmd !== prev) {
+    prev = cmd
+    cmd = cmd
+      .replace(/\s+2>&1\s*$/i, "")
+      .replace(/\s*\|\s*(?:head|tail)\s+(?:-(?:n|c)\s*\d+|-\d+)\s*$/i, "")
+      .replace(/\s*\|\s*(?:head|tail)\s*$/i, "")
+      .replace(/\s*\|\s*cat\s*$/i, "")
+      .trim()
   }
-  return crypto.createHash("sha256").update(`${toolName}|${serialized}`).digest("hex").slice(0, 16)
+  return cmd
+}
+
+const canonicalizeValueForLoopSig = (val: unknown): unknown => {
+  if (typeof val === "string") return val.replace(/\s+/g, " ").trim()
+  if (Array.isArray(val)) return val.map(canonicalizeValueForLoopSig)
+  if (typeof val === "object" && val !== null) {
+    const rec = val as Record<string, unknown>
+    const out: Record<string, unknown> = {}
+    for (const k of Object.keys(rec).sort()) {
+      out[k] = canonicalizeValueForLoopSig(rec[k])
+    }
+    return out
+  }
+  return val
+}
+
+export const canonicalizeToolCallInput = (toolName: string, input: unknown): string => {
+  const lowerTool = toolName.trim().toLowerCase()
+  if (lowerTool === "shell" || lowerTool === "bash") {
+    if (typeof input === "string") {
+      return normalizeShellCommandForLoopSig(input)
+    }
+    if (typeof input === "object" && input !== null) {
+      const rec = input as Record<string, unknown>
+      const rawCmd = typeof rec["command"] === "string" ? rec["command"] : ""
+      if (rawCmd.trim().length > 0) {
+        const workdir =
+          typeof rec["workdir"] === "string"
+            ? rec["workdir"].trim()
+            : typeof rec["cwd"] === "string"
+              ? rec["cwd"].trim()
+              : ""
+        const normCmd = normalizeShellCommandForLoopSig(rawCmd)
+        return workdir ? `${workdir}::${normCmd}` : normCmd
+      }
+    }
+  }
+  try {
+    return JSON.stringify(canonicalizeValueForLoopSig(input ?? {}))
+  } catch {
+    return String(input).replace(/\s+/g, " ").trim()
+  }
+}
+
+export const computeToolCallSig = (toolName: string, input: unknown): string => {
+  const canonical = canonicalizeToolCallInput(toolName, input)
+  return crypto
+    .createHash("sha256")
+    .update(`${toolName.trim().toLowerCase()}|${canonical}`)
+    .digest("hex")
+    .slice(0, 16)
+}
+
+export interface ToolCallWindowEntry {
+  readonly sig: string
+  readonly tool: string
+  readonly summary: string
+  readonly editEpoch: number
+}
+
+export type LoopBreakerAction = "allow" | "warn" | "hard_block" | "fire_loop"
+
+export interface LoopBreakerEvaluation {
+  readonly occurrenceNumber: number
+  readonly isPeriodicCycle: boolean
+  readonly action: LoopBreakerAction
+  readonly reason: string
+}
+
+/**
+ * Evaluates an incoming `(tool, canonicalInput, editEpoch)` call against a sliding window
+ * of the last 16 tool calls (`#14225`):
+ *   - Catches both strict consecutive repeats (`A, A, A`) and periodic cycles (`A, B, A, B`
+ *     or `>= 3` identical calls within the last 12 calls with `editEpoch` unchanged).
+ *   - 2nd occurrence -> `"warn"` (append concise cue in `execute.after`)
+ *   - 3rd–4th occurrence -> `"hard_block"` (refuse execution in `execute.before`)
+ *   - 5th+ occurrence OR 2 consecutive hard blocks -> `"fire_loop"` (halt turn cleanly)
+ */
+export const evaluateToolCallLoopWindow = (
+  window: ReadonlyArray<ToolCallWindowEntry>,
+  candidate: ToolCallWindowEntry,
+  consecutiveHardBlocks: number
+): LoopBreakerEvaluation => {
+  const lookback = window.slice(-LOOP_CYCLE_LOOKBACK)
+  let priorMatches = 0
+  let consecutiveSame = 0
+  for (let i = lookback.length - 1; i >= 0; i--) {
+    const entry = lookback[i]!
+    if (entry.sig === candidate.sig && entry.editEpoch === candidate.editEpoch) {
+      priorMatches += 1
+    }
+  }
+  for (let i = window.length - 1; i >= 0; i--) {
+    const entry = window[i]!
+    if (entry.sig === candidate.sig && entry.editEpoch === candidate.editEpoch) {
+      consecutiveSame += 1
+    } else {
+      break
+    }
+  }
+
+  const occurrenceNumber = priorMatches + 1
+
+  // Detect periodic cycle (period 2..4) ending in `candidate` with unchanged `editEpoch`
+  const seq = [...window, candidate]
+  let isPeriodicCycle = false
+  for (let period = 2; period <= 4; period++) {
+    const needed = period * 2
+    if (seq.length < needed) continue
+    const tail = seq.slice(seq.length - needed)
+    if (tail.some((e) => e.editEpoch !== candidate.editEpoch)) continue
+    const distinct = new Set(tail.slice(0, period).map((e) => e.sig))
+    if (distinct.size < 2) continue
+    let matches = true
+    for (let i = period; i < tail.length; i++) {
+      if (tail[i]!.sig !== tail[i % period]!.sig) {
+        matches = false
+        break
+      }
+    }
+    if (matches) {
+      isPeriodicCycle = true
+      break
+    }
+  }
+
+  if (occurrenceNumber >= 5) {
+    return {
+      occurrenceNumber,
+      isPeriodicCycle,
+      action: "fire_loop",
+      reason: `Tool call "${candidate.summary}" repeated ${occurrenceNumber}× within the last ${LOOP_CYCLE_LOOKBACK} calls without any code edit.`
+    }
+  }
+
+  if (occurrenceNumber >= 3) {
+    if (consecutiveHardBlocks >= 1) {
+      return {
+        occurrenceNumber,
+        isPeriodicCycle,
+        action: "fire_loop",
+        reason: isPeriodicCycle
+          ? `Periodic tool-call cycle involving "${candidate.summary}" triggered ${consecutiveHardBlocks + 1} consecutive duplicate hard blocks without progress.`
+          : `Repeated tool call "${candidate.summary}" triggered ${consecutiveHardBlocks + 1} consecutive duplicate hard blocks without progress.`
+      }
+    }
+    return {
+      occurrenceNumber,
+      isPeriodicCycle,
+      action: "hard_block",
+      reason: isPeriodicCycle
+        ? `Periodic cycle detected: "${candidate.summary}" repeated ${occurrenceNumber}× since last edit.`
+        : `Duplicate call detected (${consecutiveSame + 1}× consecutive / ${occurrenceNumber}× in window): "${candidate.summary}".`
+    }
+  }
+
+  if (occurrenceNumber === 2) {
+    return {
+      occurrenceNumber,
+      isPeriodicCycle,
+      action: "warn",
+      reason: isPeriodicCycle
+        ? `Periodic cycle warning: "${candidate.summary}" is repeating an identical inspection since last edit.`
+        : `Duplicate call warning: "${candidate.summary}" already ran since last edit.`
+    }
+  }
+
+  return {
+    occurrenceNumber: 1,
+    isPeriodicCycle: false,
+    action: "allow",
+    reason: ""
+  }
+}
+
+export const isGoalModePrompt = (promptText: string): boolean => {
+  const trimmed = promptText.trim()
+  if (!trimmed) return false
+  return /^\/goal\b/i.test(trimmed) || trimmed.includes("[GOAL_COMPLETE]")
+}
+
+export const formatFireLoopStatusSummary = (opts: {
+  readonly reason: string
+  readonly editedFiles: ReadonlyArray<string>
+  readonly viewedFiles: ReadonlyArray<string>
+  readonly toolSteps: number
+}): string => {
+  const lines: Array<string> = [
+    `[FireLoop] Stopped this turn automatically to prevent a tool-call loop.`,
+    `- Reason: ${opts.reason}`,
+    `- Tool steps executed this turn: ${opts.toolSteps}`
+  ]
+  if (opts.editedFiles.length > 0) {
+    lines.push(`- Files edited: ${opts.editedFiles.slice(0, 10).join(", ")}`)
+  } else {
+    lines.push(`- Files edited: (none)`)
+  }
+  if (opts.viewedFiles.length > 0) {
+    lines.push(`- Files inspected: ${opts.viewedFiles.slice(0, 10).join(", ")}`)
+  }
+  lines.push("How would you like to proceed? You can narrow the target file/change or supply additional guidance.")
+  return lines.join("\n")
 }
 
 /**
