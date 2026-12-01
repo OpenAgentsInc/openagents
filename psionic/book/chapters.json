@@ -6664,8 +6664,8 @@
       "number": 284,
       "title": "Ship local Olmicro specialists, FIM and speculative drafters",
       "file": "ch284-ship-local-olmicro-specialists-and-drafters.md",
-      "status": "design draft",
-      "profile": null,
+      "status": "partly implemented",
+      "profile": "olmicro-ship-v1, #authority binary64 CPU speculative breakeven gate, GDN state rollback, lossless residual distribution, FIM boundary & Quarantine-gated Desktop shipping manifest (live Metal/CUDA FIM, speculative throughput & Desktop integration remain)",
       "depends_on": [
         76,
         223,
@@ -6674,8 +6674,13 @@
         281,
         282
       ],
-      "source": [],
-      "qualified_targets": [],
+      "source": [
+        "psionic/examples/olmicro-ship.coax",
+        "psionic/lib/olmicro-ship.coax"
+      ],
+      "qualified_targets": [
+        "cpu"
+      ],
       "adopted_by": []
     }
   ]

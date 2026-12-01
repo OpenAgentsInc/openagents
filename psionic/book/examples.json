@@ -3697,6 +3697,16 @@
         "debug",
         "release"
       ]
+    },
+    {
+      "source": "psionic/examples/olmicro-ship.coax",
+      "chapter": "psionic/book/ch284-ship-local-olmicro-specialists-and-drafters.md",
+      "stdout": "psionic/fixtures/olmicro-ship.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
     }
   ],
   "libraries": [

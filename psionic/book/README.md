@@ -414,18 +414,18 @@ run examples directly without the check command.
 | [281. Zero-SFT RLVR and compiler-guided post-training](ch281-zero-sft-rlvr-and-compiler-guided-post-training.md) | Partly implemented: olmicro-rlvr-v1, #authority binary64 CPU GRPO advantages/loss/grad, FP32 rollout drift guard, 3-way checker & exposure ledger (live 400-step MATH-500/AIME 2026 & Coax compiler GPU RLVR runs remain) | `#authority` GRPO advantages/zero-variance skip, FD-verified clipped surrogate + Schulman `k3` KL, FP32 rollout drift guard, 3-way verifier admission, exposure ledger, and 20-step zero-SFT GRPO improvement; live GPU MATH-500/AIME/Coax RLVR runs remain. |
 | [282. Extend Olmicro: depth looping, MoE upcycling and ultra-long context](ch282-extend-olmicro-beyond-its-baseline.md) | Partly implemented: olmicro-extend-v1, #authority binary64 CPU looped super-block slot/identity, Branch-Train-MiX top-k MoE upcycling & collapse gate, Q8_0 KV & 1M residency planner (live trained extensions remain) | `#authority` looped super-block slot indexer & zero-init identity, Branch-Train-MiX top-k MoE upcycling & `> 90%` collapse refusal, symmetric Q8_0 KV roundtrip, and 1M hybrid SWA/global residency planner (`4.56 GiB` on 2.7B); live trained extensions remain. |
 | [283. Exact compiled cores and weight-space surgery on Olmicro](ch283-exact-cores-and-weight-space-surgery-on-olmicro.md) | Partly implemented: olmicro-surgery-v1, #authority binary64 CPU beta>1 emergence scan, reversible base-bound head clamping, range-checked exact-core seam & H2_ROUTING_ONLY tamper guard (live 1,707-checkpoint traces & grafted training remain) | `#authority` `beta > 1` emergence scan, base-bound reversible causal clamping with control-patch enforcement, range-checked exact-core dispatch seam, and `H2_ROUTING_ONLY` 1-ULP frozen-core tamper guard; live checkpoint traces and grafted training remain. |
-| [284. Ship local Olmicro specialists, FIM and speculative drafters](ch284-ship-local-olmicro-specialists-and-drafters.md) | Unimplemented: design draft | Quantized Metal/CUDA 8–16 GB Mac FIM and router specialists, exact 275M-to-2.7B / DSpark speculative drafting gated on wall-clock speedup, and Quarantine-gated Desktop/Pylon delivery. |
+| [284. Ship local Olmicro specialists, FIM and speculative drafters](ch284-ship-local-olmicro-specialists-and-drafters.md) | Partly implemented: olmicro-ship-v1, #authority binary64 CPU speculative breakeven gate, GDN state rollback, lossless residual distribution, FIM boundary & Quarantine-gated Desktop shipping manifest (live Metal/CUDA FIM, speculative throughput & Desktop integration remain) | `#authority` speculative wall-clock breakeven gate, greedy verification with bit-exact FP32 GDN rollback, lossless `(p - q)_+ / Z` residual distribution, 64K FIM boundary check, and Quarantine-gated Desktop/Pylon shipping manifest; live quantized Metal/CUDA serving and Desktop integration remain. |
 
 Part XXIX ([chapters 275–284](ch275-olmicro-architecture-and-pinning.md),
 specified in [the Olmicro target document](../docs/targets/olmicro.md) and
 [Olmicro Assessment](../../docs/research/2026-11-30-olmicro-assessment.md))
-plans Psionic's open-science hybrid language-model track—from native
+implements Psionic's open-science hybrid language-model track—from native
 execution and from-scratch 3-stage parity through Pylon swarm training,
 RLVR, architectural extensions, exact compiled cores, and local Desktop
-shipping. Chapter 275 is implemented on CPU, chapters 276–283 are partly
-implemented with bounded CPU (and M5 Max Metal in 276) code and checks, and
-chapter 284 remains an unimplemented design draft until its own source,
-checks, and hardware receipts land.
+shipping. Chapter 275 is implemented on CPU, and chapters 276–284 are partly
+implemented with zero-survivor `#authority` CPU (and M5 Max Metal in 276)
+libraries, runnable examples, and independent Python oracles; live multi-GPU
+pretraining/RLVR/swarm runs and Desktop shipping remain open promotion gates.
 
 The selected robotics capstone is [chapter 256](ch256-build-and-teach-a-small-robot.md),
 following the [GTC Berlin pipeline specification](../../docs/nvidia/microduck-pipeline-2026-11-15.md).
