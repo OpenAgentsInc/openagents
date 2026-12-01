@@ -30,12 +30,15 @@ import {
   captureCacheStableGitSnapshot,
   checkBroadOrTccScan,
   checkEditIntegrity,
+  collectGitDirtyPaths,
+  COMPACTION_32K_POST_TARGET_TOKENS,
   computeToolCallSig,
   computeToolPulseErrorSig,
   computeTrackedRepoHash,
   createEmptyFaithCheckReceipts,
   createEmptyHarnessDiagnostics,
   DEFAULT_PSIONIC_CONTEXT_TOKENS,
+  defaultMaxSummaryCharsForWindow,
   discoverMultiRepoWorkspaceSection,
   estimateTextTokens,
   evaluateFaithCheckReply,
@@ -46,6 +49,7 @@ import {
   resolveOaWorkerHarnessConfig,
   resolveToolSpillBudget,
   sanitizeUserGoalText,
+  shouldDeferCompactionForCooldown,
   shouldTriggerPsionicObsMask,
   shrinkHeadTail,
   type CompactableMessage,
@@ -93,6 +97,8 @@ export interface OaWorkerHarnessPluginOptions {
   readonly getActiveProviderAndContext?: ((sessionID?: string) => ActiveProviderAndContext) | undefined
   /** Optional lightweight harness context/obs-mask telemetry callback (zero overhead when unset). */
   readonly onHarnessMetrics?: ((metrics: OaHarnessMetricsEvent) => void) | undefined
+  /** Optional predicate identifying explicit manual compactions so auto-compaction cooldown does not apply. */
+  readonly isManualCompactionInFlight?: ((sessionID?: string) => boolean) | undefined
 }
 
 interface SessionHarnessState {
@@ -101,6 +107,11 @@ interface SessionHarnessState {
   lastContextTokens: number
   staticMultiRepoSection: string | null
   staticGitSnapshotSection: string | null
+  initialDirtyPaths: ReadonlySet<string> | null
+  contextTurnCount: number
+  lastCompactionTurn: number
+  lastEstimatedPromptTokens: number
+  justCompactedPendingCheck: boolean
   seq: number
   editEpoch: number
   readonly viewedAbsPaths: Set<string>
@@ -133,6 +144,11 @@ const createSessionState = (cwd: string): SessionHarnessState => ({
   lastContextTokens: 0,
   staticMultiRepoSection: null,
   staticGitSnapshotSection: null,
+  initialDirtyPaths: null,
+  contextTurnCount: 0,
+  lastCompactionTurn: -100,
+  lastEstimatedPromptTokens: 0,
+  justCompactedPendingCheck: false,
   seq: 0,
   editEpoch: 0,
   viewedAbsPaths: new Set(),
@@ -722,6 +738,14 @@ export const createOaWorkerHarnessPlugin = (
     return { providerID, contextTokens }
   }
 
+  const ensureInitialDirtyPaths = (st: SessionHarnessState): ReadonlySet<string> => {
+    if (st.initialDirtyPaths === null) {
+      const paths = collectGitDirtyPaths(st.cwd).map((p) => p.replace(/\\/g, "/").replace(/^\.\//, ""))
+      st.initialDirtyPaths = new Set(paths)
+    }
+    return st.initialDirtyPaths
+  }
+
   const getSessionState = (sessionID: string): SessionHarnessState => {
     const cwd = options.getCwd(sessionID)
     let st = sessions.get(sessionID)
@@ -732,6 +756,7 @@ export const createOaWorkerHarnessPlugin = (
       st.cwd = cwd
       st.staticMultiRepoSection = null
       st.staticGitSnapshotSection = null
+      st.initialDirtyPaths = null
     }
     return st
   }
@@ -997,10 +1022,11 @@ export const createOaWorkerHarnessPlugin = (
           })
         )
 
-        // 4. Prompt hook: capture immutable user goal, reset per-turn FaithCheck receipts & attach bounded `.library/`/handoff recall
+        // 4. Prompt hook: capture immutable user goal & baseline dirty git paths, reset per-turn FaithCheck receipts & attach bounded `.library/`/handoff recall
         yield* ctx.session.hook("prompt", (event) =>
           Effect.sync(() => {
             const st = getSessionState(event.sessionID)
+            ensureInitialDirtyPaths(st)
             st.faithRetries = 0
             st.pmBacktracks = 0
             st.receipts = createEmptyFaithCheckReceipts()
@@ -1050,6 +1076,8 @@ export const createOaWorkerHarnessPlugin = (
                 String(event.model.providerID)
               )
               if (!isProviderAllowed(active.providerID)) return
+              ensureInitialDirtyPaths(st)
+              st.contextTurnCount += 1
               st.lastProviderID = active.providerID
               st.lastContextTokens = active.contextTokens
 
@@ -1137,20 +1165,36 @@ export const createOaWorkerHarnessPlugin = (
                 }
               }
 
-              if (options.onHarnessMetrics) {
-                if (!computedExtraPromptChars) {
-                  const systemChars = event.system.reduce(
-                    (acc, part) => acc + (typeof part.text === "string" ? part.text.length : 0),
-                    0
+              if (!computedExtraPromptChars) {
+                const systemChars = event.system.reduce(
+                  (acc, part) => acc + (typeof part.text === "string" ? part.text.length : 0),
+                  0
+                )
+                const toolsChars = estimateMessageChars(event.tools)
+                extraPromptChars = systemChars + toolsChars
+              }
+              let msgChars = 0
+              for (let i = 0; i < event.messages.length; i++) {
+                msgChars += estimateMessageChars(event.messages[i]!)
+              }
+              const estimatedPromptTokens = estimateTextTokens(extraPromptChars + msgChars)
+              st.lastEstimatedPromptTokens = estimatedPromptTokens
+
+              if (st.justCompactedPendingCheck) {
+                st.justCompactedPendingCheck = false
+                const postTarget = Math.min(
+                  COMPACTION_32K_POST_TARGET_TOKENS,
+                  Math.floor(active.contextTokens * 0.55)
+                )
+                if (isPsionic && active.contextTokens <= 32_768 && estimatedPromptTokens > postTarget) {
+                  diag.compactionOvershootWarnings += 1
+                  console.warn(
+                    `[oa-harness] post-compaction prompt overshoot on ${active.providerID} (${estimatedPromptTokens} est. tok > target ${postTarget} / ${active.contextTokens} ctx)`
                   )
-                  const toolsChars = estimateMessageChars(event.tools)
-                  extraPromptChars = systemChars + toolsChars
                 }
-                let msgChars = 0
-                for (let i = 0; i < event.messages.length; i++) {
-                  msgChars += estimateMessageChars(event.messages[i]!)
-                }
-                const estimatedPromptTokens = estimateTextTokens(extraPromptChars + msgChars)
+              }
+
+              if (options.onHarnessMetrics) {
                 const harnessCtxFraction =
                   active.contextTokens > 0
                     ? Math.max(
@@ -1194,8 +1238,27 @@ export const createOaWorkerHarnessPlugin = (
                 String(event.model.providerID)
               )
               if (!isProviderAllowed(active.providerID)) return
+              const initialDirtyPaths = ensureInitialDirtyPaths(st)
               st.lastProviderID = active.providerID
               st.lastContextTokens = active.contextTokens
+
+              const isPsionic = active.providerID === PSIONIC_PROVIDER_ID
+              const isManual = options.isManualCompactionInFlight?.(event.sessionID) ?? false
+              const turnsSinceLast = st.contextTurnCount - st.lastCompactionTurn
+              const cooldownGuarded =
+                isPsionic &&
+                shouldDeferCompactionForCooldown({
+                  turnsSinceLastCompaction: turnsSinceLast,
+                  estimatedPromptTokens: st.lastEstimatedPromptTokens,
+                  contextWindowTokens: active.contextTokens,
+                  isManual
+                })
+              if (cooldownGuarded) {
+                diag.compactionCooldownGuards += 1
+                console.warn(
+                  `[oa-harness] rapid re-compaction cooldown guard (${turnsSinceLast} turns since previous compaction, est=${st.lastEstimatedPromptTokens}/${active.contextTokens} tok); dropping retained tail and shrinking summary`
+                )
+              }
 
               const compactable = convertSessionMessagesToCompactable(event.messages)
               const built = buildCompactBenchSummary({
@@ -1205,16 +1268,28 @@ export const createOaWorkerHarnessPlugin = (
                 trackedCmds: st.trackedCmds,
                 editEpoch: st.editEpoch,
                 includeMemTrace: cfg.memTrace,
-                includeWorkingSet: cfg.postCompactRestore,
+                includeWorkingSet: cfg.postCompactRestore && !cooldownGuarded,
                 contextWindowTokens: active.contextTokens,
-                pinnedUserGoal: st.latestUserTurnText || st.originalUserGoal || undefined
+                ...(cooldownGuarded
+                  ? {
+                      maxSummaryChars: Math.min(
+                        3_000,
+                        Math.max(1_200, Math.floor(defaultMaxSummaryCharsForWindow(active.contextTokens) * 0.5))
+                      )
+                    }
+                  : {}),
+                pinnedUserGoal: st.latestUserTurnText || st.originalUserGoal || undefined,
+                initialDirtyPaths
               })
               st.maskedCallStubs.clear()
+              st.lastCompactionTurn = st.contextTurnCount
+              st.justCompactedPendingCheck = true
               diag.compactions += 1
               diag.memTraceDrifts += built.driftCount
               diag.workingSetRestores += built.restoredFiles
               event.result = {
-                summary: built.summary
+                summary: built.summary,
+                ...(cooldownGuarded ? { metadata: { keepID: undefined, cooldownGuarded: true } } : {})
               }
               if (options.onHarnessMetrics) {
                 const summaryTokens = estimateTextTokens(built.summary.length)

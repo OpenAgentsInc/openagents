@@ -1034,6 +1034,7 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly getPinnedContext?: (() => string) | undefined
     readonly getActiveProviderAndContext?: ((sessionID?: string) => ActiveProviderAndContext) | undefined
     readonly harnessDiagnostics?: OaHarnessDiagnostics | undefined
+    readonly isManualCompactionInFlight?: ((sessionID?: string) => boolean) | undefined
   }
 ) => {
   const baseCfg = defaultConfigBaseDir()
@@ -1068,7 +1069,10 @@ export const makeOpenAgentsOpenCodeLayer = (
       : {}),
     config: resolvedHarness,
     ...(options.harnessDiagnostics !== undefined ? { diagnostics: options.harnessDiagnostics } : {}),
-    ...(options.onHarnessMetrics !== undefined ? { onHarnessMetrics: options.onHarnessMetrics } : {})
+    ...(options.onHarnessMetrics !== undefined ? { onHarnessMetrics: options.onHarnessMetrics } : {}),
+    ...(options.isManualCompactionInFlight !== undefined
+      ? { isManualCompactionInFlight: options.isManualCompactionInFlight }
+      : {})
   })
 
   const convexPlugin = createConvexSyncPlugin({
@@ -1092,13 +1096,13 @@ export const makeOpenAgentsOpenCodeLayer = (
         model: `${OPENAGENTS_PROVIDER_ID}/${DEFAULT_NEON_MODEL_ID}`,
         ...(options.psionic !== undefined
           ? {
-              // Use percentage buffer (10% of active context window) so 32K/16K/8K local Inkling
-              // compacts at ~90% instead of OpenCode's 16K fixed floor (~51% at 32K) or prematurely
-              // re-compacting right after an 8K compaction before usage is measured, while leaving
-              // Neon's 1M window with 100K headroom.
+              // Use percentage buffer (10% of active context window) + bounded recent tail (`keep.tokens: 2048`
+              // instead of OpenCode's 15,000-token default) so 32K/16K/8K local Inkling frees >= 50% of the
+              // context window on compaction (landing <= 12K tokens) and never double-compacts 1–2 turns later (#14223).
               compaction: {
                 buffer: "10%",
-                background: false
+                background: false,
+                keep: { tokens: 2048 }
               }
             }
           : {})
@@ -1149,6 +1153,7 @@ export class OpenAgentsEngine {
   private readonly recentTools: Array<{ readonly name: string; readonly command: string; readonly ok: boolean; readonly atMs: number }> = []
   private readonly settledTurnTools: Array<EngineActiveToolTelemetry> = []
   private readonly harnessDiagnostics: OaHarnessDiagnostics = createEmptyHarnessDiagnostics()
+  private readonly manualCompactionSessions = new Set<string>()
   private harnessObsMaskTriggered = false
   private harnessCtxFraction = 0
   private localTelemetry: PsionicTurnTelemetry | null = null
@@ -1436,6 +1441,7 @@ export class OpenAgentsEngine {
         getPinnedContext: () => self.pinnedContext,
         getActiveProviderAndContext: (sessionID) => self.resolveActiveProviderAndContext(sessionID),
         harnessDiagnostics: self.harnessDiagnostics,
+        isManualCompactionInFlight: (sessionID) => !!sessionID && self.manualCompactionSessions.has(sessionID),
         ...(self.options.onHarnessMetrics !== undefined || self.options.onPipelineTelemetry !== undefined
           ? {
               onHarnessMetrics: (metrics: OaHarnessMetricsEvent) => {
@@ -2968,11 +2974,15 @@ export class OpenAgentsEngine {
     if (!oc || !this.activeSessionId) {
       return { ok: false, error: "No active session to compact." }
     }
+    const sid = this.activeSessionId
+    this.manualCompactionSessions.add(sid)
     try {
-      await Effect.runPromise(oc.sessions.compact({ sessionID: this.activeSessionId }))
+      await Effect.runPromise(oc.sessions.compact({ sessionID: sid }))
       return { ok: true }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    } finally {
+      this.manualCompactionSessions.delete(sid)
     }
   }
 

@@ -65,6 +65,8 @@ export interface OaWorkerHarnessConfig {
 
 export interface OaHarnessDiagnostics {
   compactions: number
+  compactionCooldownGuards: number
+  compactionOvershootWarnings: number
   obsMasks: number
   editGroundWarnings: number
   depSyncHints: number
@@ -79,6 +81,8 @@ export interface OaHarnessDiagnostics {
 
 export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
   compactions: 0,
+  compactionCooldownGuards: 0,
+  compactionOvershootWarnings: 0,
   obsMasks: 0,
   editGroundWarnings: 0,
   depSyncHints: 0,
@@ -1514,15 +1518,21 @@ export const buildPostCompactWorkingSetSection = (opts: {
   readonly contextWindowTokens: number
   readonly maxBytes?: number | undefined
   readonly gitPorcelainOverride?: string | undefined
+  readonly initialDirtyPaths?: ReadonlySet<string> | ReadonlyArray<string> | undefined
 }): { readonly section: string; readonly restoredFiles: number } => {
   if (!opts.cwd || !fs.existsSync(opts.cwd)) return { section: "", restoredFiles: 0 }
   const winBudget = restoreBudgetForWindow(opts.contextWindowTokens, false)
   const maxBytes = opts.maxBytes ?? Math.min(24_000, Math.max(2048, winBudget * 3 + 512))
+  if (maxBytes < 240) return { section: "", restoredFiles: 0 }
   const dirtyPaths =
     opts.gitPorcelainOverride !== undefined
       ? parseGitPorcelainPaths(opts.gitPorcelainOverride)
       : collectGitDirtyPaths(opts.cwd)
-  const dirtySet = new Set(dirtyPaths)
+  const dirtySet = new Set(dirtyPaths.map((p) => p.replace(/\\/g, "/").replace(/^\.\//, "")))
+  const initialDirtySet =
+    opts.initialDirtyPaths !== undefined
+      ? new Set([...opts.initialDirtyPaths].map((p) => p.replace(/\\/g, "/").replace(/^\.\//, "")))
+      : null
 
   const byRel = new Map<string, WorkingSetCandidate>()
   for (const tf of opts.trackedFiles) {
@@ -1530,11 +1540,12 @@ export const buildPostCompactWorkingSetSection = (opts: {
     if (!rel || byRel.has(rel)) continue
     const excluded = isExcludedWorkingFile(rel)
     const tokens = excluded ? 0 : probeTextFileTokens(tf.absPath)
+    const isSessionDirty = dirtySet.has(rel) && (!initialDirtySet || !initialDirtySet.has(rel) || tf.edited)
     byRel.set(rel, {
       relPath: rel,
       absPath: tf.absPath,
       tokens,
-      dirtyGit: dirtySet.has(rel),
+      dirtyGit: isSessionDirty,
       edited: tf.edited,
       editCount: tf.editCount,
       recencySeq: tf.recencySeq,
@@ -1544,6 +1555,8 @@ export const buildPostCompactWorkingSetSection = (opts: {
   for (const dp of dirtyPaths) {
     const rel = dp.replace(/\\/g, "/").replace(/^\.\//, "")
     if (!rel || byRel.has(rel)) continue
+    // Exclude unrelated pre-existing dirty files that existed before this session started (#14223).
+    if (initialDirtySet && initialDirtySet.has(rel)) continue
     const abs = path.resolve(opts.cwd, rel)
     const excluded = isExcludedWorkingFile(rel)
     const tokens = excluded ? 0 : probeTextFileTokens(abs)
@@ -1581,8 +1594,16 @@ export const buildPostCompactWorkingSetSection = (opts: {
       continue
     }
     if (raw.includes("\0")) continue
-    const remChars = maxBytes - usedBytes - 140
-    if (remChars < 64) break
+    const tags: Array<string> = []
+    if (candidate.dirtyGit) tags.push("dirty")
+    if (candidate.edited) tags.push(candidate.editCount > 1 ? `edited x${candidate.editCount}` : "edited")
+    if (tags.length === 0) tags.push("active")
+    const header = `\n## File: ${candidate.relPath} [${tags.join(", ")}, ~${allocTokens} tok]\n\`\`\`\n`
+    const truncNote = "\n... [truncated to per-file post-compact budget; use read with offset/limit for remaining lines]"
+    const footer = "\n```"
+    const overhead = header.length + truncNote.length + footer.length + 2
+    const remChars = maxBytes - usedBytes - overhead
+    if (remChars < 48) break
     const wantChars = Math.max(1, Math.min(allocTokens * 3, remChars))
     const truncated = raw.length > wantChars
     let snippet = truncated ? raw.slice(0, wantChars) : raw
@@ -1590,10 +1611,6 @@ export const buildPostCompactWorkingSetSection = (opts: {
       const nl = snippet.lastIndexOf("\n")
       if (nl >= Math.floor(snippet.length * 0.75)) snippet = snippet.slice(0, nl + 1)
     }
-    const tags: Array<string> = []
-    if (candidate.dirtyGit) tags.push("dirty")
-    if (candidate.edited) tags.push(candidate.editCount > 1 ? `edited x${candidate.editCount}` : "edited")
-    if (tags.length === 0) tags.push("active")
     const block = [
       "",
       `## File: ${candidate.relPath} [${tags.join(", ")}, ~${allocTokens} tok]`,
@@ -1604,6 +1621,7 @@ export const buildPostCompactWorkingSetSection = (opts: {
         : []),
       "```"
     ].join("\n")
+    if (usedBytes + block.length + 1 > maxBytes) break
     chunks.push(block)
     usedBytes += block.length + 1
     restoredFiles++
@@ -1915,11 +1933,28 @@ export const extractActiveUserGoal = (messages: ReadonlyArray<CompactableMessage
  *   - `# Restored Working Set (Post-Compaction)` (fresh disk contents via Working-Set Context Compiler!)
  *   - `Current user request:` (unwrapped active user goal!)
  */
-const defaultMaxSummaryCharsForWindow = (contextWindowTokens: number): number => {
+export const COMPACTION_MIN_COOLDOWN_TURNS = 3
+export const COMPACTION_EMERGENCY_CTX_RATIO = 0.92
+export const COMPACTION_32K_POST_TARGET_TOKENS = 12_000
+export const COMPACTION_SMALL_WINDOW_MAX_ANCHORS = 20
+
+export const defaultMaxSummaryCharsForWindow = (contextWindowTokens: number): number => {
   if (contextWindowTokens <= 0 || contextWindowTokens >= 65_536) return 16_000
-  if (contextWindowTokens <= 8_192) return 2_800
-  if (contextWindowTokens <= 16_384) return 8_000
-  return 12_000
+  if (contextWindowTokens <= 8_192) return 2_400
+  if (contextWindowTokens <= 16_384) return 4_500
+  return 6_000
+}
+
+export const shouldDeferCompactionForCooldown = (opts: {
+  readonly turnsSinceLastCompaction: number
+  readonly estimatedPromptTokens: number
+  readonly contextWindowTokens: number
+  readonly isManual?: boolean | undefined
+}): boolean => {
+  if (opts.isManual) return false
+  if (opts.turnsSinceLastCompaction >= COMPACTION_MIN_COOLDOWN_TURNS) return false
+  if (opts.contextWindowTokens <= 0) return false
+  return opts.estimatedPromptTokens / opts.contextWindowTokens <= COMPACTION_EMERGENCY_CTX_RATIO
 }
 
 export const buildCompactBenchSummary = (opts: {
@@ -1933,20 +1968,50 @@ export const buildCompactBenchSummary = (opts: {
   readonly contextWindowTokens: number
   readonly maxSummaryChars?: number | undefined
   readonly pinnedUserGoal?: string | undefined
+  readonly initialDirtyPaths?: ReadonlySet<string> | ReadonlyArray<string> | undefined
+  readonly gitPorcelainOverride?: string | undefined
 }): { readonly summary: string; readonly driftCount: number; readonly restoredFiles: number } => {
   const maxSum = opts.maxSummaryChars ?? defaultMaxSummaryCharsForWindow(opts.contextWindowTokens)
+  const isSmallWindow = opts.contextWindowTokens > 0 && opts.contextWindowTokens <= 32_768
+  const maxAnchors = isSmallWindow ? COMPACTION_SMALL_WINDOW_MAX_ANCHORS : 48
+  const maxAnchorChars = isSmallWindow ? 720 : 1800
+
+  const trackedRelSet = new Set(
+    opts.trackedFiles.map((f) => f.relPath.replace(/\\/g, "/").replace(/^\.\//, ""))
+  )
+  const initialDirtySet =
+    opts.initialDirtyPaths !== undefined
+      ? new Set([...opts.initialDirtyPaths].map((p) => p.replace(/\\/g, "/").replace(/^\.\//, "")))
+      : null
+
   const anchorSet = new Set<string>()
   const anchors: Array<string> = []
+  let anchorChars = 0
 
   const harvest = (s: string) => {
-    if (!s) return
-    const found = extractHighValueAnchors(s, 1800, 48, anchorSet)
-    for (const a of found) anchors.push(a)
+    if (!s || anchors.length >= maxAnchors || anchorChars >= maxAnchorChars) return
+    const remainingCount = maxAnchors - anchors.length
+    const remainingChars = maxAnchorChars - anchorChars
+    const found = extractHighValueAnchors(s, remainingChars, remainingCount, anchorSet)
+    for (const a of found) {
+      const norm = a.replace(/\\/g, "/").replace(/^\.\//, "")
+      if (initialDirtySet && initialDirtySet.has(norm) && !trackedRelSet.has(norm)) {
+        continue
+      }
+      if (anchors.length >= maxAnchors) break
+      const addLen = a.length + (anchors.length > 0 ? 2 : 0)
+      if (anchorChars + addLen > maxAnchorChars && anchors.length > 0) break
+      anchors.push(a)
+      anchorChars += addLen
+    }
   }
 
   const pinnedGoal = opts.pinnedUserGoal ? sanitizeUserGoalText(opts.pinnedUserGoal) : ""
   const goal = pinnedGoal || extractActiveUserGoal(opts.messages)
   if (goal) harvest(goal)
+  for (const tf of opts.trackedFiles) {
+    harvest(tf.relPath)
+  }
 
   for (const m of opts.messages) {
     harvest(m.text)
@@ -1963,7 +2028,7 @@ export const buildCompactBenchSummary = (opts: {
   ]
 
   if (goal) {
-    const goalCap = Math.min(2400, Math.max(400, Math.floor(maxSum / 3)))
+    const goalCap = Math.min(1800, Math.max(300, Math.floor(maxSum * 0.28)))
     lines.push(
       `## Active User Goal (Immutable)\nCurrent user request:\n${goal.slice(0, goalCap)}\n## Compacted Context`
     )
@@ -1982,35 +2047,43 @@ export const buildCompactBenchSummary = (opts: {
   if (opts.includeMemTrace) {
     const mt = buildMemTraceReport(opts.trackedFiles, opts.trackedCmds, opts.editEpoch)
     driftCount = mt.driftCount
-    if (mt.report) lines.push(mt.report)
+    if (mt.report) {
+      const mtBudget = isSmallWindow ? Math.min(720, Math.floor(maxSum * 0.2)) : 2400
+      lines.push(mt.report.length > mtBudget ? shrinkHeadTail(mt.report, mtBudget, "memtrace") : mt.report)
+    }
   }
 
-  // Chronological message log preserving user parameters (up to 640 chars) and tool-result deep tails (up to 480 chars)
-  const bodyBudget = Math.floor(maxSum * 0.65)
+  // Chronological message log within a unified single-budget ceiling so working set + body never exceed `maxSum` (#14223)
+  const bodyBudget = opts.includeWorkingSet ? Math.floor(maxSum * 0.5) : maxSum - 16
   let bodyUsed = lines.join("\n").length
   for (const m of opts.messages) {
-    if (bodyUsed + 160 >= bodyBudget) break
+    if (bodyUsed + 120 >= bodyBudget) break
     if (m.role === "user") {
       const clean = stripRecallTail(stripRestoredWorkingSetTail(unwrapConversationCheckpoint(m.text))).trim()
       if (!clean) continue
-      const entry = `User: ${shrinkHeadTail(clean, 640, "mid")}`
+      const maxEntry = Math.min(isSmallWindow ? 320 : 640, Math.max(80, bodyBudget - bodyUsed - 16))
+      const entry = `User: ${shrinkHeadTail(clean, maxEntry, "mid")}`
+      if (bodyUsed + entry.length + 1 > bodyBudget) break
       lines.push(entry)
       bodyUsed += entry.length + 1
     } else if (m.role === "assistant") {
       const bits: Array<string> = []
-      if (m.text.trim()) bits.push(shrinkHeadTail(m.text.trim(), 360, "mid"))
+      if (m.text.trim()) bits.push(shrinkHeadTail(m.text.trim(), isSmallWindow ? 200 : 360, "mid"))
       for (const tc of m.toolCalls ?? []) {
-        bits.push(`[${tc.name}(${tc.args.slice(0, 140)})]`)
+        bits.push(`[${tc.name}(${tc.args.slice(0, isSmallWindow ? 90 : 140)})]`)
       }
       if (bits.length === 0) bits.push("(step)")
       const entry = `Assistant: ${bits.join(" ")}`
+      if (bodyUsed + entry.length + 1 > bodyBudget) break
       lines.push(entry)
       bodyUsed += entry.length + 1
     } else if (m.role === "tool") {
       for (const tr of m.toolResults ?? []) {
-        if (bodyUsed + 120 >= bodyBudget) break
+        if (bodyUsed + 100 >= bodyBudget) break
         const errTag = tr.isError ? ",err" : ""
-        const entry = `ToolResult(${tr.name || "tool"}${errTag}): ${shrinkHeadTail(tr.text.trim(), 480, "mid")}`
+        const maxTool = Math.min(isSmallWindow ? 240 : 480, Math.max(80, bodyBudget - bodyUsed - 32))
+        const entry = `ToolResult(${tr.name || "tool"}${errTag}): ${shrinkHeadTail(tr.text.trim(), maxTool, "mid")}`
+        if (bodyUsed + entry.length + 1 > bodyBudget) break
         lines.push(entry)
         bodyUsed += entry.length + 1
       }
@@ -2019,24 +2092,31 @@ export const buildCompactBenchSummary = (opts: {
 
   let restoredFiles = 0
   if (opts.includeWorkingSet) {
-    const wsMaxBytes =
-      opts.contextWindowTokens > 0 && opts.contextWindowTokens <= 8_192
-        ? Math.max(900, maxSum - bodyUsed)
-        : Math.min(20_000, Math.max(4096, maxSum))
-    const ws = buildPostCompactWorkingSetSection({
-      cwd: opts.cwd,
-      trackedFiles: opts.trackedFiles,
-      contextWindowTokens: opts.contextWindowTokens,
-      maxBytes: wsMaxBytes
-    })
-    restoredFiles = ws.restoredFiles
-    if (ws.section) {
-      lines.push("", ws.section)
+    const usedNow = lines.join("\n").length
+    const wsMaxBytes = Math.max(0, maxSum - usedNow - 2)
+    if (wsMaxBytes >= 240) {
+      const ws = buildPostCompactWorkingSetSection({
+        cwd: opts.cwd,
+        trackedFiles: opts.trackedFiles,
+        contextWindowTokens: opts.contextWindowTokens,
+        maxBytes: wsMaxBytes,
+        ...(opts.initialDirtyPaths !== undefined ? { initialDirtyPaths: opts.initialDirtyPaths } : {}),
+        ...(opts.gitPorcelainOverride !== undefined ? { gitPorcelainOverride: opts.gitPorcelainOverride } : {})
+      })
+      restoredFiles = ws.restoredFiles
+      if (ws.section) {
+        lines.push("", ws.section)
+      }
     }
   }
 
+  let summary = lines.join("\n")
+  if (summary.length > maxSum) {
+    summary = summary.slice(0, Math.max(0, maxSum - 1)).trimEnd()
+  }
+
   return {
-    summary: lines.join("\n"),
+    summary,
     driftCount,
     restoredFiles
   }

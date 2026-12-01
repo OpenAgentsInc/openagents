@@ -10,9 +10,11 @@ import {
   buildHillclimbedCodingSystemPrompt,
   buildPostCompactWorkingSetSection,
   COMPACT_LOCAL_SYSTEM_PROMPT_MAX_BYTES,
+  COMPACTION_SMALL_WINDOW_MAX_ANCHORS,
   createEmptyFaithCheckReceipts,
   createOaWorkerHarnessPlugin,
   DEFAULT_PSIONIC_MODEL_ID,
+  defaultMaxSummaryCharsForWindow,
   evaluateFaithCheckReply,
   hashFileOnDisk,
   NEON_MODEL_IDENTITY,
@@ -23,6 +25,7 @@ import {
   resolveToolSpillBudget,
   restoreBudgetForWindow,
   restoreItemCap,
+  shouldDeferCompactionForCooldown,
   shouldTriggerPsionicObsMask,
   type OpenAgentsEngineEvent,
   type TrackedWorkspaceFile
@@ -288,6 +291,125 @@ describe("Phase 1c Psionic 32K local harness core algorithms (#14197)", () => {
     }
     expect(summaryLens[8_192]!).toBeLessThan(summaryLens[16_384]!)
     expect(summaryLens[16_384]!).toBeLessThan(summaryLens[32_768]!)
+    expect(summaryLens[8_192]!).toBeLessThanOrEqual(2_400)
+    expect(summaryLens[16_384]!).toBeLessThanOrEqual(4_500)
+    expect(summaryLens[32_768]!).toBeLessThanOrEqual(6_000)
+  })
+
+  it("enforces unified 32K compaction budget, filters pre-existing dirty git files, caps anchors <= 20, and checks cooldown (#14223)", () => {
+    expect(defaultMaxSummaryCharsForWindow(8_192)).toBe(2_400)
+    expect(defaultMaxSummaryCharsForWindow(16_384)).toBe(4_500)
+    expect(defaultMaxSummaryCharsForWindow(32_768)).toBe(6_000)
+    expect(defaultMaxSummaryCharsForWindow(65_536)).toBe(16_000)
+
+    const ws = makeTempDir("oa-dirty-filter-ws-")
+    fs.mkdirSync(path.join(ws, "apps/desktop/linux"), { recursive: true })
+    fs.mkdirSync(path.join(ws, "apps/desktop/windows"), { recursive: true })
+    fs.writeFileSync(path.join(ws, "apps/desktop/linux/main.c"), `// linux ${"x".repeat(4000)}\n`, "utf8")
+    fs.writeFileSync(path.join(ws, "apps/desktop/windows/main.c"), `// windows ${"y".repeat(4000)}\n`, "utf8")
+    const sessionEdited = path.join(ws, "BareApp.ts")
+    const newlyDirtied = path.join(ws, "BareFooter.ts")
+    fs.writeFileSync(sessionEdited, `export const renderFooter = () => "tok/s"\n`, "utf8")
+    fs.writeFileSync(newlyDirtied, `export const formatTokPerSec = (n: number) => \`\${n} tok/s\`\n`, "utf8")
+    const disk = hashFileOnDisk(sessionEdited)
+    const tracked: Array<TrackedWorkspaceFile> = [
+      {
+        relPath: "BareApp.ts",
+        absPath: sessionEdited,
+        edited: true,
+        editCount: 1,
+        recencySeq: 2,
+        existsAtLastTouch: disk.exists,
+        diskHash: disk.hash
+      }
+    ]
+    const porcelain = [
+      " M apps/desktop/linux/main.c",
+      " M apps/desktop/windows/main.c",
+      " M BareApp.ts",
+      " M BareFooter.ts"
+    ].join("\n")
+    const initialDirty = new Set(["apps/desktop/linux/main.c", "apps/desktop/windows/main.c"])
+
+    // Build 35 distinct high-value anchors + pre-existing dirty paths in history
+    const manyAnchors = Array.from({ length: 35 }, (_, i) => `ANCHOR_KEY_${i + 100}=VAL_${i + 200}`).join(" ")
+    const built = buildCompactBenchSummary({
+      messages: [
+        { role: "user", text: "Render model name and tok/s footer in BareApp.ts" },
+        {
+          role: "tool",
+          text: "",
+          toolResults: [
+            {
+              name: "shell",
+              text: `apps/desktop/linux/main.c apps/desktop/windows/main.c ${manyAnchors} ${"pad ".repeat(1500)}`,
+              isError: false
+            }
+          ]
+        }
+      ],
+      cwd: ws,
+      trackedFiles: tracked,
+      trackedCmds: [],
+      editEpoch: 1,
+      includeMemTrace: true,
+      includeWorkingSet: true,
+      contextWindowTokens: 32_768,
+      initialDirtyPaths: initialDirty,
+      gitPorcelainOverride: porcelain
+    })
+
+    // Unified 32K total cap <= 6,000 chars
+    expect(built.summary.length).toBeLessThanOrEqual(6_000)
+
+    // Pre-existing unrelated dirty files MUST NOT pollute Identifiers or Working Set
+    const idLine = built.summary.split("\n").find((l) => l.startsWith("[Preserved Exact Identifiers & Paths]: "))
+    expect(idLine).toBeTruthy()
+    expect(idLine!).not.toContain("apps/desktop/linux/main.c")
+    expect(idLine!).not.toContain("apps/desktop/windows/main.c")
+    const wsIdx = built.summary.indexOf("# Restored Working Set (Post-Compaction)")
+    expect(wsIdx).toBeGreaterThan(0)
+    const wsSection = built.summary.slice(wsIdx)
+    expect(wsSection).not.toContain("apps/desktop/linux/main.c")
+    expect(wsSection).not.toContain("apps/desktop/windows/main.c")
+    // Session-edited and newly dirtied files MUST be restored
+    expect(wsSection).toContain("BareApp.ts")
+    expect(wsSection).toContain("BareFooter.ts")
+
+    // Identifier cap <= 20 on <= 32K windows
+    const anchorItems = idLine!.replace("[Preserved Exact Identifiers & Paths]: ", "").split(", ").filter(Boolean)
+    expect(anchorItems.length).toBeLessThanOrEqual(COMPACTION_SMALL_WINDOW_MAX_ANCHORS)
+
+    // 3-turn compaction cooldown unless > 92% context or manual
+    expect(
+      shouldDeferCompactionForCooldown({
+        turnsSinceLastCompaction: 1,
+        estimatedPromptTokens: 27_800,
+        contextWindowTokens: 32_768
+      })
+    ).toBe(true)
+    expect(
+      shouldDeferCompactionForCooldown({
+        turnsSinceLastCompaction: 1,
+        estimatedPromptTokens: 30_500, // 93.1% > 92% emergency threshold
+        contextWindowTokens: 32_768
+      })
+    ).toBe(false)
+    expect(
+      shouldDeferCompactionForCooldown({
+        turnsSinceLastCompaction: 3,
+        estimatedPromptTokens: 27_800,
+        contextWindowTokens: 32_768
+      })
+    ).toBe(false)
+    expect(
+      shouldDeferCompactionForCooldown({
+        turnsSinceLastCompaction: 1,
+        estimatedPromptTokens: 27_800,
+        contextWindowTokens: 32_768,
+        isManual: true
+      })
+    ).toBe(false)
   })
 
   it("never triggers false-positive FaithCheck retries on plain conversational Inkling replies", () => {
@@ -954,5 +1076,100 @@ describe("Phase 1c Psionic live @opencode/sdk/effect harness integration (#14197
         providerIDs: null
       }).id
     ).toBe("openagents.worker.harness")
+  }, 30_000)
+
+  it("lands <= 12K tokens after 32K psionic compaction instead of double-compacting at 27K (#14223)", async () => {
+    const ws = makeTempDir("oa-psionic-compact-headroom-ws-")
+    const cfgDir = makeTempDir("oa-psionic-compact-headroom-cfg-")
+    for (let i = 1; i <= 6; i++) {
+      fs.writeFileSync(
+        path.join(ws, `file_${i}.ts`),
+        `export const FILE_${i} = "${`line_${i}_0123456789abcdef\n`.repeat(240)}"\n`,
+        "utf8"
+      )
+    }
+
+    const bodies: Array<Record<string, unknown>> = []
+    let step = 0
+    const mock = await startMockServer(async (req, res) => {
+      const body = await readJsonBody(req)
+      const tools = Array.isArray(body["tools"]) ? body["tools"] : []
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      if (tools.length === 0) {
+        writeSseFrame(res, "ch-title", DEFAULT_PSIONIC_MODEL_ID, { role: "assistant", content: "Title" })
+        writeSseFrame(res, "ch-title", DEFAULT_PSIONIC_MODEL_ID, {}, "stop")
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+      bodies.push(body)
+      step += 1
+      const measuredPromptTokens = Math.ceil(JSON.stringify(body).length / 4)
+      const usage = {
+        prompt_tokens: measuredPromptTokens,
+        completion_tokens: 32,
+        total_tokens: measuredPromptTokens + 32
+      }
+      if (step <= 6) {
+        writeSseFrame(res, `ch-${step}`, DEFAULT_PSIONIC_MODEL_ID, {
+          role: "assistant",
+          tool_calls: [
+            {
+              index: 0,
+              id: `call_ch_${step}`,
+              type: "function",
+              function: { name: "read", arguments: JSON.stringify({ path: `file_${step}.ts` }) }
+            }
+          ]
+        })
+        writeSseFrame(res, `ch-${step}`, DEFAULT_PSIONIC_MODEL_ID, {}, "tool_calls", usage)
+      } else {
+        writeSseFrame(res, `ch-${step}`, DEFAULT_PSIONIC_MODEL_ID, {
+          role: "assistant",
+          content: "Finished inspecting files."
+        })
+        writeSseFrame(res, `ch-${step}`, DEFAULT_PSIONIC_MODEL_ID, {}, "stop", usage)
+      }
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    const metrics: Array<{ readonly estimatedPromptTokens: number }> = []
+    const engine = new OpenAgentsEngine({
+      cwd: ws,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: false,
+      psionic: {
+        ensureServerBaseUrl: async () => mock.baseUrl,
+        getContextLimit: () => 32_768
+      },
+      harness: { gitSnapshot: false },
+      onHarnessMetrics: (m) => metrics.push({ estimatedPromptTokens: m.estimatedPromptTokens })
+    })
+
+    try {
+      await engine.sendPrompt("Inspect file_1.ts through file_6.ts and summarize.", {
+        model: "psionic/inkling-2-mini"
+      })
+      await engine.waitForIdle()
+
+      const preCompactTokens = Math.ceil(JSON.stringify(bodies[bodies.length - 1]).length / 4)
+      expect(preCompactTokens).toBeGreaterThan(8_000)
+
+      const compactRes = await engine.compactSession()
+      expect(compactRes.ok).toBe(true)
+      await engine.waitForIdle()
+
+      await engine.sendPrompt("Now apply the final summary.", { model: "psionic/inkling-2-mini" })
+      await engine.waitForIdle()
+
+      const postCompactTokens = Math.ceil(JSON.stringify(bodies[bodies.length - 1]).length / 4)
+      expect(postCompactTokens).toBeLessThanOrEqual(12_000)
+      expect(engine.getHarnessDiagnostics().compactionOvershootWarnings).toBe(0)
+    } finally {
+      await engine.close()
+      await mock.close()
+    }
   }, 30_000)
 })
