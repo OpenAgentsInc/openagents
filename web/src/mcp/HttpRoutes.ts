@@ -19,6 +19,7 @@ import { RemoteRuntimeAdapter } from "../server/runtimes/RemoteRuntimeAdapter.ts
 import { SecretProviderRegistry } from "../server/secrets/SecretProvider.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
+import { SyncTokenService } from "../server/SyncTokenService.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { TestTimeCapabilityService } from "../server/TestTimeCapabilityService.ts"
 import { TraceArchiveStore } from "../server/TraceArchiveStore.ts"
@@ -231,6 +232,11 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
       const urlReaderOpt = yield* Effect.serviceOption(UrlReaderService)
       const consumerOAuthServiceOpt = yield* Effect.serviceOption(ConsumerOAuthService)
       const briefingServiceOpt = yield* Effect.serviceOption(BriefingService)
+      const syncTokensOpt = yield* Effect.serviceOption(SyncTokenService)
+      const isSessionRevoked =
+        syncTokensOpt._tag === "Some"
+          ? (sid: string) => syncTokensOpt.value.isSessionRevoked(sid)
+          : undefined
       const eventsOpt = yield* Effect.serviceOption(McpEvents)
       const eventsService =
         eventsOpt._tag === "Some"
@@ -507,7 +513,8 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
           origin: requestOrigin,
           resourcePath: "/mcp",
           mcpMethod: effectiveMethod,
-          mcpTarget: effectiveTarget
+          mcpTarget: effectiveTarget,
+          isSessionRevoked
         }).pipe(Effect.result)
 
         if (authResult._tag === "Failure") {
@@ -714,7 +721,8 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
           origin: requestOrigin,
           resourcePath: "/mcp/gateway",
           mcpMethod: effectiveMethod,
-          mcpTarget: effectiveTarget
+          mcpTarget: effectiveTarget,
+          isSessionRevoked
         }).pipe(Effect.result)
 
         if (authResult._tag === "Failure") {
@@ -797,7 +805,8 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
             httpMethod: "POST",
             origin,
             mcpMethod: "tools/call",
-            mcpTarget: "search"
+            mcpTarget: "search",
+            isSessionRevoked
           }).pipe(Effect.result)
           if (authRes._tag === "Failure") {
             return yield* Effect.fail({

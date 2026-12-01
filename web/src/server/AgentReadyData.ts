@@ -250,7 +250,7 @@ curl -sS ${o}/api/v1/conversations \\
   -H "Authorization: Bearer $OPENAGENTS_TOKEN"
 \`\`\`
 
-Unauthenticated requests to protected endpoints return \`401 Unauthorized\` with a \`WWW-Authenticate: Bearer resource_metadata="${o}/.well-known/oauth-protected-resource"\` header and a structured JSON error body.
+Unauthenticated requests to protected \`/api/v1/*\` endpoints return \`401 Unauthorized\` with a \`WWW-Authenticate: Bearer realm="openagents-api", resource_metadata="${o}/.well-known/oauth-protected-resource/api/v1"\` header and an RFC 9457 \`application/problem+json\` body.
 
 ## Rate limits
 
@@ -910,14 +910,14 @@ WWW-Authenticate: Bearer realm="openagents-mcp", resource_metadata="${o}/.well-k
 ### 1a. Fetch the Protected Resource Metadata
 
 \`\`\`http
-GET ${o}/.well-known/oauth-protected-resource
 GET ${o}/.well-known/oauth-protected-resource/mcp
+GET ${o}/.well-known/oauth-protected-resource/api/v1
 \`\`\`
 
 Key fields returned:
 
-- \`resource\` — Canonical resource identifier (\`${o}/mcp\`) used as the RFC 8707 \`resource\` / \`aud\` claim.
-- \`authorization_servers\` — Base URL of the OAuth 2.1 Authorization Server (\`${o}\`).
+- \`resource\` — Canonical resource identifier (\`${o}/mcp\` for MCP or \`${o}/api/v1\` for REST API v1) used as the RFC 8707 \`resource\` / \`aud\` claim.
+- \`authorization_servers\` — Base URL of the authorization server (\`${o}\`).
 - \`scopes_supported\` — \`["mcp:read", "mcp:write", "mcp:desktop"]\`.
 - \`bearer_methods_supported\` — \`["header"]\` (\`Authorization: Bearer <token>\`).
 
@@ -927,34 +927,37 @@ Key fields returned:
 GET ${o}/.well-known/oauth-authorization-server
 \`\`\`
 
-This document publishes standard RFC 8414 OAuth endpoints (\`authorization_endpoint\`, \`token_endpoint\`, \`revocation_endpoint\`, \`jwks_uri\`, PKCE \`S256\`, CIMD support) alongside the \`agent_auth\` block referencing \`skill\` (\`${o}/auth.md\`), \`identity_endpoint\` (\`${o}/api/auth/agent/identity\`), \`claim_endpoint\` (\`${o}/api/auth/agent/claim\`), \`events_endpoint\` (\`${o}/api/auth/agent/events\`), and supported identity types (\`identity_assertion\` with \`urn:ietf:params:oauth:token-type:id-jag\` and \`service_auth\`).
+This document publishes the live RFC 8414 endpoints (\`token_endpoint\` at \`${o}/api/auth/workos/exchange\`, RFC 7009 \`revocation_endpoint\` at \`${o}/api/auth/revoke\`, and \`jwks_uri\`) alongside the \`agent_auth\` block referencing \`skill\` (\`${o}/auth.md\`), \`identity_endpoint\` (\`${o}/api/auth/agent/identity\`), \`claim_endpoint\` (\`${o}/api/auth/agent/claim\`), \`events_endpoint\` (\`${o}/api/auth/agent/events\`), and supported identity types (\`identity_assertion\` with \`urn:ietf:params:oauth:token-type:id-jag\` and \`service_auth\`).
+
+> Note: \`GET ${o}/api/auth/login\` is a first-party browser WorkOS sign-in entrypoint and is **not** a third-party OAuth 2.1 \`authorization_endpoint\`. External agents should use one of the supported credential flows below rather than sending third-party \`client_id\` / \`redirect_uri\` / PKCE parameters to \`/api/auth/login\`.
 
 ## Step 2 — Pick a method
 
 Choose the authentication mode that fits your runtime:
 
-1. **User-delegated OAuth 2.1 (recommended for IDE & chat hosts)**: Use Authorization Code flow with PKCE \`S256\` and OpenAgents' Client ID Metadata Document (\`${o}/.well-known/oauth-client.json\`), requesting only the minimum required scopes (\`mcp:read\`, \`mcp:write\`, \`mcp:desktop\`).
-2. **\`service_auth\` (scoped workspace API token / sync token)**: For non-interactive CI or server-to-server agents where a user has provisioned an audience-bound scoped MCP token (\`oa_mcp1.*\`) or workspace Bearer token.
-3. **\`identity_assertion\` (\`id-jag\`)**: For federated enterprise agents presenting a signed Identity Assertion JWT Authorization Grant (\`urn:ietf:params:oauth:token-type:id-jag\`) bound to \`aud: "${o}/mcp"\`.
+1. **\`service_auth\` (scoped workspace Bearer token / audience-bound MCP token)**: Recommended for non-interactive CI, IDE, or server-to-server agents where a user has provisioned an audience-bound scoped MCP token (\`oa_mcp1.*\`) or workspace Bearer token (\`oa_at_*\`).
+2. **\`identity_assertion\` (\`id-jag\`)**: For federated enterprise agents presenting a signed Identity Assertion JWT Authorization Grant (\`urn:ietf:params:oauth:token-type:id-jag\`) bound to \`aud: "${o}/mcp"\` or \`aud: "${o}/api/v1"\`.
+3. **First-party CLI / Desktop / Mobile token exchange & refresh**: First-party clients obtain tokens through WorkOS Magic Auth (\`POST ${o}/api/auth/workos/magic/start\` + \`POST ${o}/api/auth/workos/magic/verify\`) or code exchange (\`POST ${o}/api/auth/workos/exchange\`) and rotate expiring sessions via \`POST ${o}/api/auth/refresh\`.
 
 Anonymous unauthenticated access is **not** permitted for workspace mutations; only public docs (\`${DOCS_ORIGIN}/mcp\`), discovery manifests, \`/api/health\`, and \`/ask\` are publicly readable.
 
 ## Step 3 — Register
 
-- **Dynamic client identity (CIMD)**: Host your client metadata JSON at an HTTPS URL and pass that URL as \`client_id\` per MCP \`2026-07-28\`.
+- **Scoped workspace tokens (\`service_auth\`)**: Provision a scoped Bearer token or \`oa_mcp1.*\` audience-bound token from your authenticated OpenAgents session.
 - **Agent identity registration**: Check \`agent_auth.identity_endpoint\` (\`${o}/api/auth/agent/identity\`) for federated \`identity_assertion\` / \`service_auth\` onboarding metadata.
 
 ## Step 4 — Claim ceremony
 
-When user consent or ownership binding is required (OAuth 2.1 browser consent or \`agent_auth.claim_endpoint\` at \`${o}/api/auth/agent/claim\`):
+When human sign-in or agent ownership binding is required (via \`agent_auth.claim_endpoint\` at \`${o}/api/auth/agent/claim\` or interactive WorkOS Magic Auth):
 
-1. Present the authorization URL (\`${o}/api/auth/login\`) and requested scopes clearly to the user.
-2. Wait for the user to complete sign-in and approve the requested scopes.
+1. Direct the user to sign in interactively or complete the ownership claim URL and approve the requested scopes.
+2. Wait for the user to complete sign-in and provision the scoped credential.
 3. Never attempt to solve CAPTCHAs or bypass user approval dialogs.
 
-## Step 5 — Exchange
+## Step 5 — Exchange & refresh
 
-Exchange the authorization code (with PKCE \`code_verifier\`) or verified assertion at \`token_endpoint\` (\`${o}/api/auth/workos/exchange\`) or refresh an expiring session at \`POST ${o}/api/auth/refresh\`.
+- Exchange a first-party WorkOS authorization code (with PKCE \`code_verifier\`) at \`token_endpoint\` (\`POST ${o}/api/auth/workos/exchange\`).
+- Refresh an expiring session token pair using \`POST ${o}/api/auth/refresh\` with \`{"refresh_token":"<oa_rt_...>"}\`.
 
 ## Step 6 — Use the access_token
 
@@ -970,14 +973,15 @@ curl -sS -X POST ${o}/mcp \\
 
 ## Errors
 
-- **\`401 Unauthorized\`**: Missing, malformed, or expired token. Inspect \`WWW-Authenticate: Bearer resource_metadata="..."\` and re-authenticate.
+- **\`401 Unauthorized\`**: Missing, malformed, revoked, or expired token. Inspect \`WWW-Authenticate: Bearer resource_metadata="..."\` and re-authenticate.
 - **\`403 Forbidden\` (\`insufficient_scope\`)**: Token lacks the scope required for the target tool (for example \`mcp:write\` or \`mcp:desktop\`). Inspect the \`scope="..."\` parameter in \`WWW-Authenticate\` and request step-up authorization.
 - **\`429 Too Many Requests\`**: Respect the \`Retry-After\` and \`RateLimit\` headers before retrying.
 
 ## Revocation
 
-- End a session or revoke active credentials via \`POST ${o}/api/auth/logout\`.
-- Revoke connected desktop workstation grants immediately via \`POST ${o}/api/desktop/hosts/{id}/revoke\` or the \`revoke_desktop_host\` MCP tool.
+- **OAuth / Bearer / Refresh tokens (RFC 7009)**: Revoke any active access token (\`oa_at_*\`, \`oa_mcp1.*\`) or refresh token (\`oa_rt_*\`) and its entire session family via \`POST ${o}/api/auth/revoke\` with \`token=<token>\` (\`application/x-www-form-urlencoded\` or \`application/json\`). Missing \`token\` returns \`400 invalid_request\`.
+- **Browser HttpOnly cookie sessions**: Clear the browser \`oa_session\` cookie and revoke the active cookie session via \`POST ${o}/api/auth/logout\`.
+- **Desktop workstation grants**: Revoke connected desktop workstation grants immediately via \`POST ${o}/api/desktop/hosts/{id}/revoke\` or the \`revoke_desktop_host\` MCP tool.
 - Revocation event notifications follow \`agent_auth.events_endpoint\` (\`${o}/api/auth/agent/events\`). When a token is revoked, discard cached credentials immediately and restart from Step 1.`
   )
 }
@@ -1372,22 +1376,16 @@ export const buildOAuthAuthorizationServerMetadata = (origin: string) => {
   const o = clean(origin)
   return {
     issuer: o,
-    authorization_endpoint: `${o}/api/auth/login`,
     token_endpoint: `${o}/api/auth/workos/exchange`,
-    revocation_endpoint: `${o}/api/auth/logout`,
+    revocation_endpoint: `${o}/api/auth/revoke`,
     jwks_uri: `${o}/.well-known/jwks.json`,
     service_documentation: `${o}/docs/mcp`,
-    response_types_supported: ["code"],
     grant_types_supported: [
-      "authorization_code",
       "refresh_token",
       "urn:ietf:params:oauth:grant-type:jwt-bearer"
     ],
-    code_challenge_methods_supported: ["S256"],
     scopes_supported: ["mcp:read", "mcp:write", "mcp:desktop"],
     token_endpoint_auth_methods_supported: ["none", "client_secret_post"],
-    client_id_metadata_document_supported: true,
-    authorization_response_iss_parameter_supported: true,
     resource: `${o}/mcp`,
     authorization_servers: [o],
     bearer_methods_supported: ["header"],
@@ -1630,7 +1628,7 @@ export const buildOpenApiSpec = (origin: string) => {
           tags: ["Auth"],
           summary: "Get current authenticated principal",
           description: "Returns the authenticated account identity, sign-in state, GitHub connection state, and configured auth mode.",
-          security: [{ BearerAuth: [] }, { OAuth2: ["mcp:read"] }],
+          security: [{ BearerAuth: [] }],
           responses: {
             "200": {
               description: "Authentication session status",
@@ -1651,7 +1649,7 @@ export const buildOpenApiSpec = (origin: string) => {
           tags: ["Conversations"],
           summary: "List conversations",
           description: "Lists workspace conversations accessible to the authenticated account with optional archive filtering and pagination limit.",
-          security: [{ BearerAuth: [] }, { OAuth2: ["mcp:read"] }],
+          security: [{ BearerAuth: [] }],
           parameters: [
             {
               name: "limit",
@@ -1686,7 +1684,7 @@ export const buildOpenApiSpec = (origin: string) => {
           tags: ["Conversations"],
           summary: "Create a conversation",
           description: "Creates a new synchronized conversation visible across web, mobile, and desktop clients. Supports Idempotency-Key header for safe retries.",
-          security: [{ BearerAuth: [] }, { OAuth2: ["mcp:write"] }],
+          security: [{ BearerAuth: [] }],
           parameters: [
             {
               $ref: "#/components/parameters/IdempotencyKey"
@@ -1722,7 +1720,7 @@ export const buildOpenApiSpec = (origin: string) => {
           summary: "Start an asynchronous agent turn (202 Accepted)",
           description:
             "Enqueues an asynchronous coding agent turn inside an isolated cloud sandbox or connected workstation. Returns 202 Accepted with a durable turnId and polling Location header; poll GET /api/v1/conversations/{id}/events or stream GET /api/v1/conversations/{id}/stream for completion.",
-          security: [{ BearerAuth: [] }, { OAuth2: ["mcp:write"] }],
+          security: [{ BearerAuth: [] }],
           parameters: [
             {
               name: "id",
@@ -1770,7 +1768,7 @@ export const buildOpenApiSpec = (origin: string) => {
           tags: ["Conversations"],
           summary: "Get conversation detail",
           description: "Fetches conversation metadata, active turn status, and folded workspace snapshot.",
-          security: [{ BearerAuth: [] }, { OAuth2: ["mcp:read"] }],
+          security: [{ BearerAuth: [] }],
           parameters: [
             {
               name: "id",
@@ -1801,7 +1799,7 @@ export const buildOpenApiSpec = (origin: string) => {
           tags: ["Conversations"],
           summary: "List persisted conversation events",
           description: "Returns durable canonical chat events for a conversation with cursor-based pagination via after.",
-          security: [{ BearerAuth: [] }, { OAuth2: ["mcp:read"] }],
+          security: [{ BearerAuth: [] }],
           parameters: [
             {
               name: "id",
@@ -1839,7 +1837,7 @@ export const buildOpenApiSpec = (origin: string) => {
           tags: ["Conversations"],
           summary: "Stream live conversation updates (SSE)",
           description: "Opens a Server-Sent Events stream of live turn deltas, tool calls, approvals, and completion events.",
-          security: [{ BearerAuth: [] }, { OAuth2: ["mcp:read"] }],
+          security: [{ BearerAuth: [] }],
           parameters: [
             {
               name: "id",
@@ -1870,7 +1868,7 @@ export const buildOpenApiSpec = (origin: string) => {
           tags: ["Projects"],
           summary: "List Projects v2 workspaces",
           description: "Lists personal and team Projects v2 workspaces accessible to the authenticated account.",
-          security: [{ BearerAuth: [] }, { OAuth2: ["mcp:read"] }],
+          security: [{ BearerAuth: [] }],
           responses: {
             "200": {
               description: "Projects list",
@@ -1889,7 +1887,7 @@ export const buildOpenApiSpec = (origin: string) => {
           tags: ["Projects"],
           summary: "Create a Project v2 workspace",
           description: "Creates a new project workspace with optional team scope, repository bindings, goal, and coordinator settings. Supports Idempotency-Key for safe retries.",
-          security: [{ BearerAuth: [] }, { OAuth2: ["mcp:write"] }],
+          security: [{ BearerAuth: [] }],
           parameters: [
             {
               $ref: "#/components/parameters/IdempotencyKey"
@@ -1924,7 +1922,7 @@ export const buildOpenApiSpec = (origin: string) => {
           tags: ["Desktop"],
           summary: "List connected desktop hosts",
           description: "Lists connected personal workstations, online heartbeat state, active revocable grants, and admitted workspace roots.",
-          security: [{ BearerAuth: [] }, { OAuth2: ["mcp:read"] }],
+          security: [{ BearerAuth: [] }],
           responses: {
             "200": {
               description: "Desktop hosts list",
@@ -1945,7 +1943,7 @@ export const buildOpenApiSpec = (origin: string) => {
           tags: ["Memory"],
           summary: "List verifiable memory ledger facts",
           description: "Lists active memory facts in the user's or project's SHA-256 hash-chained Memory Ledger.",
-          security: [{ BearerAuth: [] }, { OAuth2: ["mcp:read"] }],
+          security: [{ BearerAuth: [] }],
           parameters: [
             {
               name: "scope",
@@ -2027,23 +2025,9 @@ export const buildOpenApiSpec = (origin: string) => {
         BearerAuth: {
           type: "http",
           scheme: "bearer",
-          bearerFormat: "JWT or oa_mcp1 scoped token",
-          description: "Scoped OpenAgents Bearer token or audience-bound MCP access token."
-        },
-        OAuth2: {
-          type: "oauth2",
-          description: "OAuth 2.1 with PKCE S256 and RFC 9728 / RFC 8414 discovery.",
-          flows: {
-            authorizationCode: {
-              authorizationUrl: `${o}/api/auth/login`,
-              tokenUrl: `${o}/api/auth/workos/exchange`,
-              scopes: {
-                "mcp:read": "Read conversations, projects, desktop hosts, and memory facts",
-                "mcp:write": "Create conversations, send turns, mutate projects, and call connectors",
-                "mcp:desktop": "Execute scoped commands on connected desktop workstations"
-              }
-            }
-          }
+          bearerFormat: "oa_at_*, oa_mcp1.*, or JWT",
+          description:
+            "Scoped OpenAgents Bearer token (oa_at_*), audience-bound MCP access token (oa_mcp1.*), or service_auth / id-jag credential. See /auth.md for supported flows."
         }
       },
       headers: {

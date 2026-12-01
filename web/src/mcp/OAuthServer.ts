@@ -251,6 +251,17 @@ export const buildProtectedResourceMetadata = (origin: string): ProtectedResourc
   }
 }
 
+export const buildApiV1ProtectedResourceMetadata = (origin: string): ProtectedResourceMetadata => {
+  const cleanOrigin = origin.replace(/\/+$/, "")
+  const base = buildProtectedResourceMetadata(cleanOrigin)
+  return {
+    ...base,
+    resource: `${cleanOrigin}/api/v1`,
+    resource_name: "OpenAgents Control Plane REST API v1",
+    resource_documentation: `${cleanOrigin}/docs/api`
+  }
+}
+
 export const buildClientIdMetadataDocument = (origin: string): ClientIdMetadataDocument => {
   const cleanOrigin = origin.replace(/\/+$/, "")
   return {
@@ -403,6 +414,7 @@ export const authenticateMcpHttpRequest = (options: {
   readonly resourcePath?: "/mcp" | "/mcp/gateway" | undefined
   readonly mcpMethod?: string | undefined
   readonly mcpTarget?: string | undefined
+  readonly isSessionRevoked?: ((sid: string) => boolean) | undefined
 }): Effect.Effect<McpAccountContext, McpHttpAuthFailure> =>
   Effect.gen(function*() {
     const cleanOrigin = options.origin.replace(/\/+$/, "")
@@ -438,6 +450,23 @@ export const authenticateMcpHttpRequest = (options: {
         )
       }
       if (mcpCheck.status === "ok") {
+        if (options.isSessionRevoked && options.isSessionRevoked(mcpCheck.payload.sessionId)) {
+          const reason = "Token has been revoked"
+          return yield* Effect.fail(
+            new McpHttpAuthFailure({
+              status: 401,
+              error: "invalid_token",
+              errorDescription: reason,
+              wwwAuthenticate: formatWwwAuthenticateBearer({
+                realm: "openagents-mcp",
+                resourceMetadata: resourceMetadataUrl,
+                scope: requiredScopes,
+                error: "invalid_token",
+                errorDescription: reason
+              })
+            })
+          )
+        }
         const account: McpAccountContext = {
           accountId: mcpCheck.payload.accountId,
           kind: mcpCheck.payload.kind,
@@ -487,6 +516,27 @@ export const authenticateMcpHttpRequest = (options: {
       )
 
     const account = principalToMcpAccount(principal, cleanOrigin, ALL_MCP_SCOPES)
+    if (
+      principal.authMethod !== "dev_local" &&
+      options.isSessionRevoked &&
+      options.isSessionRevoked(account.sessionId)
+    ) {
+      const reason = "Session has been revoked"
+      return yield* Effect.fail(
+        new McpHttpAuthFailure({
+          status: 401,
+          error: "invalid_token",
+          errorDescription: reason,
+          wwwAuthenticate: formatWwwAuthenticateBearer({
+            realm: "openagents-mcp",
+            resourceMetadata: resourceMetadataUrl,
+            scope: requiredScopes,
+            error: "invalid_token",
+            errorDescription: reason
+          })
+        })
+      )
+    }
     if (!hasRequiredScopes(account.scopes, requiredScopes)) {
       const desc = `Required scope(s): ${requiredScopes.join(" ")}`
       return yield* Effect.fail(

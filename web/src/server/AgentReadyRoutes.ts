@@ -1,6 +1,9 @@
 import { Effect } from "effect"
 import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
-import { resolveRequestOrigin } from "../mcp/OAuthServer.ts"
+import {
+  buildApiV1ProtectedResourceMetadata,
+  resolveRequestOrigin
+} from "../mcp/OAuthServer.ts"
 import {
   createMemoryRateLimiter,
   extractRateLimitClientKey,
@@ -143,6 +146,11 @@ const decodeJsonRecordFromResponse = (
   }
 }
 
+const resolveApiProtectedResourceMetadataUrl = (origin: string, pathname: string): string =>
+  pathname === "/api/v1" || pathname.startsWith("/api/v1/")
+    ? `${origin}/.well-known/oauth-protected-resource/api/v1`
+    : `${origin}/.well-known/oauth-protected-resource`
+
 const upgradeApiUnauthorizedToProblemDetails = (
   res: HttpServerResponse.HttpServerResponse,
   origin: string,
@@ -166,6 +174,7 @@ const upgradeApiUnauthorizedToProblemDetails = (
   // 401 is unauthenticated, never "forbidden" (which belongs to 403).
   const code =
     rawCode.length === 0 || rawCode === "forbidden" ? "authentication_required" : rawCode
+  const prmUrl = resolveApiProtectedResourceMetadataUrl(origin, pathname)
   const problemPayload: Record<string, unknown> = {
     ...(existing ?? {}),
     type: `${origin}/docs/api#errors`,
@@ -175,7 +184,7 @@ const upgradeApiUnauthorizedToProblemDetails = (
     detail: detailRaw,
     error: detailRaw,
     instance: `${origin}${pathname}`,
-    resolution: `Authenticate with an oa_session cookie or Authorization: Bearer <token> header. Discover OAuth metadata at ${origin}/.well-known/oauth-protected-resource.`,
+    resolution: `Authenticate with an oa_session cookie or Authorization: Bearer <token> header. Discover OAuth metadata at ${prmUrl}.`,
     documentation_url: `${origin}/docs/api`
   }
   const body = HttpBody.text(
@@ -194,6 +203,7 @@ const upgradeApiUnauthorizedToProblemDetails = (
 const attachApiHeaders = (
   res: HttpServerResponse.HttpServerResponse,
   origin: string,
+  pathname: string,
   rateLimit?: RateLimitDecision
 ): HttpServerResponse.HttpServerResponse => {
   let next = res
@@ -208,10 +218,11 @@ const attachApiHeaders = (
     next = HttpServerResponse.setHeader(next, "api-version", API_VERSION)
   }
   if (next.status === 401 && next.headers["www-authenticate"] === undefined) {
+    const prmUrl = resolveApiProtectedResourceMetadataUrl(origin, pathname)
     next = HttpServerResponse.setHeader(
       next,
       "www-authenticate",
-      `Bearer realm="openagents-api", resource_metadata="${origin}/.well-known/oauth-protected-resource"`
+      `Bearer realm="openagents-api", resource_metadata="${prmUrl}"`
     )
   }
   return next
@@ -349,7 +360,7 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
           if (res.status === 401) {
             res = upgradeApiUnauthorizedToProblemDetails(res, origin, url.pathname)
           }
-          return attachApiHeaders(res, origin, rateLimitDecision)
+          return attachApiHeaders(res, origin, url.pathname, rateLimitDecision)
         }
 
         // Convert HTML 404 responses to agent-friendly Markdown when Accept: text/markdown
@@ -486,7 +497,7 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
       "application/mcp-server-card+json; charset=utf-8"
     )
 
-    // 3. RFC 8414 OAuth Authorization Server Metadata + OIDC alias + live agent_auth endpoints
+    // 3. RFC 8414 OAuth Authorization Server Metadata + OIDC alias + RFC 9728 /api/v1 PRM + live agent_auth endpoints
     yield* registerJsonRoute(
       "/.well-known/oauth-authorization-server",
       buildOAuthAuthorizationServerMetadata
@@ -494,6 +505,10 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
     yield* registerJsonRoute(
       "/.well-known/openid-configuration",
       buildOAuthAuthorizationServerMetadata
+    )
+    yield* registerJsonRoute(
+      "/.well-known/oauth-protected-resource/api/v1",
+      buildApiV1ProtectedResourceMetadata
     )
 
     const agentAuthPaths = [
@@ -531,9 +546,9 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
           code: "agent_auth_credentials_required",
           title: "Authentication required",
           detail:
-            "This OpenAgents agent authentication endpoint requires an OAuth 2.1 authorization flow, a verified identity assertion (urn:ietf:params:oauth:token-type:id-jag), or a scoped workspace Bearer token.",
+            "This OpenAgents agent authentication endpoint requires a verified identity assertion (urn:ietf:params:oauth:token-type:id-jag) or a scoped workspace Bearer token (service_auth).",
           instance: `${origin}${authPath}`,
-          resolution: `Follow the walkthrough at ${origin}/auth.md or discover OAuth 2.1 metadata at ${origin}/.well-known/oauth-authorization-server.`,
+          resolution: `Follow the walkthrough at ${origin}/auth.md or discover authorization metadata at ${origin}/.well-known/oauth-authorization-server.`,
           extraHeaders: {
             "www-authenticate": `Bearer realm="openagents-auth", resource_metadata="${origin}/.well-known/oauth-protected-resource"`
           }

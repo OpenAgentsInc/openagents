@@ -84,6 +84,7 @@ const STRICT_AUTH_PATHS: ReadonlySet<string> = new Set([
   "/api/auth/workos/oauth/start",
   "/api/auth/login",
   "/api/auth/refresh",
+  "/api/auth/revoke",
   "/api/auth/nostr/nip98"
 ])
 

@@ -93,6 +93,7 @@ import { ProviderAccountService } from "./ProviderAccountService.ts"
 import {
   Auth,
   AuthError,
+  generateSessionId,
   OAUTH_STATE_COOKIE_NAME,
   resolvePrincipalSessionId,
   SESSION_COOKIE_NAME,
@@ -103,8 +104,10 @@ import {
   signSessionToken,
   verifyOAuthState,
   verifyPendingMagicEmail,
-  verifyRefreshToken
+  verifyRefreshToken,
+  verifySessionToken
 } from "./Auth.ts"
+import { verifyMcpAccessToken } from "../mcp/OAuthServer.ts"
 import {
   AutonomousOrchestrator,
   AutonomousOrchestratorError,
@@ -307,6 +310,42 @@ const jsonResponse = (data: unknown, status = 200, headers?: Record<string, stri
 const jsonError = (status: number, error: string) =>
   HttpServerResponse.json({ error }, { status }).pipe(
     Effect.orElseSucceed(() => HttpServerResponse.text(error, { status }))
+  )
+
+const problemDetailsResponse = (input: {
+  readonly origin: string
+  readonly status: number
+  readonly code: string
+  readonly title: string
+  readonly detail: string
+  readonly instance: string
+  readonly resolution: string
+  readonly extraHeaders?: Record<string, string> | undefined
+}) =>
+  HttpServerResponse.text(
+    JSON.stringify(
+      {
+        type: `${input.origin}/docs/api#errors`,
+        title: input.title,
+        status: input.status,
+        code: input.code,
+        detail: input.detail,
+        error: input.detail,
+        instance: input.instance,
+        resolution: input.resolution,
+        documentation_url: `${input.origin}/docs/api`
+      },
+      null,
+      2
+    ) + "\n",
+    {
+      status: input.status,
+      headers: {
+        "content-type": "application/problem+json; charset=utf-8",
+        "cache-control": "no-store",
+        ...(input.extraHeaders ?? {})
+      }
+    }
   )
 
 const mapAnyError = (err: unknown) => {
@@ -1826,6 +1865,7 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
               accountId: `wos_${user.id}`,
               kind: "person" as const,
               label: fullName || user.email,
+              sessionId: generateSessionId(),
               workosUserId: user.id,
               email: user.email,
               organizationId: user.organizationId ?? undefined
@@ -1915,6 +1955,7 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
               accountId: `wos_${user.id}`,
               kind: "person" as const,
               label: fullName || user.email,
+              sessionId: generateSessionId(),
               workosUserId: user.id,
               email: user.email,
               organizationId: user.organizationId ?? undefined
@@ -2630,6 +2671,116 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
             const origin = resolveRequestOrigin(req)
             const res = yield* jsonResponse({ ok: true }, 200, { "cache-control": "no-store" })
             return applyCookies(res, [clearSessionCookieSpec(origin.startsWith("https://"))])
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      HttpRouter.route(
+        "POST",
+        "/api/auth/revoke",
+        (req) =>
+          Effect.gen(function*() {
+            const origin = resolveRequestOrigin(req)
+            const invalidRevokeRequest = (detail: string) =>
+              problemDetailsResponse({
+                origin,
+                status: 400,
+                code: "invalid_request",
+                title: "Invalid request",
+                detail,
+                instance: `${origin}/api/auth/revoke`,
+                resolution:
+                  'Send application/x-www-form-urlencoded ("token=<token>") or application/json ({"token":"<token>"}) to revoke an access or refresh token per RFC 7009.'
+              })
+
+            const rawBody = yield* req.text.pipe(Effect.orElseSucceed(() => ""))
+            const contentType = (req.headers["content-type"] ?? "").toLowerCase()
+            let token: string | null = null
+            let tokenTypeHint: string | null = null
+
+            if (contentType.includes("application/x-www-form-urlencoded")) {
+              const params = new URLSearchParams(rawBody)
+              token = params.get("token")
+              tokenTypeHint = params.get("token_type_hint")
+            } else if (
+              contentType.includes("application/json") ||
+              rawBody.trim().startsWith("{")
+            ) {
+              try {
+                const parsed: unknown = JSON.parse(rawBody)
+                if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+                  return invalidRevokeRequest("Request body must be a JSON object with a non-empty 'token' string.")
+                }
+                const rec = parsed as Record<string, unknown>
+                if (rec["token"] !== undefined && typeof rec["token"] !== "string") {
+                  return invalidRevokeRequest("The 'token' parameter must be a string.")
+                }
+                token = typeof rec["token"] === "string" ? rec["token"] : null
+                tokenTypeHint =
+                  typeof rec["token_type_hint"] === "string" ? rec["token_type_hint"] : null
+              } catch {
+                return invalidRevokeRequest("Request body must be valid JSON or application/x-www-form-urlencoded.")
+              }
+            } else if (rawBody.includes("=")) {
+              const params = new URLSearchParams(rawBody)
+              token = params.get("token")
+              tokenTypeHint = params.get("token_type_hint")
+            }
+
+            const cleanToken = typeof token === "string" ? token.trim() : ""
+            if (cleanToken.length === 0) {
+              return invalidRevokeRequest("Missing or empty 'token' parameter.")
+            }
+
+            // RFC 7009 §2.1: honor optional token_type_hint first, then check all supported token formats.
+            let revocationTarget: { readonly accountId: string; readonly sid: string } | null = null
+            if (auth.sessionSecret.length > 0) {
+              const tryRefresh = () => {
+                const p = verifyRefreshToken(cleanToken, auth.sessionSecret)
+                return p
+                  ? { accountId: p.accountId, sid: resolvePrincipalSessionId(p) }
+                  : null
+              }
+              const trySessionOrAccess = () => {
+                const p = verifySessionToken(cleanToken, auth.sessionSecret)
+                return p
+                  ? { accountId: p.accountId, sid: resolvePrincipalSessionId(p) }
+                  : null
+              }
+              const tryMcpToken = () => {
+                const check = verifyMcpAccessToken(cleanToken, auth.sessionSecret)
+                return check.status === "ok"
+                  ? { accountId: check.payload.accountId, sid: check.payload.sessionId }
+                  : null
+              }
+              revocationTarget =
+                tokenTypeHint === "refresh_token"
+                  ? tryRefresh() ?? trySessionOrAccess() ?? tryMcpToken()
+                  : trySessionOrAccess() ?? tryRefresh() ?? tryMcpToken()
+            }
+
+            if (revocationTarget === null) {
+              const bearerPrincipal = yield* auth
+                .resolveHeaders({ authorization: `Bearer ${cleanToken}` }, "POST")
+                .pipe(Effect.orElseSucceed(() => null))
+              if (bearerPrincipal && bearerPrincipal.authMethod === "bearer") {
+                revocationTarget = {
+                  accountId: bearerPrincipal.accountId,
+                  sid: resolvePrincipalSessionId(bearerPrincipal)
+                }
+              }
+            }
+
+            if (revocationTarget !== null) {
+              const { accountId, sid } = revocationTarget
+              yield* syncTokens.revokeSession(accountId, sid).pipe(
+                Effect.catch((err) =>
+                  Effect.logWarning(`auth.revoke failed sid=${sid} msg=${String(err)}`)
+                )
+              )
+            }
+
+            // RFC 7009 §2.2: return 200 for both revoked valid tokens and unrecognized/already-expired tokens
+            return yield* jsonResponse({ ok: true }, 200, { "cache-control": "no-store" })
           }).pipe(Effect.catch(mapAnyError))
       ),
 

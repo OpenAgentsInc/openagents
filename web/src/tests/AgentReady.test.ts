@@ -179,7 +179,7 @@ describe("AgentReady v2.0 surfaces", () => {
       assert.include(api401.headers.get("content-type") ?? "", "application/problem+json")
       assert.include(
         api401.headers.get("www-authenticate") ?? "",
-        'resource_metadata="https://openagents.com/.well-known/oauth-protected-resource"'
+        'resource_metadata="https://openagents.com/.well-known/oauth-protected-resource/api/v1"'
       )
       assert.isNotNull(api401.headers.get("ratelimit"))
       const api401Body = (await api401.json()) as Record<string, unknown>
@@ -190,7 +190,25 @@ describe("AgentReady v2.0 surfaces", () => {
       assert.strictEqual(api401Body["detail"], "unauthorized")
       assert.strictEqual(api401Body["instance"], "https://openagents.com/api/v1/conversations")
       assert.isString(api401Body["resolution"])
+      assert.include(
+        String(api401Body["resolution"]),
+        "https://openagents.com/.well-known/oauth-protected-resource/api/v1"
+      )
       assert.strictEqual(api401Body["documentation_url"], "https://openagents.com/docs/api")
+
+      // RFC 9728 /api/v1 PRM document matches the challenged /api/v1 surface (#14231)
+      const apiV1PrmRes = await handler(
+        new Request("https://openagents.com/.well-known/oauth-protected-resource/api/v1")
+      )
+      assert.strictEqual(apiV1PrmRes.status, 200)
+      const apiV1Prm = (await apiV1PrmRes.json()) as {
+        resource: string
+        authorization_servers: Array<string>
+        resource_documentation: string
+      }
+      assert.strictEqual(apiV1Prm.resource, "https://openagents.com/api/v1")
+      assert.include(apiV1Prm.authorization_servers, "https://openagents.com")
+      assert.strictEqual(apiV1Prm.resource_documentation, "https://openagents.com/docs/api")
     } finally {
       await dispose()
     }
@@ -300,7 +318,13 @@ describe("AgentReady v2.0 surfaces", () => {
       assert.strictEqual(asRes.status, 200)
       const asMeta = (await asRes.json()) as {
         issuer: string
-        code_challenge_methods_supported: Array<string>
+        authorization_endpoint?: string
+        token_endpoint: string
+        revocation_endpoint: string
+        grant_types_supported: Array<string>
+        code_challenge_methods_supported?: Array<string>
+        client_id_metadata_document_supported?: boolean
+        authorization_response_iss_parameter_supported?: boolean
         agent_auth: {
           skill: string
           identity_endpoint: string
@@ -311,7 +335,16 @@ describe("AgentReady v2.0 surfaces", () => {
         }
       }
       assert.strictEqual(asMeta.issuer, "https://openagents.com")
-      assert.include(asMeta.code_challenge_methods_supported, "S256")
+      // Honest discovery (#14231): do not advertise unimplemented third-party authorization_code/PKCE
+      assert.isUndefined(asMeta.authorization_endpoint)
+      assert.isUndefined(asMeta.code_challenge_methods_supported)
+      assert.isUndefined(asMeta.client_id_metadata_document_supported)
+      assert.isUndefined(asMeta.authorization_response_iss_parameter_supported)
+      assert.notInclude(asMeta.grant_types_supported, "authorization_code")
+      assert.include(asMeta.grant_types_supported, "refresh_token")
+      assert.include(asMeta.grant_types_supported, "urn:ietf:params:oauth:grant-type:jwt-bearer")
+      assert.strictEqual(asMeta.token_endpoint, "https://openagents.com/api/auth/workos/exchange")
+      assert.strictEqual(asMeta.revocation_endpoint, "https://openagents.com/api/auth/revoke")
       assert.strictEqual(asMeta.agent_auth.skill, "https://openagents.com/auth.md")
       assert.include(
         asMeta.agent_auth.identity_assertion.assertion_types_supported,
