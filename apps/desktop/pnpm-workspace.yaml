@@ -1,6 +1,8 @@
 allowBuilds:
   electron: true
   esbuild: true
+  "@parcel/watcher": false
+  electron-winstaller: false
 overrides:
   effect: 4.1.7
   "@effect/platform-node": 4.1.7
