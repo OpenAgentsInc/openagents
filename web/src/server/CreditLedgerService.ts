@@ -3,12 +3,7 @@ import {
   computeActiveBalanceFromRecords,
   evaluateGitHubAccountAge,
   formatUsdCredits,
-  isEligibleForSignupTrial,
-  isGrantExpired,
-  isNonExpiringGrant,
   isStarterGrantType,
-  isTrialGrantType,
-  NON_EXPIRING_GRANT_EXPIRES_AT_MS,
   type CreditStatusSnapshot,
   type RawAccountBalanceRecord,
   type RawCreditGrantRecord,
@@ -19,8 +14,6 @@ import {
   STARTER_GITHUB_MIN_AGE_DAYS,
   STARTER_GRANT_TYPE,
   STARTER_MAX_CLAIMS,
-  TRIAL_CREDIT_MICROS,
-  TRIAL_GRANT_TYPE,
   type StarterCreditGrantSnapshot
 } from "../shared/credits.ts"
 import {
@@ -44,7 +37,6 @@ export const resolveStarterMaxClaims = (): number => {
 export interface AccountCreditSummary {
   readonly accountId: string
   readonly balanceUsdMicros: number
-  readonly trialGranted?: boolean | undefined
   readonly starterClaimed: boolean
   readonly starterGrant: StarterCreditGrantSnapshot | null
   readonly starterClaimsUsed: number
@@ -52,11 +44,6 @@ export interface AccountCreditSummary {
   readonly starterCapReached: boolean
   readonly nearestExpiryMs: number | null
   readonly updatedMs: number
-}
-
-export interface EnsureTrialCreditsResult {
-  readonly granted: boolean
-  readonly status: AccountCreditSummary
 }
 
 export interface GitHubClaimCheck {
@@ -116,10 +103,6 @@ export interface CreditLedgerServiceApi {
     readonly githubCreatedAtMs: number
     readonly nowMs?: number | undefined
   }) => Effect.Effect<ClaimGitHubStarterResult>
-  readonly ensureTrialCredits: (
-    accountId: string,
-    nowMs?: number
-  ) => Effect.Effect<EnsureTrialCreditsResult>
   readonly bumpStarterCreditsTo100: (input?: {
     readonly dryRun?: boolean | undefined
     readonly nowMs?: number | undefined
@@ -176,8 +159,6 @@ export const buildPublicCreditStatus = (input: {
     accountId: input.summary.accountId,
     balanceUsdMicros: input.summary.balanceUsdMicros,
     balanceFormatted: formatUsdCredits(input.summary.balanceUsdMicros),
-    trialAmountMicros: TRIAL_CREDIT_MICROS,
-    trialGranted: Boolean(input.summary.trialGranted),
     starterAmountMicros: STARTER_CREDIT_MICROS,
     starterExpiryDays: STARTER_CREDIT_EXPIRY_DAYS,
     githubMinAgeDays: STARTER_GITHUB_MIN_AGE_DAYS,
@@ -204,7 +185,6 @@ const emptySummary = (
 ): AccountCreditSummary => ({
   accountId,
   balanceUsdMicros: 0,
-  trialGranted: false,
   starterClaimed: false,
   starterGrant: null,
   starterClaimsUsed: 0,
@@ -213,30 +193,6 @@ const emptySummary = (
   nearestExpiryMs: null,
   updatedMs: 0
 })
-
-/**
- * Fetches an account's active credit summary, idempotently granting the one-time
- * non-expiring $2.00 signup trial if the account has not received a trial or starter grant yet.
- */
-export const ensureAccountTrialSummary = (
-  ledger: CreditLedgerServiceApi,
-  accountId: string,
-  nowMs?: number
-): Effect.Effect<AccountCreditSummary> =>
-  Effect.gen(function*() {
-    const clean = accountId.trim()
-    const summary = yield* ledger.getAccountSummary(clean, nowMs)
-    if (
-      !isEligibleForSignupTrial(clean) ||
-      summary.trialGranted ||
-      summary.starterClaimed ||
-      summary.balanceUsdMicros > 0
-    ) {
-      return summary
-    }
-    const ensured = yield* ledger.ensureTrialCredits(clean, nowMs)
-    return ensured.status
-  })
 
 export class CreditLedgerService extends Context.Service<
   CreditLedgerService,
@@ -285,7 +241,6 @@ export class CreditLedgerService extends Context.Service<
       return {
         accountId,
         balanceUsdMicros: computed.balanceUsdMicros,
-        trialGranted: computed.trialGranted,
         starterClaimed: computed.starterGrant !== null,
         starterGrant: computed.starterGrant,
         starterClaimsUsed,
@@ -421,38 +376,6 @@ export class CreditLedgerService extends Context.Service<
           }
         }),
 
-      ensureTrialCredits: (accountId, nowMs) =>
-        Effect.sync(() => {
-          const now = nowMs ?? Date.now()
-          const cleanAccount = accountId.trim()
-          if (!isEligibleForSignupTrial(cleanAccount)) {
-            return { granted: false, status: computeSummary(cleanAccount, now) }
-          }
-          const existingList = grantsByAccount.get(cleanAccount) ?? []
-          if (
-            existingList.some(
-              (g) => isTrialGrantType(g.grantType) || isStarterGrantType(g.grantType)
-            )
-          ) {
-            return { granted: false, status: computeSummary(cleanAccount, now) }
-          }
-          const grant: RawCreditGrantRecord = {
-            grantId: `${TRIAL_GRANT_TYPE}:${cleanAccount}`,
-            grantType: TRIAL_GRANT_TYPE,
-            accountId: cleanAccount,
-            githubUserId: "",
-            githubLogin: "",
-            initialMicros: TRIAL_CREDIT_MICROS,
-            remainingMicros: TRIAL_CREDIT_MICROS,
-            grantedAtMs: now,
-            expiresAtMs: NON_EXPIRING_GRANT_EXPIRES_AT_MS,
-            updatedMs: now
-          }
-          grantsByAccount.set(cleanAccount, [...existingList, grant])
-          const status = syncBalance(cleanAccount, now)
-          return { granted: true, status }
-        }),
-
       bumpStarterCreditsTo100: (input) =>
         Effect.sync(() => {
           const now = input?.nowMs ?? Date.now()
@@ -523,13 +446,8 @@ export class CreditLedgerService extends Context.Service<
           const requested = Math.max(0, Math.trunc(Number.isFinite(amountMicros) ? amountMicros : 0))
           const list = grantsByAccount.get(accountId) ?? []
           const active = list
-            .filter((g) => !isGrantExpired(g.expiresAtMs, now) && g.remainingMicros > 0)
-            .sort((a, b) => {
-              const aNonExp = isNonExpiringGrant(a.expiresAtMs)
-              const bNonExp = isNonExpiringGrant(b.expiresAtMs)
-              if (aNonExp !== bNonExp) return aNonExp ? 1 : -1
-              return a.expiresAtMs - b.expiresAtMs
-            })
+            .filter((g) => now < g.expiresAtMs && g.remainingMicros > 0)
+            .sort((a, b) => a.expiresAtMs - b.expiresAtMs)
 
           let remainingToTake = requested
           let deducted = 0
@@ -627,20 +545,6 @@ export class CreditLedgerService extends Context.Service<
                 status: emptySummary(accountId, maxStarterClaims)
               })
             )
-          ),
-
-      ensureTrialCredits: (accountId, nowMs) =>
-        convex
-          .mutation<EnsureTrialCreditsResult>("accounts:ensureTrialCreditsInternal", {
-            accountId,
-            maxClaims: maxStarterClaims,
-            ...(nowMs !== undefined ? { nowMs } : {})
-          })
-          .pipe(
-            Effect.orElseSucceed(() => ({
-              granted: false,
-              status: emptySummary(accountId, maxStarterClaims)
-            }))
           ),
 
       bumpStarterCreditsTo100: (input) =>

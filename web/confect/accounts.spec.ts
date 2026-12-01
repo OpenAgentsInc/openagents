@@ -44,7 +44,6 @@ export const StarterCreditGrantView = Schema.Struct({
 export const AccountCreditStatusResult = Schema.Struct({
   accountId: Schema.String,
   balanceUsdMicros: Schema.Number,
-  trialGranted: Schema.Boolean,
   starterClaimed: Schema.Boolean,
   starterGrant: Schema.NullOr(StarterCreditGrantView),
   starterClaimsUsed: Schema.Number,
@@ -52,11 +51,6 @@ export const AccountCreditStatusResult = Schema.Struct({
   starterCapReached: Schema.Boolean,
   nearestExpiryMs: Schema.NullOr(Schema.Number),
   updatedMs: Schema.Number,
-});
-
-export const EnsureTrialCreditsResult = Schema.Struct({
-  granted: Schema.Boolean,
-  status: AccountCreditStatusResult,
 });
 
 export const BumpStarterCreditsAccountResult = Schema.Struct({
@@ -198,17 +192,6 @@ export default GroupSpec.make()
         maxClaims: Schema.optional(Schema.Number),
       }),
       returns: () => ClaimGitHubStarterResult,
-    }),
-  )
-  .addFunction(
-    FunctionSpec.internalMutation({
-      name: "ensureTrialCreditsInternal",
-      args: () => ({
-        accountId: Schema.String,
-        nowMs: Schema.optional(Schema.Number),
-        maxClaims: Schema.optional(Schema.Number),
-      }),
-      returns: () => EnsureTrialCreditsResult,
     }),
   )
   .addFunction(

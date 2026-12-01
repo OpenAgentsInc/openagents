@@ -209,11 +209,7 @@ export const ChatAuthGuard = HttpRouter.use((router) =>
                 const summary = yield* creditLedgerOpt.value
                   .getAccountSummary(principal.accountId)
                   .pipe(Effect.orElseSucceed(() => null))
-                if (
-                  summary !== null &&
-                  (summary.starterClaimed ||
-                    (summary.starterCapReached && summary.balanceUsdMicros > 0))
-                ) {
+                if (summary !== null && (summary.starterClaimed || summary.balanceUsdMicros > 0)) {
                   const targetId = yield* resolveCanonicalUuid(false)
                   return HttpServerResponse.empty({
                     status: 302,
