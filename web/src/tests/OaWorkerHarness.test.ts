@@ -1451,4 +1451,220 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
       server.close()
     }
   }, 30_000)
+
+  it("counts parallel tool batches as 1 LLM step, preserves real step-cap reason on failed write, and emits FireLoop reply after command failure", async () => {
+    const ws = makeTempDir("oa-parallel-stepcap-ws-")
+    const cfgDir1 = makeTempDir("oa-parallel-stepcap-cfg1-")
+    const cfgDir2 = makeTempDir("oa-parallel-stepcap-cfg2-")
+
+    // Part A: 4 LLM steps x 4 parallel tool calls (= 16 total tool calls > maxTurnSteps: 10)
+    // followed by a final write on step 5 MUST succeed because only 5 LLM steps elapsed!
+    let batchStep = 0
+    const eventsBatch: Array<OpenAgentsEngineEvent> = []
+    const serverBatch = http.createServer(async (req, res) => {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+      const tools = Array.isArray(body["tools"]) ? body["tools"] : []
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (delta: Record<string, unknown>, finish: string | null = null) =>
+        `data: ${JSON.stringify({
+          id: `batch-${batchStep}`,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, delta, finish_reason: finish }]
+        })}\n\n`
+      if (tools.length === 0) {
+        res.write(frame({ role: "assistant", content: "Title" }))
+        res.write(frame({}, "stop"))
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+      batchStep += 1
+      if (batchStep <= 4) {
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [0, 1, 2, 3].map((idx) => ({
+              index: idx,
+              id: `call_batch_${batchStep}_${idx}`,
+              type: "function",
+              function: {
+                name: "shell",
+                arguments: JSON.stringify({ command: `echo step_${batchStep}_tool_${idx}` })
+              }
+            }))
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      } else if (batchStep === 5) {
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_batch_write_spec",
+                type: "function",
+                function: {
+                  name: "write",
+                  arguments: JSON.stringify({
+                    path: "spec.md",
+                    content: "# Parallel batch spec\n"
+                  })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      } else {
+        res.write(frame({ role: "assistant", content: "Spec written cleanly." }))
+        res.write(frame({}, "stop"))
+      }
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+    await new Promise<void>((resolve) => serverBatch.listen(0, "127.0.0.1", () => resolve()))
+    const portBatch = (serverBatch.address() as AddressInfo).port
+
+    const engineBatch = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${portBatch}`,
+      configDir: cfgDir1,
+      databasePath: ":memory:",
+      requireAuth: true,
+      initialAuthHeader: "Bearer oa_at_parallel_batch_test",
+      harness: {
+        gitSnapshot: false,
+        maxTurnSteps: 10
+      },
+      onEvent: (ev) => eventsBatch.push(ev)
+    })
+
+    try {
+      await engineBatch.sendPrompt("Run parallel research then write spec.md")
+      await engineBatch.waitForIdle()
+
+      expect(fs.readFileSync(path.join(ws, "spec.md"), "utf8")).toBe("# Parallel batch spec\n")
+      expect(engineBatch.getHarnessDiagnostics().fireLoopHalts).toBe(0)
+      expect(eventsBatch.some((e) => e.kind === "fire_loop_halted")).toBe(false)
+      expect(eventsBatch.some((e) => e.kind === "ended" && e.ending === "finished")).toBe(true)
+    } finally {
+      await engineBatch.close()
+      serverBatch.close()
+    }
+
+    // Part B: When step_cap legitimately fires on LLM step 3 (`maxTurnSteps: 2`), the failed
+    // command must NOT show cryptic "Tool execution interrupted", and the [FireLoop] reply must
+    // arrive AFTER the failed command and BEFORE ended("interrupted").
+    let capStep = 0
+    const eventsCap: Array<OpenAgentsEngineEvent> = []
+    const serverCap = http.createServer(async (req, res) => {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+      const tools = Array.isArray(body["tools"]) ? body["tools"] : []
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (delta: Record<string, unknown>, finish: string | null = null) =>
+        `data: ${JSON.stringify({
+          id: `cap-${capStep}`,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, delta, finish_reason: finish }]
+        })}\n\n`
+      if (tools.length === 0) {
+        res.write(frame({ role: "assistant", content: "Title" }))
+        res.write(frame({}, "stop"))
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+      capStep += 1
+      if (capStep <= 2) {
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: `call_cap_${capStep}`,
+                type: "function",
+                function: { name: "shell", arguments: JSON.stringify({ command: `echo cap_${capStep}` }) }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      } else {
+        res.write(
+          frame({
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_cap_write_blocked",
+                type: "function",
+                function: {
+                  name: "write",
+                  arguments: JSON.stringify({ path: "blocked.md", content: "should not write\n" })
+                }
+              }
+            ]
+          })
+        )
+        res.write(frame({}, "tool_calls"))
+      }
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+    await new Promise<void>((resolve) => serverCap.listen(0, "127.0.0.1", () => resolve()))
+    const portCap = (serverCap.address() as AddressInfo).port
+
+    const engineCap = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${portCap}`,
+      configDir: cfgDir2,
+      databasePath: ":memory:",
+      requireAuth: true,
+      initialAuthHeader: "Bearer oa_at_cap_order_test",
+      harness: {
+        gitSnapshot: false,
+        maxTurnSteps: 2
+      },
+      onEvent: (ev) => eventsCap.push(ev)
+    })
+
+    try {
+      await engineCap.sendPrompt("Hit step cap on step 3")
+      await engineCap.waitForIdle()
+
+      expect(fs.existsSync(path.join(ws, "blocked.md"))).toBe(false)
+      const haltIdx = eventsCap.findIndex(
+        (e) => e.kind === "fire_loop_halted" && e.triggerKind === "step_cap"
+      )
+      const failedCmdIdx = eventsCap.findIndex((e) => e.kind === "command" && e.exit !== 0)
+      const replyIdx = eventsCap.findIndex(
+        (e) => e.kind === "reply" && e.text.includes("[FireLoop]")
+      )
+      const endedIdx = eventsCap.findIndex(
+        (e) => e.kind === "ended" && e.ending === "interrupted"
+      )
+      expect(haltIdx).toBeGreaterThanOrEqual(0)
+      expect(failedCmdIdx).toBeGreaterThanOrEqual(0)
+      expect(replyIdx).toBeGreaterThan(failedCmdIdx)
+      expect(endedIdx).toBeGreaterThan(replyIdx)
+      const failedCmd = eventsCap[failedCmdIdx]
+      if (failedCmd && failedCmd.kind === "command") {
+        expect(failedCmd.output).not.toMatch(/tool execution interrupted/i)
+        expect(failedCmd.output).toMatch(/step cap|FireLoop/i)
+      }
+    } finally {
+      await engineCap.close()
+      serverCap.close()
+    }
+  }, 30_000)
 })

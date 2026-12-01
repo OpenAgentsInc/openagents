@@ -5204,4 +5204,94 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         )
       })
   )
+
+  it.effect(
+    "surfaces FireLoop halt replies after failed tool calls and preserves interrupted ending notices",
+    () =>
+      Effect.gen(function* () {
+        const submitted: Array<string> = []
+        const testLayer = makeBareTestLayer(submitted)
+
+        yield* Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(BareApp, {})
+          signInTestAccount()
+          yield* TestHost.settle
+
+          yield* play.type(Locator.testId("bare-input"), "Write the spec")
+          yield* play.click(Locator.testId("bare-submit"))
+          yield* TestHost.settle
+
+          const haltSummary =
+            "[FireLoop] Stopped this turn automatically at the per-turn step cap.\n- Reason: Per-turn LLM step cap reached (80 steps without completing turn)."
+          dispatchBareWorkerEvent({
+            kind: "ask",
+            command: "write docs/projects/spec.md",
+            ticket: 1
+          })
+          dispatchBareWorkerEvent({
+            kind: "fire_loop_halted",
+            sessionId: "ses_test_cap",
+            triggerKind: "step_cap",
+            reason: "Per-turn LLM step cap reached (80 steps without completing turn).",
+            summary: haltSummary
+          })
+          dispatchBareWorkerEvent({
+            kind: "command",
+            command: "write docs/projects/spec.md",
+            exit: 1,
+            timed_out: false,
+            output: haltSummary
+          })
+          dispatchBareWorkerEvent({
+            kind: "reply",
+            text: haltSummary
+          })
+          dispatchBareWorkerEvent({
+            kind: "ended",
+            ending: "interrupted",
+            text: haltSummary
+          })
+          yield* TestHost.settle
+
+          yield* play.expect(Locator.testId("bare-reply")).toExist()
+          yield* play.expect(Locator.text("per-turn step cap")).toExist()
+          yield* play.expect(Locator.testId("bare-error")).toBeAbsent()
+
+          // Fallback: if an interrupted turn arrives with ended.text and no reply event,
+          // BareApp still renders the explanation in bare-error and Convex sync persists it.
+          yield* play.type(Locator.testId("bare-input"), "Second prompt")
+          yield* play.click(Locator.testId("bare-submit"))
+          yield* TestHost.settle
+
+          dispatchBareWorkerEvent({
+            kind: "ended",
+            ending: "interrupted",
+            text: "Stopped due to per-turn step cap."
+          })
+          yield* TestHost.settle
+
+          yield* play.expect(Locator.testId("bare-error")).toExist()
+          yield* play.expect(Locator.text("Stopped due to per-turn step cap.")).toExist()
+
+          const syncedEvents = buildAssistantTurnSyncEvents({
+            text: "",
+            activity: [],
+            errorText: "Stopped due to per-turn step cap.",
+            ending: "interrupted",
+            createdMs: 1_700_000_000_000
+          })
+          const terminal = syncedEvents[syncedEvents.length - 1]
+          assert.strictEqual(terminal?.kind, "cancelled")
+          assert.strictEqual(terminal?.text, "Stopped due to per-turn step cap.")
+          const reconstructed = mapConvexEventsToBareMessages(
+            syncedEvents.map((ev, idx) => ({
+              ...ev,
+              turnId: "turn-1",
+              sequence: idx + 1
+            }))
+          )
+          assert.strictEqual(reconstructed[0]?.text, "Stopped due to per-turn step cap.")
+        }).pipe(Effect.provide(testLayer))
+      })
+  )
 })

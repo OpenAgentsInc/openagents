@@ -787,6 +787,14 @@ export const BareWorkerEvent = Schema.Union([
     conversationId: Schema.optional(Schema.String)
   }),
   Schema.Struct({
+    kind: Schema.Literal("fire_loop_halted"),
+    sessionId: Schema.String,
+    triggerKind: Schema.String,
+    reason: Schema.String,
+    summary: Schema.String,
+    conversationId: Schema.optional(Schema.String)
+  }),
+  Schema.Struct({
     kind: Schema.Literal("subagent_spawned"),
     ticket: Schema.Number,
     id: Schema.String,
@@ -894,6 +902,15 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
         kind: "ended",
         ending: asString(obj["ending"], "finished"),
         text: asString(obj["text"]),
+        ...convField
+      }
+    case "fire_loop_halted":
+      return {
+        kind: "fire_loop_halted",
+        sessionId: asString(obj["sessionId"]),
+        triggerKind: asString(obj["triggerKind"]),
+        reason: asString(obj["reason"]),
+        summary: asString(obj["summary"]),
         ...convField
       }
     case "subagent_spawned":
@@ -4635,6 +4652,7 @@ type BareTurnWorkerEvent = Extract<
       | "view"
       | "reply"
       | "subagent_spawned"
+      | "fire_loop_halted"
       | "ended"
   }
 >
@@ -4866,6 +4884,10 @@ const applyBackgroundWorkerEvent = (
       replyText = replyRawText
       break
     }
+    case "fire_loop_halted": {
+      closeRunningThoughts(activity, at)
+      break
+    }
     case "ended": {
       clearBareStreamDeltaBuffer(bg.conversationId)
       closeRunningThoughts(activity, at)
@@ -4894,8 +4916,11 @@ const applyBackgroundWorkerEvent = (
         event.ending === "failed" ||
         event.ending === "usage_limit" ||
         event.ending === "auth_required"
-      if (isErr && event.text.trim().length > 0) {
-        errorText = event.text.trim()
+      const endedNote = event.text.trim()
+      if (isErr && endedNote.length > 0) {
+        errorText = endedNote
+      } else if (interrupted && endedNote.length > 0 && replyText.trim().length === 0) {
+        errorText = endedNote
       }
       if (model.authState === "signed_in" && bg.conversationId.length > 0 && bg.activeTurnId.length > 0) {
         commands.push(
@@ -5741,6 +5766,11 @@ const applyWorkerEvent = (
       shouldScroll = true
       break
     }
+    case "fire_loop_halted": {
+      closeRunningThoughts(activity, at)
+      shouldScroll = true
+      break
+    }
     case "ended": {
       clearBareStreamDeltaBuffer(model.conversationId)
       closeRunningThoughts(activity, at)
@@ -5775,8 +5805,11 @@ const applyWorkerEvent = (
         event.ending === "failed" ||
         event.ending === "usage_limit" ||
         event.ending === "auth_required"
-      if (isErr && event.text.trim().length > 0) {
-        errorText = event.text.trim()
+      const endedNote = event.text.trim()
+      if (isErr && endedNote.length > 0) {
+        errorText = endedNote
+      } else if (interrupted && endedNote.length > 0 && replyText.trim().length === 0) {
+        errorText = endedNote
       }
       if (replyText.length > 0) {
         fadeActive = true

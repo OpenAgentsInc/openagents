@@ -162,7 +162,9 @@ interface SessionHarnessState {
   readonly pendingShellSnapshots: Map<string, ShellMutationSnapshot>
   consecutiveHardBlocks: number
   turnStepCount: number
+  readonly seenTurnStepKeys: Set<string>
   consecutiveReadOnlySteps: number
+  readonly seenReadOnlyStepKeys: Set<string>
   readOnlySpinCueSent: boolean
   stepWrapUpCueSent: boolean
   isGoalModeTurn: boolean
@@ -210,7 +212,9 @@ const createSessionState = (cwd: string): SessionHarnessState => ({
   pendingShellSnapshots: new Map(),
   consecutiveHardBlocks: 0,
   turnStepCount: 0,
+  seenTurnStepKeys: new Set(),
   consecutiveReadOnlySteps: 0,
+  seenReadOnlyStepKeys: new Set(),
   readOnlySpinCueSent: false,
   stepWrapUpCueSent: false,
   isGoalModeTurn: false,
@@ -917,6 +921,7 @@ export const createOaWorkerHarnessPlugin = (
           const editedFiles = [...st.trackedFiles.values()].filter((f) => f.edited).map((f) => f.relPath)
           const viewedFiles = [...st.trackedFiles.values()].map((f) => f.relPath)
           const summary = formatFireLoopStatusSummary({
+            triggerKind,
             reason,
             editedFiles,
             viewedFiles,
@@ -962,14 +967,23 @@ export const createOaWorkerHarnessPlugin = (
             )
           }
 
-          st.turnStepCount += 1
+          // Count per-turn steps by distinct assistant LLM message (`event.messageID`) rather than
+          // individual parallel tool calls so parallel read/search batches are never penalized.
+          const stepKey =
+            typeof event.messageID === "string" && event.messageID.length > 0
+              ? `msg:${event.messageID}`
+              : `ctx:${st.contextTurnCount}`
+          if (!st.seenTurnStepKeys.has(stepKey)) {
+            st.seenTurnStepKeys.add(stepKey)
+            st.turnStepCount += 1
+          }
           const maxSteps = cfg.maxTurnSteps
           if (!st.isGoalModeTurn && maxSteps > 0 && st.turnStepCount > maxSteps) {
             const summary = tripFireLoop(
               event.sessionID,
               st,
               "step_cap",
-              `Per-turn tool step cap reached (${maxSteps} steps without completing turn).`
+              `Per-turn LLM step cap reached (${maxSteps} steps without completing turn).`
             )
             return Effect.fail(new Tool.Error({ message: summary }))
           }
@@ -1238,9 +1252,17 @@ export const createOaWorkerHarnessPlugin = (
               shellEditedFiles.length > 0
             if (isMutatingTool) {
               st.consecutiveReadOnlySteps = 0
+              st.seenReadOnlyStepKeys.clear()
               st.readOnlySpinCueSent = false
             } else if (isCompleted) {
-              st.consecutiveReadOnlySteps += 1
+              const readOnlyKey =
+                typeof event.messageID === "string" && event.messageID.length > 0
+                  ? `msg:${event.messageID}`
+                  : `ctx:${st.contextTurnCount}`
+              if (!st.seenReadOnlyStepKeys.has(readOnlyKey)) {
+                st.seenReadOnlyStepKeys.add(readOnlyKey)
+                st.consecutiveReadOnlySteps += 1
+              }
               if (
                 (isPsionic || active.contextTokens <= 32_768) &&
                 st.consecutiveReadOnlySteps >= PSIONIC_READ_ONLY_SPIN_CUE_STEPS &&
@@ -1249,7 +1271,7 @@ export const createOaWorkerHarnessPlugin = (
                 st.readOnlySpinCueSent = true
                 diag.toolPulseCues += 1
                 cues.push(
-                  `[Harness: Read-Only Spin Budget] You have run ${st.consecutiveReadOnlySteps} read-only calls without making an edit. Summarize your plan and apply your first edit now, or answer the user.`
+                  `[Harness: Read-Only Spin Budget] You have run ${st.consecutiveReadOnlySteps} consecutive read-only steps without making an edit. Summarize your plan and apply your first edit now, or answer the user.`
                 )
               }
             }
@@ -1259,13 +1281,14 @@ export const createOaWorkerHarnessPlugin = (
               isCompleted &&
               !st.isGoalModeTurn &&
               maxSteps > 10 &&
-              st.turnStepCount === maxSteps - 10 &&
+              st.turnStepCount >= maxSteps - 10 &&
               !st.stepWrapUpCueSent
             ) {
               st.stepWrapUpCueSent = true
               diag.toolPulseCues += 1
+              const remainingSteps = Math.max(1, maxSteps - st.turnStepCount)
               cues.push(
-                `[Harness: Step Budget] ${st.turnStepCount}/${maxSteps} tool steps used in this turn. Wrap up your remaining edit/verification and reply concisely within the next 10 steps.`
+                `[Harness: Step Budget] ${st.turnStepCount}/${maxSteps} steps used in this turn. Wrap up your remaining edit/verification and reply concisely within the next ${remainingSteps} steps.`
               )
             }
 
@@ -1318,7 +1341,9 @@ export const createOaWorkerHarnessPlugin = (
             st.pendingShellSnapshots.clear()
             st.consecutiveHardBlocks = 0
             st.turnStepCount = 0
+            st.seenTurnStepKeys.clear()
             st.consecutiveReadOnlySteps = 0
+            st.seenReadOnlyStepKeys.clear()
             st.readOnlySpinCueSent = false
             st.stepWrapUpCueSent = false
             st.fireLoopHaltedReason = null

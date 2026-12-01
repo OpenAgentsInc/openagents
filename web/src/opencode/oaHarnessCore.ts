@@ -61,7 +61,7 @@ export interface OaWorkerHarnessConfig {
   readonly gitSnapshot: boolean
   /** Effective context window for working-set restoration budget scaling (default: 200_000). */
   readonly contextWindowTokens: number
-  /** Hard per-turn tool step cap unless `/goal` mode is active (default: 50; 0 disables). */
+  /** Hard per-turn LLM tool-calling step cap unless `/goal` mode is active (parallel tool calls in one assistant message count as 1 step; default: 80; 0 disables). */
   readonly maxTurnSteps: number
 }
 
@@ -1181,8 +1181,8 @@ export const findDepSyncConsumerHint = (opts: {
 export const LOOP_WINDOW_SIZE = 16
 export const LOOP_CYCLE_LOOKBACK = 12
 export const PSIONIC_READ_ONLY_SPIN_CUE_STEPS = 18
-export const TURN_STEP_WRAPUP_CUE = 40
-export const TURN_STEP_HARD_CAP = 50
+export const TURN_STEP_WRAPUP_CUE = 70
+export const TURN_STEP_HARD_CAP = 80
 export const DUPLICATE_TOOL_HARD_BLOCK_MESSAGE =
   "Duplicate read/command blocked (already executed 2× since last edit with unchanged result). Use the information you already have to edit code now, change strategy, or reply to the user."
 
@@ -1557,15 +1557,20 @@ export const isGoalModePrompt = (promptText: string): boolean => {
 }
 
 export const formatFireLoopStatusSummary = (opts: {
+  readonly triggerKind?: string | undefined
   readonly reason: string
   readonly editedFiles: ReadonlyArray<string>
   readonly viewedFiles: ReadonlyArray<string>
   readonly toolSteps: number
 }): string => {
+  const headline =
+    opts.triggerKind === "step_cap"
+      ? `[FireLoop] Stopped this turn automatically at the per-turn step cap.`
+      : `[FireLoop] Stopped this turn automatically to prevent a tool-call loop.`
   const lines: Array<string> = [
-    `[FireLoop] Stopped this turn automatically to prevent a tool-call loop.`,
+    headline,
     `- Reason: ${opts.reason}`,
-    `- Tool steps executed this turn: ${opts.toolSteps}`
+    `- Steps executed this turn: ${opts.toolSteps}`
   ]
   if (opts.editedFiles.length > 0) {
     lines.push(`- Files edited: ${opts.editedFiles.slice(0, 10).join(", ")}`)
@@ -1575,7 +1580,11 @@ export const formatFireLoopStatusSummary = (opts: {
   if (opts.viewedFiles.length > 0) {
     lines.push(`- Files inspected: ${opts.viewedFiles.slice(0, 10).join(", ")}`)
   }
-  lines.push("How would you like to proceed? You can narrow the target file/change or supply additional guidance.")
+  lines.push(
+    opts.triggerKind === "step_cap"
+      ? `How would you like to proceed? Reply "continue" to pick up where it left off, or start with /goal for unbounded runs.`
+      : `How would you like to proceed? You can narrow the target file/change or supply additional guidance.`
+  )
   return lines.join("\n")
 }
 

@@ -2020,6 +2020,9 @@ function ensureRuntime(): DesktopRuntime {
         pushIdeEventToWeb({ kind: "usage", usage: event })
         return
       }
+      if (event.kind === "fire_loop_halted") {
+        logger.warn("engine", `FireLoop halted (${event.triggerKind}): ${event.reason}`)
+      }
       if (event.kind === "ended") {
         const previewKey = event.conversationId || "__default__"
         const finishedPreview = curRt.replyPreviewByConv.get(previewKey) ?? ""

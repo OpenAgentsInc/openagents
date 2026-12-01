@@ -231,9 +231,10 @@ const buildTerminalSyncEvent = (params: {
 }): SyncEventPayload => {
   const normalizedEnding = params.ending.trim().toLowerCase()
   if (normalizedEnding === "interrupted" || normalizedEnding === "cancelled" || normalizedEnding === "stopped") {
+    const persistedText = params.text.trim().length > 0 ? params.text : params.errorText
     return {
       kind: "cancelled",
-      text: clipUtf8Bytes(params.text),
+      text: clipUtf8Bytes(persistedText),
       stopReason: "cancelled",
       createdMs: params.createdMs
     }

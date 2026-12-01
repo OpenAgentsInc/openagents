@@ -1175,7 +1175,9 @@ export class OpenAgentsEngine {
   private readonly manualCompactionSessions = new Set<string>()
   private readonly fireLoopMonitor: FireLoopMonitorApi
   private readonly fireLoopHaltedSessions = new Set<string>()
+  private readonly fireLoopHaltReasonBySession = new Map<string, string>()
   private readonly fireLoopHaltSummaryBySession = new Map<string, string>()
+  private readonly fireLoopReplyEmittedSessions = new Set<string>()
   private readonly emptyOutputStreakBySession = new Map<string, { sig: string; count: number }>()
   private readonly samplingRepeatBumpSessions = new Set<string>()
   private harnessObsMaskTriggered = false
@@ -1575,6 +1577,23 @@ export class OpenAgentsEngine {
     return map
   }
 
+  private emitFireLoopSummaryReplyOnce(
+    sessionID: string,
+    convField: { readonly conversationId?: string }
+  ): void {
+    const cleanSid = sessionID.trim()
+    if (!cleanSid || !this.fireLoopHaltedSessions.has(cleanSid)) return
+    if (this.fireLoopReplyEmittedSessions.has(cleanSid)) return
+    const summary = this.fireLoopHaltSummaryBySession.get(cleanSid) ?? ""
+    if (summary.length === 0) return
+    this.fireLoopReplyEmittedSessions.add(cleanSid)
+    this.emit({
+      kind: "reply",
+      text: summary,
+      ...convField
+    })
+  }
+
   private triggerFireLoopHalt(
     sessionID: string,
     triggerKind: string,
@@ -1584,6 +1603,7 @@ export class OpenAgentsEngine {
     const cleanSid = sessionID.trim()
     if (!cleanSid || this.fireLoopHaltedSessions.has(cleanSid)) return
     this.fireLoopHaltedSessions.add(cleanSid)
+    this.fireLoopHaltReasonBySession.set(cleanSid, reason)
     this.fireLoopHaltSummaryBySession.set(cleanSid, summary)
     const convId = this.resolveConversationForSession(cleanSid)
     const convField = convId ? { conversationId: convId } : {}
@@ -1595,16 +1615,23 @@ export class OpenAgentsEngine {
       summary,
       ...convField
     })
-    this.emit({
-      kind: "reply",
-      text: summary,
-      ...convField
-    })
     if (this.opencode) {
       const oc = this.opencode
-      void Effect.runPromise(
-        oc.sessions.interrupt({ sessionID: Session.ID.make(cleanSid), resume: false }).pipe(Effect.ignore)
-      )
+      // Defer `sessions.interrupt` past the current turn so `execute.before`'s `Tool.Error`
+      // settles with the real halt reason before OpenCode aborts the session, and emit the
+      // summary `reply` right before `ended` so trailing `command` failures never bury it.
+      const runInterrupt = () => {
+        void Effect.runPromise(
+          oc.sessions.interrupt({ sessionID: Session.ID.make(cleanSid), resume: false }).pipe(Effect.ignore)
+        )
+      }
+      if (typeof setImmediate === "function") {
+        setImmediate(runInterrupt)
+      } else {
+        queueMicrotask(runInterrupt)
+      }
+    } else {
+      this.emitFireLoopSummaryReplyOnce(cleanSid, convField)
     }
   }
 
@@ -1677,7 +1704,9 @@ export class OpenAgentsEngine {
     this.settledTurnTools.length = 0
     this.fireLoopMonitor.resetRunSync(sessionId)
     this.fireLoopHaltedSessions.delete(sessionId)
+    this.fireLoopHaltReasonBySession.delete(sessionId)
     this.fireLoopHaltSummaryBySession.delete(sessionId)
+    this.fireLoopReplyEmittedSessions.delete(sessionId)
     this.emptyOutputStreakBySession.delete(sessionId)
     const prev = this.activeTurnDoneBySession.get(sessionId)
     if (prev) {
@@ -2095,7 +2124,16 @@ export class OpenAgentsEngine {
           typeof data["error"] === "object" && data["error"] !== null
             ? (data["error"] as Record<string, unknown>)
             : null
-        const errMsg = typeof errObj?.["message"] === "string" ? errObj["message"] : "Tool failed."
+        const rawErrMsg = typeof errObj?.["message"] === "string" ? errObj["message"] : "Tool failed."
+        const isGenericInterrupt =
+          errObj?.["type"] === "aborted" || /tool execution interrupted/i.test(rawErrMsg)
+        const fireLoopErr =
+          this.fireLoopHaltedSessions.has(sub.id) && isGenericInterrupt
+            ? this.fireLoopHaltSummaryBySession.get(sub.id) ||
+              this.fireLoopHaltReasonBySession.get(sub.id) ||
+              ""
+            : ""
+        const errMsg = fireLoopErr.length > 0 ? fireLoopErr : rawErrMsg
         const contentOut = extractToolContentText(data["content"])
         this.closeSubagentRunningThoughts(sub, now)
 
@@ -2654,7 +2692,16 @@ export class OpenAgentsEngine {
           typeof data["error"] === "object" && data["error"] !== null
             ? (data["error"] as Record<string, unknown>)
             : null
-        const errMsg = typeof errObj?.["message"] === "string" ? errObj["message"] : "Tool failed."
+        const rawErrMsg = typeof errObj?.["message"] === "string" ? errObj["message"] : "Tool failed."
+        const isGenericInterrupt =
+          errObj?.["type"] === "aborted" || /tool execution interrupted/i.test(rawErrMsg)
+        const fireLoopErr =
+          this.fireLoopHaltedSessions.has(sessionID) && isGenericInterrupt
+            ? this.fireLoopHaltSummaryBySession.get(sessionID) ||
+              this.fireLoopHaltReasonBySession.get(sessionID) ||
+              ""
+            : ""
+        const errMsg = fireLoopErr.length > 0 ? fireLoopErr : rawErrMsg
         const contentOut = extractToolContentText(data["content"])
         const now = Date.now()
         this.recentTools.unshift({
@@ -2800,6 +2847,7 @@ export class OpenAgentsEngine {
       }
 
       case "session.execution.succeeded": {
+        this.emitFireLoopSummaryReplyOnce(sessionID, convField)
         this.markTurnInactive(sessionID)
         this.emitPipelineTelemetry(sessionID)
         this.emit({ kind: "ended", ending: "finished", text: "", ...convField })
@@ -2809,6 +2857,7 @@ export class OpenAgentsEngine {
 
       case "session.execution.interrupted": {
         const haltSummary = this.fireLoopHaltSummaryBySession.get(sessionID) ?? ""
+        this.emitFireLoopSummaryReplyOnce(sessionID, convField)
         this.markTurnInactive(sessionID)
         this.emitPipelineTelemetry(sessionID)
         this.emit({ kind: "ended", ending: "interrupted", text: haltSummary, ...convField })
@@ -2833,6 +2882,7 @@ export class OpenAgentsEngine {
           typeof errObj?.["message"] === "string" && errObj["message"].trim().length > 0
             ? errObj["message"].trim()
             : `${providerLabel} request failed.`
+        this.emitFireLoopSummaryReplyOnce(sessionID, convField)
         this.markTurnInactive(sessionID)
         this.emitPipelineTelemetry(sessionID)
         this.emit({ kind: "ended", ending: "error", text: message, ...convField })
