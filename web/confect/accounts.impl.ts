@@ -207,6 +207,9 @@ const revokeSession = FunctionImpl.make(
 const STARTER_GRANT_TYPE = "github_starter_100";
 const LEGACY_STARTER_GRANT_TYPE = "github_starter_50";
 const STARTER_CREDIT_DOLLARS = 100;
+const TRIAL_GRANT_TYPE = "signup_trial_2";
+const TRIAL_CREDIT_MICROS = 2 * 1_000_000;
+const NON_EXPIRING_GRANT_EXPIRES_AT_MS = 0;
 const STARTER_CREDIT_MICROS = STARTER_CREDIT_DOLLARS * 1_000_000;
 const STARTER_MAX_CLAIMS = 50;
 const STARTER_CREDIT_EXPIRY_MS = 3 * 24 * 60 * 60 * 1000;
@@ -215,6 +218,15 @@ const STARTER_GITHUB_MIN_AGE_MS = STARTER_GITHUB_MIN_AGE_DAYS * 24 * 60 * 60 * 1
 
 const isStarterGrantType = (grantType: string): boolean =>
   grantType === STARTER_GRANT_TYPE || grantType === LEGACY_STARTER_GRANT_TYPE;
+
+const isTrialGrantType = (grantType: string): boolean =>
+  grantType === TRIAL_GRANT_TYPE;
+
+const isNonExpiringGrant = (expiresAtMs: number): boolean =>
+  !Number.isFinite(expiresAtMs) || expiresAtMs <= 0;
+
+const isGrantExpired = (expiresAtMs: number, nowMs: number): boolean =>
+  !isNonExpiringGrant(expiresAtMs) && nowMs >= expiresAtMs;
 
 const normalizeMaxClaims = (maxClaims: number | undefined): number =>
   typeof maxClaims === "number" && Number.isFinite(maxClaims) && maxClaims > 0
@@ -251,6 +263,7 @@ const computeCreditStatus = (
   let activeTotal = 0;
   let nearestExpiryMs: number | null = null;
   let updatedMs = balance?.updatedMs ?? 0;
+  let trialGranted = false;
   let starterGrant: {
     readonly grantId: string;
     readonly githubUserId: string;
@@ -266,8 +279,11 @@ const computeCreditStatus = (
 
   for (const grant of grants) {
     if (grant.updatedMs > updatedMs) updatedMs = grant.updatedMs;
+    if (isTrialGrantType(grant.grantType)) {
+      trialGranted = true;
+    }
     const remaining = Math.max(0, Math.trunc(grant.remainingMicros));
-    const expired = nowMs >= grant.expiresAtMs;
+    const expired = isGrantExpired(grant.expiresAtMs, nowMs);
     const activeMicros = expired ? 0 : remaining;
     if (isStarterGrantType(grant.grantType) && starterGrant === null) {
       starterGrant = {
@@ -285,7 +301,10 @@ const computeCreditStatus = (
     }
     if (activeMicros > 0) {
       activeTotal += activeMicros;
-      if (nearestExpiryMs === null || grant.expiresAtMs < nearestExpiryMs) {
+      if (
+        !isNonExpiringGrant(grant.expiresAtMs) &&
+        (nearestExpiryMs === null || grant.expiresAtMs < nearestExpiryMs)
+      ) {
         nearestExpiryMs = grant.expiresAtMs;
       }
     }
@@ -295,11 +314,12 @@ const computeCreditStatus = (
 
   if (grants.length === 0 && balance !== null) {
     const expiry = balance.promoNearestExpiryMs;
-    const isExpired = expiry !== null && nowMs >= expiry;
+    const isExpired = expiry !== null && expiry > 0 && nowMs >= expiry;
     const activePromo = isExpired ? 0 : Math.max(0, Math.trunc(balance.promoMicros));
     return {
       accountId,
       balanceUsdMicros: activePromo,
+      trialGranted: false,
       starterClaimed: false,
       starterGrant: null,
       starterClaimsUsed,
@@ -310,13 +330,14 @@ const computeCreditStatus = (
     };
   }
 
-  if (nearestExpiryMs === null && starterGrant !== null) {
+  if (nearestExpiryMs === null && starterGrant !== null && !isNonExpiringGrant(starterGrant.expiresAtMs)) {
     nearestExpiryMs = starterGrant.expiresAtMs;
   }
 
   return {
     accountId,
     balanceUsdMicros: activeTotal,
+    trialGranted,
     starterClaimed: starterGrant !== null,
     starterGrant,
     starterClaimsUsed,
@@ -564,6 +585,59 @@ const claimGitHubStarterCreditsInternal = FunctionImpl.make(
         alreadyClaimedBySelf: false,
         status,
       };
+    }),
+);
+
+const ensureTrialCreditsInternal = FunctionImpl.make(
+  schema,
+  accountsSpec,
+  "ensureTrialCreditsInternal",
+  ({ accountId, maxClaims, nowMs }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const writer = yield* DatabaseWriter;
+      const now = nowMs ?? Date.now();
+      const cap = normalizeMaxClaims(maxClaims);
+      const cleanAccount = accountId.trim();
+      if (!cleanAccount) {
+        const status = yield* readAccountCreditStatus(cleanAccount, now, cap);
+        return { granted: false, status };
+      }
+
+      const byAccount = yield* reader
+        .table("creditGrants")
+        .index("by_accountId", (q) => q.eq("accountId", cleanAccount))
+        .collect()
+        .pipe(Effect.orDie);
+
+      const alreadyHasTrialOrStarter = byAccount.some(
+        (g) => isTrialGrantType(g.grantType) || isStarterGrantType(g.grantType),
+      );
+      if (alreadyHasTrialOrStarter) {
+        const status = yield* readAccountCreditStatus(cleanAccount, now, cap);
+        return { granted: false, status };
+      }
+
+      const grantId = `${TRIAL_GRANT_TYPE}:${cleanAccount}`;
+      yield* writer
+        .table("creditGrants")
+        .insert({
+          grantId,
+          grantType: TRIAL_GRANT_TYPE,
+          accountId: cleanAccount,
+          githubUserId: "",
+          githubLogin: "",
+          initialMicros: TRIAL_CREDIT_MICROS,
+          remainingMicros: TRIAL_CREDIT_MICROS,
+          grantedAtMs: now,
+          expiresAtMs: NON_EXPIRING_GRANT_EXPIRES_AT_MS,
+          updatedMs: now,
+        })
+        .pipe(Effect.orDie);
+
+      yield* syncAccountBalanceFromGrants(cleanAccount, now);
+      const status = yield* readAccountCreditStatus(cleanAccount, now, cap);
+      return { granted: true, status };
     }),
 );
 
@@ -866,6 +940,7 @@ export default GroupImpl.make(schema, accountsSpec).pipe(
   Layer.provide(getCreditStatusInternal),
   Layer.provide(checkGitHubClaimedInternal),
   Layer.provide(claimGitHubStarterCreditsInternal),
+  Layer.provide(ensureTrialCreditsInternal),
   Layer.provide(bumpStarterCreditsTo100Internal),
   Layer.provide(deductCreditsInternal),
   Layer.provide(checkSessionRevoked),

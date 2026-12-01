@@ -6,6 +6,10 @@
  */
 
 export const USD_MICROS_PER_DOLLAR = 1_000_000
+export const TRIAL_CREDIT_DOLLARS = 2
+export const TRIAL_CREDIT_MICROS = TRIAL_CREDIT_DOLLARS * USD_MICROS_PER_DOLLAR
+export const TRIAL_GRANT_TYPE = "signup_trial_2" as const
+export const NON_EXPIRING_GRANT_EXPIRES_AT_MS = 0
 export const STARTER_CREDIT_DOLLARS = 100
 export const STARTER_CREDIT_MICROS = STARTER_CREDIT_DOLLARS * USD_MICROS_PER_DOLLAR
 export const STARTER_MAX_CLAIMS = 50
@@ -18,6 +22,17 @@ export const LEGACY_STARTER_GRANT_TYPE = "github_starter_50" as const
 
 export const isStarterGrantType = (grantType: string | null | undefined): boolean =>
   grantType === STARTER_GRANT_TYPE || grantType === LEGACY_STARTER_GRANT_TYPE
+
+export const isTrialGrantType = (grantType: string | null | undefined): boolean =>
+  grantType === TRIAL_GRANT_TYPE
+
+export const isNonExpiringGrant = (expiresAtMs: number | null | undefined): boolean =>
+  typeof expiresAtMs !== "number" || !Number.isFinite(expiresAtMs) || expiresAtMs <= 0
+
+export const isGrantExpired = (
+  expiresAtMs: number | null | undefined,
+  nowMs: number = Date.now()
+): boolean => !isNonExpiringGrant(expiresAtMs) && nowMs >= (expiresAtMs as number)
 
 export const MANAGED_CREDITS_PROVIDER_IDS: ReadonlySet<string> = new Set([
   "",
@@ -66,6 +81,8 @@ export interface CreditStatusSnapshot {
   readonly accountId: string
   readonly balanceUsdMicros: number
   readonly balanceFormatted: string
+  readonly trialAmountMicros: number
+  readonly trialGranted: boolean
   readonly starterAmountMicros: number
   readonly starterExpiryDays: number
   readonly githubMinAgeDays: number
@@ -140,7 +157,7 @@ export const evaluateStarterGrant = (
 ): StarterCreditGrantSnapshot | null => {
   if (!grant) return null
   const remaining = Math.max(0, Math.trunc(grant.remainingMicros))
-  const expired = nowMs >= grant.expiresAtMs
+  const expired = isGrantExpired(grant.expiresAtMs, nowMs)
   const activeMicros = expired ? 0 : remaining
   return {
     grantId: grant.grantId,
@@ -164,23 +181,31 @@ export const computeActiveBalanceFromRecords = (input: {
   readonly balanceUsdMicros: number
   readonly nearestExpiryMs: number | null
   readonly starterGrant: StarterCreditGrantSnapshot | null
+  readonly trialGranted: boolean
   readonly updatedMs: number
 } => {
   const nowMs = input.nowMs ?? Date.now()
   let activeGrantTotal = 0
   let nearestExpiryMs: number | null = null
   let starterGrant: StarterCreditGrantSnapshot | null = null
+  let trialGranted = false
   let latestUpdatedMs = input.balance?.updatedMs ?? 0
 
   for (const grant of input.grants) {
     if (grant.updatedMs > latestUpdatedMs) latestUpdatedMs = grant.updatedMs
+    if (isTrialGrantType(grant.grantType)) {
+      trialGranted = true
+    }
     const evaluated = evaluateStarterGrant(grant, nowMs)
     if (isStarterGrantType(grant.grantType) && starterGrant === null && evaluated !== null) {
       starterGrant = evaluated
     }
     if (evaluated !== null && evaluated.activeMicros > 0) {
       activeGrantTotal += evaluated.activeMicros
-      if (nearestExpiryMs === null || evaluated.expiresAtMs < nearestExpiryMs) {
+      if (
+        !isNonExpiringGrant(evaluated.expiresAtMs) &&
+        (nearestExpiryMs === null || evaluated.expiresAtMs < nearestExpiryMs)
+      ) {
         nearestExpiryMs = evaluated.expiresAtMs
       }
     }
@@ -190,18 +215,20 @@ export const computeActiveBalanceFromRecords = (input: {
   // stored in `accountBalances`, while still enforcing `promoNearestExpiryMs`.
   if (input.grants.length === 0 && input.balance) {
     const expiry = input.balance.promoNearestExpiryMs
-    const isExpired = expiry !== null && nowMs >= expiry
+    const isExpired = expiry !== null && expiry > 0 && nowMs >= expiry
     const activePromo = isExpired ? 0 : Math.max(0, Math.trunc(input.balance.promoMicros))
     return {
       balanceUsdMicros: activePromo,
-      nearestExpiryMs: activePromo > 0 ? expiry : expiry,
+      nearestExpiryMs: expiry,
       starterGrant: null,
+      trialGranted: false,
       updatedMs: latestUpdatedMs
     }
   }
 
-  // Preserve nearest expiry even if expired so UI can show "Expired" accurately.
-  if (nearestExpiryMs === null && starterGrant !== null) {
+  // Preserve nearest expiry even if expired so UI can show "Expired" accurately,
+  // unless an active non-expiring trial balance remains.
+  if (nearestExpiryMs === null && starterGrant !== null && !isNonExpiringGrant(starterGrant.expiresAtMs)) {
     nearestExpiryMs = starterGrant.expiresAtMs
   }
 
@@ -209,6 +236,7 @@ export const computeActiveBalanceFromRecords = (input: {
     balanceUsdMicros: activeGrantTotal,
     nearestExpiryMs,
     starterGrant,
+    trialGranted,
     updatedMs: latestUpdatedMs
   }
 }

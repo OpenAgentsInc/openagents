@@ -168,6 +168,12 @@ export const computeCloudTurnCostMicros = (input: {
   });
 };
 
+const isNonExpiringGrant = (expiresAtMs: number): boolean =>
+  !Number.isFinite(expiresAtMs) || expiresAtMs <= 0;
+
+const isGrantExpired = (expiresAtMs: number, nowMs: number): boolean =>
+  !isNonExpiringGrant(expiresAtMs) && nowMs >= expiresAtMs;
+
 export const syncAccountBalanceFromGrantsInTx = (
   accountId: string,
   nowMs: number,
@@ -184,17 +190,23 @@ export const syncAccountBalanceFromGrantsInTx = (
     let activePromo = 0;
     let nearestExpiryMs: number | null = null;
     for (const grant of grants) {
-      if (nowMs >= grant.expiresAtMs) continue;
+      if (isGrantExpired(grant.expiresAtMs, nowMs)) continue;
       const rem = Math.max(0, Math.trunc(grant.remainingMicros));
       if (rem > 0) {
         activePromo += rem;
-        if (nearestExpiryMs === null || grant.expiresAtMs < nearestExpiryMs) {
+        if (
+          !isNonExpiringGrant(grant.expiresAtMs) &&
+          (nearestExpiryMs === null || grant.expiresAtMs < nearestExpiryMs)
+        ) {
           nearestExpiryMs = grant.expiresAtMs;
         }
       }
     }
-    if (nearestExpiryMs === null && grants.length > 0) {
-      nearestExpiryMs = grants[0]!.expiresAtMs;
+    if (nearestExpiryMs === null) {
+      const expiringGrant = grants.find((g) => !isNonExpiringGrant(g.expiresAtMs));
+      if (expiringGrant) {
+        nearestExpiryMs = expiringGrant.expiresAtMs;
+      }
     }
 
     const existing = yield* reader
@@ -247,10 +259,15 @@ export const deductAccountCreditsInTx = (
       .collect()
       .pipe(Effect.orDie);
 
-    // Spend soonest-expiring active grants first.
+    // Spend soonest-expiring active grants first; non-expiring trial grants spend last.
     const activeGrants = grants
-      .filter((g) => nowMs < g.expiresAtMs && g.remainingMicros > 0)
-      .sort((a, b) => a.expiresAtMs - b.expiresAtMs);
+      .filter((g) => !isGrantExpired(g.expiresAtMs, nowMs) && g.remainingMicros > 0)
+      .sort((a, b) => {
+        const aNonExp = isNonExpiringGrant(a.expiresAtMs);
+        const bNonExp = isNonExpiringGrant(b.expiresAtMs);
+        if (aNonExp !== bNonExp) return aNonExp ? 1 : -1;
+        return a.expiresAtMs - b.expiresAtMs;
+      });
 
     let toDeduct = requested;
     let deducted = 0;

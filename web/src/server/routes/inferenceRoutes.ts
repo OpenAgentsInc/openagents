@@ -26,7 +26,7 @@ import {
   rewriteVertexThoughtSseLine
 } from "../../shared/vertex-thoughts.ts"
 import { Auth, AuthError, type AuthPrincipal } from "../Auth.ts"
-import { CreditLedgerService } from "../CreditLedgerService.ts"
+import { CreditLedgerService, ensureAccountTrialSummary } from "../CreditLedgerService.ts"
 import {
   declareRoute,
   INFERENCE_ROUTE_AUTH_SPECS,
@@ -559,7 +559,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               principal.accountId.trim().length > 0
 
             if (meterCredits && creditLedger.enforceBalance) {
-              const summary = yield* creditLedger.getAccountSummary(principal.accountId)
+              const summary = yield* ensureAccountTrialSummary(creditLedger, principal.accountId)
               if (summary.balanceUsdMicros <= 0) {
                 const expired = Boolean(summary.starterGrant?.expired)
                 return yield* jsonResponse(

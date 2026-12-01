@@ -90,7 +90,7 @@ import {
   isManagedProviderAccountId,
   STARTER_CREDIT_DOLLARS
 } from "../shared/credits.ts"
-import { CreditLedgerService } from "./CreditLedgerService.ts"
+import { CreditLedgerService, ensureAccountTrialSummary } from "./CreditLedgerService.ts"
 import {
   classifyProviderUsageLimit,
   isProviderHarness,
@@ -3207,7 +3207,7 @@ export class SessionHub extends Context.Service<SessionHub, {
               accountId !== "dev-local" &&
               accountId !== "local"
             ) {
-              const summary = yield* creditLedgerOpt.value.getAccountSummary(accountId)
+              const summary = yield* ensureAccountTrialSummary(creditLedgerOpt.value, accountId)
               if (summary.balanceUsdMicros <= 0) {
                 const expired = Boolean(summary.starterGrant?.expired)
                 return yield* Effect.fail(

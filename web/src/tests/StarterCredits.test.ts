@@ -270,7 +270,54 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
         TEST_SECRET
       )
 
-      // 1. Before claiming, inference returns 402 credits_claim_required
+      // 1a. Brand-new signed-in user automatically gets $2.00 non-expiring trial (no GitHub required!)
+      const trialStatusRes = await handler(
+        new Request("https://openagents.test/api/credits/status", {
+          headers: { authorization: `Bearer ${tokenUser1}` }
+        })
+      )
+      expect(trialStatusRes.status).toBe(200)
+      const trialStatus = (await trialStatusRes.json()) as {
+        balanceUsdMicros: number
+        trialAmountMicros: number
+        trialGranted: boolean
+        nearestExpiryMs: number | null
+        starterClaimed: boolean
+        starterClaimsUsed: number
+      }
+      expect(trialStatus.balanceUsdMicros).toBe(2_000_000)
+      expect(trialStatus.trialAmountMicros).toBe(2_000_000)
+      expect(trialStatus.trialGranted).toBe(true)
+      expect(trialStatus.nearestExpiryMs).toBeNull()
+      expect(trialStatus.starterClaimed).toBe(false)
+      expect(trialStatus.starterClaimsUsed).toBe(0)
+
+      // 1b. First inference succeeds using the $2.00 free trial without GitHub
+      const trialInf = await handler(
+        new Request("https://openagents.test/api/v1/inference", {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${tokenUser1}`,
+            "content-type": "application/json"
+          },
+          body: JSON.stringify({
+            model: "google/gemini-4-neon",
+            messages: [{ role: "user", content: "hello" }]
+          })
+        })
+      )
+      expect(trialInf.status).toBe(200)
+
+      // Exhaust the remaining trial balance down to $0.00 -> must NOT re-grant trial, must return 402
+      await Effect.runPromise(
+        creditLedger.deduct({
+          accountId: "wos_u1",
+          amountMicros: 2_000_000,
+          reason: "exhaust-trial-test"
+        })
+      )
+
+      // 1c. Once trial is spent and before claiming $100 GitHub starter, inference returns 402 credits_claim_required
       const blockedInf = await handler(
         new Request("https://openagents.test/api/v1/inference", {
           method: "POST",
@@ -288,7 +335,7 @@ describe("$100 GitHub starter credits (first 50 testers cap, 30-day age gate, 1x
       const blockedBody = (await blockedInf.json()) as Record<string, unknown>
       expect(blockedBody["code"]).toBe("credits_claim_required")
 
-      // 1b. Before claiming, POST /api/sessions/:id/turn with MANAGED_PROVIDER_ACCOUNT_ID also returns 402
+      // 1d. Exhausted trial + MANAGED_PROVIDER_ACCOUNT_ID on POST /api/sessions/:id/turn also returns 402
       const blockedTurn = await handler(
         new Request("https://openagents.test/api/sessions/sess-credits-1/turn", {
           method: "POST",
@@ -892,10 +939,104 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
       )
       expect(newRes.status).toBe(200)
       expect(await newRes.text()).toBe("claim-page")
+
+      // A user with $2.00 trial credits (starterClaimed: false) MUST still be allowed to visit /claim to upgrade to $100
+      await Effect.runPromise(creditLedger.ensureTrialCredits("wos_new"))
+      const trialUserClaimRes = await handler(
+        new Request("https://openagents.test/claim", {
+          method: "GET",
+          headers: { cookie: newCookie }
+        })
+      )
+      expect(trialUserClaimRes.status).toBe(200)
+      expect(await trialUserClaimRes.text()).toBe("claim-page")
     } finally {
       await dispose()
     }
   })
+
+  it.effect(
+    "grants $2 non-expiring trial once per account in Convex without consuming 50-tester GitHub cap and spends expiring $100 first (#14221)",
+    () =>
+      Effect.gen(function*() {
+        const testConfect = yield* TestConfect
+        const now = 1_796_200_000_000
+
+        const first = yield* testConfect.mutation(
+          refs.internal.accounts.ensureTrialCreditsInternal,
+          {
+            accountId: "npub_a708test",
+            nowMs: now
+          }
+        )
+        expect(first.granted).toBe(true)
+        expect(first.status.balanceUsdMicros).toBe(2_000_000)
+        expect(first.status.trialGranted).toBe(true)
+        expect(first.status.starterClaimed).toBe(false)
+        expect(first.status.starterClaimsUsed).toBe(0)
+        expect(first.status.nearestExpiryMs).toBeNull()
+
+        // Idempotent second call never double-grants
+        const second = yield* testConfect.mutation(
+          refs.internal.accounts.ensureTrialCreditsInternal,
+          {
+            accountId: "npub_a708test",
+            nowMs: now + 10_000
+          }
+        )
+        expect(second.granted).toBe(false)
+        expect(second.status.balanceUsdMicros).toBe(2_000_000)
+
+        // Still valid 100 days later (non-expiring)
+        const after100d = yield* testConfect.query(
+          refs.internal.accounts.getCreditStatusInternal,
+          {
+            accountId: "npub_a708test",
+            nowMs: now + 100 * 24 * 60 * 60 * 1000
+          }
+        )
+        expect(after100d.balanceUsdMicros).toBe(2_000_000)
+        expect(after100d.nearestExpiryMs).toBeNull()
+
+        // Claim $100 GitHub starter grant (3-day expiry) on top of $2 trial -> $102 total
+        const claimed = yield* testConfect.mutation(
+          refs.internal.accounts.claimGitHubStarterCreditsInternal,
+          {
+            accountId: "npub_a708test",
+            githubUserId: "gh_trial_upgrade_1",
+            githubLogin: "nostrdev",
+            githubCreatedAtMs: now - 120 * 24 * 60 * 60 * 1000,
+            nowMs: now
+          }
+        )
+        expect(claimed.ok).toBe(true)
+        expect(claimed.status.balanceUsdMicros).toBe(102_000_000)
+        expect(claimed.status.starterClaimsUsed).toBe(1)
+        expect(claimed.status.nearestExpiryMs).toBe(now + STARTER_CREDIT_EXPIRY_MS)
+
+        // Deduct $1.50 -> spends from expiring $100 first, leaving $2 non-expiring untouched
+        const deducted = yield* testConfect.mutation(
+          refs.internal.accounts.deductCreditsInternal,
+          {
+            accountId: "npub_a708test",
+            amountMicros: 1_500_000,
+            reason: "test-turn",
+            nowMs: now + 1000
+          }
+        )
+        expect(deducted.balanceUsdMicros).toBe(100_500_000)
+
+        // After 3 days, expiring $100 expires while the untouched $2 non-expiring trial remains active!
+        const after3d = yield* testConfect.query(
+          refs.internal.accounts.getCreditStatusInternal,
+          {
+            accountId: "npub_a708test",
+            nowMs: now + STARTER_CREDIT_EXPIRY_MS + 1
+          }
+        )
+        expect(after3d.balanceUsdMicros).toBe(2_000_000)
+      }).pipe(Effect.provide(makeConfectTestLayer()))
+  )
 
   it("requests GitHub user:email scope and resolves primary verified private email from /user/emails", async () => {
     const mockFetch: typeof fetch = async (input) => {

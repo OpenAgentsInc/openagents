@@ -3,6 +3,13 @@ import { Html } from "@effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import {
+  STARTER_CREDIT_DOLLARS,
+  STARTER_CREDIT_EXPIRY_DAYS,
+  STARTER_GITHUB_MIN_AGE_DAYS,
+  STARTER_MAX_CLAIMS,
+  TRIAL_CREDIT_DOLLARS
+} from "../../shared/credits.ts"
+import {
   Alert,
   Avatar,
   Button,
@@ -889,7 +896,17 @@ export const LoginPage = Html.component({
                       onClick: LoginPageMessage.ClickedNostrSignIn(),
                       children: "Sign in with Nostr (NIP-98)"
                     })
-                  )
+                  ),
+                  h.div
+                    .class(
+                      "mt-2 rounded-lg border border-border-subtle bg-surface-elevated/60 px-3 py-2.5 text-[11px] leading-relaxed text-secondary"
+                    )
+                    .attrs({ "data-testid": "login-credits-disclosure" })
+                    .children(
+                      isDesktop
+                        ? `Free locally with your own API keys or local models. Sign in for $${TRIAL_CREDIT_DOLLARS}.00 in non-expiring cloud trial credits (no GitHub required), plus $${STARTER_CREDIT_DOLLARS} (${STARTER_CREDIT_EXPIRY_DAYS}-day expiry, first ${STARTER_MAX_CLAIMS} testers) when you connect a ${STARTER_GITHUB_MIN_AGE_DAYS}+ day old GitHub account.`
+                        : `Every account starts with $${TRIAL_CREDIT_DOLLARS}.00 in free non-expiring cloud credits (no GitHub required — Email, Google, Apple, or Nostr). Connect a ${STARTER_GITHUB_MIN_AGE_DAYS}+ day old GitHub account anytime to unlock $${STARTER_CREDIT_DOLLARS} in open-beta credits (${STARTER_CREDIT_EXPIRY_DAYS}-day expiry, first ${STARTER_MAX_CLAIMS} testers), or bring your own API keys.`
+                    )
                 ),
 
           isDesktop && !isSignedIn

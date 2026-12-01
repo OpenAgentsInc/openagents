@@ -112,7 +112,11 @@ import {
   AutonomousOrchestratorError,
   type MergeQueuePrItem
 } from "./AutonomousOrchestrator.ts"
-import { buildPublicCreditStatus, CreditLedgerService } from "./CreditLedgerService.ts"
+import {
+  buildPublicCreditStatus,
+  CreditLedgerService,
+  ensureAccountTrialSummary
+} from "./CreditLedgerService.ts"
 import {
   computeCloudTurnCostMicros,
   isManagedProviderAccountId,
@@ -989,7 +993,7 @@ const CoreApiRoutes = HttpRouter.addAll(
       Effect.gen(function*() {
         const nowMs = Date.now()
         const [summary, github] = yield* Effect.all([
-          creditLedger.getAccountSummary(principal.accountId, nowMs),
+          ensureAccountTrialSummary(creditLedger, principal.accountId, nowMs),
           resolveGitHubStatus(principal)
         ])
         let ghIdentity: {
@@ -1435,7 +1439,7 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
             const github = yield* resolveGitHubStatus(principal)
             const creditSummary =
               signedIn && principal
-                ? yield* creditLedger.getAccountSummary(principal.accountId)
+                ? yield* ensureAccountTrialSummary(creditLedger, principal.accountId)
                 : null
             return yield* jsonResponse({
               authenticated,
@@ -1488,7 +1492,7 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
               }
             const creditSummary =
               signedIn && principal
-                ? yield* creditLedger.getAccountSummary(principal.accountId)
+                ? yield* ensureAccountTrialSummary(creditLedger, principal.accountId)
                 : null
             const email = signedIn ? (principal?.email ?? "") : ""
             if (asLines) {
@@ -1762,7 +1766,10 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
             const refreshToken = signNativeRefreshToken(principalData, auth.sessionSecret)
             const secure = isSecureCookieRequest(req)
             let nextPath = sanitizeReturnTo(payload.next)
-            const creditSummary = yield* creditLedger.getAccountSummary(principalData.accountId)
+            const creditSummary = yield* ensureAccountTrialSummary(
+              creditLedger,
+              principalData.accountId
+            )
             const creditsClaimRequired =
               !creditSummary.starterClaimed &&
               !creditSummary.starterCapReached &&
@@ -1774,7 +1781,7 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
               (nextPath === "/chat" || nextPath === "/")
             ) {
               nextPath = "/claim"
-            } else if (isClaimTarget && !creditsClaimRequired) {
+            } else if (isClaimTarget && creditSummary.starterClaimed) {
               nextPath = "/chat"
             }
             const res = yield* jsonResponse(
@@ -1850,6 +1857,10 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
             const accessToken = signNativeAccessToken(principalData, auth.sessionSecret)
             const refreshToken = signNativeRefreshToken(principalData, auth.sessionSecret)
             const secure = isSecureCookieRequest(req)
+            const creditSummary = yield* ensureAccountTrialSummary(
+              creditLedger,
+              principalData.accountId
+            )
             const res = yield* jsonResponse(
               {
                 ok: true,
@@ -1857,6 +1868,7 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
                 access_token: accessToken,
                 refresh_token: refreshToken,
                 expires_in: 3600,
+                usd_credits_micros: creditSummary.balanceUsdMicros,
                 user: {
                   id: user.id,
                   email: user.email,
@@ -2202,6 +2214,7 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
               },
               auth.sessionSecret
             )
+            const creditSummary = yield* ensureAccountTrialSummary(creditLedger, accountId)
             let redirectTarget = sanitizeReturnTo(verifiedState.returnTo)
             const isClaimRedirect =
               redirectTarget === "/claim" || redirectTarget.startsWith("/claim?")
@@ -2209,14 +2222,13 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
               creditLedger.enforceBalance &&
               (redirectTarget === "/chat" || redirectTarget === "/" || isClaimRedirect)
             ) {
-              const creditSummary = yield* creditLedger.getAccountSummary(accountId)
               const creditsClaimRequired =
                 !creditSummary.starterClaimed &&
                 !creditSummary.starterCapReached &&
                 creditSummary.balanceUsdMicros <= 0
               if (creditsClaimRequired) {
                 redirectTarget = "/claim"
-              } else if (isClaimRedirect) {
+              } else if (isClaimRedirect && creditSummary.starterClaimed) {
                 redirectTarget = "/chat"
               }
             }
@@ -3170,7 +3182,11 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
                 activeRuns += 1
               }
             }
-            const creditSummary = yield* creditLedger.getAccountSummary(principal.accountId, nowMs)
+            const creditSummary = yield* ensureAccountTrialSummary(
+              creditLedger,
+              principal.accountId,
+              nowMs
+            )
             return yield* jsonResponse({
               updatedAtMs: nowMs,
               source: "cloud",
@@ -3299,7 +3315,7 @@ a{display:inline-block;width:100%;padding:12px 16px;background:#fff;color:#000;t
               principal.authMethod !== "dev_local" &&
               !usesByoProvider
             ) {
-              const summary = yield* creditLedger.getAccountSummary(principal.accountId)
+              const summary = yield* ensureAccountTrialSummary(creditLedger, principal.accountId)
               if (summary.balanceUsdMicros <= 0) {
                 const expired = Boolean(summary.starterGrant?.expired)
                 return yield* jsonResponse(

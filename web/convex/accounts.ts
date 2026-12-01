@@ -5,6 +5,7 @@ export const checkGitHubClaimedInternal = registeredFunctions.checkGitHubClaimed
 export const checkSessionRevoked = registeredFunctions.checkSessionRevoked;
 export const claimGitHubStarterCreditsInternal = registeredFunctions.claimGitHubStarterCreditsInternal;
 export const deductCreditsInternal = registeredFunctions.deductCreditsInternal;
+export const ensureTrialCreditsInternal = registeredFunctions.ensureTrialCreditsInternal;
 export const getBalance = registeredFunctions.getBalance;
 export const getCreditStatus = registeredFunctions.getCreditStatus;
 export const getCreditStatusInternal = registeredFunctions.getCreditStatusInternal;
