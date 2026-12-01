@@ -883,18 +883,23 @@ fn vs_main(
 
 @fragment
 fn fs_main(in: HudVertexOut) -> @location(0) vec4<f32> {
-  // Sample glyph texture unconditionally in uniform control flow
+  // Sample glyph texture and UV derivatives unconditionally in uniform control flow
   let tex = textureSample(glyphTex, glyphSampler, in.uv);
+  let uvFw = max(fwidth(in.uv), vec2<f32>(1e-5));
+  let texDim = max(vec2<f32>(textureDimensions(glyphTex)), vec2<f32>(1.0));
   let px = in.localPx;
   let sz = max(in.sizePx, vec2<f32>(1.0));
   let kind = in.style.x;
   var coverage = 1.0;
 
   if (kind > 2.5) {
-    // Glyph quad (MSDF if style.z > 0.5, else alpha glyph)
+    // Glyph quad (MSDF/SDF if style.z > 0.5, else alpha glyph)
     if (in.style.z > 0.5) {
       let sd = max(min(tex.r, tex.g), min(max(tex.r, tex.g), tex.b));
-      let screenPxDist = in.style.z * (sd - 0.5);
+      let unitRange = vec2<f32>(in.style.z) / texDim;
+      let screenTexSize = vec2<f32>(1.0) / uvFw;
+      let screenPxRange = max(0.5 * dot(unitRange, screenTexSize), 1.0);
+      let screenPxDist = screenPxRange * (sd - 0.5);
       coverage = clamp(screenPxDist + 0.5, 0.0, 1.0);
     } else {
       coverage = tex.a;

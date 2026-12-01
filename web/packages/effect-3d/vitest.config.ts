@@ -14,7 +14,13 @@ export default defineConfig({
     }
   },
   test: {
-    include: ["effect-3d.test.tsx", "render-graph.test.ts", "tensor-viz.test.tsx", "grid-pylon.test.tsx"],
+    include: [
+      "effect-3d.test.tsx",
+      "render-graph.test.ts",
+      "tensor-viz.test.tsx",
+      "grid-pylon.test.tsx",
+      "hud.test.tsx"
+    ],
     environment: "node"
   }
 })

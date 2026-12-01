@@ -22,6 +22,7 @@
     "./effect-3d.test.tsx",
     "./render-graph.test.ts",
     "./tensor-viz.test.tsx",
-    "./grid-pylon.test.tsx"
+    "./grid-pylon.test.tsx",
+    "./hud.test.tsx"
   ]
 }

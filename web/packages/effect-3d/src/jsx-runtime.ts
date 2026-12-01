@@ -3,23 +3,39 @@ import type { EntityHandle, World } from "./ecs.ts"
 import type { Effect3dError } from "./errors.ts"
 import type { GpuBackend } from "./gpu.ts"
 import {
+  AdvisoryBanner,
   AmbientLight,
   Box,
   Camera,
   DirectionalLight,
   Group,
+  HudFrame,
+  HudOverlay,
+  LeaderCallout,
   Mesh,
+  MsdfText,
+  Reticle,
   Scene,
+  SegmentedMeter,
+  TelemetryTrace,
   flattenChildren,
+  type AdvisoryBannerProps,
   type AmbientLightProps,
   type BlueprintChild,
   type BoxProps,
   type CameraProps,
   type DirectionalLightProps,
   type GroupProps,
+  type HudFrameProps,
+  type HudOverlayProps,
+  type LeaderCalloutProps,
   type MeshProps,
+  type MsdfTextProps,
+  type ReticleProps,
   type SceneBlueprint,
-  type SceneProps
+  type SceneProps,
+  type SegmentedMeterProps,
+  type TelemetryTraceProps
 } from "./prefab.ts"
 import {
   AttentionArcs,
@@ -63,6 +79,14 @@ export interface IntrinsicElementsMap {
   pylon: PylonMeshProps
   "node-graph": NodeGraphProps
   "data-conduit": DataConduitProps
+  hudOverlay: HudOverlayProps
+  hudFrame: HudFrameProps
+  reticle: ReticleProps
+  telemetryTrace: TelemetryTraceProps
+  segmentedMeter: SegmentedMeterProps
+  leaderCallout: LeaderCalloutProps
+  advisoryBanner: AdvisoryBannerProps
+  msdfText: MsdfTextProps
 }
 
 export type IntrinsicTag = keyof IntrinsicElementsMap
@@ -114,6 +138,22 @@ const buildIntrinsic = (tag: IntrinsicTag, props: Record<string, unknown>): JsxB
       return NodeGraph(props as unknown as NodeGraphProps)
     case "data-conduit":
       return DataConduit(props as unknown as DataConduitProps)
+    case "hudOverlay":
+      return HudOverlay(props as unknown as HudOverlayProps)
+    case "hudFrame":
+      return HudFrame(props as unknown as HudFrameProps)
+    case "reticle":
+      return Reticle(props as unknown as ReticleProps)
+    case "telemetryTrace":
+      return TelemetryTrace(props as unknown as TelemetryTraceProps)
+    case "segmentedMeter":
+      return SegmentedMeter(props as unknown as SegmentedMeterProps)
+    case "leaderCallout":
+      return LeaderCallout(props as unknown as LeaderCalloutProps)
+    case "advisoryBanner":
+      return AdvisoryBanner(props as unknown as AdvisoryBannerProps)
+    case "msdfText":
+      return MsdfText(props as unknown as MsdfTextProps)
   }
 }
 

@@ -263,3 +263,24 @@ export const Box = (
     children: props.children
   })
 }
+
+export {
+  AdvisoryBanner,
+  HudFrame,
+  HudOverlay,
+  LeaderCallout,
+  MsdfText,
+  ParentHudDrawList,
+  Reticle,
+  SegmentedMeter,
+  TelemetryTrace,
+  type AdvisoryBannerProps,
+  type HudFrameProps,
+  type HudOverlayProps,
+  type HudWidgetHandle,
+  type LeaderCalloutProps,
+  type MsdfTextProps,
+  type ReticleProps,
+  type SegmentedMeterProps,
+  type TelemetryTraceProps
+} from "./prefabs/hud-widgets.ts"

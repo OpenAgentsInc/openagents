@@ -21,6 +21,11 @@ import {
 } from "./geometry.ts"
 import { mat4Create } from "./math.ts"
 import {
+  getDefaultMsdfAtlas,
+  sampleMsdfAtlasCoverage,
+  type MsdfFontAtlas
+} from "./msdf-text.ts"
+import {
   BLOOM_BLUR_WGSL,
   BLOOM_EXTRACT_WGSL,
   DEFAULT_RENDER_GRAPH_CONFIG,
@@ -140,6 +145,7 @@ export interface GpuBackendConfig {
   readonly height?: number | undefined
   readonly vramBudgetBytes?: number | undefined
   readonly renderGraph?: RenderGraphConfigPatch | undefined
+  readonly glyphAtlas?: MsdfFontAtlas | undefined
 }
 
 export interface GpuBackendService {
@@ -682,8 +688,10 @@ const drawSoftwareHudQuads = (
   dpr: number,
   rgba: Uint8ClampedArray,
   quadData: Float32Array,
-  quadCount: number
+  quadCount: number,
+  customAtlas?: MsdfFontAtlas
 ): void => {
+  let glyphAtlas: MsdfFontAtlas | null = customAtlas ?? null
   for (let i = 0; i < quadCount; i++) {
     const o = i * HUD_QUAD_FLOATS
     const qx = quadData[o + 0]! * dpr
@@ -694,8 +702,13 @@ const drawSoftwareHudQuads = (
     const g = quadData[o + 5]!
     const b = quadData[o + 6]!
     const a = quadData[o + 7]!
+    const u0 = quadData[o + 8]!
+    const v0 = quadData[o + 9]!
+    const u1 = quadData[o + 10]!
+    const v1 = quadData[o + 11]!
     const kind = decodeHudQuadKind(quadData[o + 12]!)
     const cutOrRad = quadData[o + 13]! * dpr
+    const msdfPxRange = quadData[o + 14]!
 
     if (a <= 0.001 || qw <= 0 || qh <= 0) continue
 
@@ -703,6 +716,40 @@ const drawSoftwareHudQuads = (
     const maxX = Math.min(width - 1, Math.ceil(qx + qw))
     const minY = Math.max(0, Math.floor(qy))
     const maxY = Math.min(height - 1, Math.ceil(qy + qh))
+
+    if (kind === "glyph") {
+      if (!glyphAtlas) glyphAtlas = getDefaultMsdfAtlas()
+      const duTex = Math.max(Math.abs(u1 - u0) * glyphAtlas.width, 1e-4)
+      const dvTex = Math.max(Math.abs(v1 - v0) * glyphAtlas.height, 1e-4)
+      const screenPxRange =
+        msdfPxRange > 0.5 ? Math.max(msdfPxRange * 0.5 * (qw / duTex + qh / dvTex), 1.0) : 0
+      const invW = 1 / qw
+      const invH = 1 / qh
+      const uSpan = u1 - u0
+      const vSpan = v1 - v0
+
+      for (let py = minY; py <= maxY; py++) {
+        const ty = (py + 0.5 - qy) * invH
+        if (ty < 0 || ty > 1) continue
+        const v = v0 + vSpan * ty
+        const rowBase = py * width
+        for (let px = minX; px <= maxX; px++) {
+          const tx = (px + 0.5 - qx) * invW
+          if (tx < 0 || tx > 1) continue
+          const u = u0 + uSpan * tx
+          const cov = sampleMsdfAtlasCoverage(glyphAtlas, u, v, screenPxRange)
+          const alpha = cov * a
+          if (alpha <= 0.001) continue
+          const invA = 1 - alpha
+          const dst = (rowBase + px) * 4
+          rgba[dst + 0] = clampByte(r * alpha + (rgba[dst + 0]! / 255) * invA)
+          rgba[dst + 1] = clampByte(g * alpha + (rgba[dst + 1]! / 255) * invA)
+          rgba[dst + 2] = clampByte(b * alpha + (rgba[dst + 2]! / 255) * invA)
+          rgba[dst + 3] = 255
+        }
+      }
+      continue
+    }
 
     for (let py = minY; py <= maxY; py++) {
       const ly = py + 0.5 - qy
@@ -885,7 +932,8 @@ const rasterizeSceneSoftware = (
   strokeBuffers: ReadonlyMap<number, StoredCpuStrokeBuffer>,
   snapshot: SceneSnapshot,
   rgConfig: RenderGraphConfig,
-  backend: GpuBackendKind
+  backend: GpuBackendKind,
+  glyphAtlas?: MsdfFontAtlas
 ): SoftwareRasterStats => {
   const [cr, cg, cb, ca] = snapshot.clearColor
   const pixelCount = width * height
@@ -1171,7 +1219,7 @@ const rasterizeSceneSoftware = (
     if (!list.isVisible()) continue
     const qc = list.quadCount()
     if (qc > 0) {
-      drawSoftwareHudQuads(width, height, dpr, rgba, list.quadData, qc)
+      drawSoftwareHudQuads(width, height, dpr, rgba, list.quadData, qc, glyphAtlas)
       hudQuads += qc
       drewHudQuads = true
     }
@@ -1668,7 +1716,8 @@ const createCpuRasterGpuService = (
         strokeBuffers,
         snapshot,
         rgConfig,
-        kind
+        kind,
+        config?.glyphAtlas
       )
       onPresent?.()
       const elapsedMs = Math.max(0, nowMs() - t0)
@@ -2304,6 +2353,23 @@ const createWebGpuServiceScoped = (
       )
       const dummyWhiteView = dummyWhiteTex.createView()
 
+      const glyphAtlas = options?.glyphAtlas ?? getDefaultMsdfAtlas()
+      const glyphAtlasTex = yield* acquireScopedTexture(
+        "effect-3d.hud-glyph-atlas",
+        glyphAtlas.width,
+        glyphAtlas.height,
+        "rgba8unorm",
+        GPU_TEXTURE_USAGE.TEXTURE_BINDING | GPU_TEXTURE_USAGE.COPY_DST,
+        4
+      )
+      device.queue.writeTexture?.(
+        { texture: glyphAtlasTex },
+        glyphAtlas.pixels,
+        { bytesPerRow: glyphAtlas.width * 4, rowsPerImage: glyphAtlas.height },
+        [glyphAtlas.width, glyphAtlas.height]
+      )
+      const glyphAtlasView = glyphAtlasTex.createView()
+
       const gridUniformBuffer = yield* acquireScopedBuffer(
         "effect-3d.grid-uniforms",
         GRID_UNIFORM_BYTES,
@@ -2367,7 +2433,7 @@ const createWebGpuServiceScoped = (
       )
       const dynamicHudQuadCapacity = Math.max(
         64,
-        Math.min(MAX_HUD_QUADS, Math.floor(options?.maxHudQuads ?? 1024))
+        Math.min(MAX_HUD_QUADS, Math.floor(options?.maxHudQuads ?? 2048))
       )
       const dynamicHudQuadBuffer = yield* acquireScopedBuffer(
         "effect-3d.hud-quads",
@@ -2556,7 +2622,7 @@ const createWebGpuServiceScoped = (
         entries: [
           { binding: 0, resource: { buffer: hudUniformBuffer } },
           { binding: 1, resource: { buffer: dynamicHudQuadBuffer } },
-          { binding: 2, resource: dummyWhiteView },
+          { binding: 2, resource: glyphAtlasView },
           { binding: 3, resource: linearSampler }
         ]
       })
