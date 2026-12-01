@@ -21,6 +21,7 @@
     "./vitest.config.ts",
     "./effect-3d.test.tsx",
     "./render-graph.test.ts",
-    "./tensor-viz.test.tsx"
+    "./tensor-viz.test.tsx",
+    "./grid-pylon.test.tsx"
   ]
 }

@@ -30,10 +30,22 @@ export {
 
 export {
   BoxGeometry,
+  ChamferBoxGeometry,
   DEFAULT_LIT_WGSL,
+  GridQuadGeometry,
+  OctahedronCapGeometry,
+  PlinthGeometry,
+  RingGeometry,
   VERTEX_FLOATS,
   VERTEX_STRIDE_BYTES,
-  type GeometryData
+  computeChamferFootprintXZ,
+  mergeGeometryData,
+  type ChamferBoxGeometryOptions,
+  type GeometryData,
+  type GridQuadGeometryOptions,
+  type OctahedronCapGeometryOptions,
+  type PlinthGeometryOptions,
+  type RingGeometryOptions
 } from "./src/geometry.ts"
 
 export {
@@ -233,3 +245,87 @@ export {
   type TensorWavefrontMode,
   type TensorWavefrontOptions
 } from "./src/prefabs/tensor-viz.ts"
+
+export {
+  GRID_DEFAULTS,
+  GRID_EXTENT,
+  GRID_FOG_END,
+  GRID_FOG_START,
+  GRID_FOLLOW_REACH_BASE,
+  GRID_MAJOR_EVERY,
+  GRID_MAJOR_LIGHT,
+  GRID_MAJOR_SPACING,
+  GRID_MINOR_LIGHT,
+  GRID_MINOR_SPACING,
+  GRID_MONOCHROME_WHITE,
+  GridPlane,
+  MAX_GRID_PULSE_RINGS,
+  evaluateGridFog,
+  isGridMajorLine,
+  type AnimatedGridPulseRing,
+  type GridPlaneController,
+  type GridPlaneProps,
+  type GridPulseRingSpec,
+  type TriggerPulseRingOptions
+} from "./src/prefabs/grid-plane.ts"
+
+export {
+  MONOLITH_EDGE_SHADE_DEFAULT,
+  MONOLITH_EDGE_SHADE_MAX,
+  MONOLITH_EDGE_SHADE_MIN,
+  MONOLITH_FACE_SHADE,
+  MonolithBox,
+  type MonolithBoxProps,
+  type MonolithHandle
+} from "./src/prefabs/monolith.ts"
+
+export {
+  PYLON_DRAINING_SEGMENTS,
+  PYLON_PLINTH_HEIGHT,
+  PYLON_RECEIPT_END_RADIUS,
+  PYLON_RECEIPT_START_RADIUS,
+  PylonMesh,
+  buildPylonOccluderGeometry,
+  computePylonBeamHeight,
+  computePylonMachineTop,
+  computeReceiptRingRadius,
+  computeSparkLuminance,
+  type PylonArchetype,
+  type PylonHandle,
+  type PylonMeshProps,
+  type PylonPlinthRing,
+  type PylonReceiptRingState,
+  type PylonStatus
+} from "./src/prefabs/pylon.ts"
+
+export {
+  CONDUIT_CONGESTED_RGBA,
+  CONDUIT_ERROR_RGBA,
+  CONDUIT_IDLE_RGBA,
+  DataConduit,
+  DataPacketStream,
+  MAX_DATA_PACKETS,
+  NodeGraph,
+  PACKET_RECORD_FLOATS,
+  buildConduitPath,
+  createDataPacketStream,
+  decodePacketShape,
+  encodePacketShape,
+  sampleConduitInto,
+  sampleConduitPoint,
+  sampleConduitTangent,
+  type ConduitPathInit,
+  type ConduitPathKind,
+  type ConduitPathSpec,
+  type ConduitState,
+  type DataConduitHandle,
+  type DataConduitProps,
+  type DataPacketEmitInput,
+  type DataPacketStreamHandle,
+  type DataPacketStreamOptions,
+  type GraphEdge,
+  type GraphNode,
+  type NodeGraphHandle,
+  type NodeGraphProps,
+  type PacketShape
+} from "./src/prefabs/node-graph.ts"

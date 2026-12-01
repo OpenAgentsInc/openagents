@@ -33,6 +33,15 @@ import {
   type RingCylinderProps,
   type TensorMatrixProps
 } from "./prefabs/tensor-viz.ts"
+import { GridPlane, type GridPlaneProps } from "./prefabs/grid-plane.ts"
+import { MonolithBox, type MonolithBoxProps } from "./prefabs/monolith.ts"
+import {
+  DataConduit,
+  NodeGraph,
+  type DataConduitProps,
+  type NodeGraphProps
+} from "./prefabs/node-graph.ts"
+import { PylonMesh, type PylonMeshProps } from "./prefabs/pylon.ts"
 
 export type JsxBlueprint = SceneBlueprint<unknown, Effect3dError, World | GpuBackend | Scope.Scope>
 
@@ -49,6 +58,11 @@ export interface IntrinsicElementsMap {
   "attention-arcs": AttentionArcsProps
   "ring-cylinder": RingCylinderProps
   "bar-spectrum": BarSpectrumProps
+  "grid-plane": GridPlaneProps
+  monolith: MonolithBoxProps
+  pylon: PylonMeshProps
+  "node-graph": NodeGraphProps
+  "data-conduit": DataConduitProps
 }
 
 export type IntrinsicTag = keyof IntrinsicElementsMap
@@ -90,6 +104,16 @@ const buildIntrinsic = (tag: IntrinsicTag, props: Record<string, unknown>): JsxB
       return RingCylinder(props as unknown as RingCylinderProps)
     case "bar-spectrum":
       return BarSpectrum(props as unknown as BarSpectrumProps)
+    case "grid-plane":
+      return GridPlane(props as unknown as GridPlaneProps)
+    case "monolith":
+      return MonolithBox(props as unknown as MonolithBoxProps)
+    case "pylon":
+      return PylonMesh(props as unknown as PylonMeshProps)
+    case "node-graph":
+      return NodeGraph(props as unknown as NodeGraphProps)
+    case "data-conduit":
+      return DataConduit(props as unknown as DataConduitProps)
   }
 }
 
