@@ -40,6 +40,7 @@ const getFreePort = (): Promise<number> =>
 
 const waitForBridgeReady = async (baseUrl: string, token: string, timeoutMs = 15_000): Promise<void> => {
   const deadline = Date.now() + timeoutMs
+  // arch-allow-timer: real child-process HTTP server startup readiness probe
   while (Date.now() < deadline) {
     try {
       const res = await fetch(`${baseUrl}/health`, {
@@ -49,6 +50,7 @@ const waitForBridgeReady = async (baseUrl: string, token: string, timeoutMs = 15
     } catch {
       // still booting
     }
+    // arch-allow-timer: bounded 100ms backoff while waiting for real HTTP child process to bind
     await new Promise((r) => setTimeout(r, 100))
   }
   throw new Error(`Sandbox bridge failed to start within ${timeoutMs}ms`)
@@ -304,6 +306,7 @@ describe("Multi-Tenant Sandbox & Convex Authorization Isolation", () => {
 
       let output = ""
       const pollDeadline = Date.now() + 8_000
+      // arch-allow-timer: real OS PTY child process output synchronization
       while (Date.now() < pollDeadline && !output.includes("ISO_INT=NONE")) {
         const snapRes = await fetch(
           `${baseUrl}/sessions/sess-alice-1/pty/${encodeURIComponent(tid)}`,
@@ -317,6 +320,7 @@ describe("Multi-Tenant Sandbox & Convex Authorization Isolation", () => {
         const snap = (await snapRes.json()) as { history?: string }
         output = snap.history ?? ""
         if (!output.includes("ISO_INT=NONE")) {
+          // arch-allow-timer: bounded 150ms wait for real PTY shell stdout flush
           await new Promise((r) => setTimeout(r, 150))
         }
       }
