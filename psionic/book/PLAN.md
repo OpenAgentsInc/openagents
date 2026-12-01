@@ -985,6 +985,32 @@ lineage rollback.
 | [273. Six-tier Byzantine verification for public training](ch273-byzantine-verification-for-public-training.md) — runnable: train-verify-v1 | `#authority` Tiers 0–5 verification ladder, coordinate-wise trimmed-mean aggregation, and 7/7 adversarial attack rejection. |
 | [274. The Quarantine Optimizer and atomic lineage rollback](ch274-the-quarantine-optimizer.md) — runnable: quarantine-opt-v1 | `#authority` three-checkpoint promotion across 4 frozen gates (`decision-v1`, `probability-v2`, Ch 234 exactness, `ext-eval-v2` cost) and atomic rollback with suspect-window exclusion. |
 
+### Part XXIX. Open hybrid models from scratch: Olmicro
+
+Target: [Olmicro](../docs/targets/olmicro.md) (Ai2's five Apache-2.0 4:1
+Gated DeltaNet + NoPE hybrid base models from 275M to 2.7B, 1,707
+checkpoints across three stages, audited in
+[Olmicro Assessment](../../docs/research/2026-11-30-olmicro-assessment.md)).
+Builds native CPU/Metal/CUDA execution, full reverse-mode GDN + NoPE
+differentiation, from-scratch 3-stage training and 9-bundle `olmo-eval`
+parity, decentralized Pylon swarm training over Part XXVIII's DiLoCo and
+Quarantine Optimizer, zero-SFT and Coax compiler-guided RLVR, depth-looping
+/ MoE / 1M-context extensions, 1,707-checkpoint weight surgery with frozen
+compiled exact cores, and local OpenAgents Desktop / Pylon deployment.
+
+| Chapter | What it builds and verifies |
+| --- | --- |
+| [275. Olmicro architecture, pins and tokenizer](ch275-olmicro-architecture-and-pinning.md) — design draft | Five-scale 4:1 GDN + NoPE contract, `psionic.model-pin.v1` manifests, exact 64K context-memory accounting (`0.51–1.55 GiB`), and OLMo 3 pre-tokenizer canary admission. |
+| [276. Execute Olmicro on CPU, Metal and CUDA](ch276-execute-olmicro-on-cpu-metal-and-cuda.md) — design draft | Seven-item delta atop Psionic's Qwen3.5 GDN kernels (`beta = 2*sigmoid`, `dv = 256`, peri-norm, NoPE, FP32 attention gate, `eps = 1e-5`), mandatory FP32 SSM state guard, and real-weight CPU/Metal/CUDA logit parity. |
+| [277. Differentiate Gated DeltaNet and NoPE blocks](ch277-differentiate-gated-deltanet-and-nope-blocks.md) — design draft | Exact reverse-mode chunked-WY GDN (`allow_neg_eigval`) and NoPE gated-attention backward, peri-norm/embed-norm gradients, fused linear CE + z-loss, and finite-difference + PyTorch/FLA gradient parity. |
+| [278. Pretrain Olmicro from scratch to parity](ch278-pretrain-olmicro-from-scratch-to-parity.md) — design draft | Stage 1 pretraining over public Dolma 3 shards (`OLMo-mix-0925-official`), world-size-independent batching, `#authority` sanitized `SkipStepAdamW` (fixing the 129-step inf-window bug), HSDP, and V1–V8 parity gates. |
+| [279. Midtraining, 64K long context and evaluation parity](ch279-midtraining-long-context-and-eval-parity.md) — design draft | Stage 2 61-source 100B midtraining, Stage 3 64K best-fit packing with Ulysses context parallelism, and 9-bundle `olmo-eval` parity (short-context, code/FIM, RULER, HELMET, StateBench v2 to 128K). |
+| [280. Split Olmicro across a Pylon swarm](ch280-split-olmicro-across-a-pylon-swarm.md) — design draft | Heterogeneous Mac + NVIDIA Pylon swarm training via Part XXVIII DiLoCo windows (`ch272`–`ch274`), 5-layer hybrid super-block pipeline splitting (`ch186`), and async branch-train-merge specialist swarms. |
+| [281. Zero-SFT RLVR and compiler-guided post-training](ch281-zero-sft-rlvr-and-compiler-guided-post-training.md) — design draft | Reproducing Ai2's 400-step zero-SFT MATH-500 / AIME 2026 RL jump and training Coax compiler-verified coding/tool-use specialists with anti-contamination exposure guards (`ch139`, `ch242`, `ch247`). |
+| [282. Extend Olmicro: depth looping, MoE upcycling and ultra-long context](ch282-extend-olmicro-beyond-its-baseline.md) — design draft | Inkling-style looped 5-layer hybrid super-blocks (`ch267`), Branch-Train-MiX sparse MoE upcycling (`ch061`), and Q8_0 + hybrid SWA/global NoPE 256K–1M context fitting inside a single Mac. |
+| [283. Exact compiled cores and weight-space surgery on Olmicro](ch283-exact-cores-and-weight-space-surgery-on-olmicro.md) — design draft | 1,707-checkpoint emergence analysis and causal `beta > 1` head surgery (`ch119`, `ch255`), plus grafting frozen compiled exact weight cores (`ch236`–`ch237`) behind a range-checked `H2_ROUTING_ONLY` interface. |
+| [284. Ship local Olmicro specialists, FIM and speculative drafters](ch284-ship-local-olmicro-specialists-and-drafters.md) — design draft | Quantized Metal/CUDA 8–16 GB Mac FIM and router specialists, exact 275M-to-2.7B / DSpark speculative drafting gated on wall-clock speedup (`ch076`), and Quarantine-gated Desktop/Pylon delivery (`ch271`, `ch274`). |
+
 ## A framework, not only engines
 
 Most of this plan teaches how to run and train particular architectures. To
@@ -1085,6 +1111,7 @@ Python to tooling. The stable C ABI and DLPack (8) let others build one.
 | Programs compiled into weights | 1–4 and 10; 115 and 207 for the learned chapters; the wallet and Pylon mesh for 238 | Trace machine 226 → exact memory and arithmetic 227–228 → compiler and harness 229–230 → interpreter or baked program, fast decode, softmax limits 231–233 → replay verification 234 → learned execution and a frozen core 235–236 → composable modules 237 → paid verified work 238. |
 | Measure, then improve | 16, then 200, 217 and 234 | Suites, noise floors and gates 239–241 → environments, settings fitting and policy search 242–244 → prompt evolution and judges 245–246 → outcomes as rows and loop accounting 247–248. |
 | Choosing and improving the system | 16 for synthetic utilities; 20–22 and 217 for logged traffic; 37–44, 207 and 242–244 for the kernel agent | Cascade 216 → learned model choice 225 → promotion 224; candidates and checks 212; an agent-optimized kernel 249. |
+| Olmicro (from scratch, swarm & extensions) | 7, 11, 42–47, 52, 106, 122–139, 186, 236–247, 255, 267, 272–274 | Pins and tokenizer 275 → native CPU/Metal/CUDA execution 276 → GDN/NoPE backward 277 → Stage 1–3 from-scratch parity 278–279 → Pylon DiLoCo/pipeline/BTM swarm 280 → zero-SFT & Coax RLVR 281 → looped/MoE/1M extensions 282 → 1,707-checkpoint surgery & exact cores 283 → local FIM/router/speculative Desktop shipping 284. |
 
 ## Coax features each branch needs
 

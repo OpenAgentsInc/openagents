@@ -10,12 +10,12 @@
 > [the OpenAgents books](README.md) and the nine-route catalog in
 > [routes.json](routes.json).
 
-## Library status at a glance (nine books, 832 chapters)
+## Library status at a glance (nine books, 842 chapters)
 
-Reconciled against `origin/main` chapter registries on 2026-11-27. **Four of
+Reconciled against `origin/main` chapter registries on 2026-11-30. **Four of
 the nine books now have 0 unimplemented chapters** (Everglade, Coder, Nostr,
-and Reverse Engineering Claude Code). Across the remaining five books, 107
-unimplemented chapters (71 design drafts, 36 planned) remain alongside the
+and Reverse Engineering Claude Code). Across the remaining five books, 117
+unimplemented chapters (81 design drafts, 36 planned) remain alongside the
 integration, hardware, and production gates on partly implemented chapters.
 
 | Book | Total | Implemented | Partly impl. | Design draft | Planned | Moved | Written | Unimplemented | Detailed plan |
@@ -23,13 +23,13 @@ integration, hardware, and production gates on partly implemented chapters.
 | [The Coax Programming Language](../../coax/book/README.md) | 47 | 21 | 12 | 0 | 14 | 0 | 0 | 14 | [coax/book/PLAN.md](../../coax/book/PLAN.md) |
 | [Building the OpenAgents Metaverse Engine](../../metaverse-engine/book/README.md) | 103 | 14 | 57 | 32 | 0 | 0 | 0 | 32 | [metaverse-engine/book/PLAN.md](../../metaverse-engine/book/PLAN.md) |
 | [Building Everglade](../../everglade/book/README.md) | 33 | 3 | 30 | 0 | 0 | 0 | 0 | **0** | [everglade/book/PLAN.md](../../everglade/book/PLAN.md) |
-| [Psionic: ML From Scratch](../../psionic/book/README.md) | 274 | 146 | 104 | 7 | 0 | 17 | 0 | 7 | [psionic/book/PLAN.md](../../psionic/book/PLAN.md) |
+| [Psionic: ML From Scratch](../../psionic/book/README.md) | 284 | 146 | 104 | 17 | 0 | 17 | 0 | 17 | [psionic/book/PLAN.md](../../psionic/book/PLAN.md) |
 | [Coder: Coding Agents From Scratch](../../coder/book/README.md) | 43 | 11 | 20 | 0 | 0 | 0 | 12 | **0** | [coder/book/PLAN.md](../../coder/book/PLAN.md) |
 | [Bitcoin From Scratch](../../bitcoin/book/README.md) | 125 | 101 | 3 | 0 | 21 | 0 | 0 | 21 | [bitcoin/book/PLAN.md](../../bitcoin/book/PLAN.md) |
 | [Nostr From Scratch](../../nostr/book/README.md) | 104 | 88 | 1 | 0 | 0 | 15 | 0 | **0** | [nostr/book/COMPLETION.md](../../nostr/book/COMPLETION.md) |
 | [The OpenAgents Book](../../openagents/book/README.md) | 78 | 0 | 45 | 32 | 1 | 0 | 0 | 33 | [openagents/book/PLAN.md](../../openagents/book/PLAN.md) |
 | [Reverse Engineering Claude Code](../../claude-code/book/README.md) | 25 | 0 | 0 | 0 | 0 | 0 | 25 | **0** | [claude-code/book/OUTLINE.md](../../claude-code/book/OUTLINE.md) |
-| **Total** | **832** | **384** | **272** | **71** | **36** | **32** | **37** | **107** | — |
+| **Total** | **842** | **384** | **272** | **81** | **36** | **32** | **37** | **117** | — |
 
 The [reader paths](paths.md) and [supported-route catalog](routes.json) now
 provide **nine executable bounded CPU routes** covering every
@@ -166,13 +166,14 @@ differential-verification gates:
 Retained-store B1/B2/B3 boundaries are recorded in
 [`coax/verification-retained-stores.md`](../../coax/verification-retained-stores.md).
 
-#### 5. Psionic: ML From Scratch (7 design drafts; 146 implemented, 104 partly implemented, 17 moved)
+#### 5. Psionic: ML From Scratch (17 design drafts; 146 implemented, 104 partly implemented, 17 moved)
 
 All Core ML, Decision/Pylon, Inkling 2 Mini Metal 4/CUDA + Desktop (Ch
 266–271), Exact Compiled Weight Executors (Ch 226–238), and Byzantine-safe
-DiLoCo/Quarantine Optimizer (Ch 272–274) chapters are implemented. Only **7
-design drafts** remain — all in the physical robotics capstone (**Ch 256,
-260–265**):
+DiLoCo/Quarantine Optimizer (Ch 272–274) chapters are implemented. **17
+design drafts** remain: **7** in the physical robotics capstone (**Ch 256,
+260–265**) and **10** in Part XXIX's open hybrid from-scratch training,
+swarm, and extension track (**Ch 275–284**, [Olmicro target spec](../../psionic/docs/targets/olmicro.md)):
 
 | Order | Existing chapters | Completion gate |
 | --- | --- | --- |
@@ -181,6 +182,7 @@ design drafts** remain — all in the physical robotics capstone (**Ch 256,
 | 3. Complete serving, mesh & large-model profiles | 41–43, 48, 50–51, 53, 68–69, 71, 74, 76, 78, 81–87, 99–102, 173–199 | Promote partly implemented serving scheduler/cache/failure paths, multi-device/mesh inference, and unmeasured original-weight profiles (Mammoth Metal, 120b GPU, DeepSeek V4.1 Flash, Mistral Large 4). |
 | 4. Prove low-pressure game & Pylon usefulness | 24–32, 215–225, 239–241 | Gate optional remote Pylon decisions against the strong deterministic local rule in Everglade Directions. |
 | 5. Deliver the Microduck robotics pipeline (7 drafts) | 132–135, 167–171, 256–265; Metaverse Engine 17–37 | Implement neural walking policy training, skill switching, vision/perception, policy export/supervision, real-robot commissioning, and multi-robot course repeatability (Ch 256, 260–265; see [framework acceptance projects](../../psionic/book/PLAN.md#a-framework-not-only-engines)). |
+| 6. Deliver the Olmicro hybrid training, parity, swarm and extension track (10 drafts) | 275–284 (over 11, 42–47, 106, 122–139, 186, 236–247, 255, 267, 272–274) | Pin and execute Olmicro (275M–2.7B) on CPU/Metal/CUDA, differentiate and pretrain/midtrain/extend to 64K parity, split across a heterogeneous Pylon DiLoCo/pipeline/BTM swarm, reproduce zero-SFT and Coax compiler-guided RLVR, qualify looped/MoE/1M extensions and exact compiled cores, and ship quantized local FIM/router/speculative drafters into OpenAgents Desktop and Pylons. |
 
 ### Books at 0 unimplemented chapters (maintenance & promotion gates)
 

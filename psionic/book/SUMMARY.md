@@ -345,15 +345,29 @@
 - [273. Six-tier Byzantine verification for public training](ch273-byzantine-verification-for-public-training.md)
 - [274. The Quarantine Optimizer and atomic lineage rollback](ch274-the-quarantine-optimizer.md)
 
+**XXIX. Open hybrid models from scratch: Olmicro**
+
+- [275. Olmicro architecture, pins and tokenizer](ch275-olmicro-architecture-and-pinning.md) — design draft
+- [276. Execute Olmicro on CPU, Metal and CUDA](ch276-execute-olmicro-on-cpu-metal-and-cuda.md) — design draft
+- [277. Differentiate Gated DeltaNet and NoPE blocks](ch277-differentiate-gated-deltanet-and-nope-blocks.md) — design draft
+- [278. Pretrain Olmicro from scratch to parity](ch278-pretrain-olmicro-from-scratch-to-parity.md) — design draft
+- [279. Midtraining, 64K long context and evaluation parity](ch279-midtraining-long-context-and-eval-parity.md) — design draft
+- [280. Split Olmicro across a Pylon swarm](ch280-split-olmicro-across-a-pylon-swarm.md) — design draft
+- [281. Zero-SFT RLVR and compiler-guided post-training](ch281-zero-sft-rlvr-and-compiler-guided-post-training.md) — design draft
+- [282. Extend Olmicro: depth looping, MoE upcycling and ultra-long context](ch282-extend-olmicro-beyond-its-baseline.md) — design draft
+- [283. Exact compiled cores and weight-space surgery on Olmicro](ch283-exact-cores-and-weight-space-surgery-on-olmicro.md) — design draft
+- [284. Ship local Olmicro specialists, FIM and speculative drafters](ch284-ship-local-olmicro-specialists-and-drafters.md) — design draft
+
 Proposed: [full table of contents and prerequisites](PLAN.md), from early
 Elephant/Mammoth through gpt-oss, Mistral and DeepSeek, nanochat
 pretraining/post-training, NVIDIA retrieval, vision, motion, speech, scientific
 ML, world generation, robot policies, production
-hosting and inference across a mesh.
+hosting, inference across a mesh, Inkling 2 Mini, decentralized Pylon
+training, and Olmicro hybrid training/swarm extensions.
 Chapters 1–199, 215–250, 253–255, 257–259, and 266–274 have runnable code
 (200–214 and 251–252 moved to [Coder](../../coder/book/SUMMARY.md)); the
 [introduction](README.md) table gives each one's exact status. Small-robot
-chapters 256 and 260–265 remain design drafts. Earlier chapter status rows
-retain their runnable scopes.
+chapters 256 and 260–265 and Olmicro chapters 275–284 remain design drafts.
+Earlier chapter status rows retain their runnable scopes.
 The physics engine and spacecraft chapters
 are in the [Metaverse Engine book](../../metaverse-engine/book/README.md).

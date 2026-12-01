@@ -6458,6 +6458,176 @@
       "adopted_by": [
         "psionic/tools/diloco-round.coax"
       ]
+    },
+    {
+      "number": 275,
+      "title": "Olmicro architecture, pins and tokenizer",
+      "file": "ch275-olmicro-architecture-and-pinning.md",
+      "status": "design draft",
+      "profile": null,
+      "depends_on": [
+        7,
+        11,
+        52
+      ],
+      "source": [],
+      "qualified_targets": [],
+      "adopted_by": []
+    },
+    {
+      "number": 276,
+      "title": "Execute Olmicro on CPU, Metal and CUDA",
+      "file": "ch276-execute-olmicro-on-cpu-metal-and-cuda.md",
+      "status": "design draft",
+      "profile": null,
+      "depends_on": [
+        11,
+        42,
+        44,
+        47,
+        275
+      ],
+      "source": [],
+      "qualified_targets": [],
+      "adopted_by": []
+    },
+    {
+      "number": 277,
+      "title": "Differentiate Gated DeltaNet and NoPE blocks",
+      "file": "ch277-differentiate-gated-deltanet-and-nope-blocks.md",
+      "status": "design draft",
+      "profile": null,
+      "depends_on": [
+        42,
+        106,
+        127,
+        129,
+        276
+      ],
+      "source": [],
+      "qualified_targets": [],
+      "adopted_by": []
+    },
+    {
+      "number": 278,
+      "title": "Pretrain Olmicro from scratch to parity",
+      "file": "ch278-pretrain-olmicro-from-scratch-to-parity.md",
+      "status": "design draft",
+      "profile": null,
+      "depends_on": [
+        122,
+        128,
+        134,
+        135,
+        277
+      ],
+      "source": [],
+      "qualified_targets": [],
+      "adopted_by": []
+    },
+    {
+      "number": 279,
+      "title": "Midtraining, 64K long context and evaluation parity",
+      "file": "ch279-midtraining-long-context-and-eval-parity.md",
+      "status": "design draft",
+      "profile": null,
+      "depends_on": [
+        137,
+        239,
+        240,
+        241,
+        278
+      ],
+      "source": [],
+      "qualified_targets": [],
+      "adopted_by": []
+    },
+    {
+      "number": 280,
+      "title": "Split Olmicro across a Pylon swarm",
+      "file": "ch280-split-olmicro-across-a-pylon-swarm.md",
+      "status": "design draft",
+      "profile": null,
+      "depends_on": [
+        186,
+        272,
+        273,
+        274,
+        278
+      ],
+      "source": [],
+      "qualified_targets": [],
+      "adopted_by": []
+    },
+    {
+      "number": 281,
+      "title": "Zero-SFT RLVR and compiler-guided post-training",
+      "file": "ch281-zero-sft-rlvr-and-compiler-guided-post-training.md",
+      "status": "design draft",
+      "profile": null,
+      "depends_on": [
+        136,
+        139,
+        242,
+        247,
+        279
+      ],
+      "source": [],
+      "qualified_targets": [],
+      "adopted_by": []
+    },
+    {
+      "number": 282,
+      "title": "Extend Olmicro: depth looping, MoE upcycling and ultra-long context",
+      "file": "ch282-extend-olmicro-beyond-its-baseline.md",
+      "status": "design draft",
+      "profile": null,
+      "depends_on": [
+        50,
+        61,
+        267,
+        279,
+        280
+      ],
+      "source": [],
+      "qualified_targets": [],
+      "adopted_by": []
+    },
+    {
+      "number": 283,
+      "title": "Exact compiled cores and weight-space surgery on Olmicro",
+      "file": "ch283-exact-cores-and-weight-space-surgery-on-olmicro.md",
+      "status": "design draft",
+      "profile": null,
+      "depends_on": [
+        119,
+        234,
+        236,
+        237,
+        255,
+        279
+      ],
+      "source": [],
+      "qualified_targets": [],
+      "adopted_by": []
+    },
+    {
+      "number": 284,
+      "title": "Ship local Olmicro specialists, FIM and speculative drafters",
+      "file": "ch284-ship-local-olmicro-specialists-and-drafters.md",
+      "status": "design draft",
+      "profile": null,
+      "depends_on": [
+        76,
+        223,
+        271,
+        274,
+        281,
+        282
+      ],
+      "source": [],
+      "qualified_targets": [],
+      "adopted_by": []
     }
   ]
 }

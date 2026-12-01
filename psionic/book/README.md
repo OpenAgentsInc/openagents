@@ -22,13 +22,14 @@ are now Parts IV and V of [the Metaverse Engine book](../../metaverse-engine/boo
 
 ## Start here
 
-- **Navigating 274 chapters (Core ML & Executor Spine vs. Model Targets Appendix):**
+- **Navigating 284 chapters (Core ML & Executor Spine vs. Model Targets Appendix):**
   Start with the **Core ML & Executor Spine** (Parts I–V, X–XII, XX, XXII–XXIV,
   and XXVIII: tensors, inference primitives, decision services, Pylons, autodiff,
   exact compiled weight executors, hybrid routing, live Bitcoin settlement, and
   Byzantine-safe decentralized training). Treat individual model-architecture
-  parts (Parts VI–IX, XIII–XVIII, and Part XXVII Inkling 2 Mini) as a **Model
-  Targets Appendix**—read only the target you are running or extending.
+  parts (Parts VI–IX, XIII–XVIII, Part XXVII Inkling 2 Mini, and Part XXIX
+  Olmicro) as a **Model Targets & Open-Science Training Appendix**—read the
+  target you are running, training, or extending.
 - **What you build.** A machine-learning library: tensors, running
   published models from their original weights, a decision service,
   training, serving, exact compiled weight executors and quarantined
@@ -52,7 +53,7 @@ are now Parts IV and V of [the Metaverse Engine book](../../metaverse-engine/boo
   uses it to choose an engine, and
   [Everglade](../../everglade/book/README.md)'s guard uses it in a game.
 - **Where this book sits.** See [the OpenAgents books](../../docs/books/README.md) for the whole library. The
-  [contents](SUMMARY.md) name all 28 parts.
+  [contents](SUMMARY.md) name all 29 parts.
 
 ## Chapter status
 
@@ -404,6 +405,25 @@ run examples directly without the check command.
 | [272. Bounded training windows and Local-SGD / DiLoCo](ch272-bounded-training-windows-and-diloco.md) | Runnable: training-window-v1, #authority shard gate & bounded DiLoCo leases | `#authority` Dataset Shard Authority (zero quarantined rows, PII redaction, zero eval leakage) and bounded DiLoCo lease pool with bandwidth caps and expiry reclamation. |
 | [273. Six-tier Byzantine verification for public training](ch273-byzantine-verification-for-public-training.md) | Runnable: train-verify-v1, #authority 6-tier ladder & trimmed-mean aggregator | `#authority` Tiers 0–5 verification ladder, coordinate-wise trimmed-mean aggregation, and 7/7 adversarial attack rejection. |
 | [274. The Quarantine Optimizer and atomic lineage rollback](ch274-the-quarantine-optimizer.md) | Runnable: quarantine-opt-v1, #authority 3-checkpoint 4-gate promotion & rollback | `#authority` three-checkpoint promotion (`canonical -> quarantine -> promoted`) across 4 frozen gates and atomic rollback with suspect-window exclusion. |
+| [275. Olmicro architecture, pins and tokenizer](ch275-olmicro-architecture-and-pinning.md) | Unimplemented: design draft | Five-scale 4:1 Gated DeltaNet + NoPE contract, `psionic.model-pin.v1` manifests, verified 64K context-memory accounting (`0.51–1.55 GiB`), and OLMo 3 pre-tokenizer canary admission. |
+| [276. Execute Olmicro on CPU, Metal and CUDA](ch276-execute-olmicro-on-cpu-metal-and-cuda.md) | Unimplemented: design draft | Seven-item delta atop Psionic's Qwen3.5 GDN kernels (`allow_neg_eigval`, `dv = 256`, peri-norm, NoPE, FP32 attention gate, `eps = 1e-5`), mandatory FP32 SSM state guard, and CPU/Metal/CUDA logit parity. |
+| [277. Differentiate Gated DeltaNet and NoPE blocks](ch277-differentiate-gated-deltanet-and-nope-blocks.md) | Unimplemented: design draft | Exact reverse-mode chunked-WY GDN (`beta = 2*sigmoid`) and NoPE gated-attention backward, peri-norm/embed-norm gradients, fused linear CE + z-loss, and finite-difference + PyTorch/FLA parity. |
+| [278. Pretrain Olmicro from scratch to parity](ch278-pretrain-olmicro-from-scratch-to-parity.md) | Unimplemented: design draft | Stage 1 pretraining over public Dolma 3 shards (`OLMo-mix-0925-official`), world-size-independent batching, sanitized `#authority` `SkipStepAdamW`, HSDP, and V1–V8 parity gates. |
+| [279. Midtraining, 64K long context and evaluation parity](ch279-midtraining-long-context-and-eval-parity.md) | Unimplemented: design draft | Stage 2 61-source 100B midtraining, Stage 3 64K best-fit packing with Ulysses context parallelism, and 9-bundle `olmo-eval` parity out to 128K. |
+| [280. Split Olmicro across a Pylon swarm](ch280-split-olmicro-across-a-pylon-swarm.md) | Unimplemented: design draft | Heterogeneous Mac + NVIDIA Pylon swarm training via Part XXVIII DiLoCo windows (`ch272`–`ch274`), 5-layer hybrid super-block pipeline splitting, and async branch-train-merge swarms. |
+| [281. Zero-SFT RLVR and compiler-guided post-training](ch281-zero-sft-rlvr-and-compiler-guided-post-training.md) | Unimplemented: design draft | Reproducing Ai2's 400-step zero-SFT MATH-500 / AIME 2026 RL jump and training Coax compiler-verified coding/tool-use specialists under exposure guards. |
+| [282. Extend Olmicro: depth looping, MoE upcycling and ultra-long context](ch282-extend-olmicro-beyond-its-baseline.md) | Unimplemented: design draft | Inkling-style looped 5-layer hybrid super-blocks, Branch-Train-MiX sparse MoE upcycling, and Q8_0 + hybrid SWA/global NoPE 256K–1M context residency. |
+| [283. Exact compiled cores and weight-space surgery on Olmicro](ch283-exact-cores-and-weight-space-surgery-on-olmicro.md) | Unimplemented: design draft | 1,707-checkpoint emergence analysis and causal `beta > 1` head surgery, plus grafting frozen compiled exact weight cores behind a range-checked `H2_ROUTING_ONLY` seam. |
+| [284. Ship local Olmicro specialists, FIM and speculative drafters](ch284-ship-local-olmicro-specialists-and-drafters.md) | Unimplemented: design draft | Quantized Metal/CUDA 8–16 GB Mac FIM and router specialists, exact 275M-to-2.7B / DSpark speculative drafting gated on wall-clock speedup, and Quarantine-gated Desktop/Pylon delivery. |
+
+Part XXIX ([chapters 275–284](ch275-olmicro-architecture-and-pinning.md),
+specified in [the Olmicro target document](../docs/targets/olmicro.md) and
+[Olmicro Assessment](../../docs/research/2026-11-30-olmicro-assessment.md))
+plans Psionic's open-science hybrid language-model track—from native
+execution and from-scratch 3-stage parity through Pylon swarm training,
+RLVR, architectural extensions, exact compiled cores, and local Desktop
+shipping. All ten chapters remain unimplemented design drafts until their
+own source, checks, and hardware receipts land.
 
 The selected robotics capstone is [chapter 256](ch256-build-and-teach-a-small-robot.md),
 following the [GTC Berlin pipeline specification](../../docs/nvidia/microduck-pipeline-2026-11-15.md).
