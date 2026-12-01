@@ -166,6 +166,8 @@ export const PSIONIC_OBS_MASK_KEEP_RECENT = 6
 export const PSIONIC_OBS_MASK_COOLDOWN_TURNS = 10
 export const PSIONIC_OBS_MASK_MIN_BYTES_32K = 24_000
 export const PSIONIC_OBS_MASK_MIN_RECLAIM_RATIO = 0.25
+export const PSIONIC_REPEAT_BUMP_TEMPERATURE = 0.85
+export const PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY = 0.4
 
 export interface ToolSpillBudget {
   readonly thresholdChars: number
@@ -1351,6 +1353,62 @@ export const evaluateToolCallLoopWindow = (
     action: "allow",
     reason: ""
   }
+}
+
+export const computeNormalizedReasoningHash = (reasoningText: string): string => {
+  const norm = reasoningText
+    .toLowerCase()
+    .replace(/\b\d+\b/g, "#")
+    .replace(/\s+/g, " ")
+    .trim()
+  if (norm.length < 24) return ""
+  return crypto.createHash("sha256").update(norm.slice(0, 1200)).digest("hex").slice(0, 16)
+}
+
+const extractAssistantReasoningFromMessage = (raw: unknown): string => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return ""
+  const rec = raw as Record<string, unknown>
+  if (rec["role"] !== "assistant") return ""
+  if (typeof rec["reasoning_content"] === "string" && rec["reasoning_content"].trim().length > 0) {
+    return rec["reasoning_content"]
+  }
+  if (typeof rec["reasoning"] === "string" && rec["reasoning"].trim().length > 0) {
+    return rec["reasoning"]
+  }
+  const content = rec["content"]
+  if (Array.isArray(content)) {
+    const parts: Array<string> = []
+    for (const part of content) {
+      if (typeof part !== "object" || part === null) continue
+      const p = part as Record<string, unknown>
+      if (p["type"] === "reasoning" || p["type"] === "thinking") {
+        const txt = typeof p["text"] === "string" ? p["text"] : typeof p["reasoning"] === "string" ? p["reasoning"] : ""
+        if (txt.trim().length > 0) parts.push(txt)
+      }
+    }
+    return parts.join("\n")
+  }
+  return ""
+}
+
+/**
+ * Returns true when the two most recent assistant turns in `messages` produced matching
+ * normalized `reasoning_content` hashes (indicating cross-turn induction-head copying, `#14226`).
+ */
+export const detectConsecutiveReasoningRepeat = (messages: ReadonlyArray<unknown>): boolean => {
+  const recentHashes: Array<string> = []
+  for (let i = messages.length - 1; i >= 0 && recentHashes.length < 2; i--) {
+    const raw = messages[i]
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue
+    if ((raw as Record<string, unknown>)["role"] !== "assistant") continue
+    const reasoning = extractAssistantReasoningFromMessage(raw)
+    recentHashes.push(computeNormalizedReasoningHash(reasoning))
+  }
+  return (
+    recentHashes.length === 2 &&
+    recentHashes[0]!.length > 0 &&
+    recentHashes[0] === recentHashes[1]
+  )
 }
 
 export const isGoalModePrompt = (promptText: string): boolean => {

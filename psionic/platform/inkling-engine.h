@@ -50,9 +50,13 @@ typedef struct {
 } InkHParams;
 
 typedef struct {
-    float temperature;
-    float top_p;
-    int   top_k;
+    float          temperature;
+    float          top_p;
+    int            top_k;
+    float          presence_penalty;
+    float          frequency_penalty;
+    const int32_t *recent_tokens;
+    int            n_recent_tokens;
 } InkSampleParams;
 
 /* device_ram_mb is the memory the weights, KV cache and scratch must fit in:

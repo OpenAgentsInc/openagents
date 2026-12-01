@@ -4764,14 +4764,34 @@ static float next_u01_cuda(uint64_t *rng_state) {
     return (float)((x * 2685821657736338717ULL) >> 40) / (float)(1ULL << 24);
 }
 
+static inline int ink_has_penalties_cuda(const InkSampleParams *p) {
+    return p && p->recent_tokens && p->n_recent_tokens > 0 &&
+           (fabsf(p->presence_penalty) > 1e-6f || fabsf(p->frequency_penalty) > 1e-6f);
+}
+
+static inline float ink_token_penalty_cuda(int32_t tok, const InkSampleParams *p) {
+    if (!ink_has_penalties_cuda(p)) return 0.0f;
+    int count = 0;
+    const int32_t *rt = p->recent_tokens;
+    int nr = p->n_recent_tokens;
+    for (int i = 0; i < nr; i++) {
+        if (rt[i] == tok) count++;
+    }
+    if (count == 0) return 0.0f;
+    return p->presence_penalty + p->frequency_penalty * (float)count;
+}
+
 static int32_t sample_logits_ex_cuda(const float *logits, int n, const InkSampleParams *p, uint64_t *rng_state,
                                      int32_t verify_draft, int *out_accepted) {
     if (!logits || n <= 0) return -1;
+    int has_pen = ink_has_penalties_cuda(p);
     float temp = p ? p->temperature : 0.0f;
     if (temp <= 1e-6f) {
-        int best = 0; float bv = logits[0];
+        int best = 0;
+        float bv = has_pen ? (logits[0] - ink_token_penalty_cuda(0, p)) : logits[0];
         for (int i = 1; i < n; i++) {
-            if (logits[i] > bv) { bv = logits[i]; best = i; }
+            float v = has_pen ? (logits[i] - ink_token_penalty_cuda(i, p)) : logits[i];
+            if (v > bv) { bv = v; best = i; }
         }
         if (out_accepted) *out_accepted = (verify_draft >= 0 && best == verify_draft) ? 1 : 0;
         return (int32_t)best;
@@ -4786,7 +4806,8 @@ static int32_t sample_logits_ex_cuda(const float *logits, int n, const InkSample
     int k = 0;
     float inv_t = 1.0f / temp;
     for (int i = 0; i < n; i++) {
-        float v = logits[i] * inv_t;
+        float lv = has_pen ? (logits[i] - ink_token_penalty_cuda(i, p)) : logits[i];
+        float v = lv * inv_t;
         if (k < top_k) {
             int j = k++;
             while (j > 0 && val[j - 1] < v) { val[j] = val[j - 1]; idx[j] = idx[j - 1]; j--; }
@@ -5317,11 +5338,12 @@ int32_t ink_sample(const InkSession *s, const InkSampleParams *p, uint64_t *rng_
     int n = ink_vocab_unpadded(s);
     if (n <= 0) return -1;
     float temp = p ? p->temperature : 0.0f;
-    if (temp <= 1e-6f && s->argmax_valid) {
+    int has_pen = ink_has_penalties_cuda(p);
+    if (temp <= 1e-6f && !has_pen && s->argmax_valid) {
         if (s->spec_active_idx >= 0) return (int32_t)s->spec_argmax_host[s->spec_active_idx];
         return (int32_t)s->argmax_host;
     }
-    if (temp > 1e-6f && s->argmax_valid) {
+    if (temp > 1e-6f && !has_pen && s->argmax_valid) {
         int used_fast = 0;
         const uint32_t *cnts = s->spec_active_idx >= 0 ? &s->spec_topk_cnt_host[s->spec_active_idx * 256] : s->topk_cnt_host;
         const uint32_t *ids  = s->spec_active_idx >= 0 ? &s->spec_topk_ids_host[s->spec_active_idx * 256 * 16] : s->topk_ids_host;

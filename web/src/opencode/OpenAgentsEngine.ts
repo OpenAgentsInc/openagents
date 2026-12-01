@@ -1049,6 +1049,7 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly harnessDiagnostics?: OaHarnessDiagnostics | undefined
     readonly isManualCompactionInFlight?: ((sessionID?: string) => boolean) | undefined
     readonly onFireLoopHalt?: ((event: FireLoopHaltEvent) => void) | undefined
+    readonly onSamplingRepeatBumpChange?: ((sessionID: string, active: boolean) => void) | undefined
   }
 ) => {
   const baseCfg = defaultConfigBaseDir()
@@ -1087,7 +1088,10 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(options.isManualCompactionInFlight !== undefined
       ? { isManualCompactionInFlight: options.isManualCompactionInFlight }
       : {}),
-    ...(options.onFireLoopHalt !== undefined ? { onFireLoopHalt: options.onFireLoopHalt } : {})
+    ...(options.onFireLoopHalt !== undefined ? { onFireLoopHalt: options.onFireLoopHalt } : {}),
+    ...(options.onSamplingRepeatBumpChange !== undefined
+      ? { onSamplingRepeatBumpChange: options.onSamplingRepeatBumpChange }
+      : {})
   })
 
   const convexPlugin = createConvexSyncPlugin({
@@ -1173,6 +1177,7 @@ export class OpenAgentsEngine {
   private readonly fireLoopHaltedSessions = new Set<string>()
   private readonly fireLoopHaltSummaryBySession = new Map<string, string>()
   private readonly emptyOutputStreakBySession = new Map<string, { sig: string; count: number }>()
+  private readonly samplingRepeatBumpSessions = new Set<string>()
   private harnessObsMaskTriggered = false
   private harnessCtxFraction = 0
   private localTelemetry: PsionicTurnTelemetry | null = null
@@ -1430,6 +1435,9 @@ export class OpenAgentsEngine {
       const psionicOptions: PsionicProviderPluginOptions | undefined = self.options.psionic
         ? {
             ...self.options.psionic,
+            shouldBumpSampling: (sessionID) =>
+              (sessionID ? self.samplingRepeatBumpSessions.has(sessionID) : false) ||
+              self.options.psionic?.shouldBumpSampling?.(sessionID) === true,
             onTelemetry: (telemetry) => {
               self.localTelemetry = telemetry
               self.options.psionic?.onTelemetry?.(telemetry)
@@ -1464,6 +1472,11 @@ export class OpenAgentsEngine {
         isManualCompactionInFlight: (sessionID) => !!sessionID && self.manualCompactionSessions.has(sessionID),
         onFireLoopHalt: (halt) => {
           self.triggerFireLoopHalt(halt.sessionId, halt.triggerKind, halt.reason, halt.summary)
+        },
+        onSamplingRepeatBumpChange: (sessionID, active) => {
+          if (!sessionID) return
+          if (active) self.samplingRepeatBumpSessions.add(sessionID)
+          else self.samplingRepeatBumpSessions.delete(sessionID)
         },
         ...(self.options.onHarnessMetrics !== undefined || self.options.onPipelineTelemetry !== undefined
           ? {

@@ -13,6 +13,11 @@ import {
   truncateTokenPreview,
   type InferenceActiveChannel
 } from "../shared/inference-telemetry.ts"
+import {
+  detectConsecutiveReasoningRepeat,
+  PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY,
+  PSIONIC_REPEAT_BUMP_TEMPERATURE
+} from "./oaHarnessCore.ts"
 
 export const PSIONIC_PROVIDER_ID = "psionic"
 export const DEFAULT_PSIONIC_MODEL_ID = "inkling-2-mini"
@@ -74,6 +79,8 @@ export interface PsionicProviderPluginOptions {
   readonly isDsparkActive?: (() => boolean) | undefined
   readonly onTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
   readonly onStreamTick?: ((tick: PsionicStreamTick) => void) | undefined
+  /** Optional predicate signaling that the harness detected a repeat/loop on this session (`#14226`). */
+  readonly shouldBumpSampling?: ((sessionID?: string) => boolean) | undefined
 }
 
 const finiteNonNegativeInt = (v: unknown): number =>
@@ -551,6 +558,7 @@ export const normalizePsionicRequestBody = (
   options: {
     readonly reasoningEffort: "low" | "medium" | "high"
     readonly deterministic: boolean
+    readonly repeatSamplingBump?: boolean | undefined
   }
 ): Record<string, unknown> => {
   const next: Record<string, unknown> = { ...bodyObj }
@@ -567,6 +575,24 @@ export const normalizePsionicRequestBody = (
     if (next["top_k"] === undefined) {
       next["top_k"] = 40
     }
+  }
+
+  // Break cross-turn induction-head verbatim copying (#14226) by bumping temperature &
+  // presence_penalty whenever consecutive assistant reasoning hashes match or harness signals repeat >= 2.
+  const reasoningRepeated =
+    Array.isArray(next["messages"]) && detectConsecutiveReasoningRepeat(next["messages"])
+  if (!options.deterministic && (options.repeatSamplingBump === true || reasoningRepeated)) {
+    const curTemp = typeof next["temperature"] === "number" && Number.isFinite(next["temperature"])
+      ? next["temperature"]
+      : 0
+    next["temperature"] = Math.max(curTemp, PSIONIC_REPEAT_BUMP_TEMPERATURE)
+    const curPres =
+      typeof next["presence_penalty"] === "number" && Number.isFinite(next["presence_penalty"])
+        ? next["presence_penalty"]
+        : 0
+    next["presence_penalty"] = Math.max(curPres, PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY)
+    if (next["top_p"] === undefined) next["top_p"] = 0.95
+    if (next["top_k"] === undefined) next["top_k"] = 40
   }
 
   if (next["reasoning_effort"] === undefined) {
@@ -697,7 +723,8 @@ export const createPsionicProviderPlugin = (
                       parsed as Record<string, unknown>,
                       {
                         reasoningEffort: options.getReasoningEffort?.() ?? "medium",
-                        deterministic: process.env["OA_PSIONIC_DETERMINISTIC"] === "1"
+                        deterministic: process.env["OA_PSIONIC_DETERMINISTIC"] === "1",
+                        repeatSamplingBump: options.shouldBumpSampling?.(event.sessionID) === true
                       }
                     )
                     bodyText = JSON.stringify(normalized)

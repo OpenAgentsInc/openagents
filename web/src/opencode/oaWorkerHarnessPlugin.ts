@@ -40,6 +40,7 @@ import {
   createEmptyHarnessDiagnostics,
   DEFAULT_PSIONIC_CONTEXT_TOKENS,
   defaultMaxSummaryCharsForWindow,
+  detectConsecutiveReasoningRepeat,
   discoverMultiRepoWorkspaceSection,
   DUPLICATE_TOOL_HARD_BLOCK_MESSAGE,
   estimateTextTokens,
@@ -125,6 +126,8 @@ export interface OaWorkerHarnessPluginOptions {
   readonly isManualCompactionInFlight?: ((sessionID?: string) => boolean) | undefined
   /** Optional circuit-breaker callback invoked when the sliding-window loop breaker or step cap trips `FireLoop` (#14225). */
   readonly onFireLoopHalt?: ((event: FireLoopHaltEvent) => void) | undefined
+  /** Optional callback notifying the Psionic provider when repeat/reasoning duplication warrants bumping sampling (`#14226`). */
+  readonly onSamplingRepeatBumpChange?: ((sessionID: string, active: boolean) => void) | undefined
 }
 
 interface SessionHarnessState {
@@ -156,6 +159,7 @@ interface SessionHarnessState {
   stepWrapUpCueSent: boolean
   isGoalModeTurn: boolean
   fireLoopHaltedReason: string | null
+  samplingRepeatBump: boolean
   // ToolPulse Failure Inertia state
   lastErrorSig: string
   errorInertiaCount: number
@@ -202,6 +206,7 @@ const createSessionState = (cwd: string): SessionHarnessState => ({
   stepWrapUpCueSent: false,
   isGoalModeTurn: false,
   fireLoopHaltedReason: null,
+  samplingRepeatBump: false,
   lastErrorSig: "",
   errorInertiaCount: 0,
   failStreak: 0,
@@ -971,6 +976,8 @@ export const createOaWorkerHarnessPlugin = (
 
             if (evalRes.action === "hard_block") {
               st.consecutiveHardBlocks += 1
+              st.samplingRepeatBump = true
+              options.onSamplingRepeatBumpChange?.(event.sessionID, true)
               diag.loopHardBlocks += 1
               diag.toolPulseCues += 1
               return Effect.fail(new Tool.Error({ message: DUPLICATE_TOOL_HARD_BLOCK_MESSAGE }))
@@ -978,12 +985,17 @@ export const createOaWorkerHarnessPlugin = (
 
             st.consecutiveHardBlocks = 0
             if (evalRes.action === "warn") {
+              st.samplingRepeatBump = true
+              options.onSamplingRepeatBumpChange?.(event.sessionID, true)
               st.pendingLoopWarnByCallId.set(
                 String(event.id),
                 evalRes.isPeriodicCycle
                   ? "[ToolPulse: Calling Repetition — periodic duplicate inspection cycle detected since last edit. Next repeat will be blocked; edit code now, change strategy, or reply to the user.]"
                   : "[ToolPulse: Calling Repetition — duplicate tool call detected since last edit. Next identical call will be blocked; edit code now, change strategy, or reply to the user.]"
               )
+            } else if (st.samplingRepeatBump) {
+              st.samplingRepeatBump = false
+              options.onSamplingRepeatBumpChange?.(event.sessionID, false)
             }
           }
 
@@ -1233,6 +1245,8 @@ export const createOaWorkerHarnessPlugin = (
             st.readOnlySpinCueSent = false
             st.stepWrapUpCueSent = false
             st.fireLoopHaltedReason = null
+            st.samplingRepeatBump = false
+            options.onSamplingRepeatBumpChange?.(event.sessionID, false)
 
             const rawText = typeof event.prompt.text === "string" ? event.prompt.text : ""
             st.isGoalModeTurn = isGoalModePrompt(rawText)
@@ -1306,6 +1320,10 @@ export const createOaWorkerHarnessPlugin = (
               const modelIdentity = resolveHarnessModelIdentity(active.providerID)
 
               if (isPsionic) {
+                const reasoningRepeated = detectConsecutiveReasoningRepeat(event.messages)
+                const shouldBump = st.samplingRepeatBump || reasoningRepeated
+                options.onSamplingRepeatBumpChange?.(event.sessionID, shouldBump)
+
                 if (!st.frozenSessionDate) {
                   const sysTexts = event.system.map((p) => (typeof p.text === "string" ? p.text : ""))
                   st.frozenSessionDate = extractSessionDateFromTexts(sysTexts) ?? new Date().toDateString()

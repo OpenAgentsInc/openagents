@@ -860,6 +860,8 @@ typedef struct {
     float    temperature;
     float    top_p;
     int      top_k;
+    float    presence_penalty;
+    float    frequency_penalty;
     int      has_seed;
     uint64_t seed;
     int      cache_prompt;
@@ -1379,6 +1381,20 @@ static int parse_request_json(const char *body, size_t body_len, Req *r) {
         } else if (!strcmp(ks, "top_k")) {
             double v = 40;
             if (!j_number(&j, &v) && v >= 0) r->top_k = (int)v;
+        } else if (!strcmp(ks, "presence_penalty")) {
+            double v = 0.0;
+            if (!j_number(&j, &v)) {
+                if (v < -2.0) v = -2.0;
+                if (v > 2.0) v = 2.0;
+                r->presence_penalty = (float)v;
+            }
+        } else if (!strcmp(ks, "frequency_penalty")) {
+            double v = 0.0;
+            if (!j_number(&j, &v)) {
+                if (v < -2.0) v = -2.0;
+                if (v > 2.0) v = 2.0;
+                r->frequency_penalty = (float)v;
+            }
         } else if (!strcmp(ks, "seed")) {
             double v = 0;
             if (!j_number(&j, &v)) { r->has_seed = 1; r->seed = (uint64_t)(int64_t)v; }
@@ -3439,7 +3455,34 @@ static int handle_inference(Server *sv, int fd, int is_responses, const char *or
     memset(&stc, 0, sizeof stc);
     ToolCall *emitted_tcs = NULL;
     int n_emitted_tcs = 0, cap_emitted_tcs = 0;
-    InkSampleParams sp = { .temperature = r.temperature, .top_p = r.top_p, .top_k = r.top_k };
+    int32_t pen_toks[512];
+    int n_pen_toks = 0;
+    int pen_active = (fabsf(r.presence_penalty) > 1e-6f || fabsf(r.frequency_penalty) > 1e-6f);
+    if (pen_active && n_prompt > 0) {
+        /* Seed penalty window with up to 256 recent non-special prompt tokens so
+           cross-turn presence_penalty breaks verbatim induction-head copying from token 0 (#14226). */
+        int start = n_prompt > 384 ? (n_prompt - 384) : 0;
+        for (int pi = start; pi < n_prompt; pi++) {
+            int32_t pt = all_toks[pi];
+            if (pt >= 0 && pt < sv->n_vocab && !sv->vocab_special[pt]) {
+                if (n_pen_toks < 256) {
+                    pen_toks[n_pen_toks++] = pt;
+                } else {
+                    memmove(pen_toks, pen_toks + 1, 255 * sizeof(int32_t));
+                    pen_toks[255] = pt;
+                }
+            }
+        }
+    }
+    InkSampleParams sp = {
+        .temperature = r.temperature,
+        .top_p = r.top_p,
+        .top_k = r.top_k,
+        .presence_penalty = r.presence_penalty,
+        .frequency_penalty = r.frequency_penalty,
+        .recent_tokens = pen_active ? pen_toks : NULL,
+        .n_recent_tokens = pen_active ? n_pen_toks : 0
+    };
     uint64_t saved_rng = sv->rng;
     if (r.has_seed) sv->rng = r.seed ? r.seed : 0x9E3779B97F4A7C15ULL;
 
@@ -3456,7 +3499,7 @@ static int handle_inference(Server *sv, int fd, int is_responses, const char *or
     /* Optional lossless prompt-lookup speculative decoding (opt-in via INK_SPEC_LOOKUP=1;
      * off by default on sparse 128-expert MoE where batched expert fan-out outweighs reuse). */
     const char *spec_env = getenv("INK_SPEC_LOOKUP");
-    int spec_enabled = (!use_js) && (spec_env != NULL && spec_env[0] != '0' && spec_env[0] != '\0');
+    int spec_enabled = (!use_js) && (!pen_active) && (spec_env != NULL && spec_env[0] != '0' && spec_env[0] != '\0');
     int spec_max_draft = 5;
     {
         const char *sd = getenv("INK_SPEC_DRAFT");
@@ -3864,6 +3907,15 @@ static int handle_inference(Server *sv, int fd, int is_responses, const char *or
                 }
             }
             if (n_all < max_ctx) all_toks[n_all++] = tok;
+            if (pen_active && tok >= 0 && tok < sv->n_vocab && !sv->vocab_special[tok]) {
+                if (n_pen_toks < 512) {
+                    pen_toks[n_pen_toks++] = tok;
+                } else {
+                    memmove(pen_toks, pen_toks + 1, 511 * sizeof(int32_t));
+                    pen_toks[511] = tok;
+                }
+                sp.n_recent_tokens = n_pen_toks;
+            }
             if (v_head == v_tail && channel == 1 && !think_broken && think_start >= 0 && sv->tok_end_msg >= 0 && n_all < max_ctx) {
                 int budget_hit = (eff_max_think > 0 && (n_all - think_start) >= eff_max_think);
                 int lp = budget_hit ? 0 : detect_thinking_loop(all_toks, think_start, n_all);

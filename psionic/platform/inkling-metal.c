@@ -8691,14 +8691,34 @@ static float next_u01(uint64_t *rng_state) {
     return (float)((x * 2685821657736338717ULL) >> 40) / (float)(1ULL << 24);
 }
 
+static inline int ink_has_penalties(const InkSampleParams *p) {
+    return p && p->recent_tokens && p->n_recent_tokens > 0 &&
+           (fabsf(p->presence_penalty) > 1e-6f || fabsf(p->frequency_penalty) > 1e-6f);
+}
+
+static inline float ink_token_penalty(int32_t tok, const InkSampleParams *p) {
+    if (!ink_has_penalties(p)) return 0.0f;
+    int count = 0;
+    const int32_t *rt = p->recent_tokens;
+    int nr = p->n_recent_tokens;
+    for (int i = 0; i < nr; i++) {
+        if (rt[i] == tok) count++;
+    }
+    if (count == 0) return 0.0f;
+    return p->presence_penalty + p->frequency_penalty * (float)count;
+}
+
 static int32_t sample_logits_ex(const float *logits, int n, const InkSampleParams *p, uint64_t *rng_state,
                                 int32_t verify_draft, int *out_accepted) {
     if (!logits || n <= 0) return -1;
+    int has_pen = ink_has_penalties(p);
     float temp = p ? p->temperature : 0.0f;
     if (temp <= 1e-6f) {
-        int best = 0; float bv = logits[0];
+        int best = 0;
+        float bv = has_pen ? (logits[0] - ink_token_penalty(0, p)) : logits[0];
         for (int i = 1; i < n; i++) {
-            if (logits[i] > bv) { bv = logits[i]; best = i; }
+            float v = has_pen ? (logits[i] - ink_token_penalty(i, p)) : logits[i];
+            if (v > bv) { bv = v; best = i; }
         }
         if (out_accepted) *out_accepted = (verify_draft >= 0 && best == verify_draft) ? 1 : 0;
         return (int32_t)best;
@@ -8718,7 +8738,8 @@ static int32_t sample_logits_ex(const float *logits, int n, const InkSampleParam
     int k = 0;
     float inv_t = 1.0f / temp;
     for (int i = 0; i < n; i++) {
-        float v = logits[i] * inv_t;
+        float lv = has_pen ? (logits[i] - ink_token_penalty(i, p)) : logits[i];
+        float v = lv * inv_t;
         if (k < top_k) {
             int j = k++;
             while (j > 0 && val[j - 1] < v) { val[j] = val[j - 1]; idx[j] = idx[j - 1]; j--; }
@@ -8785,9 +8806,19 @@ static int32_t sample_from_topk64(const float *tv, const uint32_t *ti, int n_ava
                                   const InkSampleParams *p, uint64_t *rng_state,
                                   int32_t verify_draft, int *out_accepted) {
     if (!tv || !ti || n_avail <= 0) return -1;
+    int has_pen = ink_has_penalties(p);
     float temp = p ? p->temperature : 0.0f;
     if (temp <= 1e-6f) {
         int32_t best = (int32_t)ti[0];
+        if (has_pen) {
+            float bv = -1e30f;
+            int lim = n_avail > 64 ? 64 : n_avail;
+            for (int i = 0; i < lim; i++) {
+                if (ti[i] == 0xffffffffu) break;
+                float adj = tv[i] - ink_token_penalty((int32_t)ti[i], p);
+                if (adj > bv) { bv = adj; best = (int32_t)ti[i]; }
+            }
+        }
         if (out_accepted) *out_accepted = (verify_draft >= 0 && best == verify_draft) ? 1 : 0;
         return best;
     }
@@ -8801,9 +8832,19 @@ static int32_t sample_from_topk64(const float *tv, const uint32_t *ti, int n_ava
     float inv_t = 1.0f / temp;
     for (int i = 0; i < top_k; i++) {
         if (ti[i] == 0xffffffffu) break;
-        val[k] = tv[i] * inv_t;
-        idx[k] = (int)ti[i];
-        k++;
+        float lv = has_pen ? (tv[i] - ink_token_penalty((int32_t)ti[i], p)) : tv[i];
+        float v = lv * inv_t;
+        int id = (int)ti[i];
+        if (has_pen) {
+            int j = k++;
+            while (j > 0 && val[j - 1] < v) { val[j] = val[j - 1]; idx[j] = idx[j - 1]; j--; }
+            val[j] = v;
+            idx[j] = id;
+        } else {
+            val[k] = v;
+            idx[k] = id;
+            k++;
+        }
     }
     if (k == 0) return 0;
     float mx = val[0], sum = 0.0f;
@@ -8863,8 +8904,9 @@ int32_t ink_sample(const InkSession *s, const InkSampleParams *p, uint64_t *rng_
     if (n <= 0) return -1;
 
     float temp = p ? p->temperature : 0.0f;
-    ((InkSession *)s)->sampled_mode = (temp > 1e-6f) ? 1 : 0;
-    if (temp <= 1e-6f) {
+    int has_pen = ink_has_penalties(p);
+    ((InkSession *)s)->sampled_mode = (temp > 1e-6f || has_pen) ? 1 : 0;
+    if (temp <= 1e-6f && !has_pen) {
         if (s->spec_active_idx >= 0) {
             return s->spec_argmax[s->spec_active_idx];
         }

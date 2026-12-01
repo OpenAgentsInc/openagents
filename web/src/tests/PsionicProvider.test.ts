@@ -5,11 +5,15 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import {
+  computeNormalizedReasoningHash,
   DEFAULT_PSIONIC_MODEL_ID,
+  detectConsecutiveReasoningRepeat,
   normalizePsionicRequestBody,
   OpenAgentsEngine,
   parseModelRef,
   PSIONIC_PROVIDER_ID,
+  PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY,
+  PSIONIC_REPEAT_BUMP_TEMPERATURE,
   resolvePsionicChatCompletionsUrl,
   wrapPsionicResponseForTelemetry,
   type EnginePipelineTelemetrySnapshot,
@@ -189,6 +193,144 @@ describe("Psionic Local Provider Plugin & OpenAgentsEngine routing", () => {
     expect(deterministicBody["top_k"]).toBeUndefined()
     expect(deterministicBody["reasoning_effort"]).toBe("low")
   })
+
+  it("detects consecutive normalized reasoning repeats and auto-bumps sampling temperature + presence_penalty (#14226)", async () => {
+    const repeatedReasoning1 = "I have repeated the same grep 3 times. Let me stop and check git diff carefully."
+    const repeatedReasoning2 = "I have repeated the same grep 4 times.   Let me stop and check git diff carefully."
+    const distinctReasoning = "Now I will edit BareApp.ts directly to add the model name and tok/s footer."
+
+    expect(computeNormalizedReasoningHash(repeatedReasoning1)).toBe(
+      computeNormalizedReasoningHash(repeatedReasoning2)
+    )
+    expect(computeNormalizedReasoningHash(repeatedReasoning1)).not.toBe(
+      computeNormalizedReasoningHash(distinctReasoning)
+    )
+    expect(computeNormalizedReasoningHash("short")).toBe("")
+
+    expect(
+      detectConsecutiveReasoningRepeat([
+        { role: "user", content: "hi" },
+        { role: "assistant", reasoning_content: repeatedReasoning1, content: "" },
+        { role: "tool", content: "(no output)" },
+        { role: "assistant", reasoning_content: repeatedReasoning2, content: "" },
+        { role: "tool", content: "(no output)" }
+      ])
+    ).toBe(true)
+
+    expect(
+      detectConsecutiveReasoningRepeat([
+        { role: "assistant", reasoning_content: repeatedReasoning1, content: "" },
+        { role: "assistant", reasoning_content: distinctReasoning, content: "" }
+      ])
+    ).toBe(false)
+
+    // Auto-bump triggered by matching consecutive reasoning_content in messages
+    const bumpedByReasoning = normalizePsionicRequestBody(
+      {
+        model: DEFAULT_PSIONIC_MODEL_ID,
+        messages: [
+          { role: "assistant", reasoning_content: repeatedReasoning1, content: "" },
+          { role: "assistant", reasoning_content: repeatedReasoning2, content: "" }
+        ]
+      },
+      { reasoningEffort: "medium", deterministic: false }
+    )
+    expect(bumpedByReasoning["temperature"]).toBe(PSIONIC_REPEAT_BUMP_TEMPERATURE)
+    expect(bumpedByReasoning["presence_penalty"]).toBe(PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY)
+
+    // Auto-bump triggered by explicit repeatSamplingBump signal from harness (e.g. repeatCount >= 2)
+    const bumpedBySignal = normalizePsionicRequestBody(
+      { model: DEFAULT_PSIONIC_MODEL_ID, messages: [] },
+      { reasoningEffort: "medium", deterministic: false, repeatSamplingBump: true }
+    )
+    expect(bumpedBySignal["temperature"]).toBe(0.85)
+    expect(bumpedBySignal["presence_penalty"]).toBe(0.4)
+
+    // Deterministic mode must stay unbumped
+    const detNoBump = normalizePsionicRequestBody(
+      {
+        model: DEFAULT_PSIONIC_MODEL_ID,
+        messages: [
+          { role: "assistant", reasoning_content: repeatedReasoning1, content: "" },
+          { role: "assistant", reasoning_content: repeatedReasoning2, content: "" }
+        ]
+      },
+      { reasoningEffort: "medium", deterministic: true, repeatSamplingBump: true }
+    )
+    expect(detNoBump["temperature"]).toBeUndefined()
+    expect(detNoBump["presence_penalty"]).toBeUndefined()
+
+    // Live OpenAgentsEngine integration: 2 consecutive identical reasoning + tool calls trigger sampling bump on step 3
+    const ws = makeTempDir("oa-psionic-bump-ws-")
+    const cfgDir = makeTempDir("oa-psionic-bump-cfg-")
+    fs.writeFileSync(path.join(ws, "probe.txt"), "hello\n", "utf8")
+    const receivedBodies: Array<Record<string, unknown>> = []
+    let step = 0
+    const mock = await startMockServer(async (req, res) => {
+      const body = await readJsonBody(req)
+      const tools = Array.isArray(body["tools"]) ? body["tools"] : []
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      if (tools.length === 0) {
+        writeSseFrame(res, "b-title", DEFAULT_PSIONIC_MODEL_ID, { role: "assistant", content: "Title" })
+        writeSseFrame(res, "b-title", DEFAULT_PSIONIC_MODEL_ID, {}, "stop")
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+      receivedBodies.push(body)
+      step += 1
+      if (step <= 2) {
+        writeSseFrame(res, `b-${step}`, DEFAULT_PSIONIC_MODEL_ID, {
+          role: "assistant",
+          reasoning_content: repeatedReasoning1,
+          tool_calls: [
+            {
+              index: 0,
+              id: `call_bump_${step}`,
+              type: "function",
+              function: { name: "read", arguments: JSON.stringify({ path: "probe.txt" }) }
+            }
+          ]
+        })
+        writeSseFrame(res, `b-${step}`, DEFAULT_PSIONIC_MODEL_ID, {}, "tool_calls")
+      } else {
+        writeSseFrame(res, `b-${step}`, DEFAULT_PSIONIC_MODEL_ID, {
+          role: "assistant",
+          content: "Escaped repeat cleanly."
+        })
+        writeSseFrame(res, `b-${step}`, DEFAULT_PSIONIC_MODEL_ID, {}, "stop")
+      }
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    const engine = new OpenAgentsEngine({
+      cwd: ws,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: false,
+      psionic: {
+        ensureServerBaseUrl: async () => mock.baseUrl,
+        getContextLimit: () => 32_768
+      },
+      harness: { gitSnapshot: false }
+    })
+
+    try {
+      await engine.sendPrompt("Inspect probe.txt", { model: "psionic/inkling-2-mini" })
+      await engine.waitForIdle()
+      expect(receivedBodies.length).toBe(3)
+      // Step 1 uses default 0.6 temperature and no presence_penalty
+      expect(receivedBodies[0]?.["temperature"]).toBe(0.6)
+      expect(receivedBodies[0]?.["presence_penalty"]).toBeUndefined()
+      // Step 3 (after 2 identical reasoning/tool steps) auto-bumps to 0.85 + presence_penalty 0.4!
+      expect(receivedBodies[2]?.["temperature"]).toBe(0.85)
+      expect(receivedBodies[2]?.["presence_penalty"]).toBe(0.4)
+    } finally {
+      await engine.close()
+      await mock.close()
+    }
+  }, 30_000)
 
   it("allows unauthenticated local Psionic turns while refusing cloud Gemini 4 Neon with auth_required", async () => {
     const workspace = makeTempDir("oa-psionic-auth-ws-")
