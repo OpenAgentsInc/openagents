@@ -61,7 +61,7 @@ export interface GpuBackendService {
 }
 
 export class GpuBackend extends Context.Service<GpuBackend, GpuBackendService>()(
-  "@openagents/effect-3d/GpuBackend"
+  "@openagentsinc/effect-3d/GpuBackend"
 ) {}
 
 // ---- Structural WebGPU Types (zero dependency on @webgpu/types) ----

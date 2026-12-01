@@ -1,4 +1,4 @@
-# `@openagents/effect-acp`
+# `@openagentsinc/effect-acp`
 
 Pure **Effect v4** implementation of the **Agent Client Protocol (ACP)** v1 & v2 — zero Zod dependency, deterministic Effect `Schema` codecs, typed error hierarchy, Scope-managed bidirectional JSON-RPC 2.0, and Stdio / Streamable HTTP / WebSocket / In-Memory transports.
 
@@ -8,7 +8,7 @@ Licensed under Apache 2.0 as part of [`OpenAgentsInc/openagents`](https://github
 
 ```ts
 import * as Effect from "effect/Effect"
-import { makeAcpClient, makeAcpStdioTransport } from "@openagents/effect-acp"
+import { makeAcpClient, makeAcpStdioTransport } from "@openagentsinc/effect-acp"
 
 const program = Effect.scoped(
   Effect.gen(function* () {
@@ -28,8 +28,8 @@ const program = Effect.scoped(
 
 ## Subpaths
 
-- `@openagents/effect-acp`: Full protocol core (`AcpSchemaV1`, `AcpSchemaV2`, method constants, `compat`, typed errors, `makeAcpRpcConnection`, `makeAcpClient`, and all transports).
-- `@openagents/effect-acp/transports`: Standalone Stdio, Streamable HTTP, WebSocket, and In-Memory transports.
+- `@openagentsinc/effect-acp`: Full protocol core (`AcpSchemaV1`, `AcpSchemaV2`, method constants, `compat`, typed errors, `makeAcpRpcConnection`, `makeAcpClient`, and all transports).
+- `@openagentsinc/effect-acp/transports`: Standalone Stdio, Streamable HTTP, WebSocket, and In-Memory transports.
 
 ## Build & Verify (Standalone TCK)
 

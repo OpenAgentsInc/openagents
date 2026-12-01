@@ -1,6 +1,6 @@
 /**
  * Standalone ACP TCK (Technology Compatibility Kit) verification for the built
- * `@openagents/effect-acp` package artifact (`./dist/index.js` + `./dist/transports.js`).
+ * `@openagentsinc/effect-acp` package artifact (`./dist/index.js` + `./dist/transports.js`).
  *
  * Imports exclusively from the compiled `dist/` bundle to prove standalone
  * ecosystem packaging with zero workspace coupling and zero Zod dependency.
@@ -33,7 +33,7 @@ const AcpTransports = AcpTransportsRaw as unknown as typeof AcpTransportsModule
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
-describe("@openagents/effect-acp standalone TCK (compiled dist/)", () => {
+describe("@openagentsinc/effect-acp standalone TCK (compiled dist/)", () => {
   it("exports pure ACP v1 & v2 constants, schemas, errors, client, and transports", () => {
     expect(Acp.ACP_V1_VERSION).toBe(1)
     expect(Acp.ACP_V2_VERSION).toBe(2)

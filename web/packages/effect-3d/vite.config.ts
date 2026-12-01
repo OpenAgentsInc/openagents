@@ -12,9 +12,9 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      "@openagents/effect-3d/jsx-dev-runtime": path.resolve(here, "jsx-dev-runtime.ts"),
-      "@openagents/effect-3d/jsx-runtime": path.resolve(here, "jsx-runtime.ts"),
-      "@openagents/effect-3d": path.resolve(here, "index.ts")
+      "@openagentsinc/effect-3d/jsx-dev-runtime": path.resolve(here, "jsx-dev-runtime.ts"),
+      "@openagentsinc/effect-3d/jsx-runtime": path.resolve(here, "jsx-runtime.ts"),
+      "@openagentsinc/effect-3d": path.resolve(here, "index.ts")
     }
   },
   build: {

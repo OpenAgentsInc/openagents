@@ -1,4 +1,4 @@
-/** @jsxImportSource @openagents/effect-3d */
+/** @jsxImportSource @openagentsinc/effect-3d */
 import { Effect, Layer } from "effect"
 import { describe, expect, it } from "vitest"
 import {
@@ -37,7 +37,7 @@ const countNonBackgroundPixels = (
   return count
 }
 
-describe("@openagents/effect-3d", () => {
+describe("@openagentsinc/effect-3d", () => {
   it("computes zero-to-one WebGPU perspective, lookAt, TRS, and matrix multiplication", () => {
     const proj = mat4Create()
     mat4PerspectiveZO(proj, Math.PI / 2, 16 / 9, 0.1, 100)

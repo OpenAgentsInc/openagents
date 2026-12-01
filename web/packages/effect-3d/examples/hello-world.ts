@@ -67,7 +67,7 @@ const program = Effect.gen(function* () {
   }
 
   console.log(
-    `@openagents/effect-3d hello-world (${last.backend}, ${last.width}x${last.height}, ${frames.rendered.length} frames)`
+    `@openagentsinc/effect-3d hello-world (${last.backend}, ${last.width}x${last.height}, ${frames.rendered.length} frames)`
   )
   console.log(
     `  in-scope: entities=${frames.activeDuringScene}, vram=${frames.vramDuringScene}B, drawCalls=${last.drawCalls}, triangles=${last.triangles}`

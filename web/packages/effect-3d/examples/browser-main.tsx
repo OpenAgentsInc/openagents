@@ -1,4 +1,4 @@
-/** @jsxImportSource @openagents/effect-3d */
+/** @jsxImportSource @openagentsinc/effect-3d */
 import { Effect, Fiber, Layer } from "effect"
 import {
   BrowserCanvasLayer,
@@ -7,7 +7,7 @@ import {
   startRenderLoop,
   stepAndRender,
   type RenderedFrame
-} from "@openagents/effect-3d"
+} from "@openagentsinc/effect-3d"
 
 const SpinningCubeScene = () => (
   <scene clearColor={[0.04, 0.06, 0.1, 1.0]}>

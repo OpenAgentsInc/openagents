@@ -1,5 +1,5 @@
 {
-  "name": "@openagents/effect-3d",
+  "name": "@openagentsinc/effect-3d",
   "version": "0.1.0",
   "description": "Cross-platform declarative 3D & game engine built on Effect v4 — Scope-safe GPU resources, SoA ECS, R3F-style prefabs & zero-VDOM JSX across Browser (WebGPU/Canvas) and Native/Headless.",
   "license": "Apache-2.0",
@@ -21,6 +21,9 @@
     "r3f",
     "openagents"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "files": [
     "dist",
     "README.md",

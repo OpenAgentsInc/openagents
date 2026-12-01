@@ -3,11 +3,11 @@
   "compilerOptions": {
     "types": ["node"],
     "jsx": "react-jsx",
-    "jsxImportSource": "@openagents/effect-3d",
+    "jsxImportSource": "@openagentsinc/effect-3d",
     "paths": {
-      "@openagents/effect-3d": ["./index.ts"],
-      "@openagents/effect-3d/jsx-runtime": ["./jsx-runtime.ts"],
-      "@openagents/effect-3d/jsx-dev-runtime": ["./jsx-dev-runtime.ts"]
+      "@openagentsinc/effect-3d": ["./index.ts"],
+      "@openagentsinc/effect-3d/jsx-runtime": ["./jsx-runtime.ts"],
+      "@openagentsinc/effect-3d/jsx-dev-runtime": ["./jsx-dev-runtime.ts"]
     }
   },
   "include": [

@@ -101,7 +101,7 @@ export interface WorldService {
  * Structure-of-Arrays (SoA) ECS World with deterministic `Scope`-managed entity and system lifetimes.
  */
 export class World extends Context.Service<World, WorldService>()(
-  "@openagents/effect-3d/World"
+  "@openagentsinc/effect-3d/World"
 ) {
   static readonly make = (config?: WorldConfig): WorldService => {
     const capacity = config?.maxEntities ?? 4096

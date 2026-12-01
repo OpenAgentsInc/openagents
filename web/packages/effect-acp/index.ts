@@ -1,5 +1,5 @@
 /**
- * `@openagents/effect-acp` — Standalone Pure Effect v4 ACP v1 & v2 SDK.
+ * `@openagentsinc/effect-acp` — Standalone Pure Effect v4 ACP v1 & v2 SDK.
  *
  * Zero Zod dependency. Exports:
  *   - Official ACP v1 & v2 method constants and versioned Effect Schemas

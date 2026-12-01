@@ -17,7 +17,7 @@ import type { RgbaTuple, Vec3Tuple } from "./math.ts"
  * so nested children inherit parent transforms without prop drilling.
  */
 export class ParentEntity extends Context.Service<ParentEntity, EntityId>()(
-  "@openagents/effect-3d/ParentEntity"
+  "@openagentsinc/effect-3d/ParentEntity"
 ) {}
 
 export type SceneBlueprint<A = unknown, E = Effect3dError, R = World | GpuBackend | Scope.Scope> =

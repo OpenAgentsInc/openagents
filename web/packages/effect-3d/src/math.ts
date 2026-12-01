@@ -1,5 +1,5 @@
 /**
- * Zero-allocation Float32Array 3D math primitives for the `@openagents/effect-3d` data plane.
+ * Zero-allocation Float32Array 3D math primitives for the `@openagentsinc/effect-3d` data plane.
  *
  * All matrix operations use column-major 4x4 layout matching WebGPU / WGSL `mat4x4<f32>`.
  */

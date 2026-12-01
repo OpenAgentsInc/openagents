@@ -64,7 +64,7 @@ coax/bin/coax serve status                   # resident compiler daemon (COAX_SE
 # Apps, Web Workspace & Evals
 pnpm --dir web verify                        # full web/ gate (check, ui, arch, boundary, native-bridges, effect-acp, test, web/desktop/mobile builds)
 pnpm --dir web eval:ade                      # deterministic held-out 4-dimension ADE browser scorecard
-pnpm --dir web/packages/effect-acp test      # standalone @openagents/effect-acp build + ACP TCK conformance suite
+pnpm --dir web/packages/effect-acp test      # standalone @openagentsinc/effect-acp build + ACP TCK conformance suite
 apps/openagents-desktop/build.sh             # primary --minimal desktop build embedding web/ (--fast for -Onone local dev; --full only if requested)
 apps/openagents-desktop/install.sh           # build origin/main (--minimal), verify v1-bundle-check, install /Applications/OpenAgents.app, sync daemon
 coax/web/tool.sh apps/openagents-desktop/v1-bundle-check.coax PATH

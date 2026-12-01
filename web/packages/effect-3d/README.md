@@ -1,4 +1,4 @@
-# `@openagents/effect-3d`
+# `@openagentsinc/effect-3d`
 
 Cross-platform declarative 3D & game engine foundation built on **Effect v4** — zero React, zero VDOM diffing, `Scope`-managed GPU resources, Structure-of-Arrays (SoA) ECS, R3F-style colocated prefabs, optional one-shot JSX, and swappable WebGPU / Canvas2D / Native-Headless / `wgpu-native` FFI layers.
 
@@ -29,9 +29,9 @@ pnpm --dir web/packages/effect-3d dev
 ## Example (Zero-VDOM JSX)
 
 ```tsx
-/** @jsxImportSource @openagents/effect-3d */
+/** @jsxImportSource @openagentsinc/effect-3d */
 import { Effect, Layer } from "effect"
-import { NativeHeadlessGpuLayer, World, runFrames } from "@openagents/effect-3d"
+import { NativeHeadlessGpuLayer, World, runFrames } from "@openagentsinc/effect-3d"
 
 const AppLayer = Layer.mergeAll(
   World.layer(),
