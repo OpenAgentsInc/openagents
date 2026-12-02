@@ -81,6 +81,8 @@ export interface OaWorkerHarnessConfig {
   readonly situationalRoutingPrompt: boolean
   /** Expose lazy Tier-2 `lsp` dynamic tool namespace (`diagnostics`, `definition`, `references`, `symbols`, #14267, default: true). */
   readonly lspTools: boolean
+  /** Gate Tier-2 programmatic batch tool (`openagents.execute_batch` / `@opencode/codemode` runner) for >= 8 fan-out MCP/read-only workflows (#14268, env OA_PROGRAMMATIC_BATCH_TOOL, default: false until Paper-Lab ablation gate passes). */
+  readonly programmaticBatchTool: boolean
 }
 
 export type PromptPrefixInvalidationCause =
@@ -270,7 +272,9 @@ export const resolveOaWorkerHarnessConfig = (
     mcpTwoStepApproval: override?.mcpTwoStepApproval ?? envBool(env, "OA_MCP_TWO_STEP_APPROVAL", true),
     situationalRoutingPrompt:
       override?.situationalRoutingPrompt ?? envBool(env, "OA_SITUATIONAL_ROUTING_PROMPT", true),
-    lspTools: override?.lspTools ?? envBool(env, "OA_LSP_TOOLS", true)
+    lspTools: override?.lspTools ?? envBool(env, "OA_LSP_TOOLS", true),
+    programmaticBatchTool:
+      override?.programmaticBatchTool ?? envBool(env, "OA_PROGRAMMATIC_BATCH_TOOL", false)
   }
 }
 

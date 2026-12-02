@@ -15,6 +15,13 @@ import { Schema } from "effect"
 export const GET_DYNAMIC_TOOLS_NAME = "get_dynamic_tools"
 export const CALL_DYNAMIC_TOOL_NAME = "call_dynamic_tool"
 export const OPENAGENTS_DYNAMIC_NAMESPACE = "openagents"
+export const PROGRAMMATIC_BATCH_TOOL_NAME = "execute_batch"
+export const PROGRAMMATIC_BATCH_MAX_TIMEOUT_MS = 120_000
+export const PROGRAMMATIC_BATCH_TOOL_DESCRIPTION = [
+  "Programmatic JS/TS multi-tool batch runner (`@opencode/codemode`) with hard <= 120s timeout and 12K disk spilling.",
+  "USE ONLY WHEN: Fanning out, paginating, or joining results across >= 8 structured MCP or read-only tool calls where sequential LLM turns would copy intermediate IDs/JSON back and forth.",
+  "NEVER USE FOR: Normal 1-5 call read/glob/grep/edit coding steps (batch those directly as parallel native tool calls) or OS shell commands (use shell)."
+].join(" ")
 export const TIER1_STATIC_MAX_TOKENS = 5_000
 export const DYNAMIC_SEARCH_DESC_MAX_CHARS = 160
 
@@ -254,13 +261,30 @@ export class DynamicToolRegistry {
    */
   syncOpenCodeTools(
     tools: ReadonlyArray<Tool.Info & { readonly id: string }>,
-    opts?: { readonly suppressOpenCodeSessionSearch?: boolean | undefined }
+    opts?: {
+      readonly suppressOpenCodeSessionSearch?: boolean | undefined
+      readonly allowProgrammaticBatchTool?: boolean | undefined
+    }
   ): void {
     this.openCodeEntries.clear()
     for (const tool of tools) {
       const rawName = tool.name
       const explicitNs = tool.options?.namespace?.trim() ?? ""
-      if ((explicitNs.length === 0 && TIER1_STATIC_CORE_TOOLS.has(rawName)) || rawName === "execute") {
+      if (rawName === "execute") {
+        if (opts?.allowProgrammaticBatchTool === true) {
+          const key = `${OPENAGENTS_DYNAMIC_NAMESPACE}:${PROGRAMMATIC_BATCH_TOOL_NAME}`
+          this.openCodeEntries.set(key, {
+            namespace: OPENAGENTS_DYNAMIC_NAMESPACE,
+            toolName: PROGRAMMATIC_BATCH_TOOL_NAME,
+            description: PROGRAMMATIC_BATCH_TOOL_DESCRIPTION,
+            inputSchema: extractToolInputJsonSchema(tool.input),
+            targetId: tool.id,
+            source: "opencode"
+          })
+        }
+        continue
+      }
+      if (explicitNs.length === 0 && TIER1_STATIC_CORE_TOOLS.has(rawName)) {
         continue
       }
       if (opts?.suppressOpenCodeSessionSearch && explicitNs === "opencode.session") {

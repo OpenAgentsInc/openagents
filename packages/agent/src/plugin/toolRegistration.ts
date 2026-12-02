@@ -9,7 +9,10 @@ import {
 import {
   CALL_DYNAMIC_TOOL_NAME,
   GET_DYNAMIC_TOOLS_NAME,
+  PROGRAMMATIC_BATCH_MAX_TIMEOUT_MS,
+  PROGRAMMATIC_BATCH_TOOL_NAME
 } from "../dynamicTools.ts"
+import { PSIONIC_PROVIDER_ID } from "../psionicProviderPlugin.ts"
 import {
   ACK_NOTIFICATION_TOOL_NAME,
   buildCoordinatorSystemPrompt,
@@ -94,7 +97,8 @@ export const registerHarnessToolsAndAgents = (
             Effect.gen(function* () {
               const allTools = yield* ctx.tool.list()
               dynamicRegistry.syncOpenCodeTools(allTools, {
-                suppressOpenCodeSessionSearch: cfg.conversationSearch
+                suppressOpenCodeSessionSearch: cfg.conversationSearch,
+                allowProgrammaticBatchTool: cfg.programmaticBatchTool
               })
               diag.dynamicToolLookups += 1
               const rendered = dynamicRegistry.lookup(input)
@@ -147,7 +151,8 @@ export const registerHarnessToolsAndAgents = (
             Effect.gen(function* () {
               const allTools = yield* ctx.tool.list()
               dynamicRegistry.syncOpenCodeTools(allTools, {
-                suppressOpenCodeSessionSearch: cfg.conversationSearch
+                suppressOpenCodeSessionSearch: cfg.conversationSearch,
+                allowProgrammaticBatchTool: cfg.programmaticBatchTool
               })
               const resolved = dynamicRegistry.resolveCall(rawInput)
               if (!resolved.ok) {
@@ -161,6 +166,34 @@ export const registerHarnessToolsAndAgents = (
                 diag.dynamicToolArgFlattenRepairs += 1
               }
               const sid = String(toolCtx.sessionID)
+              let callArgs = resolved.arguments
+              if (resolved.entry.toolName === PROGRAMMATIC_BATCH_TOOL_NAME) {
+                const st = getSessionState(toolCtx.sessionID)
+                const active = rt.resolveSessionProviderAndContext(toolCtx.sessionID, st)
+                if (active.providerID === PSIONIC_PROVIDER_ID && active.contextTokens <= 32_768) {
+                  return yield* new Tool.Error({
+                    message:
+                      "Refused: openagents.execute_batch is disabled on <= 32K local Psionic profiles. Use native parallel tool calls instead."
+                  })
+                }
+                if (typeof callArgs === "object" && callArgs !== null) {
+                  const rec = callArgs as Record<string, unknown>
+                  const rawTimeout =
+                    typeof rec["timeout"] === "number"
+                      ? rec["timeout"]
+                      : typeof rec["timeoutMs"] === "number"
+                        ? rec["timeoutMs"]
+                        : PROGRAMMATIC_BATCH_MAX_TIMEOUT_MS
+                  const clampedTimeout = Math.max(
+                    1_000,
+                    Math.min(PROGRAMMATIC_BATCH_MAX_TIMEOUT_MS, Math.floor(rawTimeout))
+                  )
+                  callArgs = {
+                    ...rec,
+                    ...("timeoutMs" in rec ? { timeoutMs: clampedTimeout } : { timeout: clampedTimeout })
+                  }
+                }
+              }
               if (resolved.entry.source === "external") {
                 const permAction = `mcp.${resolved.entry.namespace}.${resolved.entry.toolName}`
                 // Explicit `deny` rules ALWAYS fail closed immediately (`inc-4788` invariant) before any Step-1 retry reminder.
@@ -185,7 +218,7 @@ export const registerHarnessToolsAndAgents = (
               }
               const prevDepth = activeDynamicDispatchDepth.get(sid) ?? 0
               activeDynamicDispatchDepth.set(sid, prevDepth + 1)
-              return yield* toolCtx.tool.call(resolved.entry.targetId, resolved.arguments).pipe(
+              return yield* toolCtx.tool.call(resolved.entry.targetId, callArgs).pipe(
                 Effect.ensuring(
                   Effect.sync(() => {
                     const cur = activeDynamicDispatchDepth.get(sid) ?? 1
@@ -450,7 +483,8 @@ export const registerHarnessToolsAndAgents = (
             (t) => t.name === "shell" && (t.options?.namespace?.trim() ?? "") === ""
           ))
           dynamicRegistry.syncOpenCodeTools(finalTools, {
-            suppressOpenCodeSessionSearch: cfg.conversationSearch
+            suppressOpenCodeSessionSearch: cfg.conversationSearch,
+            allowProgrammaticBatchTool: cfg.programmaticBatchTool
           })
         })
 
@@ -459,7 +493,8 @@ export const registerHarnessToolsAndAgents = (
           (t) => t.name === "shell" && (t.options?.namespace?.trim() ?? "") === ""
         ))
         dynamicRegistry.syncOpenCodeTools(initialRegisteredTools, {
-          suppressOpenCodeSessionSearch: cfg.conversationSearch
+          suppressOpenCodeSessionSearch: cfg.conversationSearch,
+          allowProgrammaticBatchTool: cfg.programmaticBatchTool
         })
 
         // Register specialist subagent archetypes (`explore`, `past_chat`, `verify`, `worker`) and
