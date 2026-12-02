@@ -24,6 +24,7 @@ export interface DesktopInitialState {
   readonly commit?: string | undefined
   readonly isDevBuild?: boolean | undefined
   readonly appVersionLabel?: string | undefined
+  readonly colorTheme?: string | undefined
 }
 
 export interface DesktopAckPayload {

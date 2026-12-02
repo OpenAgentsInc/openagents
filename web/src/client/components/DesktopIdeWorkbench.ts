@@ -89,12 +89,13 @@ export const dispatchDesktopIdeShortcut = (action: IdeShortcutAction): void => {
 export interface DesktopIdeExternalPrefsPatch {
   readonly selectedModel?: string | undefined
   readonly interactiveApprovals?: boolean | undefined
+  readonly colorTheme?: string | undefined
 }
 
 const externalPrefsListeners = new Set<(patch: DesktopIdeExternalPrefsPatch) => void>()
 
 /**
- * Syncs model / tool-approval changes made in BareApp's full-pane Settings view
+ * Syncs model / tool-approval / appearance theme changes made in BareApp's full-pane Settings view
  * directly into DesktopIdeWorkbench and persists them via `ideSetPreferences`.
  */
 export const syncDesktopIdePreferences = (patch: DesktopIdeExternalPrefsPatch): void => {
@@ -108,9 +109,23 @@ export const syncDesktopIdePreferences = (patch: DesktopIdeExternalPrefsPatch): 
     if (patch.interactiveApprovals !== undefined) {
       params["interactiveApprovals"] = patch.interactiveApprovals
     }
+    if (patch.colorTheme !== undefined) {
+      params["colorTheme"] = patch.colorTheme
+    }
     if (Object.keys(params).length > 0) {
       void bridge.invokeIde("ideSetPreferences", params).catch(() => undefined)
     }
+  }
+}
+
+/**
+ * Updates Electron native window chrome/polarity live during theme hover/preview
+ * without overwriting persisted SQLite `DesktopPrefs`.
+ */
+export const previewDesktopIdeTheme = (colorTheme: string): void => {
+  const bridge = getIdeBridge()
+  if (bridge?.invokeIde) {
+    void bridge.invokeIde("idePreviewTheme", { colorTheme }).catch(() => undefined)
   }
 }
 

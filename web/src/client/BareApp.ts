@@ -69,6 +69,14 @@ import {
   STREAM_FADE_SETTLE_MS
 } from "../ui/streamingMarkdown.ts"
 import { Textarea } from "../ui/Textarea.ts"
+import {
+  AppearanceThemeSection,
+  applyColorTheme,
+  getActiveColorTheme,
+  isUiColorThemeId,
+  readStoredColorTheme
+} from "../ui/Theme.ts"
+import { UiColorThemeId } from "../ui/types.ts"
 
 const IMAGE_ACCEPT_ATTR = IMAGE_ATTACHMENT_MIME_TYPES.join(",")
 import {
@@ -85,6 +93,7 @@ import { WorkingDirPicker } from "../ui/WorkingDirPicker.ts"
 import {
   DesktopIdeWorkbench,
   hasElectronIdeBridge,
+  previewDesktopIdeTheme,
   syncDesktopIdePreferences
 } from "./components/DesktopIdeWorkbench.ts"
 import {
@@ -140,6 +149,7 @@ interface NativeDesktopWindow {
   __oaBareFocus?: (() => void) | undefined
   __oaBareInitialCwd?: unknown
   __oaBareInitialAppVersion?: string | undefined
+  __oaBareInitialColorTheme?: string | undefined
 }
 
 export const focusBareInput = (force = true): void => {
@@ -388,10 +398,12 @@ type BareAuthEvent = Extract<BareWorkerEvent, { readonly kind: "auth" }>
 type BareCwdEvent = Extract<BareWorkerEvent, { readonly kind: "cwd" }>
 type BareUpdateEvent = Extract<BareWorkerEvent, { readonly kind: "update" }>
 type BareAppVersionEvent = Extract<BareWorkerEvent, { readonly kind: "appVersion" }>
+type BareColorThemeEvent = Extract<BareWorkerEvent, { readonly kind: "colorTheme" }>
 let lastAuthEvent: { readonly event: BareAuthEvent; readonly at: number } | null = null
 let lastCwdEvent: { readonly event: BareCwdEvent; readonly at: number } | null = null
 let lastUpdateEvent: { readonly event: BareUpdateEvent; readonly at: number } | null = null
 let lastAppVersionEvent: { readonly event: BareAppVersionEvent; readonly at: number } | null = null
+let lastColorThemeEvent: { readonly event: BareColorThemeEvent; readonly at: number } | null = null
 let nextRequestSeq = 0
 
 export const postNativeMessage = (payload: unknown): boolean => {
@@ -968,6 +980,10 @@ export const BareWorkerEvent = Schema.Union([
     version: Schema.String
   }),
   Schema.Struct({
+    kind: Schema.Literal("colorTheme"),
+    colorTheme: UiColorThemeId
+  }),
+  Schema.Struct({
     kind: Schema.Literal("creditsRefresh"),
     autoClaim: Schema.Boolean
   })
@@ -1169,6 +1185,14 @@ export const parseBareWorkerEvent = (raw: unknown): BareWorkerEvent | null => {
         version
       }
     }
+    case "colorTheme": {
+      const rawTheme = asString(obj["colorTheme"]).trim()
+      if (!isUiColorThemeId(rawTheme)) return null
+      return {
+        kind: "colorTheme",
+        colorTheme: rawTheme
+      }
+    }
     case "creditsRefresh":
       return {
         kind: "creditsRefresh",
@@ -1273,11 +1297,27 @@ const readExplicitInitialAppVersion = (): string | null => {
   return null
 }
 
+const readInitialColorTheme = (): UiColorThemeId => {
+  if (typeof window !== "undefined") {
+    const win = window as unknown as NativeDesktopWindow
+    if (isUiColorThemeId(win.__oaBareInitialColorTheme)) {
+      return win.__oaBareInitialColorTheme
+    }
+  }
+  if (lastColorThemeEvent !== null) {
+    return lastColorThemeEvent.event.colorTheme
+  }
+  const stored = readStoredColorTheme()
+  if (stored !== null) return stored
+  return getActiveColorTheme()
+}
+
 export const resetBareNativeBridgeForTests = (): void => {
   lastAuthEvent = null
   lastCwdEvent = null
   lastUpdateEvent = null
   lastAppVersionEvent = null
+  lastColorThemeEvent = null
   pendingAcks.clear()
   pendingRpcs.clear()
   clearBareStreamDeltaBuffer()
@@ -1292,6 +1332,7 @@ export const resetBareNativeBridgeForTests = (): void => {
     const win = window as unknown as NativeDesktopWindow
     delete win.__oaBareInitialCwd
     delete win.__oaBareInitialAppVersion
+    delete win.__oaBareInitialColorTheme
   }
 }
 
@@ -1309,6 +1350,9 @@ export const dispatchBareWorkerEvent = (raw: unknown, at = Date.now()): void => 
   }
   if (ev.kind === "appVersion") {
     lastAppVersionEvent = { event: ev, at }
+  }
+  if (ev.kind === "colorTheme") {
+    lastColorThemeEvent = { event: ev, at }
   }
   for (const listener of eventListeners) {
     listener(ev, at)
@@ -2486,6 +2530,10 @@ export const BareMsg = UiSchema.TaggedEnum({
   ModelPickerRequestedDownloadLocal: {},
   SettingsSelectedModel: { model: Schema.String },
   SettingsToggledApprovals: { enabled: Schema.Boolean },
+  SettingsSelectedColorTheme: { themeId: UiColorThemeId },
+  SettingsHoveredColorTheme: { themeId: Schema.NullOr(UiColorThemeId) },
+  SettingsToggledPinPreviewColorTheme: { themeId: UiColorThemeId },
+  SettingsClearedColorThemePreview: {},
   IdePreferencesSynced: {
     selectedModel: Schema.String,
     interactiveApprovals: Schema.Boolean,
@@ -3893,6 +3941,12 @@ const bareWorkerEventsSubscription = Subscription.make(
             BareMsg.WorkerEvent({ event: lastAppVersionEvent.event, at: lastAppVersionEvent.at })
           )
         }
+        if (lastColorThemeEvent !== null) {
+          Queue.offerUnsafe(
+            queue,
+            BareMsg.WorkerEvent({ event: lastColorThemeEvent.event, at: lastColorThemeEvent.at })
+          )
+        }
         requestNativeAuth()
         requestNativeCwd()
         requestNativeUpdateState()
@@ -4348,6 +4402,9 @@ export const BareModel = Schema.Struct({
   settingsOpen: Schema.Boolean,
   activeView: BareWorkspaceView,
   tp: BareTeamsProjectsState,
+  colorTheme: UiColorThemeId,
+  previewColorTheme: Schema.NullOr(UiColorThemeId),
+  pinnedPreviewColorTheme: Schema.Boolean,
   selectedModel: Schema.String,
   interactiveApprovals: Schema.Boolean,
   availableModels: Schema.Array(BareModelOption),
@@ -5837,6 +5894,19 @@ const applyWorkerEvent = (
       model: {
         ...model,
         appVersion: event.version
+      },
+      commands: []
+    }
+  }
+
+  if (event.kind === "colorTheme") {
+    if (model.previewColorTheme === null && !model.pinnedPreviewColorTheme) {
+      applyColorTheme(event.colorTheme, { persist: true })
+    }
+    return {
+      model: {
+        ...model,
+        colorTheme: event.colorTheme
       },
       commands: []
     }
@@ -8417,7 +8487,7 @@ const renderBareSettingsPane = (
           h.h2.class("text-lg font-semibold text-primary").children("Settings"),
           h.p
             .class("text-xs text-secondary")
-            .children("Manage your account, credits, default model, and tool approvals.")
+            .children("Manage your account, appearance, credits, default model, and tool approvals.")
         ),
 
         h.div.class("flex flex-col gap-3").children(
@@ -8458,7 +8528,20 @@ const renderBareSettingsPane = (
             ])
           ),
 
-          // 2. Usage & Credits (USD only)
+          // 2. Appearance (7 selectable, live-previewable workspace themes)
+          AppearanceThemeSection(h, {
+            testId: "bare-settings-appearance",
+            selectedTheme: model.colorTheme,
+            previewTheme: model.previewColorTheme,
+            pinnedPreview: model.pinnedPreviewColorTheme,
+            onSelectTheme: (themeId) => BareMsg.SettingsSelectedColorTheme({ themeId }),
+            onHoverPreviewTheme: (themeId) => BareMsg.SettingsHoveredColorTheme({ themeId }),
+            onTogglePinPreviewTheme: (themeId) =>
+              BareMsg.SettingsToggledPinPreviewColorTheme({ themeId }),
+            onClearPreview: () => BareMsg.SettingsClearedColorThemePreview()
+          }),
+
+          // 3. Usage & Credits (USD only)
           Item(h, { variant: "outline" }).children(
             ItemContent(h, [
               ItemTitle(h, "Usage & Credits"),
@@ -9780,6 +9863,8 @@ export const BareApp = Html.component({
 }).make({
   init: () => {
     const initialCwd = readInitialCwdState()
+    const initialColorTheme = readInitialColorTheme()
+    applyColorTheme(initialColorTheme, { persist: false })
     return {
       authState: "checking" as const,
       authAccountId: "",
@@ -9812,6 +9897,9 @@ export const BareApp = Html.component({
       settingsOpen: false,
       activeView: "chat" as const,
       tp: INITIAL_BARE_TEAMS_PROJECTS_STATE,
+      colorTheme: initialColorTheme,
+      previewColorTheme: null,
+      pinnedPreviewColorTheme: false,
       selectedModel: "google/gemini-4-neon",
       interactiveApprovals: false,
       availableModels: [...DEFAULT_BARE_MODELS],
@@ -10270,6 +10358,10 @@ export const BareApp = Html.component({
       if (targetId.length === 0 || !isBareInteractiveAuth($.model.authState)) {
         return $.model
       }
+      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
+      }
       const isSignedIn = $.model.authState === "signed_in"
       const closeAfter = isNarrowViewport()
       if (targetId === $.model.conversationId && $.model.loadingConversationId.length === 0) {
@@ -10278,6 +10370,8 @@ export const BareApp = Html.component({
           return $.evolve({
             settingsOpen: false,
             activeView: "chat" as const,
+            previewColorTheme: null,
+            pinnedPreviewColorTheme: false,
             ...(closeAfter ? { sidebarOpen: false } : {})
           })
         }
@@ -10287,6 +10381,8 @@ export const BareApp = Html.component({
         return $.evolve({
           settingsOpen: false,
           activeView: "chat" as const,
+          previewColorTheme: null,
+          pinnedPreviewColorTheme: false,
           conversationLoadGen: nextGen,
           ...(closeAfter ? { sidebarOpen: false } : {})
         }).run(
@@ -10311,6 +10407,8 @@ export const BareApp = Html.component({
         const next = $.evolve({
           settingsOpen: false,
           activeView: "chat" as const,
+          previewColorTheme: null,
+          pinnedPreviewColorTheme: false,
           conversationId: targetId,
           activeTurnId: cached.activeTurnId,
           submitting: cached.submitting,
@@ -10361,6 +10459,8 @@ export const BareApp = Html.component({
         return $.evolve({
           settingsOpen: false,
           activeView: "chat" as const,
+          previewColorTheme: null,
+          pinnedPreviewColorTheme: false,
           conversationId: targetId,
           activeTurnId: "",
           submitting: false,
@@ -10394,6 +10494,8 @@ export const BareApp = Html.component({
       return $.evolve({
         settingsOpen: false,
         activeView: "chat" as const,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false,
         conversationId: targetId,
         activeTurnId: "",
         submitting: false,
@@ -10514,6 +10616,10 @@ export const BareApp = Html.component({
       if (!isBareInteractiveAuth($.model.authState)) {
         return $.model
       }
+      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
+      }
       const closeAfter = isNarrowViewport()
       const stashed = stashForegroundIfBusy($.model)
       if (!$.model.streaming && !$.model.submitting && $.model.conversationId.length > 0) {
@@ -10523,6 +10629,8 @@ export const BareApp = Html.component({
       return $.evolve({
         settingsOpen: false,
         activeView: "chat" as const,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false,
         conversationId: "",
         activeTurnId: "",
         submitting: false,
@@ -11077,10 +11185,15 @@ export const BareApp = Html.component({
 
     ToggledSettings: ($) => {
       const nextOpen = $.model.activeView !== "settings"
+      if (!nextOpen && ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme)) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
+      }
       const closeAfter = nextOpen && isNarrowViewport()
       const tr = $.evolve({
         settingsOpen: nextOpen,
         activeView: nextOpen ? ("settings" as const) : ("chat" as const),
+        ...(!nextOpen ? { previewColorTheme: null, pinnedPreviewColorTheme: false } : {}),
         ...(nextOpen ? { modelPickerOpen: false } : {}),
         ...(closeAfter ? { sidebarOpen: false } : {})
       })
@@ -11094,16 +11207,30 @@ export const BareApp = Html.component({
       return cmds.length > 0 ? tr.run(...cmds) : tr
     },
 
-    ClosedSettings: ($) =>
-      $.evolve({
+    ClosedSettings: ($) => {
+      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
+      }
+      return $.evolve({
         settingsOpen: false,
         activeView: "chat" as const,
-        localModelHighlight: false
-      }),
+        localModelHighlight: false,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false
+      })
+    },
 
     OpenedModelPicker: ($) => {
       if (!isBareInteractiveAuth($.model.authState) || $.model.submitting || $.model.streaming) {
         return $.model
+      }
+      if (
+        $.model.activeView === "settings" &&
+        ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme)
+      ) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
       }
       if (typeof document !== "undefined") {
         // Blur composer textarea before Dialog marks background main aria-hidden="true".
@@ -11125,7 +11252,14 @@ export const BareApp = Html.component({
           : []
       const tr = $.evolve({
         modelPickerOpen: true,
-        ...( $.model.activeView === "settings" ? { settingsOpen: false, activeView: "chat" as const } : {})
+        ...($.model.activeView === "settings"
+          ? {
+              settingsOpen: false,
+              activeView: "chat" as const,
+              previewColorTheme: null,
+              pinnedPreviewColorTheme: false
+            }
+          : {})
       })
       return cmds.length > 0 ? tr.run(...cmds) : tr
     },
@@ -11219,6 +11353,64 @@ export const BareApp = Html.component({
     SettingsToggledApprovals: ($, { enabled }) => {
       syncDesktopIdePreferences({ interactiveApprovals: enabled })
       return $.evolve({ interactiveApprovals: enabled })
+    },
+
+    SettingsSelectedColorTheme: ($, { themeId }) => {
+      applyColorTheme(themeId, { persist: true })
+      syncDesktopIdePreferences({ colorTheme: themeId })
+      postNativeMessage({ method: "setColorTheme", colorTheme: themeId, id: `theme_${Date.now()}` })
+      return $.evolve({
+        colorTheme: themeId,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false
+      })
+    },
+
+    SettingsHoveredColorTheme: ($, { themeId }) => {
+      if ($.model.pinnedPreviewColorTheme) {
+        return $.model
+      }
+      if (themeId !== null) {
+        applyColorTheme(themeId, { persist: false })
+        previewDesktopIdeTheme(themeId)
+        return $.evolve({
+          previewColorTheme: themeId === $.model.colorTheme ? null : themeId
+        })
+      }
+      if ($.model.previewColorTheme !== null) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
+        return $.evolve({ previewColorTheme: null })
+      }
+      return $.model
+    },
+
+    SettingsToggledPinPreviewColorTheme: ($, { themeId }) => {
+      const alreadyPinnedToThis =
+        $.model.pinnedPreviewColorTheme && $.model.previewColorTheme === themeId
+      if (alreadyPinnedToThis || themeId === $.model.colorTheme) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
+        return $.evolve({
+          previewColorTheme: null,
+          pinnedPreviewColorTheme: false
+        })
+      }
+      applyColorTheme(themeId, { persist: false })
+      previewDesktopIdeTheme(themeId)
+      return $.evolve({
+        previewColorTheme: themeId,
+        pinnedPreviewColorTheme: true
+      })
+    },
+
+    SettingsClearedColorThemePreview: ($) => {
+      applyColorTheme($.model.colorTheme, { persist: false })
+      previewDesktopIdeTheme($.model.colorTheme)
+      return $.evolve({
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false
+      })
     },
 
     IdePreferencesSynced: ($, msg) => {
@@ -11341,6 +11533,10 @@ export const BareApp = Html.component({
     },
 
     TpOpenedTeams: ($) => {
+      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
+      }
       const closeAfter = isNarrowViewport()
       const nextInspected =
         $.model.tp.inspectedTeamId ??
@@ -11364,16 +11560,24 @@ export const BareApp = Html.component({
       return $.evolve({
         settingsOpen: false,
         activeView: "teams" as const,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false,
         tp: nextTp,
         ...(closeAfter ? { sidebarOpen: false } : {})
       }).run(...cmds)
     },
 
     TpOpenedProjects: ($) => {
+      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
+      }
       const closeAfter = isNarrowViewport()
       return $.evolve({
         settingsOpen: false,
         activeView: "projects" as const,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false,
         tp: {
           ...$.model.tp,
           loading: true,
@@ -11393,11 +11597,17 @@ export const BareApp = Html.component({
     TpOpenedProject: ($, { projectId }) => {
       const pid = projectId.trim()
       if (pid.length === 0) return $.model
+      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
+      }
       const closeAfter = isNarrowViewport()
       const proj = $.model.tp.projects.find((p) => p.id === pid) ?? null
       return $.evolve({
         settingsOpen: false,
         activeView: "project" as const,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false,
         tp: {
           ...$.model.tp,
           activeProjectId: pid,
@@ -11421,11 +11631,18 @@ export const BareApp = Html.component({
       }).run(fetchBareProjectWorkspaceCmd.make({ projectId: pid }))
     },
 
-    TpBackToChat: ($) =>
-      $.evolve({
+    TpBackToChat: ($) => {
+      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
+      }
+      return $.evolve({
         settingsOpen: false,
-        activeView: "chat" as const
-      }),
+        activeView: "chat" as const,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false
+      })
+    },
 
     TpToggledProjectsGroup: ($) =>
       $.evolve({

@@ -73,3 +73,14 @@ export type ResolvedUiTheme = typeof ResolvedUiTheme.Type
 
 export const UiThemeMode = Schema.Literals(["system", "light", "dark"])
 export type UiThemeMode = typeof UiThemeMode.Type
+
+export const UiColorThemeId = Schema.Literals([
+  "dark",
+  "dark-midnight",
+  "dark-high-contrast",
+  "dark-colorblind",
+  "light",
+  "light-high-contrast",
+  "light-colorblind"
+])
+export type UiColorThemeId = typeof UiColorThemeId.Type

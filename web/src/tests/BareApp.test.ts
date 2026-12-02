@@ -4906,4 +4906,156 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
       }).pipe(Effect.provide(testLayer))
     })
   )
+
+  it.effect(
+    "renders the 7 Appearance themes without Cursor branding, supports live preview + revert + auto-revert on close, and persists selections",
+    () =>
+      Effect.gen(function* () {
+        const submitted: Array<string> = []
+        const testLayer = makeBareTestLayer(submitted)
+        const win = window as unknown as Record<string, unknown>
+        const prevBridge = win["__oaIdeBridge"]
+        const idePrefsCalls: Array<Record<string, unknown>> = []
+        const idePreviewCalls: Array<string> = []
+
+        window.localStorage.removeItem("oa.color.theme.v1")
+        window.localStorage.removeItem("oa.theme.mode.v1")
+        document.documentElement.setAttribute("data-theme", "dark")
+        document.documentElement.setAttribute("data-color-theme", "dark")
+
+        win["__oaIdeBridge"] = {
+          platform: "electron",
+          invokeIde: async (method: string, params?: Record<string, unknown>) => {
+            if (method === "ideSetPreferences" && params) {
+              idePrefsCalls.push(params)
+              return { ok: true }
+            }
+            if (method === "idePreviewTheme" && typeof params?.["colorTheme"] === "string") {
+              idePreviewCalls.push(params["colorTheme"])
+              return { ok: true }
+            }
+            return { ok: true }
+          },
+          onIdeEvent: () => () => {}
+        }
+
+        try {
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            signInTestAccount()
+            yield* TestHost.settle
+
+            // Open Settings via Account menu
+            yield* play.click(Locator.testId("bare-account-menu-trigger"))
+            yield* TestHost.settle
+            yield* play.click(Locator.testId("account-menu-item-settings"))
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.testId("bare-settings-view")).toExist()
+            yield* play.expect(Locator.testId("bare-settings-appearance")).toExist()
+
+            // Verify exact 7 theme names and zero "Cursor" branding leaks
+            const expectedThemes: ReadonlyArray<{
+              readonly id: string
+              readonly label: string
+              readonly polarity: "dark" | "light"
+            }> = [
+              { id: "dark", label: "Dark", polarity: "dark" },
+              { id: "dark-midnight", label: "Dark Midnight", polarity: "dark" },
+              { id: "dark-high-contrast", label: "Dark High Contrast", polarity: "dark" },
+              { id: "dark-colorblind", label: "Dark v2 Colorblind (Beta)", polarity: "dark" },
+              { id: "light", label: "Light", polarity: "light" },
+              { id: "light-high-contrast", label: "Light High Contrast", polarity: "light" },
+              { id: "light-colorblind", label: "Light Colorblind", polarity: "light" }
+            ]
+
+            for (const entry of expectedThemes) {
+              yield* play.expect(Locator.testId(`appearance-theme-card-${entry.id}`)).toExist()
+              yield* play
+                .expect(Locator.testId(`appearance-theme-label-${entry.id}`))
+                .toHaveText(entry.label)
+            }
+            yield* play.expect(Locator.text("Cursor")).toBeAbsent()
+            yield* play.expect(Locator.text("Cursor Dark")).toBeAbsent()
+
+            // 1. Live Preview without persisting: pin preview on Dark Midnight -> Light Colorblind -> Revert
+            yield* play.click(Locator.testId("appearance-theme-preview-dark-midnight"))
+            yield* TestHost.settle
+            assert.strictEqual(
+              document.documentElement.getAttribute("data-color-theme"),
+              "dark-midnight"
+            )
+            assert.strictEqual(document.documentElement.getAttribute("data-theme"), "dark")
+            assert.strictEqual(window.localStorage.getItem("oa.color.theme.v1"), null)
+            yield* play.expect(Locator.testId("appearance-preview-banner")).toExist()
+            assert.ok(idePreviewCalls.includes("dark-midnight"))
+
+            yield* play.click(Locator.testId("appearance-theme-preview-light-colorblind"))
+            yield* TestHost.settle
+            assert.strictEqual(
+              document.documentElement.getAttribute("data-color-theme"),
+              "light-colorblind"
+            )
+            assert.strictEqual(document.documentElement.getAttribute("data-theme"), "light")
+            assert.strictEqual(window.localStorage.getItem("oa.color.theme.v1"), null)
+
+            // Revert button restores saved theme ("dark")
+            yield* play.click(Locator.testId("appearance-preview-reset-btn"))
+            yield* TestHost.settle
+            assert.strictEqual(document.documentElement.getAttribute("data-color-theme"), "dark")
+            assert.strictEqual(document.documentElement.getAttribute("data-theme"), "dark")
+            yield* play.expect(Locator.testId("appearance-preview-banner")).toBeAbsent()
+
+            // 2. Closing Settings while previewing auto-reverts to saved theme
+            yield* play.click(Locator.testId("appearance-theme-preview-light-high-contrast"))
+            yield* TestHost.settle
+            assert.strictEqual(
+              document.documentElement.getAttribute("data-color-theme"),
+              "light-high-contrast"
+            )
+            yield* play.click(Locator.testId("bare-settings-back"))
+            yield* TestHost.settle
+            assert.strictEqual(document.documentElement.getAttribute("data-color-theme"), "dark")
+            assert.strictEqual(document.documentElement.getAttribute("data-theme"), "dark")
+
+            // Re-open Settings and select each of the 7 themes, verifying persistence + IPC sync
+            yield* play.click(Locator.testId("bare-account-menu-trigger"))
+            yield* TestHost.settle
+            yield* play.click(Locator.testId("account-menu-item-settings"))
+            yield* TestHost.settle
+
+            for (const entry of expectedThemes) {
+              yield* play.click(Locator.testId(`appearance-theme-select-${entry.id}`))
+              yield* TestHost.settle
+              assert.strictEqual(
+                document.documentElement.getAttribute("data-color-theme"),
+                entry.id
+              )
+              assert.strictEqual(
+                document.documentElement.getAttribute("data-theme"),
+                entry.polarity
+              )
+              assert.strictEqual(window.localStorage.getItem("oa.color.theme.v1"), entry.id)
+              yield* play
+                .expect(Locator.testId(`appearance-theme-select-${entry.id}`))
+                .toHaveAttribute("aria-checked", "true")
+              assert.ok(
+                idePrefsCalls.some((p) => p["colorTheme"] === entry.id),
+                `Expected ideSetPreferences({ colorTheme: "${entry.id}" })`
+              )
+            }
+          }).pipe(Effect.provide(testLayer))
+        } finally {
+          if (prevBridge === undefined) {
+            delete win["__oaIdeBridge"]
+          } else {
+            win["__oaIdeBridge"] = prevBridge
+          }
+          window.localStorage.removeItem("oa.color.theme.v1")
+          window.localStorage.removeItem("oa.theme.mode.v1")
+          document.documentElement.setAttribute("data-theme", "dark")
+          document.documentElement.setAttribute("data-color-theme", "dark")
+        }
+      })
+  )
 })

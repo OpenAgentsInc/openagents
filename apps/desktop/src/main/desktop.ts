@@ -99,7 +99,11 @@ import {
   isDesktopDevBuild
 } from "./updater.ts"
 import { requestWindowAttention, setDesktopBadgeCount } from "./windows/attention.ts"
-import { currentDesktopOs } from "./windows/defaults.ts"
+import {
+  applyColorThemeToAllWindows,
+  currentDesktopOs,
+  isValidDesktopColorTheme
+} from "./windows/defaults.ts"
 import {
   createAdditionalWindow,
   createEarlyWindow,
@@ -2307,6 +2311,13 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
       }
     }
 
+    case "idePreviewTheme": {
+      if (isValidDesktopColorTheme(params["colorTheme"])) {
+        applyColorThemeToAllWindows(params["colorTheme"])
+      }
+      return { ok: true }
+    }
+
     case "ideSetPrefs":
     case "ideSetPreferences": {
       const prevPrefs = rt.prefs
@@ -2314,6 +2325,9 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
       const patch: Partial<DesktopPrefs> = {
         ...(typeof params["selectedModel"] === "string"
           ? { selectedModel: params["selectedModel"] }
+          : {}),
+        ...(isValidDesktopColorTheme(params["colorTheme"])
+          ? { colorTheme: params["colorTheme"] }
           : {}),
         ...(typeof params["ergoEndpointUrl"] === "string"
           ? { ergoEndpointUrl: params["ergoEndpointUrl"] }
@@ -2356,6 +2370,9 @@ export async function handleIdeInvoke(req: DesktopIdeInvokeRequest): Promise<Rec
           : {})
       }
       rt.prefs = rt.store.savePrefs(patch)
+      if (prevPrefs.colorTheme !== rt.prefs.colorTheme) {
+        applyColorThemeToAllWindows(rt.prefs.colorTheme)
+      }
       rt.engine.setModel(rt.prefs.selectedModel)
       rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
       pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
@@ -3145,7 +3162,8 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
       channel: buildIdentity.channel,
       commit: buildIdentity.commit,
       isDevBuild,
-      appVersionLabel
+      appVersionLabel,
+      colorTheme: rt.prefs.colorTheme
     }),
     handleIdeInvoke,
     handleMessage: handleDesktopMessage,

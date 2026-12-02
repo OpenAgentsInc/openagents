@@ -1,10 +1,88 @@
-// Firm reason: 6 (Electron BrowserWindow appearance & Institute Noir theme defaults).
-import { nativeTheme, systemPreferences, type BrowserWindowConstructorOptions } from "electron"
+// Firm reason: 6 (Electron BrowserWindow appearance & workspace color-theme defaults).
+import {
+  BrowserWindow,
+  nativeTheme,
+  systemPreferences,
+  type BrowserWindowConstructorOptions
+} from "electron"
 import type { DesktopOsName } from "../../shared/ipc.ts"
 
-/** OpenAgents Institute Noir primary dark surface (`web/bare.html` theme-color). */
+/** OpenAgents default dark surface (`#191919` Dark / `#09090a` fallback). */
 export const INSTITUTE_NOIR_BG = "#09090a"
 export const TITLEBAR_HEIGHT = 44
+
+export type DesktopColorThemeId =
+  | "dark"
+  | "dark-midnight"
+  | "dark-high-contrast"
+  | "dark-colorblind"
+  | "light"
+  | "light-high-contrast"
+  | "light-colorblind"
+
+export interface DesktopThemeWindowColors {
+  readonly id: DesktopColorThemeId
+  readonly polarity: "dark" | "light"
+  readonly backgroundColor: string
+  readonly symbolColor: string
+}
+
+const DESKTOP_THEME_WINDOW_COLORS: Record<DesktopColorThemeId, DesktopThemeWindowColors> = {
+  dark: {
+    id: "dark",
+    polarity: "dark",
+    backgroundColor: "#191919",
+    symbolColor: "#f5f5f5"
+  },
+  "dark-midnight": {
+    id: "dark-midnight",
+    polarity: "dark",
+    backgroundColor: "#1e2127",
+    symbolColor: "#d8dee9"
+  },
+  "dark-high-contrast": {
+    id: "dark-high-contrast",
+    polarity: "dark",
+    backgroundColor: "#0a0a0a",
+    symbolColor: "#f0f0f0"
+  },
+  "dark-colorblind": {
+    id: "dark-colorblind",
+    polarity: "dark",
+    backgroundColor: "#191919",
+    symbolColor: "#f5f5f5"
+  },
+  light: {
+    id: "light",
+    polarity: "light",
+    backgroundColor: "#ffffff",
+    symbolColor: "#1c1c1c"
+  },
+  "light-high-contrast": {
+    id: "light-high-contrast",
+    polarity: "light",
+    backgroundColor: "#fcfcfc",
+    symbolColor: "#0f0f0f"
+  },
+  "light-colorblind": {
+    id: "light-colorblind",
+    polarity: "light",
+    backgroundColor: "#ffffff",
+    symbolColor: "#1c1c1c"
+  }
+}
+
+export function isValidDesktopColorTheme(raw: unknown): raw is DesktopColorThemeId {
+  return typeof raw === "string" && Object.prototype.hasOwnProperty.call(DESKTOP_THEME_WINDOW_COLORS, raw)
+}
+
+export function normalizeDesktopColorTheme(raw: unknown): DesktopColorThemeId {
+  return isValidDesktopColorTheme(raw) ? raw : "dark"
+}
+
+export function resolveDesktopThemeWindowColors(raw?: unknown): DesktopThemeWindowColors {
+  return DESKTOP_THEME_WINDOW_COLORS[normalizeDesktopColorTheme(raw)]
+}
 
 export function currentDesktopOs(): DesktopOsName {
   if (process.platform === "darwin") return "macos"
@@ -12,11 +90,14 @@ export function currentDesktopOs(): DesktopOsName {
   return "linux"
 }
 
-export function titlebarOverlay(): NonNullable<BrowserWindowConstructorOptions["titleBarOverlay"]> {
+export function titlebarOverlay(
+  colorTheme?: unknown
+): { color: string; symbolColor: string; height: number } {
+  const themeColors = resolveDesktopThemeWindowColors(colorTheme)
   const symbolColor =
     process.platform === "win32" && nativeTheme.shouldUseHighContrastColors
       ? systemPreferences.getColor("window-text")
-      : "#d4d4d8"
+      : themeColors.symbolColor
   return {
     color: "#00000000",
     symbolColor,
@@ -24,7 +105,7 @@ export function titlebarOverlay(): NonNullable<BrowserWindowConstructorOptions["
   }
 }
 
-export function platformWindowFrame(): BrowserWindowConstructorOptions {
+export function platformWindowFrame(colorTheme?: unknown): BrowserWindowConstructorOptions {
   if (process.platform === "darwin") {
     return {
       titleBarStyle: "hidden",
@@ -35,11 +116,49 @@ export function platformWindowFrame(): BrowserWindowConstructorOptions {
     return {
       frame: false,
       titleBarStyle: "hidden",
-      titleBarOverlay: titlebarOverlay()
+      titleBarOverlay: titlebarOverlay(colorTheme)
     }
   }
   // Linux: clean native window with hidden menu bar.
   return {
     autoHideMenuBar: true
+  }
+}
+
+export function applyColorThemeToBrowserWindow(win: BrowserWindow, colorTheme: unknown): void {
+  if (win.isDestroyed()) return
+  const themeColors = resolveDesktopThemeWindowColors(colorTheme)
+  try {
+    nativeTheme.themeSource = themeColors.polarity
+  } catch {
+    // ignore in headless test stubs without nativeTheme setter
+  }
+  try {
+    win.setBackgroundColor(themeColors.backgroundColor)
+  } catch {
+    // ignore
+  }
+  if (process.platform === "win32" && typeof win.setTitleBarOverlay === "function") {
+    try {
+      win.setTitleBarOverlay(titlebarOverlay(themeColors.id))
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function applyColorThemeToAllWindows(colorTheme: unknown): void {
+  const themeColors = resolveDesktopThemeWindowColors(colorTheme)
+  try {
+    nativeTheme.themeSource = themeColors.polarity
+  } catch {
+    // ignore
+  }
+  try {
+    for (const win of BrowserWindow.getAllWindows()) {
+      applyColorThemeToBrowserWindow(win, themeColors.id)
+    }
+  } catch {
+    // ignore in unit tests when BrowserWindow is mocked
   }
 }

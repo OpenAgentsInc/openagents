@@ -11,6 +11,7 @@
 @import "./styles/ai-elements.css";
 @import "./styles/login.css";
 @import "./styles/ide-workbench.css";
+@import "./styles/color-themes.css";
 
 html,
 body,

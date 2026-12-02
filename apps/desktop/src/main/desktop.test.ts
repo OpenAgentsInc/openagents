@@ -20,7 +20,11 @@ vi.mock("electron", () => ({
     quit: () => {},
     exit: () => {}
   },
-  BrowserWindow: class {},
+  BrowserWindow: class {
+    static getAllWindows(): Array<unknown> {
+      return []
+    }
+  },
   clipboard: { writeText: () => {} },
   dialog: {
     showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
@@ -30,7 +34,9 @@ vi.mock("electron", () => ({
   ipcMain: { handle: () => {}, removeHandler: () => {}, on: () => {} },
   Menu: { buildFromTemplate: () => ({ popup: () => {} }), setApplicationMenu: () => {} },
   nativeImage: { createFromPath: () => ({ isEmpty: () => true }) },
+  nativeTheme: { themeSource: "dark" as "system" | "light" | "dark", shouldUseHighContrastColors: false },
   Notification: { isSupported: () => false },
+  systemPreferences: { getColor: () => "#ffffff" },
   safeStorage: {
     isEncryptionAvailable: () => false,
     encryptString: (s: string) => Buffer.from(s, "utf8"),
@@ -147,7 +153,13 @@ import {
   installDesktopCspHeaders,
   resetDesktopCspHeadersForTests
 } from "./windows/csp.ts"
-import { INSTITUTE_NOIR_BG } from "./windows/defaults.ts"
+import {
+  INSTITUTE_NOIR_BG,
+  applyColorThemeToBrowserWindow,
+  isValidDesktopColorTheme,
+  normalizeDesktopColorTheme,
+  resolveDesktopThemeWindowColors
+} from "./windows/defaults.ts"
 import {
   getDevRendererUrl,
   isRendererUrl,
@@ -2245,9 +2257,11 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
   it("excludes top-layer popovers, dropdown options, and modal blockers from Electron window drag regions", () => {
     const electronCssPath = path.resolve(__dirname, "../renderer/electron.css")
     const electronCss = fs.readFileSync(electronCssPath, "utf8")
-    const noDragBlockIdx = electronCss.indexOf("-webkit-app-region: no-drag")
-    expect(noDragBlockIdx).toBeGreaterThan(-1)
-    const noDragSection = electronCss.slice(electronCss.indexOf("html[data-desktop-host=\"electron\"] button"), noDragBlockIdx)
+    const controlsStartIdx = electronCss.indexOf('html[data-desktop-host="electron"] button')
+    expect(controlsStartIdx).toBeGreaterThan(-1)
+    const noDragBlockIdx = electronCss.indexOf("-webkit-app-region: no-drag", controlsStartIdx)
+    expect(noDragBlockIdx).toBeGreaterThan(controlsStartIdx)
+    const noDragSection = electronCss.slice(controlsStartIdx, noDragBlockIdx)
     for (const selector of [
       "[popover]",
       "[popover] *",
@@ -2406,6 +2420,74 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       expect(fs.existsSync(mirrorPath2)).toBe(false)
     } finally {
       term.kill()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("persists and validates all 7 Appearance color themes in DesktopStore and resolves exact window chrome colors", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-desktop-themes-"))
+    const store = createDesktopStore(path.join(tmp, "desktop.db"))
+    try {
+      expect(DEFAULT_DESKTOP_PREFS.colorTheme).toBe("dark")
+      expect(store.getPrefs().colorTheme).toBe("dark")
+
+      const expectedThemes: ReadonlyArray<{
+        readonly id:
+          | "dark"
+          | "dark-midnight"
+          | "dark-high-contrast"
+          | "dark-colorblind"
+          | "light"
+          | "light-high-contrast"
+          | "light-colorblind"
+        readonly backgroundColor: string
+        readonly symbolColor: string
+        readonly polarity: "dark" | "light"
+      }> = [
+        { id: "dark", backgroundColor: "#191919", symbolColor: "#f5f5f5", polarity: "dark" },
+        { id: "dark-midnight", backgroundColor: "#1e2127", symbolColor: "#d8dee9", polarity: "dark" },
+        { id: "dark-high-contrast", backgroundColor: "#0a0a0a", symbolColor: "#f0f0f0", polarity: "dark" },
+        { id: "dark-colorblind", backgroundColor: "#191919", symbolColor: "#f5f5f5", polarity: "dark" },
+        { id: "light", backgroundColor: "#ffffff", symbolColor: "#1c1c1c", polarity: "light" },
+        { id: "light-high-contrast", backgroundColor: "#fcfcfc", symbolColor: "#0f0f0f", polarity: "light" },
+        { id: "light-colorblind", backgroundColor: "#ffffff", symbolColor: "#1c1c1c", polarity: "light" }
+      ]
+
+      for (const entry of expectedThemes) {
+        expect(isValidDesktopColorTheme(entry.id)).toBe(true)
+        const saved = store.savePrefs({ colorTheme: entry.id })
+        expect(saved.colorTheme).toBe(entry.id)
+        expect(store.getPrefs().colorTheme).toBe(entry.id)
+        expect(resolveDesktopThemeWindowColors(entry.id)).toEqual({
+          id: entry.id,
+          polarity: entry.polarity,
+          backgroundColor: entry.backgroundColor,
+          symbolColor: entry.symbolColor
+        })
+      }
+
+      expect(isValidDesktopColorTheme("cursor-dark")).toBe(false)
+      expect(normalizeDesktopColorTheme("invalid-theme")).toBe("dark")
+
+      const bgCalls: Array<string> = []
+      const overlayCalls: Array<{ color: string; symbolColor: string; height?: number }> = []
+      const fakeWindow = {
+        isDestroyed: () => false,
+        setBackgroundColor: (bg: string) => bgCalls.push(bg),
+        setTitleBarOverlay: (opts: { color: string; symbolColor: string; height?: number }) => overlayCalls.push(opts)
+      } as unknown as BrowserWindow
+
+      applyColorThemeToBrowserWindow(fakeWindow, "dark-midnight")
+      applyColorThemeToBrowserWindow(fakeWindow, "light-high-contrast")
+      expect(bgCalls).toEqual(["#1e2127", "#fcfcfc"])
+      if (process.platform === "win32") {
+        expect(overlayCalls).toEqual([
+          { color: "#00000000", symbolColor: "#d8dee9", height: 44 },
+          { color: "#00000000", symbolColor: "#0f0f0f", height: 44 }
+        ])
+      }
+    } finally {
+      store.close()
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })

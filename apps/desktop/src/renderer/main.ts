@@ -8,6 +8,11 @@ import {
   ensureNativeDispatchers
 } from "../../../../web/src/client/BareApp.ts"
 import {
+  applyColorTheme,
+  isUiColorThemeId,
+  readStoredColorTheme
+} from "../../../../web/src/ui/Theme.ts"
+import {
   dispatchDesktopIdeShortcut,
   type IdeShortcutAction
 } from "../../../../web/src/client/components/DesktopIdeWorkbench.ts"
@@ -43,9 +48,14 @@ interface ElectronRendererWindow extends Window {
   __oaBareFocus?: () => void
   __oaBareInitialCwd?: unknown
   __oaBareInitialAppVersion?: string
+  __oaBareInitialColorTheme?: string
 }
 
 const win = window as unknown as ElectronRendererWindow
+const storedStartupTheme = readStoredColorTheme()
+if (storedStartupTheme !== null) {
+  applyColorTheme(storedStartupTheme, { persist: false })
+}
 const electronApi = win.electron
 
 if (electronApi) {
@@ -114,6 +124,11 @@ if (electronApi) {
       const payload = { kind: "cwd", cwd: state.cwd, recentCwds: state.recentCwds }
       win.__oaBareInitialCwd = payload
       win.__oaBareEvent?.(payload)
+    }
+    if (isUiColorThemeId(state.colorTheme)) {
+      win.__oaBareInitialColorTheme = state.colorTheme
+      applyColorTheme(state.colorTheme, { persist: true })
+      win.__oaBareEvent?.({ kind: "colorTheme", colorTheme: state.colorTheme })
     }
   })
 }

@@ -24,9 +24,12 @@ import {
 } from "../../shared/workspace-flags.ts"
 import {
   Alert,
+  AppearanceThemeSection,
+  applyColorTheme,
   Badge,
   Button,
   ButtonLink,
+  getActiveColorTheme,
   Icon,
   type IconName,
   Input,
@@ -38,9 +41,11 @@ import {
   ItemTitle,
   KeybindingOverrideEntry,
   KeybindingsEditor,
+  readStoredColorTheme,
   SegmentedControl,
   Select,
   Switch,
+  UiColorThemeId,
   UiThemeMode
 } from "../../ui/index.ts"
 import { CommandAck, DisconnectGitHubCommand } from "../commands/SessionCommands.ts"
@@ -127,6 +132,9 @@ export type SettingsPageProps = typeof SettingsPageProps.Type
 
 const SettingsPageModel = Schema.Struct({
   navSearchQuery: Schema.String,
+  colorTheme: UiColorThemeId,
+  previewColorTheme: Schema.NullOr(UiColorThemeId),
+  pinnedPreviewColorTheme: Schema.Boolean,
   usageTab: UsageViewTab,
   usageEnvFilter: UsageEnvFilter,
   usageProviderFilter: UsageProviderFilter,
@@ -151,6 +159,10 @@ const SettingsPageMessage = UiSchema.TaggedEnum({
   SubmittedNavSearch: {},
   SelectedSection: { section: SettingsSection },
   SelectedTheme: { theme: Schema.String },
+  SelectedColorTheme: { themeId: UiColorThemeId },
+  HoveredColorTheme: { themeId: Schema.NullOr(UiColorThemeId) },
+  ToggledPinPreviewColorTheme: { themeId: UiColorThemeId },
+  ClearedColorThemePreview: {},
   SelectedMode: { mode: Schema.String },
   SelectedActivityLogMode: { mode: Schema.String },
   ToggledMinimap: { enabled: Schema.Boolean },
@@ -765,6 +777,10 @@ const SETTINGS_NAV_ITEMS: ReadonlyArray<SettingsNavItem> = [
     keywords: [
       "appearance",
       "theme",
+      "palette",
+      "midnight",
+      "high contrast",
+      "colorblind",
       "system",
       "dark",
       "light",
@@ -1165,6 +1181,8 @@ export const SettingsPage = Html.component({
   events: SettingsPageEmit,
   restore: (model) => ({
     ...model,
+    previewColorTheme: null,
+    pinnedPreviewColorTheme: false,
     micEnumerating: false,
     micTestPhase: "idle" as const,
     micTestElapsedSec: 0,
@@ -1175,9 +1193,14 @@ export const SettingsPage = Html.component({
     notice: null
   })
 }).make({
-  init: ($) =>
-    $.set({
+  init: ($) => {
+    const initialColorTheme: UiColorThemeId =
+      readStoredColorTheme() ?? ($.props.theme === "light" ? "light" : getActiveColorTheme())
+    return $.set({
       navSearchQuery: "",
+      colorTheme: initialColorTheme,
+      previewColorTheme: null,
+      pinnedPreviewColorTheme: false,
       usageTab: "cost" as const,
       usageEnvFilter: "all" as const,
       usageProviderFilter: "all" as const,
@@ -1194,7 +1217,8 @@ export const SettingsPage = Html.component({
       disconnectingGitHub: false,
       error: null,
       notice: null
-    }),
+    })
+  },
   subscriptions: ({ model, props }) => [
     ...(props.section === "voice" && !model.micEnumerated
       ? [autoEnumerateMicsSubscription]
@@ -1217,13 +1241,85 @@ export const SettingsPage = Html.component({
       )
     },
 
-    SelectedSection: ($, { section }) =>
-      $.evolve({ error: null, notice: null }).emit(
-        SettingsPageEmit.SelectedSection({ section })
-      ),
+    SelectedSection: ($, { section }) => {
+      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+      }
+      return $.evolve({
+        error: null,
+        notice: null,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false
+      }).emit(SettingsPageEmit.SelectedSection({ section }))
+    },
 
-    SelectedTheme: ($, { theme }) =>
-      $.emit(SettingsPageEmit.SelectedTheme({ theme: toThemeMode(theme) })),
+    SelectedTheme: ($, { theme }) => {
+      const mode = toThemeMode(theme)
+      const nextColorTheme: UiColorThemeId =
+        mode === "light"
+          ? $.model.colorTheme.startsWith("light")
+            ? $.model.colorTheme
+            : "light"
+          : mode === "dark"
+            ? $.model.colorTheme.startsWith("dark")
+              ? $.model.colorTheme
+              : "dark"
+            : $.model.colorTheme
+      return $.evolve({
+        colorTheme: nextColorTheme,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false
+      }).emit(SettingsPageEmit.SelectedTheme({ theme: mode }))
+    },
+
+    SelectedColorTheme: ($, { themeId }) => {
+      const spec = applyColorTheme(themeId, { persist: true })
+      return $.evolve({
+        colorTheme: themeId,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false
+      }).emit(SettingsPageEmit.SelectedTheme({ theme: spec.polarity }))
+    },
+
+    HoveredColorTheme: ($, { themeId }) => {
+      if ($.model.pinnedPreviewColorTheme) return $.model
+      if (themeId !== null) {
+        applyColorTheme(themeId, { persist: false })
+        return $.evolve({
+          previewColorTheme: themeId === $.model.colorTheme ? null : themeId
+        })
+      }
+      if ($.model.previewColorTheme !== null) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        return $.evolve({ previewColorTheme: null })
+      }
+      return $.model
+    },
+
+    ToggledPinPreviewColorTheme: ($, { themeId }) => {
+      const alreadyPinned =
+        $.model.pinnedPreviewColorTheme && $.model.previewColorTheme === themeId
+      if (alreadyPinned || themeId === $.model.colorTheme) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        return $.evolve({
+          previewColorTheme: null,
+          pinnedPreviewColorTheme: false
+        })
+      }
+      applyColorTheme(themeId, { persist: false })
+      return $.evolve({
+        previewColorTheme: themeId,
+        pinnedPreviewColorTheme: true
+      })
+    },
+
+    ClearedColorThemePreview: ($) => {
+      applyColorTheme($.model.colorTheme, { persist: false })
+      return $.evolve({
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false
+      })
+    },
 
     SelectedMode: ($, { mode }) =>
       $.emit(SettingsPageEmit.SelectedMode({ mode: toExecutionMode(mode) })),
@@ -1516,8 +1612,8 @@ export const SettingsPage = Html.component({
 
           Item(h, { variant: "outline" }).children(
             ItemContent(h, [
-              ItemTitle(h, "Appearance"),
-              ItemDescription(h, "Choose system, dark, or light workspace theme.")
+              ItemTitle(h, "Theme mode"),
+              ItemDescription(h, "Follow system dark/light preference or lock polarity.")
             ]),
             ItemActions(h, [
               SegmentedControl(h, {
@@ -1535,6 +1631,18 @@ export const SettingsPage = Html.component({
               })
             ])
           ),
+
+          AppearanceThemeSection(h, {
+            testId: "settings-appearance-themes",
+            selectedTheme: model.colorTheme,
+            previewTheme: model.previewColorTheme,
+            pinnedPreview: model.pinnedPreviewColorTheme,
+            onSelectTheme: (themeId) => SettingsPageMessage.SelectedColorTheme({ themeId }),
+            onHoverPreviewTheme: (themeId) => SettingsPageMessage.HoveredColorTheme({ themeId }),
+            onTogglePinPreviewTheme: (themeId) =>
+              SettingsPageMessage.ToggledPinPreviewColorTheme({ themeId }),
+            onClearPreview: () => SettingsPageMessage.ClearedColorThemePreview()
+          }),
 
           Item(h, { variant: "outline" }).children(
             ItemContent(h, [

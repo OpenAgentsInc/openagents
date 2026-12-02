@@ -7,6 +7,14 @@ import type { WindowState } from "./windows/window-state.ts"
 
 export type DesktopPanelTab = "files" | "review" | "terminal" | "context"
 export type LocalModelReasoningEffort = "low" | "medium" | "high"
+export type DesktopColorThemePref =
+  | "dark"
+  | "dark-midnight"
+  | "dark-high-contrast"
+  | "dark-colorblind"
+  | "light"
+  | "light-high-contrast"
+  | "light-colorblind"
 
 export interface DesktopSecretCipher {
   readonly isEncryptionAvailable: () => boolean
@@ -16,6 +24,7 @@ export interface DesktopSecretCipher {
 
 export interface DesktopPrefs {
   readonly selectedModel: string
+  readonly colorTheme: DesktopColorThemePref
   readonly panelOpen: boolean
   readonly activePanelTab: DesktopPanelTab
   readonly panelWidth: number
@@ -33,6 +42,7 @@ export interface DesktopPrefs {
 
 export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   selectedModel: "google/gemini-4-neon",
+  colorTheme: "dark",
   panelOpen: false,
   activePanelTab: "review",
   panelWidth: 440,
@@ -65,6 +75,15 @@ export interface DesktopStore {
 
 const VALID_TABS = new Set<DesktopPanelTab>(["files", "review", "terminal", "context"])
 const VALID_REASONING_EFFORTS = new Set<LocalModelReasoningEffort>(["low", "medium", "high"])
+const VALID_COLOR_THEMES = new Set<DesktopColorThemePref>([
+  "dark",
+  "dark-midnight",
+  "dark-high-contrast",
+  "dark-colorblind",
+  "light",
+  "light-high-contrast",
+  "light-colorblind"
+])
 
 function normalizeLocalModelContextTokens(raw: unknown, fallback: number): number {
   if (typeof raw !== "number" || !Number.isFinite(raw)) return fallback
@@ -290,8 +309,14 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       VALID_REASONING_EFFORTS.has(raw["localModelReasoningEffort"] as LocalModelReasoningEffort)
         ? (raw["localModelReasoningEffort"] as LocalModelReasoningEffort)
         : DEFAULT_DESKTOP_PREFS.localModelReasoningEffort
+    const colorTheme =
+      typeof raw["colorTheme"] === "string" &&
+      VALID_COLOR_THEMES.has(raw["colorTheme"] as DesktopColorThemePref)
+        ? (raw["colorTheme"] as DesktopColorThemePref)
+        : DEFAULT_DESKTOP_PREFS.colorTheme
     return {
       selectedModel: model,
+      colorTheme,
       panelOpen: typeof raw["panelOpen"] === "boolean" ? raw["panelOpen"] : DEFAULT_DESKTOP_PREFS.panelOpen,
       activePanelTab: tab,
       panelWidth,
@@ -330,6 +355,11 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         typeof patch.selectedModel === "string" && patch.selectedModel.trim().length > 0
           ? patch.selectedModel.trim()
           : prev.selectedModel,
+      colorTheme:
+        typeof patch.colorTheme === "string" &&
+        VALID_COLOR_THEMES.has(patch.colorTheme as DesktopColorThemePref)
+          ? (patch.colorTheme as DesktopColorThemePref)
+          : prev.colorTheme,
       panelOpen: typeof patch.panelOpen === "boolean" ? patch.panelOpen : prev.panelOpen,
       activePanelTab:
         patch.activePanelTab && VALID_TABS.has(patch.activePanelTab)

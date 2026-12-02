@@ -2,7 +2,11 @@
 import { app, BrowserWindow, nativeImage, screen, shell } from "electron"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { INSTITUTE_NOIR_BG, platformWindowFrame } from "./defaults.ts"
+import {
+  applyColorThemeToBrowserWindow,
+  platformWindowFrame,
+  resolveDesktopThemeWindowColors
+} from "./defaults.ts"
 import { attachNativeContextMenu } from "../native.ts"
 import { getSharedDesktopStore } from "../storage.ts"
 import { installDesktopCspHeaders } from "./csp.ts"
@@ -53,6 +57,8 @@ export function createEarlyWindow(): BrowserWindow {
 
   const smokeMode = process.env["OA_SMOKE_EXIT"] === "1"
   const deferReveal = smokeMode || (process.platform === "win32" && state.isMaximized)
+  const initialColorTheme = store.getPrefs().colorTheme
+  const themeColors = resolveDesktopThemeWindowColors(initialColorTheme)
 
   const win = new BrowserWindow({
     ...(state.x !== undefined ? { x: state.x } : {}),
@@ -64,9 +70,9 @@ export function createEarlyWindow(): BrowserWindow {
     show: !deferReveal,
     autoHideMenuBar: true,
     title: "OpenAgents",
-    backgroundColor: INSTITUTE_NOIR_BG,
+    backgroundColor: themeColors.backgroundColor,
     ...(icon.isEmpty() ? {} : { icon }),
-    ...platformWindowFrame(),
+    ...platformWindowFrame(initialColorTheme),
     webPreferences: {
       preload: path.join(mainDir, "../preload/index.cjs"),
       contextIsolation: true,
@@ -82,6 +88,7 @@ export function createEarlyWindow(): BrowserWindow {
   }
 
   manageWindowState(win, (next) => store.saveWindowState(next))
+  applyColorThemeToBrowserWindow(win, initialColorTheme)
   attachNativeContextMenu(win)
 
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -130,6 +137,8 @@ export function createAdditionalWindow(): BrowserWindow {
     matching: (bounds) => screen.getDisplayMatching(bounds).workArea
   })
   const icon = nativeImage.createFromPath(resolveIconPath(mainDir))
+  const initialColorTheme = store.getPrefs().colorTheme
+  const themeColors = resolveDesktopThemeWindowColors(initialColorTheme)
   const win = new BrowserWindow({
     ...(base.x !== undefined ? { x: base.x + 28 } : {}),
     ...(base.y !== undefined ? { y: base.y + 28 } : {}),
@@ -140,9 +149,9 @@ export function createAdditionalWindow(): BrowserWindow {
     show: process.env["OA_SMOKE_EXIT"] !== "1",
     autoHideMenuBar: true,
     title: "OpenAgents",
-    backgroundColor: INSTITUTE_NOIR_BG,
+    backgroundColor: themeColors.backgroundColor,
     ...(icon.isEmpty() ? {} : { icon }),
-    ...platformWindowFrame(),
+    ...platformWindowFrame(initialColorTheme),
     webPreferences: {
       preload: path.join(mainDir, "../preload/index.cjs"),
       contextIsolation: true,
