@@ -3,10 +3,14 @@ import { DevTools } from "@effect/ui-devtools"
 import { BrowserHost, BrowserRouter, HtmlHydrate } from "effect/ui/html"
 import { Effect, Layer } from "effect"
 import { App } from "./App.ts"
+import { installDesktopHost } from "./services/DesktopHost.ts"
 import { makeWebClientLayers } from "./services/SharedCloudLayers.ts"
 import { getDefaultOfflineOutbox } from "./services/OfflineOutbox.ts"
+import { registerStaticAssetServiceWorker } from "./services/ServiceWorkerRegistration.ts"
 import { registerOpenAgentsWebMcp } from "./services/WebMcp.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
+
+installDesktopHost()
 
 const Services = Layer.mergeAll(
   BrowserRouter.layer({ routes: AppRoute, focus: false }),
@@ -83,6 +87,7 @@ const Main = Layer.effectDiscard(
     installNativeServerRouteGuard()
     getDefaultOfflineOutbox().installLifecycleListeners()
     registerOpenAgentsWebMcp()
+    registerStaticAssetServiceWorker()
     const rootEl = document.getElementById("app")
     if (!rootEl) return
     const stateEl = document.getElementById("state")

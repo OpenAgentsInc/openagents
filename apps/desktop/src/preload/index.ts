@@ -107,6 +107,9 @@ if (trustedBootstrap) {
       openNewWindow: () => {
         ipcRenderer.send(OA_IPC.OPEN_NEW_WINDOW)
       },
+      openCommandMenu: () => {
+        ipcRenderer.send(OA_IPC.OPEN_COMMAND_MENU)
+      },
       setDockBadge: (text) => {
         ipcRenderer.send(OA_IPC.SET_DOCK_BADGE, text)
       },

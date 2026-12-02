@@ -91,6 +91,14 @@ export function loadRendererWindow(win: BrowserWindow, html = "index.html"): voi
 
   if (isRemoteTarget) {
     let fellBack = false
+    const triggerOfflineFallback = (validatedURL: string) => {
+      if (fellBack) return
+      if (validatedURL.startsWith(`${RENDERER_PROTOCOL}://${RENDERER_HOST}/`)) return
+      fellBack = true
+      if (!win.isDestroyed()) {
+        void win.loadURL(fallbackUrl)
+      }
+    }
     const onFailLoad = (
       _event: Electron.Event,
       errorCode: number,
@@ -101,13 +109,20 @@ export function loadRendererWindow(win: BrowserWindow, html = "index.html"): voi
       if (!isMainFrame || fellBack) return
       // Ignore ERR_ABORTED (-3) caused by intentional redirects/reloads
       if (errorCode === -3) return
-      if (validatedURL.startsWith(`${RENDERER_PROTOCOL}://${RENDERER_HOST}/`)) return
-      fellBack = true
-      if (!win.isDestroyed()) {
-        void win.loadURL(fallbackUrl)
+      triggerOfflineFallback(validatedURL)
+    }
+    const onDidNavigate = (
+      _event: Electron.Event,
+      url: string,
+      httpResponseCode: number
+    ) => {
+      if (fellBack) return
+      if (typeof httpResponseCode === "number" && httpResponseCode >= 400) {
+        triggerOfflineFallback(url)
       }
     }
     win.webContents?.on?.("did-fail-load", onFailLoad)
+    win.webContents?.on?.("did-navigate", onDidNavigate)
   }
 
   void win.loadURL(targetUrl)

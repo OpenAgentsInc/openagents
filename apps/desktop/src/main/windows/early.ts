@@ -1,7 +1,6 @@
 // Firm reason: 6 (Electron window-first early BrowserWindow creation, synchronous bootstrap state & native shell IPC).
 import {
   DESKTOP_BRIDGE_VERSION,
-  createHapticCooldownGate,
   serializeDesktopBootstrapArg,
   type DesktopBootstrapState,
   type DesktopBootstrapTheme,
@@ -22,9 +21,15 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { OA_IPC } from "../../shared/ipc.ts"
 import { attachNativeContextMenu, revealInFileManager } from "../native.ts"
+import { defaultDesktopHaptics } from "../native/haptics.ts"
 import { loadPersistedCwdState } from "../state.ts"
 import { getSharedDesktopStore } from "../storage.ts"
 import { formatDesktopDisplayVersion, readStampedBuildInfo } from "../updater-error.ts"
+import {
+  openCommandPaletteMenu,
+  registerGlobalCommandPaletteShortcut,
+  unregisterGlobalCommandPaletteShortcut
+} from "./commandPalette.ts"
 import { installDesktopCspHeaders } from "./csp.ts"
 import {
   applyColorThemeToAllWindows,
@@ -47,8 +52,6 @@ let earlyWindow: BrowserWindow | null = null
 let earlyClosed = false
 let protocolRegistered = false
 let shellIpcRegistered = false
-
-const hapticGate = createHapticCooldownGate(50)
 
 function resolveIconPath(mainDir: string): string {
   const iconName = process.platform === "win32" ? "icon.ico" : "icon.png"
@@ -219,6 +222,11 @@ function registerShellIpcHandlers(): void {
     createAdditionalWindow()
   })
 
+  ipcMain.on(OA_IPC.OPEN_COMMAND_MENU, (event) => {
+    if (!isTrustedIpcSender(event)) return
+    openCommandPaletteMenu()
+  })
+
   ipcMain.on(OA_IPC.SET_DOCK_BADGE, (event, text: unknown) => {
     if (!isTrustedIpcSender(event) || typeof text !== "string") return
     if (process.platform === "darwin" && app.dock && typeof app.dock.setBadge === "function") {
@@ -268,10 +276,18 @@ function registerShellIpcHandlers(): void {
   })
 
   ipcMain.on(OA_IPC.PERFORM_HAPTIC, (event, type: unknown) => {
-    if (!isTrustedIpcSender(event) || process.platform !== "darwin") return
-    if (!hapticGate.accept(type)) return
-    // Rate-limited hook ready for optional native NSHapticFeedbackManager addon
+    if (!isTrustedIpcSender(event)) return
+    defaultDesktopHaptics.perform(type)
   })
+
+  registerGlobalCommandPaletteShortcut()
+  try {
+    app.on("will-quit", () => {
+      unregisterGlobalCommandPaletteShortcut()
+    })
+  } catch {
+    // ignore in headless stubs
+  }
 
   try {
     nativeTheme.on("updated", () => {

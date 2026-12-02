@@ -11,11 +11,15 @@ import {
   readStoredColorTheme
 } from "@openagentsinc/ui/Theme.ts"
 import {
+  dispatchBareAck,
   dispatchBareNewChat,
   dispatchBareOpenModelPicker,
+  dispatchBareRpc,
   dispatchBareToggleSidebar,
-  ensureNativeDispatchers
-} from "../BareApp.ts"
+  dispatchBareWorkerEvent,
+  ensureNativeDispatchers,
+  focusBareInput
+} from "../bare/bridge.ts"
 import {
   dispatchDesktopIdeShortcut,
   type IdeShortcutAction
@@ -51,13 +55,6 @@ interface DesktopHostWindow extends Window {
   readonly OpenAgentsDesktop?: OpenAgentsDesktopBridge
   readonly electron?: LegacyElectronBridgeApi
   __oaDesktopPostMessage?: (payload: unknown) => void
-  __oaBareEvent?: (raw: unknown) => void
-  __oaBareAck?: (id: string, accepted: boolean) => void
-  __oaBareRpc?: (id: string, result: unknown) => void
-  __oaBareFocus?: () => void
-  __oaBareInitialCwd?: unknown
-  __oaBareInitialAppVersion?: string
-  __oaBareInitialColorTheme?: string
 }
 
 let installed = false
@@ -103,7 +100,7 @@ function handleShortcutAction(action: string): void {
   }
 }
 
-function applyBootstrapStateToBareHost(win: DesktopHostWindow, state: DesktopBootstrapState): void {
+function applyBootstrapStateToBareHost(state: DesktopBootstrapState): void {
   const root = document.documentElement
   root.setAttribute("data-desktop-host", "electron")
   root.setAttribute("data-desktop-os", state.os)
@@ -118,18 +115,14 @@ function applyBootstrapStateToBareHost(win: DesktopHostWindow, state: DesktopBoo
       isDevBuild: state.isDevBuild
     })
   if (versionLabel) {
-    win.__oaBareInitialAppVersion = versionLabel
-    win.__oaBareEvent?.({ kind: "appVersion", version: versionLabel })
+    dispatchBareWorkerEvent({ kind: "appVersion", version: versionLabel })
   }
   if (state.cwd) {
-    const payload = { kind: "cwd", cwd: state.cwd, recentCwds: state.recentCwds }
-    win.__oaBareInitialCwd = payload
-    win.__oaBareEvent?.(payload)
+    dispatchBareWorkerEvent({ kind: "cwd", cwd: state.cwd, recentCwds: state.recentCwds })
   }
   if (isUiColorThemeId(state.theme.id)) {
-    win.__oaBareInitialColorTheme = state.theme.id
     applyColorTheme(state.theme.id, { persist: true })
-    win.__oaBareEvent?.({ kind: "colorTheme", colorTheme: state.theme.id })
+    dispatchBareWorkerEvent({ kind: "colorTheme", colorTheme: state.theme.id })
   }
 }
 
@@ -147,24 +140,19 @@ export function installDesktopHost(): boolean {
 
   if (bridge) {
     installed = true
-    win.__oaDesktopPostMessage = (payload: unknown) => {
-      bridge.agent.postMessage(payload)
-    }
-
-    ensureNativeDispatchers()
-    applyBootstrapStateToBareHost(win, bridge.initialState)
+    applyBootstrapStateToBareHost(bridge.initialState)
 
     bridge.agent.onEvent((event) => {
-      win.__oaBareEvent?.(event)
+      dispatchBareWorkerEvent(event)
     })
     bridge.agent.onAck(({ id, accepted }) => {
-      win.__oaBareAck?.(id, accepted)
+      dispatchBareAck(id, accepted)
     })
     bridge.agent.onRpc(({ id, result }) => {
-      win.__oaBareRpc?.(id, result)
+      dispatchBareRpc(id, result)
     })
     bridge.window.onFocus(() => {
-      win.__oaBareFocus?.()
+      focusBareInput(true)
     })
     bridge.window.onFullScreenChange((isFullScreen) => {
       document.documentElement.setAttribute(
@@ -203,10 +191,10 @@ export function installDesktopHost(): boolean {
     }
 
     ensureNativeDispatchers()
-    legacy.onEvent((event) => win.__oaBareEvent?.(event))
-    legacy.onAck(({ id, accepted }) => win.__oaBareAck?.(id, accepted))
-    legacy.onRpc(({ id, result }) => win.__oaBareRpc?.(id, result))
-    legacy.onFocus(() => win.__oaBareFocus?.())
+    legacy.onEvent((event) => dispatchBareWorkerEvent(event))
+    legacy.onAck(({ id, accepted }) => dispatchBareAck(id, accepted))
+    legacy.onRpc(({ id, result }) => dispatchBareRpc(id, result))
+    legacy.onFocus(() => focusBareInput(true))
     legacy.onShortcut((action) => handleShortcutAction(action))
 
     void legacy.initialState.then((state) => {
@@ -222,18 +210,14 @@ export function installDesktopHost(): boolean {
           isDevBuild: state.isDevBuild
         })
       if (versionLabel) {
-        win.__oaBareInitialAppVersion = versionLabel
-        win.__oaBareEvent?.({ kind: "appVersion", version: versionLabel })
+        dispatchBareWorkerEvent({ kind: "appVersion", version: versionLabel })
       }
       if (state.cwd) {
-        const payload = { kind: "cwd", cwd: state.cwd, recentCwds: state.recentCwds }
-        win.__oaBareInitialCwd = payload
-        win.__oaBareEvent?.(payload)
+        dispatchBareWorkerEvent({ kind: "cwd", cwd: state.cwd, recentCwds: state.recentCwds })
       }
       if (isUiColorThemeId(state.colorTheme)) {
-        win.__oaBareInitialColorTheme = state.colorTheme
         applyColorTheme(state.colorTheme, { persist: true })
-        win.__oaBareEvent?.({ kind: "colorTheme", colorTheme: state.colorTheme })
+        dispatchBareWorkerEvent({ kind: "colorTheme", colorTheme: state.colorTheme })
       }
     })
     return true

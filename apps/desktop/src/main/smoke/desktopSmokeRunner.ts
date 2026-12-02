@@ -152,9 +152,10 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         const hostAttr = document.documentElement.getAttribute("data-desktop-host") || "";
         const osAttr = document.documentElement.getAttribute("data-desktop-os") || "";
         const hasBridge =
-          typeof window.__oaDesktopPostMessage === "function" &&
-          typeof window.electron?.postMessage === "function" &&
-          typeof window.electron?.invokeIde === "function";
+          typeof window.OpenAgentsDesktop?.agent?.postMessage === "function" &&
+          typeof window.OpenAgentsDesktop?.ide?.invoke === "function" &&
+          window.OpenAgentsDesktop?.bridgeVersion === 1 &&
+          typeof window.OpenAgentsDesktop?.initialState?.os === "string";
         const initialState = window.electron?.initialState ? await window.electron.initialState : null;
         const ideState = window.electron?.invokeIde ? await window.electron.invokeIde("ideGetState") : null;
         const dirListing = window.electron?.invokeIde ? await window.electron.invokeIde("ideListDir", { relDir: "" }) : null;

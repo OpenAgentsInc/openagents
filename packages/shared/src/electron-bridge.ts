@@ -70,6 +70,7 @@ export interface OpenAgentsDesktopBridge {
     readonly titlebarDoubleClick: () => void
     readonly setFullScreen: (fullScreen: boolean) => void
     readonly openNewWindow: () => void
+    readonly openCommandMenu?: () => void
     readonly setDockBadge: (text: string) => void
     readonly onFocus: (listener: () => void) => () => void
     readonly onFullScreenChange: (listener: (isFullScreen: boolean) => void) => () => void

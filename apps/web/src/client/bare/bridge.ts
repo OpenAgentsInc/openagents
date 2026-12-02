@@ -433,7 +433,15 @@ let nextRequestSeq = 0
 
 export const postNativeMessage = (payload: unknown): boolean => {
   if (typeof window === "undefined") return false
-  const win = window as unknown as NativeDesktopWindow
+  const win = window as unknown as NativeDesktopWindow & {
+    readonly OpenAgentsDesktop?: {
+      readonly agent?: { readonly postMessage?: (payload: unknown) => void } | undefined
+    } | undefined
+  }
+  if (typeof win.OpenAgentsDesktop?.agent?.postMessage === "function") {
+    win.OpenAgentsDesktop.agent.postMessage(payload)
+    return true
+  }
   if (typeof win.__oaDesktopPostMessage === "function") {
     win.__oaDesktopPostMessage(payload)
     return true
@@ -607,26 +615,30 @@ export const dispatchBareWorkerEvent = (raw: unknown, at = Date.now()): void => 
   }
 }
 
+export const dispatchBareAck = (id: string, accepted: boolean): void => {
+  const resolve = pendingAcks.get(id)
+  if (resolve) {
+    pendingAcks.delete(id)
+    resolve(accepted)
+  }
+}
+
+export const dispatchBareRpc = (id: string, result: unknown): void => {
+  const resolve = pendingRpcs.get(id)
+  if (resolve) {
+    pendingRpcs.delete(id)
+    resolve(result)
+  }
+}
+
 export const ensureNativeDispatchers = (): void => {
   if (typeof window === "undefined") return
   const win = window as unknown as NativeDesktopWindow
   if (win.__oaBareAck === undefined) {
-    win.__oaBareAck = (id: string, accepted: boolean) => {
-      const resolve = pendingAcks.get(id)
-      if (resolve) {
-        pendingAcks.delete(id)
-        resolve(accepted)
-      }
-    }
+    win.__oaBareAck = dispatchBareAck
   }
   if (win.__oaBareRpc === undefined) {
-    win.__oaBareRpc = (id: string, result: unknown) => {
-      const resolve = pendingRpcs.get(id)
-      if (resolve) {
-        pendingRpcs.delete(id)
-        resolve(result)
-      }
-    }
+    win.__oaBareRpc = dispatchBareRpc
   }
   if (win.__oaBareEvent === undefined) {
     win.__oaBareEvent = (raw: unknown) => {

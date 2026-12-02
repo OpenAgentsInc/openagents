@@ -12,7 +12,6 @@
     "isolatedModules": true
   },
   "include": [
-    "src/renderer/**/*.ts",
     "src/shared/**/*.ts"
   ]
 }

@@ -14,6 +14,7 @@ export const OA_IPC = {
   SET_FULL_SCREEN: "oa:desktop:set-full-screen",
   FULL_SCREEN_CHANGE: "oa:desktop:full-screen-change",
   OPEN_NEW_WINDOW: "oa:desktop:open-new-window",
+  OPEN_COMMAND_MENU: "oa:desktop:open-command-menu",
   SET_DOCK_BADGE: "oa:desktop:set-dock-badge",
   REPORT_THEME_CHANGE: "oa:desktop:report-theme-change",
   NATIVE_THEME_CHANGE: "oa:desktop:native-theme-change",
