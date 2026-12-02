@@ -1930,6 +1930,8 @@ interface DesktopRuntime {
   readonly trustedCwds: Set<string>
   readonly cwdSwitcher: WorkingDirectorySwitcher
   lastGitSnapshot: GitReviewSnapshot | null
+  gitRefreshInFlight: Promise<GitReviewSnapshot> | null
+  lastGitRefreshAt: number
   readonly replyPreviewByConv: Map<string, string>
   readonly pendingApprovalIds: Set<string>
 }
@@ -2056,12 +2058,32 @@ function ensureRuntime(): DesktopRuntime {
     }
   )
 
-  const refreshGitStatusAndPush = async (): Promise<GitReviewSnapshot> => {
+  const refreshGitStatusAndPush = (opts?: { readonly minIntervalMs?: number }): Promise<GitReviewSnapshot> => {
     const curRt = rt!
-    const snapshot = await getGitReviewSnapshot(curRt.activeCwd)
-    curRt.lastGitSnapshot = snapshot
-    pushIdeEventToWeb({ kind: "git", snapshot })
-    return snapshot
+    if (curRt.gitRefreshInFlight) return curRt.gitRefreshInFlight
+    const minIntervalMs = opts?.minIntervalMs ?? 0
+    if (
+      minIntervalMs > 0 &&
+      curRt.lastGitSnapshot &&
+      Date.now() - curRt.lastGitRefreshAt < minIntervalMs
+    ) {
+      return Promise.resolve(curRt.lastGitSnapshot)
+    }
+    const cwd = curRt.activeCwd
+    const pending = getGitReviewSnapshot(cwd)
+      .then((snapshot) => {
+        curRt.lastGitSnapshot = snapshot
+        curRt.lastGitRefreshAt = Date.now()
+        pushIdeEventToWeb({ kind: "git", snapshot })
+        return snapshot
+      })
+      .finally(() => {
+        if (curRt.gitRefreshInFlight === pending) {
+          curRt.gitRefreshInFlight = null
+        }
+      })
+    curRt.gitRefreshInFlight = pending
+    return pending
   }
 
   const engine = new OpenAgentsEngine({
@@ -2250,6 +2272,8 @@ function ensureRuntime(): DesktopRuntime {
     trustedCwds,
     cwdSwitcher,
     lastGitSnapshot: null,
+    gitRefreshInFlight: null,
+    lastGitRefreshAt: 0,
     replyPreviewByConv: new Map<string, string>(),
     pendingApprovalIds: new Set<string>()
   }
@@ -2357,12 +2381,30 @@ function pushCwdStateToWeb(): void {
   })
 }
 
-async function refreshGitStatusAndPush(): Promise<GitReviewSnapshot> {
+async function refreshGitStatusAndPush(opts?: {
+  readonly minIntervalMs?: number
+}): Promise<GitReviewSnapshot> {
   const rt = ensureRuntime()
-  const snapshot = await getGitReviewSnapshot(rt.activeCwd)
-  rt.lastGitSnapshot = snapshot
-  pushIdeEventToWeb({ kind: "git", snapshot })
-  return snapshot
+  if (rt.gitRefreshInFlight) return rt.gitRefreshInFlight
+  const minIntervalMs = opts?.minIntervalMs ?? 0
+  if (minIntervalMs > 0 && rt.lastGitSnapshot && Date.now() - rt.lastGitRefreshAt < minIntervalMs) {
+    return rt.lastGitSnapshot
+  }
+  const cwd = rt.activeCwd
+  const pending = getGitReviewSnapshot(cwd)
+    .then((snapshot) => {
+      rt.lastGitSnapshot = snapshot
+      rt.lastGitRefreshAt = Date.now()
+      pushIdeEventToWeb({ kind: "git", snapshot })
+      return snapshot
+    })
+    .finally(() => {
+      if (rt.gitRefreshInFlight === pending) {
+        rt.gitRefreshInFlight = null
+      }
+    })
+  rt.gitRefreshInFlight = pending
+  return pending
 }
 
 async function verifyAuthStateAsync(): Promise<void> {
@@ -3679,7 +3721,7 @@ function attachWindowListeners(win: BrowserWindow): void {
   rt.windows.register(win)
   win.on("focus", () => {
     focusWebInput()
-    void refreshGitStatusAndPush().catch(() => undefined)
+    void refreshGitStatusAndPush({ minIntervalMs: 3_000 }).catch(() => undefined)
   })
   win.on("enter-full-screen", () => {
     void win.webContents.executeJavaScript(

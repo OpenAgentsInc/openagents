@@ -5,6 +5,9 @@ import path from "node:path"
 
 const GIT_TIMEOUT_MS = 8_000
 const MAX_DIFF_CHARS = 180_000
+const MAX_REVIEW_FILES = 250
+const MAX_UNTRACKED_LINECOUNT_FILES = 50
+const MAX_UNTRACKED_LINECOUNT_BYTES = 128 * 1024
 
 export type GitChangeKind = "modified" | "added" | "deleted" | "renamed" | "untracked"
 
@@ -80,7 +83,7 @@ function classifyStatus(x: string, y: string): GitChangeKind {
 }
 
 export async function getGitReviewSnapshot(cwd: string): Promise<GitReviewSnapshot> {
-  const inside = await runGit(cwd, ["rev-parse", "--is-inside-work-tree"])
+  const inside = await runGit(cwd, ["--no-optional-locks", "rev-parse", "--is-inside-work-tree"])
   if (!inside.ok || inside.stdout.trim() !== "true") {
     return {
       isGitRepo: false,
@@ -92,11 +95,14 @@ export async function getGitReviewSnapshot(cwd: string): Promise<GitReviewSnapsh
     }
   }
 
+  // Use `-unormal` so large untracked directories (e.g. build/ or leftover
+  // workspace trees with tens of thousands of files) collapse to directory entries instead
+  // of enumerating every nested file.
   const [branchRes, statusRes, unstagedStatRes, stagedStatRes] = await Promise.all([
-    runGit(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]),
-    runGit(cwd, ["status", "--porcelain=v1", "-z", "-uall"]),
-    runGit(cwd, ["diff", "--numstat"]),
-    runGit(cwd, ["diff", "--cached", "--numstat"])
+    runGit(cwd, ["--no-optional-locks", "rev-parse", "--abbrev-ref", "HEAD"]),
+    runGit(cwd, ["--no-optional-locks", "status", "--porcelain=v1", "-z", "-unormal"]),
+    runGit(cwd, ["--no-optional-locks", "diff", "--numstat"]),
+    runGit(cwd, ["--no-optional-locks", "diff", "--cached", "--numstat"])
   ])
 
   const branch = branchRes.ok ? branchRes.stdout.trim() : ""
@@ -104,8 +110,10 @@ export async function getGitReviewSnapshot(cwd: string): Promise<GitReviewSnapsh
   const stagedStats = stagedStatRes.ok ? parseNumstat(stagedStatRes.stdout) : new Map()
 
   const files: Array<GitChangedFile> = []
+  const untrackedToCount: Array<{ readonly index: number; readonly full: string }> = []
   const tokens = statusRes.stdout.split("\0")
   for (let i = 0; i < tokens.length; i++) {
+    if (files.length >= MAX_REVIEW_FILES) break
     const entry = tokens[i]
     if (!entry || entry.length < 3) continue
     const x = entry[0]!
@@ -120,24 +128,10 @@ export async function getGitReviewSnapshot(cwd: string): Promise<GitReviewSnapsh
     const unstaged = y !== " " || status === "untracked"
     const u = unstagedStats.get(rawPath)
     const s = stagedStats.get(rawPath)
-    let additions = (u?.add ?? 0) + (s?.add ?? 0)
+    const additions = (u?.add ?? 0) + (s?.add ?? 0)
     const deletions = (u?.del ?? 0) + (s?.del ?? 0)
 
-    if (status === "untracked" && additions === 0) {
-      try {
-        const full = path.join(cwd, rawPath)
-        const stat = fs.statSync(full)
-        if (stat.isFile() && stat.size <= 128 * 1024) {
-          const text = fs.readFileSync(full, "utf8")
-          if (!text.includes("\0")) {
-            additions = text.length === 0 ? 0 : text.split("\n").length
-          }
-        }
-      } catch {
-        // ignore unreadable untracked files
-      }
-    }
-
+    const idx = files.length
     files.push({
       path: rawPath,
       status,
@@ -146,6 +140,37 @@ export async function getGitReviewSnapshot(cwd: string): Promise<GitReviewSnapsh
       additions,
       deletions
     })
+
+    if (
+      status === "untracked" &&
+      additions === 0 &&
+      !rawPath.endsWith("/") &&
+      untrackedToCount.length < MAX_UNTRACKED_LINECOUNT_FILES
+    ) {
+      untrackedToCount.push({ index: idx, full: path.join(cwd, rawPath) })
+    }
+  }
+
+  // Count lines asynchronously (never blocking the Electron main thread with sync I/O)
+  // and only for the bounded set of visible untracked files.
+  if (untrackedToCount.length > 0) {
+    await Promise.all(
+      untrackedToCount.map(async ({ index, full }) => {
+        try {
+          const stat = await fs.promises.stat(full)
+          if (stat.isFile() && stat.size <= MAX_UNTRACKED_LINECOUNT_BYTES) {
+            const text = await fs.promises.readFile(full, "utf8")
+            if (!text.includes("\0")) {
+              const additions = text.length === 0 ? 0 : text.split("\n").length
+              const cur = files[index]!
+              files[index] = { ...cur, additions }
+            }
+          }
+        } catch {
+          // ignore unreadable untracked files
+        }
+      })
+    )
   }
 
   let totalAdditions = 0
@@ -161,7 +186,7 @@ export async function getGitReviewSnapshot(cwd: string): Promise<GitReviewSnapsh
     branch,
     totalAdditions,
     totalDeletions,
-    files: files.slice(0, 250)
+    files
   }
 }
 
@@ -191,12 +216,14 @@ export async function getGitFileDiff(
     } else {
       try {
         const full = path.resolve(cwd, clean)
-        const canonRoot = fs.realpathSync(path.resolve(cwd))
-        const canonFile = fs.realpathSync(full)
+        const [canonRoot, canonFile] = await Promise.all([
+          fs.promises.realpath(path.resolve(cwd)),
+          fs.promises.realpath(full)
+        ])
         if (canonFile.startsWith(canonRoot + path.sep)) {
-          const stat = fs.statSync(canonFile)
-          if (stat.isFile() && stat.size <= 128 * 1024) {
-            const text = fs.readFileSync(canonFile, "utf8")
+          const stat = await fs.promises.stat(canonFile)
+          if (stat.isFile() && stat.size <= MAX_UNTRACKED_LINECOUNT_BYTES) {
+            const text = await fs.promises.readFile(canonFile, "utf8")
             if (!text.includes("\0")) {
               const lines = text.split("\n")
               patch = [

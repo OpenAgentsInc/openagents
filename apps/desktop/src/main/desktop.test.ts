@@ -614,6 +614,39 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
     }
   })
 
+  it("collapses large untracked directories in getGitReviewSnapshot and avoids sync fs I/O in git.ts", async () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "oa-ide-git-untracked-"))
+    try {
+      expect((await initGitRepository(repo)).ok).toBe(true)
+      execFileSync("git", ["config", "user.email", "test@openagents.com"], { cwd: repo, stdio: "ignore" })
+      execFileSync("git", ["config", "user.name", "OpenAgents Test"], { cwd: repo, stdio: "ignore" })
+      fs.writeFileSync(path.join(repo, "tracked.txt"), "ok\n")
+      expect((await stageAllGitFiles(repo)).ok).toBe(true)
+      expect((await commitGitChanges(repo, "init")).ok).toBe(true)
+
+      const bigUntracked = path.join(repo, "big-untracked")
+      fs.mkdirSync(bigUntracked)
+      for (let i = 0; i < 400; i++) {
+        fs.writeFileSync(path.join(bigUntracked, `file-${i}.txt`), `line-${i}\n`)
+      }
+      fs.writeFileSync(path.join(repo, "single-untracked.md"), "one\ntwo\n")
+
+      const snap = await getGitReviewSnapshot(repo)
+      expect(snap.isGitRepo).toBe(true)
+      expect(snap.files.some((f) => f.path === "big-untracked/" && f.status === "untracked")).toBe(true)
+      expect(snap.files.some((f) => f.path === "single-untracked.md" && f.additions === 3)).toBe(true)
+      // Must NOT expand all 400 nested untracked files.
+      expect(snap.files.length).toBeLessThan(10)
+
+      const gitSrc = fs.readFileSync(path.join(import.meta.dirname, "ide/git.ts"), "utf8")
+      expect(gitSrc).not.toContain("readFileSync")
+      expect(gitSrc).not.toContain("statSync")
+      expect(gitSrc).not.toContain("-uall")
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true })
+    }
+  })
+
   it("supports multi-tab interactive terminal create, rename, command execution, and close", async () => {
     expect(stripTerminalAnsi("\x1b[32mhello\x1b[0m\r\n")).toBe("hello\n")
 
