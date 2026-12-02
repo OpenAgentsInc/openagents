@@ -4,7 +4,7 @@
 #load "../tests/tensor-placement-checks.coax";  // the checks' session and ready allocation
 #authority;
 // book:begin records
-TdDevice :: enum u8 {cpu;cuda;metal;}
+TdDevice :: enum u8 {cpu;cuda;metal;tpu;}
 TdDtype :: enum u8 {f32;f16;bf16;}
 TdStatus :: enum u8 {ok;device;dtype;shape;capacity;budget;state;busy;number;arithmetic;counter;alias;driver;absent;cancelled;memory;}
 TdIds :: struct {session:int=1;storage:int=1;}
@@ -28,6 +28,8 @@ TD_BUDGET_LIMIT :: 1073741824;
     #assert td_promote(TdDtype.f16,TdDtype.bf16)==TdDtype.f32 && td_promote(TdDtype.f32,TdDtype.bf16)==TdDtype.f32;
     #assert !td_device_known(255) && !td_dtype_known(255);
     #assert td_session(1,TdDevice.cuda,1000000,false,true).status==TdStatus.absent;
+    #assert td_session(1,TdDevice.tpu,1000000,false,true).status==TdStatus.absent;
+    #assert td_session(1,TdDevice.tpu,1000000,true,true).status==TdStatus.ok;
     #assert td_session(1,TdDevice.cpu,1000000,true,false).status==TdStatus.device;
     #assert td_session(1,TdDevice.cpu,-1,true,true).status==TdStatus.budget;
     ids:=TdIds.{};a:=td_issue(ids,true);b:=td_issue(a.next,false);#assert a.identity==1 && b.identity==1 && b.next.storage==2 && b.next.session==2;
@@ -83,7 +85,7 @@ TD_BUDGET_LIMIT :: 1073741824;
 }
 
 #test "tags, widths and alignment" {
-    for tag:0..<256 {#assert td_device_known(cast(u8)tag)==(tag<3) && td_dtype_known(cast(u8)tag)==(tag<3);}
+    for tag:0..<256 {#assert td_device_known(cast(u8)tag)==(tag<4) && td_dtype_known(cast(u8)tag)==(tag<3);}
     #assert td_width(TdDtype.f32)==4 && td_width(TdDtype.f16)==2 && td_width(TdDtype.bf16)==2;
     #assert td_align(0)==0 && td_align(1)==16 && td_align(15)==16 && td_align(16)==16 && td_align(17)==32;
 }
@@ -254,7 +256,7 @@ TD_BUDGET_LIMIT :: 1073741824;
     rng.next=-1;#assert td_rng_reserve(rng,1).status==TdStatus.counter;
 }
 
-td_device_known :: (tag:u8)->bool #export_c #effects(all) {return tag<3;}
+td_device_known :: (tag:u8)->bool #export_c #effects(all) {return tag<4;}
 td_dtype_known :: (tag:u8)->bool #export_c #effects(all) {return tag<3;}
 td_width :: (dtype:TdDtype)->int #export_c #effects(all) {if dtype==TdDtype.f32 {return 4;}return 2;}
 td_promote :: (a:TdDtype,b:TdDtype)->TdDtype #export_c #effects(all) {if a==b {return a;}return TdDtype.f32;}

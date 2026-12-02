@@ -81,7 +81,7 @@ Other dtype annotations return `dtype`, rather than silently converting.
 ```jai
 TiOp :: enum u8 {input;matmul;add;multiply;relu;sum;layernorm;view;reshape;gather;registered=11;conv2d=12;avgpool2d=13;maxpool2d=14;}
 TiStatus :: enum u8 {ok;operation;dependency;shape;dtype;device;layout;index;limit;capacity;alias;number;arithmetic;identity;budget;driver;absent;state;}
-TiPlacement :: enum u8 {target;cpu;cuda;metal;}
+TiPlacement :: enum u8 {target;cpu;cuda;metal;tpu;}
 TiNode :: struct {
     op:TiOp;a:int=-1;b:int=-1;
     shape:TvShape;strides:[4]int;offset:int;storage:int;input_base:int;

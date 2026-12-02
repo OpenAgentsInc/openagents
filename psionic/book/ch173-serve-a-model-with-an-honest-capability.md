@@ -41,7 +41,7 @@ Four values carry the whole idea:
 
 <!-- source: psionic/lib/serve-capability.coax types -->
 ```jai
-CpBackend :: enum u8 {none;cpu;cuda;metal;}
+CpBackend :: enum u8 {none;cpu;cuda;metal;tpu;}
 // The largest request an entry admits, and the decision deadline it keeps.
 CpLimits :: struct {questions:int;options:int;state:int;deadline_ms:int;}
 // One recorded run: which checkpoint ran where under which profile, its

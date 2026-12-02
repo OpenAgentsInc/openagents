@@ -69,7 +69,7 @@ The policy keeps these records:
 
 <!-- source: psionic/lib/tensor-placement.coax records -->
 ```jai
-TdDevice :: enum u8 {cpu;cuda;metal;}
+TdDevice :: enum u8 {cpu;cuda;metal;tpu;}
 TdDtype :: enum u8 {f32;f16;bf16;}
 TdStatus :: enum u8 {ok;device;dtype;shape;capacity;budget;state;busy;number;arithmetic;counter;alias;driver;absent;cancelled;memory;}
 TdIds :: struct {session:int=1;storage:int=1;}

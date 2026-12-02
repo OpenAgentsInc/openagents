@@ -12,6 +12,7 @@
 #define CPU COAX_TdDevice_cpu
 #define CUDA COAX_TdDevice_cuda
 #define METAL COAX_TdDevice_metal
+#define TPU COAX_TdDevice_tpu
 #define F32 COAX_TdDtype_f32
 #define ERR(name) COAX_TdStatus_##name
 struct PtdSession {coax_t_TdSessionState state;PcModule module;PcKernel kernels[3];PcStream stream;
@@ -36,17 +37,15 @@ static coax_t_TdStatus allocate_buffer(PtdSession *s,size_t n,PcBuffer *out){
     if(!n){*out=0;return OK;}if(s->state.device==CPU){void *p=calloc(n,1);if(!p)return ERR(memory);*out=(PcBuffer)(uintptr_t)p;return OK;}
     if(s->state.device==CUDA){PcStatus z=pc_alloc(n,out);return z==PC_OK?OK:error(s,z==PC_MEMORY?ERR(memory):ERR(driver));}
 #ifdef __APPLE__
-    PmBuffer b=NULL;PmStatus z=pm_alloc(n,&b);if(z!=PM_OK)return error(s,z==PM_MEMORY?ERR(memory):ERR(driver));*out=(PcBuffer)(uintptr_t)b;return OK;
-#else
-    return ERR(absent);
+    if(s->state.device==METAL){PmBuffer b=NULL;PmStatus z=pm_alloc(n,&b);if(z!=PM_OK)return error(s,z==PM_MEMORY?ERR(memory):ERR(driver));*out=(PcBuffer)(uintptr_t)b;return OK;}
 #endif
+    return ERR(absent);
 }
 static coax_t_TdStatus free_buffer(PtdSession *s,PcBuffer b){if(!b)return OK;if(s->state.device==CPU){free((void*)(uintptr_t)b);return OK;}if(s->state.device==CUDA)return pc_free(b)==PC_OK?OK:error(s,ERR(driver));
 #ifdef __APPLE__
-    return pm_free((PmBuffer)(uintptr_t)b)==PM_OK?OK:error(s,ERR(driver));
-#else
-    return ERR(absent);
+    if(s->state.device==METAL)return pm_free((PmBuffer)(uintptr_t)b)==PM_OK?OK:error(s,ERR(driver));
 #endif
+    return ERR(absent);
 }
 static uint8_t *host_pointer(PtdSession *s,PcBuffer b){if(s->state.device==CPU)return(uint8_t*)(uintptr_t)b;
 #ifdef __APPLE__
@@ -67,6 +66,7 @@ coax_t_TdStatus ptd_open(coax_t_TdDevice device,int64_t budget,const char *sourc
     
     PtdSession *s=calloc(1,sizeof *s);if(!s)return ERR(memory);s->state=r.state;
     if(device==CUDA){PcDeviceInfo info;PcStatus p=pc_open(&info);if(p!=PC_OK){free(s);return p==PC_ABSENT?ERR(absent):ERR(driver);}double seconds;p=pc_compile(source,n,"tensor-device.cu",&s->module,&seconds);if(p!=PC_OK){unload(s);free(s);return ERR(driver);}if(pc_stream(&s->stream)!=PC_OK){unload(s);free(s);return ERR(driver);}}
+    if(device==TPU){free(s);return ERR(absent);}
 #ifdef __APPLE__
     if(device==METAL){PmDeviceInfo info;if(pm_open(&info)!=PM_OK){free(s);return ERR(absent);}double seconds;if(pm_compile(source,n,"tensor-device.metal",&s->metal,&seconds)!=PM_OK){unload(s);free(s);return ERR(driver);}}
 #else

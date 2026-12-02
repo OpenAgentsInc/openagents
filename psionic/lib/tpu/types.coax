@@ -1,0 +1,296 @@
+// Cloud TPU hardware families, topology/mesh descriptors, dtype metadata,
+// sharding specifications, and per-chip HBM budget types for Psionic.
+// Spec: psionic/docs/targets/tpu.md.
+
+// Chip families supported by Psionic's Cloud TPU backend.
+// Ordinal values are stable tags (0..3).
+TpuChip :: enum u8 {
+    v5e;   // v5litepod: 16 GiB HBM2e, 820 GB/s, 128x128 MXU, 2D ICI
+    v5p;   // v5p: 95 GB HBM2e, 2760 GB/s, 2 TensorCores/chip, 3D ICI
+    v6e;   // Trillium: 32 GB HBM2e, 1640 GB/s, 256x256 MXU, 2D ICI
+    v7x;   // Ironwood: 192 GiB HBM3E, 7380 GB/s, native FP8, 3D ICI
+}
+
+TpuInterconnect :: enum u8 {
+    ici_2d;
+    ici_3d;
+}
+
+TpuDtype :: enum u8 {
+    f32;
+    bf16;
+    f16;
+    fp8_e4m3;
+    s8;
+    u8;
+    s32;
+    mxfp4_packed;
+}
+
+TpuShardingKind :: enum u8 {
+    replicated;
+    row_tp;
+    col_tp;
+    head_tp;
+    expert_tp;
+}
+
+// Per-chip HBM capacities (bytes) matching Google Cloud TPU specs and psionic/docs/targets/tpu.md.
+TPU_V5E_HBM_BYTES :: 17179869184;    // 16 GiB (16 * 1024^3)
+TPU_V5P_HBM_BYTES :: 95000000000;    // 95 GB (v5p-16 = 8 chips = 760 GB)
+TPU_V6E_HBM_BYTES :: 32000000000;    // 32 GB (v6e-32 = 32 chips = 1024 GB)
+TPU_V7X_HBM_BYTES :: 206158430208;   // 192 GiB (192 * 1024^3; v7x-4 = 768 GiB)
+
+// Per-chip HBM bandwidths (GB/s).
+TPU_V5E_BW_GBPS :: 820;
+TPU_V5P_BW_GBPS :: 2760;
+TPU_V6E_BW_GBPS :: 1640;
+TPU_V7X_BW_GBPS :: 7380;
+
+// Ergo speculative drafter checkpoint footprint (Amazon-FMR/Ergo-dspark, BF16).
+TPU_ERGO_DSPARK_BYTES :: 6480000000;
+
+// Safety bounds preventing 64-bit integer overflow in admission arithmetic.
+TPU_MAX_CHIPS :: 4096;
+TPU_MAX_HBM_BYTES :: 70368744177664;        // 64 TiB/chip (hbm * 9 and hbm * 4096 stay well below INT64_MAX)
+TPU_MAX_SLICE_BYTES :: 1125899906842624;    // 1 PiB total slice budget
+
+// HBM utilization ceiling: 90% per chip (exact rational 9/10).
+TPU_HBM_UTIL_NUM :: 9;
+TPU_HBM_UTIL_DEN :: 10;
+
+TpuChipSpec :: struct {
+    chip:TpuChip;
+    hbm_bytes:int;
+    hbm_bw_gbps:int;
+    cores_per_chip:int;
+    chips_per_host:int;
+    mxu_dim:int;
+    vmem_mib:int;
+    native_fp8:bool;
+    interconnect:TpuInterconnect;
+}
+
+TpuMesh :: struct {
+    tp_ways:int=1;
+    pp_ways:int=1;
+    dp_ways:int=1;
+}
+
+TpuTopology :: struct {
+    chip:TpuChip;
+    chips:int;
+    hosts:int;
+    mesh:TpuMesh;
+}
+
+TpuSharding :: struct {
+    kind:TpuShardingKind;
+    axis:int;
+    ways:int;
+    replica_groups:int;
+}
+
+TpuBudget :: struct {
+    per_chip_hbm_bytes:int;
+    per_chip_limit_bytes:int;
+    per_chip_weights_bytes:int;
+    per_chip_kv_bytes:int;
+    per_chip_dspark_bytes:int;
+    per_chip_scratch_bytes:int;
+    per_chip_total_bytes:int;
+    per_chip_headroom_bytes:int;
+    aggregate_hbm_bytes:int;
+    aggregate_bw_gbps:int;
+}
+
+#test "chip family specs match documented HBM, bandwidth, MXU, and interconnect tables" {
+    for tag:0..<16 {
+        #assert tpu_chip_known(cast(u8)tag)==(tag<4);
+    }
+    #assert tpu_chip_name(TpuChip.v5e)=="v5e" && tpu_chip_name(TpuChip.v5p)=="v5p";
+    #assert tpu_chip_name(TpuChip.v6e)=="v6e" && tpu_chip_name(TpuChip.v7x)=="v7x";
+
+    s5e:=tpu_chip_spec(TpuChip.v5e);
+    #assert s5e.hbm_bytes==TPU_V5E_HBM_BYTES && s5e.hbm_bw_gbps==820 && s5e.cores_per_chip==1 && s5e.chips_per_host==8 && s5e.mxu_dim==128 && s5e.vmem_mib==16 && !s5e.native_fp8 && s5e.interconnect==TpuInterconnect.ici_2d;
+
+    s5p:=tpu_chip_spec(TpuChip.v5p);
+    #assert s5p.hbm_bytes==TPU_V5P_HBM_BYTES && s5p.hbm_bw_gbps==2760 && s5p.cores_per_chip==2 && s5p.chips_per_host==4 && s5p.mxu_dim==128 && s5p.vmem_mib==32 && !s5p.native_fp8 && s5p.interconnect==TpuInterconnect.ici_3d;
+
+    s6e:=tpu_chip_spec(TpuChip.v6e);
+    #assert s6e.hbm_bytes==TPU_V6E_HBM_BYTES && s6e.hbm_bw_gbps==1640 && s6e.cores_per_chip==1 && s6e.chips_per_host==8 && s6e.mxu_dim==256 && s6e.vmem_mib==32 && !s6e.native_fp8 && s6e.interconnect==TpuInterconnect.ici_2d;
+
+    s7x:=tpu_chip_spec(TpuChip.v7x);
+    #assert s7x.hbm_bytes==TPU_V7X_HBM_BYTES && s7x.hbm_bw_gbps==7380 && s7x.cores_per_chip==2 && s7x.chips_per_host==4 && s7x.mxu_dim==128 && s7x.vmem_mib==64 && s7x.native_fp8 && s7x.interconnect==TpuInterconnect.ici_3d;
+}
+
+#test "canonical topologies match Ergo sizing table aggregate HBM and bandwidth" {
+    v7x4:=tpu_topology_v7x_4();
+    #assert v7x4.chip==TpuChip.v7x && v7x4.chips==4 && v7x4.hosts==1 && tpu_mesh_chips(v7x4.mesh)==4;
+    #assert tpu_slice_hbm_bytes(v7x4)==4*TPU_V7X_HBM_BYTES;
+    #assert tpu_slice_bw_gbps(v7x4)==29520;
+
+    v5p16:=tpu_topology_v5p_16();
+    #assert v5p16.chip==TpuChip.v5p && v5p16.chips==8 && v5p16.hosts==2 && tpu_mesh_chips(v5p16.mesh)==8;
+    #assert tpu_slice_hbm_bytes(v5p16)==760000000000 && tpu_slice_bw_gbps(v5p16)==22080;
+
+    v6e32:=tpu_topology_v6e_32();
+    #assert v6e32.chip==TpuChip.v6e && v6e32.chips==32 && v6e32.hosts==4 && tpu_mesh_chips(v6e32.mesh)==32;
+    #assert tpu_slice_hbm_bytes(v6e32)==1024000000000 && tpu_slice_bw_gbps(v6e32)==52480;
+
+    v5e1:=tpu_topology_v5e_1();
+    #assert v5e1.chip==TpuChip.v5e && v5e1.chips==1 && v5e1.hosts==1 && tpu_mesh_chips(v5e1.mesh)==1;
+    #assert tpu_slice_hbm_bytes(v5e1)==TPU_V5E_HBM_BYTES && tpu_slice_bw_gbps(v5e1)==TPU_V5E_BW_GBPS;
+    zero:=v5e1;zero.chips=0;#assert tpu_slice_hbm_bytes(zero)==0 && tpu_slice_bw_gbps(zero)==0;
+    full:=v5e1;full.chips=TPU_MAX_CHIPS;#assert tpu_slice_hbm_bytes(full)==TPU_MAX_CHIPS*TPU_V5E_HBM_BYTES && tpu_slice_bw_gbps(full)==TPU_MAX_CHIPS*TPU_V5E_BW_GBPS;
+    over:=v5e1;over.chips=TPU_MAX_CHIPS+1;#assert tpu_slice_hbm_bytes(over)==0 && tpu_slice_bw_gbps(over)==0;
+
+    // Mesh bounds: exact 1..4096 accepted on every axis, overflow / 0 refused.
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=0,pp_ways=1,dp_ways=1})==0;
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=1,pp_ways=-1,dp_ways=1})==0;
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=1,pp_ways=1,dp_ways=0})==0;
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=TPU_MAX_CHIPS,pp_ways=1,dp_ways=1})==TPU_MAX_CHIPS;
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=TPU_MAX_CHIPS+1,pp_ways=1,dp_ways=1})==0;
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=1,pp_ways=TPU_MAX_CHIPS,dp_ways=1})==TPU_MAX_CHIPS;
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=1,pp_ways=TPU_MAX_CHIPS+1,dp_ways=1})==0;
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=1,pp_ways=1,dp_ways=TPU_MAX_CHIPS})==TPU_MAX_CHIPS;
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=1,pp_ways=1,dp_ways=TPU_MAX_CHIPS+1})==0;
+    // Product boundaries: 4096 valid, 4097+ refused on both tp*pp and tp*pp*dp.
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=64,pp_ways=64,dp_ways=1})==4096;
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=64,pp_ways=65,dp_ways=1})==0;
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=1,pp_ways=4096,dp_ways=2})==0;
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=3,pp_ways=1366,dp_ways=1})==0;  // 4098 > 4096
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=1,pp_ways=3,dp_ways=1366})==0;  // 4098 > 4096
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=2049,pp_ways=2,dp_ways=1})==0;  // 4098 > 4096
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=13,pp_ways=315,dp_ways=1})==4095;
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=1,pp_ways=13,dp_ways=315})==4095;
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=17,pp_ways=241,dp_ways=1})==0;  // 4097 > 4096
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=1,pp_ways=17,dp_ways=241})==0;  // 4097 > 4096
+    // Large factors that would overflow int64 multiplication must return 0 cleanly.
+    #assert tpu_mesh_chips(TpuMesh.{tp_ways=10000000000,pp_ways=10000000000,dp_ways=1})==0;
+}
+
+#test "dtype metadata and KV head sharding vs replication specs" {
+    for tag:0..<16 {
+        #assert tpu_dtype_known(cast(u8)tag)==(tag<8);
+    }
+    #assert tpu_dtype_mlir(TpuDtype.f32)=="f32" && tpu_dtype_bits(TpuDtype.f32)==32;
+    #assert tpu_dtype_mlir(TpuDtype.bf16)=="bf16" && tpu_dtype_bits(TpuDtype.bf16)==16;
+    #assert tpu_dtype_mlir(TpuDtype.f16)=="f16" && tpu_dtype_bits(TpuDtype.f16)==16;
+    #assert tpu_dtype_mlir(TpuDtype.fp8_e4m3)=="f8E4M3FN" && tpu_dtype_bits(TpuDtype.fp8_e4m3)==8;
+    #assert tpu_dtype_mlir(TpuDtype.s8)=="i8" && tpu_dtype_bits(TpuDtype.s8)==8;
+    #assert tpu_dtype_mlir(TpuDtype.u8)=="ui8" && tpu_dtype_bits(TpuDtype.u8)==8;
+    #assert tpu_dtype_mlir(TpuDtype.s32)=="i32" && tpu_dtype_bits(TpuDtype.s32)==32;
+    #assert tpu_dtype_mlir(TpuDtype.mxfp4_packed)=="ui8" && tpu_dtype_bits(TpuDtype.mxfp4_packed)==4;
+
+    // 8 KV heads across TP=4 shards cleanly (2 KV heads/chip, 1 replica group).
+    k4:=tpu_sharding_for_kv(8,4);
+    #assert k4.kind==TpuShardingKind.head_tp && k4.axis==0 && k4.ways==4 && k4.replica_groups==1;
+    // 8 KV heads across TP=8 shards 1:1 (1 KV head/chip, 1 replica group).
+    k8:=tpu_sharding_for_kv(8,8);
+    #assert k8.kind==TpuShardingKind.head_tp && k8.ways==8 && k8.replica_groups==1;
+    // 8 KV heads across TP=32 shards 8 ways and replicates 4x across chips.
+    k32:=tpu_sharding_for_kv(8,32);
+    #assert k32.kind==TpuShardingKind.head_tp && k32.axis==0 && k32.ways==8 && k32.replica_groups==4;
+    // 1 KV head across TP=4 replicates 4x cleanly.
+    k1_4:=tpu_sharding_for_kv(1,4);
+    #assert k1_4.kind==TpuShardingKind.head_tp && k1_4.axis==0 && k1_4.ways==1 && k1_4.replica_groups==4;
+    // TP=1 is replicated.
+    k1:=tpu_sharding_for_kv(8,1);
+    #assert k1.kind==TpuShardingKind.replicated && k1.axis==-1 && k1.ways==1 && k1.replica_groups==1;
+    // Invalid divisibility returns ways==0.
+    #assert tpu_sharding_for_kv(8,3).ways==0 && tpu_sharding_for_kv(0,4).ways==0 && tpu_sharding_for_kv(4,0).ways==0;
+}
+
+tpu_chip_known :: (tag:u8)->bool #export_c #effects(all) {return tag<4;}
+
+tpu_chip_name :: (chip:TpuChip)->string #effects(all) {
+    names:=[4]string.["v5e","v5p","v6e","v7x"];
+    return names[cast(int)chip];
+}
+
+tpu_chip_spec :: (chip:TpuChip)->TpuChipSpec #export_c #effects(all) {
+    if chip==TpuChip.v5e {
+        return TpuChipSpec.{
+            chip=TpuChip.v5e,hbm_bytes=TPU_V5E_HBM_BYTES,hbm_bw_gbps=TPU_V5E_BW_GBPS,
+            cores_per_chip=1,chips_per_host=8,mxu_dim=128,vmem_mib=16,
+            native_fp8=false,interconnect=TpuInterconnect.ici_2d
+        };
+    }
+    if chip==TpuChip.v5p {
+        return TpuChipSpec.{
+            chip=TpuChip.v5p,hbm_bytes=TPU_V5P_HBM_BYTES,hbm_bw_gbps=TPU_V5P_BW_GBPS,
+            cores_per_chip=2,chips_per_host=4,mxu_dim=128,vmem_mib=32,
+            native_fp8=false,interconnect=TpuInterconnect.ici_3d
+        };
+    }
+    if chip==TpuChip.v6e {
+        return TpuChipSpec.{
+            chip=TpuChip.v6e,hbm_bytes=TPU_V6E_HBM_BYTES,hbm_bw_gbps=TPU_V6E_BW_GBPS,
+            cores_per_chip=1,chips_per_host=8,mxu_dim=256,vmem_mib=32,
+            native_fp8=false,interconnect=TpuInterconnect.ici_2d
+        };
+    }
+    return TpuChipSpec.{
+        chip=TpuChip.v7x,hbm_bytes=TPU_V7X_HBM_BYTES,hbm_bw_gbps=TPU_V7X_BW_GBPS,
+        cores_per_chip=2,chips_per_host=4,mxu_dim=128,vmem_mib=64,
+        native_fp8=true,interconnect=TpuInterconnect.ici_3d
+    };
+}
+
+tpu_dtype_known :: (tag:u8)->bool #export_c #effects(all) {return tag<8;}
+
+tpu_dtype_mlir :: (dtype:TpuDtype)->string #effects(all) {
+    names:=[8]string.["f32","bf16","f16","f8E4M3FN","i8","ui8","i32","ui8"];
+    return names[cast(int)dtype];
+}
+
+tpu_dtype_bits :: (dtype:TpuDtype)->int #export_c #effects(all) {
+    bits:=[8]int.[32,16,16,8,8,8,32,4];
+    return bits[cast(int)dtype];
+}
+
+tpu_mesh_chips :: (mesh:TpuMesh)->int #export_c #effects(all) {
+    if mesh.tp_ways<1 || mesh.pp_ways<1 || mesh.dp_ways<1 {return 0;}
+    if mesh.pp_ways>TPU_MAX_CHIPS/mesh.tp_ways {return 0;}  // mutant: equivalent (4096->4097 still guards overflow; exact 4096 ceiling is enforced by dp_ways > TPU_MAX_CHIPS/tp_pp)
+    tp_pp:=mesh.tp_ways*mesh.pp_ways;
+    if mesh.dp_ways>TPU_MAX_CHIPS/tp_pp {return 0;}
+    return tp_pp*mesh.dp_ways;
+}
+
+tpu_slice_hbm_bytes :: (topo:TpuTopology)->int #export_c #effects(all) {
+    if topo.chips<1 || topo.chips>TPU_MAX_CHIPS {return 0;}
+    return tpu_chip_spec(topo.chip).hbm_bytes*topo.chips;
+}
+
+tpu_slice_bw_gbps :: (topo:TpuTopology)->int #export_c #effects(all) {
+    if topo.chips<1 || topo.chips>TPU_MAX_CHIPS {return 0;}
+    return tpu_chip_spec(topo.chip).hbm_bw_gbps*topo.chips;
+}
+
+tpu_sharding_for_kv :: (kv_heads:int,tp_ways:int)->TpuSharding #export_c #effects(all) {
+    if kv_heads<1 || tp_ways<1 {return TpuSharding.{};}
+    if tp_ways==1 {return TpuSharding.{kind=TpuShardingKind.replicated,axis=-1,ways=1,replica_groups=1};}
+    if kv_heads%tp_ways==0 {return TpuSharding.{kind=TpuShardingKind.head_tp,axis=0,ways=tp_ways,replica_groups=1};}
+    if tp_ways%kv_heads==0 {return TpuSharding.{kind=TpuShardingKind.head_tp,axis=0,ways=kv_heads,replica_groups=tp_ways/kv_heads};}
+    return TpuSharding.{};
+}
+
+// Canonical slices from psionic/docs/targets/tpu.md.
+tpu_topology_v5e_1 :: ()->TpuTopology #effects(all) {
+    return TpuTopology.{chip=TpuChip.v5e,chips=1,hosts=1,mesh=TpuMesh.{tp_ways=1,pp_ways=1,dp_ways=1}};
+}
+
+tpu_topology_v7x_4 :: ()->TpuTopology #effects(all) {
+    return TpuTopology.{chip=TpuChip.v7x,chips=4,hosts=1,mesh=TpuMesh.{tp_ways=4,pp_ways=1,dp_ways=1}};
+}
+
+tpu_topology_v5p_16 :: ()->TpuTopology #effects(all) {
+    // v5p-16 = 16 TensorCores = 8 chips across 2 host VMs (4 chips/host).
+    return TpuTopology.{chip=TpuChip.v5p,chips=8,hosts=2,mesh=TpuMesh.{tp_ways=8,pp_ways=1,dp_ways=1}};
+}
+
+tpu_topology_v6e_32 :: ()->TpuTopology #effects(all) {
+    // v6e-32 = 32 chips across 4 host VMs (8 chips/host).
+    return TpuTopology.{chip=TpuChip.v6e,chips=32,hosts=4,mesh=TpuMesh.{tp_ways=32,pp_ways=1,dp_ways=1}};
+}

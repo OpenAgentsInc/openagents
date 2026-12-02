@@ -23,6 +23,7 @@ coax_t_TiStatus por_register(Por *p,coax_t_OrSchema schema,PorCPU forward,PorCPU
     if(!p || !id || bytes>INT64_MAX)return OR(state);
     coax_t_TiStatus z=or_source((int64_t)bytes,source!=NULL,forward&&reference);if(z)return z;coax_a4_u64 hash=ti_identity_words((coax_v_u8){(uint8_t*)source,(int64_t)bytes});coax_t_OrUpdate change=or_register(p->state,schema,hash);if(change.status)return change.status;
     struct PorEntry entry={.forward=forward,.reference=reference};char name[49];memcpy(name,schema.entry.e,(size_t)schema.entry_count);name[schema.entry_count]=0;
+    if(p->device==COAX_TdDevice_tpu)return OR(absent);
     if(p->device==COAX_TdDevice_cuda){PcDeviceInfo info;double seconds;if(pc_open(&info)!=PC_OK || pc_compile(source,bytes,"registered-operator.cu",&entry.module,&seconds)!=PC_OK || pc_kernel(entry.module,name,&entry.kernel)!=PC_OK){por_unload(p,&entry);return OR(driver);}}
 #ifdef __APPLE__
     if(p->device==COAX_TdDevice_metal){PmDeviceInfo info;double seconds;if(pm_open(&info)!=PM_OK || pm_compile(source,bytes,"registered-operator.metal",&entry.metal,&seconds)!=PM_OK || pm_kernel(entry.metal,name,&entry.mk)!=PM_OK){por_unload(p,&entry);return OR(driver);}}

@@ -34,15 +34,14 @@ static coax_t_TiStatus ti_alloc(Pti *p,int64_t bytes,PcBuffer *out){
     if(d==DEVICE(cpu)){void *b=calloc((size_t)bytes,1);if(!b)return TI(capacity);*out=(PcBuffer)(uintptr_t)b;}
     else if(d==DEVICE(cuda)){if(pc_alloc((size_t)bytes,out)!=PC_OK)return TI(driver);}
 #ifdef __APPLE__
-    else {PmBuffer b=NULL;if(pm_alloc((size_t)bytes,&b)!=PM_OK)return TI(driver);*out=(PcBuffer)(uintptr_t)b;}
-#else
-    else return TI(absent);
+    else if(d==DEVICE(metal)){PmBuffer b=NULL;if(pm_alloc((size_t)bytes,&b)!=PM_OK)return TI(driver);*out=(PcBuffer)(uintptr_t)b;}
 #endif
+    else return TI(absent);
     p->stats.allocations++;p->stats.buffer_bytes+=bytes;if(out==&p->workspace)p->stats.workspace_bytes=bytes;return TI(ok);
 }
 static void ti_free(Pti *p,PcBuffer b){if(!b)return;if(p->plan.target.device==DEVICE(cpu))free((void*)(uintptr_t)b);else if(p->plan.target.device==DEVICE(cuda))pc_free(b);
 #ifdef __APPLE__
-    else pm_free((PmBuffer)(uintptr_t)b);
+    else if(p->plan.target.device==DEVICE(metal))pm_free((PmBuffer)(uintptr_t)b);
 #endif
 }
 static void ti_dispose(Pti *p){if(!p)return;ti_free(p,p->input);ti_free(p,p->workspace);ti_free(p,p->stage);ti_free(p,p->flags);ti_free(p,p->meta);
@@ -74,6 +73,7 @@ coax_t_TiStatus pti_open(coax_t_TiProgram graph,coax_t_TiTarget target,bool refe
         snprintf(backend,sizeof backend,"cuda:%s:cc=%d.%d:driver=%d",info.name,info.major,info.minor,info.driver_version);
         double seconds;if(pc_compile(source,bytes,"tensor-ir.cu",&p->module,&seconds)!=PC_OK || pc_kernel(p->module,"tik_run",&p->kernel)!=PC_OK || pc_stream(&p->stream)!=PC_OK){ti_dispose(p);return TI(driver);}
     }
+    else if(target.device==DEVICE(tpu)){ti_dispose(p);return TI(absent);}
 #ifdef __APPLE__
     else if(target.device==DEVICE(metal)){
         PmDeviceInfo info;if(pm_open(&info)!=PM_OK){ti_dispose(p);return TI(absent);}snprintf(backend,sizeof backend,"metal:%s:family=%d:MSL3.1:safe-v1",info.name,info.apple_family);

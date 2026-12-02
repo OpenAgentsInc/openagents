@@ -1,6 +1,36 @@
 # Invariants — psionic/INVARIANTS.md
 
-> Scope: Psionic ML, tensors, kernels, models, serving, Pylon, robotics, ASR (84 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Psionic ML, tensors, kernels, models, serving, Pylon, robotics, ASR (85 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+
+## Cloud TPU admission, StableHLO emission, and PJRT host refuse cleanly without CPU fallback
+
+`psionic/lib/tpu/` owns Cloud TPU hardware specs (`v5e`, `v5p`, `v6e`, `v7x`),
+`#authority` slice admission (`admit.coax`), and deterministic textual
+StableHLO MLIR emission (`stablehlo.coax`). `tpu_admit` proves before any
+device allocation that per-chip sharded weights, KV cache (sharded across
+`min(tp_ways, kv_heads)` and replicated cleanly when `tp_ways > kv_heads`),
+optional DSpark drafter bytes, and per-chip XLA scratch fit within 90%
+(`9/10`) of per-chip HBM, and that `tp_ways` divides Q heads, hidden width,
+MoE intermediate width, and vocabulary cleanly; every refusal returns a typed
+`TpuAdmitStatus` and a zeroed plan.
+
+`TdDevice.tpu`, `TiPlacement.tpu`, and `CpBackend.tpu` register TPU explicitly
+across placement, IR, and capability enums while keeping legacy imperative
+CUDA/Metal C runtimes (`tensor-device-runtime.c`, `tensor-ir-runtime.c`,
+`operator-runtime.c`) returning `absent` for TPU until whole-program PJRT
+execution is qualified. `psionic/platform/tpu-host.{h,c}` is a thin C11
+`dlopen("libtpu.so")` wrapper (`OA_LIBTPU_PATH` -> `TPU_LIBRARY_PATH` ->
+`/lib/libtpu.so` -> `libtpu.so`) over OpenXLA's PJRT C API (`major_version == 0`,
+strict `struct_size` checks): there is no silent CPU fallback — missing
+`libtpu.so`, missing `GetPjrtApi`, or zero addressable devices returns
+`PT_ABSENT`, and ABI mismatches return `PT_ABI`. Live multi-chip Cloud TPU
+hardware execution and numerical parity against `psionic/lib/ergo/layer.coax`
+remain Milestone 1–2 hardware gates.
+
+Check: `./coax/bin/coax test psionic/lib/tpu/{types,admit,stablehlo}.coax --library`,
+`./coax/bin/coax mutate psionic/lib/tpu/admit.coax --changed origin/main`
+(zero surviving mutants), and `psionic/tests/tpu_host_test.c` with
+`psionic/tests/tpu_mock_pjrt.c` (plain + ASan/UBSan).
 
 ## Inverse physics differentiates the owned solver and exposes ambiguity
 

@@ -7,7 +7,7 @@ TI_NODES :: 32;
 // book:begin types
 TiOp :: enum u8 {input;matmul;add;multiply;relu;sum;layernorm;view;reshape;gather;registered=11;conv2d=12;avgpool2d=13;maxpool2d=14;}
 TiStatus :: enum u8 {ok;operation;dependency;shape;dtype;device;layout;index;limit;capacity;alias;number;arithmetic;identity;budget;driver;absent;state;}
-TiPlacement :: enum u8 {target;cpu;cuda;metal;}
+TiPlacement :: enum u8 {target;cpu;cuda;metal;tpu;}
 TiNode :: struct {
     op:TiOp;a:int=-1;b:int=-1;
     shape:TvShape;strides:[4]int;offset:int;storage:int;input_base:int;
@@ -71,7 +71,9 @@ TiResult :: struct {status:TiStatus;written:int;workspace:int;}
     p.nodes[1].op=TiOp.maxpool2d;plan=ti_compile(p,TiTarget.{},true);#assert plan.status==TiStatus.ok && ti_lower(plan,0).meta[0]==14;
     #assert ti_compile(p,TiTarget.{device=TdDevice.cuda},true).status==TiStatus.device;
     #assert ti_compile(p,TiTarget.{device=TdDevice.metal},true).status==TiStatus.device;
+    #assert ti_compile(p,TiTarget.{device=TdDevice.tpu},true).status==TiStatus.device;
     #assert ti_compile(ti_fixture(),TiTarget.{device=TdDevice.cuda},true).status==TiStatus.ok;
+    #assert ti_compile(ti_fixture(),TiTarget.{device=TdDevice.tpu},true).status==TiStatus.ok;
     q:=p;q.nodes[1].stride=0;#assert ti_compile(q,TiTarget.{},true).status==TiStatus.shape;
     q=p;q.nodes[1].window=[2]int.[5,1];#assert ti_compile(q,TiTarget.{},true).status==TiStatus.shape;
     q=p;q.nodes[1].window=[2]int.[4,5];plan=ti_compile(q,TiTarget.{},true);#assert plan.status==TiStatus.ok && plan.output_elements==2;
@@ -96,7 +98,7 @@ TiResult :: struct {status:TiStatus;written:int;workspace:int;}
     #assert ti_input(tic_shape(2,3,0,0,0),0).storage==0;
 }
 #test "operation and placement tags from C are admitted only when they name one" {
-    for tag:0..<20 {#assert ti_op_known(cast(u8)tag)==(tag<=9 || (tag>=11 && tag<=14));#assert ti_placement_known(cast(u8)tag)==(tag<4);}
+    for tag:0..<20 {#assert ti_op_known(cast(u8)tag)==(tag<=9 || (tag>=11 && tag<=14));#assert ti_placement_known(cast(u8)tag)==(tag<5);}
 }
 #test "every IR operation names its tensor-ops request" {
     ops:=[14]TiOp.[TiOp.input,TiOp.matmul,TiOp.add,TiOp.multiply,TiOp.relu,TiOp.sum,TiOp.layernorm,TiOp.view,TiOp.reshape,TiOp.gather,TiOp.registered,TiOp.conv2d,TiOp.avgpool2d,TiOp.maxpool2d];
@@ -122,7 +124,7 @@ TiResult :: struct {status:TiStatus;written:int;workspace:int;}
     #assert ti_compile(ti_fixture(),TiTarget.{budget=3316},true).status==TiStatus.ok && ti_compile(ti_fixture(),TiTarget.{budget=3315},true).status==TiStatus.budget;
 }
 #test "declared placement must name the target device" {
-    for d:0..<3 {for q:1..<4 {p:=ti_fixture();p.nodes[6].placement=cast(TiPlacement)q;want:=TiStatus.device;if q-1==d {want=TiStatus.ok;}
+    for d:0..<4 {for q:1..<5 {p:=ti_fixture();p.nodes[6].placement=cast(TiPlacement)q;want:=TiStatus.device;if q-1==d {want=TiStatus.ok;}
         #assert ti_compile(p,TiTarget.{device=cast(TdDevice)d},true).status==want;}}
 }
 #test "input storage and base stay inside the element limit" {
@@ -280,7 +282,7 @@ ti_strides :: (shape:TvShape)->[4]int #effects(all) {
 }
 // Tags arrive from C as bytes: 10 is the copy command's tag, never an IR operation.
 ti_op_known :: (tag:u8)->bool #effects(all) {return tag<=14 && tag!=10;}
-ti_placement_known :: (tag:u8)->bool #effects(all) {return tag<4;}
+ti_placement_known :: (tag:u8)->bool #effects(all) {return tag<5;}
 // book:begin fixture
 ti_fixture :: ()->TiProgram #export_c #effects(all) {
     p:TiProgram;p.count=10;p.output=9;

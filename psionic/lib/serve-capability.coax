@@ -11,7 +11,7 @@
 #load "qualify.coax";
 #authority;
 // book:begin types
-CpBackend :: enum u8 {none;cpu;cuda;metal;}
+CpBackend :: enum u8 {none;cpu;cuda;metal;tpu;}
 // The largest request an entry admits, and the decision deadline it keeps.
 CpLimits :: struct {questions:int;options:int;state:int;deadline_ms:int;}
 // One recorded run: which checkpoint ran where under which profile, its
@@ -221,7 +221,7 @@ cp_test_pools :: (t:[]CpTestRequest)->SvPools #effects(all) {return SvPools.{que
     #assert cp_render(doc[..],out[0..<n-1])==-1 && cp_render(doc[..],out[0..<n])==n;
     n=cp_render(doc[0..<0],out[..]);
     #assert cast(string)out[0..<n]=="{\"schema\":\"psionic-capability-v1\",\"door\":\"psionic\",\"version\":\"psionic-serve-v1\",\"entries\":[]}";
-    names:=[4]string.["none","cpu","cuda","metal"];for b:0..<4 {#assert cp_backend_name(cast(CpBackend)b)==names[b];}
+    names:=[5]string.["none","cpu","cuda","metal","tpu"];for b:0..<5 {#assert cp_backend_name(cast(CpBackend)b)==names[b];}
     causes:=[7]string.["none","claim","memory","no_record","not_qualified","over","duplicate"];for k:0..<7 {#assert cp_cause_name(cast(CpCause)k)==causes[k];}
     http:[2048]u8;n=cp_response(doc[0..<1],http[..]);
     body:=sv_body_start(cast(string)http[0..<n]);
@@ -395,7 +395,7 @@ cp_bytes :: (slot:SvSlot,limits:SvLimits,engine:SvEngine,entries:[]CpEntry,pools
     s:=step;s.slot.deadline=now+entries[a.entry].limits.deadline_ms;return s;
 }
 // book:end bytes
-cp_backend_name :: (b:CpBackend)->string #effects(all) {names:=[4]string.["none","cpu","cuda","metal"];return names[cast(int)b];}
+cp_backend_name :: (b:CpBackend)->string #effects(all) {names:=[5]string.["none","cpu","cuda","metal","tpu"];return names[cast(int)b];}
 cp_cause_name :: (c:CpCause)->string #effects(all) {names:=[7]string.["none","claim","memory","no_record","not_qualified","over","duplicate"];return names[cast(int)c];}
 cp_int :: (out:[]u8,at:int,key:string,v:int)->int #effects(all) {return json_write_int(out,json_raw(out,at,key),v);}
 // book:begin render
