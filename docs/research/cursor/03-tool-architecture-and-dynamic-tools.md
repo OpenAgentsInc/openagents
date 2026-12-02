@@ -131,3 +131,18 @@ Cursor prevents tool outputs from polluting the 300k context window via two file
    When an MCP or shell output exceeds `thresholdBytes` (`40,000` bytes default; directory capped at `50 MiB` with `1 MiB` headroom trim in `pWe`), Cursor writes the full UTF-8 payload to `~/.cursor/projects/<slug>/agent-tools/<uuid>.txt` (for example, a `212 KB` `git status`/`diff` output observed on disk) and returns a truncated preview plus the absolute `agent-tools/<uuid>.txt` path so the agent can `Grep` or `Read` targeted line ranges.
 2. **Live Terminal Mirroring (`terminals/<id>.txt`):**
    Every running IDE terminal is continuously mirrored to `terminals/<id>.txt` with a ~10-line YAML frontmatter header (`pid`, `cwd`, `last_command`, `last_exit_code`) followed by terminal scrollback. Background shells execute via `Shell` and are awaited with `AwaitShell` (`namespace: "cursor"`, `"Never sleep using shell"`).
+
+---
+
+## 6. Concurrency Locks, File-Walk Caching & Disk MCP Projection (`daemon.cjs`)
+
+1. **Per-Path `FileOperationLockManager` (`../agent/dist/tools/core/file-operation-lock-manager.js`):**
+   Maintains a fair FIFO `waitQueue` (`nextAcquisitionOrder: BigInt`) of per-file write locks (`lockedFiles`) plus an `exclusiveLockActive` repo-wide barrier (used during checkpoint restores), integrated with per-call `AbortSignal` cleanup so parallel `StrReplace`/`Write` batches and concurrent subagents never interleave conflicting edits on the same file.
+2. **In-Memory `RipwalkTtlCache` (`../local-exec/dist/ripwalk-cache.js`):**
+   Caches ignored-filtered directory walk entries keyed by `{root, searchPaths, includeGlobs, excludeGlobs, caseSensitive, cursorIgnoreFiles, sandboxPolicy, noIgnoreVcs, followSymlinks}` for `DEFAULT_RIPWALK_CACHE_TTL_MS`, eliminating redundant filesystem traversals during parallel `Glob` + `Grep` bursts.
+3. **Filesystem MCP Projection (`../agent-exec/dist/mcp-disk-catalog.js`, `../agent/dist/utils/mcp-file-system.js`):**
+   Projects connected MCP servers onto disk under `~/.cursor/projects/<slug>/mcps/<server>/{SERVER_METADATA.json, INSTRUCTIONS.md, tools/*.json, resources/*.json}` so agents can inspect verbose MCP instructions and resource catalogs via `Glob`/`Grep`/`Read` without inflating prompt headers.
+4. **Tiered Subagent Routing & Forking (`../agent/dist/tools/core/subagent/`):**
+   - `explore-subagent.js` (`"quick" | "medium" | "very thorough"`, `preserveTaskTool: false`) defaults to fast/low-cost models (`SubagentComposerModelId.fast`) instead of burning parent frontier tokens on file discovery.
+   - `past-conversation-explorer-subagent.js` isolates `SearchConversations` + `.jsonl` reading inside a child context window.
+   - `subagent-fork.js` (`truncateForkedConversationState`) clones the parent's frozen prefix (`[0..first)`) plus the last `forkTurns` turns (`[start..end)`), enabling KV-cache-preserving subagent forks.

@@ -118,3 +118,14 @@ sequenceDiagram
    `merkleClient.getImportantPaths(100)` ranks the top 100 structural files (`README.md`, `CONTRIBUTING.md`, `INVARIANTS.md`, key build/entry files) and caches them in `workspaceStorage/<wid>/anysphere.cursor-retrieval/high_level_folder_description.txt` for fast repository orientation.
 4. **Dynamic Gating of `SemanticSearch`:**
    In our live `openagents` workspace log, `cursor-retrieval` logged `"Not creating an indexing watcher: this workspace does not require one"` (`status: "not-indexed"` under current `codebaseTelemetryV2` / `trainingOptIn` state). Because the workspace index was inactive, `enableSemanticSearch` evaluated to `false` in `model-session-profile.js`, and **`SemanticSearch` was cleanly omitted from both Tier 1 and Tier 2 tools** in `f8a2ab8d`—forcing `gemini-4-neon` onto fast local `Glob` + `Grep` instead of exposing a dead semantic search tool.
+
+---
+
+## 4. Bounding Rules, Skills & Project Brain Context (`daemon.cjs`)
+
+1. **Usage-Ranked `2%` Skill Catalog Budget (`../agent/dist/prompts/skill-catalog-budget.js`):**
+   Caps `<agent_skills>` at `INITIAL_SKILL_CATALOG_CONTEXT_FRACTION = 0.02` (`2%` of the model's context window), reserves `USAGE_PINNED_BUDGET_FRACTION = 0.5` (`50%`) for recently/frequently used skills (`skill-catalog-usage-rank.js`), truncates descriptions (`480` -> `24` chars), collapses skills below `80` chars (`BRIEF_DESCRIPTION_PATH_ONLY_THRESHOLD`) to `{name, path}` only, and caps omitted-directory notices at `5`.
+2. **Lazy Rule Bodies & Actor Scoping (`../agent-client/dist/request-context-lazy-rule-bodies.js`, `../agent/dist/utils/scoped-rule-filtering.js`):**
+   `LazyRuleBodiesGate` (`LAZY_RULE_BODIES_HEADER`) withholds full markdown bodies for non-`alwaysApply` rules until referenced, while `scoped-rule-filtering.js` filters monorepo rules by frontmatter `metadata.scopedTo` actor email identities so developers only pay tokens for rules relevant to their team/subtree.
+3. **Bounded `4 KiB` Project Brain Card (`../agent-core/dist/project-brain/context-card.js`):**
+   `BRAIN_CONTEXT_CARD_PATH` (`context-card.json`) enforces `BRAIN_CONTEXT_CARD_MAX_LENGTH = 4096` bytes (`~1,000` tokens) for high-signal repo commands, architecture boundaries, and pitfalls—avoiding the token tax of injecting raw directory listings into the system prompt.
