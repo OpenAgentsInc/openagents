@@ -936,13 +936,11 @@ lc_durable_files :: (files: string, m: LcCtxMap, body: [] u8, run: LcRun, checke
 
 // ---- Coder TUI boundary (#14118)
 
-LC_TUI_BUILD_SCRIPTS :: [7] string.[
+LC_TUI_BUILD_SCRIPTS :: [5] string.[
   "apps/openagents-desktop/build.sh",
   "apps/openagents-desktop/linux/build.sh",
   "apps/openagents-desktop/windows/build.sh",
   "apps/openagents-desktop/install.sh",
-  "apps/openagents-macos/install.sh",
-  "apps/openagents-macos/package-dmg.sh",
   "coax/web/api/deploy.sh",
 ];
 
