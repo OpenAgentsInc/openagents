@@ -24,6 +24,22 @@ import path from "node:path"
 import { Plugin, Tool } from "@opencode/plugin/effect"
 import { Effect, Schema } from "effect"
 import {
+  PersistentAgentFileStore,
+  resolveOpenAgentsStoresRoot,
+  resolvePersonalStoreFilesDir,
+  resolvePersonalStoreRoot,
+  resolveSessionStoreFilesDir,
+  resolveSessionStoreRoot
+} from "./agentStores.ts"
+import {
+  ConversationSearchIndex,
+  parseOpenCodeContextToMirrorEntries,
+  resolveOpenAgentsProjectsRoot,
+  resolveOpenAgentsSearchDbPath,
+  SEARCH_CONVERSATIONS_TOOL_NAME,
+  writeSanitizedTranscriptMirror
+} from "./conversationSearch.ts"
+import {
   CALL_DYNAMIC_TOOL_NAME,
   DynamicToolRegistry,
   GET_DYNAMIC_TOOLS_NAME,
@@ -182,6 +198,18 @@ export interface OaWorkerHarnessPluginOptions {
   readonly sessionsDir?: string | undefined
   /** Optional maximum total bytes across `<sessionsDir>/<sessionId>/tool-outputs/` before LRU pruning (default: `50 MiB`, #14255). */
   readonly toolOutputQuotaBytes?: number | undefined
+  /** Optional base directory for persistent session & personal file stores (default: `~/.openagents/stores`, #14256). */
+  readonly storesDir?: string | undefined
+  /** Optional personal store user scope identifier (default: `"default"`, #14256). */
+  readonly personalStoreScope?: string | undefined
+  /** Optional per-store SQLite live-bytes quota (default: `100 MiB`, #14256). */
+  readonly storeQuotaBytes?: number | undefined
+  /** Optional SQLite FTS5 conversation search DB path (default: `~/.openagents/search/conversations.db`, #14256). */
+  readonly searchDbPath?: string | undefined
+  /** Optional base directory for sanitized `.jsonl` project transcript mirrors (default: `~/.openagents/projects`, #14256). */
+  readonly projectsDir?: string | undefined
+  /** Optional resolver mapping an OpenCode `sessionID` to its OpenAgents `conversationId` (#14256). */
+  readonly resolveConversationId?: ((sessionID: string) => string | null) | undefined
 }
 
 interface SessionHarnessState {
@@ -1288,11 +1316,98 @@ export const createOaWorkerHarnessPlugin = (
         }
 
         const memoryTools = cfg.memoryTools ? buildVerifiedMemoryTools(ledger, options.getCwd) : []
+
+        const searchConversationsTool: Tool.Info<any, any> = {
+          name: SEARCH_CONVERSATIONS_TOOL_NAME,
+          description:
+            "Search past local OpenCode and cloud-synced OpenAgents conversations via SQLite FTS5. Issue focused 1-3 keyword queries (boolean AND semantics) and use `read` (with offset/limit) or `grep` on returned `.jsonl` transcript paths to inspect detailed turns.",
+          input: Schema.Struct({
+            query: Schema.String,
+            scope: Schema.optional(Schema.Literals(["workspace", "all"] as const)),
+            source: Schema.optional(Schema.Literals(["local", "cloud", "all"] as const)),
+            limit: Schema.optional(Schema.Number)
+          }),
+          execute: (
+            input: {
+              readonly query: string
+              readonly scope?: "workspace" | "all" | undefined
+              readonly source?: "local" | "cloud" | "all" | undefined
+              readonly limit?: number | undefined
+            },
+            toolCtx
+          ) =>
+            Effect.sync(() => {
+              diag.conversationSearches += 1
+              const dbPath = resolveOpenAgentsSearchDbPath(options.searchDbPath)
+              const idx = new ConversationSearchIndex(dbPath)
+              try {
+                const res = idx.search({
+                  query: input.query,
+                  workspaceRoot: options.getCwd(toolCtx.sessionID),
+                  scope: input.scope ?? "all",
+                  source: input.source ?? "all",
+                  limit: input.limit ?? 10
+                })
+                return {
+                  content: [
+                    {
+                      type: "text" as const,
+                      text: JSON.stringify(res, null, 2)
+                    }
+                  ]
+                }
+              } finally {
+                idx.close()
+              }
+            })
+        }
+
+        const resolveMountedStoresForSession = (sessionID: string) => {
+          const storesRoot = resolveOpenAgentsStoresRoot(options.storesDir)
+          const userScope = options.personalStoreScope?.trim() || "default"
+          const sessionStoreRoot = resolveSessionStoreRoot(sessionID, storesRoot)
+          const sessionStoreFilesDir = resolveSessionStoreFilesDir(sessionID, storesRoot)
+          const personalStoreRoot = resolvePersonalStoreRoot(userScope, storesRoot)
+          const personalStoreFilesDir = resolvePersonalStoreFilesDir(userScope, storesRoot)
+          return {
+            storesRoot,
+            userScope,
+            sessionStoreRoot,
+            sessionStoreFilesDir,
+            sessionStoreSyncDir: path.join(sessionStoreRoot, ".sync"),
+            personalStoreRoot,
+            personalStoreFilesDir,
+            personalStoreSyncDir: path.join(personalStoreRoot, ".sync")
+          }
+        }
+
+        const ensureMountedStoresInitialized = (sessionID: string) => {
+          const paths = resolveMountedStoresForSession(sessionID)
+          const sStore = new PersistentAgentFileStore({
+            storeRoot: paths.sessionStoreRoot,
+            quotaBytes: options.storeQuotaBytes
+          })
+          try {
+            sStore.acquirePin(`engine:${sessionID}`)
+          } finally {
+            sStore.close()
+          }
+          const pStore = new PersistentAgentFileStore({
+            storeRoot: paths.personalStoreRoot,
+            quotaBytes: options.storeQuotaBytes
+          })
+          pStore.close()
+          return paths
+        }
+
         yield* ctx.tool.transform((editor) => {
           for (const tool of memoryTools) {
             if (!editor.get(tool.name)) {
               editor.add(tool)
             }
+          }
+          if (!editor.get(searchConversationsTool.name)) {
+            editor.add(searchConversationsTool)
           }
           if (!editor.get(ackNotificationTool.name)) {
             editor.add(ackNotificationTool)
@@ -1430,13 +1545,16 @@ export const createOaWorkerHarnessPlugin = (
           return summary
         }
 
-        // 1b. Permission hook: auto-allow read-only access to the active session's `tool-outputs/` and
-        // `terminals/` directories while denying writes or cross-session escapes (#14255).
+        // 1b. Permission hook: auto-allow read-only access to the active session's `tool-outputs/`,
+        // `terminals/`, and sanitized `.jsonl` transcripts, plus read/write access to mounted session &
+        // personal stores while denying cross-session escapes or `.sync/` tampering (#14255, #14256).
         yield* ctx.permission.hook("evaluate", (event) =>
           Effect.sync(() => {
             const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
             const sessionToolOutputsDir = resolveSessionToolOutputsDir(event.sessionID, sessionsRoot)
             const sessionTerminalsDir = resolveSessionTerminalsDir(event.sessionID, sessionsRoot)
+            const projectsRoot = resolveOpenAgentsProjectsRoot(options.projectsDir)
+            const stores = resolveMountedStoresForSession(event.sessionID)
             const cwd = options.getCwd(event.sessionID)
             const confineCwd = process.env["OA_AGENT_CONFINE_CWD"] === "1"
 
@@ -1446,31 +1564,65 @@ export const createOaWorkerHarnessPlugin = (
               return path.isAbsolute(stripped) ? stripped : path.resolve(cwd, stripped)
             }
 
+            const readOnlySystemDirs = [
+              sessionsRoot,
+              projectsRoot,
+              stores.sessionStoreSyncDir,
+              stores.personalStoreSyncDir
+            ]
+            const allowedWriteDirs = [stores.sessionStoreFilesDir, stores.personalStoreFilesDir]
+            const allowedReadDirs = [
+              sessionToolOutputsDir,
+              sessionTerminalsDir,
+              projectsRoot,
+              ...allowedWriteDirs
+            ]
+
             if (event.action === "edit" || event.action === "write") {
-              for (const res of event.resources) {
-                const abs = resolveRes(res)
-                if (abs && isAllowedExtraPrefix(abs, [sessionsRoot])) {
+              const resolved = event.resources.map(resolveRes).filter(Boolean)
+              for (const abs of resolved) {
+                if (isAllowedExtraPrefix(abs, readOnlySystemDirs)) {
                   event.effect = "deny"
-                  event.message = `Refused: cannot modify system-managed read-only session artifacts (${res}).`
+                  event.message = `Refused: cannot modify system-managed read-only artifacts (${abs}).`
                   return
+                }
+              }
+              if (resolved.length > 0 && resolved.every((abs) => isAllowedExtraPrefix(abs, allowedWriteDirs))) {
+                event.effect = "allow"
+                return
+              }
+              if (confineCwd) {
+                for (const abs of resolved) {
+                  if (!isAllowedExtraPrefix(abs, [cwd, ...allowedWriteDirs])) {
+                    event.effect = "deny"
+                    event.message = `Refused: path (${abs}) escapes confined workspace (${cwd}) under OA_AGENT_CONFINE_CWD=1.`
+                    return
+                  }
                 }
               }
             }
 
             if (event.action === "external_directory" || event.action === "read") {
               const resolved = event.resources.map(resolveRes).filter(Boolean)
-              if (
-                resolved.length > 0 &&
-                resolved.every((abs) =>
-                  isAllowedExtraPrefix(abs, [sessionToolOutputsDir, sessionTerminalsDir])
-                )
-              ) {
+              // Block cross-session store access (`stores/sessions/<otherSid>`) and `.sync` internal SQLite files
+              for (const abs of resolved) {
+                if (
+                  isAllowedExtraPrefix(abs, [stores.sessionStoreSyncDir, stores.personalStoreSyncDir]) ||
+                  (isAllowedExtraPrefix(abs, [path.join(stores.storesRoot, "sessions")]) &&
+                    !isAllowedExtraPrefix(abs, [stores.sessionStoreFilesDir]))
+                ) {
+                  event.effect = "deny"
+                  event.message = `Refused: path (${abs}) targets cross-session store or internal .sync metadata.`
+                  return
+                }
+              }
+              if (resolved.length > 0 && resolved.every((abs) => isAllowedExtraPrefix(abs, allowedReadDirs))) {
                 event.effect = "allow"
                 return
               }
               if (confineCwd) {
                 for (const abs of resolved) {
-                  if (!isAllowedExtraPrefix(abs, [cwd, sessionToolOutputsDir, sessionTerminalsDir])) {
+                  if (!isAllowedExtraPrefix(abs, [cwd, ...allowedReadDirs])) {
                     event.effect = "deny"
                     event.message = `Refused: path (${abs}) escapes confined workspace (${cwd}) under OA_AGENT_CONFINE_CWD=1.`
                     return
@@ -1536,16 +1688,75 @@ export const createOaWorkerHarnessPlugin = (
           const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
           const sessionToolOutputsDir = resolveSessionToolOutputsDir(event.sessionID, sessionsRoot)
           const sessionTerminalsDir = resolveSessionTerminalsDir(event.sessionID, sessionsRoot)
+          const projectsRoot = resolveOpenAgentsProjectsRoot(options.projectsDir)
+          const stores = ensureMountedStoresInitialized(event.sessionID)
           const confineCwd = process.env["OA_AGENT_CONFINE_CWD"] === "1"
           if (cfg.tccGuard || confineCwd) {
             const refusal = checkBroadOrTccScan(event.tool, event.input, cwd, os.homedir(), {
               confineCwd,
-              allowedReadPrefixes: [sessionToolOutputsDir, sessionTerminalsDir],
-              readOnlyManagedPrefixes: [sessionsRoot]
+              allowedReadPrefixes: [
+                sessionToolOutputsDir,
+                sessionTerminalsDir,
+                projectsRoot
+              ],
+              allowedWritePrefixes: [stores.sessionStoreFilesDir, stores.personalStoreFilesDir],
+              readOnlyManagedPrefixes: [
+                sessionsRoot,
+                projectsRoot,
+                stores.sessionStoreSyncDir,
+                stores.personalStoreSyncDir
+              ]
             })
             if (refusal) {
               diag.tccBlocks += 1
               return Effect.fail(new Tool.Error({ message: refusal }))
+            }
+          }
+
+          // Pre-flight 100 MiB SQLite quota check for direct `write`/`edit` calls targeting mounted stores (#14256).
+          if (event.tool === "write" || event.tool === "edit") {
+            const inpRec = asRecord(event.input)
+            const rawTarget = strField(inpRec, "path", "filePath", "file_path")
+            if (rawTarget) {
+              const absTarget = path.isAbsolute(rawTarget) ? path.resolve(rawTarget) : path.resolve(cwd, rawTarget)
+              const matchedStoreRoot = isAllowedExtraPrefix(absTarget, [stores.sessionStoreFilesDir])
+                ? stores.sessionStoreRoot
+                : isAllowedExtraPrefix(absTarget, [stores.personalStoreFilesDir])
+                  ? stores.personalStoreRoot
+                  : null
+              if (matchedStoreRoot) {
+                const store = new PersistentAgentFileStore({
+                  storeRoot: matchedStoreRoot,
+                  quotaBytes: options.storeQuotaBytes
+                })
+                try {
+                  const rel = path.relative(store.filesDir, absTarget).replace(/\\/g, "/")
+                  let projectedBytes = 0
+                  if (event.tool === "write") {
+                    const content = typeof inpRec["content"] === "string" ? inpRec["content"] : ""
+                    projectedBytes = Buffer.byteLength(content, "utf8")
+                  } else {
+                    const oldStr = strField(inpRec, "oldString", "old_string")
+                    const newStr = strField(inpRec, "newString", "new_string")
+                    const curBytes = fs.existsSync(absTarget) ? fs.statSync(absTarget).size : 0
+                    projectedBytes = Math.max(
+                      0,
+                      curBytes - Buffer.byteLength(oldStr, "utf8") + Buffer.byteLength(newStr, "utf8")
+                    )
+                  }
+                  const q = store.checkQuotaForWrite(rel, projectedBytes)
+                  if (!q.allowed) {
+                    diag.storeQuotaRejections += 1
+                    return Effect.fail(
+                      new Tool.Error({
+                        message: `Refused: store write to '${rel}' (${projectedBytes.toLocaleString("en-US")} bytes) exceeds store quota (${q.quotaBytes.toLocaleString("en-US")} bytes; projected=${q.projectedBytes.toLocaleString("en-US")}).`
+                      })
+                    )
+                  }
+                } finally {
+                  store.close()
+                }
+              }
             }
           }
 
@@ -1707,8 +1918,34 @@ export const createOaWorkerHarnessPlugin = (
                   : [strField(inp, "path", "filePath", "file_path")].filter(Boolean)
 
               if (!isErr) {
+                const stores = resolveMountedStoresForSession(event.sessionID)
                 for (const rawPath of targetPaths) {
                   const { absPath } = resolveToolPath(st.cwd, rawPath)
+                  // Reconcile mounted session/personal store writes into `.sync/index.sqlite` (#14256).
+                  const matchedStoreRoot = isAllowedExtraPrefix(absPath, [stores.sessionStoreFilesDir])
+                    ? stores.sessionStoreRoot
+                    : isAllowedExtraPrefix(absPath, [stores.personalStoreFilesDir])
+                      ? stores.personalStoreRoot
+                      : null
+                  if (matchedStoreRoot) {
+                    const store = new PersistentAgentFileStore({
+                      storeRoot: matchedStoreRoot,
+                      quotaBytes: options.storeQuotaBytes
+                    })
+                    try {
+                      const syncRes = store.reconcileDiskMutation(absPath)
+                      if (!syncRes.ok && syncRes.reason === "quota_exceeded") {
+                        diag.storeQuotaRejections += 1
+                        cues.push(`[Store Quota] ${syncRes.message}`)
+                      } else if (syncRes.ok && syncRes.syncBlockedSecret) {
+                        cues.push(
+                          `[Store Security Gate] Detected ${syncRes.syncBlockedSecret} in '${syncRes.relPath}' — kept local-only and blocked from off-device cloud sync.`
+                        )
+                      }
+                    } finally {
+                      store.close()
+                    }
+                  }
                   // ToolPulse Blind-Edit detection (editing an existing file not previously viewed)
                   if (cfg.toolPulse && toolName === "edit" && !st.viewedAbsPaths.has(absPath)) {
                     diag.toolPulseCues += 1
@@ -2107,6 +2344,7 @@ export const createOaWorkerHarnessPlugin = (
                   event.sessionID,
                   resolveOpenAgentsSessionsRoot(options.sessionsDir)
                 )
+                const mountedStores = ensureMountedStoresInitialized(event.sessionID)
                 const frozenSysPrompt = isPsionic
                   ? buildCompactLocalCodingSystemPrompt({
                       cwd: st.cwd,
@@ -2128,7 +2366,9 @@ export const createOaWorkerHarnessPlugin = (
                       gitSnapshotSection: st.staticGitSnapshotSection ?? "",
                       pinnedContext: currentPinnedContext,
                       activeMemorySection,
-                      terminalsDir: sessionTerminalsDir
+                      terminalsDir: sessionTerminalsDir,
+                      sessionStoreDir: mountedStores.sessionStoreFilesDir,
+                      personalStoreDir: mountedStores.personalStoreFilesDir
                     })
                 st.frozenPrefixBaseline = {
                   providerId: active.providerID,
@@ -2171,6 +2411,7 @@ export const createOaWorkerHarnessPlugin = (
                     name === ACK_NOTIFICATION_TOOL_NAME ||
                     name === GET_DYNAMIC_TOOLS_NAME ||
                     name === CALL_DYNAMIC_TOOL_NAME ||
+                    name === SEARCH_CONVERSATIONS_TOOL_NAME ||
                     name === "execute" ||
                     name === "subagent" ||
                     name === "skill"
@@ -2326,7 +2567,13 @@ export const createOaWorkerHarnessPlugin = (
               // Two-threshold speculative background compaction (#14254):
               //   - [startRatio, persistRatio): non-blocking background snapshot; active prefix untouched.
               //   - >= persistRatio with ready valid snapshot: < 50ms atomic cutover preserving tail K+1..N.
-              if (speculativeOrchestrator !== null && cfg.compactPreserve) {
+              //   (Skip default auto-cutover on <=32K local Psionic where OpenCode already enforces a tight
+              //    10% synchronous local buffer, unless explicit `options.speculativeCompaction` was passed.)
+              const runSpeculativeHere =
+                speculativeOrchestrator !== null &&
+                cfg.compactPreserve &&
+                (!isPsionic || active.contextTokens > 32_768 || options.speculativeCompaction !== undefined)
+              if (runSpeculativeHere) {
                 const specOutcome = speculativeOrchestrator.evaluateContextStep({
                   sessionId: event.sessionID,
                   messages: event.messages,
@@ -2574,6 +2821,7 @@ export const createOaWorkerHarnessPlugin = (
         )
 
         // 7. Idle hook: Clear stale FireLoop halt latches + FaithCheck End-of-Turn Receipt Grounding (`2611.25760` + `#14170`)
+        //    + Atomic sanitized `.jsonl` transcript mirror & SQLite FTS5 incremental indexing (`#14256`)
         yield* ctx.session.hook("experimental.idle", (event) =>
           Effect.gen(function* () {
             const st = getSessionState(event.sessionID)
@@ -2584,30 +2832,85 @@ export const createOaWorkerHarnessPlugin = (
               st.turnAcknowledgedQuietly = false
               return
             }
-            if (!cfg.faithCheck) return
-            if (event.background.length > 0) return
-            const active = resolveSessionProviderAndContext(event.sessionID, st)
-            if (!isProviderAllowed(active.providerID)) return
-            if (st.faithRetries >= 1) return
 
-            const items = yield* ctx.session
-              .context({ sessionID: event.sessionID })
-              .pipe(Effect.catch(() => Effect.succeed([])))
-            const lastReply = extractLastAssistantTextFromContext(Array.isArray(items) ? items : [])
-            const correction = evaluateFaithCheckReply(lastReply, st.receipts, {
-              cloudSandbox: process.env["OA_CLOUD_SANDBOX"] === "1"
-            })
-            if (!correction) return
+            const [items, sessionInfo] = yield* Effect.all([
+              ctx.session
+                .context({ sessionID: event.sessionID })
+                .pipe(Effect.catch(() => Effect.succeed([]))),
+              ctx.session
+                .get({ sessionID: event.sessionID })
+                .pipe(Effect.catch(() => Effect.succeed(null)))
+            ])
+            const contextList = Array.isArray(items) ? items : []
 
-            st.faithRetries += 1
-            diag.faithCheckRetries += 1
-            yield* ctx.session
-              .synthetic({
-                sessionID: event.sessionID,
-                text: correction,
-                resume: true
-              })
-              .pipe(Effect.ignore)
+            if (cfg.faithCheck && event.background.length === 0 && st.faithRetries < 1) {
+              const active = resolveSessionProviderAndContext(event.sessionID, st)
+              if (isProviderAllowed(active.providerID)) {
+                const lastReply = extractLastAssistantTextFromContext(contextList)
+                const correction = evaluateFaithCheckReply(lastReply, st.receipts, {
+                  cloudSandbox: process.env["OA_CLOUD_SANDBOX"] === "1"
+                })
+                if (correction) {
+                  st.faithRetries += 1
+                  diag.faithCheckRetries += 1
+                  yield* ctx.session
+                    .synthetic({
+                      sessionID: event.sessionID,
+                      text: correction,
+                      resume: true
+                    })
+                    .pipe(Effect.ignore)
+                  return
+                }
+              }
+            }
+
+            // Persist atomic sanitized `.jsonl` transcript mirror & reconcile SQLite FTS5 conversation index (#14256).
+            if (contextList.length > 0) {
+              try {
+                const infoRec = asRecord(sessionInfo)
+                const parentId = typeof infoRec["parentID"] === "string" ? infoRec["parentID"].trim() : ""
+                const rawTitle = typeof infoRec["title"] === "string" ? infoRec["title"].trim() : ""
+                const convId =
+                  options.resolveConversationId?.(String(event.sessionID)) ||
+                  (parentId ? options.resolveConversationId?.(parentId) : null) ||
+                  String(event.sessionID)
+                const mirrorEntries = parseOpenCodeContextToMirrorEntries(contextList)
+                if (mirrorEntries.length > 0) {
+                  const mirror = writeSanitizedTranscriptMirror({
+                    workspaceRoot: st.cwd,
+                    conversationId: convId,
+                    ...(parentId ? { subagentId: String(event.sessionID) } : {}),
+                    entries: mirrorEntries,
+                    projectsRoot: options.projectsDir
+                  })
+                  if (!parentId) {
+                    const fallbackTitle =
+                      rawTitle ||
+                      st.originalUserGoal.slice(0, 96) ||
+                      mirrorEntries.find((e) => e.role === "user")?.text?.slice(0, 96) ||
+                      convId
+                    const dbPath = resolveOpenAgentsSearchDbPath(options.searchDbPath)
+                    const searchIdx = new ConversationSearchIndex(dbPath)
+                    try {
+                      searchIdx.upsertConversation({
+                        id: convId,
+                        source: "local",
+                        workspaceRoot: st.cwd,
+                        title: fallbackTitle,
+                        body: mirror.bodyText,
+                        transcriptPath: mirror.transcriptPath,
+                        updatedAt: Date.now()
+                      })
+                    } finally {
+                      searchIdx.close()
+                    }
+                  }
+                }
+              } catch {
+                // Transcript mirror / FTS5 indexing errors must never disrupt session idle completion.
+              }
+            }
           })
         )
       })

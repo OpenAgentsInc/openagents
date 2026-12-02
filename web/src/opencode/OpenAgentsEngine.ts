@@ -50,6 +50,13 @@ import {
   type OaWorkerHarnessConfig
 } from "./oaHarnessCore.ts"
 import {
+  ConversationSearchIndex,
+  parseOpenCodeContextToMirrorEntries,
+  resolveOpenAgentsSearchDbPath,
+  writeSanitizedTranscriptMirror,
+  type IndexConversationInput
+} from "./conversationSearch.ts"
+import {
   createOaWorkerHarnessPlugin,
   type ActiveProviderAndContext,
   type FireLoopHaltEvent,
@@ -384,6 +391,16 @@ export interface OpenAgentsEngineOptions {
   readonly sessionsDir?: string | undefined
   /** Optional total byte quota across `<sessionsDir>/<sessionId>/tool-outputs/` before LRU pruning (default: `50 MiB`, #14255). */
   readonly toolOutputQuotaBytes?: number | undefined
+  /** Optional base directory for persistent session & personal file stores (default: `~/.openagents/stores`, #14256). */
+  readonly storesDir?: string | undefined
+  /** Optional personal store user scope identifier (default: `"default"`, #14256). */
+  readonly personalStoreScope?: string | undefined
+  /** Optional per-store SQLite live-bytes quota (default: `100 MiB`, #14256). */
+  readonly storeQuotaBytes?: number | undefined
+  /** Optional SQLite FTS5 conversation search DB path (default: `~/.openagents/search/conversations.db`, #14256). */
+  readonly searchDbPath?: string | undefined
+  /** Optional base directory for sanitized `.jsonl` project transcript mirrors (default: `~/.openagents/projects`, #14256). */
+  readonly projectsDir?: string | undefined
 }
 
 interface TrackedToolCall {
@@ -1315,7 +1332,15 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(options.sessionsDir !== undefined ? { sessionsDir: options.sessionsDir } : {}),
     ...(options.toolOutputQuotaBytes !== undefined
       ? { toolOutputQuotaBytes: options.toolOutputQuotaBytes }
-      : {})
+      : {}),
+    ...(options.storesDir !== undefined ? { storesDir: options.storesDir } : {}),
+    ...(options.personalStoreScope !== undefined
+      ? { personalStoreScope: options.personalStoreScope }
+      : {}),
+    ...(options.storeQuotaBytes !== undefined ? { storeQuotaBytes: options.storeQuotaBytes } : {}),
+    ...(options.searchDbPath !== undefined ? { searchDbPath: options.searchDbPath } : {}),
+    ...(options.projectsDir !== undefined ? { projectsDir: options.projectsDir } : {}),
+    resolveConversationId: options.resolveConversationId
   })
 
   const convexPlugin = createConvexSyncPlugin({
@@ -1486,6 +1511,27 @@ export class OpenAgentsEngine {
 
   async disconnectDynamicNamespace(namespace: string): Promise<boolean> {
     return this.dynamicToolRegistry.disconnectNamespace(namespace)
+  }
+
+  /**
+   * Reconciles Convex-synced cloud conversations into the local SQLite FTS5 search index
+   * (`source: 'cloud'`), skipping unchanged `content_fingerprint` rows (#14256).
+   */
+  syncCloudConversationsToSearchIndex(
+    conversations: ReadonlyArray<Omit<IndexConversationInput, "source">>
+  ): { readonly total: number; readonly reindexedCount: number } {
+    const dbPath = resolveOpenAgentsSearchDbPath(this.options.searchDbPath)
+    const idx = new ConversationSearchIndex(dbPath)
+    try {
+      return idx.upsertBatch(
+        conversations.map((c) => ({
+          ...c,
+          source: "cloud" as const
+        }))
+      )
+    } finally {
+      idx.close()
+    }
   }
 
   getDiagnostics(): EngineDiagnosticsSnapshot {
@@ -2698,6 +2744,11 @@ export class OpenAgentsEngine {
         sub.waitingPermission = false
         this.emitSubagentActivityIfActive(sub, { kind: "status", status: "completed" })
         this.emitSubagentUpdateIfActive(sub)
+        if (this.opencode) {
+          void Effect.runPromise(
+            this.persistSessionTranscriptMirrorEffect(this.opencode, Session.ID.make(sub.id), sub.parentSessionId)
+          ).catch(() => undefined)
+        }
         break
       }
 
@@ -3425,6 +3476,11 @@ export class OpenAgentsEngine {
         const stats = this.finalizeTurnStats(sessionID)
         this.markTurnInactive(sessionID)
         this.emitPipelineTelemetry(sessionID)
+        if (!wasQuietAck && this.opencode && sessionID) {
+          void Effect.runPromise(
+            this.persistSessionTranscriptMirrorEffect(this.opencode, Session.ID.make(sessionID))
+          ).catch(() => undefined)
+        }
         this.emit({
           kind: "ended",
           ending: wasQuietAck ? "acknowledged" : "finished",
@@ -3801,6 +3857,7 @@ export class OpenAgentsEngine {
     this.manualCompactionSessions.add(sid)
     try {
       await Effect.runPromise(oc.sessions.compact({ sessionID: sid }))
+      await Effect.runPromise(oc.sessions.wait({ sessionID: sid }).pipe(Effect.ignore))
       return { ok: true }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -4066,6 +4123,59 @@ export class OpenAgentsEngine {
     }
   }
 
+  private persistSessionTranscriptMirrorEffect(
+    oc: OpenCode.Interface,
+    sid: Session.ID,
+    knownParentSessionId?: string
+  ): Effect.Effect<void, never> {
+    const self = this
+    return Effect.gen(function* () {
+      const items = yield* oc.sessions
+        .context({ sessionID: sid })
+        .pipe(Effect.catch(() => Effect.succeed([])))
+      const contextList = Array.isArray(items) ? items : []
+      if (contextList.length === 0) return
+      const entries = parseOpenCodeContextToMirrorEntries(contextList)
+      if (entries.length === 0) return
+
+      const sidStr = String(sid)
+      const parentSid = knownParentSessionId?.trim() || ""
+      const convId =
+        self.sessionToConv.get(sidStr) ||
+        (parentSid ? self.sessionToConv.get(parentSid) : undefined) ||
+        sidStr
+      const wsRoot = self.sessionCwd.get(sidStr) ?? self.cwd
+
+      const mirror = writeSanitizedTranscriptMirror({
+        workspaceRoot: wsRoot,
+        conversationId: convId,
+        ...(parentSid ? { subagentId: sidStr } : {}),
+        entries,
+        projectsRoot: self.options.projectsDir
+      })
+
+      if (!parentSid) {
+        const firstUserText = entries.find((e) => e.role === "user")?.text?.slice(0, 96) ?? ""
+        const title = firstUserText || convId
+        const dbPath = resolveOpenAgentsSearchDbPath(self.options.searchDbPath)
+        const searchIdx = new ConversationSearchIndex(dbPath)
+        try {
+          searchIdx.upsertConversation({
+            id: convId,
+            source: "local",
+            workspaceRoot: wsRoot,
+            title,
+            body: mirror.bodyText,
+            transcriptPath: mirror.transcriptPath,
+            updatedAt: Date.now()
+          })
+        } finally {
+          searchIdx.close()
+        }
+      }
+    }).pipe(Effect.catch(() => Effect.void))
+  }
+
   waitForIdleEffect(conversationId?: string): Effect.Effect<void, unknown> {
     const self = this
     return Effect.gen(function* () {
@@ -4090,6 +4200,7 @@ export class OpenAgentsEngine {
             Effect.timeoutOption(Duration.seconds(10))
           )
         }
+        yield* self.persistSessionTranscriptMirrorEffect(self.opencode, sid)
       }
     })
   }

@@ -207,6 +207,43 @@ export {
   type ResolvedDynamicCall
 } from "./dynamicTools.ts"
 export {
+  computeStoreFileEtag,
+  DEFAULT_AGENT_STORE_QUOTA_BYTES,
+  DEFAULT_STORE_PIN_TTL_MS,
+  evictUnpinnedSessionStores,
+  PersistentAgentFileStore,
+  resolveOpenAgentsStoresRoot,
+  resolvePersonalStoreFilesDir,
+  resolvePersonalStoreRoot,
+  resolveSessionStoreFilesDir,
+  resolveSessionStoreRoot,
+  type CloudSyncCandidate,
+  type CloudSyncPreparationResult,
+  type StoreFileRecord,
+  type StoreWriteResult
+} from "./agentStores.ts"
+export {
+  computeConversationFingerprint,
+  computeWorkspaceProjectSlug,
+  ConversationSearchIndex,
+  normalizeFts5AndQuery,
+  parseOpenCodeContextToMirrorEntries,
+  resolveOpenAgentsProjectsRoot,
+  resolveOpenAgentsSearchDbPath,
+  resolveProjectTranscriptsDir,
+  sanitizeTranscriptEntries,
+  sanitizeTranscriptText,
+  SEARCH_CONVERSATIONS_TOOL_NAME,
+  writeSanitizedTranscriptMirror,
+  type ConversationIndexSource,
+  type ConversationSearchHit,
+  type IndexConversationInput,
+  type SanitizedJsonlRow,
+  type SearchConversationsInput,
+  type SearchConversationsOutput,
+  type TranscriptMirrorEntry
+} from "./conversationSearch.ts"
+export {
   countTextLines,
   DEFAULT_TERMINAL_MIRROR_MAX_SCROLLBACK_CHARS,
   DEFAULT_TOOL_OUTPUT_EVICTION_HEADROOM_BYTES,

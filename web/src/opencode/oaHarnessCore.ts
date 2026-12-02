@@ -107,6 +107,8 @@ export interface OaHarnessDiagnostics {
   speculativeCompactionTimeSavedMs: number
   spilledToolOutputs: number
   spilledToolOutputBytes: number
+  conversationSearches: number
+  storeQuotaRejections: number
 }
 
 export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
@@ -140,7 +142,9 @@ export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
   speculativeCompactionsDiscarded: 0,
   speculativeCompactionTimeSavedMs: 0,
   spilledToolOutputs: 0,
-  spilledToolOutputBytes: 0
+  spilledToolOutputBytes: 0,
+  conversationSearches: 0,
+  storeQuotaRejections: 0
 })
 
 const envBool = (
@@ -450,6 +454,8 @@ export interface CompactLocalCodingSystemPromptOptions {
   readonly pinnedContext?: string | undefined
   readonly activeMemorySection?: string | undefined
   readonly terminalsDir?: string | undefined
+  readonly sessionStoreDir?: string | undefined
+  readonly personalStoreDir?: string | undefined
 }
 
 /**
@@ -650,6 +656,8 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
   readonly pinnedContext?: string | undefined
   readonly activeMemorySection?: string | undefined
   readonly terminalsDir?: string | undefined
+  readonly sessionStoreDir?: string | undefined
+  readonly personalStoreDir?: string | undefined
 }): string => {
   const platform = opts.platform ?? (process.platform === "linux" ? "Linux" : process.platform === "darwin" ? "macOS" : process.platform)
   const modelIdentity = opts.modelIdentity?.trim() || NEON_MODEL_IDENTITY
@@ -663,6 +671,12 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
         ? [
             `Active terminal mirrors (read-only YAML status + scrollback): ${opts.terminalsDir.trim()}`
           ]
+        : []),
+      ...(opts.sessionStoreDir?.trim()
+        ? [`Persistent session file store: ${opts.sessionStoreDir.trim()}`]
+        : []),
+      ...(opts.personalStoreDir?.trim()
+        ? [`Persistent personal file store: ${opts.personalStoreDir.trim()}`]
         : [])
     ].join("\n"),
     [
