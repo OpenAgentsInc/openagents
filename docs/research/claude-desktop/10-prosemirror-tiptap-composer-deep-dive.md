@@ -329,23 +329,74 @@ Every CSS rule Claude Desktop applies to `.tiptap.ProseMirror` and `[data-text-e
 
 ---
 
-## 6. Minimal Recreation Blueprint for OpenAgents (`web/src/ui/`)
+## 6. Strategic Analysis: Why Anthropic A/B Tests `classic` vs. `marlin` (and Where They're Heading)
 
-To recreate 100% of Claude Desktop's ProseMirror ergonomics inside `web/` (`@effect/ui`) without carrying legacy baggage, implement in four crisp layers:
+Decompiling `shared-31`, `shared-36`, `shared-21`, `shared-19`, `shared-34`, and `shared-frame` exposes both **what `marlin` is** and **the exact telemetry scorecard** Anthropic is using to judge it against `classic` (Tiptap v3 + ProseMirror).
 
-1. **Dependencies:** `@tiptap/core` (v3), `@tiptap/pm`, `@tiptap/extensions` (`UndoRedo` depth 500, `Dropcursor`, `Gapcursor`), `@tiptap/extension-{document,paragraph,text,hard-break,bold,italic,strike,code,code-block,link,list}`, `@tiptap/suggestion`, `@floating-ui/dom`.
-2. **Core Ergonomics Pack (~350 LOC total, huge UX ROI):**
-   - `docEmptyAttribute` (`data-doc-empty` / `data-doc-placeholder` → zero-re-render CSS placeholder)
-   - `placeholder` with `storage.text` + `setPlaceholderText` command
-   - `PTagShiftEnterCreateExtension` (closing ```` ``` ```` on `Enter`, `Shift-Enter`/`Alt-Enter` newline + `closeHistory`, bare `Enter` submits unless menu open or `isComposing`)
-   - `trailingParagraph` + `CodeBlockKeyboardNav` + `InlineCodeKeyboardNav` + `linkBoundary` + `listBackspace`
-   - `caretInsideEmptyDoc` (Electron/Chromium focus fix) + `compositionEdgeGuard` + `readOnlyKeepsFocus`
-   - `typedEmphasis` (live non-destructive `*italic*`/`**bold**` with `-1ch` hidden markers + `literalMarkPairs` bypass for `!`/`/`/globs)
-3. **Smart Paste & Security Pack (~300 LOC):**
-   - `forgedLeaf` (`priority: 1000` leaf anti-forgery) + `hiddenCharactersPaste` (strips invisible/bidi/line-sep spoof chars + notifies user)
-   - `pasteCodeIntoSentence` + `pasteCodeAsPlainText` (`vscode-editor-data` MIME detection) + `pasteTableAsPlainText` + `leaveCodeBlockAfterPaste`
-   - Oversized paste hold → collapsed **Pasted Content** attachment pill + `clipboardTextParser` (`AF`) & `clipboardTextSerializer` (`jF`)
-4. **Atomic Chips, Menus & Code-Mode Decorations (~400 LOC):**
-   - Inline atomic nodes (`mention`, `skillChip`, `toolChip`) with **two-stage Backspace** (`setNodeSelection` → delete) and `chipArgumentSeparator` (`\u200B+` strip)
-   - `@` mention & `/` slash popovers via `@floating-ui/dom` with `dismissedTriggerFrom` Escape memory
-   - `ccdGhostText` (`Tab` accept / `Escape` dismiss), async Shiki `codeBlock` worker decorations, `!` bash highlighting (`<2000` chars sync / async above), and `[data-text-notch]` CSS `shape-outside` wrapping for compact Quick Entry.
+### 6.1 Four Concrete Reasons Anthropic Built `marlin` (`[data-text-editor]`)
+
+1. **Cold-Start Hydration Cliff & Dropped Early Keystrokes**
+   - `shared-36` runs a dedicated 10-second boot-window monitor (`window.addEventListener("keydown")`) that increments `t.lost += 1` whenever a user starts typing before the editor is interactive and keystrokes land on `document.body`, `[contenteditable="false"]`, or `[data-text-editor][data-read-only]`.
+   - `shared-31` and `shared-36` emit head-to-head A/B metrics tagged with `composer_arm: "classic" | "marlin"`:
+     - `editorMountPath` & `mountStartedAt` (mount timing per arm)
+     - `chat.composer_enter_before_hydration` (`ms_since_composer_mount`, `held_ms`, `static_handoff`, `outcome`, `reason` — tracking users who type and hit `Enter` before Tiptap finishes hydrating)
+     - `claudeai.chat.draft.late_hydration_reconciled` (`outcome: "merged"`, `persisted_block_count`, `cancelled_composition_only`)
+   - Loading `vendor-prosemirror` (`219 KB`) + `vendor-all-0` Tiptap (`429 KB`) + `shared-31` (`585 KB`) + `shared-36` (`458 KB`) and initializing 71 extensions + React `NodeView`s creates a measurable mount cliff—forcing Anthropic to maintain the fragile `staticComposerHandoff` / `[data-cds-part="draft-stand-in"]` boot shim just to mask Tiptap's startup latency.
+
+2. **The "Document Editor vs. Prompt Input" Impedance Mismatch**
+   - ProseMirror was built for **arbitrary rich WYSIWYG documents** (nested tables, semantic headings, complex HTML schemas, collaborative OT). An AI prompt composer is **95% plain text + inline atomic chips (`@file`, `/skill`, `@tool`) + lightweight live Markdown/code/bash syntax cues + paste-to-attachment**.
+   - Look closely at Section 3: **nearly half of Anthropic's 71 ProseMirror extensions exist solely to undo ProseMirror's rich-document behaviors** (`pasteTableAsPlainText`, `pasteCodeAsPlainText`, `copiedMessagePaste`, `literalMarkPairs` + `typedEmphasis` hiding literal `*`/`**` markers instead of converting to marks, `trailingParagraph`, `CodeBlockKeyboardNav`, `InlineCodeKeyboardNav`, `linkBoundary`, `forgedLeaf`).
+
+3. **9-Package Fork Tax & Chromium/WebKit/IME Edge-Case Warfare**
+   - `third-party-notices.txt` shows Anthropic is maintaining internal patches across **9 upstream packages** (`@tiptap/{core,extension-link,extension-bubble-menu,extension-code-block-lowlight}` and all 5 core `prosemirror-{view,state,model,keymap,history}` packages), plus a minefield of browser-specific hacks (`caretInsideEmptyDoc`, `compositionEdgeGuard` 25 ms `\u200B` injection, `readOnlyCompositionEnd`, `listMarkerStandIn` for macOS Chrome Korean Hangul, Safari `unicode-bidi: normal` for inline ReactNodeViews, touch selection `contentEditable="false"` spans in `ca1704a54`).
+   - Crucially, `shared-36` shows `marlin` unlocks IME capabilities ProseMirror struggles with: `if (editor && isMarlin(editor) && editor.textEditor.composing) putAheadOfDraft(state, content, unsafe)` (`keepsOpenWord`)—prepending restored draft state *without* cancelling the user's open CJK/IME composition!
+
+4. **React Reconciliation & Frame-Budget Friction**
+   - Tiptap + React forces constant workarounds to keep per-keystroke work off React's render loop: `docEmptyAttribute` (`:has([data-doc-empty="false"])`), `storage.text` placeholder mutation, cached `overflowObserver`/`visibilityObserver` in `handleScrollToSelection`, and pure-CSS `[data-text-notch]` (`shape-outside`) wrapping.
+
+### 6.2 Which Direction Is Anthropic Moving Toward?
+
+**Unmistakably toward `marlin` (`[data-text-editor]`) long-term, via a slow, telemetry-gated migration:**
+
+- **121 chunks** across `ion-dist.asar` (including `shared-frame`, `shared-31`, `shared-36`, `shared-21`, `shared-45`, `c219ae6a6`, `c2719cf1b`, `index`) have **already been refactored** to target `:is([contenteditable="true"], [data-text-editor]):not([data-text-editor][data-read-only])` and `[data-text-editor] :is([data-atom], [data-widget])`. Teams do not rewrite 121 bundle chunks for a casual experiment—that is an org-wide platform migration.
+- **New composer ergonomics are built `[data-text-editor]`-first:** `[data-text-notch] [data-text-editor]:before` (`shape-outside` wrapping) and `putAheadOfDraft` (`keepsOpenWord` during IME) target `marlin` directly.
+- **Why `classic` (Tiptap/ProseMirror) still ships as the default fallback today:** Replacing a battle-tested rich-text engine across macOS, Windows, iOS, Android, CJK IME, RTL bidi, VoiceOver, drag-and-drop, and clipboard edge cases has a punishing long tail. Anthropic latches the arm in `localStorage["composer-card-latch"]` (`voyage_composer_marlin`), ships `marlin` selectively (Chat first, while Code Mode / Epitaxy still relies heavily on ProseMirror's `DecorationSet` ecosystem for Shiki, Bash, Ultrathink, and Figma chips), and gates full cutover on proving `marlin` wins on `t.lost`, `chat.composer_enter_before_hydration`, and `late_hydration_reconciled` without regressing typing/IME reliability.
+
+---
+
+## 7. What This Means for OpenAgents (`web/` + `effect/ui`)
+
+Our live `web/` stack (`origin/main`) is **Effect `4.2.0` + `effect/ui` (zero React, zero Tiptap, zero ProseMirror)**, and `web/src/shared/composer.ts` + `web/src/ui/ai/T3Composer.ts` **already** house pure Effect-Schema domain logic for `32 KiB` large-paste auto-attach, `@file`/`#PR`/`@thread`/`@session`/`@model` + `/` trigger detection (`detectComposerTrigger`, `replaceTriggerRange`), `ContextChipRecord`, Follow-up Queue vs. Steer, 100-entry Prompt Stash, and `ArrowUp`/`ArrowDown` history over an auto-resizing `<textarea>` (`AttachAutoResizeTextarea`).
+
+### 7.1 Decision Matrix for `web/src/ui/ai/` (`effect/ui`)
+
+| Option | Fit with `effect/ui` (Zero React) | Bundle & Cold Start | Inline Chips & Live Decorations | Engineering Risk | Recommendation |
+| --- | --- | --- | --- | --- | --- |
+| **A. Pull in Tiptap v3 (`@tiptap/core` / `@tiptap/react`)** | **Poor** — Tiptap's OOP extension wrapper & React assumptions fight `effect/ui`'s MVU / `Mount` architecture | Heavy (`~600+ KB` ecosystem); brings the hydration cliff Anthropic is fleeing | Full parity | High; forces maintaining Tiptap glue while Anthropic itself is migrating off it | **Skip Tiptap completely** |
+| **B. Direct Headless ProseMirror (`prosemirror-{model,state,view,keymap,history,commands}`) inside an `effect/ui` `Mount` (zero Tiptap, zero React)** | **Excellent** — ProseMirror's immutable `(EditorState, Transaction) => EditorState` loop is literally **Elm/MVU** (same mental model as `effect/ui`), mounted cleanly via `Mount` + `Subscription` | Lean (`~90–120 KB` gzipped, zero React, zero Tiptap); instant boot in our tiny `effect/ui` bundle | **100% parity:** inline atomic chips (`@file`, `/skill`, `@tool` + two-stage Backspace), non-destructive `typedEmphasis`, live `!` bash / Shiki / ghost-text decorations, 500-step undo | Low–moderate (~700 LOC of focused PM plugins); zero ReactNodeView Safari bugs because chips render as direct DOM / `effect/ui` nodes | **Recommended for Desktop/Web full-parity composer** |
+| **C. Upgraded `<textarea>` (current `T3Composer.ts`) OR Custom Marlin-style `[data-text-editor]`** | **Native** — 100% `effect/ui` | Tiny (`~10–30 KB`), frame-1 interactive | `<textarea>` handles 85% of UX via external chip tray but **cannot** place atomic chips inline mid-sentence; a custom `contenteditable` Marlin engine *can*, **but** forces re-solving years of CJK/RTL/selection/undo browser bugs | Very low for `<textarea>`; **Very High** for writing a custom `contenteditable` engine from scratch | **Keep `<textarea>` for bare/mobile; do NOT hand-roll a custom `contenteditable` engine unless PM proves a bottleneck** |
+
+### 7.2 Recommended Phased Architecture for OpenAgents (`effect/ui`)
+
+1. **Copy Anthropic's best architectural move first — the Engine Seam (`ComposerEditorPort`).**
+   Before writing a single ProseMirror plugin, define a clean editor port in `web/src/ui/ai/` backed by `Mount` + pure `web/src/shared/composer.ts` domain functions (mirroring Anthropic's `Oh(editor)` seam and `:is(.ProseMirror, [data-text-editor])` CSS):
+   - DOM contract: exposes `data-doc-empty="true|false"` and `data-doc-placeholder="true|false"` so placeholder, ghost text, and send-button chrome react purely via CSS `:has()` with **zero `effect/ui` MVU re-renders per keystroke**.
+   - Imperative command handle: `insertChip(chip)`, `replaceRange(from, to, nodeOrText)`, `getSerializedPrompt()`, `getDraftSnapshot()`, `setPlaceholder(text)`, `setEditable(bool)`, `focus()`.
+   - This lets **Desktop/Web** run **Direct Headless ProseMirror** while **Mobile/Bare** (`vite.mobile.config.ts`, `vite.bare.config.ts`) can stay on the ultra-light `<textarea>` adapter with zero duplicated business logic.
+
+2. **Phase 1 (Immediate, zero new dependencies — upgrade current `T3Composer.ts`):**
+   Port Claude Desktop's engine-agnostic wins straight into `web/src/ui/ai/T3Composer.ts` and `web/src/styles/t3-composer.css`:
+   - `data-doc-empty` attribute synchronization + CSS `:has()` placeholder/overlay gating
+   - `[data-text-notch]` CSS `shape-outside` wrapping for compact/Quick-Entry composers
+   - `hiddenCharactersPaste` (strip invisible/bidi/line-sep spoof chars + toast notice)
+   - `vscode-editor-data` smart paste detection (`pasteCodeIntoSentence` / clean plain-text code paste) + `pasteTableAsPlainText`
+   - `dismissedTriggerFrom` Escape memory on `/` and `@` menus (so pressing `Escape` keeps the popup closed while continuing to type)
+   - `readOnlyKeepsFocus` (`aria-readonly="true"` instead of losing focus on submit)
+
+3. **Phase 2 (Full Pixel & Behavior Parity — Direct Headless ProseMirror in `effect/ui` `Mount`, NO Tiptap):**
+   - **Dependencies (no React, no Tiptap):** `prosemirror-model`, `prosemirror-state`, `prosemirror-view`, `prosemirror-keymap`, `prosemirror-history` (`depth: 500`), `prosemirror-commands`, `prosemirror-inputrules`, `prosemirror-dropcursor`, `prosemirror-gapcursor`, `prosemirror-schema-list`, plus `@floating-ui/dom` for `@`/`/` popovers.
+   - **Why skip `staticComposerHandoff`:** Because `effect/ui` has zero React runtime and no `214 MB` `ion-dist.asar` hydration cliff, direct ProseMirror mounts in milliseconds—avoiding the entire hydration-reconciliation complexity that drove Anthropic to build `marlin`.
+   - **Core Plugin Pack (~350 LOC):** `docEmptyAttribute`, dynamic `placeholder` (no teardown), `PTagShiftEnterCreate` (closing ```` ``` ```` on `Enter`, `Shift-Enter`/`Alt-Enter` + `closeHistory`), `trailingParagraph`, `CodeBlockKeyboardNav` / `InlineCodeKeyboardNav` / `linkBoundary` / `listBackspace`, `caretInsideEmptyDoc` (Electron/Chromium fix), `compositionEdgeGuard`, `readOnlyKeepsFocus`, and non-destructive `typedEmphasis` (`-1ch` hidden `*`/`**`/`` ` `` markers + `literalMarkPairs` bypass for `!`/`/`/globs).
+   - **Smart Paste & Security Pack (~300 LOC):** `forgedLeaf` (`priority: 1000` leaf anti-forgery), `hiddenCharactersPaste`, `vscode-editor-data` `pasteCodeIntoSentence`/`pasteCodeAsPlainText`, `pasteTableAsPlainText`, `leaveCodeBlockAfterPaste`, `32 KiB` oversized-paste hold (already defined in `web/src/shared/composer.ts`!), and Markdown-clean `clipboardTextParser` (`AF`) + `clipboardTextSerializer` (`jF`).
+   - **Atomic Chips & Live Decorations (~350 LOC):** Pure DOM `NodeView`s (no React portals) for `mention`, `skillChip`, `toolChip`, and `contextChip` with **two-stage Backspace** (`NodeSelection` → delete), `chipArgumentSeparator` (`\u200B+` strip), `@`/`/` popovers via `@floating-ui/dom` with `dismissedTriggerFrom`, `ccdGhostText` (`Tab`/`Esc`), async Shiki code-block decorations, and `!` bash highlighting (`<2,000` chars sync / worker above).
+
