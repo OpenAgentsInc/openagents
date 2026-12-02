@@ -107,7 +107,28 @@ PtStatus pt_upload_buffer(int device_index, const void *host_data, PJRT_Buffer_T
                           const int64_t *dims, size_t num_dims, PtBuffer *out_buffer);
 PtStatus pt_download_buffer(PtBuffer buffer, void *host_dst, size_t host_bytes);
 PtStatus pt_buffer_size_bytes(PtBuffer buffer, size_t *out_bytes);
+PtStatus pt_buffer_is_deleted(PtBuffer buffer, bool *out_deleted);
 PtStatus pt_buffer_destroy(PtBuffer buffer);
+
+/* Replicated per-device buffer array across N addressable TPU devices (for pmap TP=N). */
+typedef struct {
+    size_t num_devices;
+    PtBuffer *dev;                 /* [num_devices] handles, one per addressable device */
+} PtReplicatedBuffer;
+
+typedef struct {
+    int64_t arg_index;             /* donated input argument index in @main */
+    int64_t out_index;             /* aliased output index returned by @main */
+} PtDonationPair;
+
+PtStatus pt_replicated_alloc(size_t num_devices, PtReplicatedBuffer *out);
+PtStatus pt_replicated_destroy(PtReplicatedBuffer *buf);
+PtStatus pt_upload_replicated(size_t num_devices, const void *host_data,
+                              PJRT_Buffer_Type dtype, const int64_t *dims,
+                              size_t num_dims, PtReplicatedBuffer *out);
+PtStatus pt_upload_sharded(size_t num_devices, const void *const *host_shards,
+                           PJRT_Buffer_Type dtype, const int64_t *dims,
+                           size_t num_dims, PtReplicatedBuffer *out);
 
 /* Compile textual/bytecode StableHLO MLIR (format = "mlir"), serialize for disk
    cache, and deserialize+load without recompiling.
@@ -143,6 +164,23 @@ PtStatus pt_execute(PtExecutable exec, size_t num_devices, size_t num_args,
                     PtBuffer *const *output_lists,
                     const int64_t *non_donatable_indices, size_t num_non_donatable,
                     int launch_id, double *seconds);
+
+/* Multi-device pmap execution over PtReplicatedBuffer arrays with explicit buffer
+   donation swap:
+   - args[0..num_args-1]: replicated input buffers (each having >= num_devices handles)
+   - outputs[0..num_outputs-1]: caller-owned replicated output buffers (populated on success)
+   - donations[0..num_donations-1]: for each (arg_index, out_index) pair, destroys the
+     consumed input PtBuffer handle after execution and moves outputs[out_index]->dev[d]
+     into args[arg_index]->dev[d] (clearing outputs[out_index]->dev[d] = NULL so ownership
+     remains unique with zero double-free).
+   - non_donatable_indices[0..num_non_donatable-1]: optional runtime donation suppression. */
+PtStatus pt_execute_replicated(PtExecutable exec, size_t num_devices,
+                               size_t num_args, PtReplicatedBuffer **args,
+                               size_t num_outputs, PtReplicatedBuffer **outputs,
+                               const PtDonationPair *donations, size_t num_donations,
+                               const int64_t *non_donatable_indices,
+                               size_t num_non_donatable,
+                               int launch_id, double *seconds);
 
 double pt_seconds(void);
 

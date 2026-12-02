@@ -607,10 +607,36 @@ PtStatus pt_download_buffer(PtBuffer buffer, void *host_dst, size_t host_bytes) 
     if (!g_tpu.ready) return PT_ABSENT;
     if (!buffer || !host_dst || host_bytes == 0) return PT_ARGUMENT;
 
+    int64_t m2m[16];
+    PJRT_Buffer_MemoryLayout layout;
+    PJRT_Buffer_MemoryLayout *layout_ptr = NULL;
+    if (PT_API_HAS(g_tpu.api, PJRT_Buffer_Dimensions)) {
+        PJRT_Buffer_Dimensions_Args da;
+        memset(&da, 0, sizeof da);
+        da.struct_size = PJRT_Buffer_Dimensions_Args_STRUCT_SIZE;
+        da.buffer = buffer;
+        PJRT_Error *de = g_tpu.api->PJRT_Buffer_Dimensions(&da);
+        if (!de && da.num_dims > 1 && da.num_dims <= 16) {
+            for (size_t i = 0; i < da.num_dims; i++) {
+                m2m[i] = (int64_t)(da.num_dims - 1 - i);
+            }
+            memset(&layout, 0, sizeof layout);
+            layout.struct_size = PJRT_Buffer_MemoryLayout_STRUCT_SIZE;
+            layout.type = PJRT_Buffer_MemoryLayout_Type_Tiled;
+            layout.tiled.struct_size = PJRT_Buffer_MemoryLayout_Tiled_STRUCT_SIZE;
+            layout.tiled.minor_to_major = m2m;
+            layout.tiled.minor_to_major_size = da.num_dims;
+            layout_ptr = &layout;
+        } else if (de) {
+            (void)pt_consume_error(de, "PJRT_Buffer_Dimensions", PT_DEVICE);
+        }
+    }
+
     PJRT_Buffer_ToHostBuffer_Args ha;
     memset(&ha, 0, sizeof ha);
     ha.struct_size = PJRT_Buffer_ToHostBuffer_Args_STRUCT_SIZE;
     ha.src = buffer;
+    ha.host_layout = layout_ptr;
     ha.dst = host_dst;
     ha.dst_size = host_bytes;
 
@@ -635,6 +661,21 @@ PtStatus pt_buffer_size_bytes(PtBuffer buffer, size_t *out_bytes) {
     return PT_OK;
 }
 
+PtStatus pt_buffer_is_deleted(PtBuffer buffer, bool *out_deleted) {
+    if (!g_tpu.ready) return PT_ABSENT;
+    if (!buffer || !out_deleted) return PT_ARGUMENT;
+    if (!PT_API_HAS(g_tpu.api, PJRT_Buffer_IsDeleted)) return PT_UNIMPLEMENTED;
+    PJRT_Buffer_IsDeleted_Args da;
+    memset(&da, 0, sizeof da);
+    da.struct_size = PJRT_Buffer_IsDeleted_Args_STRUCT_SIZE;
+    da.buffer = buffer;
+    PtStatus st = pt_consume_error(g_tpu.api->PJRT_Buffer_IsDeleted(&da),
+                                   "PJRT_Buffer_IsDeleted", PT_DEVICE);
+    if (st != PT_OK) return st;
+    *out_deleted = da.is_deleted;
+    return PT_OK;
+}
+
 PtStatus pt_buffer_destroy(PtBuffer buffer) {
     if (!g_tpu.ready) return PT_ABSENT;
     if (!buffer) return PT_OK;
@@ -643,6 +684,74 @@ PtStatus pt_buffer_destroy(PtBuffer buffer) {
     da.struct_size = PJRT_Buffer_Destroy_Args_STRUCT_SIZE;
     da.buffer = buffer;
     return pt_consume_error(g_tpu.api->PJRT_Buffer_Destroy(&da), "PJRT_Buffer_Destroy", PT_DEVICE);
+}
+
+PtStatus pt_replicated_alloc(size_t num_devices, PtReplicatedBuffer *out) {
+    if (!out || num_devices == 0) return PT_ARGUMENT;
+    out->num_devices = 0;
+    out->dev = (PtBuffer *)calloc(num_devices, sizeof(PtBuffer));
+    if (!out->dev) return PT_MEMORY;
+    out->num_devices = num_devices;
+    return PT_OK;
+}
+
+PtStatus pt_replicated_destroy(PtReplicatedBuffer *buf) {
+    if (!buf) return PT_OK;
+    PtStatus first_err = PT_OK;
+    if (buf->dev) {
+        for (size_t d = 0; d < buf->num_devices; d++) {
+            if (buf->dev[d]) {
+                PtStatus st = pt_buffer_destroy(buf->dev[d]);
+                if (first_err == PT_OK && st != PT_OK) first_err = st;
+                buf->dev[d] = NULL;
+            }
+        }
+        free(buf->dev);
+        buf->dev = NULL;
+    }
+    buf->num_devices = 0;
+    return first_err;
+}
+
+PtStatus pt_upload_replicated(size_t num_devices, const void *host_data,
+                              PJRT_Buffer_Type dtype, const int64_t *dims,
+                              size_t num_dims, PtReplicatedBuffer *out) {
+    if (!g_tpu.ready) return PT_ABSENT;
+    if (!out || !host_data || num_devices == 0 || num_devices > g_tpu.num_addressable_devices) {
+        return PT_ARGUMENT;
+    }
+    PtStatus st = pt_replicated_alloc(num_devices, out);
+    if (st != PT_OK) return st;
+    for (size_t d = 0; d < num_devices; d++) {
+        st = pt_upload_buffer((int)d, host_data, dtype, dims, num_dims, &out->dev[d]);
+        if (st != PT_OK) {
+            (void)pt_replicated_destroy(out);
+            return st;
+        }
+    }
+    return PT_OK;
+}
+
+PtStatus pt_upload_sharded(size_t num_devices, const void *const *host_shards,
+                           PJRT_Buffer_Type dtype, const int64_t *dims,
+                           size_t num_dims, PtReplicatedBuffer *out) {
+    if (!g_tpu.ready) return PT_ABSENT;
+    if (!out || !host_shards || num_devices == 0 || num_devices > g_tpu.num_addressable_devices) {
+        return PT_ARGUMENT;
+    }
+    for (size_t d = 0; d < num_devices; d++) {
+        if (!host_shards[d]) return PT_ARGUMENT;
+    }
+    PtStatus st = pt_replicated_alloc(num_devices, out);
+    if (st != PT_OK) return st;
+    for (size_t d = 0; d < num_devices; d++) {
+        st = pt_upload_buffer((int)d, host_shards[d], dtype, dims, num_dims, &out->dev[d]);
+        if (st != PT_OK) {
+            (void)pt_replicated_destroy(out);
+            return st;
+        }
+    }
+    return PT_OK;
 }
 
 PtStatus pt_compile_mlir(const char *mlir_code, size_t mlir_len,
@@ -949,5 +1058,100 @@ PtStatus pt_execute(PtExecutable exec, size_t num_devices, size_t num_args,
     }
     if (seconds) *seconds = pt_seconds() - began;
     free(events);
+    return st;
+}
+
+PtStatus pt_execute_replicated(PtExecutable exec, size_t num_devices,
+                               size_t num_args, PtReplicatedBuffer **args,
+                               size_t num_outputs, PtReplicatedBuffer **outputs,
+                               const PtDonationPair *donations, size_t num_donations,
+                               const int64_t *non_donatable_indices,
+                               size_t num_non_donatable,
+                               int launch_id, double *seconds) {
+    if (!g_tpu.ready) return PT_ABSENT;
+    if (!exec || num_devices == 0 || num_devices > g_tpu.num_addressable_devices) return PT_ARGUMENT;
+    if ((num_args > 0 && !args) || (num_outputs > 0 && !outputs)) return PT_ARGUMENT;
+    if (num_donations > 0 && !donations) return PT_ARGUMENT;
+    if (num_non_donatable > 0 && !non_donatable_indices) return PT_ARGUMENT;
+
+    for (size_t a = 0; a < num_args; a++) {
+        if (!args[a] || !args[a]->dev || args[a]->num_devices < num_devices) return PT_ARGUMENT;
+        for (size_t d = 0; d < num_devices; d++) {
+            if (!args[a]->dev[d]) return PT_ARGUMENT;
+        }
+    }
+    for (size_t o = 0; o < num_outputs; o++) {
+        if (!outputs[o] || !outputs[o]->dev || outputs[o]->num_devices < num_devices) return PT_ARGUMENT;
+    }
+    for (size_t k = 0; k < num_donations; k++) {
+        if (donations[k].arg_index < 0 || (size_t)donations[k].arg_index >= num_args ||
+            donations[k].out_index < 0 || (size_t)donations[k].out_index >= num_outputs) {
+            return PT_ARGUMENT;
+        }
+        /* Reject duplicate donation targets to prevent double-destroy or aliased moves. */
+        for (size_t j = 0; j < k; j++) {
+            if (donations[j].arg_index == donations[k].arg_index ||
+                donations[j].out_index == donations[k].out_index) {
+                return PT_ARGUMENT;
+            }
+        }
+    }
+
+    PtBuffer *flat_args = num_args > 0 ? (PtBuffer *)malloc(num_devices * num_args * sizeof(PtBuffer)) : NULL;
+    PtBuffer const **arg_lists = (PtBuffer const **)calloc(num_devices, sizeof(PtBuffer const *));
+    PtBuffer *flat_outs = num_outputs > 0 ? (PtBuffer *)calloc(num_devices * num_outputs, sizeof(PtBuffer)) : NULL;
+    PtBuffer **out_lists = (PtBuffer **)calloc(num_devices, sizeof(PtBuffer *));
+    if ((num_args > 0 && !flat_args) || !arg_lists || (num_outputs > 0 && !flat_outs) || !out_lists) {
+        free(flat_args);
+        free(arg_lists);
+        free(flat_outs);
+        free(out_lists);
+        return PT_MEMORY;
+    }
+
+    for (size_t d = 0; d < num_devices; d++) {
+        if (num_args > 0) {
+            for (size_t a = 0; a < num_args; a++) {
+                flat_args[d * num_args + a] = args[a]->dev[d];
+            }
+            arg_lists[d] = flat_args + d * num_args;
+        }
+        if (num_outputs > 0) {
+            out_lists[d] = flat_outs + d * num_outputs;
+        }
+    }
+
+    PtStatus st = pt_execute(exec, num_devices, num_args, arg_lists, num_outputs, out_lists,
+                             non_donatable_indices, num_non_donatable, launch_id, seconds);
+    if (st == PT_OK) {
+        for (size_t o = 0; o < num_outputs; o++) {
+            for (size_t d = 0; d < num_devices; d++) {
+                if (outputs[o]->dev[d]) {
+                    (void)pt_buffer_destroy(outputs[o]->dev[d]);
+                }
+                outputs[o]->dev[d] = flat_outs[d * num_outputs + o];
+            }
+        }
+        /* Swap donated input handles in-place with their aliased output handles. */
+        for (size_t k = 0; k < num_donations; k++) {
+            size_t ai = (size_t)donations[k].arg_index;
+            size_t oi = (size_t)donations[k].out_index;
+            for (size_t d = 0; d < num_devices; d++) {
+                PtBuffer old_buf = args[ai]->dev[d];
+                PtBuffer new_buf = outputs[oi]->dev[d];
+                args[ai]->dev[d] = new_buf;
+                outputs[oi]->dev[d] = NULL;
+                if (old_buf && old_buf != new_buf) {
+                    PtStatus dst = pt_buffer_destroy(old_buf);
+                    if (st == PT_OK && dst != PT_OK) st = dst;
+                }
+            }
+        }
+    }
+
+    free(flat_args);
+    free(arg_lists);
+    free(flat_outs);
+    free(out_lists);
     return st;
 }

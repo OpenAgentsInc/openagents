@@ -5,8 +5,15 @@
 ## Cloud TPU admission, StableHLO emission, and PJRT host refuse cleanly without CPU fallback
 
 `psionic/lib/tpu/` owns Cloud TPU hardware specs (`v5e`, `v5p`, `v6e`, `v7x`),
-`#authority` slice admission (`admit.coax`), and deterministic pmap-style textual
-StableHLO MLIR emission (`stablehlo.coax`). All meshes, collectives
+`#authority` slice admission (`admit.coax`), deterministic pmap-style textual
+StableHLO MLIR primitives (`stablehlo.coax`), and the whole-program 2..64-layer
+Amazon Ergo 1.1T pmap StableHLO emitter (`ergo-graph.coax`: constant 47-arg /
+6-output `@main` ABI for `decode_step_b1` and `prefill_chunk`, `tf.aliasing_output`
+KV cache donation, `stablehlo.while` layer scan, local-RoPE ring / global-NoPE
+attention, 256/8 router, unrolled MXFP4 active-expert helpers with
+`stablehlo.optimization_barrier` separating MXFP4 `down_proj` from vectorized
+distributed RMSNorm sum-of-squares, 36 B F32 `all_reduce`, and sharded 262k LM
+head + distributed global `argmax`). All meshes, collectives
 (`replica_groups`), sharding, and admission budgets are modeled in terms of
 **PJRT addressable devices** (1 device/chip for `v5e`/`v5p`/`v6e`, 2 devices/chip
 at 96 GiB/device for Ironwood `v7x` with 256×256 MXU, so `v7x-4` = 8 devices and
@@ -30,16 +37,24 @@ execution is qualified. `psionic/platform/tpu-host.{h,c}` is a thin C11
 `/lib/libtpu.so` -> `libtpu.so`) compiled directly against the vendored official
 OpenXLA `psionic/platform/third_party/pjrt_c_api.h` (`major_version == 0`, strict
 `struct_size` checks, real protobuf `xla::CompileOptionsProto` pmap encoding,
-graceful `PT_UNIMPLEMENTED` handling for `PJRT_Device_MemoryStats`, and
+graceful `PT_UNIMPLEMENTED` handling for `PJRT_Device_MemoryStats`, multi-device
+replicated/sharded upload + `pt_execute_replicated` in-place donated KV swapping,
+canonical row-major `host_layout` on multi-dim `pt_download_buffer`, and
 non-blocking `pt_execute_async` / `pt_event_await`): there is no silent CPU
 fallback — missing `libtpu.so`, missing `GetPjrtApi`, or zero addressable
 devices returns `PT_ABSENT`, and ABI mismatches return `PT_ABI`.
+`psionic/platform/tpu-ergo-loader.{h,c}` streams `Amazon-FMR/Ergo` `.safetensors`
+shards directly onto `N` PJRT devices via `mmap` with unaligned-safe header reads
+and precomputed F32 `ErgoResidualGate` and `f64`-derived RoPE tables (zero Python).
 
-Check: `./coax/bin/coax test psionic/lib/tpu/{types,admit,stablehlo}.coax --library`,
+Check: `./coax/bin/coax test psionic/lib/tpu/{types,admit,stablehlo,ergo-graph}.coax --library`,
 `./coax/bin/coax mutate psionic/lib/tpu/admit.coax --changed origin/main`
-(zero surviving mutants), `psionic/tests/tpu_host_test.c` with
-`psionic/tests/tpu_mock_pjrt.c` (plain + ASan/UBSan), and live Cloud TPU
-execution via `psionic/tests/tpu_live_m1_gate.c`.
+(zero surviving mutants), `psionic/tests/tpu_host_test.c` and
+`psionic/tests/tpu_ergo_loader_test.c` with `psionic/tests/tpu_mock_pjrt.c`
+(strict `-Wall -Wextra -Werror` + ASan/UBSan), and live Cloud TPU execution via
+`psionic/tests/tpu_live_m1_gate.c` (`v5litepod-1`) and
+`psionic/tests/tpu_live_m2_gate.c` (`v5litepod-4`, `TP=4`, 6/6 exact greedy token
+parity + flat donated KV HBM + exact-1.1T-dim XLA compile/cache).
 
 ## Inverse physics differentiates the owned solver and exposes ambiguity
 

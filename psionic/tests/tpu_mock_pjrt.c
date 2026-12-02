@@ -41,6 +41,7 @@ struct PJRT_Buffer {
     int64_t dims[4];
     size_t num_dims;
     size_t byte_size;
+    int deleted;
     uint8_t *data;
 };
 
@@ -48,6 +49,8 @@ struct PJRT_Executable {
     char *mlir;
     size_t mlir_len;
     int is_add;
+    int is_ici;
+    int has_alias;
 };
 
 struct PJRT_LoadedExecutable {
@@ -299,10 +302,20 @@ static PJRT_Error *mock_buffer_destroy(PJRT_Buffer_Destroy_Args *a) {
         return mock_err(PJRT_Error_Code_INVALID_ARGUMENT, "bad Buffer_Destroy struct_size");
     }
     if (a->buffer) {
-        if (a->buffer->device) a->buffer->device->bytes_in_use -= (int64_t)a->buffer->byte_size;
+        if (a->buffer->device && !a->buffer->deleted) {
+            a->buffer->device->bytes_in_use -= (int64_t)a->buffer->byte_size;
+        }
         free(a->buffer->data);
         free(a->buffer);
     }
+    return NULL;
+}
+
+static PJRT_Error *mock_buffer_is_deleted(PJRT_Buffer_IsDeleted_Args *a) {
+    if (!a || a->struct_size < PJRT_Buffer_IsDeleted_Args_STRUCT_SIZE || !a->buffer) {
+        return mock_err(PJRT_Error_Code_INVALID_ARGUMENT, "bad Buffer_IsDeleted args");
+    }
+    a->is_deleted = a->buffer->deleted != 0;
     return NULL;
 }
 
@@ -334,6 +347,20 @@ static PJRT_Error *mock_buffer_size(PJRT_Buffer_OnDeviceSizeInBytes_Args *a) {
 static PJRT_Error *mock_buffer_to_host(PJRT_Buffer_ToHostBuffer_Args *a) {
     if (!a || a->struct_size < PJRT_Buffer_ToHostBuffer_Args_STRUCT_SIZE || !a->src) {
         return mock_err(PJRT_Error_Code_INVALID_ARGUMENT, "bad Buffer_ToHostBuffer args");
+    }
+    if (a->host_layout) {
+        if (a->host_layout->struct_size < PJRT_Buffer_MemoryLayout_STRUCT_SIZE ||
+            a->host_layout->type != PJRT_Buffer_MemoryLayout_Type_Tiled ||
+            a->host_layout->tiled.struct_size < PJRT_Buffer_MemoryLayout_Tiled_STRUCT_SIZE ||
+            a->host_layout->tiled.minor_to_major_size != a->src->num_dims ||
+            !a->host_layout->tiled.minor_to_major) {
+            return mock_err(PJRT_Error_Code_INVALID_ARGUMENT, "bad host_layout in Buffer_ToHostBuffer");
+        }
+        for (size_t i = 0; i < a->src->num_dims; i++) {
+            if (a->host_layout->tiled.minor_to_major[i] != (int64_t)(a->src->num_dims - 1 - i)) {
+                return mock_err(PJRT_Error_Code_INVALID_ARGUMENT, "expected row-major host_layout");
+            }
+        }
     }
     if (!a->dst) {
         a->dst_size = a->src->byte_size;
@@ -376,6 +403,8 @@ static PJRT_Error *mock_client_compile(PJRT_Client_Compile_Args *a) {
     lx->inner.mlir[a->program->code_size] = '\0';
     lx->inner.mlir_len = a->program->code_size;
     lx->inner.is_add = strstr(lx->inner.mlir, "stablehlo.add") != NULL;
+    lx->inner.is_ici = strstr(lx->inner.mlir, "psionic_tpu_ici_gate") != NULL;
+    lx->inner.has_alias = strstr(lx->inner.mlir, "tf.aliasing_output") != NULL;
     a->executable = lx;
     return NULL;
 }
@@ -402,6 +431,8 @@ static PJRT_Error *mock_loaded_exec_get(PJRT_LoadedExecutable_GetExecutable_Args
     memcpy(ex->mlir, a->loaded_executable->inner.mlir, a->loaded_executable->inner.mlir_len + 1);
     ex->mlir_len = a->loaded_executable->inner.mlir_len;
     ex->is_add = a->loaded_executable->inner.is_add;
+    ex->is_ici = a->loaded_executable->inner.is_ici;
+    ex->has_alias = a->loaded_executable->inner.has_alias;
     a->executable = ex;
     return NULL;
 }
@@ -460,8 +491,33 @@ static PJRT_Error *mock_exec_deserialize(PJRT_Executable_DeserializeAndLoad_Args
     lx->inner.mlir[mlir_len] = '\0';
     lx->inner.mlir_len = mlir_len;
     lx->inner.is_add = strstr(lx->inner.mlir, "stablehlo.add") != NULL;
+    lx->inner.is_ici = strstr(lx->inner.mlir, "psionic_tpu_ici_gate") != NULL;
+    lx->inner.has_alias = strstr(lx->inner.mlir, "tf.aliasing_output") != NULL;
     a->loaded_executable = lx;
     return NULL;
+}
+
+static int mock_is_non_donatable(const PJRT_ExecuteOptions *opts, int64_t arg_idx) {
+    if (!opts || !opts->non_donatable_input_indices) return 0;
+    for (size_t i = 0; i < opts->num_non_donatable_input_indices; i++) {
+        if (opts->non_donatable_input_indices[i] == arg_idx) return 1;
+    }
+    return 0;
+}
+
+static PJRT_Buffer *mock_alloc_buf(struct PJRT_Device *dev, PJRT_Buffer_Type dtype,
+                                   const int64_t *dims, size_t num_dims, size_t bytes) {
+    PJRT_Buffer *out = (PJRT_Buffer *)calloc(1, sizeof *out);
+    if (!out) return NULL;
+    out->data = (uint8_t *)calloc(1, bytes ? bytes : 1);
+    if (!out->data) { free(out); return NULL; }
+    out->device = dev;
+    out->dtype = dtype;
+    out->num_dims = num_dims;
+    for (size_t k = 0; k < num_dims; k++) out->dims[k] = dims[k];
+    out->byte_size = bytes;
+    dev->bytes_in_use += (int64_t)bytes;
+    return out;
 }
 
 static PJRT_Error *mock_loaded_exec_execute(PJRT_LoadedExecutable_Execute_Args *a) {
@@ -471,31 +527,96 @@ static PJRT_Error *mock_loaded_exec_execute(PJRT_LoadedExecutable_Execute_Args *
     if (a->options->struct_size < PJRT_ExecuteOptions_STRUCT_SIZE) {
         return mock_err(PJRT_Error_Code_INVALID_ARGUMENT, "bad ExecuteOptions struct_size");
     }
-    if (!a->executable->inner.is_add || a->num_args != 2) {
-        return mock_err(PJRT_Error_Code_UNIMPLEMENTED, "mock execute supports 2-arg stablehlo.add");
+    if (a->executable->inner.is_ici && a->num_args == 2) {
+        /* Simulate cross-replica all_reduce (arg0) + all_gather dim=1 (arg1) + replica_id. */
+        size_t nd = a->num_devices;
+        PJRT_Buffer *ar0 = a->argument_lists[0][0];
+        PJRT_Buffer *ag0 = a->argument_lists[0][1];
+        if (!ar0 || !ag0 || ar0->num_dims != 2 || ag0->num_dims != 2 ||
+            ar0->dtype != PJRT_Buffer_Type_F32 || ag0->dtype != PJRT_Buffer_Type_F32) {
+            return mock_err(PJRT_Error_Code_INVALID_ARGUMENT, "bad ICI inputs");
+        }
+        int64_t B = ag0->dims[0];
+        int64_t local_n = ag0->dims[1];
+        int64_t full_n = local_n * (int64_t)nd;
+        if (ar0->dims[0] != B || ar0->dims[1] != full_n) {
+            return mock_err(PJRT_Error_Code_INVALID_ARGUMENT, "ICI ar/ag shape mismatch");
+        }
+        size_t full_elems = (size_t)B * (size_t)full_n;
+        float *sum_buf = (float *)calloc(full_elems, sizeof(float));
+        float *gat_buf = (float *)calloc(full_elems, sizeof(float));
+        if (!sum_buf || !gat_buf) { free(sum_buf); free(gat_buf); return mock_err(PJRT_Error_Code_RESOURCE_EXHAUSTED, "oom"); }
+        for (size_t d = 0; d < nd; d++) {
+            PJRT_Buffer *ba = a->argument_lists[d][0];
+            PJRT_Buffer *bg = a->argument_lists[d][1];
+            if (!ba || !bg || ba->deleted || bg->deleted ||
+                ba->byte_size != ar0->byte_size || bg->byte_size != ag0->byte_size) {
+                free(sum_buf); free(gat_buf);
+                return mock_err(PJRT_Error_Code_INVALID_ARGUMENT, "bad/deleted per-device ICI input");
+            }
+            const float *pa = (const float *)ba->data;
+            const float *pg = (const float *)bg->data;
+            for (size_t i = 0; i < full_elems; i++) sum_buf[i] += pa[i];
+            for (int64_t row = 0; row < B; row++) {
+                memcpy(gat_buf + (size_t)row * (size_t)full_n + d * (size_t)local_n,
+                       pg + (size_t)row * (size_t)local_n,
+                       (size_t)local_n * sizeof(float));
+            }
+        }
+        int64_t d2[2] = {B, full_n};
+        int64_t d1[1] = {1};
+        for (size_t d = 0; d < nd; d++) {
+            struct PJRT_Device *dev = a->argument_lists[d][0]->device;
+            PJRT_Buffer *o_ar = mock_alloc_buf(dev, PJRT_Buffer_Type_F32, d2, 2, full_elems * sizeof(float));
+            PJRT_Buffer *o_ag = mock_alloc_buf(dev, PJRT_Buffer_Type_F32, d2, 2, full_elems * sizeof(float));
+            PJRT_Buffer *o_id = mock_alloc_buf(dev, PJRT_Buffer_Type_S32, d1, 1, sizeof(int32_t));
+            if (!o_ar || !o_ag || !o_id) {
+                free(sum_buf); free(gat_buf);
+                return mock_err(PJRT_Error_Code_RESOURCE_EXHAUSTED, "oom");
+            }
+            memcpy(o_ar->data, sum_buf, full_elems * sizeof(float));
+            memcpy(o_ag->data, gat_buf, full_elems * sizeof(float));
+            int32_t rid = (int32_t)d;
+            memcpy(o_id->data, &rid, sizeof rid);
+            a->output_lists[d][0] = o_ar;
+            a->output_lists[d][1] = o_ag;
+            a->output_lists[d][2] = o_id;
+            if (a->device_complete_events) {
+                PJRT_Event *ev = (PJRT_Event *)calloc(1, sizeof *ev);
+                if (!ev) { free(sum_buf); free(gat_buf); return mock_err(PJRT_Error_Code_RESOURCE_EXHAUSTED, "oom"); }
+                ev->ready = 0;
+                a->device_complete_events[d] = ev;
+            }
+        }
+        free(sum_buf);
+        free(gat_buf);
+        return NULL;
     }
+
+    if (!a->executable->inner.is_add || a->num_args != 2) {
+        return mock_err(PJRT_Error_Code_UNIMPLEMENTED, "mock execute supports 2-arg stablehlo.add or ICI gate");
+    }
+    int donate0 = a->executable->inner.has_alias && !mock_is_non_donatable(a->options, 0);
     for (size_t d = 0; d < a->num_devices; d++) {
         PJRT_Buffer *lhs = a->argument_lists[d][0];
         PJRT_Buffer *rhs = a->argument_lists[d][1];
-        if (!lhs || !rhs || lhs->dtype != PJRT_Buffer_Type_F32 || rhs->dtype != PJRT_Buffer_Type_F32 ||
+        if (!lhs || !rhs || lhs->deleted || rhs->deleted ||
+            lhs->dtype != PJRT_Buffer_Type_F32 || rhs->dtype != PJRT_Buffer_Type_F32 ||
             lhs->byte_size != rhs->byte_size) {
-            return mock_err(PJRT_Error_Code_INVALID_ARGUMENT, "mismatched execute input buffers");
+            return mock_err(PJRT_Error_Code_INVALID_ARGUMENT, "mismatched or deleted execute input buffers");
         }
-        PJRT_Buffer *out = (PJRT_Buffer *)calloc(1, sizeof *out);
+        PJRT_Buffer *out = mock_alloc_buf(lhs->device, lhs->dtype, lhs->dims, lhs->num_dims, lhs->byte_size);
         if (!out) return mock_err(PJRT_Error_Code_RESOURCE_EXHAUSTED, "oom");
-        out->data = (uint8_t *)malloc(lhs->byte_size ? lhs->byte_size : 1);
-        if (!out->data) { free(out); return mock_err(PJRT_Error_Code_RESOURCE_EXHAUSTED, "oom"); }
-        out->device = lhs->device;
-        out->dtype = lhs->dtype;
-        out->num_dims = lhs->num_dims;
-        for (size_t k = 0; k < lhs->num_dims; k++) out->dims[k] = lhs->dims[k];
-        out->byte_size = lhs->byte_size;
         size_t n = lhs->byte_size / sizeof(float);
         const float *pa = (const float *)lhs->data;
         const float *pb = (const float *)rhs->data;
         float *po = (float *)out->data;
         for (size_t i = 0; i < n; i++) po[i] = pa[i] + pb[i];
-        out->device->bytes_in_use += (int64_t)out->byte_size;
+        if (donate0) {
+            /* Simulated buffer donation: consume lhs device memory, mark handle deleted. */
+            lhs->device->bytes_in_use -= (int64_t)lhs->byte_size;
+            lhs->deleted = 1;
+        }
         a->output_lists[d][0] = out;
 
         if (a->device_complete_events) {
@@ -544,6 +665,7 @@ static PJRT_Api g_mock_api = {
     .PJRT_LoadedExecutable_Execute = mock_loaded_exec_execute,
     .PJRT_Executable_DeserializeAndLoad = mock_exec_deserialize,
     .PJRT_Buffer_Destroy = mock_buffer_destroy,
+    .PJRT_Buffer_IsDeleted = mock_buffer_is_deleted,
     .PJRT_Buffer_ElementType = mock_buffer_element_type,
     .PJRT_Buffer_Dimensions = mock_buffer_dims,
     .PJRT_Buffer_OnDeviceSizeInBytes = mock_buffer_size,

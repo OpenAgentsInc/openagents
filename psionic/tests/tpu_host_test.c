@@ -252,6 +252,148 @@ int main(int argc, char **argv) {
     CHECK(pt_device_memory_stats(0, &used, &limit) == PT_OK && used == 0);
     CHECK(pt_executable_destroy(smoke_exec) == PT_OK);
 
+    /* 4. Multi-device (N=8) pmap ICI collectives + pt_upload_sharded + pt_execute_replicated. */
+    {
+        uint8_t ici_mlir[8192];
+        coax_t_TpuEmitResult ir = tpu_ergo_emit_collective_test_module((coax_v_u8){ici_mlir, (int64_t)sizeof ici_mlir}, 2, 4, 8);
+        CHECK(ir.status == COAX_TpuEmitStatus_ok && ir.written > 200);
+        PtExecutable ici_exec = NULL;
+        CHECK(pt_compile_mlir_pmap((const char *)ici_mlir, (size_t)ir.written, 8, &ici_exec, NULL) == PT_OK);
+
+        float ar_shards[8][64];
+        float ag_shards[8][8];
+        const void *ar_ptrs[8];
+        const void *ag_ptrs[8];
+        for (int d = 0; d < 8; d++) {
+            for (int i = 0; i < 64; i++) ar_shards[d][i] = (float)(d + 1) * 0.25f + (float)i * 0.01f;
+            for (int i = 0; i < 8; i++) ag_shards[d][i] = (float)(d * 100 + i);
+            ar_ptrs[d] = ar_shards[d];
+            ag_ptrs[d] = ag_shards[d];
+        }
+        int64_t ar_dims[2] = {2, 32};
+        int64_t ag_dims[2] = {2, 4};
+        PtReplicatedBuffer rb_ar = {0}, rb_ag = {0}, ro_ar = {0}, ro_ag = {0}, ro_id = {0};
+        CHECK(pt_upload_sharded(8, ar_ptrs, PJRT_Buffer_Type_F32, ar_dims, 2, &rb_ar) == PT_OK);
+        CHECK(pt_upload_sharded(8, ag_ptrs, PJRT_Buffer_Type_F32, ag_dims, 2, &rb_ag) == PT_OK);
+        CHECK(pt_replicated_alloc(8, &ro_ar) == PT_OK);
+        CHECK(pt_replicated_alloc(8, &ro_ag) == PT_OK);
+        CHECK(pt_replicated_alloc(8, &ro_id) == PT_OK);
+
+        PtReplicatedBuffer *in_args[2] = {&rb_ar, &rb_ag};
+        PtReplicatedBuffer *out_args[3] = {&ro_ar, &ro_ag, &ro_id};
+        double ici_s = -1.0;
+        CHECK(pt_execute_replicated(ici_exec, 8, 2, in_args, 3, out_args, NULL, 0, NULL, 0, 10, &ici_s) == PT_OK);
+        CHECK(ici_s >= 0.0);
+
+        for (int d = 0; d < 8; d++) {
+            float got_ar[64] = {0}, got_ag[64] = {0};
+            int32_t got_id = -1;
+            CHECK(pt_download_buffer(ro_ar.dev[d], got_ar, sizeof got_ar) == PT_OK);
+            CHECK(pt_download_buffer(ro_ag.dev[d], got_ag, sizeof got_ag) == PT_OK);
+            CHECK(pt_download_buffer(ro_id.dev[d], &got_id, sizeof got_id) == PT_OK);
+            CHECK(got_id == d);
+            for (int i = 0; i < 64; i++) {
+                float want = 0.0f;
+                for (int r = 0; r < 8; r++) want += ar_shards[r][i];
+                CHECK(fabsf(got_ar[i] - want) < 1e-4f);
+            }
+            for (int row = 0; row < 2; row++) {
+                for (int r = 0; r < 8; r++) {
+                    for (int c = 0; c < 4; c++) {
+                        CHECK(fabsf(got_ag[row * 32 + r * 4 + c] - ag_shards[r][row * 4 + c]) < 1e-5f);
+                    }
+                }
+            }
+        }
+        CHECK(pt_replicated_destroy(&rb_ar) == PT_OK);
+        CHECK(pt_replicated_destroy(&rb_ag) == PT_OK);
+        CHECK(pt_replicated_destroy(&ro_ar) == PT_OK);
+        CHECK(pt_replicated_destroy(&ro_ag) == PT_OK);
+        CHECK(pt_replicated_destroy(&ro_id) == PT_OK);
+        CHECK(pt_executable_destroy(ici_exec) == PT_OK);
+    }
+
+    /* 5. Multi-device buffer donation (tf.aliasing_output) in-place swap across repeated steps! */
+    {
+        static const char donate_mlir[] =
+            "module @psionic_donate_test attributes {mhlo.num_partitions = 1 : i32, mhlo.num_replicas = 4 : i32} {\n"
+            "  func.func @main(%acc: tensor<4xf32> {tf.aliasing_output = 0 : i32}, %inc: tensor<4xf32>) -> tensor<4xf32> {\n"
+            "    %0 = stablehlo.add %acc, %inc : tensor<4xf32>\n"
+            "    return %0 : tensor<4xf32>\n"
+            "  }\n"
+            "}\n";
+        PtExecutable dexec = NULL;
+        CHECK(pt_compile_mlir_pmap(donate_mlir, strlen(donate_mlir), 4, &dexec, NULL) == PT_OK);
+
+        float init_acc[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+        float inc_val[4] = {0.5f, 1.0f, 1.5f, 2.0f};
+        PtReplicatedBuffer rb_acc = {0}, rb_inc = {0}, ro_acc = {0};
+        CHECK(pt_upload_replicated(4, init_acc, PJRT_Buffer_Type_F32, dims4, 1, &rb_acc) == PT_OK);
+        CHECK(pt_upload_replicated(4, inc_val, PJRT_Buffer_Type_F32, dims4, 1, &rb_inc) == PT_OK);
+        CHECK(pt_replicated_alloc(4, &ro_acc) == PT_OK);
+
+        bool del = true;
+        CHECK(pt_buffer_is_deleted(rb_acc.dev[0], &del) == PT_OK && !del);
+
+        int64_t mem_before = 0;
+        CHECK(pt_device_memory_stats(0, &mem_before, NULL) == PT_OK && mem_before == 32);
+
+        PtReplicatedBuffer *dargs[2] = {&rb_acc, &rb_inc};
+        PtReplicatedBuffer *douts[1] = {&ro_acc};
+        PtDonationPair don[1] = {{.arg_index = 0, .out_index = 0}};
+
+        /* Reject duplicate/invalid donations cleanly. */
+        PtDonationPair bad_don[2] = {{0, 0}, {0, 0}};
+        CHECK(pt_execute_replicated(dexec, 4, 2, dargs, 1, douts, bad_don, 2, NULL, 0, 20, NULL) == PT_ARGUMENT);
+
+        /* Run 5 donated accumulation steps: HBM usage stays constant (32 B) and values accumulate! */
+        for (int step = 1; step <= 5; step++) {
+            CHECK(pt_execute_replicated(dexec, 4, 2, dargs, 1, douts, don, 1, NULL, 0, 20 + step, NULL) == PT_OK);
+            CHECK(ro_acc.dev[0] == NULL); /* ownership moved cleanly into rb_acc */
+            int64_t mem_now = 0;
+            CHECK(pt_device_memory_stats(0, &mem_now, NULL) == PT_OK && mem_now == mem_before);
+        }
+        for (int d = 0; d < 4; d++) {
+            float got_acc[4] = {0};
+            CHECK(pt_download_buffer(rb_acc.dev[d], got_acc, sizeof got_acc) == PT_OK);
+            for (int i = 0; i < 4; i++) {
+                CHECK(fabsf(got_acc[i] - (init_acc[i] + 5.0f * inc_val[i])) < 1e-5f);
+            }
+        }
+        CHECK(pt_replicated_destroy(&rb_acc) == PT_OK);
+        CHECK(pt_replicated_destroy(&rb_inc) == PT_OK);
+        CHECK(pt_replicated_destroy(&ro_acc) == PT_OK);
+        CHECK(pt_executable_destroy(dexec) == PT_OK);
+        for (int d = 0; d < 4; d++) {
+            int64_t u = -1;
+            CHECK(pt_device_memory_stats(d, &u, NULL) == PT_OK && u == 0);
+        }
+    }
+
+    /* 6. Compile full 64-layer Amazon Ergo 1.1T decode_step_b1 & prefill_chunk from ergo-graph.coax! */
+    {
+        uint8_t *big_mlir = (uint8_t *)malloc(131072);
+        CHECK(big_mlir != NULL);
+        coax_t_TpuErgoGraphConfig gcfg = {
+            .n_layers = 64, .batch = 1, .hidden = 8192, .q_heads = 64, .kv_heads = 8,
+            .head_dim = 128, .dense_inter = 32768, .moe_inter = 4096, .shared_inter = 8192,
+            .experts = 256, .top_k = 8, .vocab = 262144, .local_window = 512,
+            .global_every = 4, .max_global_seq = 2048, .tp_ways = 8, .donate_kv = true
+        };
+        coax_t_TpuEmitResult gr = tpu_ergo_emit_decode_module((coax_v_u8){big_mlir, 131072}, gcfg);
+        CHECK(gr.status == COAX_TpuEmitStatus_ok && gr.written > 12000);
+        PtExecutable gexec = NULL;
+        CHECK(pt_compile_mlir_pmap((const char *)big_mlir, (size_t)gr.written, 8, &gexec, NULL) == PT_OK);
+        CHECK(pt_executable_destroy(gexec) == PT_OK);
+
+        gcfg.batch = 128;
+        gr = tpu_ergo_emit_prefill_module((coax_v_u8){big_mlir, 131072}, gcfg);
+        CHECK(gr.status == COAX_TpuEmitStatus_ok && gr.written > 15000);
+        CHECK(pt_compile_mlir_pmap((const char *)big_mlir, (size_t)gr.written, 8, &gexec, NULL) == PT_OK);
+        CHECK(pt_executable_destroy(gexec) == PT_OK);
+        free(big_mlir);
+    }
+
     /* Compile refusal error propagation. */
     PtExecutable bad_exec = NULL;
     CHECK(pt_compile_mlir("not valid mlir", 14, NULL, 0, &bad_exec, NULL) == PT_COMPILE);
