@@ -92,7 +92,7 @@ mobile devices.
   Windows, and `#authority` `browser-policy.coax`), plus built-in gBench,
   Terminal-Bench 4.1, and ATIF-v1.8 scorecards (`evals/session-history/`).
 - **iOS Desktop parity (`#14068`):**
-  [`apps/openagents-ios/gpu-page.coax`](../../apps/openagents-ios/gpu-page.coax)
+  `apps/openagents-ios/` (`effect/ui` mobile SPA + WKWebView bridge)
   and [`openagents/daemon/host-antigravity-ext.coax`](../../openagents/daemon/host-antigravity-ext.coax)
   bring Full Auto (`full-auto.coax`), the Always-On Usage HUD (`GetUsage`),
   Universal Introspection sidebar sections with Tailscale command dispatch

@@ -4,8 +4,6 @@ options:
   deploymentTarget:
     iOS: "18.0"
 packages:
-  SparkSDK:
-    path: Generated/SparkSDK
   ConvexMobile:
     url: https://github.com/convex/convex-swift
     revision: 1c69cdd9723ffb5857f48aa360d079ed09d614fd
@@ -27,45 +25,18 @@ targets:
     type: application
     platform: iOS
     sources:
-      # iOS Cloud Mode GPU surface controller + pure-black native modal sheets (Account, Wallet, Environments & Projects, Usage).
+      # Thin SwiftUI + WKWebView effect/ui host + relocated Apple platform auth/account helpers.
       - Sources
-      # Shared pure-black OLED SwiftUI design tokens & clipboard helper.
-      - ../shared/antigravity/Swift/Theme.swift
-      # Shared Apple Account, Passkey, DeviceKey & Spark Wallet hosts (shared 1:1 with Desktop).
-      - ../shared/host/apple/AppAuth.swift
-      - ../shared/host/apple/DeviceKey.swift
-      - ../shared/host/apple/BIP39.swift
-      - ../shared/host/apple/BreezKey.swift
-      - ../shared/host/apple/WalletKeychain.swift
-      - ../shared/host/apple/SparkWallet.swift
-      - ../shared/native/AppAccount.swift
-      - ../shared/native/AppHTTP.swift
-      - ../shared/native/KitPasskey.swift
-      # Shared UIKit text editor overlay & VoiceOver bridge over the Metal GPU surface.
-      - ../shared/native/KitEditor.swift
-      - ../shared/native/KitAccess.swift
-      # Unified compiled Coax C library (wallet + nip06 + cloud-chat-wire + tool-wire + placement + full-auto + voice-duplex + host-tables + gpu-page -> Generated/gallery.c).
+      # Headless compiled Coax C library (cloud-chat-wire + tool-wire + placement + full-auto + voice-duplex -> Generated/gallery.c).
       - path: Generated/gallery.c
         compilerFlags: "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math"
       - path: cloud-chat-bridge.c
         compilerFlags: "-IGenerated"
-      # Shared Coax GPU component carrier, glyph/SVG atlas setup, and Apple Metal UIKit host.
-      - path: gpu-carrier.c
-        compilerFlags: "-IGenerated -I../shared/host/linux -I../shared/host/apple -Wno-unused-function"
-      - path: ComponentsHost.m
-        compilerFlags: "-I../shared/host/linux -I../shared/host/apple"
-      - path: Generated/Components
-        type: folder
-        buildPhase: resources
       - path: Generated/WebUI
         type: folder
         buildPhase: resources
-      - path: Generated/bip39-english.txt
-        buildPhase: resources
       - OpenAgents/Assets.xcassets
     dependencies:
-      - package: SparkSDK
-        product: BreezSdkSpark
       - package: ConvexMobile
         product: ConvexMobile
     settings:
@@ -88,12 +59,10 @@ targets:
         INFOPLIST_KEY_UIUserInterfaceStyle: Dark
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../shared/host/linux", "$(SRCROOT)/../shared/host/apple"]
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated"]
         GCC_OPTIMIZATION_LEVEL: "2"
         # Frame budget (#13747): no C function in the app may hold a stack frame over 512 KB.
         OTHER_CFLAGS: ["$(inherited)", "-Wframe-larger-than=524288", "-Werror=frame-larger-than"]
-        # 64 MB main-thread stack headroom for nested Coax GPU frames on iOS.
-        OTHER_LDFLAGS: ["$(inherited)", "-Wl,-stack_size,0x4000000"]
         DEAD_CODE_STRIPPING: YES
         ENABLE_DEBUG_DYLIB: NO
   OpenAgentsTests:

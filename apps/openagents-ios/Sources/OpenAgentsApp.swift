@@ -1,4 +1,4 @@
-// Firm reason: 6 (iOS SwiftUI @main application entry point for OpenAgents: 100% OpenAgents Cloud mode over the Metal GPU surface, Account/Passkey, Environments & Projects, and Voice).
+// Firm reason: 6 (iOS SwiftUI @main application entry point for OpenAgents: 100% OpenAgents Cloud mode over the shared effect/ui WKWebView, Account/Passkey, and Voice).
 import SwiftUI
 import UIKit
 
@@ -30,11 +30,7 @@ struct OpenAgentsApp: App {
                     TurnNotifications.shared.notifyBackgroundEvent(kind: kind, title: title)
                 }
                 account.onAuthChanged = { loggedIn in
-                    if loggedIn {
-                        if MobileUIHostMode.useLegacyGpuUI {
-                            cloudChat.start()
-                        }
-                    } else {
+                    if !loggedIn {
                         shell.isAccountPresented = false
                         shell.isEnvironmentsPresented = false
                         shell.isUsagePresented = false
@@ -46,18 +42,9 @@ struct OpenAgentsApp: App {
                     account.enableDebugDemoSignedIn()
                 }
                 #endif
-                if MobileUIHostMode.useLegacyGpuUI, scenePhase != .background {
-                    Task {
-                        await account.refresh()
-                        if account.isLoggedIn {
-                            cloudChat.start()
-                        }
-                    }
-                }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
                 TurnNotifications.shared.endBackgroundGracePeriod()
-                if MobileUIHostMode.useLegacyGpuUI, account.isLoggedIn { cloudChat.start() }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 TurnNotifications.shared.endBackgroundGracePeriod()
@@ -70,11 +57,8 @@ struct OpenAgentsApp: App {
                 switch phase {
                 case .active:
                     TurnNotifications.shared.endBackgroundGracePeriod()
-                    if MobileUIHostMode.useLegacyGpuUI, account.isLoggedIn { cloudChat.start() }
                 case .background:
-                    TurnNotifications.shared.beginBackgroundGracePeriod(
-                        activeTurnRunning: MobileUIHostMode.useLegacyGpuUI ? cloudChat.isSending : false
-                    )
+                    TurnNotifications.shared.beginBackgroundGracePeriod(activeTurnRunning: false)
                 default:
                     break
                 }

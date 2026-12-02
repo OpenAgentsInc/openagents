@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Firm reason: 5 (thin wrapper: compiles apps/openagents-ios/ios-app.coax to C, unpacks pinned @effect/ui WebUI bundle, emits Metal shader + atlas assets, enforces 512 KB stack-frame budget).
-# Generates apps/openagents-ios/Generated/gallery.{c,h}, Generated/SparkSDK, Generated/Components/, and Generated/WebUI/.
+# Firm reason: 5 (thin wrapper: builds in-repo effect/ui WebUI bundle, compiles headless apps/openagents-ios/ios-app.coax to C, enforces 512 KB stack-frame budget).
+# Generates apps/openagents-ios/Generated/gallery.{c,h} and Generated/WebUI/.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 repo="$(pwd -P)"
 gen="$repo/apps/openagents-ios/Generated"
-mkdir -p "$gen/Components/fonts" "$gen/Components/icons"
+mkdir -p "$gen"
+rm -rf "$gen/Components" "$gen/SparkSDK" "$gen/bip39-english.txt"
 rm -f "$gen/client_core.c" "$gen/client_core.h" "$gen/mobile_core.c" "$gen/mobile_core.h"
 
-# Stage @effect/ui mobile SPA bundle built directly from in-repo web/ (CONSOL-3 #69).
+# Stage effect/ui mobile SPA bundle built directly from in-repo web/ (CONSOL-3 #69).
 rm -rf "$gen/WebUI"
 mkdir -p "$gen/WebUI"
 if [[ -n "${OA_WEB_UI_DIR:-}" && -f "${OA_WEB_UI_DIR}/index.html" ]]; then
@@ -27,27 +28,15 @@ if [[ ! -f "$gen/WebUI/index.html" || ! -f "$gen/WebUI/manifest.json" ]]; then
   exit 1
 fi
 
-# Stage pinned Breez Spark SDK local SwiftPM package (breez_sdk_sparkFFI.xcframework + BigNumber + BreezSdkSpark).
-"$repo/apps/shared/host/apple/spark-sdk.sh" --ios-package "$gen/SparkSDK" > /dev/null
-cp "$repo/metaverse/stage-resources/bip39-english.txt" "$gen/bip39-english.txt"
-
 coax="${COAX:-$repo/coax/bin/coax}"
 if [[ -x "$coax" ]]; then
   "$coax" c apps/openagents-ios/ios-app.coax --library --header "$gen/gallery.h" > "$gen/gallery.c"
-  "$coax" metal components/backend/gpu-shader.coax --vertex chat_fx_vs --fragment chat_fx_fs -o "$gen/Components/components.metal"
 else
   coax/remote/remote.sh run -- bash -ec '
-    g=apps/openagents-ios/Generated; mkdir -p "$g/Components/fonts" "$g/Components/icons"
+    g=apps/openagents-ios/Generated; mkdir -p "$g"
     coax/bin/coax c apps/openagents-ios/ios-app.coax --library --header "$g/gallery.h" > "$g/gallery.c"
-    coax/bin/coax metal components/backend/gpu-shader.coax --vertex chat_fx_vs --fragment chat_fx_fs -o "$g/Components/components.metal"
   '
 fi
-
-rm -rf "$gen/Components/fonts" "$gen/Components/icons"
-mkdir -p "$gen/Components/fonts" "$gen/Components/icons"
-cp "$repo/components/fonts/Geist"* "$gen/Components/fonts/"
-cp "$repo/components/icons/"*.svg "$gen/Components/icons/"
-cp "$repo/components/NOTICE" "$gen/Components/NOTICE"
 
 # Frame budget (#13747): no generated C function may hold a stack frame over 512 KB at -Os,
 # with and without inlining, matching iOS Release builds. Needs Xcode; skipped elsewhere.

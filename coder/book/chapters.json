@@ -1111,8 +1111,7 @@
         "coax/lib/agent/desktop/full-auto.coax",
         "coax/lib/agent/desktop/operator-vault.coax",
         "coax/lib/agent/desktop/capability-author.coax",
-        "coax/lib/agent/environment/phone-agent-policy.coax",
-        "apps/openagents-ios/gpu-page.coax"
+        "coax/lib/agent/environment/phone-agent-policy.coax"
       ],
       "qualified_targets": [
         "cpu",

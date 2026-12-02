@@ -952,8 +952,7 @@ final class MobileCoreTests: XCTestCase {
     }
 
     func testEffectUIMobileWebViewHostAndBridgeInvariants() throws {
-        // Shared @effect/ui WKWebView is the default primary iOS surface (#14168).
-        XCTAssertFalse(MobileUIHostMode.useLegacyGpuUI)
+        // Shared effect/ui WKWebView is the sole iOS surface (legacy Coax GPU fallback retired in #14260).
 
         // Scheme handler resolves UTF-8 MIME types cleanly for bundled SPA assets.
         XCTAssertEqual(MobileWebSchemeHandler.mimeType(for: "html"), "text/html; charset=utf-8")

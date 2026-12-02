@@ -8,13 +8,11 @@ ios_dir="$(pwd -P)"
 repo="$(cd ../.. && pwd -P)"
 coax="${COAX:-$repo/coax/bin/coax}"
 
-echo "==> [1/4] Running Coax iOS Cloud root & GPU surface tests..."
+echo "==> [1/4] Running Coax iOS Cloud root tests..."
 if [[ -x "$coax" ]]; then
   "$coax" test "$ios_dir/ios-app.coax"
-  "$coax" test "$ios_dir/gpu-page.coax"
 else
   "$repo/coax/remote/remote.sh" run -- coax/bin/coax test apps/openagents-ios/ios-app.coax
-  "$repo/coax/remote/remote.sh" run -- coax/bin/coax test apps/openagents-ios/gpu-page.coax
 fi
 
 echo "==> [2/4] Building OpenAgents iOS for Simulator & running binary cleanliness check..."
