@@ -293,7 +293,6 @@ ${links}
 </ul>
 <p><a href="/worlds/index.md">Worlds as text</a></p>
 </main>
-<script type="module" src="/coaxial/dom-host.js" data-app="worlds-web" data-root="page-root" data-shell="page"></script>
 </body>
 </html>
 `
