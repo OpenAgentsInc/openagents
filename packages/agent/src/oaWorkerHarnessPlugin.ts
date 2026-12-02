@@ -43,6 +43,12 @@ import {
   sanitizeArtifactSegment
 } from "./sessionArtifacts.ts"
 import { SpeculativeCompactionOrchestrator } from "./speculativeCompaction.ts"
+import {
+  type BareGitPreSnapshot,
+  resolveCanonicalSandboxPath,
+  wrapShellCreateBeforeInvocation
+} from "./sandbox/hostShellSandbox.ts"
+import { ShellOutputWatchdog } from "./sandbox/shellOutputWatchdog.ts"
 import { VerifiedMemoryLedger } from "./verifiedMemory.ts"
 import { registerHarnessCompactionAndIdleHooks } from "./plugin/compactionAndIdleHooks.ts"
 import {
@@ -52,6 +58,7 @@ import {
   createSessionState,
   type FireLoopHaltEvent,
   type HarnessPluginRuntime,
+  type InFlightShellCallSpec,
   type OaWorkerHarnessPluginOptions,
   type PendingSubagentSpawnSpec,
   resolveAllowedProviders,
@@ -193,6 +200,17 @@ export const createOaWorkerHarnessPlugin = (
         const dynamicRegistry = options.dynamicToolRegistry ?? new DynamicToolRegistry()
         const lspManager = options.lspWorkspaceManager ?? new LspWorkspaceManager()
         yield* Effect.addFinalizer(() => Effect.sync(() => lspManager.dispose()))
+        const shellOutputWatchdog =
+          options.shellOutputWatchdog ??
+          new ShellOutputWatchdog({
+            maxOutputBytes: cfg.maxShellOutputBytes,
+            onCapExceeded: () => {
+              diag.shellOutputWatchdogKills += 1
+            }
+          })
+        yield* Effect.addFinalizer(() => Effect.sync(() => shellOutputWatchdog.dispose()))
+        const inFlightShellCalls: Array<InFlightShellCallSpec> = []
+        const pendingBareGitSnapshots = new Map<string, BareGitPreSnapshot>()
         if (cfg.lspTools && cfg.dynamicTools) {
           yield* Effect.promise(() =>
             dynamicRegistry.connectNamespace(buildLspDynamicNamespaceRegistration(lspManager))
@@ -580,6 +598,76 @@ export const createOaWorkerHarnessPlugin = (
         )
 
 
+        // 1c. Kernel-enforced host shell sandbox via `ctx.shell.hook("create.before")` (#14270):
+        // Wraps local Code Mode `shell` commands in macOS Seatbelt (`/usr/bin/sandbox-exec`) or Linux
+        // `bubblewrap` (`bwrap`) without rewriting `invocation.command`, preserving OpenCode AST
+        // permission checks and UI labels while blocking out-of-workspace writes, `.git/hooks` / `.git/config`
+        // tampering, and `~/.ssh` / `~/Desktop` TCC reads at the OS kernel level.
+        yield* ctx.shell.hook("create.before", (invocation) =>
+          Effect.sync(() => {
+            if (!cfg.hostShellSandbox) return
+            const nowMs = Date.now()
+            for (let i = inFlightShellCalls.length - 1; i >= 0; i--) {
+              if (nowMs - inFlightShellCalls[i]!.createdAtMs > 60_000) {
+                inFlightShellCalls.splice(i, 1)
+              }
+            }
+            let matchedSid: string | undefined
+            const matchIdx = inFlightShellCalls.findIndex(
+              (entry) => entry.command === invocation.command
+            )
+            if (matchIdx >= 0) {
+              matchedSid = inFlightShellCalls.splice(matchIdx, 1)[0]?.sessionID
+            } else {
+              const canonInvCwd = resolveCanonicalSandboxPath(invocation.cwd)
+              for (const [sid, st] of sessions.entries()) {
+                const canonStCwd = resolveCanonicalSandboxPath(st.cwd)
+                if (
+                  canonInvCwd === canonStCwd ||
+                  canonInvCwd.startsWith(`${canonStCwd}${path.sep}`)
+                ) {
+                  matchedSid = sid
+                  break
+                }
+              }
+            }
+
+            const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
+            const stores = matchedSid ? ensureMountedStoresInitialized(matchedSid) : undefined
+            const activeWt = matchedSid ? sessionWorktrees.get(matchedSid) : undefined
+            const workspaceRoot = matchedSid ? resolveSessionCwd(matchedSid) : invocation.cwd
+
+            const extraAllowedWriteDirs: Array<string> = []
+            const extraDeniedWriteDirs: Array<string> = [projectsRootForAgents]
+            if (stores) {
+              extraAllowedWriteDirs.push(stores.sessionStoreFilesDir, stores.personalStoreFilesDir)
+              extraDeniedWriteDirs.push(stores.sessionStoreSyncDir, stores.personalStoreSyncDir)
+            }
+            if (activeWt) {
+              extraAllowedWriteDirs.push(activeWt.worktreeCwd)
+            }
+
+            const receipt = wrapShellCreateBeforeInvocation(invocation, {
+              enabled: cfg.hostShellSandbox,
+              sessionsRoot,
+              sessionId: matchedSid,
+              workspaceRoot,
+              extraAllowedWriteDirs,
+              extraDeniedWriteDirs,
+              maxShellOutputBytes: cfg.maxShellOutputBytes,
+              platform: options.shellSandboxOptions?.platform,
+              sandboxExecPath: options.shellSandboxOptions?.sandboxExecPath,
+              bwrapPath: options.shellSandboxOptions?.bwrapPath
+            })
+            if (receipt.wrapped) {
+              diag.shellSandboxWraps += 1
+              if (receipt.pidFilePath) {
+                shellOutputWatchdog.registerPidFile(receipt.pidFilePath)
+              }
+            }
+          })
+        )
+
         const rt: HarnessPluginRuntime = {
           options,
           cfg,
@@ -604,6 +692,9 @@ export const createOaWorkerHarnessPlugin = (
           pendingSpawnByCallId,
           boundChildSubagents,
           frozenSiblingSnapshotsByTurnKey,
+          shellOutputWatchdog,
+          inFlightShellCalls,
+          pendingBareGitSnapshots,
           isProviderAllowed,
           resolveSessionProviderAndContext,
           ensureInitialDirtyPaths,

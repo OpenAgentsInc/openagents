@@ -46,6 +46,10 @@ import {
   resolveSessionTerminalsDir,
   resolveSessionToolOutputsDir
 } from "../sessionArtifacts.ts"
+import {
+  captureBareGitPreSnapshot,
+  scrubPlantedBareGitEscape
+} from "../sandbox/hostShellSandbox.ts"
 import { replaceOversizedToolResult, stampToolResultTruncatedMeta } from "./contextAndSpillHelpers.ts"
 import {
   appendNoticeToToolResult,
@@ -526,8 +530,17 @@ export const registerHarnessToolHooks = (
           }
 
           // Snapshot workspace state before potentially mutating shell commands (#14227)
+          // and track in-flight shell calls + `#29316` bare-git pre-snapshots (#14270).
           if (event.tool === "shell" || event.tool === "bash") {
             const shellCmd = strField(asRecord(event.input), "command")
+            rt.inFlightShellCalls.push({
+              callId: String(event.id),
+              sessionID: sid,
+              command: shellCmd,
+              cwd: st.cwd,
+              createdAtMs: Date.now()
+            })
+            rt.pendingBareGitSnapshots.set(String(event.id), captureBareGitPreSnapshot(st.cwd))
             if (shellCmd && isPotentiallyMutatingShellCommand(shellCmd)) {
               ensureInitialDirtyPaths(st)
               st.pendingShellSnapshots.set(
@@ -813,9 +826,39 @@ export const registerHarnessToolHooks = (
               }
             }
 
-            // Shell / Bash receipt, shell-mutation tracking (#14227) & MemTrace command tracking
+            // Shell / Bash receipt, shell-mutation tracking (#14227), bare-git escape scrub & watchdog (#14270) & MemTrace command tracking
             let shellEditedFiles: Array<string> = []
             if (toolName === "shell" || toolName === "bash") {
+              const inFlightIdx = rt.inFlightShellCalls.findIndex(
+                (entry) => entry.callId === String(event.id)
+              )
+              if (inFlightIdx >= 0) {
+                rt.inFlightShellCalls.splice(inFlightIdx, 1)
+              }
+              const bareSnap = rt.pendingBareGitSnapshots.get(String(event.id))
+              rt.pendingBareGitSnapshots.delete(String(event.id))
+              if (bareSnap) {
+                const scrubRes = scrubPlantedBareGitEscape(bareSnap)
+                if (scrubRes.scrubbed) {
+                  diag.bareGitEscapesScrubbed += 1
+                  cues.push(
+                    `[Security: Bare-Git Escape Guard (#29316)] Scrubbed planted git execution trap (${scrubRes.details.join(", ")}).`
+                  )
+                }
+              }
+              if (isCompleted) {
+                const outFileMeta = typeof meta["file"] === "string" ? meta["file"].trim() : ""
+                const obsTxt = readToolResultText(event.result)
+                const streamMatch = /Output is streaming to:\s*(\S+)/i.exec(obsTxt)
+                const watchedOutFile = outFileMeta || (streamMatch?.[1]?.trim() ?? "")
+                const watchedPid =
+                  typeof meta["pid"] === "number" && Number.isFinite(meta["pid"])
+                    ? meta["pid"]
+                    : null
+                if (watchedOutFile) {
+                  rt.shellOutputWatchdog.registerOutputFile(watchedOutFile, watchedPid)
+                }
+              }
               const cmd = strField(inp, "command")
               const shellSnap = st.pendingShellSnapshots.get(String(event.id))
               st.pendingShellSnapshots.delete(String(event.id))

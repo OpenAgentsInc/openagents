@@ -1,0 +1,232 @@
+// Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception #14167/#14190)
+/**
+ * Background Shell Output Disk-Size Watchdog (#14270).
+ *
+ * Enforces a hard disk-size ceiling (`<= 2 GiB` default, configurable for tests) across
+ * OpenCode backgrounded shell `.out` files and tracked child PIDs so runaway stdout/stderr
+ * append loops are terminated via `SIGKILL` (`-pid` process group + `pid`) and truncated
+ * before exhausting host disk space.
+ */
+import { execFileSync } from "node:child_process"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { DEFAULT_MAX_SHELL_OUTPUT_BYTES } from "./hostShellSandbox.ts"
+
+export interface ShellOutputWatchdogOptions {
+  readonly maxOutputBytes?: number | undefined
+  readonly pollIntervalMs?: number | undefined
+  readonly shellOutputDirs?: ReadonlyArray<string> | undefined
+  readonly onCapExceeded?: ((event: { readonly filePath: string; readonly bytesObserved: number; readonly killedPids: ReadonlyArray<number> }) => void) | undefined
+}
+
+const resolveDefaultOpenCodeShellDirs = (): ReadonlyArray<string> => {
+  const dirs = new Set<string>()
+  const xdgData = process.env["XDG_DATA_HOME"]?.trim()
+  if (xdgData) {
+    dirs.add(path.join(xdgData, "opencode", "shell"))
+  }
+  dirs.add(path.join(os.homedir(), ".local", "share", "opencode", "shell"))
+  if (process.platform === "darwin") {
+    dirs.add(path.join(os.homedir(), "Library", "Application Support", "opencode", "shell"))
+  }
+  return [...dirs]
+}
+
+const killProcessGroupAndPid = (pid: number): boolean => {
+  if (!Number.isFinite(pid) || pid <= 1) return false
+  let signaled = false
+  if (process.platform !== "win32") {
+    try {
+      execFileSync("pkill", ["-KILL", "-P", String(pid)], {
+        stdio: "ignore",
+        timeout: 1_000
+      })
+      signaled = true
+    } catch {
+      // no direct child processes or pkill unavailable
+    }
+    try {
+      process.kill(-pid, "SIGKILL")
+      signaled = true
+    } catch {
+      // process may not be group leader or already exited
+    }
+  }
+  try {
+    process.kill(pid, "SIGKILL")
+    signaled = true
+  } catch {
+    // already exited
+  }
+  return signaled
+}
+
+export class ShellOutputWatchdog {
+  private readonly maxOutputBytes: number
+  private readonly pollIntervalMs: number
+  private readonly hasExplicitShellDirs: boolean
+  private readonly watchedShellRoots = new Set<string>()
+  private readonly trackedOutputs = new Map<string, number | null>()
+  private readonly pidFiles = new Set<string>()
+  private readonly handledFiles = new Set<string>()
+  private readonly onCapExceeded: ShellOutputWatchdogOptions["onCapExceeded"]
+  private timer: ReturnType<typeof setInterval> | null = null
+  private disposed = false
+
+  constructor(opts?: ShellOutputWatchdogOptions) {
+    this.maxOutputBytes = Math.max(
+      4096,
+      opts?.maxOutputBytes ?? DEFAULT_MAX_SHELL_OUTPUT_BYTES
+    )
+    this.pollIntervalMs = Math.max(40, opts?.pollIntervalMs ?? 150)
+    this.onCapExceeded = opts?.onCapExceeded
+    this.hasExplicitShellDirs = opts?.shellOutputDirs !== undefined
+    for (const dir of opts?.shellOutputDirs ?? resolveDefaultOpenCodeShellDirs()) {
+      this.watchedShellRoots.add(dir)
+    }
+  }
+
+  addShellOutputRoot(dirPath: string): void {
+    if (dirPath.trim().length > 0) {
+      this.watchedShellRoots.add(path.resolve(dirPath))
+      this.ensureStarted()
+    }
+  }
+
+  registerPidFile(pidFilePath: string): void {
+    if (pidFilePath.trim().length > 0) {
+      this.pidFiles.add(pidFilePath)
+      this.ensureStarted()
+    }
+  }
+
+  registerOutputFile(filePath: string, pid: number | null): void {
+    const clean = filePath.trim()
+    if (!clean) return
+    this.trackedOutputs.set(path.resolve(clean), pid)
+    this.ensureStarted()
+  }
+
+  private ensureStarted(): void {
+    if (this.disposed || this.timer !== null) return
+    this.timer = setInterval(() => {
+      this.scanOnce()
+    }, this.pollIntervalMs)
+    if (typeof this.timer.unref === "function") {
+      this.timer.unref()
+    }
+  }
+
+  private collectActiveSandboxPids(): ReadonlyArray<number> {
+    const pids: Array<number> = []
+    for (const pf of [...this.pidFiles]) {
+      try {
+        if (!fs.existsSync(pf)) continue
+        const raw = fs.readFileSync(pf, "utf8").trim()
+        const pid = Number.parseInt(raw, 10)
+        if (Number.isFinite(pid) && pid > 1) {
+          try {
+            process.kill(pid, 0)
+            pids.push(pid)
+          } catch {
+            this.pidFiles.delete(pf)
+            try {
+              fs.rmSync(pf, { force: true })
+            } catch {
+              // ignore
+            }
+          }
+        }
+      } catch {
+        // ignore transient read race
+      }
+    }
+    return pids
+  }
+
+  scanOnce(): void {
+    if (this.disposed) return
+
+    if (!this.hasExplicitShellDirs) {
+      for (const dir of resolveDefaultOpenCodeShellDirs()) {
+        this.watchedShellRoots.add(dir)
+      }
+    }
+
+    const candidateFiles = new Map<string, number | null>(this.trackedOutputs)
+    for (const root of this.watchedShellRoots) {
+      if (!fs.existsSync(root)) continue
+      try {
+        for (const projEntry of fs.readdirSync(root, { withFileTypes: true })) {
+          const full = path.join(root, projEntry.name)
+          if (projEntry.isFile() && projEntry.name.endsWith(".out")) {
+            if (!candidateFiles.has(full)) candidateFiles.set(full, null)
+          } else if (projEntry.isDirectory()) {
+            for (const sub of fs.readdirSync(full)) {
+              if (sub.endsWith(".out")) {
+                const subFull = path.join(full, sub)
+                if (!candidateFiles.has(subFull)) candidateFiles.set(subFull, null)
+              }
+            }
+          }
+        }
+      } catch {
+        // ignore directory scan race
+      }
+    }
+
+    for (const [filePath, knownPid] of candidateFiles.entries()) {
+      if (this.handledFiles.has(filePath)) continue
+      let size = 0
+      try {
+        const st = fs.statSync(filePath)
+        if (!st.isFile()) continue
+        size = st.size
+      } catch {
+        continue
+      }
+      if (size <= this.maxOutputBytes) continue
+
+      this.handledFiles.add(filePath)
+      const killedPids: Array<number> = []
+      if (knownPid !== null && killProcessGroupAndPid(knownPid)) {
+        killedPids.push(knownPid)
+      }
+      for (const activePid of this.collectActiveSandboxPids()) {
+        if (!killedPids.includes(activePid) && killProcessGroupAndPid(activePid)) {
+          killedPids.push(activePid)
+        }
+      }
+
+      const notice = `\n[ShellOutputWatchdog: output capped at ${this.maxOutputBytes} bytes and runaway process terminated.]\n`
+      const keepBytes = Math.max(0, this.maxOutputBytes - Buffer.byteLength(notice, "utf8"))
+      try {
+        fs.truncateSync(filePath, keepBytes)
+        fs.appendFileSync(filePath, notice, "utf8")
+      } catch {
+        // ignore truncate race if file removed
+      }
+
+      try {
+        this.onCapExceeded?.({
+          filePath,
+          bytesObserved: size,
+          killedPids
+        })
+      } catch {
+        // never crash timer loop
+      }
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true
+    if (this.timer !== null) {
+      clearInterval(this.timer)
+      this.timer = null
+    }
+    this.trackedOutputs.clear()
+    this.pidFiles.clear()
+  }
+}

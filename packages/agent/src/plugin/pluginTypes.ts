@@ -21,6 +21,8 @@ import {
   type SpeculativeCompactionConfig,
   type SpeculativeCompactionOrchestrator
 } from "../speculativeCompaction.ts"
+import { type BareGitPreSnapshot } from "../sandbox/hostShellSandbox.ts"
+import { type ShellOutputWatchdog } from "../sandbox/shellOutputWatchdog.ts"
 import { type VerifiedMemoryLedger } from "../verifiedMemory.ts"
 
 export interface ActiveProviderAndContext {
@@ -99,6 +101,22 @@ export interface OaWorkerHarnessPluginOptions {
   readonly hasPendingSessionApproval?: ((sessionID: string) => boolean) | undefined
   /** Optional shared `LspWorkspaceManager` instance for lazy Tier-2 `lsp` tools and deterministic teardown (#14267). */
   readonly lspWorkspaceManager?: LspWorkspaceManager | undefined
+  /** Optional shared `ShellOutputWatchdog` instance for background `.out` disk-size capping (#14270). */
+  readonly shellOutputWatchdog?: ShellOutputWatchdog | undefined
+  /** Optional platform/executable overrides for host shell sandboxing (#14270). */
+  readonly shellSandboxOptions?: {
+    readonly platform?: NodeJS.Platform | undefined
+    readonly sandboxExecPath?: string | undefined
+    readonly bwrapPath?: string | undefined
+  } | undefined
+}
+
+export interface InFlightShellCallSpec {
+  readonly callId: string
+  readonly sessionID: string
+  readonly command: string
+  readonly cwd: string
+  readonly createdAtMs: number
 }
 
 export interface SessionHarnessState {
@@ -421,6 +439,9 @@ export interface HarnessPluginRuntime {
   readonly pendingSpawnByCallId: Map<string, PendingSubagentSpawnSpec>
   readonly boundChildSubagents: Map<string, BoundChildSubagentSpec>
   readonly frozenSiblingSnapshotsByTurnKey: Map<string, ParentForkSnapshot>
+  readonly shellOutputWatchdog: ShellOutputWatchdog
+  readonly inFlightShellCalls: Array<InFlightShellCallSpec>
+  readonly pendingBareGitSnapshots: Map<string, BareGitPreSnapshot>
   readonly isProviderAllowed: (providerID: string) => boolean
   readonly resolveSessionProviderAndContext: (
     sessionID: string,

@@ -334,6 +334,29 @@ export {
   validateExecuteBatchCode
 } from "./tools/executeBatch.ts"
 export {
+  buildDarwinSeatbeltProfile,
+  buildLinuxBubblewrapArgs,
+  buildProtectedWriteDenyTargets,
+  buildSensitiveReadDenyPaths,
+  captureBareGitPreSnapshot,
+  DEFAULT_MAX_SHELL_OUTPUT_BYTES,
+  detectHostShellSandboxBackend,
+  resolveCanonicalSandboxPath,
+  resolveGitLayoutForSandbox,
+  scrubPlantedBareGitEscape,
+  wrapShellCreateBeforeInvocation,
+  type BareGitPreSnapshot,
+  type BuildHostSandboxProfileInput,
+  type GitSandboxLayout,
+  type HostShellSandboxBackend,
+  type WrapShellInvocationOptions,
+  type WrappedShellInvocationReceipt
+} from "./sandbox/hostShellSandbox.ts"
+export {
+  ShellOutputWatchdog,
+  type ShellOutputWatchdogOptions
+} from "./sandbox/shellOutputWatchdog.ts"
+export {
   CALL_DYNAMIC_TOOL_NAME,
   DYNAMIC_SEARCH_DESC_MAX_CHARS,
   DynamicToolRegistry,

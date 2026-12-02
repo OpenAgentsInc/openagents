@@ -3,6 +3,9 @@ import {
   TURN_STEP_HARD_CAP
 } from "./loopBreaker.ts"
 import {
+  DEFAULT_MAX_SHELL_OUTPUT_BYTES
+} from "../sandbox/hostShellSandbox.ts"
+import {
   DEFAULT_NEON_CONTEXT_TOKENS
 } from "./systemPrompt.ts"
 
@@ -83,6 +86,10 @@ export interface OaWorkerHarnessConfig {
   readonly lspTools: boolean
   /** Gate Tier-2 programmatic batch tool (`openagents.execute_batch` / `@opencode/codemode` runner) for >= 8 fan-out MCP/read-only workflows (#14268, env OA_PROGRAMMATIC_BATCH_TOOL, default: true after passing Paper-Lab ablation gate). */
   readonly programmaticBatchTool: boolean
+  /** Wrap local Code Mode `shell` commands in OS kernel sandboxing (`sandbox-exec` on macOS, `bwrap` on Linux) via `ctx.shell.hook("create.before")` (#14270, env OA_HOST_SHELL_SANDBOX, default: true). */
+  readonly hostShellSandbox: boolean
+  /** Hard disk-size ceiling in bytes for backgrounded shell `.out` files before `ShellOutputWatchdog` terminates runaway processes (#14270, env OA_MAX_SHELL_OUTPUT_BYTES, default: 2 GiB). */
+  readonly maxShellOutputBytes: number
 }
 
 export type PromptPrefixInvalidationCause =
@@ -145,6 +152,9 @@ export interface OaHarnessDiagnostics {
   goalVerifiedCompletions: number
   programmaticBatchCalls: number
   programmaticBatchInnerCalls: number
+  shellSandboxWraps: number
+  bareGitEscapesScrubbed: number
+  shellOutputWatchdogKills: number
   promptTokenBreakdown: PromptTokenBreakdownSnapshot | null
 }
 
@@ -200,6 +210,9 @@ export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
   goalVerifiedCompletions: 0,
   programmaticBatchCalls: 0,
   programmaticBatchInnerCalls: 0,
+  shellSandboxWraps: 0,
+  bareGitEscapesScrubbed: 0,
+  shellOutputWatchdogKills: 0,
   promptTokenBreakdown: null
 })
 
@@ -278,7 +291,12 @@ export const resolveOaWorkerHarnessConfig = (
       override?.situationalRoutingPrompt ?? envBool(env, "OA_SITUATIONAL_ROUTING_PROMPT", true),
     lspTools: override?.lspTools ?? envBool(env, "OA_LSP_TOOLS", true),
     programmaticBatchTool:
-      override?.programmaticBatchTool ?? envBool(env, "OA_PROGRAMMATIC_BATCH_TOOL", true)
+      override?.programmaticBatchTool ?? envBool(env, "OA_PROGRAMMATIC_BATCH_TOOL", true),
+    hostShellSandbox:
+      override?.hostShellSandbox ?? envBool(env, "OA_HOST_SHELL_SANDBOX", true),
+    maxShellOutputBytes:
+      override?.maxShellOutputBytes ??
+      envInt(env, "OA_MAX_SHELL_OUTPUT_BYTES", DEFAULT_MAX_SHELL_OUTPUT_BYTES)
   }
 }
 
