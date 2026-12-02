@@ -174,3 +174,7 @@ flowchart LR
 | S21 | **Quick Entry Panel** | `T5` | `O25 QuickEntryPanel` (compact `O06` + `O08`, display work-area clamping) |
 | S22 | **Find-in-Page Overlay** | `T5` | `O24 FindInPageOverlay` (transparent child `WebContentsView`, `<1ms` toggle) |
 | S23 | **Auxiliary Modals** | `T6` | `About`, `Hardware Buddy` (`buddyBle`), `O26 PermissionConsentDialog`, `ConfigTemplateExport`, `Watch/Record Chooser` |
+
+---
+
+*For copy-paste-ready verbatim CSS rules (35-step gray scale, Retina hairlines, focus halos, `@keyframes`, `.dframe-*` rules) and the full 84-component `[data-cds=...]` / 22-slot implementation specs, see [`08-css-design-tokens-and-exact-rules.md`](08-css-design-tokens-and-exact-rules.md) and [`09-component-specs-anatomy-and-states.md`](09-component-specs-anatomy-and-states.md).*
