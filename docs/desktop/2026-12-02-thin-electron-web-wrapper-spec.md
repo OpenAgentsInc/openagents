@@ -1,8 +1,11 @@
 # OpenAgents Desktop: Thin Electron Web-Wrapper Architecture Audit & Spec
 
 **Date:** 2026-12-02  
-**Status:** Proposed Architecture Specification  
-**Reference Audits:** [docs/research/linear/](../research/linear/README.md) (Linear `1.32.8` thin Electron shell), [docs/web/2026-12-02-openagentsinc-ui-package-spec.md](../web/2026-12-02-openagentsinc-ui-package-spec.md) (`@openagentsinc/ui` consolidation)
+**Status:** Proposed Architecture Specification *(updated for post-[#14277](https://github.com/OpenAgentsInc/openagents/issues/14277) unified monorepo layout)*  
+**Assumed Prerequisites:**
+- [#14260](https://github.com/OpenAgentsInc/openagents/issues/14260) completed (legacy Coax desktop `apps/openagents-desktop/`, `apps/openagents-macos/`, and legacy WKWebView desktop shims deleted).
+- [#14277](https://github.com/OpenAgentsInc/openagents/issues/14277) completed: single root `pnpm-workspace.yaml`, top-level `packages/` (`@openagents/shared`, `@openagents/ui`, `@openagents/agent`, `@openagentsinc/effect-acp`, `@openagents/effect-3d`), normalized `apps/` (`apps/web/`, `apps/desktop/`, `apps/ios/`, `apps/android/`, `apps/cli/`), and `tools-check` exempting `packages/`, `apps/web/`, and `apps/desktop/`.
+- **Reference Audits:** [docs/research/linear/](../research/linear/README.md) (Linear `1.32.8` thin Electron shell), [docs/web/2026-12-02-openagentsinc-ui-package-spec.md](../web/2026-12-02-openagentsinc-ui-package-spec.md).
 
 ---
 
@@ -10,67 +13,50 @@
 
 Linear Desktop (`1.32.8`, `/Applications/Linear.app`) achieves instant web-velocity iteration with native macOS polish by treating Electron as a **thin native shell** (`app.asar` contains zero web UI bundle) that loads the canonical web app (`https://linear.app/auth/desktop`, backed by Chromium's HTTP cache & Service Worker) and injects a strictly origin-gated `window.ElectronBridge` for native desktop additions (window chrome, dynamic traffic lights, `nativeTheme`, menus, multi-window/tab navigation, haptics, global shortcuts, and terminal launching).
 
-OpenAgents already has a strong Electron foundation in [`apps/desktop/`](../../apps/desktop/), including `titleBarStyle: "hidden"`, opaque `backgroundColor` (zero vibrancy), `contextIsolation: true / sandbox: true`, local `@opencode/sdk/effect` agent execution, local filesystem/git/PTY IDE services, and local Psionic inference. However, today **`apps/desktop/` compiles and bundles a separate fork of the UI (`BareApp.ts`) into `openagents://app/`**, bridged by fragile `window.__oaBare*` globals and an async `initialState` IPC round-trip.
+With [#14277](https://github.com/OpenAgentsInc/openagents/issues/14277) in place, OpenAgents now has a clean root pnpm workspace (`packages/{shared,ui,agent,effect-acp,effect-3d}` + `apps/{web,desktop,ios,android,cli}`) with zero `../../../../web/src/...` relative imports and zero legacy Coax/WKWebView desktop clutter. That gives us the exact foundation needed to turn `apps/desktop/` into a **Hybrid Thin-Wrapper Electron Shell** around `apps/web/`:
 
-This document audits everything we currently have, identifies **7 concrete architectural gaps**, and specifies a **Hybrid Thin-Wrapper Architecture** tailored for OpenAgents:
-
-1. **One canonical web app (`web/`)** served live from `https://openagents.com` (cached via Chromium HTTP Cache + Service Worker) so UI/UX changes ship instantaneously without cutting an Electron `.dmg` release.
-2. **Offline-first packaged fallback (`openagents://app/`)** retained specifically for offline local coding with Psionic / Inkling (`apps/desktop/src/main/psionic/`), automatically used only when the live origin is unreachable or `OA_DESKTOP_OFFLINE=1` is set.
-3. **One typed, versioned, origin-gated `window.OpenAgentsDesktop` bridge** (`ElectronBridge`) consumed directly by `web/` via an Effect `DesktopHost` service—eliminating `apps/desktop/src/renderer/main.ts` and `window.__oaBare*` shims.
-4. **Linear-class native desktop additions**: synchronous `--oa-desktop-state=` `argv` bootstrap (zero first-frame flicker), dynamic `setWindowButtonPosition`, live `nativeTheme` / High-Contrast push, clean opt-in drag regions, macOS `AppleActionOnDoubleClick`, dock badges, suspend/resume hooks, and optional rate-limited haptics.
+1. **One canonical web app (`apps/web/`)** served live from `https://openagents.com/app` (cached via Chromium HTTP Cache + Service Worker) so UI/UX changes ship instantaneously without cutting an Electron `.dmg`/`.zip` release.
+2. **Offline-first packaged fallback (`openagents://app/`)** retained specifically for offline local coding with Psionic / Inkling (`apps/desktop/src/main/psionic/`), automatically used only when the live origin is unreachable or `OA_DESKTOP_OFFLINE=1` is set—consuming `apps/web/dist/bare` directly rather than running a duplicate Vite/Tailwind renderer build in `apps/desktop/`.
+3. **One typed, versioned, origin-gated `window.OpenAgentsDesktop` bridge** defined in **`packages/shared/src/desktop-bridge.ts`** (`@openagents/shared`) and consumed directly by `apps/web/` via an Effect `DesktopHost` service—eliminating `apps/desktop/src/renderer/main.ts` and `window.__oaBare*` shims.
+4. **Linear-class native desktop additions**: synchronous `--oa-desktop-state=` `argv` bootstrap (zero first-frame flicker), dynamic `setWindowButtonPosition`, live `nativeTheme` / High-Contrast push, clean opt-in `[data-electron-drag]` in `packages/ui/`, macOS `AppleActionOnDoubleClick`, dock badges, suspend/resume hooks, and optional rate-limited haptics.
 
 ---
 
-## 2. Audit of Current OpenAgents Desktop & Web Architecture
+## 2. Post-#14277 Audit: What We Have vs. What Still Needs to Change
 
-Audited against `origin/main` (`30bd2cd3ad`):
+### 2.1 What Is Already Done & Aligned with Linear's Model
 
-### 2.1 What Already Aligns Well with Linear's Model
-
-| Area | Current Files | Status |
+| Area | Location (Post-#14277) | Status |
 | --- | --- | --- |
-| **Window Frame & Chrome** | [`apps/desktop/src/main/windows/defaults.ts`](../../apps/desktop/src/main/windows/defaults.ts), [`early.ts`](../../apps/desktop/src/main/windows/early.ts) | Already uses `titleBarStyle: "hidden"`, `trafficLightPosition: { x: 16, y: 16 }` on macOS, `titleBarOverlay` on Windows, `autoHideMenuBar` on Linux, opaque `backgroundColor`, **zero vibrancy**, and persisted window bounds (`window-state.ts`). |
-| **Security Sandbox** | [`apps/desktop/src/main/windows/early.ts`](../../apps/desktop/src/main/windows/early.ts), [`csp.ts`](../../apps/desktop/src/main/windows/csp.ts), [`scheme.ts`](../../apps/desktop/src/main/windows/scheme.ts) | `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, strict CSP (`frame-ancestors 'none'`, `object-src 'none'`), `isTrustedIpcSender` check, external links routed to `shell.openExternal`. |
-| **Window-First Lazy Boot** | [`apps/desktop/src/main/index.ts`](../../apps/desktop/src/main/index.ts), [`protocol.ts`](../../apps/desktop/src/main/windows/protocol.ts) | Creates `earlyWindow` immediately on `app.whenReady()`, defers heavy `desktop.ts` graph import until initial renderer assets settle, buffers early `IDE_INVOKE` calls. |
-| **Native OS Ergonomics** | [`apps/desktop/src/main/menu.ts`](../../apps/desktop/src/main/menu.ts), [`native.ts`](../../apps/desktop/src/main/native.ts), [`updater.ts`](../../apps/desktop/src/main/updater.ts) | Native macOS/Windows app menus, editable/link context menus, background `Notification`s, Finder reveal (`shell.showItemInFolder`), diagnostics export, `electron-updater`. |
-| **Local Coding-Agent Additions** | [`apps/desktop/src/main/desktop.ts`](../../apps/desktop/src/main/desktop.ts), [`ide/files.ts`](../../apps/desktop/src/main/ide/files.ts), [`ide/git.ts`](../../apps/desktop/src/main/ide/git.ts), [`ide/terminal.ts`](../../apps/desktop/src/main/ide/terminal.ts), [`psionic/`](../../apps/desktop/src/main/psionic/index.ts) | Full local workspace filesystem, git/worktree operations, PTY terminal manager, local `@opencode/sdk/effect` engine, WorkOS PKCE auth (`auth.ts`), login shell env (`shell-env.ts`), and local Psionic Metal/CUDA inference supervisor. |
+| **Unified Workspace & Clean Package Boundaries** | Root `pnpm-workspace.yaml`, `packages/{shared,ui,agent}`, `apps/{web,desktop}` | Single lockfile, single `effect@4.2.0` / `@opencode/*@2.4.3` override table, zero deep relative imports into `web/`, and `tools-check` exempts `packages/`, `apps/web/`, and `apps/desktop/`. |
+| **Window Frame & Chrome** | `apps/desktop/src/main/windows/{defaults,early,window-state}.ts` | Already uses `titleBarStyle: "hidden"`, `trafficLightPosition: { x: 16, y: 16 }` on macOS, `titleBarOverlay` on Windows, `autoHideMenuBar` on Linux, opaque `backgroundColor`, **zero vibrancy**, and persisted window bounds. |
+| **Security Sandbox** | `apps/desktop/src/main/windows/{early,csp,scheme}.ts` | `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, strict CSP (`frame-ancestors 'none'`, `object-src 'none'`), `isTrustedIpcSender` check, external links routed to `shell.openExternal`. |
+| **Window-First Lazy Boot** | `apps/desktop/src/main/index.ts`, `apps/desktop/src/main/windows/protocol.ts` | Creates `earlyWindow` immediately on `app.whenReady()`, defers heavy `desktop.ts` graph import until initial renderer assets settle, buffers early `IDE_INVOKE` calls. |
+| **Native OS Ergonomics** | `apps/desktop/src/main/{menu,native,updater}.ts` | Native macOS/Windows app menus, editable/link context menus, background `Notification`s, Finder reveal (`shell.showItemInFolder`), diagnostics export, `electron-updater`. |
+| **Local Coding-Agent Additions** | `apps/desktop/src/main/{desktop,auth,shell-env}.ts`, `ide/{files,git,terminal}.ts`, `psionic/` + `@openagents/agent` | Full local workspace filesystem, git/worktree operations, PTY terminal manager, local `@opencode/sdk/effect` engine (imported cleanly from `@openagents/agent`), WorkOS PKCE auth, login shell env, and local Psionic Metal/CUDA inference supervisor. |
 
-### 2.2 Seven Concrete Gaps & Divergences to Fix
+### 2.2 Remaining Architectural Gaps to Close
 
-#### Gap 1 — Two Divergent Web Apps (`App.ts` vs. `BareApp.ts`) & Bundled-Only Renderer
-- **Today:** `web/` has two distinct client apps:
-  - [`web/src/client/App.ts`](../../web/src/client/App.ts) (`7,355` lines, built by [`web/vite.config.ts`](../../web/vite.config.ts) with SSR `entry.server.ts`) for OpenAgents Web.
-  - [`web/src/client/BareApp.ts`](../../web/src/client/BareApp.ts) (built by [`web/vite.bare.config.ts`](../../web/vite.bare.config.ts) and re-bundled a **second time** by [`apps/desktop/electron.vite.config.ts`](../../apps/desktop/electron.vite.config.ts) into `apps/desktop/out/renderer/`).
-- **Problem:** Every UI fix to Desktop requires rebuilding and shipping a new signed Electron `.dmg`/`.zip` binary. Desktop and Web UIs drift over time, and `apps/desktop/package.json` duplicates Tailwind/Vite/renderer build tooling.
+Even after `#14277` cleans up the repo layout, **7 desktop-specific gaps** remain between our current `apps/desktop/` and Linear's thin-wrapper architecture:
 
-#### Gap 2 — Fragile Renderer Glue Shim (`apps/desktop/src/renderer/main.ts`) & Global `window.__oaBare*` Hooks
-- **Today:** [`apps/desktop/src/renderer/main.ts`](../../apps/desktop/src/renderer/main.ts) (`137` lines) bridges `window.electron` onto 8 untyped window globals (`__oaDesktopPostMessage`, `__oaBareEvent`, `__oaBareAck`, `__oaBareRpc`, `__oaBareFocus`, `__oaBareInitialCwd`, `__oaBareInitialAppVersion`, `__oaBareInitialColorTheme`) before dynamically importing `web/src/client/entry.bare.ts`.
-- **Problem:** Because this glue lives inside `apps/desktop/src/renderer/` rather than `web/`, loading the live hosted web app directly in Electron cannot wire IPC events, shortcuts, or initial state.
-
-#### Gap 3 — Async `initialState` IPC Round-Trip Causes Startup Flicker
-- **Today:** [`apps/desktop/src/preload/index.ts`](../../apps/desktop/src/preload/index.ts#L10-L18) calls `ipcRenderer.invoke(OA_IPC.GET_INITIAL_STATE)` asynchronously, and `renderer/main.ts` mutates `data-desktop-os`, `colorTheme`, and `cwd` only after the Promise resolves.
-- **Linear's Pattern:** Main process passes a compact JSON state snapshot synchronously via `webPreferences.additionalArguments` (`--oa-desktop-state=<encoded>`). Preload parses `process.argv` synchronously before any script runs, guaranteeing zero theme/chrome flicker on frame 0.
-
-#### Gap 4 — Duplicate Hardcoded Theme Table in `apps/desktop/src/main/windows/defaults.ts` (Already Drifted)
-- **Today:** [`apps/desktop/src/main/windows/defaults.ts`](../../apps/desktop/src/main/windows/defaults.ts#L14-L73) maintains a hardcoded `DESKTOP_THEME_WINDOW_COLORS` map of 7 themes that is **missing `institute-noir`** (defaulting to `dark` = `#191919` instead of `#09090a`).
-- **Linear's Pattern:** Main process does not hardcode theme tables. The renderer pushes `{ isDarkMode, backgroundColor, symbolColor }` over IPC (`clientThemeChange`) whenever the theme changes; main persists `{ theme.darkMode, theme.backgroundColor, theme.symbolColor }` in SQLite/JSON and applies it directly on next launch.
-
-#### Gap 5 — Brittle 35-Selector `no-drag` CSS + Duplicate 20-Selector `mousedown` Drag Handler
-- **Today:** Window dragging is implemented in **two** conflicting places:
-  1. [`apps/desktop/src/renderer/electron.css`](../../apps/desktop/src/renderer/electron.css) marks headers `-webkit-app-region: drag` and maintains a 35-selector `no-drag` exclusion list.
-  2. [`web/src/client/entry.bare.ts`](../../web/src/client/entry.bare.ts#L33-L68) attaches a global `mousedown` listener with a separate 20-selector exclusion list calling `startNativeWindowDrag()`.
-- **Linear's Pattern:** Zero JS `mousedown` drag hacks. In CSS (`@layer base`), `:where(html.electron) * { -webkit-app-region: initial }`, explicit opt-in `html.electron:not(.electron-disable-drag) [data-electron-drag] { -webkit-app-region: drag }`, and `[data-electron-no-drag]` / interactive elements inside drag regions set `-webkit-app-region: no-drag`. Toggling `html.electron-disable-drag` cleanly suspends window drag during resize/DnD/popover interactions.
-
-#### Gap 6 — No Origin-Gated Live-Web Loader or Hybrid Offline Fallback
-- **Today:** [`apps/desktop/src/main/windows/scheme.ts`](../../apps/desktop/src/main/windows/scheme.ts) only trusts `openagents://app` (plus `ELECTRON_RENDERER_URL` in unpackaged dev builds). There is no production live-web loader, no website/marketing-route exclusion list, and no offline fallback state machine.
-
-#### Gap 7 — Missing Linear-Class Native Desktop Additions
-Comparing [`apps/desktop/src/shared/ipc.ts`](../../apps/desktop/src/shared/ipc.ts) against Linear's `ElectronBridge`:
-- No `updateTrafficLightPosition({ x, y })` → `win.setWindowButtonPosition(...)` for dynamic header/tab chrome.
-- No `nativeTheme.on("updated")` push (`shouldUseDarkColors`, `shouldUseHighContrastColors`, `shouldDifferentiateWithoutColor`).
-- No `titlebarDoubleClick` respecting macOS `systemPreferences.getUserDefault("AppleActionOnDoubleClick", "string")` (`Minimize` vs. `Maximize`).
-- No `setDockBadge(text)` (`app.dock.setBadge`), `systemSuspend` / `systemResume` (`powerMonitor`), or `goBack` / `goForward` / `navigationStateChange` events.
-- No optional macOS haptic feedback (`50ms` cooldown).
+1. **Split Web Apps (`apps/web/src/client/App.ts` vs. `BareApp.ts`) & Duplicate Renderer Build:**
+   - `apps/web/` still ships two separate client apps: `App.ts` (`7,355` lines, SSR `vite.config.ts`) for browser web vs. `BareApp.ts` (`entry.bare.ts`, `vite.bare.config.ts`) for Desktop & Mobile.
+   - `apps/desktop/electron.vite.config.ts` still compiles its own copy of `BareApp.ts` into `apps/desktop/out/renderer/` and serves it exclusively from `openagents://app/`. Shipping any UI change to Desktop still requires cutting a new Electron release.
+2. **Fragile Renderer Glue Shim (`apps/desktop/src/renderer/main.ts`) & `window.__oaBare*` Globals:**
+   - `apps/desktop/src/renderer/main.ts` (`137` lines) bridges `window.electron` onto 8 untyped window globals (`__oaDesktopPostMessage`, `__oaBareEvent`, `__oaBareAck`, `__oaBareRpc`, `__oaBareFocus`, `__oaBareInitialCwd`, `__oaBareInitialAppVersion`, `__oaBareInitialColorTheme`) before importing `entry.bare.ts`.
+   - Because this glue lives inside `apps/desktop/src/renderer/`, loading the live hosted `apps/web/` URL directly in Electron cannot wire IPC events, shortcuts, or initial state.
+3. **Async `initialState` IPC Round-Trip Causes Startup Flicker:**
+   - `apps/desktop/src/preload/index.ts` fetches `initialState` asynchronously via `ipcRenderer.invoke(OA_IPC.GET_INITIAL_STATE)`.
+   - Linear passes initial state synchronously via `webPreferences.additionalArguments` (`--oa-desktop-state=<encoded>`), parsed from `process.argv` in preload before frame 0.
+4. **Hardcoded Duplicate Theme Table in `apps/desktop/src/main/windows/defaults.ts` (Already Drifted):**
+   - `DESKTOP_THEME_WINDOW_COLORS` hardcodes 7 theme backgrounds and is **missing `institute-noir`** (defaulting to `dark` = `#191919` instead of `#09090a`).
+   - Main should never duplicate `packages/ui` theme tables—instead, the renderer pushes `{ id, isDark, backgroundColor, symbolColor }` over IPC on theme change, and main persists and replays it on next launch.
+5. **Brittle 35-Selector `no-drag` CSS (`apps/desktop/src/renderer/electron.css`) + Duplicate 20-Selector `mousedown` Drag Handler (`apps/web/src/client/entry.bare.ts`):**
+   - Should be replaced by a single opt-in CSS contract in `packages/ui/`: `:where(html[data-desktop-host="electron"]) * { -webkit-app-region: initial }`, `[data-electron-drag]`, `[data-electron-no-drag]`, and `html.electron-disable-drag`.
+6. **No Origin-Gated Live-Web Loader or Hybrid Offline Fallback:**
+   - `apps/desktop/src/main/windows/scheme.ts` currently only trusts `openagents://app` (plus `ELECTRON_RENDERER_URL` in unpackaged dev). There is no production `https://openagents.com/app` loader, no website/marketing-route exclusion list, and no automatic offline fallback to `openagents://app/`.
+7. **Missing Linear-Class Native Desktop Additions:**
+   - Missing `updateTrafficLightPosition` (`win.setWindowButtonPosition`), `nativeTheme.on("updated")` push (`shouldUseHighContrastColors`, `shouldDifferentiateWithoutColor`), `titlebarDoubleClick` (`AppleActionOnDoubleClick`), `setDockBadge`, `powerMonitor` suspend/resume, `goBack`/`goForward`/`navigationStateChange`, and optional `50ms` rate-limited macOS haptics.
 
 ---
 
@@ -81,58 +67,67 @@ flowchart TD
   subgraph Main["apps/desktop/src/main (Thin Native Shell + Local Agent Host)"]
     Boot["index.ts + early.ts<br/>BrowserWindow (hidden titleBar, persisted bgColor)<br/>additionalArguments: --oa-desktop-state=..."]
     Origin["Origin & Route Guard<br/>Trusted app origins only<br/>Marketing/auth routes excluded"]
-    Offline["Hybrid Loader<br/>1. Live https://openagents.com/app (HTTP Cache + SW)<br/>2. Offline fallback -> openagents://app/"]
-    Local["Local Coding-Agent Services<br/>@opencode/sdk/effect, ide/{files,git,terminal}<br/>psionic/, auth.ts, updater.ts, native.ts"]
+    Offline["Hybrid Loader<br/>1. Live https://openagents.com/app (HTTP Cache + SW)<br/>2. Offline fallback -> openagents://app/ (apps/web/dist/bare)"]
+    Local["Local Coding-Agent Services<br/>@openagents/agent, ide/{files,git,terminal}<br/>psionic/, auth.ts, updater.ts, native.ts"]
     Boot --> Origin
     Origin --> Offline
     Main --> Local
   end
 
-  subgraph Preload["apps/desktop/src/preload/index.cjs"]
-    Bridge["Origin-verified window.OpenAgentsDesktop<br/>Sync initialState from process.argv<br/>Versioned capability API (bridgeVersion: 1)"]
+  subgraph Shared["packages/shared + packages/ui"]
+    Contract["@openagents/shared/desktop-bridge<br/>OpenAgentsDesktopBridge (v1) + DesktopBootstrapState"]
+    UiChrome["@openagents/ui<br/>[data-electron-drag] + html.electron-disable-drag<br/>Theme tokens + live theme reporter"]
   end
 
-  subgraph Web["Canonical Web App (web/ + @openagentsinc/ui)"]
+  subgraph Preload["apps/desktop/src/preload/index.cjs"]
+    Bridge["Origin-verified window.OpenAgentsDesktop<br/>Sync initialState from process.argv"]
+  end
+
+  subgraph Web["apps/web/ (Single Canonical Web App)"]
     Host["DesktopHost Effect Layer<br/>Detects window.OpenAgentsDesktop<br/>Falls back to WebIdeBridge in plain browser"]
-    UI["Single Unified App Shell<br/>Works identically in Browser, Electron, iOS WKWebView"]
+    UI["Unified App Shell (Browser, Electron, apps/ios, apps/android)"]
     Host --> UI
   end
 
+  Contract -.-> Main
+  Contract -.-> Preload
+  Contract -.-> Web
+  UiChrome -.-> Web
   Main <--> Preload
   Preload <--> Web
 ```
 
 ### 3.1 Hybrid Loading & Offline Fallback Policy
 
-Unlike Linear (which cannot function without Linear's cloud API), OpenAgents Desktop supports **offline local coding with Psionic / Inkling**. Therefore, our shell uses a **Live-First, Offline-Fallback** strategy:
+Unlike Linear (pure SaaS), OpenAgents Desktop supports **offline local coding with Psionic / Inkling**. Therefore, `apps/desktop/` uses a **Live-First, Offline-Fallback** loader:
 
-| Mode | Loaded URL | When Used |
+| Mode | Loaded URL | Behavior |
 | --- | --- | --- |
-| **Development (`pnpm --dir apps/desktop dev`)** | `OA_WEB_ORIGIN` (default `http://localhost:5173`) | Unpackaged dev builds point directly at `web/`'s Vite dev server for instant HMR. |
-| **Production Live (Default)** | `https://openagents.com/app` *(overridable in dev/staging via `OA_WEB_ORIGIN`)* | Normal packaged launch. Chromium's HTTP Cache (`Cache_Data`) + Service Worker serve hashed JS/CSS assets locally in `< 100ms`, while new web deploys roll out automatically on next reload/update check—zero `.dmg` rebuild needed for UI changes. |
-| **Production Offline Fallback** | `openagents://app/index.html` | Automatically activated if the live origin fails `did-fail-load` (network offline / DNS failure) or if the user enables `OA_DESKTOP_OFFLINE=1`. Serves the last-known-good `web/dist/bare` snapshot packaged inside `app.asar` so local Psionic models & local workspaces always work on airplanes. |
-| **Web Update Banner** | In-app reload prompt | When the live web app detects a newer asset manifest (via `WebUpdateWatcher`), clicking "Reload" refreshes the web view cleanly without restarting the Electron main process or dropping local PTY/Psionic sessions. |
+| **Development (`pnpm --filter @openagents/desktop dev`)** | `OA_WEB_ORIGIN` (default `http://localhost:5173`) | Points Electron directly at `apps/web/`'s Vite dev server for instant HMR. |
+| **Production Live (Default)** | `https://openagents.com/app` *(staging builds: `https://staging.openagents.com/app`)* | Chromium's HTTP Cache (`Cache_Data`) + Service Worker serve hashed assets locally in `< 100ms`, while web deploys roll out automatically on reload without shipping a new `.dmg`. |
+| **Production Offline Fallback** | `openagents://app/index.html` | Automatically activates on `did-fail-load` (offline / DNS failure) or `OA_DESKTOP_OFFLINE=1`. Serves the packaged `apps/web/dist/bare` snapshot copied into `app.asar` during `apps/desktop/script/build.ts` (zero duplicate Vite/Tailwind build in `apps/desktop/`). |
+| **Web Update Banner** | In-app reload prompt | When `WebUpdateWatcher` detects a newer web manifest, reloading refreshes the web view cleanly without restarting the Electron main process or dropping local PTY/Psionic sessions. |
 
 ### 3.2 Origin & Route Security Boundary (Modeled on Linear `out/preload/index.js`)
 
-Exposing local filesystem, git, PTY, and Psionic IPC to a remote HTTPS origin requires **airtight origin and route gating**:
+Exposing local filesystem, git, PTY, and Psionic IPC to a remote HTTPS origin requires airtight gating:
 
-1. **Exact Allowed App Origins (`ALLOWED_APP_ORIGINS`):**
+1. **Allowed App Origins (`ALLOWED_APP_ORIGINS`):**
    - Production: `https://openagents.com` and `openagents://app` (offline fallback).
-   - Staging/Dev (non-prod channels only): `https://staging.openagents.com`, `http://localhost:*`, `http://127.0.0.1:*`.
-   - Packaged prod builds **ignore** arbitrary `ELECTRON_RENDERER_URL` / `OA_WEB_ORIGIN` environment injection unless explicitly signed for `dev` channel.
-2. **Main-Frame + Route Exclusion (`isTrustedAppUrl(url)`):**
+   - Non-prod channels only: `https://staging.openagents.com`, `http://localhost:*`, `http://127.0.0.1:*`.
+   - Packaged prod builds ignore arbitrary `OA_WEB_ORIGIN` / `ELECTRON_RENDERER_URL` env injection.
+2. **Main-Frame + Route Exclusion (`isTrustedAppUrl(url)` in `packages/shared/src/desktop-bridge.ts`):**
    - Preload **only** exposes `window.OpenAgentsDesktop` when `process.isMainFrame === true` AND `isTrustedAppUrl(window.location.href)` is true.
-   - Marketing/public routes (`/`, `/pricing`, `/blog`, `/docs`, `/changelog`, `/privacy`, `/terms`, `/api/*`, `/auth/*`) are explicitly excluded from bridge exposure, matching Linear's `websiteRouterMatchers` + `NON_ORGANIZATION_ROOT_PATHS`.
-3. **Every `ipcMain.handle` / `ipcMain.on` verifies `isTrustedIpcSender(event)`** against `event.senderFrame.url` using the exact same `isTrustedAppUrl` predicate.
-4. **CSP Enforcement:** Keep `installDesktopCspHeaders()` (`script-src 'self' 'wasm-unsafe-eval'`, `object-src 'none'`, `frame-ancestors 'none'`) scoped to both `openagents://app/*` and the live app origin's HTML responses.
-5. **External Navigation Lock:** `will-navigate` and `setWindowOpenHandler` deny any non-app origin and delegate `https:`/`http:`/`mailto:` to `shell.openExternal` (with an explicit allowlist exception only for OAuth popup windows that run with `preload: undefined`).
+   - Public/marketing/auth routes (`/`, `/pricing`, `/blog`, `/docs`, `/changelog`, `/privacy`, `/terms`, `/api/*`, `/auth/*`) are explicitly excluded from bridge exposure (mirroring Linear's `websiteRouterMatchers` + `NON_ORGANIZATION_ROOT_PATHS`).
+3. **IPC Main Verification:** Every `ipcMain.handle` / `ipcMain.on` verifies `isTrustedIpcSender(event)` using the exact same `isTrustedAppUrl(event.senderFrame?.url)` predicate.
+4. **CSP & External Navigation Lock:** `installDesktopCspHeaders()` enforces strict CSP (`frame-ancestors 'none'`, `object-src 'none'`) on both `openagents://app/*` and live app HTML responses. `will-navigate` and `setWindowOpenHandler` deny non-app origins and open `https:`/`http:`/`mailto:` in `shell.openExternal` (OAuth popups run with `preload: undefined`).
 
 ### 3.3 Synchronous Zero-Flash Bootstrap (`--oa-desktop-state=`)
 
-Before creating each `BrowserWindow`, `early.ts` serializes a small, validated bootstrap object into `webPreferences.additionalArguments`:
+Before creating each `BrowserWindow`, `apps/desktop/src/main/windows/early.ts` serializes a compact snapshot into `webPreferences.additionalArguments`:
 
 ```ts
+// packages/shared/src/desktop-bridge.ts
 export interface DesktopBootstrapState {
   readonly bridgeVersion: 1
   readonly origin: string
@@ -163,12 +158,11 @@ export interface DesktopBootstrapState {
 }
 ```
 
-- `preload/index.cjs` parses `--oa-desktop-state=<encodeURIComponent(JSON)>` **synchronously** on startup (only if `process.isMainFrame && window.origin === parsed.origin`), exposing it immediately as `window.OpenAgentsDesktop.initialState` (no `Promise`!).
-- The web app stamps `data-desktop-host="electron"`, `data-desktop-os`, and the initial theme class synchronously before first paint—zero white/gray flash.
+`apps/desktop/src/preload/index.ts` parses `--oa-desktop-state=<encodeURIComponent(JSON)>` **synchronously** (only when `process.isMainFrame && window.origin === parsed.origin`) and exposes it as `window.OpenAgentsDesktop.initialState` before first paint—zero async IPC flash.
 
-### 3.4 Versioned `window.OpenAgentsDesktop` Contract
+### 3.4 Versioned `window.OpenAgentsDesktop` Contract (`@openagents/shared/desktop-bridge`)
 
-Replace `window.electron` + `window.__oaBare*` globals with a single versioned, capability-grouped bridge exposed by `apps/desktop/src/preload/index.cjs` and typed in a shared contract package (`web/src/shared/desktop-bridge.ts`):
+Defined once in `packages/shared/src/desktop-bridge.ts` and imported by `apps/desktop/src/main/`, `apps/desktop/src/preload/`, and `apps/web/src/client/`:
 
 ```ts
 export interface OpenAgentsDesktopBridge {
@@ -181,8 +175,6 @@ export interface OpenAgentsDesktopBridge {
     readonly haptics: boolean
     readonly autoUpdater: boolean
   }
-
-  // 1. Window & Chrome (Linear-inspired)
   readonly window: {
     readonly updateTrafficLightPosition: (pos: { x: number; y: number }) => void
     readonly titlebarDoubleClick: () => void
@@ -192,32 +184,21 @@ export interface OpenAgentsDesktopBridge {
     readonly onFocus: (cb: () => void) => () => void
     readonly onFullScreenChange: (cb: (isFullScreen: boolean) => void) => () => void
   }
-
-  // 2. Theme & OS Accessibility
   readonly theme: {
-    readonly reportThemeChange: (theme: {
-      id: string
-      isDark: boolean
-      backgroundColor: string
-      symbolColor: string
-    }) => void
+    readonly reportThemeChange: (theme: DesktopBootstrapState["theme"]) => void
     readonly onNativeThemeChange: (
       cb: (t: DesktopBootstrapState["nativeTheme"]) => void
     ) => () => void
   }
-
-  // 3. Navigation & Shortcuts
   readonly navigation: {
     readonly goBack: () => void
     readonly goForward: () => void
     readonly onNavigationStateChange: (
-      cb: (s: { canGoBack: boolean; canGoForward: boolean }) => void
+      cb: (s: DesktopBootstrapState["navigation"]) => void
     ) => () => void
     readonly onShortcut: (cb: (action: string) => void) => () => void
     readonly onDeepLink: (cb: (url: string) => void) => () => void
   }
-
-  // 4. System Lifecycle & Native OS Ergonomics
   readonly native: {
     readonly revealInFileManager: (targetPath: string) => Promise<boolean>
     readonly getPathForFile: (file: File) => string
@@ -225,8 +206,6 @@ export interface OpenAgentsDesktopBridge {
     readonly onSystemSuspend: (cb: () => void) => () => void
     readonly onSystemResume: (cb: () => void) => () => void
   }
-
-  // 5. OpenAgents Local Coding-Agent & IDE Superpowers
   readonly agent: {
     readonly postMessage: (payload: unknown) => void
     readonly onEvent: (cb: (event: unknown) => void) => () => void
@@ -243,11 +222,11 @@ export interface OpenAgentsDesktopBridge {
 }
 ```
 
-**Backward-compatibility rule:** Because a live web app may occasionally talk to an older installed Electron binary (or vice versa), `web/` ALWAYS feature-detects via `bridge.capabilities` and optional chaining (`bridge.window?.updateTrafficLightPosition?.(...)`), never assuming a newer IPC channel exists without checking `bridgeVersion` or method presence.
+**Version skew rule:** Because a live `apps/web/` deploy can talk to an older installed Electron binary (or vice versa), `apps/web/` always checks `bridge.capabilities` and optional-chains newer methods (`bridge.window?.updateTrafficLightPosition?.(...)`).
 
-### 3.5 Clean Electron Drag-Region Contract
+### 3.5 Clean Drag-Region Contract (`packages/ui/`)
 
-Delete both [`apps/desktop/src/renderer/electron.css`](../../apps/desktop/src/renderer/electron.css) (35-selector `no-drag` list) and `installBackgroundWindowDrag()` in [`web/src/client/entry.bare.ts`](../../web/src/client/entry.bare.ts) (20-selector `mousedown` hack). Replace with 15 lines in `web/src/styles/`:
+Delete `apps/desktop/src/renderer/electron.css` (35-selector `no-drag` list) and `installBackgroundWindowDrag()` in `apps/web/src/client/entry.bare.ts` (20-selector `mousedown` hack). Replace with one declarative contract in `packages/ui/src/styles/desktop-chrome.css`:
 
 ```css
 @layer base {
@@ -271,50 +250,45 @@ html[data-desktop-host="electron"] [data-electron-drag] :where(
 }
 ```
 
-Any top-layer popover, dialog, or drag-and-drop operation simply toggles `document.documentElement.classList.toggle("electron-disable-drag", active)`—completely eliminating macOS `NSWindow` click-swallowing bugs.
+Top-layer popovers, dialogs, and resize/DnD operations toggle `document.documentElement.classList.toggle("electron-disable-drag", active)`, eliminating macOS `NSWindow` click-swallowing bugs.
 
 ---
 
-## 4. Phased Migration Plan (Zero Big-Bang Rewrite)
+## 4. Phased Migration Plan (Post-#14277)
 
-Each phase ships independently to `main` and leaves `/Applications/OpenAgents.app` working end-to-end at every step:
+Because `#14277` already extracted `packages/{shared,ui,agent}` and unified the root pnpm workspace, the thin-wrapper migration reduces cleanly to **4 focused phases** (no workspace reshuffling required):
 
-### Phase 1 — Synchronous Bootstrap, Theme Persistence & Drag Cleanup (`apps/desktop/` + `web/`)
-- Add `--oa-desktop-state=` synchronous `additionalArguments` serialization in `apps/desktop/src/main/windows/early.ts` and synchronous parsing in `apps/desktop/src/preload/index.ts`.
-- Remove hardcoded `DESKTOP_THEME_WINDOW_COLORS` drift in `apps/desktop/src/main/windows/defaults.ts` (fix missing `institute-noir` `#09090a` immediately) and persist `{ id, isDark, backgroundColor, symbolColor }` pushed from `web/src/ui/Theme.ts`.
-- Add `updateTrafficLightPosition`, `titlebarDoubleClick` (`AppleActionOnDoubleClick`), `nativeTheme.on("updated")` push, `setDockBadge`, and `powerMonitor` suspend/resume IPC channels.
-- Replace the 35-selector `electron.css` + 20-selector `mousedown` drag handler with `[data-electron-drag]` + `html.electron-disable-drag`.
+### Phase 1 — Shared Bridge Contract, Sync Bootstrap & Drag Cleanup
+- Add `packages/shared/src/desktop-bridge.ts` (`OpenAgentsDesktopBridge`, `DesktopBootstrapState`, `isTrustedAppUrl`).
+- Wire `--oa-desktop-state=` synchronous `additionalArguments` in `apps/desktop/src/main/windows/early.ts` and synchronous `process.argv` parsing in `apps/desktop/src/preload/index.ts`.
+- Remove hardcoded `DESKTOP_THEME_WINDOW_COLORS` drift in `apps/desktop/src/main/windows/defaults.ts` (fixing missing `institute-noir` `#09090a`) and persist `{ id, isDark, backgroundColor, symbolColor }` reported by `packages/ui` theme changes.
+- Add `updateTrafficLightPosition`, `titlebarDoubleClick` (`AppleActionOnDoubleClick`), `nativeTheme.on("updated")`, `setDockBadge`, and `powerMonitor` suspend/resume IPC channels.
+- Move drag-region CSS into `packages/ui/src/styles/desktop-chrome.css` (`[data-electron-drag]` + `html.electron-disable-drag`), deleting `apps/desktop/src/renderer/electron.css` and `installBackgroundWindowDrag()`.
 
-### Phase 2 — Typed `window.OpenAgentsDesktop` Bridge Inside `web/`
-- Define `OpenAgentsDesktopBridge` in `web/src/shared/desktop-bridge.ts`.
-- Expose `window.OpenAgentsDesktop` in `apps/desktop/src/preload/index.ts` (keeping `window.electron` as a temporary alias during transition).
-- Create a `DesktopHost` Effect service in `web/src/client/services/DesktopHost.ts` that reads `window.OpenAgentsDesktop` when present and cleanly no-ops / delegates to `WebIdeBridge` when running in a standard browser.
-- Move the remaining `apps/desktop/src/renderer/main.ts` glue into `web/` so `apps/desktop/src/renderer/` becomes a 5-line entrypoint (or disappears entirely in Phase 4).
+### Phase 2 — `DesktopHost` Effect Service in `apps/web/` & Retire `apps/desktop/src/renderer/main.ts`
+- Implement `apps/web/src/client/services/DesktopHost.ts` consuming `window.OpenAgentsDesktop` (falling back cleanly to `WebIdeBridge` / browser stubs on plain web).
+- Migrate `apps/desktop/src/renderer/main.ts` shortcut/event/initialState wiring into `DesktopHost.ts` and delete the `window.__oaBare*` global shims.
+- Remove the duplicate Vite/Tailwind renderer build from `apps/desktop/electron.vite.config.ts` (instead copy `apps/web/dist/bare` into `apps/desktop/out/renderer/` as the offline fallback snapshot in `apps/desktop/script/build.ts`).
 
-### Phase 3 — Unify `App.ts` and `BareApp.ts` Into One Canonical Web App
-- Audit the remaining differences between [`web/src/client/App.ts`](../../web/src/client/App.ts) and [`web/src/client/BareApp.ts`](../../web/src/client/BareApp.ts) (routing, auth chrome, sidebar, composer, IDE workbench).
-- Converge onto a single canonical client shell in `web/` (consuming `@openagentsinc/ui` per [2026-12-02-openagentsinc-ui-package-spec.md](../web/2026-12-02-openagentsinc-ui-package-spec.md)) that adapts cleanly to `browser`, `electron`, and `ios-wkwebview` host environments via `DesktopHost` / `MobileHost` layers.
+### Phase 3 — Unify `App.ts` and `BareApp.ts` + Enable Live-Web Wrapping with Offline Fallback
+- Converge `apps/web/src/client/App.ts` and `BareApp.ts` into one canonical client shell consuming `@openagents/ui`, adapting to `browser`, `electron`, and `ios`/`android` WebViews via `DesktopHost` / `MobileHost` layers.
+- Switch `loadRendererWindow()` in `apps/desktop/src/main/windows/early.ts` to load `https://openagents.com/app` (or `OA_WEB_ORIGIN` in dev) first, falling back to `openagents://app/index.html` on `did-fail-load` or `OA_DESKTOP_OFFLINE=1`.
+- Add Service Worker precaching for hashed `apps/web/` JS/CSS bundles so warm launches hit local cache in `< 100ms` with zero-restart background updates.
 
-### Phase 4 — Live-Web Wrapping (`https://openagents.com/app`) + Offline Fallback
-- Implement `isTrustedAppUrl(url)` origin + route allowlist in `apps/desktop/src/main/windows/scheme.ts` and `apps/desktop/src/preload/index.ts`.
-- Update `loadRendererWindow()` in `apps/desktop/src/main/windows/early.ts` to load `https://openagents.com/app` (or `OA_WEB_ORIGIN` in dev) first, with automatic fallback to packaged `openagents://app/index.html` on `did-fail-load` or `OA_DESKTOP_OFFLINE=1`.
-- Add Service Worker precaching for hashed `@effect/ui` JS/CSS bundles in `web/` so repeat Electron launches load from local cache in `< 100ms` with instant background updates.
-- Remove duplicate renderer bundling from `apps/desktop/electron.vite.config.ts` (copying `web/dist/bare` as the offline fallback snapshot during `apps/desktop/script/build.ts` instead of running a second Vite/Tailwind build).
-
-### Phase 5 — Optional Native macOS Tactile Polish
-- Add a tiny rate-limited (`50ms` cooldown) macOS haptics bridge (`NSHapticFeedbackManager`) for list snapping / drag-and-drop / agent completion cues.
-- Add global macOS floating Command Palette shortcut window (`openCommandMenu` IPC) for instant prompt dispatch from any app.
+### Phase 4 — Optional Native macOS Tactile Polish
+- Add a rate-limited (`50ms` cooldown) macOS haptics bridge (`NSHapticFeedbackManager`) for list snapping / drag-and-drop / agent turn completion.
+- Add global macOS floating Command Palette shortcut window (`openCommandMenu` IPC).
 
 ---
 
 ## 5. Verification Gates
 
-Before closing any implementation phase:
+Before closing any phase:
 
-1. **Typecheck & unit tests:** `pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test` and `pnpm --dir web verify`.
-2. **Real packaged build:** `apps/desktop/build.sh` producing `/Applications/OpenAgents.app` (or `apps/desktop/dist/`), verifying:
-   - Zero first-frame white/gray flash on cold launch (Institute Noir `#09090a` frame 0).
-   - Live web load + Chromium cache hit on warm launch.
-   - Offline launch (Wi-Fi disabled) seamlessly falling back to `openagents://app/` with local Psionic model + local workspace files/git/terminal working end-to-end.
+1. **Workspace checks:** `pnpm --filter @openagents/desktop typecheck && pnpm --filter @openagents/desktop test` and `pnpm --filter @openagents/web verify`.
+2. **Real packaged build (`apps/desktop/build.sh`):**
+   - Cold launch renders Institute Noir `#09090a` on frame 0 with zero white/gray flash.
+   - Warm launch loads live `https://openagents.com/app` from Chromium cache/SW in `< 100ms`.
+   - Offline launch (network disabled) automatically falls back to `openagents://app/` with local Psionic models and local workspace files/git/PTY working end-to-end.
    - Security probe: navigating to a non-app origin or marketing route never exposes `window.OpenAgentsDesktop` and rejects IPC calls via `isTrustedIpcSender`.
    - Real clicks on popovers/selects/dialogs inside macOS titlebar drag regions never swallow clicks.
