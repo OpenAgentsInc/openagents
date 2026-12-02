@@ -139,6 +139,7 @@ import {
   buildGoalReopenPrompt,
   createGoalState,
   encodeGoalVerificationReceiptForTurnEvent,
+  evaluateGoalContinuation,
   normalizeGoalSpec,
   parseGoalCommand,
   type GoalLifecycleState,
@@ -2204,9 +2205,19 @@ export class SessionHub extends Context.Service<SessionHub, {
             })
           }
 
-          // If verification rejected and budget/iterations remain, automatically re-open the worker loop!
+          // If verification rejected and budget/iterations remain, automatically re-open the worker loop
+          // iff `evaluateGoalContinuation` confirms strict session ownership and zero pending permits/tools (#14266)!
+          const contGuard = evaluateGoalContinuation({
+            goalStatus: nextState.status,
+            goalOwnerSessionId: managed.sessionId,
+            activeSessionId: managed.snapshot.sessionId || managed.sessionId,
+            hasBlockingPendingToolCalls: managed.snapshot.status === "waiting_approval",
+            hasPendingApprovals: managed.snapshot.pendingPermit !== null,
+            requireVerifySubagentReceipt: false
+          })
           if (
             opts.autoReopen !== false &&
+            (contGuard.action === "continue_goal" || contGuard.action === "complete_verified") &&
             nextState.status === "active" &&
             hubStartTurn !== null
           ) {

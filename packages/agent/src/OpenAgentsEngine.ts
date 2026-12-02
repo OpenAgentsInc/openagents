@@ -15,7 +15,7 @@ import os from "node:os"
 import path from "node:path"
 import type { Plugin } from "@opencode/plugin/effect"
 import { AbsolutePath, Location, OpenCode } from "@opencode/sdk/effect"
-import { Form, Model, Permission, PermissionSaved, Provider, Session, SessionMessage, Shell } from "@opencode/schema"
+import { Agent, Form, Model, Permission, PermissionSaved, Provider, Session, SessionMessage, Shell } from "@opencode/schema"
 import { Context, Deferred, Duration, Effect, Exit, Layer, Scope, Stream } from "effect"
 import {
   CALL_DYNAMIC_TOOL_NAME,
@@ -1354,6 +1354,7 @@ export const makeOpenAgentsOpenCodeLayer = (
       | ((sessionId: string, cancel: (() => void) | null) => void)
       | undefined
     readonly consumeLatestStepReasoningTokens?: ((sessionID: string) => number | undefined) | undefined
+    readonly hasPendingSessionApproval?: ((sessionID: string) => boolean) | undefined
   }
 ) => {
   const baseCfg = defaultConfigBaseDir()
@@ -1458,6 +1459,9 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(effectiveIndexDir !== undefined ? { indexDir: effectiveIndexDir } : {}),
     ...(options.consumeLatestStepReasoningTokens !== undefined
       ? { consumeLatestStepReasoningTokens: options.consumeLatestStepReasoningTokens }
+      : {}),
+    ...(options.hasPendingSessionApproval !== undefined
+      ? { hasPendingSessionApproval: options.hasPendingSessionApproval }
       : {}),
     resolveConversationId: options.resolveConversationId
   })
@@ -1579,6 +1583,7 @@ export class OpenAgentsEngine {
   private readonly activeStreamCancellerBySession = new Map<string, () => void>()
   private readonly preemptedSteerSessions = new Set<string>()
   private readonly latestStepReasoningTokensBySession = new Map<string, number>()
+  private readonly pendingApprovalSessions = new Set<string>()
   private harnessTurnHaltResetter: ((sessionID: string) => void) | null = null
   private localTelemetry: PsionicTurnTelemetry | null = null
   private readonly lastPrewarmAtByEndpoint = new Map<string, number>()
@@ -1866,6 +1871,12 @@ export class OpenAgentsEngine {
   }
 
   private emit(event: OpenAgentsEngineEvent): void {
+    if (event.kind === "permission_asked" || event.kind === "question_asked") {
+      if (event.sessionId) this.pendingApprovalSessions.add(event.sessionId)
+    } else if (event.kind === "permission_replied" || event.kind === "ended") {
+      const sid = "sessionId" in event && typeof event.sessionId === "string" ? event.sessionId : this.activeSessionId
+      if (sid) this.pendingApprovalSessions.delete(String(sid))
+    }
     this.options.onEvent?.(event)
   }
 
@@ -2058,6 +2069,8 @@ export class OpenAgentsEngine {
           self.harnessTurnHaltResetter = resetFn
         },
         isAutonomousTurn: (sessionID) => !!sessionID && self.autonomousSessions.has(sessionID),
+        hasPendingSessionApproval: (sessionID) =>
+          !!sessionID && self.pendingApprovalSessions.has(String(sessionID)),
         onTurnAcknowledged: (sessionID) => {
           if (sessionID) {
             self.acknowledgedSessions.add(sessionID)
@@ -3834,6 +3847,7 @@ export class OpenAgentsEngine {
     opts?: {
       readonly conversationId?: string | undefined
       readonly model?: string | undefined
+      readonly agent?: string | undefined
       readonly recall?: ReadonlyArray<EngineRecallPair> | undefined
     }
   ): Effect.Effect<Session.ID, unknown> {
@@ -3867,6 +3881,7 @@ export class OpenAgentsEngine {
 
       const requestedModel = opts?.model ?? self.selectedModel
       const modelRef = parseModelRef(requestedModel)
+      const requestedAgent = opts?.agent?.trim() ?? ""
 
       if (!sessionId) {
         const autoTitle = self.options.autoTitle === true
@@ -3876,6 +3891,7 @@ export class OpenAgentsEngine {
             ? { title: convId ? `OpenAgents ${convId.slice(0, 12)}` : "OpenAgents" }
             : {}),
           ...(convId ? { metadata: { openagentsConversationId: convId } } : {}),
+          ...(requestedAgent.length > 0 ? { agent: Agent.ID.make(requestedAgent) } : {}),
           model: modelRef
         })
         sessionId = created.id
@@ -3893,6 +3909,15 @@ export class OpenAgentsEngine {
           self.activeConversationId = convId
         }
         self.activeSessionId = sessionId
+      }
+
+      if (requestedAgent.length > 0) {
+        yield* oc.sessions
+          .switchAgent({
+            sessionID: sessionId,
+            agent: Agent.ID.make(requestedAgent)
+          })
+          .pipe(Effect.ignore)
       }
 
       yield* oc.sessions.switchModel({
@@ -3938,6 +3963,7 @@ export class OpenAgentsEngine {
     opts?: {
       readonly conversationId?: string | undefined
       readonly model?: string | undefined
+      readonly agent?: string | undefined
       readonly attachments?: ReadonlyArray<EngineImageAttachment> | undefined
       readonly recall?: ReadonlyArray<EngineRecallPair> | undefined
       readonly delivery?: "steer" | "queue" | undefined
@@ -3971,6 +3997,7 @@ export class OpenAgentsEngine {
       const sessionID = yield* self.ensureSessionEffect(oc, {
         conversationId: targetConvId || undefined,
         model: opts?.model,
+        agent: opts?.agent,
         recall: opts?.recall
       })
       boundSessionId = sessionID
@@ -4020,6 +4047,7 @@ export class OpenAgentsEngine {
     opts?: {
       readonly conversationId?: string | undefined
       readonly model?: string | undefined
+      readonly agent?: string | undefined
       readonly attachments?: ReadonlyArray<EngineImageAttachment> | undefined
       readonly recall?: ReadonlyArray<EngineRecallPair> | undefined
       readonly delivery?: "steer" | "queue" | undefined
@@ -4146,6 +4174,7 @@ export class OpenAgentsEngine {
           answer: answer as Form.Answer
         })
       )
+      this.pendingApprovalSessions.delete(String(targetSession))
       return true
     } catch {
       return false

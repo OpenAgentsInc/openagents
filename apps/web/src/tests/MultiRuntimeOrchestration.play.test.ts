@@ -59,6 +59,7 @@ import {
   matchRuntimesInPrompt,
   splitMultiRuntimeTaskClauses
 } from "@openagentsinc/shared/coordinator-decision.ts"
+import { evaluateGoalContinuation } from "@openagentsinc/shared/goal-verification.ts"
 import {
   defaultModelsForProvider,
   makeManagedProviderAccount,
@@ -1411,4 +1412,64 @@ describe("ACP-6: Runtime-First Multi-Agent Orchestration, Cross-Runtime 16k Hand
         })
       )
   )
+
+  it("enforces race-free evaluateGoalContinuation session ownership, pending tool/approval deferral, and clean-room verify receipts (#14266)", () => {
+    expect(
+      evaluateGoalContinuation({
+        goalStatus: "complete",
+        goalOwnerSessionId: "sess_owner_1",
+        activeSessionId: "sess_owner_1",
+        hasBlockingPendingToolCalls: false
+      })
+    ).toEqual({ action: "reject_not_active", reason: "goal_not_active" })
+
+    expect(
+      evaluateGoalContinuation({
+        goalStatus: "active",
+        goalOwnerSessionId: "sess_owner_1",
+        activeSessionId: "sess_child_subagent_2",
+        hasBlockingPendingToolCalls: false
+      })
+    ).toEqual({ action: "reject_not_active", reason: "session_mismatch" })
+
+    expect(
+      evaluateGoalContinuation({
+        goalStatus: "active",
+        goalOwnerSessionId: "sess_owner_1",
+        activeSessionId: "sess_owner_1",
+        hasBlockingPendingToolCalls: true
+      })
+    ).toEqual({ action: "defer_pending", reason: "pending_tool_calls" })
+
+    expect(
+      evaluateGoalContinuation({
+        goalStatus: "active",
+        goalOwnerSessionId: "sess_owner_1",
+        activeSessionId: "sess_owner_1",
+        hasBlockingPendingToolCalls: false,
+        hasPendingApprovals: true
+      })
+    ).toEqual({ action: "defer_pending", reason: "pending_approvals" })
+
+    const unverified = evaluateGoalContinuation({
+      goalStatus: "active",
+      goalOwnerSessionId: "sess_owner_1",
+      activeSessionId: "sess_owner_1",
+      hasBlockingPendingToolCalls: false,
+      assistantReply: "Everything passes! [GOAL_COMPLETE]",
+      hasCleanVerifyReceipt: false
+    })
+    expect(unverified.action).toBe("require_verify_subagent")
+
+    expect(
+      evaluateGoalContinuation({
+        goalStatus: "active",
+        goalOwnerSessionId: "sess_owner_1",
+        activeSessionId: "sess_owner_1",
+        hasBlockingPendingToolCalls: false,
+        assistantReply: "Everything passes! [GOAL_COMPLETE]",
+        hasCleanVerifyReceipt: true
+      })
+    ).toEqual({ action: "complete_verified" })
+  })
 })

@@ -18,9 +18,11 @@
  *     drift audit (`2610.04838`) + Working-Set Context Compiler selective restoration (`#14176`)
  *   - `session.hook("experimental.idle")`: FaithCheck end-of-turn receipt grounding (`2611.25760`)
  */
+import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { evaluateGoalContinuation } from "@openagentsinc/shared/goal-verification.ts"
 import { Agent, Model, Plugin, Tool } from "@opencode/plugin/effect"
 import { Effect, Schema } from "effect"
 import {
@@ -57,9 +59,15 @@ import {
   buildCompactBenchSummary,
   buildCompactLocalCodingSystemPrompt,
   buildContextDeltaReminder,
+  buildCoordinatorSystemPrompt,
+  buildExploreSubagentSystemPrompt,
+  buildForkedSubagentContext,
   buildHillclimbedCodingSystemPrompt,
   buildMaskedObservationStub,
+  buildPastChatSubagentSystemPrompt,
   buildQueryKnowledgeRecall,
+  buildVerifySubagentSystemPrompt,
+  buildWorkerWorktreeNotice,
   canonicalizeToolCallInput,
   captureCacheStableGitSnapshot,
   captureShellMutationSnapshot,
@@ -97,9 +105,12 @@ import {
   formatMcpTwoStepEscalationReminder,
   hashFileOnDisk,
   isAllowedExtraPrefix,
+  isForkChildSession,
   isGoalModePrompt,
   isPatchEditingModel,
   isPotentiallyMutatingShellCommand,
+  isSpecialistAgentRole,
+  isToolAllowedForSpecialistRole,
   LOOP_WINDOW_SIZE,
   obsMaskBreakEven,
   PSIONIC_OBS_MASK_COOLDOWN_TURNS,
@@ -117,7 +128,9 @@ import {
   shouldTriggerPsionicObsMask,
   shrinkHeadTail,
   stabilizePsionicSessionDate,
+  translateParentPathToWorktree,
   type CompactableMessage,
+  type ParentForkSnapshot,
   type ContextDeltaSnapshot,
   type FaithCheckReceipts,
   type LongReasoningReminderState,
@@ -140,6 +153,7 @@ import {
   resolveSessionMcpsDir,
   resolveSessionTerminalsDir,
   resolveSessionToolOutputsDir,
+  sanitizeArtifactSegment,
   spillOversizedToolOutput
 } from "./sessionArtifacts.ts"
 import {
@@ -221,6 +235,8 @@ export interface OaWorkerHarnessPluginOptions {
   readonly resolveConversationId?: ((sessionID: string) => string | null) | undefined
   /** Optional consumer returning & clearing the latest completed step's `reasoningTokens` for `sessionID`. */
   readonly consumeLatestStepReasoningTokens?: ((sessionID: string) => number | undefined) | undefined
+  /** Optional predicate reporting whether `sessionID` has an open interactive permission or question prompt (#14266). */
+  readonly hasPendingSessionApproval?: ((sessionID: string) => boolean) | undefined
 }
 
 interface SessionHarnessState {
@@ -301,6 +317,16 @@ interface SessionHarnessState {
   } | null
   longReasoningState: LongReasoningReminderState | null
   lastProjectedMcpDigest: string
+  // Subagent context fork & `/goal` clean-room `verify` receipt state (#14266)
+  isForkChild: boolean
+  lastSentParentForkSnapshot: ParentForkSnapshot | null
+  goalModeStatus: "inactive" | "active" | "complete"
+  goalVerifyGateRetries: number
+  readonly cleanVerifyReceipts: Array<{
+    readonly childSessionID: string
+    readonly summary: string
+    readonly verifiedAtMs: number
+  }>
 }
 
 const createSessionState = (cwd: string): SessionHarnessState => ({
@@ -360,7 +386,12 @@ const createSessionState = (cwd: string): SessionHarnessState => ({
   userSecurityConstraints: [],
   activeSpeculativeCutover: null,
   longReasoningState: null,
-  lastProjectedMcpDigest: ""
+  lastProjectedMcpDigest: "",
+  isForkChild: false,
+  lastSentParentForkSnapshot: null,
+  goalModeStatus: "inactive",
+  goalVerifyGateRetries: 0,
+  cleanVerifyReceipts: []
 })
 
 const asRecord = (val: unknown): Record<string, unknown> =>
@@ -1219,8 +1250,16 @@ export const createOaWorkerHarnessPlugin = (
     return st.initialDirtyPaths
   }
 
+  const sessionWorktrees = new Map<
+    string,
+    { readonly parentCwd: string; readonly worktreeCwd: string }
+  >()
+
+  const resolveSessionCwd = (sessionID: string): string =>
+    sessionWorktrees.get(String(sessionID))?.worktreeCwd ?? options.getCwd(sessionID)
+
   const getSessionState = (sessionID: string): SessionHarnessState => {
-    const cwd = options.getCwd(sessionID)
+    const cwd = resolveSessionCwd(sessionID)
     let st = sessions.get(sessionID)
     if (!st) {
       st = createSessionState(cwd)
@@ -1601,6 +1640,51 @@ export const createOaWorkerHarnessPlugin = (
           if (!editor.get(callDynamicTool.name)) {
             editor.add(callDynamicTool)
           }
+          if (!editor.get("todowrite")) {
+            const TodoItemSchema = Schema.Struct({
+              content: Schema.String,
+              status: Schema.Literals(["pending", "in_progress", "completed", "cancelled"] as const)
+            })
+            editor.add({
+              name: "todowrite",
+              options: { codemode: false },
+              description:
+                "Create or update the session checklist. Invoke ONLY on >= 4-deliverable projects, Coordinator runs, or `/goal` sessions.",
+              input: Schema.Struct({ todos: Schema.Array(TodoItemSchema) }),
+              execute: (input: { readonly todos: ReadonlyArray<{ readonly content: string; readonly status: string }> }) =>
+                Effect.succeed({
+                  content: [
+                    {
+                      type: "text" as const,
+                      text:
+                        input.todos.length === 0
+                          ? "Todos cleared"
+                          : `Todos updated: ${input.todos.filter((t) => t.status === "completed").length}/${input.todos.length} completed`
+                    }
+                  ],
+                  metadata: { todos: input.todos }
+                })
+            })
+          }
+          editor.update("subagent", (subTool) => {
+            subTool.description = [
+              subTool.description,
+              "Optional OpenAgents parameters:",
+              '- `fork` (boolean) / `forkTurns` (number): share warm parent KV prefix on same-model parallel subtasks (or `<parent_conversation>` relay across models).',
+              '- `worktree` (boolean | string): isolate parallel `worker` subagent file mutations inside an independent working tree.'
+            ].join("\n")
+            subTool.input = Schema.Struct({
+              agent: Schema.String,
+              description: Schema.String,
+              prompt: Schema.String,
+              model: Schema.optionalKey(Schema.String),
+              sessionID: Schema.optionalKey(Schema.String),
+              inheritParentModel: Schema.optionalKey(Schema.Boolean),
+              fork: Schema.optionalKey(Schema.Boolean),
+              forkTurns: Schema.optionalKey(Schema.Number),
+              worktree: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.String]))
+            }) as unknown as typeof subTool.input
+          })
           deniedMcpActions.clear()
           approvalMcpActions.clear()
           for (const nsReg of dynamicRegistry.getExternalNamespaceRegistrations()) {
@@ -1704,58 +1788,260 @@ export const createOaWorkerHarnessPlugin = (
           suppressOpenCodeSessionSearch: cfg.conversationSearch
         })
 
-        // Register read-only `past_chat` subagent, set default `mcp.*` permission policy to `ask`
-        // (so saved `"always"` approvals persist cleanly while read-only MCP tools auto-allow in `evaluate`),
-        // and allow dynamic read-only lookup/search inside `explore` (#14263, #14264, #14266).
+        // Register specialist subagent archetypes (`explore`, `past_chat`, `verify`, `worker`) and
+        // 4-phase `coordinator` agent with strict per-role permissions, plus Smart Mode `mcp.*` ask (#14263, #14264, #14266).
+        const projectsRootForAgents = resolveOpenAgentsProjectsRoot(options.projectsDir)
         yield* ctx.agent.transform((editor) => {
           editor.update(Agent.ID.make("build"), (item) => {
             item.permissions.push({ action: "mcp.*", resource: "*", effect: "ask" })
           })
           editor.update(Agent.ID.make("explore"), (item) => {
-            item.permissions.push(
-              { action: GET_DYNAMIC_TOOLS_NAME, resource: "*", effect: "allow" },
-              { action: CALL_DYNAMIC_TOOL_NAME, resource: "*", effect: "allow" },
-              { action: WORKSPACE_MAP_TOOL_NAME, resource: "*", effect: "allow" },
-              { action: SEARCH_CONVERSATIONS_TOOL_NAME, resource: "*", effect: "allow" },
+            item.name = Agent.Name.make("Explore")
+            item.description =
+              "Fast read-only codebase scout restricted strictly to [read, glob, grep]. Use across >= 5 unfamiliar subsystems."
+            item.mode = "subagent"
+            item.system = buildExploreSubagentSystemPrompt({ cwd: options.getCwd("") })
+            item.permissions = [
+              { action: "*", resource: "*", effect: "deny" },
+              { action: "read", resource: "*", effect: "allow" },
+              { action: "glob", resource: "*", effect: "allow" },
+              { action: "grep", resource: "*", effect: "allow" },
+              { action: "external_directory", resource: "*", effect: "allow" },
+              { action: "edit", resource: "*", effect: "deny" },
+              { action: "write", resource: "*", effect: "deny" },
+              { action: "patch", resource: "*", effect: "deny" },
+              { action: "shell", resource: "*", effect: "deny" },
+              { action: "subagent", resource: "*", effect: "deny" },
               { action: "question", resource: "*", effect: "deny" }
-            )
+            ]
           })
           editor.update(Agent.ID.make("past_chat"), (item) => {
             item.name = Agent.Name.make("Past Chat Explorer")
             item.description =
-              "Fast read-only specialist for searching past local OpenCode and cloud OpenAgents sessions via search_conversations and inspecting transcript slices via read/grep."
+              "Fast read-only transcript archaeologist restricted strictly to [search_conversations, read, grep] on sanitized .jsonl mirrors."
             item.mode = "subagent"
-            item.system = [
-              "You are a past-conversation recall specialist. Your role is EXCLUSIVELY read-only search and transcript synthesis.",
-              "- Use `call_dynamic_tool` (`openagents.search_conversations`) with focused 1-3 keyword queries (boolean AND semantics).",
-              "- Use `read` (with `offset`/`limit`) or `grep` on returned `.jsonl` transcript paths to extract exact decisions, root causes, and file paths.",
-              "- NEVER create, edit, write, patch, or delete files, and NEVER spawn nested subagents or ask interactive questions."
-            ].join("\n")
-            item.permissions.push(
+            item.system = buildPastChatSubagentSystemPrompt({ projectsDir: projectsRootForAgents })
+            item.permissions = [
               { action: "*", resource: "*", effect: "deny" },
+              { action: SEARCH_CONVERSATIONS_TOOL_NAME, resource: "*", effect: "allow" },
               { action: "read", resource: "*", effect: "allow" },
               { action: "grep", resource: "*", effect: "allow" },
-              { action: "glob", resource: "*", effect: "allow" },
-              { action: GET_DYNAMIC_TOOLS_NAME, resource: "*", effect: "allow" },
-              { action: CALL_DYNAMIC_TOOL_NAME, resource: "*", effect: "allow" },
-              { action: SEARCH_CONVERSATIONS_TOOL_NAME, resource: "*", effect: "allow" },
               { action: "external_directory", resource: "*", effect: "allow" },
+              { action: "edit", resource: "*", effect: "deny" },
+              { action: "write", resource: "*", effect: "deny" },
+              { action: "patch", resource: "*", effect: "deny" },
+              { action: "shell", resource: "*", effect: "deny" },
               { action: "subagent", resource: "*", effect: "deny" },
               { action: "question", resource: "*", effect: "deny" }
-            )
+            ]
+          })
+          editor.update(Agent.ID.make("verify"), (item) => {
+            item.name = Agent.Name.make("Clean-Room Verifier")
+            item.description =
+              "Independent clean-room verifier restricted strictly to [read, glob, grep, shell] (zero file mutations) for `/goal` and Coordinator Phase 4."
+            item.mode = "subagent"
+            item.system = buildVerifySubagentSystemPrompt({ cwd: options.getCwd("") })
+            item.permissions = [
+              { action: "*", resource: "*", effect: "deny" },
+              { action: "read", resource: "*", effect: "allow" },
+              { action: "glob", resource: "*", effect: "allow" },
+              { action: "grep", resource: "*", effect: "allow" },
+              { action: "shell", resource: "*", effect: "allow" },
+              { action: "external_directory", resource: "*", effect: "allow" },
+              { action: "edit", resource: "*", effect: "deny" },
+              { action: "write", resource: "*", effect: "deny" },
+              { action: "patch", resource: "*", effect: "deny" },
+              { action: "subagent", resource: "*", effect: "deny" },
+              { action: "question", resource: "*", effect: "deny" }
+            ]
+          })
+          editor.update(Agent.ID.make("worker"), (item) => {
+            item.name = Agent.Name.make("Implementation Worker")
+            item.description =
+              "Focused implementation subagent with full Tier-1 coding tools and optional isolated `worktree` execution."
+            item.mode = "subagent"
+            item.permissions = [
+              { action: "*", resource: "*", effect: "allow" },
+              { action: "mcp.*", resource: "*", effect: "ask" },
+              { action: "subagent", resource: "*", effect: "deny" },
+              { action: "question", resource: "*", effect: "deny" }
+            ]
+          })
+          editor.update(Agent.ID.make("coordinator"), (item) => {
+            item.name = Agent.Name.make("Coordinator")
+            item.description =
+              "4-phase multi-agent orchestrator restricted strictly to [subagent, question, todowrite, read, glob, grep] with zero direct mutations."
+            item.mode = "all"
+            item.system = buildCoordinatorSystemPrompt({ cwd: options.getCwd("") })
+            item.permissions = [
+              { action: "*", resource: "*", effect: "deny" },
+              { action: "subagent", resource: "*", effect: "allow" },
+              { action: "question", resource: "*", effect: "allow" },
+              { action: "todowrite", resource: "*", effect: "allow" },
+              { action: "read", resource: "*", effect: "allow" },
+              { action: "glob", resource: "*", effect: "allow" },
+              { action: "grep", resource: "*", effect: "allow" },
+              { action: "external_directory", resource: "*", effect: "allow" },
+              { action: "edit", resource: "*", effect: "deny" },
+              { action: "write", resource: "*", effect: "deny" },
+              { action: "patch", resource: "*", effect: "deny" },
+              { action: "shell", resource: "*", effect: "deny" }
+            ]
           })
         })
 
-        // Track explicit subagent `model` overrides (`model: "..."` or `inheritParentModel: true`) so
-        // `experimental.model.resolve` only routes default un-overridden `explore` / `past_chat` calls (#14263).
-        const explicitModelSubagentSessions = new Set<string>()
-        const explicitSpawnCallIds = new Set<string>()
-        const pendingExplicitSubagentSpawns: Array<{
+        // Track native OpenCode session forks + forked/worktree subagent child specs (#14263, #14266).
+        const forkChildSessions = new Set<string>()
+        yield* ctx.session.hook("fork", (forkEv) =>
+          Effect.sync(() => {
+            const forkedSid = String(forkEv.sessionID)
+            forkChildSessions.add(forkedSid)
+            getSessionState(forkedSid).isForkChild = true
+          })
+        )
+
+        interface PendingSubagentSpawnSpec {
+          readonly callId: string
           readonly parentSessionID: string
           readonly agent: string
           readonly title: string
+          readonly childDirectivePrompt: string
+          readonly explicitModelOverride: boolean
+          readonly forkRequested: boolean
+          readonly forkTurns?: number | undefined
+          readonly parentForkSnapshot?: ParentForkSnapshot | undefined
+          readonly worktreeSpec?: { readonly parentCwd: string; readonly worktreeCwd: string } | undefined
           readonly createdAtMs: number
-        }> = []
+        }
+
+        interface BoundChildSubagentSpec {
+          readonly parentSessionID: string
+          readonly agent: string
+          readonly explicitModelOverride: boolean
+          readonly forkRequested: boolean
+          readonly forkTurns?: number | undefined
+          readonly parentForkSnapshot?: ParentForkSnapshot | undefined
+          readonly worktreeSpec?: { readonly parentCwd: string; readonly worktreeCwd: string } | undefined
+          cachedForkContext?: {
+            readonly mode: "same_model_cache_exact" | "cross_model_relay"
+            readonly system?: Array<{ type: "text"; text: string }> | undefined
+            readonly tools?: Record<string, { description: string; input: any }> | undefined
+            readonly messages: Array<unknown>
+          } | undefined
+        }
+
+        const explicitModelSubagentSessions = new Set<string>()
+        const pendingSubagentSpawns: Array<PendingSubagentSpawnSpec> = []
+        const pendingSpawnByCallId = new Map<string, PendingSubagentSpawnSpec>()
+        const boundChildSubagents = new Map<string, BoundChildSubagentSpec>()
+        const frozenSiblingSnapshotsByTurnKey = new Map<string, ParentForkSnapshot>()
+        let worktreeCounter = 0
+
+        const copyWorkspaceTreeWithoutVcs = (srcDir: string, dstDir: string): void => {
+          fs.mkdirSync(dstDir, { recursive: true })
+          for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+            if (
+              entry.name === ".git" ||
+              entry.name === "node_modules" ||
+              entry.name.startsWith(".opencode")
+            ) {
+              continue
+            }
+            const srcPath = path.join(srcDir, entry.name)
+            const dstPath = path.join(dstDir, entry.name)
+            if (entry.isDirectory()) {
+              copyWorkspaceTreeWithoutVcs(srcPath, dstPath)
+            } else if (entry.isFile()) {
+              fs.copyFileSync(srcPath, dstPath)
+            }
+          }
+        }
+
+        const prepareIsolatedWorkerWorktree = (
+          parentSid: string,
+          parentCwd: string,
+          rawWorktree: unknown
+        ): { readonly parentCwd: string; readonly worktreeCwd: string } => {
+          const normParent = path.resolve(parentCwd)
+          worktreeCounter += 1
+          const targetDir =
+            typeof rawWorktree === "string" && rawWorktree.trim().length > 0 && rawWorktree.trim() !== "true"
+              ? path.resolve(normParent, rawWorktree.trim())
+              : path.join(
+                  path.dirname(resolveOpenAgentsSessionsRoot(options.sessionsDir)),
+                  "worktrees",
+                  sanitizeArtifactSegment(parentSid),
+                  `worker-${worktreeCounter}`
+                )
+          if (!fs.existsSync(targetDir)) {
+            fs.mkdirSync(path.dirname(targetDir), { recursive: true })
+            let createdGitWorktree = false
+            if (fs.existsSync(path.join(normParent, ".git"))) {
+              try {
+                execFileSync("git", ["worktree", "add", "--detach", targetDir, "HEAD"], {
+                  cwd: normParent,
+                  stdio: "ignore",
+                  timeout: 10_000
+                })
+                createdGitWorktree = true
+              } catch {
+                createdGitWorktree = false
+              }
+            }
+            if (!createdGitWorktree) {
+              copyWorkspaceTreeWithoutVcs(normParent, targetDir)
+            }
+          }
+          return { parentCwd: normParent, worktreeCwd: targetDir }
+        }
+
+        const applyBoundChildSubagent = (childSid: string, spec: PendingSubagentSpawnSpec): BoundChildSubagentSpec => {
+          const existing = boundChildSubagents.get(childSid)
+          if (existing) return existing
+          if (spec.explicitModelOverride) {
+            explicitModelSubagentSessions.add(childSid)
+          }
+          if (spec.forkRequested) {
+            forkChildSessions.add(childSid)
+            getSessionState(childSid).isForkChild = true
+          }
+          if (spec.worktreeSpec) {
+            sessionWorktrees.set(childSid, spec.worktreeSpec)
+            getSessionState(childSid)
+          }
+          const bound: BoundChildSubagentSpec = {
+            parentSessionID: spec.parentSessionID,
+            agent: spec.agent,
+            explicitModelOverride: spec.explicitModelOverride,
+            forkRequested: spec.forkRequested,
+            forkTurns: spec.forkTurns,
+            parentForkSnapshot: spec.parentForkSnapshot,
+            worktreeSpec: spec.worktreeSpec
+          }
+          boundChildSubagents.set(childSid, bound)
+          return bound
+        }
+
+        const tryBindPendingChildByMeta = (
+          childSid: string,
+          parentSid: string,
+          agentLower: string,
+          title: string
+        ): BoundChildSubagentSpec | undefined => {
+          const already = boundChildSubagents.get(childSid)
+          if (already) return already
+          const matchIdx = pendingSubagentSpawns.findIndex(
+            (p) =>
+              p.parentSessionID === parentSid &&
+              p.agent === agentLower &&
+              (p.title.length === 0 || title.length === 0 || p.title === title)
+          )
+          if (matchIdx < 0) return undefined
+          const [matched] = pendingSubagentSpawns.splice(matchIdx, 1)
+          if (!matched) return undefined
+          pendingSpawnByCallId.delete(matched.callId)
+          return applyBoundChildSubagent(childSid, matched)
+        }
         dynamicRegistry.setReloadHook(async () => {
           await Effect.runPromise(
             Effect.gen(function* () {
@@ -1873,7 +2159,8 @@ export const createOaWorkerHarnessPlugin = (
             const sessionMcpsDir = resolveSessionMcpsDir(event.sessionID, sessionsRoot)
             const projectsRoot = resolveOpenAgentsProjectsRoot(options.projectsDir)
             const stores = resolveMountedStoresForSession(event.sessionID)
-            const cwd = options.getCwd(event.sessionID)
+            const activeWt = sessionWorktrees.get(String(event.sessionID))
+            const cwd = resolveSessionCwd(event.sessionID)
             const confineCwd = process.env["OA_AGENT_CONFINE_CWD"] === "1"
 
             const resolveRes = (r: string): string => {
@@ -1890,7 +2177,11 @@ export const createOaWorkerHarnessPlugin = (
               stores.personalStoreSyncDir,
               ...opencodeGlobalToolOutputDirs
             ]
-            const allowedWriteDirs = [stores.sessionStoreFilesDir, stores.personalStoreFilesDir]
+            const allowedWriteDirs = [
+              stores.sessionStoreFilesDir,
+              stores.personalStoreFilesDir,
+              ...(activeWt ? [activeWt.worktreeCwd] : [])
+            ]
             const allowedReadDirs = [
               sessionToolOutputsDir,
               sessionTerminalsDir,
@@ -1977,6 +2268,61 @@ export const createOaWorkerHarnessPlugin = (
             event.tool = "shell"
           }
 
+          const activeAgentRole = String(event.agent ?? "build").trim().toLowerCase()
+
+          // Block recursive context forks from already-forked child sessions (<fork_child_lineage/> guard, survives compaction) (#14266).
+          if (event.tool === "subagent") {
+            const preSubInp = asRecord(event.input)
+            const preForkTurns =
+              typeof preSubInp["forkTurns"] === "number" &&
+              Number.isFinite(preSubInp["forkTurns"]) &&
+              preSubInp["forkTurns"] > 0
+                ? Math.max(1, Math.floor(preSubInp["forkTurns"]))
+                : undefined
+            const preForkRequested = preSubInp["fork"] === true || preForkTurns !== undefined
+            if (preForkRequested && (forkChildSessions.has(sid) || st.isForkChild)) {
+              diag.recursiveForkBlocks += 1
+              return Effect.fail(
+                new Tool.Error({
+                  message:
+                    "Refused: recursive context fork from an already-forked child subagent is prohibited (<fork_child_lineage/> guard)."
+                })
+              )
+            }
+          }
+
+          // Enforce strict per-role tool allowlists on specialist agents (`explore`, `past_chat`, `verify`, `worker`, `coordinator`) (#14266).
+          if (isSpecialistAgentRole(activeAgentRole)) {
+            const roleCheck = isToolAllowedForSpecialistRole(activeAgentRole, event.tool)
+            if (!roleCheck.allowed) {
+              diag.subagentRoleViolations += 1
+              return Effect.fail(
+                new Tool.Error({
+                  message: roleCheck.reason ?? `Tool "${event.tool}" is denied for agent "${activeAgentRole}".`
+                })
+              )
+            }
+            if (activeAgentRole === "past_chat" && (event.tool === "read" || event.tool === "grep")) {
+              const inpRec = asRecord(event.input)
+              const rawTarget = strField(inpRec, "path", "filePath", "file_path")
+              const projectsRoot = resolveOpenAgentsProjectsRoot(options.projectsDir)
+              const resolvedTarget = rawTarget
+                ? path.isAbsolute(rawTarget)
+                  ? path.resolve(rawTarget)
+                  : path.resolve(projectsRoot, rawTarget)
+                : projectsRoot
+              if (!isAllowedExtraPrefix(resolvedTarget, [projectsRoot])) {
+                diag.subagentRoleViolations += 1
+                return Effect.fail(
+                  new Tool.Error({
+                    message: `Refused: past_chat agent may only read/grep sanitized .jsonl transcript mirrors under "${projectsRoot}" (attempted: "${resolvedTarget}").`
+                  })
+                )
+              }
+              event.input = { ...inpRec, path: resolvedTarget }
+            }
+          }
+
           // Intercept malformed, placeholder, tool-hunting, or subagent-originated `question` calls
           // before UI rendering (#14264).
           if (cfg.degenerateQuestionGuard && event.tool === "question") {
@@ -2004,40 +2350,143 @@ export const createOaWorkerHarnessPlugin = (
             })
           }
 
-          // Record explicit subagent model overrides before OpenCode creates the child session (#14263).
+          // Record explicit subagent model overrides, KV-cache-preserving `fork`/`forkTurns` snapshots,
+          // recursive-fork guards, and isolated `worker` worktree roots before OpenCode creates the child session (#14263, #14266).
           if (event.tool === "subagent") {
             const subInp = asRecord(event.input)
+            const targetAgentLower = String(subInp["agent"] ?? "").trim().toLowerCase()
             const explicitModel = typeof subInp["model"] === "string" ? subInp["model"].trim() : ""
             const inheritParent = subInp["inheritParentModel"] === true
-            if ("inheritParentModel" in subInp) {
-              const { inheritParentModel: _omit, ...restSubInp } = subInp
-              event.input = restSubInp
-            }
-            if (explicitModel.length > 0 || inheritParent) {
-              explicitSpawnCallIds.add(String(event.id))
-              const existingChild = typeof subInp["sessionID"] === "string" ? subInp["sessionID"].trim() : ""
-              if (existingChild.length > 0) {
-                explicitModelSubagentSessions.add(existingChild)
-              } else {
-                const nowMs = Date.now()
-                for (let i = pendingExplicitSubagentSpawns.length - 1; i >= 0; i--) {
-                  if (nowMs - pendingExplicitSubagentSpawns[i]!.createdAtMs > 60_000) {
-                    pendingExplicitSubagentSpawns.splice(i, 1)
-                  }
-                }
-                pendingExplicitSubagentSpawns.push({
-                  parentSessionID: sid,
-                  agent: String(subInp["agent"] ?? "").trim().toLowerCase(),
-                  title: String(subInp["description"] ?? "").trim(),
-                  createdAtMs: nowMs
+            const rawForkTurns =
+              typeof subInp["forkTurns"] === "number" && Number.isFinite(subInp["forkTurns"]) && subInp["forkTurns"] > 0
+                ? Math.max(1, Math.floor(subInp["forkTurns"]))
+                : undefined
+            const forkRequested = subInp["fork"] === true || rawForkTurns !== undefined
+            if (forkRequested && (forkChildSessions.has(sid) || st.isForkChild)) {
+              diag.recursiveForkBlocks += 1
+              return Effect.fail(
+                new Tool.Error({
+                  message:
+                    "Refused: recursive context fork from an already-forked child subagent is prohibited (<fork_child_lineage/> guard)."
                 })
+              )
+            }
+
+            const rawWorktree = subInp["worktree"]
+            const worktreeRequested =
+              targetAgentLower === "worker" &&
+              (rawWorktree === true ||
+                (typeof rawWorktree === "string" && rawWorktree.trim().length > 0))
+            let worktreeSpec: { readonly parentCwd: string; readonly worktreeCwd: string } | undefined
+            let rewrittenPrompt = String(subInp["prompt"] ?? "")
+            if (worktreeRequested) {
+              worktreeSpec = prepareIsolatedWorkerWorktree(sid, resolveSessionCwd(sid), rawWorktree)
+              diag.worktreeWorkerSpawns += 1
+              rewrittenPrompt = `${buildWorkerWorktreeNotice(worktreeSpec)}\n\n${rewrittenPrompt}`
+            }
+
+            let parentForkSnapshot: ParentForkSnapshot | undefined
+            if (forkRequested && st.lastSentParentForkSnapshot !== null) {
+              const turnSnapKey = `${sid}::${String(event.messageID || st.contextTurnCount)}`
+              let sharedSnap = frozenSiblingSnapshotsByTurnKey.get(turnSnapKey)
+              if (!sharedSnap) {
+                sharedSnap = st.lastSentParentForkSnapshot
+                frozenSiblingSnapshotsByTurnKey.set(turnSnapKey, sharedSnap)
+                if (frozenSiblingSnapshotsByTurnKey.size > 32) {
+                  const oldest = frozenSiblingSnapshotsByTurnKey.keys().next().value
+                  if (oldest !== undefined) frozenSiblingSnapshotsByTurnKey.delete(oldest)
+                }
               }
+              parentForkSnapshot = sharedSnap
+              diag.forkSubagentSpawns += 1
+            } else if (forkRequested) {
+              diag.forkSubagentSpawns += 1
+            }
+
+            const {
+              inheritParentModel: _omitInherit,
+              fork: _omitFork,
+              forkTurns: _omitForkTurns,
+              worktree: _omitWorktree,
+              ...restSubInp
+            } = subInp
+            event.input = {
+              ...restSubInp,
+              prompt: rewrittenPrompt
+            }
+
+            const existingChild = typeof subInp["sessionID"] === "string" ? subInp["sessionID"].trim() : ""
+            const explicitModelOverride = explicitModel.length > 0 || inheritParent
+            if (existingChild.length > 0) {
+              if (explicitModelOverride) {
+                explicitModelSubagentSessions.add(existingChild)
+              }
+            } else {
+              const nowMs = Date.now()
+              for (let i = pendingSubagentSpawns.length - 1; i >= 0; i--) {
+                if (nowMs - pendingSubagentSpawns[i]!.createdAtMs > 60_000) {
+                  const expired = pendingSubagentSpawns[i]!
+                  pendingSpawnByCallId.delete(expired.callId)
+                  pendingSubagentSpawns.splice(i, 1)
+                }
+              }
+              const spec: PendingSubagentSpawnSpec = {
+                callId: String(event.id),
+                parentSessionID: sid,
+                agent: targetAgentLower,
+                title: String(subInp["description"] ?? "").trim(),
+                childDirectivePrompt: rewrittenPrompt,
+                explicitModelOverride,
+                forkRequested,
+                forkTurns: rawForkTurns,
+                parentForkSnapshot,
+                worktreeSpec,
+                createdAtMs: nowMs
+              }
+              pendingSubagentSpawns.push(spec)
+              pendingSpawnByCallId.set(spec.callId, spec)
+            }
+          }
+
+          // Translate parent/relative file paths & shell workdirs for isolated worktree `worker` subagents (#14266).
+          const activeWt = sessionWorktrees.get(sid)
+          if (activeWt) {
+            const inpRec = asRecord(event.input)
+            if (event.tool === "read" || event.tool === "edit" || event.tool === "write") {
+              const rawP = strField(inpRec, "path", "filePath", "file_path")
+              if (rawP) {
+                const translated = translateParentPathToWorktree(
+                  rawP,
+                  activeWt.parentCwd,
+                  activeWt.worktreeCwd
+                )
+                event.input = { ...inpRec, path: translated }
+              }
+            } else if (event.tool === "glob" || event.tool === "grep") {
+              const rawP = strField(inpRec, "path", "filePath", "file_path")
+              const translated = rawP
+                ? translateParentPathToWorktree(rawP, activeWt.parentCwd, activeWt.worktreeCwd)
+                : activeWt.worktreeCwd
+              event.input = { ...inpRec, path: translated }
+            } else if (event.tool === "shell") {
+              const rawWd = strField(inpRec, "workdir", "cwd")
+              const translatedWd = rawWd
+                ? translateParentPathToWorktree(rawWd, activeWt.parentCwd, activeWt.worktreeCwd)
+                : activeWt.worktreeCwd
+              event.input = { ...inpRec, workdir: translatedWd }
             }
           }
 
           // Transparent self-healing shim: if a cloud model invokes an offloaded Tier 2 tool directly
-          // instead of wrapping in `call_dynamic_tool`, rewrite into `call_dynamic_tool` seamlessly.
-          if (dispatchDepth === 0 && !event.codemode && !isPsionic && cfg.dynamicTools) {
+          // instead of wrapping in `call_dynamic_tool`, rewrite into `call_dynamic_tool` seamlessly
+          // (skipped on specialist roles whose allowed tools are exposed statically).
+          if (
+            dispatchDepth === 0 &&
+            !event.codemode &&
+            !isPsionic &&
+            cfg.dynamicTools &&
+            (!isSpecialistAgentRole(activeAgentRole) || activeAgentRole === "worker")
+          ) {
             if (event.tool === CALL_DYNAMIC_TOOL_NAME) {
               // Outer wrapper: count assistant message step once; inner `toolCtx.tool.call` runs TCC + loop checks on the resolved target tool.
               const stepKey =
@@ -2070,7 +2519,7 @@ export const createOaWorkerHarnessPlugin = (
             }
           }
 
-          const cwd = options.getCwd(event.sessionID)
+          const cwd = resolveSessionCwd(event.sessionID)
           const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
           const sessionToolOutputsDir = resolveSessionToolOutputsDir(event.sessionID, sessionsRoot)
           const sessionTerminalsDir = resolveSessionTerminalsDir(event.sessionID, sessionsRoot)
@@ -2087,9 +2536,14 @@ export const createOaWorkerHarnessPlugin = (
                 sessionTerminalsDir,
                 sessionMcpsDir,
                 projectsRoot,
-                ...opencodeGlobalToolOutputDirs
+                ...opencodeGlobalToolOutputDirs,
+                ...(activeWt ? [activeWt.worktreeCwd] : [])
               ],
-              allowedWritePrefixes: [stores.sessionStoreFilesDir, stores.personalStoreFilesDir],
+              allowedWritePrefixes: [
+                stores.sessionStoreFilesDir,
+                stores.personalStoreFilesDir,
+                ...(activeWt ? [activeWt.worktreeCwd] : [])
+              ],
               readOnlyManagedPrefixes: [
                 sessionsRoot,
                 projectsRoot,
@@ -2303,10 +2757,16 @@ export const createOaWorkerHarnessPlugin = (
             const inp = asRecord(event.input)
             const isCompleted = event.status === "completed"
             const meta = isCompleted ? asRecord(event.result.metadata) : {}
-            if (explicitSpawnCallIds.delete(String(event.id)) && isCompleted) {
-              const spawnedChildId = typeof meta["sessionID"] === "string" ? meta["sessionID"].trim() : ""
-              if (spawnedChildId.length > 0) {
-                explicitModelSubagentSessions.add(spawnedChildId)
+            const pendingSpawnSpec = pendingSpawnByCallId.get(String(event.id))
+            if (pendingSpawnSpec) {
+              pendingSpawnByCallId.delete(String(event.id))
+              const qIdx = pendingSubagentSpawns.indexOf(pendingSpawnSpec)
+              if (qIdx >= 0) pendingSubagentSpawns.splice(qIdx, 1)
+              if (isCompleted) {
+                const spawnedChildId = typeof meta["sessionID"] === "string" ? meta["sessionID"].trim() : ""
+                if (spawnedChildId.length > 0) {
+                  applyBoundChildSubagent(spawnedChildId, pendingSpawnSpec)
+                }
               }
             }
             const exitCode =
@@ -2687,7 +3147,17 @@ export const createOaWorkerHarnessPlugin = (
             setRepeatBumpLevel(event.sessionID, st, nextBumpLevel)
 
             const rawText = typeof event.prompt.text === "string" ? event.prompt.text : ""
-            st.isGoalModeTurn = isGoalModePrompt(rawText)
+            if (/^\/goal\s+(?:clear|stop|off|reset|none|cancel)\b/i.test(rawText.trim())) {
+              st.isGoalModeTurn = false
+              st.goalModeStatus = "inactive"
+            } else if (/^\/goal(?:\s|$)/i.test(rawText.trim())) {
+              st.isGoalModeTurn = true
+              st.goalModeStatus = "active"
+              st.goalVerifyGateRetries = 0
+              st.cleanVerifyReceipts.length = 0
+            } else {
+              st.isGoalModeTurn = isGoalModePrompt(rawText) || st.goalModeStatus === "active"
+            }
             const cleanGoal = sanitizeUserGoalText(rawText)
             if (cleanGoal) {
               if (!st.originalUserGoal) {
@@ -2737,12 +3207,7 @@ export const createOaWorkerHarnessPlugin = (
               if (!isProviderAllowed(providerId)) return
               const sid = String(event.sessionID)
               const agentLower = String(event.agent).trim().toLowerCase()
-              let hasExplicitOverride = explicitModelSubagentSessions.has(sid)
-              if (
-                !hasExplicitOverride &&
-                pendingExplicitSubagentSpawns.length > 0 &&
-                (agentLower === "explore" || agentLower === "past_chat")
-              ) {
+              if (!boundChildSubagents.has(sid) && pendingSubagentSpawns.length > 0) {
                 const sInfo = yield* ctx.session
                   .get({ sessionID: event.sessionID })
                   .pipe(Effect.orElseSucceed(() => undefined))
@@ -2750,19 +3215,12 @@ export const createOaWorkerHarnessPlugin = (
                 if (sData) {
                   const parentId = typeof sData["parentID"] === "string" ? sData["parentID"] : ""
                   const sTitle = typeof sData["title"] === "string" ? sData["title"].trim() : ""
-                  const matchIdx = pendingExplicitSubagentSpawns.findIndex(
-                    (p) =>
-                      p.parentSessionID === parentId &&
-                      p.agent === agentLower &&
-                      (p.title.length === 0 || p.title === sTitle)
-                  )
-                  if (matchIdx >= 0) {
-                    pendingExplicitSubagentSpawns.splice(matchIdx, 1)
-                    explicitModelSubagentSessions.add(sid)
-                    hasExplicitOverride = true
+                  if (parentId) {
+                    tryBindPendingChildByMeta(sid, parentId, agentLower, sTitle)
                   }
                 }
               }
+              const hasExplicitOverride = explicitModelSubagentSessions.has(sid)
 
               const decision = resolveSessionTieredModelRoute({
                 enabled: cfg.tieredModelRouting,
@@ -2856,33 +3314,45 @@ export const createOaWorkerHarnessPlugin = (
                   ""
               )
 
-              const isPsionic = active.providerID === PSIONIC_PROVIDER_ID
-              const includeWorkspaceDumps = !isPsionic || active.contextTokens > 16_384
+              const sidStr = String(event.sessionID)
+              const roleLower = String(event.agent ?? "build").trim().toLowerCase()
+              if (isForkChildSession(event.messages)) {
+                st.isForkChild = true
+                forkChildSessions.add(sidStr)
+              }
+              const boundChild = boundChildSubagents.get(sidStr)
+              const isScoutRole = roleLower === "explore" || roleLower === "past_chat"
+              const isSpecialist = isSpecialistAgentRole(roleLower)
 
-              // Cache session-start multi-repo & git snapshots ONCE per session so the static prefix stays byte-stable.
+              const isPsionic = active.providerID === PSIONIC_PROVIDER_ID
+              const includeWorkspaceDumps = !isScoutRole && (!isPsionic || active.contextTokens > 16_384)
+
+              // Cache session-start multi-repo & git snapshots ONCE per session so the static prefix stays byte-stable
+              // (omitted on `explore` / `past_chat` scouts to keep scout prompts strictly < 800 tokens, #14266).
               if (includeWorkspaceDumps && cfg.multiRepoDiscovery && st.staticMultiRepoSection === null) {
                 st.staticMultiRepoSection = discoverMultiRepoWorkspaceSection(st.cwd)
               }
               if (includeWorkspaceDumps && cfg.gitSnapshot && st.staticGitSnapshotSection === null) {
                 st.staticGitSnapshotSection = captureCacheStableGitSnapshot(st.cwd)
               }
-              if (!isPsionic && cfg.workspaceIndex && st.staticLandmarkSection === null) {
+              if (!isScoutRole && !isPsionic && cfg.workspaceIndex && st.staticLandmarkSection === null) {
                 st.staticLandmarkSection = captureCacheStableWorkspaceLandmarks(
                   st.cwd,
                   options.indexDir ? { indexRootDir: options.indexDir } : undefined
                 )
               }
 
-              const activeMemorySection = cfg.memoryTools
-                ? ledger.buildActiveMemorySection({
-                    projectRoot: st.cwd,
-                    sessionId: event.sessionID
-                  })
-                : ""
-              const currentPinnedContext = options.getPinnedContext?.() ?? ""
+              const activeMemorySection =
+                !isScoutRole && cfg.memoryTools
+                  ? ledger.buildActiveMemorySection({
+                      projectRoot: st.cwd,
+                      sessionId: event.sessionID
+                    })
+                  : ""
+              const currentPinnedContext = isScoutRole ? "" : (options.getPinnedContext?.() ?? "")
               const currentTimezone = resolveActiveTimezone(options.getTimezone)
               const currentDynamicCatalog =
-                !isPsionic && cfg.dynamicTools ? dynamicRegistry.buildCatalogSection() : ""
+                !isScoutRole && !isPsionic && cfg.dynamicTools ? dynamicRegistry.buildCatalogSection() : ""
               if (!isPsionic && cfg.dynamicTools && st.lastProjectedMcpDigest !== currentDynamicCatalog) {
                 st.lastProjectedMcpDigest = currentDynamicCatalog
                 const projectedNs = dynamicRegistry.exportProjectedNamespaces()
@@ -2995,7 +3465,72 @@ export const createOaWorkerHarnessPlugin = (
                 }
               }
 
-              if (isPsionic) {
+              // Apply KV-cache-preserving Same-Model Fork or Cross-Model `<parent_conversation>` relay (#14266)
+              let appliedSameModelCacheExactFork = false
+              if (boundChild?.forkRequested && boundChild.parentForkSnapshot) {
+                if (!boundChild.cachedForkContext) {
+                  boundChild.cachedForkContext = buildForkedSubagentContext({
+                    parentSnapshot: boundChild.parentForkSnapshot,
+                    childProviderID: active.providerID,
+                    childModelID: modelRefId,
+                    childDirectivePrompt:
+                      pendingSpawnByCallId.size >= 0
+                        ? extractMessagePrimaryText(event.messages[0])
+                            .replace(/^You are a subagent spawned by another session\.\s*/i, "")
+                            .trim()
+                        : "",
+                    forkTurns: boundChild.forkTurns
+                  })
+                }
+                const firstRawText =
+                  event.messages.length > 0 ? extractMessagePrimaryText(event.messages[0]) : ""
+                if (!firstRawText.startsWith("<conversation-checkpoint>")) {
+                  event.messages.splice(
+                    0,
+                    1,
+                    ...(boundChild.cachedForkContext.messages.map((m) => structuredClone(m)) as typeof event.messages)
+                  )
+                }
+                if (
+                  boundChild.cachedForkContext.mode === "same_model_cache_exact" &&
+                  boundChild.cachedForkContext.system &&
+                  boundChild.cachedForkContext.tools
+                ) {
+                  event.system.splice(
+                    0,
+                    event.system.length,
+                    ...boundChild.cachedForkContext.system.map((s) => ({ type: "text" as const, text: s.text }))
+                  )
+                  const exactTools: typeof event.tools = {}
+                  for (const k of Object.keys(boundChild.cachedForkContext.tools).sort()) {
+                    exactTools[k] = structuredClone(boundChild.cachedForkContext.tools[k]!)
+                  }
+                  event.tools = exactTools
+                  appliedSameModelCacheExactFork = true
+                }
+              }
+
+              if (!appliedSameModelCacheExactFork && isSpecialist && roleLower !== "worker") {
+                const specialistSys =
+                  roleLower === "explore"
+                    ? buildExploreSubagentSystemPrompt({ cwd: st.cwd })
+                    : roleLower === "past_chat"
+                      ? buildPastChatSubagentSystemPrompt({ projectsDir: projectsRootForAgents })
+                      : roleLower === "verify"
+                        ? buildVerifySubagentSystemPrompt({ cwd: st.cwd })
+                        : buildCoordinatorSystemPrompt({ cwd: st.cwd, modelIdentity })
+                event.system.splice(0, event.system.length, {
+                  type: "text",
+                  text: specialistSys
+                })
+                const allow = capabilityProfile.staticToolAllowlist
+                const specialistTools: typeof event.tools = {}
+                for (const name of Object.keys(event.tools).sort()) {
+                  if (!allow.has(name)) continue
+                  specialistTools[name] = event.tools[name]!
+                }
+                event.tools = specialistTools
+              } else if (!appliedSameModelCacheExactFork && isPsionic) {
                 const reasoningSeverity = detectReasoningRepeatSeverity(event.messages)
                 const effectiveLevel: 0 | 1 | 2 =
                   st.samplingRepeatBumpLevel >= 2 || reasoningSeverity >= 2
@@ -3019,6 +3554,7 @@ export const createOaWorkerHarnessPlugin = (
                   if (name === "bash" && hasShellInTools) continue
                   if (usePatchTool && (name === "edit" || name === "write")) continue
                   if (!usePatchTool && name === "patch") continue
+                  if (roleLower === "worker" && (name === "question" || name === "subagent")) continue
                   if (
                     name === ACK_NOTIFICATION_TOOL_NAME ||
                     name === GET_DYNAMIC_TOOLS_NAME ||
@@ -3041,13 +3577,14 @@ export const createOaWorkerHarnessPlugin = (
                   filteredTools[name] = event.tools[name]!
                 }
                 event.tools = filteredTools
-              } else {
+              } else if (!appliedSameModelCacheExactFork) {
                 if (cfg.dynamicTools) {
                   stripOpenCodeCodeModeSection(event.system)
                 }
                 event.system.push({ type: "text", text: st.frozenPrefixBaseline.customSysPrompt })
                 const includeAckTool =
                   cfg.ackNotification &&
+                  roleLower !== "worker" &&
                   (active.providerID === OPENAGENTS_PROVIDER_ID ||
                     modelRefId.toLowerCase().includes("gemini"))
                 const hasShellInTools = Object.prototype.hasOwnProperty.call(event.tools, "shell")
@@ -3058,6 +3595,7 @@ export const createOaWorkerHarnessPlugin = (
                   if (name === "bash" && hasShellInTools) continue
                   if (usePatchTool && (name === "edit" || name === "write")) continue
                   if (!usePatchTool && name === "patch") continue
+                  if (roleLower === "worker" && (name === "question" || name === "subagent")) continue
                   if (name === ACK_NOTIFICATION_TOOL_NAME && !includeAckTool) continue
                   if (cfg.dynamicTools) {
                     if (!TIER1_STATIC_CORE_TOOLS.has(name)) continue
@@ -3311,6 +3849,18 @@ export const createOaWorkerHarnessPlugin = (
                 }
               }
               st.lastPrefixFingerprint = currentFp
+              st.lastSentParentForkSnapshot = {
+                providerID: active.providerID,
+                modelID: modelRefId,
+                system: event.system.map((s) => ({
+                  type: "text" as const,
+                  text: typeof s.text === "string" ? s.text : ""
+                })),
+                tools: structuredClone(
+                  event.tools as unknown as Record<string, { description: string; input: unknown }>
+                ),
+                messages: event.messages.map((m) => structuredClone(m))
+              }
 
               st.lastEstimatedPromptTokens = estimatedPromptTokens
               {
@@ -3408,7 +3958,8 @@ export const createOaWorkerHarnessPlugin = (
                   : {}),
                 pinnedUserGoal: st.latestUserTurnText || st.originalUserGoal || undefined,
                 pinnedUserConstraints: st.userSecurityConstraints,
-                initialDirtyPaths
+                initialDirtyPaths,
+                isForkChild: st.isForkChild || forkChildSessions.has(String(event.sessionID))
               })
               speculativeOrchestrator?.clearSession(event.sessionID)
               speculativeOrchestrator?.recordCompactionCommitted(
@@ -3464,12 +4015,37 @@ export const createOaWorkerHarnessPlugin = (
                 .pipe(Effect.catch(() => Effect.succeed(null)))
             ])
             const contextList = Array.isArray(items) ? items : []
+            const infoObj = sessionInfo
+              ? asRecord((sessionInfo as unknown as Record<string, unknown>)["data"] ?? sessionInfo)
+              : {}
+            const idleParentId = typeof infoObj["parentID"] === "string" ? infoObj["parentID"].trim() : ""
+            const idleAgentLower = String(
+              infoObj["agent"] ?? boundChildSubagents.get(String(event.sessionID))?.agent ?? ""
+            )
+              .trim()
+              .toLowerCase()
+            const lastAssistantReply = extractLastAssistantTextFromContext(contextList)
+
+            // Record clean-room `verify` subagent receipt onto the parent session when `verify` finishes (#14266).
+            if (
+              idleParentId.length > 0 &&
+              idleAgentLower === "verify" &&
+              event.background.length === 0 &&
+              !lastAssistantReply.includes("[VERIFY_FAILED]") &&
+              st.failStreak === 0
+            ) {
+              const parentSt = getSessionState(idleParentId)
+              parentSt.cleanVerifyReceipts.push({
+                childSessionID: String(event.sessionID),
+                summary: lastAssistantReply.slice(0, 600),
+                verifiedAtMs: Date.now()
+              })
+            }
 
             if (cfg.faithCheck && event.background.length === 0 && st.faithRetries < 1) {
               const active = resolveSessionProviderAndContext(event.sessionID, st)
               if (isProviderAllowed(active.providerID)) {
-                const lastReply = extractLastAssistantTextFromContext(contextList)
-                const correction = evaluateFaithCheckReply(lastReply, st.receipts, {
+                const correction = evaluateFaithCheckReply(lastAssistantReply, st.receipts, {
                   cloudSandbox: process.env["OA_CLOUD_SANDBOX"] === "1"
                 })
                 if (correction) {
@@ -3484,6 +4060,37 @@ export const createOaWorkerHarnessPlugin = (
                     .pipe(Effect.ignore)
                   return
                 }
+              }
+            }
+
+            // Enforce race-free `evaluateGoalContinuation` & independent `verify` receipt gate on `/goal` runs (#14266).
+            if (idleParentId.length === 0 && st.goalModeStatus === "active") {
+              const goalDecision = evaluateGoalContinuation({
+                goalStatus: st.goalModeStatus,
+                goalOwnerSessionId: String(event.sessionID),
+                activeSessionId: String(event.sessionID),
+                hasBlockingPendingToolCalls: false,
+                hasPendingApprovals: Boolean(options.hasPendingSessionApproval?.(String(event.sessionID))),
+                hasActiveBackgroundJobs: event.background.length > 0,
+                assistantReply: lastAssistantReply,
+                hasCleanVerifyReceipt: st.cleanVerifyReceipts.length > 0,
+                requireVerifySubagentReceipt: true
+              })
+              if (goalDecision.action === "require_verify_subagent" && st.goalVerifyGateRetries < 2) {
+                st.goalVerifyGateRetries += 1
+                diag.goalVerifyGateBlocks += 1
+                yield* ctx.session
+                  .synthetic({
+                    sessionID: event.sessionID,
+                    text: goalDecision.prompt,
+                    resume: true
+                  })
+                  .pipe(Effect.ignore)
+                return
+              }
+              if (goalDecision.action === "complete_verified") {
+                st.goalModeStatus = "complete"
+                diag.goalVerifiedCompletions += 1
               }
             }
 

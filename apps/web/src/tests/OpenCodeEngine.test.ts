@@ -6,14 +6,19 @@ import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   ACK_NOTIFICATION_REFUSAL_TEXT,
+  buildCompactBenchSummary,
+  buildForkedSubagentContext,
   computePromptPrefixFingerprint,
   DEFAULT_NEON_MODEL_ID,
   estimateTextTokens,
+  FORK_CHILD_LINEAGE_TAG,
+  isForkChildSession,
   OpenAgentsEngine,
   OPENAGENTS_PROVIDER_ID,
   parseModelRef,
   parseSessionContextToAutonomousWakeups,
   resolveInferenceEndpointUrl,
+  SCOUT_PROMPT_MAX_TOKENS,
   TIER1_STATIC_MAX_TOKENS,
   type ConvexTurnProjection,
   type OpenAgentsEngineEvent
@@ -1264,4 +1269,553 @@ describe("OpenAgents OpenCode v2 Effect Engine", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
   }, 30_000)
+
+  it("enforces specialist subagent role allowlists, < 800-token scout prompts, parallel cache-exact forks + recursive-fork compaction guard, isolated worker worktrees, and /goal verify gating (#14266)", async () => {
+    // 1. Unit-verify Cross-Model fork relay strips foreign thought_signature & compaction preserves FORK_CHILD_LINEAGE_TAG
+    const crossRelay = buildForkedSubagentContext({
+      parentSnapshot: {
+        providerID: "openagents",
+        modelID: "google/gemini-4-neon",
+        system: [{ type: "text", text: "Parent Neon system" }],
+        tools: { read: { description: "Read file", input: { type: "object" } } },
+        messages: [
+          { role: "user", content: "Refactor auth middleware" },
+          {
+            role: "assistant",
+            thought_signature: "secret_neon_sig_abc",
+            reasoning_content: "Private reasoning blob",
+            content: [
+              { type: "reasoning", text: "Hidden thought", signature: "sig_inner" },
+              { type: "text", text: "Identified src/auth.ts:42" }
+            ]
+          }
+        ]
+      },
+      childProviderID: "anthropic",
+      childModelID: "claude-sonnet-5-5",
+      childDirectivePrompt: "Audit src/auth.ts:42",
+      forkTurns: 2
+    })
+    expect(crossRelay.mode).toBe("cross_model_relay")
+    const crossStr = JSON.stringify(crossRelay.messages)
+    expect(crossStr).toContain("<parent_conversation>")
+    expect(crossStr).toContain("<relayed")
+    expect(crossStr).toContain(FORK_CHILD_LINEAGE_TAG)
+    expect(crossStr).not.toContain("secret_neon_sig_abc")
+    expect(crossStr).not.toContain("sig_inner")
+    expect(isForkChildSession(crossRelay.messages)).toBe(true)
+
+    const compactedFork = buildCompactBenchSummary({
+      messages: [{ role: "user", text: `${FORK_CHILD_LINEAGE_TAG}\nImplement child slice` }],
+      cwd: "/tmp",
+      trackedFiles: [],
+      trackedCmds: [],
+      editEpoch: 0,
+      includeMemTrace: false,
+      includeWorkingSet: false,
+      contextWindowTokens: 8_192,
+      maxSummaryChars: 600
+    })
+    expect(compactedFork.summary).toContain(FORK_CHILD_LINEAGE_TAG)
+    expect(isForkChildSession([{ role: "user", content: compactedFork.summary }])).toBe(true)
+
+    // 2. Live OpenAgentsEngine integration test across coordinator, explore, past_chat, parallel fork, parallel worktrees, and /goal verify!
+    const workspace = makeTempDir("oa-oc-subagents-14266-ws-")
+    const cfgDir = makeTempDir("oa-oc-subagents-14266-cfg-")
+    fs.writeFileSync(path.join(workspace, "shared.txt"), "PARENT_ORIGINAL\n", "utf8")
+
+    const observedPayloads: Array<{
+      readonly model: string
+      readonly systemText: string
+      readonly toolNames: ReadonlyArray<string>
+      readonly rawToolsJson: string
+      readonly messages: ReadonlyArray<Record<string, unknown>>
+      readonly promptText: string
+    }> = []
+
+    let coordTurn = 0
+    let goalTurn = 0
+
+    const server = http.createServer(async (req, res) => {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      }
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+      const model = String(body["model"] ?? "")
+      const msgs = (body["messages"] as Array<Record<string, unknown>>) ?? []
+      const sysMsg = msgs.find((m) => m["role"] === "system")
+      const systemText =
+        typeof sysMsg?.["content"] === "string"
+          ? sysMsg["content"]
+          : JSON.stringify(sysMsg?.["content"] ?? "")
+      const rawTools = (body["tools"] as Array<Record<string, unknown>>) ?? []
+      const toolNames = rawTools
+        .map((t) => {
+          const fn = (t["function"] as Record<string, unknown> | undefined) ?? t
+          return String(fn["name"] ?? "")
+        })
+        .filter(Boolean)
+      const promptText = msgs
+        .map((m) => (typeof m["content"] === "string" ? m["content"] : JSON.stringify(m["content"] ?? "")))
+        .join("\n")
+
+      observedPayloads.push({
+        model,
+        systemText,
+        toolNames,
+        rawToolsJson: JSON.stringify(rawTools),
+        messages: msgs,
+        promptText
+      })
+
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (delta: Record<string, unknown>, finish: string | null = null) =>
+        `data: ${JSON.stringify({
+          id: `cmpl-${observedPayloads.length}`,
+          object: "chat.completion.chunk",
+          created: 1,
+          model,
+          choices: [{ index: 0, delta, finish_reason: finish }]
+        })}\n\n`
+
+      const isChildSubagent = promptText.includes("You are a subagent spawned by another session.")
+
+      // Child subagent branches:
+      if (isChildSubagent && promptText.includes("EXPLORE_ROLE_CHECK")) {
+        const triedIllegal = msgs.some((m) => m["role"] === "tool" && m["tool_call_id"] === "exp_illegal_write")
+        if (!triedIllegal) {
+          res.write(
+            frame({
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "exp_illegal_write",
+                  type: "function",
+                  function: {
+                    name: "write",
+                    arguments: JSON.stringify({ path: "hacked.txt", content: "nope" })
+                  }
+                },
+                {
+                  index: 1,
+                  id: "exp_illegal_sub",
+                  type: "function",
+                  function: {
+                    name: "subagent",
+                    arguments: JSON.stringify({ agent: "explore", description: "nested", prompt: "nested" })
+                  }
+                }
+              ]
+            })
+          )
+          res.write(frame({}, "tool_calls"))
+        } else {
+          res.write(frame({ role: "assistant", content: "Explore scout done: shared.txt:1" }))
+          res.write(frame({}, "stop"))
+        }
+      } else if (isChildSubagent && promptText.includes("PAST_CHAT_ROLE_CHECK")) {
+        const triedOutside = msgs.some((m) => m["role"] === "tool" && m["tool_call_id"] === "pc_outside_read")
+        if (!triedOutside) {
+          res.write(
+            frame({
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "pc_outside_read",
+                  type: "function",
+                  function: {
+                    name: "read",
+                    arguments: JSON.stringify({ path: path.join(workspace, "shared.txt") })
+                  }
+                }
+              ]
+            })
+          )
+          res.write(frame({}, "tool_calls"))
+        } else {
+          res.write(frame({ role: "assistant", content: "Past chat scout done." }))
+          res.write(frame({}, "stop"))
+        }
+      } else if (isChildSubagent && promptText.includes("FORK_SIBLING_ALPHA")) {
+        // Attempt recursive fork from inside forked child -> must be blocked!
+        const triedRecFork = msgs.some((m) => m["role"] === "tool" && m["tool_call_id"] === "rec_fork_1")
+        if (!triedRecFork) {
+          res.write(
+            frame({
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "rec_fork_1",
+                  type: "function",
+                  function: {
+                    name: "subagent",
+                    arguments: JSON.stringify({
+                      agent: "worker",
+                      description: "Recursive fork attempt",
+                      prompt: "Should fail",
+                      fork: true
+                    })
+                  }
+                }
+              ]
+            })
+          )
+          res.write(frame({}, "tool_calls"))
+        } else {
+          res.write(frame({ role: "assistant", content: "Fork sibling alpha finished." }))
+          res.write(frame({}, "stop"))
+        }
+      } else if (isChildSubagent && promptText.includes("FORK_SIBLING_BETA")) {
+        res.write(frame({ role: "assistant", content: "Fork sibling beta finished." }))
+        res.write(frame({}, "stop"))
+      } else if (isChildSubagent && promptText.includes("WT_WORKER_ONE")) {
+        const wroteWt = msgs.some((m) => m["role"] === "tool" && m["tool_call_id"] === "wt1_write")
+        if (!wroteWt) {
+          // Intentionally pass parent absolute path to verify `<worktree_notice>` path translation!
+          res.write(
+            frame({
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "wt1_write",
+                  type: "function",
+                  function: {
+                    name: "write",
+                    arguments: JSON.stringify({
+                      path: path.join(workspace, "shared.txt"),
+                      content: "WORKER_ONE_ISOLATED\n"
+                    })
+                  }
+                }
+              ]
+            })
+          )
+          res.write(frame({}, "tool_calls"))
+        } else {
+          res.write(frame({ role: "assistant", content: "Worker one isolated edit done." }))
+          res.write(frame({}, "stop"))
+        }
+      } else if (isChildSubagent && promptText.includes("WT_WORKER_TWO")) {
+        const wroteWt = msgs.some((m) => m["role"] === "tool" && m["tool_call_id"] === "wt2_write")
+        if (!wroteWt) {
+          res.write(
+            frame({
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "wt2_write",
+                  type: "function",
+                  function: {
+                    name: "write",
+                    arguments: JSON.stringify({
+                      path: "shared.txt",
+                      content: "WORKER_TWO_ISOLATED\n"
+                    })
+                  }
+                }
+              ]
+            })
+          )
+          res.write(frame({}, "tool_calls"))
+        } else {
+          res.write(frame({ role: "assistant", content: "Worker two isolated edit done." }))
+          res.write(frame({}, "stop"))
+        }
+      } else if (isChildSubagent && promptText.includes("CLEAN_ROOM_VERIFY_RUN")) {
+        const triedIllegalEdit = msgs.some((m) => m["role"] === "tool" && m["tool_call_id"] === "verify_illegal_edit")
+        if (!triedIllegalEdit) {
+          res.write(
+            frame({
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "verify_illegal_edit",
+                  type: "function",
+                  function: {
+                    name: "edit",
+                    arguments: JSON.stringify({
+                      path: "shared.txt",
+                      oldString: "PARENT_ORIGINAL",
+                      newString: "MUTATED_BY_VERIFY"
+                    })
+                  }
+                }
+              ]
+            })
+          )
+          res.write(frame({}, "tool_calls"))
+        } else {
+          res.write(frame({ role: "assistant", content: "Clean-room checks ran. [VERIFY_PASSED]" }))
+          res.write(frame({}, "stop"))
+        }
+      } else if (systemText.includes("Mandatory 4-Phase Coordinator Rubric")) {
+        // Coordinator primary session
+        coordTurn += 1
+        if (coordTurn === 1) {
+          // Coordinator tries illegal direct `write` + spawns `explore`, `past_chat`, 2 parallel `fork` siblings, and 2 parallel `worktree` workers!
+          res.write(
+            frame({
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "coord_illegal_write",
+                  type: "function",
+                  function: {
+                    name: "write",
+                    arguments: JSON.stringify({ path: "shared.txt", content: "COORD_MUTATION" })
+                  }
+                },
+                {
+                  index: 1,
+                  id: "coord_spawn_explore",
+                  type: "function",
+                  function: {
+                    name: "subagent",
+                    arguments: JSON.stringify({
+                      agent: "explore",
+                      description: "Explore scout",
+                      prompt: "EXPLORE_ROLE_CHECK"
+                    })
+                  }
+                },
+                {
+                  index: 2,
+                  id: "coord_spawn_past_chat",
+                  type: "function",
+                  function: {
+                    name: "subagent",
+                    arguments: JSON.stringify({
+                      agent: "past_chat",
+                      description: "Past chat scout",
+                      prompt: "PAST_CHAT_ROLE_CHECK"
+                    })
+                  }
+                },
+                {
+                  index: 3,
+                  id: "coord_fork_a",
+                  type: "function",
+                  function: {
+                    name: "subagent",
+                    arguments: JSON.stringify({
+                      agent: "worker",
+                      description: "Fork alpha",
+                      prompt: "FORK_SIBLING_ALPHA",
+                      fork: true,
+                      forkTurns: 2
+                    })
+                  }
+                },
+                {
+                  index: 4,
+                  id: "coord_fork_b",
+                  type: "function",
+                  function: {
+                    name: "subagent",
+                    arguments: JSON.stringify({
+                      agent: "worker",
+                      description: "Fork beta",
+                      prompt: "FORK_SIBLING_BETA",
+                      fork: true,
+                      forkTurns: 2
+                    })
+                  }
+                },
+                {
+                  index: 5,
+                  id: "coord_wt_1",
+                  type: "function",
+                  function: {
+                    name: "subagent",
+                    arguments: JSON.stringify({
+                      agent: "worker",
+                      description: "Worktree one",
+                      prompt: "WT_WORKER_ONE",
+                      worktree: true
+                    })
+                  }
+                },
+                {
+                  index: 6,
+                  id: "coord_wt_2",
+                  type: "function",
+                  function: {
+                    name: "subagent",
+                    arguments: JSON.stringify({
+                      agent: "worker",
+                      description: "Worktree two",
+                      prompt: "WT_WORKER_TWO",
+                      worktree: true
+                    })
+                  }
+                }
+              ]
+            })
+          )
+          res.write(frame({}, "tool_calls"))
+        } else {
+          res.write(frame({ role: "assistant", content: "Coordinator completed all phases." }))
+          res.write(frame({}, "stop"))
+        }
+      } else {
+        // `/goal` primary `build` session
+        goalTurn += 1
+        if (goalTurn === 1) {
+          // Prematurely emit `[GOAL_COMPLETE]` WITHOUT running `verify` -> must be rejected by Goal Verification Gate!
+          res.write(frame({ role: "assistant", content: "Implemented feature! [GOAL_COMPLETE]" }))
+          res.write(frame({}, "stop"))
+        } else if (goalTurn === 2) {
+          // Woken by `[Goal Verification Gate]` -> spawn `verify` subagent!
+          res.write(
+            frame({
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "goal_spawn_verify",
+                  type: "function",
+                  function: {
+                    name: "call_dynamic_tool",
+                    arguments: JSON.stringify({
+                      namespace: "openagents",
+                      toolName: "subagent",
+                      arguments: {
+                        agent: "verify",
+                        description: "Verify goal completion",
+                        prompt: "CLEAN_ROOM_VERIFY_RUN"
+                      }
+                    })
+                  }
+                }
+              ]
+            })
+          )
+          res.write(frame({}, "tool_calls"))
+        } else if (goalTurn === 3 && !promptText.includes("<background-result")) {
+          // Wait for background verify subagent wakeup
+          res.write(frame({ role: "assistant", content: "Waiting for clean-room verify subagent..." }))
+          res.write(frame({}, "stop"))
+        } else {
+          // Woken by `<background-result kind="subagent">` after `verify` passed -> `[GOAL_COMPLETE]` now honored!
+          res.write(frame({ role: "assistant", content: "Independent verify passed! [GOAL_COMPLETE]" }))
+          res.write(frame({}, "stop"))
+        }
+      }
+
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const port = (server.address() as AddressInfo).port
+
+    const engine = new OpenAgentsEngine({
+      cwd: workspace,
+      apiOrigin: `http://127.0.0.1:${port}`,
+      configDir: cfgDir,
+      databasePath: ":memory:",
+      requireAuth: false,
+      harness: { gitSnapshot: true, faithCheck: false }
+    })
+
+    try {
+      // Run 1: Coordinator + Explore + Past Chat + Parallel Same-Model Forks + Parallel Worktree Workers
+      await engine.sendPrompt("Coordinate multi-subsystem audit and parallel implementation.", {
+        conversationId: "conv-coord-14266",
+        agent: "coordinator"
+      })
+      await engine.waitForIdleTree()
+
+      // Verify Coordinator tools === [glob, grep, question, read, subagent, todowrite] (`0` edit/write/shell!)
+      const coordFirst = observedPayloads.find((p) =>
+        p.systemText.includes("Mandatory 4-Phase Coordinator Rubric")
+      )
+      expect(coordFirst).toBeDefined()
+      expect(coordFirst!.toolNames).toEqual([
+        "glob",
+        "grep",
+        "question",
+        "read",
+        "subagent",
+        "todowrite"
+      ])
+
+      // Verify `explore` tools === [glob, grep, read] & system prompt < 800 tokens without gitSnapshot
+      const exploreFirst = observedPayloads.find((p) => p.promptText.includes("EXPLORE_ROLE_CHECK"))
+      expect(exploreFirst).toBeDefined()
+      expect(exploreFirst!.toolNames).toEqual(["glob", "grep", "read"])
+      expect(estimateTextTokens(exploreFirst!.systemText.length)).toBeLessThan(SCOUT_PROMPT_MAX_TOKENS)
+      expect(exploreFirst!.systemText).not.toContain("# Git Workspace Snapshot")
+
+      // Verify `past_chat` tools === [grep, read, search_conversations] & system prompt < 800 tokens
+      const pastChatFirst = observedPayloads.find((p) => p.promptText.includes("PAST_CHAT_ROLE_CHECK"))
+      expect(pastChatFirst).toBeDefined()
+      expect(pastChatFirst!.toolNames).toEqual(["grep", "read", "search_conversations"])
+      expect(estimateTextTokens(pastChatFirst!.systemText.length)).toBeLessThan(SCOUT_PROMPT_MAX_TOKENS)
+
+      // Verify Parallel Same-Model `fork` siblings share 100% byte-identical [tools, system, shared_messages_prefix]
+      const forkAlpha = observedPayloads.find((p) => p.promptText.includes("FORK_SIBLING_ALPHA"))
+      const forkBeta = observedPayloads.find((p) => p.promptText.includes("FORK_SIBLING_BETA"))
+      expect(forkAlpha).toBeDefined()
+      expect(forkBeta).toBeDefined()
+      expect(forkAlpha!.systemText).toBe(forkBeta!.systemText)
+      expect(forkAlpha!.rawToolsJson).toBe(forkBeta!.rawToolsJson)
+      expect(JSON.stringify(forkAlpha!.messages.slice(0, -1))).toBe(
+        JSON.stringify(forkBeta!.messages.slice(0, -1))
+      )
+
+      // Verify Parallel `worker` worktree subagents received `<worktree_notice>` and NEVER collided on parent `shared.txt`!
+      const wt1 = observedPayloads.find((p) => p.promptText.includes("WT_WORKER_ONE"))
+      const wt2 = observedPayloads.find((p) => p.promptText.includes("WT_WORKER_TWO"))
+      expect(wt1!.promptText).toContain("<worktree_notice>")
+      expect(wt2!.promptText).toContain("<worktree_notice>")
+      expect(fs.readFileSync(path.join(workspace, "shared.txt"), "utf8")).toBe("PARENT_ORIGINAL\n")
+
+      const wtRoot = path.join(cfgDir, "worktrees")
+      const wtSessionDirs = fs.readdirSync(wtRoot)
+      expect(wtSessionDirs.length).toBeGreaterThanOrEqual(1)
+      const wtLeafDirs = fs.readdirSync(path.join(wtRoot, wtSessionDirs[0]!)).sort()
+      expect(wtLeafDirs.length).toBe(2)
+      expect(
+        fs.readFileSync(path.join(wtRoot, wtSessionDirs[0]!, wtLeafDirs[0]!, "shared.txt"), "utf8")
+      ).toBe("WORKER_ONE_ISOLATED\n")
+      expect(
+        fs.readFileSync(path.join(wtRoot, wtSessionDirs[0]!, wtLeafDirs[1]!, "shared.txt"), "utf8")
+      ).toBe("WORKER_TWO_ISOLATED\n")
+
+      // Run 2: `/goal` session must block premature `[GOAL_COMPLETE]`, require `verify` (`[glob, grep, read, shell]`), and complete after `[VERIFY_PASSED]`!
+      engine.setConversation("conv-goal-14266")
+      await engine.sendPrompt("/goal Ship verified auth fix", {
+        conversationId: "conv-goal-14266"
+      })
+      await engine.waitForIdleTree("conv-goal-14266")
+
+      const verifyFirst = observedPayloads.find(
+        (p) =>
+          p.promptText.includes("You are a subagent spawned by another session.") &&
+          p.promptText.includes("CLEAN_ROOM_VERIFY_RUN")
+      )
+      expect(verifyFirst).toBeDefined()
+      expect(verifyFirst!.toolNames).toEqual(["glob", "grep", "read", "shell"])
+
+      const diag = engine.getHarnessDiagnostics()
+      expect(diag.subagentRoleViolations).toBeGreaterThanOrEqual(4) // coord write + explore write + explore subagent + past_chat escape + verify edit
+      expect(diag.forkSubagentSpawns).toBe(2)
+      expect(diag.recursiveForkBlocks).toBe(1)
+      expect(diag.worktreeWorkerSpawns).toBe(2)
+      expect(diag.goalVerifyGateBlocks).toBe(1)
+      expect(diag.goalVerifiedCompletions).toBe(1)
+    } finally {
+      await engine.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  }, 45_000)
 })
