@@ -38,6 +38,10 @@ node --experimental-strip-types web/scripts/bench-opencode-neon.mjs \
 # 6. Cross-session SQLite FTS5 search_conversations + persistent personal store (#14256)
 node --experimental-strip-types web/scripts/bench-opencode-neon.mjs \
   --axes cross_session_recall --arms no_conv_search,exp --concurrency 2
+
+# 7. Wave 2 Tool-Call Budget & Execution Efficiency + Delayed Long-Reasoning Reminder
+node --experimental-strip-types web/scripts/bench-opencode-neon.mjs \
+  --axes dep_sync,anti_spiral,prefix_cache --arms no_tool_efficiency,exp --concurrency 2
 ```
 
 ---
@@ -54,6 +58,7 @@ node --experimental-strip-types web/scripts/bench-opencode-neon.mjs \
 | `middle_spill` v2 (`12K` preview + line range) | `no_disk_spill` | `exp` (v2) | `2/2 -> 2/2` | `205,413 -> 83,430` (**`-59.4%`**) | `67.0% -> 58.9%` | `88,005 -> 46,085` (**`-47.6%`**) | `135.0s -> 85.8s` (**`-36.4%`**) | **SHIP AFTER FIX (`59.5s -> 24.3s` on `p_ms_01`)** |
 | `middle_spill` Zstd (`>= 32 KiB` wire) | `no_zstd` | `exp` (v2) | `2/2 -> 2/2` | `93,690 -> 83,430` | `61.0% -> 58.9%` | `49,541 -> 46,085` (**`-7.0%`**) | `69.2s -> 85.8s` (localhost) | **SHIP (`1.9x–5.47x` wire reduction, `~1 ms` CPU)** |
 | `workspace_map` (`p_wm_01`, `p_wm_02`) | `no_workspace_index` | `with_workspace_index_prompt` | `2/2 -> 2/2` | `48,881 -> 50,256` (`+2.8%`) | `43.2% -> 39.9%` | `35,382 -> 38,556` (**`+9.0%` WORSE**) | `42.0s -> 47.3s` (**`+12.6%` SLOWER**) | **KILL UNCONDITIONAL PROMPT -> MOVE TO DYNAMIC TOOL** |
+| `tool_efficiency` (`dep_sync` + `anti_spiral` + `prefix_cache`, `5` probes) | `no_tool_efficiency` | `exp` (Wave 2) | `5/5 -> 5/5` | `165,314 -> 138,933` (**`-16.0%`**) | `47.3% -> 51.7%` (`+4.4 pp`) | `132,006 -> 107,046` (**`-18.9%`, `5/5` probes improved**) | `295.7s -> 283.2s` (`p_sp_01`: `52.7s -> 25.1s`) | **SHIP (`-18.9%` cost across all 5 probes, `0` prefix invalidations)** |
 | Classic 8-Axis Suite (`16` probes) | `base` (raw OpenCode v2) | `exp` (v2 post-fix) | **`0/16 -> 16/16`** | — | `~6% -> 46%+` | — | — | **NON-REGRESSION VERIFIED (`25/25` total `exp` PASS, `0` prefix invalidations)** |
 
 ---
@@ -69,3 +74,7 @@ node --experimental-strip-types web/scripts/bench-opencode-neon.mjs \
 3. **Caught & Fixed Ephemeral `configDir` Store Isolation & SQLite WAL `busy_timeout` Ordering (`#14256`):**
    - **Root cause found under parallel multi-worker runs:** Callers supplying an isolated `configDir` (parallel tests, cloud sandbox workers, benchmark workers) without explicitly overriding `storesDir`, `searchDbPath`, `projectsDir`, `sessionsDir`, and `indexDir` fell back to shared `~/.openagents/*` paths, and `PRAGMA journal_mode = WAL;` ran before `PRAGMA busy_timeout = 5000;` (`0 ms` lock timeout on open).
    - **Fix:** Defaulted un-overridden store/session/search/index directories inside custom `configDir` roots in `OpenAgentsEngine.ts` while keeping `~/.openagents/*` canonical for the default Desktop config dir, and set `PRAGMA busy_timeout = 5000;` before `PRAGMA journal_mode = WAL;` in `agentStores.ts` and `conversationSearch.ts`.
+4. **Wave 2 Runtime Guardrails & Cost Reduction (`Wave2RuntimeAdaptations.test.ts`):**
+   - **`toolEfficiencyPrompt` + Delayed `LongReasoningReminder`:** Reduced `effectiveCostTokens` on every single tested probe (`5/5` unanimous improvement: `p_ds_01` `-19.6%`, `p_ds_02` `-16.3%`, `p_sp_01` `-37.9%` and `2.10x` faster `52.7s -> 25.1s`, `p_sp_02` `-11.5%`, `p_pc_01` `-10.0%`; aggregate **`132,006 -> 107,046`, `-18.9%`**) while preserving `5/5` `Pass@1` and `0` prefix invalidations.
+   - **In-Stream `SingleMessageLoopDetector`:** Added SSE stream loop termination with `>= 5` text-frame / `>= 12` tool-frame arming and single-character padding literal exemptions (`minPeriod >= 4` on `tool_json`, caught by `AgentStoresAndSearch.test.ts` `9,000`-byte `write` quota probe) so genuine runaway streams abort cleanly in `< 500 ms` with zero false positives on valid large file writes.
+   - **Post-Compaction `SummarizationGrowthGuard` (`50,000`-token floor), `< 400 ms` Mid-Thinking Steer Preemption, FIFO `FileOperationLockManager`, Disk MCP Projection & `2%` MRU Skill/Rule Budget:** Verified end-to-end across 10 Vitest suites (`79/79` tests passing) alongside `2.2x` faster Merkle cold+warm indexing (`1,302 ms -> 586 ms` on ~29k files by replacing V8 ICU `localeCompare` with codepoint comparison, eliminating redundant `.gitignore` `lstat` syscalls, and caching parsed `merkle.bin` snapshots).

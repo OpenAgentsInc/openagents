@@ -1311,6 +1311,23 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly onTurnAcknowledged?: ((sessionID: string) => void) | undefined
     readonly dynamicToolRegistry?: DynamicToolRegistry | undefined
     readonly onNeonTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
+    readonly onStreamLoopAborted?:
+      | ((info: {
+          readonly sessionId?: string | undefined
+          readonly reason: string
+          readonly channel: "text" | "tool_json"
+        }) => void)
+      | undefined
+    readonly onStreamPhaseChange?:
+      | ((
+          sessionId: string | undefined,
+          phase: "no_output" | "thinking" | "tool_call" | "streaming"
+        ) => void)
+      | undefined
+    readonly registerActiveStreamCanceller?:
+      | ((sessionId: string, cancel: (() => void) | null) => void)
+      | undefined
+    readonly consumeLatestStepReasoningTokens?: ((sessionID: string) => number | undefined) | undefined
   }
 ) => {
   const baseCfg = defaultConfigBaseDir()
@@ -1360,6 +1377,16 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(options.preserveThoughtSignatures !== undefined
       ? { preserveThoughtSignatures: options.preserveThoughtSignatures }
       : {}),
+    enableStreamLoopGuard: resolvedHarness.enabled && resolvedHarness.streamLoopGuard,
+    ...(options.onStreamLoopAborted !== undefined
+      ? { onStreamLoopAborted: options.onStreamLoopAborted }
+      : {}),
+    ...(options.onStreamPhaseChange !== undefined
+      ? { onStreamPhaseChange: options.onStreamPhaseChange }
+      : {}),
+    ...(options.registerActiveStreamCanceller !== undefined
+      ? { registerActiveStreamCanceller: options.registerActiveStreamCanceller }
+      : {}),
     includeDefaultSystemNotice: !resolvedHarness.enabled
   })
 
@@ -1404,6 +1431,9 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(effectiveSearchDbPath !== undefined ? { searchDbPath: effectiveSearchDbPath } : {}),
     ...(effectiveProjectsDir !== undefined ? { projectsDir: effectiveProjectsDir } : {}),
     ...(effectiveIndexDir !== undefined ? { indexDir: effectiveIndexDir } : {}),
+    ...(options.consumeLatestStepReasoningTokens !== undefined
+      ? { consumeLatestStepReasoningTokens: options.consumeLatestStepReasoningTokens }
+      : {}),
     resolveConversationId: options.resolveConversationId
   })
 
@@ -1503,6 +1533,13 @@ export class OpenAgentsEngine {
   private readonly fireLoopReplyEmittedSessions = new Set<string>()
   private readonly emptyOutputStreakBySession = new Map<string, { sig: string; count: number }>()
   private readonly samplingRepeatBumpLevelBySession = new Map<string, 1 | 2>()
+  private readonly activeStreamPhaseBySession = new Map<
+    string,
+    "no_output" | "thinking" | "tool_call" | "streaming"
+  >()
+  private readonly activeStreamCancellerBySession = new Map<string, () => void>()
+  private readonly preemptedSteerSessions = new Set<string>()
+  private readonly latestStepReasoningTokensBySession = new Map<string, number>()
   private harnessTurnHaltResetter: ((sessionID: string) => void) | null = null
   private harnessObsMaskTriggered = false
   private harnessCtxFraction = 0
@@ -1962,6 +1999,30 @@ export class OpenAgentsEngine {
         onNeonTelemetry: (telemetry) => {
           self.recordHttpTurnTelemetry(telemetry)
         },
+        onStreamLoopAborted: () => {
+          self.harnessDiagnostics.streamLoopsAborted += 1
+        },
+        onStreamPhaseChange: (sessionId, phase) => {
+          if (sessionId) {
+            self.activeStreamPhaseBySession.set(sessionId, phase)
+          }
+        },
+        registerActiveStreamCanceller: (sessionId, cancel) => {
+          if (!sessionId) return
+          if (cancel) {
+            self.activeStreamCancellerBySession.set(sessionId, cancel)
+          } else {
+            self.activeStreamCancellerBySession.delete(sessionId)
+            self.activeStreamPhaseBySession.delete(sessionId)
+          }
+        },
+        consumeLatestStepReasoningTokens: (sessionID) => {
+          const val = self.latestStepReasoningTokensBySession.get(sessionID)
+          if (val !== undefined) {
+            self.latestStepReasoningTokensBySession.delete(sessionID)
+          }
+          return val
+        },
         apiOrigin: self.apiOrigin,
         databasePath: self.databasePath,
         configDir: self.configDir,
@@ -2294,6 +2355,9 @@ export class OpenAgentsEngine {
     acc.sumDecodeMs += Math.max(1, Math.round(telemetry.decodeMs))
     acc.sumOutputTokens += Math.max(0, Math.round(telemetry.completionTokens))
     acc.sumReasoningTokens += Math.max(0, Math.round(telemetry.reasoningTokens))
+    if (telemetry.reasoningTokens > 0) {
+      this.latestStepReasoningTokensBySession.set(sid, Math.round(telemetry.reasoningTokens))
+    }
     if (telemetry.promptTokens > 0) acc.promptTokens = telemetry.promptTokens
     if (telemetry.cachedTokens > 0) acc.cachedTokens = telemetry.cachedTokens
     if (telemetry.dsparkActive) acc.dsparkActive = true
@@ -3639,6 +3703,9 @@ export class OpenAgentsEngine {
         const baseCacheWrite = sameSession ? this.usage.cacheWriteTokens : 0
         const baseCost = sameSession ? this.usage.costUsd : 0
         if (event.type === "session.usage.recorded") {
+          if (reasoning > 0 && nextSessionId) {
+            this.latestStepReasoningTokensBySession.set(nextSessionId, reasoning)
+          }
           const turnAcc = this.turnPerfBySession.get(nextSessionId)
           if (turnAcc) {
             turnAcc.usageOutputTokens += output
@@ -3695,6 +3762,9 @@ export class OpenAgentsEngine {
       }
 
       case "session.execution.interrupted": {
+        if (this.preemptedSteerSessions.delete(sessionID)) {
+          break
+        }
         const haltSummary = this.fireLoopHaltSummaryBySession.get(sessionID) ?? ""
         this.emitFireLoopSummaryReplyOnce(sessionID, convField)
         const stats = this.finalizeTurnStats(sessionID)
@@ -3716,6 +3786,14 @@ export class OpenAgentsEngine {
           typeof data["error"] === "object" && data["error"] !== null
             ? (data["error"] as Record<string, unknown>)
             : null
+        const rawErrMsg =
+          typeof errObj?.["message"] === "string" ? errObj["message"] : ""
+        if (
+          rawErrMsg.includes("steer_preempted_idle_sample") ||
+          this.preemptedSteerSessions.delete(sessionID)
+        ) {
+          break
+        }
         const activeRef = parseModelRef(
           (sessionID ? this.sessionModel.get(sessionID) : undefined) ??
             (this.lastRequestedModel || this.selectedModel)
@@ -3948,8 +4026,26 @@ export class OpenAgentsEngine {
     const self = this
     return Effect.gen(function* () {
       if (!self.opencode || !self.activeSessionId) return
-      self.autonomousSessions.delete(self.activeSessionId)
-      self.acknowledgedSessions.delete(self.activeSessionId)
+      const sidStr = String(self.activeSessionId)
+      self.autonomousSessions.delete(sidStr)
+      self.acknowledgedSessions.delete(sidStr)
+      const phase = self.activeStreamPhaseBySession.get(sidStr)
+      const canceller = self.activeStreamCancellerBySession.get(sidStr)
+      if (canceller && (phase === "no_output" || phase === "thinking")) {
+        self.preemptedSteerSessions.add(sidStr)
+        self.harnessDiagnostics.steerPreemptions += 1
+        self.activeStreamCancellerBySession.delete(sidStr)
+        self.activeStreamPhaseBySession.delete(sidStr)
+        try {
+          canceller()
+        } catch {
+          // ignore stream abort errors
+        }
+        yield* self.opencode.sessions
+          .wait({ sessionID: self.activeSessionId })
+          .pipe(Effect.timeoutOption(Duration.millis(500)), Effect.ignore)
+        self.preemptedSteerSessions.delete(sidStr)
+      }
       yield* self.opencode.sessions.prompt({
         sessionID: self.activeSessionId,
         text,

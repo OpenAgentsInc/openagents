@@ -104,6 +104,20 @@ export const ABLATION_ARM_CONFIGS = {
     description: "EXP with session-start # Workspace Structural Map prompt injection disabled (default)",
     harness: { enabled: true, workspaceIndex: false },
     engine: { enableRequestCompression: true, preserveThoughtSignatures: true }
+  },
+  no_tool_efficiency: {
+    description: "EXP minus # Tool-Call Budget & Execution Efficiency & long-reasoning reminder",
+    harness: {
+      enabled: true,
+      toolEfficiencyPrompt: false,
+      longReasoningThresholdTokens: 0
+    },
+    engine: { enableRequestCompression: true, preserveThoughtSignatures: true }
+  },
+  no_stream_loop_guard: {
+    description: "EXP minus in-stream periodic repetition abort guard",
+    harness: { enabled: true, streamLoopGuard: false },
+    engine: { enableRequestCompression: true, preserveThoughtSignatures: true }
   }
 }
 
@@ -172,26 +186,56 @@ async function resolveLiveNeonEndpoint() {
       let accessToken = String(rawAuth.accessToken || "").trim()
       let refreshToken = String(rawAuth.refreshToken || "").trim()
       if (accessToken || refreshToken) {
-        const refreshFn = async () => {
-          if (!refreshToken) return accessToken ? `Bearer ${accessToken}` : null
-          const res = await fetch(`${hostedOrigin}/api/auth/refresh`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ refreshToken })
-          })
-          if (!res.ok) return accessToken ? `Bearer ${accessToken}` : null
-          const data = await res.json()
-          if (data.accessToken) accessToken = String(data.accessToken)
-          if (data.refreshToken) refreshToken = String(data.refreshToken)
-          fs.writeFileSync(
-            desktopAuthPath,
-            JSON.stringify({ ...rawAuth, accessToken, refreshToken }, null, 2),
-            { mode: 0o600 }
-          )
-          return `Bearer ${accessToken}`
+        let lastRefreshedAtMs = 0
+        let inFlightRefresh = null
+        const refreshFn = async (opts) => {
+          const force = Boolean(opts?.force)
+          if (!force && accessToken && Date.now() - lastRefreshedAtMs < 180_000) {
+            return `Bearer ${accessToken}`
+          }
+          if (inFlightRefresh) {
+            return inFlightRefresh
+          }
+          inFlightRefresh = (async () => {
+            try {
+              // Re-read desktop-auth.json in case Desktop rotated tokens on disk
+              try {
+                const diskAuth = JSON.parse(fs.readFileSync(desktopAuthPath, "utf8"))
+                if (diskAuth.refreshToken && String(diskAuth.refreshToken).trim() !== refreshToken) {
+                  refreshToken = String(diskAuth.refreshToken).trim()
+                  if (diskAuth.accessToken) accessToken = String(diskAuth.accessToken).trim()
+                }
+              } catch {
+                // ignore disk read race
+              }
+              if (!refreshToken) return accessToken ? `Bearer ${accessToken}` : null
+              const res = await fetch(`${hostedOrigin}/api/auth/refresh`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ refreshToken })
+              })
+              if (!res.ok) return accessToken ? `Bearer ${accessToken}` : null
+              const data = await res.json()
+              if (data.accessToken) accessToken = String(data.accessToken)
+              if (data.refreshToken) refreshToken = String(data.refreshToken)
+              lastRefreshedAtMs = Date.now()
+              fs.writeFileSync(
+                desktopAuthPath,
+                JSON.stringify({ ...rawAuth, accessToken, refreshToken }, null, 2),
+                { mode: 0o600 }
+              )
+              return `Bearer ${accessToken}`
+            } finally {
+              inFlightRefresh = null
+            }
+          })()
+          return inFlightRefresh
         }
-        // Refresh once up front so parallel workers share a fresh token
-        const freshHeader = (await refreshFn().catch(() => null)) || `Bearer ${accessToken}`
+        // Refresh once up front so parallel workers share a fresh token (or fall through to gcloud ADC if expired)
+        const freshHeader = await refreshFn({ force: true })
+        if (!freshHeader) {
+          throw new Error("Desktop refresh token expired; falling back to gcloud ADC")
+        }
 
         // Local gateway relay running `decodeInferenceRequestBodyStream` so Zstd-compressed
         // requests (>= 32 KiB) are decoded cleanly and measured accurately on the wire!

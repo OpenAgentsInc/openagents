@@ -71,6 +71,7 @@ export interface DynamicExternalToolSpec {
 export interface DynamicNamespaceRegistration {
   readonly namespace: string
   readonly description?: string | undefined
+  readonly instructions?: string | undefined
   readonly tools: ReadonlyArray<DynamicExternalToolSpec>
 }
 
@@ -284,6 +285,55 @@ export class DynamicToolRegistry {
     if (this.reloadHook) {
       await this.reloadHook()
     }
+  }
+
+  exportProjectedNamespaces(): ReadonlyArray<{
+    readonly namespace: string
+    readonly source: "builtin" | "mcp"
+    readonly description: string
+    readonly instructions?: string | undefined
+    readonly tools: ReadonlyArray<{
+      readonly name: string
+      readonly description: string
+      readonly jsonSchema: Record<string, unknown>
+    }>
+  }> {
+    const out: Array<{
+      readonly namespace: string
+      readonly source: "builtin" | "mcp"
+      readonly description: string
+      readonly instructions?: string | undefined
+      readonly tools: ReadonlyArray<{
+        readonly name: string
+        readonly description: string
+        readonly jsonSchema: Record<string, unknown>
+      }>
+    }> = []
+    for (const [ns, reg] of this.externalNamespaces.entries()) {
+      const tools: Array<{
+        readonly name: string
+        readonly description: string
+        readonly jsonSchema: Record<string, unknown>
+      }> = []
+      for (const spec of reg.tools) {
+        const entry = this.externalEntries.get(`${ns}:${spec.name.trim()}`)
+        if (entry) {
+          tools.push({
+            name: entry.toolName,
+            description: entry.description,
+            jsonSchema: { ...(entry.inputSchema as Record<string, unknown>) }
+          })
+        }
+      }
+      out.push({
+        namespace: ns,
+        source: "mcp",
+        description: reg.description ?? "",
+        ...(reg.instructions ? { instructions: reg.instructions } : {}),
+        tools
+      })
+    }
+    return out
   }
 
   private disconnectNamespaceSync(namespace: string): boolean {

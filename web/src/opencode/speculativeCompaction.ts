@@ -30,6 +30,7 @@ import {
 
 export const DEFAULT_SPECULATIVE_START_RATIO = 0.78
 export const DEFAULT_SPECULATIVE_PERSIST_RATIO = 0.91
+export const MIN_GROWTH_TOKENS_AFTER_OVER_LINE_COMPACTION = 50_000
 
 export interface SpeculativeCompactionSnapshot {
   readonly sessionId: string
@@ -55,6 +56,12 @@ interface InFlightSpeculativeJob {
 export interface SpeculativeCompactionConfig {
   readonly startRatio?: number | undefined
   readonly persistRatio?: number | undefined
+  /**
+   * Minimum new conversation token growth required before re-triggering speculative compaction
+   * when post-compaction static prefix + summary already sit at or above `startRatio`
+   * (default: `50_000` tokens, scaled by `min(50_000, contextWindowTokens * 0.25)`).
+   */
+  readonly minGrowthTokensAfterCompaction?: number | undefined
   /**
    * Optional custom async summarizer (used by LLM-assisted compaction or deterministic latency tests).
    */
@@ -103,6 +110,11 @@ export type SpeculativeStepOutcome<M extends object = Record<string, unknown>> =
   | {
       readonly action: "discarded_stale"
       readonly reason: string
+    }
+  | {
+      readonly action: "growth_guarded"
+      readonly growthTokens: number
+      readonly requiredGrowthTokens: number
     }
   | {
       readonly action: "committed_cutover"
@@ -178,8 +190,13 @@ export class PendingCompactionStore {
 export class SpeculativeCompactionOrchestrator {
   readonly startRatio: number
   readonly persistRatio: number
+  readonly minGrowthTokensAfterCompaction: number
   readonly store: PendingCompactionStore
   private readonly summarizeAsyncOpt: SpeculativeCompactionConfig["summarizeAsync"]
+  private readonly lastCompactionBySession = new Map<
+    string,
+    { readonly messageCount: number; readonly baseTokens: number }
+  >()
   private generationCounter = 0
 
   constructor(config?: SpeculativeCompactionConfig, store?: PendingCompactionStore) {
@@ -188,8 +205,27 @@ export class SpeculativeCompactionOrchestrator {
       this.startRatio + 1e-6,
       config?.persistRatio ?? DEFAULT_SPECULATIVE_PERSIST_RATIO
     )
+    this.minGrowthTokensAfterCompaction = Math.max(
+      0,
+      Math.floor(config?.minGrowthTokensAfterCompaction ?? MIN_GROWTH_TOKENS_AFTER_OVER_LINE_COMPACTION)
+    )
     this.store = store ?? new PendingCompactionStore()
     this.summarizeAsyncOpt = config?.summarizeAsync
+  }
+
+  /**
+   * Records post-compaction baseline message count & estimated tokens so `SummarizationGrowthGuard`
+   * suppresses back-to-back compaction thrashing when static prefix + summary already exceed `startRatio`.
+   */
+  recordCompactionCommitted(
+    sessionId: string,
+    postCompactionMessageCount: number,
+    postCompactionTokens: number
+  ): void {
+    this.lastCompactionBySession.set(sessionId, {
+      messageCount: Math.max(0, postCompactionMessageCount),
+      baseTokens: Math.max(0, postCompactionTokens)
+    })
   }
 
   /**
@@ -203,6 +239,7 @@ export class SpeculativeCompactionOrchestrator {
 
   clearSession(sessionId: string): void {
     this.store.clearSession(sessionId)
+    this.lastCompactionBySession.delete(sessionId)
   }
 
   hasActiveSnapshot(sessionId: string): boolean {
@@ -376,6 +413,10 @@ export class SpeculativeCompactionOrchestrator {
           input.diagnostics.speculativeCompactionsCommitted += 1
           input.diagnostics.speculativeCompactionTimeSavedMs += Math.round(completed.computeDurationMs)
         }
+        const postCutoverEstTokens = Math.ceil(
+          nextMessages.reduce((acc, m) => acc + JSON.stringify(m).length, 0) / 4
+        )
+        this.recordCompactionCommitted(input.sessionId, nextMessages.length, postCutoverEstTokens)
         return {
           action: "committed_cutover",
           messages: nextMessages,
@@ -398,6 +439,35 @@ export class SpeculativeCompactionOrchestrator {
       !this.store.getInFlight(input.sessionId) &&
       !this.store.getCompleted(input.sessionId)
     ) {
+      // Post-compaction SummarizationGrowthGuard: if the session's static prefix + summary already
+      // exceeded `startRatio` immediately after the last compaction, require at least
+      // `minGrowthTokensAfterCompaction` (default 50,000 tokens) of new message growth before
+      // launching another speculative compaction.
+      const prevComp = this.lastCompactionBySession.get(input.sessionId)
+      if (prevComp && input.messages.length >= prevComp.messageCount && this.minGrowthTokensAfterCompaction > 0) {
+        const requiredGrowthTokens = Math.min(
+          this.minGrowthTokensAfterCompaction,
+          Math.max(1_024, Math.floor(input.contextWindowTokens * 0.35))
+        )
+        const startLineTokens = Math.floor(this.startRatio * input.contextWindowTokens)
+        if (prevComp.baseTokens >= startLineTokens) {
+          const newSlice = input.messages.slice(prevComp.messageCount)
+          const compactNew = input.toCompactable(newSlice)
+          const growthChars = compactNew.reduce((sum, m) => sum + m.text.length, 0)
+          const growthTokens = Math.ceil(growthChars / 4)
+          if (growthTokens < requiredGrowthTokens) {
+            if (input.diagnostics) {
+              input.diagnostics.compactionGrowthGuardSkips += 1
+            }
+            return {
+              action: "growth_guarded",
+              growthTokens,
+              requiredGrowthTokens
+            }
+          }
+        }
+      }
+
       const snapshotSlice = input.messages.slice()
       const snapshotCount = snapshotSlice.length
       const snapshotPrefixDigest = computeCompactionPrefixDigest(snapshotSlice, snapshotCount)

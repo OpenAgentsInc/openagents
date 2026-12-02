@@ -77,6 +77,16 @@ export interface OaWorkerHarnessConfig {
   readonly persistentStores: boolean
   /** Expose SQLite FTS5 `search_conversations` tool across local & cloud sessions (#14256, default: true). */
   readonly conversationSearch: boolean
+  /** Inject explicit task-sized call budgets, one-shot contiguous reads, no post-edit confirmation re-reads, and batch-edit-before-test guidance (default: true). */
+  readonly toolEfficiencyPrompt: boolean
+  /** Abort degenerate repeating SSE completions and JSON tool-argument loops mid-stream (default: true). */
+  readonly streamLoopGuard: boolean
+  /** Reasoning token threshold above which a delayed concise-thinking reminder is scheduled (0 disables; default: 8_000). */
+  readonly longReasoningThresholdTokens: number
+  /** Number of subsequent model calls to delay a scheduled long-reasoning reminder while coalescing consecutive spikes (default: 1). */
+  readonly longReasoningDelayCalls: number
+  /** Serialize concurrent file mutations per canonical path via FIFO FileOperationLockManager (default: true). */
+  readonly fileOperationLocks: boolean
 }
 
 export type PromptPrefixInvalidationCause =
@@ -121,6 +131,12 @@ export interface OaHarnessDiagnostics {
   spilledToolOutputBytes: number
   conversationSearches: number
   storeQuotaRejections: number
+  longReasoningReminders: number
+  streamLoopsAborted: number
+  compactionGrowthGuardSkips: number
+  steerPreemptions: number
+  fileLockContentionWaits: number
+  promptTokenBreakdown: PromptTokenBreakdownSnapshot | null
 }
 
 export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
@@ -156,7 +172,13 @@ export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
   spilledToolOutputs: 0,
   spilledToolOutputBytes: 0,
   conversationSearches: 0,
-  storeQuotaRejections: 0
+  storeQuotaRejections: 0,
+  longReasoningReminders: 0,
+  streamLoopsAborted: 0,
+  compactionGrowthGuardSkips: 0,
+  steerPreemptions: 0,
+  fileLockContentionWaits: 0,
+  promptTokenBreakdown: null
 })
 
 const envBool = (
@@ -213,7 +235,14 @@ export const resolveOaWorkerHarnessConfig = (
     ackNotification: override?.ackNotification ?? envBool(env, "OA_ACK_NOTIFICATION", true),
     diskToolSpill: override?.diskToolSpill ?? envBool(env, "OA_DISK_TOOL_SPILL", true),
     persistentStores: override?.persistentStores ?? envBool(env, "OA_PERSISTENT_STORES", true),
-    conversationSearch: override?.conversationSearch ?? envBool(env, "OA_CONVERSATION_SEARCH", true)
+    conversationSearch: override?.conversationSearch ?? envBool(env, "OA_CONVERSATION_SEARCH", true),
+    toolEfficiencyPrompt: override?.toolEfficiencyPrompt ?? envBool(env, "OA_TOOL_EFFICIENCY_PROMPT", true),
+    streamLoopGuard: override?.streamLoopGuard ?? envBool(env, "OA_STREAM_LOOP_GUARD", true),
+    longReasoningThresholdTokens:
+      override?.longReasoningThresholdTokens ?? envInt(env, "OA_LONG_REASONING_THRESHOLD_TOKENS", 8_000),
+    longReasoningDelayCalls:
+      override?.longReasoningDelayCalls ?? envInt(env, "OA_LONG_REASONING_DELAY_CALLS", 1),
+    fileOperationLocks: override?.fileOperationLocks ?? envBool(env, "OA_FILE_OPERATION_LOCKS", true)
   }
 }
 
@@ -670,6 +699,7 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
   readonly modelIdentity?: string | undefined
   readonly memoryToolsEnabled?: boolean | undefined
   readonly ackNotificationEnabled?: boolean | undefined
+  readonly toolEfficiencyPrompt?: boolean | undefined
   readonly dynamicCatalogSection?: string | undefined
   readonly cloudSandbox?: boolean | undefined
   readonly multiRepoSection?: string | undefined
@@ -678,6 +708,7 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
   readonly pinnedContext?: string | undefined
   readonly activeMemorySection?: string | undefined
   readonly terminalsDir?: string | undefined
+  readonly mcpsDir?: string | undefined
   readonly sessionStoreDir?: string | undefined
   readonly personalStoreDir?: string | undefined
 }): string => {
@@ -693,6 +724,9 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
         ? [
             `Active terminal mirrors (read-only YAML status + scrollback): ${opts.terminalsDir.trim()}`
           ]
+        : []),
+      ...(opts.mcpsDir?.trim()
+        ? [`Projected MCP server metadata & schemas (read-only): ${opts.mcpsDir.trim()}`]
         : []),
       ...(opts.sessionStoreDir?.trim()
         ? [`Persistent session file store: ${opts.sessionStoreDir.trim()}`]
@@ -733,7 +767,18 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
         : []),
       "- Never display third-party or retired product branding; refer to the workspace as OpenAgents.",
       "- Report outcomes faithfully based on observed tool output, using concise, well-structured Markdown."
-    ].join("\n")
+    ].join("\n"),
+    ...(opts.toolEfficiencyPrompt !== false
+      ? [
+          [
+            "# Tool-Call Budget & Execution Efficiency",
+            "- Size your tool-call budget upfront: a direct question or single-file fix should take a handful of calls; a typical multi-file change a couple of dozen. Stop exploring once you know enough to act accurately.",
+            "- Batch independent calls: emit all independent `read`, `grep`, `glob`, or `shell` calls together in one step; sequence calls only when parameters depend on an earlier result, and never pass placeholder arguments.",
+            "- Read once, read enough: read a whole small file or one contiguous range covering what you need rather than many small slices. Do not re-read a file solely to confirm an `edit` or `write`; the tool output already confirms it.",
+            "- Group edits before testing: combine related changes to a file into one `edit`, finish coupled edits across files, and run build/lint/test once via `shell` (`&&` chaining) after the batch rather than after every individual file edit."
+          ].join("\n")
+        ]
+      : [])
   ]
 
   if (opts.dynamicCatalogSection?.trim()) sections.push(opts.dynamicCatalogSection.trim())
@@ -3549,4 +3594,820 @@ export const evaluateAckNotificationCall = (input: {
     text: ACK_NOTIFICATION_ACCEPTED_TEXT
   }
 }
+
+// ============================================================================
+// 11. Delayed Coalesced Long-Reasoning Reminder
+// ============================================================================
+
+export interface LongReasoningReminderState {
+  readonly remainingDelayCalls: number
+  readonly peakReasoningTokens: number
+}
+
+export interface LongReasoningReminderConfig {
+  readonly enabled: boolean
+  readonly thresholdTokens: number
+  readonly delayCalls: number
+}
+
+export interface LongReasoningReminderStep {
+  readonly nextState: LongReasoningReminderState | null
+  readonly scheduled: boolean
+  readonly coalesced: boolean
+  readonly emitNow: boolean
+}
+
+export const advanceLongReasoningReminder = (
+  pending: LongReasoningReminderState | null,
+  reasoningTokens: number | undefined,
+  config: LongReasoningReminderConfig
+): LongReasoningReminderStep => {
+  if (!config.enabled || config.thresholdTokens <= 0) {
+    return { nextState: null, scheduled: false, coalesced: false, emitNow: false }
+  }
+  const hasMeasurement =
+    typeof reasoningTokens === "number" && Number.isFinite(reasoningTokens) && reasoningTokens >= 0
+  const crossedThreshold = hasMeasurement && reasoningTokens >= config.thresholdTokens
+
+  if (pending !== null) {
+    const nextDelay = Math.max(0, pending.remainingDelayCalls - 1)
+    const peak = Math.max(pending.peakReasoningTokens, hasMeasurement ? reasoningTokens : 0)
+    if (nextDelay === 0) {
+      return {
+        nextState: null,
+        scheduled: false,
+        coalesced: crossedThreshold,
+        emitNow: true
+      }
+    }
+    return {
+      nextState: {
+        remainingDelayCalls: nextDelay,
+        peakReasoningTokens: peak
+      },
+      scheduled: false,
+      coalesced: crossedThreshold,
+      emitNow: false
+    }
+  }
+
+  if (!crossedThreshold) {
+    return { nextState: null, scheduled: false, coalesced: false, emitNow: false }
+  }
+
+  const delay = Math.max(0, Math.floor(config.delayCalls))
+  if (delay === 0) {
+    return { nextState: null, scheduled: true, coalesced: false, emitNow: true }
+  }
+  return {
+    nextState: {
+      remainingDelayCalls: delay,
+      peakReasoningTokens: reasoningTokens
+    },
+    scheduled: true,
+    coalesced: false,
+    emitNow: false
+  }
+}
+
+export const formatLongReasoningReminderBlock = (): string =>
+  [
+    "<system-reminder>",
+    "<reasoning_budget_reminder>",
+    "Recent steps consumed an unusually large thinking budget. Keep internal reasoning concise and execute the next concrete edit, command, or final answer directly without re-deriving settled facts.",
+    "</reasoning_budget_reminder>",
+    "</system-reminder>"
+  ].join("\n")
+
+// ============================================================================
+// 12. In-Stream Single-Message Periodic Loop Detector & SSE Guard
+// ============================================================================
+
+const STREAM_BOX_DRAWING_CHARS = new Set([
+  "\u2500",
+  "\u2501",
+  "\u2550",
+  "-",
+  "_",
+  "=",
+  "\u2502",
+  "\u2503",
+  "\u2551",
+  "|",
+  "\u250C",
+  "\u2510",
+  "\u2514",
+  "\u2518",
+  "\u2554",
+  "\u2557",
+  "\u255A",
+  "\u255D",
+  "\u251C",
+  "\u2524",
+  "\u252C",
+  "\u2534",
+  "\u253C",
+  "+"
+])
+
+export interface SingleMessageLoopDetectorOptions {
+  readonly maxCheckTimeMs?: number | undefined
+  readonly singleLineMinRepetitions?: number | undefined
+  readonly singleLineMinPTimesK?: number | undefined
+  readonly singleLineMaxPeriod?: number | undefined
+  readonly singleLineMinPeriod?: number | undefined
+  readonly multiLineMinRepetitions?: number | undefined
+  readonly multiLineMinTotalChars?: number | undefined
+  readonly maxLineLength?: number | undefined
+}
+
+const isBoxBorderLine = (line: string): boolean => {
+  let nonWs = 0
+  let boxCount = 0
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!
+    if (ch === " " || ch === "\t" || ch === "\r") continue
+    nonWs += 1
+    if (STREAM_BOX_DRAWING_CHARS.has(ch)) boxCount += 1
+  }
+  return nonWs > 0 && boxCount / nonWs >= 0.8
+}
+
+const isBinaryBitOnlyLine = (line: string): boolean => {
+  let hasBit = false
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!
+    if (ch === "0" || ch === "1") {
+      hasBit = true
+      continue
+    }
+    if (ch === " " || ch === "\t" || ch === "_" || ch === ":" || ch === "|" || ch === "." || ch === "-") {
+      continue
+    }
+    return false
+  }
+  return hasBit
+}
+
+export class SingleMessageLoopDetector {
+  private readonly maxCheckTimeMs: number
+  private readonly singleLineMinReps: number
+  private readonly singleLineMinPTimesK: number
+  private readonly singleLineMaxPeriod: number
+  private readonly singleLineMinPeriod: number
+  private readonly multiLineMinReps: number
+  private readonly multiLineMinTotalChars: number
+  private readonly maxLineLength: number
+
+  private currentLine = ""
+  private insideCodeFence = false
+  private readonly recentLines: Array<string> = []
+  private readonly maxRecentLines: number
+  private readonly singlePeriodRuns: Array<number>
+  private readonly multiLinePeriodRuns: Array<number>
+  private detectedReason: string | null = null
+  private timedOutCheck = false
+
+  constructor(opts?: SingleMessageLoopDetectorOptions) {
+    this.maxCheckTimeMs = opts?.maxCheckTimeMs ?? 8
+    this.singleLineMinReps = Math.max(6, opts?.singleLineMinRepetitions ?? 12)
+    this.singleLineMinPTimesK = Math.max(96, opts?.singleLineMinPTimesK ?? 220)
+    this.singleLineMaxPeriod = Math.max(8, opts?.singleLineMaxPeriod ?? 64)
+    this.singleLineMinPeriod = Math.max(1, opts?.singleLineMinPeriod ?? 1)
+    this.multiLineMinReps = Math.max(4, opts?.multiLineMinRepetitions ?? 6)
+    this.multiLineMinTotalChars = Math.max(180, opts?.multiLineMinTotalChars ?? 360)
+    this.maxLineLength = Math.max(256, opts?.maxLineLength ?? 4096)
+    this.maxRecentLines = 32 * this.multiLineMinReps
+    this.singlePeriodRuns = new Array<number>(this.singleLineMaxPeriod + 1).fill(0)
+    this.multiLinePeriodRuns = new Array<number>(25).fill(0)
+  }
+
+  loopDetected(): boolean {
+    return this.detectedReason !== null
+  }
+
+  detectionReason(): string | null {
+    return this.detectedReason
+  }
+
+  timedOut(): boolean {
+    return this.timedOutCheck
+  }
+
+  private resetSingleLineRuns(): void {
+    this.singlePeriodRuns.fill(0)
+  }
+
+  private checkCharInCurrentLine(ch: string): void {
+    if (this.currentLine.length > this.maxLineLength) {
+      this.currentLine = this.currentLine.slice(-Math.floor(this.maxLineLength / 2))
+      this.resetSingleLineRuns()
+    }
+    this.currentLine += ch
+    const len = this.currentLine.length
+    if (len < 16) return
+
+    const maxP = Math.min(this.singleLineMaxPeriod, Math.floor(len / 2))
+    for (let p = this.singleLineMinPeriod; p <= maxP; p++) {
+      if (this.currentLine[len - 1] === this.currentLine[len - 1 - p]) {
+        const run = (this.singlePeriodRuns[p] ?? 0) + 1
+        this.singlePeriodRuns[p] = run
+        const totalMatched = run + p
+        const reps = Math.floor(totalMatched / p)
+        if (reps >= this.singleLineMinReps && totalMatched >= this.singleLineMinPTimesK) {
+          const unit = this.currentLine.slice(len - p)
+          // Exempt pure whitespace, box-drawing rules, or short binary-bit strings
+          if (unit.trim().length === 0 || isBoxBorderLine(unit)) continue
+          if (isBinaryBitOnlyLine(unit) && totalMatched < 512) continue
+          const minRepsEffective = this.insideCodeFence ? this.singleLineMinReps + 6 : this.singleLineMinReps
+          if (reps >= minRepsEffective) {
+            this.detectedReason = `single_line_periodic(period=${p},reps=${reps})`
+            return
+          }
+        }
+      } else {
+        this.singlePeriodRuns[p] = 0
+      }
+    }
+  }
+
+  private commitCompletedLine(rawLine: string): void {
+    const trimmed = rawLine.trim()
+    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+      this.insideCodeFence = !this.insideCodeFence
+      return
+    }
+    if (trimmed.length === 0 || isBoxBorderLine(trimmed)) {
+      return
+    }
+    if (isBinaryBitOnlyLine(trimmed) && trimmed.length < 64) {
+      return
+    }
+
+    this.recentLines.push(trimmed)
+    if (this.recentLines.length > this.maxRecentLines) {
+      this.recentLines.shift()
+    }
+
+    const n = this.recentLines.length
+    const maxLinePeriod = Math.min(24, Math.floor(n / 2))
+    const requiredReps = this.insideCodeFence ? this.multiLineMinReps + 4 : this.multiLineMinReps
+    for (let p = 1; p <= maxLinePeriod; p++) {
+      if (this.recentLines[n - 1] === this.recentLines[n - 1 - p]) {
+        const run = (this.multiLinePeriodRuns[p] ?? 0) + 1
+        this.multiLinePeriodRuns[p] = run
+        const totalLines = run + p
+        const reps = Math.floor(totalLines / p)
+        if (reps >= requiredReps) {
+          let blockChars = 0
+          for (let k = n - p; k < n; k++) {
+            blockChars += this.recentLines[k]!.length
+          }
+          const totalRepeatedChars = blockChars * reps
+          if (totalRepeatedChars >= this.multiLineMinTotalChars) {
+            this.detectedReason = `multi_line_periodic(lines=${p},reps=${reps},chars=${totalRepeatedChars})`
+            return
+          }
+        }
+      } else {
+        this.multiLinePeriodRuns[p] = 0
+      }
+    }
+  }
+
+  addText(newText: string): boolean {
+    if (this.detectedReason !== null || this.timedOutCheck || newText.length === 0) {
+      return this.detectedReason !== null
+    }
+    const deadline = performance.now() + this.maxCheckTimeMs
+    for (let i = 0; i < newText.length; i++) {
+      if ((i & 255) === 255 && performance.now() > deadline) {
+        this.timedOutCheck = true
+        return false
+      }
+      const ch = newText[i]!
+      if (ch === "\n") {
+        this.commitCompletedLine(this.currentLine)
+        this.currentLine = ""
+        this.resetSingleLineRuns()
+        if (this.detectedReason !== null) return true
+      } else if (ch !== "\r") {
+        this.checkCharInCurrentLine(ch)
+        if (this.detectedReason !== null) return true
+      }
+    }
+    return false
+  }
+}
+
+export const createStreamLoopGuardTransformStream = (opts?: {
+  readonly detectorOptions?: SingleMessageLoopDetectorOptions | undefined
+  readonly onLoopAborted?: ((info: { readonly reason: string; readonly channel: "text" | "tool_json" }) => void) | undefined
+  readonly onPhaseChange?:
+    | ((phase: "thinking" | "tool_call" | "streaming") => void)
+    | undefined
+}): TransformStream<Uint8Array, Uint8Array> => {
+  const textDetector = new SingleMessageLoopDetector(opts?.detectorOptions)
+  const toolJsonDetector = new SingleMessageLoopDetector({
+    ...opts?.detectorOptions,
+    // Exempt single-character/short-padding literals (`"x".repeat(9000)`) inside valid `write`/`edit` payloads
+    singleLineMinPeriod: opts?.detectorOptions?.singleLineMinPeriod ?? 4,
+    singleLineMinPTimesK: opts?.detectorOptions?.singleLineMinPTimesK ?? 480
+  })
+  const decoder = new TextDecoder("utf-8")
+  const encoder = new TextEncoder()
+  let lineBuf = ""
+  let aborted = false
+  let textDeltaFrames = 0
+  let toolDeltaFrames = 0
+  let lastReportedPhase: "thinking" | "tool_call" | "streaming" | null = null
+
+  const notifyPhase = (phase: "thinking" | "tool_call" | "streaming"): void => {
+    if (lastReportedPhase === phase) return
+    lastReportedPhase = phase
+    try {
+      opts?.onPhaseChange?.(phase)
+    } catch {
+      // ignore phase listener errors
+    }
+  }
+
+  return new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      if (aborted) return
+      const decoded = decoder.decode(chunk, { stream: true })
+      lineBuf += decoded
+      let nl = lineBuf.indexOf("\n")
+      while (nl !== -1) {
+        const line = lineBuf.slice(0, nl)
+        lineBuf = lineBuf.slice(nl + 1)
+        const trimmed = line.trim()
+        if (trimmed.startsWith("data:")) {
+          const payloadStr = trimmed.slice(5).trim()
+          if (payloadStr.length > 0 && payloadStr !== "[DONE]") {
+            try {
+              const parsed = JSON.parse(payloadStr) as Record<string, unknown>
+              const choices = Array.isArray(parsed["choices"]) ? parsed["choices"] : []
+              const first =
+                choices.length > 0 && typeof choices[0] === "object" && choices[0] !== null
+                  ? (choices[0] as Record<string, unknown>)
+                  : null
+              const delta =
+                first && typeof first["delta"] === "object" && first["delta"] !== null
+                  ? (first["delta"] as Record<string, unknown>)
+                  : null
+              if (delta) {
+                if (typeof delta["reasoning_content"] === "string" && delta["reasoning_content"].length > 0) {
+                  notifyPhase("thinking")
+                }
+                if (typeof delta["content"] === "string" && delta["content"].length > 0) {
+                  notifyPhase("streaming")
+                  textDeltaFrames += 1
+                  textDetector.addText(delta["content"])
+                  if (textDeltaFrames >= 5 && textDetector.loopDetected()) {
+                    aborted = true
+                    const reason = textDetector.detectionReason() ?? "stream_loop"
+                    try {
+                      opts?.onLoopAborted?.({ reason, channel: "text" })
+                    } catch {
+                      // ignore telemetry callback errors
+                    }
+                    const stopFrame =
+                      `data: ${JSON.stringify({
+                        id: parsed["id"] ?? "loop-guard",
+                        object: "chat.completion.chunk",
+                        created: parsed["created"] ?? 1,
+                        model: parsed["model"] ?? "google/gemini-4-neon",
+                        choices: [
+                          {
+                            index: 0,
+                            delta: { content: "\n\n[Stream stopped: repetitive output loop detected.]" },
+                            finish_reason: "stop"
+                          }
+                        ]
+                      })}\n\n` + "data: [DONE]\n\n"
+                    controller.enqueue(encoder.encode(stopFrame))
+                    return
+                  }
+                }
+                if (Array.isArray(delta["tool_calls"]) && delta["tool_calls"].length > 0) {
+                  notifyPhase("tool_call")
+                  toolDeltaFrames += 1
+                  for (const tc of delta["tool_calls"]) {
+                    if (typeof tc === "object" && tc !== null) {
+                      const fn = (tc as Record<string, unknown>)["function"]
+                      if (typeof fn === "object" && fn !== null) {
+                        const argChunk = (fn as Record<string, unknown>)["arguments"]
+                        if (typeof argChunk === "string" && argChunk.length > 0) {
+                          toolJsonDetector.addText(argChunk)
+                          if (toolDeltaFrames >= 12 && toolJsonDetector.loopDetected()) {
+                            aborted = true
+                            const reason = toolJsonDetector.detectionReason() ?? "tool_json_loop"
+                            try {
+                              opts?.onLoopAborted?.({ reason, channel: "tool_json" })
+                            } catch {
+                              // ignore telemetry callback errors
+                            }
+                            controller.enqueue(encoder.encode("data: [DONE]\n\n"))
+                            return
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } catch {
+              // ignore non-JSON frames
+            }
+          }
+        }
+        nl = lineBuf.indexOf("\n")
+      }
+      if (!aborted) {
+        controller.enqueue(chunk)
+      }
+    }
+  })
+}
+
+// ============================================================================
+// 13. Per-Path FIFO FileOperationLockManager
+// ============================================================================
+
+interface QueuedLockWaiter {
+  readonly kind: "file" | "exclusive"
+  readonly pathKey: string
+  readonly grant: () => void
+}
+
+export class FileOperationLockManager {
+  private readonly lockedFiles = new Set<string>()
+  private exclusiveActive = false
+  private readonly waitQueue: Array<QueuedLockWaiter> = []
+  private contentionCount = 0
+
+  get activeFileCount(): number {
+    return this.lockedFiles.size
+  }
+
+  get contentionWaits(): number {
+    return this.contentionCount
+  }
+
+  private normalizePathKey(targetPath: string): string {
+    return path.resolve(targetPath)
+  }
+
+  private hasExclusiveWaiterAhead(): boolean {
+    return this.waitQueue.some((w) => w.kind === "exclusive")
+  }
+
+  private drainQueue(): void {
+    while (this.waitQueue.length > 0) {
+      const head = this.waitQueue[0]!
+      if (head.kind === "exclusive") {
+        if (this.exclusiveActive || this.lockedFiles.size > 0) break
+        this.waitQueue.shift()
+        this.exclusiveActive = true
+        head.grant()
+        break
+      } else {
+        if (this.exclusiveActive) break
+        // Grant any non-conflicting file waiters up to the first exclusive barrier
+        let grantedAny = false
+        for (let i = 0; i < this.waitQueue.length; ) {
+          const item = this.waitQueue[i]!
+          if (item.kind === "exclusive") break
+          if (!this.lockedFiles.has(item.pathKey)) {
+            this.waitQueue.splice(i, 1)
+            this.lockedFiles.add(item.pathKey)
+            item.grant()
+            grantedAny = true
+          } else {
+            i += 1
+          }
+        }
+        if (!grantedAny) break
+      }
+    }
+  }
+
+  async acquireFileLock(targetPath: string, signal?: AbortSignal): Promise<() => void> {
+    if (signal?.aborted) {
+      throw new Error("File operation lock acquisition aborted.")
+    }
+    const key = this.normalizePathKey(targetPath)
+    const mustWait =
+      this.exclusiveActive || this.lockedFiles.has(key) || this.hasExclusiveWaiterAhead()
+    if (!mustWait) {
+      this.lockedFiles.add(key)
+      let released = false
+      return () => {
+        if (released) return
+        released = true
+        this.lockedFiles.delete(key)
+        this.drainQueue()
+      }
+    }
+
+    this.contentionCount += 1
+    await new Promise<void>((resolve, reject) => {
+      let granted = false
+      const waiter: QueuedLockWaiter = {
+        kind: "file",
+        pathKey: key,
+        grant: () => {
+          granted = true
+          if (signal) signal.removeEventListener("abort", onAbort)
+          resolve()
+        }
+      }
+      const onAbort = () => {
+        if (granted) return
+        const idx = this.waitQueue.indexOf(waiter)
+        if (idx >= 0) this.waitQueue.splice(idx, 1)
+        reject(new Error(`File operation lock aborted while waiting for ${key}.`))
+      }
+      if (signal) {
+        signal.addEventListener("abort", onAbort, { once: true })
+      }
+      this.waitQueue.push(waiter)
+    })
+
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.lockedFiles.delete(key)
+      this.drainQueue()
+    }
+  }
+
+  async withFileLock<T>(
+    targetPath: string,
+    fn: () => Promise<T> | T,
+    signal?: AbortSignal
+  ): Promise<T> {
+    const release = await this.acquireFileLock(targetPath, signal)
+    try {
+      return await fn()
+    } finally {
+      release()
+    }
+  }
+
+  async acquireExclusiveLock(signal?: AbortSignal): Promise<() => void> {
+    if (signal?.aborted) {
+      throw new Error("Exclusive lock acquisition aborted.")
+    }
+    if (!this.exclusiveActive && this.lockedFiles.size === 0 && this.waitQueue.length === 0) {
+      this.exclusiveActive = true
+      let released = false
+      return () => {
+        if (released) return
+        released = true
+        this.exclusiveActive = false
+        this.drainQueue()
+      }
+    }
+
+    this.contentionCount += 1
+    await new Promise<void>((resolve, reject) => {
+      let granted = false
+      const waiter: QueuedLockWaiter = {
+        kind: "exclusive",
+        pathKey: "*",
+        grant: () => {
+          granted = true
+          if (signal) signal.removeEventListener("abort", onAbort)
+          resolve()
+        }
+      }
+      const onAbort = () => {
+        if (granted) return
+        const idx = this.waitQueue.indexOf(waiter)
+        if (idx >= 0) this.waitQueue.splice(idx, 1)
+        reject(new Error("Exclusive file lock aborted while waiting."))
+      }
+      if (signal) {
+        signal.addEventListener("abort", onAbort, { once: true })
+      }
+      this.waitQueue.push(waiter)
+    })
+
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.exclusiveActive = false
+      this.drainQueue()
+    }
+  }
+}
+
+// ============================================================================
+// 14. Usage-Ranked 2% Skill/Rule Catalog Budget & 8-Category Prompt Breakdown
+// ============================================================================
+
+export interface CatalogSkillDescriptor {
+  readonly name: string
+  readonly path: string
+  readonly description: string
+  readonly usageCount?: number | undefined
+  readonly lastUsedAtMs?: number | undefined
+  readonly pinned?: boolean | undefined
+}
+
+export interface CatalogRuleDescriptor {
+  readonly name: string
+  readonly path: string
+  readonly description?: string | undefined
+  readonly body: string
+  readonly alwaysApply?: boolean | undefined
+}
+
+export interface BudgetedSkillAndRuleCatalog {
+  readonly skillsSection: string
+  readonly rulesSection: string
+  readonly skillTokens: number
+  readonly ruleTokens: number
+  readonly includedSkills: number
+  readonly omittedSkills: number
+}
+
+export const budgetSkillAndRuleCatalog = (opts: {
+  readonly skills: ReadonlyArray<CatalogSkillDescriptor>
+  readonly rules: ReadonlyArray<CatalogRuleDescriptor>
+  readonly contextWindowTokens: number
+  readonly skillContextFraction?: number | undefined
+  readonly usagePinnedFraction?: number | undefined
+}): BudgetedSkillAndRuleCatalog => {
+  const ctxWindow = Math.max(2_048, opts.contextWindowTokens)
+  const fraction = Math.max(0.005, Math.min(0.1, opts.skillContextFraction ?? 0.02))
+  const pinnedFraction = Math.max(0, Math.min(1, opts.usagePinnedFraction ?? 0.5))
+  const maxSkillTokens = Math.max(64, Math.floor(ctxWindow * fraction))
+  const maxSkillChars = maxSkillTokens * 4
+  const pinnedBudgetChars = Math.floor(maxSkillChars * pinnedFraction)
+
+  const sortedSkills = [...opts.skills].sort((a, b) => {
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1
+    const ua = a.usageCount ?? 0
+    const ub = b.usageCount ?? 0
+    if (ua !== ub) return ub - ua
+    const ta = a.lastUsedAtMs ?? 0
+    const tb = b.lastUsedAtMs ?? 0
+    if (ta !== tb) return tb - ta
+    return a.name.localeCompare(b.name)
+  })
+
+  const header = "# Available Skills"
+  const lines: Array<string> = []
+  let usedChars = header.length + 1
+  let includedSkills = 0
+  let omittedSkills = 0
+
+  for (const sk of sortedSkills) {
+    const isActiveUsed = Boolean(sk.pinned) || (sk.usageCount ?? 0) > 0
+    const remaining = maxSkillChars - usedChars
+    if (remaining < 32) {
+      omittedSkills += 1
+      continue
+    }
+    const cleanDesc = sk.description.replace(/\s+/g, " ").trim()
+    let line: string
+    if (isActiveUsed && usedChars < pinnedBudgetChars && remaining >= 140) {
+      const cap = Math.min(480, remaining - sk.name.length - sk.path.length - 10)
+      const descSlice =
+        cleanDesc.length <= cap ? cleanDesc : `${cleanDesc.slice(0, Math.max(24, cap - 3)).trimEnd()}...`
+      line = `- ${sk.name} (${sk.path}): ${descSlice}`
+    } else if (remaining >= 140 && cleanDesc.length > 0) {
+      const availDesc = Math.min(180, remaining - sk.name.length - sk.path.length - 16)
+      if (availDesc < 80) {
+        line = `- ${sk.name} (${sk.path})`
+      } else {
+        const descSlice =
+          cleanDesc.length <= availDesc
+            ? cleanDesc
+            : `${cleanDesc.slice(0, Math.max(24, availDesc - 3)).trimEnd()}...`
+        line = `- ${sk.name} (${sk.path}): ${descSlice}`
+      }
+    } else {
+      line = `- ${sk.name} (${sk.path})`
+    }
+
+    if (usedChars + line.length + 1 > maxSkillChars) {
+      const pathOnly = `- ${sk.name} (${sk.path})`
+      if (usedChars + pathOnly.length + 1 <= maxSkillChars) {
+        lines.push(pathOnly)
+        usedChars += pathOnly.length + 1
+        includedSkills += 1
+      } else {
+        omittedSkills += 1
+      }
+      continue
+    }
+    lines.push(line)
+    usedChars += line.length + 1
+    includedSkills += 1
+  }
+
+  if (omittedSkills > 0) {
+    const omitLine = `(${omittedSkills} additional skills omitted for context budget)`
+    if (usedChars + omitLine.length + 1 <= maxSkillChars) {
+      lines.push(omitLine)
+      usedChars += omitLine.length + 1
+    }
+  }
+
+  const skillsSection = lines.length > 0 ? `${header}\n${lines.join("\n")}` : ""
+  const skillTokens = Math.min(maxSkillTokens, estimateTextTokens(skillsSection.length))
+
+  // Rules: `alwaysApply` rules inline their body; conditional rules emit compact lazy pointers!
+  const ruleBlocks: Array<string> = []
+  const lazyPointers: Array<string> = []
+  for (const r of opts.rules) {
+    if (r.alwaysApply) {
+      ruleBlocks.push(`## Rule: ${r.name} (${r.path})\n${r.body.trim()}`)
+    } else {
+      const desc = (r.description ?? "").replace(/\s+/g, " ").trim()
+      lazyPointers.push(desc ? `- ${r.path}: ${desc}` : `- ${r.path}`)
+    }
+  }
+  if (lazyPointers.length > 0) {
+    ruleBlocks.push(
+      `## Conditional Rules (read file when condition applies)\n${lazyPointers.join("\n")}`
+    )
+  }
+  const rulesSection = ruleBlocks.join("\n\n")
+  const ruleTokens = estimateTextTokens(rulesSection.length)
+
+  return {
+    skillsSection,
+    rulesSection,
+    skillTokens,
+    ruleTokens,
+    includedSkills,
+    omittedSkills
+  }
+}
+
+export type PromptTokenBreakdownCategory =
+  | "system_prompt"
+  | "tools"
+  | "rules"
+  | "skills"
+  | "mcp"
+  | "subagents"
+  | "summarized_conversation"
+  | "conversation"
+
+export interface PromptTokenBreakdownSnapshot {
+  readonly categories: Record<PromptTokenBreakdownCategory, number>
+  readonly totalTokens: number
+}
+
+export const computePromptTokenBreakdown = (input: {
+  readonly systemPromptText: string
+  readonly toolsJsonText: string
+  readonly rulesText?: string | undefined
+  readonly skillsText?: string | undefined
+  readonly mcpCatalogText?: string | undefined
+  readonly subagentsText?: string | undefined
+  readonly summarizedConversationText?: string | undefined
+  readonly conversationText: string
+}): PromptTokenBreakdownSnapshot => {
+  const mcpText = input.mcpCatalogText ?? ""
+  const rulesText = input.rulesText ?? ""
+  const skillsText = input.skillsText ?? ""
+  const subagentsText = input.subagentsText ?? ""
+  const summaryText = input.summarizedConversationText ?? ""
+
+  const mcpTok = estimateTextTokens(mcpText.length)
+  const rulesTok = estimateTextTokens(rulesText.length)
+  const skillsTok = estimateTextTokens(skillsText.length)
+  const subagentsTok = estimateTextTokens(subagentsText.length)
+  // Subtract embedded dynamic-catalog chars if `mcpCatalogText` was included inside `systemPromptText`
+  const embeddedMcpLen =
+    mcpText.length > 0 && input.systemPromptText.includes(mcpText) ? mcpText.length : 0
+  const pureSysChars = Math.max(0, input.systemPromptText.length - embeddedMcpLen)
+  const sysTok = estimateTextTokens(pureSysChars)
+  const toolsTok = estimateTextTokens(input.toolsJsonText.length)
+  const summaryTok = estimateTextTokens(summaryText.length)
+  const convTok = estimateTextTokens(input.conversationText.length)
+
+  const categories: Record<PromptTokenBreakdownCategory, number> = {
+    system_prompt: sysTok,
+    tools: toolsTok,
+    rules: rulesTok,
+    skills: skillsTok,
+    mcp: mcpTok,
+    subagents: subagentsTok,
+    summarized_conversation: summaryTok,
+    conversation: convTok
+  }
+  const totalTokens = Object.values(categories).reduce((a, b) => a + b, 0)
+  return { categories, totalTokens }
+}
+
 

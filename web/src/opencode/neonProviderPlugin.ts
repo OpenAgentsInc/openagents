@@ -22,7 +22,10 @@ import {
   mapReasoningEffortToVertexLevel,
   rewriteVertexThoughtJsonPayload
 } from "../shared/vertex-thoughts.ts"
-import { isTransientNeonError } from "./oaHarnessCore.ts"
+import {
+  createStreamLoopGuardTransformStream,
+  isTransientNeonError
+} from "./oaHarnessCore.ts"
 import {
   wrapPsionicResponseForTelemetry,
   type PsionicTurnTelemetry
@@ -227,6 +230,27 @@ export interface NeonProviderPluginOptions {
   readonly minCompressBytes?: number | undefined
   /** Preserve & filter model-lineage tagged Gemini `thought_signature`s across turns (default: true, #14253). */
   readonly preserveThoughtSignatures?: boolean | undefined
+  /** Abort degenerate repeating SSE completions and JSON tool-argument loops mid-stream (default: true). */
+  readonly enableStreamLoopGuard?: boolean | undefined
+  /** Listener invoked when `createStreamLoopGuardTransformStream` aborts a runaway stream. */
+  readonly onStreamLoopAborted?:
+    | ((info: {
+        readonly sessionId?: string | undefined
+        readonly reason: string
+        readonly channel: "text" | "tool_json"
+      }) => void)
+    | undefined
+  /** Live stream phase callback (`no_output` | `thinking` | `tool_call` | `streaming`) used by `IdleModelSamplePreempter`. */
+  readonly onStreamPhaseChange?:
+    | ((
+        sessionId: string | undefined,
+        phase: "no_output" | "thinking" | "tool_call" | "streaming"
+      ) => void)
+    | undefined
+  /** Registers/clears per-session active HTTP stream canceller for `< 250 ms` mid-thinking user steer preemption. */
+  readonly registerActiveStreamCanceller?:
+    | ((sessionId: string, cancel: (() => void) | null) => void)
+    | undefined
 }
 
 export const resolveInferenceEndpointUrl = (
@@ -332,6 +356,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
             readonly modelId?: string | undefined
             readonly thinkingLevel?: string | undefined
             readonly sessionId?: string | undefined
+            readonly abortController: AbortController
             requestRawBytes?: number | undefined
             requestWireBytes?: number | undefined
             requestEncoding?: InferenceRequestEncoding | undefined
@@ -499,16 +524,29 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                 }
               }
 
+              const reqAbort = new AbortController()
+              const mergedSignal = event.request.signal
+                ? AbortSignal.any([event.request.signal, reqAbort.signal])
+                : reqAbort.signal
+
               const nextRequest = new Request(targetUrl, {
                 method: event.request.method,
                 headers,
+                signal: mergedSignal,
                 ...(requestBodyInit !== undefined ? { body: requestBodyInit } : {})
               })
               if (bodyText !== undefined) {
                 outgoingJsonBodies.set(nextRequest, bodyText)
               }
+              if (event.sessionID) {
+                options.onStreamPhaseChange?.(event.sessionID, "no_output")
+                options.registerActiveStreamCanceller?.(event.sessionID, () => {
+                  reqAbort.abort(new Error("steer_preempted_idle_sample"))
+                })
+              }
               requestTimingMeta.set(nextRequest, {
                 startPerfMs: performance.now(),
+                abortController: reqAbort,
                 ...(requestedModelId ? { modelId: requestedModelId } : {}),
                 ...(resolvedThinkingLevel ? { thinkingLevel: resolvedThinkingLevel } : {}),
                 ...(event.sessionID ? { sessionId: event.sessionID } : {}),
@@ -666,13 +704,25 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                 }
               }
 
-              if (!event.response.ok) return
+              const clearCanceller = () => {
+                if (timingMeta?.sessionId) {
+                  options.registerActiveStreamCanceller?.(timingMeta.sessionId, null)
+                }
+              }
+
+              if (!event.response.ok) {
+                clearCanceller()
+                return
+              }
               const wrapForTelemetry = (resp: Response): Response => {
                 if (!options.onTelemetry || !resp.ok || !resp.body) return resp
                 return wrapPsionicResponseForTelemetry(resp, {
                   startPerfMs: timingMeta?.startPerfMs ?? performance.now(),
                   isDsparkActive: () => false,
-                  onTelemetry: options.onTelemetry,
+                  onTelemetry: (t) => {
+                    clearCanceller()
+                    options.onTelemetry?.(t)
+                  },
                   emitInitialPrefill: false,
                   emitFallbackWithoutUsage: true,
                   ...(timingMeta?.modelId ? { modelId: timingMeta.modelId } : {}),
@@ -699,9 +749,134 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
               }
               const contentType = (event.response.headers.get("content-type") ?? "").toLowerCase()
               if (contentType.includes("text/event-stream") && event.response.body) {
-                const transformed = event.response.body.pipeThrough(
+                const upstreamReader = event.response.body.getReader()
+                let cancelledUpstream = false
+                let loopAbortedCleanly = false
+                let sourceClosed = false
+                let sourceController: ReadableStreamDefaultController<Uint8Array> | null = null
+                let resolveEarlyClose: (() => void) | null = null
+                const earlyClosePromise = new Promise<{ readonly done: true; readonly value: undefined }>(
+                  (resolve) => {
+                    resolveEarlyClose = () => resolve({ done: true, value: undefined })
+                  }
+                )
+                const closeSourceCleanly = () => {
+                  resolveEarlyClose?.()
+                  if (sourceClosed) return
+                  sourceClosed = true
+                  try {
+                    sourceController?.close()
+                  } catch {
+                    // ignore already-closed controller
+                  }
+                }
+                const cancelUpstream = () => {
+                  resolveEarlyClose?.()
+                  if (cancelledUpstream) return
+                  cancelledUpstream = true
+                  void upstreamReader.cancel().catch(() => undefined)
+                }
+                if (timingMeta?.sessionId) {
+                  options.registerActiveStreamCanceller?.(timingMeta.sessionId, () => {
+                    cancelUpstream()
+                    timingMeta.abortController.abort(new Error("steer_preempted_idle_sample"))
+                  })
+                }
+                const sourceStream = new ReadableStream<Uint8Array>({
+                  start(controller) {
+                    sourceController = controller
+                  },
+                  async pull(controller) {
+                    if (loopAbortedCleanly || sourceClosed) {
+                      clearCanceller()
+                      cancelUpstream()
+                      closeSourceCleanly()
+                      return
+                    }
+                    if (timingMeta?.abortController.signal.aborted) {
+                      cancelUpstream()
+                      sourceClosed = true
+                      controller.error(new Error("steer_preempted_idle_sample"))
+                      return
+                    }
+                    try {
+                      const { done, value } = await Promise.race([
+                        upstreamReader.read(),
+                        earlyClosePromise
+                      ])
+                      if (timingMeta?.abortController.signal.aborted && !loopAbortedCleanly) {
+                        cancelUpstream()
+                        sourceClosed = true
+                        controller.error(new Error("steer_preempted_idle_sample"))
+                        return
+                      }
+                      if (loopAbortedCleanly || sourceClosed || done) {
+                        clearCanceller()
+                        closeSourceCleanly()
+                        return
+                      }
+                      if (value) {
+                        controller.enqueue(value)
+                      }
+                    } catch (err) {
+                      clearCanceller()
+                      if (loopAbortedCleanly || sourceClosed) {
+                        closeSourceCleanly()
+                        return
+                      }
+                      sourceClosed = true
+                      controller.error(err)
+                    }
+                  },
+                  cancel() {
+                    clearCanceller()
+                    sourceClosed = true
+                    cancelUpstream()
+                  }
+                })
+                if (timingMeta?.abortController.signal) {
+                  timingMeta.abortController.signal.addEventListener(
+                    "abort",
+                    () => {
+                      cancelUpstream()
+                    },
+                    { once: true }
+                  )
+                }
+                let transformed: ReadableStream<Uint8Array> = sourceStream.pipeThrough(
                   createVertexThoughtSseTransformStream(rewriteOpts)
                 )
+                if (options.enableStreamLoopGuard !== false) {
+                  transformed = transformed.pipeThrough(
+                    createStreamLoopGuardTransformStream({
+                      onLoopAborted: (info) => {
+                        loopAbortedCleanly = true
+                        clearCanceller()
+                        cancelUpstream()
+                        closeSourceCleanly()
+                        options.onStreamLoopAborted?.({
+                          sessionId: timingMeta?.sessionId,
+                          ...info
+                        })
+                      },
+                      onPhaseChange: (phase) => {
+                        options.onStreamPhaseChange?.(timingMeta?.sessionId, phase)
+                      }
+                    })
+                  )
+                } else if (options.onStreamPhaseChange) {
+                  transformed = transformed.pipeThrough(
+                    createStreamLoopGuardTransformStream({
+                      detectorOptions: {
+                        singleLineMinRepetitions: 1_000_000,
+                        multiLineMinRepetitions: 1_000_000
+                      },
+                      onPhaseChange: (phase) => {
+                        options.onStreamPhaseChange?.(timingMeta?.sessionId, phase)
+                      }
+                    })
+                  )
+                }
                 event.response = wrapForTelemetry(
                   new Response(transformed, {
                     status: event.response.status,
@@ -713,6 +888,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
               }
               if (contentType.includes("application/json")) {
                 const raw = yield* Effect.promise(() => event.response.text())
+                clearCanceller()
                 const rewritten = rewriteVertexThoughtJsonPayload(raw, rewriteOpts)
                 const headers = new Headers(event.response.headers)
                 headers.delete("content-length")
@@ -725,6 +901,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                 )
                 return
               }
+              clearCanceller()
               event.response = wrapForTelemetry(event.response)
             }),
           { providerID: OPENAGENTS_PROVIDER_ID }
@@ -736,6 +913,10 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
             Effect.sync(() => {
               const status = event.error.status
               const errMsg = "message" in event.error && typeof event.error.message === "string" ? event.error.message : ""
+              if (errMsg.includes("steer_preempted_idle_sample") || errMsg.includes("AbortError")) {
+                event.decision = { retry: false }
+                return
+              }
               // Never spin retries on unauthenticated, insufficient credit, or forbidden responses.
               if (status === 401 || status === 402 || status === 403) {
                 event.decision = { retry: false }

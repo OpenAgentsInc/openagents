@@ -40,6 +40,9 @@ export const resolveSessionToolOutputsDir = (sessionId: string, sessionsRoot?: s
 export const resolveSessionTerminalsDir = (sessionId: string, sessionsRoot?: string): string =>
   path.join(resolveSessionArtifactsDir(sessionId, sessionsRoot), "terminals")
 
+export const resolveSessionMcpsDir = (sessionId: string, sessionsRoot?: string): string =>
+  path.join(resolveSessionArtifactsDir(sessionId, sessionsRoot), "mcps")
+
 export const countTextLines = (text: string): number => {
   if (text.length === 0) return 0
   let lines = 1
@@ -320,5 +323,81 @@ export const removeTerminalMirror = (
     fs.rmSync(mirrorPath, { force: true })
   } catch {
     // ignore missing file
+  }
+}
+
+export interface ProjectedMcpToolDescriptor {
+  readonly name: string
+  readonly description: string
+  readonly jsonSchema: Record<string, unknown>
+}
+
+export interface ProjectedMcpNamespaceDescriptor {
+  readonly namespace: string
+  readonly source: "builtin" | "mcp"
+  readonly description: string
+  readonly instructions?: string | undefined
+  readonly tools: ReadonlyArray<ProjectedMcpToolDescriptor>
+}
+
+export const projectMcpCatalogToDisk = (input: {
+  readonly sessionId: string
+  readonly namespaces: ReadonlyArray<ProjectedMcpNamespaceDescriptor>
+  readonly sessionsRoot?: string | undefined
+}): { readonly mcpsDir: string; readonly namespaceCount: number; readonly toolFileCount: number } => {
+  const mcpsDir = resolveSessionMcpsDir(input.sessionId, input.sessionsRoot)
+  fs.mkdirSync(mcpsDir, { recursive: true, mode: 0o700 })
+  let toolFileCount = 0
+
+  for (const ns of input.namespaces) {
+    const safeNs = sanitizeArtifactSegment(ns.namespace, "mcp")
+    const nsDir = path.join(mcpsDir, safeNs)
+    const toolsDir = path.join(nsDir, "tools")
+    fs.mkdirSync(toolsDir, { recursive: true, mode: 0o700 })
+
+    writeUtf8Atomically0600(
+      path.join(nsDir, "SERVER_METADATA.json"),
+      `${JSON.stringify(
+        {
+          namespace: ns.namespace,
+          source: ns.source,
+          description: ns.description,
+          toolCount: ns.tools.length
+        },
+        null,
+        2
+      )}\n`
+    )
+
+    if (ns.instructions && ns.instructions.trim().length > 0) {
+      writeUtf8Atomically0600(
+        path.join(nsDir, "INSTRUCTIONS.md"),
+        `${ns.instructions.trim()}\n`
+      )
+    }
+
+    for (const tool of ns.tools) {
+      const safeTool = sanitizeArtifactSegment(tool.name, "tool")
+      writeUtf8Atomically0600(
+        path.join(toolsDir, `${safeTool}.json`),
+        `${JSON.stringify(
+          {
+            namespace: ns.namespace,
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.jsonSchema
+          },
+          null,
+          2
+        )}\n`
+      )
+      toolFileCount += 1
+    }
+  }
+
+  return {
+    mcpsDir,
+    namespaceCount: input.namespaces.length,
+    toolFileCount
   }
 }

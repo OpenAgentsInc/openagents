@@ -753,6 +753,8 @@ export const scoreWorkspaceLandmark = (relPath: string): WorkspaceLandmark | nul
   return null
 }
 
+const cmpStr = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+
 export const rankWorkspaceLandmarks = (
   relPaths: Iterable<string>,
   maxLandmarks: number = MAX_WORKSPACE_LANDMARKS
@@ -764,7 +766,7 @@ export const rankWorkspaceLandmarks = (
       candidates.push(scored)
     }
   }
-  candidates.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
+  candidates.sort((a, b) => b.score - a.score || cmpStr(a.path, b.path))
   return candidates.slice(0, Math.max(1, maxLandmarks))
 }
 
@@ -804,7 +806,7 @@ export const formatWorkspaceLandmarkSection = (
     usedBytes += lineBytes
   }
   if (chosen.length === 0) return ""
-  chosen.sort((a, b) => a.localeCompare(b))
+  chosen.sort(cmpStr)
   return `${header}${chosen.map((p) => `\n- ${p}`).join("")}`
 }
 
@@ -945,7 +947,7 @@ const buildMerkleDirectories = (opts: {
     for (let i = 0; i < a.length; i += 1) if (a.charCodeAt(i) === 47) da += 1
     let db = b === "" ? -1 : 0
     for (let i = 0; i < b.length; i += 1) if (b.charCodeAt(i) === 47) db += 1
-    return db - da || a.localeCompare(b)
+    return db - da || cmpStr(a, b)
   })
 
   const outDirs = new Map<string, IndexedDirRecord>()
@@ -964,9 +966,9 @@ const buildMerkleDirectories = (opts: {
     }
 
     const filesList = childFilesByDir.get(relDir) ?? []
-    filesList.sort((a, b) => a.name.localeCompare(b.name))
+    filesList.sort((a, b) => cmpStr(a.name, b.name))
     const subDirPaths = childDirsByDir.get(relDir) ?? []
-    subDirPaths.sort((a, b) => a.localeCompare(b))
+    subDirPaths.sort(cmpStr)
     const dirsList = subDirPaths.map((sd) => {
       const slashIdx = sd.lastIndexOf("/")
       const name = slashIdx === -1 ? sd : sd.slice(slashIdx + 1)
@@ -1097,6 +1099,29 @@ const loadCachedLandmarksIfFresh = (
  * directory & file Merkle subtree hashes, a 256-bit Workspace SimHash, git worktree / SimHash
  * subtree seeding, and deterministic top-100 structural landmarks.
  */
+const recentMerkleSnapCache = new Map<
+  string,
+  { readonly mtimeNs: bigint; readonly size: number; readonly snap: PersistedMerkleSnapshot }
+>()
+
+const loadCachedMerkleSnapshot = (binPath: string): PersistedMerkleSnapshot | null => {
+  const st = fs.statSync(binPath, { bigint: true })
+  const size = Number(st.size)
+  const hit = recentMerkleSnapCache.get(binPath)
+  if (hit && hit.mtimeNs === st.mtimeNs && hit.size === size) {
+    return hit.snap
+  }
+  const snap = parseMerkleBin(fs.readFileSync(binPath))
+  if (snap) {
+    if (recentMerkleSnapCache.size >= 4) {
+      const oldest = recentMerkleSnapCache.keys().next().value
+      if (oldest !== undefined) recentMerkleSnapCache.delete(oldest)
+    }
+    recentMerkleSnapCache.set(binPath, { mtimeNs: st.mtimeNs, size, snap })
+  }
+  return snap
+}
+
 export const indexWorkspace = (
   cwd: string,
   options?: IndexWorkspaceOptions
@@ -1135,7 +1160,7 @@ export const indexWorkspace = (
     if (fs.existsSync(mfPath) && fs.existsSync(binPath)) {
       const mf = JSON.parse(fs.readFileSync(mfPath, "utf8")) as WorkspaceIndexManifest
       if (mf.version === WORKSPACE_INDEX_SCHEMA_VERSION && mf.workspaceRoot === canonicalCwd) {
-        const snap = parseMerkleBin(fs.readFileSync(binPath))
+        const snap = loadCachedMerkleSnapshot(binPath)
         if (snap) {
           prevManifest = mf
           prevSnapshot = snap
@@ -1252,9 +1277,17 @@ export const indexWorkspace = (
             }
           } else {
             const st = fs.statSync(full, { bigint: true })
+            const prev = nextFiles.get(relPath)
+            if (
+              prev &&
+              prev.mtimeNs > 0n &&
+              prev.mtimeNs === st.mtimeNs &&
+              prev.size === Number(st.size)
+            ) {
+              continue
+            }
             const { sha1Hex, size } = computeGitBlobSha1HexFromDisk(full)
             const fileHash = computeFileMerkleDigest(relPath, sha1Hex)
-            const prev = nextFiles.get(relPath)
             nextFiles.set(relPath, {
               relPath,
               size,
@@ -1404,22 +1437,26 @@ export const indexWorkspace = (
     dirMtimes.set(relDir, dirStat.mtimeNs)
 
     let pushedLocalIgnore = false
-    const localGitignore = path.join(absDir, ".gitignore")
-    try {
-      const giStat = fs.lstatSync(localGitignore)
-      if (giStat.isFile() && !giStat.isSymbolicLink()) {
-        const rules = parseGitignoreContent(fs.readFileSync(localGitignore, "utf8"), relDir)
-        if (rules.length > 0) {
-          frames.push(rules)
-          pushedLocalIgnore = true
-        }
-      }
-    } catch {
-      // no .gitignore in this directory
-    }
-
     try {
       const entries = fs.readdirSync(absDir, { withFileTypes: true })
+      for (let i = 0; i < entries.length; i += 1) {
+        const ent = entries[i]!
+        if (ent.name === ".gitignore" && ent.isFile() && !ent.isSymbolicLink()) {
+          try {
+            const rules = parseGitignoreContent(
+              fs.readFileSync(path.join(absDir, ".gitignore"), "utf8"),
+              relDir
+            )
+            if (rules.length > 0) {
+              frames.push(rules)
+              pushedLocalIgnore = true
+            }
+          } catch {
+            // ignore unreadable .gitignore
+          }
+          break
+        }
+      }
       for (const ent of entries) {
         if (ent.isSymbolicLink()) continue
         const name = ent.name

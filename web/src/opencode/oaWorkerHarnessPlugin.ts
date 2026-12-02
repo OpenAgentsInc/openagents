@@ -53,6 +53,7 @@ import {
 } from "./dynamicTools.ts"
 import {
   ACK_NOTIFICATION_TOOL_NAME,
+  advanceLongReasoningReminder,
   buildCompactBenchSummary,
   buildCompactLocalCodingSystemPrompt,
   buildContextDeltaReminder,
@@ -69,6 +70,7 @@ import {
   collectGitDirtyPaths,
   COMPACTION_32K_POST_TARGET_TOKENS,
   computePromptPrefixFingerprint,
+  computePromptTokenBreakdown,
   computeToolCallSig,
   computeToolPulseErrorSig,
   computeTrackedRepoHash,
@@ -86,9 +88,11 @@ import {
   evaluateToolCallLoopWindow,
   extractSessionDateFromTexts,
   extractUserSecurityConstraints,
+  FileOperationLockManager,
   findDepSyncConsumerHint,
   formatDuplicateToolHardBlockMessage,
   formatFireLoopStatusSummary,
+  formatLongReasoningReminderBlock,
   hashFileOnDisk,
   isAllowedExtraPrefix,
   isGoalModePrompt,
@@ -112,6 +116,7 @@ import {
   type CompactableMessage,
   type ContextDeltaSnapshot,
   type FaithCheckReceipts,
+  type LongReasoningReminderState,
   type OaHarnessDiagnostics,
   type OaWorkerHarnessConfig,
   type PromptPrefixFingerprint,
@@ -124,7 +129,9 @@ import {
 import { OPENAGENTS_PROVIDER_ID } from "./neonProviderPlugin.ts"
 import { PSIONIC_PROVIDER_ID } from "./psionicProviderPlugin.ts"
 import {
+  projectMcpCatalogToDisk,
   resolveOpenAgentsSessionsRoot,
+  resolveSessionMcpsDir,
   resolveSessionTerminalsDir,
   resolveSessionToolOutputsDir,
   spillOversizedToolOutput
@@ -219,6 +226,8 @@ export interface OaWorkerHarnessPluginOptions {
   readonly indexDir?: string | undefined
   /** Optional resolver mapping an OpenCode `sessionID` to its OpenAgents `conversationId` (#14256). */
   readonly resolveConversationId?: ((sessionID: string) => string | null) | undefined
+  /** Optional consumer returning & clearing the latest completed step's `reasoningTokens` for `sessionID`. */
+  readonly consumeLatestStepReasoningTokens?: ((sessionID: string) => number | undefined) | undefined
 }
 
 interface SessionHarnessState {
@@ -297,6 +306,8 @@ interface SessionHarnessState {
     readonly rawPrefixDigest: string
     readonly checkpointText: string
   } | null
+  longReasoningState: LongReasoningReminderState | null
+  lastProjectedMcpDigest: string
 }
 
 const createSessionState = (cwd: string): SessionHarnessState => ({
@@ -354,7 +365,9 @@ const createSessionState = (cwd: string): SessionHarnessState => ({
   latestWakeupText: "",
   turnAcknowledgedQuietly: false,
   userSecurityConstraints: [],
-  activeSpeculativeCutover: null
+  activeSpeculativeCutover: null,
+  longReasoningState: null,
+  lastProjectedMcpDigest: ""
 })
 
 const asRecord = (val: unknown): Record<string, unknown> =>
@@ -1210,6 +1223,8 @@ export const createOaWorkerHarnessPlugin = (
             : (options.speculativeCompactionOrchestrator ??
               new SpeculativeCompactionOrchestrator(options.speculativeCompaction))
         const activeDynamicDispatchDepth = new Map<string, number>()
+        const fileLockManager = new FileOperationLockManager()
+        const activeFileLockReleases = new Map<string, ReadonlyArray<() => void>>()
 
         // 1. Register Verified Memory tools (#14172), static `ack_notification` (#14251), and `get_dynamic_tools` / `call_dynamic_tool` (#14252)
         const ackNotificationTool: Tool.Info<any, any> = {
@@ -1609,6 +1624,7 @@ export const createOaWorkerHarnessPlugin = (
             const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
             const sessionToolOutputsDir = resolveSessionToolOutputsDir(event.sessionID, sessionsRoot)
             const sessionTerminalsDir = resolveSessionTerminalsDir(event.sessionID, sessionsRoot)
+            const sessionMcpsDir = resolveSessionMcpsDir(event.sessionID, sessionsRoot)
             const projectsRoot = resolveOpenAgentsProjectsRoot(options.projectsDir)
             const stores = resolveMountedStoresForSession(event.sessionID)
             const cwd = options.getCwd(event.sessionID)
@@ -1630,6 +1646,7 @@ export const createOaWorkerHarnessPlugin = (
             const allowedReadDirs = [
               sessionToolOutputsDir,
               sessionTerminalsDir,
+              sessionMcpsDir,
               projectsRoot,
               ...allowedWriteDirs
             ]
@@ -1744,6 +1761,7 @@ export const createOaWorkerHarnessPlugin = (
           const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
           const sessionToolOutputsDir = resolveSessionToolOutputsDir(event.sessionID, sessionsRoot)
           const sessionTerminalsDir = resolveSessionTerminalsDir(event.sessionID, sessionsRoot)
+          const sessionMcpsDir = resolveSessionMcpsDir(event.sessionID, sessionsRoot)
           const projectsRoot = resolveOpenAgentsProjectsRoot(options.projectsDir)
           const stores = ensureMountedStoresInitialized(event.sessionID)
           const confineCwd = process.env["OA_AGENT_CONFINE_CWD"] === "1"
@@ -1753,6 +1771,7 @@ export const createOaWorkerHarnessPlugin = (
               allowedReadPrefixes: [
                 sessionToolOutputsDir,
                 sessionTerminalsDir,
+                sessionMcpsDir,
                 projectsRoot
               ],
               allowedWritePrefixes: [stores.sessionStoreFilesDir, stores.personalStoreFilesDir],
@@ -1908,12 +1927,61 @@ export const createOaWorkerHarnessPlugin = (
             }
           }
 
+          // Serialize concurrent file mutations per canonical path via FIFO FileOperationLockManager
+          if (
+            cfg.fileOperationLocks &&
+            (event.tool === "write" || event.tool === "edit" || event.tool === "patch")
+          ) {
+            const inpRec = asRecord(event.input)
+            const rawTargets =
+              event.tool === "patch"
+                ? extractPatchPaths(strField(inpRec, "patchText", "patch"))
+                : [strField(inpRec, "path", "filePath", "file_path")].filter(Boolean)
+            const canonicalTargets = Array.from(
+              new Set(
+                rawTargets.map((raw) =>
+                  path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(st.cwd, raw)
+                )
+              )
+            ).sort()
+            if (canonicalTargets.length > 0) {
+              return Effect.promise(async () => {
+                const releases: Array<() => void> = []
+                const prevWaits = fileLockManager.contentionWaits
+                try {
+                  for (const target of canonicalTargets) {
+                    releases.push(await fileLockManager.acquireFileLock(target))
+                  }
+                  const deltaWaits = fileLockManager.contentionWaits - prevWaits
+                  if (deltaWaits > 0) {
+                    diag.fileLockContentionWaits += deltaWaits
+                  }
+                  activeFileLockReleases.set(String(event.id), releases)
+                } catch (err) {
+                  for (const rel of releases) rel()
+                  throw err
+                }
+              })
+            }
+          }
+
           return Effect.void
         })
 
         // 3. Post-tool hook: Edit-Ground, DepSync, ToolPulse, PMCoder, FaithCheck receipts, MemTrace, Spill guard
         yield* ctx.tool.hook("execute.after", (event) =>
           Effect.sync(() => {
+            const lockReleases = activeFileLockReleases.get(String(event.id))
+            if (lockReleases) {
+              activeFileLockReleases.delete(String(event.id))
+              for (const rel of lockReleases) {
+                try {
+                  rel()
+                } catch {
+                  // ignore lock release errors
+                }
+              }
+            }
             const st = getSessionState(event.sessionID)
             const toolName = event.tool
             const inp = asRecord(event.input)
@@ -2388,6 +2456,21 @@ export const createOaWorkerHarnessPlugin = (
               const currentTimezone = resolveActiveTimezone(options.getTimezone)
               const currentDynamicCatalog =
                 !isPsionic && cfg.dynamicTools ? dynamicRegistry.buildCatalogSection() : ""
+              if (!isPsionic && cfg.dynamicTools && st.lastProjectedMcpDigest !== currentDynamicCatalog) {
+                st.lastProjectedMcpDigest = currentDynamicCatalog
+                const projectedNs = dynamicRegistry.exportProjectedNamespaces()
+                if (projectedNs.length > 0) {
+                  try {
+                    projectMcpCatalogToDisk({
+                      sessionId: event.sessionID,
+                      namespaces: projectedNs,
+                      sessionsRoot: resolveOpenAgentsSessionsRoot(options.sessionsDir)
+                    })
+                  } catch {
+                    // Disk MCP projection must never disrupt context assembly.
+                  }
+                }
+              }
 
               const modelIdentity = resolveHarnessModelIdentity(active.providerID)
 
@@ -2435,6 +2518,7 @@ export const createOaWorkerHarnessPlugin = (
                       modelIdentity,
                       memoryToolsEnabled: cfg.memoryTools,
                       ackNotificationEnabled: cfg.ackNotification,
+                      toolEfficiencyPrompt: cfg.toolEfficiencyPrompt,
                       dynamicCatalogSection: currentDynamicCatalog,
                       cloudSandbox: process.env["OA_CLOUD_SANDBOX"] === "1",
                       multiRepoSection: st.staticMultiRepoSection ?? "",
@@ -2635,6 +2719,35 @@ export const createOaWorkerHarnessPlugin = (
                 }
               }
 
+              // Delayed coalesced long-reasoning reminder: zero mutation of `event.system` (tail delta only)
+              if (!isPsionic && cfg.longReasoningThresholdTokens > 0) {
+                const latestStepReasoning = options.consumeLatestStepReasoningTokens?.(event.sessionID)
+                if (latestStepReasoning !== undefined || st.longReasoningState !== null) {
+                  const lrStep = advanceLongReasoningReminder(
+                    st.longReasoningState,
+                    latestStepReasoning,
+                    {
+                      enabled: true,
+                      thresholdTokens: cfg.longReasoningThresholdTokens,
+                      delayCalls: cfg.longReasoningDelayCalls
+                    }
+                  )
+                  st.longReasoningState = lrStep.nextState
+                  if (lrStep.emitNow) {
+                    const targetIdx = findLastContextTailMessageIndex(event.messages)
+                    if (targetIdx >= 0) {
+                      const reminderBlock = formatLongReasoningReminderBlock()
+                      event.messages[targetIdx] = appendDeltaToContextMessage(
+                        event.messages[targetIdx]!,
+                        reminderBlock
+                      )
+                      st.stickyContextDeltas.push({ msgIndex: targetIdx, deltaBlock: reminderBlock })
+                      diag.longReasoningReminders += 1
+                    }
+                  }
+                }
+              }
+
               if (!computedExtraPromptChars) {
                 const systemChars = event.system.reduce(
                   (acc, part) => acc + (typeof part.text === "string" ? part.text.length : 0),
@@ -2752,6 +2865,23 @@ export const createOaWorkerHarnessPlugin = (
               st.lastPrefixFingerprint = currentFp
 
               st.lastEstimatedPromptTokens = estimatedPromptTokens
+              {
+                const fullSystemText = event.system
+                  .map((p) => (typeof p.text === "string" ? p.text : ""))
+                  .join("\n\n")
+                const firstMsgText =
+                  event.messages.length > 0 ? extractMessagePrimaryText(event.messages[0]) : ""
+                const hasSummaryHead = firstMsgText.startsWith("<conversation-checkpoint>")
+                const summaryChars = hasSummaryHead ? estimateMessageChars(event.messages[0]!) : 0
+                const convChars = Math.max(0, msgChars - summaryChars)
+                diag.promptTokenBreakdown = computePromptTokenBreakdown({
+                  systemPromptText: fullSystemText,
+                  toolsJsonText: JSON.stringify(event.tools ?? {}),
+                  mcpCatalogText: currentDynamicCatalog,
+                  summarizedConversationText: summaryChars > 0 ? "x".repeat(summaryChars) : "",
+                  conversationText: convChars > 0 ? "x".repeat(convChars) : ""
+                })
+              }
 
               if (st.justCompactedPendingCheck) {
                 st.justCompactedPendingCheck = false
@@ -2861,6 +2991,11 @@ export const createOaWorkerHarnessPlugin = (
                 initialDirtyPaths
               })
               speculativeOrchestrator?.clearSession(event.sessionID)
+              speculativeOrchestrator?.recordCompactionCommitted(
+                event.sessionID,
+                1,
+                estimateTextTokens(built.summary.length)
+              )
               st.activeSpeculativeCutover = null
               st.maskedCallStubs.clear()
               st.lastObsMaskTurn = -100
