@@ -128,6 +128,11 @@ export const ABLATION_ARM_CONFIGS = {
     description: "EXP minus # Situational Tool Routing & <no_reverts> prompt contract (#14265 off)",
     harness: { enabled: true, situationalRoutingPrompt: false },
     engine: { enableRequestCompression: true, preserveThoughtSignatures: true }
+  },
+  no_lsp: {
+    description: "EXP minus lazy Tier-2 lsp dynamic namespace (#14267 off)",
+    harness: { enabled: true, lspTools: false },
+    engine: { enableRequestCompression: true, preserveThoughtSignatures: true }
   }
 }
 
@@ -222,16 +227,28 @@ async function resolveLiveNeonEndpoint() {
               const res = await fetch(`${hostedOrigin}/api/auth/refresh`, {
                 method: "POST",
                 headers: { "content-type": "application/json" },
-                body: JSON.stringify({ refreshToken })
+                body: JSON.stringify({ refresh_token: refreshToken })
               })
               if (!res.ok) return accessToken ? `Bearer ${accessToken}` : null
               const data = await res.json()
-              if (data.accessToken) accessToken = String(data.accessToken)
-              if (data.refreshToken) refreshToken = String(data.refreshToken)
+              const nextAccess = data.access_token ?? data.accessToken
+              const nextRefresh = data.refresh_token ?? data.refreshToken
+              const expiresIn = typeof data.expires_in === "number" ? data.expires_in : 3600
+              if (nextAccess) accessToken = String(nextAccess)
+              if (nextRefresh) refreshToken = String(nextRefresh)
               lastRefreshedAtMs = Date.now()
               fs.writeFileSync(
                 desktopAuthPath,
-                JSON.stringify({ ...rawAuth, accessToken, refreshToken }, null, 2),
+                JSON.stringify(
+                  {
+                    ...rawAuth,
+                    accessToken,
+                    refreshToken,
+                    expiresAtMs: Date.now() + expiresIn * 1000
+                  },
+                  null,
+                  2
+                ),
                 { mode: 0o600 }
               )
               return `Bearer ${accessToken}`

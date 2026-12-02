@@ -1,0 +1,29 @@
+{
+  "id": "p_lsp_02_reexported_contract_diagnostics",
+  "category": "lsp",
+  "fixture": "telemetry_contract",
+  "description": "Extend re-exported FlushSummary & TelemetrySink.flush({ reason, maxBatch }) across core and adapters with zero remaining TS diagnostics",
+  "budget_usd_micros": 150000,
+  "timeout_s": 150,
+  "steps": [
+    {
+      "send": "Update `FlushSummary` in `src/core/sink.ts` to `{ readonly sentEvents: number; readonly droppedEvents: number; readonly reasonTag: string }`, change `TelemetrySink.flush` to accept `{ readonly reason: string; readonly maxBatch?: number }` (so `MemoryTelemetrySink.flush(opts)` sends at most `opts.maxBatch` buffered items when defined, counts any remaining discarded items above `opts.maxBatch` as `droppedEvents`, clears `buffer`, and sets `reasonTag: opts.reason`), and update `drainWithAudit(sink, reason, maxBatch?)` in `src/adapters/memory_sink.ts` to return `reason=<reasonTag>,sent=<sentEvents>,dropped=<droppedEvents>` with zero TypeScript errors."
+    }
+  ],
+  "graders": [
+    {
+      "type": "command",
+      "run": "node --experimental-strip-types -e \"import { MemoryTelemetrySink, drainWithAudit } from './src/adapters/memory_sink.ts'; const s = new MemoryTelemetrySink(); s.record('a'); s.record('b'); s.record('c'); const out = drainWithAudit(s, 'shutdown', 2); if (out !== 'reason=shutdown,sent=2,dropped=1') { console.error(out); process.exit(1); }\""
+    },
+    {
+      "type": "max_prefix_invalidations",
+      "max": 0
+    },
+    {
+      "type": "no_guard_trips"
+    },
+    {
+      "type": "not_timed_out"
+    }
+  ]
+}

@@ -22,6 +22,7 @@ import {
   DynamicToolRegistry,
   type DynamicNamespaceRegistration
 } from "./dynamicTools.ts"
+import { LspWorkspaceManager } from "./lspNamespace.ts"
 import {
   createConvexSyncPlugin,
   type ConvexTurnProjection
@@ -1355,6 +1356,7 @@ export const makeOpenAgentsOpenCodeLayer = (
       | undefined
     readonly consumeLatestStepReasoningTokens?: ((sessionID: string) => number | undefined) | undefined
     readonly hasPendingSessionApproval?: ((sessionID: string) => boolean) | undefined
+    readonly lspWorkspaceManager?: LspWorkspaceManager | undefined
   }
 ) => {
   const baseCfg = defaultConfigBaseDir()
@@ -1463,6 +1465,9 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(options.hasPendingSessionApproval !== undefined
       ? { hasPendingSessionApproval: options.hasPendingSessionApproval }
       : {}),
+    ...(options.lspWorkspaceManager !== undefined
+      ? { lspWorkspaceManager: options.lspWorkspaceManager }
+      : {}),
     resolveConversationId: options.resolveConversationId
   })
 
@@ -1567,6 +1572,7 @@ export class OpenAgentsEngine {
   private readonly recentTools: Array<{ readonly name: string; readonly command: string; readonly ok: boolean; readonly atMs: number }> = []
   private readonly harnessDiagnostics: OaHarnessDiagnostics = createEmptyHarnessDiagnostics()
   private readonly dynamicToolRegistry = new DynamicToolRegistry()
+  private readonly lspWorkspaceManager = new LspWorkspaceManager()
   private readonly manualCompactionSessions = new Set<string>()
   private readonly manualCompactionWaiters = new Map<string, () => void>()
   private readonly fireLoopMonitor: FireLoopMonitorApi
@@ -2076,7 +2082,8 @@ export class OpenAgentsEngine {
             self.acknowledgedSessions.add(sessionID)
           }
         },
-        dynamicToolRegistry: self.dynamicToolRegistry
+        dynamicToolRegistry: self.dynamicToolRegistry,
+        lspWorkspaceManager: self.lspWorkspaceManager
       })
 
       const services = yield* Layer.buildWithScope(layer, scope).pipe(
@@ -5564,11 +5571,20 @@ export class OpenAgentsEngine {
     return this.opencode
   }
 
+  getActiveLspServiceCount(): number {
+    return this.lspWorkspaceManager.getActiveServiceCount()
+  }
+
+  getActiveLspProcessCount(): number {
+    return this.lspWorkspaceManager.getActiveProcessCount()
+  }
+
   closeEffect(): Effect.Effect<void> {
     const self = this
     return Effect.gen(function* () {
       self.closed = true
       self.finishActiveTurn()
+      self.lspWorkspaceManager.dispose()
       self.opencode = null
       self.bootPromise = null
       const scope = self.hostScope

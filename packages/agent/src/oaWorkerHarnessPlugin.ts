@@ -54,6 +54,10 @@ import {
   TIER1_STATIC_CORE_TOOLS
 } from "./dynamicTools.ts"
 import {
+  buildLspDynamicNamespaceRegistration,
+  LspWorkspaceManager
+} from "./lspNamespace.ts"
+import {
   ACK_NOTIFICATION_TOOL_NAME,
   advanceLongReasoningReminder,
   buildCompactBenchSummary,
@@ -237,6 +241,8 @@ export interface OaWorkerHarnessPluginOptions {
   readonly consumeLatestStepReasoningTokens?: ((sessionID: string) => number | undefined) | undefined
   /** Optional predicate reporting whether `sessionID` has an open interactive permission or question prompt (#14266). */
   readonly hasPendingSessionApproval?: ((sessionID: string) => boolean) | undefined
+  /** Optional shared `LspWorkspaceManager` instance for lazy Tier-2 `lsp` tools and deterministic teardown (#14267). */
+  readonly lspWorkspaceManager?: LspWorkspaceManager | undefined
 }
 
 interface SessionHarnessState {
@@ -1319,6 +1325,13 @@ export const createOaWorkerHarnessPlugin = (
         }
 
         const dynamicRegistry = options.dynamicToolRegistry ?? new DynamicToolRegistry()
+        const lspManager = options.lspWorkspaceManager ?? new LspWorkspaceManager()
+        yield* Effect.addFinalizer(() => Effect.sync(() => lspManager.dispose()))
+        if (cfg.lspTools && cfg.dynamicTools) {
+          yield* Effect.promise(() =>
+            dynamicRegistry.connectNamespace(buildLspDynamicNamespaceRegistration(lspManager))
+          )
+        }
         const speculativeOrchestrator =
           options.speculativeCompaction === false
             ? null
@@ -1751,7 +1764,7 @@ export const createOaWorkerHarnessPlugin = (
                       try: async () => {
                         const out = await spec.execute(args ?? {}, {
                           sessionID: String(extCtx.sessionID),
-                          cwd: options.getCwd(extCtx.sessionID)
+                          cwd: resolveSessionCwd(extCtx.sessionID)
                         })
                         if (typeof out === "string") {
                           return { content: [{ type: "text" as const, text: out }] }
@@ -3428,6 +3441,7 @@ export const createOaWorkerHarnessPlugin = (
                       situationalRoutingPrompt: cfg.situationalRoutingPrompt,
                       includeNoRevertsPrompt:
                         cfg.situationalRoutingPrompt && capabilityProfile.includeNoRevertsPrompt,
+                      lspToolsEnabled: cfg.lspTools && cfg.dynamicTools,
                       usePatchTool,
                       dynamicCatalogSection: currentDynamicCatalog,
                       cloudSandbox: process.env["OA_CLOUD_SANDBOX"] === "1",

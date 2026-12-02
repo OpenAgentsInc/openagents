@@ -23,6 +23,7 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import ts from "typescript"
 
 export interface OaWorkerHarnessConfig {
   /** Master kill-switch (false = pure baseline OpenCode, used for A/B evals). */
@@ -97,6 +98,8 @@ export interface OaWorkerHarnessConfig {
   readonly mcpTwoStepApproval: boolean
   /** Inject explicit situational tool-routing thresholds and Gemini `<no_reverts>` discipline (#14265, default: true). */
   readonly situationalRoutingPrompt: boolean
+  /** Expose lazy Tier-2 `lsp` dynamic tool namespace (`diagnostics`, `definition`, `references`, `symbols`, #14267, default: true). */
+  readonly lspTools: boolean
 }
 
 export type PromptPrefixInvalidationCause =
@@ -285,7 +288,8 @@ export const resolveOaWorkerHarnessConfig = (
       override?.degenerateQuestionGuard ?? envBool(env, "OA_DEGENERATE_QUESTION_GUARD", true),
     mcpTwoStepApproval: override?.mcpTwoStepApproval ?? envBool(env, "OA_MCP_TWO_STEP_APPROVAL", true),
     situationalRoutingPrompt:
-      override?.situationalRoutingPrompt ?? envBool(env, "OA_SITUATIONAL_ROUTING_PROMPT", true)
+      override?.situationalRoutingPrompt ?? envBool(env, "OA_SITUATIONAL_ROUTING_PROMPT", true),
+    lspTools: override?.lspTools ?? envBool(env, "OA_LSP_TOOLS", true)
   }
 }
 
@@ -1219,6 +1223,7 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
   readonly toolEfficiencyPrompt?: boolean | undefined
   readonly situationalRoutingPrompt?: boolean | undefined
   readonly includeNoRevertsPrompt?: boolean | undefined
+  readonly lspToolsEnabled?: boolean | undefined
   readonly usePatchTool?: boolean | undefined
   readonly dynamicCatalogSection?: string | undefined
   readonly cloudSandbox?: boolean | undefined
@@ -1307,7 +1312,9 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
       ? [
           [
             "# Situational Tool Routing",
-            "- Discovery: use parallel `glob`/`grep`/`read` for `1-4` known targets; `openagents.workspace_map` once on cold unfamiliar monorepos lacking `AGENTS.md`; `openagents.subagent` (`explore`) only across `>= 5` subsystems; `openagents.search_conversations` then `read` (`offset`/`limit`) for prior chats.",
+            opts.lspToolsEnabled !== false
+              ? "- Discovery: use parallel `glob`/`grep`/`read` for `1-4` known targets; use `lsp.definition`/`lsp.references`/`lsp.diagnostics` (via `call_dynamic_tool` with 1-based `line` + `symbol`) to disambiguate overloaded TypeScript/Coax symbols or check incremental diagnostics without full `tsc` shells; `openagents.workspace_map` once on cold unfamiliar monorepos lacking `AGENTS.md`; `openagents.subagent` (`explore`) only across `>= 5` subsystems; `openagents.search_conversations` then `read` (`offset`/`limit`) for prior chats."
+              : "- Discovery: use parallel `glob`/`grep`/`read` for `1-4` known targets; `openagents.workspace_map` once on cold unfamiliar monorepos lacking `AGENTS.md`; `openagents.subagent` (`explore`) only across `>= 5` subsystems; `openagents.search_conversations` then `read` (`offset`/`limit`) for prior chats.",
             opts.usePatchTool
               ? "- Edits: use `patch` after `read`; reserve `shell` for builds/tests/`git`/math or `>= 15`-file mechanical codemods verified via `git diff --stat` + typecheck (never `sed -i`/`awk`/heredocs for routine edits)."
               : "- Edits: use `edit` (after `read`) or `write` for new files; reserve `shell` for builds/tests/`git`/math or `>= 15`-file mechanical codemods verified via `git diff --stat` + typecheck (never `sed -i`/`awk`/heredocs for routine edits).",
@@ -1733,13 +1740,15 @@ export const buildMaskedObservationStub = (
 // ============================================================================
 
 /**
- * Zero-LLM-cost post-edit syntax grounding for `.json` and `.py` files.
+ * Zero-LLM-cost post-edit syntax grounding for `.json`, `.py` AST, `.ts`/`.tsx`/`.mts`/`.cts`
+ * (`< 50 ms` in-process `ts.transpileModule`), and `.coax` merge-conflict checks (`#14267`).
  * Ported from `fww_edit_integrity_check`. Returns a warning string or `null` if clean.
  */
 export const checkEditIntegrity = (cwd: string, rawPath: string): string | null => {
   if (!rawPath) return null
   const ext = path.extname(rawPath).toLowerCase()
-  if (ext !== ".json" && ext !== ".py") return null
+  const isTsSyntaxFile = ext === ".ts" || ext === ".tsx" || ext === ".mts" || ext === ".cts"
+  if (ext !== ".json" && ext !== ".py" && !isTsSyntaxFile && ext !== ".coax") return null
   const full = path.isAbsolute(rawPath) ? rawPath : path.resolve(cwd, rawPath)
   if (!fs.existsSync(full)) return null
 
@@ -1753,6 +1762,53 @@ export const checkEditIntegrity = (cwd: string, rawPath: string): string | null 
     } catch (err) {
       const detail = err instanceof Error ? `: ${err.message}` : ""
       return `[Edit Integrity WARNING: ${rawPath} contains invalid JSON syntax after edit${detail}. Fix the JSON syntax immediately before continuing.]`
+    }
+  }
+
+  if (isTsSyntaxFile) {
+    try {
+      const stat = fs.statSync(full)
+      if (!stat.isFile() || stat.size === 0 || stat.size > 524_288) return null
+      const body = fs.readFileSync(full, "utf8")
+      const transpiled = ts.transpileModule(body, {
+        fileName: full,
+        reportDiagnostics: true,
+        compilerOptions: {
+          target: ts.ScriptTarget.ESNext,
+          module: ts.ModuleKind.ESNext,
+          jsx: ext === ".tsx" ? ts.JsxEmit.ReactJSX : ts.JsxEmit.Preserve
+        }
+      })
+      const firstErr = (transpiled.diagnostics ?? []).find(
+        (d) => d.category === ts.DiagnosticCategory.Error
+      )
+      if (!firstErr) return null
+      let loc = ""
+      if (firstErr.file && typeof firstErr.start === "number") {
+        const lc = firstErr.file.getLineAndCharacterOfPosition(firstErr.start)
+        loc = ` line ${lc.line + 1}:${lc.character + 1}`
+      }
+      const msg = ts.flattenDiagnosticMessageText(firstErr.messageText, " ")
+      return `[Edit Integrity WARNING: TypeScript syntax error in ${rawPath}${loc} (TS${firstErr.code}: ${msg}) — fix syntax now; finish coupled file edits before running full test suite.]`
+    } catch {
+      return null
+    }
+  }
+
+  if (ext === ".coax") {
+    try {
+      const stat = fs.statSync(full)
+      if (!stat.isFile() || stat.size === 0 || stat.size > 524_288) return null
+      const body = fs.readFileSync(full, "utf8")
+      const conflictLine = body
+        .split("\n")
+        .findIndex((ln) => ln.startsWith("<<<<<<< ") || ln.startsWith("=======") || ln.startsWith(">>>>>>> "))
+      if (conflictLine >= 0) {
+        return `[Edit Integrity WARNING: ${rawPath} line ${conflictLine + 1} contains an unresolved git conflict marker — fix before running checks.]`
+      }
+      return null
+    } catch {
+      return null
     }
   }
 

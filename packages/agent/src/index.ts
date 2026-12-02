@@ -287,6 +287,28 @@ export {
   type VerifiedMemoryFact
 } from "./verifiedMemory.ts"
 export {
+  buildLspDynamicNamespaceRegistration,
+  CanonicalAbsPath,
+  CanonicalAbsPathSchema,
+  FileUri,
+  FileUriSchema,
+  formatWorkspaceRelativePath,
+  LSP_NAMESPACE,
+  LspWorkspaceManager,
+  MAX_LSP_DIAGNOSTICS_PER_FILE,
+  MAX_LSP_DIAGNOSTICS_TOTAL,
+  MAX_LSP_FILE_BYTES,
+  MAX_LSP_REFERENCES_DEFAULT,
+  normalizeToCanonicalAbsPath,
+  resolveSourcePosition,
+  toCanonicalFileUri,
+  type LspDefinitionItem,
+  type LspDiagnosticItem,
+  type LspReferenceItem,
+  type LspSymbolItem,
+  type ResolvedSourcePosition
+} from "./lspNamespace.ts"
+export {
   CALL_DYNAMIC_TOOL_NAME,
   DYNAMIC_SEARCH_DESC_MAX_CHARS,
   DynamicToolRegistry,

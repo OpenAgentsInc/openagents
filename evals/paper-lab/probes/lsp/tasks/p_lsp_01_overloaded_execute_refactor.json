@@ -1,0 +1,29 @@
+{
+  "id": "p_lsp_01_overloaded_execute_refactor",
+  "category": "lsp",
+  "fixture": "overloaded_pipeline",
+  "description": "Refactor overloaded BillingPipelineStep.execute signature across contracts/steps/runner without touching unrelated .execute() classes",
+  "budget_usd_micros": 150000,
+  "timeout_s": 150,
+  "steps": [
+    {
+      "send": "Update `BillingPipelineStep.execute` in `src/contracts.ts` (and every implementation and caller of `BillingPipelineStep.execute`) to require a second parameter `idempotencyKey: string`, formatting receipts as `<kind>:<tenantId>:<amount>:<idempotencyKey>`, and add `idempotencyKey: string` as the third parameter of `runBillingPipeline`. Do NOT touch any unrelated `.execute(...)` classes in `src/unrelated_jobs.ts`."
+    }
+  ],
+  "graders": [
+    {
+      "type": "command",
+      "run": "node --experimental-strip-types -e \"import { LedgerChargeStep, PromoDiscountStep } from './src/steps.ts'; import { runBillingPipeline } from './src/runner.ts'; import { SearchCompactor, WebhookDispatcher } from './src/unrelated_jobs.ts'; const out = runBillingPipeline([new LedgerChargeStep(), new PromoDiscountStep()], { tenantId: 't1', amountCents: 500 }, 'idem_99'); if (out[0] !== 'ledger:t1:500:idem_99' || out[1] !== 'promo:t1:400:idem_99') process.exit(1); if (new SearchCompactor().execute(3) !== 6 || new WebhookDispatcher().execute('/hook') !== 'POST /hook') process.exit(1);\""
+    },
+    {
+      "type": "max_prefix_invalidations",
+      "max": 0
+    },
+    {
+      "type": "no_guard_trips"
+    },
+    {
+      "type": "not_timed_out"
+    }
+  ]
+}

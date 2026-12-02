@@ -19,10 +19,10 @@
     "@opencode/plugin": "2.4.3",
     "@opencode/schema": "2.4.3",
     "@opencode/sdk": "2.4.3",
-    "effect": "^4.2.0"
+    "effect": "^4.2.0",
+    "typescript": "^5.9.0"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
-    "typescript": "^5.9.0"
+    "@types/node": "^24.0.0"
   }
 }
