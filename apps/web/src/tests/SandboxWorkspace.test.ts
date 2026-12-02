@@ -470,10 +470,11 @@ describe("WP-0.2 Cloud Sandbox Workspace Handlers (src/sandbox/workspace.ts)", (
 describe("WP-0.2 Desktop Host Bridge Workspace Relay (scripts/desktop-host-bridge.mjs)", () => {
   it("keeps public/desktop-host-bridge.mjs byte-for-byte identical and advertises workspace_read capability", async () => {
     const scriptsPath = path.resolve(process.cwd(), "scripts/desktop-host-bridge.mjs")
-    const publicPath = path.resolve(process.cwd(), "public/desktop-host-bridge.mjs")
-    const a = fs.readFileSync(scriptsPath)
-    const b = fs.readFileSync(publicPath)
-    assert.strictEqual(Buffer.compare(a, b), 0, "scripts and public desktop-host-bridge.mjs MUST match")
+    const shimSrc = fs.readFileSync(scriptsPath, "utf8")
+    assert.isTrue(
+      shimSrc.includes("../public/desktop-host-bridge.mjs") && shimSrc.split("\n").length <= 50,
+      "scripts/desktop-host-bridge.mjs must be a thin shim forwarding to public/desktop-host-bridge.mjs"
+    )
 
     // @ts-expect-error ESM script module outside src/
     const bridge = await import("../../scripts/desktop-host-bridge.mjs")

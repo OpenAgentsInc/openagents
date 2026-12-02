@@ -253,11 +253,10 @@ describe("OpenAgents Control Plane MCP Server (scripts/openagents-mcp.mjs)", () 
       assert.isFalse(projDel.result.isError)
       assert.isTrue((projDel.result.structuredContent as { ok: boolean }).ok)
 
-      // 4. Verify public/openagents-mcp.mjs stays byte-identical to scripts/openagents-mcp.mjs
-      assert.strictEqual(
-        fs.readFileSync(path.resolve("public/openagents-mcp.mjs"), "utf8"),
-        fs.readFileSync(path.resolve("scripts/openagents-mcp.mjs"), "utf8")
-      )
+      // 4. Verify scripts/openagents-mcp.mjs is a thin shim forwarding to public/openagents-mcp.mjs
+      const mcpShim = fs.readFileSync(path.resolve("scripts/openagents-mcp.mjs"), "utf8")
+      assert.isTrue(mcpShim.includes("../public/openagents-mcp.mjs"))
+      assert.isAtMost(mcpShim.split("\n").length, 50)
     } finally {
       server.close()
       await dispose()

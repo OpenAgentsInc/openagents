@@ -147,11 +147,11 @@ describe("Issue #32: Per-Turn Hidden Git Checkpoints, 4-Source Diffs, File Save,
       assert.isTrue(isValidRouteAuthScope(spec.authScope), `Invalid scope for ${spec.path}`)
     }
     const repoRoot = path.resolve(import.meta.dirname, "../..")
-    const scriptsBridge = fs.readFileSync(path.join(repoRoot, "scripts/desktop-host-bridge.mjs"))
-    const publicBridge = fs.readFileSync(path.join(repoRoot, "public/desktop-host-bridge.mjs"))
+    const scriptsBridge = fs.readFileSync(path.join(repoRoot, "scripts/desktop-host-bridge.mjs"), "utf8")
     assert.isTrue(
-      scriptsBridge.equals(publicBridge),
-      "scripts/desktop-host-bridge.mjs and public/desktop-host-bridge.mjs must be byte-identical"
+      scriptsBridge.includes("../public/desktop-host-bridge.mjs") &&
+        scriptsBridge.split("\n").length <= 50,
+      "scripts/desktop-host-bridge.mjs must be a thin shim forwarding to public/desktop-host-bridge.mjs"
     )
   })
 

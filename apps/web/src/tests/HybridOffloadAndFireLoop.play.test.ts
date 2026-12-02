@@ -986,13 +986,11 @@ describe("ADE-6 Desktop Local GPU / Ollama / Inkling Discovery & Bridge Parity",
       await new Promise<void>((resolve) => inklingServer.close(() => resolve()))
     }
 
-    // 2. Assert scripts/desktop-host-bridge.mjs === public/desktop-host-bridge.mjs byte-for-byte
+    // 2. Assert scripts/desktop-host-bridge.mjs is a thin shim forwarding to public/desktop-host-bridge.mjs
     const repoRoot = path.resolve(import.meta.dirname, "../..")
-    const [scriptsBuf, publicBuf] = await Promise.all([
-      fs.readFile(path.join(repoRoot, "scripts/desktop-host-bridge.mjs")),
-      fs.readFile(path.join(repoRoot, "public/desktop-host-bridge.mjs"))
-    ])
-    expect(Buffer.compare(scriptsBuf, publicBuf)).toBe(0)
+    const scriptsSrc = await fs.readFile(path.join(repoRoot, "scripts/desktop-host-bridge.mjs"), "utf8")
+    expect(scriptsSrc).toContain("../public/desktop-host-bridge.mjs")
+    expect(scriptsSrc.split("\n").length).toBeLessThanOrEqual(50)
   })
 })
 

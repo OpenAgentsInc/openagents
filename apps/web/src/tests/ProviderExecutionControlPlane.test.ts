@@ -618,10 +618,13 @@ describe("Control-Plane Provider Execution Routes, SessionHub, ProjectLifecycle,
   it("verifies desktop-host-bridge.mjs byte-identity, zero raw env spreads (incl. execGit), dangling/live symlink confinement, full loopback security & Phase A translation, and strict-protocol local harnesses (claude-code, codex-app-server, gemini-acp, generic acp, oa-worker w/ payload.cwd)", async () => {
     const scriptsPath = path.resolve("scripts/desktop-host-bridge.mjs")
     const publicPath = path.resolve("public/desktop-host-bridge.mjs")
-    const bridgeScriptSrc = fs.readFileSync(scriptsPath, "utf8")
-    expect(bridgeScriptSrc).toBe(fs.readFileSync(publicPath, "utf8"))
+    const shimSrc = fs.readFileSync(scriptsPath, "utf8")
+    expect(shimSrc).toContain("../public/desktop-host-bridge.mjs")
+    expect(shimSrc.split("\n").length).toBeLessThanOrEqual(50)
+    const bridgeScriptSrc = fs.readFileSync(publicPath, "utf8")
     expect(bridgeScriptSrc).not.toContain("...process.env")
     execFileSync(process.execPath, ["--check", scriptsPath])
+    execFileSync(process.execPath, ["--check", publicPath])
 
     // @ts-expect-error ESM script module outside src/
     const bridgeMod = (await import("../../scripts/desktop-host-bridge.mjs")) as Record<string, unknown>

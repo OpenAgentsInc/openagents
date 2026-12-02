@@ -769,6 +769,10 @@ export const runArchitectureCheck = async (rootDir = process.cwd()) => {
     }
   }
 
+  // 6. Monolith line-count ratchet & duplicate .mjs script check across apps/ and packages/
+  const monorepoRoot = path.resolve(rootDir, "../..")
+  violations.push(...(await auditMonolithRatchetAndDuplicateScripts(monorepoRoot)))
+
   return {
     ok: violations.length === 0,
     routeFilesAudited: allRouteFiles.length,
@@ -777,6 +781,172 @@ export const runArchitectureCheck = async (rootDir = process.cwd()) => {
     hygieneFilesAudited,
     violations
   }
+}
+
+export const MAX_NEW_SOURCE_FILE_LINES = 1500
+export const MAX_NEW_TEST_FILE_LINES = 2000
+
+/**
+ * Monotonic downward line-count ratchet for legacy oversized files (>1,500 lines source,
+ * >2,000 lines test). As monoliths are decomposed, lower these caps in the same commit
+ * and never raise them. Any new file exceeding the ceiling fails `check:arch`.
+ */
+export const LEGACY_FILE_LINE_RATCHET = {
+  "apps/web/src/client/BareApp.ts": 17094,
+  "apps/web/public/desktop-host-bridge.mjs": 14072,
+  "apps/web/src/sandbox/bridge-server.ts": 7433,
+  "apps/web/src/client/App.ts": 7339,
+  "apps/web/src/server/apiRoutes.ts": 7040,
+  "apps/web/src/tests/BareApp.test.ts": 5943,
+  "apps/web/src/server/SessionHub.ts": 5906,
+  "packages/agent/src/OpenAgentsEngine.ts": 5585,
+  "packages/agent/src/oaHarnessCore.ts": 5352,
+  "apps/web/src/tests/OaWorkerHarness.test.ts": 5002,
+  "packages/effect-3d/src/gpu.ts": 4586,
+  "apps/desktop/src/main/desktop.ts": 4481,
+  "packages/agent/src/oaWorkerHarnessPlugin.ts": 4147,
+  "apps/web/confect/snapshots.impl.ts": 4118,
+  "apps/web/src/server/DesktopHostHub.ts": 3845,
+  "apps/web/src/client/components/DesktopIdeWorkbench.ts": 3747,
+  "apps/web/src/client/pages/ProjectWorkspacePage.ts": 3702,
+  "apps/web/src/client/commands/SessionCommands.ts": 3643,
+  "apps/web/src/server/ProviderAccountService.ts": 3574,
+  "apps/web/confect/projectWorkspace.impl.ts": 3566,
+  "apps/web/src/client/components/InspectorPane.ts": 3421,
+  "apps/web/src/server/AgentReadyData.ts": 3178,
+  "apps/web/src/sandbox/workspace.ts": 3135,
+  "apps/web/public/openagents-mcp.mjs": 2998,
+  "apps/web/src/sandbox/providers.ts": 2965,
+  "packages/effect-3d/src/prefabs/tensor-viz.ts": 2964,
+  "apps/web/src/client/pages/SettingsPage.ts": 2938,
+  "apps/desktop/src/main/desktop.test.ts": 2815,
+  "apps/web/src/server/SessionEventStore.ts": 2690,
+  "packages/shared/src/provider-adapter-core.ts": 2641,
+  "apps/web/src/server/ProjectCoordinator.ts": 2581,
+  "packages/ui/src/ai/OAComposer.ts": 2576,
+  "apps/web/src/sandbox/preview-manager.ts": 2519,
+  "packages/shared/src/coordinator-decision.ts": 2468,
+  "apps/web/src/client/services/BareConvexSync.ts": 2320,
+  "apps/web/src/mcp/ProgressiveGateway.ts": 2301,
+  "apps/web/src/server/GitHubWebhookService.ts": 2298,
+  "apps/web/src/client/queries/WorkspaceQueries.ts": 2287,
+  "apps/web/src/tests/SandboxProviderProxySecurity.test.ts": 2281,
+  "apps/web/src/server/ConsumerOAuthService.ts": 2226,
+  "apps/web/src/tests/MemoryLedger.test.ts": 2133,
+  "apps/web/src/mcp/ProjectsControlPlane.ts": 2108,
+  "apps/web/src/tests/ProviderExecutionControlPlane.test.ts": 2077,
+  "apps/web/src/tests/RemoteRuntimeAdapters.test.ts": 2058,
+  "apps/web/src/server/workflows/WorkflowPrimitives.ts": 2038,
+  "apps/web/src/server/TeamProjectStore.ts": 2022,
+  "apps/web/src/tests/McpCredentialVaultConvex.test.ts": 2012,
+  "apps/web/src/server/SandboxBridge.ts": 1988,
+  "packages/ui/src/PreviewPane.ts": 1945,
+  "apps/web/src/sandbox/provider-drivers.ts": 1913,
+  "apps/web/src/server/documentTextWorker.mjs": 1870,
+  "apps/web/src/client/components/BareTeamsProjects.ts": 1823,
+  "apps/web/src/server/routes/sourceControlRoutes.ts": 1816,
+  "packages/ui/src/PullRequestReviewPane.ts": 1810,
+  "apps/web/src/server/workflows/WorkflowService.ts": 1794,
+  "packages/effect-3d/src/prefabs/hud-widgets.ts": 1742,
+  "apps/web/src/mcp/CredentialVault.ts": 1737,
+  "packages/shared/src/preview.ts": 1731,
+  "apps/web/confect/notifications.impl.ts": 1713,
+  "apps/web/src/server/ProjectLifecycle.ts": 1712,
+  "packages/agent/src/workspaceIndex.ts": 1711,
+  "apps/web/src/server/TestTimeCapabilityService.ts": 1692,
+  "apps/web/src/server/AutonomousOrchestrator.ts": 1685,
+  "apps/web/src/server/runtimes/RemoteRuntimeAdapter.ts": 1664,
+  "apps/web/src/mcp/RuntimesControlPlane.ts": 1659,
+  "apps/web/src/server/ProjectWorkspaceStore.ts": 1648,
+  "apps/web/src/client/components/Sidebar.ts": 1643,
+  "apps/web/src/client/services/DesktopLayers.ts": 1628,
+  "packages/ui/src/DiffView.ts": 1576,
+  "packages/shared/src/workspace-core.ts": 1560,
+  "apps/web/src/sandbox/pty-manager.ts": 1526,
+  "apps/desktop/src/main/psionic/store.ts": 1505
+}
+
+const RATCHET_SKIP_DIRS = new Set([
+  "node_modules",
+  "dist",
+  "out",
+  "Generated",
+  ".git",
+  ".next",
+  "coverage"
+])
+
+async function walkRatchetFiles(dir) {
+  let entries
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const out = []
+  for (const entry of entries) {
+    if (RATCHET_SKIP_DIRS.has(entry.name)) continue
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      out.push(...(await walkRatchetFiles(full)))
+    } else if (
+      entry.isFile() &&
+      (entry.name.endsWith(".ts") || entry.name.endsWith(".mjs")) &&
+      !entry.name.endsWith(".d.ts")
+    ) {
+      out.push(full)
+    }
+  }
+  return out
+}
+
+export async function auditMonolithRatchetAndDuplicateScripts(monorepoRoot) {
+  const violations = []
+  for (const top of ["apps", "packages"]) {
+    const files = await walkRatchetFiles(path.join(monorepoRoot, top))
+    for (const abs of files) {
+      const rel = path.relative(monorepoRoot, abs).replaceAll(path.sep, "/")
+      const content = await fs.readFile(abs, "utf8")
+      const lineCount = content.length === 0 ? 0 : content.split("\n").length - (content.endsWith("\n") ? 1 : 0)
+      const isTest = rel.endsWith(".test.ts") || rel.endsWith(".spec.ts")
+      const defaultLimit = isTest ? MAX_NEW_TEST_FILE_LINES : MAX_NEW_SOURCE_FILE_LINES
+      const ceiling = Object.prototype.hasOwnProperty.call(LEGACY_FILE_LINE_RATCHET, rel)
+        ? LEGACY_FILE_LINE_RATCHET[rel]
+        : defaultLimit
+      if (lineCount > ceiling) {
+        violations.push(
+          `${rel}: ${lineCount} lines exceeds ceiling of ${ceiling} lines (decompose into focused modules instead of growing monoliths)`
+        )
+      }
+    }
+  }
+
+  // Zero duplicate .mjs scripts between apps/web/scripts/ and apps/web/public/
+  const scriptsDir = path.join(monorepoRoot, "apps/web/scripts")
+  const publicDir = path.join(monorepoRoot, "apps/web/public")
+  try {
+    const scriptEntries = await fs.readdir(scriptsDir)
+    for (const name of scriptEntries) {
+      if (!name.endsWith(".mjs")) continue
+      const publicPath = path.join(publicDir, name)
+      try {
+        await fs.access(publicPath)
+      } catch {
+        continue
+      }
+      const scriptSrc = await fs.readFile(path.join(scriptsDir, name), "utf8")
+      const lines = scriptSrc.split("\n").length
+      if (lines > 50) {
+        violations.push(
+          `apps/web/scripts/${name}: ${lines} lines duplicates apps/web/public/${name}; keep scripts/${name} as a <=50-line forwarding shim`
+        )
+      }
+    }
+  } catch {
+    // ignore if running outside monorepo layout
+  }
+
+  return violations
 }
 
 const isDirectCli =

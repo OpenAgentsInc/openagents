@@ -231,11 +231,10 @@ describe("WP-B: Isolated Per-Thread Git Worktrees on Connected Desktop Hosts", (
   })
 
   it("executes real git E2E lifecycle (ensure -> isolated edits -> reuse -> status -> list -> remove) without touching main checkout", async () => {
-    // Verify public/scripts and public/src mirror parity
-    assert.strictEqual(
-      fs.readFileSync(path.resolve("public/desktop-host-bridge.mjs"), "utf8"),
-      fs.readFileSync(path.resolve("scripts/desktop-host-bridge.mjs"), "utf8")
-    )
+    // Verify scripts/desktop-host-bridge.mjs is a thin shim forwarding to public/desktop-host-bridge.mjs
+    const bridgeShim = fs.readFileSync(path.resolve("scripts/desktop-host-bridge.mjs"), "utf8")
+    assert.isTrue(bridgeShim.includes("../public/desktop-host-bridge.mjs"))
+    assert.isAtMost(bridgeShim.split("\n").length, 50)
     assert.strictEqual(
       fs.readFileSync(path.resolve("public/oa-desktop.cjs"), "utf8"),
       fs.readFileSync(path.resolve("src/sandbox/oa-desktop.cjs"), "utf8")
