@@ -2,6 +2,14 @@
 
 > Historical entries from 2026-10-29 through 2026-11-02 (95 sections) were archived verbatim to [docs/archive/needs-owner-2026-11.md](docs/archive/needs-owner-2026-11.md) (#13845).
 
+## Update `OpenAgentsInc/openagents.com` vendor pin for unified root workspace & `@openagentsinc/*` packages (#14277, 2026-12-02)
+
+- [ ] When bumping `vendor/openagents` in the private `OpenAgentsInc/openagents.com` shell past `#14277`, update its workspace and Dockerfile references:
+  - `vendor/openagents/web/` moved to `vendor/openagents/apps/web/` with a unified root `pnpm-workspace.yaml` and extracted packages under `vendor/openagents/packages/{shared,ui,agent,voice,effect-acp,effect-3d}/`.
+  - All workspace npm package names are universally scoped `@openagentsinc/*` (replace any `@openagents/*` imports if present).
+  - Sandbox container builds using `apps/web/Dockerfile.sandbox` expect build context at repo root so `COPY packages/shared/ ./packages/shared/` resolves cleanly alongside the `node_modules/@openagentsinc/shared` symlink.
+  - Game Engine web surfaces moved from `apps/metaverse-web/` to `metaverse/web/` (and books to `books/`).
+
 ## Retire legacy `com.openagents.desktop-update` LaunchAgent on developer Macs (#14260, 2026-12-02)
 
 - [ ] `apps/openagents-desktop/` was deleted in `#14260` (canonical Desktop is now Electron `apps/desktop/`). On any Mac that previously ran `apps/openagents-desktop/install.sh --agent`, boot out and delete the legacy LaunchAgent so it stops invoking the deleted script every 15 minutes:

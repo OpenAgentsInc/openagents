@@ -1,6 +1,6 @@
 # Invariants — apps/INVARIANTS.md
 
-> Scope: Desktop, iOS, web, CLI, Coder, Metaverse OS (6 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Desktop, iOS, web, CLI, Coder (6 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## Coder reads foreign conversations as bounded inert data
 

@@ -229,13 +229,13 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
       channel: "latest"
     })
 
-    expect(resolveUpdaterCacheDirName("@openagentsinc/desktop")).toBe("@openagentsdesktop-updater")
-    expect(formatAppUpdateYml(getPublishConfig("prod"), "@openagentsdesktop-updater")).toBe(
+    expect(resolveUpdaterCacheDirName("@openagentsinc/desktop")).toBe("@openagentsincdesktop-updater")
+    expect(formatAppUpdateYml(getPublishConfig("prod"), "@openagentsincdesktop-updater")).toBe(
       [
         "provider: generic",
         "url: https://openagents.com/update/api/latest/desktop/openagents/",
         "channel: latest",
-        "updaterCacheDirName: '@openagentsdesktop-updater'"
+        "updaterCacheDirName: '@openagentsincdesktop-updater'"
       ].join("\n") + "\n"
     )
 
@@ -299,7 +299,7 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
 
         const yml = fs.readFileSync(path.join(resourcesDir, "app-update.yml"), "utf8")
         expect(yml).toBe(
-          formatAppUpdateYml(getPublishConfig(tc.channel), "@openagentsdesktop-updater")
+          formatAppUpdateYml(getPublishConfig(tc.channel), "@openagentsincdesktop-updater")
         )
         expect(yml).toContain(`url: ${tc.expectedUrl}`)
         if (tc.platform === "darwin") {

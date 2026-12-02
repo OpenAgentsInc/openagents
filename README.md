@@ -5,20 +5,19 @@ earn from, on open protocols and Bitcoin.
 
 ## Desktop & Mobile Apps
 
-Cross-platform **macOS, Linux, Windows, iOS, and Android** apps built on a single `@effect/ui` frontend (`web/`):
+Cross-platform **macOS, Linux, Windows, iOS, and Android** apps built on one root Effect/TS pnpm workspace (`packages/@openagentsinc/*` + `apps/`):
 
-- **Desktop (`apps/desktop/`):** Electron + `@effect/ui` + embedded `@opencode/sdk/effect` coding agent ([`apps/desktop/README.md`](apps/desktop/README.md)) · [Download for Mac at openagents.com](https://openagents.com/)
-- **iOS (`apps/ios/`):** Thin SwiftUI + `web/` WKWebView client · [Join the TestFlight](https://testflight.apple.com/join/dvQdns5B) ([`apps/ios/README.md`](apps/ios/README.md))
-- **Android (`apps/android/`):** Native Android client wrapping `web/`
-- **Web & Control Plane (`web/`):** Unified `@effect/ui` ADE frontend, `@openagentsinc/effect-acp`, `effect-3d`, Effect MCP 2026, and Confect/Convex backend ([`web/README.md`](web/README.md))
+- **Desktop (`apps/desktop/`):** Electron + `@openagentsinc/ui` (`@effect/ui`) + embedded `@openagentsinc/agent` (`@opencode/sdk/effect`) coding agent ([`apps/desktop/README.md`](apps/desktop/README.md)) · [Download for Mac at openagents.com](https://openagents.com/)
+- **iOS (`apps/ios/`):** Thin SwiftUI + `apps/web/` WKWebView client · [Join the TestFlight](https://testflight.apple.com/join/dvQdns5B) ([`apps/ios/README.md`](apps/ios/README.md))
+- **Android (`apps/android/`):** Native Android client wrapping `apps/web/`
+- **Web & Control Plane (`apps/web/` + `packages/`):** Unified `@effect/ui` ADE frontend, `@openagentsinc/{shared,ui,agent,voice,effect-acp,effect-3d}`, Effect MCP 2026, and Confect/Convex backend ([`apps/web/README.md`](apps/web/README.md))
 
 ### Build & Run from Source
 
 **Desktop (macOS / Linux / Windows):**
 
 ```sh
-pnpm --dir web install
-pnpm --dir apps/desktop install
+pnpm install
 
 # Development with Vite HMR:
 pnpm --dir apps/desktop dev
@@ -27,11 +26,12 @@ pnpm --dir apps/desktop dev
 apps/desktop/build.sh --open
 ```
 
-**Web & Shared `@effect/ui` Workspace:**
+**Web & Shared `@openagentsinc/*` Workspace:**
 
 ```sh
-pnpm --dir web dev
-pnpm --dir web verify
+pnpm check:packages && pnpm test:packages
+pnpm --dir apps/web dev
+pnpm --dir apps/web verify
 ```
 
 **iOS (Xcode Simulator):**
@@ -40,7 +40,7 @@ pnpm --dir web verify
 apps/ios/build.sh
 ```
 
-**Coax Compiler, CLI & Game Engine (`metaverse/engine/`, `everglade/`, `gamebuilder/`, `metaverse/web/`):**
+**Coax Compiler, CLI & Game Engine (`metaverse/{engine,worlds,everglade,gamebuilder,rules,web,assets}/`):**
 
 ```sh
 coax/build.sh

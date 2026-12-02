@@ -2,8 +2,8 @@
 name: desktop-ship-verify
 description: >-
   Use when building, packaging, shipping, or verifying changes to OpenAgents
-  Desktop (apps/desktop/ Electron + @effect/ui + @opencode/sdk/effect),
-  OpenAgents Web (web/), or OpenAgents iOS (apps/ios/).
+  Desktop (apps/desktop/ Electron + @openagentsinc/ui + @openagentsinc/agent),
+  OpenAgents Web (apps/web/), shared packages (packages/@openagentsinc/*), or OpenAgents iOS (apps/ios/).
 ---
 
 # OpenAgents Desktop & Mobile Ship & Verification Runbook
@@ -22,14 +22,20 @@ fi
 
 ## 2. Develop & Test in a Fresh Worktree
 - Branch from `origin/main`: `git worktree add ../oa-<topic> origin/main`.
+- Install workspace links once at repo root (`pnpm install`).
+- Run shared package checks & tests:
+  ```sh
+  pnpm check:packages
+  pnpm test:packages
+  ```
 - Run Desktop typecheck and tests:
   ```sh
   pnpm --dir apps/desktop typecheck
   pnpm --dir apps/desktop test
   ```
-- Run shared `web/` verification gate (covers `@effect/ui`, `effect-acp`, `effect-3d`, `check:native-bridges`, tests, web build, and mobile WebUI build):
+- Run `apps/web/` verification gate (covers `@effect/ui`, `check:native-bridges`, tests, web build, and mobile WebUI build):
   ```sh
-  pnpm --dir web verify
+  pnpm --dir apps/web verify
   ```
 - If you touched iOS (`apps/ios/` or mobile bridge):
   ```sh
