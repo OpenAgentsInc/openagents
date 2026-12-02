@@ -39,13 +39,13 @@ and `openagents login` joins a computer's key to an account.
 | | `nostr_challenge`, `nostr_login`, `auth_logged_in` | `POST /api/auth/nostr/challenge`, `POST /api/auth/nostr`, and the session and cookie every login ends in |
 | [auth-policy.coax](../../coax/web/api/auth-policy.coax) | `ap_credentials`, `ap_admit`, `ap_limited_admit`, `ap_session` | The decisions `auth.c` asks for: one credential, a route's rule, an email session's limits, a session's clocks (`#authority`) |
 | [0146_auth_login.sql](../../coax/web/api/migrations/0146_auth_login.sql) | `auth.nostr_challenge`, `auth.nostr_spend` | The challenge row, and spending a challenge and an event ID together |
-| [login.coax](../../apps/openagents-web/login.coax), [key.js](../../apps/openagents-web/login/key.js) | `lg_key`, `lg_signed`; `sign` | The `/login` page's key login, and the page JavaScript that asks the NIP-07 extension to sign |
+| `login.coax`, `key.js` | `lg_key`, `lg_signed`; `sign` | The `/login` page's key login, and the page JavaScript that asks the NIP-07 extension to sign |
 | [account.coax](../../apps/openagents-cli/account.coax) | `acct_call`, `cli_login`, `cli_logout` | The CLI: every request signed with `n98s_header`, and the device login |
 | [account_rules.coax](../../apps/openagents-cli/account_rules.coax) | `ar_machine`, `ar_link`, `ar_poll`, `ar_logout` | The CLI's decisions: the machine name it sends, the link it prints, when it stops polling, what logout may forget (`#authority`) |
 | [agents.c](../../coax/web/api/agents.c) | `device` | The API's `/api/auth/device/` routes |
 | [agent-policy.coax](../../coax/web/api/agent-policy.coax) | `ag_link` | Whether a logged-in person may link a new key (`#authority`) |
 | [0098_cli_callers.sql](../../coax/web/api/migrations/0098_cli_callers.sql), [0147_auth_agents.sql](../../coax/web/api/migrations/0147_auth_agents.sql) | `auth.device_start`, `auth.device_poll`, `auth.device_look`; `auth.device_link` | The device request's table and its rules |
-| [private.coax](../../apps/openagents-web/private.coax) | `pv_device_due`, `pv_device_approve` | The `/login/device` page: the computer's name, and APPROVE |
+| `private.coax` | `pv_device_due`, `pv_device_approve` | The `/login/device` page: the computer's name, and APPROVE |
 | [nip01-verify.coax](../../apps/openagents-web/nip/nip01-verify.coax) | `nv_run` | The `/nip/01` page's verifier: the shared event reader and BIP-340 on the page's captured event and its edited copies |
 
 The design is [docs/auth](../../docs/auth/README.md):

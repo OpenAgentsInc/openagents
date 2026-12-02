@@ -15,10 +15,10 @@
 // Layout is in the skin's units, drawn PN_SCALE device points per unit.
 //   scripts/check.sh
 
-#load "../../components/raster/host-tables.coax";
-#load "../../components/kit/controls.coax";
-#load "../../components/kit/form.coax";
-#load "../../components/skin/metaverse.coax";
+#load "../../metaverse-engine/ui/comp/raster/host-tables.coax";
+#load "../../metaverse-engine/ui/comp/kit/controls.coax";
+#load "../../metaverse-engine/ui/comp/kit/form.coax";
+#load "../../metaverse-engine/ui/comp/skin/metaverse.coax";
 
 PN_SCALE :: 1.0;
 PN_MAX_VERTICES :: 24576;

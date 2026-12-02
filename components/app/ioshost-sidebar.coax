@@ -1,3 +1,0 @@
-// Compatibility shim: ioshost-sidebar has been unified into components/app/sidebar.coax.
-#load "sidebar.coax";
-#load "ioshost-sidebar-checks.coax" #test;

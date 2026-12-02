@@ -11,7 +11,7 @@
 #load "hud-sight.coax";   // what floats over a body shows while the body does
 #load "hud-plates.coax";  // where the plates over bodies go
 #load "trace.coax";        // the layout trace the HUD overlap check attaches (#13076)
-#load "../../components/layout/text.coax";
+#load "../../coax/lib/ui_core/layout/text.coax";
 
 // Words for the realm's renderer to set: each a run of text in a role at a baseline, its left end or
 // its centre, optionally in its own ink. The text lives in one buffer. With a layout trace attached

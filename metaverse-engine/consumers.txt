@@ -75,3 +75,5 @@ adopt metaverse-engine/gpu/ple-shader.coax #13857
 adopt metaverse-engine/gpu/splat-sort.coax #13857
 adopt metaverse-engine/content/desktop-viewer-bridge.coax #13857
 built metaverse-engine/content/model-view.coax metaverse-engine/content/desktop-viewer-bridge.coax
+
+pipeline metaverse-engine/agent/pin.coax coax/web/drive.coax  # deterministic browser session pinning (#14260)

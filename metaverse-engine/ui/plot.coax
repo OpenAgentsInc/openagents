@@ -1,6 +1,6 @@
 // Display-list line adapter for the existing twelve-float world HUD backend.
 #load "draw.coax";
-#load "../../components/kit/plot.coax";
+#load "comp/kit/plot.coax";
 #load "arwes-draw.coax";
 // The same solid HUD primitive also projects shared slider/control boxes.
 hd_control_boxes :: (out:[]f32,n:int,list:[]Prim,p:HdPen)->int {

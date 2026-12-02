@@ -27,8 +27,8 @@
 # the growth is not red. A count that falls is the new baseline.
 set -uo pipefail
 export LC_ALL=C
-CN_FILES=(everglade/features.coax coax/web/components-check.coax proto/wire-allowlist.txt coax/tools-port.txt metaverse-engine/layer-allowlist.txt contexts.txt coax/web/api/schema.sql ':(glob)coax/web/api/*.c')
-CN_NAMES="parity-known parity-gaps components-to-move wire-allowlist tools-port layer-engine-up layer-everglade-up layer-tests layer-context sql-rules-routes"
+CN_FILES=(everglade/features.coax proto/wire-allowlist.txt coax/tools-port.txt metaverse-engine/layer-allowlist.txt contexts.txt coax/web/api/schema.sql ':(glob)coax/web/api/*.c')
+CN_NAMES="parity-known parity-gaps wire-allowlist tools-port layer-engine-up layer-everglade-up layer-tests layer-context sql-rules-routes"
 cn_show() {   # rev: NAME VALUE lines (a count whose file is missing at REV is left out)
   local r="$1"
   git show "$r:everglade/features.coax" 2> /dev/null | awk '

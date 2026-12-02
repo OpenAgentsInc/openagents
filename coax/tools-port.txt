@@ -109,7 +109,6 @@ coax/web/api/test_zchat.py
 coax/web/cdn.sh
 coax/web/check-visuals.sh
 coax/web/chrome.ts
-coax/web/connect-pylon-page.ts
 coax/web/deploy.sh
 coax/web/frametime.ts
 coax/web/golden-check.sh
@@ -144,7 +143,6 @@ coax/web/style-measures.test.ts
 coax/web/style-measures.ts
 coax/web/tests/connect_pylon_browser.ts
 coax/web/tests/connect_pylon_package.test.ts
-coax/web/tests/connect_pylon_page.test.ts
 coax/web/tests/connect_pylon_wasm.test.ts
 coax/web/tests/home_live_browser.ts
 coax/web/tests/home_live_wasm.test.ts

@@ -15,7 +15,7 @@
 #load "hud.coax";
 // The HUD's rules (a bar's trail, a banner's fade, the map's projection) are the components'
 // (components/spec.md Phase 5): one implementation for the realms and the HUD components.
-#load "../../components/core/hud.coax";
+#load "comp/core/hud.coax";
 
 HUD_SCIFI :: 0; HUD_FANTASY :: 1; HUD_STYLES :: 2;
 

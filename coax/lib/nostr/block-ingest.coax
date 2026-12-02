@@ -6,8 +6,8 @@
 #load "niper-envelope.coax";
 #load "nip44-envelope.coax";
 #load "nip34-event.coax";
-#load "../../../components/core/text.coax";
-#load "../../../components/core/space.coax";
+#load "../ui_core/core/text.coax";
+#load "../ui_core/core/space.coax";
 #load "block-ingest-checks.coax" #test;
 #authority;
 NB_OK :: 0; NB_EVENT :: 1; NB_RESERVED :: 2; NB_ENGRAM :: 3;

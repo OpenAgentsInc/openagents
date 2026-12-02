@@ -8,9 +8,9 @@
 // its own: every node is a kit component (components/kit/frames.coax and dock.coax), the stylesheet is
 // the mono skin's, and this file names no colour, face or size (coax/web/tool.sh editor-skin-check).
 //   coax/bin/coax test apps/openagents-web/range-pane.coax
-#load "../../components/kit/dock.coax";
-#load "../../components/backend/dom.coax";
-#load "../../components/core/text.coax";   // text_put_int
+#load "../../metaverse-engine/ui/comp/kit/dock.coax";
+#load "../../metaverse-engine/ui/comp/backend/dom.coax";
+#load "../../coax/lib/ui_core/core/text.coax";   // text_put_int
 #load "../../everglade/server/range-wire.coax";
 
 RP_CSS :: 28672;

@@ -5,7 +5,7 @@
 // them. The draft's values, paths and saves come from components/adapters/json-fields.coax.
 // A draft that is past the bounds still shows the rows that fit, with a notice row
 // first that says how many it shows (PJ_NOTICE_*).
-#load "../../../components/adapters/json-fields.coax";
+#load "../ui_core/adapters/json-fields.coax";
 PJ_DRAFT_MAX :: 262144;   // bytes of a draft's answer a surface reads (twice what the drafter writes at most)
 PJ_NODES :: 8192;         // JSON values in it (about three times a full draft's)
 PJ_ROWS :: JF_MAX + 8;    // the entries, the seven headings and the notice

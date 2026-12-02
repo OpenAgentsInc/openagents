@@ -1,7 +1,7 @@
 // Made by gamebuilder/tools/engine-list.coax from the OpenAgents Metaverse Engine's book.
 // Don't edit it: run coax/web/tool.sh gamebuilder/tools/engine-list.coax to regenerate.
 // docs/engine-upgrades.md, "The engine capability list".
-ENG_PIN :: "f7b7bbb4e4789f0b79cdcbbc9b0cc4e0aa6d8c59";
+ENG_PIN :: "3c29e038151306876241d71fa3a75ad177a37af6";
 ENG_N :: 103;
 ENG_IMPLEMENTED :: 0; ENG_PARTLY :: 1; ENG_DRAFT :: 2;
 // source: up to 4 files, "|" between them. folder: the engine folder most of them are in, "" for none.
@@ -180,7 +180,7 @@ ENG_ROWS :: [ENG_N] EngRow.[
     summary = "A realm as data played by one shared module. Composition for a first-time visitor: what was asked for, in view from the spawn, on a phone too. Four cameras over one controller: third person, first person, top-down and 2D side-on. Characters who talk, from the document's names, roles and lore."},
   EngRow.{number = 58, status = 1, title = "Everglade", part = "Realms", folder = "session",
     source = "coax/web/room/worker.coax|metaverse-engine/session/ledger.coax",
-    summary = "Everglade combines the forest city, characters, the watch, quests, combat, fire, boats and the Cultist Raid. Its current page is everglade5e.coax, with content in everglade/legacy/v1/ and the shared movement step in everglade-step.coax."},
+    summary = "Everglade combines the forest city, characters, the watch, quests, combat, fire, boats and the Cultist Raid. Its current room client lives in everglade/ (with world planning in everglade/world/plan.coax and the shared movement step in everglade-step.coax), while the legacy v1 entry page remains..."},
   EngRow.{number = 59, status = 2, title = "Dead Gears", part = "Realms", folder = "",
     source = "",
     summary = "A crowd under a frame budget: entities, systems in a fixed order, flow fields. Porting a game's rules with every check of the original test suite. Lighting that tells time: each wave later in the day."},
@@ -257,12 +257,12 @@ ENG_ROWS :: [ENG_N] EngRow.[
     source = "metaverse-engine/core/frame-report.coax|metaverse-engine/examples/profile-a-frame.coax|coax/web/realm-perf.coax|coax/web/golden-frames.coax",
     summary = "How to read a run of frames: median, 95th percentile, the longest frame and late frames, and why the rule takes the 95th percentile and the longest frame, not the average. How to tell a slow page from a busy machine. How goldens and probes catch a page that starts but draws nothing, or draws..."},
   EngRow.{number = 84, status = 1, title = "One realm on every host", part = "Shipping realms", folder = "host",
-    source = "metaverse-engine/session/lifecycle.coax|metaverse-engine/host/lifecycle.coax|metaverse-engine/render/loss-policy.coax|metaverse-engine/world/stream-walk-device.coax",
-    summary = "The host owns platform effects: the window, devices, GPU, audio, files and sockets. Coax owns gameplay, admission and recovery policy. metaverse-engine/host/README.md specifies aethyr-host-v1, including initialization, asynchronous ownership and failure behavior. Missing a contract version..."},
+    source = "metaverse-engine/session/lifecycle.coax|metaverse-engine/host/lifecycle.coax|metaverse-engine/host/aethyr-host-v2.coax|metaverse-engine/render/loss-policy.coax",
+    summary = "The host owns platform effects: the window, devices, GPU, audio, files and sockets. Coax owns gameplay, admission, memory budgeting, refresh cadence, and recovery policy. metaverse-engine/host/README.md specifies aethyr-host-v1 (initialization, asynchronous ownership, and failure behavior)..."},
   EngRow.{number = 85, status = 1, title = "Everyone can play", part = "Shipping realms", folder = "ui",
     source = "metaverse-engine/ui/settings.coax",
     summary = "metaverse-engine/ui/settings.coax owns the versioned record, its defaults and its codec. Each action has one key and one pad button. Binding a code already in use swaps the two bindings, leaving every action bound. Text size ranges from 100 to 200 percent in steps of 25. A malformed or..."},
-  EngRow.{number = 86, status = 1, title = "One server owns the scene", part = "Many players: a multiplayer engine", folder = "",
+  EngRow.{number = 86, status = 1, title = "One server owns the scene", part = "Many players: a multiplayer engine", folder = "net",
     source = "coax/web/room/room.coax|coax/web/room/room-host.c|coax/web/room/room-everglade.coax|coax/web/room/room-world.c",
     summary = "A server that runs the simulation without drawing anything. A fixed tick that owns time on the server, as chapter 1's clock owns it on the page. State that starts from declared values, never from whatever memory held. A check that fails the build when one field starts wrong."},
   EngRow.{number = 87, status = 1, title = "Server and client share one step and one world", part = "Many players: a multiplayer engine", folder = "",
@@ -287,7 +287,7 @@ ENG_ROWS :: [ENG_N] EngRow.[
     source = "metaverse-engine/net/interp.coax|everglade/client/net-core.coax",
     summary = "Drawing remote entities a short delay in the past. Estimating the server clock from pings. An adaptive delay from lateness, jitter and interval. What to do when the buffer runs dry."},
   EngRow.{number = 94, status = 1, title = "Effects are state, events are cues", part = "Many players: a multiplayer engine", folder = "",
-    source = "",
+    source = "everglade/shared/everglade-wire.coax|everglade/server/send.coax|coax/web/room/room-blocks.coax",
     summary = "Conditions, zones, buffs, holds and walls as entities with a start and a duration. Particles, sound, rings and status lines derived from those entities. One-shot events as cosmetic cues only. Why this makes late joiners correct and double application impossible."},
   EngRow.{number = 95, status = 1, title = "Offline is a local server", part = "Many players: a multiplayer engine", folder = "",
     source = "coax/web/room/room-worker.c|coax/web/room/room-tick.c|coax/web/room-worker.js|coax/web/room/worker.coax",

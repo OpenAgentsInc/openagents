@@ -4,8 +4,8 @@
 #load "relay_private.coax";
 #load "../../coax/lib/nostr/nip44-envelope.coax";
 #load "../../coax/lib/crypto/secp_fast.coax";
-#load "../../components/core/text.coax";
-#load "../../components/core/space.coax";
+#load "../../coax/lib/ui_core/core/text.coax";
+#load "../../coax/lib/ui_core/core/space.coax";
 #load "relay_write-checks.coax" #test;
 #authority;
 RW_OK :: 0; RW_EVENT :: 1; RW_AUTH :: 2; RW_RELAY :: 3;

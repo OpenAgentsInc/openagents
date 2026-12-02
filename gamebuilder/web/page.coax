@@ -20,7 +20,7 @@
 #load "login.coax";
 #load "chat.coax";
 #load "../../coax/lib/crypto/entropy.coax";
-#load "../../components/kit/dock.coax";   // the kit's slider (k_slider)
+#load "../../metaverse-engine/ui/comp/kit/dock.coax";   // the kit's slider (k_slider)
 #load "gpu-words.coax";     // what is said when the browser cannot run the builder (issue 14)
 #load "props-panel.coax";   // the settings panels, drawn from the registry
 #load "undo.coax";          // undo and redo: a step an edit

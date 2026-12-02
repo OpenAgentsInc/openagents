@@ -497,7 +497,6 @@
         "apps/openagents-web/microduck-bay.coax",
         "apps/openagents-web/microduck.coax",
         "apps/openagents-web/nip01.coax",
-        "apps/openagents-web/pylon.coax",
         "apps/openagents-web/speedrunhud.coax"
       ]
     },

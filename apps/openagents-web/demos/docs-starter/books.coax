@@ -7,9 +7,9 @@
 //   - Emits 0-KB-JS / 0-KB-Wasm HTML5 documents reusing components/skin/mono.coax CSS.
 // Test natively:
 //   coax/bin/coax test apps/openagents-web/demos/docs-starter/books.coax --library
-#load "../../../../components/skin/mono.coax";
-#load "../../../../components/ui/kit/stream_markdown.coax";
-#load "../../../../components/backend/html.coax";
+#load "../../../../coax/lib/ui_core/skin/mono.coax";
+#load "../../../../coax/lib/ui_core/ui/kit/stream_markdown.coax";
+#load "../../../../coax/lib/ui_core/backend/html.coax";
 #load "../../../../coax/lib/encoding/json.coax";
 #load "../../books-mermaid.coax";
 

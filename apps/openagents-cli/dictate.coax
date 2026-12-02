@@ -25,8 +25,8 @@
 // The controller is its own C library unit (Verse's voice engine names would
 // collide with this program's); its policy constants are loaded here.
 #load "../../coax/lib/local/dictation-wire.coax";
-#load "../shared/dictation-policy.coax";
-#load "../shared/dictation-text.coax";
+#load "../../coax/lib/dictation/dictation-policy.coax";
+#load "../../coax/lib/dictation/dictation-text.coax";
 #load "dictate-rules.coax";
 
 cxtool_out_flush :: () -> int #foreign #effects(all);

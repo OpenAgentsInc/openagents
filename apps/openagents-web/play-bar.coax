@@ -5,8 +5,8 @@
 // It has no look of its own. Its one node is the kit's (components/kit/frames.coax k_fullscreen) in the mono skin.
 // It asks the host for fullscreen (action 529, "fullscreen on" or "fullscreen off"); the host tells it when the
 // browser goes in or out of it, Esc included (event 15, slot 1 for in).
-#load "../../components/kit/frames.coax";
-#load "../../components/backend/dom.coax";
+#load "../../metaverse-engine/ui/comp/kit/frames.coax";
+#load "../../metaverse-engine/ui/comp/backend/dom.coax";
 
 PB_INBOX :: 64;
 PB_CSS :: 28672;

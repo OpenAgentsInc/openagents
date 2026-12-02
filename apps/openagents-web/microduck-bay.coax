@@ -10,8 +10,8 @@
 #load "../../metaverse-engine/anim/assembly-draw.coax";
 #load "../../metaverse-engine/ui/menu-wire.coax";
 #load "../../metaverse-engine/ui/plot.coax";
-#load "../../components/kit/controls.coax";
-#load "../../components/skin/arcade.coax";
+#load "../../metaverse-engine/ui/comp/kit/controls.coax";
+#load "../../metaverse-engine/ui/comp/skin/arcade.coax";
 #load "../../metaverse/microduck/presentation.coax";
 #load "../../metaverse/microduck-bay/crowd.coax";
 

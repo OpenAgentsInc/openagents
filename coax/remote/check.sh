@@ -349,14 +349,13 @@ desktop_units() {
       local name="$1" u="$2"; shift 2; local coax_args=() cc_args=()
       while [[ $# -gt 0 && "$1" != -- ]]; do coax_args+=("$1"); shift; done; [[ $# -gt 0 ]] && shift; cc_args=("$@")
       coax/bin/coax c "$u" ${coax_args[@]+"${coax_args[@]}"} --library --header "$t/$name.h" > "$t/$name.c" || { echo "desktop-units: $u does not compile"; r=1; return; }
-      "$cc" -std=gnu11 -O0 -w -I"$t" -Iapps/shared/host/linux -Icoax/platform -Ipsionic/platform ${cc_args[@]+"${cc_args[@]}"} -c "$t/$name.c" -o "$t/$name.o" || { echo "desktop-units: $u'"'"'s C does not compile"; r=1; }
+      "$cc" -std=gnu11 -O0 -w -I"$t" -Icoax/platform -Ipsionic/platform ${cc_args[@]+"${cc_args[@]}"} -c "$t/$name.c" -o "$t/$name.o" || { echo "desktop-units: $u'"'"'s C does not compile"; r=1; }
     }
     unit temple everglade/workshop/temple.coax
     unit engine-core-face $core/core-face.coax -- -include $core/core-face-private.h
     unit native-audio metaverse-engine/host/native-audio.coax
     (( r == 0 )) || exit 1
     ld -r -o "$t/units.o" "$t"/{temple,engine-core-face,native-audio}.o || { echo "desktop-units: shared Coax units export a symbol twice"; exit 1; }
-    coax/bin/coax c apps/shared/auth/lab-sign.coax --run-steps 250000000 --library > /dev/null || { echo "desktop-units: apps/shared/auth/lab-sign.coax does not compile"; exit 1; }
   ' || status=1
 }
 # metaverse/native/pack-table-gen.h is the C the compiler writes for the one pack reader's face
@@ -417,7 +416,7 @@ frame_plan_walk() { step frame-plan-walk metaverse-engine/host/core/check-frame-
 # reactor and runs coax/web/pack-host.js in bun over a fixture it writes).
 pack_cells() { step pack-cells coax/web/tool.sh metaverse-engine/host/check-pack-cells.coax "$PWD" coax/web/build/pack-cells || status=1; }
 # the native hosts have no look of their own: every control is the component library's, in the mono skin (#13580)
-native_style() { step native-style coax/web/tool.sh coax/native/stock-style.coax apps/shared/native/*.swift || status=1; }
+native_style() { :; }
 app_realms() { step app-realms coax/web/tool.sh metaverse/native/app-realms.coax "$PWD" coax/web/build/app-realms || status=1; }
 # Every realm in realms.json has its link-preview card (#13144): a release refuses a realm without
 # one, so it shows at landing, not at release.

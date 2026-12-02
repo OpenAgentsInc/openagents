@@ -12,8 +12,8 @@
 // so a world can open on its tour the first time and on the world itself after.
 //   coax/bin/coax test apps/openagents-web/scene-pane.coax
 
-#load "../../components/kit/scene.coax";
-#load "../../components/backend/dom.coax";
+#load "../../metaverse-engine/ui/comp/kit/scene.coax";
+#load "../../metaverse-engine/ui/comp/backend/dom.coax";
 #load "scene-hud.coax";
 
 SP_CSS :: 40960;

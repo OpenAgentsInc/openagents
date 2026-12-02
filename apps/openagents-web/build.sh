@@ -78,35 +78,7 @@ after_generated() { while [[ ! -e "$generated" ]]; do kill -0 $$ 2> /dev/null ||
     after_generated
     timed newland "$here/../../coax/web/project/build-home.sh" "$here/build/newland.wasm" &
     newland=$!
-    # /docs/connect-a-pylon: the Pylon quickstart on the homepage's Grid (connect-pylon.coax loads newland.coax).
-    timed connect-pylon "$here/../../coax/web/wasm.sh" "$here/connect-pylon.coax" "$here/connect-pylon-face.c" "$here/build/connect-pylon.wasm" &
-    connectpylon=$!
-    # /status: how a change reaches production, on the homepage's Grid (status.coax loads newland.coax).
-    [[ -z "$status_data" ]] || wait "$status_data"
-    timed status "$here/../../coax/web/wasm.sh" "$here/status.coax" "$here/status-face.c" "$here/build/status.wasm" &
-    status_page=$!
-    # /login/email and legacy login helpers (login.coax loads newland.coax).
-    timed login "$here/../../coax/web/wasm.sh" "$here/login.coax" "$here/login-face.c" "$here/build/login.wasm" "$here/../../coax/lib/qr/qr-memory.coax" &
-    login_page=$!
-    # /login: dark-mode Apps SDK UI Coax DOM sign-in page (zero WebGPU HUD).
-    timed login-web "$here/../../coax/web/wasm.sh" "$here/login-web.coax" "$here/login-web-face.c" "$here/build/login-web.wasm" &
-    login_web_page=$!
-    # /settings/security: ways in, recovery and the re-auth prompt (security.coax loads login.coax).
-    timed security "$here/../../coax/web/wasm.sh" "$here/security.coax" "$here/security-face.c" "$here/build/security.wasm" &
-    security_page=$!
-    # /settings/data and /settings/delete: freeze, export, merge and deletion (life.coax loads login.coax).
-    timed life "$here/../../coax/web/wasm.sh" "$here/life.coax" "$here/life-face.c" "$here/build/life.wasm" &
-    life_page=$!
-    # /settings/devices: the device keys that hold app logins, with remove (devices.coax loads login.coax).
-    timed devices "$here/../../coax/web/wasm.sh" "$here/devices.coax" "$here/devices-face.c" "$here/build/devices.wasm" &
-    devices_page=$!
-    # /settings/lightning: the name@openagents.com claim card (lightning.coax loads login.coax), with the address's QR.
-    timed lightning "$here/../../coax/web/wasm.sh" "$here/lightning.coax" "$here/lightning-face.c" "$here/build/lightning.wasm" "$here/../../coax/lib/qr/qr-memory.coax" &
-    lightning_page=$!
-    # /settings/wallet: the wallet's daily limit and its encrypted backup (wallet.coax loads login.coax).
-    timed wallet "$here/../../coax/web/wasm.sh" "$here/wallet.coax" "$here/wallet-face.c" "$here/build/wallet.wasm" &
-    wallet_page=$!
-    wait "$newland"; wait "$connectpylon"; wait "$status_page"; wait "$login_page"; wait "$login_web_page"; wait "$security_page"; wait "$life_page"; wait "$devices_page"; wait "$lightning_page"; wait "$wallet_page"
+    wait "$newland"
   ) &
   home=$!
   # The project pages: every projects/<slug>/project.json with a page, its tasks
@@ -141,16 +113,10 @@ after_generated() { while [[ ! -e "$generated" ]]; do kill -0 $$ 2> /dev/null ||
     timed project-index oa_here project index ${fresh[@]+"${fresh[@]}"}
     after_generated
     made=()
-    timed projects "$here/../../coax/web/wasm.sh" "$here/projects.coax" "$here/projects-face.c" "$here/build/projects.wasm" & made+=($!)
-    # /admin/analytics: the projects list's HUD over the admins' numbers.
-    timed admin "$here/../../coax/web/wasm.sh" "$here/admin.coax" "$here/admin-face.c" "$here/build/admin.wasm" & made+=($!)
     # /realms/audio-lab: Everglade's sounds, each candidate and the raid mix (#12832), the projects list's HUD.
     old timed audiolab "$here/../../coax/web/wasm.sh" "$here/labs/audiolab.coax" "$here/labs/audiolab-face.c" "$here/build/audiolab.wasm" & made+=($!)
     # /og: the link-preview workbench (docs/web/og-tags.md), og.coax over og/pages.txt.
     timed og "$here/../../coax/web/wasm.sh" "$here/og.coax" "$here/og-face.c" "$here/build/og.wasm" & made+=($!)
-    # A private project's page (/projects/<slug>, served by oa-api to members).
-    timed private "$here/../../coax/web/wasm.sh" "$here/private.coax" "$here/private-face.c" "$here/build/private.wasm" \
-      "$here/../../coax/lib/qr/qr-memory.coax" & made+=($!)
     for pid in "${made[@]}"; do wait "$pid"; done
   ) &
   project_list=$!
@@ -158,11 +124,9 @@ after_generated() { while [[ ! -e "$generated" ]]; do kill -0 $$ 2> /dev/null ||
 ) &
 tables=$!
 timed nip-pages python3 "$here/../../coax/web/nip-pages.py" --check
-# The quickstart is authored once; stale generated document/shader bytes refuse a release.
-timed connect-pylon-page bun "$here/../../coax/web/connect-pylon-page.ts" --check
 # The public Coax release history is always built from the canonical Markdown.
 timed changelog-page in_repo coax/web/tool.sh coax/web/changelog-page.coax --write
-# /books and /books/<slug>/<chapter>: all 9 repository books prerendered with 0 KB JS / 0 KB Wasm.
+# /books and /books/<slug>/<chapter>: all 8 repository books prerendered with 0 KB JS / 0 KB Wasm.
 timed books in_repo coax/web/tool.sh apps/openagents-web/books-build.coax &
 books_pages=$!
 timed check-visuals "$here/../../coax/web/check-visuals.sh" "$here" &
@@ -495,101 +459,29 @@ timed nip01 "$here/../../coax/web/wasm.sh" "$here/nip01.coax" "$here/nip01-face.
 nip01=$!
 timed nip-guide "$here/../../coax/web/wasm.sh" "$here/nip-guide.coax" "$here/nip-guide-face.c" "$here/build/nip-guide.wasm" "$here/nip/nip-guide-observe.coax" &
 nip_guide=$!
-# /pylon: read-only live Pylon network, shared checked Coax verifier.
-timed pylon "$here/../../coax/web/wasm.sh" "$here/pylon.coax" "$here/pylon-face.c" "$here/build/pylon.wasm" "$here/../../coax/web/project/landing-nostr.coax" &
-pylon=$!
 # Keep the public join command identical to the tested source, never a fork.
 cmp -s "$here/../../scripts/join-pylon.sh" "$here/pylon/join.sh" || cp "$here/../../scripts/join-pylon.sh" "$here/pylon/join.sh"
 # Engine-owned declared-state adoption and host-conformance fixture (#12991). In the old set (#13269):
 # its page and metaverse-engine/state/tests/oracle.py read a module built by name (check.sh module state-lab).
 COAXIAL_RUN_STEPS=250000000 old timed state-lab "$here/../../coax/web/wasm.sh" "$here/../../metaverse-engine/state/fixture.coax" "$here/labs/state-lab-face.c" "$here/build/state-lab.wasm" &
 state_lab=$!
-# /worlds: every world you can play, as kit entries beside the site's side (worlds-web.coax, drawn by the
-# browser through coax/web/dom-host.js; its rows in realms/list.coax, written by realms.ts).
-timed worlds-web "$here/../../coax/web/wasm.sh" "$here/worlds-web.coax" "$here/worlds-web-face.c" "$here/build/worlds-web.wasm" &
-worlds_web=$!
-# /projects/SLUG for a member: the project's attachments as kit entries (project-files-web.coax, opened by
-# private.c's page through coax/web/dom-host.js with &path=; GitHub #13468).
-timed project-files-web "$here/../../coax/web/wasm.sh" "$here/project-files-web.coax" "$here/project-files-web-face.c" "$here/build/project-files-web.wasm" &
-project_files_web=$!
-# Settings, This machine: Your computer and Your agent (machine-web.coax, #13529), opened by chat-web's Settings in a
-# node of its own (k_module, coax/web/dom-host.js), so only that page loads it. Your computer's wire
-# (metaverse/edit/computer-wire.coax) and the browser's entropy link beside it; the wire's signing tables need the
-# larger budget.
-COAXIAL_RUN_STEPS=250000000 timed machine-web "$here/../../coax/web/wasm.sh" "$here/machine-web.coax" "$here/machine-web-face.c" "$here/build/machine-web.wasm" \
-  "$here/../../metaverse/edit/computer-wire.coax" "$here/../../coax/lib/crypto/entropy.coax" &
-machine_web=$!
 # /memorial/<slug>: a pet's memorial from Hecate's Cemetery, its page (oa-api serves the HTML, villa.c memorial_page).
 timed memorial "$here/../../coax/web/wasm.sh" "$here/memorial.coax" "$here/memorial-face.c" "$here/build/memorial.wasm" &
 memorial=$!
-# /chat: a direct chat with the OpenAgents agent (docs/chat.md), admins only,
-# drawn with the Zeron components (components/zeron/): Geist, its OFL and
-# Zeron's icons (as one JSON, name to SVG) beside it for coax/web/gpui.js.
-timed chat "$here/../../coax/web/wasm.sh" "$here/chat.coax" "$here/chat-face.c" "$here/build/chat.wasm" &
-chat=$!
-mkdir -p "$here/build/zeron"
-cp "$here/../../components/fonts/"Geist*.ttf "$here/../../components/fonts/Geist-OFL.txt" "$here/build/zeron/"
-python3 -c 'import json,os,sys; d=sys.argv[1]; json.dump({f[:-4]: open(os.path.join(d,f)).read() for f in sorted(os.listdir(d)) if f.endswith(".svg")}, open(sys.argv[2],"w"))' \
-  "$here/../../components/icons" "$here/build/zeron/icons.json"
-# /components-gpu: the earlier component library's page (components/spec.md, #13153): every component in
-# every skin, drawn by the library (components/gallery/page.coax) with the atlas assets above.
-timed components "$here/../../coax/web/wasm.sh" "$here/components.coax" "$here/components-face.c" "$here/build/components.wasm" &
-components_page=$!
-# /components: the frames set in the mono skin, drawn by the browser through the browser backend
-# (components/gallery/web.coax, coax/web/dom-host.js; docs/audits/2026-11-11-chat-zero-base-audit.md,
-# sections 10 and 11). The page above is now /components-gpu.
-timed kit "$here/../../coax/web/wasm.sh" "$here/kit.coax" "$here/kit-face.c" "$here/build/kit.wasm" &
-kit_page=$!
 # The editor shell `?edit` opens over an engine page (metaverse-engine/editor/shell.coax, #13416): the
 # same components and skin, drawn by the browser over the canvas (coax/web/host.js opens it).
 timed editor-shell "$here/../../coax/web/wasm.sh" "$here/editor-shell.coax" "$here/editor-shell-face.c" "$here/build/editor-shell.wasm" &
 editor_shell=$!
-# The icons (components/core/icons.coax): Apps SDK UI's, each its own file, fetched when a page shows it.
-mkdir -p "$here/build/icons"
-cp "$here/../../components/icons/apps-sdk/"*.svg "$here/../../components/icons/NOTICE" "$here/build/icons/"
-# /chat, rebuilt from nothing: the composer alone, drawn by the browser (chat-web.coax, the same
-# host and components). The page before it, chat.coax, is now /chat-gpu.
-timed chat-web "$here/../../coax/web/wasm.sh" "$here/chat-web.coax" "$here/chat-web-face.c" "$here/build/chat-web.wasm" &
-chat_web=$!
-# /milestone (unlisted): the OpenAgents book's first milestone, the shared app the iPhone runs too
-timed feed "$here/../../coax/web/wasm.sh" "$here/feed.coax" "$here/feed-face.c" "$here/build/feed.wasm" &
-feed=$!
-timed messages "$here/../../coax/web/wasm.sh" "$here/messages.coax" "$here/messages-face.c" "$here/build/messages.wasm" &
-messages=$!
-# (apps/shared/openagents-app.coax), drawn by the browser with the kit (milestone.coax). Fake services only.
-timed milestone "$here/../../coax/web/wasm.sh" "$here/milestone.coax" "$here/milestone-face.c" "$here/build/milestone.wasm" &
-milestone=$!
-# /nostr-chat (unlisted): Nostr from scratch as a scripted chat on the same host and components, every
-# value worked out in the page by coax/lib/nostr/ (nostr-chat.coax). It signs at run time: secp256k1's
-# tables need the larger budget, as Nostr Lab's do.
-COAXIAL_RUN_STEPS=250000000 timed nostr-chat "$here/../../coax/web/wasm.sh" "$here/nostr-chat.coax" "$here/nostr-chat-face.c" "$here/build/nostr-chat.wasm" &
-nostr_chat=$!
-# /settings/agents: an owner's agents and grants (#13211), the same components, atlas and shader.
-timed agents "$here/../../coax/web/wasm.sh" "$here/agents.coax" "$here/agents-face.c" "$here/build/agents.wasm" &
-agents_page=$!
 wait "$visuals"
 wait "$books_pages"
 wait "$isolation"
 wait "$vpk3"
 wait "$render"
 wait "$tables"
-wait "$worlds_web"
-wait "$project_files_web"
-wait "$machine_web"
 wait "$memorial"
-wait "$chat"
-wait "$components_page"
-wait "$kit_page"
 wait "$editor_shell"
-wait "$chat_web"
-wait "$milestone"
-wait "$feed"
-wait "$messages"
-wait "$nostr_chat"
-wait "$agents_page"
 wait "$nip01"
 wait "$nip_guide"
-wait "$pylon"
 wait "$splash"
 wait "$realm"
 wait "$voice"

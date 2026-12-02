@@ -12,7 +12,7 @@
 //     here; arrows, Shift to select, Option for words, Command for lines and the ends, and
 //     Command-A, Z and Shift-Z.
 //   scripts/check.sh
-#load "../../components/core/edit.coax";
+#load "../../coax/lib/ui_core/core/edit.coax";
 
 // ---- limits (each said in words, with its number, where it shows)
 ATL_CARDS :: 96;           // events the pane keeps for all its agents; the oldest go first, and the timeline says so

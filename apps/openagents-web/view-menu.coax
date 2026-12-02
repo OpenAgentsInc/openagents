@@ -11,8 +11,8 @@
 // It has no look of its own: every node is a kit component (components/kit/frames.coax and dock.coax), the
 // stylesheet is the mono skin's, and this file names no colour, face or size (coax/web/tool.sh editor-skin-check).
 //   coax/bin/coax test apps/openagents-web/view-menu.coax
-#load "../../components/kit/dock.coax";
-#load "../../components/backend/dom.coax";
+#load "../../metaverse-engine/ui/comp/kit/dock.coax";
+#load "../../metaverse-engine/ui/comp/backend/dom.coax";
 
 VM_INBOX :: 40960;       // 128 items of two 127-byte names and their numbers, and the title
 VM_ITEMS :: 128;

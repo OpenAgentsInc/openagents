@@ -9,10 +9,10 @@
 // its spans are come from there; this file writes them as a terminal's
 // style sequences.
 
-#load "../../../components/core/markdown.coax";
-#load "../../../components/core/edit.coax";         // the composer's text: the one edit buffer
-#load "../../../components/backend/terminal.coax";   // a styled line is painted as a display list and written by the terminal backend
-#load "../../../components/layout/text.coax";
+#load "../ui_core/core/markdown.coax";
+#load "../ui_core/core/edit.coax";         // the composer's text: the one edit buffer
+#load "../ui_core/backend/terminal.coax";   // a styled line is painted as a display list and written by the terminal backend
+#load "../ui_core/layout/text.coax";
 
 // ---------------------------------------------------------------- output
 

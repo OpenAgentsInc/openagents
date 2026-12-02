@@ -18,7 +18,7 @@
 // (prefers-color-scheme: dark). The page's build (the hashed Wasm name of a
 // Coaxial page, or "") goes in build.
 #load "../net/cdp.coax";
-#load "../../../components/layout/text.coax";
+#load "../ui_core/layout/text.coax";
 #load "../../../metaverse-engine/ui/font.coax";
 
 MEDIA_PNG :: 25165824;   // the largest screenshot, 24 MiB

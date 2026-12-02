@@ -35,12 +35,6 @@ WM_TIMEOUT_MS :: 300000;   // each coax wgsl (wm_module)
 WM_GPU :: [4] string.["apps/openagents-web/gpu", "everglade/scene/gpu", "everglade/client/gpu", "metaverse/splice-bots/gpu"];
 WM_APP :: "apps/openagents-web";
 WM_SKIP :: "nip";
-// Committed copies of a page's module, each after its source: [copy, source]. The Pylon guide
-// (/docs/connect-a-pylon) draws the homepage's Grid, so connect-pylon.wgsl is newland.wgsl byte
-// for byte (coax/web/connect-pylon-page.ts writes it too). A --site run writes each copy again
-// once its source is written, and --check names a copy that is not its source, so a change to
-// newland's Coax can't leave the guide's copy behind (it did twice: 1eafdd7fea, then 9f20bb8394).
-WM_COPIES :: [2] string.["apps/openagents-web/connect-pylon.wgsl", "apps/openagents-web/newland.wgsl"];
 // wm_module's answers.
 WM_SAME :: 0; WM_FAILED :: 1; WM_WRITTEN :: 2; WM_STALE :: 3;
 // What a --site run found.
@@ -82,12 +76,6 @@ wm_site :: (check: bool) -> int {
       if file.count == 0 || into.count == 0 || opts.count == 0 { tool_err("wgsl-module: name too long: "); tool_errln(name); t.bad += 1; continue; }
       t = wm_tally(t, wm_module(file, into, opts, check), into);
     }
-  }
-  for c: 0..<WM_COPIES.count / 2 {
-    into := WM_COPIES[c * 2]; from := WM_COPIES[c * 2 + 1];
-    r := wm_copy(into, from, check);
-    if r == WM_STALE { tool_err("stale: "); tool_err(into); tool_err(" is not "); tool_err(from); tool_errln(" (coax/web/tool.sh coax/web/wgsl-module.coax --site copies it; commit the result)"); r = WM_SAME; t.stale += 1; }
-    t = wm_tally(t, r, into);
   }
   if check { print("wgsl-module: % module(s) checked, % stale, % failed\n", t.seen, t.stale, t.bad); }
   return ifx t.bad > 0 || t.stale > 0 then 1 else 0;
@@ -286,7 +274,6 @@ wm_words :: (text: string, into: [] string) -> int {
   #assert wm_copy_answer(true, "fn old() {}\n", "fn a() {}\n", true) == WM_STALE;
   #assert wm_copy_answer(true, "fn old() {}\n", "fn a() {}\n", false) == WM_WRITTEN;
   #assert wm_copy_answer(false, "", "", true) == WM_STALE && wm_copy_answer(false, "", "", false) == WM_WRITTEN;
-  #assert WM_COPIES.count % 2 == 0 && WM_COPIES[1] == "apps/openagents-web/newland.wgsl";
 }
 #test "a failed module is bad; written and unchanged ones are only seen" {
   t: WmTally;

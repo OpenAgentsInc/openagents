@@ -13,8 +13,8 @@
 // dock.coax), the stylesheet is the mono skin's, and this file names no colour, face or size
 // (coax/web/tool.sh editor-skin-check).
 //   coax/bin/coax test apps/openagents-web/crew-pane.coax
-#load "../../components/kit/dock.coax";
-#load "../../components/backend/dom.coax";
+#load "../../metaverse-engine/ui/comp/kit/dock.coax";
+#load "../../metaverse-engine/ui/comp/backend/dom.coax";
 #load "../../metaverse-engine/kit/crew-doc.coax";
 #load "crew/crew-show.coax";
 

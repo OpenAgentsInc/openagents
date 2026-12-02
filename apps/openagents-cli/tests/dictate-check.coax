@@ -254,7 +254,7 @@ tool_main :: () -> int #export_c #effects(all) {
     // GitHub #12670: a vocabulary is admitted by the model before the input
     // opens; its result keeps the recognized words as raw_text.
     if has("terms-gpu", only) || only == "" {
-      tf: [4300] u8; terms := fs_join(root, "apps/shared/dictation-terms.tsv", tf[..]);
+      tf: [4300] u8; terms := fs_join(root, "coax/lib/dictation/dictation-terms.tsv", tf[..]);
       ta: [4400] u8; targs := join2("--capture|fixture|--json|--device|gpu|--terms|", terms, ta[..]);
       ok := run(cli, targs, bar(kb[..], fixture, stop, mdir, ""), false, "", -1, r[..]);
       out = cast(string) r[0].out[0..<r[0].out_n];

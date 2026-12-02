@@ -2180,9 +2180,7 @@
       "qualified_targets": [
         "cpu"
       ],
-      "adopted_by": [
-        "apps/shared/host/apple/SparkWallet.swift"
-      ]
+      "adopted_by": []
     },
     {
       "number": 102,

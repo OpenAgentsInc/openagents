@@ -2,12 +2,12 @@
 // published to a relay. All account/session fixtures are disposable.
 #run_steps 250000000;
 #load "auth_harness.coax";
-#load "../../../native/messaging-store-wire.coax";
-#load "../../../native/nostr-operation-wire.coax";
-#load "../../../native/nostr-send.coax";
-#load "../../../native/nostr-delivery-wire.coax";
-#load "../../../native/nostr-read-wire.coax";
-#load "../../../native/fixtures/messaging_vectors.coax";
+#load "../messaging/messaging-store-wire.coax";
+#load "../messaging/nostr-operation-wire.coax";
+#load "../messaging/nostr-send.coax";
+#load "../messaging/nostr-delivery-wire.coax";
+#load "../messaging/nostr-read-wire.coax";
+#load "../messaging/fixtures/messaging_vectors.coax";
 #load "../../../tests/nostr/nip59_vectors.coax";
 #load "../../../lib/sys/clock.coax";
 #load "../../../tests/nostr/event_sign_vectors.coax";

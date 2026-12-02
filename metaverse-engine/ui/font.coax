@@ -200,8 +200,8 @@ EMOJI_PIXELS :: [820] u8.[
 ];
 
 // A code point and how many bytes of UTF-8 it took.
-#load "../../components/core/rune.coax";   // Rune
-#load "../../components/layout/wrap.coax" as cl_wrap;
+#load "../../coax/lib/ui_core/core/rune.coax";   // Rune
+#load "comp/layout/wrap.coax" as cl_wrap;
 
 FONT_BAD :: 0xFFFD;    // what a malformed byte reads as
 FONT_TOFU :: 0x25A1;   // the box a character with no glyph draws as

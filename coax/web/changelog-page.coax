@@ -5,7 +5,7 @@
 #load "changelog-links.coax";
 #load "../lib/sys/tool.coax";
 #load "../lib/sys/fs.coax";
-#load "../../components/core/markdown.coax";
+#load "../lib/ui_core/core/markdown.coax";
 
 CG_TITLE :: "Coax changelog";
 CG_SOURCE :: "https://github.com/OpenAgentsInc/openagents/blob/main/coax/CHANGELOG.md";

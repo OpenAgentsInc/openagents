@@ -7,7 +7,7 @@
 // and the station says so; it never shows a written-down value.
 //   coax/bin/coax test apps/openagents-web/nostr-lab-card.coax
 #load "../../coax/lib/nostr/hex.coax";
-#load "../../components/core/text.coax";
+#load "../../coax/lib/ui_core/core/text.coax";
 
 NC_ROWS :: 6;       // the most rows a card has
 NC_LABEL :: 13;     // the most letters of a row's label

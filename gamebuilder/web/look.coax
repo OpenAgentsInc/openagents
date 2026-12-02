@@ -2,9 +2,9 @@
 // stylesheet and a picture's node. Black, white and grey, in Geist and Geist
 // Mono; every frame is the HUD's (hud.coax).
 
-#load "../../components/kit/listing.coax";
-#load "../../components/backend/dom.coax";
-#load "../../components/kit/hotbar.coax";   // the hotbar every game uses, and its science fiction skin
+#load "../../metaverse-engine/ui/comp/kit/listing.coax";
+#load "../../metaverse-engine/ui/comp/backend/dom.coax";
+#load "../../metaverse-engine/ui/comp/kit/hotbar.coax";   // the hotbar every game uses, and its science fiction skin
 
 GS_CSS :: 45056;
 GS_RING_MOST :: 16;   // names the ring can hold (web/ring.coax RG_MAX, the engine's portals a world: a check holds the two the same)

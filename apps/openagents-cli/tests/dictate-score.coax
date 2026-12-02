@@ -276,7 +276,7 @@ build_runner :: (dir: string) -> bool {
   ent_c := cat2(p[3][..], dir, "/entropy.c"); ent_h := cat2(p[4][..], dir, "/entropy-policy.h"); bin := cat2(p[5][..], dir, "/dictate-eval");
   inc := cat2(p[6][..], "-I", dir);
   a1 := [4] string.[coax, "c", "apps/openagents-cli/tests/dictate-eval.coax", "--library"];
-  a2 := [6] string.[coax, "c", "apps/shared/dictation.coax", "--library", "--header", dct_h];
+  a2 := [6] string.[coax, "c", "coax/lib/dictation/dictation.coax", "--library", "--header", dct_h];
   a3 := [6] string.[coax, "c", "coax/lib/crypto/entropy.coax", "--library", "--header", ent_h];
   if !gen_c(a1[..], eval_c) || !gen_c(a2[..], dct_c) || !gen_c(a3[..], ent_c) { return false; }
   cc := [26] string.["cc", "-std=c11", "-O2", "-D_DEFAULT_SOURCE", "-DPSIONIC_PARAKEET_CUDA", inc, "-Icoax/platform", "-Ipsionic/platform", "-o", bin,

@@ -14,8 +14,8 @@
 // It has no look of its own. Every node is a kit component, the stylesheet is the skin's, and
 // this file names no colour, face or size (coax/web/tool.sh editor-skin-check).
 //   coax/bin/coax test metaverse-engine/editor/shell.coax --library
-#load "../../components/kit/dock.coax";
-#load "../../components/backend/dom.coax";
+#load "../ui/comp/kit/dock.coax";
+#load "../ui/comp/backend/dom.coax";
 #load "shell-model.coax";
 #load "place.coax";
 #load "../../coax/lib/agent/world/turn.coax";   // what the agent's turn is told, and a hosted turn's plan

@@ -5,7 +5,7 @@
 #load "account-chat-work-policy.coax";
 #load "account-chat-wire.coax";
 #load "../../lib/project/context-budget.coax";
-#load "../../../components/core/text.coax";
+#load "../../lib/ui_core/core/text.coax";
 #authority;
 CtInput :: struct {n:int;bytes:int;roles:[128]bool;starts:[128]int;counts:[128]int;data:[131072]u8;}
 #test "single-byte history and context values are never omitted or shifted" {

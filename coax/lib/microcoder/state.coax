@@ -1,4 +1,4 @@
-#load "../../../components/core/text.coax";
+#load "../ui_core/core/text.coax";
 // Microcoder's state (docs/coder/microcoder.md, "The state"): what every
 // step's prompt is built from, rendered as one JSON object.
 //

@@ -16,7 +16,7 @@
 #load "../../coax/lib/image/png.coax";
 #load "../../coax/lib/image/jpeg_enc.coax";
 #load "../../coax/lib/text/ttf.coax";
-#load "../../components/layout/text.coax";
+#load "../../coax/lib/ui_core/layout/text.coax";
 
 HB_FONT :: "assets/metaverse/fonts/paper-mono/PaperMono-Medium.ttf";
 HB_ICONS :: "assets/metaverse/icons/game-icons";

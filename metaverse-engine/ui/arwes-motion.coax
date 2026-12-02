@@ -1,3 +1,3 @@
 // Moved 2026-11-11 to components/core/arwes/motion.coax, so a component can load it
 // (docs/audits/2026-11-11-chat-zero-base-audit.md, section 11). This file keeps the old path working.
-#load "../../components/core/arwes/motion.coax";
+#load "comp/core/arwes/motion.coax";

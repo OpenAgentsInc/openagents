@@ -5,7 +5,7 @@
 #load "account-chat-turn-record.coax";
 #load "../../lib/gateway/types.coax";
 #load "../../lib/gateway/chat.coax";
-#load "../../../components/core/text.coax";
+#load "../../lib/ui_core/core/text.coax";
 #authority;
 CT_THINKING_DELTA :: 9;
 CT_TOOL_CALL_DELTA :: 10;

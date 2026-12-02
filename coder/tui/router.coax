@@ -36,7 +36,7 @@
 // and a Worker whose log hasn't grown for --stuck seconds is judged by
 // System One, which stops it when it isn't making progress.
 
-#load "../../components/layout/text.coax";
+#load "../../coax/lib/ui_core/layout/text.coax";
 
 RT_THREADS :: 256;
 RT_CHAT_WORDS :: 100;            // a chat reply's hard cap (chapter 20)

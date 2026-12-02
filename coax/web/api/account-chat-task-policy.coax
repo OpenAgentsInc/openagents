@@ -2,7 +2,7 @@
 // effects supply facts; this module starts no agent and grants no HOST right.
 #load "../../lib/agent/environment/task-wire.coax";
 #load "../../lib/crypto/sha256-memory.coax";
-#load "../../../components/core/text.coax";
+#load "../../lib/ui_core/core/text.coax";
 #authority;
 #test "native admission copies the complete owned history through its primary input codec" {
  roles:=[3]bool.[false,true,false];starts:=[3]int.[0,1,3];counts:=[3]int.[1,2,3];raw:[8192]u8;decoded:[1]ExInput;

@@ -57,8 +57,8 @@
 // its stroke's centre line and the stroke's half width, both in device pixels.
 //   coax/bin/coax test web/hud.coax --library
 
-#load "../../components/core/arwes/frames.coax";
-#load "../../components/core/arwes/fx.coax";
+#load "../../coax/lib/ui_core/core/arwes/frames.coax";
+#load "../../metaverse-engine/ui/comp/core/arwes/fx.coax";
 #load "../../metaverse/splice-bots/rules/walk.coax";
 #load "../../metaverse-engine/render/shade/stylized-frame.coax";
 #load "../../metaverse-engine/arch/solid.coax";

@@ -22,7 +22,7 @@ tool_main :: ()->int #export_c #effects(all) {
  engine:=ifx sanitize then "psionic/build/incremental-sanitized" else "psionic/build/incremental";
  build:=[5]string.["coax/web/tool.sh","psionic/platform/incremental-build.coax",engine,"--sanitize",""];
  if dsb_run(build[0..<ifx sanitize then 4 else 3],out[..],deadline)<0 {return 1;}
- units:=[3]string.["apps/openagents-cli/dictate-stream-host.coax","apps/shared/dictation-stream.coax","coax/lib/crypto/entropy.coax"];
+ units:=[3]string.["apps/openagents-cli/dictate-stream-host.coax","coax/lib/dictation/dictation-stream.coax","coax/lib/crypto/entropy.coax"];
  names:=[3]string.["dictate-stream-host.c","dictation.c","entropy.c"];headers:=[3]string.["dictate-stream-host.h","dictation.h","entropy-policy.h"];sources:[3]string;
  for i:0..<3 {
   sources[i]=dsb_path(p[..],dir,names[i]);header:=dsb_path(p[..],dir,headers[i]);

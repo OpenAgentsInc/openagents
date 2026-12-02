@@ -8,7 +8,7 @@
 // Returns false on unsupported syntax or capacity overflow so callers fall back to a code block.
 // Test natively:
 //   ./coax/bin/coax test apps/openagents-web/books-mermaid.coax --library
-#load "../../components/backend/html.coax";
+#load "../../coax/lib/ui_core/backend/html.coax";
 
 MM_MAX_NODES :: 64;
 MM_MAX_EDGES :: 128;

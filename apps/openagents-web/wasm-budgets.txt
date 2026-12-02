@@ -11,12 +11,10 @@
 # and newland carry baked Nostr data that grows, so they have about 15%.
 # One module a line:
 #   NAME BYTES
-admin 60000
 # RBA1 visual workbench plus actual Psionic servo, finite SLV1 packets and shared response plots: 68,006 bytes measured, 5% headroom.
 # Complete SLR1 replay, shared timeline and consented file/storage effects: 107,696 bytes measured, 4% headroom.
 microduck 112000
 microduck-bay 120000
-feed 262144
 audiolab 140000
 animelab 190000
 belt 320000
@@ -31,7 +29,6 @@ changelog 180000
 characters 100000
 # /chat's Theme (#13230) carries every skin (components/skin/all.coax, the terminal in pixels): 246,393 bytes measured 2026-11-11; about 5% room.
 # 256,821 bytes measured 2026-11-23 on oa-build-1 after markdown_code_veiled soft-wrap (ad26ca3dda), clickable file:// links (4058b78224), and dead-proc pruning (d261ba5f08); about 5% room (#13990).
-chat 270000
 # /chat on the frames set drawn by the browser (chat-web.coax, components/backend/dom.coax): 98,103 bytes measured 2026-11-11 on a Linux build host;
 # 138,805 after real answers, the model menu and Settings (21121a7788); 157,736 after the agents on this machine
 # (Coder's sessions and Claude Code's conversations in a sidebar, live ones marked, /goal, named models: #13332);
@@ -50,15 +47,11 @@ chat 270000
 # two-line Paid/Promo credit display, and Cloud Chat promo HUD; ~5% room.
 # 648,977 bytes measured 2026-11-27 on a Mac release build after upgrading /chat to dark-mode Apps SDK UI
 # (components/skin/apps-sdk.coax, components/kit/apps-sdk.coax, SuggestionChips, obsidian AppShell/Sidebar/HUD/Composer/Cards); ~7.9% room.
-chat-web 700000
-milestone 128000
 # /nostr-chat, Nostr from scratch as a scripted chat on the same components (nostr-chat.coax): the frames set and the
 # library's signing, relay, NIP-44 and NIP-59 code it runs in the page: 309,585 bytes measured 2026-11-12 on a Linux build host;
 # 375,115 as a workbench with a stage beside the transcript (components/kit/stage.coax, six staged steps and their stylesheet); about 6% room.
 # 410,371 measured 2026-11-13 once the library's relay scopes reads and moderation to NIP-29 groups and answers NIP-67's
 # finish (abceb6d324, #13382; the page runs that relay in process); about 5% room.
-nostr-chat 431000
-components 260000
 # /kit, the control kit's page (kit.coax): 80,287 bytes measured 2026-11-11 on a Linux build host; about 10% room.
 # With the dock (components/kit/dock.coax, #13416: panes, props and facts, and their section on the page): 89,924 bytes measured 2026-11-13 on a Mac; about 11% room.
 # With a row's control (k_row_with, #13414), whose icon is the caller's to name, so the icons' names table is kept whole: 112,566 bytes measured 2026-11-13 on a Mac; about 10% room.
@@ -68,7 +61,6 @@ components 260000
 # 161,580 with the slider's two ends in words and why it stops at each (k_slider_ends, #13686), measured 2026-11-18 on a Linux build host; about 5% room.
 # 221,437 with the dark-mode Apps SDK UI skin (components/skin/apps-sdk.coax), basic Coax DOM kit (components/kit/apps-sdk.coax), and interactive showcase at /components, measured 2026-11-27 on macOS; about 10% room.
 # 265,784 with the complete Apps SDK UI catalog (ButtonLink, CopyButton, LoadingDots, CircularProgress, ProgressBar, Image, Kbd, Breadcrumb, RadioGroup, Slider, Select, TagInput, DatePicker/DateRangePicker, Popover, Menu, Tooltip, native modal Dialog, Tabs, Table, Prose, Source, LinkCard, Activity, Sidebar, Composer, SuggestionChips), measured 2026-11-27 on macOS; about 9% room.
-kit 290000
 # The editor shell ?edit opens over an engine page (metaverse-engine/editor/shell.coax, #13416): the frames set, the dock,
 # the browser backend, the world edit codec and the editor model's: 103,413 bytes measured 2026-11-13 on a Mac; about 8% room.
 # With the viewport's strip (E8, #13417: tool, grid, Add, fly, pause, step, simulate): 106,452 bytes measured 2026-11-13 on a Mac; about 11% room.
@@ -93,7 +85,6 @@ kit 290000
 # model line's parts, one writer of its pieces, one select of fixed choices and one name-bits reader: 328,926 bytes measured
 # 2026-11-14 on a build host; the budget unchanged.
 editor-shell 330000
-agents 120000
 # Crew, character creation (#13462): the body, the wardrobe and the document (metaverse-engine/kit/crew-*.coax) on the cel lofts and
 # Anime Lab's uniforms: 161,360 bytes measured 2026-11-13 on a Mac release build; about 10% room.
 # With the modelled face and hair (#13490): 182,527 bytes measured 2026-11-13 on a Linux build host; about 3% room.
@@ -111,7 +102,6 @@ view-menu 111000
 # The page's script module (script-host.coax, #13467): the module check, the interpreter, the host and the loader. 79,438 bytes measured with the script list's codec (Mac, clang 23); about 10% room.
 script-host 88000
 # the shared host ABI every renderer carrier exports kept growing on 11-05 (#12869): 81,594 measured at 882146be65; about 5% room (#12922)
-connect-pylon 86000
 # the host ABI every renderer carrier exports grew about 11 KB on 11-05 (#12869: transport, HTTP and sockets 3b02a1b75b, e6d471d805; lifecycle 259490d9f5; presentation 0f1bb416be): 451,253 measured; about 5% room
 deadgears 520000
 # the host ABI every renderer carrier exports grew about 11 KB on 11-05 (#12869: transport, HTTP and sockets 3b02a1b75b, e6d471d805; lifecycle 259490d9f5; presentation 0f1bb416be): 168,145 before, 180,101 after; about 5% room
@@ -280,15 +270,12 @@ oneshot 410000
 # Orbit v2 adds authoritative input/snapshot codecs while retaining the published legacy profile.
 # 292,500 final Linux release bytes at #12845; 2.5% room in this 300,000-byte bound.
 orbitleague 300000
-private 280000
 # Carries live baked Nostr project tables (2,299,030 B data + 250,952 B code = 2,526,420 B measured 2026-11-27 on oa-build-1); ~15% room per header rule.
 project 2900000
 # #13604: the draft review rows the apps share (coax/lib/project/draft.coax and the JSON field walk) move
 # here from drop.js: 92,453 -> 113,505 bytes measured 2026-11-14 (macOS build); about 15% room.
-projects 130000
 # #13454: width-10 G table and public divsteps; 117,297 bytes measured 2026-11-13, about 5% room.
 # #13928: Executor Network & Decentralized Training panel + signed NIP-PYLON 30201 / 30210-30212 verification; 125,414 bytes measured 2026-11-21, about 5% room.
-pylon 132000
 # The Haunted House links its renderer carrier again (carriers/realm.coax loads metaverse/haunt.coax, #13513): 584,383 bytes measured on Linux; about 5% room.
 realm 615000
 speedrunhud 120000
@@ -297,21 +284,13 @@ splatlab 120000
 stair 290000
 # /status: the homepage Grid plus the pipeline diagram (#13102): 68,828 bytes measured 2026-11-09; about 9% room
 # Shared secp follow-ups (#13454): measured release output includes the wider public G table and shared secret field; about 5% room.
-status 80000
 # /login: the homepage Grid, the login screens, passkeys (#13215), the phone app's QR (coax/lib/qr, about 12 KB) (#13204), and WorkOS Custom Coax UI (Magic Auth, Google/GitHub/Apple OAuth, Enterprise SSO, org picker/switcher, #14100): 78,643 bytes measured 2026-11-26; about 9% room
-login 86000
 # /login (dark-mode Apps SDK UI Coax DOM page, zero WebGPU HUD): 140,570 bytes measured 2026-11-27 on macOS; ~11% room.
-login-web 156000
 # /settings/security: login.coax's helpers plus the ways in, passkeys (#13215), recovery and the re-auth prompt (#13212, #13213): 78,110 bytes measured 2026-11-11; about 10% room
-security 86000
 # /settings/data and /settings/delete: login.coax's helpers plus freeze, export, merge and deletion (#13214): 61,017 bytes measured 2026-11-11; about 10% room
-life 67000
 # /settings/devices: login.coax's helpers plus the device keys list and remove (#13216): 49,625 bytes measured 2026-11-11; about 10% room
-devices 55000
 # /settings/lightning: login.coax's helpers, EditBuf and the QR encoder plus the claim card (#13209): 79,132 bytes measured 2026-11-11; about 10% room
-lightning 88000
 # /settings/wallet: login.coax's helpers plus the wallet's daily limit, its raise and its backup (#13217): 56,346 bytes measured 2026-11-11; about 10% room
-wallet 62000
 # the host ABI every renderer carrier exports grew about 11 KB on 11-05 (#12869: transport, HTTP and sockets 3b02a1b75b, e6d471d805; lifecycle 259490d9f5; presentation 0f1bb416be): 215,662 measured; about 5% room
 verse 230000
 # The realm pages whose board the editor shell edits (#13478) follow their realm's world through the edit layer
@@ -460,13 +439,9 @@ splice-bots 1045000
 splice-jam 1160000
 # /worlds on the frames set drawn by the browser (worlds-web.coax, beside the side): 91,057 bytes measured
 # 2026-11-13 on a Mac, about 9% room. It replaces realmlist (70,076 bytes and its 16,279-byte shader).
-worlds-web 100000
 # A member's project page lists its attachments (project-files-web.coax, GitHub #13468): 85,393 bytes measured
 # 2026-11-13 on Linux, about 10% room.
-project-files-web 94000
 # Settings, This machine: Your computer and Your agent with the wire to the person's Coder (machine-web.coax and
 # metaverse/edit/computer-wire.coax, #13529), loaded only when Settings shows This machine. Set from what YOUR
 # COMPUTER's wire added to myrealm (about 210 KB) and the kit's settings rows: 302814 bytes on 2026-11-13 on
 # Linux, about 5% room. myrealm lost the wire with it (480286 bytes).
-machine-web 318000
-messages 330000

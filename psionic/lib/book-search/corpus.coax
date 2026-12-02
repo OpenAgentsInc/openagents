@@ -7,7 +7,7 @@
 #load "rank.coax";
 #load "../bpe-train.coax";
 #load "../../../coax/lib/crypto/sha256.coax";
-#load "../../../components/core/markdown.coax";
+#load "../../../coax/lib/ui_core/core/markdown.coax";
 
 BsPassage :: struct { file: int; from: int; to: int; head_from: int; head_to: int; part: int; hash: [32] u8; }
 BsChunks :: struct { passages: int; heads: int; full: bool; }

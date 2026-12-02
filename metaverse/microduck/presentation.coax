@@ -1,7 +1,7 @@
 // Authored kinematic film, not trained locomotion or a contact simulator.
 // Reuses the component easing and the engine's gait; this adapter only maps
 // their visual values onto the pinned Microduck mechanical coordinates.
-#load "../../components/core/arwes/motion.coax";
+#load "../../metaverse-engine/ui/comp/core/arwes/motion.coax";
 #load "../../metaverse-engine/anim/figure.coax" as film_figure;
 #load "../../metaverse-engine/anim/assembly.coax";
 #load "../../metaverse-engine/physics/query.coax";
