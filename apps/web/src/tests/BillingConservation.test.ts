@@ -17,7 +17,7 @@ import {
   computeInferenceCostMicros,
   STARTER_CREDIT_MICROS,
   usdMicrosToCostMsat
-} from "@openagents/shared/credits.ts"
+} from "@openagentsinc/shared/credits.ts"
 import { Auth, signNativeAccessToken } from "../server/Auth.ts"
 import { ApiRoutes } from "../server/apiRoutes.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"

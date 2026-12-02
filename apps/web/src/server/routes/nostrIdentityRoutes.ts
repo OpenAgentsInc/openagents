@@ -7,7 +7,7 @@ import {
   ImportNipAgentRequestSchema,
   Nip98AuthRequestSchema,
   UpdateDataRightsRequestSchema
-} from "@openagents/shared/sovereign-identity.ts"
+} from "@openagentsinc/shared/sovereign-identity.ts"
 import { AtifPrivacyError, AtifPrivacyService } from "../AtifPrivacyService.ts"
 import {
   Auth,

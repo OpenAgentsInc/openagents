@@ -1,5 +1,5 @@
 import { Effect, Layer } from "effect"
-import type { ProjectWorkspaceBundle } from "@openagents/shared/teams-projects.ts"
+import type { ProjectWorkspaceBundle } from "@openagentsinc/shared/teams-projects.ts"
 import { MobilePushCommandsBrowser } from "../commands/MobilePushCommands.ts"
 import { ProviderAccountCommandsBrowser } from "../commands/ProviderAccountCommands.ts"
 import { RuntimeCommandsBrowser } from "../commands/RuntimeCommands.ts"

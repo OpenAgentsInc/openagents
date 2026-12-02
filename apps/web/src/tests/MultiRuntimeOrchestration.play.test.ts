@@ -48,31 +48,31 @@ import { WorkflowPersistence } from "../server/workflows/WorkflowStore.ts"
 import {
   defaultCapabilitiesForRuntimeKind,
   type AgentRuntimeRecord
-} from "@openagents/shared/agent-runtimes.ts"
-import { foldCloudEventsToSnapshot } from "@openagents/shared/cloud-wire.ts"
+} from "@openagentsinc/shared/agent-runtimes.ts"
+import { foldCloudEventsToSnapshot } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   decodeHandoffCloudEvent,
   extractRemotePrHandoffTarget
-} from "@openagents/shared/context-handoff.ts"
+} from "@openagentsinc/shared/context-handoff.ts"
 import {
   assignRuntimesToPlanTasks,
   matchRuntimesInPrompt,
   splitMultiRuntimeTaskClauses
-} from "@openagents/shared/coordinator-decision.ts"
+} from "@openagentsinc/shared/coordinator-decision.ts"
 import {
   defaultModelsForProvider,
   makeManagedProviderAccount,
   MANAGED_PROVIDER_ACCOUNT_ID,
   type ProviderAccountPublic
-} from "@openagents/shared/provider-accounts.ts"
-import { resolveAdaptiveWorkbenchTabs } from "@openagents/shared/right-panel.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
+import { resolveAdaptiveWorkbenchTabs } from "@openagentsinc/shared/right-panel.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
   agentRuntimeToComposerOption,
   OAComposer,
   OASelectedModelTarget
-} from "@openagents/ui/ai/OAComposer.ts"
+} from "@openagentsinc/ui/ai/OAComposer.ts"
 
 const TEST_ACCOUNT_ID = "acct_acp6_test"
 

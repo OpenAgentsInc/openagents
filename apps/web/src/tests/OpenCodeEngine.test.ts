@@ -17,7 +17,7 @@ import {
   TIER1_STATIC_MAX_TOKENS,
   type ConvexTurnProjection,
   type OpenAgentsEngineEvent
-} from "@openagents/agent"
+} from "@openagentsinc/agent"
 
 const cleanupDirs: Array<string> = []
 

@@ -2,18 +2,18 @@ import { Query } from "effect/ui"
 import { Effect, Layer, Queue, Schema, Stream } from "effect"
 import refs from "../../../confect/_generated/refs.ts"
 import type { SessionSnapshotPayload } from "../../../confect/snapshots.spec.ts"
-import { settleMessageActivity } from "@openagents/shared/activity-fold.ts"
+import { settleMessageActivity } from "@openagentsinc/shared/activity-fold.ts"
 import {
   CC_EVENT_SCHEMA,
   foldCloudEventsToSnapshot,
   type CloudChatEvent
-} from "@openagents/shared/cloud-wire.ts"
+} from "@openagentsinc/shared/cloud-wire.ts"
 import {
   isTurnActivityStale,
   TURN_STATE_RUNNING,
   TURN_STATE_WAITING_APPROVAL
-} from "@openagents/shared/turn-recovery.ts"
-import { SessionSnapshot } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/turn-recovery.ts"
+import { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { ConvexBrowserClient, readViteConvexUrl } from "../services/ConvexClientLayer.ts"
 import { LocalCache } from "../services/LocalCache.ts"
 

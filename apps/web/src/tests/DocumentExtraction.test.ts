@@ -12,7 +12,7 @@ import {
   assertStorageRootOutsideGitTree,
   SessionUploadStore
 } from "../server/SessionUploadStore.ts"
-import { MAX_DOCUMENT_UPLOAD_BYTES } from "@openagents/shared/composer.ts"
+import { MAX_DOCUMENT_UPLOAD_BYTES } from "@openagentsinc/shared/composer.ts"
 
 // ---- Zero-dep CRC32 + ZIP builder for real binary OOXML/ODF/EPUB test fixtures ----
 

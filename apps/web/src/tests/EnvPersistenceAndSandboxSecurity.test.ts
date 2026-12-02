@@ -13,14 +13,14 @@ import {
   createEmptyFaithCheckReceipts,
   evaluateFaithCheckReply,
   replyExplicitlyNotesLocalOnlyCommit
-} from "@openagents/agent/oaHarnessCore.ts"
+} from "@openagentsinc/agent/oaHarnessCore.ts"
 import { EnvironmentStore } from "../server/EnvironmentStore.ts"
-import { foldCloudEventsToSnapshot } from "@openagents/shared/cloud-wire.ts"
+import { foldCloudEventsToSnapshot } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   COMPOSER_CONTEXT_TOOL_NAME,
   decodeComposerContextToolArgs,
   encodeComposerContextToolArgs
-} from "@openagents/shared/composer.ts"
+} from "@openagentsinc/shared/composer.ts"
 import {
   builtInEnvironments,
   DEFAULT_ENV_ID,
@@ -30,7 +30,7 @@ import {
   LEGACY_OPENAGENTS_ENV_ID,
   resolveActiveEnvironment,
   type SandboxEnvironment
-} from "@openagents/shared/environments.ts"
+} from "@openagentsinc/shared/environments.ts"
 
 describe("Issue #14203 & P0 User-Scoped Environment / Sandbox Hardening", () => {
   it("never seeds private OpenAgentsInc/openagents.com and defaults every user to Empty Workspace", () => {

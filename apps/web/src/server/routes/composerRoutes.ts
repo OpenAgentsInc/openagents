@@ -6,13 +6,13 @@
  */
 import { Effect, Schema } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
-import { EditQueuedTurnRequest, EnqueueTurnRequest } from "@openagents/shared/api.ts"
+import { EditQueuedTurnRequest, EnqueueTurnRequest } from "@openagentsinc/shared/api.ts"
 import {
   fuzzyMatchScore,
   MAX_DOCUMENT_UPLOAD_BYTES,
   type ComposerMentionFile,
   type ComposerMentionPr
-} from "@openagents/shared/composer.ts"
+} from "@openagentsinc/shared/composer.ts"
 import { Auth, AuthError, resolvePrincipalSessionId, type AuthPrincipal } from "../Auth.ts"
 import { ProjectWorkspaceStore } from "../ProjectWorkspaceStore.ts"
 import { WorkerBackend } from "../SandboxBridge.ts"

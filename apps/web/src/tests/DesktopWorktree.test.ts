@@ -19,8 +19,8 @@ import {
   isValidWorktreeThreadId,
   parseDesktopWorktreeCommand,
   parseWorktreeRepoSlug
-} from "@openagents/shared/desktop-worktree.ts"
-import { formatWorkspaceManifest } from "@openagents/shared/workspace-manifest.ts"
+} from "@openagentsinc/shared/desktop-worktree.ts"
+import { formatWorkspaceManifest } from "@openagentsinc/shared/workspace-manifest.ts"
 
 const require = createRequire(import.meta.url)
 

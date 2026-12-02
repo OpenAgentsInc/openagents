@@ -12,12 +12,12 @@ import { EditorView } from "prosemirror-view"
 import {
   LARGE_PASTE_BYTE_THRESHOLD,
   type ComposerMentionFile
-} from "@openagents/shared/composer.ts"
+} from "@openagentsinc/shared/composer.ts"
 import {
   OAComposer,
   OAComposerEvents,
   type OAComposerProps
-} from "@openagents/ui/ai/OAComposer.ts"
+} from "@openagentsinc/ui/ai/OAComposer.ts"
 import {
   cleanSlackDraftHtml,
   isCopiedTranscriptHtml,
@@ -28,25 +28,25 @@ import {
   shouldWrapSingleLineCodeInSentence,
   stripChipArgumentSeparator,
   stripHiddenCharacters
-} from "@openagents/ui/ai/composer/pasteSanitizer.ts"
+} from "@openagentsinc/ui/ai/composer/pasteSanitizer.ts"
 import {
   chipSpecToPMNode,
   composerSchema,
   parsePlainTextToDoc,
   serializeDocToPrompt
-} from "@openagents/ui/ai/composer/prosemirror/schema.ts"
+} from "@openagentsinc/ui/ai/composer/prosemirror/schema.ts"
 import {
   createInlineChipNodeViews,
   createInlineChipsPlugins
-} from "@openagents/ui/ai/composer/prosemirror/plugins/chips.ts"
+} from "@openagentsinc/ui/ai/composer/prosemirror/plugins/chips.ts"
 import {
   codeAndBashPluginKey,
   createCodeAndBashPlugin
-} from "@openagents/ui/ai/composer/prosemirror/plugins/codeAndBash.ts"
+} from "@openagentsinc/ui/ai/composer/prosemirror/plugins/codeAndBash.ts"
 import {
   createDictationPlugin,
   setDictationStateInView
-} from "@openagents/ui/ai/composer/prosemirror/plugins/dictation.ts"
+} from "@openagentsinc/ui/ai/composer/prosemirror/plugins/dictation.ts"
 import {
   createBaseDirectionPlugin,
   createComposerHistoryPlugin,
@@ -55,40 +55,40 @@ import {
   createTrailingParagraphPlugin,
   createUndoStopsPlugin,
   setDynamicPlaceholder
-} from "@openagents/ui/ai/composer/prosemirror/plugins/foundation.ts"
+} from "@openagentsinc/ui/ai/composer/prosemirror/plugins/foundation.ts"
 import {
   createGhostTextPlugin,
   dismissGhostTextInView,
   setGhostTextSuggestion
-} from "@openagents/ui/ai/composer/prosemirror/plugins/ghostText.ts"
+} from "@openagentsinc/ui/ai/composer/prosemirror/plugins/ghostText.ts"
 import {
   createCollapseSelectionOnEmptyDocPlugin,
   createReadOnlyKeepsFocusPlugin,
   setEditorReadOnly
-} from "@openagents/ui/ai/composer/prosemirror/plugins/imeAndFocus.ts"
+} from "@openagentsinc/ui/ai/composer/prosemirror/plugins/imeAndFocus.ts"
 import {
   createComposerKeymapPlugins,
   tryExitCodeFenceOnEnter
-} from "@openagents/ui/ai/composer/prosemirror/plugins/keyboardNav.ts"
+} from "@openagentsinc/ui/ai/composer/prosemirror/plugins/keyboardNav.ts"
 import {
   createForgedLeafPlugin,
   createSmartPastePlugin,
   sanitizeDocJsonForgedLeaves
-} from "@openagents/ui/ai/composer/prosemirror/plugins/pastePipeline.ts"
+} from "@openagentsinc/ui/ai/composer/prosemirror/plugins/pastePipeline.ts"
 import {
   createSuggestionsPlugin,
   dismissActiveTriggerInView,
   isTriggerDismissedAt
-} from "@openagents/ui/ai/composer/prosemirror/plugins/suggestions.ts"
+} from "@openagentsinc/ui/ai/composer/prosemirror/plugins/suggestions.ts"
 import {
   createTypedEmphasisPlugin,
   shouldSkipTypedEmphasis
-} from "@openagents/ui/ai/composer/prosemirror/plugins/typedEmphasis.ts"
+} from "@openagentsinc/ui/ai/composer/prosemirror/plugins/typedEmphasis.ts"
 import {
   BASH_SYNC_CHAR_LIMIT,
   tokenizeBashCommand,
   tokenizeCodeBlock
-} from "@openagents/ui/ai/composer/syntaxTokenizer.ts"
+} from "@openagentsinc/ui/ai/composer/syntaxTokenizer.ts"
 
 const SAMPLE_FILES: ReadonlyArray<ComposerMentionFile> = [
   { path: "web/src/ui/ai/OAComposer.ts", name: "OAComposer.ts", kind: "file", size: 32000 },

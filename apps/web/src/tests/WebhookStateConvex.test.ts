@@ -36,7 +36,7 @@ import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
-import type { ProjectPullRequest } from "@openagents/shared/teams-projects.ts"
+import type { ProjectPullRequest } from "@openagentsinc/shared/teams-projects.ts"
 
 const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
 

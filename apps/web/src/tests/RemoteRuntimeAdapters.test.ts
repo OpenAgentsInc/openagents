@@ -32,7 +32,7 @@ import { SessionEventStore } from "../server/SessionEventStore.ts"
 import {
   defaultCapabilitiesForRuntimeKind,
   type AgentRuntimeRecord
-} from "@openagents/shared/agent-runtimes.ts"
+} from "@openagentsinc/shared/agent-runtimes.ts"
 
 // ---- Minimal Zero-Dependency RFC 6455 WebSocket Frame Helpers for Real Node `http` Mock Server ----
 

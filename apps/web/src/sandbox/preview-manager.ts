@@ -58,7 +58,7 @@ import {
   type PreviewTargetPlane,
   type PreviewViewport,
   type RawListeningPortEntry
-} from "@openagents/shared/preview.ts"
+} from "@openagentsinc/shared/preview.ts"
 import {
   classifyBrowserActionRisk,
   isBrowserOriginAllowedByManagedPolicy,
@@ -71,9 +71,9 @@ import {
   type BrowserSessionStorageSnapshot,
   type ExternalBrowserOriginResult,
   type ExternalBrowserPolicyOptions
-} from "@openagents/shared/browser-policy.ts"
-import { buildSanitizedChildEnv } from "@openagents/shared/provider-security.ts"
-import { hasGitMetadataPathSegment, isValidWorkspaceSessionId } from "@openagents/shared/workspace-core.ts"
+} from "@openagentsinc/shared/browser-policy.ts"
+import { buildSanitizedChildEnv } from "@openagentsinc/shared/provider-security.ts"
+import { hasGitMetadataPathSegment, isValidWorkspaceSessionId } from "@openagentsinc/shared/workspace-core.ts"
 
 export class SandboxPreviewError extends Error {
   readonly status: number

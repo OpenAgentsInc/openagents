@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto"
 import { Context, Effect, Layer } from "effect"
-import type { AgentRuntimeKind } from "@openagents/shared/agent-runtimes.ts"
-import { findConnectorCatalogEntry } from "@openagents/shared/project-connectors.ts"
+import type { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
+import { findConnectorCatalogEntry } from "@openagentsinc/shared/project-connectors.ts"
 import {
   getProviderCapabilities,
   type ProviderCapabilities,
   type ProviderHarness
-} from "@openagents/shared/provider-adapter.ts"
+} from "@openagentsinc/shared/provider-adapter.ts"
 import type {
   EffortLevel,
   LibraryItemKind,
@@ -30,7 +30,7 @@ import type {
   UpsertLibraryItemRequest,
   UpsertPullRequestRequest,
   UpsertRoutineRequest
-} from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
 import {
   ConvexAdminClient,
   type ConvexAdminClientApi,

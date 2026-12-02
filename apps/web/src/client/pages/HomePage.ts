@@ -1,7 +1,7 @@
 import { Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema, Stream } from "effect"
-import { Button } from "@openagents/ui/Button.ts"
+import { Button } from "@openagentsinc/ui/Button.ts"
 
 // Kept for backwards-compatible imports across tests and utilities.
 export const LAUNCH_TARGET_MS = Date.parse("2026-11-30T13:00:00-06:00")

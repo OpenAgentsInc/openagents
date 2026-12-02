@@ -16,8 +16,8 @@ import {
 } from "../client/commands/SessionCommands.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import { WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
 const baseSnapshot = (overrides: Partial<SessionSnapshot> = {}): SessionSnapshot => ({
   sessionId: "demo",

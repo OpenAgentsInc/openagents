@@ -1,1 +1,1 @@
-export * from "@openagents/agent/FireLoopMonitor.ts"
+export * from "@openagentsinc/agent/FireLoopMonitor.ts"

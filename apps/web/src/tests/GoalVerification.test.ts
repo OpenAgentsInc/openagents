@@ -24,7 +24,7 @@ import {
 } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
-import { foldCloudEventsToSnapshot } from "@openagents/shared/cloud-wire.ts"
+import { foldCloudEventsToSnapshot } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   buildFreshVerifierInput,
   encodeGoalVerificationReceiptForTurnEvent,
@@ -34,14 +34,14 @@ import {
   parseGoalCommand,
   parseStageBVerdictResponse,
   type GoalVerificationReport
-} from "@openagents/shared/goal-verification.ts"
+} from "@openagentsinc/shared/goal-verification.ts"
 import {
   createSideEffectIntent,
   createSideEffectReceipt,
   encodeSideEffectIntentForTurnEvent,
   encodeSideEffectReceiptForTurnEvent
-} from "@openagents/shared/side-effect-outbox.ts"
-import type { ChatMessage, WorkerEvent } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/side-effect-outbox.ts"
+import type { ChatMessage, WorkerEvent } from "@openagentsinc/shared/wire.ts"
 
 const makeTempDir = async (prefix: string): Promise<string> =>
   fs.mkdtemp(path.join(os.tmpdir(), prefix))

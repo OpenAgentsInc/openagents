@@ -22,11 +22,11 @@ import {
   ProjectWorkspaceQuery,
   WorkspaceQueriesSsr
 } from "../client/queries/WorkspaceQueries.ts"
-import { builtInEnvironments } from "@openagents/shared/environments.ts"
-import type { ProjectWorkspaceBundle } from "@openagents/shared/teams-projects.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
-import type { ProjectWorkflowsSnapshot } from "@openagents/shared/workflows.ts"
-import { WorkflowRunsPanel } from "@openagents/ui/WorkflowRunsPanel.ts"
+import { builtInEnvironments } from "@openagentsinc/shared/environments.ts"
+import type { ProjectWorkspaceBundle } from "@openagentsinc/shared/teams-projects.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
+import type { ProjectWorkflowsSnapshot } from "@openagentsinc/shared/workflows.ts"
+import { WorkflowRunsPanel } from "@openagentsinc/ui/WorkflowRunsPanel.ts"
 
 const sampleWorkflowsSnapshot = (projectId = "prj_wf_ui"): ProjectWorkflowsSnapshot => ({
   projectId,

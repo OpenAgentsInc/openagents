@@ -12,9 +12,9 @@ import { Effect, Scope } from "effect"
 import type {
   EngineImageAttachment,
   OpenAgentsEngineEvent
-} from "@openagents/agent"
-import type { WorkerAuthStatus } from "@openagents/shared/api.ts"
-import type { TaskWireOptions, WorkerEvent } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/agent"
+import type { WorkerAuthStatus } from "@openagentsinc/shared/api.ts"
+import type { TaskWireOptions, WorkerEvent } from "@openagentsinc/shared/wire.ts"
 import { WorkerProcessError, type OaWorkerHandle } from "./OaWorkerProcess.ts"
 
 export interface SpawnOpenCodeWorkerOptions {
@@ -134,7 +134,7 @@ export const spawnOpenCodeWorker = (
     const cfgDir = path.join(os.tmpdir(), "openagents-opencode-cloud")
 
     const { OpenAgentsEngine } = yield* Effect.tryPromise({
-      try: () => import("@openagents/agent"),
+      try: () => import("@openagentsinc/agent"),
       catch: (err) =>
         new WorkerProcessError(
           `Failed to load OpenCode v2 Effect engine: ${err instanceof Error ? err.message : String(err)}`

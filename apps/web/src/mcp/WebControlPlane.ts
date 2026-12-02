@@ -7,7 +7,7 @@ import {
   WebDocumentResultSchema,
   WebFetchResponseSchema,
   WebSearchResponseSchema
-} from "@openagents/shared/web-reader.ts"
+} from "@openagentsinc/shared/web-reader.ts"
 import { McpCurrentAccount } from "./OAuthServer.ts"
 import { withMcpSpan } from "./Telemetry.ts"
 

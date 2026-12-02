@@ -53,16 +53,16 @@ import { parseGitUnifiedDiff, WorkspaceService } from "../server/WorkspaceServic
 import {
   CC_EVENT_SCHEMA,
   foldCloudEventsToSnapshot
-} from "@openagents/shared/cloud-wire.ts"
+} from "@openagentsinc/shared/cloud-wire.ts"
 import {
   isConversationRunning,
   isTurnActivityStale,
   TURN_STATE_FAILED,
   TURN_STATE_RUNNING
-} from "@openagents/shared/turn-recovery.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
-import { parseUnifiedDiffLines } from "@openagents/ui/DiffView.ts"
+} from "@openagentsinc/shared/turn-recovery.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
+import { parseUnifiedDiffLines } from "@openagentsinc/ui/DiffView.ts"
 
 const sampleSnapshot = (sessionId: string): SessionSnapshot => ({
   sessionId,
@@ -123,7 +123,7 @@ describe("Phase 2 WorkspaceService & Diff Parsing", () => {
 
       const pkg = yield* ws.readFile("package.json")
       assert.strictEqual(pkg.language, "json")
-      assert.include(pkg.content, "\"@openagents/web\"")
+      assert.include(pkg.content, "\"@openagentsinc/web\"")
 
       const escape = yield* Effect.exit(ws.readFile("../../etc/passwd"))
       assert.isTrue(Exit.isFailure(escape))

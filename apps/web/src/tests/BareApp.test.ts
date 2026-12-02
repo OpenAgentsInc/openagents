@@ -50,7 +50,7 @@ import {
   defaultImagePrompt,
   encodeAttachmentsToolArgs,
   type ImageAttachment
-} from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/wire.ts"
 import {
   BareConvexSyncClient,
   buildAssistantTurnSyncEvents,
@@ -67,8 +67,8 @@ import {
   splitBufferedAssistantText,
   splitMarkdownBlocks,
   STREAM_FADE_SETTLE_MS
-} from "@openagents/ui/streamingMarkdown.ts"
-import { formatWorkingDirLabel, formatWorkingDirPath } from "@openagents/ui/WorkingDirPicker.ts"
+} from "@openagentsinc/ui/streamingMarkdown.ts"
+import { formatWorkingDirLabel, formatWorkingDirPath } from "@openagentsinc/ui/WorkingDirPicker.ts"
 
 interface BareTestSpy {
   readonly savedUserMessages: Array<{

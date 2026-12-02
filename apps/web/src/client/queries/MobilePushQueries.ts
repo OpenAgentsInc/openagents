@@ -5,7 +5,7 @@ import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   MobilePushSettingsResult,
   normalizeNotificationPreferences
-} from "@openagents/shared/mobile-notifications.ts"
+} from "@openagentsinc/shared/mobile-notifications.ts"
 import { ConvexBrowserClient } from "../services/ConvexClientLayer.ts"
 
 export const MobilePushSettingsTag = Query.Tag("openagents/MobilePushSettings")

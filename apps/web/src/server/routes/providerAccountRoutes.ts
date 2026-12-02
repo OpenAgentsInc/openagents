@@ -10,7 +10,7 @@ import {
   type ProviderBackend,
   type ProviderOAuthCallbackMode,
   type ProviderOAuthKind
-} from "@openagents/shared/provider-accounts.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
 import { Auth, AuthError, signOAuthState, verifyOAuthState } from "../Auth.ts"
 import { DesktopHostHub } from "../DesktopHostHub.ts"
 import {

@@ -7,7 +7,7 @@ import {
   PublicProjectDetailPayload,
   PublicProjectGraphPayload,
   PublicTeamDetailPayload
-} from "@openagents/shared/public-projects.ts"
+} from "@openagentsinc/shared/public-projects.ts"
 
 export const PublicProjectsTag = Query.Tag("openagents/PublicProjects")
 

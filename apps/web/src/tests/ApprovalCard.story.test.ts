@@ -6,7 +6,7 @@ import {
   ApprovalCard,
   ApprovalCardMessage
 } from "../client/components/ApprovalCard.ts"
-import type { PendingPermit } from "@openagents/shared/wire.ts"
+import type { PendingPermit } from "@openagentsinc/shared/wire.ts"
 
 const samplePermit: PendingPermit = {
   ticket: 7,

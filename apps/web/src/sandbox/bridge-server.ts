@@ -54,7 +54,7 @@ import {
 import {
   CHECKPOINT_BASELINE_TURN,
   isValidWorkspaceSessionId
-} from "@openagents/shared/workspace-core.ts"
+} from "@openagentsinc/shared/workspace-core.ts"
 import {
   applySideEffectEventToEntries,
   buildContinuationPrompt,
@@ -86,17 +86,17 @@ import {
   type SideEffectOutboxEvent,
   type TurnGitCheckpoint,
   type WorkspaceCheckpoint
-} from "@openagents/shared/turn-recovery.ts"
+} from "@openagentsinc/shared/turn-recovery.ts"
 import {
   decideSandboxBoot,
   type RoutingDesktopHostContext,
   type TurnExecutionRoute
-} from "@openagents/shared/sandbox-boot-decision.ts"
+} from "@openagentsinc/shared/sandbox-boot-decision.ts"
 import {
   formatDesktopGpuSummary,
   matchHostLocalRepos,
   parseDesktopHostTelemetry
-} from "@openagents/shared/desktop-host-telemetry.ts"
+} from "@openagentsinc/shared/desktop-host-telemetry.ts"
 import {
   buildPersistedAttachments,
   defaultImagePrompt,
@@ -108,17 +108,17 @@ import {
   encodeTaskLine,
   sanitizeImageAttachments,
   type ImageAttachmentWire
-} from "@openagents/shared/wire-encode.ts"
+} from "@openagentsinc/shared/wire-encode.ts"
 import {
   formatWorkspaceManifest,
   type ConnectedDesktopSummary,
   type HydratedRepoSummary,
   type WorkspaceManifestOptions
-} from "@openagents/shared/workspace-manifest.ts"
+} from "@openagentsinc/shared/workspace-manifest.ts"
 import {
   parseSandboxLibraryFilesPayload,
   planSandboxLibraryWrites
-} from "@openagents/shared/project-library-files.ts"
+} from "@openagentsinc/shared/project-library-files.ts"
 import {
   canonicalEventToWorkerCompatLines,
   classifyProviderUsageLimit,
@@ -129,14 +129,14 @@ import {
   type CanonicalCloudEventInput,
   type ProviderHarness,
   type ProviderPermissionMode
-} from "@openagents/shared/provider-adapter-core.ts"
-import { buildSanitizedChildEnv, redactProviderSecrets } from "@openagents/shared/provider-security.ts"
+} from "@openagentsinc/shared/provider-adapter-core.ts"
+import { buildSanitizedChildEnv, redactProviderSecrets } from "@openagentsinc/shared/provider-security.ts"
 import {
   computeCloudTurnCostBreakdown,
   computeInferenceCostMicros,
   isManagedProviderAccountId,
   usdMicrosToCostMsat
-} from "@openagents/shared/credits.ts"
+} from "@openagentsinc/shared/credits.ts"
 import {
   CONVEX_INLINE_EVENT_CAP_BYTES,
   ConvexBridgeError,

@@ -5,7 +5,7 @@ import {
   DraftCapabilityRequest,
   ExecuteCapabilityHttpRequest,
   RunCapabilityEvalRequest
-} from "@openagents/shared/capability-grants.ts"
+} from "@openagentsinc/shared/capability-grants.ts"
 import { Auth, AuthError } from "../Auth.ts"
 import {
   TestTimeCapabilityError,

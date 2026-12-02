@@ -25,7 +25,7 @@ import {
   LEARNED_FROM_THREADS_HEADING,
   MAX_MEMORY_BULLET_CHARS,
   mergeDistilledMemory
-} from "@openagents/shared/memory-distillation.ts"
+} from "@openagentsinc/shared/memory-distillation.ts"
 
 const resolveApiKey = () => {
   const fromEnv = (process.env.OA_GEMINI_DECISIONS_KEY || process.env.GEMINI_API_KEY || "").trim()

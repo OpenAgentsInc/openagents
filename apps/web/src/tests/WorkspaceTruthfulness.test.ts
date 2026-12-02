@@ -10,12 +10,12 @@ import { App } from "../client/App.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import { AuthStatusQuery, WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
   filterLiveMountedConnectors,
   resolveConnectorRuntimeState
-} from "@openagents/shared/project-connectors.ts"
-import { formatWorkspaceManifest } from "@openagents/shared/workspace-manifest.ts"
+} from "@openagentsinc/shared/project-connectors.ts"
+import { formatWorkspaceManifest } from "@openagentsinc/shared/workspace-manifest.ts"
 import { buildCoordinatorContextPreamble } from "../server/ProjectCoordinator.ts"
 import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"

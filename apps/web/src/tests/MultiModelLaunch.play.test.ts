@@ -22,23 +22,23 @@ import {
 import type {
   ProposedPlanTask,
   ProposedProjectPlan
-} from "@openagents/shared/coordinator-planning.ts"
+} from "@openagentsinc/shared/coordinator-planning.ts"
 import {
   defaultModelsForProvider,
   makeManagedProviderAccount,
   MANAGED_PROVIDER_ACCOUNT_ID,
   type ProviderAccountPublic
-} from "@openagents/shared/provider-accounts.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
   CoordinatorPlanCard,
   type PlanDesktopHostOption
-} from "@openagents/ui/CoordinatorPlanCard.ts"
+} from "@openagentsinc/ui/CoordinatorPlanCard.ts"
 import {
   OAComposer,
   type OASelectedModelTarget
-} from "@openagents/ui/ai/OAComposer.ts"
+} from "@openagentsinc/ui/ai/OAComposer.ts"
 
 const sampleProviderAccounts = (): Array<ProviderAccountPublic> => [
   makeManagedProviderAccount("acct_ui_30", 1_750_000_000_000),

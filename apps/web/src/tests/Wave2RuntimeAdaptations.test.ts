@@ -23,7 +23,7 @@ import {
   spillOversizedToolOutput,
   type LongReasoningReminderState,
   type OpenAgentsEngineEvent
-} from "@openagents/agent"
+} from "@openagentsinc/agent"
 
 const tempDirs: Array<string> = []
 

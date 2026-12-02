@@ -11,8 +11,8 @@ import {
   type ReviewGuideExcerpt,
   type ReviewGuideStop,
   type SourceControlProviderKind
-} from "@openagents/shared/source-control.ts"
-import { MANAGED_PROVIDER_ACCOUNT_ID } from "@openagents/shared/provider-accounts.ts"
+} from "@openagentsinc/shared/source-control.ts"
+import { MANAGED_PROVIDER_ACCOUNT_ID } from "@openagentsinc/shared/provider-accounts.ts"
 import {
   ProviderAccountService,
   type ProviderAccountServiceApi,

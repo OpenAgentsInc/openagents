@@ -15,7 +15,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { Context, Effect, Layer } from "effect"
-import { extractExtension, MAX_DOCUMENT_UPLOAD_BYTES } from "@openagents/shared/composer.ts"
+import { extractExtension, MAX_DOCUMENT_UPLOAD_BYTES } from "@openagentsinc/shared/composer.ts"
 
 export const DEFAULT_EXTRACTION_TIMEOUT_MS = 15_000
 export const MAX_CONCURRENT_EXTRACTIONS = 2

@@ -69,7 +69,7 @@ import {
 } from "./sessionArtifacts.ts"
 import type { SpeculativeCompactionConfig } from "./speculativeCompaction.ts"
 import { makeFireLoopMonitor, type FireLoopMonitorApi } from "./FireLoopMonitor.ts"
-import type { FireLoopConfig } from "@openagents/shared/hybrid-offload.ts"
+import type { FireLoopConfig } from "@openagentsinc/shared/hybrid-offload.ts"
 
 export interface EngineImageAttachment {
   readonly mimeType: string

@@ -10,7 +10,7 @@ import { EditorView } from "prosemirror-view"
 import {
   ComposerDispatchMode,
   detectComposerTrigger
-} from "@openagents/shared/composer.ts"
+} from "@openagentsinc/shared/composer.ts"
 import {
   registerComposerHandle,
   type ComposerEditorEvent,

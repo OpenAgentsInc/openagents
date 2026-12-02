@@ -33,10 +33,10 @@ import {
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   type MobilePushSettingsResult
-} from "@openagents/shared/mobile-notifications.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { ProjectThreadSummary } from "@openagents/shared/teams-projects.ts"
-import { OfflineOutboxIndicator } from "@openagents/ui/ai/OfflineOutboxIndicator.ts"
+} from "@openagentsinc/shared/mobile-notifications.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { ProjectThreadSummary } from "@openagentsinc/shared/teams-projects.ts"
+import { OfflineOutboxIndicator } from "@openagentsinc/ui/ai/OfflineOutboxIndicator.ts"
 
 /**
  * Lightweight in-memory IndexedDB fake implementing the exact subset used by

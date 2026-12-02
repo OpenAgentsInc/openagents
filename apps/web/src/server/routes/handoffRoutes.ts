@@ -12,16 +12,16 @@ import {
   MultiModelLaunchRequest,
   SwitchProviderRequest,
   SwitchRuntimeRequest
-} from "@openagents/shared/api.ts"
-import type { AgentRuntimeKind } from "@openagents/shared/agent-runtimes.ts"
-import { makeConversationId } from "@openagents/shared/cloud-wire.ts"
+} from "@openagentsinc/shared/api.ts"
+import type { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
+import { makeConversationId } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   defaultHarnessForProvider,
   formatShortModelName,
   MANAGED_PROVIDER_ACCOUNT_ID
-} from "@openagents/shared/provider-accounts.ts"
-import { isProviderHarness, type ProviderHarness } from "@openagents/shared/provider-adapter-core.ts"
-import type { EffortLevel } from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
+import { isProviderHarness, type ProviderHarness } from "@openagentsinc/shared/provider-adapter-core.ts"
+import type { EffortLevel } from "@openagentsinc/shared/teams-projects.ts"
 import { AgentRuntimeStore } from "../AgentRuntimeStore.ts"
 import { Auth, AuthError, type AuthPrincipal } from "../Auth.ts"
 import { ProjectCoordinator, ProjectCoordinatorError } from "../ProjectCoordinator.ts"

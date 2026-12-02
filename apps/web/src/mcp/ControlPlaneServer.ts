@@ -4,7 +4,7 @@ import { Auth } from "../server/Auth.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
-import { makeTurnId } from "@openagents/shared/cloud-wire.ts"
+import { makeTurnId } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   MCP_APP_MIME_TYPE,
   MCP_APPS_EXTENSION_ID,

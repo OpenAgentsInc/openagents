@@ -18,8 +18,8 @@ import {
   STARTER_CREDIT_MICROS,
   STARTER_GITHUB_MIN_AGE_MS,
   STARTER_MAX_CLAIMS
-} from "@openagents/shared/credits.ts"
-import { MANAGED_PROVIDER_ACCOUNT_ID } from "@openagents/shared/provider-accounts.ts"
+} from "@openagentsinc/shared/credits.ts"
+import { MANAGED_PROVIDER_ACCOUNT_ID } from "@openagentsinc/shared/provider-accounts.ts"
 import { Auth, signNativeAccessToken, signSessionToken } from "../server/Auth.ts"
 import { ApiRoutes } from "../server/apiRoutes.ts"
 import { ChatAuthGuard } from "../server/chatAuthGuard.ts"

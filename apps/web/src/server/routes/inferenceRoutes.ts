@@ -15,22 +15,22 @@ import fs from "node:fs"
 import { Effect, Queue, Stream } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import { resolveRequestOrigin } from "../../mcp/OAuthServer.ts"
-import { computeInferenceCostMicros, STARTER_CREDIT_DOLLARS } from "@openagents/shared/credits.ts"
+import { computeInferenceCostMicros, STARTER_CREDIT_DOLLARS } from "@openagentsinc/shared/credits.ts"
 import {
   decodeInferenceRequestBodyStream,
   MAX_INFERENCE_DECODED_BYTES,
   type DecodeInferenceBodyResult,
   type SupportedInferenceContentEncoding
-} from "@openagents/shared/inference-compression.ts"
+} from "@openagentsinc/shared/inference-compression.ts"
 import {
   isUpstreamMalformedMediaError,
   sanitizeMultimodalMessages
-} from "@openagents/shared/vertex-media.ts"
+} from "@openagentsinc/shared/vertex-media.ts"
 import {
   applyVertexThinkingConfig,
   rewriteVertexThoughtJsonPayload,
   rewriteVertexThoughtSseLine
-} from "@openagents/shared/vertex-thoughts.ts"
+} from "@openagentsinc/shared/vertex-thoughts.ts"
 import { Auth, AuthError, type AuthPrincipal } from "../Auth.ts"
 import { CreditLedgerService } from "../CreditLedgerService.ts"
 import {

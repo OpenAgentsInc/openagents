@@ -7,8 +7,8 @@ import {
   type PullRequestMergeMethod,
   type PullRequestReviewVerdict,
   type SourceControlProviderKind
-} from "@openagents/shared/source-control.ts"
-import type { ProjectPullRequest, PullRequestStatus } from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/source-control.ts"
+import type { ProjectPullRequest, PullRequestStatus } from "@openagentsinc/shared/teams-projects.ts"
 import type {
   CheckPullRequestPathPolicyInput,
   CreateGitHubPrInput,

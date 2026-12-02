@@ -42,12 +42,12 @@ import {
   resolveKnownAgentExtension,
   type AgentRuntimeRecord,
   type ResolvedRuntimeLaunchSpec
-} from "@openagents/shared/agent-runtimes.ts"
+} from "@openagentsinc/shared/agent-runtimes.ts"
 import {
   assertRuntimeAllowedByPolicy,
   isRuntimeAllowedByPolicy
-} from "@openagents/shared/managed-policy.ts"
-import type { CanonicalCloudEventInput } from "@openagents/shared/provider-adapter-core.ts"
+} from "@openagentsinc/shared/managed-policy.ts"
+import type { CanonicalCloudEventInput } from "@openagentsinc/shared/provider-adapter-core.ts"
 
 const DESKTOP_ACP_RUNTIME_CAPABILITY = desktopBridgeMod.DESKTOP_ACP_RUNTIME_CAPABILITY as string
 const DESKTOP_ACP_RUNTIME_COMMAND_PREFIX =

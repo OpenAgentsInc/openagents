@@ -17,10 +17,10 @@ import {
   admitSandboxTurn,
   SB_MAX_GLOBAL,
   SB_MAX_PER_ACCT
-} from "@openagents/shared/cloud-wire.ts"
-import { encodeCommandError, formatUiError } from "@openagents/shared/error-format.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/cloud-wire.ts"
+import { encodeCommandError, formatUiError } from "@openagentsinc/shared/error-format.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
 const baseSnapshot = (overrides: Partial<SessionSnapshot> = {}): SessionSnapshot => ({
   sessionId: "demo",

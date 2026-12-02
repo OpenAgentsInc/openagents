@@ -60,7 +60,7 @@ import {
   validatePreviewTargetUrl,
   validateTunnelTarget,
   type DiscoveredPreviewServer
-} from "@openagents/shared/preview.ts"
+} from "@openagentsinc/shared/preview.ts"
 
 const ONE_PIXEL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=",

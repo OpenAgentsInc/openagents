@@ -6,7 +6,7 @@ import {
   type ParsedOpenAgentsDeepLink,
   type RegisterMobilePushDeviceRequest,
   type RotateMobilePushTokensRequest
-} from "@openagents/shared/mobile-notifications.ts"
+} from "@openagentsinc/shared/mobile-notifications.ts"
 
 export type MobileOS = "ios" | "android"
 

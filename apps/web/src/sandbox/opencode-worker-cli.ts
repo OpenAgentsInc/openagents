@@ -22,8 +22,8 @@ import path from "node:path"
 import readline from "node:readline"
 import { pathToFileURL } from "node:url"
 import { Effect } from "effect"
-import type { EngineImageAttachment, EngineRecallPair } from "@openagents/agent"
-import { computeInferenceCostMicros } from "@openagents/shared/credits.ts"
+import type { EngineImageAttachment, EngineRecallPair } from "@openagentsinc/agent"
+import { computeInferenceCostMicros } from "@openagentsinc/shared/credits.ts"
 import {
   mapEngineEventToWorkerEvent,
   resolveCloudApiOrigin,
@@ -552,7 +552,7 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
     }
   }
 
-  const { OpenAgentsEngine } = await import("@openagents/agent")
+  const { OpenAgentsEngine } = await import("@openagentsinc/agent")
   let readyEmitted = false
   const autoApprovePermissions =
     process.env["OA_FULL_AUTO"] === "1" ||

@@ -15,7 +15,7 @@ import {
   resolveProjectTranscriptsDir,
   resolveSessionStoreFilesDir,
   writeSanitizedTranscriptMirror
-} from "@openagents/agent"
+} from "@openagentsinc/agent"
 
 const cleanupDirs: Array<string> = []
 

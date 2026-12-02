@@ -5,7 +5,7 @@ import {
   RegisterMobilePushDeviceRequest,
   RotateMobilePushTokensRequest,
   UpdateMobilePushPreferencesRequest
-} from "@openagents/shared/mobile-notifications.ts"
+} from "@openagentsinc/shared/mobile-notifications.ts"
 import { Auth, AuthError } from "../Auth.ts"
 import { MobilePushError, MobilePushService } from "../MobilePushService.ts"
 import {

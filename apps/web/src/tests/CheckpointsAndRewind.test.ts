@@ -32,7 +32,7 @@ import { SessionHub } from "../server/SessionHub.ts"
 import { SyncTokenService } from "../server/SyncTokenService.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
-import { TURN_STATE_COMPLETED } from "@openagents/shared/turn-recovery.ts"
+import { TURN_STATE_COMPLETED } from "@openagentsinc/shared/turn-recovery.ts"
 import {
   buildBaselineCheckpointRef,
   buildCheckpointRef,
@@ -40,7 +40,7 @@ import {
   DESKTOP_WORKSPACE_CHECKPOINT_CAPABILITY,
   DESKTOP_WORKSPACE_GIT_CAPABILITY,
   DESKTOP_WORKSPACE_WRITE_CAPABILITY
-} from "@openagents/shared/workspace.ts"
+} from "@openagentsinc/shared/workspace.ts"
 
 const SESSION_SECRET = "workbench-test-secret-0123456789"
 

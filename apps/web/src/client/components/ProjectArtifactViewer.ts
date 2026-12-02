@@ -1,7 +1,7 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { ProjectLibraryItem } from "@openagents/shared/teams-projects.ts"
+import { ProjectLibraryItem } from "@openagentsinc/shared/teams-projects.ts"
 import {
   Button,
   ButtonLink,
@@ -12,7 +12,7 @@ import {
   McpAppFrame,
   SegmentedControl,
   Textarea
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 
 const SUPPORTED_IMAGE_MIME_TYPES: ReadonlySet<string> = new Set([
   "image/png",

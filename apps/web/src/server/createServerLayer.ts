@@ -44,7 +44,7 @@ import {
 import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabilities.ts"
 import { McpGatewayRoutes, McpGatewayServicesLive } from "../mcp/GatewayRoutes.ts"
 import { McpHttpRoutes } from "../mcp/HttpRoutes.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { AcpRegistryService } from "./AcpRegistryService.ts"
 import { AgentReadyRoutes } from "./AgentReadyRoutes.ts"
 import { AgentRuntimeStore } from "./AgentRuntimeStore.ts"

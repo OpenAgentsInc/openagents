@@ -10,7 +10,7 @@ import {
   ONE_PASSWORD_INVALID_REFERENCE_MESSAGE,
   ONE_PASSWORD_PLACEHOLDER,
   parseOnePasswordReference
-} from "@openagents/shared/secrets.ts"
+} from "@openagentsinc/shared/secrets.ts"
 import {
   type SecretProviderDriver,
   SecretProviderError,

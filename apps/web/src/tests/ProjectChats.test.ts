@@ -28,7 +28,7 @@ import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
-import { foldCloudEventsToSnapshot, type CloudChatEvent } from "@openagents/shared/cloud-wire.ts"
+import { foldCloudEventsToSnapshot, type CloudChatEvent } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   foldChatEventsToMessages,
   MAX_CHAT_LIST_LIMIT,
@@ -36,8 +36,8 @@ import {
   MAX_CHAT_SEARCH_HITS,
   searchAndRankChats,
   stripInternalCoordinatorPreamble
-} from "@openagents/shared/project-chats.ts"
-import { formatWorkspaceManifest } from "@openagents/shared/workspace-manifest.ts"
+} from "@openagentsinc/shared/project-chats.ts"
+import { formatWorkspaceManifest } from "@openagentsinc/shared/workspace-manifest.ts"
 import { renderMessageRow } from "../client/components/MessageRow.ts"
 import {
   ProjectWorkspacePage,

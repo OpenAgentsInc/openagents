@@ -26,14 +26,14 @@ import {
   type ComposerMentionFile,
   type ComposerMentionPr,
   type ComposerMentionThread
-} from "@openagents/shared/composer.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
+} from "@openagentsinc/shared/composer.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type {
   ContextChipRecord,
   FileAttachmentRef,
   QueuedTurnItem,
   SessionSnapshot
-} from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/wire.ts"
 import {
   AssistantSelectionToolbar,
   QueuedRunsBar,
@@ -41,7 +41,7 @@ import {
   OAComposer,
   OAComposerEvents,
   type OAComposerProps
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 
 const makeSnapshot = (overrides: Partial<SessionSnapshot> = {}): SessionSnapshot => ({
   sessionId: "composer-power-demo",

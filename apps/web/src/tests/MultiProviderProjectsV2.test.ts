@@ -25,15 +25,15 @@ import {
   splitMultiProviderTaskClauses,
   type RoutingDesktopHostContext,
   type RoutingProviderAccountContext
-} from "@openagents/shared/coordinator-decision.ts"
+} from "@openagentsinc/shared/coordinator-decision.ts"
 import {
   buildHarnessMcpGatewayConfig,
   getProviderCapabilities
-} from "@openagents/shared/provider-adapter.ts"
+} from "@openagentsinc/shared/provider-adapter.ts"
 import {
   defaultModelsForProvider,
   MANAGED_PROVIDER_ACCOUNT_ID
-} from "@openagents/shared/provider-accounts.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
 
 type DispatchedTaskPayload = Parameters<AttachedWorkerSession["sendTask"]>[0]
 

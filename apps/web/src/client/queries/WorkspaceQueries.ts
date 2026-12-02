@@ -1,15 +1,15 @@
 import { Query } from "effect/ui"
 import { Cause, Deferred, Effect, Exit, Layer, Option, Schema, Scope, Stream } from "effect"
 import refs from "../../../confect/_generated/refs.ts"
-import { isAdminEmail } from "@openagents/shared/admin.ts"
-import { ConversationSummary } from "@openagents/shared/cloud-wire.ts"
-import { isNonEmptyConversation } from "@openagents/shared/turn-recovery.ts"
+import { isAdminEmail } from "@openagentsinc/shared/admin.ts"
+import { ConversationSummary } from "@openagentsinc/shared/cloud-wire.ts"
+import { isNonEmptyConversation } from "@openagentsinc/shared/turn-recovery.ts"
 import {
   DesktopHostsResponse,
   type DesktopAuditEntry,
   type DesktopGrantRecord,
   type DesktopHostPresence
-} from "@openagents/shared/desktop-host.ts"
+} from "@openagentsinc/shared/desktop-host.ts"
 import {
   builtInEnvironments,
   DEFAULT_ENV_ID,
@@ -17,13 +17,13 @@ import {
   EMPTY_ENV_ID,
   ensureBuiltInEnvironments,
   SandboxEnvironment
-} from "@openagents/shared/environments.ts"
+} from "@openagentsinc/shared/environments.ts"
 import {
   normalizeProjectMcpConnectorSummary,
   ProjectMcpAuthChallenge,
   ProjectMcpConnectorSummary,
   ProjectMcpToolSummary
-} from "@openagents/shared/project-connectors.ts"
+} from "@openagentsinc/shared/project-connectors.ts"
 import {
   type EffortLevel,
   type LibraryItemKind,
@@ -44,27 +44,27 @@ import {
   TeamsListResponse,
   type ThreadExecutionTarget,
   type ThreadTriageState
-} from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
 import {
   emptyIntrospectList,
   IntrospectListResponse,
   normalizeIntrospectList
-} from "@openagents/shared/introspect.ts"
+} from "@openagentsinc/shared/introspect.ts"
 import {
   emptyUsageSummary,
   UsageSummary
-} from "@openagents/shared/usage.ts"
+} from "@openagentsinc/shared/usage.ts"
 import {
   EMPTY_PROJECT_WORKFLOWS_SNAPSHOT,
   ProjectWorkflowsSnapshot
-} from "@openagents/shared/workflows.ts"
+} from "@openagentsinc/shared/workflows.ts"
 import {
   WorkspaceDiffResponse,
   WorkspaceDiffSourceSchema,
   WorkspaceFileResponse,
   WorkspaceTreeResponse,
   type WorkspaceDiffSource
-} from "@openagents/shared/workspace.ts"
+} from "@openagentsinc/shared/workspace.ts"
 import { ConvexBrowserClient, type ConvexConnection } from "../services/ConvexClientLayer.ts"
 import { LocalCache } from "../services/LocalCache.ts"
 import { PlatformCapabilitiesQuery } from "../services/PlatformCapabilities.ts"

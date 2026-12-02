@@ -1,7 +1,7 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { SupportedLocale, t } from "@openagents/shared/i18n.ts"
+import { SupportedLocale, t } from "@openagentsinc/shared/i18n.ts"
 import {
   extractSecretRequestLink,
   isValidOnePasswordReference,
@@ -10,7 +10,7 @@ import {
   secretRequestPrivacyText,
   secretRequestStatusLabel,
   SecretSourceSummary
-} from "@openagents/shared/secrets.ts"
+} from "@openagentsinc/shared/secrets.ts"
 import { Alert } from "../Alert.ts"
 import { Badge } from "../Badge.ts"
 import { Button, ButtonLink } from "../Button.ts"

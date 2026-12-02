@@ -8,21 +8,21 @@ import { EnvironmentStore } from "../server/EnvironmentStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
-import { foldCloudEventsToSnapshot, type CloudChatEvent } from "@openagents/shared/cloud-wire.ts"
+import { foldCloudEventsToSnapshot, type CloudChatEvent } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   encodeDesktopHostTelemetry,
   formatDesktopGpuSummary,
   matchHostLocalRepos,
   parseDesktopHostTelemetry
-} from "@openagents/shared/desktop-host.ts"
+} from "@openagentsinc/shared/desktop-host.ts"
 import {
   buildConnectedHostOptionBindings,
   buildSandboxBootDecisionRequest,
   parseSandboxBootDecisionResponse,
   type RoutingDesktopHostContext,
   type TurnExecutionRoute
-} from "@openagents/shared/sandbox-boot-decision.ts"
-import { formatWorkspaceManifest } from "@openagents/shared/workspace-manifest.ts"
+} from "@openagentsinc/shared/sandbox-boot-decision.ts"
+import { formatWorkspaceManifest } from "@openagentsinc/shared/workspace-manifest.ts"
 
 const makeRouteDecisionJson = (opts: {
   readonly route: TurnExecutionRoute
@@ -685,22 +685,22 @@ describe("Capacity-Aware Turn Decision Router (#14169)", () => {
     ]
     const copiesSharedPkg =
       dockerfile.includes("COPY packages/shared/ ./packages/shared/") &&
-      dockerfile.includes("ln -s /opt/openagents-bridge/packages/shared ./node_modules/@openagents/shared")
-    assert.isTrue(copiesSharedPkg, "Dockerfile.sandbox must COPY packages/shared/ and symlink node_modules/@openagents/shared")
+      dockerfile.includes("ln -s /opt/openagents-bridge/packages/shared ./node_modules/@openagentsinc/shared")
+    assert.isTrue(copiesSharedPkg, "Dockerfile.sandbox must COPY packages/shared/ and symlink node_modules/@openagentsinc/shared")
     for (const fileName of requiredShared) {
       if (deploySh !== null) {
         assert.include(deploySh, "packages/shared", `deploy-sandbox-bridge.sh must stage packages/shared for ${fileName}`)
       }
     }
 
-    // Isolate only the copied @openagents/shared files in /tmp (zero effect deps) and verify
+    // Isolate only the copied @openagentsinc/shared files in /tmp (zero effect deps) and verify
     // Node 24 --experimental-strip-types resolves the workspace symlink outside node_modules.
     const tmpStage = await fs.mkdtemp(path.join(os.tmpdir(), "oa-bridge-iso-"))
     try {
       const pkgDst = path.join(tmpStage, "packages/shared")
       await fs.mkdir(path.join(pkgDst, "src"), { recursive: true })
-      await fs.mkdir(path.join(tmpStage, "node_modules/@openagents"), { recursive: true })
-      await fs.symlink(pkgDst, path.join(tmpStage, "node_modules/@openagents/shared"))
+      await fs.mkdir(path.join(tmpStage, "node_modules/@openagentsinc"), { recursive: true })
+      await fs.symlink(pkgDst, path.join(tmpStage, "node_modules/@openagentsinc/shared"))
       await fs.writeFile(
         path.join(tmpStage, "package.json"),
         JSON.stringify({ type: "module" }),
@@ -718,7 +718,7 @@ describe("Capacity-Aware Turn Decision Router (#14169)", () => {
         [
           "--experimental-strip-types",
           "-e",
-          'Promise.all([import("@openagents/shared/desktop-host-telemetry.ts"), import("@openagents/shared/sandbox-boot-decision.ts"), import("@openagents/shared/side-effect-outbox.ts"), import("@openagents/shared/turn-recovery.ts"), import("@openagents/shared/wire-encode.ts"), import("@openagents/shared/workspace-manifest.ts")]).then((mods) => { if (mods.length !== 6) process.exit(1); })'
+          'Promise.all([import("@openagentsinc/shared/desktop-host-telemetry.ts"), import("@openagentsinc/shared/sandbox-boot-decision.ts"), import("@openagentsinc/shared/side-effect-outbox.ts"), import("@openagentsinc/shared/turn-recovery.ts"), import("@openagentsinc/shared/wire-encode.ts"), import("@openagentsinc/shared/workspace-manifest.ts")]).then((mods) => { if (mods.length !== 6) process.exit(1); })'
         ],
         { cwd: tmpStage, stdio: "pipe" }
       )

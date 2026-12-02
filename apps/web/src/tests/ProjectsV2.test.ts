@@ -57,13 +57,13 @@ import { SyncTokenService } from "../server/SyncTokenService.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { WorkOSService } from "../server/WorkOSContract.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
-import { builtInEnvironments } from "@openagents/shared/environments.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
+import { builtInEnvironments } from "@openagentsinc/shared/environments.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type {
   ProjectRecord,
   ProjectWorkspaceBundle
-} from "@openagents/shared/teams-projects.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
 const makeHttpApp = () => {
   const syncLayer = Layer.sync(SyncTokenService, () => SyncTokenService.makeEphemeral())

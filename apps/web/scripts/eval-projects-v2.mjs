@@ -68,13 +68,13 @@ import { SyncTokenService } from "../src/server/SyncTokenService.ts"
 import { TeamProjectStore } from "../src/server/TeamProjectStore.ts"
 import { WorkOSService } from "../src/server/WorkOSService.ts"
 import { WorkspaceService } from "../src/server/WorkspaceService.ts"
-import { computeNextCronRunMs } from "@openagents/shared/cron-schedule.ts"
+import { computeNextCronRunMs } from "@openagentsinc/shared/cron-schedule.ts"
 import {
   buildSandboxLibraryFiles,
   isSafeLibraryRelativePath,
   materializeSandboxLibraryFiles
-} from "@openagents/shared/project-library-files.ts"
-import { formatPinnedProjectContext } from "@openagents/shared/wire-encode.ts"
+} from "@openagentsinc/shared/project-library-files.ts"
+import { formatPinnedProjectContext } from "@openagentsinc/shared/wire-encode.ts"
 
 const OFFLINE = process.argv.includes("--offline")
 

@@ -24,7 +24,7 @@ import {
   type ConversationSummary,
   type CreateConversationRequest,
   type UpdateConversationMetaRequest
-} from "@openagents/shared/cloud-wire.ts"
+} from "@openagentsinc/shared/cloud-wire.ts"
 import {
   AUTO_SETTLE_DEFAULT_INACTIVE_DAYS,
   buildSearchSnippet,
@@ -33,7 +33,7 @@ import {
   parseSearchQuery,
   shouldAutoUnsettleThread,
   shouldAutoWakeThread
-} from "@openagents/shared/thread-hygiene.ts"
+} from "@openagentsinc/shared/thread-hygiene.ts"
 import {
   AUTO_RESUME_COOLDOWN_MS,
   AUTO_RESUME_MAX_AGE_MS,
@@ -49,7 +49,7 @@ import {
   type TurnCheckpointSnapshot,
   type TurnGitCheckpoint,
   type WorkspaceCheckpoint
-} from "@openagents/shared/turn-recovery.ts"
+} from "@openagentsinc/shared/turn-recovery.ts"
 
 export class EventStoreError {
   readonly _tag = "EventStoreError"

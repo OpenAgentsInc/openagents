@@ -6,7 +6,7 @@ import {
   fireLoopTriggerLabel,
   formatCompactTokens,
   formatUsdMicros
-} from "@openagents/shared/hybrid-offload.ts"
+} from "@openagentsinc/shared/hybrid-offload.ts"
 import { Button } from "../Button.ts"
 import { Icon } from "../Icon.ts"
 

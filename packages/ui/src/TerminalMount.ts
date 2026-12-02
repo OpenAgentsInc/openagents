@@ -1,7 +1,7 @@
 import { Mount, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
-import type { PtyStreamEvent } from "@openagents/shared/pty-protocol.ts"
+import type { PtyStreamEvent } from "@openagentsinc/shared/pty-protocol.ts"
 import { isTerminalUrl, parseTerminalFileLink } from "./terminal/ghostty/links.ts"
 import { GhosttyTerminalSurface, resolveMonochromeThemeFromDom } from "./terminal/ghostty/surface.ts"
 

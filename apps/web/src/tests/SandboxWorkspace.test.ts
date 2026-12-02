@@ -28,7 +28,7 @@ import {
   validateWorkspaceRelativePath,
   WORKSPACE_MAX_DIFF_BYTES,
   WORKSPACE_MAX_FILE_BYTES
-} from "@openagents/shared/workspace-core.ts"
+} from "@openagentsinc/shared/workspace-core.ts"
 
 const makeTempDir = (prefix: string): string =>
   fs.mkdtempSync(path.join(os.tmpdir(), prefix))

@@ -6,7 +6,7 @@ import { App } from "./App.ts"
 import { makeWebClientLayers } from "./services/SharedCloudLayers.ts"
 import { getDefaultOfflineOutbox } from "./services/OfflineOutbox.ts"
 import { registerOpenAgentsWebMcp } from "./services/WebMcp.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
 
 const Services = Layer.mergeAll(
   BrowserRouter.layer({ routes: AppRoute, focus: false }),

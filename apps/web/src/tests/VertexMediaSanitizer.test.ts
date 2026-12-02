@@ -5,8 +5,8 @@ import {
   isUpstreamMalformedMediaError,
   sanitizeMultimodalMessages,
   validateDataUrlMedia
-} from "@openagents/shared/vertex-media.ts"
-import { applyVertexThinkingConfig } from "@openagents/shared/vertex-thoughts.ts"
+} from "@openagentsinc/shared/vertex-media.ts"
+import { applyVertexThinkingConfig } from "@openagentsinc/shared/vertex-thoughts.ts"
 import { Auth } from "../server/Auth.ts"
 import { makeInferenceRoutes } from "../server/routes/inferenceRoutes.ts"
 

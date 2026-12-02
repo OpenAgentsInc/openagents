@@ -15,7 +15,7 @@ import {
   OARuntimeMode,
   ThemeToggle,
   UiThemeMode
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 
 export const UiComposerPageProps = Schema.Struct({
   theme: UiThemeMode

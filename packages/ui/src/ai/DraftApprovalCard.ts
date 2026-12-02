@@ -1,7 +1,7 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { EmailDraftRecord, type EmailPriority } from "@openagents/shared/consumer-oauth.ts"
+import { EmailDraftRecord, type EmailPriority } from "@openagentsinc/shared/consumer-oauth.ts"
 import { Alert } from "../Alert.ts"
 import { Badge } from "../Badge.ts"
 import { Button } from "../Button.ts"

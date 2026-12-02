@@ -9,7 +9,7 @@ import {
   pushRecentModelId,
   toggleFavoriteModelId,
   type ModelPickerOption
-} from "@openagents/ui/ModelPicker.ts"
+} from "@openagentsinc/ui/ModelPicker.ts"
 
 const SAMPLE_MODELS: ReadonlyArray<ModelPickerOption> = [
   {

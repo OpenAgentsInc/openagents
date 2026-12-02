@@ -18,15 +18,15 @@ import {
   formatHtmlRenderBlock,
   type DiscoveredPreviewServer,
   type PreviewSessionSnapshot
-} from "@openagents/shared/preview.ts"
-import { buildTaskWithComposerContext } from "@openagents/shared/composer.ts"
-import type { ChatMessage, ContextChipRecord, ImageAttachment } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/preview.ts"
+import { buildTaskWithComposerContext } from "@openagentsinc/shared/composer.ts"
+import type { ChatMessage, ContextChipRecord, ImageAttachment } from "@openagentsinc/shared/wire.ts"
 import {
   HtmlRenderFrame,
   PreviewMiniPlayer,
   PreviewPane,
   OAComposer
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 
 const SAMPLE_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII="

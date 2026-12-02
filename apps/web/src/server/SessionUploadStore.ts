@@ -20,8 +20,8 @@ import {
   classifyAttachmentFile,
   extractExtension,
   MAX_DOCUMENT_UPLOAD_BYTES
-} from "@openagents/shared/composer.ts"
-import type { FileAttachmentRef } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/composer.ts"
+import type { FileAttachmentRef } from "@openagentsinc/shared/wire.ts"
 import { ConvexAdminClient, resolveConvexAdminEnv } from "./ConvexAdminClient.ts"
 import { DocumentText, DocumentTextError } from "./DocumentText.ts"
 

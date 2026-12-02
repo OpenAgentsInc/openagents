@@ -14,8 +14,8 @@ import {
   resolveConfiguredHandoffTokenCap,
   type ContextHandoffRecord,
   type HandoffSourceEvent
-} from "@openagents/shared/context-handoff.ts"
-import { foldCloudEventsToSnapshot, type CloudChatEvent } from "@openagents/shared/cloud-wire.ts"
+} from "@openagentsinc/shared/context-handoff.ts"
+import { foldCloudEventsToSnapshot, type CloudChatEvent } from "@openagentsinc/shared/cloud-wire.ts"
 
 const makeTurnEvents = (
   turnNum: number,

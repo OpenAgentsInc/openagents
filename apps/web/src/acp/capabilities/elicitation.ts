@@ -31,13 +31,13 @@ import { CLIENT_METHODS } from "../_generated/meta.gen.ts"
 import type { AcpClient } from "../client.ts"
 import type { AcpClientElicitationCapabilities, AcpMeta } from "../compat.ts"
 import { AcpProtocolError, type AcpError, type AcpRequestId } from "../errors.ts"
-import { CC_EV_UNKNOWN, type CanonicalCloudEventInput } from "@openagents/shared/provider-adapter-core.ts"
-import { redactProviderSecrets } from "@openagents/shared/provider-security.ts"
-import type { SecretRequestField, SecretRequestItem } from "@openagents/shared/secrets.ts"
+import { CC_EV_UNKNOWN, type CanonicalCloudEventInput } from "@openagentsinc/shared/provider-adapter-core.ts"
+import { redactProviderSecrets } from "@openagentsinc/shared/provider-security.ts"
+import type { SecretRequestField, SecretRequestItem } from "@openagentsinc/shared/secrets.ts"
 import type {
   McpElicitationCardProps,
   McpElicitationFieldProp
-} from "@openagents/ui/ai/McpElicitationCard.ts"
+} from "@openagentsinc/ui/ai/McpElicitationCard.ts"
 
 // ---- Constants & Security Patterns ----
 

@@ -5,7 +5,7 @@ import {
   removeTerminalMirror,
   resolveOpenAgentsSessionsRoot,
   writeTerminalMirror
-} from "@openagents/agent/sessionArtifacts.ts"
+} from "@openagentsinc/agent/sessionArtifacts.ts"
 import { getUserShell, resolveLoginShellEnv } from "../shell-env.ts"
 
 const MAX_SCROLLBACK_CHARS = 120_000

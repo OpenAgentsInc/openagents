@@ -10,7 +10,7 @@ import { App } from "../client/App.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import { WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
   Alert,
   Avatar,
@@ -42,7 +42,7 @@ import {
   Textarea,
   Tooltip,
   TransitionBox
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 
 const HarnessModel = Schema.Struct({
   clicks: Schema.Number,

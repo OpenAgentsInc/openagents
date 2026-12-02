@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { Effect, Queue, Redacted, Stream } from "effect"
-import { sanitizeProviderShortText } from "@openagents/shared/provider-security.ts"
+import { sanitizeProviderShortText } from "@openagentsinc/shared/provider-security.ts"
 import {
   asJsonRecord,
   extractPullRequestLinksFromUnknown,

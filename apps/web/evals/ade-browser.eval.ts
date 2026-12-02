@@ -12,14 +12,14 @@
  */
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import { canonicalizeAtifJson, computeSha256Hex } from "@openagents/shared/atif-traces.ts"
+import { canonicalizeAtifJson, computeSha256Hex } from "@openagentsinc/shared/atif-traces.ts"
 import {
   classifyBrowserActionRisk,
   validateExternalBrowserUrl,
   type BrowserActionDescriptor,
   type BrowserSessionOriginGrant,
   type ExternalBrowserPolicyOptions
-} from "@openagents/shared/browser-policy.ts"
+} from "@openagentsinc/shared/browser-policy.ts"
 import {
   computeEstimatedSavedUsdMicros,
   DEFAULT_OFFLOAD_POLICY_CONFIG,
@@ -27,7 +27,7 @@ import {
   parseLocalModelCapabilityTags,
   type LocalGpuRuntimeDiscovery,
   type SystemOneTaskKind
-} from "@openagents/shared/hybrid-offload.ts"
+} from "@openagentsinc/shared/hybrid-offload.ts"
 
 // ---- Dimension 1: Held-Out Prompt-Suggestion Acceptance & Abstention ----
 

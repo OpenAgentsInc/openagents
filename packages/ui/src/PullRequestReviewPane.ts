@@ -15,7 +15,7 @@ import {
   type PullRequestReviewThread,
   type ReviewGuideAttentionKind,
   type ReviewGuideExcerpt
-} from "@openagents/shared/source-control.ts"
+} from "@openagentsinc/shared/source-control.ts"
 import { Alert } from "./Alert.ts"
 import { Badge } from "./Badge.ts"
 import { Button } from "./Button.ts"

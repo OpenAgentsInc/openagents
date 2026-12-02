@@ -4,8 +4,8 @@ import {
   detectSourceControlProvider,
   extractGitLabMrUrls,
   parseGitLabRepoSlug
-} from "@openagents/shared/source-control.ts"
-import type { ProjectPullRequest } from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/source-control.ts"
+import type { ProjectPullRequest } from "@openagentsinc/shared/teams-projects.ts"
 import { GitHubPrService } from "../server/GitHubPrService.ts"
 import { GitHubWebhookStateStore } from "../server/GitHubWebhookService.ts"
 import {

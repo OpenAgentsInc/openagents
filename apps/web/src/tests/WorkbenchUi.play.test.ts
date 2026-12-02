@@ -20,12 +20,12 @@ import {
   parseUnifiedDiffLines,
   OAComposer,
   tokenizeCodeLine
-} from "@openagents/ui"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/ui"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import type {
   WorkspaceDiffResponse,
   WorkspaceGitStatus
-} from "@openagents/shared/workspace.ts"
+} from "@openagentsinc/shared/workspace.ts"
 
 const sampleSnapshot: SessionSnapshot = {
   sessionId: "sess_ui_32",

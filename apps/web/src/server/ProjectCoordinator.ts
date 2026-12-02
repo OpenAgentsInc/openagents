@@ -1,6 +1,6 @@
 import { Context, Duration, Effect, Layer } from "effect"
-import type { AgentRuntimeRecord } from "@openagents/shared/agent-runtimes.ts"
-import { makeTurnId } from "@openagents/shared/cloud-wire.ts"
+import type { AgentRuntimeRecord } from "@openagentsinc/shared/agent-runtimes.ts"
+import { makeTurnId } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   assignRuntimesToPlanTasks,
   decideCoordinatorAction,
@@ -12,15 +12,15 @@ import {
   type CoordinatorDecisionTurnContext,
   type RoutingProviderAccountContext,
   type RuntimeSetupIntent
-} from "@openagents/shared/coordinator-decision.ts"
+} from "@openagentsinc/shared/coordinator-decision.ts"
 import {
   buildProposedProjectPlan,
   coalesceTaskIntents,
   type CoordinatorClarifyingQuestion,
   type ProposedPlanTask,
   type RawTaskIntent
-} from "@openagents/shared/coordinator-planning.ts"
-import { inferCronFromScheduleLabel } from "@openagents/shared/cron-schedule.ts"
+} from "@openagentsinc/shared/coordinator-planning.ts"
+import { inferCronFromScheduleLabel } from "@openagentsinc/shared/cron-schedule.ts"
 import {
   normalizeGoalSpec,
   parseGoalCommand,
@@ -28,25 +28,25 @@ import {
   type GoalSpec,
   type GoalSpecInput,
   type GoalVerificationReport
-} from "@openagents/shared/goal-verification.ts"
+} from "@openagentsinc/shared/goal-verification.ts"
 import {
   formatDesktopGpuSummary,
   matchHostLocalRepos,
   parseDesktopHostTelemetry
-} from "@openagents/shared/desktop-host-telemetry.ts"
-import { filterLiveMountedConnectors } from "@openagents/shared/project-connectors.ts"
+} from "@openagentsinc/shared/desktop-host-telemetry.ts"
+import { filterLiveMountedConnectors } from "@openagentsinc/shared/project-connectors.ts"
 import {
   defaultHarnessForProvider,
   formatShortModelName,
   MANAGED_PROVIDER_ACCOUNT_ID,
   providerDisplayName
-} from "@openagents/shared/provider-accounts.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
 import {
   getProviderCapabilities,
   type ProviderHarness
-} from "@openagents/shared/provider-adapter.ts"
-import type { RoutingDesktopHostContext } from "@openagents/shared/sandbox-boot-decision.ts"
-import { defaultImagePrompt } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/provider-adapter.ts"
+import type { RoutingDesktopHostContext } from "@openagentsinc/shared/sandbox-boot-decision.ts"
+import { defaultImagePrompt } from "@openagentsinc/shared/wire.ts"
 import type {
   CoordinatorMessageRequest,
   CoordinatorMessageResponse,
@@ -54,7 +54,7 @@ import type {
   ProjectThreadSummary,
   ProjectWorkspaceBundle,
   SpawnProjectThreadRequest
-} from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
 import { AgentRuntimeStore, type AgentRuntimeStoreApi } from "./AgentRuntimeStore.ts"
 import {
   AutonomousOrchestrator,

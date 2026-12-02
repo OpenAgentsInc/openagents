@@ -1,7 +1,7 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { TodoItem } from "@openagents/shared/wire.ts"
+import { TodoItem } from "@openagentsinc/shared/wire.ts"
 import {
   Trace,
   TraceCollapsible,

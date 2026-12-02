@@ -71,16 +71,16 @@ import {
   type AcpRegistryCatalog,
   type AcpRegistryWhatsNewResult,
   type AttachModelEndpointResponse
-} from "@openagents/shared/agent-runtimes.ts"
+} from "@openagentsinc/shared/agent-runtimes.ts"
 import {
   DEFAULT_KEYBINDING_DESCRIPTORS,
   KEYBINDING_COMMANDS,
   recordMruThread,
   resolveKeybindings
-} from "@openagents/shared/keybindings.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
-import { agentRuntimeToComposerOption } from "@openagents/ui/ai/OAComposer.ts"
+} from "@openagentsinc/shared/keybindings.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
+import { agentRuntimeToComposerOption } from "@openagentsinc/ui/ai/OAComposer.ts"
 
 const makeAccountCtx = (
   accountId: string,
@@ -779,7 +779,7 @@ describe("ADE-8 Day-0 Model-of-the-Week Attach & ACP Registry Diff", () => {
               description: "Day-0 experimental ACP runtime.",
               license_url: "https://openagents.com/LICENSE",
               distribution: {
-                npx: { package: "@openagents/neon-day0-acp@1.0.0" }
+                npx: { package: "@openagentsinc/neon-day0-acp@1.0.0" }
               }
             }
           ]

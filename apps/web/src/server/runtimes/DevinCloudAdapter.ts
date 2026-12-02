@@ -1,8 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { Effect, Redacted } from "effect"
-import type { CloudSyncEventInput } from "@openagents/shared/cloud-wire.ts"
-import type { NotificationTriggerKind } from "@openagents/shared/mobile-notifications.ts"
-import { sanitizeProviderShortText } from "@openagents/shared/provider-security.ts"
+import type { CloudSyncEventInput } from "@openagentsinc/shared/cloud-wire.ts"
+import type { NotificationTriggerKind } from "@openagentsinc/shared/mobile-notifications.ts"
+import { sanitizeProviderShortText } from "@openagentsinc/shared/provider-security.ts"
 import type { GitHubWebhookStateStoreApi } from "../GitHubWebhookService.ts"
 import {
   asJsonRecord,

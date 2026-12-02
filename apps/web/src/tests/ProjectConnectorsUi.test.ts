@@ -20,7 +20,7 @@ import {
   ProjectMcpConnectorSummary,
   ProjectMcpToolSummary,
   validateMcpEndpointUrl
-} from "@openagents/shared/project-connectors.ts"
+} from "@openagentsinc/shared/project-connectors.ts"
 
 const baseProps = (
   overrides?: Partial<ProjectConnectorsPanelProps>

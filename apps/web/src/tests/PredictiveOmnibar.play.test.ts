@@ -48,8 +48,8 @@ import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { UrlReaderService } from "../server/UrlReaderService.ts"
-import { buildTaskWithComposerContext } from "@openagents/shared/composer.ts"
-import { CC_EV_TEXT_DELTA, CC_EV_UNKNOWN, CC_EV_USER_MESSAGE } from "@openagents/shared/provider-adapter-core.ts"
+import { buildTaskWithComposerContext } from "@openagentsinc/shared/composer.ts"
+import { CC_EV_TEXT_DELTA, CC_EV_UNKNOWN, CC_EV_USER_MESSAGE } from "@openagentsinc/shared/provider-adapter-core.ts"
 import {
   buildFivePerspectivesOutline,
   clampExaMaxCharacters,
@@ -60,8 +60,8 @@ import {
   exaCostDollarsToMicros,
   validatePublicWebUrl,
   type WebDocumentResult
-} from "@openagents/shared/web-reader.ts"
-import { OAComposer, OAComposerEvents, type OAComposerProps } from "@openagents/ui"
+} from "@openagentsinc/shared/web-reader.ts"
+import { OAComposer, OAComposerEvents, type OAComposerProps } from "@openagentsinc/ui"
 
 const startLocalHttpServer = async (
   handler: (req: http.IncomingMessage, res: http.ServerResponse) => void | Promise<void>

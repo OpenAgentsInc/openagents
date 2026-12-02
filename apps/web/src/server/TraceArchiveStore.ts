@@ -17,7 +17,7 @@ import {
   type AtifTraceStats,
   type AtifTraceStepSummary,
   type AtifTraceSummary
-} from "@openagents/shared/atif-traces.ts"
+} from "@openagentsinc/shared/atif-traces.ts"
 import {
   ConvexAdminClient,
   type ConvexAdminClientApi,

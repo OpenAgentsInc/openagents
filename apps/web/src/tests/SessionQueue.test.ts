@@ -13,8 +13,8 @@ import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { SessionUploadStore } from "../server/SessionUploadStore.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
-import { MAX_DOCUMENT_UPLOAD_BYTES } from "@openagents/shared/composer.ts"
-import type { WorkerEvent } from "@openagents/shared/wire.ts"
+import { MAX_DOCUMENT_UPLOAD_BYTES } from "@openagentsinc/shared/composer.ts"
+import type { WorkerEvent } from "@openagentsinc/shared/wire.ts"
 
 describe("SessionHub Follow-Up Queue Persistence, Promotion & Auto-Drain", () => {
   it.effect("persists queued follow-ups across reloads, edits, promotes (Send now), drains on turn finish, and does NOT drain on user stop", () =>

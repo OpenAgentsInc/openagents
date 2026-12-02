@@ -33,18 +33,18 @@ import { SessionHub } from "../server/SessionHub.ts"
 import {
   computeResourcePressure,
   type DiagnosticsSnapshot
-} from "@openagents/shared/diagnostics.ts"
+} from "@openagentsinc/shared/diagnostics.ts"
 import {
   createTranslator,
   getActiveLocale,
   setActiveLocale,
   subscribeLocale,
   t
-} from "@openagents/shared/i18n.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { SecretRequestItem, SecretSourceSummary } from "@openagents/shared/secrets.ts"
-import type { PendingPermit } from "@openagents/shared/wire.ts"
-import { SecretRequestCard } from "@openagents/ui/ai/SecretRequestCard.ts"
+} from "@openagentsinc/shared/i18n.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { SecretRequestItem, SecretSourceSummary } from "@openagentsinc/shared/secrets.ts"
+import type { PendingPermit } from "@openagentsinc/shared/wire.ts"
+import { SecretRequestCard } from "@openagentsinc/ui/ai/SecretRequestCard.ts"
 
 const sampleDiagnostics: DiagnosticsSnapshot = {
   checkedAtMs: 1_795_884_600_000,

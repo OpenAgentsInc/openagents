@@ -5,7 +5,7 @@ import {
   ActivityLogDisplayMode,
   AUTO_SETTLE_DEFAULT_INACTIVE_DAYS,
   ScreenReaderAnnouncerLevel
-} from "@openagents/shared/thread-hygiene.ts"
+} from "@openagentsinc/shared/thread-hygiene.ts"
 import {
   formatCompactTokens,
   formatResetCountdown,
@@ -13,15 +13,15 @@ import {
   type ProviderQuotaSnapshot,
   quotaToneForPct,
   UsageSummary
-} from "@openagents/shared/usage.ts"
+} from "@openagentsinc/shared/usage.ts"
 import {
   normalizeCustomDictionary,
   parseCustomDictionaryInput
-} from "@openagents/shared/voice.ts"
+} from "@openagentsinc/shared/voice.ts"
 import {
   ENABLE_TEAMS_AND_PROJECTS_UI,
   ENABLE_WEB_EXTENDED_WORKSPACE_UI
-} from "@openagents/shared/workspace-flags.ts"
+} from "@openagentsinc/shared/workspace-flags.ts"
 import {
   Alert,
   AppearanceThemeSection,
@@ -49,7 +49,7 @@ import {
   Switch,
   UiColorThemeId,
   UiThemeMode
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import { CommandAck, DisconnectGitHubCommand } from "../commands/SessionCommands.ts"
 import { ConnectedAccountsPanel } from "../components/ConnectedAccountsPanel.ts"
 import { ConnectedBrowserSessionsSection } from "../components/ConnectedBrowserSessionsSection.ts"

@@ -29,7 +29,7 @@ import {
   CC_EV_TOOL_RESULT,
   type CanonicalCloudEventInput,
   type ProviderUsageLimit
-} from "@openagents/shared/provider-adapter-core.ts"
+} from "@openagentsinc/shared/provider-adapter-core.ts"
 
 const startHttpServer = async (
   handler: (req: http.IncomingMessage, res: http.ServerResponse) => void | Promise<void>

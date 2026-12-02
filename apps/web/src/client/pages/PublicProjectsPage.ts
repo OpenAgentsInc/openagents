@@ -9,8 +9,8 @@ import {
   type PublicProjectGraphPayload,
   type PublicProjectSummary,
   type PublicTeamDetailPayload
-} from "@openagents/shared/public-projects.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
+} from "@openagentsinc/shared/public-projects.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
   Badge,
   Button,
@@ -20,7 +20,7 @@ import {
   Icon,
   LoadingIndicator,
   MarkdownView
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import type { MountedPublicProjectGraph3d } from "../components/PublicProjectGraph3d.ts"
 import {
   PublicGraphQuery,

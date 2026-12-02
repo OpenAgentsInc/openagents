@@ -26,7 +26,7 @@ import {
   type MemoryWriteReceipt,
   type RememberMemoryFactRequest,
   type ReviseMemoryFactRequest
-} from "@openagents/shared/memory-ledger.ts"
+} from "@openagentsinc/shared/memory-ledger.ts"
 import {
   ConvexAdminClient,
   type ConvexAdminClientApi,

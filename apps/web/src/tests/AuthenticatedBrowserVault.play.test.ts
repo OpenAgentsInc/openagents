@@ -72,12 +72,12 @@ import {
   validateExternalBrowserUrl,
   type BrowserSessionRecord,
   type BrowserSessionStorageSnapshot
-} from "@openagents/shared/browser-policy.ts"
-import { BrowserSessionStatusSchema } from "@openagents/shared/browser-policy-schema.ts"
-import { validatePreviewTargetUrl } from "@openagents/shared/preview.ts"
-import { makeManagedProviderAccount } from "@openagents/shared/provider-accounts.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import { BrowserSignInCard } from "@openagents/ui/ai/BrowserSignInCard.ts"
+} from "@openagentsinc/shared/browser-policy.ts"
+import { BrowserSessionStatusSchema } from "@openagentsinc/shared/browser-policy-schema.ts"
+import { validatePreviewTargetUrl } from "@openagentsinc/shared/preview.ts"
+import { makeManagedProviderAccount } from "@openagentsinc/shared/provider-accounts.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { BrowserSignInCard } from "@openagentsinc/ui/ai/BrowserSignInCard.ts"
 
 const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
 

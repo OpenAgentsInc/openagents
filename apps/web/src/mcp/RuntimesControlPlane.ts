@@ -51,23 +51,23 @@ import {
   sanitizeTransportConfigForStorage,
   type AcpRegistryAgent,
   type AgentRuntimeTransportConfig
-} from "@openagents/shared/agent-runtimes.ts"
+} from "@openagentsinc/shared/agent-runtimes.ts"
 import {
   LocalGpuRuntimeDiscovery,
   OffloadPolicyConfig,
   OffloadSavingsSummary,
   SystemOneTaskKind
-} from "@openagents/shared/hybrid-offload.ts"
+} from "@openagentsinc/shared/hybrid-offload.ts"
 import {
   evaluateRuntimePolicy,
   UNMANAGED_POLICY_SUMMARY,
   type ManagedPolicySummary
-} from "@openagents/shared/managed-policy.ts"
+} from "@openagentsinc/shared/managed-policy.ts"
 import {
   isValidOnePasswordReference,
   ONE_PASSWORD_PLACEHOLDER,
   SecretRequestField
-} from "@openagents/shared/secrets.ts"
+} from "@openagentsinc/shared/secrets.ts"
 import { McpCurrentAccount, RUNTIMES_MCP_WRITE_TOOLS } from "./OAuthServer.ts"
 import { withMcpSpan } from "./Telemetry.ts"
 

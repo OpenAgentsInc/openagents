@@ -66,13 +66,13 @@ flowchart LR
             UI["web/packages/ui\n(@openagentsinc/ui)"]
             ACP["web/packages/effect-acp\n(@openagentsinc/effect-acp)"]
             E3D["web/packages/effect-3d\n(@openagentsinc/effect-3d)"]
-            WEBAPP["web/src/client + server\n(@openagents/web)"]
+            WEBAPP["web/src/client + server\n(@openagentsinc/web)"]
             WEBAPP --> UI
             WEBAPP --> ACP
             WEBAPP --> E3D
         end
 
-        DESK["apps/desktop/\n(@openagents/desktop Electron)"]
+        DESK["apps/desktop/\n(@openagentsinc/desktop Electron)"]
         IOS["apps/ios/\n(Generated/WebUI via build:mobile)"]
 
         DESK -->|"Vite workspace resolution"| UI
@@ -540,11 +540,11 @@ Just as Cursor keeps product/RPC orchestration outside `@anysphere/ui`, these `1
 
 ## 9. Consumer Integration & Backward Compatibility
 
-1. **`web/package.json` (`@openagents/web`):**
+1. **`web/package.json` (`@openagentsinc/web`):**
    - Adds `"@openagentsinc/ui": "workspace:*"` to `dependencies`.
-   - Updates `"exports": { "./ui": "./packages/ui/index.ts" }` so `OpenAgentsInc/openagents.com` imports of `@openagents/web/ui` continue working with zero breaking changes while migrating to `@openagentsinc/ui/*`.
+   - Updates `"exports": { "./ui": "./packages/ui/index.ts" }` so `OpenAgentsInc/openagents.com` imports of `@openagentsinc/web/ui` continue working with zero breaking changes while migrating to `@openagentsinc/ui/*`.
    - Adds `tsc --noEmit -p packages/ui/tsconfig.json` to `pnpm check` and `pnpm --dir packages/ui test` to `pnpm verify`.
-2. **`apps/desktop/` (`@openagents/desktop`):**
+2. **`apps/desktop/` (`@openagentsinc/desktop`):**
    - `apps/desktop/src/renderer/main.ts` and `BareApp.ts` resolve `@openagentsinc/ui` and `@openagentsinc/ui/styles/bare.css` seamlessly through Vite bundler resolution (`preserveSymlinks: false`).
 3. **`apps/ios/` (`build:mobile`):**
    - `web/src/styles.mobile-bare.css` becomes a 3-line composition importing `@openagentsinc/ui/styles/mobile.css` + mobile safe-area overrides; `apps/ios/check.sh` continues verifying zero `.wasm` in `Generated/WebUI/`.
@@ -557,7 +557,7 @@ Just as Cursor keeps product/RPC orchestration outside `@anysphere/ui`, these `1
    - Update allowed raw-control root from `web/src/ui/` to `web/packages/ui/src/{primitives,tokens,composer,workbench,terminal}/`.
    - Audit **both** `web/src/client/**/*.ts` **and** `apps/desktop/src/renderer/**/*.ts` (plus `web/packages/ui/src/ai/**/*.ts`) against `FORBIDDEN_CONTROLS` (`h.button`, `h.input`, `h.textarea`, `h.select`), `FORBIDDEN_PALETTES`, and `FORBIDDEN_BRANDS`.
 2. **`web/scripts/check-architecture.mjs`:**
-   - Enforce **zero upward imports** inside `web/packages/ui/**` (forbid any relative path crossing above `web/packages/ui/` or any `@openagents/web` import).
+   - Enforce **zero upward imports** inside `web/packages/ui/**` (forbid any relative path crossing above `web/packages/ui/` or any `@openagentsinc/web` import).
 3. **`web/scripts/check-public-boundary.mjs`:**
    - Add `"packages/ui"` (and `"packages/effect-acp"`, `"packages/effect-3d"`) to `PUBLIC_DIRS` so secret/WorkOS/private-URL scans audit every file in `@openagentsinc/ui`.
 4. **`web/packages/ui/tests/bundle-boundaries.test.ts`:**

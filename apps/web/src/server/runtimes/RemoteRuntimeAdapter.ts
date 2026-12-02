@@ -1,12 +1,12 @@
 import { Context, Effect, Layer, Option, Redacted } from "effect"
-import type { AgentRuntimeKind, AgentRuntimeRecord } from "@openagents/shared/agent-runtimes.ts"
+import type { AgentRuntimeKind, AgentRuntimeRecord } from "@openagentsinc/shared/agent-runtimes.ts"
 import {
   makeConversationId,
   makeTurnId,
   type CloudSyncEventInput
-} from "@openagents/shared/cloud-wire.ts"
-import type { CanonicalCloudUsage } from "@openagents/shared/provider-adapter-core.ts"
-import { sanitizeProviderShortText } from "@openagents/shared/provider-security.ts"
+} from "@openagentsinc/shared/cloud-wire.ts"
+import type { CanonicalCloudUsage } from "@openagentsinc/shared/provider-adapter-core.ts"
+import { sanitizeProviderShortText } from "@openagentsinc/shared/provider-security.ts"
 import { AgentRuntimeStore, type AgentRuntimeStoreApi } from "../AgentRuntimeStore.ts"
 import { DesktopHostHub, type DesktopHostHubApi } from "../DesktopHostHub.ts"
 import {

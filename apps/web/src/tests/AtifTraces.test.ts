@@ -19,7 +19,7 @@ import {
   computeSha256Hex,
   parseAndValidateAtif,
   scanAtifForSecrets
-} from "@openagents/shared/atif-traces.ts"
+} from "@openagentsinc/shared/atif-traces.ts"
 
 const SECRET = "test-session-secret-0123456789abcdef0123456789abcdef"
 

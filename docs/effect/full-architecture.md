@@ -175,10 +175,10 @@ Execute [`half-day-sprint.md`](half-day-sprint.md). Pass all Hard Gates before c
 - Add Full Auto / Plan Mode / Model & Effort pickers (`@effect/ui-kit` `Select` / `Combobox`), GitHub repo selector, and `Usage` HUD driven by `CC_EV_USAGE` / `MWW_STATS`.
 - Add Playwright E2E regression checks (including `VirtualList` `<1px` scroll-anchor check on history pagination).
 
-### Phase 3 — Optional: Sans-I/O `openagents/core/` → `@openagents/coder-wasm` (Only When Earned)
+### Phase 3 — Optional: Sans-I/O `openagents/core/` → `@openagentsinc/coder-wasm` (Only When Earned)
 *Do not start Phase 3 until Phase 1–2 are shipped and we observe a concrete latency/cost need for zero-sandbox turns (e.g., pure chat, planning, or SaaS-tool turns that never invoke `Bash` or local git).*
 - Extract `oa-worker.coax`'s remaining turn/prompt/compaction orchestration into an I/O-free state machine in `openagents/core/` (`oa_session_step(state_ptr, in_ptr, in_len, out_ptr, out_cap)`), moving multi-MB stack buffers (`FwHist`, `FwBufs`) into caller-owned linear memory.
-- Compile `openagents/core/` via `coax c --library` → `clang --target=wasm32-wasip1 -mexec-model=reactor` into a CI-published `@openagents/coder-wasm` package wrapped as an Effect `Layer`.
+- Compile `openagents/core/` via `coax c --library` → `clang --target=wasm32-wasip1 -mexec-model=reactor` into a CI-published `@openagentsinc/coder-wasm` package wrapped as an Effect `Layer`.
 - Effect v4 interprets the yielded I/O effects (LLM SSE via `HttpClient`, SaaS tools directly, and lazy-booting a Linux sandbox only on the first `Bash`/`Read`/`Edit` tool call) — keeping 100% single-source `#authority` parity with Desktop.
 
 ---

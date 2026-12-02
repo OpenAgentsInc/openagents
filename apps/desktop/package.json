@@ -1,5 +1,5 @@
 {
-  "name": "@openagents/desktop",
+  "name": "@openagentsinc/desktop",
   "private": true,
   "version": "1.0.0",
   "type": "module",
@@ -25,11 +25,11 @@
     "preview": "electron-vite preview"
   },
   "dependencies": {
-    "@openagents/agent": "workspace:*",
-    "@openagents/shared": "workspace:*",
-    "@openagents/ui": "workspace:*",
-    "@openagents/web": "workspace:*",
+    "@openagentsinc/agent": "workspace:*",
+    "@openagentsinc/shared": "workspace:*",
+    "@openagentsinc/ui": "workspace:*",
     "@openagentsinc/voice": "workspace:*",
+    "@openagentsinc/web": "workspace:*",
     "@opencode/client": "2.4.3",
     "@opencode/plugin": "2.4.3",
     "@opencode/schema": "2.4.3",

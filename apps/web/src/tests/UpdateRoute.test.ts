@@ -12,7 +12,7 @@ import {
   formatAppVersionLabel,
   normalizeCommitSha,
   parseSemVer
-} from "@openagents/shared/app-update.ts"
+} from "@openagentsinc/shared/app-update.ts"
 import { startWebUpdateWatcher } from "../client/services/WebUpdateWatcher.ts"
 
 const makeHandler = (opts: {

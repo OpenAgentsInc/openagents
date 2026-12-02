@@ -2,7 +2,7 @@ import { computePosition, flip, offset, shift, type VirtualElement } from "@floa
 import { Mount } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
-import type { ComposerPopoverItem, ComposerTrigger } from "@openagents/shared/composer.ts"
+import type { ComposerPopoverItem, ComposerTrigger } from "@openagentsinc/shared/composer.ts"
 import { Icon } from "../../Icon.ts"
 import { getComposerHandle } from "./editorPort.ts"
 import { popoverItemIcon } from "./types.ts"

@@ -36,7 +36,7 @@ import {
   intersectScopes,
   normalizeCapabilityEffects,
   scrubManifestText
-} from "@openagents/shared/capability-grants.ts"
+} from "@openagentsinc/shared/capability-grants.ts"
 import {
   CapabilityGrantError,
   CapabilityGrantService,

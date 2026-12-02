@@ -7,7 +7,7 @@ import {
   type IssueState,
   type IssueSummary,
   type IssueTrackerKind
-} from "@openagents/shared/issue-trackers.ts"
+} from "@openagentsinc/shared/issue-trackers.ts"
 
 export type IssueTrackerErrorReason =
   | "unauthenticated"

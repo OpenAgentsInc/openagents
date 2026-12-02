@@ -11,12 +11,12 @@ import { afterEach, describe, expect, it } from "vitest"
 import {
   encodeOutboundInferencePayload,
   MIN_INFERENCE_COMPRESS_BYTES
-} from "@openagents/agent/neonProviderPlugin.ts"
+} from "@openagentsinc/agent/neonProviderPlugin.ts"
 import {
   OpenAgentsEngine,
   type EngineTurnStats,
   type OpenAgentsEngineEvent
-} from "@openagents/agent/OpenAgentsEngine.ts"
+} from "@openagentsinc/agent/OpenAgentsEngine.ts"
 import { Auth, signNativeAccessToken } from "../server/Auth.ts"
 import {
   INFERENCE_ROUTE_SPECS,

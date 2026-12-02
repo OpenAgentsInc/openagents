@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { Context, Effect, Layer } from "effect"
-import type { AgentRuntimeKind } from "@openagents/shared/agent-runtimes.ts"
+import type { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
 import {
   buildNotificationDeepLink,
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -14,7 +14,7 @@ import {
   type NotificationTriggerKind,
   type RegisterMobilePushDeviceRequest,
   type RotateMobilePushTokensRequest
-} from "@openagents/shared/mobile-notifications.ts"
+} from "@openagentsinc/shared/mobile-notifications.ts"
 import {
   ConvexAdminClient,
   ConvexAdminError,

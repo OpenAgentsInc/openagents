@@ -10,7 +10,7 @@ import type {
   PullRequestDiffFileStatus,
   PullRequestLabel,
   PullRequestReviewThread
-} from "@openagents/shared/source-control.ts"
+} from "@openagentsinc/shared/source-control.ts"
 import {
   GitHubPrError,
   GitHubPrService,

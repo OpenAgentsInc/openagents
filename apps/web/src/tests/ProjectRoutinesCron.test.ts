@@ -29,7 +29,7 @@ import {
   inferCronFromScheduleLabel,
   normalizeTimezone,
   validateCronExpression,
-} from "@openagents/shared/cron-schedule.ts";
+} from "@openagentsinc/shared/cron-schedule.ts";
 
 const confectModules: Record<string, () => Promise<unknown>> = {
   ...import.meta.glob([

@@ -30,8 +30,8 @@ import { ChatAuthGuard, isProtectedChatPagePath } from "../server/chatAuthGuard.
 import { PublicProjectService } from "../server/PublicProjectService.ts"
 import { PublicProjectRoutes } from "../server/routes/publicProjectRoutes.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
-import { CANONICAL_ERGO_PROJECT_SLUG } from "@openagents/shared/public-projects.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
+import { CANONICAL_ERGO_PROJECT_SLUG } from "@openagentsinc/shared/public-projects.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
 
 const makePublicServerTestHarness = () => {
   const store = TeamProjectStore.makeMemory()

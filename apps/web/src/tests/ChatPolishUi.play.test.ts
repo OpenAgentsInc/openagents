@@ -44,16 +44,16 @@ import {
   WorkspaceTreeQuery
 } from "../client/queries/WorkspaceQueries.ts"
 import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabilities.ts"
-import type { ConversationSummary } from "@openagents/shared/cloud-wire.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
+import type { ConversationSummary } from "@openagentsinc/shared/cloud-wire.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
   formatTurnInfoText,
   Switch,
   OAComposer,
   ThreadDetailsCard,
   TimelineMinimap
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 
 const textOf = (node: TestHost.TestNode): string => {
   if (node._tag === "Text") return node.text

@@ -1,1 +1,1 @@
-export * from "@openagents/shared/mcp-apps.ts"
+export * from "@openagentsinc/shared/mcp-apps.ts"

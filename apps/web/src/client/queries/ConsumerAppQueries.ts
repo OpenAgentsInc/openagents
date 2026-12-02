@@ -5,7 +5,7 @@ import {
   ConsumerOAuthProviderKind,
   EMPTY_CONSUMER_APPS_LIST_RESPONSE,
   type ConsumerAppsListResponse
-} from "@openagents/shared/consumer-oauth.ts"
+} from "@openagentsinc/shared/consumer-oauth.ts"
 
 export const ConsumerAppsTag = Query.Tag("openagents/ConsumerApps")
 

@@ -9,22 +9,22 @@ import {
   ComposerMentionThread,
   ComposerSlashCommandName,
   PromptStashEntry
-} from "@openagents/shared/composer.ts"
-import { AgentRuntimeKind } from "@openagents/shared/agent-runtimes.ts"
-import { WorkspaceModeKind } from "@openagents/shared/briefings.ts"
-import { EnvironmentRepo } from "@openagents/shared/environments.ts"
-import { parseSessionMention } from "@openagents/shared/introspect.ts"
-import { ProviderAccountPublic } from "@openagents/shared/provider-accounts.ts"
-import { ProviderHarnessSchema } from "@openagents/shared/provider-adapter.ts"
+} from "@openagentsinc/shared/composer.ts"
+import { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
+import { WorkspaceModeKind } from "@openagentsinc/shared/briefings.ts"
+import { EnvironmentRepo } from "@openagentsinc/shared/environments.ts"
+import { parseSessionMention } from "@openagentsinc/shared/introspect.ts"
+import { ProviderAccountPublic } from "@openagentsinc/shared/provider-accounts.ts"
+import { ProviderHarnessSchema } from "@openagentsinc/shared/provider-adapter.ts"
 import {
   ContextChipRecord,
   FileAttachmentRef,
   ImageAttachment,
   QueuedTurnItem
-} from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/wire.ts"
 import { getDefaultOfflineOutbox } from "../services/OfflineOutbox.ts"
 import { sessionControlService } from "../services/SessionControlService.ts"
-import { dispatchComposerDraft } from "@openagents/ui/ai/OAComposer.ts"
+import { dispatchComposerDraft } from "@openagentsinc/ui/ai/OAComposer.ts"
 import {
   OAComposer,
   OAComposerRuntimeOptionSchema,
@@ -34,7 +34,7 @@ import {
   OARuntimeMode,
   OASelectedModelTarget,
   OAVoiceState
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import { ErrorBanner } from "./ErrorBanner.ts"
 import {
   CommandAck,

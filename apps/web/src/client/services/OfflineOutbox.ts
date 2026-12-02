@@ -1,14 +1,14 @@
 import { Context, Effect, Layer, Schema } from "effect"
-import { EnvironmentRepo } from "@openagents/shared/environments.ts"
+import { EnvironmentRepo } from "@openagentsinc/shared/environments.ts"
 import {
   type ProjectThreadSummary,
   ThreadTriageState
-} from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
 import {
   ContextChipRecord,
   FileAttachmentRef,
   ImageAttachment
-} from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/wire.ts"
 import {
   LocalCache,
   type LocalCacheApi,

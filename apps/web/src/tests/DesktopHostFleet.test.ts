@@ -21,7 +21,7 @@ import {
   encodeDesktopHostTelemetry,
   parseDesktopHostTelemetry,
   redactFleetSecrets
-} from "@openagents/shared/desktop-host-telemetry.ts"
+} from "@openagentsinc/shared/desktop-host-telemetry.ts"
 
 const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
 
@@ -109,7 +109,7 @@ describe("Zero-VNC Fleet Daemon Control Plane (#14174)", () => {
         "--experimental-strip-types",
         "-e",
         [
-          'import { encodeDesktopHostTelemetry, parseDesktopHostTelemetry, redactFleetSecrets } from "@openagents/shared/desktop-host-telemetry.ts";',
+          'import { encodeDesktopHostTelemetry, parseDesktopHostTelemetry, redactFleetSecrets } from "@openagentsinc/shared/desktop-host-telemetry.ts";',
           'const caps = encodeDesktopHostTelemetry({ cpus: 10, activeRuns: 1, maxRuns: 4, daemonVersion: "0.5.0", workerVersion: "0.5.1", stagedVersion: "0.6.0", drainState: "draining", diskFreeGb: 88.4, uptimeMs: 42000 });',
           'const fromCaps = parseDesktopHostTelemetry(caps);',
           'const withExplicit = parseDesktopHostTelemetry(caps, { daemonVersion: "0.6.0", stagedVersion: "", drainState: "active", diskFreeGb: 91.2, uptimeMs: 50000, updateStatus: "rolled_back", lastCrashSummary: "exit 1", activeRuns: 2, maxRuns: 8 });',

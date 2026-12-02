@@ -11,8 +11,8 @@ import {
   PullRequestReviewVerdict,
   type InboxPullRequestEntry,
   type PullRequestDetail
-} from "@openagents/shared/source-control.ts"
-import { ProjectRecord } from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/source-control.ts"
+import { ProjectRecord } from "@openagentsinc/shared/teams-projects.ts"
 import {
   Alert,
   Badge,
@@ -24,7 +24,7 @@ import {
   PullRequestReviewPane,
   SegmentedControl,
   Select
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import {
   CommandAck,
   MergePullRequestCommand

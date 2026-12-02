@@ -62,10 +62,10 @@ import {
   EmailDraftRecord,
   type ConsumerAppConnectionRecord,
   type EmailMessageSummary
-} from "@openagents/shared/consumer-oauth.ts"
-import { makeManagedProviderAccount } from "@openagents/shared/provider-accounts.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import { DraftApprovalCard } from "@openagents/ui/ai/DraftApprovalCard.ts"
+} from "@openagentsinc/shared/consumer-oauth.ts"
+import { makeManagedProviderAccount } from "@openagentsinc/shared/provider-accounts.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { DraftApprovalCard } from "@openagentsinc/ui/ai/DraftApprovalCard.ts"
 
 const SESSION_SECRET = "test-ade3-consumer-oauth-session-secret-0123456789"
 

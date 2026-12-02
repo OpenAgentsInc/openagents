@@ -22,7 +22,7 @@ import {
   DEFAULT_ENV_ID,
   parseRepoSpec,
   validateEnvironmentRepos
-} from "@openagents/shared/environments.ts"
+} from "@openagentsinc/shared/environments.ts"
 import {
   admitSandboxTurn,
   buildRecallHistory,
@@ -36,7 +36,7 @@ import {
   makeConversationId,
   makeTurnId,
   validateSandboxTtl
-} from "@openagents/shared/cloud-wire.ts"
+} from "@openagentsinc/shared/cloud-wire.ts"
 
 describe("Phase 1 Cloud Wire & Policy Invariants", () => {
   it("enforces compute/cost provenance (local => costMsat === 0 strictly)", () => {

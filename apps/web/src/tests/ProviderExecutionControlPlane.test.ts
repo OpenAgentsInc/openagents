@@ -29,7 +29,7 @@ import {
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
-import type { WorkerEvent } from "@openagents/shared/wire.ts"
+import type { WorkerEvent } from "@openagentsinc/shared/wire.ts"
 
 const TEST_SESSION_SECRET = "test-session-secret-provider-exec-987654"
 const TEST_BRIDGE_TOKEN = "test-sandbox-bridge-token-issue28-xyz"
@@ -1561,12 +1561,12 @@ rl.on("line", async (line) => {
     expect(bridgeSrc).toContain('pathname === "/local/gateway"')
     expect(bridgeSrc).toContain("handleLocalGatewayMcpRequest")
 
-    const importRe = /from\s+"(\.\.?\/[^"]+\.ts|@openagents\/shared\/[^"]+\.ts)"/g
+    const importRe = /from\s+"(\.\.?\/[^"]+\.ts|@openagentsinc\/shared\/[^"]+\.ts)"/g
     const importedPaths = new Set<string>()
     let m: RegExpExecArray | null
     while ((m = importRe.exec(bridgeSrc)) !== null) {
       const spec = m[1]!
-      const resolved = spec.startsWith("@openagents/shared/")
+      const resolved = spec.startsWith("@openagentsinc/shared/")
         ? spec
         : path.posix.normalize(path.posix.join("src/sandbox", spec))
       importedPaths.add(resolved)
@@ -1575,20 +1575,20 @@ rl.on("line", async (line) => {
     expect(importedPaths.has("src/sandbox/providers.ts")).toBe(true)
     expect(importedPaths.has("src/sandbox/provider-drivers.ts")).toBe(true)
     expect(importedPaths.has("src/sandbox/workspace.ts")).toBe(true)
-    expect(importedPaths.has("@openagents/shared/provider-adapter-core.ts")).toBe(true)
-    expect(importedPaths.has("@openagents/shared/provider-security.ts")).toBe(true)
+    expect(importedPaths.has("@openagentsinc/shared/provider-adapter-core.ts")).toBe(true)
+    expect(importedPaths.has("@openagentsinc/shared/provider-security.ts")).toBe(true)
 
     const copiesSharedPkg =
       dockerfileSrc.includes("COPY packages/shared/ ./packages/shared/") &&
-      dockerfileSrc.includes("ln -s /opt/openagents-bridge/packages/shared ./node_modules/@openagents/shared")
+      dockerfileSrc.includes("ln -s /opt/openagents-bridge/packages/shared ./node_modules/@openagentsinc/shared")
     for (const relPath of importedPaths) {
-      if (relPath.startsWith("@openagents/shared/") && copiesSharedPkg) {
-        const pkgFile = relPath.slice("@openagents/shared/".length)
+      if (relPath.startsWith("@openagentsinc/shared/") && copiesSharedPkg) {
+        const pkgFile = relPath.slice("@openagentsinc/shared/".length)
         expect(fs.existsSync(path.resolve("../../packages/shared/src", pkgFile))).toBe(true)
       } else {
         expect(dockerfileSrc).toContain(`COPY ${relPath} ./${relPath}`)
       }
-      if (deploySrc !== null && !relPath.startsWith("@openagents/shared/")) {
+      if (deploySrc !== null && !relPath.startsWith("@openagentsinc/shared/")) {
         expect(deploySrc).toContain(`cp "$WEB_REPO/${relPath}" "$STAGE/${relPath}"`)
       }
     }
@@ -1599,7 +1599,7 @@ rl.on("line", async (line) => {
       [
         "--experimental-strip-types",
         "-e",
-        'Promise.all([import("./src/sandbox/convex-client.ts"), import("./src/sandbox/workspace.ts"), import("./src/sandbox/providers.ts"), import("./src/sandbox/provider-drivers.ts"), import("@openagents/shared/desktop-host-telemetry.ts"), import("@openagents/shared/project-chats.ts"), import("@openagents/shared/project-library-files.ts"), import("@openagents/shared/provider-adapter-core.ts"), import("@openagents/shared/provider-security.ts"), import("@openagents/shared/sandbox-boot-decision.ts"), import("@openagents/shared/side-effect-outbox.ts"), import("@openagents/shared/turn-recovery.ts"), import("@openagents/shared/workspace-core.ts"), import("@openagents/shared/workspace-manifest.ts")]).then((mods) => console.log("DOCKERFILE_SMOKE_IMPORT_OK", mods.length))'
+        'Promise.all([import("./src/sandbox/convex-client.ts"), import("./src/sandbox/workspace.ts"), import("./src/sandbox/providers.ts"), import("./src/sandbox/provider-drivers.ts"), import("@openagentsinc/shared/desktop-host-telemetry.ts"), import("@openagentsinc/shared/project-chats.ts"), import("@openagentsinc/shared/project-library-files.ts"), import("@openagentsinc/shared/provider-adapter-core.ts"), import("@openagentsinc/shared/provider-security.ts"), import("@openagentsinc/shared/sandbox-boot-decision.ts"), import("@openagentsinc/shared/side-effect-outbox.ts"), import("@openagentsinc/shared/turn-recovery.ts"), import("@openagentsinc/shared/workspace-core.ts"), import("@openagentsinc/shared/workspace-manifest.ts")]).then((mods) => console.log("DOCKERFILE_SMOKE_IMPORT_OK", mods.length))'
       ],
       { encoding: "utf8" }
     )

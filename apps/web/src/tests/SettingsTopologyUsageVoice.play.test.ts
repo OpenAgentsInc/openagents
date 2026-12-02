@@ -28,22 +28,22 @@ import { buildProviderVaultKeyRingFromEnv } from "../server/ProviderVaultCrypto.
 import {
   type DiagnosticsSnapshot,
   EMPTY_DIAGNOSTICS_SNAPSHOT
-} from "@openagents/shared/diagnostics.ts"
-import type { DesktopHostPresence } from "@openagents/shared/desktop-host.ts"
+} from "@openagentsinc/shared/diagnostics.ts"
+import type { DesktopHostPresence } from "@openagentsinc/shared/desktop-host.ts"
 import {
   DEFAULT_ENV_ID,
   DEFAULT_PREBAKED_REPOS,
   DEFAULT_SANDBOX_IMAGE,
   type SandboxEnvironment
-} from "@openagents/shared/environments.ts"
-import type { UsageSummary } from "@openagents/shared/usage.ts"
+} from "@openagentsinc/shared/environments.ts"
+import type { UsageSummary } from "@openagentsinc/shared/usage.ts"
 import {
   cleanVoiceTranscript,
   DEFAULT_VOICE_SETTINGS,
   normalizeVoiceSettings,
   parseCustomDictionaryInput
-} from "@openagents/shared/voice.ts"
-import { UiThemeMode } from "@openagents/ui"
+} from "@openagentsinc/shared/voice.ts"
+import { UiThemeMode } from "@openagentsinc/ui"
 
 const TEST_VAULT_KEY_HEX = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 

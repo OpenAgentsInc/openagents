@@ -28,14 +28,14 @@ import {
   extractMcpElicitationsFromToolOutput,
   extractMessageMcpApps,
   extractMessageMcpElicitations
-} from "@openagents/shared/mcp-chat-extract.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { ChatMessage, SessionSnapshot } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/mcp-chat-extract.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { ChatMessage, SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
   McpAppFrame,
   McpAppFrameEvents,
   McpAppFrameMessage
-} from "@openagents/ui/ai/McpAppFrame.ts"
+} from "@openagentsinc/ui/ai/McpAppFrame.ts"
 
 const makeToolCall = (id: string, command: string, output: string): ChatMessage["tools"][number] => ({
   id,

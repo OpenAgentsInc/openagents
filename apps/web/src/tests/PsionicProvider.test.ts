@@ -27,7 +27,7 @@ import {
   wrapPsionicResponseForTelemetry,
   type OpenAgentsEngineEvent,
   type PsionicTurnTelemetry
-} from "@openagents/agent"
+} from "@openagentsinc/agent"
 
 const cleanupDirs: Array<string> = []
 

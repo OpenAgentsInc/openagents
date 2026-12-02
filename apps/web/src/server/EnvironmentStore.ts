@@ -13,7 +13,7 @@ import {
   type EnvironmentRepo,
   type SandboxEnvironment,
   type UpsertEnvironmentRequest
-} from "@openagents/shared/environments.ts"
+} from "@openagentsinc/shared/environments.ts"
 import {
   ConvexAdminClient,
   type ConvexAdminClientApi,

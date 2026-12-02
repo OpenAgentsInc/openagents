@@ -25,8 +25,8 @@ import {
   type AcpStdioTransportConfig,
   type BuiltinRuntimePreset,
   type ResolvedKnownAgentExtension
-} from "@openagents/shared/agent-runtimes.ts"
-import { redactProviderSecrets, validateProviderBaseUrl } from "@openagents/shared/provider-security.ts"
+} from "@openagentsinc/shared/agent-runtimes.ts"
+import { redactProviderSecrets, validateProviderBaseUrl } from "@openagentsinc/shared/provider-security.ts"
 import bundledSnapshotRaw from "./acp-registry-snapshot.json"
 
 const execFileAsync = promisify(execFile)

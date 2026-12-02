@@ -1,6 +1,6 @@
 import type { Html } from "effect/ui/html"
-import { COMPOSER_FILE_ACCEPT_ATTR, type ComposerDispatchMode, type PromptStashEntry } from "@openagents/shared/composer.ts"
-import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagents/shared/workspace-flags.ts"
+import { COMPOSER_FILE_ACCEPT_ATTR, type ComposerDispatchMode, type PromptStashEntry } from "@openagentsinc/shared/composer.ts"
+import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagentsinc/shared/workspace-flags.ts"
 import { Icon } from "../../Icon.ts"
 import { renderComposerStashMenu } from "../ComposerStashMenu.ts"
 import {

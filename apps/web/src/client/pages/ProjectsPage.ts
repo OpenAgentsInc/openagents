@@ -7,12 +7,12 @@ import {
   parseRepoSpec,
   repoDirName,
   SandboxEnvironment
-} from "@openagents/shared/environments.ts"
+} from "@openagentsinc/shared/environments.ts"
 import {
   ProjectRecord,
   ProjectVisibility
-} from "@openagents/shared/teams-projects.ts"
-import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagents/shared/workspace-flags.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
+import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagentsinc/shared/workspace-flags.ts"
 import {
   Alert,
   Badge,
@@ -32,7 +32,7 @@ import {
   Switch,
   OA_DEFAULT_MODELS,
   Textarea
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import {
   ArchiveProjectCommand,
   CommandAck,

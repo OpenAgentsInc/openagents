@@ -5,15 +5,15 @@ import { AsyncResult } from "effect/reactivity"
 import {
   AgentRuntimeCapabilities,
   AgentRuntimeKind
-} from "@openagents/shared/agent-runtimes.ts"
+} from "@openagentsinc/shared/agent-runtimes.ts"
 import {
   extractKnowledgeArtifactsFromSnapshot,
   KnowledgeCanvasItem,
   KnowledgeDraftItem,
   KnowledgeSourceItem,
   WorkspaceModeKind
-} from "@openagents/shared/briefings.ts"
-import { PreviewSessionSnapshotSchema } from "@openagents/shared/preview-schema.ts"
+} from "@openagentsinc/shared/briefings.ts"
+import { PreviewSessionSnapshotSchema } from "@openagentsinc/shared/preview-schema.ts"
 import {
   closeRightPanelTab,
   createEmptyThreadRightPanelState,
@@ -40,9 +40,9 @@ import {
   ThreadRightPanelState,
   toggleRightPanelMaximized,
   writeLocalRightPanelLayout
-} from "@openagents/shared/right-panel.ts"
-import { PullRequestDetail } from "@openagents/shared/source-control.ts"
-import { SessionSnapshot, type ToolCallEntry } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/right-panel.ts"
+import { PullRequestDetail } from "@openagentsinc/shared/source-control.ts"
+import { SessionSnapshot, type ToolCallEntry } from "@openagentsinc/shared/wire.ts"
 import {
   DiffReviewCommentChip,
   SessionRewindResponse,
@@ -54,7 +54,7 @@ import {
   WorkspaceGitStatus,
   WorkspaceTurnCheckpointSummary,
   type WorkspaceDiffSource
-} from "@openagents/shared/workspace.ts"
+} from "@openagentsinc/shared/workspace.ts"
 import {
   Alert,
   Badge,
@@ -76,7 +76,7 @@ import {
   RightPanelTabs,
   SideChatMessage,
   SideChatPane
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import {
   WorkspaceDiffQuery,
   WorkspaceFileQuery,

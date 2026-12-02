@@ -60,7 +60,7 @@ import {
   TransitionBox,
   TransitionGroup,
   UiThemeMode
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 
 export const UiShowcaseProps = Schema.Struct({
   theme: UiThemeMode

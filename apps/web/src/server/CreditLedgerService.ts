@@ -18,7 +18,7 @@ import {
   STARTER_GRANT_TYPE,
   STARTER_MAX_CLAIMS,
   type StarterCreditGrantSnapshot
-} from "@openagents/shared/credits.ts"
+} from "@openagentsinc/shared/credits.ts"
 import {
   ConvexAdminClient,
   type ConvexAdminClientApi,

@@ -7,15 +7,15 @@ import {
   parseRepoSpec,
   repoDirName,
   SandboxEnvironment
-} from "@openagents/shared/environments.ts"
+} from "@openagentsinc/shared/environments.ts"
 import {
   DEFAULT_PROVIDER_MODELS,
   formatHarnessLabel,
   MANAGED_PROVIDER_ACCOUNT_ID,
   ProviderAccountPublic,
   providerDisplayName
-} from "@openagents/shared/provider-accounts.ts"
-import { PROVIDER_HARNESSES } from "@openagents/shared/provider-adapter.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
+import { PROVIDER_HARNESSES } from "@openagentsinc/shared/provider-adapter.ts"
 import {
   EffortLevel,
   ProjectDefaultExecutionTarget,
@@ -24,7 +24,7 @@ import {
   ProjectVisibility,
   ProjectWorkspaceBundle,
   TeamSummary
-} from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
 import {
   Alert,
   Badge,
@@ -40,7 +40,7 @@ import {
   OA_DEFAULT_MODELS,
   Tabs,
   Textarea
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import {
   ArchiveProjectCommand,
   CommandAck,

@@ -18,8 +18,8 @@ import {
   type PreviewActionRequest,
   type PreviewErrorCode,
   type PreviewViewport
-} from "@openagents/shared/preview.ts"
-import { isValidWorkspaceSessionId } from "@openagents/shared/workspace-core.ts"
+} from "@openagentsinc/shared/preview.ts"
+import { isValidWorkspaceSessionId } from "@openagentsinc/shared/workspace-core.ts"
 import { Auth, AuthError, resolvePrincipalSessionId } from "../Auth.ts"
 import { DesktopHostHub } from "../DesktopHostHub.ts"
 import { PreviewService, type PreviewRoutingContext } from "../PreviewService.ts"

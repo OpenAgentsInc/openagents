@@ -6,8 +6,8 @@ import {
   filterInboxIssues,
   IssueListStateFilter,
   IssueTrackerKind
-} from "@openagents/shared/issue-trackers.ts"
-import { ProjectRecord } from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/issue-trackers.ts"
+import { ProjectRecord } from "@openagentsinc/shared/teams-projects.ts"
 import {
   Alert,
   Badge,
@@ -19,7 +19,7 @@ import {
   LoadingIndicator,
   SegmentedControl,
   Select
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import {
   WorkOnIssueCommand,
   WorkOnItemAck

@@ -6,7 +6,7 @@ import type {
   IssueEvent,
   IssueState,
   IssueSummary
-} from "@openagents/shared/issue-trackers.ts"
+} from "@openagentsinc/shared/issue-trackers.ts"
 import {
   IssueTracker,
   IssueTrackerError,

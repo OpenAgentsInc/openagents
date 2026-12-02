@@ -10,12 +10,12 @@ import type {
   StopRequest,
   SwitchProviderRequest,
   SwitchRuntimeRequest
-} from "@openagents/shared/api.ts"
+} from "@openagentsinc/shared/api.ts"
 import {
   defaultCapabilitiesForRuntimeKind,
   type AgentRuntimeCapabilities,
   type AgentRuntimeKind
-} from "@openagents/shared/agent-runtimes.ts"
+} from "@openagentsinc/shared/agent-runtimes.ts"
 import {
   buildPortableHandoff,
   buildPortableHandoffFromMessages,
@@ -25,12 +25,12 @@ import {
   type ContextHandoffRecord,
   type HandoffGitStateContext,
   type PortableHandoffResult
-} from "@openagents/shared/context-handoff.ts"
+} from "@openagentsinc/shared/context-handoff.ts"
 import type {
   GitHandoffApplyResult,
   GitHandoffRepoSnapshot,
   GitHandoffSnapshot
-} from "@openagents/shared/git-handoff.ts"
+} from "@openagentsinc/shared/git-handoff.ts"
 import {
   buildTaskWithComposerContext,
   COMPOSER_CONTEXT_TOOL_NAME,
@@ -38,7 +38,7 @@ import {
   encodeQueuedTurnsToolArgs,
   QUEUED_TURNS_TOOL_NAME,
   stripFileAttachmentExtractedTextForEvent
-} from "@openagents/shared/composer.ts"
+} from "@openagentsinc/shared/composer.ts"
 import {
   applyCommandResultToMessage,
   applyReplyToMessage,
@@ -47,55 +47,55 @@ import {
   applyViewResultToMessage,
   markInFlightToolsInterruptedForResume,
   settleMessageActivity
-} from "@openagents/shared/activity-fold.ts"
+} from "@openagentsinc/shared/activity-fold.ts"
 import {
   buildRecallHistory,
   foldCloudEventsToSnapshot,
   makeTurnId,
   SB_MAX_PER_ACCT,
   workerEventToCloudEventInput
-} from "@openagents/shared/cloud-wire.ts"
+} from "@openagentsinc/shared/cloud-wire.ts"
 import {
   decideSandboxBoot,
   type ActiveRunSummary,
   type RoutingDesktopHostContext,
   type TurnExecutionRoute
-} from "@openagents/shared/sandbox-boot-decision.ts"
+} from "@openagentsinc/shared/sandbox-boot-decision.ts"
 import {
   formatDesktopGpuSummary,
   matchHostLocalRepos,
   parseDesktopHostTelemetry
-} from "@openagents/shared/desktop-host.ts"
+} from "@openagentsinc/shared/desktop-host.ts"
 import {
   resolveActiveEnvironment,
   type EnvironmentRepo,
   type EnvironmentScopeProject,
   type EnvironmentScopeTeam
-} from "@openagents/shared/environments.ts"
-import { stripInternalCoordinatorPreamble } from "@openagents/shared/project-chats.ts"
-import { filterLiveMountedConnectors } from "@openagents/shared/project-connectors.ts"
+} from "@openagentsinc/shared/environments.ts"
+import { stripInternalCoordinatorPreamble } from "@openagentsinc/shared/project-chats.ts"
+import { filterLiveMountedConnectors } from "@openagentsinc/shared/project-connectors.ts"
 import {
   buildSandboxLibraryFiles,
   type SandboxLibraryFile
-} from "@openagents/shared/project-library-files.ts"
+} from "@openagentsinc/shared/project-library-files.ts"
 import {
   DEFAULT_PROVIDER_MODELS,
   defaultHarnessForProvider,
   MANAGED_PROVIDER_ACCOUNT_ID,
   providerDisplayName
-} from "@openagents/shared/provider-accounts.ts"
-import type { EffortLevel } from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
+import type { EffortLevel } from "@openagentsinc/shared/teams-projects.ts"
 import {
   computeInferenceCostMicros,
   isManagedProviderAccountId,
   STARTER_CREDIT_DOLLARS
-} from "@openagents/shared/credits.ts"
+} from "@openagentsinc/shared/credits.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
 import {
   classifyProviderUsageLimit,
   isProviderHarness,
   type ProviderHarness
-} from "@openagents/shared/provider-adapter-core.ts"
+} from "@openagentsinc/shared/provider-adapter-core.ts"
 import {
   AUTO_RESUME_COOLDOWN_MS,
   AUTO_RESUME_MAX_AGE_MS,
@@ -110,7 +110,7 @@ import {
   type DurableTurnRequest,
   type SideEffectTarget,
   type WorkspaceCheckpoint
-} from "@openagents/shared/turn-recovery.ts"
+} from "@openagentsinc/shared/turn-recovery.ts"
 import {
   appendExtraPinnedContext,
   ATTACHMENTS_TOOL_NAME,
@@ -131,8 +131,8 @@ import {
   type SessionSnapshot,
   type ToolCallEntry,
   type WorkerEvent
-} from "@openagents/shared/wire.ts"
-import { rankMemoryFacts, type MemoryScopeTarget } from "@openagents/shared/memory-ledger.ts"
+} from "@openagentsinc/shared/wire.ts"
+import { rankMemoryFacts, type MemoryScopeTarget } from "@openagentsinc/shared/memory-ledger.ts"
 import {
   applyGoalVerificationReport,
   beginGoalAudit,
@@ -145,11 +145,11 @@ import {
   type GoalSpec,
   type GoalSpecInput,
   type GoalVerificationReport
-} from "@openagents/shared/goal-verification.ts"
+} from "@openagentsinc/shared/goal-verification.ts"
 import {
   encodeFireLoopHaltCloudEvent,
   type FireLoopVerdict
-} from "@openagents/shared/hybrid-offload.ts"
+} from "@openagentsinc/shared/hybrid-offload.ts"
 import { AgentRuntimeStore } from "./AgentRuntimeStore.ts"
 import { DesktopHostHub } from "./DesktopHostHub.ts"
 import { EnvironmentStore } from "./EnvironmentStore.ts"

@@ -47,8 +47,8 @@ import {
   type CanonicalCloudEventInput,
   type CanonicalCloudUsage,
   type ProviderUsageLimitProvider
-} from "@openagents/shared/provider-adapter-core.ts"
-import { redactProviderSecrets } from "@openagents/shared/provider-security.ts"
+} from "@openagentsinc/shared/provider-adapter-core.ts"
+import { redactProviderSecrets } from "@openagentsinc/shared/provider-security.ts"
 
 export const ACP_PROMPT_SUGGESTIONS_TOOL_NAME = "acp.prompt_suggestions" as const
 export const ACP_PROMPT_SUGGESTIONS_STOP_REASON = "prompt_suggestions_update" as const

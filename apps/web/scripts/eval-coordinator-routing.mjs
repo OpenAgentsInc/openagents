@@ -27,7 +27,7 @@ import {
   decideCoordinatorAction,
   resolveTaskProviderAndPlacement,
   splitMultiProviderTaskClauses
-} from "@openagents/shared/coordinator-decision.ts"
+} from "@openagentsinc/shared/coordinator-decision.ts"
 
 const resolveApiKey = () => {
   const fromEnv = (process.env.OA_GEMINI_DECISIONS_KEY || process.env.GEMINI_API_KEY || "").trim()

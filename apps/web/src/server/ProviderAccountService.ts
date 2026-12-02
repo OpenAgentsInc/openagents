@@ -29,7 +29,7 @@ import {
   type ProviderOAuthCallbackMode,
   type ProviderOAuthKind,
   type StartProviderOAuthResponse
-} from "@openagents/shared/provider-accounts.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
 import {
   ConvexAdminClient,
   type ConvexAdminClientApi,

@@ -2,9 +2,9 @@ import { Command, Component, Mount, Router, Subscription, UiSchema } from "effec
 import { Html, HtmlSubscription } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { isAdminEmail } from "@openagents/shared/admin.ts"
+import { isAdminEmail } from "@openagentsinc/shared/admin.ts"
 import { generateFallbackPromptSuggestions } from "../acp/normalizer.ts"
-import { inferWorkspaceMode } from "@openagents/shared/briefings.ts"
+import { inferWorkspaceMode } from "@openagentsinc/shared/briefings.ts"
 import {
   PinnedReferenceTab,
   pinReferenceTab,
@@ -12,7 +12,7 @@ import {
   RightPanelTabKind,
   unpinReferenceTab,
   writeLocalPinnedReferenceTabs
-} from "@openagents/shared/right-panel.ts"
+} from "@openagentsinc/shared/right-panel.ts"
 import {
   buildPromptHistoryEntries,
   ComposerDispatchMode,
@@ -23,7 +23,7 @@ import {
   type ComposerMentionFile,
   type ComposerMentionPr,
   type ComposerMentionThread
-} from "@openagents/shared/composer.ts"
+} from "@openagentsinc/shared/composer.ts"
 import {
   builtInEnvironments,
   DEFAULT_PREBAKED_REPOS,
@@ -33,9 +33,9 @@ import {
   isBuiltInEnvironmentId,
   resolveActiveEnvironment,
   type SandboxEnvironment
-} from "@openagents/shared/environments.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import { AppUpdateState, formatAppVersionLabel } from "@openagents/shared/app-update.ts"
+} from "@openagentsinc/shared/environments.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { AppUpdateState, formatAppVersionLabel } from "@openagentsinc/shared/app-update.ts"
 import { startWebUpdateWatcher } from "./services/WebUpdateWatcher.ts"
 import {
   askWebBtwInference,
@@ -45,8 +45,8 @@ import {
   formatWebTranscriptMarkdown,
   type WebTranscriptMessage
 } from "./services/WebIdeBridge.ts"
-import { parseOpenAgentsDeepLink } from "@openagents/shared/mobile-notifications.ts"
-import { IntrospectSessionRecord } from "@openagents/shared/introspect.ts"
+import { parseOpenAgentsDeepLink } from "@openagentsinc/shared/mobile-notifications.ts"
+import { IntrospectSessionRecord } from "@openagentsinc/shared/introspect.ts"
 import {
   detectDomFocusContext,
   focusWorkspaceLandmarkInDom,
@@ -60,13 +60,13 @@ import {
   writeLocalKeybindingOverrides,
   type KeybindingContext,
   type WorkspaceLandmark
-} from "@openagents/shared/keybindings.ts"
+} from "@openagentsinc/shared/keybindings.ts"
 import {
   MANAGED_PROVIDER_ACCOUNT_ID,
   providerDisplayName
-} from "@openagents/shared/provider-accounts.ts"
-import { ProviderHarnessSchema } from "@openagents/shared/provider-adapter.ts"
-import { PreviewSessionSnapshotSchema } from "@openagents/shared/preview-schema.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
+import { ProviderHarnessSchema } from "@openagentsinc/shared/provider-adapter.ts"
+import { PreviewSessionSnapshotSchema } from "@openagentsinc/shared/preview-schema.ts"
 import {
   ActivityLogDisplayMode,
   AUTO_SETTLE_DEFAULT_INACTIVE_DAYS,
@@ -83,14 +83,14 @@ import {
   writeLocalAnnouncerLevel,
   writeLocalAutoSettleDays,
   writeLocalMinimapEnabled
-} from "@openagents/shared/thread-hygiene.ts"
-import { estimateSessionContextPct, formatUsdSpend } from "@openagents/shared/usage.ts"
+} from "@openagentsinc/shared/thread-hygiene.ts"
+import { estimateSessionContextPct, formatUsdSpend } from "@openagentsinc/shared/usage.ts"
 import {
   ContextChipRecord,
   FileAttachmentRef,
   ImageAttachment,
   type ChatMessage
-} from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/wire.ts"
 import {
   Alert,
   ApplyThemeCommand,
@@ -126,8 +126,8 @@ import {
   UiThemeMode,
   UndoToast,
   agentRuntimeToComposerOption
-} from "@openagents/ui"
-import { AgentRuntimeKind } from "@openagents/shared/agent-runtimes.ts"
+} from "@openagentsinc/ui"
+import { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
 import {
   CallMcpAppToolCommand,
   CommandAck,
@@ -187,7 +187,7 @@ import { TeamsPage } from "./pages/TeamsPage.ts"
 import {
   ENABLE_TEAMS_AND_PROJECTS_UI,
   ENABLE_WEB_EXTENDED_WORKSPACE_UI
-} from "@openagents/shared/workspace-flags.ts"
+} from "@openagentsinc/shared/workspace-flags.ts"
 import { UiShowcase } from "./pages/UiShowcase.ts"
 import { UiSidebarShowcase } from "./pages/UiSidebarShowcase.ts"
 import { UiComposerPage } from "./pages/UiComposerPage.ts"

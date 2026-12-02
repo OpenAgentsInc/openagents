@@ -8,7 +8,7 @@ import {
   parseMcpAppBridgeMessage,
   prepareSandboxedMcpAppHtml,
   resolveBuiltInMcpAppHtml
-} from "@openagents/shared/mcp-apps.ts"
+} from "@openagentsinc/shared/mcp-apps.ts"
 import { Button } from "../Button.ts"
 import { Icon } from "../Icon.ts"
 import { Card } from "../Surface.ts"

@@ -9,7 +9,7 @@ import {
   type VoiceModeState,
   type VoiceSettings,
   type VoiceSnapshot
-} from "@openagents/shared/voice.ts"
+} from "@openagentsinc/shared/voice.ts"
 import { invokeDesktopRpc, isDesktopHost, subscribeDesktopEvents } from "./DesktopBridge.ts"
 import {
   invokeMobileRpc,

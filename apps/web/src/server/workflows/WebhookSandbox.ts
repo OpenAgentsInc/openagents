@@ -10,7 +10,7 @@
  * - Constant-time HMAC-SHA256 signature verification (`timingSafeEqual`)
  */
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
-import type { WorkflowWebhookSignatureConfig } from "@openagents/shared/workflows.ts"
+import type { WorkflowWebhookSignatureConfig } from "@openagentsinc/shared/workflows.ts"
 
 export const MAX_WORKFLOW_WEBHOOK_BODY_BYTES = 1024 * 1024 // 1 MiB
 export const DEFAULT_WORKFLOW_WEBHOOK_RATE_LIMIT_PER_MIN = 60

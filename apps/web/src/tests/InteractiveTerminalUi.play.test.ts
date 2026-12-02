@@ -42,11 +42,11 @@ import {
   WorkspaceTreeQuery
 } from "../client/queries/WorkspaceQueries.ts"
 import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabilities.ts"
-import type { PtyStreamEvent, PtyTerminalInfo } from "@openagents/shared/pty-protocol.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
-import { dispatchComposerContextChip, OAComposer } from "@openagents/ui/ai/OAComposer.ts"
-import { TerminalWorkspace } from "@openagents/ui/TerminalWorkspace.ts"
+import type { PtyStreamEvent, PtyTerminalInfo } from "@openagentsinc/shared/pty-protocol.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
+import { dispatchComposerContextChip, OAComposer } from "@openagentsinc/ui/ai/OAComposer.ts"
+import { TerminalWorkspace } from "@openagentsinc/ui/TerminalWorkspace.ts"
 
 const installMockCanvas2D = (): (() => void) => {
   const proto = HTMLCanvasElement.prototype as unknown as {

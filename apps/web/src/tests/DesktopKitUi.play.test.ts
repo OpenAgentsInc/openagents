@@ -7,7 +7,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { UiDesktopKitPage } from "../client/pages/UiDesktopKitPage.ts"
-import { countFindMatches } from "@openagents/ui/desktop-kit/index.ts"
+import { countFindMatches } from "@openagentsinc/ui/desktop-kit/index.ts"
 
 describe("Root viewport scroll fix & Desktop Kit UI", () => {
   it("keeps html/body on overflow-x: clip without body overscroll-behavior trap", () => {
@@ -126,7 +126,7 @@ describe("Root viewport scroll fix & Desktop Kit UI", () => {
 
       yield* play.click(Locator.testId("dk-mcp-add-toggle"))
       yield* play.type(Locator.testId("dk-mcp-draft-name"), "github-mcp")
-      yield* play.type(Locator.testId("dk-mcp-draft-target"), "npx -y @openagents/mcp-github")
+      yield* play.type(Locator.testId("dk-mcp-draft-target"), "npx -y @openagentsinc/mcp-github")
       yield* play.click(Locator.testId("dk-mcp-draft-submit"))
       yield* play.expect(Locator.testId("dk-mcp-count")).toHaveText("2 / 4 active")
       yield* play.expect(Locator.text("github-mcp")).toExist()

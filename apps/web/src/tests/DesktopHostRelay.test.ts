@@ -15,8 +15,8 @@ import {
   isPathWithinWorkspaceRoots,
   normalizePosixPath,
   resolveDesktopHostSelector
-} from "@openagents/shared/desktop-host.ts"
-import { formatWorkspaceManifest } from "@openagents/shared/workspace-manifest.ts"
+} from "@openagentsinc/shared/desktop-host.ts"
+import { formatWorkspaceManifest } from "@openagentsinc/shared/workspace-manifest.ts"
 
 describe("NIP-HOST + NIP-REACH + NIP-TERM Desktop Host Relay (#14152)", () => {
   it("enforces pure POSIX NIP-WS workspace containment", () => {

@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "@openagents/oagen-coax",
+      "name": "@openagentsinc/oagen-coax",
       "dependencies": {
         "@workos/oagen": "0.36.0",
         "@workos/openapi-spec": "0.160.0",

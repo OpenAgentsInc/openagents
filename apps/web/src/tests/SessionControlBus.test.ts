@@ -17,7 +17,7 @@ import {
   normalizeIntrospectList,
   parseSessionMention,
   type IntrospectSessionRecord
-} from "@openagents/shared/introspect.ts"
+} from "@openagentsinc/shared/introspect.ts"
 
 const sampleTmuxSession: IntrospectSessionRecord = {
   id: "local:tmux:dev:0.0",

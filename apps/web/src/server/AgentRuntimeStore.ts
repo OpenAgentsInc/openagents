@@ -25,15 +25,15 @@ import {
   type ModelEndpointSecretRequestDescriptor,
   type ResolvedRuntimeLaunchSpec,
   type UpdateAgentRuntimeRequest
-} from "@openagents/shared/agent-runtimes.ts"
-import { evaluateRuntimePolicy, UNMANAGED_POLICY_SUMMARY } from "@openagents/shared/managed-policy.ts"
+} from "@openagentsinc/shared/agent-runtimes.ts"
+import { evaluateRuntimePolicy, UNMANAGED_POLICY_SUMMARY } from "@openagentsinc/shared/managed-policy.ts"
 import {
   defaultHarnessForProvider,
   type ProviderAccountPublic,
   type ProviderAccountStatus
-} from "@openagents/shared/provider-accounts.ts"
-import { sanitizeProviderShortText, validateProviderBaseUrl } from "@openagents/shared/provider-security.ts"
-import { isValidOnePasswordReference, ONE_PASSWORD_PLACEHOLDER } from "@openagents/shared/secrets.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
+import { sanitizeProviderShortText, validateProviderBaseUrl } from "@openagentsinc/shared/provider-security.ts"
+import { isValidOnePasswordReference, ONE_PASSWORD_PLACEHOLDER } from "@openagentsinc/shared/secrets.ts"
 import {
   AcpRegistryError,
   AcpRegistryService,

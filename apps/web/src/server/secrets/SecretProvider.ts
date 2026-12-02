@@ -6,7 +6,7 @@ import type {
   SecretRequestField,
   SecretRequestItem,
   SecretSourceSummary
-} from "@openagents/shared/secrets.ts"
+} from "@openagentsinc/shared/secrets.ts"
 
 export type SecretProviderErrorCode =
   | "provider_not_found"

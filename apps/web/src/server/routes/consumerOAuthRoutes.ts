@@ -8,7 +8,7 @@ import {
   RunEmailTriageRequestSchema,
   StartConsumerOAuthRequestSchema,
   type EmailDraftStatus
-} from "@openagents/shared/consumer-oauth.ts"
+} from "@openagentsinc/shared/consumer-oauth.ts"
 import { Auth, AuthError } from "../Auth.ts"
 import { ConsumerOAuthError, ConsumerOAuthService } from "../ConsumerOAuthService.ts"
 import { declareRoute, type DeclaredRouteSpec } from "./routeAuth.ts"

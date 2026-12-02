@@ -1,8 +1,8 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { ProjectThreadSummary } from "@openagents/shared/teams-projects.ts"
-import { Badge, Button, Icon, Input } from "@openagents/ui"
+import { ProjectThreadSummary } from "@openagentsinc/shared/teams-projects.ts"
+import { Badge, Button, Icon, Input } from "@openagentsinc/ui"
 
 const MAX_QUICK_ANSWER_OPTIONS = 4
 const MAX_QUICK_ANSWER_LENGTH = 40

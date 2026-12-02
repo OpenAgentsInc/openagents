@@ -10,7 +10,7 @@ import { Effect } from "effect"
 import convexSchema from "../../confect/_generated/convexSchema"
 import refs from "../../confect/_generated/refs"
 import confectSchema from "../../confect/_generated/schema"
-import { OpenAgentsEngine, type OpenAgentsEngineEvent } from "@openagents/agent/OpenAgentsEngine.ts"
+import { OpenAgentsEngine, type OpenAgentsEngineEvent } from "@openagentsinc/agent/OpenAgentsEngine.ts"
 import { createStepUsageTracker } from "../sandbox/opencode-worker-cli.ts"
 import {
   anthropicJsonToOpenAiChatCompletion,
@@ -25,8 +25,8 @@ import {
   foldCloudEventsToSnapshot,
   workerEventToCloudEventInput,
   type CloudChatEvent
-} from "@openagents/shared/cloud-wire.ts"
-import { parseWorkerLine } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/cloud-wire.ts"
+import { parseWorkerLine } from "@openagentsinc/shared/wire.ts"
 
 const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
 

@@ -6,7 +6,7 @@ import {
   MANAGED_PROVIDER_ACCOUNT_ID,
   validateOAuthCallbackUrl,
   validateProviderBaseUrl
-} from "@openagents/shared/provider-accounts.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
 import {
   ProviderAccountError,
   ProviderAccountService

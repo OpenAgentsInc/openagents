@@ -6,14 +6,14 @@ import {
   IssueListResult,
   IssueListStateFilter,
   IssueTrackerKind
-} from "@openagents/shared/issue-trackers.ts"
+} from "@openagentsinc/shared/issue-trackers.ts"
 import {
   InboxPullRequestsResponse,
   PullRequestDetail,
   PullRequestInboxSort,
   PullRequestInboxStateFilter,
   PullRequestReviewGuideResult
-} from "@openagents/shared/source-control.ts"
+} from "@openagentsinc/shared/source-control.ts"
 
 export const SourceControlQueryError = Schema.TaggedStruct("SourceControlQueryError", {
   message: Schema.String

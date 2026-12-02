@@ -5,15 +5,15 @@ import { AsyncResult } from "effect/reactivity"
 import {
   type DesktopHostPresence,
   parseDesktopHostTelemetry
-} from "@openagents/shared/desktop-host.ts"
+} from "@openagentsinc/shared/desktop-host.ts"
 import {
   DEFAULT_SANDBOX_IMAGE,
   effectiveEnvironmentTeamId,
   EnvironmentRepo,
   parseRepoSpec,
   SandboxEnvironment
-} from "@openagents/shared/environments.ts"
-import { TeamSummary } from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/environments.ts"
+import { TeamSummary } from "@openagentsinc/shared/teams-projects.ts"
 import {
   Alert,
   Badge,
@@ -33,7 +33,7 @@ import {
   Select,
   type TopologyNodeStatus,
   type TopologyTargetNode
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import {
   CommandAck,
   DeleteEnvironmentCommand,

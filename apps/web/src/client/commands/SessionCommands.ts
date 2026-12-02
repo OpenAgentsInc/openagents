@@ -1,16 +1,16 @@
 import { Command, Component, UiSchema } from "effect/ui"
 import { Effect, Layer, Schema } from "effect"
-import { AgentRuntimeKind } from "@openagents/shared/agent-runtimes.ts"
-import { ProposedPlanTask } from "@openagents/shared/coordinator-planning.ts"
-import { EnvironmentRepo } from "@openagents/shared/environments.ts"
-import { encodeCommandError, extractMessageFromRawBody } from "@openagents/shared/error-format.ts"
-import { ProjectMcpAuthMode } from "@openagents/shared/project-connectors.ts"
-import { ProviderHarnessSchema, type ProviderHarness } from "@openagents/shared/provider-adapter.ts"
+import { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
+import { ProposedPlanTask } from "@openagentsinc/shared/coordinator-planning.ts"
+import { EnvironmentRepo } from "@openagentsinc/shared/environments.ts"
+import { encodeCommandError, extractMessageFromRawBody } from "@openagentsinc/shared/error-format.ts"
+import { ProjectMcpAuthMode } from "@openagentsinc/shared/project-connectors.ts"
+import { ProviderHarnessSchema, type ProviderHarness } from "@openagentsinc/shared/provider-adapter.ts"
 import {
   ContextChipRecord,
   FileAttachmentRef,
   ImageAttachment
-} from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/wire.ts"
 import {
   CoordinatorMessageResponse,
   EffortLevel,
@@ -28,7 +28,7 @@ import {
   TeamVisibility,
   ThreadExecutionTarget,
   ThreadTriageState
-} from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
 import {
   clearWorkspaceContextHint,
   writeSessionEnvHint,
@@ -77,7 +77,7 @@ import {
   SourceControlCommandsBrowser,
   SourceControlCommandsNoop
 } from "./SourceControlCommands.ts"
-import { dispatchComposerPrefill } from "@openagents/ui"
+import { dispatchComposerPrefill } from "@openagentsinc/ui"
 
 export const FocusComposerCommand = Command.make(
   "openagents/FocusComposer",

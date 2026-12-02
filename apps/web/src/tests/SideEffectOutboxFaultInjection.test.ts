@@ -29,8 +29,8 @@ import {
   computeSideEffectArgsHash,
   computeSideEffectIdempotencyKey,
   reconcileSideEffects
-} from "@openagents/shared/turn-recovery.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/turn-recovery.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
 const getFreePort = (): Promise<number> =>
   new Promise((resolve, reject) => {

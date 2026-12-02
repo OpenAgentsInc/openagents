@@ -1,15 +1,15 @@
 import type { Html } from "effect/ui/html"
-import { formatByteSize, middleTruncateFileName } from "@openagents/shared/composer.ts"
+import { formatByteSize, middleTruncateFileName } from "@openagentsinc/shared/composer.ts"
 import type {
   AttachmentCategory,
   ContextChipKind,
   ContextChipRecord,
   FileAttachmentRef
-} from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/wire.ts"
 import {
   formatDiffReviewCommentChipForPrompt,
   type DiffReviewCommentChip
-} from "@openagents/shared/workspace.ts"
+} from "@openagentsinc/shared/workspace.ts"
 import { Icon, type IconName } from "../Icon.ts"
 
 export const diffReviewCommentToContextChip = (

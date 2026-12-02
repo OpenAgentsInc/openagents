@@ -6,7 +6,7 @@ import {
   displayHostForBrowserOrigin,
   EMPTY_BROWSER_SESSIONS_LIST_RESPONSE,
   type BrowserSessionStatus
-} from "@openagents/shared/browser-policy.ts"
+} from "@openagentsinc/shared/browser-policy.ts"
 import {
   Alert,
   Badge,
@@ -17,7 +17,7 @@ import {
   ItemContent,
   ItemTitle,
   LoadingIndicator
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import {
   BrowserSessionsQuery,
   WipeBrowserSessionAck,

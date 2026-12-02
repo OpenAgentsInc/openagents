@@ -5,7 +5,7 @@ import {
   BrowserActionRequestSchema,
   CompleteBrowserSignInRequestSchema,
   StartBrowserSignInRequestSchema
-} from "@openagents/shared/browser-policy-schema.ts"
+} from "@openagentsinc/shared/browser-policy-schema.ts"
 import { Auth, AuthError } from "../Auth.ts"
 import {
   BrowserSessionVault,

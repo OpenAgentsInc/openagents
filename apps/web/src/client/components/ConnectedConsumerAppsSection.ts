@@ -7,7 +7,7 @@ import {
   ConsumerOAuthProviderKind,
   EMPTY_CONSUMER_APPS_LIST_RESPONSE,
   type ConsumerAppConnectionStatus
-} from "@openagents/shared/consumer-oauth.ts"
+} from "@openagentsinc/shared/consumer-oauth.ts"
 import {
   Alert,
   Badge,
@@ -17,7 +17,7 @@ import {
   ItemContent,
   ItemTitle,
   LoadingIndicator
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import {
   ConsumerAppsQuery,
   DisconnectConsumerAppAck,

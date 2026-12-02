@@ -8,7 +8,7 @@ import {
   isProjectedNativeRuntimeId,
   type AgentRuntimeRecord,
   type AgentRuntimeStatus
-} from "@openagents/shared/agent-runtimes.ts"
+} from "@openagentsinc/shared/agent-runtimes.ts"
 import {
   Alert,
   Badge,
@@ -19,7 +19,7 @@ import {
   ItemContent,
   ItemTitle,
   LoadingIndicator
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import {
   DisconnectRuntimeAck,
   DisconnectRuntimeCommand,

@@ -1,7 +1,7 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { parseDelimitedText } from "@openagents/shared/workspace.ts"
+import { parseDelimitedText } from "@openagentsinc/shared/workspace.ts"
 import { Alert } from "./Alert.ts"
 import { Badge } from "./Badge.ts"
 import { CopyButton } from "./Button.ts"

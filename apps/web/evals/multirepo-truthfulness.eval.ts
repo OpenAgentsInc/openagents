@@ -18,7 +18,7 @@ import { execFileSync, spawn } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { encodeStopLine, encodeTaskLine } from "@openagents/shared/wire-encode.ts"
+import { encodeStopLine, encodeTaskLine } from "@openagentsinc/shared/wire-encode.ts"
 
 const PROMPT = "what repo do you have"
 const TIMEOUT_MS = Number(process.env["OA_EVAL_TIMEOUT_MS"] ?? "60000")

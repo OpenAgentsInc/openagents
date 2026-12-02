@@ -22,7 +22,7 @@ import { SyncTokenService } from "../server/SyncTokenService.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { WorkOSService } from "../server/WorkOSContract.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
-import type { ProjectRecord, TeamSummary } from "@openagents/shared/teams-projects.ts"
+import type { ProjectRecord, TeamSummary } from "@openagentsinc/shared/teams-projects.ts"
 
 const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
 

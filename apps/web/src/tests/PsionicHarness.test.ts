@@ -36,7 +36,7 @@ import {
   stabilizePsionicSessionDate,
   type OpenAgentsEngineEvent,
   type TrackedWorkspaceFile
-} from "@openagents/agent"
+} from "@openagentsinc/agent"
 
 const cleanupDirs: Array<string> = []
 

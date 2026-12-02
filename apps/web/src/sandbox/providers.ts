@@ -24,7 +24,7 @@ import {
   stripProviderModelPrefix,
   type ProviderHarness,
   type ProviderUsageLimit
-} from "@openagents/shared/provider-adapter-core.ts"
+} from "@openagentsinc/shared/provider-adapter-core.ts"
 import {
   buildSanitizedChildEnv,
   redactProviderSecrets,
@@ -35,7 +35,7 @@ import {
   validateGcpProject,
   validateProviderBaseUrl,
   validateUpstreamModelId
-} from "@openagents/shared/provider-security.ts"
+} from "@openagentsinc/shared/provider-security.ts"
 
 export { buildSanitizedChildEnv, SENSITIVE_PROVIDER_ENV_KEYS, stripSensitiveProviderEnv }
 

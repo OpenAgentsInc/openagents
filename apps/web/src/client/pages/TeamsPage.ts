@@ -5,7 +5,7 @@ import { AsyncResult } from "effect/reactivity"
 import {
   filterEnvironmentsForContext,
   SandboxEnvironment
-} from "@openagents/shared/environments.ts"
+} from "@openagentsinc/shared/environments.ts"
 import {
   canManageTeamRole,
   TeamInvitationSummary,
@@ -13,7 +13,7 @@ import {
   TeamRole,
   TeamSummary,
   TeamVisibility
-} from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
 import {
   Alert,
   Avatar,
@@ -33,7 +33,7 @@ import {
   Select,
   OA_DEFAULT_MODELS,
   Tabs
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import {
   AcceptTeamInvitationCommand,
   CommandAck,

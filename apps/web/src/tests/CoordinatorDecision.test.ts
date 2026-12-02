@@ -19,8 +19,8 @@ import {
   type CoordinatorDecisionPrContext,
   type CoordinatorDecisionThreadContext,
   type RoutingDesktopHostContext
-} from "@openagents/shared/coordinator-decision.ts"
-import { encodeDesktopHostTelemetry } from "@openagents/shared/desktop-host-telemetry.ts"
+} from "@openagentsinc/shared/coordinator-decision.ts"
+import { encodeDesktopHostTelemetry } from "@openagentsinc/shared/desktop-host-telemetry.ts"
 
 const makeMacHost = (
   overrides: Partial<RoutingDesktopHostContext> = {}

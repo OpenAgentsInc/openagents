@@ -5,8 +5,8 @@ import {
   clampHtmlRenderHeight,
   HTML_RENDER_DEFAULT_HEIGHT,
   prepareMonochromeHtmlRenderDocument
-} from "@openagents/shared/preview.ts"
-import { HtmlRenderArtifactSchema } from "@openagents/shared/preview-schema.ts"
+} from "@openagentsinc/shared/preview.ts"
+import { HtmlRenderArtifactSchema } from "@openagentsinc/shared/preview-schema.ts"
 import { Button } from "../Button.ts"
 import { Dialog } from "../Dialog.ts"
 import { Icon } from "../Icon.ts"

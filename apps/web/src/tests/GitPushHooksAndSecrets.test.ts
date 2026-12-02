@@ -5,8 +5,8 @@ import * as path from "node:path"
 import { Effect, Layer, Redacted } from "effect"
 import { HttpRouter } from "effect/http"
 import { afterEach, describe, expect, it } from "vitest"
-import { HUSKY_V9_SHIM_CONTENT } from "@openagents/shared/git-push-hooks.ts"
-import { isValidOnePasswordReference, parseOnePasswordReference } from "@openagents/shared/secrets.ts"
+import { HUSKY_V9_SHIM_CONTENT } from "@openagentsinc/shared/git-push-hooks.ts"
+import { isValidOnePasswordReference, parseOnePasswordReference } from "@openagentsinc/shared/secrets.ts"
 import { Auth } from "../server/Auth.ts"
 import {
   GitPushHookError,

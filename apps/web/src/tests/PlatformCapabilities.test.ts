@@ -37,7 +37,7 @@ import {
   makeMobileClientLayers,
   makeWebClientLayers
 } from "../client/services/SharedCloudLayers.ts"
-import type { DesktopHostState } from "@openagents/shared/desktop-bridge.ts"
+import type { DesktopHostState } from "@openagentsinc/shared/desktop-bridge.ts"
 
 const origFetch = globalThis.fetch
 

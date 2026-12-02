@@ -1,7 +1,7 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { ToolCallEntry } from "@openagents/shared/wire.ts"
+import { ToolCallEntry } from "@openagentsinc/shared/wire.ts"
 import { Badge } from "../Badge.ts"
 import { CopyButton } from "../Button.ts"
 import {

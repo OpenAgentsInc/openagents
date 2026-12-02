@@ -5,7 +5,7 @@
  *    `workflowKv`, `workflowSignals`) via `ConvexAdminClient`
  */
 import { Context, Effect, Layer } from "effect"
-import type { RepoScriptApprovalRecord } from "@openagents/shared/repo-config.ts"
+import type { RepoScriptApprovalRecord } from "@openagentsinc/shared/repo-config.ts"
 import type {
   WorkflowDefinitionSummary,
   WorkflowQuestionView,
@@ -15,7 +15,7 @@ import type {
   WorkflowStepView,
   WorkflowTriggerConfig,
   WorkflowWebhookDeliveryView
-} from "@openagents/shared/workflows.ts"
+} from "@openagentsinc/shared/workflows.ts"
 import {
   ConvexAdminClient,
   type ConvexAdminClientApi,

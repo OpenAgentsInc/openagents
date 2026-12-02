@@ -59,10 +59,10 @@ import {
   SourceControlRegistry
 } from "../server/sourceControl/index.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
-import type { InboxIssueEntry } from "@openagents/shared/issue-trackers.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { InboxPullRequestEntry } from "@openagents/shared/source-control.ts"
-import type { ProjectRecord, ProjectWorkspaceBundle } from "@openagents/shared/teams-projects.ts"
+import type { InboxIssueEntry } from "@openagentsinc/shared/issue-trackers.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { InboxPullRequestEntry } from "@openagentsinc/shared/source-control.ts"
+import type { ProjectRecord, ProjectWorkspaceBundle } from "@openagentsinc/shared/teams-projects.ts"
 
 const textOf = (node: TestHost.TestNode): string => {
   if (node._tag === "Text") return node.text

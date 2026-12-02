@@ -10,7 +10,7 @@ import {
   OPENAGENTS_REPO_CONFIG_FILE,
   parseOpenAgentsRepoConfig,
   resolveFourTierSettings
-} from "@openagents/shared/repo-config.ts"
+} from "@openagentsinc/shared/repo-config.ts"
 
 describe("Checked-In Repo Config (openagents.json) — Schema, 4-Tier Precedence & Approval Gates", () => {
   it("parses and validates the repository root openagents.json manifest cleanly", () => {

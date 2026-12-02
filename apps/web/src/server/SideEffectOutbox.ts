@@ -11,7 +11,7 @@ import {
   reconcileSideEffects,
   type SideEffectReceiptEvent,
   type SideEffectTarget
-} from "@openagents/shared/side-effect-outbox.ts"
+} from "@openagentsinc/shared/side-effect-outbox.ts"
 import { loadAllConversationEvents, type SessionEventStoreApi } from "./SessionEventStore.ts"
 
 export class SideEffectBlockedError {

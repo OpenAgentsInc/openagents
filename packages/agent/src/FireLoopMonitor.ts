@@ -1,5 +1,5 @@
 import { Context, Effect, Layer } from "effect"
-import type { CloudChatEvent } from "@openagents/shared/cloud-wire.ts"
+import type { CloudChatEvent } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   DEFAULT_FIRE_LOOP_CONFIG,
   formatCompactTokens,
@@ -8,8 +8,8 @@ import {
   type FireLoopConfig,
   type FireLoopTriggerKind,
   type FireLoopVerdict
-} from "@openagents/shared/hybrid-offload.ts"
-import type { WorkerEvent } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/hybrid-offload.ts"
+import type { WorkerEvent } from "@openagentsinc/shared/wire.ts"
 
 /**
  * `Fire Loop` Early Failure-Stopping Monitor (`FireLoopMonitor`) — ADE-6 (#54).

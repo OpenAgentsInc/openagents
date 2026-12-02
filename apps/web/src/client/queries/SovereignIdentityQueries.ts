@@ -5,7 +5,7 @@ import {
   NIP98_EVENT_KIND,
   SovereignIdentityStatus,
   type SovereignIdentityStatus as SovereignIdentityStatusType
-} from "@openagents/shared/sovereign-identity.ts"
+} from "@openagentsinc/shared/sovereign-identity.ts"
 
 export const SovereignIdentityTag = Query.Tag("openagents/SovereignIdentity")
 

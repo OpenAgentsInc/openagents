@@ -11,7 +11,7 @@ import {
   type PreviewActionRequest,
   type PreviewContextChip,
   type PreviewSessionSnapshot
-} from "@openagents/shared/preview.ts"
+} from "@openagentsinc/shared/preview.ts"
 import {
   DiscoveredPreviewServerSchema,
   ElementRectSchema,
@@ -19,8 +19,8 @@ import {
   PreviewContextChipSchema,
   PreviewSessionSnapshotSchema,
   PreviewViewportModeSchema
-} from "@openagents/shared/preview-schema.ts"
-import type { ImageAttachment } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/preview-schema.ts"
+import type { ImageAttachment } from "@openagentsinc/shared/wire.ts"
 import { Badge } from "./Badge.ts"
 import { Button } from "./Button.ts"
 import { EmptyMessage } from "./EmptyMessage.ts"

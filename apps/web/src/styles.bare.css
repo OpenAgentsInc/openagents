@@ -2,18 +2,18 @@
 @source "../../../packages/ui/src";
 @source "../../../apps/desktop/src/renderer";
 @source "./";
-@import "@openagents/ui/styles/base.css";
-@import "@openagents/ui/styles/variables-primitive.css";
-@import "@openagents/ui/styles/variables-semantic.css";
-@import "@openagents/ui/styles/variables-components.css";
-@import "@openagents/ui/styles/tailwind-utilities.css";
-@import "@openagents/ui/styles/globals.css";
-@import "@openagents/ui/styles/components.css";
-@import "@openagents/ui/styles/sidebar.css";
-@import "@openagents/ui/styles/ai-elements.css";
-@import "@openagents/ui/styles/login.css";
-@import "@openagents/ui/styles/ide-workbench.css";
-@import "@openagents/ui/styles/color-themes.css";
+@import "@openagentsinc/ui/styles/base.css";
+@import "@openagentsinc/ui/styles/variables-primitive.css";
+@import "@openagentsinc/ui/styles/variables-semantic.css";
+@import "@openagentsinc/ui/styles/variables-components.css";
+@import "@openagentsinc/ui/styles/tailwind-utilities.css";
+@import "@openagentsinc/ui/styles/globals.css";
+@import "@openagentsinc/ui/styles/components.css";
+@import "@openagentsinc/ui/styles/sidebar.css";
+@import "@openagentsinc/ui/styles/ai-elements.css";
+@import "@openagentsinc/ui/styles/login.css";
+@import "@openagentsinc/ui/styles/ide-workbench.css";
+@import "@openagentsinc/ui/styles/color-themes.css";
 
 html,
 body,

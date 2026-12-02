@@ -56,13 +56,13 @@ import {
   defaultCapabilitiesForRuntimeKind,
   NATIVE_OPENAGENTS_RUNTIME_ID,
   type AgentRuntimeRecord
-} from "@openagents/shared/agent-runtimes.ts"
+} from "@openagentsinc/shared/agent-runtimes.ts"
 import {
   detectRuntimeSetupIntent,
   makeFallbackCoordinatorDecision
-} from "@openagents/shared/coordinator-decision.ts"
-import { makeManagedProviderAccount } from "@openagents/shared/provider-accounts.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
+} from "@openagentsinc/shared/coordinator-decision.ts"
+import { makeManagedProviderAccount } from "@openagentsinc/shared/provider-accounts.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
 
 const makeAccountCtx = (
   accountId: string,

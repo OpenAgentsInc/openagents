@@ -5,27 +5,27 @@ import { AsyncResult } from "effect/reactivity"
 import {
   ProposedPlanTask,
   ProposedProjectPlan
-} from "@openagents/shared/coordinator-planning.ts"
-import { SandboxEnvironment } from "@openagents/shared/environments.ts"
-import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagents/shared/workspace-flags.ts"
+} from "@openagentsinc/shared/coordinator-planning.ts"
+import { SandboxEnvironment } from "@openagentsinc/shared/environments.ts"
+import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagentsinc/shared/workspace-flags.ts"
 import {
   IssueListStateFilter,
   IssueTrackerKind
-} from "@openagents/shared/issue-trackers.ts"
-import { ProjectMcpAuthMode } from "@openagents/shared/project-connectors.ts"
+} from "@openagentsinc/shared/issue-trackers.ts"
+import { ProjectMcpAuthMode } from "@openagentsinc/shared/project-connectors.ts"
 import {
   MANAGED_PROVIDER_ACCOUNT_ID,
   ProviderAccountPublic,
   providerDisplayName
-} from "@openagents/shared/provider-accounts.ts"
-import { ProviderHarnessSchema } from "@openagents/shared/provider-adapter.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
+import { ProviderHarnessSchema } from "@openagentsinc/shared/provider-adapter.ts"
 import {
   detectSourceControlProvider,
   InlineReviewCommentInput,
   PullRequestReviewGuideResult,
   PullRequestReviewVerdict,
   type PullRequestDetail
-} from "@openagents/shared/source-control.ts"
+} from "@openagentsinc/shared/source-control.ts"
 import {
   LibraryItemKind,
   type ProjectLibraryItem,
@@ -34,9 +34,9 @@ import {
   type ProjectWorkspaceBundle,
   TeamSummary,
   ThreadExecutionTarget
-} from "@openagents/shared/teams-projects.ts"
-import { type ChatMessage, ImageAttachment } from "@openagents/shared/wire.ts"
-import { EMPTY_PROJECT_WORKFLOWS_SNAPSHOT } from "@openagents/shared/workflows.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
+import { type ChatMessage, ImageAttachment } from "@openagentsinc/shared/wire.ts"
+import { EMPTY_PROJECT_WORKFLOWS_SNAPSHOT } from "@openagentsinc/shared/workflows.ts"
 import {
   Alert,
   Badge,
@@ -60,12 +60,12 @@ import {
   Tabs,
   Textarea,
   WorkflowRunsPanel
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import {
   CoordinatorPlanCard,
   PlanDesktopHostOption
-} from "@openagents/ui/CoordinatorPlanCard.ts"
-import { LibraryFilePicker } from "@openagents/ui/LibraryFilePicker.ts"
+} from "@openagentsinc/ui/CoordinatorPlanCard.ts"
+import { LibraryFilePicker } from "@openagentsinc/ui/LibraryFilePicker.ts"
 import {
   AddPrCommentCommand,
   CommentIssueCommand,

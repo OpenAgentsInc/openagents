@@ -6,7 +6,7 @@ import * as bridgeMod from "../../scripts/desktop-host-bridge.mjs"
 import {
   encodeDesktopHostTelemetry,
   parseDesktopHostTelemetry
-} from "@openagents/shared/desktop-host-telemetry.ts"
+} from "@openagentsinc/shared/desktop-host-telemetry.ts"
 
 interface ProbeResult {
   readonly accounts: ReadonlyArray<{

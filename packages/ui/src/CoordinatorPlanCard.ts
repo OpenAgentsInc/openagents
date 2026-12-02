@@ -4,7 +4,7 @@ import { Schema } from "effect"
 import {
   ProposedPlanTask,
   ProposedProjectPlan
-} from "@openagents/shared/coordinator-planning.ts"
+} from "@openagentsinc/shared/coordinator-planning.ts"
 import {
   DEFAULT_PROVIDER_MODELS,
   defaultHarnessForProvider,
@@ -12,7 +12,7 @@ import {
   MANAGED_PROVIDER_ACCOUNT_ID,
   ProviderAccountPublic,
   providerDisplayName
-} from "@openagents/shared/provider-accounts.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
 import { Badge } from "./Badge.ts"
 import { Button } from "./Button.ts"
 import { Checkbox } from "./Checkbox.ts"

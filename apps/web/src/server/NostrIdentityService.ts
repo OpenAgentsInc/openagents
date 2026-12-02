@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { Context, Effect, Layer, Option } from "effect"
-import { canonicalizeAtifJson, computeSha256Hex, redactAtifContent, scanAtifForSecrets } from "@openagents/shared/atif-traces.ts"
-import { detectManifestSensitiveLeaks, scrubManifestText } from "@openagents/shared/capability-grants.ts"
+import { canonicalizeAtifJson, computeSha256Hex, redactAtifContent, scanAtifForSecrets } from "@openagentsinc/shared/atif-traces.ts"
+import { detectManifestSensitiveLeaks, scrubManifestText } from "@openagentsinc/shared/capability-grants.ts"
 import {
   generateNostrKeypair,
   getPublicKeyHex,
@@ -10,8 +10,8 @@ import {
   signNostrEvent,
   verifyNostrEvent,
   type SignedNostrEvent
-} from "@openagents/shared/nip-schnorr.ts"
-import { isSensitiveProviderEnvKey, redactProviderSecrets, validateProviderBaseUrl } from "@openagents/shared/provider-security.ts"
+} from "@openagentsinc/shared/nip-schnorr.ts"
+import { isSensitiveProviderEnvKey, redactProviderSecrets, validateProviderBaseUrl } from "@openagentsinc/shared/provider-security.ts"
 import {
   DEFAULT_DATA_RIGHTS_PREFERENCES,
   NIP98_EVENT_KIND,
@@ -25,7 +25,7 @@ import {
   type SignedNostrEventPayload,
   type SovereignIdentityStatus,
   type UpdateDataRightsRequest
-} from "@openagents/shared/sovereign-identity.ts"
+} from "@openagentsinc/shared/sovereign-identity.ts"
 import { AgentRuntimeStore, type AgentRuntimeStoreApi } from "./AgentRuntimeStore.ts"
 import { Nip98ReplayCache } from "./Auth.ts"
 import { TraceArchiveStore, type TraceArchiveStoreApi } from "./TraceArchiveStore.ts"

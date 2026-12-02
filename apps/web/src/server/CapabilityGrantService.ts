@@ -13,7 +13,7 @@ import {
   intersectCapabilityEffects,
   intersectScopes,
   normalizeCapabilityEffects
-} from "@openagents/shared/capability-grants.ts"
+} from "@openagentsinc/shared/capability-grants.ts"
 
 /**
  * NIP-CAP Separated Authority Grant Service (`openagents.grant.v1`).

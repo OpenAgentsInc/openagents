@@ -11,7 +11,7 @@ import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { executeWithSideEffectOutbox } from "../server/SideEffectOutbox.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
-import { ProposedPlanTask } from "@openagents/shared/coordinator-planning.ts"
+import { ProposedPlanTask } from "@openagentsinc/shared/coordinator-planning.ts"
 import {
   MemoryChainVerificationSchema,
   MemoryForgetReceiptSchema,
@@ -20,7 +20,7 @@ import {
   MemorySearchResultSchema,
   MemorySourceKindSchema,
   MemoryWriteReceiptSchema
-} from "@openagents/shared/memory-ledger.ts"
+} from "@openagentsinc/shared/memory-ledger.ts"
 import {
   CoordinatorMessageResponse,
   EffortLevel,
@@ -37,7 +37,7 @@ import {
   RoutineOverlapPolicy,
   ThreadExecutionTarget,
   ThreadTriageState
-} from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
 import { McpCredentialVault } from "./CredentialVault.ts"
 import { McpGateway } from "./Gateway.ts"
 import { McpCurrentAccount, PROJECTS_MCP_WRITE_TOOLS } from "./OAuthServer.ts"

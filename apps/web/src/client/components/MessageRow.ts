@@ -1,20 +1,20 @@
 import type { Html } from "effect/ui/html"
-import { resolveMessageActivity } from "@openagents/shared/activity-fold.ts"
+import { resolveMessageActivity } from "@openagentsinc/shared/activity-fold.ts"
 import {
   formatGoalVerificationSummary,
   type GoalVerificationReport
-} from "@openagents/shared/goal-verification.ts"
+} from "@openagentsinc/shared/goal-verification.ts"
 import {
   extractMessageMcpApps,
   extractMessageMcpElicitations
-} from "@openagents/shared/mcp-chat-extract.ts"
-import { extractHtmlRenderBlocks } from "@openagents/shared/preview.ts"
-import { stripInternalCoordinatorPreamble } from "@openagents/shared/project-chats.ts"
+} from "@openagentsinc/shared/mcp-chat-extract.ts"
+import { extractHtmlRenderBlocks } from "@openagentsinc/shared/preview.ts"
+import { stripInternalCoordinatorPreamble } from "@openagentsinc/shared/project-chats.ts"
 import {
   filterActivityItemsForMode,
   type ActivityLogDisplayMode
-} from "@openagents/shared/thread-hygiene.ts"
-import type { ChatMessage } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/thread-hygiene.ts"
+import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
 import {
   ActivityGroup,
   Bubble,
@@ -34,7 +34,7 @@ import {
   renderHighlightedTextNodes,
   UserMessageContextChips,
   WorkingRow
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 
 export interface McpElicitationDecisionPayload {
   readonly messageId: string

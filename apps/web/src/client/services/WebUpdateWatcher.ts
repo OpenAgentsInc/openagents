@@ -13,7 +13,7 @@ import {
   type AppUpdateManifest,
   type AppUpdateState,
   evaluateAppUpdate
-} from "@openagents/shared/app-update.ts"
+} from "@openagentsinc/shared/app-update.ts"
 
 export interface WebUpdateBaseline {
   readonly channel: AppUpdateChannel

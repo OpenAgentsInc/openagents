@@ -50,7 +50,7 @@ import {
   TransferBudgetReportSchema,
   utf8StringByteLength,
   type TransferBudgetCheck
-} from "@openagents/shared/transfer-budget.ts"
+} from "@openagentsinc/shared/transfer-budget.ts"
 
 const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
 

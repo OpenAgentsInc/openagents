@@ -19,11 +19,11 @@ import {
 import { SessionEventStore, type SessionEventStoreApi } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { SessionUploadStore } from "../server/SessionUploadStore.ts"
-import { decodeHandoffCloudEvent } from "@openagents/shared/context-handoff.ts"
+import { decodeHandoffCloudEvent } from "@openagentsinc/shared/context-handoff.ts"
 import {
   DESKTOP_HANDOFF_CAPABILITY,
   DESKTOP_HANDOFF_COMMAND_PREFIX
-} from "@openagents/shared/git-handoff.ts"
+} from "@openagentsinc/shared/git-handoff.ts"
 
 const git = (cwd: string, args: ReadonlyArray<string>): string =>
   execFileSync("git", [...args], {

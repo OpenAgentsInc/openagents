@@ -16,7 +16,7 @@ import {
   isPtyErrorCode,
   type DesktopPtyRequest,
   type DesktopPtyResponse
-} from "@openagents/shared/pty-protocol.ts"
+} from "@openagentsinc/shared/pty-protocol.ts"
 import {
   DESKTOP_HANDOFF_CAPABILITY,
   encodeDesktopHandoffCommand,
@@ -24,7 +24,7 @@ import {
   type DesktopHandoffResponse,
   type GitHandoffApplyResult,
   type GitHandoffSnapshot
-} from "@openagents/shared/git-handoff.ts"
+} from "@openagentsinc/shared/git-handoff.ts"
 import { TerminalError } from "./TerminalService.ts"
 import { WorkspaceError } from "./WorkspaceService.ts"
 import {
@@ -34,7 +34,7 @@ import {
   PreviewError,
   type DesktopPreviewRequest,
   type DesktopPreviewResponse
-} from "@openagents/shared/preview.ts"
+} from "@openagentsinc/shared/preview.ts"
 import {
   DESKTOP_WORKSPACE_CAPABILITY,
   DESKTOP_WORKSPACE_CHECKPOINT_CAPABILITY,
@@ -56,7 +56,7 @@ import {
   type WorkspaceTreeResponse,
   type WorkspaceTurnCheckpointSummary,
   type WorkspaceWriteFileResponse
-} from "@openagents/shared/workspace.ts"
+} from "@openagentsinc/shared/workspace.ts"
 import {
   isPathWithinWorkspaceRoots,
   isValidHostId,
@@ -100,7 +100,7 @@ import {
   type SubmitDesktopExecOpResultRequest,
   type SubmitDesktopExecResultRequest,
   type SubmitDesktopHostControlResultRequest
-} from "@openagents/shared/desktop-host.ts"
+} from "@openagentsinc/shared/desktop-host.ts"
 
 const CONTROL_LOGS_MAX_BYTES = 64 * 1024
 

@@ -24,8 +24,8 @@ import {
   verifyRefreshToken,
   verifySessionToken
 } from "../server/Auth.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
 const makeEmptySnapshot = (sessionId: string): SessionSnapshot => ({
   sessionId,

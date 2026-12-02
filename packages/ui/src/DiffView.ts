@@ -10,7 +10,7 @@ import {
   WorkspaceDiffSourceSchema,
   WorkspaceTurnCheckpointSummary,
   type WorkspaceDiffSource
-} from "@openagents/shared/workspace.ts"
+} from "@openagentsinc/shared/workspace.ts"
 import { Badge } from "./Badge.ts"
 import { CopyButton } from "./Button.ts"
 import { Icon } from "./Icon.ts"

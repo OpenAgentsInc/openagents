@@ -4,7 +4,7 @@ import {
   pubkeyHexToNpub,
   verifyNostrEvent,
   type SignedNostrEvent
-} from "@openagents/shared/nip-schnorr.ts"
+} from "@openagentsinc/shared/nip-schnorr.ts"
 
 export interface AuthPrincipal {
   readonly accountId: string

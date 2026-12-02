@@ -9,7 +9,7 @@ import {
   CapabilityEffects,
   intersectCapabilityEffects,
   listEnabledEffects
-} from "@openagents/shared/capability-grants.ts"
+} from "@openagentsinc/shared/capability-grants.ts"
 import { Alert } from "../Alert.ts"
 import { Badge } from "../Badge.ts"
 import { Button } from "../Button.ts"

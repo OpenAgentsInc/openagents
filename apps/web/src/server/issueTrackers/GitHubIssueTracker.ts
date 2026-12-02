@@ -6,7 +6,7 @@ import type {
   IssueLabel,
   IssueState,
   IssueSummary
-} from "@openagents/shared/issue-trackers.ts"
+} from "@openagentsinc/shared/issue-trackers.ts"
 import { parseGitHubRepoSlug } from "../GitHubPrService.ts"
 import {
   IssueTracker,

@@ -6,7 +6,7 @@ import {
   resolveAdaptiveWorkbenchTabs,
   RightPanelTab,
   RightPanelTabKind
-} from "@openagents/shared/right-panel.ts"
+} from "@openagentsinc/shared/right-panel.ts"
 import { Icon, type IconName } from "./Icon.ts"
 import { Kbd } from "./Kbd.ts"
 

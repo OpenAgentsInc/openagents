@@ -13,7 +13,7 @@ import {
   type IssueDetail,
   type IssueListResult,
   type IssueSummary
-} from "@openagents/shared/issue-trackers.ts"
+} from "@openagentsinc/shared/issue-trackers.ts"
 import {
   buildWorkOnPrPrompt,
   computeInboxPullRequestCounts,
@@ -28,8 +28,8 @@ import {
   type PullRequestInboxSort,
   type PullRequestInboxStateFilter,
   type SourceControlProviderKind
-} from "@openagents/shared/source-control.ts"
-import type { ProjectConnector, ProjectPullRequest, ProjectRecord } from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/source-control.ts"
+import type { ProjectConnector, ProjectPullRequest, ProjectRecord } from "@openagentsinc/shared/teams-projects.ts"
 import { Auth, AuthError } from "../Auth.ts"
 import { GitHubConnectionStore } from "../GitHubConnectionStore.ts"
 import { GitHubWebhookStateStore } from "../GitHubWebhookService.ts"

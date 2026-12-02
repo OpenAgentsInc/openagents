@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { Context, Effect, Layer } from "effect"
-import { makeTurnId } from "@openagents/shared/cloud-wire.ts"
+import { makeTurnId } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   buildGoalReopenPrompt,
   encodeGoalVerificationReceiptForTurnEvent,
@@ -8,20 +8,20 @@ import {
   resolveAutonomousGoalSpec,
   type GoalSpec,
   type GoalVerificationReport
-} from "@openagents/shared/goal-verification.ts"
+} from "@openagentsinc/shared/goal-verification.ts"
 import {
   decideMemoryDistillation,
   extractDurableMemoryBullets,
   mergeDistilledMemory
-} from "@openagents/shared/memory-distillation.ts"
-import type { PathScopePolicy } from "@openagents/shared/path-scope-policy.ts"
+} from "@openagentsinc/shared/memory-distillation.ts"
+import type { PathScopePolicy } from "@openagentsinc/shared/path-scope-policy.ts"
 import type {
   ProjectRecord,
   ProjectThreadSummary,
   ProjectWorkspaceBundle,
   ThreadTriageState
-} from "@openagents/shared/teams-projects.ts"
-import type { SessionSnapshot, WorkerEvent } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
+import type { SessionSnapshot, WorkerEvent } from "@openagentsinc/shared/wire.ts"
 import {
   GitHubPrService,
   isValidCommitSha,

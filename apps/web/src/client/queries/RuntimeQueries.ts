@@ -3,7 +3,7 @@ import { Effect, Layer, Schema } from "effect"
 import {
   AgentRuntimesListResponse,
   EMPTY_AGENT_RUNTIMES_LIST_RESPONSE
-} from "@openagents/shared/agent-runtimes.ts"
+} from "@openagentsinc/shared/agent-runtimes.ts"
 
 export const RuntimesTag = Query.Tag("openagents/AgentRuntimes")
 

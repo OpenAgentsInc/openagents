@@ -50,8 +50,8 @@ import {
   type ProviderHarness,
   type ProviderPermissionMode,
   type TurnLifecycleSettler
-} from "@openagents/shared/provider-adapter-core.ts"
-import { buildSanitizedChildEnv, redactProviderSecrets } from "@openagents/shared/provider-security.ts"
+} from "@openagentsinc/shared/provider-adapter-core.ts"
+import { buildSanitizedChildEnv, redactProviderSecrets } from "@openagentsinc/shared/provider-security.ts"
 
 export type NativeProviderHarness = Exclude<ProviderHarness, "oa-worker">
 

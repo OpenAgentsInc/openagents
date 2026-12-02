@@ -1,7 +1,7 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { Duration, Effect, Scope } from "effect"
-import type { WorkerAuthStatus } from "@openagents/shared/api.ts"
-import { buildSanitizedChildEnv } from "@openagents/shared/provider-security.ts"
+import type { WorkerAuthStatus } from "@openagentsinc/shared/api.ts"
+import { buildSanitizedChildEnv } from "@openagentsinc/shared/provider-security.ts"
 import {
   encodeAnswerLine,
   encodeInterruptLine,
@@ -12,7 +12,7 @@ import {
   parseWorkerLine,
   type TaskWireOptions,
   type WorkerEvent
-} from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/wire.ts"
 
 export const DEFAULT_OA_WORKER_BIN =
   "/Applications/OpenAgents.app/Contents/Resources/oa-worker"

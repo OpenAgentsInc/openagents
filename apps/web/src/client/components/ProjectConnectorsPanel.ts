@@ -12,8 +12,8 @@ import {
   ProjectMcpToolSummary,
   validateMcpEndpointUrl,
   type ConnectorCatalogEntry
-} from "@openagents/shared/project-connectors.ts"
-import { ProjectConnector } from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/project-connectors.ts"
+import { ProjectConnector } from "@openagentsinc/shared/teams-projects.ts"
 import {
   Alert,
   Badge,
@@ -22,7 +22,7 @@ import {
   Icon,
   Input,
   SegmentedControl
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 
 export const ProjectConnectorsPanelProps = Schema.Struct({
   projectId: Schema.String,

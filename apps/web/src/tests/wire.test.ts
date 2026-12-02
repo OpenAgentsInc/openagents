@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { foldCloudEventsToSnapshot } from "@openagents/shared/cloud-wire.ts"
+import { foldCloudEventsToSnapshot } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   ATTACHMENTS_TOOL_NAME,
   decodeAttachmentsToolArgs,
@@ -14,7 +14,7 @@ import {
   MAX_PINNED_CONTEXT_BYTES,
   parseWorkerLine,
   sanitizeImageAttachments
-} from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/wire.ts"
 
 describe("mcworker-wire codecs", () => {
   it("encodes owner -> worker lines with exact mcworker-wire field names", () => {

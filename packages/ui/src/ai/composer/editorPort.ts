@@ -1,4 +1,4 @@
-import type { ComposerDispatchMode } from "@openagents/shared/composer.ts"
+import type { ComposerDispatchMode } from "@openagentsinc/shared/composer.ts"
 import type { OAEditorEngine } from "./types.ts"
 
 /**

@@ -8,7 +8,7 @@ import {
   NotificationPreferences,
   type NotificationPreferencesPatch,
   normalizeNotificationPreferences
-} from "@openagents/shared/mobile-notifications.ts"
+} from "@openagentsinc/shared/mobile-notifications.ts"
 import {
   Alert,
   Badge,
@@ -23,7 +23,7 @@ import {
   LoadingIndicator,
   Select,
   Switch
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import {
   MobilePushDeviceRemoveAck,
   MobilePushMutationAck,

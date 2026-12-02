@@ -11,7 +11,7 @@ import { foldConvexSnapshotToSessionSnapshot } from "../client/queries/SessionSt
 import { WorkerBackend, type AttachedWorkerSession } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
-import { resolveMessageActivity } from "@openagents/shared/activity-fold.ts"
+import { resolveMessageActivity } from "@openagentsinc/shared/activity-fold.ts"
 import {
   CC_EV_APPROVAL,
   CC_EV_CANCELLED,
@@ -25,7 +25,7 @@ import {
   CC_EV_USAGE,
   foldCloudEventsToSnapshot,
   type CloudChatEvent
-} from "@openagents/shared/cloud-wire.ts"
+} from "@openagentsinc/shared/cloud-wire.ts"
 import {
   canonicalEventToWorkerCompatLines,
   createAcpNormalizer,
@@ -35,9 +35,9 @@ import {
   normalizeOaWorkerLine,
   parseUsageLimitFromCloudEvent,
   type CanonicalCloudEventInput
-} from "@openagents/shared/provider-adapter-core.ts"
-import { redactProviderSecrets } from "@openagents/shared/provider-security.ts"
-import { parseWorkerLine, type WorkerEvent } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/provider-adapter-core.ts"
+import { redactProviderSecrets } from "@openagentsinc/shared/provider-security.ts"
+import { parseWorkerLine, type WorkerEvent } from "@openagentsinc/shared/wire.ts"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const FIXTURE_DIR = path.join(__dirname, "fixtures", "provider-replay")

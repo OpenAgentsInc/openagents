@@ -2,7 +2,7 @@ import { Command, Query, UiSchema } from "effect/ui"
 import { Effect, Layer, Schema } from "effect"
 import {
   DesktopHostState
-} from "@openagents/shared/desktop-bridge.ts"
+} from "@openagentsinc/shared/desktop-bridge.ts"
 import { invokeDesktopRpcEffect } from "../services/DesktopBridge.ts"
 
 export const DesktopQueryError = Schema.TaggedStruct("DesktopQueryError", {

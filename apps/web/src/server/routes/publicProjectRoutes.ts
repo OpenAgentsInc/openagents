@@ -3,7 +3,7 @@ import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/h
 import {
   renderPublicGraphMarkdown,
   renderPublicProjectMarkdown
-} from "@openagents/shared/public-projects.ts"
+} from "@openagentsinc/shared/public-projects.ts"
 import { PublicProjectService } from "../PublicProjectService.ts"
 import {
   declareRoute,

@@ -1,7 +1,7 @@
 import { Effect } from "effect"
-import type { CanonicalCloudUsage } from "@openagents/shared/provider-adapter-core.ts"
-import { classifyProviderUsageLimit, encodeUsageLimitCloudEvent } from "@openagents/shared/provider-adapter-core.ts"
-import { sanitizeProviderShortText } from "@openagents/shared/provider-security.ts"
+import type { CanonicalCloudUsage } from "@openagentsinc/shared/provider-adapter-core.ts"
+import { classifyProviderUsageLimit, encodeUsageLimitCloudEvent } from "@openagentsinc/shared/provider-adapter-core.ts"
+import { sanitizeProviderShortText } from "@openagentsinc/shared/provider-security.ts"
 import {
   asJsonRecord,
   consumeSseResponse,

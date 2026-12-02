@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto"
 import { Effect, Redacted } from "effect"
-import type { AgentRuntimeRecord } from "@openagents/shared/agent-runtimes.ts"
-import type { CloudSyncEventInput } from "@openagents/shared/cloud-wire.ts"
-import type { NotificationTriggerKind } from "@openagents/shared/mobile-notifications.ts"
+import type { AgentRuntimeRecord } from "@openagentsinc/shared/agent-runtimes.ts"
+import type { CloudSyncEventInput } from "@openagentsinc/shared/cloud-wire.ts"
+import type { NotificationTriggerKind } from "@openagentsinc/shared/mobile-notifications.ts"
 import {
   redactProviderSecrets,
   sanitizeProviderShortText,
   validateProviderBaseUrl
-} from "@openagents/shared/provider-security.ts"
+} from "@openagentsinc/shared/provider-security.ts"
 
 /**
  * Shared security, SSRF validation, credential redaction, PR link extraction,

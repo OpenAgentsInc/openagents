@@ -18,8 +18,8 @@ import {
   type PublicProjectTelemetryStat,
   type PublicTeamDetailPayload,
   type PublicTeamProfile
-} from "@openagents/shared/public-projects.ts"
-import type { PublicProjectMilestone } from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/public-projects.ts"
+import type { PublicProjectMilestone } from "@openagentsinc/shared/teams-projects.ts"
 import {
   type PublicProjectProjection,
   type PublicTeamProjection,

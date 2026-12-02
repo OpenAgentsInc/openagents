@@ -17,7 +17,7 @@ import {
   type ConvexDesktopExecDoc,
   type ConvexWsClientLike
 } from "../sandbox/convex-client.ts"
-import type { WorkspaceCheckpoint } from "@openagents/shared/turn-recovery.ts"
+import type { WorkspaceCheckpoint } from "@openagentsinc/shared/turn-recovery.ts"
 
 const require = createRequire(import.meta.url)
 

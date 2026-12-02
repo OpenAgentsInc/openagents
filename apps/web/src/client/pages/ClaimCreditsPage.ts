@@ -8,8 +8,8 @@ import {
   STARTER_CREDIT_EXPIRY_DAYS,
   STARTER_GITHUB_MIN_AGE_DAYS,
   STARTER_MAX_CLAIMS
-} from "@openagents/shared/credits.ts"
-import { Alert, Button, ButtonLink, Icon, LoadingIndicator } from "@openagents/ui"
+} from "@openagentsinc/shared/credits.ts"
+import { Alert, Button, ButtonLink, Icon, LoadingIndicator } from "@openagentsinc/ui"
 
 const ClaimCreditsStatusSchema = Schema.Struct({
   loaded: Schema.Boolean,

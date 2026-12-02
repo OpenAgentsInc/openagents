@@ -21,11 +21,11 @@ import {
   Scope
 } from "effect"
 import { WorkflowEngine } from "effect/workflow"
-import type { AgentRuntimeKind } from "@openagents/shared/agent-runtimes.ts"
+import type { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
 import {
   computeNextCronRunMs,
   validateCronExpression
-} from "@openagents/shared/cron-schedule.ts"
+} from "@openagentsinc/shared/cron-schedule.ts"
 import {
   createRepoScriptApproval,
   evaluateRepoScriptApprovalGate,
@@ -35,7 +35,7 @@ import {
   type OpenAgentsRepoConfig,
   type RepoScriptApprovalRecord,
   type TierSettingsOverride
-} from "@openagents/shared/repo-config.ts"
+} from "@openagentsinc/shared/repo-config.ts"
 import {
   isTerminalWorkflowRunStatus,
   type ProjectWorkflowsSnapshot,
@@ -48,7 +48,7 @@ import {
   type WorkflowRunView,
   type WorkflowTriggerConfig,
   type WorkflowWebhookDeliveryView
-} from "@openagents/shared/workflows.ts"
+} from "@openagentsinc/shared/workflows.ts"
 import { AgentRuntimeStore } from "../AgentRuntimeStore.ts"
 import { FireLoopMonitor, type FireLoopMonitorApi } from "../FireLoopMonitor.ts"
 import { MobilePushService, type MobilePushServiceApi } from "../MobilePushService.ts"

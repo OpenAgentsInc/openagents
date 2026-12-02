@@ -1,7 +1,7 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { AppRoute } from "@openagents/shared/routes.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
   AccountMenuAction,
   Badge,
@@ -23,7 +23,7 @@ import {
   StatusDot,
   ThemeToggle,
   UiThemeMode
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 
 const DemoSession = Schema.Struct({
   id: Schema.String,

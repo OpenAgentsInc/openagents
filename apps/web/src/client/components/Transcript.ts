@@ -1,15 +1,15 @@
 import { VirtualList, VirtualListScrollTarget } from "effect/ui/kit"
 import type { Html } from "effect/ui/html"
-import { stripInternalCoordinatorPreamble } from "@openagents/shared/project-chats.ts"
-import type { ActivityLogDisplayMode } from "@openagents/shared/thread-hygiene.ts"
-import type { ChatMessage, InferenceStats } from "@openagents/shared/wire.ts"
+import { stripInternalCoordinatorPreamble } from "@openagentsinc/shared/project-chats.ts"
+import type { ActivityLogDisplayMode } from "@openagentsinc/shared/thread-hygiene.ts"
+import type { ChatMessage, InferenceStats } from "@openagentsinc/shared/wire.ts"
 import {
   AssistantSelectionToolbar,
   formatTurnInfoText,
   TimelineMinimap,
   type McpElicitationResolvedState,
   type TimelineMinimapMarker
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import {
   renderMessageRow,
   type McpAppMessagePayload,

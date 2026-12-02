@@ -19,11 +19,11 @@ import {
   type OracleCheckReceipt,
   type StageAResult,
   type StageBResult
-} from "@openagents/shared/goal-verification.ts"
+} from "@openagentsinc/shared/goal-verification.ts"
 import {
   reconcileSideEffects,
   type SideEffectLedgerEntry
-} from "@openagents/shared/side-effect-outbox.ts"
+} from "@openagentsinc/shared/side-effect-outbox.ts"
 
 export {
   buildFreshVerifierInput,

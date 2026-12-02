@@ -12,7 +12,7 @@ import {
   computeMobileViewportUpdate,
   installMobileViewportKeyboardSync
 } from "../client/services/MobileVirtualKeyboard.ts"
-import type { ChatMessage } from "@openagents/shared/wire.ts"
+import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
 import {
   AlertDialog,
   ContextMenu,
@@ -25,7 +25,7 @@ import {
   ToastProvider,
   ToastStack,
   UndoToast
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 
 describe("Issue #14241 — @effect/ui 9a74c827 & @effect/ui-kit primitives", () => {
   it.effect("AlertDialog opens modal with role=alertdialog, ignores backdrop click, cancels on Escape, and confirms explicitly", () =>

@@ -33,8 +33,8 @@ import { GitHubConnectionStore } from "../server/GitHubConnectionStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
-import type { ConversationSummary } from "@openagents/shared/cloud-wire.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
+import type { ConversationSummary } from "@openagentsinc/shared/cloud-wire.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
 const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
 

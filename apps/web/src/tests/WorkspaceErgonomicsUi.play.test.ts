@@ -40,8 +40,8 @@ import {
   WorkspaceTreeQuery
 } from "../client/queries/WorkspaceQueries.ts"
 import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabilities.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
   KeybindingsEditor,
   RightPanelTabs,
@@ -49,7 +49,7 @@ import {
   ThreadFindBar,
   TimelineMinimap,
   UndoToast
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 
 const sampleSnapshot: SessionSnapshot = {
   sessionId: "sess_ergo_34",

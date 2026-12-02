@@ -24,13 +24,13 @@ import {
   type MobileBridgeEvent
 } from "../client/services/MobileBridge.ts"
 import { setVoiceTestAdapter, voiceService } from "../client/services/VoiceService.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
   StreamingSpeechChunker,
   extractCompleteSentences,
   sanitizeTextForSpeech
-} from "@openagents/shared/voice.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/voice.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
 const sampleSnapshot: SessionSnapshot = {
   sessionId: "voice-test-session",

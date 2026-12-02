@@ -14,7 +14,7 @@ import {
   UsageSummaryQuery,
   WorkspaceQueriesSsr
 } from "../client/queries/WorkspaceQueries.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
   estimateSessionContextPct,
   formatCompactTokens,
@@ -22,8 +22,8 @@ import {
   formatUsdSpend,
   quotaToneForPct,
   type UsageSummary
-} from "@openagents/shared/usage.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/usage.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
 const sampleUsage: UsageSummary = {
   updatedAtMs: 1_795_900_000_000,

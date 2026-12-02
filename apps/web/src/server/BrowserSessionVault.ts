@@ -16,10 +16,10 @@ import {
   type BrowserSessionStorageSnapshot,
   type BrowserStorageMode,
   type ExternalBrowserPolicyOptions
-} from "@openagents/shared/browser-policy.ts"
-import type { BrowserApprovalCardMetadata } from "@openagents/shared/browser-policy-schema.ts"
-import { UNMANAGED_POLICY_SUMMARY } from "@openagents/shared/managed-policy.ts"
-import { sanitizeProviderShortText } from "@openagents/shared/provider-security.ts"
+} from "@openagentsinc/shared/browser-policy.ts"
+import type { BrowserApprovalCardMetadata } from "@openagentsinc/shared/browser-policy-schema.ts"
+import { UNMANAGED_POLICY_SUMMARY } from "@openagentsinc/shared/managed-policy.ts"
+import { sanitizeProviderShortText } from "@openagentsinc/shared/provider-security.ts"
 import {
   ConvexAdminClient,
   type ConvexAdminClientApi,

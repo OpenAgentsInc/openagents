@@ -16,7 +16,7 @@ import {
   PROVIDER_USAGE_LIMIT_TOOL_NAME,
   workerEventToCloudEventInput,
   type CloudChatEvent
-} from "@openagents/shared/cloud-wire.ts"
+} from "@openagentsinc/shared/cloud-wire.ts"
 import {
   buildHarnessMcpGatewayConfig,
   canHarnessRollbackConversation,
@@ -43,7 +43,7 @@ import {
   splitCodexAdditionalContext,
   stripProviderModelPrefix,
   type CanonicalCloudEventInput
-} from "@openagents/shared/provider-adapter.ts"
+} from "@openagentsinc/shared/provider-adapter.ts"
 import {
   buildSanitizedChildEnv,
   redactProviderSecrets,
@@ -51,7 +51,7 @@ import {
   validateGcpLocation,
   validateGcpProject,
   validateUpstreamModelId
-} from "@openagents/shared/provider-security.ts"
+} from "@openagentsinc/shared/provider-security.ts"
 
 const toCloudEvents = (inputs: ReadonlyArray<CanonicalCloudEventInput>): Array<CloudChatEvent> =>
   inputs.map((ev, idx) => ({

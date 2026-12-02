@@ -35,15 +35,15 @@ import {
   type PtyStreamEvent,
   type PtyTerminalInfo,
   type PtyTerminalListResponse
-} from "@openagents/shared/pty-protocol.ts"
-import { GhosttyTerminalCore } from "@openagents/ui/terminal/ghostty/core.ts"
+} from "@openagentsinc/shared/pty-protocol.ts"
+import { GhosttyTerminalCore } from "@openagentsinc/ui/terminal/ghostty/core.ts"
 import {
   extractTerminalLinks,
   isTerminalUrl,
   parseTerminalFileLink
-} from "@openagents/ui/terminal/ghostty/links.ts"
-import { monochromeTerminalTheme } from "@openagents/ui/terminal/ghostty/renderer.ts"
-import { GhosttyRuntime } from "@openagents/ui/terminal/ghostty/runtime.ts"
+} from "@openagentsinc/ui/terminal/ghostty/links.ts"
+import { monochromeTerminalTheme } from "@openagentsinc/ui/terminal/ghostty/renderer.ts"
+import { GhosttyRuntime } from "@openagentsinc/ui/terminal/ghostty/runtime.ts"
 
 const SESSION_SECRET = "interactive-terminal-test-secret-012345"
 

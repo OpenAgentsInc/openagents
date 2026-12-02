@@ -6,7 +6,7 @@ import {
   IssueListStateFilter,
   IssueSummary,
   IssueTrackerKind
-} from "@openagents/shared/issue-trackers.ts"
+} from "@openagentsinc/shared/issue-trackers.ts"
 import { Alert } from "./Alert.ts"
 import { Badge } from "./Badge.ts"
 import { Button } from "./Button.ts"

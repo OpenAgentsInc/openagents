@@ -32,7 +32,7 @@ import { NostrIdentityRoutes } from "../server/routes/nostrIdentityRoutes.ts"
 import { TraceArchiveStore } from "../server/TraceArchiveStore.ts"
 import { makeTracesControlPlaneRegistrations } from "../mcp/TracesControlPlane.ts"
 import { ALL_MCP_SCOPES, makeMcpAuthMiddleware } from "../mcp/OAuthServer.ts"
-import { scanAtifForSecrets } from "@openagents/shared/atif-traces.ts"
+import { scanAtifForSecrets } from "@openagentsinc/shared/atif-traces.ts"
 import {
   computeNostrEventId,
   generateNostrKeypair,
@@ -43,8 +43,8 @@ import {
   signSchnorr,
   verifyNostrEvent,
   verifySchnorr
-} from "@openagents/shared/nip-schnorr.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
+} from "@openagentsinc/shared/nip-schnorr.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
   NIP98_EVENT_KIND,
   NIP_AGENT_EVENT_KIND,
@@ -54,7 +54,7 @@ import {
   type NipAgentDefinition,
   type RedactedAtifExport,
   type SovereignIdentityStatus
-} from "@openagents/shared/sovereign-identity.ts"
+} from "@openagentsinc/shared/sovereign-identity.ts"
 
 const makeSyntheticAtifWithSensitiveData = (): string => {
   // Construct synthetic credential fixtures programmatically (never real keys)

@@ -1,5 +1,5 @@
 import { Effect, Queue, Stream } from "effect"
-import type { DesktopOS } from "@openagents/shared/desktop-bridge.ts"
+import type { DesktopOS } from "@openagentsinc/shared/desktop-bridge.ts"
 import type { SyncTokenResponse } from "./ConvexClientLayer.ts"
 
 export interface DesktopBridgeEvent {

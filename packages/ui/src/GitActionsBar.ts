@@ -9,7 +9,7 @@ import {
   WorkspaceGitHookLine,
   WorkspaceGitStatus,
   type WorkspaceGitStackedAction
-} from "@openagents/shared/workspace.ts"
+} from "@openagentsinc/shared/workspace.ts"
 import { Alert } from "./Alert.ts"
 import { Badge } from "./Badge.ts"
 import { Icon } from "./Icon.ts"

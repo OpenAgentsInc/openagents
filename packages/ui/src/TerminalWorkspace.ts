@@ -1,7 +1,7 @@
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
-import type { PtyTerminalInfo, PtyTerminalListResponse } from "@openagents/shared/pty-protocol.ts"
+import type { PtyTerminalInfo, PtyTerminalListResponse } from "@openagentsinc/shared/pty-protocol.ts"
 import { Alert } from "./Alert.ts"
 import { Button } from "./Button.ts"
 import { EmptyMessage } from "./EmptyMessage.ts"

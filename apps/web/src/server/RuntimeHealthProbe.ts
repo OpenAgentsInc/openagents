@@ -10,8 +10,8 @@ import {
   type RuntimeHealthCheckResult,
   type RuntimeHostProbeResult,
   type RuntimeProbeCliEntry
-} from "@openagents/shared/agent-runtimes.ts"
-import { redactProviderSecrets } from "@openagents/shared/provider-security.ts"
+} from "@openagentsinc/shared/agent-runtimes.ts"
+import { redactProviderSecrets } from "@openagentsinc/shared/provider-security.ts"
 import { detectHostPlatformTarget } from "./AcpRegistryService.ts"
 import { AgentRuntimeError, type AgentRuntimeStoreApi } from "./AgentRuntimeStore.ts"
 import type { DesktopHostHubApi } from "./DesktopHostHub.ts"

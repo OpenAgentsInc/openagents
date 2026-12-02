@@ -1,5 +1,5 @@
 {
-  "name": "@openagents/ui",
+  "name": "@openagentsinc/ui",
   "version": "0.1.0",
   "license": "Apache-2.0",
   "private": true,
@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@floating-ui/dom": "^1.8.0",
-    "@openagents/shared": "workspace:*",
+    "@openagentsinc/shared": "workspace:*",
     "effect": "^4.2.0",
     "prosemirror-commands": "^1.7.2",
     "prosemirror-dropcursor": "^1.8.4",

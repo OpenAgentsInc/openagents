@@ -4,7 +4,7 @@ import * as os from "node:os"
 import { Context, Effect, Layer, Schema } from "effect"
 import {
   isBrowserOriginAllowedByManagedPolicy
-} from "@openagents/shared/browser-policy.ts"
+} from "@openagentsinc/shared/browser-policy.ts"
 import {
   clampRuntimeModeToPolicy,
   evaluateRuntimePolicy,
@@ -17,7 +17,7 @@ import {
   type ManagedRuntimeMode,
   type ManagedRuntimePolicySpec,
   UNMANAGED_POLICY_SUMMARY
-} from "@openagents/shared/managed-policy.ts"
+} from "@openagentsinc/shared/managed-policy.ts"
 
 /**
  * Fail-closed Enterprise Managed Policy service.

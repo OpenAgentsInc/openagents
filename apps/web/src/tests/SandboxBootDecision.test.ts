@@ -8,14 +8,14 @@ import { EnvironmentStore } from "../server/EnvironmentStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
-import { foldCloudEventsToSnapshot, type CloudChatEvent } from "@openagents/shared/cloud-wire.ts"
+import { foldCloudEventsToSnapshot, type CloudChatEvent } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   buildSandboxBootDecisionRequest,
   decideSandboxBoot,
   GEMINI_DECISIONS_MODEL,
   parseSandboxBootDecisionResponse
-} from "@openagents/shared/sandbox-boot-decision.ts"
-import { formatWorkspaceManifest } from "@openagents/shared/workspace-manifest.ts"
+} from "@openagentsinc/shared/sandbox-boot-decision.ts"
+import { formatWorkspaceManifest } from "@openagentsinc/shared/workspace-manifest.ts"
 
 const makeDecisionJson = (opts: {
   readonly ws: number

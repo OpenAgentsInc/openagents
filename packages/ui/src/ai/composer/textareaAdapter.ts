@@ -2,7 +2,7 @@ import { Mount } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { autosizeValueSignature, syncTextareaHeight } from "../../autoResizeTextarea.ts"
-import { shouldAutoAttachPastedText } from "@openagents/shared/composer.ts"
+import { shouldAutoAttachPastedText } from "@openagentsinc/shared/composer.ts"
 import {
   registerComposerHandle,
   type ComposerEditorEvent,

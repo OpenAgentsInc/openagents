@@ -7,7 +7,7 @@ import {
   PullRequestReviewGuide,
   ReviewGuideGeneratedPayload,
   type PullRequestDetail
-} from "@openagents/shared/source-control.ts"
+} from "@openagentsinc/shared/source-control.ts"
 import { Auth, SESSION_COOKIE_NAME, signSessionToken } from "../server/Auth.ts"
 import { GitHubPrService } from "../server/GitHubPrService.ts"
 import {

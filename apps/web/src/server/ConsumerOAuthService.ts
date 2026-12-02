@@ -23,7 +23,7 @@ import {
   type EmailTriageResult,
   type WorkspaceNoteDetail,
   type WorkspaceNoteSummary
-} from "@openagents/shared/consumer-oauth.ts"
+} from "@openagentsinc/shared/consumer-oauth.ts"
 import { MobilePushService, type MobilePushServiceApi } from "./MobilePushService.ts"
 import {
   buildProviderVaultKeyRingFromEnv,

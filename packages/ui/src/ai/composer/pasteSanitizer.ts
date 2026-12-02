@@ -1,4 +1,4 @@
-import { classifyAttachmentFile } from "@openagents/shared/composer.ts"
+import { classifyAttachmentFile } from "@openagentsinc/shared/composer.ts"
 
 /**
  * Engine-agnostic paste sanitization, IDE code-paste detection, tabular paste

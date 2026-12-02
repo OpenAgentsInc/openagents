@@ -12,10 +12,10 @@ import {
   type SerializedMergeQueuePlan,
   type ThreadAndProjectBudgetDecision,
   type ThreadAndProjectBudgetInput
-} from "@openagents/shared/autonomous-policy.ts"
-import { makeTurnId } from "@openagents/shared/cloud-wire.ts"
-import { hasActivePathScopePolicy } from "@openagents/shared/path-scope-policy.ts"
-import type { EffortLevel, ThreadExecutionTarget } from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/autonomous-policy.ts"
+import { makeTurnId } from "@openagentsinc/shared/cloud-wire.ts"
+import { hasActivePathScopePolicy } from "@openagentsinc/shared/path-scope-policy.ts"
+import type { EffortLevel, ThreadExecutionTarget } from "@openagentsinc/shared/teams-projects.ts"
 import { GitHubPrService } from "./GitHubPrService.ts"
 import { extractProjectPathPolicy, postCoordinatorRollup } from "./ProjectLifecycle.ts"
 import { ProjectWorkspaceStore } from "./ProjectWorkspaceStore.ts"

@@ -5,9 +5,9 @@ import {
   CreateAgentRuntimeRequest,
   ResolveRuntimeLaunchRequest,
   UpdateAgentRuntimeRequest
-} from "@openagents/shared/agent-runtimes.ts"
-import { OffloadPolicyPatch } from "@openagents/shared/hybrid-offload.ts"
-import { UNMANAGED_POLICY_SUMMARY } from "@openagents/shared/managed-policy.ts"
+} from "@openagentsinc/shared/agent-runtimes.ts"
+import { OffloadPolicyPatch } from "@openagentsinc/shared/hybrid-offload.ts"
+import { UNMANAGED_POLICY_SUMMARY } from "@openagentsinc/shared/managed-policy.ts"
 import { AcpRegistryService } from "../AcpRegistryService.ts"
 import { AgentRuntimeError, AgentRuntimeStore } from "../AgentRuntimeStore.ts"
 import { Auth, AuthError } from "../Auth.ts"

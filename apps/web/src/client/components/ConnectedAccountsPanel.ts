@@ -15,8 +15,8 @@ import {
   StartProviderOAuthAck,
   statusDisplayLabel,
   type ProviderKind
-} from "@openagents/shared/provider-accounts.ts"
-import { formatResetCountdown } from "@openagents/shared/usage.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
+import { formatResetCountdown } from "@openagentsinc/shared/usage.ts"
 import {
   Alert,
   Badge,
@@ -34,7 +34,7 @@ import {
   RedactedText,
   SegmentedControl,
   StatusDot
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import {
   DisconnectProviderAccountCommand,
   OpenProviderAuthUrlCommand,

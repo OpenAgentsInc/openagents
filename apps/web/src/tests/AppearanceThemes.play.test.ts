@@ -17,8 +17,8 @@ import { MobilePushQueriesSsr } from "../client/queries/MobilePushQueries.ts"
 import { ProviderAccountQueriesSsr } from "../client/queries/ProviderAccountQueries.ts"
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { SovereignIdentityQueriesSsr } from "../client/queries/SovereignIdentityQueries.ts"
-import { EMPTY_DIAGNOSTICS_SNAPSHOT } from "@openagents/shared/diagnostics.ts"
-import { DEFAULT_COLOR_THEME_ID, UI_COLOR_THEMES } from "@openagents/ui/Theme.ts"
+import { EMPTY_DIAGNOSTICS_SNAPSHOT } from "@openagentsinc/shared/diagnostics.ts"
+import { DEFAULT_COLOR_THEME_ID, UI_COLOR_THEMES } from "@openagentsinc/ui/Theme.ts"
 
 describe("Appearance Settings (8 Color Themes, Institute Noir Default)", () => {
   it.effect(

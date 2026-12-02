@@ -5,7 +5,7 @@ import {
   EMPTY_DIAGNOSTICS_SNAPSHOT,
   OtlpExportConfig,
   OtlpProtocol
-} from "@openagents/shared/diagnostics.ts"
+} from "@openagentsinc/shared/diagnostics.ts"
 
 export const DiagnosticsQueryError = Schema.TaggedStruct("DiagnosticsQueryError", {
   message: Schema.String

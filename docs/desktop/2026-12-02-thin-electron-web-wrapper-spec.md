@@ -4,7 +4,7 @@
 **Status:** Proposed Architecture Specification *(updated for post-[#14277](https://github.com/OpenAgentsInc/openagents/issues/14277) unified monorepo layout)*  
 **Assumed Prerequisites:**
 - [#14260](https://github.com/OpenAgentsInc/openagents/issues/14260) completed (legacy Coax desktop `apps/openagents-desktop/`, `apps/openagents-macos/`, and legacy WKWebView desktop shims deleted).
-- [#14277](https://github.com/OpenAgentsInc/openagents/issues/14277) completed: single root `pnpm-workspace.yaml`, top-level `packages/` (`@openagents/shared`, `@openagents/ui`, `@openagents/agent`, `@openagentsinc/effect-acp`, `@openagents/effect-3d`), normalized `apps/` (`apps/web/`, `apps/desktop/`, `apps/ios/`, `apps/android/`, `apps/cli/`), and `tools-check` exempting `packages/`, `apps/web/`, and `apps/desktop/`.
+- [#14277](https://github.com/OpenAgentsInc/openagents/issues/14277) completed: single root `pnpm-workspace.yaml`, top-level `packages/` (`@openagentsinc/shared`, `@openagentsinc/ui`, `@openagentsinc/agent`, `@openagentsinc/effect-acp`, `@openagentsinc/effect-3d`), normalized `apps/` (`apps/web/`, `apps/desktop/`, `apps/ios/`, `apps/android/`, `apps/cli/`), and `tools-check` exempting `packages/`, `apps/web/`, and `apps/desktop/`.
 - **Reference Audits:** [docs/research/linear/](../research/linear/README.md) (Linear `1.32.8` thin Electron shell), [docs/web/2026-12-02-openagentsinc-ui-package-spec.md](../web/2026-12-02-openagentsinc-ui-package-spec.md).
 
 ---
@@ -17,7 +17,7 @@ With [#14277](https://github.com/OpenAgentsInc/openagents/issues/14277) in place
 
 1. **One canonical web app (`apps/web/`)** served live from `https://openagents.com/app` (cached via Chromium HTTP Cache + Service Worker) so UI/UX changes ship instantaneously without cutting an Electron `.dmg`/`.zip` release.
 2. **Offline-first packaged fallback (`openagents://app/`)** retained specifically for offline local coding with Psionic / Inkling (`apps/desktop/src/main/psionic/`), automatically used only when the live origin is unreachable or `OA_DESKTOP_OFFLINE=1` is set—consuming `apps/web/dist/bare` directly rather than running a duplicate Vite/Tailwind renderer build in `apps/desktop/`.
-3. **One typed, versioned, origin-gated `window.OpenAgentsDesktop` bridge** defined in **`packages/shared/src/desktop-bridge.ts`** (`@openagents/shared`) and consumed directly by `apps/web/` via an Effect `DesktopHost` service—eliminating `apps/desktop/src/renderer/main.ts` and `window.__oaBare*` shims.
+3. **One typed, versioned, origin-gated `window.OpenAgentsDesktop` bridge** defined in **`packages/shared/src/desktop-bridge.ts`** (`@openagentsinc/shared`) and consumed directly by `apps/web/` via an Effect `DesktopHost` service—eliminating `apps/desktop/src/renderer/main.ts` and `window.__oaBare*` shims.
 4. **Linear-class native desktop additions**: synchronous `--oa-desktop-state=` `argv` bootstrap (zero first-frame flicker), dynamic `setWindowButtonPosition`, live `nativeTheme` / High-Contrast push, clean opt-in `[data-electron-drag]` in `packages/ui/`, macOS `AppleActionOnDoubleClick`, dock badges, suspend/resume hooks, and optional rate-limited haptics.
 
 ---
@@ -33,7 +33,7 @@ With [#14277](https://github.com/OpenAgentsInc/openagents/issues/14277) in place
 | **Security Sandbox** | `apps/desktop/src/main/windows/{early,csp,scheme}.ts` | `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, strict CSP (`frame-ancestors 'none'`, `object-src 'none'`), `isTrustedIpcSender` check, external links routed to `shell.openExternal`. |
 | **Window-First Lazy Boot** | `apps/desktop/src/main/index.ts`, `apps/desktop/src/main/windows/protocol.ts` | Creates `earlyWindow` immediately on `app.whenReady()`, defers heavy `desktop.ts` graph import until initial renderer assets settle, buffers early `IDE_INVOKE` calls. |
 | **Native OS Ergonomics** | `apps/desktop/src/main/{menu,native,updater}.ts` | Native macOS/Windows app menus, editable/link context menus, background `Notification`s, Finder reveal (`shell.showItemInFolder`), diagnostics export, `electron-updater`. |
-| **Local Coding-Agent Additions** | `apps/desktop/src/main/{desktop,auth,shell-env}.ts`, `ide/{files,git,terminal}.ts`, `psionic/` + `@openagents/agent` | Full local workspace filesystem, git/worktree operations, PTY terminal manager, local `@opencode/sdk/effect` engine (imported cleanly from `@openagents/agent`), WorkOS PKCE auth, login shell env, and local Psionic Metal/CUDA inference supervisor. |
+| **Local Coding-Agent Additions** | `apps/desktop/src/main/{desktop,auth,shell-env}.ts`, `ide/{files,git,terminal}.ts`, `psionic/` + `@openagentsinc/agent` | Full local workspace filesystem, git/worktree operations, PTY terminal manager, local `@opencode/sdk/effect` engine (imported cleanly from `@openagentsinc/agent`), WorkOS PKCE auth, login shell env, and local Psionic Metal/CUDA inference supervisor. |
 
 ### 2.2 Remaining Architectural Gaps to Close
 
@@ -68,15 +68,15 @@ flowchart TD
     Boot["index.ts + early.ts<br/>BrowserWindow (hidden titleBar, persisted bgColor)<br/>additionalArguments: --oa-desktop-state=..."]
     Origin["Origin & Route Guard<br/>Trusted app origins only<br/>Marketing/auth routes excluded"]
     Offline["Hybrid Loader<br/>1. Live https://openagents.com/app (HTTP Cache + SW)<br/>2. Offline fallback -> openagents://app/ (apps/web/dist/bare)"]
-    Local["Local Coding-Agent Services<br/>@openagents/agent, ide/{files,git,terminal}<br/>psionic/, auth.ts, updater.ts, native.ts"]
+    Local["Local Coding-Agent Services<br/>@openagentsinc/agent, ide/{files,git,terminal}<br/>psionic/, auth.ts, updater.ts, native.ts"]
     Boot --> Origin
     Origin --> Offline
     Main --> Local
   end
 
   subgraph Shared["packages/shared + packages/ui"]
-    Contract["@openagents/shared/desktop-bridge<br/>OpenAgentsDesktopBridge (v1) + DesktopBootstrapState"]
-    UiChrome["@openagents/ui<br/>[data-electron-drag] + html.electron-disable-drag<br/>Theme tokens + live theme reporter"]
+    Contract["@openagentsinc/shared/desktop-bridge<br/>OpenAgentsDesktopBridge (v1) + DesktopBootstrapState"]
+    UiChrome["@openagentsinc/ui<br/>[data-electron-drag] + html.electron-disable-drag<br/>Theme tokens + live theme reporter"]
   end
 
   subgraph Preload["apps/desktop/src/preload/index.cjs"]
@@ -103,7 +103,7 @@ Unlike Linear (pure SaaS), OpenAgents Desktop supports **offline local coding wi
 
 | Mode | Loaded URL | Behavior |
 | --- | --- | --- |
-| **Development (`pnpm --filter @openagents/desktop dev`)** | `OA_WEB_ORIGIN` (default `http://localhost:5173`) | Points Electron directly at `apps/web/`'s Vite dev server for instant HMR. |
+| **Development (`pnpm --filter @openagentsinc/desktop dev`)** | `OA_WEB_ORIGIN` (default `http://localhost:5173`) | Points Electron directly at `apps/web/`'s Vite dev server for instant HMR. |
 | **Production Live (Default)** | `https://openagents.com/app` *(staging builds: `https://staging.openagents.com/app`)* | Chromium's HTTP Cache (`Cache_Data`) + Service Worker serve hashed assets locally in `< 100ms`, while web deploys roll out automatically on reload without shipping a new `.dmg`. |
 | **Production Offline Fallback** | `openagents://app/index.html` | Automatically activates on `did-fail-load` (offline / DNS failure) or `OA_DESKTOP_OFFLINE=1`. Serves the packaged `apps/web/dist/bare` snapshot copied into `app.asar` during `apps/desktop/script/build.ts` (zero duplicate Vite/Tailwind build in `apps/desktop/`). |
 | **Web Update Banner** | In-app reload prompt | When `WebUpdateWatcher` detects a newer web manifest, reloading refreshes the web view cleanly without restarting the Electron main process or dropping local PTY/Psionic sessions. |
@@ -160,7 +160,7 @@ export interface DesktopBootstrapState {
 
 `apps/desktop/src/preload/index.ts` parses `--oa-desktop-state=<encodeURIComponent(JSON)>` **synchronously** (only when `process.isMainFrame && window.origin === parsed.origin`) and exposes it as `window.OpenAgentsDesktop.initialState` before first paint—zero async IPC flash.
 
-### 3.4 Versioned `window.OpenAgentsDesktop` Contract (`@openagents/shared/desktop-bridge`)
+### 3.4 Versioned `window.OpenAgentsDesktop` Contract (`@openagentsinc/shared/desktop-bridge`)
 
 Defined once in `packages/shared/src/desktop-bridge.ts` and imported by `apps/desktop/src/main/`, `apps/desktop/src/preload/`, and `apps/web/src/client/`:
 
@@ -271,7 +271,7 @@ Because `#14277` already extracted `packages/{shared,ui,agent}` and unified the 
 - Remove the duplicate Vite/Tailwind renderer build from `apps/desktop/electron.vite.config.ts` (instead copy `apps/web/dist/bare` into `apps/desktop/out/renderer/` as the offline fallback snapshot in `apps/desktop/script/build.ts`).
 
 ### Phase 3 — Unify `App.ts` and `BareApp.ts` + Enable Live-Web Wrapping with Offline Fallback
-- Converge `apps/web/src/client/App.ts` and `BareApp.ts` into one canonical client shell consuming `@openagents/ui`, adapting to `browser`, `electron`, and `ios`/`android` WebViews via `DesktopHost` / `MobileHost` layers.
+- Converge `apps/web/src/client/App.ts` and `BareApp.ts` into one canonical client shell consuming `@openagentsinc/ui`, adapting to `browser`, `electron`, and `ios`/`android` WebViews via `DesktopHost` / `MobileHost` layers.
 - Switch `loadRendererWindow()` in `apps/desktop/src/main/windows/early.ts` to load `https://openagents.com/app` (or `OA_WEB_ORIGIN` in dev) first, falling back to `openagents://app/index.html` on `did-fail-load` or `OA_DESKTOP_OFFLINE=1`.
 - Add Service Worker precaching for hashed `apps/web/` JS/CSS bundles so warm launches hit local cache in `< 100ms` with zero-restart background updates.
 
@@ -285,7 +285,7 @@ Because `#14277` already extracted `packages/{shared,ui,agent}` and unified the 
 
 Before closing any phase:
 
-1. **Workspace checks:** `pnpm --filter @openagents/desktop typecheck && pnpm --filter @openagents/desktop test` and `pnpm --filter @openagents/web verify`.
+1. **Workspace checks:** `pnpm --filter @openagentsinc/desktop typecheck && pnpm --filter @openagentsinc/desktop test` and `pnpm --filter @openagentsinc/web verify`.
 2. **Real packaged build (`apps/desktop/build.sh`):**
    - Cold launch renders Institute Noir `#09090a` on frame 0 with zero white/gray flash.
    - Warm launch loads live `https://openagents.com/app` from Chromium cache/SW in `< 100ms`.

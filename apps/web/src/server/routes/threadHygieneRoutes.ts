@@ -16,7 +16,7 @@ import {
   foldCloudEventsToSnapshot,
   makeConversationId,
   makeTurnId
-} from "@openagents/shared/cloud-wire.ts"
+} from "@openagentsinc/shared/cloud-wire.ts"
 import {
   buildSearchSnippet,
   isThreadSettled,
@@ -26,7 +26,7 @@ import {
   parseSnoozeUntilMs,
   type GlobalSearchHit,
   type GlobalSearchResponse
-} from "@openagents/shared/thread-hygiene.ts"
+} from "@openagentsinc/shared/thread-hygiene.ts"
 import { Auth, AuthError, resolvePrincipalSessionId, type AuthPrincipal } from "../Auth.ts"
 import { ProjectWorkspaceStore } from "../ProjectWorkspaceStore.ts"
 import { EventStoreError, SessionEventStore } from "../SessionEventStore.ts"

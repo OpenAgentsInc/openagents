@@ -107,8 +107,8 @@ COPY src/sandbox/providers.ts ./src/sandbox/providers.ts
 COPY src/sandbox/provider-drivers.ts ./src/sandbox/provider-drivers.ts
 COPY src/sandbox/bridge-server.ts ./src/sandbox/bridge-server.ts
 COPY packages/shared/ ./packages/shared/
-RUN mkdir -p ./node_modules/@openagents \
- && ln -s /opt/openagents-bridge/packages/shared ./node_modules/@openagents/shared
+RUN mkdir -p ./node_modules/@openagentsinc \
+ && ln -s /opt/openagents-bridge/packages/shared ./node_modules/@openagentsinc/shared
 
 # Pre-create 128 dedicated unprivileged sandbox tenant accounts (`oasbx000`..`oasbx127`,
 # UID/GID 20000..20127) and lock down shared parent roots (`0711` traverse-only) so

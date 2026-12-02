@@ -5,7 +5,7 @@ import {
   BriefingItemRecord,
   buildBriefingFiveVersionsPrompt,
   buildBriefingTalkPrompt
-} from "@openagents/shared/briefings.ts"
+} from "@openagentsinc/shared/briefings.ts"
 import {
   Badge,
   Button,
@@ -14,7 +14,7 @@ import {
   Icon,
   LoadingIndicator,
   SidebarIconButton
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import {
   MuteBriefingTopicAck,
   MuteBriefingTopicCommand,

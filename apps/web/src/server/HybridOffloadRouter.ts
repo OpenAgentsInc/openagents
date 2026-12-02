@@ -17,7 +17,7 @@ import {
   type OffloadSavingsTaskBreakdown,
   type PsionicHealthProbeResult,
   type SystemOneTaskKind
-} from "@openagents/shared/hybrid-offload.ts"
+} from "@openagentsinc/shared/hybrid-offload.ts"
 import { AgentRuntimeStore, type AgentRuntimeStoreApi } from "./AgentRuntimeStore.ts"
 import { DesktopHostHub, type DesktopHostHubApi } from "./DesktopHostHub.ts"
 

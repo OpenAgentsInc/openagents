@@ -12,7 +12,7 @@ import {
   BriefingRunSummary,
   BriefingSourceKind,
   BriefingSubscriptionRecord
-} from "@openagents/shared/briefings.ts"
+} from "@openagentsinc/shared/briefings.ts"
 import { BRIEFINGS_MCP_WRITE_TOOLS, McpCurrentAccount } from "./OAuthServer.ts"
 import { withMcpSpan } from "./Telemetry.ts"
 

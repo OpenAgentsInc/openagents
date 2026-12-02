@@ -2,7 +2,7 @@ import type { Html } from "effect/ui/html"
 import {
   formatUsdCredits,
   STARTER_CREDIT_DOLLARS
-} from "@openagents/shared/credits.ts"
+} from "@openagentsinc/shared/credits.ts"
 import {
   formatCompactTokens,
   formatResetCountdown,
@@ -10,8 +10,8 @@ import {
   quotaToneForPct,
   type ProviderQuotaSnapshot,
   type UsageSummary
-} from "@openagents/shared/usage.ts"
-import { Button, Icon } from "@openagents/ui"
+} from "@openagentsinc/shared/usage.ts"
+import { Button, Icon } from "@openagentsinc/ui"
 
 export interface UsageStripOptions<Msg> {
   readonly summary: UsageSummary | null

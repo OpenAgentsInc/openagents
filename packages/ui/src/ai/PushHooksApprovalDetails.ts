@@ -2,8 +2,8 @@ import type { Html } from "effect/ui/html"
 import {
   type PushHooksApprovalDetailsData,
   pushHooksApprovalRows
-} from "@openagents/shared/git-push-hooks.ts"
-import { type SupportedLocale, t } from "@openagents/shared/i18n.ts"
+} from "@openagentsinc/shared/git-push-hooks.ts"
+import { type SupportedLocale, t } from "@openagentsinc/shared/i18n.ts"
 import { Icon } from "../Icon.ts"
 
 export interface PushHooksApprovalDetailsOptions {

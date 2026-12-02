@@ -23,8 +23,8 @@ import {
   planSandboxLibraryWrites,
   sanitizeLibrarySegment,
   type SandboxLibraryFile
-} from "@openagents/shared/project-library-files.ts"
-import { LibraryFilePicker, type SelectedLibraryFile } from "@openagents/ui/LibraryFilePicker.ts"
+} from "@openagentsinc/shared/project-library-files.ts"
+import { LibraryFilePicker, type SelectedLibraryFile } from "@openagentsinc/ui/LibraryFilePicker.ts"
 
 const nodeFsAdapter = {
   sep: path.sep,

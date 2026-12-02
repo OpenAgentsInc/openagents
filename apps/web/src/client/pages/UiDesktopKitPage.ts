@@ -36,7 +36,7 @@ import {
   type DesktopProjectItem,
   type DesktopStarterPrompt,
   type DesktopThreadItem
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 
 export const UiDesktopKitPageProps = Schema.Struct({
   theme: UiThemeMode

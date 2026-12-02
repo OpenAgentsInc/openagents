@@ -22,7 +22,7 @@ import {
   type PreviewSessionSnapshot,
   type PreviewTargetPlane,
   type PreviewViewport
-} from "@openagents/shared/preview.ts"
+} from "@openagentsinc/shared/preview.ts"
 import { DesktopHostHub } from "./DesktopHostHub.ts"
 import { WorkerBackend, type RemotePreviewClient } from "./SandboxBridge.ts"
 import { WorkspaceService } from "./WorkspaceService.ts"

@@ -12,17 +12,17 @@
  */
 import { Effect, Queue, Stream } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
-import { makeConversationId } from "@openagents/shared/cloud-wire.ts"
+import { makeConversationId } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   isProviderHarness,
   PROVIDER_HARNESS_CAPABILITIES,
   type ProviderHarness
-} from "@openagents/shared/provider-adapter-core.ts"
+} from "@openagentsinc/shared/provider-adapter-core.ts"
 import {
   TURN_STATE_RUNNING,
   TURN_STATE_WAITING_APPROVAL,
   type TurnGitCheckpoint
-} from "@openagents/shared/turn-recovery.ts"
+} from "@openagentsinc/shared/turn-recovery.ts"
 import {
   buildBaselineCheckpointRef,
   buildCheckpointRef,
@@ -37,7 +37,7 @@ import {
   type WorkspaceGitActionResult,
   type WorkspaceGitHookLine,
   type WorkspaceTurnCheckpointSummary
-} from "@openagents/shared/workspace.ts"
+} from "@openagentsinc/shared/workspace.ts"
 import { Auth, AuthError, resolvePrincipalSessionId } from "../Auth.ts"
 import { DesktopHostHub } from "../DesktopHostHub.ts"
 import { GitHubPrService, parseGitHubRepoSlug } from "../GitHubPrService.ts"

@@ -17,8 +17,8 @@ import {
   AuthStatusQuery,
   WorkspaceQueriesSsr
 } from "../client/queries/WorkspaceQueries.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
 const sampleSnapshot = (sessionId: string): SessionSnapshot => ({
   sessionId,

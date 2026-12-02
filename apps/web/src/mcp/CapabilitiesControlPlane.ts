@@ -15,7 +15,7 @@ import {
   CapabilityImplementationKind,
   CapabilitySummaryItem,
   SignedCapabilityManifest
-} from "@openagents/shared/capability-grants.ts"
+} from "@openagentsinc/shared/capability-grants.ts"
 import { CAPABILITIES_MCP_WRITE_TOOLS, McpCurrentAccount } from "./OAuthServer.ts"
 import { withMcpSpan } from "./Telemetry.ts"
 

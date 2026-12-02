@@ -8,7 +8,7 @@ import {
   ProviderOAuthCallbackMode,
   ProviderOAuthKind,
   StartProviderOAuthAck
-} from "@openagents/shared/provider-accounts.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
 import { ProviderAccountsTag } from "../queries/ProviderAccountQueries.ts"
 import { invokeDesktopRpc, isDesktopHost } from "../services/DesktopBridge.ts"
 import { invokeMobileRpc, isMobileHost } from "../services/MobileBridge.ts"

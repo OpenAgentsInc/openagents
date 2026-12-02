@@ -74,7 +74,7 @@ import {
   type ToolCallWindowEntry,
   type TrackedWorkspaceCmd,
   type TrackedWorkspaceFile
-} from "@openagents/agent"
+} from "@openagentsinc/agent"
 
 const cleanupDirs: Array<string> = []
 

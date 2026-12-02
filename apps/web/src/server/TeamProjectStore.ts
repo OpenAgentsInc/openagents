@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { Context, Effect, Layer } from "effect"
-import { isRepoSlugValid } from "@openagents/shared/cloud-wire.ts"
-import type { EnvironmentRepo } from "@openagents/shared/environments.ts"
+import { isRepoSlugValid } from "@openagentsinc/shared/cloud-wire.ts"
+import type { EnvironmentRepo } from "@openagentsinc/shared/environments.ts"
 import {
   canManageTeamRole,
   canWriteTeamRole,
@@ -29,7 +29,7 @@ import {
   type TeamVisibility,
   type UpdateTeamRequest,
   type UpsertProjectRequest
-} from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
 import {
   ConvexAdminClient,
   type ConvexAdminClientApi,

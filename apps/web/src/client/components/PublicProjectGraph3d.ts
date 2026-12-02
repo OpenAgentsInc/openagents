@@ -37,7 +37,7 @@ import type {
   PublicGraphEdge,
   PublicGraphNode,
   PublicProjectGraphPayload
-} from "@openagents/shared/public-projects.ts"
+} from "@openagentsinc/shared/public-projects.ts"
 
 export interface PublicProjectGraph3dCallbacks {
   readonly onSelectNode: (node: PublicGraphNode) => void

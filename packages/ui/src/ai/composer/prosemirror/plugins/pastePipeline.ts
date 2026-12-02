@@ -2,7 +2,7 @@ import { closeHistory } from "prosemirror-history"
 import { DOMParser as PMDOMParser, Fragment, Node as PMNode, Slice } from "prosemirror-model"
 import { Plugin, PluginKey } from "prosemirror-state"
 import type { EditorView } from "prosemirror-view"
-import { shouldAutoAttachPastedText } from "@openagents/shared/composer.ts"
+import { shouldAutoAttachPastedText } from "@openagentsinc/shared/composer.ts"
 import {
   PASTE_LINK_MAX_BYTES,
   URL_MATCH_RE,

@@ -8,13 +8,13 @@
  */
 import { randomUUID } from "node:crypto"
 import { Context, Effect, Layer } from "effect"
-import type { AgentRuntimeKind } from "@openagents/shared/agent-runtimes.ts"
+import type { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
 import type {
   WorkflowEffortLevel,
   WorkflowExecutionTarget,
   WorkflowProviderKind,
   WorkflowWorktreeSpec
-} from "@openagents/shared/workflows.ts"
+} from "@openagentsinc/shared/workflows.ts"
 import type { AgentRuntimeStoreApi } from "../AgentRuntimeStore.ts"
 import type { ProjectWorkspaceStoreApi } from "../ProjectWorkspaceStore.ts"
 import type { RemoteRuntimeAdapterApi } from "../runtimes/RemoteRuntimeAdapter.ts"

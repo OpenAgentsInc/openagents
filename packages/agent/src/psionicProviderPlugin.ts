@@ -9,7 +9,7 @@
 import { Model, Plugin, Provider } from "@opencode/plugin/effect"
 import { Money } from "@opencode/schema"
 import { Effect } from "effect"
-import { stripForeignGoogleThoughtSignatures } from "@openagents/shared/vertex-thoughts.ts"
+import { stripForeignGoogleThoughtSignatures } from "@openagentsinc/shared/vertex-thoughts.ts"
 import {
   detectReasoningRepeatSeverity,
   PSIONIC_REPEAT_BUMP_FREQUENCY_PENALTY,

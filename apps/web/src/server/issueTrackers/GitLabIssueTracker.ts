@@ -7,8 +7,8 @@ import type {
   IssueLinkedPullRequest,
   IssueState,
   IssueSummary
-} from "@openagents/shared/issue-trackers.ts"
-import { parseGitLabRepoSlug } from "@openagents/shared/source-control.ts"
+} from "@openagentsinc/shared/issue-trackers.ts"
+import { parseGitLabRepoSlug } from "@openagentsinc/shared/source-control.ts"
 import {
   IssueTracker,
   IssueTrackerError,

@@ -30,8 +30,8 @@ import {
   Schema
 } from "effect"
 import { Activity, DurableClock, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow"
-import { AgentRuntimeKind } from "@openagents/shared/agent-runtimes.ts"
-import type { FireLoopVerdict } from "@openagents/shared/hybrid-offload.ts"
+import { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
+import type { FireLoopVerdict } from "@openagentsinc/shared/hybrid-offload.ts"
 import type {
   WorkflowAskChoice,
   WorkflowAskLink,
@@ -43,7 +43,7 @@ import type {
   WorkflowStepView,
   WorkflowTriggerConfig,
   WorkflowWorktreeSpec
-} from "@openagents/shared/workflows.ts"
+} from "@openagentsinc/shared/workflows.ts"
 import type { FireLoopMonitorApi } from "../FireLoopMonitor.ts"
 import {
   inferProviderFromModel,

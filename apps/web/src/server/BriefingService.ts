@@ -21,7 +21,7 @@ import {
   type MuteBriefingTopicRequest,
   type RunBriefingsRequest,
   type SubscribeBriefingSourceRequest
-} from "@openagents/shared/briefings.ts"
+} from "@openagentsinc/shared/briefings.ts"
 import {
   ConvexAdminClient,
   ConvexAdminError,

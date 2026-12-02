@@ -20,7 +20,7 @@ import {
 import type {
   PatchPullRequestRequest,
   ProjectPullRequest
-} from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
 
 const makeTrackedPr = (
   overrides?: Partial<ProjectPullRequest>

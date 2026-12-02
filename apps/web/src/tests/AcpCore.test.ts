@@ -65,7 +65,7 @@ import {
   CC_EV_USAGE,
   CC_EV_USER_MESSAGE,
   PROVIDER_USAGE_LIMIT_TOOL_NAME
-} from "@openagents/shared/provider-adapter-core.ts"
+} from "@openagentsinc/shared/provider-adapter-core.ts"
 
 // ---- RFC 6455 Minimal Local Test WebSocket Server Helpers ----
 

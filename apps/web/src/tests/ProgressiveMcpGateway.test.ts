@@ -28,8 +28,8 @@ import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
-import { formatPinnedProjectContext } from "@openagents/shared/wire-encode.ts"
-import { formatWorkspaceManifest } from "@openagents/shared/workspace-manifest.ts"
+import { formatPinnedProjectContext } from "@openagentsinc/shared/wire-encode.ts"
+import { formatWorkspaceManifest } from "@openagentsinc/shared/workspace-manifest.ts"
 
 const require = createRequire(import.meta.url)
 

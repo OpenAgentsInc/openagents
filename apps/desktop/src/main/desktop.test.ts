@@ -219,7 +219,7 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
       channel: "latest"
     })
 
-    expect(resolveUpdaterCacheDirName("@openagents/desktop")).toBe("@openagentsdesktop-updater")
+    expect(resolveUpdaterCacheDirName("@openagentsinc/desktop")).toBe("@openagentsdesktop-updater")
     expect(formatAppUpdateYml(getPublishConfig("prod"), "@openagentsdesktop-updater")).toBe(
       [
         "provider: generic",
@@ -231,7 +231,7 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
 
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-afterpack-"))
     try {
-      const directPath = await writeAppUpdateYml(tmp, "beta", "@openagents/desktop")
+      const directPath = await writeAppUpdateYml(tmp, "beta", "@openagentsinc/desktop")
       expect(fs.readFileSync(directPath, "utf8")).toContain(
         "url: https://openagents.com/update/api/beta/desktop/openagents/"
       )

@@ -17,8 +17,8 @@ import {
   resolvePsionicErgoHealthUrl,
   type EngineImageAttachment,
   type PsionicTurnTelemetry
-} from "@openagents/agent"
-import type { LocalPsionicEndpointInfo } from "@openagents/shared/hybrid-offload.ts"
+} from "@openagentsinc/agent"
+import type { LocalPsionicEndpointInfo } from "@openagentsinc/shared/hybrid-offload.ts"
 import {
   OA_IPC,
   type DesktopIdeInvokeRequest,

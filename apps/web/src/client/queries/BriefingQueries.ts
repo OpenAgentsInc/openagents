@@ -4,7 +4,7 @@ import {
   BriefingItemStatus,
   BriefingsListResponse,
   EMPTY_BRIEFINGS_LIST_RESPONSE
-} from "@openagents/shared/briefings.ts"
+} from "@openagentsinc/shared/briefings.ts"
 
 export const BriefingsTag = Query.Tag("openagents/Briefings")
 

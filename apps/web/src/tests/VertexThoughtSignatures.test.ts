@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { OpenAgentsEngine } from "@openagents/agent"
+import { OpenAgentsEngine } from "@openagentsinc/agent"
 import {
   applyVertexThinkingConfig,
   createVertexThoughtSseTransformStream,
@@ -13,7 +13,7 @@ import {
   rewriteVertexThoughtJsonPayload,
   stripForeignGoogleThoughtSignatures,
   VERTEX_THOUGHT_SIG_FORMAT
-} from "@openagents/shared/vertex-thoughts.ts"
+} from "@openagentsinc/shared/vertex-thoughts.ts"
 
 const cleanupDirs: Array<string> = []
 

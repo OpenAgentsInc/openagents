@@ -10,7 +10,7 @@ import {
   isValidOtlpEndpoint,
   OtlpExportConfig,
   type OtlpProtocol
-} from "@openagents/shared/diagnostics.ts"
+} from "@openagentsinc/shared/diagnostics.ts"
 import {
   getActiveLocale,
   isSupportedLocale,
@@ -18,7 +18,7 @@ import {
   SUPPORTED_LOCALES,
   SupportedLocale,
   t
-} from "@openagents/shared/i18n.ts"
+} from "@openagentsinc/shared/i18n.ts"
 import {
   Alert,
   Badge,
@@ -35,7 +35,7 @@ import {
   LoadingIndicator,
   SegmentedControl,
   Switch
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import {
   DiagnosticsOtlpMutationAck,
   DiagnosticsQuery,

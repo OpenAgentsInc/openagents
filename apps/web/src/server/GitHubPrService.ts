@@ -3,8 +3,8 @@ import {
   evaluatePathScopePolicy,
   hasActivePathScopePolicy,
   type PathScopeEvaluationResult
-} from "@openagents/shared/path-scope-policy.ts"
-import type { ProjectPullRequest, PullRequestStatus } from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/path-scope-policy.ts"
+import type { ProjectPullRequest, PullRequestStatus } from "@openagentsinc/shared/teams-projects.ts"
 import {
   GitHubConnectionStore,
   type GitHubConnectionStoreApi

@@ -14,7 +14,7 @@
  */
 import { ConvexClient } from "convex/browser"
 import { makeFunctionReference } from "convex/server"
-import type { TurnGitCheckpoint, WorkspaceCheckpoint } from "@openagents/shared/turn-recovery.ts"
+import type { TurnGitCheckpoint, WorkspaceCheckpoint } from "@openagentsinc/shared/turn-recovery.ts"
 
 export const CONVEX_INLINE_EVENT_CAP_BYTES = 128 * 1024
 export const CONVEX_CHECKPOINT_INLINE_CAP_BYTES = 64 * 1024

@@ -18,7 +18,7 @@ import {
   type AppUpdatePlatform,
   normalizeCommitSha,
   parseSemVer
-} from "@openagents/shared/app-update.ts"
+} from "@openagentsinc/shared/app-update.ts"
 import {
   declareRoute,
   UPDATE_ROUTE_AUTH_SPECS,

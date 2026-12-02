@@ -1,26 +1,26 @@
 import { Context, Deferred, Effect, Layer, Option, Queue, Stream } from "effect"
 import refs from "../../../confect/_generated/refs.ts"
-import { isAdminEmail } from "@openagents/shared/admin.ts"
-import type { ConversationSummary } from "@openagents/shared/cloud-wire.ts"
+import { isAdminEmail } from "@openagentsinc/shared/admin.ts"
+import type { ConversationSummary } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   legacyDesktopChatToSnapshot,
   reduceWorkerEventToSnapshot,
   type WorkerFoldCounters
-} from "@openagents/shared/desktop-bridge.ts"
+} from "@openagentsinc/shared/desktop-bridge.ts"
 import {
   builtInEnvironments,
   DEFAULT_PREBAKED_REPOS,
   ensureBuiltInEnvironments,
   type SandboxEnvironment
-} from "@openagents/shared/environments.ts"
-import { emptyIntrospectList, normalizeIntrospectList } from "@openagents/shared/introspect.ts"
-import { emptyUsageSummary, normalizeUsageSummary } from "@openagents/shared/usage.ts"
-import { parseWorkerLine, type SessionSnapshot } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/environments.ts"
+import { emptyIntrospectList, normalizeIntrospectList } from "@openagentsinc/shared/introspect.ts"
+import { emptyUsageSummary, normalizeUsageSummary } from "@openagentsinc/shared/usage.ts"
+import { parseWorkerLine, type SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import type {
   WorkspaceDiffResponse,
   WorkspaceFileResponse,
   WorkspaceTreeResponse
-} from "@openagents/shared/workspace.ts"
+} from "@openagentsinc/shared/workspace.ts"
 import {
   ApproveCommand,
   CommandAck,

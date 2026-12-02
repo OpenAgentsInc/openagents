@@ -6,7 +6,7 @@ import {
   MANAGED_PROVIDER_ACCOUNT_ID,
   ProviderAccountsListResult,
   type ProviderAccountPublic
-} from "@openagents/shared/provider-accounts.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
 import { ConvexBrowserClient } from "../services/ConvexClientLayer.ts"
 import { invokeDesktopRpcEffect } from "../services/DesktopBridge.ts"
 

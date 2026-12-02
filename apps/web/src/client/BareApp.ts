@@ -8,14 +8,14 @@ import {
   ImageAttachment,
   MAX_IMAGE_ATTACHMENTS,
   sanitizeImageAttachments
-} from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/wire.ts"
 import {
   type AppUpdateApplyMode,
   type AppUpdateChannel,
   AppUpdateState,
   type AppUpdateStatus,
   formatAppVersionLabel
-} from "@openagents/shared/app-update.ts"
+} from "@openagentsinc/shared/app-update.ts"
 import {
   formatCreditExpiryRemaining,
   formatUsdCredits,
@@ -23,34 +23,34 @@ import {
   STARTER_CREDIT_EXPIRY_DAYS,
   STARTER_GITHUB_MIN_AGE_DAYS,
   STARTER_MAX_CLAIMS
-} from "@openagents/shared/credits.ts"
-import { OLDER_CHATS_PAGE_SIZE, partitionRecentChats } from "@openagents/shared/workspace-flags.ts"
-import { ActivityGroup, formatElapsedSeconds } from "@openagents/ui/ai/ActivityGroup.ts"
+} from "@openagentsinc/shared/credits.ts"
+import { OLDER_CHATS_PAGE_SIZE, partitionRecentChats } from "@openagentsinc/shared/workspace-flags.ts"
+import { ActivityGroup, formatElapsedSeconds } from "@openagentsinc/ui/ai/ActivityGroup.ts"
 import {
   attachmentPreviewUrl,
   ImageAttachmentActionButton,
   ImageFilePickerControl,
   MessageAttachmentGallery,
   processImageFiles
-} from "@openagents/ui/ai/ImageAttachments.ts"
-import { formatTurnInfoText, MessageCopyAction, WorkingRow } from "@openagents/ui/ai/Message.ts"
-import { Alert } from "@openagents/ui/Alert.ts"
-import { Badge } from "@openagents/ui/Badge.ts"
-import { Button } from "@openagents/ui/Button.ts"
-import { EmptyMessage } from "@openagents/ui/EmptyMessage.ts"
-import { Icon } from "@openagents/ui/Icon.ts"
-import { LoadingIndicator } from "@openagents/ui/Indicator.ts"
+} from "@openagentsinc/ui/ai/ImageAttachments.ts"
+import { formatTurnInfoText, MessageCopyAction, WorkingRow } from "@openagentsinc/ui/ai/Message.ts"
+import { Alert } from "@openagentsinc/ui/Alert.ts"
+import { Badge } from "@openagentsinc/ui/Badge.ts"
+import { Button } from "@openagentsinc/ui/Button.ts"
+import { EmptyMessage } from "@openagentsinc/ui/EmptyMessage.ts"
+import { Icon } from "@openagentsinc/ui/Icon.ts"
+import { LoadingIndicator } from "@openagentsinc/ui/Indicator.ts"
 import {
   Item,
   ItemActions,
   ItemContent,
   ItemDescription,
   ItemTitle
-} from "@openagents/ui/ai/Confirmation.ts"
-import { Select } from "@openagents/ui/Select.ts"
-import { Switch } from "@openagents/ui/Switch.ts"
-import { Input } from "@openagents/ui/Input.ts"
-import { MarkdownView } from "@openagents/ui/Markdown.ts"
+} from "@openagentsinc/ui/ai/Confirmation.ts"
+import { Select } from "@openagentsinc/ui/Select.ts"
+import { Switch } from "@openagentsinc/ui/Switch.ts"
+import { Input } from "@openagentsinc/ui/Input.ts"
+import { MarkdownView } from "@openagentsinc/ui/Markdown.ts"
 import {
   SidebarAccountMenu,
   SidebarBackdrop,
@@ -58,7 +58,7 @@ import {
   SidebarIconButton,
   SidebarPrimaryAction,
   SidebarSessionRow
-} from "@openagents/ui/Sidebar.ts"
+} from "@openagentsinc/ui/Sidebar.ts"
 import {
   advanceAssistantTextScan,
   ASSISTANT_DELIVERY_THROTTLE_MS,
@@ -67,16 +67,16 @@ import {
   EMPTY_ASSISTANT_TEXT_SCAN,
   readyAssistantBoundary,
   STREAM_FADE_SETTLE_MS
-} from "@openagents/ui/streamingMarkdown.ts"
-import { Textarea } from "@openagents/ui/Textarea.ts"
+} from "@openagentsinc/ui/streamingMarkdown.ts"
+import { Textarea } from "@openagentsinc/ui/Textarea.ts"
 import {
   AppearanceThemeSection,
   applyColorTheme,
   getActiveColorTheme,
   isUiColorThemeId,
   readStoredColorTheme
-} from "@openagents/ui/Theme.ts"
-import { UiColorThemeId } from "@openagents/ui/types.ts"
+} from "@openagentsinc/ui/Theme.ts"
+import { UiColorThemeId } from "@openagentsinc/ui/types.ts"
 
 const IMAGE_ACCEPT_ATTR = IMAGE_ATTACHMENT_MIME_TYPES.join(",")
 import {
@@ -88,8 +88,8 @@ import {
   readStoredModelIds,
   toggleFavoriteModelId,
   writeStoredModelIds
-} from "@openagents/ui/ModelPicker.ts"
-import { WorkingDirPicker } from "@openagents/ui/WorkingDirPicker.ts"
+} from "@openagentsinc/ui/ModelPicker.ts"
+import { WorkingDirPicker } from "@openagentsinc/ui/WorkingDirPicker.ts"
 import {
   DesktopIdeWorkbench,
   hasElectronIdeBridge,

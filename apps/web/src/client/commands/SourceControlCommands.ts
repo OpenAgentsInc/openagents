@@ -1,12 +1,12 @@
 import { Command, UiSchema } from "effect/ui"
 import { Effect, Layer, Schema } from "effect"
-import { IssueTrackerKind } from "@openagents/shared/issue-trackers.ts"
+import { IssueTrackerKind } from "@openagentsinc/shared/issue-trackers.ts"
 import {
   InlineReviewCommentInput,
   PullRequestReviewGuideResult,
   PullRequestReviewVerdict
-} from "@openagents/shared/source-control.ts"
-import { ProjectThreadSummary } from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/source-control.ts"
+import { ProjectThreadSummary } from "@openagentsinc/shared/teams-projects.ts"
 
 export const SourceControlActionAck = UiSchema.TaggedEnum({
   Ok: { message: Schema.optional(Schema.String) },

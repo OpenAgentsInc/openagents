@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto"
 import { Effect } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
-import { isAdminEmail, isAdminUiPath } from "@openagents/shared/admin.ts"
+import { isAdminEmail, isAdminUiPath } from "@openagentsinc/shared/admin.ts"
 import {
   ENABLE_TEAMS_AND_PROJECTS_UI,
   ENABLE_WEB_EXTENDED_WORKSPACE_UI
-} from "@openagents/shared/workspace-flags.ts"
+} from "@openagentsinc/shared/workspace-flags.ts"
 import { Auth, resolvePrincipalSessionId } from "./Auth.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
 import { SessionEventStore } from "./SessionEventStore.ts"

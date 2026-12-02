@@ -12,7 +12,7 @@ import type {
   PtyStreamEvent,
   PtyTerminalInfo,
   PtyTerminalListResponse
-} from "@openagents/shared/pty-protocol.ts"
+} from "@openagentsinc/shared/pty-protocol.ts"
 
 export class TerminalError {
   readonly _tag = "TerminalError"

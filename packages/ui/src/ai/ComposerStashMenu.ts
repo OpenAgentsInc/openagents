@@ -1,5 +1,5 @@
 import type { Html } from "effect/ui/html"
-import { stashEntrySnippet, type PromptStashEntry } from "@openagents/shared/composer.ts"
+import { stashEntrySnippet, type PromptStashEntry } from "@openagentsinc/shared/composer.ts"
 import { Icon } from "../Icon.ts"
 
 const formatStashAge = (createdAtMs: number): string => {

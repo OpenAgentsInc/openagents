@@ -9,12 +9,12 @@ import type {
   SteerRequest,
   StopRequest,
   WorkerAuthStatus
-} from "@openagents/shared/api.ts"
+} from "@openagentsinc/shared/api.ts"
 import {
   admitSandboxTurn,
   isGitRefValid,
   isRepoSlugValid
-} from "@openagents/shared/cloud-wire.ts"
+} from "@openagentsinc/shared/cloud-wire.ts"
 import {
   createLoopbackProviderProxy,
   generateProviderProxySecret,
@@ -36,24 +36,24 @@ import {
 import type {
   GitHandoffApplyResult,
   GitHandoffSnapshot
-} from "@openagents/shared/git-handoff.ts"
-import type { SandboxLibraryFile } from "@openagents/shared/project-library-files.ts"
+} from "@openagentsinc/shared/git-handoff.ts"
+import type { SandboxLibraryFile } from "@openagentsinc/shared/project-library-files.ts"
 import {
   canonicalEventToWorkerCompatLines,
   isProviderPermissionMode,
   prefixModelForOpenRouterLoopback,
   type ProviderHarness,
   type ProviderPermissionMode
-} from "@openagents/shared/provider-adapter-core.ts"
-import { redactProviderSecrets } from "@openagents/shared/provider-security.ts"
+} from "@openagentsinc/shared/provider-adapter-core.ts"
+import { redactProviderSecrets } from "@openagentsinc/shared/provider-security.ts"
 import type {
   SideEffectLedgerEntry,
   WorkspaceCheckpoint
-} from "@openagents/shared/turn-recovery.ts"
+} from "@openagentsinc/shared/turn-recovery.ts"
 
 export type { SandboxProviderExecution }
-import type { TurnExecutionRoute } from "@openagents/shared/sandbox-boot-decision.ts"
-import { parseWorkerLine, type WorkerEvent } from "@openagents/shared/wire.ts"
+import type { TurnExecutionRoute } from "@openagentsinc/shared/sandbox-boot-decision.ts"
+import { parseWorkerLine, type WorkerEvent } from "@openagentsinc/shared/wire.ts"
 import {
   isPreviewErrorCode,
   PreviewError,
@@ -63,7 +63,7 @@ import {
   type PreviewActionResult,
   type PreviewSessionSnapshot,
   type PreviewViewport
-} from "@openagents/shared/preview.ts"
+} from "@openagentsinc/shared/preview.ts"
 import {
   isWorkspaceErrorCode,
   type WorkspaceCheckpointCaptureResultCore,
@@ -79,13 +79,13 @@ import {
   type WorkspaceTreeResponse,
   type WorkspaceTurnCheckpointSummary,
   type WorkspaceWriteFileResponse
-} from "@openagents/shared/workspace.ts"
+} from "@openagentsinc/shared/workspace.ts"
 import {
   isPtyErrorCode,
   type PtyPollResponse,
   type PtyTerminalInfo,
   type PtyTerminalListResponse
-} from "@openagents/shared/pty-protocol.ts"
+} from "@openagentsinc/shared/pty-protocol.ts"
 import {
   probeWorkerAuth,
   resolveWorkerBin,

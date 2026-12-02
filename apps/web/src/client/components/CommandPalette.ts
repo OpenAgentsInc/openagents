@@ -7,7 +7,7 @@ import {
   matchesParsedSearchQuery,
   parseSearchQuery,
   type ActivityLogDisplayMode
-} from "@openagents/shared/thread-hygiene.ts"
+} from "@openagentsinc/shared/thread-hygiene.ts"
 import {
   Badge,
   Button,
@@ -18,7 +18,7 @@ import {
   Kbd,
   LoadingIndicator,
   type IconName
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 
 export const PaletteActionId = Schema.Literals([
   "new-chat",

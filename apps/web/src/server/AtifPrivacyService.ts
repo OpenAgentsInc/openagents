@@ -11,7 +11,7 @@ import {
   computeSha256Hex,
   redactAtifContent,
   scanAtifForSecrets
-} from "@openagents/shared/atif-traces.ts"
+} from "@openagentsinc/shared/atif-traces.ts"
 import {
   NIP_ATIF_ENCRYPTED_FORMAT,
   NIP_ATIF_REDACTED_EVAL_FORMAT,
@@ -22,7 +22,7 @@ import {
   type ExportAtifRequest,
   type NipAtifBundleKind,
   type RedactedAtifExport
-} from "@openagents/shared/sovereign-identity.ts"
+} from "@openagentsinc/shared/sovereign-identity.ts"
 import {
   NostrIdentityService,
   type NostrIdentityServiceApi

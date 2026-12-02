@@ -16,7 +16,7 @@ import {
   parseDesktopChatsCommand,
   parseOpenAgentsAjrBuffer,
   scrubChatSecrets
-} from "@openagents/shared/desktop-chat-history.ts"
+} from "@openagentsinc/shared/desktop-chat-history.ts"
 
 const require = createRequire(import.meta.url)
 

@@ -7,7 +7,7 @@ import {
   MAX_IMAGE_ATTACHMENTS,
   MAX_IMAGE_BASE64_BYTES,
   type ImageAttachmentMimeType
-} from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/wire.ts"
 import { Icon } from "../Icon.ts"
 
 const MAX_RAW_UPLOAD_BYTES = 20 * 1024 * 1024

@@ -10,7 +10,7 @@ import {
   resetInferenceTokenCacheForTests,
   resolveInferenceUpstreamUrls
 } from "../server/routes/inferenceRoutes.ts"
-import { generateNostrKeypair, signNostrEvent } from "@openagents/shared/nip-schnorr.ts"
+import { generateNostrKeypair, signNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"
 
 const createNip98AuthHeader = (opts: {
   readonly privateKeyHex: string

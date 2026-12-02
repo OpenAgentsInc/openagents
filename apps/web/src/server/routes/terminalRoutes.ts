@@ -18,8 +18,8 @@ import {
   type PtyStreamEvent,
   type PtyTerminalInfo,
   type PtyTerminalListResponse
-} from "@openagents/shared/pty-protocol.ts"
-import { isValidWorkspaceSessionId } from "@openagents/shared/workspace.ts"
+} from "@openagentsinc/shared/pty-protocol.ts"
+import { isValidWorkspaceSessionId } from "@openagentsinc/shared/workspace.ts"
 import { Auth, AuthError, resolvePrincipalSessionId } from "../Auth.ts"
 import { DesktopHostHub } from "../DesktopHostHub.ts"
 import { ProjectWorkspaceStore } from "../ProjectWorkspaceStore.ts"

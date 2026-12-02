@@ -20,13 +20,13 @@ import path from "node:path"
 import {
   buildSandboxLibraryFiles,
   materializeSandboxLibraryFiles
-} from "@openagents/shared/project-library-files.ts"
+} from "@openagentsinc/shared/project-library-files.ts"
 import {
   encodePinnedLine,
   encodeStopLine,
   encodeTaskLine,
   formatPinnedProjectContext
-} from "@openagents/shared/wire-encode.ts"
+} from "@openagentsinc/shared/wire-encode.ts"
 
 const TIMEOUT_MS = Number(process.env["OA_EVAL_TIMEOUT_MS"] ?? "75000")
 

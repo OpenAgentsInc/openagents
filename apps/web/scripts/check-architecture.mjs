@@ -734,10 +734,10 @@ export const runArchitectureCheck = async (rootDir = process.cwd()) => {
       let resolved = null
       if (spec.startsWith(".")) {
         resolved = path.resolve(dir, spec)
-      } else if (spec === "@openagents/ui") {
+      } else if (spec === "@openagentsinc/ui") {
         resolved = path.join(uiPkgSrcDir, "index.ts")
-      } else if (spec.startsWith("@openagents/ui/")) {
-        resolved = path.resolve(uiPkgSrcDir, spec.slice("@openagents/ui/".length))
+      } else if (spec.startsWith("@openagentsinc/ui/")) {
+        resolved = path.resolve(uiPkgSrcDir, spec.slice("@openagentsinc/ui/".length))
       }
       if (!resolved) continue
       referencedTargets.add(resolved)

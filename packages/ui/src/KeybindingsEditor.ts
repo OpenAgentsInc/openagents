@@ -7,7 +7,7 @@ import {
   parseShortcut,
   serializeKeyboardEventToShortcut,
   type KeybindingCategory
-} from "@openagents/shared/keybindings.ts"
+} from "@openagentsinc/shared/keybindings.ts"
 import { Icon } from "./Icon.ts"
 import { Kbd } from "./Kbd.ts"
 

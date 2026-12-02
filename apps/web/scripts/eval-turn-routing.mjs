@@ -17,7 +17,7 @@
  * (Automatically reads `oa-gemini-decisions-key` from GCP Secret Manager if env var is unset.)
  */
 import { execFileSync } from "node:child_process"
-import { decideSandboxBoot } from "@openagents/shared/sandbox-boot-decision.ts"
+import { decideSandboxBoot } from "@openagentsinc/shared/sandbox-boot-decision.ts"
 
 const resolveApiKey = () => {
   const fromEnv = (process.env.OA_GEMINI_DECISIONS_KEY || process.env.GEMINI_API_KEY || "").trim()

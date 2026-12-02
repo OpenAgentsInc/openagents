@@ -1,7 +1,7 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { WorkspaceModeKind } from "@openagents/shared/briefings.ts"
+import { WorkspaceModeKind } from "@openagentsinc/shared/briefings.ts"
 import { Icon } from "./Icon.ts"
 
 export const ThreadDetailsDesktopHost = Schema.Struct({

@@ -13,13 +13,13 @@ import {
   VoiceTranscriptEntry,
   type VoiceSessionSnapshot
 } from "@openagentsinc/voice"
-import { Alert } from "@openagents/ui/Alert.ts"
-import { Badge } from "@openagents/ui/Badge.ts"
-import { Button } from "@openagents/ui/Button.ts"
-import { Icon } from "@openagents/ui/Icon.ts"
-import { LoadingIndicator } from "@openagents/ui/Indicator.ts"
-import { Input } from "@openagents/ui/Input.ts"
-import { Select } from "@openagents/ui/Select.ts"
+import { Alert } from "@openagentsinc/ui/Alert.ts"
+import { Badge } from "@openagentsinc/ui/Badge.ts"
+import { Button } from "@openagentsinc/ui/Button.ts"
+import { Icon } from "@openagentsinc/ui/Icon.ts"
+import { LoadingIndicator } from "@openagentsinc/ui/Indicator.ts"
+import { Input } from "@openagentsinc/ui/Input.ts"
+import { Select } from "@openagentsinc/ui/Select.ts"
 
 export const BareVoiceState = Schema.Struct({
   status: VoiceConnectionStatus,

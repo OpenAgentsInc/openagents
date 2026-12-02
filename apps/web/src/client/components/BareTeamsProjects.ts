@@ -1,24 +1,24 @@
 import type { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { parseRepoSpec } from "@openagents/shared/environments.ts"
-import { Alert } from "@openagents/ui/Alert.ts"
-import { Badge } from "@openagents/ui/Badge.ts"
-import { Button } from "@openagents/ui/Button.ts"
-import { EmptyMessage } from "@openagents/ui/EmptyMessage.ts"
-import { Icon } from "@openagents/ui/Icon.ts"
-import { LoadingIndicator } from "@openagents/ui/Indicator.ts"
-import { Input } from "@openagents/ui/Input.ts"
-import { Select } from "@openagents/ui/Select.ts"
-import { Switch } from "@openagents/ui/Switch.ts"
-import { Tabs } from "@openagents/ui/Tabs.ts"
-import { Textarea } from "@openagents/ui/Textarea.ts"
+import { parseRepoSpec } from "@openagentsinc/shared/environments.ts"
+import { Alert } from "@openagentsinc/ui/Alert.ts"
+import { Badge } from "@openagentsinc/ui/Badge.ts"
+import { Button } from "@openagentsinc/ui/Button.ts"
+import { EmptyMessage } from "@openagentsinc/ui/EmptyMessage.ts"
+import { Icon } from "@openagentsinc/ui/Icon.ts"
+import { LoadingIndicator } from "@openagentsinc/ui/Indicator.ts"
+import { Input } from "@openagentsinc/ui/Input.ts"
+import { Select } from "@openagentsinc/ui/Select.ts"
+import { Switch } from "@openagentsinc/ui/Switch.ts"
+import { Tabs } from "@openagentsinc/ui/Tabs.ts"
+import { Textarea } from "@openagentsinc/ui/Textarea.ts"
 import {
   Item,
   ItemActions,
   ItemContent,
   ItemDescription,
   ItemTitle
-} from "@openagents/ui/ai/Confirmation.ts"
+} from "@openagentsinc/ui/ai/Confirmation.ts"
 
 export const BARE_PERSONAL_TEAM_VALUE = "__personal__"
 

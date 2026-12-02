@@ -22,10 +22,10 @@ import {
   ProjectWorkflowsQuery,
   ProjectWorkspaceQuery
 } from "../client/queries/WorkspaceQueries.ts"
-import type { IssueDetail, IssueSummary } from "@openagents/shared/issue-trackers.ts"
-import type { PullRequestDetail, PullRequestReviewGuideResult } from "@openagents/shared/source-control.ts"
-import type { ProjectWorkspaceBundle } from "@openagents/shared/teams-projects.ts"
-import { IssuesInboxPane, PullRequestReviewPane } from "@openagents/ui"
+import type { IssueDetail, IssueSummary } from "@openagentsinc/shared/issue-trackers.ts"
+import type { PullRequestDetail, PullRequestReviewGuideResult } from "@openagentsinc/shared/source-control.ts"
+import type { ProjectWorkspaceBundle } from "@openagentsinc/shared/teams-projects.ts"
+import { IssuesInboxPane, PullRequestReviewPane } from "@openagentsinc/ui"
 
 const samplePrDetail: PullRequestDetail = {
   provider: "gitlab",

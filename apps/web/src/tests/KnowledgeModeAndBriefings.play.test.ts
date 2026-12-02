@@ -96,13 +96,13 @@ import {
   scoreBriefingCandidate,
   validateBriefingSourceUrl,
   type BriefingItemRecord
-} from "@openagents/shared/briefings.ts"
-import type { ConversationSummary } from "@openagents/shared/cloud-wire.ts"
-import { EMPTY_ENV_ID } from "@openagents/shared/environments.ts"
-import { resolveAdaptiveWorkbenchTabs } from "@openagents/shared/right-panel.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
-import { ThreadDetailsCard } from "@openagents/ui"
+} from "@openagentsinc/shared/briefings.ts"
+import type { ConversationSummary } from "@openagentsinc/shared/cloud-wire.ts"
+import { EMPTY_ENV_ID } from "@openagentsinc/shared/environments.ts"
+import { resolveAdaptiveWorkbenchTabs } from "@openagentsinc/shared/right-panel.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
+import { ThreadDetailsCard } from "@openagentsinc/ui"
 
 const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
 

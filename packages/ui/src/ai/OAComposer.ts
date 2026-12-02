@@ -4,8 +4,8 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import {
   formatTerminalContextChipBlock,
   type TerminalContextChip
-} from "@openagents/shared/pty-protocol.ts"
-import { PreviewContextChipSchema } from "@openagents/shared/preview-schema.ts"
+} from "@openagentsinc/shared/pty-protocol.ts"
+import { PreviewContextChipSchema } from "@openagentsinc/shared/preview-schema.ts"
 import {
   buildMentionPopoverItems,
   classifyAttachmentFile,
@@ -23,21 +23,21 @@ import {
   utf8ByteSize,
   writeLocalDispatchMode,
   writeLocalPromptStash
-} from "@openagents/shared/composer.ts"
-import { AgentRuntimeKind } from "@openagents/shared/agent-runtimes.ts"
-import { ProviderHarnessSchema } from "@openagents/shared/provider-adapter.ts"
+} from "@openagentsinc/shared/composer.ts"
+import { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
+import { ProviderHarnessSchema } from "@openagentsinc/shared/provider-adapter.ts"
 import {
   detectPasteableWebUrl,
   WebDocumentResultSchema,
   webDocumentToContextChip
-} from "@openagents/shared/web-reader.ts"
+} from "@openagentsinc/shared/web-reader.ts"
 import {
   ContextChipRecord,
   FileAttachmentRef,
   ImageAttachment,
   MAX_IMAGE_ATTACHMENTS
-} from "@openagents/shared/wire.ts"
-import { DiffReviewCommentChip } from "@openagents/shared/workspace.ts"
+} from "@openagentsinc/shared/wire.ts"
+import { DiffReviewCommentChip } from "@openagentsinc/shared/workspace.ts"
 import {
   subscribeComposerCitations,
   type ComposerCitationPayload

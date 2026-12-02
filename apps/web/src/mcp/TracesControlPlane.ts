@@ -12,12 +12,12 @@ import {
   AtifTraceStatsSchema,
   AtifTraceStepSummarySchema,
   AtifTraceSummarySchema
-} from "@openagents/shared/atif-traces.ts"
+} from "@openagentsinc/shared/atif-traces.ts"
 import {
   EncryptedAtifBundle,
   NipAtifBundleKind,
   RedactedAtifExport
-} from "@openagents/shared/sovereign-identity.ts"
+} from "@openagentsinc/shared/sovereign-identity.ts"
 import { McpCurrentAccount } from "./OAuthServer.ts"
 import { withMcpSpan } from "./Telemetry.ts"
 

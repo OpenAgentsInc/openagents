@@ -1,6 +1,6 @@
 import { Command, UiSchema } from "effect/ui"
 import { Effect, Layer, Schema } from "effect"
-import { RuntimeHealthCheckResult } from "@openagents/shared/agent-runtimes.ts"
+import { RuntimeHealthCheckResult } from "@openagentsinc/shared/agent-runtimes.ts"
 import { RuntimesTag } from "../queries/RuntimeQueries.ts"
 
 export const TestRuntimeAck = UiSchema.TaggedEnum({

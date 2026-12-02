@@ -14,16 +14,16 @@ import {
   foldCloudEventsToSnapshot,
   workerEventToCloudEventInput,
   type CloudChatEvent
-} from "@openagents/shared/cloud-wire.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import { parseWorkerLine, type ActivityItem, type SessionSnapshot } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/cloud-wire.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { parseWorkerLine, type ActivityItem, type SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
   classifyActivityItem,
   formatActivitySummary,
   formatElapsedSeconds,
   groupActivityItems
-} from "@openagents/ui/ai/ActivityGroup.ts"
-import { formatTurnInfoText } from "@openagents/ui/ai/Message.ts"
+} from "@openagentsinc/ui/ai/ActivityGroup.ts"
+import { formatTurnInfoText } from "@openagentsinc/ui/ai/Message.ts"
 
 const makeCloudEvent = (
   eventId: number,

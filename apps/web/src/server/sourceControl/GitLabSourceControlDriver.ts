@@ -2,7 +2,7 @@ import { Effect, Layer } from "effect"
 import {
   evaluatePathScopePolicy,
   hasActivePathScopePolicy
-} from "@openagents/shared/path-scope-policy.ts"
+} from "@openagentsinc/shared/path-scope-policy.ts"
 import {
   parseGitLabRepoSlug,
   type PullRequestActor,
@@ -15,8 +15,8 @@ import {
   type PullRequestDiffFileStatus,
   type PullRequestLabel,
   type PullRequestReviewThread
-} from "@openagents/shared/source-control.ts"
-import type { PullRequestStatus } from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/source-control.ts"
+import type { PullRequestStatus } from "@openagentsinc/shared/teams-projects.ts"
 import {
   evaluatePrAutomation,
   isValidCommitSha,

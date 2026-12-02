@@ -20,7 +20,7 @@ import {
   type WorkflowRunView,
   type WorkflowStepView,
   type WorkflowWebhookDeliveryView
-} from "@openagents/shared/workflows.ts"
+} from "@openagentsinc/shared/workflows.ts"
 import { Alert } from "./Alert.ts"
 import { Badge } from "./Badge.ts"
 import { Button } from "./Button.ts"

@@ -4,7 +4,7 @@ import {
   type IntrospectCommandResponse,
   type IntrospectListResponse,
   type IntrospectReadResponse
-} from "@openagents/shared/introspect.ts"
+} from "@openagentsinc/shared/introspect.ts"
 import { invokeDesktopRpc, isDesktopHost } from "./DesktopBridge.ts"
 
 export interface SessionControlTestAdapter {

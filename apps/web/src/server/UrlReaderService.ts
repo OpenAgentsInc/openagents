@@ -37,7 +37,7 @@ import {
   type WebSearchRequest,
   type WebSearchResponse,
   type WebSearchResultItem
-} from "@openagents/shared/web-reader.ts"
+} from "@openagentsinc/shared/web-reader.ts"
 import { DocumentText, type DocumentTextServiceApi } from "./DocumentText.ts"
 
 export type UrlReaderErrorCode =

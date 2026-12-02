@@ -9,7 +9,7 @@ import {
   validateGcpLocation,
   validateGcpProject,
   validateProviderBaseUrl
-} from "@openagents/shared/provider-security.ts"
+} from "@openagentsinc/shared/provider-security.ts"
 import { Auth, AuthError } from "../Auth.ts"
 import {
   ProviderAccountError,

@@ -3,13 +3,13 @@ import { Context, Effect, Layer } from "effect"
 import {
   DEFAULT_MAX_FIX_ITERATIONS_PER_PR,
   evaluateFixIterationBudget
-} from "@openagents/shared/autonomous-policy.ts"
+} from "@openagentsinc/shared/autonomous-policy.ts"
 import type {
   PatchPullRequestRequest,
   ProjectPullRequest,
   PullRequestStatus,
   ThreadTriageState
-} from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
 import {
   ConvexAdminClient,
   resolveConvexAdminEnv,

@@ -36,10 +36,10 @@ import {
   filterEnvironmentsForContext,
   resolveActiveEnvironment,
   type SandboxEnvironment
-} from "@openagents/shared/environments.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { ProjectRecord, TeamSummary } from "@openagents/shared/teams-projects.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/environments.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { ProjectRecord, TeamSummary } from "@openagentsinc/shared/teams-projects.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
 const sampleSnapshot = (
   sessionId: string,

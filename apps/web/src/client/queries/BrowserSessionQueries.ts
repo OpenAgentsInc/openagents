@@ -3,8 +3,8 @@ import { Effect, Layer, Schema } from "effect"
 import {
   EMPTY_BROWSER_SESSIONS_LIST_RESPONSE,
   type BrowserSessionsListResponse
-} from "@openagents/shared/browser-policy.ts"
-import { BrowserSessionsListResponseSchema } from "@openagents/shared/browser-policy-schema.ts"
+} from "@openagentsinc/shared/browser-policy.ts"
+import { BrowserSessionsListResponseSchema } from "@openagentsinc/shared/browser-policy-schema.ts"
 
 export const BrowserSessionsTag = Query.Tag("openagents/BrowserSessions")
 

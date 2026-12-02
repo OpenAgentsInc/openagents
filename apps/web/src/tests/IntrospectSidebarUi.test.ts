@@ -19,13 +19,13 @@ import { setSessionControlTestAdapter } from "../client/services/SessionControlS
 import {
   encodeDesktopHostTelemetry,
   parseDesktopHostTelemetry
-} from "@openagents/shared/desktop-host-telemetry.ts"
+} from "@openagentsinc/shared/desktop-host-telemetry.ts"
 import {
   normalizeIntrospectList,
   type IntrospectListResponse
-} from "@openagents/shared/introspect.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/introspect.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
 const sampleIntrospect: IntrospectListResponse = {
   busMode: "unbounded",

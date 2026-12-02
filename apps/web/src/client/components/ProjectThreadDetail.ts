@@ -8,11 +8,11 @@ import {
   MANAGED_PROVIDER_ACCOUNT_ID,
   ProviderAccountPublic,
   providerDisplayName
-} from "@openagents/shared/provider-accounts.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
 import {
   ProjectPullRequest,
   ProjectThreadSummary
-} from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
 import {
   Alert,
   Badge,
@@ -25,9 +25,9 @@ import {
   Select,
   Switch,
   Textarea
-} from "@openagents/ui"
-import { PlanDesktopHostOption } from "@openagents/ui/CoordinatorPlanCard.ts"
-import { buildComposerModelOptions } from "@openagents/ui/ai/OAComposer.ts"
+} from "@openagentsinc/ui"
+import { PlanDesktopHostOption } from "@openagentsinc/ui/CoordinatorPlanCard.ts"
+import { buildComposerModelOptions } from "@openagentsinc/ui/ai/OAComposer.ts"
 import {
   CallMcpAppToolCommand,
   CommandAck,

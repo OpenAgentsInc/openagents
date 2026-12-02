@@ -20,9 +20,9 @@ import {
   legacyDesktopChatToSnapshot,
   reduceWorkerEventToSnapshot,
   type DesktopHostState
-} from "@openagents/shared/desktop-bridge.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import { parseWorkerLine, type SessionSnapshot } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/desktop-bridge.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { parseWorkerLine, type SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
 const sampleHostState: DesktopHostState = {
   os: "macos",

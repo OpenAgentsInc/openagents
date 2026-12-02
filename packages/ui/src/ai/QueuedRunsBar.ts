@@ -1,7 +1,7 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { QueuedTurnItem } from "@openagents/shared/wire.ts"
+import { QueuedTurnItem } from "@openagentsinc/shared/wire.ts"
 import { Icon } from "../Icon.ts"
 
 const COLLAPSED_VISIBLE_COUNT = 3

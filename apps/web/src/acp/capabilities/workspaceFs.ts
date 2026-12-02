@@ -30,14 +30,14 @@ import {
   type ManagedPolicyDocument,
   type ManagedPolicySummary,
   type ManagedRuntimeMode
-} from "@openagents/shared/managed-policy.ts"
+} from "@openagentsinc/shared/managed-policy.ts"
 import {
   hasGitMetadataPathSegment,
   isGitMetadataName,
   validateWorkspaceRelativePath,
   WORKSPACE_MAX_FILE_BYTES,
   WORKSPACE_MAX_WRITE_BYTES
-} from "@openagents/shared/workspace-core.ts"
+} from "@openagentsinc/shared/workspace-core.ts"
 
 // ---- Types ----
 

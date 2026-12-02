@@ -13,7 +13,7 @@ import {
   PlatformOS,
   PlatformSurface,
   type PlatformCapabilitiesOverrides
-} from "@openagents/shared/platform-capabilities.ts"
+} from "@openagentsinc/shared/platform-capabilities.ts"
 import { getInitialDesktopMeta, isDesktopHost } from "./DesktopBridge.ts"
 import { getInitialMobileMeta, isMobileHost } from "./MobileBridge.ts"
 

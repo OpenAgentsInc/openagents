@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto"
 import { Effect, Redacted } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
-import type { SecretRequestDelivery, SecretRequestField } from "@openagents/shared/secrets.ts"
+import type { SecretRequestDelivery, SecretRequestField } from "@openagentsinc/shared/secrets.ts"
 import { Auth, AuthError } from "../Auth.ts"
 import {
   type AnswerSecretRequestPayload,

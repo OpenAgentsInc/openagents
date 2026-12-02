@@ -27,9 +27,9 @@ import type {
   WorkspaceTreeResponse,
   WorkspaceTurnCheckpointSummary,
   WorkspaceWriteFileResponse
-} from "@openagents/shared/workspace.ts"
+} from "@openagentsinc/shared/workspace.ts"
 
-export { parseGitUnifiedDiff } from "@openagents/shared/workspace-core.ts"
+export { parseGitUnifiedDiff } from "@openagentsinc/shared/workspace-core.ts"
 
 const defaultWorkspaceErrorCodeForStatus = (status: number): WorkspaceErrorCode => {
   switch (status) {

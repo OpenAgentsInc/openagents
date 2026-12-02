@@ -52,8 +52,8 @@ import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
-import { McpAppFrame } from "@openagents/ui/ai/McpAppFrame.ts"
-import { McpElicitationCard } from "@openagents/ui/ai/McpElicitationCard.ts"
+import { McpAppFrame } from "@openagentsinc/ui/ai/McpAppFrame.ts"
+import { McpElicitationCard } from "@openagentsinc/ui/ai/McpElicitationCard.ts"
 
 const startNodeServer = async (
   handler: (req: http.IncomingMessage, res: http.ServerResponse) => void | Promise<void>

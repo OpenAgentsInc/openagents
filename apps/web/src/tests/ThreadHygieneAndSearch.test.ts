@@ -29,7 +29,7 @@ import {
   nextWorkspaceLandmark,
   parseShortcut,
   resolveKeybindings
-} from "@openagents/shared/keybindings.ts"
+} from "@openagentsinc/shared/keybindings.ts"
 import {
   closeRightPanelTab,
   createEmptyThreadRightPanelState,
@@ -42,7 +42,7 @@ import {
   reopenLastClosedRightPanelTab,
   resizeRightPanel,
   toggleRightPanelMaximized
-} from "@openagents/shared/right-panel.ts"
+} from "@openagentsinc/shared/right-panel.ts"
 import {
   DAY_MS,
   filterActivityItemsForMode,
@@ -50,7 +50,7 @@ import {
   parseSearchQuery,
   parseSnoozeUntilMs,
   shouldAutoWakeThread
-} from "@openagents/shared/thread-hygiene.ts"
+} from "@openagentsinc/shared/thread-hygiene.ts"
 
 const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
 

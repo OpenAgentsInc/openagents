@@ -5,7 +5,7 @@ import {
   MobilePushSettingsResult,
   normalizeNotificationPreferences,
   NotificationPreferencesPatch
-} from "@openagents/shared/mobile-notifications.ts"
+} from "@openagentsinc/shared/mobile-notifications.ts"
 import { MobilePushSettingsTag } from "../queries/MobilePushQueries.ts"
 import {
   getInitialMobileMeta,

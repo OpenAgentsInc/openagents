@@ -10,9 +10,9 @@ import {
   PUSH_HOOK_NAMES,
   type PushHookConfiguredCommand,
   type PushHooksApprovalDetailsData
-} from "@openagents/shared/git-push-hooks.ts"
-import { type ManagedRuntimeMode } from "@openagents/shared/managed-policy.ts"
-import type { PendingPermit } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/git-push-hooks.ts"
+import { type ManagedRuntimeMode } from "@openagentsinc/shared/managed-policy.ts"
+import type { PendingPermit } from "@openagentsinc/shared/wire.ts"
 import { type ManagedPolicyApi } from "./ManagedPolicy.ts"
 
 export type GitPushHookErrorCode =

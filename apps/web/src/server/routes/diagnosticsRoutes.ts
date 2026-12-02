@@ -10,7 +10,7 @@ import {
   type OtlpExportConfig,
   type OtlpProtocol,
   type RecentTraceSummary
-} from "@openagents/shared/diagnostics.ts"
+} from "@openagentsinc/shared/diagnostics.ts"
 import { Auth, AuthError } from "../Auth.ts"
 import { DesktopHostHub } from "../DesktopHostHub.ts"
 import { ManagedPolicy, ManagedPolicyError } from "../ManagedPolicy.ts"

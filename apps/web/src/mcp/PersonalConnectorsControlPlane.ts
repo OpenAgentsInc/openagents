@@ -13,7 +13,7 @@ import {
   EmailThreadDetail,
   WorkspaceNoteDetail,
   WorkspaceNoteSummary
-} from "@openagents/shared/consumer-oauth.ts"
+} from "@openagentsinc/shared/consumer-oauth.ts"
 import { McpCurrentAccount, PERSONAL_CONNECTORS_MCP_WRITE_TOOLS } from "./OAuthServer.ts"
 import { withMcpSpan } from "./Telemetry.ts"
 

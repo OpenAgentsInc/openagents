@@ -65,7 +65,7 @@ import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
-import type { CanonicalCloudEventInput } from "@openagents/shared/provider-adapter-core.ts"
+import type { CanonicalCloudEventInput } from "@openagentsinc/shared/provider-adapter-core.ts"
 
 describe("ACP-2 Full Client Capabilities (#43)", () => {
   let rootTempDir: string

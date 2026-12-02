@@ -5,7 +5,7 @@ import { AsyncResult } from "effect/reactivity"
 import {
   EMPTY_SOVEREIGN_IDENTITY_STATUS,
   formatShortNpub
-} from "@openagents/shared/sovereign-identity.ts"
+} from "@openagentsinc/shared/sovereign-identity.ts"
 import {
   Alert,
   Button,
@@ -17,7 +17,7 @@ import {
   ItemTitle,
   LoadingIndicator,
   Switch
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import {
   ExportSovereignBundleAck,
   ExportSovereignBundleCommand,

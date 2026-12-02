@@ -30,7 +30,7 @@ import { createHash } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { isValidWorkspaceSessionId } from "@openagents/shared/workspace-core.ts"
+import { isValidWorkspaceSessionId } from "@openagentsinc/shared/workspace-core.ts"
 
 export const DEFAULT_SANDBOX_UID_BASE = 20_000
 export const DEFAULT_SANDBOX_UID_COUNT = 128

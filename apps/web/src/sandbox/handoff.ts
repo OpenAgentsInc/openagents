@@ -32,9 +32,9 @@ import {
   type GitHandoffRepoSnapshot,
   type GitHandoffSnapshot,
   type GitHandoffUntrackedFile
-} from "@openagents/shared/git-handoff.ts"
-import { buildSanitizedChildEnv } from "@openagents/shared/provider-security.ts"
-import { isValidWorkspaceSessionId } from "@openagents/shared/workspace-core.ts"
+} from "@openagentsinc/shared/git-handoff.ts"
+import { buildSanitizedChildEnv } from "@openagentsinc/shared/provider-security.ts"
+import { isValidWorkspaceSessionId } from "@openagentsinc/shared/workspace-core.ts"
 import {
   buildSessionIsolationEnv,
   chownSessionPath,

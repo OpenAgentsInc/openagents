@@ -1,7 +1,7 @@
 import { Effect } from "effect"
-import type { AgentRuntimeRecord } from "@openagents/shared/agent-runtimes.ts"
-import type { CloudSyncEventInput } from "@openagents/shared/cloud-wire.ts"
-import { sanitizeProviderShortText } from "@openagents/shared/provider-security.ts"
+import type { AgentRuntimeRecord } from "@openagentsinc/shared/agent-runtimes.ts"
+import type { CloudSyncEventInput } from "@openagentsinc/shared/cloud-wire.ts"
+import { sanitizeProviderShortText } from "@openagentsinc/shared/provider-security.ts"
 import { loadAllConversationEvents, type SessionEventStoreApi } from "../SessionEventStore.ts"
 import {
   extractPullRequestLinksFromUnknown,

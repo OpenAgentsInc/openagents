@@ -5,7 +5,7 @@ import {
   IntrospectCommandResponse,
   IntrospectReadResponse,
   IntrospectSessionRecord
-} from "@openagents/shared/introspect.ts"
+} from "@openagentsinc/shared/introspect.ts"
 import {
   Alert,
   Badge,
@@ -15,7 +15,7 @@ import {
   LoadingIndicator,
   SegmentedControl,
   Textarea
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import { sessionControlService } from "../services/SessionControlService.ts"
 
 export const ExternalSessionViewProps = Schema.Struct({

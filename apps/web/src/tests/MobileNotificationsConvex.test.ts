@@ -25,7 +25,7 @@ import {
   buildNotificationDeepLink,
   DEFAULT_NOTIFICATION_PREFERENCES,
   parseOpenAgentsDeepLink,
-} from "@openagents/shared/mobile-notifications.ts";
+} from "@openagentsinc/shared/mobile-notifications.ts";
 
 const confectModules: Record<string, () => Promise<unknown>> = {
   ...import.meta.glob([

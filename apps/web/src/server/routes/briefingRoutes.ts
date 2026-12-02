@@ -6,7 +6,7 @@ import {
   RunBriefingsRequest,
   SubscribeBriefingSourceRequest,
   UpdateBriefingStatusRequest
-} from "@openagents/shared/briefings.ts"
+} from "@openagentsinc/shared/briefings.ts"
 import { Auth, AuthError } from "../Auth.ts"
 import { BriefingService, BriefingServiceError } from "../BriefingService.ts"
 import { declareRoute, type DeclaredRouteSpec } from "./routeAuth.ts"

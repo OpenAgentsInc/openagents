@@ -12,7 +12,7 @@ import {
   BrowserSessionRecordSchema,
   BrowserSignInCardMetadataSchema,
   BrowserStorageModeSchema
-} from "@openagents/shared/browser-policy-schema.ts"
+} from "@openagentsinc/shared/browser-policy-schema.ts"
 import { BROWSER_MCP_WRITE_TOOLS, McpCurrentAccount } from "./OAuthServer.ts"
 import { withMcpSpan } from "./Telemetry.ts"
 

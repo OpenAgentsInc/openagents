@@ -1,6 +1,6 @@
 import { ConvexClient } from "convex/browser"
 import { makeFunctionReference } from "convex/server"
-import type { ActivityItem } from "@openagents/shared/wire.ts"
+import type { ActivityItem } from "@openagentsinc/shared/wire.ts"
 import {
   ATTACHMENTS_TOOL_NAME,
   buildPersistedAttachments,
@@ -8,7 +8,7 @@ import {
   defaultImagePrompt,
   encodeAttachmentsToolArgs,
   type ImageAttachment
-} from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/wire.ts"
 
 export const DEFAULT_CONVEX_URL = "https://convex.openagents.com"
 const MAX_INLINE_TEXT_BYTES = 110 * 1024

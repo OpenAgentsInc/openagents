@@ -13,11 +13,11 @@ import {
   ProposedProjectPlan,
   type CoordinatorRollupEvent,
   type RawTaskIntent
-} from "@openagents/shared/coordinator-planning.ts"
+} from "@openagentsinc/shared/coordinator-planning.ts"
 import {
   CoordinatorPlanCard,
   CoordinatorPlanCardEvents
-} from "@openagents/ui/CoordinatorPlanCard.ts"
+} from "@openagentsinc/ui/CoordinatorPlanCard.ts"
 
 const FIVE_RAPID_FIRE_INTENTS: ReadonlyArray<RawTaskIntent> = [
   {

@@ -22,13 +22,13 @@ import {
   mapConvexProjectDoc,
   TeamProjectStore
 } from "../server/TeamProjectStore.ts"
-import type { GoalVerificationReport } from "@openagents/shared/goal-verification.ts"
+import type { GoalVerificationReport } from "@openagentsinc/shared/goal-verification.ts"
 import {
   evaluatePathScopePolicy,
   hasActivePathScopePolicy,
   matchPathGlob,
   normalizeRepoRelativePath
-} from "@openagents/shared/path-scope-policy.ts"
+} from "@openagentsinc/shared/path-scope-policy.ts"
 
 const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
 

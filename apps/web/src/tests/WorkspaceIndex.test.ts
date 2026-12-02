@@ -15,7 +15,7 @@ import {
   MAX_WORKSPACE_LANDMARK_SECTION_BYTES,
   OpenAgentsEngine,
   validateWorkspaceIndexRoot
-} from "@openagents/agent"
+} from "@openagentsinc/agent"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "../../..")

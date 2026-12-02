@@ -8,7 +8,7 @@ import { WorkspaceService } from "../server/WorkspaceService.ts"
 import {
   formatHtmlRenderBlock,
   type PreviewActionRequest
-} from "@openagents/shared/preview.ts"
+} from "@openagentsinc/shared/preview.ts"
 import {
   DiscoveredPreviewServerSchema,
   HtmlRenderArtifactSchema,
@@ -18,7 +18,7 @@ import {
   PreviewNetworkEntrySchema,
   PreviewSessionSnapshotSchema,
   PreviewViewportModeSchema
-} from "@openagents/shared/preview-schema.ts"
+} from "@openagentsinc/shared/preview-schema.ts"
 import { McpCurrentAccount } from "./OAuthServer.ts"
 import { withMcpSpan } from "./Telemetry.ts"
 

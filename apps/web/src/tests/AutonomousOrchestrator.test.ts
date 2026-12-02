@@ -34,11 +34,11 @@ import {
   parseIndependentVerifierVerdict,
   planSerializedMergeQueue,
   type MergeQueueCandidate
-} from "@openagents/shared/autonomous-policy.ts"
+} from "@openagentsinc/shared/autonomous-policy.ts"
 import type {
   PatchPullRequestRequest,
   ProjectPullRequest
-} from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
 
 const makeTrackedPr = (
   overrides?: Partial<ProjectPullRequest>

@@ -35,8 +35,8 @@ import {
   type ManagedPolicyDocument,
   type ManagedPolicySummary,
   type ManagedRuntimeMode
-} from "@openagents/shared/managed-policy.ts"
-import { buildSanitizedChildEnv } from "@openagents/shared/provider-security.ts"
+} from "@openagentsinc/shared/managed-policy.ts"
+import { buildSanitizedChildEnv } from "@openagentsinc/shared/provider-security.ts"
 
 // ---- Constants ----
 

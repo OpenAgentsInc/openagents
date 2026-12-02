@@ -36,13 +36,13 @@ import {
   parseMemoryDistillationResponse,
   tokenJaccardSimilarity,
   type MemoryDistillationKind
-} from "@openagents/shared/memory-distillation.ts"
+} from "@openagentsinc/shared/memory-distillation.ts"
 import type {
   ProjectRecord,
   ProjectThreadSummary,
   ProjectWorkspaceBundle
-} from "@openagents/shared/teams-projects.ts"
-import type { ChatMessage } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
+import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
 
 const makeDecisionApiResponse = (opts: {
   readonly shouldRememberProb: number

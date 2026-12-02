@@ -19,7 +19,7 @@ import { loadAllConversationEvents, SessionEventStore } from "../server/SessionE
 import { SessionHub } from "../server/SessionHub.ts"
 import { WorkOSService } from "../server/WorkOSContract.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
 const getFreePort = (): Promise<number> =>
   new Promise((resolve, reject) => {

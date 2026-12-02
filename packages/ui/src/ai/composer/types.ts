@@ -5,7 +5,7 @@ import {
   AgentRuntimeKind,
   AgentRuntimeStatus,
   type AgentRuntimeRecord
-} from "@openagents/shared/agent-runtimes.ts"
+} from "@openagentsinc/shared/agent-runtimes.ts"
 import {
   ComposerDispatchMode,
   ComposerMentionFile,
@@ -14,7 +14,7 @@ import {
   ComposerSlashCommandName,
   PromptStashEntry,
   type ComposerPopoverItem
-} from "@openagents/shared/composer.ts"
+} from "@openagentsinc/shared/composer.ts"
 import {
   DEFAULT_PROVIDER_MODELS,
   defaultHarnessForProvider,
@@ -26,14 +26,14 @@ import {
   ProviderExecutionScope,
   ProviderKind,
   providerDisplayName
-} from "@openagents/shared/provider-accounts.ts"
-import { ProviderHarnessSchema, type ProviderHarness } from "@openagents/shared/provider-adapter.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
+import { ProviderHarnessSchema, type ProviderHarness } from "@openagentsinc/shared/provider-adapter.ts"
 import {
   ContextChipRecord,
   FileAttachmentRef,
   ImageAttachment,
   QueuedTurnItem
-} from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/wire.ts"
 import { IconName } from "../../Icon.ts"
 import { contextChipIconName } from "../ContextChip.ts"
 

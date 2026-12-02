@@ -15,7 +15,7 @@ import {
   type SyncedGitHubPr
 } from "../server/GitHubPrService.ts"
 import { WorkOSError, WorkOSService, type WorkOSServiceApi } from "../server/WorkOSContract.ts"
-import type { ProjectPullRequest } from "@openagents/shared/teams-projects.ts"
+import type { ProjectPullRequest } from "@openagentsinc/shared/teams-projects.ts"
 
 const makeJsonResponse = (
   body: unknown,

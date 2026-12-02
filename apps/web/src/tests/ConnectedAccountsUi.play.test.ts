@@ -37,8 +37,8 @@ import {
   ProviderAccountMutationAck,
   StartProviderOAuthAck,
   type ProviderAccountPublic
-} from "@openagents/shared/provider-accounts.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
+} from "@openagentsinc/shared/provider-accounts.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
 
 const sampleAccounts = (): ReadonlyArray<ProviderAccountPublic> => [
   makeManagedProviderAccount("acct_ui_test", 10_000),

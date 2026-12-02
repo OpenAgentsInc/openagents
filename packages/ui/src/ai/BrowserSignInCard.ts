@@ -1,11 +1,11 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { displayHostForBrowserOrigin } from "@openagents/shared/browser-policy.ts"
+import { displayHostForBrowserOrigin } from "@openagentsinc/shared/browser-policy.ts"
 import {
   BrowserHostKindSchema,
   BrowserSessionStatusSchema
-} from "@openagents/shared/browser-policy-schema.ts"
+} from "@openagentsinc/shared/browser-policy-schema.ts"
 import { Alert } from "../Alert.ts"
 import { Badge } from "../Badge.ts"
 import { Button } from "../Button.ts"

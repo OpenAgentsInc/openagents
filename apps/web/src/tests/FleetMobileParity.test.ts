@@ -15,9 +15,9 @@ import {
   IntrospectQuery,
   WorkspaceQueriesSsr
 } from "../client/queries/WorkspaceQueries.ts"
-import type { IntrospectListResponse } from "@openagents/shared/introspect.ts"
-import { AppRoute } from "@openagents/shared/routes.ts"
-import type { SessionSnapshot } from "@openagents/shared/wire.ts"
+import type { IntrospectListResponse } from "@openagentsinc/shared/introspect.ts"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
 const sampleSnapshot: SessionSnapshot = {
   sessionId: "parity-test",

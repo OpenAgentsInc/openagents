@@ -13,7 +13,7 @@ import fs from "node:fs/promises"
 import type http from "node:http"
 import os from "node:os"
 import path from "node:path"
-import { buildSanitizedChildEnv } from "@openagents/shared/provider-security.ts"
+import { buildSanitizedChildEnv } from "@openagentsinc/shared/provider-security.ts"
 import {
   buildSessionIsolationEnv,
   type SessionIsolationContext
@@ -75,7 +75,7 @@ import {
   type WorkspaceTurnCheckpointRepoCore,
   type WorkspaceTurnCheckpointSummaryCore,
   type WorkspaceWriteFileResultCore
-} from "@openagents/shared/workspace-core.ts"
+} from "@openagentsinc/shared/workspace-core.ts"
 
 export class SandboxWorkspaceError extends Error {
   readonly status: number

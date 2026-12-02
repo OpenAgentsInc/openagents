@@ -46,8 +46,8 @@ import {
   validateMemoryKey,
   verifyMemoryEventChain,
   type MemoryChainEventLike
-} from "@openagents/shared/memory-ledger.ts"
-import { MAX_PINNED_CONTEXT_BYTES } from "@openagents/shared/wire.ts"
+} from "@openagentsinc/shared/memory-ledger.ts"
+import { MAX_PINNED_CONTEXT_BYTES } from "@openagentsinc/shared/wire.ts"
 
 const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
 

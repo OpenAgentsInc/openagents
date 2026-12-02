@@ -13,7 +13,7 @@ import { Effect } from "effect"
 import {
   isUpstreamMalformedMediaError,
   sanitizeMultimodalMessages
-} from "@openagents/shared/vertex-media.ts"
+} from "@openagentsinc/shared/vertex-media.ts"
 import {
   applyVertexThinkingConfig,
   createVertexThoughtSseTransformStream,
@@ -21,7 +21,7 @@ import {
   isDirectVertexInferenceUrl,
   mapReasoningEffortToVertexLevel,
   rewriteVertexThoughtJsonPayload
-} from "@openagents/shared/vertex-thoughts.ts"
+} from "@openagentsinc/shared/vertex-thoughts.ts"
 import {
   createStreamLoopGuardTransformStream,
   isTransientNeonError

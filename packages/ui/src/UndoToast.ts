@@ -2,7 +2,7 @@ import { Mount, UiSchema } from "effect/ui"
 import { Swipe } from "effect/ui/kit"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { ThreadUndoToastState } from "@openagents/shared/thread-hygiene.ts"
+import { ThreadUndoToastState } from "@openagentsinc/shared/thread-hygiene.ts"
 import { Icon } from "./Icon.ts"
 import { Kbd } from "./Kbd.ts"
 

@@ -5,7 +5,7 @@
  */
 import { Effect, Schema } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
-import { WebFetchRequestSchema, WebSearchRequestSchema } from "@openagents/shared/web-reader.ts"
+import { WebFetchRequestSchema, WebSearchRequestSchema } from "@openagentsinc/shared/web-reader.ts"
 import { Auth, AuthError } from "../Auth.ts"
 import { UrlReaderError, UrlReaderService } from "../UrlReaderService.ts"
 import {

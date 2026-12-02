@@ -2,13 +2,13 @@ import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import type { ConversationSummary } from "@openagents/shared/cloud-wire.ts"
-import { isConversationRunning, isNonEmptyConversation } from "@openagents/shared/turn-recovery.ts"
+import type { ConversationSummary } from "@openagentsinc/shared/cloud-wire.ts"
+import { isConversationRunning, isNonEmptyConversation } from "@openagentsinc/shared/turn-recovery.ts"
 import {
   IntrospectListResponse,
   IntrospectSessionRecord
-} from "@openagents/shared/introspect.ts"
-import { ProjectRecord, TeamSummary } from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/introspect.ts"
+import { ProjectRecord, TeamSummary } from "@openagentsinc/shared/teams-projects.ts"
 import {
   classifyThreadLifecycle,
   formatSnoozeUntilLabel,
@@ -19,14 +19,14 @@ import {
   ThreadUndoToastState,
   UNDO_TOAST_DURATION_MS,
   type SnoozePresetId
-} from "@openagents/shared/thread-hygiene.ts"
-import { UsageSummary } from "@openagents/shared/usage.ts"
+} from "@openagentsinc/shared/thread-hygiene.ts"
+import { UsageSummary } from "@openagentsinc/shared/usage.ts"
 import {
   ENABLE_TEAMS_AND_PROJECTS_UI,
   ENABLE_WEB_EXTENDED_WORKSPACE_UI,
   OLDER_CHATS_PAGE_SIZE,
   partitionRecentChats
-} from "@openagents/shared/workspace-flags.ts"
+} from "@openagentsinc/shared/workspace-flags.ts"
 import { BriefingsPanel } from "./BriefingsPanel.ts"
 import { UsageStrip } from "./UsageStrip.ts"
 import {
@@ -45,7 +45,7 @@ import {
   SidebarLifecycleShelf,
   SidebarPrimaryAction,
   SidebarSessionRow
-} from "@openagents/ui"
+} from "@openagentsinc/ui"
 import {
   CommandAck,
   UpdateConversationMetaCommand

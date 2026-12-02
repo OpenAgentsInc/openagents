@@ -6,8 +6,8 @@ import {
   TURN_STATE_RUNNING,
   TURN_STATE_WAITING_APPROVAL,
   type DurableTurnRecord
-} from "@openagents/shared/turn-recovery.ts"
-import type { CloudChatEvent } from "@openagents/shared/cloud-wire.ts"
+} from "@openagentsinc/shared/turn-recovery.ts"
+import type { CloudChatEvent } from "@openagentsinc/shared/cloud-wire.ts"
 import { SessionEventStore, type EventStoreError } from "../../server/SessionEventStore.ts"
 import { SessionHub, type SessionHubError } from "../../server/SessionHub.ts"
 import type { McpAccountContext } from "../OAuthServer.ts"

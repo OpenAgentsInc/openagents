@@ -1,8 +1,8 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { formatUiError } from "@openagents/shared/error-format.ts"
-import { Alert, Button, CopyButton, Icon } from "@openagents/ui"
+import { formatUiError } from "@openagentsinc/shared/error-format.ts"
+import { Alert, Button, CopyButton, Icon } from "@openagentsinc/ui"
 
 export const ErrorBannerProps = Schema.Struct({
   rawError: Schema.String,

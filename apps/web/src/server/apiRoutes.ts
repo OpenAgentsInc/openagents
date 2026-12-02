@@ -6,13 +6,13 @@ import {
   AuthRateLimitStore,
   formatRateLimitHeaders
 } from "./RateLimitService.ts"
-import { isAdminEmail } from "@openagents/shared/admin.ts"
+import { isAdminEmail } from "@openagentsinc/shared/admin.ts"
 import {
   ApproveRequest,
   StartTurnRequest,
   SteerRequest,
   StopRequest
-} from "@openagents/shared/api.ts"
+} from "@openagentsinc/shared/api.ts"
 import {
   CC_CONV_DETAIL_SCHEMA,
   CC_CONV_LIST_SCHEMA,
@@ -22,7 +22,7 @@ import {
   CreateConversationRequest,
   foldCloudEventsToSnapshot,
   UpdateConversationMetaRequest
-} from "@openagents/shared/cloud-wire.ts"
+} from "@openagentsinc/shared/cloud-wire.ts"
 import {
   DesktopHostControlRequest,
   ExecDesktopCommandRequest,
@@ -39,17 +39,17 @@ import {
   SubmitDesktopExecOpResultRequest,
   SubmitDesktopExecResultRequest,
   SubmitDesktopHostControlResultRequest
-} from "@openagents/shared/desktop-host.ts"
-import { ProposedPlanTask } from "@openagents/shared/coordinator-planning.ts"
-import { UpsertEnvironmentRequest } from "@openagents/shared/environments.ts"
-import { extractGoalVerificationReceipts } from "@openagents/shared/goal-verification.ts"
+} from "@openagentsinc/shared/desktop-host.ts"
+import { ProposedPlanTask } from "@openagentsinc/shared/coordinator-planning.ts"
+import { UpsertEnvironmentRequest } from "@openagentsinc/shared/environments.ts"
+import { extractGoalVerificationReceipts } from "@openagentsinc/shared/goal-verification.ts"
 import {
   ForgetMemoryFactRequest,
   type MemoryScope,
   type MemoryScopeTarget,
   RememberMemoryFactRequest,
   ReviseMemoryFactRequest
-} from "@openagents/shared/memory-ledger.ts"
+} from "@openagentsinc/shared/memory-ledger.ts"
 import {
   clampChatListLimit,
   clampChatReadChars,
@@ -57,12 +57,12 @@ import {
   foldChatEventsToMessages,
   MAX_CHAT_LIST_LIMIT,
   searchAndRankChats
-} from "@openagents/shared/project-chats.ts"
+} from "@openagentsinc/shared/project-chats.ts"
 import {
   inferLibraryMimeType,
   isTextLibraryMimeType,
   MAX_LIBRARY_UPLOAD_BYTES
-} from "@openagents/shared/project-library-files.ts"
+} from "@openagentsinc/shared/project-library-files.ts"
 import {
   AddLibraryCommentRequest,
   CoordinatorMessageRequest,
@@ -80,15 +80,15 @@ import {
   UpsertProjectRequest,
   UpsertPullRequestRequest,
   UpsertRoutineRequest
-} from "@openagents/shared/teams-projects.ts"
+} from "@openagentsinc/shared/teams-projects.ts"
 import {
   isConversationRunning,
   isNonEmptyConversation,
   isTurnActivityStale,
   parseWorkspaceCheckpoint,
   TURN_STATE_CANCELLED
-} from "@openagents/shared/turn-recovery.ts"
-import { parseUsageLimitFromCloudEvent } from "@openagents/shared/provider-adapter-core.ts"
+} from "@openagentsinc/shared/turn-recovery.ts"
+import { parseUsageLimitFromCloudEvent } from "@openagentsinc/shared/provider-adapter-core.ts"
 import { ProviderAccountService } from "./ProviderAccountService.ts"
 import {
   Auth,
@@ -119,19 +119,19 @@ import {
   isManagedProviderAccountId,
   STARTER_CREDIT_DOLLARS,
   usdMicrosToCostMsat
-} from "@openagents/shared/credits.ts"
+} from "@openagentsinc/shared/credits.ts"
 import { DesktopHostError, DesktopHostHub } from "./DesktopHostHub.ts"
 import { EnvironmentStore, EnvironmentStoreError } from "./EnvironmentStore.ts"
 import { GitHubConnectionError, GitHubConnectionStore } from "./GitHubConnectionStore.ts"
 import { GitHubPrError, GitHubPrService } from "./GitHubPrService.ts"
-import { detectSourceControlProvider } from "@openagents/shared/source-control.ts"
+import { detectSourceControlProvider } from "@openagentsinc/shared/source-control.ts"
 import { SourceControlError, SourceControlRegistry } from "./sourceControl/index.ts"
 import { MemoryLedgerStore, MemoryLedgerStoreError } from "./MemoryLedgerStore.ts"
 import { TraceArchiveStore, TraceArchiveStoreError } from "./TraceArchiveStore.ts"
 import {
   ATIF_TRACE_SOURCES,
   type AtifTraceSource
-} from "@openagents/shared/atif-traces.ts"
+} from "@openagentsinc/shared/atif-traces.ts"
 import {
   GitHubWebhookStateError,
   GitHubWebhookStateStore,
