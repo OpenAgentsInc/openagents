@@ -1,0 +1,1155 @@
+import { applyColorTheme } from "@openagentsinc/ui/Theme.ts"
+import { previewDesktopIdeTheme } from "../../components/DesktopIdeWorkbench.ts"
+import { deriveBareTitle, detectBareSourceDevice } from "../../services/BareConvexSync.ts"
+import {
+  BARE_PERSONAL_TEAM_VALUE,
+  type BareTeamsProjectsState,
+} from "../../components/BareTeamsProjects.ts"
+import {
+  bareVoiceRuntime,
+  type BareVoiceState
+} from "../../components/BareVoiceScreen.ts"
+import { writeStoredVoicePrefs } from "../../services/BareVoiceTools.ts"
+import {
+  type BareMessage,
+  type BareThreadSnapshot,
+  isBareInteractiveAuth
+} from "../schemas.ts"
+import {
+  isAnyPsionicModel,
+  isNarrowViewport,
+  upsertConversationChronological
+} from "../helpers.ts"
+import {
+  focusBareInput,
+  scrollThreadToBottom,
+  requestBareLiveRefresh
+} from "../bridge.ts"
+import {
+  fetchBareTeamDetailsCmd,
+  extractKnownSubagentIdsFromMessages,
+  fetchBareProjectWorkspaceCmd,
+  fetchBareTeamsProjectsCmd,
+  LoadBareConversation,
+  SaveBareUserMessage,
+  SetBareConversation,
+  SubmitBarePrompt,
+  persistBareTeamId,
+  runBareTeamMutationCmd
+} from "../commands.ts"
+import {
+  setLatestBareVoiceModel,
+  voiceClearApiKeyCmd,
+  voiceConnectCmd,
+  voiceDisconnectCmd,
+  voiceSaveApiKeyCmd
+} from "../subscriptions.ts"
+import {
+  omitBackgroundThread,
+  stashForegroundIfBusy
+} from "../subagentsAndJobsReducer.ts"
+import { defineBareUpdateHandlers } from "./types.ts"
+
+export const voiceAndTeamsHandlers = defineBareUpdateHandlers({
+    InsertedMentionText: ($, { text }) => {
+      const current = $.model.draft
+      const sep = current.length > 0 && !current.endsWith(" ") && !current.endsWith("\n") ? " " : ""
+      queueMicrotask(() => focusBareInput(true))
+      return $.evolve({ draft: `${current}${sep}${text}` })
+    },
+
+    TpOpenedTeams: ($) => {
+      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
+      }
+      const closeAfter = isNarrowViewport()
+      const nextInspected =
+        $.model.tp.inspectedTeamId ??
+        $.model.tp.activeTeamId ??
+        $.model.tp.teams.find((t) => t.status !== "archived")?.id ??
+        null
+      const nextTp: BareTeamsProjectsState = {
+        ...$.model.tp,
+        loading: true,
+        error: null,
+        notice: null,
+        inspectedTeamId: nextInspected
+      }
+      const cmds = [
+        fetchBareTeamsProjectsCmd.make({
+          teamId: $.model.tp.activeTeamId,
+          initialAutoPick: !$.model.tp.loaded
+        }),
+        ...(nextInspected ? [fetchBareTeamDetailsCmd.make({ teamId: nextInspected })] : [])
+      ]
+      return $.evolve({
+        settingsOpen: false,
+        activeView: "teams" as const,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false,
+        tp: nextTp,
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      }).run(...cmds)
+    },
+
+    TpOpenedProjects: ($) => {
+      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
+      }
+      const closeAfter = isNarrowViewport()
+      return $.evolve({
+        settingsOpen: false,
+        activeView: "projects" as const,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false,
+        tp: {
+          ...$.model.tp,
+          loading: true,
+          error: null,
+          notice: null,
+          projectFormMode: "none" as const
+        },
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      }).run(
+        fetchBareTeamsProjectsCmd.make({
+          teamId: $.model.tp.activeTeamId,
+          initialAutoPick: !$.model.tp.loaded
+        })
+      )
+    },
+
+    TpOpenedProject: ($, { projectId }) => {
+      const pid = projectId.trim()
+      if (pid.length === 0) return $.model
+      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
+      }
+      const closeAfter = isNarrowViewport()
+      const proj = $.model.tp.projects.find((p) => p.id === pid) ?? null
+      return $.evolve({
+        settingsOpen: false,
+        activeView: "project" as const,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false,
+        tp: {
+          ...$.model.tp,
+          activeProjectId: pid,
+          workspaceTab: "coordinator" as const,
+          workspaceLoading: true,
+          workspace: $.model.tp.workspace?.project.id === pid ? $.model.tp.workspace : null,
+          error: null,
+          notice: null,
+          coordinatorReply: null,
+          projectEditingId: pid,
+          projectDraftName: proj?.name ?? "",
+          projectDraftGoal: proj?.goal ?? "",
+          projectDraftDescription: proj?.description ?? "",
+          projectDraftInstructions: proj?.instructions ?? "",
+          projectDraftRepos: proj ? [...proj.repos] : [],
+          projectRepoInput: "",
+          projectDraftVisibility: proj?.visibility ?? "team",
+          projectDraftPinned: proj?.pinned ?? false
+        },
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      }).run(fetchBareProjectWorkspaceCmd.make({ projectId: pid }))
+    },
+
+    TpBackToChat: ($) => {
+      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
+      }
+      return $.evolve({
+        settingsOpen: false,
+        activeView: "chat" as const,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false
+      })
+    },
+
+    ToggledVoiceView: ($) => {
+      setLatestBareVoiceModel($.model)
+      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
+      }
+      if ($.model.activeView === "voice") {
+        return $.evolve({
+          settingsOpen: false,
+          activeView: "chat" as const,
+          previewColorTheme: null,
+          pinnedPreviewColorTheme: false
+        })
+      }
+      const closeAfter = isNarrowViewport()
+      const shouldAutoConnect =
+        $.model.voice.status === "idle" || $.model.voice.status === "error"
+      const nextVoice: BareVoiceState = {
+        ...$.model.voice,
+        ...(shouldAutoConnect
+          ? { status: "connecting" as const, error: null }
+          : {})
+      }
+      const evolved = $.evolve({
+        settingsOpen: false,
+        activeView: "voice" as const,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false,
+        voice: nextVoice,
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      })
+      return shouldAutoConnect
+        ? evolved.run(
+            voiceConnectCmd.make({
+              voiceName: $.model.voice.voiceName,
+              thinkingLevel: $.model.voice.thinkingLevel
+            })
+          )
+        : evolved
+    },
+
+    VoiceSnapshotReceived: ($, msg) =>
+      $.evolve({
+        voice: {
+          ...$.model.voice,
+          status: msg.status,
+          activity: msg.activity,
+          model: msg.model,
+          voiceName: msg.voiceName,
+          thinkingLevel: msg.thinkingLevel,
+          muted: msg.muted,
+          micActive: msg.micActive,
+          micNotice: msg.micNotice,
+          inputLevel: msg.inputLevel,
+          outputLevel: msg.outputLevel,
+          ttfaMs: msg.ttfaMs,
+          connectedAtMs: msg.connectedAtMs,
+          error: msg.error,
+          transcripts: msg.transcripts,
+          actions: msg.actions,
+          voiceConversationId: msg.voiceConversationId,
+          savedTurnCount: msg.savedTurnCount
+        }
+      }),
+
+    VoiceConfigLoaded: ($, msg) =>
+      $.evolve({
+        voice: {
+          ...$.model.voice,
+          configured: msg.configured,
+          configLoaded: true,
+          keySource: msg.source,
+          model: msg.model,
+          micPermission: msg.micPermission
+        }
+      }),
+
+    VoiceConnectRequested: ($) => {
+      setLatestBareVoiceModel($.model)
+      return $.evolve({
+        voice: {
+          ...$.model.voice,
+          status: "connecting" as const,
+          error: null
+        }
+      }).run(
+        voiceConnectCmd.make({
+          voiceName: $.model.voice.voiceName,
+          thinkingLevel: $.model.voice.thinkingLevel
+        })
+      )
+    },
+
+    VoiceConnectSettled: ($, msg) =>
+      $.evolve({
+        voice: {
+          ...$.model.voice,
+          configured: msg.configured,
+          configLoaded: true,
+          keySource: msg.source,
+          micPermission: msg.micPermission,
+          ...(msg.ok
+            ? { error: null, keyPanelOpen: false }
+            : {
+                status: "error" as const,
+                activity: "idle" as const,
+                error: msg.error ?? "Could not connect to Gemini 4 Live.",
+                ...(msg.configured ? {} : { keyPanelOpen: true })
+              })
+        }
+      }),
+
+    VoiceDisconnectRequested: ($) =>
+      $.evolve({
+        voice: {
+          ...$.model.voice,
+          status: "idle" as const,
+          activity: "idle" as const,
+          micActive: false,
+          inputLevel: 0,
+          outputLevel: 0,
+          error: null
+        }
+      }).run(voiceDisconnectCmd.make()),
+
+    VoiceDisconnectSettled: ($) => $.model,
+
+    VoiceToggledMute: ($) => {
+      const nextMuted = !$.model.voice.muted
+      bareVoiceRuntime.setMuted(nextMuted)
+      return $.evolve({
+        voice: {
+          ...$.model.voice,
+          muted: nextMuted,
+          ...(nextMuted ? { inputLevel: 0 } : {})
+        }
+      })
+    },
+
+    VoiceInterrupted: ($) => {
+      bareVoiceRuntime.interrupt()
+      return $.evolve({
+        voice: {
+          ...$.model.voice,
+          activity: $.model.voice.status === "connected" ? ("listening" as const) : ("idle" as const),
+          outputLevel: 0
+        }
+      })
+    },
+
+    VoicePresetSelected: ($, { voiceName }) => {
+      const clean = voiceName.trim()
+      if (!clean || clean === $.model.voice.voiceName) return $.model
+      writeStoredVoicePrefs({
+        voiceName: clean,
+        thinkingLevel: $.model.voice.thinkingLevel
+      })
+      setLatestBareVoiceModel($.model)
+      const shouldReconnect =
+        $.model.voice.status === "connected" || $.model.voice.status === "connecting"
+      const evolved = $.evolve({
+        voice: {
+          ...$.model.voice,
+          voiceName: clean,
+          ...(shouldReconnect ? { status: "connecting" as const, error: null } : {})
+        }
+      })
+      return shouldReconnect
+        ? evolved.run(
+            voiceConnectCmd.make({
+              voiceName: clean,
+              thinkingLevel: $.model.voice.thinkingLevel,
+              preserveConversation: true
+            })
+          )
+        : evolved
+    },
+
+    VoiceThinkingLevelSelected: ($, { thinkingLevel }) => {
+      if (thinkingLevel === $.model.voice.thinkingLevel) return $.model
+      writeStoredVoicePrefs({
+        voiceName: $.model.voice.voiceName,
+        thinkingLevel
+      })
+      setLatestBareVoiceModel($.model)
+      const shouldReconnect =
+        $.model.voice.status === "connected" || $.model.voice.status === "connecting"
+      const evolved = $.evolve({
+        voice: {
+          ...$.model.voice,
+          thinkingLevel,
+          ...(shouldReconnect ? { status: "connecting" as const, error: null } : {})
+        }
+      })
+      return shouldReconnect
+        ? evolved.run(
+            voiceConnectCmd.make({
+              voiceName: $.model.voice.voiceName,
+              thinkingLevel,
+              preserveConversation: true
+            })
+          )
+        : evolved
+    },
+
+    VoicePromptDraftChanged: ($, { value }) =>
+      $.evolve({
+        voice: {
+          ...$.model.voice,
+          promptDraft: value
+        }
+      }),
+
+    VoicePromptSent: ($) => {
+      const text = $.model.voice.promptDraft.trim()
+      if (!text || $.model.voice.status !== "connected") return $.model
+      bareVoiceRuntime.sendText(text)
+      return $.evolve({
+        voice: {
+          ...$.model.voice,
+          promptDraft: ""
+        }
+      })
+    },
+
+    VoiceQuickPromptSent: ($, { text }) => {
+      const trimmed = text.trim()
+      if (!trimmed || $.model.voice.status !== "connected") return $.model
+      bareVoiceRuntime.sendText(trimmed)
+      return $.model
+    },
+
+    VoiceKeyPanelToggled: ($) =>
+      $.evolve({
+        voice: {
+          ...$.model.voice,
+          keyPanelOpen: !$.model.voice.keyPanelOpen
+        }
+      }),
+
+    VoiceApiKeyDraftChanged: ($, { value }) =>
+      $.evolve({
+        voice: {
+          ...$.model.voice,
+          apiKeyDraft: value
+        }
+      }),
+
+    VoiceApiKeySaveRequested: ($) => {
+      const key = $.model.voice.apiKeyDraft.trim()
+      if (!key) return $.model
+      return $.evolve({
+        voice: {
+          ...$.model.voice,
+          keyBusy: true,
+          error: null
+        }
+      }).run(voiceSaveApiKeyCmd.make({ apiKey: key }))
+    },
+
+    VoiceApiKeyClearRequested: ($) =>
+      $.evolve({
+        voice: {
+          ...$.model.voice,
+          keyBusy: true,
+          error: null
+        }
+      }).run(voiceClearApiKeyCmd.make()),
+
+    VoiceKeyActionSettled: ($, msg) => {
+      const evolved = $.evolve({
+        voice: {
+          ...$.model.voice,
+          configured: msg.configured,
+          configLoaded: true,
+          keySource: msg.source,
+          micPermission: msg.micPermission,
+          keyBusy: false,
+          apiKeyDraft: "",
+          keyPanelOpen: msg.configured ? false : $.model.voice.keyPanelOpen,
+          error: msg.error,
+          ...(msg.autoConnect ? { status: "connecting" as const } : {})
+        }
+      })
+      return msg.autoConnect
+        ? evolved.run(
+            voiceConnectCmd.make({
+              voiceName: $.model.voice.voiceName,
+              thinkingLevel: $.model.voice.thinkingLevel
+            })
+          )
+        : evolved
+    },
+
+    VoiceOpenTargetRequested: ($, { conversationId, projectId, view }) => {
+      const cleanConvId = conversationId?.trim() ?? ""
+      const cleanProjId = projectId?.trim() ?? ""
+      if (cleanConvId.length > 0 && (view === "conversation" || !view || view === "chat")) {
+        if (!isBareInteractiveAuth($.model.authState)) return $.model
+        const isSignedIn = $.model.authState === "signed_in"
+        const closeAfter = isNarrowViewport()
+        if (cleanConvId === $.model.conversationId && $.model.loadingConversationId.length === 0) {
+          if (!isSignedIn || $.model.submitting || $.model.streaming) {
+            queueMicrotask(() => focusBareInput(true))
+            return $.evolve({
+              settingsOpen: false,
+              activeView: "chat" as const,
+              ...(closeAfter ? { sidebarOpen: false } : {})
+            })
+          }
+          const nextGen = $.model.conversationLoadGen + 1
+          requestBareLiveRefresh(true)
+          queueMicrotask(() => focusBareInput(true))
+          return $.evolve({
+            settingsOpen: false,
+            activeView: "chat" as const,
+            conversationLoadGen: nextGen,
+            ...(closeAfter ? { sidebarOpen: false } : {})
+          }).run(
+            LoadBareConversation.make({
+              accountId: $.model.authAccountId,
+              conversationId: cleanConvId,
+              gen: nextGen
+            })
+          )
+        }
+        const nextGen = $.model.conversationLoadGen + 1
+        const stashed = stashForegroundIfBusy($.model)
+        const cached = stashed[cleanConvId]
+        if (cached !== undefined) {
+          const nextBackgroundThreads = omitBackgroundThread(stashed, cleanConvId)
+          const isCachedBusy = cached.submitting || cached.streaming
+          scrollThreadToBottom(true)
+          queueMicrotask(() => {
+            scrollThreadToBottom(true)
+            focusBareInput(true)
+          })
+          const next = $.evolve({
+            settingsOpen: false,
+            activeView: "chat" as const,
+            conversationId: cleanConvId,
+            activeTurnId: cached.activeTurnId,
+            submitting: cached.submitting,
+            streaming: cached.streaming,
+            lastSyncedSeq: cached.lastSyncedSeq,
+            loadingConversationId: "",
+            conversationLoadGen: nextGen,
+            attachments: [],
+            processingImages: false,
+            attachmentError: null,
+            attachmentGen: $.model.attachmentGen + 1,
+            draggingImages: false,
+            lastDeliveryAt: -1,
+            idleTimerArmed: false,
+            idleFlushDueAt: 0,
+            flushGen: $.model.flushGen + 1,
+            messages: cached.messages,
+            backgroundThreads: nextBackgroundThreads,
+            subagents: [],
+            activeSubagentId: null,
+            rightPaneMode:
+              $.model.rightPaneMode === "subagent" ? ("closed" as const) : $.model.rightPaneMode,
+            subagentsStripExpanded: null,
+            subagentDraft: "",
+            subagentSubmitting: false,
+            subagentStoppingId: null,
+            pendingWakeups: null,
+            ...(closeAfter ? { sidebarOpen: false } : {})
+          })
+          const cachedKnownChildIds = extractKnownSubagentIdsFromMessages(cached.messages)
+          const setConvCmd = SetBareConversation.make({
+            conversationId: cleanConvId,
+            ...(cachedKnownChildIds.length > 0 ? { knownChildIds: [...cachedKnownChildIds] } : {})
+          })
+          return !isSignedIn || isCachedBusy
+            ? next.run(setConvCmd)
+            : next.run(
+                setConvCmd,
+                LoadBareConversation.make({
+                  accountId: $.model.authAccountId,
+                  conversationId: cleanConvId,
+                  gen: nextGen
+                })
+              )
+        }
+        const switched = $.evolve({
+          settingsOpen: false,
+          activeView: "chat" as const,
+          conversationId: cleanConvId,
+          activeTurnId: "",
+          submitting: false,
+          streaming: false,
+          lastSyncedSeq: 0,
+          loadingConversationId: isSignedIn ? cleanConvId : "",
+          conversationLoadGen: nextGen,
+          attachments: [],
+          processingImages: false,
+          attachmentError: null,
+          attachmentGen: $.model.attachmentGen + 1,
+          draggingImages: false,
+          lastDeliveryAt: -1,
+          idleTimerArmed: false,
+          idleFlushDueAt: 0,
+          flushGen: $.model.flushGen + 1,
+          messages: [],
+          backgroundThreads: stashed,
+          subagents: [],
+          activeSubagentId: null,
+          rightPaneMode:
+            $.model.rightPaneMode === "subagent" ? ("closed" as const) : $.model.rightPaneMode,
+          subagentsStripExpanded: null,
+          subagentDraft: "",
+          subagentSubmitting: false,
+          subagentStoppingId: null,
+          pendingWakeups: null,
+          ...(closeAfter ? { sidebarOpen: false } : {})
+        })
+        if (!isSignedIn) {
+          queueMicrotask(() => focusBareInput(true))
+          return switched.run(SetBareConversation.make({ conversationId: cleanConvId }))
+        }
+        return switched.run(
+          SetBareConversation.make({ conversationId: cleanConvId }),
+          LoadBareConversation.make({
+            accountId: $.model.authAccountId,
+            conversationId: cleanConvId,
+            gen: nextGen
+          })
+        )
+      }
+      if (cleanProjId.length > 0 && (view === "project" || !view)) {
+        const proj = $.model.tp.projects.find((p) => p.id === cleanProjId) ?? null
+        return $.evolve({
+          settingsOpen: false,
+          activeView: "project" as const,
+          tp: {
+            ...$.model.tp,
+            activeProjectId: cleanProjId,
+            workspaceTab: "coordinator" as const,
+            workspaceLoading: true,
+            workspace:
+              $.model.tp.workspace?.project.id === cleanProjId ? $.model.tp.workspace : null,
+            error: null,
+            notice: null,
+            projectEditingId: cleanProjId,
+            projectDraftName: proj?.name ?? "",
+            projectDraftGoal: proj?.goal ?? "",
+            projectDraftDescription: proj?.description ?? "",
+            projectDraftInstructions: proj?.instructions ?? "",
+            projectDraftRepos: proj ? [...proj.repos] : []
+          }
+        }).run(fetchBareProjectWorkspaceCmd.make({ projectId: cleanProjId }))
+      }
+      if (view === "projects") {
+        return $.evolve({
+          settingsOpen: false,
+          activeView: "projects" as const
+        }).run(
+          fetchBareTeamsProjectsCmd.make({
+            teamId: $.model.tp.activeTeamId,
+            initialAutoPick: !$.model.tp.loaded
+          })
+        )
+      }
+      if (view === "teams") {
+        return $.evolve({
+          settingsOpen: false,
+          activeView: "teams" as const
+        })
+      }
+      if (view === "settings") {
+        return $.evolve({
+          settingsOpen: true,
+          activeView: "settings" as const
+        })
+      }
+      if (view === "voice") {
+        return $.evolve({
+          settingsOpen: false,
+          activeView: "voice" as const
+        })
+      }
+      return $.evolve({
+        settingsOpen: false,
+        activeView: "chat" as const
+      })
+    },
+
+    VoiceStartedCodingChat: ($, { conversationId, openOnScreen, prompt, turnId }) => {
+      const convId = conversationId.trim()
+      const trimmed = prompt.trim()
+      if (!convId || !trimmed || !isBareInteractiveAuth($.model.authState)) {
+        return $.model
+      }
+      if ($.model.authState === "local_only" && !isAnyPsionicModel($.model.selectedModel)) {
+        return $.model
+      }
+      const isForeground = convId === $.model.conversationId
+      const existingBg = $.model.backgroundThreads[convId]
+      const existingConv = $.model.conversations.find((c) => c.id === convId)
+      const baseMessages = isForeground ? $.model.messages : (existingBg?.messages ?? [])
+      const isFirstMessage = baseMessages.length === 0 && !existingConv
+      const now = Date.now()
+      const nextConversations = upsertConversationChronological($.model.conversations, {
+        id: convId,
+        title:
+          existingConv && existingConv.title.trim().length > 0
+            ? existingConv.title
+            : deriveBareTitle(trimmed),
+        workspace: $.model.cwd || existingConv?.workspace || "",
+        sourceDevice: existingConv?.sourceDevice || detectBareSourceDevice(),
+        updatedMs: now
+      })
+      const userSeq = $.model.nextSeq + 1
+      const assistantSeq = userSeq + 1
+      const nextMessages: ReadonlyArray<BareMessage> = [
+        ...baseMessages,
+        {
+          id: `msg-${userSeq}`,
+          role: "user",
+          text: trimmed,
+          rawText: trimmed,
+          activity: [],
+          errorText: "",
+          startedAtMs: 0,
+          durationMs: null,
+          streaming: false,
+          fadeActive: false
+        },
+        {
+          id: `msg-${assistantSeq}`,
+          role: "assistant",
+          text: "",
+          rawText: "",
+          activity: [],
+          errorText: "",
+          startedAtMs: 0,
+          durationMs: null,
+          model: $.model.selectedModel,
+          streaming: true,
+          fadeActive: openOnScreen || isForeground
+        }
+      ]
+      const submitCmd = SubmitBarePrompt.make({
+        conversationId: convId,
+        text: trimmed
+      })
+      const saveUserCmd =
+        $.model.authState === "signed_in"
+          ? SaveBareUserMessage.make({
+              conversationId: convId,
+              turnId,
+              text: trimmed,
+              cwd: $.model.cwd,
+              isFirstMessage,
+              model: $.model.selectedModel
+            })
+          : null
+
+      if (openOnScreen || isForeground) {
+        const stashed = isForeground ? $.model.backgroundThreads : stashForegroundIfBusy($.model)
+        const nextBg = omitBackgroundThread(stashed, convId)
+        const nextGen = $.model.conversationLoadGen + 1
+        scrollThreadToBottom(true)
+        queueMicrotask(() => {
+          scrollThreadToBottom(true)
+          if (openOnScreen) focusBareInput(true)
+        })
+        const nextTransition = $.evolve({
+          ...(openOnScreen ? { settingsOpen: false, activeView: "chat" as const } : {}),
+          conversationId: convId,
+          conversations: nextConversations,
+          activeTurnId: turnId,
+          submitting: true,
+          streaming: true,
+          loadingConversationId: "",
+          conversationLoadGen: nextGen,
+          nextSeq: assistantSeq,
+          lastDeliveryAt: -1,
+          idleTimerArmed: false,
+          idleFlushDueAt: 0,
+          flushGen: $.model.flushGen + 1,
+          messages: nextMessages,
+          backgroundThreads: nextBg
+        })
+        const setConvCmd = SetBareConversation.make({ conversationId: convId })
+        if (saveUserCmd) {
+          return nextTransition.run(setConvCmd, submitCmd, saveUserCmd)
+        }
+        return nextTransition.run(setConvCmd, submitCmd)
+      }
+
+      const nextBgEntry: BareThreadSnapshot = {
+        conversationId: convId,
+        activeTurnId: turnId,
+        submitting: true,
+        streaming: true,
+        cwd: existingBg?.cwd ?? $.model.cwd,
+        lastSyncedSeq: existingBg?.lastSyncedSeq ?? 0,
+        messages: nextMessages
+      }
+      const nextTransition = $.evolve({
+        conversations: nextConversations,
+        nextSeq: assistantSeq,
+        backgroundThreads: {
+          ...$.model.backgroundThreads,
+          [convId]: nextBgEntry
+        }
+      })
+      if (saveUserCmd) {
+        return nextTransition.run(submitCmd, saveUserCmd)
+      }
+      return nextTransition.run(submitCmd)
+    },
+
+    TpToggledProjectsGroup: ($) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          projectsCollapsed: !$.model.tp.projectsCollapsed
+        }
+      }),
+
+    TpPickedTeamContext: ($, { value }) => {
+      const nextTeamId = value === BARE_PERSONAL_TEAM_VALUE ? null : value.trim() || null
+      persistBareTeamId(nextTeamId)
+      const nextView =
+        $.model.activeView === "project" ? ("projects" as const) : $.model.activeView
+      return $.evolve({
+        activeView: nextView,
+        tp: {
+          ...$.model.tp,
+          activeTeamId: nextTeamId,
+          activeProjectId: null,
+          workspace: null,
+          loading: true,
+          error: null,
+          notice: null
+        }
+      }).run(fetchBareTeamsProjectsCmd.make({ teamId: nextTeamId, initialAutoPick: false }))
+    },
+
+    TpRefreshedAll: ($) =>
+      $.evolve({
+        tp: { ...$.model.tp, loading: true, error: null, notice: null }
+      }).run(
+        fetchBareTeamsProjectsCmd.make({
+          teamId: $.model.tp.activeTeamId,
+          initialAutoPick: false
+        })
+      ),
+
+    TpWorkspaceDataLoaded: ($, msg) => {
+      persistBareTeamId(msg.activeTeamId)
+      const activeTeams = msg.teams.filter((t) => t.status !== "archived")
+      const nextInspected =
+        $.model.tp.inspectedTeamId &&
+        activeTeams.some((t) => t.id === $.model.tp.inspectedTeamId)
+          ? $.model.tp.inspectedTeamId
+          : msg.activeTeamId ?? activeTeams[0]?.id ?? null
+      return $.evolve({
+        tp: {
+          ...$.model.tp,
+          loaded: true,
+          loading: false,
+          teams: [...msg.teams],
+          pendingInvitations: [...msg.pendingInvitations],
+          projects: [...msg.projects],
+          cachedRepos: [...msg.cachedRepos],
+          activeTeamId: msg.activeTeamId,
+          inspectedTeamId: nextInspected,
+          ...(msg.error ? { error: msg.error } : {})
+        }
+      })
+    },
+
+    TpTeamsTabSelected: ($, { tab }) => {
+      const activeTeams = $.model.tp.teams.filter((t) => t.status !== "archived")
+      const targetTeamId =
+        $.model.tp.inspectedTeamId ?? $.model.tp.activeTeamId ?? activeTeams[0]?.id ?? null
+      const tr = $.evolve({
+        tp: {
+          ...$.model.tp,
+          teamsTab: tab,
+          inspectedTeamId: targetTeamId,
+          error: null,
+          notice: null
+        }
+      })
+      if (tab === "members" && targetTeamId) {
+        return tr.run(fetchBareTeamDetailsCmd.make({ teamId: targetTeamId }))
+      }
+      return tr
+    },
+
+    TpInspectedTeam: ($, { teamId }) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          teamsTab: "members" as const,
+          inspectedTeamId: teamId,
+          teamDetails: $.model.tp.teamDetails?.teamId === teamId ? $.model.tp.teamDetails : null,
+          error: null,
+          notice: null
+        }
+      }).run(fetchBareTeamDetailsCmd.make({ teamId })),
+
+    TpTeamDetailsLoaded: ($, { details, error }) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          ...(details ? { teamDetails: details } : {}),
+          ...(error ? { error } : {})
+        }
+      }),
+
+    TpStartedCreateTeam: ($) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          teamFormMode: "create" as const,
+          teamEditingId: null,
+          teamDraftName: "",
+          teamDraftDescription: "",
+          teamDraftPlan: "free",
+          error: null,
+          notice: null
+        }
+      }),
+
+    TpStartedEditTeam: ($, { teamId }) => {
+      const team = $.model.tp.teams.find((t) => t.id === teamId)
+      if (!team) return $.model
+      return $.evolve({
+        tp: {
+          ...$.model.tp,
+          teamFormMode: "edit" as const,
+          teamEditingId: team.id,
+          teamDraftName: team.name,
+          teamDraftDescription: team.description,
+          teamDraftPlan: team.plan || "free",
+          error: null,
+          notice: null
+        }
+      })
+    },
+
+    TpCancelledTeamForm: ($) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          teamFormMode: "none" as const,
+          teamEditingId: null,
+          error: null
+        }
+      }),
+
+    TpTeamDraftChanged: ($, { field, value }) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          ...(field === "name" ? { teamDraftName: value } : {}),
+          ...(field === "description" ? { teamDraftDescription: value } : {}),
+          ...(field === "plan" ? { teamDraftPlan: value } : {})
+        }
+      }),
+
+    TpSubmittedTeamForm: ($) => {
+      const name = $.model.tp.teamDraftName.trim()
+      if (name.length === 0 || $.model.tp.busy) return $.model
+      const isEdit = $.model.tp.teamFormMode === "edit" && $.model.tp.teamEditingId !== null
+      const method = isEdit ? ("PATCH" as const) : ("POST" as const)
+      const path = isEdit
+        ? `/api/teams/${encodeURIComponent($.model.tp.teamEditingId!)}`
+        : "/api/teams"
+      const body = {
+        name,
+        description: $.model.tp.teamDraftDescription.trim(),
+        plan: $.model.tp.teamDraftPlan || "free"
+      }
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareTeamMutationCmd.make({
+          method,
+          path,
+          bodyJson: JSON.stringify(body),
+          successNotice: isEdit ? `Updated team "${name}".` : `Created team "${name}".`,
+          selectCreatedTeam: !isEdit
+        })
+      )
+    },
+
+    TpArchivedTeam: ($, { teamId }) => {
+      if ($.model.tp.busy) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareTeamMutationCmd.make({
+          method: "PATCH",
+          path: `/api/teams/${encodeURIComponent(teamId)}`,
+          bodyJson: JSON.stringify({ status: "archived" }),
+          successNotice: "Team archived.",
+          selectCreatedTeam: false
+        })
+      )
+    },
+
+    TpInviteFieldChanged: ($, { field, value }) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          ...(field === "email" ? { teamInviteEmail: value } : {}),
+          ...(field === "role" ? { teamInviteRole: value } : {})
+        }
+      }),
+
+    TpSentTeamInvite: ($) => {
+      const email = $.model.tp.teamInviteEmail.trim()
+      const teamId = $.model.tp.inspectedTeamId
+      if (!teamId || !email.includes("@") || $.model.tp.busy) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareTeamMutationCmd.make({
+          method: "POST",
+          path: `/api/teams/${encodeURIComponent(teamId)}/members`,
+          bodyJson: JSON.stringify({ email, role: $.model.tp.teamInviteRole || "member" }),
+          successNotice: `Invited ${email}.`,
+          selectCreatedTeam: false,
+          reloadTeamId: teamId
+        })
+      )
+    },
+
+    TpChangedMemberRole: ($, { memberAccountId, role }) => {
+      const teamId = $.model.tp.inspectedTeamId
+      if (!teamId || $.model.tp.busy) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareTeamMutationCmd.make({
+          method: "PATCH",
+          path: `/api/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(memberAccountId)}`,
+          bodyJson: JSON.stringify({ role }),
+          successNotice: "Updated member role.",
+          selectCreatedTeam: false,
+          reloadTeamId: teamId
+        })
+      )
+    },
+
+    TpRemovedMember: ($, { memberAccountId }) => {
+      const teamId = $.model.tp.inspectedTeamId
+      if (!teamId || $.model.tp.busy) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareTeamMutationCmd.make({
+          method: "DELETE",
+          path: `/api/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(memberAccountId)}`,
+          bodyJson: "",
+          successNotice: "Member removed.",
+          selectCreatedTeam: false,
+          reloadTeamId: teamId
+        })
+      )
+    },
+
+    TpAcceptedInvite: ($, { inviteId }) => {
+      if ($.model.tp.busy) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareTeamMutationCmd.make({
+          method: "POST",
+          path: `/api/teams/invitations/${encodeURIComponent(inviteId)}/accept`,
+          bodyJson: "{}",
+          successNotice: "Invitation accepted.",
+          selectCreatedTeam: true
+        })
+      )
+    },
+
+    TpRevokedInvite: ($, { inviteId }) => {
+      const teamId = $.model.tp.inspectedTeamId
+      if ($.model.tp.busy) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareTeamMutationCmd.make({
+          method: "DELETE",
+          path: `/api/teams/invitations/${encodeURIComponent(inviteId)}`,
+          bodyJson: "",
+          successNotice: "Invitation revoked.",
+          selectCreatedTeam: false,
+          ...(teamId ? { reloadTeamId: teamId } : {})
+        })
+      )
+    },
+
+    TpTeamMutationSettled: ($, msg) => {
+      const nextTeamId =
+        msg.ok && msg.selectTeamId !== undefined ? msg.selectTeamId : $.model.tp.activeTeamId
+      if (msg.ok && msg.selectTeamId !== undefined) {
+        persistBareTeamId(nextTeamId)
+      }
+      const nextTp: BareTeamsProjectsState = {
+        ...$.model.tp,
+        busy: false,
+        error: msg.error,
+        notice: msg.notice,
+        ...(msg.ok
+          ? {
+              teamFormMode: "none" as const,
+              teamEditingId: null,
+              teamInviteEmail: "",
+              activeTeamId: nextTeamId
+            }
+          : {})
+      }
+      if (!msg.ok) {
+        return $.evolve({ tp: nextTp })
+      }
+      const cmds = [
+        fetchBareTeamsProjectsCmd.make({ teamId: nextTeamId, initialAutoPick: false }),
+        ...(msg.reloadTeamId ? [fetchBareTeamDetailsCmd.make({ teamId: msg.reloadTeamId })] : [])
+      ]
+      return $.evolve({ tp: nextTp }).run(...cmds)
+    },
+
+    TpProjectSearchChanged: ($, { value }) =>
+      $.evolve({ tp: { ...$.model.tp, projectSearch: value } }),
+
+    TpToggledShowArchived: ($, { checked }) =>
+      $.evolve({ tp: { ...$.model.tp, showArchivedProjects: checked } }),
+
+    TpStartedNewProject: ($) => {
+      const closeAfter = isNarrowViewport()
+      return $.evolve({
+        settingsOpen: false,
+        activeView: "projects" as const,
+        tp: {
+          ...$.model.tp,
+          projectFormMode: "create" as const,
+          projectEditingId: null,
+          projectDraftName: "",
+          projectDraftGoal: "",
+          projectDraftDescription: "",
+          projectDraftInstructions: "",
+          projectDraftRepos: [],
+          projectRepoInput: "",
+          projectDraftVisibility: $.model.tp.activeTeamId ? "team" : "private",
+          projectDraftPinned: false,
+          error: null,
+          notice: null
+        },
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      })
+    },
+
+    TpStartedEditProject: ($, { projectId }) => {
+      const proj = $.model.tp.projects.find((p) => p.id === projectId)
+      if (!proj) return $.model
+      return $.evolve({
+        tp: {
+          ...$.model.tp,
+          projectFormMode: "edit" as const,
+          projectEditingId: proj.id,
+          projectDraftName: proj.name,
+          projectDraftGoal: proj.goal,
+          projectDraftDescription: proj.description,
+          projectDraftInstructions: proj.instructions,
+          projectDraftRepos: [...proj.repos],
+          projectRepoInput: "",
+          projectDraftVisibility: proj.visibility,
+          projectDraftPinned: proj.pinned,
+          error: null,
+          notice: null
+        }
+      })
+    },
+})

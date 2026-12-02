@@ -792,7 +792,6 @@ export const MAX_NEW_TEST_FILE_LINES = 2000
  * and never raise them. Any new file exceeding the ceiling fails `check:arch`.
  */
 export const LEGACY_FILE_LINE_RATCHET = {
-  "apps/web/src/client/BareApp.ts": 17094,
   "apps/web/public/desktop-host-bridge.mjs": 14072,
   "apps/web/src/sandbox/bridge-server.ts": 7433,
   "apps/web/src/client/App.ts": 7339,

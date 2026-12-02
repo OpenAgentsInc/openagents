@@ -1,0 +1,886 @@
+import { normalizeRepoSlug } from "../../components/BareTeamsProjects.ts"
+import {
+  syncAvailableModelsWithLocalSnapshot,
+} from "../helpers.ts"
+import {
+  clampRightPaneWidthPx,
+} from "../bridge.ts"
+import {
+  fetchBareJobDetailCmd,
+  fetchBareProjectWorkspaceCmd,
+  fetchBareSubagentDetailCmd,
+  fetchBareTeamsProjectsCmd,
+  LoadBareConversation,
+  runBareProjectMutationCmd,
+  runLocalModelActionCmd,
+  sendBareCoordinatorMessageCmd,
+  sendBareSubagentMessageCmd,
+  SetBareConversation,
+  spawnBareProjectThreadCmd,
+  stopBareJobCmd,
+  stopBareSubagentCmd
+} from "../commands.ts"
+import {
+  scrollJobPaneToBottom,
+  scrollSubagentPaneToBottom,
+  stashForegroundIfBusy,
+  syncSubagentsOntoMessages,
+  upsertBareBackgroundJobDetail,
+  upsertBareSubagentDetail,
+  upsertBareSubagentSnapshot
+} from "../subagentsAndJobsReducer.ts"
+import { defineBareUpdateHandlers } from "./types.ts"
+
+export const projectsSubagentsAndLocalModelHandlers = defineBareUpdateHandlers({
+    TpCancelledProjectForm: ($) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          projectFormMode: "none" as const,
+          projectEditingId: null,
+          error: null
+        }
+      }),
+
+    TpProjectDraftChanged: ($, { field, value }) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          ...(field === "name" ? { projectDraftName: value } : {}),
+          ...(field === "goal" ? { projectDraftGoal: value } : {}),
+          ...(field === "description" ? { projectDraftDescription: value } : {}),
+          ...(field === "instructions" ? { projectDraftInstructions: value } : {}),
+          ...(field === "repoInput" ? { projectRepoInput: value } : {}),
+          ...(field === "visibility" ? { projectDraftVisibility: value } : {})
+        }
+      }),
+
+    TpProjectPinnedToggled: ($, { checked }) =>
+      $.evolve({ tp: { ...$.model.tp, projectDraftPinned: checked } }),
+
+    TpProjectRepoAdded: ($, { slug }) => {
+      const raw = slug ?? $.model.tp.projectRepoInput
+      const normalized = normalizeRepoSlug(raw)
+      if (!normalized) {
+        return $.evolve({
+          tp: { ...$.model.tp, error: "Enter a GitHub repo like owner/repo." }
+        })
+      }
+      if ($.model.tp.projectDraftRepos.includes(normalized)) {
+        return $.evolve({ tp: { ...$.model.tp, projectRepoInput: "", error: null } })
+      }
+      return $.evolve({
+        tp: {
+          ...$.model.tp,
+          projectDraftRepos: [...$.model.tp.projectDraftRepos, normalized],
+          projectRepoInput: "",
+          error: null
+        }
+      })
+    },
+
+    TpProjectRepoRemoved: ($, { slug }) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          projectDraftRepos: $.model.tp.projectDraftRepos.filter((r) => r !== slug)
+        }
+      }),
+
+    TpSavedProject: ($) => {
+      const name = $.model.tp.projectDraftName.trim()
+      if (name.length === 0 || $.model.tp.busy) return $.model
+      const inWorkspace = $.model.activeView === "project" && $.model.tp.activeProjectId !== null
+      const editingId = inWorkspace
+        ? $.model.tp.activeProjectId
+        : $.model.tp.projectFormMode === "edit"
+          ? $.model.tp.projectEditingId
+          : null
+      const reposPayload = $.model.tp.projectDraftRepos.map((repo) => ({ repo }))
+      const method = editingId ? ("PATCH" as const) : ("POST" as const)
+      const path = editingId
+        ? `/api/projects/${encodeURIComponent(editingId)}`
+        : "/api/projects"
+      const body: Record<string, unknown> = {
+        name,
+        goal: $.model.tp.projectDraftGoal.trim(),
+        description: $.model.tp.projectDraftDescription.trim(),
+        instructions: $.model.tp.projectDraftInstructions.trim(),
+        repos: reposPayload,
+        ...(reposPayload.length > 0 ? { githubRepo: reposPayload[0]!.repo } : {}),
+        visibility: $.model.tp.projectDraftVisibility || "team",
+        pinned: $.model.tp.projectDraftPinned,
+        ...(!editingId ? { teamId: $.model.tp.activeTeamId } : {})
+      }
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareProjectMutationCmd.make({
+          method,
+          path,
+          bodyJson: JSON.stringify(body),
+          successNotice: editingId ? `Saved "${name}".` : `Created project "${name}".`,
+          openReturnedProject: !editingId,
+          closedProject: false
+        })
+      )
+    },
+
+    TpToggledArchiveProject: ($, { archived, projectId }) => {
+      if ($.model.tp.busy) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareProjectMutationCmd.make({
+          method: "PATCH",
+          path: `/api/projects/${encodeURIComponent(projectId)}`,
+          bodyJson: JSON.stringify({ archived }),
+          successNotice: archived ? "Project archived." : "Project restored.",
+          openReturnedProject: false,
+          closedProject: archived && $.model.activeView === "project"
+        })
+      )
+    },
+
+    TpDeletedProject: ($, { projectId }) => {
+      if ($.model.tp.busy) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(
+        runBareProjectMutationCmd.make({
+          method: "DELETE",
+          path: `/api/projects/${encodeURIComponent(projectId)}`,
+          bodyJson: "",
+          successNotice: "Project deleted.",
+          openReturnedProject: false,
+          closedProject: $.model.activeView === "project" && $.model.tp.activeProjectId === projectId
+        })
+      )
+    },
+
+    TpProjectMutationSettled: ($, msg) => {
+      if (!msg.ok) {
+        return $.evolve({
+          tp: { ...$.model.tp, busy: false, error: msg.error, notice: null }
+        })
+      }
+      const nextActiveProjectId = msg.closedProject
+        ? null
+        : msg.openProjectId ?? $.model.tp.activeProjectId
+      const nextView = msg.closedProject
+        ? ("projects" as const)
+        : msg.openProjectId
+          ? ("project" as const)
+          : $.model.activeView
+      const cmds = [
+        fetchBareTeamsProjectsCmd.make({
+          teamId: $.model.tp.activeTeamId,
+          initialAutoPick: false
+        }),
+        ...(nextView === "project" && nextActiveProjectId
+          ? [fetchBareProjectWorkspaceCmd.make({ projectId: nextActiveProjectId })]
+          : [])
+      ]
+      return $.evolve({
+        activeView: nextView,
+        tp: {
+          ...$.model.tp,
+          busy: false,
+          error: null,
+          notice: msg.notice,
+          projectFormMode: "none" as const,
+          projectEditingId: nextActiveProjectId,
+          activeProjectId: nextActiveProjectId,
+          ...(msg.closedProject ? { workspace: null } : {})
+        }
+      }).run(...cmds)
+    },
+
+    TpWorkspaceTabSelected: ($, { tab }) => {
+      const proj = $.model.tp.workspace?.project ?? null
+      return $.evolve({
+        tp: {
+          ...$.model.tp,
+          workspaceTab: tab,
+          error: null,
+          notice: null,
+          ...(tab === "settings" && proj
+            ? {
+                projectEditingId: proj.id,
+                projectDraftName: proj.name,
+                projectDraftGoal: proj.goal,
+                projectDraftDescription: proj.description,
+                projectDraftInstructions: proj.instructions,
+                projectDraftRepos: [...proj.repos],
+                projectRepoInput: "",
+                projectDraftVisibility: proj.visibility,
+                projectDraftPinned: proj.pinned
+              }
+            : {})
+        }
+      })
+    },
+
+    TpRefreshedProjectWorkspace: ($) => {
+      const pid = $.model.tp.activeProjectId
+      if (!pid) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, workspaceLoading: true, error: null }
+      }).run(fetchBareProjectWorkspaceCmd.make({ projectId: pid }))
+    },
+
+    TpProjectWorkspaceLoaded: ($, { error, workspace }) => {
+      const proj = workspace?.project ?? null
+      return $.evolve({
+        tp: {
+          ...$.model.tp,
+          workspaceLoading: false,
+          ...(workspace ? { workspace } : {}),
+          ...(error ? { error } : {}),
+          ...(proj
+            ? {
+                projectEditingId: proj.id,
+                projectDraftName: proj.name,
+                projectDraftGoal: proj.goal,
+                projectDraftDescription: proj.description,
+                projectDraftInstructions: proj.instructions,
+                projectDraftRepos: [...proj.repos],
+                projectDraftVisibility: proj.visibility,
+                projectDraftPinned: proj.pinned
+              }
+            : {})
+        }
+      })
+    },
+
+    TpCoordinatorDraftChanged: ($, { value }) =>
+      $.evolve({ tp: { ...$.model.tp, coordinatorDraft: value } }),
+
+    TpSentCoordinatorMessage: ($) => {
+      const pid = $.model.tp.activeProjectId
+      const text = $.model.tp.coordinatorDraft.trim()
+      if (!pid || text.length === 0 || $.model.tp.busy) return $.model
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(sendBareCoordinatorMessageCmd.make({ projectId: pid, text }))
+    },
+
+    TpCoordinatorMessageSettled: ($, msg) => {
+      const pid = $.model.tp.activeProjectId
+      const tr = $.evolve({
+        tp: {
+          ...$.model.tp,
+          busy: false,
+          error: msg.error,
+          coordinatorReply: msg.summary,
+          ...(msg.ok ? { coordinatorDraft: "" } : {})
+        }
+      })
+      return msg.ok && pid
+        ? tr.run(fetchBareProjectWorkspaceCmd.make({ projectId: pid }))
+        : tr
+    },
+
+    TpThreadDraftChanged: ($, { field, value }) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          ...(field === "title" ? { threadDraftTitle: value } : {}),
+          ...(field === "prompt" ? { threadDraftPrompt: value } : {})
+        }
+      }),
+
+    TpSpawnedProjectThread: ($) => {
+      const pid = $.model.tp.activeProjectId
+      const title = $.model.tp.threadDraftTitle.trim()
+      const prompt = $.model.tp.threadDraftPrompt.trim()
+      if (!pid || (title.length === 0 && prompt.length === 0) || $.model.tp.busy) {
+        return $.model
+      }
+      return $.evolve({
+        tp: { ...$.model.tp, busy: true, error: null, notice: null }
+      }).run(spawnBareProjectThreadCmd.make({ projectId: pid, title, prompt }))
+    },
+
+    TpSpawnedThreadSettled: ($, msg) => {
+      if (!msg.ok) {
+        return $.evolve({
+          tp: { ...$.model.tp, busy: false, error: msg.error }
+        })
+      }
+      const nextGen = $.model.conversationLoadGen + 1
+      const convId = msg.conversationId?.trim() ?? ""
+      const pid = $.model.tp.activeProjectId
+      if (convId.length > 0) {
+        const stashed = stashForegroundIfBusy($.model)
+        return $.evolve({
+          settingsOpen: false,
+          activeView: "chat" as const,
+          conversationId: convId,
+          activeTurnId: "",
+          submitting: false,
+          streaming: false,
+          lastSyncedSeq: 0,
+          loadingConversationId: convId,
+          conversationLoadGen: nextGen,
+          messages: [],
+          backgroundThreads: stashed,
+          tp: {
+            ...$.model.tp,
+            busy: false,
+            error: null,
+            threadDraftTitle: "",
+            threadDraftPrompt: ""
+          }
+        }).run(
+          SetBareConversation.make({ conversationId: convId }),
+          LoadBareConversation.make({
+            accountId: $.model.authAccountId,
+            conversationId: convId,
+            gen: nextGen
+          }),
+          ...(pid ? [fetchBareProjectWorkspaceCmd.make({ projectId: pid })] : [])
+        )
+      }
+      const tr = $.evolve({
+        tp: {
+          ...$.model.tp,
+          busy: false,
+          error: null,
+          notice: "Thread started.",
+          threadDraftTitle: "",
+          threadDraftPrompt: ""
+        }
+      })
+      return pid ? tr.run(fetchBareProjectWorkspaceCmd.make({ projectId: pid })) : tr
+    },
+
+    OpenedSubagent: ($, { id }) => {
+      const cleanId = id.trim()
+      if (cleanId.length === 0) return $.model
+      const hasExisting = $.model.subagents.some((s) => s.id === cleanId)
+      const nextSubagents = hasExisting
+        ? $.model.subagents
+        : upsertBareSubagentSnapshot($.model.subagents, {
+            id: cleanId,
+            parentSessionId: "",
+            agent: "general",
+            title: "Subagent",
+            description: "Loading subagent…",
+            prompt: "",
+            directory: $.model.cwd,
+            status: "running",
+            startedAtMs: Date.now(),
+            endedAtMs: null,
+            toolCount: 0,
+            currentAction: "Loading…",
+            waitingPermission: false,
+            reply: "",
+            errorText: ""
+          })
+      return $.evolve({
+        activeView: "chat" as const,
+        settingsOpen: false,
+        activeSubagentId: cleanId,
+        rightPaneMode: "subagent" as const,
+        subagents: nextSubagents,
+        subagentDraft: ""
+      }).run(fetchBareSubagentDetailCmd.make({ subagentId: cleanId }))
+    },
+
+    ClosedSubagentPane: ($) =>
+      $.model.activeSubagentId !== null || $.model.rightPaneMode === "subagent"
+        ? $.evolve({
+            activeSubagentId: null,
+            ...( $.model.rightPaneMode === "subagent"
+              ? { rightPaneMode: "closed" as const }
+              : {} )
+          })
+        : $.model,
+
+    ToggledSubagentPane: ($) => {
+      if ($.model.rightPaneMode === "subagent" && $.model.activeSubagentId !== null) {
+        return $.evolve({
+          activeSubagentId: null,
+          rightPaneMode: "closed" as const
+        })
+      }
+      const target =
+        ($.model.activeSubagentId !== null
+          ? $.model.subagents.find((s) => s.id === $.model.activeSubagentId)
+          : undefined) ??
+        $.model.subagents.find((s) => s.status === "running") ??
+        $.model.subagents[$.model.subagents.length - 1]
+      if (!target) return $.model
+      return $.evolve({
+        activeView: "chat" as const,
+        settingsOpen: false,
+        activeSubagentId: target.id,
+        rightPaneMode: "subagent" as const,
+        subagentDraft: ""
+      }).run(fetchBareSubagentDetailCmd.make({ subagentId: target.id }))
+    },
+
+    ToggledSubagentsStrip: ($) => {
+      const runningCount = $.model.subagents.filter((s) => s.status === "running").length
+      const currentlyExpanded =
+        $.model.subagentsStripExpanded !== null
+          ? $.model.subagentsStripExpanded
+          : runningCount > 0
+      return $.evolve({ subagentsStripExpanded: !currentlyExpanded })
+    },
+
+    SubagentDetailLoaded: ($, { subagent }) => {
+      if (!subagent) return $.model
+      const nextSubagents = upsertBareSubagentDetail($.model.subagents, subagent)
+      const nextMessages = syncSubagentsOntoMessages($.model.messages, nextSubagents, Date.now())
+      if ($.model.activeSubagentId === subagent.id) {
+        scrollSubagentPaneToBottom()
+      }
+      return $.evolve({
+        subagents: nextSubagents,
+        messages: nextMessages
+      })
+    },
+
+    RequestedStopSubagent: ($, { id }) => {
+      const cleanId = id.trim()
+      if (cleanId.length === 0 || $.model.subagentStoppingId === cleanId) return $.model
+      return $.evolve({ subagentStoppingId: cleanId }).run(
+        stopBareSubagentCmd.make({ subagentId: cleanId })
+      )
+    },
+
+    StopSubagentSettled: ($, { id, ok }) => {
+      const nextSubagents = ok
+        ? $.model.subagents.map((s) =>
+            s.id === id
+              ? {
+                  ...s,
+                  status: "stopped" as const,
+                  endedAtMs: Date.now(),
+                  currentAction: "",
+                  waitingPermission: false
+                }
+              : s
+          )
+        : $.model.subagents
+      return $.evolve({
+        subagents: nextSubagents,
+        messages: syncSubagentsOntoMessages($.model.messages, nextSubagents, Date.now()),
+        subagentStoppingId: $.model.subagentStoppingId === id ? null : $.model.subagentStoppingId
+      })
+    },
+
+    SubagentDraftChanged: ($, { value }) => $.evolve({ subagentDraft: value }),
+
+    SubmittedSubagentMessage: ($) => {
+      const subId = $.model.activeSubagentId
+      const text = $.model.subagentDraft.trim()
+      if (!subId || text.length === 0 || $.model.subagentSubmitting) return $.model
+      return $.evolve({
+        subagentDraft: "",
+        subagentSubmitting: true
+      }).run(sendBareSubagentMessageCmd.make({ subagentId: subId, text }))
+    },
+
+    SubagentMessageSettled: ($) => $.evolve({ subagentSubmitting: false }),
+
+    SubagentClockTick: ($, { now }) =>
+      $.evolve({
+        subagentClockMs: now,
+        messages: syncSubagentsOntoMessages($.model.messages, $.model.subagents, now)
+      }),
+
+    OpenedJob: ($, { id }) => {
+      const cleanId = id.trim()
+      if (cleanId.length === 0) return $.model
+      return $.evolve({
+        activeView: "chat" as const,
+        settingsOpen: false,
+        activeJobId: cleanId,
+        rightPaneMode: "jobs" as const,
+        jobLoadingId: cleanId
+      }).run(fetchBareJobDetailCmd.make({ jobId: cleanId }))
+    },
+
+    ClosedJobPane: ($) =>
+      $.model.activeJobId !== null || $.model.rightPaneMode === "jobs"
+        ? $.evolve({
+            activeJobId: null,
+            ...($.model.rightPaneMode === "jobs" ? { rightPaneMode: "closed" as const } : {})
+          })
+        : $.model,
+
+    ToggledJobPane: ($) => {
+      if ($.model.rightPaneMode === "jobs" && $.model.activeJobId !== null) {
+        return $.evolve({
+          activeJobId: null,
+          rightPaneMode: "closed" as const
+        })
+      }
+      const target =
+        ($.model.activeJobId !== null
+          ? $.model.jobs.find((j) => j.id === $.model.activeJobId)
+          : undefined) ??
+        $.model.jobs.find((j) => j.status === "running") ??
+        $.model.jobs[0]
+      if (!target) return $.model
+      return $.evolve({
+        activeView: "chat" as const,
+        settingsOpen: false,
+        activeJobId: target.id,
+        rightPaneMode: "jobs" as const,
+        jobLoadingId: target.id
+      }).run(fetchBareJobDetailCmd.make({ jobId: target.id }))
+    },
+
+    ToggledJobsStrip: ($) => {
+      const runningCount = $.model.jobs.filter((j) => j.status === "running").length
+      const currentlyExpanded =
+        $.model.jobsStripExpanded !== null ? $.model.jobsStripExpanded : runningCount > 0
+      return $.evolve({ jobsStripExpanded: !currentlyExpanded })
+    },
+
+    RefreshedJobDetail: ($, { id }) => {
+      const cleanId = id.trim()
+      if (cleanId.length === 0) return $.model
+      return $.evolve({ jobLoadingId: cleanId }).run(
+        fetchBareJobDetailCmd.make({ jobId: cleanId })
+      )
+    },
+
+    JobDetailLoaded: ($, { job, requestedId }) => {
+      const nextLoadingId = $.model.jobLoadingId === requestedId ? null : $.model.jobLoadingId
+      if (!job) {
+        return nextLoadingId !== $.model.jobLoadingId
+          ? $.evolve({ jobLoadingId: nextLoadingId })
+          : $.model
+      }
+      const nextJobs = upsertBareBackgroundJobDetail($.model.jobs, job)
+      if ($.model.activeJobId === job.id) {
+        scrollJobPaneToBottom()
+      }
+      return $.evolve({
+        jobs: nextJobs,
+        jobLoadingId: nextLoadingId,
+        ...($.model.jobStoppingId === job.id && job.status !== "running"
+          ? { jobStoppingId: null }
+          : {})
+      })
+    },
+
+    RequestedStopJob: ($, { id }) => {
+      const cleanId = id.trim()
+      if (cleanId.length === 0 || $.model.jobStoppingId === cleanId) return $.model
+      return $.evolve({ jobStoppingId: cleanId }).run(stopBareJobCmd.make({ jobId: cleanId }))
+    },
+
+    StopJobSettled: ($, { id, ok }) => {
+      const nextJobs = ok
+        ? $.model.jobs.map((j) =>
+            j.id === id
+              ? {
+                  ...j,
+                  status: "stopped" as const,
+                  endedAtMs: j.endedAtMs ?? Date.now()
+                }
+              : j
+          )
+        : $.model.jobs
+      const tr = $.evolve({
+        jobs: nextJobs,
+        jobStoppingId: $.model.jobStoppingId === id ? null : $.model.jobStoppingId
+      })
+      return ok && $.model.rightPaneMode === "jobs" && $.model.activeJobId === id
+        ? tr.run(fetchBareJobDetailCmd.make({ jobId: id }))
+        : tr
+    },
+
+    JobPollTick: ($, { jobId }) => {
+      if ($.model.rightPaneMode !== "jobs" || $.model.activeJobId !== jobId) return $.model
+      const current = $.model.jobs.find((j) => j.id === jobId)
+      if (!current || current.status !== "running") return $.model
+      return $.run(fetchBareJobDetailCmd.make({ jobId }))
+    },
+
+    // Electron-only Psionic Local Models update handlers
+    LocalModelSnapshotReceived: ($, { snapshot }) => {
+      const activeVar = snapshot.variants.find((v) => v.id === snapshot.activeVariantId) ?? null
+      return $.evolve({
+        localModel: snapshot,
+        availableModels: syncAvailableModelsWithLocalSnapshot(
+          $.model.availableModels,
+          snapshot,
+          $.model.ergoStatus,
+          $.model.subqStatus,
+          $.model.fireworksStatus
+        ),
+        ...(activeVar?.installed ? { localModelHighlight: false } : {})
+      })
+    },
+
+    LocalModelActionSettled: ($, { clearHfDraft, error, snapshot }) => {
+      const nextLm = snapshot ?? $.model.localModel
+      const activeVar = nextLm
+        ? nextLm.variants.find((v) => v.id === nextLm.activeVariantId) ?? null
+        : null
+      return $.evolve({
+        localModelActionBusy: false,
+        ...(snapshot !== null
+          ? {
+              localModel: snapshot,
+              availableModels: syncAvailableModelsWithLocalSnapshot(
+                $.model.availableModels,
+                snapshot,
+                $.model.ergoStatus,
+                $.model.subqStatus,
+                $.model.fireworksStatus
+              )
+            }
+          : {}),
+        localModelError: error,
+        ...(activeVar?.installed ? { localModelHighlight: false } : {}),
+        ...(clearHfDraft ? { localModelHfTokenDraft: "" } : {})
+      })
+    },
+
+    LocalModelSelectedVariant: ($, { variantId }) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelSelectVariant",
+          paramsJson: JSON.stringify({ variantId })
+        })
+      ),
+
+    LocalModelClickedDownload: ($, { variantId }) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelStartDownload",
+          paramsJson: JSON.stringify({
+            ...(variantId ? { variantId } : {}),
+            includeDspark: $.model.localModel?.dspark.enabled ?? true
+          })
+        })
+      ),
+
+    LocalModelClickedPause: ($) =>
+      $.evolve({ localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelPauseDownload",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelClickedResume: ($, { variantId }) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelStartDownload",
+          paramsJson: JSON.stringify({
+            ...(variantId ? { variantId } : {})
+          })
+        })
+      ),
+
+    LocalModelClickedCancel: ($) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelCancelDownload",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelClickedVerify: ($, { variantId }) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelVerify",
+          paramsJson: JSON.stringify({
+            ...(variantId ? { variantId } : {})
+          })
+        })
+      ),
+
+    LocalModelClickedDelete: ($, { variantId }) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelDelete",
+          paramsJson: JSON.stringify({ variantId })
+        })
+      ),
+
+    LocalModelClickedImportGguf: ($) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelImportGguf",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelClickedServerStart: ($) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelServerStart",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelClickedServerStop: ($) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelServerStop",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelClickedServerRestart: ($) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelServerRestart",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelClickedRevealDir: ($) =>
+      $.run(
+        runLocalModelActionCmd.make({
+          method: "localModelRevealDir",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelClickedOpenLog: ($) =>
+      $.run(
+        runLocalModelActionCmd.make({
+          method: "localModelOpenLog",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelToggledAdvanced: ($) =>
+      $.evolve({ localModelAdvancedOpen: !$.model.localModelAdvancedOpen }),
+
+    LocalModelSelectedContext: ($, { value }) => {
+      const parsed = Number.parseInt(value, 10)
+      const tokens = Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+      return $.evolve({ localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "ideSetPrefs",
+          paramsJson: JSON.stringify({ localModelContextTokens: tokens })
+        })
+      )
+    },
+
+    LocalModelSelectedReasoningEffort: ($, { value }) => {
+      const effort = value === "low" || value === "high" ? value : "medium"
+      return $.evolve({ localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "ideSetPrefs",
+          paramsJson: JSON.stringify({ localModelReasoningEffort: effort })
+        })
+      )
+    },
+
+    LocalModelToggledPrewarm: ($, { enabled }) =>
+      $.evolve({ localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "ideSetPrefs",
+          paramsJson: JSON.stringify({ localModelPrewarm: enabled })
+        })
+      ),
+
+    LocalModelToggledDspark: ($, { enabled }) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelToggleDspark",
+          paramsJson: JSON.stringify({ enabled, autoDownload: true })
+        })
+      ),
+
+    LocalModelClickedInstallDspark: ($) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelDownloadDspark",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelClickedRemoveDspark: ($) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelDeleteDspark",
+          paramsJson: ""
+        })
+      ),
+
+    LocalModelHfTokenDraftChanged: ($, { value }) =>
+      $.evolve({ localModelHfTokenDraft: value }),
+
+    LocalModelClickedSaveHfToken: ($) => {
+      const token = $.model.localModelHfTokenDraft.trim()
+      if (token.length === 0) return $.model
+      return $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelSetHfToken",
+          paramsJson: JSON.stringify({ token }),
+          clearHfDraft: true
+        })
+      )
+    },
+
+    LocalModelClickedClearHfToken: ($) =>
+      $.evolve({ localModelActionBusy: true, localModelError: null }).run(
+        runLocalModelActionCmd.make({
+          method: "localModelClearHfToken",
+          paramsJson: "",
+          clearHfDraft: true
+        })
+      ),
+
+    LocalModelDismissedError: ($) => $.evolve({ localModelError: null }),
+
+    // Unified right split pane update handlers
+    SwitchedRightPaneMode: ($, { mode }) => {
+      if (mode === "jobs") {
+        const target =
+          ($.model.activeJobId !== null
+            ? $.model.jobs.find((j) => j.id === $.model.activeJobId)
+            : undefined) ??
+          $.model.jobs.find((j) => j.status === "running") ??
+          $.model.jobs[0]
+        if (!target) return $.model
+        return $.evolve({
+          activeView: "chat" as const,
+          settingsOpen: false,
+          activeJobId: target.id,
+          rightPaneMode: "jobs" as const,
+          jobLoadingId: target.id
+        }).run(fetchBareJobDetailCmd.make({ jobId: target.id }))
+      }
+      const target =
+        ($.model.activeSubagentId !== null
+          ? $.model.subagents.find((s) => s.id === $.model.activeSubagentId)
+          : undefined) ??
+        $.model.subagents.find((s) => s.status === "running") ??
+        $.model.subagents[$.model.subagents.length - 1]
+      if (!target) return $.model
+      return $.evolve({
+        activeView: "chat" as const,
+        settingsOpen: false,
+        activeSubagentId: target.id,
+        rightPaneMode: "subagent" as const,
+        subagentDraft: ""
+      }).run(fetchBareSubagentDetailCmd.make({ subagentId: target.id }))
+    },
+
+    ToggledRightPaneExpanded: ($) =>
+      $.evolve({ rightPaneExpanded: !$.model.rightPaneExpanded }),
+
+    RightPaneResized: ($, { widthPx }) => {
+      const viewportW = typeof window !== "undefined" ? window.innerWidth : 0
+      const clamped = clampRightPaneWidthPx(widthPx, viewportW)
+      return $.evolve({
+        rightPaneWidthPx: clamped,
+        ...($.model.rightPaneExpanded ? { rightPaneExpanded: false } : {})
+      })
+    }
+})

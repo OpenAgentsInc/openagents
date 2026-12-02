@@ -1,0 +1,1045 @@
+import { Command, type Component } from "effect/ui"
+import { OLDER_CHATS_PAGE_SIZE } from "@openagentsinc/shared/workspace-flags.ts"
+import { applyColorTheme } from "@openagentsinc/ui/Theme.ts"
+import { previewDesktopIdeTheme, syncDesktopIdePreferences } from "../../components/DesktopIdeWorkbench.ts"
+import {
+  defaultImagePrompt,
+  MAX_IMAGE_ATTACHMENTS,
+  sanitizeImageAttachments
+} from "@openagentsinc/shared/wire.ts"
+import {
+  deriveBareTitle,
+  detectBareSourceDevice,
+  generateBareUuid
+} from "../../services/BareConvexSync.ts"
+import {
+  type BareMessage,
+  type BareModel,
+  EMPTY_BARE_CREDITS,
+  isBareInteractiveAuth
+} from "../schemas.ts"
+import {
+  ERGO_MODEL_TEXT_ONLY_TOOLTIP,
+  isAnyPsionicModel,
+  isLocalPsionicModel,
+  isPsionicErgoModel,
+  LOCAL_MODEL_TEXT_ONLY_TOOLTIP,
+  isCloudAuthBypassModel,
+  isNarrowViewport,
+  isValidEmail,
+  mergeConversationsChronological,
+  upsertConversationChronological
+} from "../helpers.ts"
+import {
+  clearBareStreamDeltaBuffer,
+  focusBareInput,
+  focusLoginField,
+  isElectronLocalModelHost,
+  postNativeMessage,
+  requestBareLiveRefresh,
+  scrollThreadToBottom
+} from "../bridge.ts"
+import {
+  extractKnownSubagentIdsFromMessages,
+  fetchBareTeamsProjectsCmd,
+  fetchLocalModelStateCmd,
+  HydrateBareConvex,
+  InterruptBareTurn,
+  LoadBareConversation,
+  mergeBareMessageClientMetadata,
+  ProcessBareImages,
+  SaveBareUserMessage,
+  SetBareConversation,
+  StartBareMagicAuth,
+  StartBareOAuth,
+  SubmitBarePrompt,
+  VerifyBareMagicAuth
+} from "../commands.ts"
+import {
+  type BareStreamCommand,
+  omitBackgroundThread,
+  stashForegroundIfBusy,
+  syncSubagentsOntoMessages
+} from "../subagentsAndJobsReducer.ts"
+import { reconcileAutonomousWakeups } from "../workerEventReducer.ts"
+import { bareMessagesEquivalent } from "../views/subagentsAndJobsViews.ts"
+import { defineBareUpdateHandlers } from "./types.ts"
+
+export const authAndConversationHandlers = defineBareUpdateHandlers({
+    LoginEmailChanged: ($, msg) =>
+      $.evolve({ loginEmail: msg.value, loginError: null }),
+
+    LoginCodeChanged: ($, msg) =>
+      $.evolve({ loginCode: msg.value, loginError: null }),
+
+    LoginSubmittedEmail: ($) => {
+      if ($.model.loginPendingAction !== "none") return $.model
+      const email = $.model.loginEmail.trim().toLowerCase()
+      if (!isValidEmail(email)) {
+        return $.evolve({ loginError: "Enter a valid email address.", loginInfo: null })
+      }
+      return $.evolve({
+        loginPendingAction: "email" as const,
+        loginSentEmail: email,
+        loginError: null,
+        loginInfo: null
+      }).run(StartBareMagicAuth.make({ email }))
+    },
+
+    LoginClickedResend: ($) => {
+      if ($.model.loginPendingAction !== "none") return $.model
+      const email = ($.model.loginSentEmail || $.model.loginEmail).trim().toLowerCase()
+      if (!isValidEmail(email)) {
+        return $.evolve({
+          loginScreen: "email" as const,
+          loginError: "Enter a valid email address.",
+          loginInfo: null
+        })
+      }
+      return $.evolve({
+        loginPendingAction: "resend" as const,
+        loginError: null,
+        loginInfo: null
+      }).run(StartBareMagicAuth.make({ email }))
+    },
+
+    LoginMagicStartSettled: ($, { result }) => {
+      if (result.ok) {
+        queueMicrotask(() => focusLoginField("login-code-input"))
+        return $.evolve({
+          loginPendingAction: "none" as const,
+          loginScreen: "code" as const,
+          loginCode: "",
+          loginError: null,
+          loginInfo: "Enter the 6-digit code we emailed you."
+        })
+      }
+      return $.evolve({
+        loginPendingAction: "none" as const,
+        loginError: result.message || "Could not send log-in code. Try again.",
+        loginInfo: null
+      })
+    },
+
+    LoginSubmittedCode: ($) => {
+      if ($.model.loginPendingAction !== "none") return $.model
+      const digits = $.model.loginCode.replace(/\D/g, "")
+      if (digits.length < 4) {
+        return $.evolve({
+          loginError: "Enter the 6-digit verification code from your email.",
+          loginInfo: null
+        })
+      }
+      const email = ($.model.loginSentEmail || $.model.loginEmail).trim().toLowerCase()
+      return $.evolve({
+        loginPendingAction: "verify" as const,
+        loginError: null,
+        loginInfo: null
+      }).run(VerifyBareMagicAuth.make({ email, code: digits }))
+    },
+
+    LoginClickedChangeEmail: ($) => {
+      if ($.model.loginPendingAction !== "none") return $.model
+      queueMicrotask(() => focusLoginField("login-email-input"))
+      return $.evolve({
+        loginScreen: "email" as const,
+        loginCode: "",
+        loginError: null,
+        loginInfo: null
+      })
+    },
+
+    LoginClickedOAuth: ($, { provider }) => {
+      if ($.model.loginPendingAction !== "none") return $.model
+      const emailHint = $.model.loginEmail.trim()
+      const pendingAction = provider === "AppleOAuth" ? ("apple" as const) : ("google" as const)
+      return $.evolve({
+        loginPendingAction: pendingAction,
+        loginError: null,
+        loginInfo: null
+      }).run(
+        StartBareOAuth.make({
+          provider,
+          ...(emailHint.length > 0 ? { emailHint } : {})
+        })
+      )
+    },
+
+    LoginClickedUseLocally: ($) => {
+      if (!isElectronLocalModelHost()) return $.model
+      const lm = $.model.localModel
+      const localModelId = "psionic/inkling-2-mini"
+      const activeVar = lm
+        ? lm.variants.find((v) => v.id === lm.activeVariantId) ?? null
+        : null
+      const anyInstalled = Boolean(activeVar?.installed || lm?.variants.some((v) => v.installed))
+      syncDesktopIdePreferences({ selectedModel: localModelId })
+      postNativeMessage({ method: "setModel", model: localModelId, id: `model_${Date.now()}` })
+      postNativeMessage({ method: "enterLocalOnly", id: `local_only_${Date.now()}` })
+      const hasLocalOption = $.model.availableModels.some((m) => isLocalPsionicModel(m.id))
+      const nextModels = hasLocalOption
+        ? $.model.availableModels
+        : [
+            ...$.model.availableModels,
+            {
+              id: localModelId,
+              name: "Inkling 2 Mini (Local · $0)",
+              contextLimit: lm?.effectiveContextTokens ?? 32768,
+              outputLimit: Math.min(8192, Math.floor((lm?.effectiveContextTokens ?? 32768) / 4))
+            }
+          ]
+      if (anyInstalled) {
+        queueMicrotask(() => focusBareInput(true))
+      }
+      return $.evolve({
+        authState: "local_only" as const,
+        authAccountId: "",
+        authEmail: "",
+        authLabel: "Local Mode",
+        loginPendingAction: "none" as const,
+        loginError: null,
+        loginInfo: null,
+        loginCode: "",
+        credits: EMPTY_BARE_CREDITS,
+        creditsClaimModalOpen: false,
+        conversationsLoading: false,
+        selectedModel: localModelId,
+        availableModels: nextModels,
+        settingsOpen: false,
+        activeView: "chat" as const,
+        localModelHighlight: false,
+        attachments: [],
+        draggingImages: false,
+        attachmentError: null
+      }).run(fetchLocalModelStateCmd.make())
+    },
+
+    RequestedSignInFromLocalOnly: ($) => {
+      postNativeMessage({ method: "exitLocalOnly", id: `exit_local_${Date.now()}` })
+      queueMicrotask(() => focusLoginField("login-email-input"))
+      return $.evolve({
+        authState: "signed_out" as const,
+        settingsOpen: false,
+        activeView: "chat" as const,
+        loginScreen: "email" as const,
+        loginCode: "",
+        loginPendingAction: "none" as const,
+        loginError: null,
+        loginInfo: null
+      })
+    },
+
+    LoginAuthSettled: ($, { result }) => {
+      if (result.ok) {
+        const accountId = result.accountId ?? $.model.authAccountId
+        const shouldHydrate =
+          accountId.length > 0 &&
+          accountId !== $.model.hydratedAccountId &&
+          $.model.messages.length === 0
+        queueMicrotask(() => focusBareInput(true))
+        const next = $.evolve({
+          authState: "signed_in" as const,
+          authAccountId: accountId,
+          authEmail: result.email ?? $.model.authEmail,
+          authLabel: result.label ?? $.model.authLabel,
+          loginPendingAction: "none" as const,
+          loginError: null,
+          loginInfo: null,
+          loginCode: "",
+          ...(accountId.length > 0
+            ? {
+                hydratedAccountId: accountId,
+                conversationsLoading: shouldHydrate
+              }
+            : {})
+        })
+        return shouldHydrate
+          ? next.run(
+              HydrateBareConvex.make({ accountId }),
+              fetchBareTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true })
+            )
+          : next.run(fetchBareTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true }))
+      }
+      if (result.cancelled === true) {
+        return $.evolve({
+          loginPendingAction: "none" as const,
+          loginError: null,
+          loginInfo: null
+        })
+      }
+      return $.evolve({
+        loginPendingAction: "none" as const,
+        loginError: result.message || "Log-in did not finish. Try again.",
+        loginInfo: null
+      })
+    },
+
+    ConvexHydrated: ($, { result }) => {
+      if ($.model.authState !== "signed_in") return $.model
+      if (result.accountId !== $.model.authAccountId) return $.model
+      const mergedConversations = mergeConversationsChronological(
+        result.conversations ?? [],
+        $.model.conversations
+      )
+      const hydratedSeq = result.lastEventSeq ?? 0
+      if (
+        $.model.messages.length > 0 ||
+        $.model.loadingConversationId.length > 0 ||
+        $.model.submitting ||
+        $.model.streaming ||
+        Object.keys($.model.backgroundThreads).length > 0
+      ) {
+        return $.evolve({
+          conversations: mergedConversations,
+          conversationsLoading: false,
+          ...(result.conversationId.length > 0 && $.model.conversationId.length === 0
+            ? { conversationId: result.conversationId, lastSyncedSeq: hydratedSeq }
+            : {})
+        })
+      }
+      if (result.messages.length === 0) {
+        return $.evolve({
+          conversations: mergedConversations,
+          conversationsLoading: false,
+          ...(result.conversationId.length > 0 && $.model.conversationId.length === 0
+            ? { conversationId: result.conversationId, lastSyncedSeq: hydratedSeq }
+            : {})
+        })
+      }
+      scrollThreadToBottom(true)
+      queueMicrotask(() => scrollThreadToBottom(true))
+      const hydratedMessages =
+        result.conversationId === $.model.conversationId
+          ? mergeBareMessageClientMetadata($.model.messages, result.messages, result.conversationId)
+          : mergeBareMessageClientMetadata([], result.messages, result.conversationId)
+      const hydratedModel: BareModel = {
+        ...$.model,
+        conversations: mergedConversations,
+        conversationsLoading: false,
+        conversationId: result.conversationId,
+        lastSyncedSeq: hydratedSeq,
+        nextSeq: Math.max($.model.nextSeq, hydratedMessages.length + 1),
+        messages: syncSubagentsOntoMessages(hydratedMessages, $.model.subagents, Date.now())
+      }
+      if (
+        $.model.pendingWakeups &&
+        ($.model.pendingWakeups.conversationId === "" ||
+          $.model.pendingWakeups.conversationId === result.conversationId)
+      ) {
+        const reconciled = reconcileAutonomousWakeups(
+          hydratedModel,
+          result.conversationId,
+          $.model.pendingWakeups.wakeups,
+          Date.now()
+        )
+        return reconciled.commands.length > 0
+          ? $.set(reconciled.model).run(...reconciled.commands)
+          : $.set(reconciled.model)
+      }
+      return $.set(hydratedModel)
+    },
+
+    ConversationsSynced: ($, { accountId, conversations }) => {
+      if ($.model.authState !== "signed_in" || accountId !== $.model.authAccountId) {
+        return $.model
+      }
+      const mergedConversations = mergeConversationsChronological(
+        conversations,
+        $.model.conversations
+      )
+      return $.evolve({
+        conversations: mergedConversations,
+        conversationsLoading: false
+      })
+    },
+
+    ConversationSynced: ($, { snapshot }) => {
+      if (
+        $.model.authState !== "signed_in" ||
+        snapshot.accountId !== $.model.authAccountId ||
+        snapshot.conversationId.length === 0 ||
+        snapshot.conversationId !== $.model.conversationId ||
+        $.model.submitting ||
+        $.model.streaming ||
+        $.model.loadingConversationId.length > 0
+      ) {
+        return $.model
+      }
+      if (
+        snapshot.lastEventSeq > 0 &&
+        $.model.lastSyncedSeq > 0 &&
+        snapshot.lastEventSeq < $.model.lastSyncedSeq
+      ) {
+        return $.model
+      }
+      const hasUnsavedLocal = $.model.messages.some((m) => m.id.startsWith("msg-"))
+      if (hasUnsavedLocal && snapshot.messages.length < $.model.messages.length) {
+        return $.model
+      }
+      const localTail = $.model.messages[$.model.messages.length - 1]
+      const remoteTail = snapshot.messages[snapshot.messages.length - 1]
+      if (
+        hasUnsavedLocal &&
+        snapshot.messages.length === $.model.messages.length &&
+        localTail?.id.startsWith("msg-") &&
+        localTail.role === "assistant" &&
+        !localTail.streaming &&
+        remoteTail?.role === "assistant" &&
+        remoteTail.streaming
+      ) {
+        return $.model
+      }
+
+      const nextSyncedSeq = Math.max($.model.lastSyncedSeq, snapshot.lastEventSeq)
+      const nextConversations =
+        snapshot.updatedMs > 0
+          ? (() => {
+              const existing = $.model.conversations.find((c) => c.id === snapshot.conversationId)
+              if (!existing || snapshot.updatedMs <= existing.updatedMs) {
+                return $.model.conversations
+              }
+              return upsertConversationChronological($.model.conversations, {
+                ...existing,
+                updatedMs: snapshot.updatedMs
+              })
+            })()
+          : $.model.conversations
+
+      const mergedSnapshotMessages = mergeBareMessageClientMetadata(
+        $.model.messages,
+        snapshot.messages,
+        snapshot.conversationId
+      )
+      if (bareMessagesEquivalent($.model.messages, mergedSnapshotMessages)) {
+        if (nextSyncedSeq === $.model.lastSyncedSeq && nextConversations === $.model.conversations) {
+          return $.model
+        }
+        return $.evolve({
+          lastSyncedSeq: nextSyncedSeq,
+          conversations: nextConversations
+        })
+      }
+
+      const grew =
+        mergedSnapshotMessages.length > $.model.messages.length ||
+        (remoteTail !== undefined &&
+          (localTail === undefined ||
+            remoteTail.text.length > localTail.text.length ||
+            remoteTail.activity.length > localTail.activity.length ||
+            (localTail.streaming && !remoteTail.streaming)))
+      if (grew) {
+        scrollThreadToBottom(false, true)
+        queueMicrotask(() => scrollThreadToBottom(false, true))
+      }
+
+      return $.evolve({
+        lastSyncedSeq: nextSyncedSeq,
+        conversations: nextConversations,
+        nextSeq: Math.max($.model.nextSeq, mergedSnapshotMessages.length + 1),
+        messages: syncSubagentsOntoMessages(mergedSnapshotMessages, $.model.subagents, Date.now())
+      })
+    },
+
+    SelectedConversation: ($, { id }) => {
+      const targetId = id.trim()
+      if (targetId.length === 0 || !isBareInteractiveAuth($.model.authState)) {
+        return $.model
+      }
+      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
+      }
+      const isSignedIn = $.model.authState === "signed_in"
+      const closeAfter = isNarrowViewport()
+      if (targetId === $.model.conversationId && $.model.loadingConversationId.length === 0) {
+        if (!isSignedIn || $.model.submitting || $.model.streaming) {
+          queueMicrotask(() => focusBareInput(true))
+          return $.evolve({
+            settingsOpen: false,
+            activeView: "chat" as const,
+            previewColorTheme: null,
+            pinnedPreviewColorTheme: false,
+            ...(closeAfter ? { sidebarOpen: false } : {})
+          })
+        }
+        const nextGen = $.model.conversationLoadGen + 1
+        requestBareLiveRefresh(true)
+        queueMicrotask(() => focusBareInput(true))
+        return $.evolve({
+          settingsOpen: false,
+          activeView: "chat" as const,
+          previewColorTheme: null,
+          pinnedPreviewColorTheme: false,
+          conversationLoadGen: nextGen,
+          ...(closeAfter ? { sidebarOpen: false } : {})
+        }).run(
+          LoadBareConversation.make({
+            accountId: $.model.authAccountId,
+            conversationId: targetId,
+            gen: nextGen
+          })
+        )
+      }
+      const nextGen = $.model.conversationLoadGen + 1
+      const stashed = stashForegroundIfBusy($.model)
+      const cached = stashed[targetId]
+      if (cached !== undefined) {
+        const nextBackgroundThreads = omitBackgroundThread(stashed, targetId)
+        const isCachedBusy = cached.submitting || cached.streaming
+        scrollThreadToBottom(true)
+        queueMicrotask(() => {
+          scrollThreadToBottom(true)
+          focusBareInput(true)
+        })
+        const next = $.evolve({
+          settingsOpen: false,
+          activeView: "chat" as const,
+          previewColorTheme: null,
+          pinnedPreviewColorTheme: false,
+          conversationId: targetId,
+          activeTurnId: cached.activeTurnId,
+          submitting: cached.submitting,
+          streaming: cached.streaming,
+          lastSyncedSeq: cached.lastSyncedSeq,
+          loadingConversationId: "",
+          conversationLoadGen: nextGen,
+          attachments: [],
+          processingImages: false,
+          attachmentError: null,
+          attachmentGen: $.model.attachmentGen + 1,
+          draggingImages: false,
+          lastDeliveryAt: -1,
+          idleTimerArmed: false,
+          idleFlushDueAt: 0,
+          flushGen: $.model.flushGen + 1,
+          messages: cached.messages,
+          backgroundThreads: nextBackgroundThreads,
+          subagents: [],
+          activeSubagentId: null,
+          rightPaneMode:
+            $.model.rightPaneMode === "subagent" ? ("closed" as const) : $.model.rightPaneMode,
+          subagentsStripExpanded: null,
+          subagentDraft: "",
+          subagentSubmitting: false,
+          subagentStoppingId: null,
+          pendingWakeups: null,
+          ...(closeAfter ? { sidebarOpen: false } : {})
+        })
+        const cachedKnownChildIds = extractKnownSubagentIdsFromMessages(cached.messages)
+        const setConvCmd = SetBareConversation.make({
+          conversationId: targetId,
+          ...(cachedKnownChildIds.length > 0 ? { knownChildIds: [...cachedKnownChildIds] } : {})
+        })
+        return !isSignedIn || isCachedBusy
+          ? next.run(setConvCmd)
+          : next.run(
+              setConvCmd,
+              LoadBareConversation.make({
+                accountId: $.model.authAccountId,
+                conversationId: targetId,
+                gen: nextGen
+              })
+            )
+      }
+      if (!isSignedIn) {
+        queueMicrotask(() => focusBareInput(true))
+        return $.evolve({
+          settingsOpen: false,
+          activeView: "chat" as const,
+          previewColorTheme: null,
+          pinnedPreviewColorTheme: false,
+          conversationId: targetId,
+          activeTurnId: "",
+          submitting: false,
+          streaming: false,
+          lastSyncedSeq: 0,
+          loadingConversationId: "",
+          conversationLoadGen: nextGen,
+          attachments: [],
+          processingImages: false,
+          attachmentError: null,
+          attachmentGen: $.model.attachmentGen + 1,
+          draggingImages: false,
+          lastDeliveryAt: -1,
+          idleTimerArmed: false,
+          idleFlushDueAt: 0,
+          flushGen: $.model.flushGen + 1,
+          messages: [],
+          backgroundThreads: stashed,
+          subagents: [],
+          activeSubagentId: null,
+          rightPaneMode:
+            $.model.rightPaneMode === "subagent" ? ("closed" as const) : $.model.rightPaneMode,
+          subagentsStripExpanded: null,
+          subagentDraft: "",
+          subagentSubmitting: false,
+          subagentStoppingId: null,
+          pendingWakeups: null,
+          ...(closeAfter ? { sidebarOpen: false } : {})
+        }).run(SetBareConversation.make({ conversationId: targetId }))
+      }
+      return $.evolve({
+        settingsOpen: false,
+        activeView: "chat" as const,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false,
+        conversationId: targetId,
+        activeTurnId: "",
+        submitting: false,
+        streaming: false,
+        lastSyncedSeq: 0,
+        loadingConversationId: targetId,
+        conversationLoadGen: nextGen,
+        attachments: [],
+        processingImages: false,
+        attachmentError: null,
+        attachmentGen: $.model.attachmentGen + 1,
+        draggingImages: false,
+        lastDeliveryAt: -1,
+        idleTimerArmed: false,
+        idleFlushDueAt: 0,
+        flushGen: $.model.flushGen + 1,
+        messages: [],
+        backgroundThreads: stashed,
+        subagents: [],
+        activeSubagentId: null,
+        rightPaneMode:
+          $.model.rightPaneMode === "subagent" ? ("closed" as const) : $.model.rightPaneMode,
+        subagentsStripExpanded: null,
+        subagentDraft: "",
+        subagentSubmitting: false,
+        subagentStoppingId: null,
+        pendingWakeups: null,
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      }).run(
+        SetBareConversation.make({ conversationId: targetId }),
+        LoadBareConversation.make({
+          accountId: $.model.authAccountId,
+          conversationId: targetId,
+          gen: nextGen
+        })
+      )
+    },
+
+    ConversationLoaded: ($, { result }) => {
+      if ($.model.authState !== "signed_in" || $.model.submitting || $.model.streaming) {
+        return $.model
+      }
+      if (
+        result.accountId !== $.model.authAccountId ||
+        result.gen !== $.model.conversationLoadGen ||
+        result.conversationId !== $.model.conversationId
+      ) {
+        return $.model
+      }
+      const isBackgroundRefresh = $.model.loadingConversationId.length === 0
+      const knownChildIds = extractKnownSubagentIdsFromMessages(result.messages)
+      if (isBackgroundRefresh) {
+        if (!result.ok) return $.model
+        const hasUnsavedLocal = $.model.messages.some((m) => m.id.startsWith("msg-"))
+        if (hasUnsavedLocal && result.messages.length < $.model.messages.length) {
+          return $.model
+        }
+        const nextSyncedSeq = Math.max($.model.lastSyncedSeq, result.lastEventSeq ?? 0)
+        const mergedLoadedMessages = mergeBareMessageClientMetadata(
+          $.model.messages,
+          result.messages,
+          result.conversationId
+        )
+        if (bareMessagesEquivalent($.model.messages, mergedLoadedMessages)) {
+          return nextSyncedSeq !== $.model.lastSyncedSeq
+            ? $.evolve({ lastSyncedSeq: nextSyncedSeq })
+            : $.model
+        }
+        scrollThreadToBottom(false, true)
+        queueMicrotask(() => scrollThreadToBottom(false, true))
+        return $.evolve({
+          lastSyncedSeq: nextSyncedSeq,
+          nextSeq: Math.max($.model.nextSeq, mergedLoadedMessages.length + 1),
+          messages: syncSubagentsOntoMessages(mergedLoadedMessages, $.model.subagents, Date.now())
+        })
+      }
+      scrollThreadToBottom(true)
+      queueMicrotask(() => {
+        scrollThreadToBottom(true)
+        focusBareInput(true)
+      })
+      const loadedMessages = mergeBareMessageClientMetadata(
+        [],
+        result.messages,
+        result.conversationId
+      )
+      const loadedModel: BareModel = {
+        ...$.model,
+        loadingConversationId: "",
+        lastSyncedSeq: Math.max($.model.lastSyncedSeq, result.lastEventSeq ?? 0),
+        nextSeq: Math.max($.model.nextSeq, loadedMessages.length + 1),
+        messages: syncSubagentsOntoMessages(loadedMessages, $.model.subagents, Date.now())
+      }
+      const pending =
+        $.model.pendingWakeups &&
+        ($.model.pendingWakeups.conversationId === "" ||
+          $.model.pendingWakeups.conversationId === result.conversationId)
+          ? $.model.pendingWakeups.wakeups
+          : null
+      const reconciled = pending
+        ? reconcileAutonomousWakeups(loadedModel, result.conversationId, pending, Date.now())
+        : { model: loadedModel, commands: [] as ReadonlyArray<BareStreamCommand> }
+      const cmds: Array<
+        BareStreamCommand | Command.Command<Component.Noop, SetBareConversation>
+      > = [...reconciled.commands]
+      if (knownChildIds.length > 0) {
+        cmds.push(
+          SetBareConversation.make({
+            conversationId: result.conversationId,
+            knownChildIds: [...knownChildIds]
+          })
+        )
+      }
+      return cmds.length > 0 ? $.set(reconciled.model).run(...cmds) : $.set(reconciled.model)
+    },
+
+    StartedNewConversation: ($) => {
+      if (!isBareInteractiveAuth($.model.authState)) {
+        return $.model
+      }
+      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
+        applyColorTheme($.model.colorTheme, { persist: false })
+        previewDesktopIdeTheme($.model.colorTheme)
+      }
+      const closeAfter = isNarrowViewport()
+      const stashed = stashForegroundIfBusy($.model)
+      if (!$.model.streaming && !$.model.submitting && $.model.conversationId.length > 0) {
+        clearBareStreamDeltaBuffer($.model.conversationId)
+      }
+      queueMicrotask(() => focusBareInput(true))
+      return $.evolve({
+        settingsOpen: false,
+        activeView: "chat" as const,
+        previewColorTheme: null,
+        pinnedPreviewColorTheme: false,
+        conversationId: "",
+        activeTurnId: "",
+        submitting: false,
+        streaming: false,
+        lastSyncedSeq: 0,
+        loadingConversationId: "",
+        conversationLoadGen: $.model.conversationLoadGen + 1,
+        attachments: [],
+        processingImages: false,
+        attachmentError: null,
+        attachmentGen: $.model.attachmentGen + 1,
+        draggingImages: false,
+        lastDeliveryAt: -1,
+        idleTimerArmed: false,
+        idleFlushDueAt: 0,
+        flushGen: $.model.flushGen + 1,
+        messages: [],
+        backgroundThreads: stashed,
+        subagents: [],
+        activeSubagentId: null,
+        rightPaneMode:
+          $.model.rightPaneMode === "subagent" ? ("closed" as const) : $.model.rightPaneMode,
+        subagentsStripExpanded: null,
+        subagentDraft: "",
+        subagentSubmitting: false,
+        subagentStoppingId: null,
+        pendingWakeups: null,
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      }).run(SetBareConversation.make({ conversationId: "" }))
+    },
+
+    ToggledSidebar: ($) => {
+      if (!isBareInteractiveAuth($.model.authState)) return $.model
+      return $.evolve({ sidebarOpen: !$.model.sidebarOpen })
+    },
+
+    ClosedSidebar: ($) =>
+      $.model.sidebarOpen ? $.evolve({ sidebarOpen: false }) : $.model,
+
+    ToggledRecentGroup: ($) => $.evolve({ recentCollapsed: !$.model.recentCollapsed }),
+
+    ClickedLoadMoreConversations: ($) =>
+      $.evolve({
+        olderConversationsRevealed: $.model.olderConversationsRevealed + OLDER_CHATS_PAGE_SIZE
+      }),
+
+    DraftChanged: ($, msg) =>
+      !isBareInteractiveAuth($.model.authState) || $.model.submitting
+        ? $.model
+        : $.evolve({ draft: msg.value }),
+
+    AddedImageFiles: ($, { files }) => {
+      if (
+        !isBareInteractiveAuth($.model.authState) ||
+        $.model.submitting ||
+        $.model.streaming ||
+        $.model.loadingConversationId.length > 0 ||
+        files.length === 0
+      ) {
+        return $.model.draggingImages ? $.evolve({ draggingImages: false }) : $.model
+      }
+      if (isAnyPsionicModel($.model.selectedModel)) {
+        return $.evolve({
+          draggingImages: false,
+          attachmentError: isPsionicErgoModel($.model.selectedModel)
+            ? ERGO_MODEL_TEXT_ONLY_TOOLTIP
+            : LOCAL_MODEL_TEXT_ONLY_TOOLTIP
+        })
+      }
+      const nextGen = $.model.attachmentGen
+      return $.evolve({
+        processingImages: true,
+        attachmentError: null,
+        draggingImages: false
+      }).run(
+        ProcessBareImages.make({
+          gen: nextGen,
+          files: [...files],
+          existingCount: $.model.attachments.length
+        })
+      )
+    },
+
+    ProcessedImages: ($, { attachments, error, gen }) => {
+      if (!isBareInteractiveAuth($.model.authState) || gen !== $.model.attachmentGen) {
+        return $.model
+      }
+      const nextAttachments = [...$.model.attachments, ...attachments].slice(
+        0,
+        MAX_IMAGE_ATTACHMENTS
+      )
+      return $.evolve({
+        attachments: nextAttachments,
+        processingImages: false,
+        attachmentError: error
+      })
+    },
+
+    RemovedAttachment: ($, { id }) =>
+      $.evolve({
+        attachments: $.model.attachments.filter((att) => att.id !== id),
+        attachmentError: null
+      }),
+
+    DismissedAttachmentError: ($) =>
+      $.model.attachmentError !== null ? $.evolve({ attachmentError: null }) : $.model,
+
+    DraggingImagesChanged: ($, { dragging }) => {
+      if (!isBareInteractiveAuth($.model.authState) || isAnyPsionicModel($.model.selectedModel)) {
+        return $.model.draggingImages ? $.evolve({ draggingImages: false }) : $.model
+      }
+      return $.model.draggingImages === dragging
+        ? $.model
+        : $.evolve({ draggingImages: dragging })
+    },
+
+    Submit: ($) => {
+      // Strict client-side guard: never allow submitting prompts unless authenticated or local_only.
+      if (
+        !isBareInteractiveAuth($.model.authState) ||
+        $.model.submitting ||
+        $.model.streaming ||
+        $.model.processingImages ||
+        $.model.loadingConversationId.length > 0
+      ) {
+        return $.model
+      }
+      const trimmed = $.model.draft.trim()
+      const stagedAttachments = sanitizeImageAttachments($.model.attachments)
+      if (trimmed.length === 0 && stagedAttachments.length === 0) {
+        return $.model
+      }
+      if (trimmed.toLowerCase() === "/model" && stagedAttachments.length === 0) {
+        if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur()
+        }
+        const cmds =
+          isElectronLocalModelHost() && $.model.localModel === null
+            ? [fetchLocalModelStateCmd.make()]
+            : []
+        const tr = $.evolve({
+          draft: "",
+          modelPickerOpen: true
+        })
+        return cmds.length > 0 ? tr.run(...cmds) : tr
+      }
+      // In signed-out Local Mode, never silently black-hole a prompt sent to a cloud model.
+      // Keep the user's draft intact so the inline sign-in / switch-to-local banner handles it cleanly.
+      if ($.model.authState === "local_only" && !isCloudAuthBypassModel($.model.selectedModel)) {
+        return $.model
+      }
+      const workerPrompt =
+        trimmed.length > 0 ? trimmed : defaultImagePrompt(stagedAttachments.length)
+      const titleSource =
+        trimmed.length > 0
+          ? trimmed
+          : stagedAttachments.length === 1
+            ? stagedAttachments[0]?.name || "Image"
+            : `${stagedAttachments.length} images`
+      const isFirstMessage = $.model.messages.length === 0
+      const conversationId =
+        $.model.conversationId.length > 0 ? $.model.conversationId : generateBareUuid()
+      const turnId = generateBareUuid()
+      const now = Date.now()
+      const existingConv = $.model.conversations.find((c) => c.id === conversationId)
+      const nextConversations = upsertConversationChronological($.model.conversations, {
+        id: conversationId,
+        title:
+          existingConv && existingConv.title.trim().length > 0
+            ? existingConv.title
+            : deriveBareTitle(titleSource),
+        workspace: $.model.cwd || existingConv?.workspace || "",
+        sourceDevice: existingConv?.sourceDevice || detectBareSourceDevice(),
+        updatedMs: now
+      })
+      const userSeq = $.model.nextSeq + 1
+      const assistantSeq = userSeq + 1
+      const nextMessages: ReadonlyArray<BareMessage> = [
+        ...$.model.messages,
+        {
+          id: `msg-${userSeq}`,
+          role: "user",
+          text: trimmed,
+          rawText: trimmed,
+          ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
+          activity: [],
+          errorText: "",
+          startedAtMs: 0,
+          durationMs: null,
+          streaming: false,
+          fadeActive: false
+        },
+        {
+          id: `msg-${assistantSeq}`,
+          role: "assistant",
+          text: "",
+          rawText: "",
+          activity: [],
+          errorText: "",
+          startedAtMs: 0,
+          durationMs: null,
+          model: $.model.selectedModel,
+          streaming: true,
+          fadeActive: true
+        }
+      ]
+      scrollThreadToBottom(true)
+      queueMicrotask(() => {
+        scrollThreadToBottom(true)
+        focusBareInput(true)
+      })
+      const submitCmd = SubmitBarePrompt.make({
+        conversationId,
+        text: workerPrompt,
+        ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {})
+      })
+      const nextTransition = $.evolve({
+        conversationId,
+        conversations: nextConversations,
+        activeTurnId: turnId,
+        draft: "",
+        attachments: [],
+        processingImages: false,
+        attachmentError: null,
+        attachmentGen: $.model.attachmentGen + 1,
+        draggingImages: false,
+        submitting: true,
+        streaming: true,
+        nextSeq: assistantSeq,
+        lastDeliveryAt: -1,
+        idleTimerArmed: false,
+        idleFlushDueAt: 0,
+        flushGen: $.model.flushGen + 1,
+        messages: nextMessages,
+        backgroundThreads: omitBackgroundThread($.model.backgroundThreads, conversationId)
+      })
+      if ($.model.authState === "signed_in") {
+        return nextTransition.run(
+          submitCmd,
+          SaveBareUserMessage.make({
+            conversationId,
+            turnId,
+            text: trimmed,
+            ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
+            cwd: $.model.cwd,
+            isFirstMessage,
+            model: $.model.selectedModel
+          })
+        )
+      }
+      return nextTransition.run(submitCmd)
+    },
+
+    SubmitAck: ($, msg) => {
+      const ackConvId = msg.conversationId?.trim() ?? ""
+      if (ackConvId.length > 0 && ackConvId !== $.model.conversationId) {
+        const bg = $.model.backgroundThreads[ackConvId]
+        if (!bg) return $.model
+        if (msg.accepted) {
+          return $.evolve({
+            backgroundThreads: {
+              ...$.model.backgroundThreads,
+              [ackConvId]: { ...bg, submitting: false }
+            }
+          })
+        }
+        const prev = bg.messages
+        const last = prev[prev.length - 1]
+        const nextBgMessages =
+          last && last.role === "assistant" && last.activity.length === 0 && last.rawText.length === 0
+            ? prev.slice(0, -1)
+            : prev
+        return $.evolve({
+          backgroundThreads: {
+            ...$.model.backgroundThreads,
+            [ackConvId]: {
+              ...bg,
+              submitting: false,
+              streaming: false,
+              activeTurnId: "",
+              messages: nextBgMessages
+            }
+          }
+        })
+      }
+      scrollThreadToBottom(true)
+      queueMicrotask(() => {
+        scrollThreadToBottom(true)
+        focusBareInput(true)
+      })
+      if (msg.accepted) {
+        return $.evolve({ submitting: false })
+      }
+      const prev = $.model.messages
+      const last = prev[prev.length - 1]
+      if (last && last.role === "assistant" && last.activity.length === 0 && last.rawText.length === 0) {
+        return $.evolve({
+          submitting: false,
+          streaming: false,
+          activeTurnId: "",
+          idleTimerArmed: false,
+          idleFlushDueAt: 0,
+          flushGen: $.model.flushGen + 1,
+          messages: prev.slice(0, -1)
+        })
+      }
+      return $.evolve({
+        submitting: false,
+        streaming: false,
+        activeTurnId: "",
+        idleTimerArmed: false,
+        idleFlushDueAt: 0,
+        flushGen: $.model.flushGen + 1
+      })
+    },
+
+    Interrupt: ($) => {
+      if (!isBareInteractiveAuth($.model.authState) || !$.model.streaming) return $.model
+      return $.run(
+        InterruptBareTurn.make({
+          ...($.model.conversationId.length > 0 ? { conversationId: $.model.conversationId } : {})
+        })
+      )
+    },
+})

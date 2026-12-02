@@ -1,0 +1,1078 @@
+import { type ActivityItem } from "@openagentsinc/shared/wire.ts"
+import {
+  advanceAssistantTextScan,
+  ASSISTANT_DELIVERY_THROTTLE_MS,
+  ASSISTANT_IDLE_FLUSH_MS,
+  EMPTY_ASSISTANT_TEXT_SCAN,
+  readyAssistantBoundary
+} from "@openagentsinc/ui/streamingMarkdown.ts"
+import { applyColorTheme } from "@openagentsinc/ui/Theme.ts"
+import { generateBareUuid } from "../services/BareConvexSync.ts"
+import {
+  type BareAutonomousWakeup,
+  type BareMessage,
+  type BareModel,
+  type BareSubagentState,
+  type BareWorkerEvent,
+  EMPTY_BARE_CREDITS,
+  isBareInteractiveAuth
+} from "./schemas.ts"
+import {
+  isLocalPsionicModel,
+  upsertConversationChronological,
+  writeCachedBareMsgStats
+} from "./helpers.ts"
+import {
+  clearBareStreamDeltaBuffer,
+  defaultConvexSync,
+  focusBareInput,
+  focusLoginField,
+  isElectronLocalModelHost,
+  queueBareStreamDelta,
+  scanByMessageId,
+  scrollThreadToBottom
+} from "./bridge.ts"
+import {
+  fetchBareJobDetailCmd,
+  HydrateBareConvex,
+  SaveBareAssistantTurn,
+  ScheduleBareFadeSettle,
+  ScheduleBareStreamFlush
+} from "./commands.ts"
+import { notifyVoiceDispatchedOutcome } from "./subscriptions.ts"
+import {
+  applyBackgroundWorkerEvent,
+  applyDeltaToSubagent,
+  type BareStreamCommand,
+  closeRunningThoughts,
+  durationBetween,
+  mergeBareBackgroundJobsSync,
+  scrollSubagentPaneToBottom,
+  syncSubagentsOntoMessages,
+  upsertBareBackgroundJobSnapshot,
+  upsertBareSubagentSnapshot,
+  type WorkerUpdateResult
+} from "./subagentsAndJobsReducer.ts"
+
+export const normalizeWakeupTextForMatch = (raw: string): string =>
+  raw.replace(/\s+/g, " ").trim()
+
+export const reconcileAutonomousWakeups = (
+  model: BareModel,
+  conversationId: string,
+  wakeups: ReadonlyArray<BareAutonomousWakeup>,
+  at: number
+): WorkerUpdateResult => {
+  if (wakeups.length === 0) {
+    return { model, commands: [] }
+  }
+  const nextMessages = [...model.messages]
+  const commands: Array<BareStreamCommand> = []
+  let addedAny = false
+  let latestMs = 0
+
+  for (const w of wakeups) {
+    if (
+      (w.acknowledgedQuietly === true || w.ending === "acknowledged") &&
+      w.text.trim().length === 0 &&
+      w.errorText.trim().length === 0 &&
+      !w.activity.some((item) => item.kind !== "thought")
+    ) {
+      continue
+    }
+    const turnId = `oc-wakeup-${w.id}`
+    const convexMsgId = `convex-a-${turnId}`
+    const localMsgId = `msg-wakeup-${w.id}`
+    const normText = normalizeWakeupTextForMatch(w.text)
+    const normErr = normalizeWakeupTextForMatch(w.errorText)
+    const alreadyPresent = nextMessages.some((m) => {
+      if (m.role !== "assistant") return false
+      if (m.id === convexMsgId || m.id === localMsgId) return true
+      if (normText.length > 0 && normalizeWakeupTextForMatch(m.text) === normText) return true
+      if (
+        normText.length === 0 &&
+        normErr.length > 0 &&
+        normalizeWakeupTextForMatch(m.errorText) === normErr
+      ) {
+        return true
+      }
+      return false
+    })
+    if (alreadyPresent) continue
+
+    nextMessages.push({
+      id: localMsgId,
+      role: "assistant",
+      text: w.text,
+      rawText: w.text,
+      activity: [...w.activity],
+      errorText: w.errorText,
+      startedAtMs: w.createdMs > 0 ? w.createdMs : at > 0 ? at : Date.now(),
+      durationMs: w.durationMs,
+      streaming: false,
+      fadeActive: false
+    })
+    addedAny = true
+    if (w.createdMs > latestMs) latestMs = w.createdMs
+
+    if (model.authState === "signed_in" && conversationId.length > 0) {
+      commands.push(
+        SaveBareAssistantTurn.make({
+          conversationId,
+          turnId,
+          text: w.text,
+          activity: w.activity,
+          errorText: w.errorText,
+          ending: w.ending || "finished",
+          cwd: model.cwd,
+          model: model.selectedModel
+        })
+      )
+    }
+  }
+
+  if (!addedAny) {
+    return { model: { ...model, pendingWakeups: null }, commands: [] }
+  }
+
+  scrollThreadToBottom(false, true)
+  const nextConversations =
+    conversationId.length > 0
+      ? (() => {
+          const existing = model.conversations.find((c) => c.id === conversationId)
+          if (!existing) return model.conversations
+          const nextUpdated = Math.max(existing.updatedMs, latestMs > 0 ? latestMs : at > 0 ? at : Date.now())
+          if (nextUpdated <= existing.updatedMs) return model.conversations
+          return upsertConversationChronological(model.conversations, {
+            ...existing,
+            updatedMs: nextUpdated
+          })
+        })()
+      : model.conversations
+
+  return {
+    model: {
+      ...model,
+      messages: syncSubagentsOntoMessages(nextMessages, model.subagents, at),
+      nextSeq: Math.max(model.nextSeq, nextMessages.length + 1),
+      conversations: nextConversations,
+      pendingWakeups: null
+    },
+    commands
+  }
+}
+
+export const openAutonomousAssistantTurn = (model: BareModel, at: number): BareModel => {
+  const assistantSeq = model.nextSeq + 1
+  const turnId = generateBareUuid()
+  const nextMessages: ReadonlyArray<BareMessage> = [
+    ...model.messages,
+    {
+      id: `msg-${assistantSeq}`,
+      role: "assistant",
+      text: "",
+      rawText: "",
+      activity: [],
+      errorText: "",
+      startedAtMs: at > 0 ? at : Date.now(),
+      durationMs: null,
+      streaming: true,
+      fadeActive: true
+    }
+  ]
+  scrollThreadToBottom(false, true)
+  return {
+    ...model,
+    activeTurnId: turnId,
+    streaming: true,
+    nextSeq: assistantSeq,
+    lastDeliveryAt: -1,
+    idleTimerArmed: false,
+    idleFlushDueAt: 0,
+    flushGen: model.flushGen + 1,
+    messages: nextMessages
+  }
+}
+export const applyWorkerEvent = (
+  model: BareModel,
+  event: BareWorkerEvent,
+  at: number
+): WorkerUpdateResult => {
+  if (event.kind === "creditsRefresh") {
+    return { model, commands: [] }
+  }
+  if (event.kind === "auth") {
+    if (event.state === "signed_in") {
+      const changedAccount =
+        event.accountId.length > 0 && event.accountId !== model.hydratedAccountId
+      const shouldHydrate =
+        changedAccount && model.messages.length === 0 && !model.streaming && !model.submitting
+      const nextModel: BareModel = {
+        ...model,
+        authState: "signed_in",
+        authAccountId: event.accountId,
+        authEmail: event.email,
+        authLabel: event.label,
+        loginPendingAction: "none" as const,
+        loginError: null,
+        loginInfo: null,
+        loginCode: "",
+        ...(changedAccount
+          ? {
+              hydratedAccountId: event.accountId,
+              conversationsLoading: shouldHydrate
+            }
+          : {})
+      }
+      queueMicrotask(() => focusBareInput(true))
+      return {
+        model: nextModel,
+        commands: shouldHydrate ? [HydrateBareConvex.make({ accountId: event.accountId })] : []
+      }
+    }
+
+    if (event.state === "local_only") {
+      if (!isElectronLocalModelHost()) {
+        return { model, commands: [] }
+      }
+      const nextSelected = isLocalPsionicModel(model.selectedModel)
+        ? model.selectedModel
+        : "psionic/inkling-2-mini"
+      const hasLocalOption = model.availableModels.some((m) => isLocalPsionicModel(m.id))
+      const nextModels = hasLocalOption
+        ? model.availableModels
+        : [
+            ...model.availableModels,
+            {
+              id: "psionic/inkling-2-mini",
+              name: "Inkling 2 Mini (Local · $0)",
+              contextLimit: model.localModel?.effectiveContextTokens ?? 32768,
+              outputLimit: Math.min(
+                8192,
+                Math.floor((model.localModel?.effectiveContextTokens ?? 32768) / 4)
+              )
+            }
+          ]
+      queueMicrotask(() => focusBareInput(true))
+      return {
+        model: {
+          ...model,
+          authState: "local_only",
+          authAccountId: "",
+          authEmail: "",
+          authLabel: event.label || "Local Mode",
+          selectedModel: nextSelected,
+          availableModels: nextModels,
+          loginPendingAction: "none" as const,
+          loginError: null,
+          loginInfo: null,
+          loginCode: "",
+          credits: EMPTY_BARE_CREDITS,
+          creditsClaimModalOpen: false,
+          conversationsLoading: false
+        },
+        commands: []
+      }
+    }
+
+    if (event.state === "checking") {
+      if (model.authState === "local_only") {
+        return { model, commands: [] }
+      }
+      return {
+        model: { ...model, authState: "checking" },
+        commands: []
+      }
+    }
+
+    // Never evict an active local-only offline session on background WorkOS sign-out notices.
+    if (model.authState === "local_only") {
+      return { model, commands: [] }
+    }
+
+    // Signed out: wipe live session state and strictly re-lock to the WorkOS Login Gate.
+    clearBareStreamDeltaBuffer()
+    defaultConvexSync.clearToken()
+    scanByMessageId.clear()
+    queueMicrotask(() => focusLoginField("login-email-input"))
+    return {
+      model: {
+        ...model,
+        authState: "signed_out",
+        authAccountId: "",
+        authEmail: "",
+        authLabel: "",
+        loginScreen: "email",
+        loginCode: "",
+        loginPendingAction: "none" as const,
+        loginError: null,
+        loginInfo: null,
+        credits: EMPTY_BARE_CREDITS,
+        creditsClaimBusy: false,
+        creditsClaimError: null,
+        creditsClaimInfo: null,
+        creditsClaimDismissed: false,
+        creditsClaimModalOpen: false,
+        conversationId: "",
+        activeTurnId: "",
+        hydratedAccountId: "",
+        lastSyncedSeq: 0,
+        conversations: [],
+        conversationsLoading: false,
+        loadingConversationId: "",
+        conversationLoadGen: model.conversationLoadGen + 1,
+        draft: "",
+        attachments: [],
+        processingImages: false,
+        attachmentError: null,
+        attachmentGen: model.attachmentGen + 1,
+        draggingImages: false,
+        submitting: false,
+        streaming: false,
+        lastDeliveryAt: -1,
+        idleTimerArmed: false,
+        idleFlushDueAt: 0,
+        flushGen: model.flushGen + 1,
+        messages: [],
+        backgroundThreads: {},
+        subagents: [],
+        activeSubagentId: null,
+        jobs: [],
+        activeJobId: null,
+        jobsStripExpanded: null,
+        jobStoppingId: null,
+        jobLoadingId: null,
+        rightPaneMode: "closed" as const,
+        rightPaneExpanded: false,
+        subagentsStripExpanded: null,
+        subagentDraft: "",
+        subagentSubmitting: false,
+        subagentStoppingId: null,
+        subagentClockMs: 0,
+        pendingWakeups: null
+      },
+      commands: []
+    }
+  }
+
+  if (event.kind === "cwd") {
+    const nextCwd = event.cwd.trim()
+    const nextRecent = event.recentCwds.filter((p) => p.trim().length > 0)
+    return {
+      model: {
+        ...model,
+        cwd: nextCwd.length > 0 ? nextCwd : model.cwd,
+        recentCwds:
+          nextRecent.length > 0
+            ? nextRecent
+            : nextCwd.length > 0
+              ? [nextCwd]
+              : model.recentCwds
+      },
+      commands: []
+    }
+  }
+
+  if (event.kind === "update") {
+    return {
+      model: {
+        ...model,
+        updateState: event.state
+      },
+      commands: []
+    }
+  }
+
+  if (event.kind === "appVersion") {
+    return {
+      model: {
+        ...model,
+        appVersion: event.version
+      },
+      commands: []
+    }
+  }
+
+  if (event.kind === "colorTheme") {
+    if (model.previewColorTheme === null && !model.pinnedPreviewColorTheme) {
+      applyColorTheme(event.colorTheme, { persist: true })
+    }
+    return {
+      model: {
+        ...model,
+        colorTheme: event.colorTheme
+      },
+      commands: []
+    }
+  }
+
+  // Strict auth gate: never process or display inference/worker events while unauthenticated.
+  if (!isBareInteractiveAuth(model.authState)) {
+    return { model, commands: [] }
+  }
+
+  if (event.kind === "subagent_update") {
+    const nextSubagents = upsertBareSubagentSnapshot(model.subagents, event.subagent)
+    const nextMessages = syncSubagentsOntoMessages(model.messages, nextSubagents, at > 0 ? at : Date.now())
+    return {
+      model: {
+        ...model,
+        subagents: nextSubagents,
+        messages: nextMessages,
+        ...(model.subagentStoppingId === event.subagent.id && event.subagent.status !== "running"
+          ? { subagentStoppingId: null }
+          : {})
+      },
+      commands: []
+    }
+  }
+
+  if (event.kind === "subagent_activity") {
+    const idx = model.subagents.findIndex((s) => s.id === event.subagentId)
+    if (idx === -1) return { model, commands: [] }
+    const updated = applyDeltaToSubagent(model.subagents[idx]!, event.delta, at)
+    const nextSubagents = [...model.subagents]
+    nextSubagents[idx] = updated
+    const nextMessages = syncSubagentsOntoMessages(model.messages, nextSubagents, at > 0 ? at : Date.now())
+    if (model.activeSubagentId === event.subagentId) {
+      scrollSubagentPaneToBottom()
+    }
+    return {
+      model: {
+        ...model,
+        subagents: nextSubagents,
+        messages: nextMessages
+      },
+      commands: []
+    }
+  }
+
+  if (event.kind === "subagents_sync") {
+    const nextSubagents = [...event.subagents].sort((a, b) => a.startedAtMs - b.startedAtMs)
+    const nextMessages = syncSubagentsOntoMessages(model.messages, nextSubagents, at > 0 ? at : Date.now())
+    const activeStillPresent =
+      model.activeSubagentId !== null &&
+      nextSubagents.some((s) => s.id === model.activeSubagentId)
+    return {
+      model: {
+        ...model,
+        subagents: nextSubagents,
+        activeSubagentId: activeStillPresent ? model.activeSubagentId : null,
+        rightPaneMode:
+          !activeStillPresent && model.rightPaneMode === "subagent"
+            ? ("closed" as const)
+            : model.rightPaneMode,
+        messages: nextMessages
+      },
+      commands: []
+    }
+  }
+
+  if (event.kind === "job_update") {
+    const prevJob = model.jobs.find((j) => j.id === event.job.id)
+    const nextJobs = upsertBareBackgroundJobSnapshot(model.jobs, event.job)
+    const isViewingThisJob =
+      model.rightPaneMode === "jobs" && model.activeJobId === event.job.id
+    const transitionedToTerminal =
+      prevJob?.status === "running" && event.job.status !== "running"
+    const previewChanged =
+      event.job.outputPreview.length > 0 &&
+      event.job.outputPreview !== (prevJob?.outputPreview ?? "")
+    const shouldRefreshDetail = isViewingThisJob && (transitionedToTerminal || previewChanged)
+    return {
+      model: {
+        ...model,
+        jobs: nextJobs,
+        ...(model.jobStoppingId === event.job.id && event.job.status !== "running"
+          ? { jobStoppingId: null }
+          : {})
+      },
+      commands: shouldRefreshDetail
+        ? [fetchBareJobDetailCmd.make({ jobId: event.job.id })]
+        : []
+    }
+  }
+
+  if (event.kind === "jobs_sync") {
+    const nextJobs = mergeBareBackgroundJobsSync(model.jobs, event.jobs)
+    const activeStillPresent =
+      model.activeJobId !== null && nextJobs.some((j) => j.id === model.activeJobId)
+    return {
+      model: {
+        ...model,
+        jobs: nextJobs,
+        activeJobId: activeStillPresent ? model.activeJobId : null,
+        rightPaneMode:
+          !activeStillPresent && model.rightPaneMode === "jobs"
+            ? ("closed" as const)
+            : model.rightPaneMode
+      },
+      commands: []
+    }
+  }
+
+  if (event.kind === "session_wakeups_sync") {
+    if (event.wakeups.length === 0) {
+      return { model, commands: [] }
+    }
+    const targetConvId = event.conversationId.trim()
+    // Background wakeup for a different conversation: persist to Convex without touching the visible thread.
+    if (
+      targetConvId.length > 0 &&
+      model.conversationId.length > 0 &&
+      targetConvId !== model.conversationId
+    ) {
+      const nonQuietWakeups = event.wakeups.filter(
+        (w) =>
+          !(
+            (w.acknowledgedQuietly === true || w.ending === "acknowledged") &&
+            w.text.trim().length === 0 &&
+            w.errorText.trim().length === 0 &&
+            !w.activity.some((item) => item.kind !== "thought")
+          )
+      )
+      if (nonQuietWakeups.length === 0) {
+        return { model, commands: [] }
+      }
+      const commands: Array<BareStreamCommand> =
+        model.authState === "signed_in"
+          ? nonQuietWakeups.map((w) =>
+              SaveBareAssistantTurn.make({
+                conversationId: targetConvId,
+                turnId: `oc-wakeup-${w.id}`,
+                text: w.text,
+                activity: w.activity,
+                errorText: w.errorText,
+                ending: w.ending || "finished",
+                cwd: model.cwd,
+                model: model.selectedModel
+              })
+            )
+          : []
+      const latestMs = nonQuietWakeups.reduce((acc, w) => Math.max(acc, w.createdMs), 0)
+      const existing = model.conversations.find((c) => c.id === targetConvId)
+      const nextConversations =
+        existing !== undefined
+          ? upsertConversationChronological(model.conversations, {
+              ...existing,
+              updatedMs: Math.max(existing.updatedMs, latestMs > 0 ? latestMs : at > 0 ? at : Date.now())
+            })
+          : model.conversations
+      return {
+        model: { ...model, conversations: nextConversations },
+        commands
+      }
+    }
+    const activeConvId = targetConvId || model.conversationId
+    // Wait until Convex history finishes loading so we deduplicate accurately against saved messages.
+    if (
+      model.loadingConversationId.length > 0 ||
+      (model.messages.length === 0 && activeConvId.length > 0)
+    ) {
+      return {
+        model: {
+          ...model,
+          pendingWakeups: {
+            conversationId: activeConvId,
+            wakeups: [...event.wakeups]
+          }
+        },
+        commands: []
+      }
+    }
+    if (model.streaming || model.submitting) {
+      return { model, commands: [] }
+    }
+    return reconcileAutonomousWakeups(model, activeConvId, event.wakeups, at)
+  }
+
+  const evConvId = event.conversationId?.trim() ?? ""
+  if (evConvId.length > 0 && evConvId !== model.conversationId) {
+    return applyBackgroundWorkerEvent(model, evConvId, event, at)
+  }
+  if (
+    evConvId.length === 0 &&
+    event.kind !== "turn_started" &&
+    !model.streaming &&
+    !model.submitting
+  ) {
+    const activeBg = Object.values(model.backgroundThreads).find(
+      (thread) => thread.streaming || thread.submitting
+    )
+    if (activeBg) {
+      return applyBackgroundWorkerEvent(model, activeBg.conversationId, event, at)
+    }
+  }
+
+  if (event.kind === "turn_started") {
+    if (model.streaming) {
+      return { model, commands: [] }
+    }
+    return {
+      model: openAutonomousAssistantTurn(model, at),
+      commands: []
+    }
+  }
+
+  // Belt-and-suspenders: if an autonomous parent wakeup streams content without a preceding
+  // `turn_started` event, open a fresh streaming assistant turn with a fresh `activeTurnId` so it
+  // never mutates a finished message or skips Convex persistence on `ended`.
+  const workingModel =
+    !model.streaming &&
+    (event.kind === "thought" ||
+      event.kind === "reply" ||
+      event.kind === "ask" ||
+      event.kind === "subagent_spawned")
+      ? openAutonomousAssistantTurn(model, at)
+      : model
+
+  if (workingModel.messages.length === 0) return { model: workingModel, commands: [] }
+  const lastIdx = workingModel.messages.length - 1
+  const last = workingModel.messages[lastIdx]
+  if (!last || last.role !== "assistant") return { model: workingModel, commands: [] }
+
+  let nextSeq = workingModel.nextSeq
+  let lastDeliveryAt = workingModel.lastDeliveryAt
+  let flushGen = workingModel.flushGen
+  let idleTimerArmed = workingModel.idleTimerArmed
+  let idleFlushDueAt = workingModel.idleFlushDueAt
+  const activity = [...last.activity]
+  let nextSubagents: ReadonlyArray<BareSubagentState> = workingModel.subagents
+  let replyText = last.text
+  let replyRawText = last.rawText
+  let errorText = last.errorText
+  const startedAtMs = last.startedAtMs > 0 ? last.startedAtMs : at
+  let firstTokenAtMs = last.firstTokenAtMs
+  let durationMs = last.durationMs
+  let messageModel = last.model
+  let messageStats = last.stats
+  let streaming = last.streaming
+  let fadeActive = last.fadeActive
+  const commands: Array<BareStreamCommand> = []
+  let shouldScroll = false
+  let smoothScroll = false
+
+  const promoteInterimReply = () => {
+    const trimmed = replyRawText.trim()
+    if (trimmed.length > 0) {
+      nextSeq += 1
+      activity.push({
+        id: `act-${nextSeq}`,
+        kind: "said",
+        text: trimmed,
+        running: false
+      })
+    }
+    replyText = ""
+    replyRawText = ""
+    scanByMessageId.delete(last.id)
+    lastDeliveryAt = -1
+    idleFlushDueAt = 0
+  }
+
+  switch (event.kind) {
+    case "thought": {
+      if (event.text.length === 0) return { model: workingModel, commands: [] }
+      if (firstTokenAtMs === undefined && at > 0) firstTokenAtMs = at
+      if (workingModel.authState === "signed_in") {
+        queueBareStreamDelta(
+          workingModel.conversationId,
+          workingModel.activeTurnId,
+          "thinking_delta",
+          event.text
+        )
+      }
+      if (replyRawText.length > 0) {
+        promoteInterimReply()
+      }
+      const tail = activity[activity.length - 1]
+      if (tail && tail.kind === "thought" && tail.running === true) {
+        activity[activity.length - 1] = {
+          ...tail,
+          text: `${tail.text ?? ""}${event.text}`
+        }
+      } else {
+        nextSeq += 1
+        activity.push({
+          id: `act-${nextSeq}`,
+          kind: "thought",
+          text: event.text,
+          running: true,
+          ...(at > 0 ? { startedAtMs: at } : {})
+        })
+      }
+      shouldScroll = true
+      break
+    }
+    case "ask": {
+      closeRunningThoughts(activity, at)
+      if (replyRawText.length > 0) {
+        promoteInterimReply()
+      }
+      nextSeq += 1
+      activity.push({
+        id: `act-${nextSeq}`,
+        kind: "command",
+        command: event.command || "command",
+        output: "",
+        running: true,
+        ...(at > 0 ? { startedAtMs: at } : {})
+      })
+      shouldScroll = true
+      break
+    }
+    case "command": {
+      closeRunningThoughts(activity, at)
+      if (replyRawText.length > 0) {
+        promoteInterimReply()
+      }
+      let matched = -1
+      for (let i = activity.length - 1; i >= 0; i -= 1) {
+        const item = activity[i]
+        if (item && item.kind === "command" && item.running === true) {
+          if (item.command === event.command || matched === -1) {
+            matched = i
+            if (item.command === event.command) break
+          }
+        }
+      }
+      if (matched !== -1) {
+        const cur = activity[matched]!
+        const itemDuration = durationBetween(cur.startedAtMs, at)
+        activity[matched] = {
+          ...cur,
+          command: event.command || cur.command || "command",
+          exit: event.exit,
+          timedOut: event.timedOut,
+          output: event.output,
+          running: false,
+          ...(itemDuration !== undefined ? { durationMs: itemDuration } : {})
+        }
+      } else {
+        nextSeq += 1
+        activity.push({
+          id: `act-${nextSeq}`,
+          kind: "command",
+          command: event.command || "command",
+          exit: event.exit,
+          timedOut: event.timedOut,
+          output: event.output,
+          running: false
+        })
+      }
+      shouldScroll = true
+      break
+    }
+    case "view": {
+      closeRunningThoughts(activity, at)
+      if (replyRawText.length > 0) {
+        promoteInterimReply()
+      }
+      nextSeq += 1
+      activity.push({
+        id: `act-${nextSeq}`,
+        kind: "view",
+        path: event.path,
+        found: event.found,
+        running: false
+      })
+      shouldScroll = true
+      break
+    }
+    case "reply": {
+      if (event.text.length === 0) return { model: workingModel, commands: [] }
+      if (firstTokenAtMs === undefined && at > 0) firstTokenAtMs = at
+      if (workingModel.authState === "signed_in") {
+        queueBareStreamDelta(
+          workingModel.conversationId,
+          workingModel.activeTurnId,
+          "text_delta",
+          event.text
+        )
+      }
+      closeRunningThoughts(activity, at)
+      replyRawText += event.text
+
+      const throttled =
+        lastDeliveryAt >= 0 && at - lastDeliveryAt < ASSISTANT_DELIVERY_THROTTLE_MS
+      if (!throttled) {
+        const prevScan = scanByMessageId.get(last.id) ?? EMPTY_ASSISTANT_TEXT_SCAN
+        const scan = advanceAssistantTextScan(prevScan, replyRawText)
+        scanByMessageId.set(last.id, scan)
+        const boundary = readyAssistantBoundary(scan)
+        const ready = boundary === -1 ? "" : replyRawText.slice(0, boundary)
+        if (ready.length > 0 && !replyText.startsWith(ready)) {
+          replyText = ready
+          lastDeliveryAt = at
+          shouldScroll = true
+          smoothScroll = true
+        }
+      }
+
+      if (replyText !== replyRawText) {
+        idleFlushDueAt = at + ASSISTANT_IDLE_FLUSH_MS
+        if (!idleTimerArmed) {
+          flushGen += 1
+          idleTimerArmed = true
+          commands.push(
+            ScheduleBareStreamFlush.make({
+              gen: flushGen,
+              delayMs: ASSISTANT_IDLE_FLUSH_MS,
+              wakeAt: idleFlushDueAt
+            })
+          )
+        }
+      } else {
+        idleFlushDueAt = 0
+      }
+      break
+    }
+    case "subagent_spawned": {
+      closeRunningThoughts(activity, at)
+      if (replyRawText.length > 0) {
+        promoteInterimReply()
+      }
+      const ticketItemId = `act-sub-t${event.ticket}`
+      const isRealSession = event.id.startsWith("ses_")
+      const isRunning = event.status === "running"
+      let existingIdx = activity.findIndex(
+        (it) =>
+          it.kind === "subagent" &&
+          (it.id === ticketItemId || (isRealSession && it.subagentId === event.id))
+      )
+      if (existingIdx === -1 && isRealSession) {
+        existingIdx = activity.findIndex(
+          (it) =>
+            it.kind === "subagent" &&
+            (!it.subagentId || it.subagentId.startsWith("pending:")) &&
+            it.description === event.description
+        )
+      }
+      const nextItem: ActivityItem = {
+        id: existingIdx >= 0 ? activity[existingIdx]!.id : ticketItemId,
+        kind: "subagent",
+        ...(isRealSession ? { subagentId: event.id } : {}),
+        agent: event.agent,
+        description: event.description,
+        directory: event.directory,
+        status: event.status,
+        running: isRunning,
+        ...(event.output.length > 0 ? { output: event.output } : {}),
+        ...(at > 0
+          ? {
+              startedAtMs:
+                existingIdx >= 0 && activity[existingIdx]!.startedAtMs
+                  ? activity[existingIdx]!.startedAtMs
+                  : at
+            }
+          : {})
+      }
+      if (existingIdx >= 0) {
+        activity[existingIdx] = { ...activity[existingIdx]!, ...nextItem }
+      } else {
+        activity.push(nextItem)
+      }
+      if (isRealSession) {
+        nextSubagents = upsertBareSubagentSnapshot(nextSubagents, {
+          id: event.id,
+          parentSessionId: event.parentSessionId,
+          agent: event.agent,
+          title: event.description,
+          description: event.description,
+          prompt: event.prompt,
+          directory: event.directory,
+          status: event.status,
+          startedAtMs: at > 0 ? at : Date.now(),
+          endedAtMs: isRunning ? null : at > 0 ? at : Date.now(),
+          toolCount: 0,
+          currentAction: isRunning ? "Working…" : "",
+          waitingPermission: false,
+          reply: "",
+          errorText: event.status === "failed" ? event.output : ""
+        })
+      }
+      shouldScroll = true
+      break
+    }
+    case "fire_loop_halted": {
+      closeRunningThoughts(activity, at)
+      shouldScroll = true
+      break
+    }
+    case "ended": {
+      clearBareStreamDeltaBuffer(model.conversationId)
+      closeRunningThoughts(activity, at)
+      const flushed = replyText !== replyRawText
+      replyText = replyRawText
+      scanByMessageId.delete(last.id)
+      streaming = false
+      lastDeliveryAt = -1
+      idleFlushDueAt = 0
+      idleTimerArmed = false
+      flushGen += 1
+      const interrupted = event.ending === "interrupted" || event.ending === "stopped"
+      for (let i = 0; i < activity.length; i += 1) {
+        const item = activity[i]
+        // Background subagents continue running independently after the parent turn finishes.
+        if (item && item.running === true && item.kind !== "subagent") {
+          const itemDuration = durationBetween(item.startedAtMs, at)
+          activity[i] = {
+            ...item,
+            running: false,
+            ...(interrupted ? { interrupted: true } : {}),
+            ...(itemDuration !== undefined ? { durationMs: itemDuration } : {})
+          }
+        }
+      }
+      const turnDuration = durationBetween(startedAtMs, at)
+      if (turnDuration !== undefined) {
+        durationMs = turnDuration
+      }
+      const fallbackTtftMs =
+        firstTokenAtMs !== undefined && startedAtMs > 0 && firstTokenAtMs >= startedAtMs
+          ? Math.round(firstTokenAtMs - startedAtMs)
+          : 0
+      const resolvedModel = event.stats?.model || messageModel || workingModel.selectedModel
+      messageModel = resolvedModel
+      if (event.stats !== undefined) {
+        messageStats = {
+          ...event.stats,
+          model: resolvedModel,
+          ttftMs: event.stats.ttftMs > 0 ? event.stats.ttftMs : fallbackTtftMs
+        }
+      } else if (fallbackTtftMs > 0) {
+        messageStats = {
+          model: resolvedModel,
+          ttftMs: fallbackTtftMs,
+          decodeMs: Math.max(1, turnDuration ?? 1),
+          outputTokens: 0,
+          tokPerSec: 0
+        }
+      }
+      writeCachedBareMsgStats(workingModel.conversationId, replyText, messageStats)
+      const isErr =
+        event.ending === "error" ||
+        event.ending === "failed" ||
+        event.ending === "usage_limit" ||
+        event.ending === "auth_required"
+      const endedNote = event.text.trim()
+      if (isErr && endedNote.length > 0) {
+        errorText = endedNote
+      } else if (interrupted && endedNote.length > 0 && replyText.trim().length === 0) {
+        errorText = endedNote
+      }
+      const isQuietAck =
+        event.ending === "acknowledged" &&
+        replyText.trim().length === 0 &&
+        errorText.trim().length === 0 &&
+        !activity.some((item) => item.kind !== "thought")
+      if (isQuietAck) {
+        return {
+          model: {
+            ...workingModel,
+            nextSeq,
+            lastDeliveryAt,
+            flushGen,
+            idleTimerArmed,
+            idleFlushDueAt,
+            streaming: false,
+            activeTurnId: "",
+            submitting: false,
+            messages: workingModel.messages.slice(0, lastIdx)
+          },
+          commands
+        }
+      }
+      if (replyText.length > 0) {
+        fadeActive = true
+        commands.push(ScheduleBareFadeSettle.make({ messageId: last.id }))
+      } else {
+        fadeActive = false
+      }
+      if (
+        workingModel.authState === "signed_in" &&
+        workingModel.conversationId.length > 0 &&
+        workingModel.activeTurnId.length > 0
+      ) {
+        commands.push(
+          SaveBareAssistantTurn.make({
+            conversationId: workingModel.conversationId,
+            turnId: workingModel.activeTurnId,
+            text: replyText,
+            activity,
+            errorText,
+            ending: event.ending,
+            cwd: workingModel.cwd,
+            model: workingModel.selectedModel
+          })
+        )
+      }
+      notifyVoiceDispatchedOutcome(workingModel.conversationId, {
+        ending: event.ending,
+        replyText,
+        errorText
+      })
+      shouldScroll = true
+      smoothScroll = flushed
+      break
+    }
+  }
+
+  const nextMessages = [...workingModel.messages]
+  nextMessages[lastIdx] = {
+    ...last,
+    text: replyText,
+    rawText: replyRawText,
+    activity,
+    errorText,
+    startedAtMs,
+    ...(firstTokenAtMs !== undefined ? { firstTokenAtMs } : {}),
+    durationMs,
+    ...(messageModel !== undefined ? { model: messageModel } : {}),
+    ...(messageStats !== undefined ? { stats: messageStats } : {}),
+    streaming,
+    fadeActive
+  }
+  if (shouldScroll) {
+    scrollThreadToBottom(false, smoothScroll)
+  }
+
+  const nextConversations =
+    event.kind === "ended" && workingModel.conversationId.length > 0
+      ? (() => {
+          const existing = workingModel.conversations.find(
+            (c) => c.id === workingModel.conversationId
+          )
+          if (!existing) return workingModel.conversations
+          return upsertConversationChronological(workingModel.conversations, {
+            ...existing,
+            updatedMs: at > 0 ? at : Date.now()
+          })
+        })()
+      : workingModel.conversations
+
+  return {
+    model: {
+      ...workingModel,
+      conversations: nextConversations,
+      nextSeq,
+      lastDeliveryAt,
+      flushGen,
+      idleTimerArmed,
+      idleFlushDueAt,
+      streaming,
+      activeTurnId: streaming ? workingModel.activeTurnId : "",
+      ...(event.kind === "ended"
+        ? {
+            inferenceDismissedTurnId: null,
+            inferenceLiveActive: false,
+            inferenceLivePhase: "idle" as const,
+            inferenceLiveTokPerSec: 0
+          }
+        : {}),
+      messages: nextMessages,
+      subagents: nextSubagents
+    },
+    commands
+  }
+}
