@@ -1,7 +1,19 @@
-/* Electron native window drag regions (shared IDE workbench chrome lives in web/src/styles/ide-workbench.css) */
-html[data-desktop-host="electron"] [data-slot="sidebar-header"],
-html[data-desktop-host="electron"] .oa-bare-header,
-html[data-desktop-host="electron"] .oa-ide-dock-header {
+/* Declarative Electron native window drag-region contract (@openagentsinc/ui).
+ * Default all elements to `initial`, opt in explicitly via `[data-electron-drag]`
+ * (and canonical header slots), and allow top-layer popovers/dialogs/DnD to suspend
+ * window dragging globally via `html.electron-disable-drag`. */
+@layer base {
+  :where(html[data-desktop-host="electron"]) *,
+  :where(html[data-desktop-host="electron"]) ::before,
+  :where(html[data-desktop-host="electron"]) ::after {
+    -webkit-app-region: initial;
+    app-region: initial;
+  }
+}
+
+html[data-desktop-host="electron"]:not(.electron-disable-drag) [data-electron-drag],
+html[data-desktop-host="electron"]:not(.electron-disable-drag) .oa-bare-header,
+html[data-desktop-host="electron"]:not(.electron-disable-drag) .oa-ide-dock-header {
   -webkit-app-region: drag;
   app-region: drag;
 }
@@ -12,9 +24,8 @@ html[data-desktop-host="electron"] .oa-bare-workspace [data-slot="sidebar-header
   app-region: no-drag;
 }
 
-/* Interactive controls, top-layer popovers, dropdown options, and modal outside-click blockers
- * must never inherit drag from an ancestor header — otherwise Electron on macOS turns the
- * entire dropdown/blocker into a native NSWindow drag region and swallows all clicks. */
+/* Interactive controls, top-layer popovers, dialogs, and explicit opt-outs never inherit drag. */
+html[data-desktop-host="electron"] [data-electron-no-drag],
 html[data-desktop-host="electron"] button,
 html[data-desktop-host="electron"] a,
 html[data-desktop-host="electron"] input,

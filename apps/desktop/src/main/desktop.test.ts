@@ -9,6 +9,15 @@ import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { Arch, type AfterPackContext } from "electron-builder"
+import {
+  DESKTOP_BRIDGE_VERSION,
+  createHapticCooldownGate,
+  isTrustedAppUrl,
+  parseDesktopBootstrapArg,
+  serializeDesktopBootstrapArg,
+  type DesktopBootstrapState
+} from "@openagentsinc/shared/electron-bridge.ts"
+import { resolveInitialRendererUrl } from "./windows/scheme.ts"
 
 vi.mock("electron", () => ({
   app: {
@@ -2300,13 +2309,15 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
   })
 
   it("excludes top-layer popovers, dropdown options, and modal blockers from Electron window drag regions", () => {
-    const electronCssPath = path.resolve(__dirname, "../renderer/electron.css")
-    const electronCss = fs.readFileSync(electronCssPath, "utf8")
-    const controlsStartIdx = electronCss.indexOf('html[data-desktop-host="electron"] button')
+    const desktopChromeCssPath = path.resolve(__dirname, "../../../../packages/ui/styles/desktop-chrome.css")
+    const desktopChromeCss = fs.readFileSync(desktopChromeCssPath, "utf8")
+    expect(desktopChromeCss).toContain("[data-electron-drag]")
+    expect(desktopChromeCss).toContain("electron-disable-drag")
+    const controlsStartIdx = desktopChromeCss.indexOf('html[data-desktop-host="electron"] [data-electron-no-drag]')
     expect(controlsStartIdx).toBeGreaterThan(-1)
-    const noDragBlockIdx = electronCss.indexOf("-webkit-app-region: no-drag", controlsStartIdx)
+    const noDragBlockIdx = desktopChromeCss.indexOf("-webkit-app-region: no-drag", controlsStartIdx)
     expect(noDragBlockIdx).toBeGreaterThan(controlsStartIdx)
-    const noDragSection = electronCss.slice(controlsStartIdx, noDragBlockIdx)
+    const noDragSection = desktopChromeCss.slice(controlsStartIdx, noDragBlockIdx)
     for (const selector of [
       "[popover]",
       "[popover] *",
@@ -2696,6 +2707,106 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
           { color: "#00000000", symbolColor: "#0f0f0f", height: 44 }
         ])
       }
+    } finally {
+      store.close()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("serializes/parses --oa-desktop-state= synchronously, enforces origin & route trust, rate-limits haptics, and persists theme snapshots", () => {
+    const sampleState: DesktopBootstrapState = {
+      bridgeVersion: DESKTOP_BRIDGE_VERSION,
+      origin: "openagents://app",
+      os: "macos",
+      version: "1.0.0",
+      channel: "prod",
+      commit: "abcdef1234",
+      isDevBuild: false,
+      appVersionLabel: "1.0.0",
+      cwd: "/tmp/project",
+      recentCwds: ["/tmp/project"],
+      theme: {
+        id: "institute-noir",
+        isDark: true,
+        backgroundColor: "#09090a",
+        symbolColor: "#f3f2ee"
+      },
+      nativeTheme: {
+        shouldUseDarkColors: true,
+        shouldUseHighContrastColors: false,
+        shouldDifferentiateWithoutColor: false
+      },
+      navigation: {
+        canGoBack: false,
+        canGoForward: false
+      },
+      systemLocale: "en-US"
+    }
+
+    const arg = serializeDesktopBootstrapArg(sampleState)
+    expect(parseDesktopBootstrapArg(["electron", arg])).toEqual(sampleState)
+    expect(parseDesktopBootstrapArg(["electron", "--oa-desktop-state=not-json"])).toBeNull()
+    expect(parseDesktopBootstrapArg(["electron", arg, arg])).toBeNull()
+
+    // Origin & route security boundary
+    expect(isTrustedAppUrl("openagents://app/index.html", { isPackaged: true })).toBe(true)
+    expect(isTrustedAppUrl("https://openagents.com/app", { isPackaged: true })).toBe(true)
+    expect(isTrustedAppUrl("https://openagents.com/app/threads/123", { isPackaged: true })).toBe(true)
+    expect(isTrustedAppUrl("https://openagents.com/", { isPackaged: true })).toBe(false)
+    expect(isTrustedAppUrl("https://openagents.com/pricing", { isPackaged: true })).toBe(false)
+    expect(isTrustedAppUrl("https://openagents.com/auth/login", { isPackaged: true })).toBe(false)
+    expect(isTrustedAppUrl("https://openagents.com/api/v1/health", { isPackaged: true })).toBe(false)
+    expect(isTrustedAppUrl("https://evil.example/app", { isPackaged: true })).toBe(false)
+    expect(isTrustedAppUrl("http://localhost:5173/app", { isPackaged: true })).toBe(false)
+    expect(isTrustedAppUrl("http://localhost:5173/app", { isPackaged: false })).toBe(true)
+    expect(isTrustedAppUrl("https://staging.openagents.com/app", { isPackaged: true, channel: "prod" })).toBe(false)
+    expect(isTrustedAppUrl("https://staging.openagents.com/app", { isPackaged: true, channel: "beta" })).toBe(true)
+
+    // 50ms haptic cooldown gate
+    const gate = createHapticCooldownGate(50)
+    expect(gate.accept("invalid", 1000)).toBe(false)
+    expect(gate.accept("generic", 1000)).toBe(true)
+    expect(gate.accept("alignment", 1020)).toBe(false)
+    expect(gate.accept("levelChange", 1050)).toBe(true)
+
+    // Hybrid live-web / offline fallback URL resolver
+    const prevLive = process.env["OA_DESKTOP_LIVE_WEB"]
+    const prevOffline = process.env["OA_DESKTOP_OFFLINE"]
+    const prevSmoke = process.env["OA_SMOKE_EXIT"]
+    try {
+      delete process.env["OA_SMOKE_EXIT"]
+      delete process.env["OA_DESKTOP_OFFLINE"]
+      process.env["OA_DESKTOP_LIVE_WEB"] = "1"
+      expect(resolveInitialRendererUrl("index.html")).toBe("https://openagents.com/app")
+
+      process.env["OA_DESKTOP_OFFLINE"] = "1"
+      expect(resolveInitialRendererUrl("index.html")).toBe("openagents://app/index.html")
+    } finally {
+      if (prevLive === undefined) delete process.env["OA_DESKTOP_LIVE_WEB"]
+      else process.env["OA_DESKTOP_LIVE_WEB"] = prevLive
+      if (prevOffline === undefined) delete process.env["OA_DESKTOP_OFFLINE"]
+      else process.env["OA_DESKTOP_OFFLINE"] = prevOffline
+      if (prevSmoke === undefined) delete process.env["OA_SMOKE_EXIT"]
+      else process.env["OA_SMOKE_EXIT"] = prevSmoke
+    }
+
+    // SQLite persisted theme snapshot round-trip
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-theme-snap-"))
+    const store = createDesktopStore(path.join(tmp, "desktop.db"))
+    try {
+      expect(store.getThemeSnapshot?.()).toBeNull()
+      store.saveThemeSnapshot?.({
+        id: "institute-noir",
+        isDark: true,
+        backgroundColor: "#09090a",
+        symbolColor: "#f3f2ee"
+      })
+      expect(store.getThemeSnapshot?.()).toEqual({
+        id: "institute-noir",
+        isDark: true,
+        backgroundColor: "#09090a",
+        symbolColor: "#f3f2ee"
+      })
     } finally {
       store.close()
       fs.rmSync(tmp, { recursive: true, force: true })

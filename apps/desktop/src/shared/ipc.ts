@@ -8,7 +8,23 @@ export const OA_IPC = {
   SHORTCUT: "oa:desktop:shortcut",
   GET_INITIAL_STATE: "oa:desktop:initial-state",
   IDE_INVOKE: "oa:desktop:ide-invoke",
-  IDE_EVENT: "oa:desktop:ide-event"
+  IDE_EVENT: "oa:desktop:ide-event",
+  UPDATE_TRAFFIC_LIGHT_POSITION: "oa:desktop:update-traffic-light-position",
+  TITLEBAR_DOUBLE_CLICK: "oa:desktop:titlebar-double-click",
+  SET_FULL_SCREEN: "oa:desktop:set-full-screen",
+  FULL_SCREEN_CHANGE: "oa:desktop:full-screen-change",
+  OPEN_NEW_WINDOW: "oa:desktop:open-new-window",
+  SET_DOCK_BADGE: "oa:desktop:set-dock-badge",
+  REPORT_THEME_CHANGE: "oa:desktop:report-theme-change",
+  NATIVE_THEME_CHANGE: "oa:desktop:native-theme-change",
+  NAV_GO_BACK: "oa:desktop:nav-go-back",
+  NAV_GO_FORWARD: "oa:desktop:nav-go-forward",
+  NAV_STATE_CHANGE: "oa:desktop:nav-state-change",
+  DEEP_LINK: "oa:desktop:deep-link",
+  REVEAL_IN_FILE_MANAGER: "oa:desktop:reveal-in-file-manager",
+  PERFORM_HAPTIC: "oa:desktop:perform-haptic",
+  SYSTEM_SUSPEND: "oa:desktop:system-suspend",
+  SYSTEM_RESUME: "oa:desktop:system-resume"
 } as const
 
 export type DesktopOsName = "macos" | "linux" | "windows"

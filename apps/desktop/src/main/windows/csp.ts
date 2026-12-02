@@ -1,6 +1,6 @@
 // Firm reason: 6 (Electron desktop renderer Content-Security-Policy header builder & session webRequest hook — Electron API exists only in JS/TS).
 import { session } from "electron"
-import { getDevRendererUrl, RENDERER_HOST, RENDERER_PROTOCOL } from "./scheme.ts"
+import { getDevRendererUrl, getLiveWebAppUrl, RENDERER_HOST, RENDERER_PROTOCOL } from "./scheme.ts"
 
 export interface DesktopCspOptions {
   /** Omit directives unsupported in `<meta http-equiv>` (`frame-ancestors`) when generating HTML meta tags. */
@@ -100,7 +100,16 @@ export function installDesktopCspHeaders(): void {
   cspInstalled = true
 
   const csp = buildDesktopRendererCsp({ forMeta: false })
-  const filter = { urls: [`${RENDERER_PROTOCOL}://${RENDERER_HOST}/*`] }
+  const urls: Array<string> = [`${RENDERER_PROTOCOL}://${RENDERER_HOST}/*`]
+  const liveUrl = getLiveWebAppUrl()
+  if (liveUrl) {
+    try {
+      urls.push(`${new URL(liveUrl).origin}/*`)
+    } catch {
+      // ignore invalid live URL
+    }
+  }
+  const filter = { urls }
   session.defaultSession.webRequest.onHeadersReceived(filter, (details, callback) => {
     const responseHeaders: Record<string, string | Array<string>> = {
       ...(details.responseHeaders ?? {}),

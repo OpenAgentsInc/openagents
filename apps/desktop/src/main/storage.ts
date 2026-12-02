@@ -59,6 +59,13 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   ergoEndpointUrl: ""
 }
 
+export interface PersistedThemeSnapshot {
+  readonly id: string
+  readonly isDark: boolean
+  readonly backgroundColor: string
+  readonly symbolColor: string
+}
+
 export interface DesktopStore {
   readonly dbPath: string
   readonly getWindowState: () => WindowState | null
@@ -67,6 +74,8 @@ export interface DesktopStore {
   readonly saveWorkspaceState: (cwd: string, recentCwds: ReadonlyArray<string>) => ReadonlyArray<string>
   readonly getPrefs: () => DesktopPrefs
   readonly savePrefs: (patch: Partial<DesktopPrefs>) => DesktopPrefs
+  readonly getThemeSnapshot?: () => PersistedThemeSnapshot | null
+  readonly saveThemeSnapshot?: (snapshot: PersistedThemeSnapshot) => void
   readonly getSecret: (key: string, cipher?: DesktopSecretCipher) => string | null
   readonly setSecret: (key: string, value: string, cipher?: DesktopSecretCipher) => void
   readonly deleteSecret: (key: string) => void
@@ -476,6 +485,29 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
     return Boolean(envelope && typeof envelope.payload === "string" && envelope.payload.length > 0)
   }
 
+  const getThemeSnapshot = (): PersistedThemeSnapshot | null => {
+    const raw = getJson<Record<string, unknown>>("theme.snapshot")
+    if (!raw) return null
+    if (
+      typeof raw["id"] !== "string" ||
+      typeof raw["isDark"] !== "boolean" ||
+      typeof raw["backgroundColor"] !== "string" ||
+      typeof raw["symbolColor"] !== "string"
+    ) {
+      return null
+    }
+    return {
+      id: raw["id"],
+      isDark: raw["isDark"],
+      backgroundColor: raw["backgroundColor"],
+      symbolColor: raw["symbolColor"]
+    }
+  }
+
+  const saveThemeSnapshot = (snapshot: PersistedThemeSnapshot): void => {
+    setJson("theme.snapshot", snapshot)
+  }
+
   return {
     dbPath,
     getWindowState,
@@ -484,6 +516,8 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
     saveWorkspaceState,
     getPrefs,
     savePrefs,
+    getThemeSnapshot,
+    saveThemeSnapshot,
     getSecret,
     setSecret,
     deleteSecret,

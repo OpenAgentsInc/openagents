@@ -364,6 +364,30 @@ export const applyColorTheme = (
     } catch {
       // ignore storage quota / privacy errors
     }
+    try {
+      const desktopBridge = (
+        window as unknown as {
+          readonly OpenAgentsDesktop?: {
+            readonly theme?: {
+              readonly reportThemeChange?: (theme: {
+                readonly id: string
+                readonly isDark: boolean
+                readonly backgroundColor: string
+                readonly symbolColor: string
+              }) => void
+            }
+          }
+        }
+      ).OpenAgentsDesktop
+      desktopBridge?.theme?.reportThemeChange?.({
+        id: spec.id,
+        isDark: spec.polarity === "dark",
+        backgroundColor: spec.windowBackgroundHex,
+        symbolColor: spec.windowSymbolHex
+      })
+    } catch {
+      // ignore desktop bridge errors
+    }
   }
   return spec
 }

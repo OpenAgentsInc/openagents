@@ -132,38 +132,64 @@ export function platformWindowFrame(colorTheme?: unknown): BrowserWindowConstruc
   }
 }
 
-export function applyColorThemeToBrowserWindow(win: BrowserWindow, colorTheme: unknown): void {
+export function applyColorThemeToBrowserWindow(
+  win: BrowserWindow,
+  colorTheme: unknown,
+  override?: { readonly isDark?: boolean; readonly backgroundColor?: string; readonly symbolColor?: string }
+): void {
   if (win.isDestroyed()) return
-  const themeColors = resolveDesktopThemeWindowColors(colorTheme)
+  const base = resolveDesktopThemeWindowColors(colorTheme)
+  const polarity: "dark" | "light" =
+    typeof override?.isDark === "boolean" ? (override.isDark ? "dark" : "light") : base.polarity
+  const backgroundColor =
+    typeof override?.backgroundColor === "string" && /^#[0-9a-f]{6}$/i.test(override.backgroundColor.trim())
+      ? override.backgroundColor.trim()
+      : base.backgroundColor
+  const symbolColor =
+    typeof override?.symbolColor === "string" && /^#[0-9a-f]{6}$/i.test(override.symbolColor.trim())
+      ? override.symbolColor.trim()
+      : base.symbolColor
+
   try {
-    nativeTheme.themeSource = themeColors.polarity
+    nativeTheme.themeSource = polarity
   } catch {
     // ignore in headless test stubs without nativeTheme setter
   }
   try {
-    win.setBackgroundColor(themeColors.backgroundColor)
+    win.setBackgroundColor(backgroundColor)
   } catch {
     // ignore
   }
   if (process.platform === "win32" && typeof win.setTitleBarOverlay === "function") {
     try {
-      win.setTitleBarOverlay(titlebarOverlay(themeColors.id))
+      win.setTitleBarOverlay({
+        ...titlebarOverlay(base.id),
+        symbolColor:
+          nativeTheme.shouldUseHighContrastColors
+            ? systemPreferences.getColor("window-text")
+            : symbolColor
+      })
     } catch {
       // ignore
     }
   }
 }
 
-export function applyColorThemeToAllWindows(colorTheme: unknown): void {
-  const themeColors = resolveDesktopThemeWindowColors(colorTheme)
+export function applyColorThemeToAllWindows(
+  colorTheme: unknown,
+  override?: { readonly isDark?: boolean; readonly backgroundColor?: string; readonly symbolColor?: string }
+): void {
+  const base = resolveDesktopThemeWindowColors(colorTheme)
+  const polarity: "dark" | "light" =
+    typeof override?.isDark === "boolean" ? (override.isDark ? "dark" : "light") : base.polarity
   try {
-    nativeTheme.themeSource = themeColors.polarity
+    nativeTheme.themeSource = polarity
   } catch {
     // ignore
   }
   try {
     for (const win of BrowserWindow.getAllWindows()) {
-      applyColorThemeToBrowserWindow(win, themeColors.id)
+      applyColorThemeToBrowserWindow(win, base.id, override)
     }
   } catch {
     // ignore in unit tests when BrowserWindow is mocked

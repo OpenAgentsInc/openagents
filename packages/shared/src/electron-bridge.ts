@@ -1,0 +1,319 @@
+export const DESKTOP_BRIDGE_VERSION = 1 as const
+export const DESKTOP_BOOTSTRAP_ARG_PREFIX = "--oa-desktop-state=" as const
+
+export const DESKTOP_RENDERER_PROTOCOL = "openagents" as const
+export const DESKTOP_RENDERER_HOST = "app" as const
+export const DEFAULT_LIVE_APP_ORIGIN = "https://openagents.com" as const
+export const DEFAULT_LIVE_APP_PATH = "/app" as const
+export const DEFAULT_STAGING_APP_ORIGIN = "https://staging.openagents.com" as const
+
+export type DesktopOsName = "macos" | "linux" | "windows"
+export type DesktopHapticType = "generic" | "alignment" | "levelChange"
+
+export interface DesktopBootstrapTheme {
+  readonly id: string
+  readonly isDark: boolean
+  readonly backgroundColor: string
+  readonly symbolColor: string
+}
+
+export interface DesktopNativeThemeSnapshot {
+  readonly shouldUseDarkColors: boolean
+  readonly shouldUseHighContrastColors: boolean
+  readonly shouldDifferentiateWithoutColor: boolean
+}
+
+export interface DesktopNavigationSnapshot {
+  readonly canGoBack: boolean
+  readonly canGoForward: boolean
+}
+
+export interface DesktopBootstrapState {
+  readonly bridgeVersion: typeof DESKTOP_BRIDGE_VERSION
+  readonly origin: string
+  readonly os: DesktopOsName
+  readonly version: string
+  readonly channel: string
+  readonly commit: string
+  readonly isDevBuild: boolean
+  readonly appVersionLabel: string
+  readonly cwd: string
+  readonly recentCwds: ReadonlyArray<string>
+  readonly theme: DesktopBootstrapTheme
+  readonly nativeTheme: DesktopNativeThemeSnapshot
+  readonly navigation: DesktopNavigationSnapshot
+  readonly systemLocale: string
+}
+
+export interface DesktopBridgeAckPayload {
+  readonly id: string
+  readonly accepted: boolean
+}
+
+export interface DesktopBridgeRpcPayload {
+  readonly id: string
+  readonly result: Record<string, unknown>
+}
+
+export interface OpenAgentsDesktopBridge {
+  readonly bridgeVersion: typeof DESKTOP_BRIDGE_VERSION
+  readonly initialState: DesktopBootstrapState
+  readonly capabilities: {
+    readonly localAgent: boolean
+    readonly localIde: boolean
+    readonly localPsionic: boolean
+    readonly haptics: boolean
+    readonly autoUpdater: boolean
+  }
+  readonly window: {
+    readonly updateTrafficLightPosition: (pos: { readonly x: number; readonly y: number }) => void
+    readonly titlebarDoubleClick: () => void
+    readonly setFullScreen: (fullScreen: boolean) => void
+    readonly openNewWindow: () => void
+    readonly setDockBadge: (text: string) => void
+    readonly onFocus: (listener: () => void) => () => void
+    readonly onFullScreenChange: (listener: (isFullScreen: boolean) => void) => () => void
+  }
+  readonly theme: {
+    readonly reportThemeChange: (theme: DesktopBootstrapTheme) => void
+    readonly onNativeThemeChange: (
+      listener: (snapshot: DesktopNativeThemeSnapshot) => void
+    ) => () => void
+  }
+  readonly navigation: {
+    readonly goBack: () => void
+    readonly goForward: () => void
+    readonly onNavigationStateChange: (
+      listener: (snapshot: DesktopNavigationSnapshot) => void
+    ) => () => void
+    readonly onShortcut: (listener: (action: string) => void) => () => void
+    readonly onDeepLink: (listener: (url: string) => void) => () => void
+  }
+  readonly native: {
+    readonly revealInFileManager: (targetPath: string) => Promise<boolean>
+    readonly getPathForFile: (file: File) => string
+    readonly performHaptic?: (type: DesktopHapticType) => void
+    readonly onSystemSuspend: (listener: () => void) => () => void
+    readonly onSystemResume: (listener: () => void) => () => void
+  }
+  readonly agent: {
+    readonly postMessage: (payload: unknown) => void
+    readonly onEvent: (listener: (event: unknown) => void) => () => void
+    readonly onAck: (listener: (payload: DesktopBridgeAckPayload) => void) => () => void
+    readonly onRpc: (listener: (payload: DesktopBridgeRpcPayload) => void) => () => void
+  }
+  readonly ide: {
+    readonly invoke: <T = Record<string, unknown>>(
+      method: string,
+      params?: Record<string, unknown>
+    ) => Promise<T>
+    readonly onEvent: (listener: (event: unknown) => void) => () => void
+  }
+}
+
+/**
+ * Public, marketing, and auth paths on hosted HTTPS origins that must NEVER
+ * receive `window.OpenAgentsDesktop` or pass `isTrustedIpcSender()`.
+ */
+export const PUBLIC_EXCLUDED_PATH_PREFIXES: ReadonlyArray<string> = [
+  "/pricing",
+  "/blog",
+  "/docs",
+  "/changelog",
+  "/privacy",
+  "/terms",
+  "/legal",
+  "/security",
+  "/about",
+  "/careers",
+  "/contact",
+  "/download",
+  "/downloads",
+  "/api",
+  "/auth",
+  "/login",
+  "/logout",
+  "/signup",
+  "/reset",
+  "/verify-email",
+  "/oauth",
+  "/static",
+  "/.well-known"
+]
+
+export interface TrustedAppUrlOptions {
+  /** Whether running in a packaged production binary (disables arbitrary dev origins). */
+  readonly isPackaged?: boolean | undefined
+  /** Build channel (`"dev"` | `"beta"` | `"prod"` | `"production"`). */
+  readonly channel?: string | undefined
+  /** Explicit dev renderer URL (only honored when `!isPackaged`). */
+  readonly devOrigin?: string | undefined
+  /** Additional explicitly allowed HTTPS origins (e.g. staging/custom deployment). */
+  readonly allowedOrigins?: ReadonlyArray<string> | undefined
+}
+
+export function isExcludedPublicPath(pathname: string): boolean {
+  const normalized = pathname.trim().toLowerCase()
+  if (normalized === "" || normalized === "/") return true
+  for (const prefix of PUBLIC_EXCLUDED_PATH_PREFIXES) {
+    if (normalized === prefix || normalized.startsWith(`${prefix}/`)) {
+      return true
+    }
+  }
+  return false
+}
+
+function isLocalLoopbackOrigin(url: URL): boolean {
+  if (url.protocol !== "http:" && url.protocol !== "https:") return false
+  return url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]"
+}
+
+/**
+ * Strict origin + route trust predicate shared by Electron main (`isTrustedIpcSender`)
+ * and preload (`contextBridge` gating).
+ */
+export function isTrustedAppUrl(
+  rawUrl: string | null | undefined,
+  options?: TrustedAppUrlOptions
+): boolean {
+  if (!rawUrl || typeof rawUrl !== "string") return false
+  let url: URL
+  try {
+    url = new URL(rawUrl)
+  } catch {
+    return false
+  }
+
+  // Packaged offline fallback scheme is always trusted.
+  if (url.protocol === `${DESKTOP_RENDERER_PROTOCOL}:` && url.host === DESKTOP_RENDERER_HOST) {
+    return true
+  }
+
+  const isPackaged = options?.isPackaged === true
+  const channel = (options?.channel ?? "prod").trim().toLowerCase()
+  const isNonProdChannel = channel === "dev" || channel === "local" || channel === "beta"
+
+  // Dev server URL is honored only when unpackaged.
+  if (!isPackaged && options?.devOrigin) {
+    try {
+      const devUrl = new URL(options.devOrigin)
+      if (url.origin === devUrl.origin) {
+        return true
+      }
+    } catch {
+      // ignore invalid devOrigin
+    }
+  }
+
+  // Loopback dev origins allowed only when unpackaged.
+  if (!isPackaged && isLocalLoopbackOrigin(url)) {
+    return true
+  }
+
+  // Hosted HTTPS origins: require explicit allowlist AND non-excluded app path.
+  if (url.protocol !== "https:") return false
+
+  const allowed = new Set<string>([DEFAULT_LIVE_APP_ORIGIN])
+  if (!isPackaged || isNonProdChannel) {
+    allowed.add(DEFAULT_STAGING_APP_ORIGIN)
+  }
+  for (const extra of options?.allowedOrigins ?? []) {
+    try {
+      const parsed = new URL(extra)
+      if (parsed.protocol === "https:") {
+        allowed.add(parsed.origin)
+      }
+    } catch {
+      // ignore invalid extra origin
+    }
+  }
+
+  if (!allowed.has(url.origin)) return false
+  return !isExcludedPublicPath(url.pathname)
+}
+
+export function serializeDesktopBootstrapArg(state: DesktopBootstrapState): string {
+  return `${DESKTOP_BOOTSTRAP_ARG_PREFIX}${encodeURIComponent(JSON.stringify(state))}`
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+export function isValidDesktopBootstrapState(value: unknown): value is DesktopBootstrapState {
+  if (!isRecord(value)) return false
+  if (value.bridgeVersion !== DESKTOP_BRIDGE_VERSION) return false
+  if (typeof value.origin !== "string" || value.origin.length === 0) return false
+  if (value.os !== "macos" && value.os !== "windows" && value.os !== "linux") return false
+  if (typeof value.version !== "string") return false
+  if (typeof value.channel !== "string") return false
+  if (typeof value.commit !== "string") return false
+  if (typeof value.isDevBuild !== "boolean") return false
+  if (typeof value.appVersionLabel !== "string") return false
+  if (typeof value.cwd !== "string") return false
+  if (!Array.isArray(value.recentCwds) || !value.recentCwds.every((c) => typeof c === "string")) {
+    return false
+  }
+  if (!isRecord(value.theme)) return false
+  if (
+    typeof value.theme.id !== "string" ||
+    typeof value.theme.isDark !== "boolean" ||
+    typeof value.theme.backgroundColor !== "string" ||
+    typeof value.theme.symbolColor !== "string"
+  ) {
+    return false
+  }
+  if (!isRecord(value.nativeTheme)) return false
+  if (
+    typeof value.nativeTheme.shouldUseDarkColors !== "boolean" ||
+    typeof value.nativeTheme.shouldUseHighContrastColors !== "boolean" ||
+    typeof value.nativeTheme.shouldDifferentiateWithoutColor !== "boolean"
+  ) {
+    return false
+  }
+  if (!isRecord(value.navigation)) return false
+  if (
+    typeof value.navigation.canGoBack !== "boolean" ||
+    typeof value.navigation.canGoForward !== "boolean"
+  ) {
+    return false
+  }
+  if (typeof value.systemLocale !== "string") return false
+  return true
+}
+
+export function parseDesktopBootstrapArg(
+  argv: ReadonlyArray<string>
+): DesktopBootstrapState | null {
+  const matches = argv.filter((arg) => arg.startsWith(DESKTOP_BOOTSTRAP_ARG_PREFIX))
+  if (matches.length !== 1) return null
+  try {
+    const raw = decodeURIComponent(matches[0]!.slice(DESKTOP_BOOTSTRAP_ARG_PREFIX.length))
+    const parsed: unknown = JSON.parse(raw)
+    return isValidDesktopBootstrapState(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+export function isValidDesktopHapticType(value: unknown): value is DesktopHapticType {
+  return value === "generic" || value === "alignment" || value === "levelChange"
+}
+
+export function createHapticCooldownGate(cooldownMs = 50): {
+  readonly accept: (type: unknown, nowMs?: number) => type is DesktopHapticType
+  readonly reset: () => void
+} {
+  let lastMs = -Infinity
+  return {
+    accept(type: unknown, nowMs = Date.now()): type is DesktopHapticType {
+      if (!isValidDesktopHapticType(type)) return false
+      if (nowMs - lastMs < cooldownMs) return false
+      lastMs = nowMs
+      return true
+    },
+    reset() {
+      lastMs = -Infinity
+    }
+  }
+}

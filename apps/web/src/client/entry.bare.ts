@@ -24,13 +24,18 @@ import {
   SetBareCwd,
   StartBareMagicAuth,
   StartBareOAuth,
-  startNativeWindowDrag,
   SubmitBarePrompt,
   VerifyBareMagicAuth
 } from "./BareApp.ts"
+import { installDesktopHost } from "./services/DesktopHost.ts"
+import { registerStaticAssetServiceWorker } from "./services/ServiceWorkerRegistration.ts"
 import { installWebIdeBridgeIfBrowser } from "./services/WebIdeBridge.ts"
 
-const installBackgroundWindowDrag = () => {
+// Synchronously attach the Electron desktop host bridge (if present) before mounting UI
+// so theme, OS attributes, and initial workspace state are hydrated on frame 0.
+installDesktopHost()
+
+const installSubmitFocusGuard = () => {
   if (typeof document === "undefined") return
   document.addEventListener("mousedown", (event) => {
     if (event.button !== 0) return
@@ -38,32 +43,7 @@ const installBackgroundWindowDrag = () => {
     if (target instanceof Element && target.closest(".oa-bare-submit")) {
       // Keep focus in the textarea when clicking the submit/stop button.
       event.preventDefault()
-      return
     }
-    if (
-      target instanceof Element &&
-      (target.closest(".oa-bare-bar") ||
-        target.closest(".oa-bare-context-strip") ||
-        target.closest(".oa-menu-popup") ||
-        target.closest(".oa-select-popup") ||
-        target.closest(".oa-positioner") ||
-        target.closest(".oa-dialog-portal") ||
-        target.closest("[popover]") ||
-        target.closest('[role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="dialog"]') ||
-        target.closest("[data-select-blocker], [data-menu-blocker], [data-dialog-blocker], [data-combobox-blocker]") ||
-        target.closest(".oa-bare-thread-inner") ||
-        target.closest('[data-slot="sidebar-content-wrapper"]') ||
-        target.closest('[data-slot="sidebar-footer"]') ||
-        target.closest('[data-slot="sidebar-menu"]') ||
-        target.closest('[data-slot="sidebar-icon-btn"]') ||
-        target.closest(".oa-right-pane") ||
-        target.closest(".oa-right-pane-splitter") ||
-        target.closest("button, a, input, textarea, select") ||
-        target.closest(".lw-box"))
-    ) {
-      return
-    }
-    startNativeWindowDrag()
   })
 }
 
@@ -137,9 +117,10 @@ const Main = Layer.effectDiscard(
   Effect.gen(function* () {
     ensureNativeDispatchers()
     enableBareLiveConvexSync({ streamDeltas: true })
-    installBackgroundWindowDrag()
+    installSubmitFocusGuard()
     installKeyboardShortcuts()
     installThreadScrollTracking()
+    registerStaticAssetServiceWorker()
     if (typeof window !== "undefined") {
       window.addEventListener("focus", () => focusBareInput(false))
     }
