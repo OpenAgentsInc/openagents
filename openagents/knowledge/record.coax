@@ -125,7 +125,7 @@ kb_rec_classify_source :: (path: string) -> int #effects(reads, traps) {
     return KB_KIND_LIBRARY;
   }
   if kb_rec_starts(path, "docs/transcripts/") { return KB_KIND_TRANSCRIPT; }
-  if kb_rec_contains(path, "/book/") || kb_rec_starts(path, "book/") { return KB_KIND_BOOK; }
+  if kb_rec_contains(path, "/book/") || kb_rec_starts(path, "book/") || kb_rec_starts(path, "books/") { return KB_KIND_BOOK; }
   return KB_KIND_DOC;
 }
 
@@ -342,7 +342,7 @@ kb_rec_write_nipkb_frontmatter :: (out: [] u8, entry_id: string, version: int, k
   #assert kb_rec_classify_source(".library/architecture.md") == KB_KIND_LIBRARY;
   #assert kb_rec_classify_source("sub/.library/ports.md") == KB_KIND_LIBRARY;
   #assert kb_rec_classify_source("docs/transcripts/289.md") == KB_KIND_TRANSCRIPT;
-  #assert kb_rec_classify_source("coax/book/ch11-writing-checks.md") == KB_KIND_BOOK;
+  #assert kb_rec_classify_source("books/coax/ch11-writing-checks.md") == KB_KIND_BOOK;
   #assert kb_rec_classify_source("book/intro.md") == KB_KIND_BOOK;
   #assert kb_rec_classify_source("docs/REPO-MAP.md") == KB_KIND_DOC;
   #assert kb_rec_classify_source("AGENTS.md") == KB_KIND_DOC;

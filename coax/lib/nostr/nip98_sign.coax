@@ -1,5 +1,5 @@
 // NIP-98 HTTP auth, the signing side, for any URL, method and body
-// (nostr/book/ch049-http-auth.md): a kind 27235 event with the tags
+// (books/nostr/ch049-http-auth.md): a kind 27235 event with the tags
 // ["u", URL], ["method", METHOD] and, when the body is bound,
 // ["payload", SHA-256 of the body as hex], then ["nonce", 16 random bytes as
 // hex], signed with BIP-340, as the header "Nostr <base64 of the event>". The

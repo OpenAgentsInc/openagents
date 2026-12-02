@@ -39,14 +39,14 @@ pipeline metaverse-engine/render/exr.coax metaverse-engine/tools/film-frames.coa
 pipeline metaverse-engine/audio/measure.coax metaverse-engine/audio/sfx-tool.coax  # the sound-effect bank is judged by loudness when it is built
 
 # The Metaverse Engine book's own implementations: a chapter builds each and its example runs it
-book metaverse-engine/physics/sim/scene.coax metaverse-engine/book/ch017-a-scene-owns-the-state.md
-book metaverse-engine/physics/sim/sph.coax metaverse-engine/book/ch024-liquids-from-particles.md
-book metaverse-engine/physics/sim/mpm.coax metaverse-engine/book/ch026-sand-snow-and-clay-on-a-grid.md
-book metaverse-engine/physics/sim/grid-fluid.coax metaverse-engine/book/ch028-smoke-on-a-grid.md
-book metaverse-engine/space/ metaverse-engine/book/ch039-ephemerides-time-scales-and-frames.md
-book metaverse-engine/audio/score.coax metaverse-engine/book/ch067-scores-mixing-and-a-soundtrack.md
-book metaverse-engine/audio/epic.coax metaverse-engine/book/ch067-scores-mixing-and-a-soundtrack.md
-book metaverse-engine/audio/voice.coax metaverse-engine/book/ch069-voices-in-a-realm.md
+book metaverse-engine/physics/sim/scene.coax books/metaverse-engine/ch017-a-scene-owns-the-state.md
+book metaverse-engine/physics/sim/sph.coax books/metaverse-engine/ch024-liquids-from-particles.md
+book metaverse-engine/physics/sim/mpm.coax books/metaverse-engine/ch026-sand-snow-and-clay-on-a-grid.md
+book metaverse-engine/physics/sim/grid-fluid.coax books/metaverse-engine/ch028-smoke-on-a-grid.md
+book metaverse-engine/space/ books/metaverse-engine/ch039-ephemerides-time-scales-and-frames.md
+book metaverse-engine/audio/score.coax books/metaverse-engine/ch067-scores-mixing-and-a-soundtrack.md
+book metaverse-engine/audio/epic.coax books/metaverse-engine/ch067-scores-mixing-and-a-soundtrack.md
+book metaverse-engine/audio/voice.coax books/metaverse-engine/ch069-voices-in-a-realm.md
 pipeline metaverse-engine/export/ metaverse-engine/tools/unreal-axes-fixture.coax  # the Unreal exporter writes worlds as glTF (#13399; the world exporter is #13400)
 pipeline metaverse-engine/import/unreal/rig metaverse-engine/tools/unreal-rig.coax  # the Splice Bots jam's characters are fitted onto our skeleton offline into its private pack (#13651; the importer, #13648, calls ur_rig_bundle)
 pipeline metaverse-engine/import/unreal/ metaverse-engine/tools/unreal-level-import.coax  # the Unreal level importer turns import bundles into the private packs imported worlds load (#13648)
@@ -68,8 +68,8 @@ adopt metaverse-engine/audio/host-opus.coax #13857
 adopt metaverse-engine/audio/host-pcm-asset.coax #13857
 adopt metaverse-engine/audio/host-pcm.coax #13857
 adopt metaverse-engine/audio/host-voice.coax #13857
-book metaverse-engine/fx/flat.coax metaverse-engine/book/ch072-effects-made-of-particles.md
-book metaverse-engine/ui/settings.coax metaverse-engine/book/ch085-everyone-can-play.md
+book metaverse-engine/fx/flat.coax books/metaverse-engine/ch072-effects-made-of-particles.md
+book metaverse-engine/ui/settings.coax books/metaverse-engine/ch085-everyone-can-play.md
 adopt metaverse-engine/gpu/model-view-shader.coax #13857
 adopt metaverse-engine/gpu/ple-shader.coax #13857
 adopt metaverse-engine/gpu/splat-sort.coax #13857

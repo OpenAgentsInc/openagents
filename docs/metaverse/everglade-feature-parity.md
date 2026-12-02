@@ -30,7 +30,7 @@ kits and how each ability aims), `class-look.coax` (looks, colours and the
 bar's boxes), `cast-pose.coax` (the cast clip),
 `class-menu.coax` (the CLASSES column) and `fivebar.coax` (the hotbar on the
 SRD engine). These files move to `everglade/` as the
-[book's layout](../../everglade/book/README.md#where-everglades-code-lives)
+[book's layout](../../books/everglade/README.md#where-everglades-code-lives)
 describes.
 
 ## Inventory

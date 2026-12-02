@@ -245,7 +245,7 @@ operations story that every other book tells only in pieces.
   third-party asset kit. The book should say how assets enter, under what
   license, and how sound (Aethyr Part VIII) is used.
 - **SRD attribution.** SRD 5.2.1 is published under CC BY 4.0, which
-  requires an attribution statement. I didn't find one in `everglade/book/`.
+  requires an attribution statement. I didn't find one in `books/everglade/`.
   Check this and add it to the book's front matter if it is missing.
 
 **Structure.** The book is 16 drafted chapters, all partly implemented.

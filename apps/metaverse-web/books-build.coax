@@ -19,7 +19,7 @@ tool_main :: () -> int #export_c #effects(all) {
   for i: 0..<n { av[i] = args_at(args[..], i); }
   out_dir := bk_resolve_out(av[0..<n], BB_DEFAULT_OUT);
   if out_dir == "" { tool_errln("usage: books-build [--out DIR]"); return 2; }
-  if fs_kind("coax/book/SUMMARY.md") != FS_FILE {
+  if fs_kind("books/coax/SUMMARY.md") != FS_FILE {
     tool_errln("books-build: run from the repository root");
     return 2;
   }

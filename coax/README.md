@@ -21,7 +21,7 @@ Building a Coax Native Web page or a realm? Read [start-here.md](start-here.md) 
 | [`script-profile.md`](script-profile.md) | The realm-script profile: what `#script "name";` makes the compiler enforce, and `coax script` |
 | [`QUANTITIES.md`](QUANTITIES.md) | Initial compiler-owned scalar quantities, native layout evidence and remaining R12 work |
 | [`LIBRARIES.md`](LIBRARIES.md) | Selected reusable entry points, maturity, targets, link inputs, storage/error contracts and offline recipes |
-| [`book/`](book/README.md) | *The Coax Programming Language*, source for the published book |
+| [`book/`](../books/coax/README.md) | *The Coax Programming Language*, source for the published book |
 | `src/`, `build.sh`, `tests/`, `examples/` | `coax0`, the bootstrap compiler |
 
 Commands below run from the openagents repo root.
@@ -244,7 +244,7 @@ own graph is `lib/compiler/compiler.coax`; the iOS HUD and the book capstone
 are actual consumers. Logical module owners, qualified path imports and
 explicit `#export` lists also work. Reexports, configured modules and
 package search remain unsupported.
-See [Chapter 10](book/ch10-organizing-programs.md) for exact scope and limits.
+See [Chapter 10](../books/coax/ch10-organizing-programs.md) for exact scope and limits.
 
 ## Native libraries and Metal
 
@@ -410,7 +410,7 @@ constant scalar projections in array lengths. Invalid categories/indices and
 bounded expansion are checked. These queries describe bootstrap LP64 CPU
 storage; stable type IDs, alternate targets, defaults and procedure metadata
 remain planned. See [the spec](spec.md#102-reflection-now-and-later) and the
-[book example](book/examples/layout-reflection.coax).
+[book example](../books/coax/examples/layout-reflection.coax).
 
 ## Layout
 

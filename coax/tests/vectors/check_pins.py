@@ -130,7 +130,7 @@ def citation_problems(manifest, cited):
 def chapter_index(repo, manifest):
     paths = {e['path'] for e in manifest['files']}
     lines = []
-    for doc in sorted((repo / 'bitcoin/book').glob('ch*.md')):
+    for doc in sorted((repo / 'books/bitcoin').glob('ch*.md')):
         cited = sorted({c.rstrip('.,)/') for c in re.findall(r'coax/tests/vectors/(upstream/[A-Za-z0-9_./+-]*[A-Za-z0-9_+-])', doc.read_text())})
         cited = [c for c in cited if c in paths or any(p.startswith(c + '/') for p in paths)]
         if cited:

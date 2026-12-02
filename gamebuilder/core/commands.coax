@@ -1898,7 +1898,7 @@ gb_engine_list :: (o: [] Jo) -> GbResult {
   for r: ENG_ROWS { counts[r.status] += 1; }
   gb_ok(o); jo_key(o, "schema"); jo_str(o, "gamebuilder.engine.list.v1");
   jo_key(o, "repo"); jo_str(o, GB_ENGINE_REPO); jo_key(o, "commit"); jo_str(o, ENG_PIN);
-  jo_key(o, "from"); jo_str(o, "metaverse-engine/book");
+  jo_key(o, "from"); jo_str(o, "books/metaverse-engine");
   jo_key(o, "implemented"); jo_int(o, counts[ENG_IMPLEMENTED]); jo_key(o, "partly"); jo_int(o, counts[ENG_PARTLY]); jo_key(o, "drafts"); jo_int(o, counts[ENG_DRAFT]);
   jo_key(o, "limit"); jo_str(o, "The list is the engine's book at this commit. What the engine does with no chapter is not in it: read the source before you call something missing.");
   jo_key(o, "chapters"); jo_arr(o);
@@ -1921,7 +1921,7 @@ gb_engine_read :: (o: [] Jo, which: string) -> GbResult {
   k := 0; while gb_part(r.source, k).count > 0 { jo_str(o, gb_part(r.source, k)); k += 1; }
   jo_end(o);
   b: [200] u8; t := [1] Text.[Text.{buf = b[..]}];
-  tx_put(t[..], "https://github.com/"); tx_put(t[..], GB_ENGINE_REPO); tx_put(t[..], "/tree/"); tx_put(t[..], ENG_PIN); tx_put(t[..], "/metaverse-engine/book");
+  tx_put(t[..], "https://github.com/"); tx_put(t[..], GB_ENGINE_REPO); tx_put(t[..], "/tree/"); tx_put(t[..], ENG_PIN); tx_put(t[..], "/books/metaverse-engine");
   jo_key(o, "book"); jo_str(o, cast(string) b[0..<t[0].at]);
   jo_key(o, "means"); jo_str(o, ifx r.status == ENG_IMPLEMENTED then "The engine does this. If a world can't use it, the change is GameBuilder's own code."
     else ifx r.status == ENG_PARTLY then "The engine does part of this. Read the chapter and its source to see whether your case is covered before you propose a change."

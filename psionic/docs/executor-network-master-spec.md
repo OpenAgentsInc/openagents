@@ -402,7 +402,7 @@ To avoid building pieces in isolation without proving the real loop, execute alo
 - [Connect a Pylon](../../docs/connect-a-pylon.md)
 - [Measure, then improve (Part XXIV)](self-improvement.md)
 - [Microcoder plan & transcript analysis](../../docs/coder/2026-11-12-microcoder-plan.md)
-- [Coder Chapter 8: Programs as tool calls](../../coder/book/ch008-programs-as-tool-calls.md)
+- [Coder Chapter 8: Programs as tool calls](../../books/coder/ch008-programs-as-tool-calls.md)
 - [OpenAgents Protocol & Wire Registry](../../proto/README.md)
 - [Shared reuse catalog](../../docs/reuse.md)
 - Pre-reset historical records (read-only via git): `git show 0b401561a0^:docs/history/2026-09-28-tassadar-percepta.md`, `git show 0b401561a0^:docs/roadmap/2026-09-28-tassadar-revival.md`, `git show e1fbd1c185^:docs/tassadar/RESEARCH_PLAN.md`.

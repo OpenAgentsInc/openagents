@@ -1,4 +1,4 @@
-// The coder domain: Coder, OpenAgents' coding agent (coder/book/), run from
+// The coder domain: Coder, OpenAgents' coding agent (books/coder/), run from
 // this checkout. openagents coder replaces itself with coder/tui/coder.sh,
 // which builds coder/tui/coder.coax when it is stale, so the terminal UI gets
 // the terminal and the verbs print straight to stdout:

@@ -37,7 +37,7 @@ mkdir -p "$work/outputs"
 awk -v dest="$work/outputs" '
 BEGIN {
  allowed["coax/src/release.h"]=1;allowed["coax/release-status.json"]=1;
- allowed["coax/STATUS.md"]=1;allowed["coax/book/appendix-a-keywords.md"]=1;
+ allowed["coax/STATUS.md"]=1;allowed["books/coax/appendix-a-keywords.md"]=1;
  allowed["coax/generated/current.md"]=1;allowed["coax/generated/version-example.md"]=1;
 }
 /^@@coax-file / {
@@ -48,11 +48,11 @@ BEGIN {
 {if(!active)exit 12;print $0 > file;}
 END {if(active)exit 13;for(path in allowed)if(!(path in seen))exit 14;}
 ' "$work/bundle"
-files=(coax/src/release.h coax/release-status.json coax/STATUS.md coax/book/appendix-a-keywords.md coax/generated/current.md coax/generated/version-example.md)
+files=(coax/src/release.h coax/release-status.json coax/STATUS.md books/coax/appendix-a-keywords.md coax/generated/current.md coax/generated/version-example.md)
 failed=0
 # Version banners are bounded regions; unrelated prose and historical versions
 # are never searched/replaced by value.
-managed=(coax/README.md coax/spec.md coax/ROADMAP.md coax/book/ch01-getting-started.md coax/book/ch06-memory.md coax/book/ch27-inside-coax0.md coax/book/ch28-road-ahead.md coax/book/ch10-organizing-programs.md coax/book/appendix-b-error-codes.md)
+managed=(coax/README.md coax/spec.md coax/ROADMAP.md books/coax/ch01-getting-started.md books/coax/ch06-memory.md books/coax/ch27-inside-coax0.md books/coax/ch28-road-ahead.md books/coax/ch10-organizing-programs.md books/coax/appendix-b-error-codes.md)
 for path in "${managed[@]}"; do
   awk -v fragment="$work/outputs/coax_generated_current.md" '
   /^<!-- coax-release:current:start -->$/ {print;while((getline line < fragment)>0)print line;close(fragment);active=1;seen++;next;}
@@ -61,7 +61,7 @@ for path in "${managed[@]}"; do
   END {if(active || seen!=1)exit 21;}
   ' "$path" > "$work/outputs/${path//\//_}"
 done
-path=coax/book/ch01-getting-started.md
+path=books/coax/ch01-getting-started.md
 awk -v fragment="$work/outputs/coax_generated_version-example.md" '
 /^<!-- coax-release:version-example:start -->$/ {print;while((getline line < fragment)>0)print line;close(fragment);active=1;seen++;next;}
 /^<!-- coax-release:version-example:end -->$/ {if(!active)exit 22;active=0;print;next;}

@@ -3,7 +3,7 @@
 This note studies the Ranger's combat in Neverwinter, Cryptic Studios' D&D
 MMORPG, and lists what Everglade should adopt. Everglade follows the SRD 5.2.1
 rules and adapts them for action combat (see
-[chapter 18 of the book](../../../everglade/book/ch018-turns-become-time.md)).
+[chapter 18 of the book](../../../books/everglade/ch018-turns-become-time.md)).
 The owner wants Everglade to adopt much of Neverwinter's action combat, so each
 recommendation below names the SRD rule it must stay faithful to.
 

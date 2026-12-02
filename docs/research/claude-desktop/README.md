@@ -82,7 +82,7 @@ flowchart TB
 
 ## Related Research in This Repository
 
-- **Claude Code Architecture Book (25 chapters + 3 appendices):** [`../../../claude-code/book/README.md`](../../../claude-code/book/README.md) — covers the agent loop, tool contract, 5-layer compaction, permissions, hooks, MCP, subagents, swarms, and Ink TUI that Claude Desktop embeds under `claude-code/2.1.334`.
+- **Claude Code Architecture Book (25 chapters + 3 appendices):** [`../../../books/claude-code/README.md`](../../../books/claude-code/README.md) — covers the agent loop, tool contract, 5-layer compaction, permissions, hooks, MCP, subagents, swarms, and Ink TUI that Claude Desktop embeds under `claude-code/2.1.334`.
 - **Cursor 3.31 & Gemini 4 Neon Audit:** [`../cursor/README.md`](../cursor/README.md) — complementary audit of Cursor's OTA agent harness, KV-cache invariants, dynamic tool catalog, and Gemini 4 Neon thought signatures.
 - **Claude iOS UI Research:** [`../claude-ios/screen-index.md`](../claude-ios/screen-index.md) and [`../claude-ios/component-inventory.md`](../claude-ios/component-inventory.md) — companion mobile screen/component inventory.
 - **Earlier OpenAgents Desktop vs. Claude Desktop Gap Analysis (Coax Native era, Nov 27):** [`../../audits/2026-11-27-openagents-desktop-vs-claude-desktop-gap-analysis.md`](../../audits/2026-11-27-openagents-desktop-vs-claude-desktop-gap-analysis.md) and [`../../coder/claude-desktop-parity-process.md`](../../coder/claude-desktop-parity-process.md).

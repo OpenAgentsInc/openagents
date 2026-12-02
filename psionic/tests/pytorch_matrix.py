@@ -2,8 +2,8 @@
 # Firm reason: 2 (independent oracle: recomputes our answer outside Coax, so it must not share our implementation)
 """Chapter 250's capability matrix: generated, never hand-written. Book tooling.
 
-The matrix is rebuilt from the chapter registry (psionic/book/chapters.json),
-the capability claims ledger (coax/book/capability-claims.json), the operator
+The matrix is rebuilt from the chapter registry (books/psionic/chapters.json),
+the capability claims ledger (books/coax/capability-claims.json), the operator
 table in psionic/lib/pytorch-audit.coax and the workflow record
 psionic/fixtures/pytorch/workflows.json. problems() checks that:
 
@@ -28,7 +28,7 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-CHAPTER = "psionic/book/ch250-can-someone-use-psionic-instead-of-pytorch.md"
+CHAPTER = "books/psionic/ch250-can-someone-use-psionic-instead-of-pytorch.md"
 MATRIX = "psionic/fixtures/pytorch/matrix.txt"
 WORKFLOWS = "psionic/fixtures/pytorch/workflows.json"
 PARITY = "psionic/fixtures/pytorch/parity.json"
@@ -45,7 +45,7 @@ def read(name):
 
 
 def registry():
-    return {c["number"]: c for c in json.loads(read("psionic/book/chapters.json"))["chapters"]}
+    return {c["number"]: c for c in json.loads(read("books/psionic/chapters.json"))["chapters"]}
 
 
 def constant(text, name, kind):
@@ -78,18 +78,18 @@ def field(data, key):
 def generate():
     chapters = registry()
     own = chapters[250]
-    ledger = {c["id"]: c for c in json.loads(read("coax/book/capability-claims.json"))["claims"]}
+    ledger = {c["id"]: c for c in json.loads(read("books/coax/capability-claims.json"))["claims"]}
     rows = operators()
     flows = json.loads(read(WORKFLOWS))["workflows"]
     parity = {r["model"]: r for r in json.loads(read(PARITY))["results"]}
-    out = [f"Chapters chapter 250 depends on (psionic/book/chapters.json): {len(own['depends_on'])}"]
+    out = [f"Chapters chapter 250 depends on (books/psionic/chapters.json): {len(own['depends_on'])}"]
     for n in own["depends_on"]:
         c = chapters[n]
         out.append(f"  {n:>3}  {c['status']:<18}  {','.join(c['qualified_targets']) or '-':<14}  {c['profile'] or '-'}")
     counts = {s: sum(1 for n in own["depends_on"] if chapters[n]["status"] == s) for s in ("implemented", "partly implemented", "design draft")}
     out.append(f"  implemented {counts['implemented']}, partly implemented {counts['partly implemented']}, design draft {counts['design draft']}")
     out.append("")
-    out.append("Limits in the capability claims ledger (coax/book/capability-claims.json):")
+    out.append("Limits in the capability claims ledger (books/coax/capability-claims.json):")
     for key in LEDGER:
         out.append(f"  {key}: {ledger[key]['scope']}")
     out.append("")

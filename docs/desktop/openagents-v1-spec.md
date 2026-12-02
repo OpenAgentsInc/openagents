@@ -14,8 +14,8 @@
 - [Inky Native Inkling 2.0 Harness Specification](../coder/inky-spec.md)
 - [Inky vs. Microcoder Qualification Report](../verification/inky-vs-microcoder-qualification.md)
 - [Desktop Evals Specification](../coder/desktop-evals-spec.md)
-- [Ch. 269: Inkling 2 Mini on Metal](../../psionic/book/ch269-inkling-2-mini-on-metal.md)
-- [Ch. 270: Tool Calls and Responses for Inkling 2 Mini](../../psionic/book/ch270-tool-calls-and-responses-for-inkling-2-mini.md)
+- [Ch. 269: Inkling 2 Mini on Metal](../../books/psionic/ch269-inkling-2-mini-on-metal.md)
+- [Ch. 270: Tool Calls and Responses for Inkling 2 Mini](../../books/psionic/ch270-tool-calls-and-responses-for-inkling-2-mini.md)
 
 ---
 

@@ -4,7 +4,7 @@ This pilot connects the Coder book's bounded experiments to the actual CLI.
 The offline journey checks transitions deterministically; live tasks measure
 whether an engine repairs source code. Neither is a security audit or a
 claim of broad coding superiority. The current
-[guarantee and authorization contract](../../coder/book/CONTRACT.md) states
+[guarantee and authorization contract](../../books/coder/CONTRACT.md) states
 what is enforced and which evidence remains engine-owned.
 
 ## Run the offline journey

@@ -352,12 +352,13 @@ lc_named_module :: (path: string) -> bool {
 lc_support_path :: (path: string) -> bool {
   if lc_named_module(path) { return false; }
   i := 0;
-  while i < path.count {
+  // At i == path.count, j == path.count so seg is empty, no match fires, and the loop ends.
+  while i < path.count { // mutant: equivalent
     j := i;
     while j < path.count && path[j] != '/' { j += 1; }
     seg := cast(string) path[i..<j];
     if j < path.count {
-      if seg == "tests" || seg == "test" || seg == "tools" || seg == "examples" || seg == "book" || seg == "fixtures" || seg == "fuzz" || seg == "lab" { return true; }
+      if seg == "tests" || seg == "test" || seg == "tools" || seg == "examples" || seg == "book" || seg == "books" || seg == "fixtures" || seg == "fuzz" || seg == "lab" { return true; }
     } else {
       if lc_starts(seg, "test_") || lc_starts(seg, "test-") || lc_starts(seg, "check-") || lc_starts(seg, "check.") || lc_starts(seg, "checks.") { return true; }
       marks := [5] string.["_test.", "-test.", "-check.", "-checks.", "_check."];
@@ -394,7 +395,8 @@ lc_checks_file :: (path: string) -> bool {
 // Whether a path has a folder named tests or test.
 lc_in_tests :: (path: string) -> bool {
   i := 0;
-  while i < path.count {
+  // At i == path.count, j == path.count so seg is empty, no match fires, and the loop ends.
+  while i < path.count { // mutant: equivalent
     j := i;
     while j < path.count && path[j] != '/' { j += 1; }
     if j < path.count && (cast(string) path[i..<j] == "tests" || cast(string) path[i..<j] == "test") { return true; }
@@ -1173,8 +1175,8 @@ LC_T_ALLOW :: "# seed\nengine-up metaverse-engine/net/latency.coax -> everglade/
   #assert lc_tui_build_line("#!/bin/sh\ncoax c coder/tui/oa-worker.coax\n") == 2;
 }
 #test "support code: tests, checks, tools, examples, the book and programs" {
-  #assert lc_support_path("metaverse-engine/tests/walk.coax") && lc_support_path("metaverse-engine/render/tools/bake.coax") && lc_support_path("metaverse-engine/examples/one-press.coax") && lc_support_path("metaverse-engine/book/tools/x.coax") && lc_support_path("metaverse-engine/lab/physics-lab.coax") && lc_support_path("metaverse-engine/space/fixtures/a.coax");
-  #assert lc_support_path("metaverse-engine/anim/bundle-checks.coax") && lc_support_path("metaverse-engine/character/checks.coax") && lc_support_path("metaverse-engine/host/check-browser.coax") && lc_support_path("metaverse-engine/a_test.coax");
+  #assert lc_support_path("metaverse-engine/tests/walk.coax") && lc_support_path("metaverse-engine/render/tools/bake.coax") && lc_support_path("metaverse-engine/examples/one-press.coax") && lc_support_path("metaverse-engine/book/tools/x.coax") && lc_support_path("books/a.coax") && lc_support_path("metaverse-engine/lab/physics-lab.coax") && lc_support_path("metaverse-engine/space/fixtures/a.coax");
+  #assert lc_support_path("metaverse-engine/anim/bundle-checks.coax") && lc_support_path("metaverse-engine/character/checks.coax") && lc_support_path("metaverse-engine/host/check-browser.coax") && lc_support_path("metaverse-engine/a_test.coax") && lc_support_path("a/test_x.coax") && lc_support_path("a/test-x.coax");
   #assert !lc_support_path("metaverse-engine/move/walk.coax") && !lc_support_path("metaverse-engine/render/checker.coax") && !lc_support_path("metaverse-engine/contest/a.coax") && !lc_support_path("metaverse-engine/toolsy/a.coax");
   #assert lc_support("metaverse-engine/host/build-x.coax", LC_T_TOOLS) && !lc_support("metaverse-engine/host/build", LC_T_TOOLS);
   #assert lc_in_tests("metaverse-engine/tests/a.coax") && lc_in_tests("coax/lib/test/a.coax") && !lc_in_tests("metaverse-engine/tests.coax") && !lc_in_tests("metaverse-engine/latest/a.coax");

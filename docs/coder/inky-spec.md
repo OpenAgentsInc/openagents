@@ -11,7 +11,7 @@
 - [Coder compaction theory](compaction-theory.md)
 - [Desktop Evals Specification](desktop-evals-spec.md)
 - [Inkling 2 Mini Metal Engineering Report](../../psionic/docs/targets/inkling-metal-report.md)
-- [Ch. 270: Tool Calls and Responses for Inkling 2 Mini](../../psionic/book/ch270-tool-calls-and-responses-for-inkling-2-mini.md)
+- [Ch. 270: Tool Calls and Responses for Inkling 2 Mini](../../books/psionic/ch270-tool-calls-and-responses-for-inkling-2-mini.md)
 
 ---
 

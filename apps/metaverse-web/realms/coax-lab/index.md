@@ -5,7 +5,7 @@ for Episode 296, *The Coax Programming Language*. You come in on a plaza on
 the Grid with your Everglade character. Five avenues leave it, one per
 district, each with its name in light on the plaza floor. There are
 seventeen stations, and they follow
-[the book](https://github.com/OpenAgentsInc/openagents/blob/main/coax/book/README.md).
+[the book](https://github.com/OpenAgentsInc/openagents/blob/main/books/coax/README.md).
 
 Each station ends with a line that says where its values come from:
 
@@ -104,7 +104,7 @@ written in Coax and runs in the page for each line.
     many Coax files each holds, counted on 2026-11-13, ending with this
     world and the number of lit quads it is drawing.
 
-Read more in [The Coax Programming Language](https://github.com/OpenAgentsInc/openagents/blob/main/coax/book/README.md),
+Read more in [The Coax Programming Language](https://github.com/OpenAgentsInc/openagents/blob/main/books/coax/README.md),
 the book these stations follow.
 
 Use WASD or the arrow keys to walk, Shift to walk slowly and Space to jump;

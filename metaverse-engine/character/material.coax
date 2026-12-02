@@ -1,4 +1,4 @@
-// The material record (#13012; metaverse-engine/book/ch012-materials.md, "a material table in each
+// The material record (#13012; books/metaverse-engine/ch012-materials.md, "a material table in each
 // realm ... a material ID per instance"), for characters and, since #13541, for a world's surfaces:
 // kind CM_KIND_SURFACE and its surface flags (CM_S_*: foliage, grass, leaves, petals, stone, the
 // ground's table, an albedo from the vertex tint, sand, wind, a tiled texture, the placement's tint, the sky)

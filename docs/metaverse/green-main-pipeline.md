@@ -157,9 +157,9 @@ refuses a push when:
    changelog page,
    `books-check` (`bash scripts/check-books.sh --check`, ~2 s metadata-only,
    zero compiler execution — runs even without a local `coax/bin/coax`) when
-   the push changes any book directory (`coax/book/`, `psionic/book/`,
-   `metaverse-engine/book/`, `everglade/book/`, `coder/book/`, `bitcoin/book/`,
-   `nostr/book/`, `openagents/book/`, `claude-code/book/`), `docs/books/`,
+   the push changes any book directory (`books/coax/`, `books/psionic/`,
+   `books/metaverse-engine/`, `books/everglade/`, `books/coder/`, `books/bitcoin/`,
+   `books/nostr/`, `openagents/book/`, `books/claude-code/`), `docs/books/`,
    book checker/infra scripts (`psionic/tests/book.py`,
    `scripts/check-books.sh`, `scripts/book_routes.py`,
    `coax/tests/book_registry.py`, `coax/tests/book_claims.py`), or

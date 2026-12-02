@@ -2,7 +2,7 @@
 
 Architecture, exact byte/bandwidth math, Psionic book synthesis, Coax-first module plan, Cloud TPU calibration/training pipeline, and milestone gates for running `Amazon-FMR/Ergo` (1.1T total / 55B active MoE) on smaller workstations/clusters (**Track 1**, issue `#14245`) and creating smaller, faster Ergo variants for 16 GB – 256 GB machines and single-host Spot Cloud TPUs (**Track 2**).
 
-Date: 2026-12-01. Grounded against `origin/main` (`941a5db1f0`), [psionic/docs/targets/ergo.md](ergo.md) (`#14246`), [psionic/docs/targets/tpu.md](tpu.md) (Milestones 1–3 zero-Python Coax → StableHLO → PJRT C API TPU stack), issue `#14245` (`Ergo-dspark` speculative decoding shipped on CUDA in `2d0f4f5ceb` / `7441f680c2`), [docs/googlecloud/2026-11-11-capacity-update.md](../../../docs/googlecloud/2026-11-11-capacity-update.md), and [psionic/book/SUMMARY.md](../../book/SUMMARY.md).
+Date: 2026-12-01. Grounded against `origin/main` (`941a5db1f0`), [psionic/docs/targets/ergo.md](ergo.md) (`#14246`), [psionic/docs/targets/tpu.md](tpu.md) (Milestones 1–3 zero-Python Coax → StableHLO → PJRT C API TPU stack), issue `#14245` (`Ergo-dspark` speculative decoding shipped on CUDA in `2d0f4f5ceb` / `7441f680c2`), [docs/googlecloud/2026-11-11-capacity-update.md](../../../docs/googlecloud/2026-11-11-capacity-update.md), and [books/psionic/SUMMARY.md](../../book/SUMMARY.md).
 
 ---
 

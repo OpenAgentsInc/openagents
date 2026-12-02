@@ -9,7 +9,7 @@ if [[ $# -gt 0 && $1 != --check ]]; then
 fi
 [[ $# -eq 0 || ( $# -eq 1 && $1 == --check ) ]] || exit 2
 python3 coax/tests/book_registry.py
-python3 coax/book/check-structure.py
+python3 books/coax/check-structure.py
 python3 psionic/tests/book.py
 python3 psionic/tests/book.py --book metaverse-engine
 python3 psionic/tests/book.py --book nostr

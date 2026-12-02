@@ -7,7 +7,7 @@
 **Related Docs:**
 - [OpenAgents Electron Desktop README](../../apps/desktop/README.md)
 - [OpenAgents v1.0 Specification (Legacy Swift/Coax Desktop)](openagents-v1-spec.md)
-- [Ch. 271: Run Inkling 2 Mini in OpenAgents Desktop](../../psionic/book/ch271-run-inkling-2-mini-in-openagents-desktop.md)
+- [Ch. 271: Run Inkling 2 Mini in OpenAgents Desktop](../../books/psionic/ch271-run-inkling-2-mini-in-openagents-desktop.md)
 - [Inkling 2 Mini Metal Engineering Report](../../psionic/docs/targets/inkling-metal-report.md)
 - [Inkling 2 Mini on CUDA](../../psionic/docs/inkling-cuda.md)
 - [Inky: Native Agent Harness for Inkling 2.0](../coder/inky-spec.md)

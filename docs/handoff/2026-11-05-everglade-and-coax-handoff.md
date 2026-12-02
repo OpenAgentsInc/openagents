@@ -166,7 +166,7 @@ parity. Native checks passed 117/117, with 518/518 root mutants killed.
 | #12954, #12955 | Closed through `b2e866b1c3`: in-memory transactions and persisted/published compatibility. Transaction/ledger/compatibility gates kill 51/254/306 mutants, zero survivors. Third-target and ledger refusals restore state in evaluator and native development/release. Ten independent compatibility compositions pass; the actual release-reference regression now refuses unknown production identity before comparison. The [independent audit](../verification/compat-independent-audit-2026-11-06/README.md) and [final delivery](../verification/coax-checked-state-2026-11-06/README.md) retain the evidence. No production deploy or crash atomicity is claimed. |
 | #12959 | Completed: the [Physics Lab](../../metaverse-engine/lab/README.md) runs all six seeded scenes on Aethyr, pinned Rapier 0.36.1 and Jolt 5.6.0 from one command on coderos-4080. Every Aethyr repeat matches all sampled state bytes; all six headless captures are saved. The [results](../metaverse/physics-lab-2026-11-06.md) retain the stack collapse, settling gaps and timing differences. References stay in an ignored lab cache; no product, book or Psionic adoption is claimed. |
 | #12962 | Source face/shot port landed in `5d4baa60c1`; corrected captures and retained-source recovery landed through `09a4a84221`, with local/100/250 drift passing. The [source camera follow-up](../verification/slay-camera-2026-11-06/README.md) checks all 200 authored camera frames, kills 33 math and 20 admission mutants and passes 464 page checks. It retains both a concurrent 10 s recovery failure and isolated 9,849 ms success. Still open for cinematic parity and a qualified mobile detail/cost profile; [remaining differences](../verification/valley-lab-slay-2026-11-06/README.md) stay explicit. |
-| #12610 | Aethyr 78 source landed in `d2b50a7ba2`, with the staged wrapper rename in `b7c843788e`; published from `a11100ccef` November 6 at 08:13 Chicago (revision `0LjR8W49qQGlNu3mjCk4`, 117 page identities checked): typed flight and close-up producers adopted by Hecate and Garden, actual arrival/every-frame skip checks at 30/60/144 FPS, native camera-take replay and a staged clip sidecar. All 126 new root mutants are killed; 116 camera, 229 Villa and 191 Garden checks pass, with local/100/250 drift and Wasm budgets passing. [Chapter](../../metaverse-engine/book/ch078-cinematics-and-close-ups.md), [qualification](../verification/aethyr-cameras-2026-11-06/README.md), [publication receipt](../books/publications/aethyr.json). The chapter remains partly implemented for saved realm replay-to-video; the book epic remains open. |
+| #12610 | Aethyr 78 source landed in `d2b50a7ba2`, with the staged wrapper rename in `b7c843788e`; published from `a11100ccef` November 6 at 08:13 Chicago (revision `0LjR8W49qQGlNu3mjCk4`, 117 page identities checked): typed flight and close-up producers adopted by Hecate and Garden, actual arrival/every-frame skip checks at 30/60/144 FPS, native camera-take replay and a staged clip sidecar. All 126 new root mutants are killed; 116 camera, 229 Villa and 191 Garden checks pass, with local/100/250 drift and Wasm budgets passing. [Chapter](../../books/metaverse-engine/ch078-cinematics-and-close-ups.md), [qualification](../verification/aethyr-cameras-2026-11-06/README.md), [publication receipt](../books/publications/aethyr.json). The chapter remains partly implemented for saved realm replay-to-video; the book epic remains open. |
 | #12864–#12867 | Excluded; left for Codex. |
 
 ## #12940 verification (2026-11-06, 01:52 Chicago)
@@ -254,7 +254,7 @@ its raw browser-record directory under `/tmp`. Qualified binaries and hashes are
 
 The Aethyr structure check passes with 211 source-linked listings, including
 chapter 89. All 48 runnable programs pass in debug and release (96 runs).
-The full `coax/book/check-examples.sh` passes, including checks, mutation,
+The full `books/coax/check-examples.sh` passes, including checks, mutation,
 native hosts and structure. `book_claims.py` passes 10 tests and
 `book_registry.py` passes 11. Chapter 3's overflow and counter examples were
 already registered; chapter 6's read-only examples were already present and
@@ -276,7 +276,7 @@ headroom). Commit `80ec7cabbc` records the review and explicit budgets.
 A subsequent cold-cache run also exposed near-limit checks in forge/doc.coax
 and scatter-hosts.coax; both now have explicit measured headroom. Property
 domains and assertions are unchanged. #12951 tracks the separate cache
-diagnostic-parity bug that a warm pass initially masked. `metaverse-engine/book/examples.json`
+diagnostic-parity bug that a warm pass initially masked. `books/metaverse-engine/examples.json`
 keeps its existing 48 programs: the rewritten overviews link to existing
 implementation chapters rather than inventing duplicate examples.
 

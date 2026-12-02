@@ -1,7 +1,7 @@
 // Bitcoin Lab's lesson (bitcoin-lab-walk.coax draws it): the numbers the walk shows, each worked out
 // here at run time by the Bitcoin book's own code, never written down as an answer.
 //
-//   chapter 1 (bitcoin/book/ch001-bytes-hex-and-base64.md): a byte's bits, the genesis block's
+//   chapter 1 (books/bitcoin/ch001-bytes-hex-and-base64.md): a byte's bits, the genesis block's
 //   80 header bytes as hex (coax/lib/nostr/hex.coax), three of them as base64
 //   (coax/lib/nostr/base64.coax), and its time field little-endian and as the number it means;
 //   chapters 4 and 5: SHA-256 of the header, SHA-256 of that (SHA-256d, coax/lib/bitcoin/hash.coax),

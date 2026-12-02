@@ -459,7 +459,8 @@ kb_scan_corpus_ex :: (idx: [] KbIndex, root: string, dry_run: bool, out_nfiles: 
     kb_add_file_ex(idx, root, root_docs[i], -1, dry_run, w[..], nfiles_io[..], fp_lo[..], fp_hi[..]);
   }
 
-  // 2. All top-level `*/book/` directories (dynamically discovers all 9+ repo books).
+  // 2. Consolidated root `books/` directory plus any legacy `*/book/` directories.
+  kb_walk_subdir_ex(idx, root, "books", -1, false, dry_run, w[..], nfiles_io[..], fp_lo[..], fp_hi[..]);
   top_list: [1] FsList;
   ntop := fs_list(root, top_list[..]);
   if ntop > 0 {
@@ -1461,14 +1462,14 @@ kb_selftest_fs :: () -> bool {
 
   p_b: [FS_PATH_MAX] u8;
   if !fs_mkdir_all(fs_join(tmp, "docs/transcripts", p_b[..])) { return false; }
-  if !fs_mkdir_all(fs_join(tmp, "coax/book", p_b[..])) { return false; }
+  if !fs_mkdir_all(fs_join(tmp, "books/coax", p_b[..])) { return false; }
   if !fs_mkdir_all(fs_join(tmp, ".library/handoffs", p_b[..])) { return false; }
   if !fs_mkdir_all(fs_join(tmp, ".openagents/handoffs", p_b[..])) { return false; }
   if !fs_mkdir_all(fs_join(tmp, "cache", p_b[..])) { return false; }
 
   if !fs_write(fs_join(tmp, "docs/transcripts/289.md", p_b[..]),
     "# Episode 289: OpenAgents\n\nIn episode 289 we decided to ship System One Front routing and a shared knowledge base over transcripts and books.\n") { return false; }
-  if !fs_write(fs_join(tmp, "coax/book/ch11-writing-checks.md", p_b[..]),
+  if !fs_write(fs_join(tmp, "books/coax/ch11-writing-checks.md", p_b[..]),
     "# 11. Writing Checks\n\n## Authority\nFiles marked with #authority require zero surviving mutants under coax mutate.\n") { return false; }
   if !fs_write(fs_join(tmp, "AGENTS.md", p_b[..]),
     "# AGENTS\n\nWork in isolated git worktrees and keep Bitcoin-only money rules.\n") { return false; }
@@ -1490,9 +1491,9 @@ kb_selftest_fs :: () -> bool {
   if res[0].hits[0].hit.kind != KB_KIND_TRANSCRIPT || res[0].hits[0].hit.digest.count != 64 { return false; }
   if res[0].hits[0].hit.entry_id != "docs.transcripts.289" { return false; }
 
-  // 2. Coax #authority query hits coax/book/ch11-writing-checks.md first.
+  // 2. Coax #authority query hits books/coax/ch11-writing-checks.md first.
   n2 := kb_search(idx[..], "how does Coax #authority work?", 3, "", res[..]);
-  if n2 < 1 || res[0].hits[0].hit.source_path != "coax/book/ch11-writing-checks.md" { return false; }
+  if n2 < 1 || res[0].hits[0].hit.source_path != "books/coax/ch11-writing-checks.md" { return false; }
   if res[0].hits[0].hit.kind != KB_KIND_BOOK { return false; }
 
   // 3. Kind filter restricts to docs only.

@@ -118,7 +118,7 @@ verifies an email you link while logged in.
 
 Our library already has NIP-98, NIP-42, NIP-44, NIP-46, NIP-49, NIP-06 and
 BIP-39/32 in Coax (`coax/lib/nostr/`, the
-[Nostr book](../../nostr/book/README.md) chapters 38, 46 to 49).
+[Nostr book](../../books/nostr/README.md) chapters 38, 46 to 49).
 
 | Path | Flow |
 | --- | --- |
@@ -169,7 +169,7 @@ owner makes it, sees it, and can stop it at any time.
   all of it.
 - **Public attribution** uses NIP-OA: the owner key signs an `auth` tag
   binding the agent key and its conditions
-  (`coax/lib/nostr/nipoa.coax`; [Nostr book chapter 87](../../nostr/book/ch087-owner-attestation-and-agent-authentication.md)).
+  (`coax/lib/nostr/nipoa.coax`; [Nostr book chapter 87](../../books/nostr/ch087-owner-attestation-and-agent-authentication.md)).
 - **What an agent can never do**, whatever its scopes: add or remove an
   authenticator, change recovery, make or widen a grant (its own or
   another's), raise a spend cap, export a seed, delete an account, or act

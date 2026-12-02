@@ -34,7 +34,7 @@ answer cannot make a fallen, removed, replaced or now-hostile guard greet.
 ## Current foundation and gaps
 
 Chapters 24–26 implement Pylon service, fleet routing and explicit-trust mesh
-checks. [27](../../psionic/book/ch027-a-public-mesh.md) implements the public
+checks. [27](../../books/psionic/ch027-a-public-mesh.md) implements the public
 edge at `/api/v1/systemone`. Its [production evidence](../verification/psionic-public-edge-production-2026-10-30.md)
 records real Elephant and Mammoth calls, approximately 5.6–6.0 seconds including
 a deliberate five-second discovery wait. These are recorded observations, not
@@ -155,8 +155,8 @@ unqualified operational/quality work explicit.
 
 M0 and M1 are implemented. M2 has a runnable local shadow integration and
 actual-Wasm/headless synthetic-edge qualification. The book now has
-[28](../../psionic/book/ch028-a-decision-arrives-while-play-continues.md) and
-[29](../../psionic/book/ch029-a-guard-asks-a-pylon.md). See the
+[28](../../books/psionic/ch028-a-decision-arrives-while-play-continues.md) and
+[29](../../books/psionic/ch029-a-guard-asks-a-pylon.md). See the
 [verification record](../verification/pylon-guard-decisions-2026-10-30.md) for
 726 selected mutants killed, native/sanitizer/browser scope and measured warm
 routing improvement. Independent review corrected both an empty-history
@@ -171,7 +171,7 @@ from the local synthetic checks.
 
 ## M3 measurement result (2026-10-30)
 
-[Chapter 30](../../psionic/book/ch030-measure-a-guard-decision.md) and the
+[Chapter 30](../../books/psionic/ch030-measure-a-guard-decision.md) and the
 [measurement record](../verification/pylon-guard-shadow-2026-10-30.md) deliver
 bounded telemetry, Coax-owned evaluation and actual public/cookie evidence.
 The warm corpus has 16/16 timely pinned replies, median 5925 ms including CLI
@@ -197,7 +197,7 @@ packaging correction. Mammoth's fleet remains
 on its earlier revision. Cold/catch-up/withdrawal rules retain their prior
 focused native qualification; this does not claim production fault tolerance.
 
-[Chapter 31](../../psionic/book/ch031-directions-on-request.md) and the
+[Chapter 31](../../books/psionic/ch031-directions-on-request.md) and the
 [directions record](../verification/guard-directions-2026-10-30.md) add an explicit
 help candidate with five fixed choices. Fresh labels and request bytes precede
 calls; development 0/1/4 and held-out 2/3 all chose the expected tip through the
@@ -209,7 +209,7 @@ is unhelpful in those requested contexts; the finite local goal-to-tip rule is
 also perfect and immediate. There is no demonstrated remote-model advantage,
 calibration or measured player benefit.
 
-[Chapter 32](../../psionic/book/ch032-a-guard-gives-directions.md) connects that
+[Chapter 32](../../books/psionic/ch032-a-guard-gives-directions.md) connects that
 candidate to the actual Everglade page. Nearby calm Bram offers a separate
 Directions button for the HUD's current unmet objective, or Find Work when no
 quest is followed. Click/touch or G creates an explicit intent without invoking

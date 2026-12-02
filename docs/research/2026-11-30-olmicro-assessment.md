@@ -179,7 +179,7 @@ Ai2's `testing` branch is unusually transparent and documents real warts alongsi
 
 ### 6.1 Native Psionic Porting Assessment: Small Delta from Existing Qwen3.5 / Elephant Engine
 
-Psionic already implements a Coax-native Gated DeltaNet + hybrid full-attention engine on CPU, CUDA, and Metal for Elephant (Qwen3.5-9B) and Mammoth (Qwen3.5-27B) in [delta.coax](../../psionic/lib/delta.coax), [delta-chunks.coax](../../psionic/lib/delta-chunks.coax), [qwen-linear-layer.coax](../../psionic/lib/qwen-linear-layer.coax), [qwen-full-layer.coax](../../psionic/lib/qwen-full-layer.coax), [layer.coax](../../psionic/lib/device/layer.coax), and [delta-chunks-kernels.coax](../../psionic/lib/device/delta-chunks-kernels.coax) (see [ch011-a-hybrid-sequence-model.md](../../psionic/book/ch011-a-hybrid-sequence-model.md) and [model-targets.md](../../psionic/docs/targets/model-targets.md)).
+Psionic already implements a Coax-native Gated DeltaNet + hybrid full-attention engine on CPU, CUDA, and Metal for Elephant (Qwen3.5-9B) and Mammoth (Qwen3.5-27B) in [delta.coax](../../psionic/lib/delta.coax), [delta-chunks.coax](../../psionic/lib/delta-chunks.coax), [qwen-linear-layer.coax](../../psionic/lib/qwen-linear-layer.coax), [qwen-full-layer.coax](../../psionic/lib/qwen-full-layer.coax), [layer.coax](../../psionic/lib/device/layer.coax), and [delta-chunks-kernels.coax](../../psionic/lib/device/delta-chunks-kernels.coax) (see [ch011-a-hybrid-sequence-model.md](../../books/psionic/ch011-a-hybrid-sequence-model.md) and [model-targets.md](../../psionic/docs/targets/model-targets.md)).
 
 The exact architectural diff between Psionic's existing Qwen3.5 hybrid path and Olmicro is small and completely specified:
 
@@ -203,7 +203,7 @@ The exact architectural diff between Psionic's existing Qwen3.5 hybrid path and 
    - Olmicro 275M (0.51 GiB BF16) through 2.7B (5.01 GiB BF16; ~1.5 GiB Q4) runs natively on **every Apple Silicon Mac (including 8–16 GB)**, mobile/edge targets, and fast CI harnesses while exercising the exact same Gated DeltaNet + full-attention kernel family as Elephant/Mammoth—and with 64K native context in just 0.51–1.55 GiB.
    - Because upstream `allenai/olmicro` is strictly Linux + CUDA (Triton FLA + FlashAttention 2/3/4, no Metal/MLX/GGUF path), a native Coax/Metal implementation in Psionic would immediately give Apple Silicon users fast local execution that upstream lacks.
 2. **Ground-Truth Reference for Psionic's Training & Autodiff Stack:**
-   - Psionic's training chapters ([ch129-train-a-whole-model-on-one-gpu.md](../../psionic/book/ch129-train-a-whole-model-on-one-gpu.md) and roadmap) currently validate GPU training on synthetic tiny decoders.
+   - Psionic's training chapters ([ch129-train-a-whole-model-on-one-gpu.md](../../books/psionic/ch129-train-a-whole-model-on-one-gpu.md) and roadmap) currently validate GPU training on synthetic tiny decoders.
    - Olmicro's released step-0 initializations, optimizer checkpoints, exact Stage 1 data order, and `testing`-branch 5,000-step loss CSVs let Psionic verify real forward/backward/AdamW numerical parity on 275M/450M hybrid checkpoints without guessing expected loss curves.
 3. **Cheap RLVR / Post-Training Base for OpenAgents Experiments (e.g., Coax & `gBench`):**
    - Ai2's pure-RL finding (400 RL steps without SFT doubling MATH-500 across 275M–2.7B and taking 2.7B from 1.5% → 14.5% on AIME 2026) demonstrates that these small hybrid bases are unusually responsive to reinforcement learning with verifiable rewards.

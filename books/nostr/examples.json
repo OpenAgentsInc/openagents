@@ -1,0 +1,1085 @@
+{
+  "schema": 1,
+  "examples": [
+    {
+      "source": "nostr/examples/nip04.coax",
+      "chapter": "books/nostr/ch019-nip-04-and-why-it-is-retired.md",
+      "stdout": "nostr/fixtures/nip04.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/nip19.coax",
+      "chapter": "books/nostr/ch016-nip-19-entities-and-nostr-uris.md",
+      "stdout": "nostr/fixtures/nip19.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "nostr/examples/signable-json.coax",
+      "chapter": "books/nostr/ch017-json-you-can-sign.md",
+      "stdout": "nostr/fixtures/signable-json.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "nostr/examples/ecdh.coax",
+      "chapter": "books/nostr/ch014-shared-secrets-with-ecdh.md",
+      "stdout": "nostr/fixtures/ecdh.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/websocket-frames.coax",
+      "chapter": "books/nostr/ch026-websocket-frames.md",
+      "stdout": "nostr/fixtures/websocket-frames.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "nostr/examples/nip44.coax",
+      "chapter": "books/nostr/ch020-nip-44-encrypted-payloads.md",
+      "stdout": "nostr/fixtures/nip44.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "timeout": 120
+    },
+    {
+      "source": "nostr/examples/websocket-server.coax",
+      "chapter": "books/nostr/ch027-a-websocket-server.md",
+      "stdout": "nostr/fixtures/websocket-server.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "nostr/examples/events.coax",
+      "chapter": "books/nostr/ch021-events-ids-and-signatures.md",
+      "stdout": "nostr/fixtures/events.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/gift-wrap.coax",
+      "chapter": "books/nostr/ch025-gift-wrap.md",
+      "stdout": "nostr/fixtures/gift-wrap.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/relay-urls.coax",
+      "chapter": "books/nostr/ch028-sockets-tls-and-relay-urls.md",
+      "stdout": "nostr/fixtures/relay-urls.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "nostr/examples/seed-phrase.coax",
+      "chapter": "books/nostr/ch046-keys-from-a-seed-phrase.md",
+      "stdout": "nostr/fixtures/seed-phrase.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "timeout": 180
+    },
+    {
+      "source": "nostr/examples/kinds-tags.coax",
+      "chapter": "books/nostr/ch022-kinds-and-tags.md",
+      "stdout": "nostr/fixtures/kinds-tags.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "timeout": 120
+    },
+    {
+      "source": "nostr/examples/filters.coax",
+      "chapter": "books/nostr/ch023-filters.md",
+      "stdout": "nostr/fixtures/filters.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "timeout": 120
+    },
+    {
+      "source": "nostr/examples/ncryptsec.coax",
+      "chapter": "books/nostr/ch047-encrypted-key-backup.md",
+      "stdout": "nostr/fixtures/ncryptsec.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "nostr/examples/http-auth.coax",
+      "chapter": "books/nostr/ch049-http-auth.md",
+      "stdout": "nostr/fixtures/http-auth.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/relay-messages.coax",
+      "chapter": "books/nostr/ch024-relay-messages.md",
+      "stdout": "nostr/fixtures/relay-messages.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "timeout": 120
+    },
+    {
+      "source": "nostr/examples/profiles-follows.coax",
+      "chapter": "books/nostr/ch045-profiles-follows-and-names.md",
+      "stdout": "nostr/fixtures/profiles-follows.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/external-identities.coax",
+      "chapter": "books/nostr/ch045-profiles-follows-and-names.md",
+      "stdout": "nostr/fixtures/external-identities.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 300
+    },
+    {
+      "source": "nostr/examples/relay-connection.coax",
+      "chapter": "books/nostr/ch029-a-relay-connection.md",
+      "stdout": "nostr/fixtures/relay-connection.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "timeout": 120
+    },
+    {
+      "source": "nostr/examples/publish-ok.coax",
+      "chapter": "books/nostr/ch031-publish-and-wait-for-ok.md",
+      "stdout": "nostr/fixtures/publish-ok.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/outbox.coax",
+      "chapter": "books/nostr/ch032-many-relays-and-the-outbox-model.md",
+      "stdout": "nostr/fixtures/outbox.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/restarts.coax",
+      "chapter": "books/nostr/ch033-a-client-that-survives-restarts.md",
+      "stdout": "nostr/fixtures/restarts.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 300
+    },
+    {
+      "source": "nostr/examples/threads.coax",
+      "chapter": "books/nostr/ch050-notes-threads-and-subjects.md",
+      "stdout": "nostr/fixtures/threads.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/references.coax",
+      "chapter": "books/nostr/ch051-references-inside-content.md",
+      "stdout": "nostr/fixtures/references.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 300
+    },
+    {
+      "source": "nostr/examples/responses.coax",
+      "chapter": "books/nostr/ch052-reposts-reactions-and-comments.md",
+      "stdout": "nostr/fixtures/responses.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/subscriptions.coax",
+      "chapter": "books/nostr/ch030-subscriptions-and-eose.md",
+      "stdout": "nostr/fixtures/subscriptions.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "timeout": 120
+    },
+    {
+      "source": "nostr/examples/relay-admit.coax",
+      "chapter": "books/nostr/ch034-admit-an-event.md",
+      "stdout": "nostr/fixtures/relay-admit.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/relay-info.coax",
+      "chapter": "books/nostr/ch037-nip-11-relay-information.md",
+      "stdout": "nostr/fixtures/relay-info.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "timeout": 120
+    },
+    {
+      "source": "nostr/examples/nip42-auth.coax",
+      "chapter": "books/nostr/ch038-nip-42-authentication.md",
+      "stdout": "nostr/fixtures/nip42-auth.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/store-events.coax",
+      "chapter": "books/nostr/ch035-store-events.md",
+      "stdout": "nostr/fixtures/store-events.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/repositories.coax",
+      "chapter": "books/nostr/ch063-git-on-nostr.md",
+      "stdout": "nostr/fixtures/repositories.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/snippets-pull-requests.coax",
+      "chapter": "books/nostr/ch063-git-on-nostr.md",
+      "stdout": "nostr/fixtures/snippets-pull-requests.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 300
+    },
+    {
+      "source": "nostr/examples/match-indexes.coax",
+      "chapter": "books/nostr/ch036-match-filters-with-indexes.md",
+      "stdout": "nostr/fixtures/match-indexes.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/delete-expire-vanish.coax",
+      "chapter": "books/nostr/ch039-delete-expire-and-vanish.md",
+      "stdout": "nostr/fixtures/delete-expire-vanish.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/count-events.coax",
+      "chapter": "books/nostr/ch040-count-events.md",
+      "stdout": "nostr/fixtures/count-events.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/search.coax",
+      "chapter": "books/nostr/ch041-search.md",
+      "stdout": "nostr/fixtures/search.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/relay-limits.coax",
+      "chapter": "books/nostr/ch044-limits-policy-and-floods.md",
+      "stdout": "nostr/fixtures/relay-limits.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "timeout": 120
+    },
+    {
+      "source": "nostr/examples/hosts-reach.coax",
+      "chapter": "books/nostr/ch075-hosts-and-reachability.md",
+      "stdout": "nostr/fixtures/hosts-reach.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/decisions-evals.coax",
+      "chapter": "books/nostr/ch081-decisions-evaluations-optimization-and-programs.md",
+      "stdout": "nostr/fixtures/decisions-evals.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/labor-market.coax",
+      "chapter": "books/nostr/ch080-jobs-labor-and-markets.md",
+      "stdout": "nostr/fixtures/labor-market.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/work-control.coax",
+      "chapter": "books/nostr/ch076-work-coordination-and-control.md",
+      "stdout": "nostr/fixtures/work-control.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/run-journal.coax",
+      "chapter": "books/nostr/ch078-runs-sessions-terminals-and-trajectories.md",
+      "stdout": "nostr/fixtures/run-journal.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/federated-identity.coax",
+      "chapter": "books/nostr/ch088-federated-identity.md",
+      "stdout": "nostr/fixtures/federated-identity.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "nostr/examples/vector-provenance.coax",
+      "chapter": "books/nostr/ch093-test-vectors-and-their-provenance.md",
+      "stdout": "nostr/fixtures/vector-provenance.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "nostr/examples/fuzzing.coax",
+      "chapter": "books/nostr/ch095-fuzzing.md",
+      "stdout": "nostr/fixtures/fuzzing.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ]
+    },
+    {
+      "source": "nostr/examples/dev-nips.coax",
+      "chapter": "books/nostr/ch091-git-signing-projects-leases-and-read-state.md",
+      "stdout": "nostr/fixtures/dev-nips.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/projects.coax",
+      "chapter": "books/nostr/ch098-projects-on-nostr.md",
+      "stdout": "nostr/fixtures/projects.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "stack_kib": 32768,
+      "timeout": 180
+    },
+    {
+      "source": "nostr/examples/differential.coax",
+      "chapter": "books/nostr/ch094-differential-tests.md",
+      "stdout": "nostr/fixtures/differential.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "timeout": 120
+    },
+    {
+      "source": "nostr/examples/web-sign-in.coax",
+      "chapter": "books/nostr/ch099-the-website-and-sign-in.md",
+      "stdout": "nostr/fixtures/web-sign-in.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/conformance.coax",
+      "chapter": "books/nostr/ch097-a-conformance-report.md",
+      "stdout": "nostr/fixtures/conformance.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "timeout": 120
+    },
+    {
+      "source": "nostr/examples/lightning-requests.coax",
+      "chapter": "books/nostr/ch086-lightning-payments-for-requests.md",
+      "stdout": "nostr/fixtures/lightning-requests.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/pylon-receipts.coax",
+      "chapter": "books/nostr/ch082-pylons-environments-and-deploys.md",
+      "stdout": "nostr/fixtures/pylon-receipts.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/attested-vault.coax",
+      "chapter": "books/nostr/ch083-attested-work-and-sealed-data.md",
+      "stdout": "nostr/fixtures/attested-vault.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "timeout": 600
+    },
+    {
+      "source": "nostr/examples/pylon-mesh.coax",
+      "chapter": "books/nostr/ch100-pylons-and-the-mesh.md",
+      "stdout": "nostr/fixtures/pylon-mesh.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/agents-on-nostr.coax",
+      "chapter": "books/nostr/ch102-agents-on-nostr.md",
+      "stdout": "nostr/fixtures/agents-on-nostr.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 400
+    },
+    {
+      "source": "nostr/examples/proof-of-work.coax",
+      "chapter": "books/nostr/ch056-proof-of-work.md",
+      "stdout": "nostr/fixtures/proof-of-work.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/protected-events.coax",
+      "chapter": "books/nostr/ch042-protected-events.md",
+      "stdout": "nostr/fixtures/protected-events.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/negentropy-sync.coax",
+      "chapter": "books/nostr/ch043-negentropy-sync.md",
+      "stdout": "nostr/fixtures/negentropy-sync.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 300
+    },
+    {
+      "source": "nostr/examples/badges-statuses.coax",
+      "chapter": "books/nostr/ch062-badges-and-statuses.md",
+      "stdout": "nostr/fixtures/badges-statuses.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/labels-reports.coax",
+      "chapter": "books/nostr/ch055-labels-reports-and-trusted-assertions.md",
+      "stdout": "nostr/fixtures/labels-reports.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/long-form.coax",
+      "chapter": "books/nostr/ch053-long-form-drafts-and-wiki.md",
+      "stdout": "nostr/fixtures/long-form.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/lists-sets.coax",
+      "chapter": "books/nostr/ch054-lists-sets-and-bookmarks.md",
+      "stdout": "nostr/fixtures/lists-sets.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 300
+    },
+    {
+      "source": "nostr/examples/live-activities.coax",
+      "chapter": "books/nostr/ch061-live-activities.md",
+      "stdout": "nostr/fixtures/live-activities.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/calendars-polls.coax",
+      "chapter": "books/nostr/ch058-calendars-polls-and-highlights.md",
+      "stdout": "nostr/fixtures/calendars-polls.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/markets-orders.coax",
+      "chapter": "books/nostr/ch066-markets-and-orders.md",
+      "stdout": "nostr/fixtures/markets-orders.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/app-handlers.coax",
+      "chapter": "books/nostr/ch064-app-data-and-handlers.md",
+      "stdout": "nostr/fixtures/app-handlers.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/small-content.coax",
+      "chapter": "books/nostr/ch069-small-content-kinds.md",
+      "stdout": "nostr/fixtures/small-content.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/bridges-timestamps.coax",
+      "chapter": "books/nostr/ch068-bridges-external-ids-and-timestamps.md",
+      "stdout": "nostr/fixtures/bridges-timestamps.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/data-vending.coax",
+      "chapter": "books/nostr/ch065-data-vending-machines.md",
+      "stdout": "nostr/fixtures/data-vending.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/retired-nips.coax",
+      "chapter": "books/nostr/ch070-retired-and-experimental-nips.md",
+      "stdout": "nostr/fixtures/retired-nips.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/media-files.coax",
+      "chapter": "books/nostr/ch057-media-and-files.md",
+      "stdout": "nostr/fixtures/media-files.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/payment-targets.coax",
+      "chapter": "books/nostr/ch073-payment-targets.md",
+      "stdout": "nostr/fixtures/payment-targets.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/wallet-connect.coax",
+      "chapter": "books/nostr/ch072-wallet-connect.md",
+      "stdout": "nostr/fixtures/wallet-connect.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/ecash-excluded.coax",
+      "chapter": "books/nostr/ch074-cashu-and-fedimint-are-excluded.md",
+      "stdout": "nostr/fixtures/ecash-excluded.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/remote-signer.coax",
+      "chapter": "books/nostr/ch048-signers-outside-the-app.md",
+      "stdout": "nostr/fixtures/remote-signer.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/lightning-zaps.coax",
+      "chapter": "books/nostr/ch071-lightning-zaps-and-goals.md",
+      "stdout": "nostr/fixtures/lightning-zaps.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 480
+    },
+    {
+      "source": "nostr/examples/groups-communities.coax",
+      "chapter": "books/nostr/ch059-groups-and-communities.md",
+      "stdout": "nostr/fixtures/groups-communities.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 300
+    },
+    {
+      "source": "nostr/examples/chats-threads.coax",
+      "chapter": "books/nostr/ch059-groups-and-communities.md",
+      "stdout": "nostr/fixtures/chats-threads.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 300
+    },
+    {
+      "source": "nostr/examples/private-messages.coax",
+      "chapter": "books/nostr/ch060-private-messages.md",
+      "stdout": "nostr/fixtures/private-messages.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 400
+    },
+    {
+      "source": "nostr/examples/public-messages.coax",
+      "chapter": "books/nostr/ch060-private-messages.md",
+      "stdout": "nostr/fixtures/public-messages.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 300
+    },
+    {
+      "source": "nostr/examples/relay-management.coax",
+      "chapter": "books/nostr/ch067-relay-discovery-access-and-management.md",
+      "stdout": "nostr/fixtures/relay-management.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 300
+    },
+    {
+      "source": "nostr/examples/capabilities-policy.coax",
+      "chapter": "books/nostr/ch077-capabilities-policy-and-extensions.md",
+      "stdout": "nostr/fixtures/capabilities-policy.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/agent-auth.coax",
+      "chapter": "books/nostr/ch087-owner-attestation-and-agent-authentication.md",
+      "stdout": "nostr/fixtures/agent-auth.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 300
+    },
+    {
+      "source": "nostr/examples/agents-automation.coax",
+      "chapter": "books/nostr/ch079-agents-skills-and-automation.md",
+      "stdout": "nostr/fixtures/agents-automation.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 600
+    },
+    {
+      "source": "nostr/examples/knowledge-workspaces.coax",
+      "chapter": "books/nostr/ch084-knowledge-and-workspaces.md",
+      "stdout": "nostr/fixtures/knowledge-workspaces.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 600
+    },
+    {
+      "source": "nostr/examples/worlds-and-xp.coax",
+      "chapter": "books/nostr/ch085-live-media-worlds-and-experience.md",
+      "stdout": "nostr/fixtures/worlds-and-xp.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 240
+    },
+    {
+      "source": "nostr/examples/channels.coax",
+      "chapter": "books/nostr/ch089-channels.md",
+      "stdout": "nostr/fixtures/channels.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 600
+    },
+    {
+      "source": "nostr/examples/artifacts.coax",
+      "chapter": "books/nostr/ch090-artifacts-archives-and-reminders.md",
+      "stdout": "nostr/fixtures/artifacts.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "timeout": 600
+    },
+    {
+      "source": "nostr/examples/formal-properties.coax",
+      "chapter": "books/nostr/ch096-formal-properties.md",
+      "stdout": "nostr/fixtures/formal-properties.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 480
+    },
+    {
+      "source": "nostr/examples/private-agent-state.coax",
+      "chapter": "books/nostr/ch092-private-agent-state.md",
+      "stdout": "nostr/fixtures/private-agent-state.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 600
+    },
+    {
+      "source": "nostr/examples/verse-and-wallet.coax",
+      "chapter": "books/nostr/ch101-the-verse-and-the-wallet.md",
+      "stdout": "nostr/fixtures/verse-and-wallet.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 600
+    },
+    {
+      "source": "nostr/examples/agent-treasury.coax",
+      "chapter": "books/nostr/ch104-agent-treasuries-and-a-network-of-keys.md",
+      "stdout": "nostr/fixtures/agent-treasury.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "run_steps": 250000000,
+      "timeout": 600
+    },
+    {
+      "source": "nostr/examples/relay-cutover.coax",
+      "chapter": "books/nostr/ch103-replace-relay-openagents-com.md",
+      "stdout": "nostr/fixtures/relay-cutover.out",
+      "exit_status": 0,
+      "modes": [
+        "debug",
+        "release"
+      ],
+      "timeout": 240
+    }
+  ]
+}

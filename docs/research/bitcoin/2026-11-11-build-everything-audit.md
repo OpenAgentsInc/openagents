@@ -16,8 +16,8 @@ It has two inputs:
   owner's position is that we build everything. This audit uses the survey
   as a map of what exists and what each project teaches. It never uses it
   as a list of things to adopt.
-- Our own work: [*Bitcoin From Scratch*](../../../bitcoin/book/README.md)
-  and its [plan](../../../bitcoin/book/PLAN.md), the code under
+- Our own work: [*Bitcoin From Scratch*](../../../books/bitcoin/README.md)
+  and its [plan](../../../books/bitcoin/PLAN.md), the code under
   `coax/lib/crypto/`, `coax/lib/bitcoin/` and `coax/lib/lightning/`, the
   examples, fixtures, lab, explorer and platform code under `bitcoin/`, and
   the verification records under `docs/verification/bitcoin-*`.
@@ -53,12 +53,12 @@ that holds money:
 
 | Missing | Why it matters |
 | --- | --- |
-| A node process that syncs mainnet | No chapter of Part XII except 77 is built. The node has synced regtest and signet headers, never mainnet ([ch72](../../../bitcoin/book/ch072-headers-sync-and-block-download.md)). |
-| A store that holds mainnet | [Chapter 62's store](../../../bitcoin/book/ch062-a-key-value-store-for-the-chainstate.md) keeps the whole table in memory and every operation is linear in its size. A signet import needed a 100 GB arena and was killed once for memory ([record](../../verification/bitcoin-native-explorer-2026-11-03.md)). |
-| Speed | Our signature verification is about 1.4 times slower than libsecp256k1 (measured 2026-11-13, [ch77](../../../bitcoin/book/ch077-faster-verification-the-glv-endomorphism.md), [#13450](https://github.com/OpenAgentsInc/openagents/issues/13450); it was about 45 times when this audit was written), and Coax has no threads yet (`coax/spec.md` §12). |
-| A mempool | [Chapter 82](../../../bitcoin/book/ch082-mempool-acceptance-and-limits.md) holds unvalidated explorer observations only. Chapters 83 to 88 are planned. |
-| A wallet | No miniscript (chapter 98), no descriptor wallet (chapter 99), no private descriptors ([ch30](../../../bitcoin/book/ch030-output-descriptors-and-their-checksum.md) is public-only). |
-| A Lightning node | The channel state machine runs two nodes in one process, in memory. It has no socket, no disk, no chain watcher and no penalty transaction ([ch109](../../../bitcoin/book/ch109-open-update-and-close-a-channel.md), "What this chapter leaves out"). |
+| A node process that syncs mainnet | No chapter of Part XII except 77 is built. The node has synced regtest and signet headers, never mainnet ([ch72](../../../books/bitcoin/ch072-headers-sync-and-block-download.md)). |
+| A store that holds mainnet | [Chapter 62's store](../../../books/bitcoin/ch062-a-key-value-store-for-the-chainstate.md) keeps the whole table in memory and every operation is linear in its size. A signet import needed a 100 GB arena and was killed once for memory ([record](../../verification/bitcoin-native-explorer-2026-11-03.md)). |
+| Speed | Our signature verification is about 1.4 times slower than libsecp256k1 (measured 2026-11-13, [ch77](../../../books/bitcoin/ch077-faster-verification-the-glv-endomorphism.md), [#13450](https://github.com/OpenAgentsInc/openagents/issues/13450); it was about 45 times when this audit was written), and Coax has no threads yet (`coax/spec.md` §12). |
+| A mempool | [Chapter 82](../../../books/bitcoin/ch082-mempool-acceptance-and-limits.md) holds unvalidated explorer observations only. Chapters 83 to 88 are planned. |
+| A wallet | No miniscript (chapter 98), no descriptor wallet (chapter 99), no private descriptors ([ch30](../../../books/bitcoin/ch030-output-descriptors-and-their-checksum.md) is public-only). |
+| A Lightning node | The channel state machine runs two nodes in one process, in memory. It has no socket, no disk, no chain watcher and no penalty transaction ([ch109](../../../books/bitcoin/ch109-open-update-and-close-a-channel.md), "What this chapter leaves out"). |
 | Taproot Assets | Not found in `coax/` or `bitcoin/`. |
 | A signer boundary | Keys live in the process that asks for signatures. No signer process, no persisted signer state. |
 | Evidence at the money gate | Chapters 80, 93, 117 and 118 are planned. The constant-time evidence covers two signers, on one build each. |
@@ -74,7 +74,7 @@ for every secret path.
 
 1. **One oracle discipline.** Bitcoin Core, libsecp256k1, LND, CLN, Eclair
    and tapd appear only in tests. The book already holds this rule
-   ([README](../../../bitcoin/book/README.md), Rules). Keep it without
+   ([README](../../../books/bitcoin/README.md), Rules). Keep it without
    exception.
 2. **The storage engine.** Everything after chapter 63 depends on a store
    that holds mainnet. Decide it first ([decision 2](#decision-2-utxo-and-block-storage)).
@@ -90,7 +90,7 @@ for every secret path.
 **One conflict to resolve first.** Three documents say the product wallet
 is Breez's Spark SDK ([AGENTS.md](../../../AGENTS.md), "Bitcoin-only money";
 [docs/lightning/README.md](../../lightning/README.md); the book's
-[README](../../../bitcoin/book/README.md), "The book and the product
+[README](../../../books/bitcoin/README.md), "The book and the product
 wallet"). The sibling `immortal` repo links the `secp256k1` Rust crate and
 requires `bitcoind` and `lightningd` services. "Build everything" changes
 all of that. [Decision 0](#decision-0-what-build-everything-covers) asks
@@ -121,11 +121,11 @@ The pinned oracles are Bitcoin Core `ddea9196` (a `master` revision of
 2026-11-02, past v32) for vectors and sources, Core 32.1 binaries for live
 regtest runs, `lightning/bolts` at `19146282`, libsecp256k1 v0.8.0, and
 Wycheproof at `d17cc89f` ([SOURCES.md](../../../coax/tests/vectors/SOURCES.md);
-[ch116](../../../bitcoin/book/ch116-test-vectors-and-their-provenance.md)).
+[ch116](../../../books/bitcoin/ch116-test-vectors-and-their-provenance.md)).
 
 ### 2.2 The layer table
 
-Chapter numbers refer to [the plan](../../../bitcoin/book/PLAN.md). File
+Chapter numbers refer to [the plan](../../../books/bitcoin/PLAN.md). File
 names without a directory are under `coax/lib/bitcoin/`.
 
 #### Cryptography
@@ -450,7 +450,7 @@ Milestones 1, 3 and 4 run in parallel. Milestone 6 needs milestone 2's
 notifications and mempool, milestone 3's wallet and milestone 4's signer.
 Until milestone 2 passes its gate, Lightning and wallet work runs on
 regtest and signet, with Bitcoin Core as the second verdict, as the plan's
-rule already says ([PLAN](../../../bitcoin/book/PLAN.md), "The full node").
+rule already says ([PLAN](../../../books/bitcoin/PLAN.md), "The full node").
 
 ### 3.9 Size summary
 
@@ -572,7 +572,7 @@ or any peer when a rescan needs them, checking each against its header.
 | C. Our own looser policy | We relay what others drop, to no one. |
 
 **Recommendation: A.** Policy is not consensus
-([ch81](../../../bitcoin/book/ch081-policy-is-not-consensus-standardness.md)),
+([ch81](../../../books/bitcoin/ch081-policy-is-not-consensus-standardness.md)),
 so this is a choice, and the right choice for infrastructure is to match
 the network. Expose the same knobs Core does and no others. The survey's
 note on Knots is the cautionary case: a policy fork became a consensus
@@ -1467,7 +1467,7 @@ The brief's assumptions and what the checks found:
 
 | Assumed | Found |
 | --- | --- |
-| The book has 108 chapters | 125 chapters in the plan and registry (`bitcoin/book/chapters.json`): 100 implemented, 3 partly implemented, 22 planned. 103 chapter files exist; no planned chapter has one. |
+| The book has 108 chapters | 125 chapters in the plan and registry (`books/bitcoin/chapters.json`): 100 implemented, 3 partly implemented, 22 planned. 103 chapter files exist; no planned chapter has one. |
 | The Immortal relay plan is at `docs/nostr/2026-08-03-immortal-relay-build-plan.md` | Deleted in commit `dabc08102f`. Read from history. Its rules cover a Rust Nostr relay. It doesn't mention custody, bitcoind or Lightning. |
 | `projects/ldk/repos`, `projects/lightninglabs/repos` and `projects/mutiny/repos` are local clones | The three directories are empty on this machine. The lane manifests list the repos. |
 | The payment rule excludes Spark | [AGENTS.md](../../../AGENTS.md) lists Spark as an allowed rail and names Breez Spark as the first wallet. See decision 0. |

@@ -43,7 +43,7 @@ def coax_gate():
     # Fail locally before token reads or draft creation if source/book/CLI drift.
     subprocess.run([str(ROOT / "scripts/coax-release.sh"), "--check", "--binary",
                     str(ROOT / "coax/bin/coax")], cwd=ROOT, check=True)
-    subprocess.run([sys.executable, str(ROOT / "coax/book/check-structure.py")],
+    subprocess.run([sys.executable, str(ROOT / "books/coax/check-structure.py")],
                    cwd=ROOT, check=True)
 
 
@@ -56,17 +56,17 @@ def book_gate(name):
 
 # book: (directory, space ID, space title, public URL, gate, prune pages missing from SUMMARY)
 BOOKS = {
-    "coax": ("coax/book", "sZhQ0yptSOKMneBDWMti", "The Coax Programming Language",
+    "coax": ("books/coax", "sZhQ0yptSOKMneBDWMti", "The Coax Programming Language",
              "https://openagents.gitbook.io/the-coax-programming-language", coax_gate, True),
-    "psionic": ("psionic/book", "Sha9csfX5lAIHvjiIheN", "Psionic: ML From Scratch",
+    "psionic": ("books/psionic", "Sha9csfX5lAIHvjiIheN", "Psionic: ML From Scratch",
                 "https://openagents.gitbook.io/psionic-ml-from-scratch", book_gate("psionic"), True),
-    "aethyr": ("metaverse-engine/book", "QxVdkZGgQYnLsXWZlkTh", "Building Aethyr, World Engine",
+    "aethyr": ("books/metaverse-engine", "QxVdkZGgQYnLsXWZlkTh", "Building Aethyr, World Engine",
                "https://openagents.gitbook.io/building-aethyr-world-engine", book_gate("aethyr"), True),
-    "nostr": ("nostr/book", "FJJZf8YunJx2R1toVsuv", "Nostr From Scratch",
+    "nostr": ("books/nostr", "FJJZf8YunJx2R1toVsuv", "Nostr From Scratch",
               "https://openagents.gitbook.io/nostr-from-scratch", book_gate("nostr"), True),
-    "coder": ("coder/book", "lS8V6TGnz1ifNhKVV3hN", "Coder: Coding Agents From Scratch",
+    "coder": ("books/coder", "lS8V6TGnz1ifNhKVV3hN", "Coder: Coding Agents From Scratch",
               "https://openagents.gitbook.io/coder-coding-agents-from-scratch", book_gate("coder"), True),
-    "bitcoin": ("bitcoin/book", "wmf6C6tD4ovtQQqoeMmP", "Bitcoin From Scratch",
+    "bitcoin": ("books/bitcoin", "wmf6C6tD4ovtQQqoeMmP", "Bitcoin From Scratch",
                 "https://openagents.gitbook.io/bitcoin-from-scratch", book_gate("bitcoin"), True),
 }
 # Chapters that moved to another book: a deleted page whose file name matches a
@@ -268,7 +268,7 @@ def slug(title):
     return re.sub(r"[^a-z0-9._-]+", "-", title.lower()).strip("-")
 
 
-def inventory(directory="coax/book"):
+def inventory(directory="books/coax"):
     """SUMMARY entries as (file, title, group); groups are `## X` or `**X**` lines."""
     result, group = [], None
     for line in (ROOT / directory / "SUMMARY.md").read_text().splitlines():

@@ -10,7 +10,7 @@ pre-reset survey of an earlier revision is at
 the [book plan](../book/PLAN.md) takes its scope from here.
 
 > Since 2026-11-01 the harness is becoming its own book,
-> [Coder: Coding Agents From Scratch](../../coder/book/README.md). These notes
+> [Coder: Coding Agents From Scratch](../../books/coder/README.md). These notes
 > feed its Part VII chapter on DeepSeek Harness and its Parts I–IV. Chapter
 > numbers below are the Coder book's, except where a line says Psionic.
 

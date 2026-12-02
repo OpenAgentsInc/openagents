@@ -3,7 +3,7 @@
 // One row a chapter: its number, title, status, the book's part, the engine folder most of its
 // source is in, up to 4 source files and a summary of up to 300 bytes.
 //
-// It reads, under metaverse-engine/book: chapters.json (the rows), SUMMARY.md
+// It reads, under books/metaverse-engine: chapters.json (the rows), SUMMARY.md
 // (each chapter's part) and each chapter's file (its summary: the text under "What this chapter
 // teaches", else its first paragraph).
 //
@@ -17,7 +17,7 @@
 #load "../../coax/lib/agent/claude/fields.coax";
 #import "Basic";
 
-EL_BOOK :: "metaverse-engine/book/";
+EL_BOOK :: "books/metaverse-engine/";
 EL_OUT :: "gamebuilder/core/engine-list.coax";
 EL_ROWS :: 400;          // chapters, at most
 EL_SUMMARY :: 300;
@@ -250,11 +250,11 @@ tool_main :: () -> int #export_c #effects(all) {
   if !args_load(a[..]) { return 2; }
   check := args_count(a[..]) > 0 && args_at(a[..], 0) == "--check";
   if args_count(a[..]) > (ifx check then 1 else 0) { print("usage: tool.sh gamebuilder/tools/engine-list.coax [--check]\n"); return 2; }
-  git := [6] string.["git", "log", "-1", "--format=%H", "--", "metaverse-engine/book"];
+  git := [6] string.["git", "log", "-1", "--format=%H", "--", "books/metaverse-engine"];
   lb: [256] u8; eb: [1024] u8;
   gr := proc_run(git[..], 10000, lb[..], eb[..]);
   pin := ifx gr.started == 0 && gr.status == 0 then el_pin(cast(string) lb[0..<gr.out_n]) else "";
-  if pin.count == 0 { print("engine-list: NOT read: git log returned no commit for metaverse-engine/book (run from the repository root)\n"); return 1; }
+  if pin.count == 0 { print("engine-list: NOT read: git log returned no commit for books/metaverse-engine (run from the repository root)\n"); return 1; }
   w: [1] ElWork;
   n := el_make(w[..], pin);
   if n < 0 { return 1; }

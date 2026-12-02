@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "examples": [
+    {
+      "source": "everglade/examples/terrain-seams.coax",
+      "chapter": "books/everglade/ch004-ground-you-can-stand-on.md",
+      "stdout": "everglade/examples/terrain-seams.out",
+      "exit_status": 0,
+      "modes": ["debug", "release"]
+    },
+    {
+      "source": "everglade/examples/srd-d20-rolls.coax",
+      "chapter": "books/everglade/ch014-ability-scores-proficiency-and-the-d20.md",
+      "stdout": "everglade/examples/srd-d20-rolls.out",
+      "exit_status": 0,
+      "modes": ["debug", "release"]
+    },
+    {
+      "source": "everglade/examples/city-town-plots.coax",
+      "chapter": "books/everglade/ch026-walk-into-a-city.md",
+      "stdout": "everglade/examples/city-town-plots.out",
+      "exit_status": 0,
+      "modes": ["debug", "release"]
+    },
+    {
+      "source": "everglade/examples/townspeople-roster-guide.coax",
+      "chapter": "books/everglade/ch027-townspeople.md",
+      "stdout": "everglade/examples/townspeople-roster-guide.out",
+      "exit_status": 0,
+      "modes": ["debug", "release"]
+    },
+    {
+      "source": "everglade/examples/interactions-quests-ledger.coax",
+      "chapter": "books/everglade/ch028-interactions.md",
+      "stdout": "everglade/examples/interactions-quests-ledger.out",
+      "exit_status": 0,
+      "modes": ["debug", "release"]
+    },
+    {
+      "source": "everglade/examples/many-rooms-travel.coax",
+      "chapter": "books/everglade/ch029-many-rooms.md",
+      "stdout": "everglade/examples/many-rooms-travel.out",
+      "exit_status": 0,
+      "modes": ["debug", "release"]
+    },
+    {
+      "source": "everglade/examples/accounts-character-persistence.coax",
+      "chapter": "books/everglade/ch030-accounts-and-persistence.md",
+      "stdout": "everglade/examples/accounts-character-persistence.out",
+      "exit_status": 0,
+      "modes": ["debug", "release"]
+    },
+    {
+      "source": "everglade/examples/release-set-gates.coax",
+      "chapter": "books/everglade/ch031-ship-it.md",
+      "stdout": "everglade/examples/release-set-gates.out",
+      "exit_status": 0,
+      "modes": ["debug", "release"]
+    },
+    {
+      "source": "everglade/examples/live-world-ops.coax",
+      "chapter": "books/everglade/ch032-run-a-live-world.md",
+      "stdout": "everglade/examples/live-world-ops.out",
+      "exit_status": 0,
+      "modes": ["debug", "release"]
+    },
+    {
+      "source": "everglade/examples/dragon-flight-breath.coax",
+      "chapter": "books/everglade/ch033-lets-build-a-dragon.md",
+      "stdout": "everglade/examples/dragon-flight-breath.out",
+      "exit_status": 0,
+      "modes": ["debug", "release"]
+    }
+  ],
+  "libraries": []
+}

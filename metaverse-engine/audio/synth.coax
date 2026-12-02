@@ -4,7 +4,7 @@
 // fraction of one cycle, and time is a whole number of samples. Nothing here reads a
 // clock or calls libm: sine is a fitted odd polynomial and exponential decay is a
 // repeated multiply, so the same score and seed give the same samples, bit for bit, on
-// every build and target (metaverse-engine/book/ch065-sound-from-numbers.md).
+// every build and target (books/metaverse-engine/ch065-sound-from-numbers.md).
 //   coax/bin/coax test metaverse-engine/audio/synth.coax --library
 //   coax/bin/coax mutate metaverse-engine/audio/synth.coax --shard I/N
 

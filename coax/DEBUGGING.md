@@ -57,7 +57,7 @@ at` lines name the file and line of each call, loaded files included.
 From the repository root:
 
 ```sh
-coax/bin/coax build coax/book/examples/ch12_debug/main.coax \
+coax/bin/coax build books/coax/examples/ch12_debug/main.coax \
   -o /tmp/coax-debug --keep-c --source-map /tmp/coax-debug.map.json \
   --timings /tmp/coax-debug.timings.json
 lldb /tmp/coax-debug

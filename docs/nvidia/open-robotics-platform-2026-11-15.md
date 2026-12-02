@@ -8,7 +8,7 @@ Repository baseline: `742e50a2af`.
 pipeline is now a required learning/deployment capstone. Its
 [specification](microduck-pipeline-2026-11-15.md) covers agent-assisted design,
 owned simulation and new policy training, perception, export, physical
-transfer and several robots. [Psionic chapter 256](../../psionic/book/ch256-build-and-teach-a-small-robot.md)
+transfer and several robots. [Psionic chapter 256](../../books/psionic/ch256-build-and-teach-a-small-robot.md)
 and its book plan track that work as a design draft. The tabletop workcell
 below remains an independent manufacturing/product route; it does not gate
 the biped program.
@@ -75,9 +75,9 @@ can tell us whether a kit is affordable to deliver and maintain.
 
 ## 2. What we already have, and the limits that matter
 
-This assessment follows the [Psionic chapter registry](../../psionic/book/chapters.json),
-its [status and adoption rules](../../psionic/book/README.md), the
-[engine registry](../../metaverse-engine/book/chapters.json), and current
+This assessment follows the [Psionic chapter registry](../../books/psionic/chapters.json),
+its [status and adoption rules](../../books/psionic/README.md), the
+[engine registry](../../books/metaverse-engine/chapters.json), and current
 chapter evidence. A chapter marked implemented qualifies its named profile;
 it does not establish a general-purpose robotics product.
 
@@ -97,12 +97,12 @@ it does not establish a general-purpose robotics product.
 | Verification and improvement | Suite identities, noise floors, three-way verdicts, exposure-controlled training rows, replay classes and budgeted improvement loops | Bind them to physical tasks, production parts, calibration and interventions |
 | Application and economy | Shared components, world editor, Projects, Coder, Nostr identities, Pylons and Bitcoin wallet rules | A robotics workbench, device admission, manufacturing orders and fulfillment; compute payment intent is not completed marketplace settlement |
 
-The most useful starting references are [167](../../psionic/book/ch167-command-a-robot.md),
-[168](../../psionic/book/ch168-imitation-before-robotics-scale.md),
-[169](../../psionic/book/ch169-execute-a-groot-policy.md),
-[170](../../psionic/book/ch170-close-the-simulated-control-loop.md),
-[171](../../psionic/book/ch171-learn-a-gait-in-many-worlds.md), and
-[250](../../psionic/book/ch250-can-someone-use-psionic-instead-of-pytorch.md).
+The most useful starting references are [167](../../books/psionic/ch167-command-a-robot.md),
+[168](../../books/psionic/ch168-imitation-before-robotics-scale.md),
+[169](../../books/psionic/ch169-execute-a-groot-policy.md),
+[170](../../books/psionic/ch170-close-the-simulated-control-loop.md),
+[171](../../books/psionic/ch171-learn-a-gait-in-many-worlds.md), and
+[250](../../books/psionic/ch250-can-someone-use-psionic-instead-of-pytorch.md).
 Chapter 250 distinguishes recorded small workflows from a complete framework;
 chapter 129's useful CUDA training result does not close its general training
 gaps or qualify Metal training.
@@ -412,8 +412,8 @@ only under the repository's explicit host/tooling rules.
 ### Robot descriptions and a shared digital counterpart
 
 Deliver a strict, published URDF subset first, following
-[Coax R17](../../coax/book/ch34-robot-models.md) and
-[engine chapter 35](../../metaverse-engine/book/ch035-bring-in-robots-and-meshes.md).
+[Coax R17](../../books/coax/ch34-robot-models.md) and
+[engine chapter 35](../../books/metaverse-engine/ch035-bring-in-robots-and-meshes.md).
 Admit one arm's links, joints, axes, frames, limits, inertias and asset hashes;
 compare every supported value with an independent parser. Refuse unsupported
 features by name. MJCF and USD are separate profiles, not format aliases.
@@ -469,7 +469,7 @@ available without a hosted Hub or a Python runtime.
 
 Use whole tasks, objects, sessions and physical units as appropriate split
 groups. Related frames and synthetic descendants stay in their parent split.
-Reuse [chapter 247's exposure ledger](../../psionic/book/ch247-outcomes-become-training-rows.md).
+Reuse [chapter 247's exposure ledger](../../books/psionic/ch247-outcomes-become-training-rows.md).
 Keep operator consent, private video and redistribution rights with the data;
 upload is optional and permissions are explicit.
 
@@ -491,7 +491,7 @@ Learning proceeds in increasing cost:
    Generalize chapter 171's learner from scalar LQR only when the actor,
    critic and physical environment exist.
 
-Use [chapter 250's audit](../../psionic/book/ch250-can-someone-use-psionic-instead-of-pytorch.md)
+Use [chapter 250's audit](../../books/psionic/ch250-can-someone-use-psionic-instead-of-pytorch.md)
 to drive missing operators into the shared framework. Package a usable
 define/train/evaluate/save/deploy route before claiming a framework replacement.
 Model weights stay once under `~/.openagents/models/`.
@@ -504,24 +504,24 @@ VSLAM, dense reconstruction and navigation belong to a mobile-base milestone,
 with recorded sensor corpora and independent trajectory/map error measures.
 Avoid duplicating the engine's spatial search and geometry libraries.
 
-[C-RADIO](../../psionic/book/ch144-see-with-c-radio.md) already has a bounded
+[C-RADIO](../../books/psionic/ch144-see-with-c-radio.md) already has a bounded
 CPU original-weight encoder; its downstream retrieval and trained-head work
 is unfinished. The reference code and model weights have different terms,
 as [the earlier survey](../../psionic/docs/targets/nvidia-breadth.md) records.
 Use the owned implementation and retain artifact-specific rights.
 
-[Parakeet](../../psionic/book/ch153-transcribe-with-parakeet.md) can support
+[Parakeet](../../books/psionic/ch153-transcribe-with-parakeet.md) can support
 local task instructions and documentation. Voice/text instructions become
 bounded proposals reviewed by the same task policy; they do not bypass the
 local control and stop path. Natural learned TTS is still a separate gap.
 
-[MotionBricks](../../psionic/book/ch149-execute-motionbricks.md) and
-[the Metaverse handoff](../../psionic/book/ch150-put-generated-motion-in-verse.md)
+[MotionBricks](../../books/psionic/ch149-execute-motionbricks.md) and
+[the Metaverse handoff](../../books/psionic/ch150-put-generated-motion-in-verse.md)
 are useful for virtual characters and future retargeting. Full original-weight
 motion generation, full-body mapping and robot dynamics remain distinct.
 The current synthetic clip path cannot qualify a humanoid's balance or actuators.
 
-[Cosmos3-Edge](../../psionic/book/ch166-one-complete-cosmos3-edge-path.md)
+[Cosmos3-Edge](../../books/psionic/ch166-one-complete-cosmos3-edge-path.md)
 currently combines real-weight slices with a synthetic-weight complete path.
 Finish its original operators only against a selected consumer. Generated
 video can add visual variation; collision, force and task truth remain checked
@@ -560,8 +560,8 @@ supervision boundary until their contention has been measured.
 
 The first hardware bridge is a new integration with its own qualification.
 The current simulated-device roadmap does not grant it automatically.
-Follow [R18](../../coax/book/ch35-sensors-and-actuators.md),
-[R19](../../coax/book/ch36-fault-scenarios.md), and the
+Follow [R18](../../books/coax/ch35-sensors-and-actuators.md),
+[R19](../../books/coax/ch36-fault-scenarios.md), and the
 [bounded-controller audit](../../psionic/docs/physics/panda-bounded-control.md).
 
 Use three control rates with separate budgets: actuator feedback/servo,
@@ -600,9 +600,9 @@ Support is a matrix across these levels and dimensions. Importing an ONNX
 file is not execution of all operators; successful model inference is not
 training support; a hardware smoke test is not a saleable product.
 
-Use [suite identities](../../psionic/book/ch239-a-suite-is-three-digests.md),
-[noise floors](../../psionic/book/ch240-how-far-a-metric-moves-by-itself.md) and
-[unverifiable verdicts](../../psionic/book/ch241-gates-that-can-say-unverifiable.md).
+Use [suite identities](../../books/psionic/ch239-a-suite-is-three-digests.md),
+[noise floors](../../books/psionic/ch240-how-far-a-metric-moves-by-itself.md) and
+[unverifiable verdicts](../../books/psionic/ch241-gates-that-can-say-unverifiable.md).
 Report task success, interventions, recovery, P50/P95/P99 and highest observed
 latency, sensor/command age, peak memory/power/temperature, calibration drift,
 wear and cost per completed useful task. Measured worst cases retain their
@@ -648,7 +648,7 @@ Keep inventory and manufacturing orders separate from the game's Item ledger.
 Use existing identity, Projects and wallet services with new versioned product
 contracts. Bitcoin/Lightning/Spark are the payment rails. Reuse `pay/` for
 budget and settlement policy; refunds, partial delivery, shipping, duplicates,
-disputes and failed payments need explicit states. [Chapter 238](../../psionic/book/ch238-pay-for-verified-work.md)
+disputes and failed payments need explicit states. [Chapter 238](../../books/psionic/ch238-pay-for-verified-work.md)
 currently produces bounded payment intents; it does not already settle
 physical orders or perform a trustless escrow service.
 
@@ -736,29 +736,29 @@ The review covered the Psionic book's contents/status registry and the
 relevant numerical, training, modality, robotics, interchange and evaluation
 branches. The following sources establish the principal boundaries used here:
 
-- [Psionic book](../../psionic/book/README.md), [contents](../../psionic/book/SUMMARY.md),
-  [registry](../../psionic/book/chapters.json), and [completion criteria](../books/completion.md).
-- [Framework composition](../../psionic/book/ch117-models-are-compositions-of-modules.md),
-  [trainer](../../psionic/book/ch118-one-trainer-for-every-model.md),
-  [GPU training](../../psionic/book/ch129-train-a-whole-model-on-one-gpu.md),
-  [framework audit](../../psionic/book/ch250-can-someone-use-psionic-instead-of-pytorch.md),
-  [ONNX import](../../psionic/book/ch220-read-a-bounded-onnx-graph.md) and
-  [export](../../psionic/book/ch221-write-a-bounded-onnx-graph.md).
-- [Function transforms](../../psionic/book/ch107-transform-functions-not-just-tensors.md),
-  [owned physical system](../../psionic/book/ch109-learn-a-physical-system.md),
-  [system identification](../../psionic/book/ch111-recover-the-physics-from-the-motion.md),
-  [geometry fields](../../psionic/book/ch158-a-field-around-a-shape.md),
-  [control](../../psionic/book/ch167-command-a-robot.md),
-  [imitation](../../psionic/book/ch168-imitation-before-robotics-scale.md),
-  [GR00T](../../psionic/book/ch169-execute-a-groot-policy.md),
-  [closed loop](../../psionic/book/ch170-close-the-simulated-control-loop.md) and
-  [learning prerequisites](../../psionic/book/ch171-learn-a-gait-in-many-worlds.md).
+- [Psionic book](../../books/psionic/README.md), [contents](../../books/psionic/SUMMARY.md),
+  [registry](../../books/psionic/chapters.json), and [completion criteria](../books/completion.md).
+- [Framework composition](../../books/psionic/ch117-models-are-compositions-of-modules.md),
+  [trainer](../../books/psionic/ch118-one-trainer-for-every-model.md),
+  [GPU training](../../books/psionic/ch129-train-a-whole-model-on-one-gpu.md),
+  [framework audit](../../books/psionic/ch250-can-someone-use-psionic-instead-of-pytorch.md),
+  [ONNX import](../../books/psionic/ch220-read-a-bounded-onnx-graph.md) and
+  [export](../../books/psionic/ch221-write-a-bounded-onnx-graph.md).
+- [Function transforms](../../books/psionic/ch107-transform-functions-not-just-tensors.md),
+  [owned physical system](../../books/psionic/ch109-learn-a-physical-system.md),
+  [system identification](../../books/psionic/ch111-recover-the-physics-from-the-motion.md),
+  [geometry fields](../../books/psionic/ch158-a-field-around-a-shape.md),
+  [control](../../books/psionic/ch167-command-a-robot.md),
+  [imitation](../../books/psionic/ch168-imitation-before-robotics-scale.md),
+  [GR00T](../../books/psionic/ch169-execute-a-groot-policy.md),
+  [closed loop](../../books/psionic/ch170-close-the-simulated-control-loop.md) and
+  [learning prerequisites](../../books/psionic/ch171-learn-a-gait-in-many-worlds.md).
 - [GR00T source contract](../../psionic/docs/targets/groot.md),
   [LIBERO evaluation evidence](../../psionic/fixtures/robotics/libero-panda/README.md),
   [owned-query runtime evidence](../../psionic/fixtures/robotics/panda-query-runtime/README.md),
   [owned solver sequence](../../psionic/docs/physics/owned-control-loop.md) and
   [compiler boundedness audit](../../psionic/docs/physics/panda-bounded-control.md).
-- [Engine book](../../metaverse-engine/book/README.md),
+- [Engine book](../../books/metaverse-engine/README.md),
   [physics roadmap](../../psionic/docs/genesis-parity.md),
   [Coax physical-world roadmap](../../coax/ROADMAP.md),
   [initial quantities](../../coax/QUANTITIES.md) and [spatial types](../../coax/SPATIAL.md).

@@ -70,8 +70,8 @@ cc_plan :: (p: [] CcPlan, base: string, changed: string) {
   if cc_changelog(changed) {
     cl := [3] string.["coax/web/tool.sh", "changelog-page", "--check"]; cc_add(p, "changelog-page", cl[..]);
   }
-  if cc_has(changed, "metaverse-engine/book/") {
-    bk := [4] string.["python3", "coax/book/check-structure.py", "--registry", "aethyr"]; cc_add(p, "engine-book", bk[..]);
+  if cc_has(changed, "books/metaverse-engine/") {
+    bk := [4] string.["python3", "books/coax/check-structure.py", "--registry", "aethyr"]; cc_add(p, "engine-book", bk[..]);
   }
   su := [6] string.["coax/web/tool.sh", "suites", "--since", base, "--mutate-changed", base]; cc_add(p, "suites", su[..]);
 }
@@ -105,9 +105,9 @@ cc_command :: (p: [] CcPlan, k: int, out: [] u8) -> string {
   #assert p[0].n == 7 && p[0].name[5] == "changelog-page";
   cc_plan(p[..], "B", "a.wgsl\ncoax/CHANGELOG.md\n");
   #assert p[0].n == 8 && p[0].name[5] == "wgsl" && p[0].name[6] == "changelog-page" && p[0].name[7] == "suites";
-  cc_plan(p[..], "B", "metaverse-engine/book/chapters.json\n");
+  cc_plan(p[..], "B", "books/metaverse-engine/chapters.json\n");
   #assert p[0].n == 7 && p[0].name[5] == "engine-book" && p[0].name[6] == "suites";
-  cc_plan(p[..], "B", "metaverse-engine/book/x.coax\ncoax/CHANGELOG.md\n");
+  cc_plan(p[..], "B", "books/metaverse-engine/x.coax\ncoax/CHANGELOG.md\n");
   #assert p[0].n == 9 && p[0].name[5] == "wgsl" && p[0].name[6] == "changelog-page" && p[0].name[7] == "engine-book" && p[0].name[8] == "suites";
   #assert !cc_shaders("") && !cc_shaders("README.md\n") && cc_shaders("x.bindings\n") && !cc_changelog("docs/a.md\n");
 }

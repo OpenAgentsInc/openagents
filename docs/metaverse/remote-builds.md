@@ -1096,7 +1096,7 @@ at a time; a second one says which is running and stops.
    says it is the Nostr agent's. It leaves out
    `docs/` (verification records: frozen copies of old inputs),
    `coax/tests/` (the compiler's fixtures, some red or weak on purpose),
-   `coax/book/` and `coax/examples/` (listings whose survivors the book
+   `books/coax/` and `coax/examples/` (listings whose survivors the book
    shows) and the `psionic/` files no suite outside `psionic/` reaches
    (`psionic/check.sh` mutates those to zero survivors). A `psionic/` file a
    suite outside it reaches, as `coax/lib/gateway/pylon.coax` reaches

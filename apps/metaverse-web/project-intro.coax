@@ -1,7 +1,7 @@
 // Editorial introduction for the actual Coax project, separate from relay data.
 COAX_PROJECT_KEY :: "9ef92e341b43ebc5617a75cf7eca7e2e30fae41e08a0614a344d851d98731575";
 COAX_INTRO :: "Coax is OpenAgents' systems language for fast, real-time software. It brings the web, worlds and machine learning into one codebase with built-in checks, compiled through C11 to native code and WebAssembly. The bootstrap works today; the language and libraries are still growing alongside a runnable book.";
-COAX_BOOK_URL :: "https://github.com/OpenAgentsInc/openagents/blob/main/coax/book/README.md";
+COAX_BOOK_URL :: "https://github.com/OpenAgentsInc/openagents/blob/main/books/coax/README.md";
 COAX_CHANGELOG_URL :: "/coax/changelog";
 COAX_BOOK_LABEL :: "COAX BOOK";
 COAX_CHANGELOG_LABEL :: "CHANGELOG";

@@ -1,5 +1,5 @@
 // Coax Lab's lesson (coax-lab-walk.coax draws it): what the walk's stations show of the Coax language,
-// for Episode 296 and the book (coax/book/). Two kinds of value, kept apart:
+// for Episode 296 and the book (books/coax/). Two kinds of value, kept apart:
 //
 //   LIVE      worked out in the page, as you stand there, by the procedures below, which are compiled
 //             into the page like any other Coax: a u8 counted to its limit, a struct's layout from

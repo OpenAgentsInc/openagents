@@ -16,7 +16,7 @@
 #load "../../metaverse-engine/ui/font.coax";
 #load "../../coax/web/analytics.coax";
 #load "../../metaverse/edit/edit.coax";   // EDIT for its owner and admins (docs/metaverse/realm-edit.md)
-#load "../../metaverse-engine/core/loop.coax";   // the fixed steps: the Metaverse Engine's one clock (metaverse-engine/book ch001)
+#load "../../metaverse-engine/core/loop.coax";   // the fixed steps: the Metaverse Engine's one clock (books/metaverse-engine ch001)
 
 VERTEX_FLOATS :: 16;
 MAX_VERTICES :: 60000;

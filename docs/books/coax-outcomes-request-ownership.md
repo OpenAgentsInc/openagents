@@ -29,21 +29,21 @@ integration resumes that work without restoring the removed Reason workflow.
 
 ## Follow the implementation
 
-1. [Chapter 6](../../coax/book/ch06-memory.md) distinguishes wire bytes from
+1. [Chapter 6](../../books/coax/ch06-memory.md) distinguishes wire bytes from
    independently backed snapshots. Process release does not extend a view's
    lifetime.
-2. [Chapter 7](../../coax/book/ch07-errors.md) uses actual typed errors and the
+2. [Chapter 7](../../books/coax/ch07-errors.md) uses actual typed errors and the
    real file adapter. Close retires authority before its one attempt; primary
    foreign errors survive a secondary cleanup failure. Nested defers run once
    in reverse order on recoverable exits. Fatal traps retain their contract.
-3. [Chapter 15](../../coax/book/ch15-asynchronous-work.md) runs the real System
+3. [Chapter 15](../../books/coax/ch15-asynchronous-work.md) runs the real System
    One process host against an owned offline child. Start/snapshot/discard
    Results must be handled, polling/terminal sums are exhaustive, and unknown
    outcomes never authorize automatic retry.
-4. [Chapter 20](../../coax/book/ch20-interop.md) joins generated header/default
+4. [Chapter 20](../../books/coax/ch20-interop.md) joins generated header/default
    construction with the actual native effect boundary. Old incompatible sum
    headers are refused rather than accepted by size alone.
-5. [Chapter 24](../../coax/book/ch24-a-complete-boundary.md) follows the actual
+5. [Chapter 24](../../books/coax/ch24-a-complete-boundary.md) follows the actual
    Lab ask/pump/stop/validation/routing/details/transcript procedures. Native
    traces reuse the same canonical owner across six generations, overwrite
    wire storage, cancel/reap a delayed child and leave an unrelated reused

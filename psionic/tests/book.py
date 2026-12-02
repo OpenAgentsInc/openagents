@@ -2,7 +2,7 @@
 """Book tooling: closed example inventory, exact source listings, links and runs.
 
 One checker serves all nine OpenAgents books (`--book coax|psionic|aethyr|metaverse-engine|nostr|coder|bitcoin|openagents|everglade|claude-code|cc|all`).
-`coax` delegates to `coax/book/check-structure.py`, `metaverse-engine` aliases `aethyr`, and `cc` aliases `claude-code`. Each non-Coax book keeps chapters as
+`coax` delegates to `books/coax/check-structure.py`, `metaverse-engine` aliases `aethyr`, and `cc` aliases `claude-code`. Each non-Coax book keeps chapters as
 chNNN-slug.md, an examples.json inventory of its examples/*.coax programs, and
 a status marker on every design draft.
 Native-only library examples have a separate closed inventory with their
@@ -42,13 +42,13 @@ NUMBER = re.compile(r"-?(?:\d+\.\d*|\.\d+|\d+)(?:e[-+]?\d+)?")
 NEAR_LIMIT = re.compile(r"coax: note\[E0603\]: [a-z -]+: [0-9]+ of [0-9]+ used \([0-9]+%\), above three quarters of the limit; more than [0-9]+ fails with E0603")
 BOOKS = {
     # book directory, example programs, project README, least source listings
-    "psionic": ("psionic/book", "psionic/examples", "psionic/README.md", 3),
-    "aethyr": ("metaverse-engine/book", "metaverse-engine/examples", "metaverse-engine/README.md", 0),
-    "nostr": ("nostr/book", "nostr/examples", "nostr/README.md", 0),
-    "coder": ("coder/book", "coder/examples", None, 1),
-    "bitcoin": ("bitcoin/book", "bitcoin/examples", "bitcoin/README.md", 0),
-    "everglade": ("everglade/book", "everglade/examples", "everglade/README.md", 0),
-    "claude-code": ("claude-code/book", None, None, 0),
+    "psionic": ("books/psionic", "psionic/examples", "psionic/README.md", 3),
+    "aethyr": ("books/metaverse-engine", "metaverse-engine/examples", "metaverse-engine/README.md", 0),
+    "nostr": ("books/nostr", "nostr/examples", "nostr/README.md", 0),
+    "coder": ("books/coder", "coder/examples", None, 1),
+    "bitcoin": ("books/bitcoin", "bitcoin/examples", "bitcoin/README.md", 0),
+    "everglade": ("books/everglade", "everglade/examples", "everglade/README.md", 0),
+    "claude-code": ("books/claude-code", None, None, 0),
 }
 ALIASES = {"metaverse-engine": "aethyr", "cc": "claude-code"}
 ALL_BOOKS = ("coax", "psionic", "aethyr", "nostr", "coder", "bitcoin", "everglade", "claude-code")
@@ -131,20 +131,20 @@ def check(name="psionic"):
             examples.extend(check(book_name))
         return examples
     if name == "coax":
-        spec = importlib.util.spec_from_file_location("coax_book_structure", ROOT / "coax/book/check-structure.py")
+        spec = importlib.util.spec_from_file_location("coax_book_structure", ROOT / "books/coax/check-structure.py")
         structure = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(structure)
-        errors = structure.problems(ROOT / "coax/book")
+        errors = structure.problems(ROOT / "books/coax")
         assert not errors, "coax book structure: " + "; ".join(errors)
         print("coax book structure: navigation, local links, checked excerpts and chapter registry pass")
         return []
     book, programs, readme, least = BOOKS[name]
-    spec = importlib.util.spec_from_file_location("coax_book_claims", ROOT / "coax/book/capability-claims.py")
+    spec = importlib.util.spec_from_file_location("coax_book_claims", ROOT / "books/coax/capability-claims.py")
     claims = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(claims)
     errors = claims.problems(ROOT)
     assert not errors, "reviewed capability claims: " + "; ".join(errors)
-    spec = importlib.util.spec_from_file_location("coax_book_structure", ROOT / "coax/book/check-structure.py")
+    spec = importlib.util.spec_from_file_location("coax_book_structure", ROOT / "books/coax/check-structure.py")
     registry = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(registry)
     errors = registry.registry_problems(name, ROOT)

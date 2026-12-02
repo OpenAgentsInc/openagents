@@ -106,10 +106,10 @@ pb_pull_of_subject :: (subject: string, login: [] string) -> int {
   #assert pb_pull_of_subject("Merge pull request #1 from octo cat/x", who[..]) == 1 && who[0] == "";
 }
 
-// The engine book chapter a path is ("metaverse-engine/book/ch012-materials.md" is 12), 0 for
+// The engine book chapter a path is ("books/metaverse-engine/ch012-materials.md" is 12), 0 for
 // any other path.
 pb_chapter :: (path: string) -> int {
-  dir := "metaverse-engine/book/ch";
+  dir := "books/metaverse-engine/ch";
   if !pb_starts(path, dir) || !pb_ends(path, ".md") { return 0; }
   at := dir.count; e := at;
   // the path ends ".md", so the digits stop before its end
@@ -118,11 +118,11 @@ pb_chapter :: (path: string) -> int {
   return pb_number(cast(string) path[at..<e]);
 }
 #test "chapter numbers from book paths" {
-  #assert pb_chapter("metaverse-engine/book/ch012-materials.md") == 12 && pb_chapter("metaverse-engine/book/ch103-x.md") == 103;
-  #assert pb_chapter("metaverse-engine/book/chapters.json") == 0 && pb_chapter("metaverse-engine/book/SUMMARY.md") == 0;
-  #assert pb_chapter("metaverse-engine/book/ch012-x.txt") == 0 && pb_chapter("metaverse-engine/book/ch-x.md") == 0 && pb_chapter("metaverse-engine/book/ch012x.md") == 0;
-  #assert pb_chapter("metaverse-engine/book/ch001-a.md") == 1;
-  #assert pb_chapter("psionic/book/ch012-x.md") == 0 && pb_chapter("metaverse-engine/core/loop.coax") == 0;
+  #assert pb_chapter("books/metaverse-engine/ch012-materials.md") == 12 && pb_chapter("books/metaverse-engine/ch103-x.md") == 103;
+  #assert pb_chapter("books/metaverse-engine/chapters.json") == 0 && pb_chapter("books/metaverse-engine/SUMMARY.md") == 0;
+  #assert pb_chapter("books/metaverse-engine/ch012-x.txt") == 0 && pb_chapter("books/metaverse-engine/ch-x.md") == 0 && pb_chapter("books/metaverse-engine/ch012x.md") == 0;
+  #assert pb_chapter("books/metaverse-engine/ch001-a.md") == 1;
+  #assert pb_chapter("books/psionic/ch012-x.md") == 0 && pb_chapter("metaverse-engine/core/loop.coax") == 0;
 }
 
 // What the issue names.
@@ -154,7 +154,7 @@ pb_body :: (m: PbMerge, t: [] PbText) {
   for p: paths[0..<np] {
     n := pb_chapter(p);
     if n > 0 { if chapters { pb_add(t, ", "); } pb_int(t, n); chapters = true; }
-    else if pb_starts(p, "metaverse-engine/") { engine += 1; }
+    else if pb_starts(p, "metaverse-engine/") || pb_starts(p, "books/metaverse-engine/") { engine += 1; }
   }
   if !chapters { pb_add(t, "none"); }
   pb_add(t, "\n- Engine files: ");
@@ -163,7 +163,7 @@ pb_body :: (m: PbMerge, t: [] PbText) {
     pb_int(t, engine); pb_add(t, "\n");
     shown := 0;
     for p: paths[0..<np] {
-      if pb_starts(p, "metaverse-engine/") && pb_chapter(p) == 0 && shown < PB_FILES { pb_add(t, "  - `"); pb_add(t, p); pb_add(t, "`\n"); shown += 1; }
+      if (pb_starts(p, "metaverse-engine/") || pb_starts(p, "books/metaverse-engine/")) && pb_chapter(p) == 0 && shown < PB_FILES { pb_add(t, "  - `"); pb_add(t, p); pb_add(t, "`\n"); shown += 1; }
     }
     if engine > shown { pb_add(t, "  - and "); pb_int(t, engine - shown); pb_add(t, " more\n"); }
   }
@@ -173,11 +173,11 @@ pb_body :: (m: PbMerge, t: [] PbText) {
 }
 #test "the issue for a merged pull request names its commit, contributor, chapters and files" {
   m := PbMerge.{commit = "0123456789abcdef", pull = 42, login = "octo-cat", title = "Engine: water",
-    files = "metaverse-engine/book/ch012-materials.md\nmetaverse-engine/render/water.coax\nmetaverse-engine/book/chapters.json\nREADME.md\n"};
+    files = "books/metaverse-engine/ch012-materials.md\nmetaverse-engine/render/water.coax\nbooks/metaverse-engine/chapters.json\nREADME.md\n"};
   t: [1] PbText; pb_title(m, t[..]);
   #assert pb_text(t[..]) == "Bump the engine pin for #42: Engine: water";
   b: [1] PbText; pb_body(m, b[..]); body := pb_text(b[..]);
-  #assert pb_starts(body, "OpenAgentsInc/openagents merged an engine change. Bump GameBuilder's engine pin so worlds can use it.\n\n- Commit: https://github.com/OpenAgentsInc/openagents/commit/0123456789abcdef\n- Pull request: https://github.com/OpenAgentsInc/openagents/pull/42\n- Contributor: [octo-cat](https://github.com/octo-cat)\n- Engine book chapters: 12\n- Engine files: 2\n  - `metaverse-engine/render/water.coax`\n  - `metaverse-engine/book/chapters.json`\n\nTo bump: `scripts/pin.sh bump 0123456789abcdef`");
+  #assert pb_starts(body, "OpenAgentsInc/openagents merged an engine change. Bump GameBuilder's engine pin so worlds can use it.\n\n- Commit: https://github.com/OpenAgentsInc/openagents/commit/0123456789abcdef\n- Pull request: https://github.com/OpenAgentsInc/openagents/pull/42\n- Contributor: [octo-cat](https://github.com/octo-cat)\n- Engine book chapters: 12\n- Engine files: 2\n  - `metaverse-engine/render/water.coax`\n  - `books/metaverse-engine/chapters.json`\n\nTo bump: `scripts/pin.sh bump 0123456789abcdef`");
 }
 #test "the issue for a bare commit names the author and its short hash" {
   m := PbMerge.{commit = "0123456789abcdef", name = "Octo Cat", title = "Engine: a fix", files = "README.md"};
@@ -188,7 +188,7 @@ pb_body :: (m: PbMerge, t: [] PbText) {
 }
 #test "pull request 1, a one-letter login and two chapters" {
   m := PbMerge.{commit = "c", pull = 1, login = "a", title = "t",
-    files = "metaverse-engine/book/ch001-a.md\nmetaverse-engine/book/ch040-b.md"};
+    files = "books/metaverse-engine/ch001-a.md\nbooks/metaverse-engine/ch040-b.md"};
   t: [1] PbText; pb_title(m, t[..]);
   #assert pb_text(t[..]) == "Bump the engine pin for #1: t";
   b: [1] PbText; pb_body(m, b[..]); body := pb_text(b[..]);

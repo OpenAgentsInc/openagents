@@ -10,7 +10,7 @@ The [language status](STATUS.md) records implemented compiler capabilities.
 Each library still needs its own target, storage, error and verification
 contract. A successful Coax check does not establish native pointer validity,
 GPU execution or runtime authority. [Book chapter 26](book/ch26-library-recipes.md)
-shows three small offline consumers; the [Psionic book](../psionic/book/README.md)
+shows three small offline consumers; the [Psionic book](../books/psionic/README.md)
 and [network notes](lib/net/README.md) describe the larger systems.
 
 | Selected entry | Current use and boundary | Native link inputs |
@@ -189,7 +189,7 @@ replacement. `jo_raw` expects already-valid JSON from its caller.
 **Maturity and targets:** implemented selected proto3 descriptor API, with
 native C ABI/sanitizer evidence documented in [proto.md](proto.md). This is the
 supported schema/runtime subset, not all protobuf features or a new GPU target.
-**Verification:** `coax/book/examples/ch24_workflow/run.sh` runs the existing
+**Verification:** `books/coax/examples/ch24_workflow/run.sh` runs the existing
 credential-free native capstone; set `BOOK_SANITIZE=1` for its sanitizer path.
 The runner's `PROTOC` oracle is optional. Reuse its retained result when inputs
 are unchanged rather than rerunning it for this index edit.
@@ -236,7 +236,7 @@ bytes. These procedures return owned metadata and retain no buffers.
 Check `PsionicTensorStatus.ok` before using the payload.
 
 `psionic_predict(weight, x)` is the scalar example from
-[Psionic chapter 1](../psionic/book/ch001-learning-a-number.md). Both inputs must
+[Psionic chapter 1](../books/psionic/ch001-learning-a-number.md). Both inputs must
 be in its finite `[-16,16]` profile; refusal returns
 `PsionicStatus.number`. On success, `value` is the `f32` product. This is
 one scalar operation, not full model inference or GPU qualification. The
@@ -257,7 +257,7 @@ uses only metadata and scalar prediction, requiring no such observation.
 ## Verification and adding a consumer
 
 Use [chapter 26](book/ch26-library-recipes.md) to run exactly the new recipes.
-`coax/book/check-examples.sh --list` names individual source units and special
+`books/coax/check-examples.sh --list` names individual source units and special
 host/mutation/structure units. `--only` selects exact names, deduplicates them
 and refuses an empty or unknown selection before any compiler or fixture
 runs. A selected result is labelled partial. With no arguments the existing

@@ -19,12 +19,12 @@ and no issues are filed; the owner decides which proposals become issues.
 Sources read for this note (all on `origin/main` unless named):
 
 - `docs/unreal/` (README, build-from-source, mcp-tools, ue6).
-- The Metaverse Engine book (`metaverse-engine/book/`, especially chapters 11, 13, 14, 38, 53,
+- The Metaverse Engine book (`books/metaverse-engine/`, especially chapters 11, 13, 14, 38, 53,
   72, 80, 83, 84, 86–102 and Appendix A), `metaverse-engine/README.md`,
   `metaverse-engine/render/README.md` and the module tree.
 - The Verse (`docs/metaverse/`, especially the Solstice comparison, the lighting
   plan, the action pipeline and texture formats), Everglade (`everglade/`,
-  `everglade/book/`), the netcode audits
+  `books/everglade/`), the netcode audits
   (`docs/audits/2026-11-10-everglade-multiplayer-audit.md`,
   `docs/audits/2026-11-11-room-loss-matrix.md`) and `coax/start-here.md`.
 - The UE 5.9 source at `/Users/christopherdavid/UnrealEngine-5.9/src`, read

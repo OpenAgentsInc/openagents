@@ -12,15 +12,15 @@ chapters to read first. Chapter numbers are each book's own.
 
 | Book | Core path | What you can do at the end |
 | --- | --- | --- |
-| [Coax](../../coax/book/README.md) | Parts I–II (chapters 1–12), then 16, 18, 20, 24 and 41 | Write checked Coax, cross a C boundary and keep a unit inside its compile limits. |
-| [the Metaverse Engine](../../metaverse-engine/book/README.md) | Parts I–III (1–17), then 51–55, 86–101 and 102 | Build a playable realm, publish it and run it for many players. |
-| [Everglade](../../everglade/book/README.md) | 1, 3, 4, 8, 12, 14 and 18 | Follow one game from a reference picture to a shared world with rules. |
-| [Psionic](../../psionic/book/README.md) | 1–7, 9, 12–20, 24, 28, 29, 103, 104, 112, 115 and 226–238 | Run a decision model from original weights, serve it, train a tiny decoder, and compile/verify/pay exact weight executors. |
-| [Coder](../../coder/book/README.md) | 1, 2, 4, 5, 8–12, 14, 17, 18, 20, 21 and 23 | Build a harness, invoke compiled weight modules, and drive a coding agent from the command line. |
-| [Bitcoin](../../bitcoin/book/README.md) | 1–4, 13–16, 23, 24, 27–29, 34–36, 41, 43, 104–106, 108, 109, 113, 114 and 121 | Go from a signature to a Lightning/Spark payment under one seed. |
-| [Nostr](../../nostr/book/README.md) | Parts I–V (14–44), then 80, 82, 86, 100 and 102 | Sign and verify events, run a client and a relay, and follow one agent's or Pylon's job. |
+| [Coax](../../books/coax/README.md) | Parts I–II (chapters 1–12), then 16, 18, 20, 24 and 41 | Write checked Coax, cross a C boundary and keep a unit inside its compile limits. |
+| [the Metaverse Engine](../../books/metaverse-engine/README.md) | Parts I–III (1–17), then 51–55, 86–101 and 102 | Build a playable realm, publish it and run it for many players. |
+| [Everglade](../../books/everglade/README.md) | 1, 3, 4, 8, 12, 14 and 18 | Follow one game from a reference picture to a shared world with rules. |
+| [Psionic](../../books/psionic/README.md) | 1–7, 9, 12–20, 24, 28, 29, 103, 104, 112, 115 and 226–238 | Run a decision model from original weights, serve it, train a tiny decoder, and compile/verify/pay exact weight executors. |
+| [Coder](../../books/coder/README.md) | 1, 2, 4, 5, 8–12, 14, 17, 18, 20, 21 and 23 | Build a harness, invoke compiled weight modules, and drive a coding agent from the command line. |
+| [Bitcoin](../../books/bitcoin/README.md) | 1–4, 13–16, 23, 24, 27–29, 34–36, 41, 43, 104–106, 108, 109, 113, 114 and 121 | Go from a signature to a Lightning/Spark payment under one seed. |
+| [Nostr](../../books/nostr/README.md) | Parts I–V (14–44), then 80, 82, 86, 100 and 102 | Sign and verify events, run a client and a relay, and follow one agent's or Pylon's job. |
 | [OpenAgents](../../openagents/book/README.md) | 1–6, 12–18, 32–33, 52, 54–55, 69–70 and 78 | Follow the product apps, Spark wallet, Gym, signed releases and the Pylon Executor Network (design drafts catching up to `main`). |
-| [Reverse Engineering Claude Code](../../claude-code/book/README.md) | Prologue, 1–2, 4, 6–7, 9, 11, 15, 18, 22 and 25 | Trace a production TypeScript coding agent (Claude Code 2.1.88–2.1.331) from leaf primitives to query loop, compaction, permissions, MCP, subagents and cold start. |
+| [Reverse Engineering Claude Code](../../books/claude-code/README.md) | Prologue, 1–2, 4, 6–7, 9, 11, 15, 18, 22 and 25 | Trace a production TypeScript coding agent (Claude Code 2.1.88–2.1.331) from leaf primitives to query loop, compaction, permissions, MCP, subagents and cold start. |
 
 Paths by what you want to do:
 
@@ -36,14 +36,14 @@ Paths by what you want to do:
 ## Runnable routes
 
 All eight Coax-implementation books have bounded CPU routes you can run from a clean
-checkout today (the ninth book, [Reverse Engineering Claude Code](../../claude-code/book/README.md),
-is a `written` external-codebase survey with no runnable Coax examples): [The Coax Programming Language](../../coax/book/README.md),
-[Psionic: ML From Scratch](../../psionic/book/README.md),
-[Building the OpenAgents Metaverse Engine](../../metaverse-engine/book/README.md),
-[Nostr From Scratch](../../nostr/book/README.md),
-[Bitcoin From Scratch](../../bitcoin/book/README.md),
-[Coder: Coding Agents From Scratch](../../coder/book/README.md),
-[Building Everglade](../../everglade/book/README.md), and
+checkout today (the ninth book, [Reverse Engineering Claude Code](../../books/claude-code/README.md),
+is a `written` external-codebase survey with no runnable Coax examples): [The Coax Programming Language](../../books/coax/README.md),
+[Psionic: ML From Scratch](../../books/psionic/README.md),
+[Building the OpenAgents Metaverse Engine](../../books/metaverse-engine/README.md),
+[Nostr From Scratch](../../books/nostr/README.md),
+[Bitcoin From Scratch](../../books/bitcoin/README.md),
+[Coder: Coding Agents From Scratch](../../books/coder/README.md),
+[Building Everglade](../../books/everglade/README.md), and
 [The OpenAgents Book](../../openagents/book/README.md). Chapter numbers below
 are each book's own.
 
@@ -95,15 +95,15 @@ debug and release. The C workflow runs once and itself executes two C builds.
 
 A chapter marked *(design draft)* or *(planned)* describes work that does not
 run yet. The chapter registries for all nine books
-([Coax](../../coax/book/chapters.json),
-[Psionic](../../psionic/book/chapters.json),
-[the Metaverse Engine](../../metaverse-engine/book/chapters.json),
-[Nostr](../../nostr/book/chapters.json),
-[Bitcoin](../../bitcoin/book/chapters.json),
-[Coder](../../coder/book/chapters.json),
-[Everglade](../../everglade/book/chapters.json),
+([Coax](../../books/coax/chapters.json),
+[Psionic](../../books/psionic/chapters.json),
+[the Metaverse Engine](../../books/metaverse-engine/chapters.json),
+[Nostr](../../books/nostr/chapters.json),
+[Bitcoin](../../books/bitcoin/chapters.json),
+[Coder](../../books/coder/chapters.json),
+[Everglade](../../books/everglade/chapters.json),
 [OpenAgents](../../openagents/book/chapters.json), and
-[Reverse Engineering Claude Code](../../claude-code/book/chapters.json)) retain each named teaching
+[Reverse Engineering Claude Code](../../books/claude-code/chapters.json)) retain each named teaching
 scope, qualified targets and reviewed component adoption. See
 [completion milestones](completion.md) for the remaining integration, quality,
 target and application gates. The optional original-model route below retains
@@ -115,9 +115,9 @@ rerun for this catalog and are not current performance guarantees.
 ## Write current Coax and cross a local C boundary
 
 Route: `coax-current-ffi`. It runs the existing
-[hello](../../coax/book/examples/ch01_hello_name.coax),
-[explicit error results](../../coax/book/examples/ch07_ports3.coax) and
-[shared source identity](../../coax/book/examples/ch10_sources.coax) examples.
+[hello](../../books/coax/examples/ch01_hello_name.coax),
+[explicit error results](../../books/coax/examples/ch07_ports3.coax) and
+[shared source identity](../../books/coax/examples/ch10_sources.coax) examples.
 Their same-stem `.out` files are the exact expected transcripts. The first
 prints `Hello, Coax!`; the error example accepts ports 8080 and 443 while
 reporting `not_a_digit`, `empty` and `out_of_range`; the loaded modules print 42.
@@ -128,9 +128,9 @@ python3 scripts/book_routes.py --route coax-current-ffi \
 ```
 
 The final step runs the existing
-[C workflow](../../coax/book/examples/ch24_workflow/run.sh): emitted Coax reads
+[C workflow](../../books/coax/examples/ch24_workflow/run.sh): emitted Coax reads
 and writes a protobuf packet through a C host and a temporary local file. Its
-[fixture](../../coax/book/examples/ch24_workflow/run.out) reports revision 2,
+[fixture](../../books/coax/examples/ch24_workflow/run.out) reports revision 2,
 result 42, a stale completion ignored, and failure/timeout paths checked, once
 for each C build. The route disables optional protoc comparison, mutation and
 sanitizers so those separate gates cannot silently change its transcript. It
@@ -267,7 +267,7 @@ first-order f64 tape derivatives. GPU convolution, compiled convolution
 backward and higher-order convolution transforms refuse; pooling, additional
 options, residual models and broader architecture acceptance remain work.
 Tests and teaching examples do not count as product adoption. Native experiment
-consumers and the broader [framework acceptance projects](../../psionic/book/PLAN.md#a-framework-not-only-engines)
+consumers and the broader [framework acceptance projects](../../books/psionic/PLAN.md#a-framework-not-only-engines)
 keep their own workload, target and quality gates.
 
 ## Sign and verify an event, then replay a client

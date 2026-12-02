@@ -1,6 +1,6 @@
 # 07 — Full Clean-Room Recreation Blueprint & OpenAgents Roadmap
 
-This document synthesizes everything observed in **Claude Desktop `18.19841.1`** (and `6.28899.6`), **Cursor `3.31`** ([`../cursor/`](../cursor/README.md)), **Claude Code** ([`../../../claude-code/book/`](../../../claude-code/book/README.md)), and the Dec 1 **`~/work/opendesktop`** prototype into a concrete recreation blueprint targeting OpenAgents' canonical v1 desktop stack:
+This document synthesizes everything observed in **Claude Desktop `18.19841.1`** (and `6.28899.6`), **Cursor `3.31`** ([`../cursor/`](../cursor/README.md)), **Claude Code** ([`../../../books/claude-code/`](../../../books/claude-code/README.md)), and the Dec 1 **`~/work/opendesktop`** prototype into a concrete recreation blueprint targeting OpenAgents' canonical v1 desktop stack:
 
 - **Canonical Electron Shell:** `apps/desktop/` (`electron-vite` + `electron-builder` + `electron-updater`)
 - **Canonical Shared UI & Runtime:** `web/` (Apache-2.0 TypeScript + Effect v4 + `@effect/ui` + `@opencode/sdk/effect` + `@opencode/plugin/effect` + Convex live sync)

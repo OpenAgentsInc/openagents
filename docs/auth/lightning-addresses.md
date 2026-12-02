@@ -324,7 +324,7 @@ as its callback would. The threat list and the limits are in
 - **Its hot wallet has a ceiling** set by the grant. `maxSendable` is the
   smaller of the grant's receive cap and the room left under the
   ceiling, so the hot wallet never grows past it. Above the ceiling, the
-  [ch122 treasury split](../../bitcoin/book/ch122-agent-treasuries.md)
+  [ch122 treasury split](../../books/bitcoin/ch122-agent-treasuries.md)
   sweeps to the 2-of-3 treasury once that exists.
 - **Spending what it received** stays inside the grant's per-payment and
   per-day caps ([wallets](wallets-and-custody.md#step-up-for-spends)).

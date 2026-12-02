@@ -33,7 +33,7 @@ def main() -> int:
     answered_refused = any(r["answered"] for r in refusals.values())
     fields = dict(line.split(" ", 1) for line in manifest.strip().splitlines()[1:])
     data = {
-        "chapter": "psionic/book/ch059-run-in-the-browser.md",
+        "chapter": "books/psionic/ch059-run-in-the-browser.md",
         "what": "chapter 54's search (bs-attnpool-d64-v1 query encoder, BM25, exhaustive vector search, fusion) compiled to Wasm and run in headless Chrome on the 36 held-out queries, compared with the native CPU tool",
         "browser": main_page.get("userAgent"),
         "served_by": "coax/web/serve.sh --static on 127.0.0.1 (no compression)",

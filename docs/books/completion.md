@@ -4,7 +4,7 @@
 > (Coax, Psionic, the OpenAgents Metaverse Engine and Nostr), this roadmap now
 > tracks all **nine books** in the OpenAgents library — the eight
 > Coax-implementation books plus the companion external-codebase study
-> [Reverse Engineering Claude Code](../../claude-code/book/README.md). Each
+> [Reverse Engineering Claude Code](../../books/claude-code/README.md). Each
 > book's chapter registry (`chapters.json`) remains authoritative for teaching
 > profiles, qualified targets, and direct adoption; start at
 > [the OpenAgents books](README.md) and the nine-route catalog in
@@ -20,15 +20,15 @@ integration, hardware, and production gates on partly implemented chapters.
 
 | Book | Total | Implemented | Partly impl. | Design draft | Planned | Moved | Written | Unimplemented | Detailed plan |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| [The Coax Programming Language](../../coax/book/README.md) | 47 | 21 | 12 | 0 | 14 | 0 | 0 | 14 | [coax/book/PLAN.md](../../coax/book/PLAN.md) |
-| [Building the OpenAgents Metaverse Engine](../../metaverse-engine/book/README.md) | 103 | 14 | 57 | 32 | 0 | 0 | 0 | 32 | [metaverse-engine/book/PLAN.md](../../metaverse-engine/book/PLAN.md) |
-| [Building Everglade](../../everglade/book/README.md) | 33 | 3 | 30 | 0 | 0 | 0 | 0 | **0** | [everglade/book/PLAN.md](../../everglade/book/PLAN.md) |
-| [Psionic: ML From Scratch](../../psionic/book/README.md) | 284 | 148 | 112 | 7 | 0 | 17 | 0 | 7 | [psionic/book/PLAN.md](../../psionic/book/PLAN.md) |
-| [Coder: Coding Agents From Scratch](../../coder/book/README.md) | 43 | 11 | 20 | 0 | 0 | 0 | 12 | **0** | [coder/book/PLAN.md](../../coder/book/PLAN.md) |
-| [Bitcoin From Scratch](../../bitcoin/book/README.md) | 125 | 101 | 3 | 0 | 21 | 0 | 0 | 21 | [bitcoin/book/PLAN.md](../../bitcoin/book/PLAN.md) |
-| [Nostr From Scratch](../../nostr/book/README.md) | 104 | 88 | 1 | 0 | 0 | 15 | 0 | **0** | [nostr/book/COMPLETION.md](../../nostr/book/COMPLETION.md) |
+| [The Coax Programming Language](../../books/coax/README.md) | 47 | 21 | 12 | 0 | 14 | 0 | 0 | 14 | [books/coax/PLAN.md](../../books/coax/PLAN.md) |
+| [Building the OpenAgents Metaverse Engine](../../books/metaverse-engine/README.md) | 103 | 14 | 57 | 32 | 0 | 0 | 0 | 32 | [books/metaverse-engine/PLAN.md](../../books/metaverse-engine/PLAN.md) |
+| [Building Everglade](../../books/everglade/README.md) | 33 | 3 | 30 | 0 | 0 | 0 | 0 | **0** | [books/everglade/PLAN.md](../../books/everglade/PLAN.md) |
+| [Psionic: ML From Scratch](../../books/psionic/README.md) | 284 | 148 | 112 | 7 | 0 | 17 | 0 | 7 | [books/psionic/PLAN.md](../../books/psionic/PLAN.md) |
+| [Coder: Coding Agents From Scratch](../../books/coder/README.md) | 43 | 11 | 20 | 0 | 0 | 0 | 12 | **0** | [books/coder/PLAN.md](../../books/coder/PLAN.md) |
+| [Bitcoin From Scratch](../../books/bitcoin/README.md) | 125 | 101 | 3 | 0 | 21 | 0 | 0 | 21 | [books/bitcoin/PLAN.md](../../books/bitcoin/PLAN.md) |
+| [Nostr From Scratch](../../books/nostr/README.md) | 104 | 88 | 1 | 0 | 0 | 15 | 0 | **0** | [books/nostr/COMPLETION.md](../../books/nostr/COMPLETION.md) |
 | [The OpenAgents Book](../../openagents/book/README.md) | 78 | 0 | 45 | 32 | 1 | 0 | 0 | 33 | [openagents/book/PLAN.md](../../openagents/book/PLAN.md) |
-| [Reverse Engineering Claude Code](../../claude-code/book/README.md) | 25 | 0 | 0 | 0 | 0 | 0 | 25 | **0** | [claude-code/book/OUTLINE.md](../../claude-code/book/OUTLINE.md) |
+| [Reverse Engineering Claude Code](../../books/claude-code/README.md) | 25 | 0 | 0 | 0 | 0 | 0 | 25 | **0** | [books/claude-code/OUTLINE.md](../../books/claude-code/OUTLINE.md) |
 | **Total** | **842** | **386** | **280** | **71** | **36** | **32** | **37** | **107** | — |
 
 The [reader paths](paths.md) and [supported-route catalog](routes.json) now
@@ -130,7 +130,7 @@ has moved ahead of the book's 4-rule chapter proofs:
 | 4. Broaden simulation, space and multiplayer | 23–50, 70–81, 86–103 | Qualify remaining physics/spacecraft/world-system drafts and promote the partly implemented Part XII multiplayer room chapters (86–101) with measured drift/soak exits. |
 
 The [native GPU record](../metaverse/native-gpu.md) documents generated Coax
-shaders; the [migration chapter](../../metaverse-engine/book/ch064-every-realm-runs-on-the-metaverse-engine.md)
+shaders; the [migration chapter](../../books/metaverse-engine/ch064-every-realm-runs-on-the-metaverse-engine.md)
 tracks adopted components separately from remaining private realm paths.
 
 #### 3. Bitcoin From Scratch (21 planned; 101 implemented, 3 partly implemented)
@@ -138,7 +138,7 @@ tracks adopted components separately from remaining private realm paths.
 All cryptographic primitives, BIP-340/ECDSA signatures, Taproot, transactions,
 consensus building blocks, Lightning foundations, and `#authority` 3-leg
 Spark/Lightning settlement (Ch 123) are implemented. The 21 remaining planned
-chapters (`bitcoin/book/PLAN.md`) are the full-node operational and
+chapters (`books/bitcoin/PLAN.md`) are the full-node operational and
 differential-verification gates:
 
 - **Chain sync & pruning (Ch 64, 76, 78–80):** UTXO pruning, parallel script
@@ -182,14 +182,14 @@ all in the physical robotics capstone (**Ch 256, 260–265**):
 | 2. Make single-GPU training useful (#12627) | 115–116, 125–131 | Cooperative backward kernels, mixed precision, resume, and a frozen 10–50M decoder measured against an independent baseline on RTX 4080. |
 | 3. Complete serving, mesh & large-model profiles | 41–43, 48, 50–51, 53, 68–69, 71, 74, 76, 78, 81–87, 99–102, 173–199 | Promote partly implemented serving scheduler/cache/failure paths, multi-device/mesh inference, and unmeasured original-weight profiles (Mammoth Metal, 120b GPU, DeepSeek V4.1 Flash, Mistral Large 4). |
 | 4. Prove low-pressure game & Pylon usefulness | 24–32, 215–225, 239–241 | Gate optional remote Pylon decisions against the strong deterministic local rule in Everglade Directions. |
-| 5. Deliver the Microduck robotics pipeline (7 drafts) | 132–135, 167–171, 256–265; Metaverse Engine 17–37 | Implement neural walking policy training, skill switching, vision/perception, policy export/supervision, real-robot commissioning, and multi-robot course repeatability (Ch 256, 260–265; see [framework acceptance projects](../../psionic/book/PLAN.md#a-framework-not-only-engines)). |
+| 5. Deliver the Microduck robotics pipeline (7 drafts) | 132–135, 167–171, 256–265; Metaverse Engine 17–37 | Implement neural walking policy training, skill switching, vision/perception, policy export/supervision, real-robot commissioning, and multi-robot course repeatability (Ch 256, 260–265; see [framework acceptance projects](../../books/psionic/PLAN.md#a-framework-not-only-engines)). |
 | 6. Close remaining hardware & scale gates on the Olmicro hybrid track (Ch 275–284: 1 implemented, 9 partly implemented, 0 drafts) | 275–284 (over 11, 42–47, 106, 122–139, 186, 236–247, 255, 267, 272–274) | CPU `#authority` libraries, runnable examples, and independent Python oracles (plus M5 Max Metal 275M-base bit-exact parity in Ch 276) are live for all 10 chapters; remaining promotion work is NVIDIA CUDA execution, live Dolma 3 Stage 1–3 / RLVR / Pylon swarm GPU runs, 1,707-checkpoint surgery traces, and Desktop/Pylon FIM & speculative shipping receipts. |
 
 ### Books at 0 unimplemented chapters (maintenance & promotion gates)
 
 - **Nostr From Scratch (88 implemented, 1 partly implemented, 15 moved — 0 unimplemented):**
   Close remaining live-consumer and operational gates tracked in `#12630`,
-  `#12631`, and [nostr/book/COMPLETION.md](../../nostr/book/COMPLETION.md):
+  `#12631`, and [books/nostr/COMPLETION.md](../../books/nostr/COMPLETION.md):
   settlement expiry wiring, NIP-KEYS pin review, hosted runner/unlock signer
   cutovers (`OA_RUNNER_SIGNER=coax`, `COAXIAL_UNLOCK_SIGNER=coax`), production
   relay persistence/shadow/rollback qualification, and Ch 104 treasury
@@ -198,16 +198,16 @@ all in the physical robotics capstone (**Ch 256, 260–265**):
   Keep the 20 partly implemented harness chapters synced with unified
   `openagents/core/` (`oa-worker`), promote remaining bounded CLI/harness
   chapters to full 4-rule teaching status, and maintain the 12 external-harness
-  `written` study chapters (`coder/book/PLAN.md`).
+  `written` study chapters (`books/coder/PLAN.md`).
 - **Building Everglade (3 implemented, 30 partly implemented — 0 unimplemented):**
   Upgrade the 30 partly implemented world/SRD/multiplayer/city chapters into
   full 4-rule chapters with standalone runnable Coax/`gamebuilder` examples
   alongside Ch 4, 14, and 33, once Everglade II city interiors, NPC routines,
   player trade wire commands, and 150-player zone gates land
-  (`everglade/book/PLAN.md`).
+  (`books/everglade/PLAN.md`).
 - **Reverse Engineering Claude Code (25 written — 0 unimplemented):**
   Complete 25-chapter bottom-up teardown of Claude Code 2.1.88–2.1.331
-  (`status: written`, external survey; `claude-code/book/OUTLINE.md`). Maintain
+  (`status: written`, external survey; `books/claude-code/OUTLINE.md`). Maintain
   revision pins and cross-links as new snapshots are surveyed; no Coax target
   or `adopted_by` claims apply.
 

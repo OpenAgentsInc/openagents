@@ -138,7 +138,7 @@ recorded profile, never a general replacement.
 | cuBLAS, cuDNN, cuSPARSE, cuSOLVER, cuFFT | The kernels under every framework | Coax writes its own arithmetic for CPU, CUDA and Metal; cuBLAS is allowed only as a benchmark comparator | **Highest.** Everything else sits on this, and section 5 argues it is one compiler problem |
 | TensorRT | Compiles a trained graph for one device | Device plans and fused kernels in `psionic/lib/device/`; bounded ONNX import and export | **High.** A portable, checkable model compiler is what lets a model leave the datacentre |
 | Triton, Dynamo, NIM | Serving, batching, routing, packaging | The resident decision service, the Responses server, the Pylon mesh | **High**, and already ours. Missing: multi-model scheduling and a published packaging format |
-| Training at scale (the PyTorch-on-CUDA path) | Multi-GPU optimisation of large models | Autodiff, compiled backward, one useful-scale CUDA decoder training profile, data-parallel and sharded studies | **High.** [Chapter 250](../../psionic/book/ch250-can-someone-use-psionic-instead-of-pytorch.md) lists the gaps |
+| Training at scale (the PyTorch-on-CUDA path) | Multi-GPU optimisation of large models | Autodiff, compiled backward, one useful-scale CUDA decoder training profile, data-parallel and sharded studies | **High.** [Chapter 250](../../books/psionic/ch250-can-someone-use-psionic-instead-of-pytorch.md) lists the gaps |
 | RAPIDS: cuDF, cuML, cuGraph, cuVS | Dataframes, classical ML, graphs, vector search | Book search uses embeddings; no columnar engine | **High** for cuDF and cuVS. Every dataset pipeline needs a columnar reader, and LeRobot data is Parquet plus video |
 | DALI, video codecs | Decoding and augmenting images and video | Image admission for C-RADIO and GR00T | **Medium.** Needed as soon as policies train from video |
 | NeMo, Riva, Parakeet | Speech recognition and synthesis | Original Parakeet on Metal and CUDA; the voice engine | **Medium.** Recognition exists; learned synthesis is the gap |
@@ -395,7 +395,7 @@ engineering judgments are proposals, not additional research results or
 implemented capabilities. Statements about this repository follow the
 [Psionic README](../../psionic/README.md), the
 [breadth survey](../../psionic/docs/targets/nvidia-breadth.md),
-[chapter 250](../../psionic/book/ch250-can-someone-use-psionic-instead-of-pytorch.md),
+[chapter 250](../../books/psionic/ch250-can-someone-use-psionic-instead-of-pytorch.md),
 the [Coax roadmap](../../coax/ROADMAP.md) and the two companion documents in
 this folder. Where this document and a chapter's recorded evidence disagree,
 the chapter is right.

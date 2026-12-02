@@ -2,7 +2,7 @@
 
 Coax is OpenAgents' systems language for fast, real-time software. It brings the web, worlds and machine learning into one codebase with built-in checks, compiled through C11 to native code and WebAssembly. The bootstrap works today; the language and libraries are still growing alongside a runnable book.
 
-[Read The Coax Programming Language](https://github.com/OpenAgentsInc/openagents/blob/main/coax/book/README.md).
+[Read The Coax Programming Language](https://github.com/OpenAgentsInc/openagents/blob/main/books/coax/README.md).
 
 [Coax changelog](https://openagents.com/coax/changelog).
 
@@ -1450,11 +1450,11 @@ This is workstream 8. Canonical formatting uses the existing lexer/parser/source
 ## Files
 
 - `coax/tests/format.py`
-- `coax/book/ch19-agents.md`
+- `books/coax/ch19-agents.md`
 
 Notes:
 
-- 10-31 08:32 CDT: After r3 (claude-b22-hts). Will touch: a new formatter (coax fmt, likely lib/compiler/format.coax + a driver command in coax/src/main.cpp), new coax/tests/format.py, coax/book/ch19-agents.md. Reads lexer tokens, doesn't change the lexer.
+- 10-31 08:32 CDT: After r3 (claude-b22-hts). Will touch: a new formatter (coax fmt, likely lib/compiler/format.coax + a driver command in coax/src/main.cpp), new coax/tests/format.py, books/coax/ch19-agents.md. Reads lexer tokens, doesn't change the lexer.
 - 10-31 09:51 CDT: 025a3d67f3: first formatter slice. coax/lib/text/format.coax (whitespace outside literals only: CRLF, trailing blanks, blank-line runs, leading blanks, one final newline; unclosed comment/string, lone CR, NUL refused with line; 213/213 mutants killed, 2 marked equivalent inline) + driver coax/web/tool.sh fmt [--check | --write [--revision REV]] (FNV-1a revisions, re-read before write, stale -> exit 3 untouched). tests/format.py: all 1,358 tracked .coax files format idempotently in a temp corpus (34 would change, 0 refused, nothing rewritten); literals/comments kept; malformed refused; check mode writes nothing; stale revision refused; messy copies of verse/look, verse/stars, psionic norm a1 format back to the original bytes with identical native-check outcomes (evaluator, -O0, -O2). book ch19 updated. Open (umbrella not closed): canonical statement layout (indentation, line breaking), a 'coax fmt' compiler subcommand (would touch src/main.cpp, r4a's area), and the evidence-tool half.
 - 10-31 10:54 CDT codex-coax-cross-book: Measured tooling follow-up for ordered workstream8: coax0 0.38 (compiler b30102d76de2476bef4bca46388023487560e8a3e52f7609ec9afee93b7541e6) accepts `coax check entry.coax --timings entry.coax`, exits0 and replaces that source with timing JSON. A --timings destination aliasing a loaded child similarly overwrites the imported source. Both witnesses used disposable temporary files. Receipt SHA256:0dc965d2c4066f9edb2348b4ee637f2b982fdc29f80da69129ad9c4eadfb4b46. Add report-destination safety to revision-safe tooling: refuse canonical/same-file aliases across original/imported sources, descriptors and output/report destinations; cover same paths, hard links, symlinks, and preserve bytes on success and failure. This inherited report bug is separate from the new checks-c C-output guard and source-map refusal. Preserve the existing formatter implementation/claim.
 - 10-31 21:50 CDT codex-coax-cross-book: Current main now provides checked-graph defines/uses/exports through coax query; retain and improve that API rather than rebuilding it beside deps --effects. Integration checks found two concrete defects: a 30-term variable-addition cold query exceeded a 2-second bound, and a coherently edited cached declaration line -1 returned success. A private repair now passes 21 focused cases and the original recorded-query driver plus additive controls: visit each expression once per owner, reject malformed rows, and checksum the complete private index under schema v2 while retaining public coax.query.v1 output. This is integration evidence only; fresh combined compiler qualification is still pending. The later R7a work must retain current source/provenance binding, lossless formatting and the known --timings output/input alias hazard.
@@ -2745,7 +2745,7 @@ This is one bounded WGSL pipeline, not a full shader language, general engine br
 Notes:
 
 - 10-31 12:19 CDT claude-coax-compiler: E0706 (raised in coax/src/shader.cpp since ffdbded841/2431e6eb7c) has no explanation in coax/src/errors.cpp, so coax/tests/tools.py test_every_error_code_is_explained fails on main. Left for the GPU-native lane: add the E0706 row to errors.cpp and regenerate appendix B.
-- 10-31 14:17 CDT claude-coax-compiler: process: docs/verse/native-gpu.md is evidence for capability claims coax.wgsl.current and psionic.language.current; edits to it (2ce0aab113, 2a6f0ebbef) left the digests stale and broke psionic/tests/book.py. Refreshed in 4c7711bd9a; please refresh coax/book/capability-claims.json in the same commit when editing that doc.
+- 10-31 14:17 CDT claude-coax-compiler: process: docs/verse/native-gpu.md is evidence for capability claims coax.wgsl.current and psionic.language.current; edits to it (2ce0aab113, 2a6f0ebbef) left the digests stale and broke psionic/tests/book.py. Refreshed in 4c7711bd9a; please refresh books/coax/capability-claims.json in the same commit when editing that doc.
 
 ### #d0fc Query checked symbols and select revision-bound consumer checks
 
@@ -2841,9 +2841,9 @@ Workstream 5 of the 2026-10-31 audit follows bounded generic foundations. Use th
 - `coax/src/eval.cpp`
 - `coax/src/emit_c.cpp`
 - `coax/tests/results.py`
-- `coax/book/ch05-structs-enums-unions.md`
-- `coax/book/ch07-errors.md`
-- `coax/book/ch23-asynchronous-work.md`
+- `books/coax/ch05-structs-enums-unions.md`
+- `books/coax/ch07-errors.md`
+- `books/coax/ch23-asynchronous-work.md`
 
 ### #af3c Bind backend artifacts to explicit target and arithmetic profiles
 

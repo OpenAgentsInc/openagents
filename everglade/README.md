@@ -13,13 +13,13 @@ room server's `EG_SEATS` matches.
 
 - To play, go to [everglade.world/play](https://everglade.world/play).
 - For the system map, architecture and decision log, read [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/decisions/](../docs/decisions/).
-- To build it from scratch, read [Building Everglade](book/README.md).
+- To build it from scratch, read [Building Everglade](../books/everglade/README.md).
 - For system specs that aren't book chapters yet, see [Everglade design docs](docs/README.md),
   such as [Golemancy](docs/golemancy-profession-spec.md), the profession for commanding golems.
 
 Everglade's code is moving into this folder from `apps/metaverse-web/`. The
 land, planting, ground and light are in [world/](world/). For what moves and when, see
-[Where Everglade's code lives](book/README.md#where-everglades-code-lives).
+[Where Everglade's code lives](../books/everglade/README.md#where-everglades-code-lives).
 
 ## State and authority
 

@@ -13,7 +13,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPILER = Path(os.environ.get("COAX", ROOT / "coax/bin/coax")).resolve()
-EXAMPLES = ROOT / "coax/book/examples"
+EXAMPLES = ROOT / "books/coax/examples"
 
 
 class LibraryRecipesTests(unittest.TestCase):

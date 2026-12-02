@@ -363,7 +363,7 @@ memory, swapping code means:
    the new exports. Nothing to copy for matching layouts. For a changed
    layout, the state starts from its defaults and takes every field both
    layouts name ([the Metaverse Engine book, chapter
-   82](../metaverse-engine/book/ch082-change-code-while-it-runs.md) has the
+   82](../books/metaverse-engine/ch082-change-code-while-it-runs.md) has the
    rules).
 4. A failed compile, a failed check or a trap in the first frame keeps the
    old module running and shows the error in the HUD with the original

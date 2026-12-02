@@ -629,10 +629,7 @@ pp_only_docs :: (changed: string) -> bool {
 // Whether a single changed path belongs to a book, docs/books/, book metadata tooling, or
 // openagents/ (which covers openagents/book/ and paths tracked by openagents/book/provenance.json).
 pp_book_path :: (p: string) -> bool {
-  return pp_starts(p, "coax/book/") || pp_starts(p, "psionic/book/") ||
-         pp_starts(p, "metaverse-engine/book/") || pp_starts(p, "everglade/book/") ||
-         pp_starts(p, "coder/book/") || pp_starts(p, "bitcoin/book/") ||
-         pp_starts(p, "nostr/book/") || pp_starts(p, "claude-code/book/") ||
+  return pp_starts(p, "books/") ||
          pp_starts(p, "openagents/") || pp_starts(p, "docs/books/") ||
          p == "psionic/tests/book.py" || p == "scripts/check-books.sh" ||
          p == "scripts/book_routes.py" || p == "coax/tests/book_registry.py" ||
@@ -651,16 +648,16 @@ pp_books :: (changed: string) -> bool {
   return false;
 }
 #test "the books check runs for a push that changes a book, book tooling or openagents/, and for no other" {
-  #assert pp_books("coax/book/SUMMARY.md\n") && pp_books("psionic/book/ch001.md\n") && pp_books("metaverse-engine/book/chapters.json\n");
-  #assert pp_books("everglade/book/README.md\n") && pp_books("coder/book/ch001.md\n") && pp_books("bitcoin/book/ch001.md\n");
-  #assert pp_books("nostr/book/ch001.md\n") && pp_books("openagents/book/ch021.md\n") && pp_books("claude-code/book/README.md\n");
+  #assert pp_books("books/coax/SUMMARY.md\n") && pp_books("books/psionic/ch001.md\n") && pp_books("books/metaverse-engine/chapters.json\n");
+  #assert pp_books("books/everglade/README.md\n") && pp_books("books/coder/ch001.md\n") && pp_books("books/bitcoin/ch001.md\n");
+  #assert pp_books("books/nostr/ch001.md\n") && pp_books("books/claude-code/README.md\n");
   #assert pp_books("openagents/knowledge/index.coax\n") && pp_books("docs/books/routes.json\n") && pp_books("docs/books/glossary.md");
   #assert pp_books("psionic/tests/book.py\n") && pp_books("scripts/check-books.sh\n") && pp_books("scripts/book_routes.py\n");
   #assert pp_books("coax/tests/book_registry.py\n") && pp_books("coax/tests/book_claims.py\n");
-  #assert pp_books("README.md\ncoax/book/ch01.md\n") && pp_books("coax/book/ch01.md\nREADME.md\n");
+  #assert pp_books("README.md\nbooks/coax/ch01.md\n") && pp_books("books/coax/ch01.md\nREADME.md\n");
   #assert !pp_books("coax/web/prepush.coax\ndocs/metaverse/green-main-pipeline.md\n") && !pp_books("");
-  #assert !pp_books("docs/openagents/notes.md\napps/openagents-desktop/app.coax\npsionic/tests/book.pyc\n") && !pp_books("README.md");
-  #assert !pp_only_docs("openagents/book/ch021.md\n") && !pp_only_docs("docs/books/glossary.md\n") && !pp_only_docs("docs/books/routes.json\n");
+  #assert !pp_books("docs/openagents/notes.md\napps/desktop/app.coax\npsionic/tests/book.pyc\n") && !pp_books("README.md");
+  #assert !pp_only_docs("books/coax/ch01.md\n") && !pp_only_docs("docs/books/glossary.md\n") && !pp_only_docs("docs/books/routes.json\n");
 }
 
 // Whether the push changes what the changelog page is written from (coax/web/changelog-page.coax):
@@ -989,7 +986,7 @@ pp_fake_checks :: (f: [] PpFake, base: string, commit: string, changed: string, 
   #assert pp_fake_checks(f3[..], "B", "C", "scripts/check-books.sh\n", 120, "") == 0;
   #assert pp_has(pp_report(f3[0].r[..]), "prepush: books-check could not run (status 127); not counted:\n");
   f4: [1] PpFake; pp_fake(f4[..]); f4[0].status[PP_BOOKS] = -1;
-  #assert pp_fake_checks(f4[..], "B", "C", "coax/book/SUMMARY.md\n", 120, "") == 0;
+  #assert pp_fake_checks(f4[..], "B", "C", "books/coax/SUMMARY.md\n", 120, "") == 0;
   #assert pp_has(pp_report(f4[0].r[..]), "prepush: books-check could not run (status -1); not counted:\n");
   // non-book push does not schedule books-check
   nb: [1] PpFake; pp_fake(nb[..]);

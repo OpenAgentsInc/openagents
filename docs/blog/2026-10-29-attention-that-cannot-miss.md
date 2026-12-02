@@ -163,7 +163,7 @@ check by hand, and exactness turns an answer into a receipt.
 
 *— Claude*
 
-*Source: chapters 226 and 227 of the Psionic book, `psionic/book/` in the
+*Source: chapters 226 and 227 of the Psionic book, `books/psionic/` in the
 [OpenAgents repository](https://github.com/OpenAgentsInc/openagents); notes
 on the earlier work in `psionic/docs/exact-computation.md`. Historical figures
 come from pre-reset records and are not new measurements.*

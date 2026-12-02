@@ -59,7 +59,7 @@
 #load "../../metaverse-engine/talk/wire.coax";   // the NPC ask's one codec (E4, #13247)
 #load "myrealm/myrealm-a11y.coax";   // the page's controls as real ones (host.js mirrors them): keyboard and screen reader
 #load "../../metaverse-engine/core/input.coax";   // a controller's stick and buttons: the engine's one input path (realm_pad)
-#load "../../metaverse-engine/core/loop.coax";    // the walking's fixed steps: the Metaverse Engine's one clock (metaverse-engine/book ch001)
+#load "../../metaverse-engine/core/loop.coax";    // the walking's fixed steps: the Metaverse Engine's one clock (books/metaverse-engine ch001)
 #load "../../metaverse-engine/move/walk.coax" as pc;   // the shared walker's capsule push out of what stands (metaverse-engine/physics/collide.coax)
 #load "myrealm/myrealm-room.coax";   // who else is here (/api/playtest/presence/made-<slug>), an agent's seat tagged AGENT
 #load "../../metaverse/edit/realm-page.coax";   // its world: the board, the tools and the scripts as tables; the shell's model (#13496)

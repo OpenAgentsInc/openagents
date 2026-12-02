@@ -115,7 +115,7 @@ unchanged; byte-level parity and ABI claims must be measured, not assumed.
 Document that consumers comparing erroneous combined ordinal values may need to
 update, and do not represent this as a protocol-level migration or verification.
 The book currently prints an illustrative `error=msg.error|checked.error`
-example (`coax/book/ch15-protocol.md`); update that example and explain the
+example (`books/coax/ch15-protocol.md`); update that example and explain the
 precedence when implementation lands. Inspect the actual shipped Home, Haunt
 and Voice call sites and external consumers, including `.done`-only checks.
 

@@ -22,8 +22,8 @@ pp_scan :: (dir:string,entries:[]PpEntry,count:[]int,depth:int)->int {
   }return bad;
 }
 pp_index :: (entries:[]PpEntry,out:[]u8)->int {
-  n:=pp_cat(out,0,PP_BEGIN);l:[1]FsList;k:=fs_list("bitcoin/book",l[..]);if k<0 || l[0].full {return -1;}
-  for i:0..<k {name:=fs_entry(l[..],i);if !pp_starts(name,"ch") || !pp_suffix(name,".md") {continue;}pb:[4096]u8;path:=fs_join("bitcoin/book",name,pb[..]);b:[2097152]u8;text:=pp_read(path,b[..]);if text.count==0 {return -1;}
+  n:=pp_cat(out,0,PP_BEGIN);l:[1]FsList;k:=fs_list("books/bitcoin",l[..]);if k<0 || l[0].full {return -1;}
+  for i:0..<k {name:=fs_entry(l[..],i);if !pp_starts(name,"ch") || !pp_suffix(name,".md") {continue;}pb:[4096]u8;path:=fs_join("books/bitcoin",name,pb[..]);b:[2097152]u8;text:=pp_read(path,b[..]);if text.count==0 {return -1;}
     pairs:[256][512]u8;lens:[256]int;found:=pp_citations(text,true,pairs[..],lens[..]);if found<0 {return -1;}chapter:=0;at:=2;while at<name.count && name[at]>='0' && name[at]<='9' {chapter=chapter*10+cast(int)(name[at]-'0');at+=1;}
     first:=true;for q:0..<found {p:=cast(string)pairs[q][0..<lens[q]];if !pp_known(entries,p) {continue;}
       if first {n=pp_cat(out,n,"\n- Bitcoin chapter ");n=json_write_int(out,n,chapter);n=pp_cat(out,n,": ");first=false;} else {n=pp_cat(out,n,", ");}

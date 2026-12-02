@@ -3372,7 +3372,7 @@
         "coax/lib/compiler/",
         "coax/tests/",
         "coax/spec.md",
-        "coax/book/"
+        "books/coax/"
       ],
       "acceptance": [
         "Actual byte-view casts, string slices, returned strings, aggregate fields, aliases and field defaults retain immutable snapshot bytes for every use; multiple frozen constants survive until emission in checked and release profiles, with ASan/UBSan tests for stale pointers and double frees",

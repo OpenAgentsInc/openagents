@@ -90,14 +90,14 @@ dependencies and trust boundaries are satisfied.
 
 The physical-world phases share three continuous consumers: one running Metaverse
 realm; one small simulated robot, the closed loop of Psionic chapters
-[168](../psionic/book/ch168-imitation-before-robotics-scale.md)–170 (see the [plan](../psionic/book/PLAN.md)), built on its deterministic and
+[168](../books/psionic/ch168-imitation-before-robotics-scale.md)–170 (see the [plan](../books/psionic/PLAN.md)), built on its deterministic and
 differentiable solvers (chapters 109 and 111); and one spacecraft scenario on
 the `metaverse/` space modules: a freighter that loads cargo, transfers to a moving
 destination, rides out a fault and docks, used by the Metaverse space games and by
 Metaverse Engine Part V (chapters 39–48). Each of R12–R20 must improve one of them,
 and a facility both the robot and the spacecraft need (frames, clocks,
 integrators, replay, stamps) is built once for both. R21–R24 have one more
-consumer, the Metaverse Engine physics engine ([Metaverse Engine book](../metaverse-engine/book/README.md) Part IV, chapters 17–37,
+consumer, the Metaverse Engine physics engine ([Metaverse Engine book](../books/metaverse-engine/README.md) Part IV, chapters 17–37,
 planned in psionic/docs/genesis-parity.md: rigid and articulated bodies, contact,
 particle and mesh materials, coupling and batched worlds), whose solvers are
 the first kernels to need layouts, budgets, device graphs and derivatives. These phases produce language, library and checking work for

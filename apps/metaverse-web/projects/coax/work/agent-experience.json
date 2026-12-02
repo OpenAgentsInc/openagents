@@ -126,12 +126,12 @@
         "agent-experience",
         "diagnostics"
       ],
-      "body": "## Problem\n\nCompiler errors are text for a person. Agents parse them with regular expressions and lose the notes and suggested fixes.\n\n## Scope\n\n`coax c|test|mutate --diagnostics json` writes one JSON object a line for each diagnostic: code (for example E0315), severity, message, the primary span (file, line, column, byte offset, length), related spans with notes, and suggested fixes as replacement edits. The text format stays the default and does not change.\n\n## Files\n\n- `coax/src/errors.cpp`, `coax/src/main.cpp`\n- `coax/spec.md`, `coax/book/appendix-b-error-codes.md`, `coax/CHANGELOG.md`\n\n## Acceptance\n\n- A test checks the JSON for one error of each family (lexer, parser, checker, test failure) against a recorded file.\n- Every line parses as JSON, and every span points inside its file.\n- Text output is byte-identical to the previous release without the flag.",
+      "body": "## Problem\n\nCompiler errors are text for a person. Agents parse them with regular expressions and lose the notes and suggested fixes.\n\n## Scope\n\n`coax c|test|mutate --diagnostics json` writes one JSON object a line for each diagnostic: code (for example E0315), severity, message, the primary span (file, line, column, byte offset, length), related spans with notes, and suggested fixes as replacement edits. The text format stays the default and does not change.\n\n## Files\n\n- `coax/src/errors.cpp`, `coax/src/main.cpp`\n- `coax/spec.md`, `books/coax/appendix-b-error-codes.md`, `coax/CHANGELOG.md`\n\n## Acceptance\n\n- A test checks the JSON for one error of each family (lexer, parser, checker, test failure) against a recorded file.\n- Every line parses as JSON, and every span points inside its file.\n- Text output is byte-identical to the previous release without the flag.",
       "files": [
         "coax/src/errors.cpp",
         "coax/src/main.cpp",
         "coax/spec.md",
-        "coax/book/appendix-b-error-codes.md",
+        "books/coax/appendix-b-error-codes.md",
         "coax/CHANGELOG.md"
       ],
       "acceptance": [

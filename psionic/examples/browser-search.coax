@@ -5,7 +5,7 @@
 
 // book:begin example
 main :: () {
-  paths := [2] string.["psionic/book/ch001-learning-a-number.md", "psionic/book/ch054-search-the-book.md"];
+  paths := [2] string.["books/psionic/ch001-learning-a-number.md", "books/psionic/ch054-search-the-book.md"];
   chapters := [2] string.[
     "# 1. Learning a number\n\nTrain one weight by gradient descent.\n\n## Measure the error\n\nThe loss is the mean squared error of the predictions.\n",
     "# 54. Search the book\n\n> **Status: unimplemented — design draft.** Nothing here runs yet.\n\n## Rank passages\n\nRank passages by BM25, then by squared error of embeddings.\n"];

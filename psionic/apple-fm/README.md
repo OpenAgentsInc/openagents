@@ -43,5 +43,5 @@ as recaps, not as a decision model.
 
 ## Users
 
-- Coder's status bar recaps what the agent is doing ([Coder chapter 36](../../coder/book/ch036-a-terminal-ui.md#recaps)).
+- Coder's status bar recaps what the agent is doing ([Coder chapter 36](../../books/coder/ch036-a-terminal-ui.md#recaps)).
 - `coder apple-fm ["PROMPT"]` checks the bridge and prints the model's answer.

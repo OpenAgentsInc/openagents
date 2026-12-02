@@ -109,7 +109,7 @@ Event: `nevent1qqstgl66m765n3sykwd442kry7mxcnd27ycctns8sjcgna7t2k73h2gprfmhxue69
 
 Prepare a reviewed, bounded reference-capture harness for the pinned OneJev plus serve.patch bundle. Do not run downloaded setup scripts on this Mac. Capture in an explicitly admitted isolated environment or consume independently supplied retained fixtures. Reference Python is tooling only, never the production engine.
 
-Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
+Plan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
 
 ## Acceptance
 
@@ -137,7 +137,7 @@ Event: `nevent1qqspjxmpw8wxtvwj8a7pfu77u5q8ul3nnqeklghjtqnxjxswr82pxxcprfmhxue69
 
 Extend the tiny causal decoder backward path to the exact pinned nanochat profile: value embeddings/gates, residual/x0 mixing, smear, backout, QK scaling and window semantics. Forward checkpoint compatibility alone does not establish trainability.
 
-Plan: docs/psionic/nanochat.md; reading order: psionic/book/PLAN.md. Product math stays in Coax. Write independent gradient checks before implementation and run psionic/check.sh with the new cases.
+Plan: docs/psionic/nanochat.md; reading order: books/psionic/PLAN.md. Product math stays in Coax. Write independent gradient checks before implementation and run psionic/check.sh with the new cases.
 
 ## Acceptance
 
@@ -150,7 +150,7 @@ Plan: docs/psionic/nanochat.md; reading order: psionic/book/PLAN.md. Product mat
 - `psionic/lib/nanochat/`
 - `psionic/fixtures/nanochat/`
 - `psionic/tests/`
-- `psionic/book/`
+- `books/psionic/`
 
 ### #296d Parity harness against whisper.cpp: oracle, fixtures, WER and speed
 
@@ -221,7 +221,7 @@ Event: `nevent1qqszv85ktjmkg5508ak0krttzlzdh858jyj2mnsx8glw7ywfx6p5nlqprfmhxue69
 
 Assemble all 32 Elephant layers and the slot readout over original admitted weights. Start with a declared bounded text/request profile. Keep weights and large scratch in resident host storage with Coax-owned admission; do not inherit M0's numeric magnitude cap or imply the full model fits f32-expanded memory from BF16 file size alone.
 
-Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
+Plan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
 
 ## Acceptance
 
@@ -234,7 +234,7 @@ Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement pr
 - `psionic/lib/decision/`
 - `psionic/examples/decision/`
 - `psionic/tests/`
-- `psionic/book/`
+- `books/psionic/`
 
 ### #13d8 Run complete Mammoth immediately after Elephant
 
@@ -246,7 +246,7 @@ Event: `nevent1qqsp8kzu8hklvey04vrqfczgkcxqtjhzmsa5zy8lln5uy8xvcc67kkgprfmhxue69
 
 Reuse the same hybrid engine for Mammoth's 64 layers and larger dimensions/value-head count. Add an explicit original-weight residency/chunking plan. This is the next decision-model delivery milestone, ahead of nanochat training and generic framework breadth.
 
-Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
+Plan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
 
 ## Acceptance
 
@@ -259,7 +259,7 @@ Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement pr
 - `psionic/lib/decision/`
 - `psionic/fixtures/models/`
 - `psionic/tests/`
-- `psionic/book/`
+- `books/psionic/`
 
 ### #a0bb Qualify original-weight Elephant on Metal
 
@@ -271,7 +271,7 @@ Event: `nevent1qqs2pw6u0940kyychlgz404na4czj4h0y5zgaz9gl4zvehg78aazdacprfmhxue69
 
 Move the complete Elephant text decision graph onto generated Coax kernels, preserving masks, recurrent state and readout. Scope supported original-weight precision and hardware by evidence. Refuse insufficient memory rather than silently swapping to another engine.
 
-Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
+Plan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
 
 ## Acceptance
 
@@ -296,7 +296,7 @@ Event: `nevent1qqsq0gjhpp0yu9w73sfjkre2505x3w87k4y0azenyhuxl2x08s5xptqprfmhxue69
 
 Reuse the qualified device path for Mammoth with its own admission, memory and numerical profile. Decide whole-model residency versus bounded staging from observed limits; no hardware purchase or paid run is authorized by this issue.
 
-Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
+Plan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
 
 ## Acceptance
 
@@ -320,7 +320,7 @@ Event: `nevent1qqsvdf8tknyrn6pflc4m3j98j3rjpwgx0nag3sqlwu4kjaqx0drcy9qprfmhxue69
 
 Choose one published block format from actual memory needs. Implement decoding/quantization in Coax and retain original-weight output as the reference. Converted weights get new identities and a documented license/attribution record before publication.
 
-Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
+Plan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
 
 ## Acceptance
 
@@ -345,7 +345,7 @@ Event: `nevent1qqs0mx2cvhkdw68fxu2un7yek9vrh7s2af3td8j03y88zf7sx8jh9nqprfmhxue69
 
 Implement fixed split/decontamination records, language loss/bits-per-byte, deterministic answer checks, and decision accuracy/Brier/calibration/abstention metrics. Keep numerical conformance, model quality and speed as separate results.
 
-Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
+Plan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
 
 ## Acceptance
 
@@ -357,7 +357,7 @@ Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement pr
 
 - `psionic/lib/eval/`
 - `psionic/fixtures/eval/`
-- `psionic/book/`
+- `books/psionic/`
 - `docs/verification/`
 
 ### #a25a Train a small nanochat profile end to end in Coax
@@ -370,7 +370,7 @@ Event: `nevent1qqs2yk4ynzyu86sfvjzjz2l9lhw9rwn5tajnvqjryrrylcha3t5qalqprfmhxue69
 
 Reproduce a small named single-device subset of the pinned base_train.py recipe with complete gradients, initialization, token budgets, accumulation, schedule and optimizer groups. Start with a tiny admitted corpus. Full upstream speedrun data/compute is a separate measured target, not an implied budget.
 
-Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
+Plan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
 
 ## Acceptance
 
@@ -383,7 +383,7 @@ Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement pr
 - `psionic/lib/nanochat/`
 - `psionic/lib/train/`
 - `psionic/examples/train/`
-- `psionic/book/`
+- `books/psionic/`
 
 ### #7c86 Add nanochat-style masked supervised conversation training
 
@@ -395,7 +395,7 @@ Event: `nevent1qqs8epnjyf3l24r7pzl8x6w2lsmrsllzz8qqkl6gk4kzmlwxsj4hy5sprfmhxue69
 
 Implement chat_sft.py's pinned conversation rendering and assistant/tool loss masks, task mixture, packing and evaluation over a small licensed corpus. A separately scoped continued-pretraining stage may be added from a real use; the current speedrun has no distinct mid-training command.
 
-Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
+Plan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
 
 ## Acceptance
 
@@ -408,7 +408,7 @@ Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement pr
 - `psionic/lib/train/`
 - `psionic/lib/nanochat/`
 - `psionic/fixtures/sft/`
-- `psionic/book/`
+- `books/psionic/`
 
 ### #72d9 Implement the pinned nanochat reward-training recipe
 
@@ -420,7 +420,7 @@ Event: `nevent1qqs89kveeecxj27sdtz4q3sgxq9038n8sfggnzzqys4f8u29fdx5z4sprfmhxue69
 
 Port the bounded on-policy GSM8K-style recipe from chat_rl.py: group samples, mean-centered rewards, token-level normalization and the exact policy-gradient objective. The pinned source omits a KL trust region and PPO clipping; do not advertise generic GRPO/PPO/RLHF parity. Keep tools and reward execution outside the model's authority.
 
-Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
+Plan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
 
 ## Acceptance
 
@@ -432,7 +432,7 @@ Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement pr
 
 - `psionic/lib/rl/`
 - `psionic/fixtures/rl/`
-- `psionic/book/`
+- `books/psionic/`
 
 ### #1f17 Differentiate the decision backbone and masked slot loss
 
@@ -444,7 +444,7 @@ Event: `nevent1qqsp7966z09z398nptm0mum5q2sz8lss3a7vexe4ekg3dy420z4c6fqprfmhxue69
 
 Add actual gradients for Qwen projections, block-bidirectional full attention, causal DeltaNet/convolution state, prefix forks and slot loss. Reusing a generic causal transformer backward pass is insufficient.
 
-Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
+Plan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
 
 ## Acceptance
 
@@ -468,7 +468,7 @@ Event: `nevent1qqsrm8d76uzcn5hnfgxru00jjptcn5wyr4w3fqnafta4rxg4uxz3nyqprfmhxue69
 
 Start with a bounded selected-parameter or adapter profile and explicitly admitted data. Implement decision cross-entropy/Brier calibration and abstention conventions from the pinned recipe. Extend to Mammoth/full fine-tuning only with separate gradient, memory and held-out evidence. This branch need not wait for nanochat RL.
 
-Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
+Plan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
 
 ## Acceptance
 
@@ -480,7 +480,7 @@ Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement pr
 
 - `psionic/lib/train/decision/`
 - `psionic/fixtures/decision/`
-- `psionic/book/`
+- `books/psionic/`
 - `docs/verification/`
 
 ### #c7df Expose qualified native decisions through the shared System One boundary
@@ -493,7 +493,7 @@ Event: `nevent1qqsv0hldgrrrphk3wrgc9l9hhw2lu5nuxrp7uzasree4uhgacrakhmqprfmhxue69
 
 Connect the qualified decision engine to the existing shared System One contracts/codecs; inspect coax/lib/systemone and root proto/spec before adding anything. Add bounded ingress, model/profile identity, deadlines and typed refusals. Local library support is distinct from a hosted deployment.
 
-Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
+Plan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
 
 ## Acceptance
 
@@ -519,7 +519,7 @@ Event: `nevent1qqsqfcm8n80adev5yu9hmc6jgtfd4742a5lqn7w0p2makwcusqftaycprfmhxue69
 
 Implement the pinned vision preprocessing, encoder/projector, image token layout and memory limits with explicit text-versus-image profiles. The first text-only milestone does not imply image support merely because the checkpoint contains vision tensors.
 
-Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
+Plan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
 
 ## Acceptance
 
@@ -532,7 +532,7 @@ Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement pr
 - `psionic/lib/vision/`
 - `psionic/lib/decision/`
 - `psionic/fixtures/vision/`
-- `psionic/book/`
+- `books/psionic/`
 
 ### #1da2 Add one explicit same-node distributed training topology
 
@@ -544,7 +544,7 @@ Event: `nevent1qqspmgsed0xxlsmcvh0c7cg5yjdym984y4ru0935sx7sz9unhhyen3cprfmhxue69
 
 Choose one actual homogeneous multi-device target and implement data-parallel sharding, collective reductions, deterministic ownership and checkpoint/resume. Add the backend work the selected target needs (for example CUDA); single-device Metal does not establish multi-GPU or multi-node support.
 
-Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
+Plan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.
 
 ## Acceptance
 
@@ -557,7 +557,7 @@ Plan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement pr
 - `psionic/lib/distributed/`
 - `psionic/platform/`
 - `psionic/tests/`
-- `psionic/book/`
+- `books/psionic/`
 
 ### #25b0 Whisper's log-mel front end matches whisper.cpp
 

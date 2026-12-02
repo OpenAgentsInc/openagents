@@ -326,7 +326,7 @@
         "coax/tests/modules.py",
         "coax/tests/sources.py",
         "coax/ROADMAP.md",
-        "coax/book/ch22-organizing-programs.md"
+        "books/coax/ch22-organizing-programs.md"
       ],
       "acceptance": [
         "Differential fixtures pass against independent oracles",
@@ -360,7 +360,7 @@
       "body": "coax fmt and evidence reporting using today's compiler APIs; typed queries and revision-bound fixes follow R1a.\n\nRoadmap: coax/ROADMAP.md.\n\n## Usage audit scope\n\nAgents copy inconsistent syntax layout and spend review effort on mechanical changes. A canonical formatter is still missing despite machine-readable diagnostics and a shared checked frontend.\n\nImplement the concrete formatter portion of existing `r7a-format-evidence` using current syntax/source APIs. Preserve comments, literal bytes, directives, physical-file boundaries and authored source ranges; provide check mode and revision-safe writes. Exercise the Metaverse, Psionic and compiler graphs without automatically rewriting unrelated repository files.\n\n## Usage audit remaining scope\n\nThis is a concrete slice of `r7a-format-evidence`; evidence tools, typed queries and compiler-service/LSP operation remain separate. Do not close the existing umbrella solely because formatter idempotence passes. Split the implementation if needed to respect the owner's task limit.\n\n## 2026-10-31 audit ordering\n\nThis is workstream 8. Canonical formatting uses the existing lexer/parser/source APIs and evidence records; direct WGSL generation is not a technical prerequisite. Deliver lossless token/comment handling, canonical printing, revision-safe writes/check mode and representative cross-domain validation as bounded slices where needed. Preserve the original umbrella acceptance and leave unsupported syntax and evidence-query work explicit. No blanket repository rewrite is authorized by this implementation issue.",
       "files": [
         "coax/tests/format.py",
-        "coax/book/ch19-agents.md"
+        "books/coax/ch19-agents.md"
       ],
       "acceptance": [
         "coax fmt is idempotent over the repository's Coax files",
@@ -409,9 +409,9 @@
         "coax/src/eval.cpp",
         "coax/src/emit_c.cpp",
         "coax/tests/results.py",
-        "coax/book/ch05-structs-enums-unions.md",
-        "coax/book/ch07-errors.md",
-        "coax/book/ch23-asynchronous-work.md"
+        "books/coax/ch05-structs-enums-unions.md",
+        "books/coax/ch07-errors.md",
+        "books/coax/ch23-asynchronous-work.md"
       ],
       "acceptance": [
         "The spec's R2a examples compile and their checks pass",

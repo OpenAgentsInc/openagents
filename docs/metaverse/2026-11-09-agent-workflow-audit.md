@@ -214,7 +214,7 @@ Commits that touched each file in the last 7 days, out of 1,819:
 | `rules/srd/battle.coax` | 117 | One large unit |
 | `coax/web/room/room-everglade.coax` | 113 | One large unit |
 | `docs/dnd/srd-compliance-ledger.md` | 108 | Append-only ledger |
-| `bitcoin/book/chapters.json`, `SUMMARY.md`, `PLAN.md`, `examples.json` | 85 to 90 each | Indexes |
+| `books/bitcoin/chapters.json`, `SUMMARY.md`, `PLAN.md`, `examples.json` | 85 to 90 each | Indexes |
 | `NEEDS_OWNER.md` | 79 | Append-only ledger |
 | `apps/metaverse-web/realms.json` | 54 | Registry |
 

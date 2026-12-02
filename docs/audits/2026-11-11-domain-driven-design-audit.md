@@ -243,7 +243,7 @@ it: SQL calls a room an instance, and `features.coax` calls a page a zone.
 | Leak | Evidence | Note |
 | --- | --- | --- |
 | Engine loads app and realm code | 57 `aethyr-up` lines, 23 of them into `apps/openagents-web` and 20 into `metaverse/gpu` (`metaverse-engine/layer-allowlist.txt`, verified) | #13264 stops new ones; #13270 removes them |
-| Game rules inside the engine directory | `metaverse-engine/rules/srd/` | The AAA audit says move it to root `rules/srd/` or `everglade/rules/` (G6). The Everglade book says SRD rules "stay in Aethyr" (`everglade/book/README.md:291`). They disagree. DDD answer: the rules are their own context, used by several worlds, so root `rules/srd/`, not inside the engine and not inside one game |
+| Game rules inside the engine directory | `metaverse-engine/rules/srd/` | The AAA audit says move it to root `rules/srd/` or `everglade/rules/` (G6). The Everglade book says SRD rules "stay in Aethyr" (`books/everglade/README.md:291`). They disagree. DDD answer: the rules are their own context, used by several worlds, so root `rules/srd/`, not inside the engine and not inside one game |
 | Rules emit display text | `RsEvent` has `text: [RS_EV_TEXT] u8` (`engine.coax:943`) | A domain event carries words for a log. Presentation belongs downstream |
 | Room is game logic plus host plus transport | `room-everglade.coax` holds seat admission, class choice, HP rescale, ticket pins and kick (`:780-873`) | #13267 extracts `everglade/server/` |
 | Payments rules in the realms folder | `metaverse/wallet.coax` ("The wallet's payment rules", line 1) | Wrong folder for a money context |

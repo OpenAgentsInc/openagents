@@ -13,7 +13,7 @@
 //   coax/bin/coax test apps/metaverse-web/starcatch.coax --steps 2000000000
 
 #load "font.coax";
-#load "../../metaverse-engine/core/loop.coax";   // the fixed steps: the Metaverse Engine's one clock (metaverse-engine/book ch001)
+#load "../../metaverse-engine/core/loop.coax";   // the fixed steps: the Metaverse Engine's one clock (books/metaverse-engine ch001)
 
 VERTEX_FLOATS :: 16;
 MAX_VERTICES :: 12000;

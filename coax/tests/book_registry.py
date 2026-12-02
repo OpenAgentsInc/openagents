@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("book_structure", ROOT / "coax/book/check-structure.py")
+spec = importlib.util.spec_from_file_location("book_structure", ROOT / "books/coax/check-structure.py")
 structure = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(structure)
 
@@ -49,7 +49,7 @@ class Adoption(unittest.TestCase):
         self.root = Path(self.tmp.name)
         for name in ["metaverse-engine/move/player.coax", "psionic/lib/consumer.coax", "psionic/tests/proof.coax",
                      "psionic/examples/demo.coax", "psionic/fixtures/result.coax",
-                     "psionic/book/ch001-example.md", "psionic/platform/model.c"]:
+                     "books/psionic/ch001-example.md", "psionic/platform/model.c"]:
             p = self.root / name
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text("fixture\n")
@@ -60,7 +60,7 @@ class Adoption(unittest.TestCase):
 
     def test_book_examples_tests_and_fixtures_are_not_product_adoption(self):
         for name in ["psionic/tests/proof.coax", "psionic/examples/demo.coax",
-                     "psionic/fixtures/result.coax", "psionic/book/ch001-example.md"]:
+                     "psionic/fixtures/result.coax", "books/psionic/ch001-example.md"]:
             self.assertTrue(structure.adoption_problems([name], self.root), name)
 
     def test_absolute_traversal_missing_and_duplicate_paths_refuse(self):
@@ -113,7 +113,7 @@ class RegistryIntegration(unittest.TestCase):
 
     def test_normal_structure_gate_refuses_teaching_evidence_as_adoption(self):
         p = self.root / "psionic/examples/proof.coax"
-        p.parent.mkdir()
+        p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("fixture\n")
         self.registries["psionic"]["chapters"][0]["adopted_by"] = ["psionic/examples/proof.coax"]
         self.write()
@@ -129,7 +129,7 @@ class Contributors(RegistryIntegration):
         chapter = self.registries["aethyr"]["chapters"][0]
         chapter["contributed_by"] = entries
         self.write()
-        (self.root / "metaverse-engine/book/ch001-example.md").write_text(text)
+        (self.root / "books/metaverse-engine/ch001-example.md").write_text(text)
         return structure.registry_problems("aethyr", self.root)
 
     def test_credited_chapter_with_its_line_passes(self):
@@ -142,7 +142,7 @@ class Contributors(RegistryIntegration):
         self.assertTrue(any("needs the line" in x for x in errors), errors)
         del self.registries["aethyr"]["chapters"][0]["contributed_by"]
         self.write()
-        (self.root / "metaverse-engine/book/ch001-example.md").write_text(f"# 1. Example\n\n{self.LINE}\n")
+        (self.root / "books/metaverse-engine/ch001-example.md").write_text(f"# 1. Example\n\n{self.LINE}\n")
         errors = structure.registry_problems("aethyr", self.root)
         self.assertTrue(any("does not name" in x for x in errors), errors)
 

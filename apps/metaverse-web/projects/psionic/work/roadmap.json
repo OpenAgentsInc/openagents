@@ -54,7 +54,7 @@
         "complete",
         "book"
       ],
-      "body": "Completed baseline, commit 38eab9b9fe0326c333325ff5a05df400de1dd0e2. Shared scalar library, book chapter, output publication and native overlap boundary. Retain it as a regression, not a claim of tensor or GPU support.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Completed baseline, commit 38eab9b9fe0326c333325ff5a05df400de1dd0e2. Shared scalar library, book chapter, output publication and native overlap boundary. Retain it as a regression, not a claim of tensor or GPU support.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/"
       ],
@@ -78,7 +78,7 @@
         "priority",
         "artifacts"
       ],
-      "body": "Start from docs/psionic/model-targets.md and nanochat.md. Freeze exact model revisions, configs, tensor inventories, tokenizer/renderer versions, source/license notices, numerical profiles and small oracle cases. Recheck current metadata rather than repeating the historical free API window or old license label. Do not download multi-GB weights or execute external scripts on this Mac.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Start from docs/psionic/model-targets.md and nanochat.md. Freeze exact model revisions, configs, tensor inventories, tokenizer/renderer versions, source/license notices, numerical profiles and small oracle cases. Recheck current metadata rather than repeating the historical free API window or old license label. Do not download multi-GB weights or execute external scripts on this Mac.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/fixtures/models/",
         "docs/psionic/model-targets.md"
@@ -105,11 +105,11 @@
         "foundations",
         "book"
       ],
-      "body": "Implement contiguous f32 metadata with bounded rank, scalar/empty-dimension policy, overflow-safe element/byte counts, explicit scratch and alias rules. Do not extend the scalar trainer's [-16,16] limits to all tensor work; every new kernel needs its own numerical contract. Book chapter 2.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Implement contiguous f32 metadata with bounded rank, scalar/empty-dimension policy, overflow-safe element/byte counts, explicit scratch and alias rules. Do not extend the scalar trainer's [-16,16] limits to all tensor work; every new kernel needs its own numerical contract. Book chapter 2.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/tensor.coax",
         "psionic/tests/",
-        "psionic/book/"
+        "books/psionic/"
       ],
       "acceptance": [
         "#test/#forall cover rank/dimension/overflow/capacity boundaries in both debug and release.",
@@ -135,11 +135,11 @@
         "numerics",
         "book"
       ],
-      "body": "Add dot, matrix-vector/matrix multiply, add, gather, reduction, stable softmax and normalization as needed by the first complete forward path. Define accumulation order, masks, non-finite behavior, aliasing and justified tolerances. Book chapter 3; retain a simple scalar oracle when optimizing.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Add dot, matrix-vector/matrix multiply, add, gather, reduction, stable softmax and normalization as needed by the first complete forward path. Define accumulation order, masks, non-finite behavior, aliasing and justified tolerances. Book chapter 3; retain a simple scalar oracle when optimizing.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/ops.coax",
         "psionic/tests/",
-        "psionic/book/"
+        "books/psionic/"
       ],
       "acceptance": [
         "Hand-computable fixtures and independent high-precision comparisons cover rectangular shapes and boundary magnitudes.",
@@ -166,7 +166,7 @@
         "priority",
         "artifacts"
       ],
-      "body": "Build a bounded safetensors header/index reader, deterministic BF16 decoding and typed tensor inventory. Native code maps/reads bytes only. Admit Elephant's single file and Mammoth's shards by manifest; refuse before publishing partial model state. Initial f32 reference execution must explicitly account for any BF16 expansion and residency.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Build a bounded safetensors header/index reader, deterministic BF16 decoding and typed tensor inventory. Native code maps/reads bytes only. Admit Elephant's single file and Mammoth's shards by manifest; refuse before publishing partial model state. Initial f32 reference execution must explicitly account for any BF16 expansion and residency.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/model-io/",
         "psionic/fixtures/models/",
@@ -196,7 +196,7 @@
         "priority",
         "tokenizer"
       ],
-      "body": "Implement the pinned tokenizer's byte/pretokenization/BPE/special-token behavior in Coax. Parse its data rather than running Python/Rust tokenizers in production. Share generic components with the later nanochat tokenizer while keeping model-specific rules/version identities separate.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Implement the pinned tokenizer's byte/pretokenization/BPE/special-token behavior in Coax. Parse its data rather than running Python/Rust tokenizers in production. Share generic components with the later nanochat tokenizer while keeping model-specific rules/version identities separate.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/tokenizer/",
         "psionic/fixtures/tokenizers/",
@@ -224,7 +224,7 @@
         "priority",
         "decision"
       ],
-      "body": "Port the published patched prompt and chat-template semantics. Render choice, noul and score; preserve option order and exact shared-prefix/suffix token boundaries. Text-only is the first declared profile. Unknown fields/images/unsupported sizes need explicit outcomes, not accidental template coercion.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Port the published patched prompt and chat-template semantics. Render choice, noul and score; preserve option order and exact shared-prefix/suffix token boundaries. Text-only is the first declared profile. Unknown fields/images/unsupported sizes need explicit outcomes, not accidental template coercion.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/decision/prompt.coax",
         "psionic/fixtures/decision/",
@@ -252,7 +252,7 @@
         "priority",
         "qwen35"
       ],
-      "body": "Implement the exact dense forward pieces used by both model configurations, including their normalization/gating/position conventions. Map named tensors from the admitted manifest. This is inference work and must not wait for generic autodiff.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Implement the exact dense forward pieces used by both model configurations, including their normalization/gating/position conventions. Map named tensors from the admitted manifest. This is inference work and must not wait for generic autodiff.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/qwen35/",
         "psionic/fixtures/qwen35/",
@@ -282,7 +282,7 @@
         "priority",
         "attention"
       ],
-      "body": "Implement full-attention layers for the decision profile: prefix tokens can see their prefix block, suffix tokens see prefix plus their own suffix block, and sibling questions remain isolated. This differs from the causal mask required by generative nanochat.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Implement full-attention layers for the decision profile: prefix tokens can see their prefix block, suffix tokens see prefix plus their own suffix block, and sibling questions remain isolated. This differs from the causal mask required by generative nanochat.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/qwen35/attention.coax",
         "psionic/fixtures/qwen35/",
@@ -310,7 +310,7 @@
         "priority",
         "qwen35"
       ],
-      "body": "Implement the Qwen3.5 linear-attention recurrence and its causal convolution/gates, distinct from full-attention KV state. Support Elephant's and Mammoth's different value-head counts. Start with an independently checkable scalar scan.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Implement the Qwen3.5 linear-attention recurrence and its causal convolution/gates, distinct from full-attention KV state. Support Elephant's and Mammoth's different value-head counts. Start with an independently checkable scalar scan.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/qwen35/deltanet.coax",
         "psionic/fixtures/qwen35/",
@@ -338,7 +338,7 @@
         "priority",
         "cache"
       ],
-      "body": "Snapshot full-attention KV, DeltaNet recurrence, convolution state, positions and model/tokenizer/profile identity. Begin with bounded sequential forks; batch only after equality is established. A KV-only snapshot is incomplete for this backbone.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Snapshot full-attention KV, DeltaNet recurrence, convolution state, positions and model/tokenizer/profile identity. Begin with bounded sequential forks; batch only after equality is established. A KV-only snapshot is incomplete for this backbone.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/decision/prefix.coax",
         "psionic/tests/",
@@ -367,7 +367,7 @@
         "priority",
         "decision"
       ],
-      "body": "Gather the exact option-letter LM-head rows at the pinned answer position and normalize only the admitted option set. Implement choice/noul/score result semantics and calibration only when the pinned artifact actually supplies it. There is no invented classifier head or generated text.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Gather the exact option-letter LM-head rows at the pinned answer position and normalize only the admitted option set. Implement choice/noul/score result semantics and calibration only when the pinned artifact actually supplies it. There is no invented classifier head or generated text.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/decision/readout.coax",
         "psionic/fixtures/decision/",
@@ -395,7 +395,7 @@
         "priority",
         "oracle"
       ],
-      "body": "Prepare a reviewed, bounded reference-capture harness for the pinned OneJev plus serve.patch bundle. Do not run downloaded setup scripts on this Mac. Capture in an explicitly admitted isolated environment or consume independently supplied retained fixtures. Reference Python is tooling only, never the production engine.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Prepare a reviewed, bounded reference-capture harness for the pinned OneJev plus serve.patch bundle. Do not run downloaded setup scripts on this Mac. Capture in an explicitly admitted isolated environment or consume independently supplied retained fixtures. Reference Python is tooling only, never the production engine.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/tools/reference/",
         "psionic/fixtures/decision/",
@@ -423,12 +423,12 @@
         "elephant",
         "inference"
       ],
-      "body": "Assemble all 32 Elephant layers and the slot readout over original admitted weights. Start with a declared bounded text/request profile. Keep weights and large scratch in resident host storage with Coax-owned admission; do not inherit M0's numeric magnitude cap or imply the full model fits f32-expanded memory from BF16 file size alone.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Assemble all 32 Elephant layers and the slot readout over original admitted weights. Start with a declared bounded text/request profile. Keep weights and large scratch in resident host storage with Coax-owned admission; do not inherit M0's numeric magnitude cap or imply the full model fits f32-expanded memory from BF16 file size alone.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/decision/",
         "psionic/examples/decision/",
         "psionic/tests/",
-        "psionic/book/"
+        "books/psionic/"
       ],
       "acceptance": [
         "A complete pinned real-weight request for each question type matches independent token/intermediate/logit/probability fixtures.",
@@ -463,12 +463,12 @@
         "mammoth",
         "inference"
       ],
-      "body": "Reuse the same hybrid engine for Mammoth's 64 layers and larger dimensions/value-head count. Add an explicit original-weight residency/chunking plan. This is the next decision-model delivery milestone, ahead of nanochat training and generic framework breadth.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Reuse the same hybrid engine for Mammoth's 64 layers and larger dimensions/value-head count. Add an explicit original-weight residency/chunking plan. This is the next decision-model delivery milestone, ahead of nanochat training and generic framework breadth.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/decision/",
         "psionic/fixtures/models/",
         "psionic/tests/",
-        "psionic/book/"
+        "books/psionic/"
       ],
       "acceptance": [
         "A real pinned Mammoth request for choice/noul/score passes independent full-model numerical/answer gates.",
@@ -495,7 +495,7 @@
         "compiler",
         "gpu"
       ],
-      "body": "Turn one Psionic matmul/reduction into the compiler consumer that the scalar Metal profile cannot express. Define buffer/index/entry/binding/bounded-loop semantics, completion and later workgroup synchronization. Reconcile any existing Coax project work before filing a duplicate compiler task; add a cross-project needs link when that owner exists.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Turn one Psionic matmul/reduction into the compiler consumer that the scalar Metal profile cannot express. Define buffer/index/entry/binding/bounded-loop semantics, completion and later workgroup synchronization. Reconcile any existing Coax project work before filing a duplicate compiler task; add a cross-project needs link when that owner exists.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "coax/spec.md",
         "coax/ROADMAP.md",
@@ -523,7 +523,7 @@
         "priority",
         "gpu"
       ],
-      "body": "Implement the admitted Coax compute subset plus a thin native buffer/command/completion adapter. Qualify matmul, gather and reductions needed by decision inference. This work can run alongside the CPU decision engine and does not wait for learning chapters.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Implement the admitted Coax compute subset plus a thin native buffer/command/completion adapter. Qualify matmul, gather and reductions needed by decision inference. This work can run alongside the CPU decision engine and does not wait for learning chapters.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "coax/src/",
         "coax/lib/compiler/",
@@ -555,7 +555,7 @@
         "elephant",
         "gpu"
       ],
-      "body": "Move the complete Elephant text decision graph onto generated Coax kernels, preserving masks, recurrent state and readout. Scope supported original-weight precision and hardware by evidence. Refuse insufficient memory rather than silently swapping to another engine.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Move the complete Elephant text decision graph onto generated Coax kernels, preserving masks, recurrent state and readout. Scope supported original-weight precision and hardware by evidence. Refuse insufficient memory rather than silently swapping to another engine.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/backend/",
         "psionic/lib/decision/",
@@ -585,7 +585,7 @@
         "mammoth",
         "gpu"
       ],
-      "body": "Reuse the qualified device path for Mammoth with its own admission, memory and numerical profile. Decide whole-model residency versus bounded staging from observed limits; no hardware purchase or paid run is authorized by this issue.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Reuse the qualified device path for Mammoth with its own admission, memory and numerical profile. Decide whole-model residency versus bounded staging from observed limits; no hardware purchase or paid run is authorized by this issue.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/backend/",
         "psionic/lib/decision/",
@@ -611,7 +611,7 @@
         "quantization",
         "decision"
       ],
-      "body": "Choose one published block format from actual memory needs. Implement decoding/quantization in Coax and retain original-weight output as the reference. Converted weights get new identities and a documented license/attribution record before publication.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Choose one published block format from actual memory needs. Implement decoding/quantization in Coax and retain original-weight output as the reference. Converted weights get new identities and a documented license/attribution record before publication.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/quant/",
         "psionic/fixtures/quant/",
@@ -638,11 +638,11 @@
         "training",
         "book"
       ],
-      "body": "Build a bounded tape, parameter/activation identity, gradient accumulation/zeroing/detach and SGD. Reproduce the manual y=2x result before adding new trainers. This branch must not block the urgent forward-only decision engine.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Build a bounded tape, parameter/activation identity, gradient accumulation/zeroing/detach and SGD. Reproduce the manual y=2x result before adding new trainers. This branch must not block the urgent forward-only decision engine.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/autodiff/",
         "psionic/lib/optim/",
-        "psionic/book/",
+        "books/psionic/",
         "psionic/tests/"
       ],
       "acceptance": [
@@ -670,11 +670,11 @@
         "training",
         "book"
       ],
-      "body": "Add a real 256-byte vocabulary, fixed train/held-out split, cross-entropy and named seeded sampling. Keep data tiny and licensed. This teaches likelihood and data leakage before a transformer.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Add a real 256-byte vocabulary, fixed train/held-out split, cross-entropy and named seeded sampling. Keep data tiny and licensed. This teaches likelihood and data leakage before a transformer.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/nn/",
         "psionic/examples/",
-        "psionic/book/",
+        "books/psionic/",
         "psionic/fixtures/data/"
       ],
       "acceptance": [
@@ -698,11 +698,11 @@
         "training",
         "transformer"
       ],
-      "body": "Implement embeddings, causal GQA/RoPE attention, FFN, normalization, logits, complete gradients and bounded KV inference. Reuse math from the decision engine while keeping causal and block-bidirectional profiles explicit.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Implement embeddings, causal GQA/RoPE attention, FFN, normalization, logits, complete gradients and bounded KV inference. Reuse math from the decision engine while keeping causal and block-bidirectional profiles explicit.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/transformer/",
         "psionic/examples/",
-        "psionic/book/",
+        "books/psionic/",
         "psionic/tests/"
       ],
       "acceptance": [
@@ -726,11 +726,11 @@
         "nanochat",
         "tokenizer"
       ],
-      "body": "Reuse the generic tokenizer core but implement nanochat's own split pattern, merge ranks and ordered special tokens. Export tokenizer data into an inspectable inert format; do not load tokenizer.pkl or require rustbpe/tiktoken at runtime. Tokenizer training may begin with a tiny deterministic Coax BPE trainer.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Reuse the generic tokenizer core but implement nanochat's own split pattern, merge ranks and ordered special tokens. Export tokenizer data into an inspectable inert format; do not load tokenizer.pkl or require rustbpe/tiktoken at runtime. Tokenizer training may begin with a tiny deterministic Coax BPE trainer.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/tokenizer/",
         "psionic/fixtures/nanochat/",
-        "psionic/book/"
+        "books/psionic/"
       ],
       "acceptance": [
         "Pinned independent IDs match for Unicode, two-digit numeric splits, document BOS and conversation/tool boundaries.",
@@ -753,12 +753,12 @@
         "nanochat",
         "inference"
       ],
-      "body": "Implement the current pinned gpt.py profile: RoPE convention, QK normalization/scales, ReLU-squared MLP, untied embedding/head, window pattern, value embeddings/gates, residual/x0 scalars, smear and backout. Define a reviewed inert export of tensor/config data from .pt; never make pickle execution a production loader.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Implement the current pinned gpt.py profile: RoPE convention, QK normalization/scales, ReLU-squared MLP, untied embedding/head, window pattern, value embeddings/gates, residual/x0 scalars, smear and backout. Define a reviewed inert export of tensor/config data from .pt; never make pickle execution a production loader.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/nanochat/",
         "psionic/tools/export/",
         "psionic/fixtures/nanochat/",
-        "psionic/book/"
+        "books/psionic/"
       ],
       "acceptance": [
         "Independent per-block/logit fixtures plus cached-versus-full decoding cover every enabled architecture feature.",
@@ -785,12 +785,12 @@
         "nanochat",
         "gradients"
       ],
-      "body": "Extend the tiny causal decoder backward path to the exact pinned nanochat profile: value embeddings/gates, residual/x0 mixing, smear, backout, QK scaling and window semantics. Forward checkpoint compatibility alone does not establish trainability.\n\nPlan: docs/psionic/nanochat.md; reading order: psionic/book/PLAN.md. Product math stays in Coax. Write independent gradient checks before implementation and run psionic/check.sh with the new cases.",
+      "body": "Extend the tiny causal decoder backward path to the exact pinned nanochat profile: value embeddings/gates, residual/x0 mixing, smear, backout, QK scaling and window semantics. Forward checkpoint compatibility alone does not establish trainability.\n\nPlan: docs/psionic/nanochat.md; reading order: books/psionic/PLAN.md. Product math stays in Coax. Write independent gradient checks before implementation and run psionic/check.sh with the new cases.",
       "files": [
         "psionic/lib/nanochat/",
         "psionic/fixtures/nanochat/",
         "psionic/tests/",
-        "psionic/book/"
+        "books/psionic/"
       ],
       "acceptance": [
         "Analytic and finite-difference tiny-feature and whole-model gradients match independent fixtures, including parameter sharing and masked boundaries.",
@@ -814,12 +814,12 @@
         "training",
         "data"
       ],
-      "body": "Implement deterministic document boundaries, split provenance, shuffle/packing state, RNG counters, optimizer/parameter revisions and atomic checkpoint publication. Native code handles file effects; Coax owns records and admission.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Implement deterministic document boundaries, split provenance, shuffle/packing state, RNG counters, optimizer/parameter revisions and atomic checkpoint publication. Native code handles file effects; Coax owns records and admission.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/data/",
         "psionic/lib/checkpoint/",
         "psionic/tests/",
-        "psionic/book/"
+        "books/psionic/"
       ],
       "acceptance": [
         "An interrupted tiny training run resumes to the declared equivalent uninterrupted state/loss stream.",
@@ -845,11 +845,11 @@
         "training",
         "optimizer"
       ],
-      "body": "Add AdamW with independently specified moments, bias correction, decoupled weight decay and parameter groups. Define master/compute precision and finite-update admission before mixed-precision training.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Add AdamW with independently specified moments, bias correction, decoupled weight decay and parameter groups. Define master/compute precision and finite-update admission before mixed-precision training.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/optim/",
         "psionic/tests/",
-        "psionic/book/"
+        "books/psionic/"
       ],
       "acceptance": [
         "Independent scalar/matrix one-step and multi-step fixtures cover moments, bias correction, grouping and weight decay order.",
@@ -873,12 +873,12 @@
         "nanochat",
         "optimizer"
       ],
-      "body": "Port the pinned combined optimizer's matrix/scalar grouping, momentum, Polar Express iteration coefficients, variance reduction, equilibration/renormalization settings and learning-rate scaling. Support one rank first; keep multi-rank ownership separate.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Port the pinned combined optimizer's matrix/scalar grouping, momentum, Polar Express iteration coefficients, variance reduction, equilibration/renormalization settings and learning-rate scaling. Support one rank first; keep multi-rank ownership separate.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/optim/",
         "psionic/fixtures/nanochat/",
         "psionic/tests/",
-        "psionic/book/"
+        "books/psionic/"
       ],
       "acceptance": [
         "Frozen independent updates for tall/wide/square matrices and scalar/embedding groups match within declared tolerances.",
@@ -902,11 +902,11 @@
         "evaluation",
         "training"
       ],
-      "body": "Implement fixed split/decontamination records, language loss/bits-per-byte, deterministic answer checks, and decision accuracy/Brier/calibration/abstention metrics. Keep numerical conformance, model quality and speed as separate results.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Implement fixed split/decontamination records, language loss/bits-per-byte, deterministic answer checks, and decision accuracy/Brier/calibration/abstention metrics. Keep numerical conformance, model quality and speed as separate results.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/eval/",
         "psionic/fixtures/eval/",
-        "psionic/book/",
+        "books/psionic/",
         "docs/verification/"
       ],
       "acceptance": [
@@ -934,12 +934,12 @@
         "nanochat",
         "pretraining"
       ],
-      "body": "Reproduce a small named single-device subset of the pinned base_train.py recipe with complete gradients, initialization, token budgets, accumulation, schedule and optimizer groups. Start with a tiny admitted corpus. Full upstream speedrun data/compute is a separate measured target, not an implied budget.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Reproduce a small named single-device subset of the pinned base_train.py recipe with complete gradients, initialization, token budgets, accumulation, schedule and optimizer groups. Start with a tiny admitted corpus. Full upstream speedrun data/compute is a separate measured target, not an implied budget.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/nanochat/",
         "psionic/lib/train/",
         "psionic/examples/train/",
-        "psionic/book/"
+        "books/psionic/"
       ],
       "acceptance": [
         "Independent initialization/gradient/update fixtures plus deterministic tiny-run loss and held-out gates pass.",
@@ -966,12 +966,12 @@
         "nanochat",
         "sft"
       ],
-      "body": "Implement chat_sft.py's pinned conversation rendering and assistant/tool loss masks, task mixture, packing and evaluation over a small licensed corpus. A separately scoped continued-pretraining stage may be added from a real use; the current speedrun has no distinct mid-training command.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Implement chat_sft.py's pinned conversation rendering and assistant/tool loss masks, task mixture, packing and evaluation over a small licensed corpus. A separately scoped continued-pretraining stage may be added from a real use; the current speedrun has no distinct mid-training command.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/train/",
         "psionic/lib/nanochat/",
         "psionic/fixtures/sft/",
-        "psionic/book/"
+        "books/psionic/"
       ],
       "acceptance": [
         "Independent token/label/loss-mask and gradient fixtures cover user/assistant/tool boundaries.",
@@ -995,11 +995,11 @@
         "nanochat",
         "rl"
       ],
-      "body": "Port the bounded on-policy GSM8K-style recipe from chat_rl.py: group samples, mean-centered rewards, token-level normalization and the exact policy-gradient objective. The pinned source omits a KL trust region and PPO clipping; do not advertise generic GRPO/PPO/RLHF parity. Keep tools and reward execution outside the model's authority.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Port the bounded on-policy GSM8K-style recipe from chat_rl.py: group samples, mean-centered rewards, token-level normalization and the exact policy-gradient objective. The pinned source omits a KL trust region and PPO clipping; do not advertise generic GRPO/PPO/RLHF parity. Keep tools and reward execution outside the model's authority.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/rl/",
         "psionic/fixtures/rl/",
-        "psionic/book/"
+        "books/psionic/"
       ],
       "acceptance": [
         "Deterministic synthetic rollout/reward/advantage/loss/gradient fixtures match an independent oracle.",
@@ -1021,7 +1021,7 @@
         "decision",
         "gradients"
       ],
-      "body": "Add actual gradients for Qwen projections, block-bidirectional full attention, causal DeltaNet/convolution state, prefix forks and slot loss. Reusing a generic causal transformer backward pass is insufficient.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Add actual gradients for Qwen projections, block-bidirectional full attention, causal DeltaNet/convolution state, prefix forks and slot loss. Reusing a generic causal transformer backward pass is insufficient.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/qwen35/",
         "psionic/lib/decision/",
@@ -1049,11 +1049,11 @@
         "decision",
         "post-training"
       ],
-      "body": "Start with a bounded selected-parameter or adapter profile and explicitly admitted data. Implement decision cross-entropy/Brier calibration and abstention conventions from the pinned recipe. Extend to Mammoth/full fine-tuning only with separate gradient, memory and held-out evidence. This branch need not wait for nanochat RL.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Start with a bounded selected-parameter or adapter profile and explicitly admitted data. Implement decision cross-entropy/Brier calibration and abstention conventions from the pinned recipe. Extend to Mammoth/full fine-tuning only with separate gradient, memory and held-out evidence. This branch need not wait for nanochat RL.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/train/decision/",
         "psionic/fixtures/decision/",
-        "psionic/book/",
+        "books/psionic/",
         "docs/verification/"
       ],
       "acceptance": [
@@ -1078,7 +1078,7 @@
         "serving",
         "decision"
       ],
-      "body": "Connect the qualified decision engine to the existing shared System One contracts/codecs; inspect coax/lib/systemone and root proto/spec before adding anything. Add bounded ingress, model/profile identity, deadlines and typed refusals. Local library support is distinct from a hosted deployment.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Connect the qualified decision engine to the existing shared System One contracts/codecs; inspect coax/lib/systemone and root proto/spec before adding anything. Add bounded ingress, model/profile identity, deadlines and typed refusals. Local library support is distinct from a hosted deployment.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/serve/",
         "psionic/platform/",
@@ -1106,12 +1106,12 @@
         "vision",
         "decision"
       ],
-      "body": "Implement the pinned vision preprocessing, encoder/projector, image token layout and memory limits with explicit text-versus-image profiles. The first text-only milestone does not imply image support merely because the checkpoint contains vision tensors.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Implement the pinned vision preprocessing, encoder/projector, image token layout and memory limits with explicit text-versus-image profiles. The first text-only milestone does not imply image support merely because the checkpoint contains vision tensors.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/vision/",
         "psionic/lib/decision/",
         "psionic/fixtures/vision/",
-        "psionic/book/"
+        "books/psionic/"
       ],
       "acceptance": [
         "Independent image-patch/preprocessing/encoder/token fixtures and a complete multimodal decision pass.",
@@ -1132,12 +1132,12 @@
         "distributed",
         "training"
       ],
-      "body": "Choose one actual homogeneous multi-device target and implement data-parallel sharding, collective reductions, deterministic ownership and checkpoint/resume. Add the backend work the selected target needs (for example CUDA); single-device Metal does not establish multi-GPU or multi-node support.\n\nPlan: docs/psionic/roadmap.md; reading order: psionic/book/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
+      "body": "Choose one actual homogeneous multi-device target and implement data-parallel sharding, collective reductions, deterministic ownership and checkpoint/resume. Add the backend work the selected target needs (for example CUDA); single-device Metal does not establish multi-GPU or multi-node support.\n\nPlan: docs/psionic/roadmap.md; reading order: books/psionic/PLAN.md. Implement product logic in Coax, write checks first, keep host code to effects, and retain independent native evidence. Run psionic/check.sh with the new focused checks. Authority owners require zero surviving mutants; no equivalent exemptions. No rewards, paid runs or deployments are implied by taking this task.",
       "files": [
         "psionic/lib/distributed/",
         "psionic/platform/",
         "psionic/tests/",
-        "psionic/book/"
+        "books/psionic/"
       ],
       "acceptance": [
         "A tiny one-rank versus multi-rank update is compared under declared reduction tolerances and global token accounting.",
@@ -1254,7 +1254,7 @@
         "psionic/lib/book-search/corpus.coax",
         "psionic/lib/book-search/encoder.coax",
         "psionic/tools/book-search.coax",
-        "psionic/book/ch054-search-the-coax-book.md",
+        "books/psionic/ch054-search-the-coax-book.md",
         "psionic/tests/check_book_search.sh"
       ],
       "acceptance": [

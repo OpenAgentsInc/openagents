@@ -154,7 +154,7 @@ kb_embed :: (heading: string, path: string, body: string, out_vec: [] f32) -> bo
   #assert !kb_embed("", "", "", vq[0..<63]);
   #assert !kb_embed("the and", "what", "in of", vq[..]);
   #assert kb_embed("", "", "how does Coax #authority mutation checking work?", vq[..]);
-  #assert kb_embed("Authority and Mutation Checks", "coax/book/ch11-writing-checks.md", "Files marked #authority require zero surviving mutants.", v1[..]);
+  #assert kb_embed("Authority and Mutation Checks", "books/coax/ch11-writing-checks.md", "Files marked #authority require zero surviving mutants.", v1[..]);
   #assert kb_embed("Episode 289 OpenAgents", "docs/transcripts/289.md", "We decided to build System One Front and a shared knowledge base.", v2[..]);
   #assert kb_embed("Sourdough Pizza Recipe", "food/pizza.md", "Bake dough at 500 degrees with mozzarella and basil.", v3[..]);
   s1 := bs_dot(vq[..], v1[..]);

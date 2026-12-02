@@ -54,7 +54,7 @@ BitcoinLab :: struct {
   for station:0..<7 {lab_do(s[..],station+1);#assert s[0].selected==station && LAB_CHAPTERS[s[0].chapter].station==station;}
   s[0].chapter=0;lab_do(s[..],8);#assert s[0].chapter==124;
   lab_do(s[..],9);#assert s[0].chapter==0;
-  lab_do(s[..],10);#assert s[0].action==1 && lab_out(s[..])=="https://github.com/OpenAgentsInc/openagents/blob/main/bitcoin/book/ch001-bytes-hex-and-base64.md";
+  lab_do(s[..],10);#assert s[0].action==1 && lab_out(s[..])=="https://github.com/OpenAgentsInc/openagents/blob/main/books/bitcoin/ch001-bytes-hex-and-base64.md";
   lab_do(s[..],11);#assert lab_out(s[..])=="/worlds";
   lab_do(s[..],12);#assert !s[0].map;
 }
@@ -191,7 +191,7 @@ lab_do :: (s:[]BitcoinLab,action:int) {
     s[0].selected=LAB_CHAPTERS[s[0].chapter].station;
   }
   if action==10 {
-    prefix:="https://github.com/OpenAgentsInc/openagents/blob/main/bitcoin/book/";
+    prefix:="https://github.com/OpenAgentsInc/openagents/blob/main/books/bitcoin/";
     s[0].out_n=0;
     for c:prefix {s[0].outbox[s[0].out_n]=c;s[0].out_n+=1;}
     for c:LAB_CHAPTERS[s[0].chapter].file {s[0].outbox[s[0].out_n]=c;s[0].out_n+=1;}

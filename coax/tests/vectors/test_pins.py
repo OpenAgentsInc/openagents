@@ -61,9 +61,9 @@ class PinTests(unittest.TestCase):
         self.assertIn('does not pin', cp.inventory_problems(manifest, self.sources)[0])
 
     def test_a_citation_of_an_unpinned_file_fails(self):
-        cited = {('upstream/bip340/test-vectors.csv', 'bitcoin/book/a.md'), ('upstream/bip340', 'bitcoin/book/b.md')}
+        cited = {('upstream/bip340/test-vectors.csv', 'books/bitcoin/a.md'), ('upstream/bip340', 'books/bitcoin/b.md')}
         self.assertEqual(cp.citation_problems(self.manifest, cited), [])
-        cited.add(('upstream/bip340/edited.csv', 'bitcoin/book/c.md'))
+        cited.add(('upstream/bip340/edited.csv', 'books/bitcoin/c.md'))
         self.assertEqual(len(cp.citation_problems(self.manifest, cited)), 1)
 
     def test_a_stale_index_fails(self):

@@ -1,4 +1,4 @@
-// Complete consumer profiles (issue #12630; nostr/book/COMPLETION.md, part 2).
+// Complete consumer profiles (issue #12630; books/nostr/COMPLETION.md, part 2).
 // A consumer is one real program on one target: the CLI on Linux, a browser
 // page in Wasm, the iOS app. Its profile has four axes, each with the file
 // that does it there and the record that shows it running on that target:
@@ -22,7 +22,7 @@
 //
 // coax/tests/nostr/consumer_report.coax reads the files named here, checks each
 // still has its symbol and each record still names its source, and writes the
-// current report beside chapter 97's frozen one (nostr/book/reports/).
+// current report beside chapter 97's frozen one (books/nostr/reports/).
 #authority;
 
 CP_AXES :: 4;
@@ -109,7 +109,7 @@ CP_SYMBOL :: [CP_CONSUMERS * CP_AXES] string.[
 CP_RECORD :: [CP_CONSUMERS * CP_AXES] string.[
   "docs/verification/2026-11-03-nostr-consumers.md", "docs/verification/2026-11-03-nostr-consumers.md", "", "docs/verification/2026-11-03-nostr-consumers.md",
   "docs/verification/2026-11-03-nostr-consumers.md", "docs/verification/2026-11-03-nostr-consumers.md", "", "docs/verification/2026-11-03-nostr-consumers.md",
-  "", "nostr/book/ch099-the-website-and-sign-in.md", "", "docs/verification/2026-11-03-nostr-consumers-2.md",
+  "", "books/nostr/ch099-the-website-and-sign-in.md", "", "docs/verification/2026-11-03-nostr-consumers-2.md",
   "", "docs/verification/2026-10-30-newland-coax-nostr.md", "", "docs/verification/2026-11-03-nostr-consumers-2.md",
   "", "docs/verification/2026-11-03-nostr-consumers-3.md", "", "docs/verification/2026-11-03-nostr-consumers-2.md",
   "", "", "", "docs/verification/2026-11-03-nostr-consumers-4.md",

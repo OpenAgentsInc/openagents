@@ -348,7 +348,7 @@ su_in :: (path: string) -> bool {
 // projects/ (other people's code). su_sweep_owner: where a file that runs such a file's checks may be.
 su_sweep_scope :: (path: string) -> bool {
   if !su_sweep_owner(path) { return false; }
-  out := [5] string.["coax/tests/", "coax/book/", "coax/examples/", "psionic/", "docs/"];
+  out := [5] string.["coax/tests/", "books/", "coax/examples/", "psionic/", "docs/"];
   for r: out { if su_starts(path, 0, r) { return false; } }
   return true;
 }
@@ -358,7 +358,7 @@ su_sweep_owner :: (path: string) -> bool {
 #test "the sweep takes #authority files outside the suites' folders, and not records, fixtures, listings or Psionic" {
   #assert su_sweep_scope("apps/cli/rules.coax") && su_sweep_scope("os/battlenet-policy.coax") && su_sweep_scope("nostr/relay/store_file.coax");
   #assert !su_sweep_scope("docs/verification/x/combined.coax") && !su_sweep_scope("coax/tests/fail/authority_red.coax");
-  #assert !su_sweep_scope("coax/book/examples/ch22_spend1.coax") && !su_sweep_scope("coax/examples/money.coax") && !su_sweep_scope("psionic/lib/text.coax");
+  #assert !su_sweep_scope("books/coax/examples/ch22_spend1.coax") && !su_sweep_scope("coax/examples/money.coax") && !su_sweep_scope("psionic/lib/text.coax");
   #assert !su_sweep_scope("projects/repos/x/a.coax") && !su_sweep_scope("apps/.scratch/a.coax") && !su_sweep_scope(".dev/a.coax");
   #assert su_sweep_owner("coax/tests/bitcoin/coinscache-native.coax") && su_sweep_owner("psionic/tests/a.coax") && !su_sweep_owner("docs/a.coax");
 }

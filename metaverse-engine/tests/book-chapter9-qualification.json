@@ -17,7 +17,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/frame-rates.coax",
-        "chapter": "metaverse-engine/book/ch001-a-frame-has-a-fixed-step.md",
+        "chapter": "books/metaverse-engine/ch001-a-frame-has-a-fixed-step.md",
         "stdout": "metaverse-engine/fixtures/frame-rates.out",
         "exit_status": 0,
         "modes": [
@@ -76,7 +76,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/jump-at-60.coax",
-        "chapter": "metaverse-engine/book/ch001-a-frame-has-a-fixed-step.md",
+        "chapter": "books/metaverse-engine/ch001-a-frame-has-a-fixed-step.md",
         "stdout": "metaverse-engine/fixtures/jump-at-60.out",
         "exit_status": 0,
         "modes": [
@@ -129,7 +129,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/feet-in-every-space.coax",
-        "chapter": "metaverse-engine/book/ch002-spaces-and-units.md",
+        "chapter": "books/metaverse-engine/ch002-spaces-and-units.md",
         "stdout": "metaverse-engine/fixtures/feet-in-every-space.out",
         "exit_status": 0,
         "modes": [
@@ -188,7 +188,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/state-defaults.coax",
-        "chapter": "metaverse-engine/book/ch003-state-starts-from-its-defaults.md",
+        "chapter": "books/metaverse-engine/ch003-state-starts-from-its-defaults.md",
         "stdout": "metaverse-engine/fixtures/state-defaults.out",
         "exit_status": 0,
         "modes": [
@@ -240,7 +240,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/sound-from-numbers.coax",
-        "chapter": "metaverse-engine/book/ch065-sound-from-numbers.md",
+        "chapter": "books/metaverse-engine/ch065-sound-from-numbers.md",
         "stdout": "metaverse-engine/fixtures/sound-from-numbers.out",
         "exit_status": 0,
         "modes": [
@@ -274,7 +274,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/beat-grid.coax",
-        "chapter": "metaverse-engine/book/ch066-a-sequencer-on-the-beat-grid.md",
+        "chapter": "books/metaverse-engine/ch066-a-sequencer-on-the-beat-grid.md",
         "stdout": "metaverse-engine/fixtures/beat-grid.out",
         "exit_status": 0,
         "modes": [
@@ -311,7 +311,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/promo-epic.coax",
-        "chapter": "metaverse-engine/book/ch067-scores-mixing-and-a-soundtrack.md",
+        "chapter": "books/metaverse-engine/ch067-scores-mixing-and-a-soundtrack.md",
         "stdout": "metaverse-engine/fixtures/promo-epic.out",
         "exit_status": 0,
         "modes": [
@@ -344,7 +344,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/one-press.coax",
-        "chapter": "metaverse-engine/book/ch004-input-becomes-typed-actions.md",
+        "chapter": "books/metaverse-engine/ch004-input-becomes-typed-actions.md",
         "stdout": "metaverse-engine/fixtures/one-press.out",
         "exit_status": 0,
         "modes": [
@@ -407,7 +407,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/replay-a-walk.coax",
-        "chapter": "metaverse-engine/book/ch005-replay-a-session-exactly.md",
+        "chapter": "books/metaverse-engine/ch005-replay-a-session-exactly.md",
         "stdout": "metaverse-engine/fixtures/replay-a-walk.out",
         "exit_status": 0,
         "modes": [
@@ -460,7 +460,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/born-and-gone.coax",
-        "chapter": "metaverse-engine/book/ch006-entities-are-born-and-die.md",
+        "chapter": "books/metaverse-engine/ch006-entities-are-born-and-die.md",
         "stdout": "metaverse-engine/fixtures/born-and-gone.out",
         "exit_status": 0,
         "modes": [
@@ -504,7 +504,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/four-questions.coax",
-        "chapter": "metaverse-engine/book/ch007-ask-the-world-where-things-are.md",
+        "chapter": "books/metaverse-engine/ch007-ask-the-world-where-things-are.md",
         "stdout": "metaverse-engine/fixtures/four-questions.out",
         "exit_status": 0,
         "modes": [
@@ -563,7 +563,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/push-out.coax",
-        "chapter": "metaverse-engine/book/ch008-ground-and-collision.md",
+        "chapter": "books/metaverse-engine/ch008-ground-and-collision.md",
         "stdout": "metaverse-engine/fixtures/push-out.out",
         "exit_status": 0,
         "modes": [
@@ -641,7 +641,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/run-and-jump.coax",
-        "chapter": "metaverse-engine/book/ch009-a-character-moves.md",
+        "chapter": "books/metaverse-engine/ch009-a-character-moves.md",
         "stdout": "metaverse-engine/fixtures/run-and-jump.out",
         "exit_status": 0,
         "modes": [
@@ -708,7 +708,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/follow-a-wall.coax",
-        "chapter": "metaverse-engine/book/ch010-the-camera-follows.md",
+        "chapter": "books/metaverse-engine/ch010-the-camera-follows.md",
         "stdout": "metaverse-engine/fixtures/follow-a-wall.out",
         "exit_status": 0,
         "modes": [
@@ -767,7 +767,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/one-camera-at-a-time.coax",
-        "chapter": "metaverse-engine/book/ch010-the-camera-follows.md",
+        "chapter": "books/metaverse-engine/ch010-the-camera-follows.md",
         "stdout": "metaverse-engine/fixtures/one-camera-at-a-time.out",
         "exit_status": 0,
         "modes": [
@@ -819,7 +819,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/budget-a-frame.coax",
-        "chapter": "metaverse-engine/book/ch016-budgets-that-refuse.md",
+        "chapter": "books/metaverse-engine/ch016-budgets-that-refuse.md",
         "stdout": "metaverse-engine/fixtures/budget-a-frame.out",
         "exit_status": 0,
         "modes": [
@@ -854,7 +854,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/feet-at-a-realm-boundary.coax",
-        "chapter": "metaverse-engine/book/ch002-spaces-and-units.md",
+        "chapter": "books/metaverse-engine/ch002-spaces-and-units.md",
         "stdout": "metaverse-engine/fixtures/feet-at-a-realm-boundary.out",
         "exit_status": 0,
         "modes": [
@@ -912,7 +912,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/ground-and-contacts.coax",
-        "chapter": "metaverse-engine/book/ch008-ground-and-collision.md",
+        "chapter": "books/metaverse-engine/ch008-ground-and-collision.md",
         "stdout": "metaverse-engine/fixtures/ground-and-contacts.out",
         "exit_status": 0,
         "modes": [
@@ -989,7 +989,7 @@
       },
       "item": {
         "source": "metaverse-engine/examples/tune-a-walk.coax",
-        "chapter": "metaverse-engine/book/ch009-a-character-moves.md",
+        "chapter": "books/metaverse-engine/ch009-a-character-moves.md",
         "stdout": "metaverse-engine/fixtures/tune-a-walk.out",
         "exit_status": 0,
         "modes": [

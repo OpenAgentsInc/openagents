@@ -117,7 +117,7 @@ linked identities in `auth.identities`
 ([realm invites and accounts](../auth/2026-10-31-realm-invites-and-auth.md)).
 The CLI is one more identity: a Nostr key that it generates, keeps, and
 links to your account. Every request it makes is signed with NIP-98
-(kind 27235, URL, method, payload hash; `nostr/book/ch049-http-auth.md`),
+(kind 27235, URL, method, payload hash; `books/nostr/ch049-http-auth.md`),
 which the server already checks in `nip98.coax`.
 
 ### `openagents login`
@@ -590,10 +590,10 @@ Each one ships when its server surface exists:
 ## The coder domain
 
 Added 2026-11-01. `openagents coder` runs Coder, OpenAgents' coding agent, as
-specified chapter by chapter in [Coder: Coding Agents From Scratch](../../coder/book/README.md).
+specified chapter by chapter in [Coder: Coding Agents From Scratch](../../books/coder/README.md).
 OpenAgents is the general agent that routes and replies in every channel;
 Coder is the Worker that takes one repository task to a pull request
-([the split](../../coder/book/PLAN.md#openagents-and-coder)).
+([the split](../../books/coder/PLAN.md#openagents-and-coder)).
 
 Shipped 2026-11-02: `run` (with `--detach`), `ls`, `status`, `log`, `stop`,
 `fork`, `route`, `attach`, `replay`, `bench`, `trigger`, `router`, `watch`

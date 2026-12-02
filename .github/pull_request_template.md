@@ -10,7 +10,7 @@ needs and how it is reviewed. Fill in each section; delete none.
 ## Book chapter
 
 <!-- The engine book chapter this adds or changes, by number and title
-(metaverse-engine/book/chapters.json), and whether you added contributed_by. "None" if it changes no chapter. -->
+(books/metaverse-engine/chapters.json), and whether you added contributed_by. "None" if it changes no chapter. -->
 
 ## Check
 

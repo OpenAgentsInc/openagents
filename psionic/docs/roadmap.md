@@ -2,29 +2,29 @@
 
 <!-- capability-claim: psionic.execution.current -->
 Status reconciled 2026-11-01 from retained evidence: the recorded CPU profiles execute original Elephant
-and Mammoth text decisions in [chapters 14](../book/ch014-execute-elephant.md)
-and [15](../book/ch015-execute-mammoth.md). The device records cover Elephant
-on CUDA and Metal, and Mammoth on CUDA; [chapter 47](../book/ch047-elephant-on-metal.md)
+and Mammoth text decisions in [chapters 14](../../books/psionic/ch014-execute-elephant.md)
+and [15](../../books/psionic/ch015-execute-mammoth.md). The device records cover Elephant
+on CUDA and Metal, and Mammoth on CUDA; [chapter 47](../../books/psionic/ch047-elephant-on-metal.md)
 has not qualified Mammoth on Metal.
 
 Original gpt-oss 20b has complete recorded CUDA and Metal generation paths in
-[chapters 66](../book/ch066-a-complete-cuda-decoder.md) and
-[72](../book/ch072-gpt-oss-on-metal.md), plus the bounded resident CUDA
-Responses profile in [chapter 79](../book/ch079-serve-responses.md).
+[chapters 66](../../books/psionic/ch066-a-complete-cuda-decoder.md) and
+[72](../../books/psionic/ch072-gpt-oss-on-metal.md), plus the bounded resident CUDA
+Responses profile in [chapter 79](../../books/psionic/ch079-serve-responses.md).
 The original 120b CPU reference does not qualify a 120b GPU path. The bounded
 V4.1 component records do not qualify a complete V4.1 model.
 
 CPU autodiff is implemented as a scalar binary64 tape in
-[chapter 104](../book/ch104-gradients-as-a-program.md) and first derivatives of
+[chapter 104](../../books/psionic/ch104-gradients-as-a-program.md) and first derivatives of
 32-node f32 tensor programs in
-[chapter 106](../book/ch106-differentiate-any-tensor-program.md).
-[Chapter 107](../book/ch107-transform-functions-not-just-tensors.md) adds bounded
-function transforms. [Chapter 129](../book/ch129-train-a-whole-model-on-one-gpu.md)
+[chapter 106](../../books/psionic/ch106-differentiate-any-tensor-program.md).
+[Chapter 107](../../books/psionic/ch107-transform-functions-not-just-tensors.md) adds bounded
+function transforms. [Chapter 129](../../books/psionic/ch129-train-a-whole-model-on-one-gpu.md)
 executes the tiny decoder's forward/backward, gradient reduction and optimizer
 on CUDA, with exact resume under its recorded profile; that run is slower than
 the CPU. General arbitrary-function transforms, broader higher derivatives,
 efficient cooperative backward kernels, broader model coverage and mixed
-precision remain work. The [book status table](../book/README.md) names each
+precision remain work. The [book status table](../../books/psionic/README.md) names each
 delivered scope;
 model quality, broader request coverage and additional targets retain their
 own qualification gates.
@@ -275,7 +275,7 @@ operator requirements, data studies and source-license qualifications.
 | XVIII. World models and policies | 165–171 | One Cosmos3-Edge path; separately, classical control → tiny imitation → conditional GR00T study → simulated control loop → batched locomotion learning. |
 | XIX. Host inference in production | 172–185 | Service benchmarks → System One server and clients → continuous batching → paged state and a tiered prefix cache → routing, queueing and autoscaling → cold starts → canary rollout → observability and metering → failure handling → conditional disaggregation and multi-device inference → a voice pipeline and decision steering → distributed training. |
 | XX. Inference across a mesh | 186–199 | Stage boundaries with whole-model parity → stage packages → peers, transport and Nostr discovery → placement → lifecycle and fencing → experts across machines and from disk → routing by saved work → exact activation compression → trust levels → re-execution checks and Bitcoin settlement → Mesh-LLM interoperation → DeepSeek V4.1 across stages → Mistral Large 3 → Le Chonk. |
-| XXI. A harness for Psionic models (moved to the [Coder book](../../coder/book/README.md), chapters 1–8 and 14–22) | 200–214 | The simplest agent loop → a session log that rebuilds every request → a byte-stable prefix for the server's cache → typed tools, sandbox and approvals → condensation → programs as tool calls → forks, subagents and jobs → plugins with owned lifecycles → MCP, ACP and Responses → harness benchmarks → consent before any sharing; candidates generated and checked under one budget (212) and memory that can be corrected (214). |
+| XXI. A harness for Psionic models (moved to the [Coder book](../../books/coder/README.md), chapters 1–8 and 14–22) | 200–214 | The simplest agent loop → a session log that rebuilds every request → a byte-stable prefix for the server's cache → typed tools, sandbox and approvals → condensation → programs as tool calls → forks, subagents and jobs → plugins with owned lifecycles → MCP, ACP and Responses → harness benchmarks → consent before any sharing; candidates generated and checked under one budget (212) and memory that can be corrected (214). |
 | XXII. Decisions in production | 215–225 | Fitted calibration with refusal of stale maps → thresholds from written costs → readings joined to outcomes and drift alerts → Pylon self-checks → measured honest-answer distance → a bounded ONNX reader → a millisecond encoder decision model → a distilled router → shadow promotion; an Elephant/Mammoth cascade from a written consequence table (157), and learning which model to call from partial feedback with off-policy evaluation (225). |
 | XXIII. Programs compiled into weights | 226–238 | A trace-producing machine → attention as exact memory and ReLU arithmetic → a gate-graph compiler and its differential harness → interpreter or program in weights → logarithmic decode → softmax limits → exact replay as a verification class → learned and frozen-core executors → composable weight modules → a run that pays for verified work. |
 | XXIV. Measure, then improve | 239–250 | Three-digest suites → noise floors and headroom → gates that can say unverifiable → environments with verified checkers → settings fitted on recorded answers → cheapest-first policy search → reflective prompt evolution → model judges as components → outcomes and verified traces as training rows → accounting for whether the loop improves; an agent that optimizes a Psionic kernel under a fixed budget (249); the book builds toward a small model that picks a cheaper inference path and is promoted only on a written quality-and-cost objective. |

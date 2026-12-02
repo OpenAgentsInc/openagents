@@ -14,8 +14,8 @@
 //   coax/bin/coax test metaverse/icecream/play.coax --library --steps 4000000000
 #load "camera.coax";
 #load "trace-text.coax";
-#load "../../metaverse-engine/core/loop.coax";   // the fixed steps: the Metaverse Engine's one clock (metaverse-engine/book ch001)
-#load "../../metaverse-engine/core/input.coax";  // keys and the thumb to one Intent (metaverse-engine/book ch004)
+#load "../../metaverse-engine/core/loop.coax";   // the fixed steps: the Metaverse Engine's one clock (books/metaverse-engine ch001)
+#load "../../metaverse-engine/core/input.coax";  // keys and the thumb to one Intent (books/metaverse-engine ch004)
 
 // The keys the host sends (coax/web/host.js KEYS): a code point, or a named key.
 PK_ESCAPE :: -1; PK_ENTER :: -2; PK_LEFT :: -4; PK_RIGHT :: -5; PK_UP :: -6; PK_DOWN :: -7; PK_SHIFT :: -13; PK_CONTROL :: -14;

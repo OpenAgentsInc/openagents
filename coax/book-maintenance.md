@@ -1,6 +1,6 @@
 # Maintaining the Coax book
 
-The book's source is `coax/book/`; `SUMMARY.md` defines its navigation.
+The book's source is `books/coax/`; `SUMMARY.md` defines its navigation.
 Keep implemented features distinct from planned syntax. Fix the compiler
 walkthrough when implementation ownership changes. Do not present old source
 counts or timing samples as current app measurements.
@@ -10,7 +10,7 @@ counts or timing samples as current app measurements.
 From the repository root:
 
 ```sh
-coax/book/check-examples.sh
+books/coax/check-examples.sh
 ```
 
 The script checks exact output and exit status in debug and release, runs
@@ -22,7 +22,7 @@ mode-specific behavior uses `.release.out` and `.release.status`.
 For native sanitizer and official protobuf evidence:
 
 ```sh
-PROTOC=/absolute/path/to/pinned/protoc BOOK_SANITIZE=1 coax/book/check-examples.sh
+PROTOC=/absolute/path/to/pinned/protoc BOOK_SANITIZE=1 books/coax/check-examples.sh
 ```
 
 `check-structure.py` is book-only Python tooling, not a build dependency.
@@ -37,7 +37,7 @@ chapter with its number, title, file, status (`implemented`, `partly
 implemented`, `design draft`, `planned`, `moved`, or `written` for a survey
 chapter that cites another project's files as `owner/repo:path`), profile, dependencies, implemented
 source, qualified targets and adoption. The registry check in
-`coax/book/check-structure.py` compares it with each chapter's heading and
+`books/coax/check-structure.py` compares it with each chapter's heading and
 status marker, the contents labels, the README's list or status table and, for
 Psionic, the plan.
 `check-structure.py` and `psionic/tests/book.py` run that comparison, so a
@@ -45,7 +45,7 @@ status change must update all of them in one commit. To check all nine
 registries and print their status counts:
 
 ```sh
-python3 coax/book/check-structure.py --registry
+python3 books/coax/check-structure.py --registry
 ```
 
 Each book's README states the four things a draft needs before it becomes a
@@ -87,7 +87,7 @@ evidence when an older stopping assessment has been superseded.
 
 ## Review capability claims
 
-Coax and Psionic use `coax/book/capability-claims.json` for selected current-scope
+Coax and Psionic use `books/coax/capability-claims.json` for selected current-scope
 statements. A `capability-claim` block is bound to its exact reviewed prose,
 selected feature objects from the existing Coax catalogue, and retained
 source/evidence files. The catalogue remains authored in `coax/release.coax`;
@@ -102,7 +102,7 @@ numerical and mutation limits when reviewing a claim.
 
 ```sh
 python3 coax/tests/book_claims.py
-python3 coax/book/check-structure.py
+python3 books/coax/check-structure.py
 python3 psionic/tests/book.py
 ```
 
@@ -116,15 +116,15 @@ All nine books publish natively via Coax Web static SSR (`apps/metaverse-web/dem
 
 | `--book` | Source | Space | Public book | Gate |
 |---|---|---|---|---|
-| `coax` (default) | `coax/book/` | `sZhQ0yptSOKMneBDWMti` | <https://openagents.gitbook.io/the-coax-programming-language> | `scripts/coax-release.sh --check` and `coax/book/check-structure.py` |
-| `psionic` | `psionic/book/` | `Sha9csfX5lAIHvjiIheN` | <https://openagents.gitbook.io/psionic-ml-from-scratch> | `psionic/tests/book.py` |
-| `metaverse-engine` (`aethyr`) | `metaverse-engine/book/` | `QxVdkZGgQYnLsXWZlkTh` | <https://openagents.gitbook.io/building-aethyr-world-engine> | `psionic/tests/book.py --book metaverse-engine` |
-| `nostr` | `nostr/book/` | `FJJZf8YunJx2R1toVsuv` | <https://openagents.gitbook.io/nostr-from-scratch> | `psionic/tests/book.py --book nostr` |
-| `coder` | `coder/book/` | `lS8V6TGnz1ifNhKVV3hN` | <https://openagents.gitbook.io/coder-coding-agents-from-scratch> | `psionic/tests/book.py --book coder` |
-| `bitcoin` | `bitcoin/book/` | `wmf6C6tD4ovtQQqoeMmP` | <https://openagents.gitbook.io/bitcoin-from-scratch> | `psionic/tests/book.py --book bitcoin` |
-| `everglade` (SSR) | `everglade/book/` | — (native Coax Web SSR) | `/books/everglade` | `psionic/tests/book.py --book everglade` |
+| `coax` (default) | `books/coax/` | `sZhQ0yptSOKMneBDWMti` | <https://openagents.gitbook.io/the-coax-programming-language> | `scripts/coax-release.sh --check` and `books/coax/check-structure.py` |
+| `psionic` | `books/psionic/` | `Sha9csfX5lAIHvjiIheN` | <https://openagents.gitbook.io/psionic-ml-from-scratch> | `psionic/tests/book.py` |
+| `metaverse-engine` (`aethyr`) | `books/metaverse-engine/` | `QxVdkZGgQYnLsXWZlkTh` | <https://openagents.gitbook.io/building-aethyr-world-engine> | `psionic/tests/book.py --book metaverse-engine` |
+| `nostr` | `books/nostr/` | `FJJZf8YunJx2R1toVsuv` | <https://openagents.gitbook.io/nostr-from-scratch> | `psionic/tests/book.py --book nostr` |
+| `coder` | `books/coder/` | `lS8V6TGnz1ifNhKVV3hN` | <https://openagents.gitbook.io/coder-coding-agents-from-scratch> | `psionic/tests/book.py --book coder` |
+| `bitcoin` | `books/bitcoin/` | `wmf6C6tD4ovtQQqoeMmP` | <https://openagents.gitbook.io/bitcoin-from-scratch> | `psionic/tests/book.py --book bitcoin` |
+| `everglade` (SSR) | `books/everglade/` | — (native Coax Web SSR) | `/books/everglade` | `psionic/tests/book.py --book everglade` |
 | `openagents` (SSR) | `openagents/book/` | — (native Coax Web SSR) | `/books/openagents` | `psionic/tests/book.py --book openagents` |
-| `claude-code` (`cc`, SSR) | `claude-code/book/` | — (native Coax Web SSR) | `/books/claude-code` | `psionic/tests/book.py --book claude-code` |
+| `claude-code` (`cc`, SSR) | `books/claude-code/` | — (native Coax Web SSR) | `/books/claude-code` | `psionic/tests/book.py --book claude-code` |
 
 Commit the reviewed changes, rebase on `origin/main`, run any checks affected
 by the rebase and push. The existing GitBook space can import the pushed

@@ -17,7 +17,7 @@ Coax from its own sources: [`coax/start-here.md`](../../../coax/start-here.md),
 [`coax/EFFECTS.md`](../../../coax/EFFECTS.md),
 [`coax/memory-safety.md`](../../../coax/memory-safety.md),
 [`coax/docs/native-checks.md`](../../../coax/docs/native-checks.md), the
-[Coax book](../../../coax/book/) and the compiler under `coax/src/` and
+[Coax book](../../../books/coax/) and the compiler under `coax/src/` and
 `coax/lib/compiler/`. Every claim about Coax cites a file. Where a search
 found nothing, this document says so. The compiler version is coax0 0.52.0
 ([CHANGELOG](../../../coax/CHANGELOG.md)).
@@ -110,14 +110,14 @@ This table is the ground truth the rest of the document relies on.
 
 | Feature | Status | What it does, and its limits | Evidence |
 | --- | --- | --- | --- |
-| `#test`, `#assert` | Built | A check runs once in the compiler's sealed evaluator. It never appears in the product's C. | [book ch11](../../../coax/book/ch11-writing-checks.md) |
+| `#test`, `#assert` | Built | A check runs once in the compiler's sealed evaluator. It never appears in the product's C. | [book ch11](../../../books/coax/ch11-writing-checks.md) |
 | `#forall` | Built | Runs **every** combination of its bindings: bool, enum, integers of at most 16 bits, or `int` ranges with constant bounds. It reports the first failing case as a counterexample. There are no random generators, seeds or shrinking. A product above 2^24 cases is E0400, and an unbounded `int` binding is E0379. | ch11 lines 200–259, 380–422; `spec.md` 1096 |
-| `#steps`, `#traversal`, `#run_steps` | Built | Per-check budgets: 20,000,000 evaluator steps by default, 134,217,728 aggregate visits, and 100,000 steps for `#run` (up to 250,000,000). Running out of any of them is E0400. | `spec.md` 1015–1018, 1128–1135; [book ch41](../../../coax/book/ch41-compile-budgets.md) |
+| `#steps`, `#traversal`, `#run_steps` | Built | Per-check budgets: 20,000,000 evaluator steps by default, 134,217,728 aggregate visits, and 100,000 steps for `#run` (up to 250,000,000). Running out of any of them is E0400. | `spec.md` 1015–1018, 1128–1135; [book ch41](../../../books/coax/ch41-compile-budgets.md) |
 | Native checks | Built, default on | A unit's checks are compiled to C at `-O0` with checked arithmetic and run in parallel processes. Any check that fails is rerun in the evaluator, so failure messages come from the evaluator. `COAX_NATIVE_CHECKS=compare` runs both and reports differences. The whole-tree comparison found 479,316 agreements and 0 disagreements. | [native-checks.md](../../../coax/docs/native-checks.md) |
 | `#authority` and E0380 | Built | Every compile of the file runs its checks; a failed check fails the build. Every procedure except `main` and `#foreign` must execute in some check. The coverage counted is per procedure, not per branch. | ch11 lines 676–732; `coax/src/errors.cpp` 132 |
 | `coax mutate` | Built | Operators: boundary swaps, `==`/`!=` swaps, arithmetic, logical and bitwise swaps, literals ±1, flipped booleans, negated conditions, removed assignments and calls. A mutant that runs past 10 times the original's steps counts as killed. [`mutation-gate.sh`](../../../coax/mutation-gate.sh) blocks the compiler build on a survivor on a changed line. Zero survivors is repository policy (AGENTS.md), not a compiler rule. | ch11 lines 734–977 |
 | `coax verify` | **Not found** | `coax/src/main.cpp` dispatches no `verify` command. `verify.cpp` implements `test` and `mutate`. | `coax/src/main.cpp` 2368–2373 |
-| Sanitizers | **No flag** | ASan and UBSan run only from external scripts: `BOOK_SANITIZE=1 coax/book/check-examples.sh`, the protobuf suite, and per-chapter records such as `coax/tests/bitcoin/chainstate_sanitized.c`. `memory-safety.md` still lists "run … under UBSan and ASan in CI" as a recommendation. | [book-maintenance.md](../../../coax/book-maintenance.md) 22–25; `memory-safety.md` 306–309 |
+| Sanitizers | **No flag** | ASan and UBSan run only from external scripts: `BOOK_SANITIZE=1 books/coax/check-examples.sh`, the protobuf suite, and per-chapter records such as `coax/tests/bitcoin/chainstate_sanitized.c`. `memory-safety.md` still lists "run … under UBSan and ASan in CI" as a recommendation. | [book-maintenance.md](../../../coax/book-maintenance.md) 22–25; `memory-safety.md` 306–309 |
 | `#effects` | Built (0.52) | Bounds a procedure's **transitive** effects. The capabilities are `reads`, `writes`, `traps`, `io`, `foreign`, `unsafe` and `clock`; `suspends` and `allocates` are reserved. An undeclared effect is refused, with the shortest call path to it. Declarations are required on `#authority`, `#export_c` and `#foreign` procedures. Foreign summaries are trusted. There is no `fs`, `net`, `random` or durable-write capability. | [checked-state.md](../../../coax/checked-state.md) 41–81; [`effect-contract.coax`](../../../coax/lib/compiler/effect-contract.coax) |
 | `#transaction { }` | Built (0.52) | An escaping `err` or `none` restores the block's in-memory state. The body may only read, write and trap. "This language block does not make durable writes atomic across a crash." | checked-state.md 83–121 |
 | `#persisted`, `coax compat` | Built (0.52) | Marks records as saved values. `coax compat` refuses incompatible changes to published procedures, layouts, effects and persisted fields. It doesn't generate serializers. | checked-state.md 123–173 |
@@ -125,15 +125,15 @@ This table is the ground truth the rest of the document relies on.
 | `mul_wide` | Built | Takes two `u64`s and returns the exact 128-bit product as `{hi, lo}`. It uses `unsigned __int128` natively and 32-bit partial products on wasm. `muhash.coax` and `blockfilter.coax` use it. There is no add-with-carry intrinsic. | `spec.md` 918–931 |
 | `value_barrier`, `secure_zero` | Built | `value_barrier` is an optimizer barrier for masks: an empty `asm` natively and a volatile identity on wasm. `secure_zero` is a volatile wipe of a view. Neither proves constant time. | `spec.md` 933–960 |
 | Secret type | **Not found** | "There is no `#secret` language annotation." The only checker is a separate source audit that handles scalar `u32`, `u64` and `bool`, with no arrays or loops. | `spec.md` 961–975; [`secret-flow.coax`](../../../coax/lib/crypto/secret-flow.coax) line 1 |
-| Threads, jobs, atomics | **Not found** | "No job syntax, scheduler integration, atomic API or static race checker exists in the bootstrap yet." `job` and `for_parallel` are design only. | `spec.md` §12 (1554–1574); [book ch14](../../../coax/book/ch14-jobs.md) |
+| Threads, jobs, atomics | **Not found** | "No job syntax, scheduler integration, atomic API or static race checker exists in the bootstrap yet." `job` and `for_parallel` are design only. | `spec.md` §12 (1554–1574); [book ch14](../../../books/coax/ch14-jobs.md) |
 | SIMD, inline assembly | **Not found** | CPU vector types are reserved (E0301). The only assembly is the compiler's `value_barrier`. The escape hatch is `#foreign`, a trusted C call. | `spec.md` 2064–2110; `CHANGELOG.md` 381 |
 | C emission, wasm | Built | The compiler emits C11. `#export_c` and `coax header` produce headers that `_Static_assert` every struct layout. Wasm is the same C compiled through clang/WASI (`coax/web/wasm.sh`), which the spec calls "feasibility evidence". Floats have one rounding per operation and no FMA contraction. | `spec.md` 1576–1603, 2064–2110 |
 | Allocation | Host-owned | Coax code works on fixed arrays and borrowed views, and has no global variables. `New`, `free` and arenas are planned. | `spec.md` 1505–1536 |
-| `coax serve` and reuse records | Built | A resident compiler memoizes lexing and syntax per unit by hash. A passed `#authority` check is skipped only when the hash of everything it ran is unchanged. | [book ch46](../../../coax/book/ch46-resident-compilation.md); `coax/src/serve.cpp` |
+| `coax serve` and reuse records | Built | A resident compiler memoizes lexing and syntax per unit by hash. A passed `#authority` check is skipped only when the hash of everything it ran is unchanged. | [book ch46](../../../books/coax/ch46-resident-compilation.md); `coax/src/serve.cpp` |
 | Model checking | **Not found** | No TLA+, explicit-state exploration or `state_machine` declaration. "Models" are `#forall` checks over event sequences, such as 8^4 histories. `state_machine` and `#consistency` are stage V4 of the [verification plan](../../verification/2026-10-27-formal-verification-brainstorm.md). | ch11 lines 1107–1140 |
 | `coax fuzz` | **Not found** | Planned (stage V3). Bitcoin fuzzing is a Python harness, [`coax/tests/bitcoin/fuzz.py`](../../../coax/tests/bitcoin/fuzz.py), with no coverage feedback. | verification plan §7.6 |
 | Differential testing of the compiler | Built, small | [`coax/tools/differential.py`](../../../coax/tools/differential.py) generates programs of at most 64 operations, with no loops, and compares the evaluator and native `-O0`/`-O2` against a Python model. | [verification-differential.md](../../../coax/verification-differential.md) |
-| Bootstrap | Partly self-hosted | The lexer, parser, checker and importer are Coax, committed as C seeds. The evaluator, the C emitter and the driver are C++20. `bootstrap-build.sh` rebuilds every seed and compares it byte for byte. `seed-portability.sh` checks that Clang and GCC produce the same seeds. Full self-hosting is planned (R25). | [bootstrap-build.sh](../../../coax/bootstrap-build.sh); [book ch44](../../../coax/book/ch44-self-hosting.md) |
+| Bootstrap | Partly self-hosted | The lexer, parser, checker and importer are Coax, committed as C seeds. The evaluator, the C emitter and the driver are C++20. `bootstrap-build.sh` rebuilds every seed and compares it byte for byte. `seed-portability.sh` checks that Clang and GCC produce the same seeds. Full self-hosting is planned (R25). | [bootstrap-build.sh](../../../coax/bootstrap-build.sh); [book ch44](../../../books/coax/ch44-self-hosting.md) |
 | Agent tooling | Built | `--diagnostics json` with spans and fix edits; `coax explain`; `coax vocab`; E0225 names the Coax spelling of foreign syntax; `coax query` answers from the checked program. `coax drive` doesn't exist; the page driver is `coax/web/tool.sh drive`, which has no Bitcoin use. | `spec.md` 2111–2207; [start-here](../../../coax/start-here.md) |
 
 ## 3. What Coax enables for a Bitcoin node
@@ -192,7 +192,7 @@ witness must get Core's verdict and Core's reject reason.
 - The fuzz harness feeds 100,000 mutated inputs to each of seven parsers in
   both checked and release builds. It found 0 crashes and 0 disagreements
   with a Python reference
-  ([ch119](../../../bitcoin/book/ch119-fuzzing.md)).
+  ([ch119](../../../books/bitcoin/ch119-fuzzing.md)).
 - `#forall` checks every length or position in a small range. Chapter 3's
   "one flipped bit anywhere" check runs 256 cases, one for each bit.
 
@@ -259,7 +259,7 @@ address or variable-time instruction.
     including a `PLANT=1` control that must fail);
   - a dudect-style timing harness that detects planted leaks on arm64,
     x86-64 and wasm
-    ([ch3](../../../bitcoin/book/ch003-constant-time-rules.md)).
+    ([ch3](../../../books/bitcoin/ch003-constant-time-rules.md)).
 
 **What's missing.** The source audit handles scalars only, "not arrays or
 loops". All field and scalar arithmetic is arrays and loops, so the audit
@@ -386,7 +386,7 @@ disagrees with the node about an address, a sighash or a descriptor.
   driver (`coax/tests/bitcoin/*_wasm.c` and `*_wasm.cjs`: addresses,
   base58, BIP-32, BIP-39, DER, ECDSA, ChaCha20-Poly1305 and more). The book
   qualifies 32 chapters on wasm
-  ([README](../../../bitcoin/book/README.md)).
+  ([README](../../../books/bitcoin/README.md)).
 - **Integer meaning is the same on wasm32.** `mul_wide` has a dedicated
   wasm32 lowering.
 
@@ -453,7 +453,7 @@ It is the reason this repository could write 56,490 library lines with
 - **Signature verification is about 1.4 times slower than
   libsecp256k1:** 20.0 µs against 14.4 µs for ECDSA, and 20.2 µs
   against 14.7 µs for BIP-340, measured on 2026-11-13
-  ([ch77](../../../bitcoin/book/ch077-faster-verification-the-glv-endomorphism.md),
+  ([ch77](../../../books/bitcoin/ch077-faster-verification-the-glv-endomorphism.md),
   [issue #13450](https://github.com/OpenAgentsInc/openagents/issues/13450)).
   When this analysis was written it was about 45 times slower: 675 µs
   against 14.9 µs.

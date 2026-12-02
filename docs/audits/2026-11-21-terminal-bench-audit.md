@@ -243,7 +243,7 @@ Every single reference to Terminal-Bench or Harbor currently tracked on `origin/
 
 #### C. Literature, Transcripts, and Historical Citations (Informational)
 
-- `coder/book/ch028-goose.md`, `ch031-openhands-sdk.md`, `chapters.json`: Cites upstream `block/goose`'s `evals/harbor/README.md` (TB2 89-task comparisons) and OpenHands' Terminal-Bench usage as external coding-agent prior art.
+- `books/coder/ch028-goose.md`, `ch031-openhands-sdk.md`, `chapters.json`: Cites upstream `block/goose`'s `evals/harbor/README.md` (TB2 89-task comparisons) and OpenHands' Terminal-Bench usage as external coding-agent prior art.
 - `docs/coder/microcoder.md:23`: Summarizes historical pre-Nuke `crates/microcoder` (24,315 LOC including `tbench`).
 - `docs/transcripts/244.md` (June 2026 GLM 5.2 + Harbor for Terminal-Bench) and `docs/transcripts/287.md` (Sep 2026 Building a System One Coding Agent / Coder One on Terminal-Bench).
 - `docs/protocol/openagents-protocol-spec.md:307,4458`: Historical count citing `tbench.*` (43) in pre-Nuke JSON schema inventory.

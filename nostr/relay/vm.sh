@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Firm reason: 5 (a thin wrapper: gcloud, ssh and scp around the relay's VM)
 # The Coax relay on a GCE VM, which serves relay.openagents.com since 2026-11-12 (#13361; runbook
-# nostr/book/ch103-replace-relay-openagents-com.md). Every resource it makes:
+# books/nostr/ch103-replace-relay-openagents-com.md). Every resource it makes:
 #   VM        oa-relay-1, e2-small, Debian 12, us-central1-a, network tag oa-relay
 #   address   oa-relay-1-ip (static external, us-central1)
 #   firewall  oa-relay-1-wss: tcp 80 and 443 from anywhere to tag oa-relay

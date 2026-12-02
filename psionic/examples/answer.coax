@@ -8,7 +8,7 @@
 
 // book:begin store
 // Version 1: four passages from three chapters.
-V1_PATH :: [4] string.["psionic/book/ch054.md", "psionic/book/ch054.md", "coax/book/ch06.md", "psionic/book/ch056.md"];
+V1_PATH :: [4] string.["books/psionic/ch054.md", "books/psionic/ch054.md", "books/coax/ch06.md", "books/psionic/ch056.md"];
 V1_HEAD :: [4] string.["54. Search > Ranking", "54. Search > Freshness", "6. Memory > Bounds checks", "56. Rerank > Training"];
 V1_TEXT :: [4] string.[
   "Each passage is scored with BM25. The settings are k1 = 1.2 and b = 0.75. Fusion adds 1/(60 + rank) for each list.",
@@ -16,7 +16,7 @@ V1_TEXT :: [4] string.[
   "Every index is checked against the length. An index out of range stops the program with a bounds error.",
   "The reranker trains for 300 steps with learning rate 0.5. Training starts from zero weights."];
 // Version 2: the ranking passage is corrected and chapter 6 is deleted.
-V2_PATH :: [3] string.["psionic/book/ch054.md", "psionic/book/ch054.md", "psionic/book/ch056.md"];
+V2_PATH :: [3] string.["books/psionic/ch054.md", "books/psionic/ch054.md", "books/psionic/ch056.md"];
 V2_HEAD :: [3] string.["54. Search > Ranking", "54. Search > Freshness", "56. Rerank > Training"];
 V2_TEXT :: [3] string.[
   "Each passage is scored with BM25. The settings are k1 = 0.9 and b = 0.4. Fusion adds 1/(60 + rank) for each list.",
@@ -99,7 +99,7 @@ main :: () {
   a3 := ask(q3, p1[..], h1[..], t1[..], ids1[..]);
   serve(q1, a1, h1[..], t1[..], ids1[..]);
   serve(q2, a2, h1[..], t1[..], ids1[..]);
-  print("\nstore version 2: the ranking passage now says k1 = 0.9 and b = 0.4; coax/book/ch06.md is deleted\n\n");
+  print("\nstore version 2: the ranking passage now says k1 = 0.9 and b = 0.4; books/coax/ch06.md is deleted\n\n");
   serve(q1, a1, h2[..], t2[..], ids2[..]);
   serve(q2, a2, h2[..], t2[..], ids2[..]);
   print("\n");

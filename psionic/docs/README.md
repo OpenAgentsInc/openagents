@@ -25,7 +25,7 @@ refusals, and execution evidence throughout that progression.
 
 | Document | Purpose |
 | --- | --- |
-| [Research and lessons](research.md) | What we read in this repository's history, `~/work/psionic`, `~/work/ml-book`, and `coax/book/`; pinned sources and lessons. |
+| [Research and lessons](research.md) | What we read in this repository's history, `~/work/psionic`, `~/work/ml-book`, and `books/coax/`; pinned sources and lessons. |
 | [Hybrid kernel progress](hybrid-kernels.md) | Bounded Qwen-style recurrent, attention and original-weight projection primitives; current qualification and remaining work. |
 | [Architecture and considerations](architecture.md) | What belongs in Coax, storage and numerical contracts, compiler limits, and the eventual backend boundary. |
 | [Starting point and roadmap](roadmap.md) | A concrete first change, a chapter sequence, dependencies, and acceptance gates. |
@@ -58,7 +58,7 @@ rest of [psionic/](../README.md) contains `lib/`, `book/`, `examples/`,
 as its native tests. Verification records stay with the repository's others in
 [docs/verification/](../../docs/verification/).
 
-Keep the ML book separate from [the Coax language book](../../coax/book/README.md).
+Keep the ML book separate from [the Coax language book](../../books/coax/README.md).
 The language book teaches Coax; the Psionic book teaches building an ML
 library with it. Cross-link the relevant language chapters instead of
 repeating their reference material. Decide publication after the first

@@ -96,13 +96,13 @@ already have a Coax base:
 
 | Area | Today | Where |
 | --- | --- | --- |
-| The language and tools | Coax, compiling to C and Wasm, with a book | `coax/`, `coax/book/` |
+| The language and tools | Coax, compiling to C and Wasm, with a book | `coax/`, `books/coax/` |
 | Engine and world | Aethyr, the Verse, Everglade, Experimental, with a book | `metaverse-engine/`, `metaverse/`, `everglade/` |
-| Protocol | Nostr core and about 80 NIPs, every OpenAgents NIP (now 37, adding AGENT, DEPLOY, KEYS and SKILL), a relay, and a book | `coax/lib/nostr/`, `nostr/nips/openagents/`, `nostr/book/` |
+| Protocol | Nostr core and about 80 NIPs, every OpenAgents NIP (now 37, adding AGENT, DEPLOY, KEYS and SKILL), a relay, and a book | `coax/lib/nostr/`, `nostr/nips/openagents/`, `books/nostr/` |
 | Bitcoin and Lightning | Lightning primitives (BOLT 1, channels, onion, offers, pay, invoices), an explorer lab, and a book | `coax/lib/lightning/`, `bitcoin/` |
 | x402 | settle and verify | `coax/lib/x402/` |
 | Models | a gateway (Anthropic, OpenAI, Gemini, Vertex, OpenRouter, Psionic, Pylon, and others), System One, and the Psionic engine with a book | `coax/lib/gateway/`, `coax/lib/systemone/`, `psionic/` |
-| Coding agent | the Coder book (38 chapters: the loop, tools, sandbox, plugins, protocols, driving Claude Code, Codex and Cursor), Microcoder, and agent drivers | `coder/book/`, `coax/lib/microcoder/`, `coax/lib/agent/` |
+| Coding agent | the Coder book (38 chapters: the loop, tools, sandbox, plugins, protocols, driving Claude Code, Codex and Cursor), Microcoder, and agent drivers | `books/coder/`, `coax/lib/microcoder/`, `coax/lib/agent/` |
 | Delegation | Golemancy: a model tier per issue, Autopilot, and the Golems board | `apps/everglade-desktop/next.coax`, `coax/lib/agent/tier.coax` |
 | Apps | the web realms and chat, the CLI, desktop, iOS, and Everglade for Mac, iOS and Android | `apps/` |
 | OS | the CoderOS desk, compositor and capture pieces | `os/` |

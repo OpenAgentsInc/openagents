@@ -1,4 +1,4 @@
-// 16-bit PCM WAV bytes and a stable hash of rendered samples (metaverse-engine/book/ch067).
+// 16-bit PCM WAV bytes and a stable hash of rendered samples (books/metaverse-engine/ch067).
 // pcm holds interleaved 16-bit steps as ints; the writer refuses any outside 16 bits.
 //   coax/bin/coax test metaverse-engine/audio/wav.coax --library
 

@@ -17,7 +17,7 @@
 //   coax/bin/coax test --library metaverse/fairy-forest/stream.coax --steps 2000000000
 
 #load "../water-look.coax";
-#load "../../metaverse-engine/core/loop.coax";   // the floats' fixed steps: the Metaverse Engine's one clock (metaverse-engine/book ch001)
+#load "../../metaverse-engine/core/loop.coax";   // the floats' fixed steps: the Metaverse Engine's one clock (books/metaverse-engine ch001)
 
 STREAM_CONTROLS :: 16;    // the page's control points, at most
 STREAM_PER :: 4;          // spline points between two controls

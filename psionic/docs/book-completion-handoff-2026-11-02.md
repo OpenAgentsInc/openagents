@@ -7,7 +7,7 @@ stands, how the work was done, and what is still open.
 
 ## Where the book stands
 
-From `psionic/book/chapters.json` at `1b2b68b65c`:
+From `books/psionic/chapters.json` at `1b2b68b65c`:
 
 | Status | Chapters |
 | --- | --- |
@@ -89,7 +89,7 @@ Every subagent followed the same brief:
   `Firm reason: N (...)` line in its first 60 lines. Check with
   `coax/web/tool.sh tools-check`.
 - **Capability claims:** when an evidence file changes, its sha256 in
-  `coax/book/capability-claims.json` must be refreshed after reviewing the
+  `books/coax/capability-claims.json` must be refreshed after reviewing the
   claim. This run refreshed it twice for other agents' commits: `1c455ab6e1`
   (WGSL) and `e0b78eeac5` (native-gpu.md).
 - **Watcher loops:** `until ! pgrep -f "PATTERN"` matches its own command

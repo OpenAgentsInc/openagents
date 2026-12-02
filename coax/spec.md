@@ -2396,4 +2396,4 @@ programs or compiler plugins.
    tools, or justify a restricted Coax backend after the pipeline experiment?
 8. Decided 2026-10-27: Coax lives in `coax/` at the root of the openagents
    repo, with this spec, the grammar, the compiler and the book
-   (`coax/book/`). The earlier engine repository is a historical migration source.
+   (`books/coax/`). The earlier engine repository is a historical migration source.

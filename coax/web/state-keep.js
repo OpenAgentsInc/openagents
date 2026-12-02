@@ -1,5 +1,5 @@
 // Firm reason: 1 (browser glue: host.js carries a page's state across a development engine swap)
-// A code reload keeps the game's state (#13411, metaverse-engine/book/ch082-change-code-while-it-runs.md).
+// A code reload keeps the game's state (#13411, books/metaverse-engine/ch082-change-code-while-it-runs.md).
 //
 // The field table is the text `coax layout` prints (coax/src/emit_c.cpp layout_report), the same
 // text `coax drive` reads fields through (coax/web/drive.coax). A development build carries it in

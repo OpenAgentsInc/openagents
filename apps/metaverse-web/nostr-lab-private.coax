@@ -1,7 +1,7 @@
 // Nostr Lab's lessons for private messages: encrypted payloads (NIP-44), gift wrap (59) and private group chat (17).
 // Each card is worked out at run time by coax/lib/nostr/ (nostr-lab-card.coax says what a card is).
 //
-//   NIP-44 (nostr/book ch014, ch020; nip44-key.coax, nip44.coax): Alice and Bob each derive the
+//   NIP-44 (books/nostr ch014, ch020; nip44-key.coax, nip44.coax): Alice and Bob each derive the
 //   conversation key from their own secret and the other's public key; Alice encrypts, Bob decrypts.
 //   NIP-59 (ch025; nip59.coax): Alice's unsigned kind 14 rumor, sealed (kind 13, her key) and wrapped
 //   (kind 1059, a one-time key) for Bob, who unwraps it.

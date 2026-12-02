@@ -81,7 +81,7 @@ curl -sS http://127.0.0.1:8798/v1/systemone \
 `service.identity` carries its exact checkpoint identity. The configured
 local fallback must serve that same identity.
 
-[Chapter 25](../psionic/book/ch025-the-api-fans-out.md) contains the source
+[Chapter 25](../books/psionic/ch025-the-api-fans-out.md) contains the source
 build and configuration commands. The retained adapter is loopback-only;
 its current launch/PID/stop details are in `/tmp/oct30-fleet-live/run.json`
 and its log is `/tmp/oct30-fleet-live/fleet.log`. The guarded successor
@@ -102,7 +102,7 @@ metadata before stopping a historical PID. Stop this adapter with
 `kill -TERM 38998` before shutting down its Pylons. Port 8798 remains the
 ordinary Chapter 25 adapter.
 
-[Chapter 26](../psionic/book/ch026-check-the-mesh.md) gives the source build,
+[Chapter 26](../books/psionic/ch026-check-the-mesh.md) gives the source build,
 explicit trust flags, pool publication and independent verification commands.
 The retained pool binary is `/tmp/oct30-pool-native-v4/psionic-mesh-pool`.
 The public capacity proof is in `/tmp/oct30-mesh-public-capacity/`: exact

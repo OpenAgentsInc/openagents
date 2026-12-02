@@ -3,7 +3,7 @@ package openagents.coder.route.v2;
 import "openagents/options/v1alpha1/options.proto";
 
 // coder.route.v2: Coder's automatic route decision, one JSON line in the
-// session's output (coder/book/ch013-choose-an-engine.md). Each json_name is
+// session's output (books/coder/ch013-choose-an-engine.md). Each json_name is
 // the key on the wire, and fields are numbered in the order they are written.
 // The one writer is coax/lib/agent/session/stream.coax; golden lines are in
 // proto/coder/stream-v1.json, and its check holds every key to a json_name here.

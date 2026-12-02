@@ -103,7 +103,7 @@ it like any other commit. That is why the review comes before the merge.
 1. If the change adds or changes an engine book chapter, its
    `contributed_by` entry and credit line are in the pull request, or the
    maintainer adds them in a follow-up commit
-   ([Contributed chapters](../../metaverse-engine/book/README.md#contributed-chapters)).
+   ([Contributed chapters](../../books/metaverse-engine/README.md#contributed-chapters)).
 2. If the change is to the engine, the maintainer opens an issue at
    OpenAgentsInc/gamebuilder asking to move its engine pin. Print the issue
    first, then open it:

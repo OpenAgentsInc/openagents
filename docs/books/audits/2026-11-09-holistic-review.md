@@ -372,6 +372,6 @@ the drift: a missing registry source for Aethyr 93, the 11 Aethyr listings,
 three Coax excerpts and one Coax link. Those are fixed. One failure
 remains and needs a person or agent to review compiler changes: the
 capability claims `coax.wgsl.current` and `psionic.language.current` in
-`coax/book/capability-claims.json` report changed evidence
+`books/coax/capability-claims.json` report changed evidence
 (`coax/lib/compiler/wgsl.coax`, `coax/src/shader.cpp` and
 `apps/metaverse-web/gpu/everglade-v1/gpu.bindings`).

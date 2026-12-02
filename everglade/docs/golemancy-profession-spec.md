@@ -392,7 +392,7 @@ OpenAgents account.
 | --- | --- | --- |
 | Ask a project's agent (one turn = one commit, with UNDO TURN) | [Project agent](../../docs/project-agent.md) | Spec (draft) |
 | Read a project's queue | [Projects](../../docs/protocol/2026-10-28-projects.md) | Read path exists |
-| Start a Coder task | [Coder book](../../coder/book/README.md) | No hosted entry point yet |
+| Start a Coder task | [Coder book](../../books/coder/README.md) | No hosted entry point yet |
 | Check your Pylons | [Pylon guard decisions](../../docs/metaverse/pylon-guard-decisions.md) | Online list exists; per-owner view proposed |
 | Make or edit a realm | [Realm builder](../../docs/metaverse/realm-builder.md), [realm edit](../../docs/metaverse/realm-edit.md) | Exists |
 | Tip a maker in Lightning | [Makers](../../docs/metaverse/makers.md) | Exists |

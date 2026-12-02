@@ -1,4 +1,4 @@
-// Live audio against offline synthesis (GitHub #12628, metaverse-engine/book/ch068): a realm's
+// Live audio against offline synthesis (GitHub #12628, books/metaverse-engine/ch068): a realm's
 // sound as the browser host plays it, in headless, muted Chrome, never to speakers.
 //   1. Offline: the Metaverse Engine's synthesizer renders a declared score and seed to 16-bit stereo
 //      at the live context's rate (metaverse-engine/audio/epic.coax), and its samples' hash.

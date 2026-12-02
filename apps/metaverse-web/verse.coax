@@ -38,7 +38,7 @@
 #load "realms.coax";
 #load "galaxy.coax";
 #load "access.coax";
-#load "../../metaverse-engine/core/loop.coax";   // the orbs' fixed steps: the Metaverse Engine's one clock (metaverse-engine/book ch001)
+#load "../../metaverse-engine/core/loop.coax";   // the orbs' fixed steps: the Metaverse Engine's one clock (books/metaverse-engine ch001)
 
 VERTEX_FLOATS :: 16;   // x, y, along, across, length, core, light, glow, red, green, blue, mode, 0, 0, 0, 0
 MAX_VERTICES :: 40000;

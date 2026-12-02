@@ -2,7 +2,7 @@
 // run time by the Nostr book's own code (coax/lib/nostr/ and the shared crypto), never written down as
 // an answer.
 //
-//   the key pair (nostr/book ch016, Bitcoin From Scratch's BIP-340): the public key the secret key
+//   the key pair (books/nostr ch016, Bitcoin From Scratch's BIP-340): the public key the secret key
 //   makes, as hex and as an npub (coax/lib/nostr/nip19-core.coax);
 //   the event (ch017, ch021): one kind 1 note signed by coax/lib/nostr/event_sign.coax;
 //   its ID: the event's NIP-01 serialization as event.coax writes it, and SHA-256 of those bytes;

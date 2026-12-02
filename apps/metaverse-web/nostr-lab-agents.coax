@@ -1,6 +1,6 @@
 // Nostr Lab's lessons for agents: Block's NIP-OA (an owner key authorizes an agent key) and OpenAgents' NIP-PYLON (a beacon and a signed receipt).
 // Each card is worked out at run time by coax/lib/nostr/ (nostr-lab-card.coax says what a card is);
-// the Pylon card by the units NIP-PYLON's chapter (nostr/book ch082) names, which live in psionic/lib/.
+// the Pylon card by the units NIP-PYLON's chapter (books/nostr ch082) names, which live in psionic/lib/.
 //
 // The keys are the secret keys 1, 2 and 3: published test values, the ones NIP-OA's own test vectors
 // and the book's examples sign with. Never a real key; no card shows a secret. Signing uses aux 0, so

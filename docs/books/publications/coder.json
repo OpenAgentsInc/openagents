@@ -7,15 +7,15 @@
   "published_at": "2026-11-02T19:18:07Z",
   "source": {
     "commit": "7ba66df96826df38f2fd338092c04b2781d80bac",
-    "directory": "coder/book",
+    "directory": "books/coder",
     "summary": {
-      "path": "coder/book/SUMMARY.md",
+      "path": "books/coder/SUMMARY.md",
       "bytes": 3067,
       "sha256": "f2a596b21ca1932e4928af9d16e5811984bb5ecd384102dbefe6ea52a8848be9"
     },
     "pages": [
       {
-        "path": "coder/book/README.md",
+        "path": "books/coder/README.md",
         "bytes": 7599,
         "sha256": "fb8d2f49171aae4a240cb48b84808217e8dcd0278ffd8bee82d05e7815daf41b",
         "file": "README.md",
@@ -23,7 +23,7 @@
         "group": null
       },
       {
-        "path": "coder/book/PLAN.md",
+        "path": "books/coder/PLAN.md",
         "bytes": 12684,
         "sha256": "7fc3b385bd53a0662004dd82e1ab06493d027c19c6e898879d6a605dba36ead3",
         "file": "PLAN.md",
@@ -31,7 +31,7 @@
         "group": null
       },
       {
-        "path": "coder/book/ch001-the-simplest-loop.md",
+        "path": "books/coder/ch001-the-simplest-loop.md",
         "bytes": 28758,
         "sha256": "0be5b5dae139e54e91a9c3d34874287fb3aea68131d36ea64cb464e100f1ed42",
         "file": "ch001-the-simplest-loop.md",
@@ -39,7 +39,7 @@
         "group": "I. The loop"
       },
       {
-        "path": "coder/book/ch002-model-visible-means-logged.md",
+        "path": "books/coder/ch002-model-visible-means-logged.md",
         "bytes": 38084,
         "sha256": "14a95e75db56a25f626e9302a1925a32b03ce346964fbd71eba8f6bad94c7e7c",
         "file": "ch002-model-visible-means-logged.md",
@@ -47,7 +47,7 @@
         "group": "I. The loop"
       },
       {
-        "path": "coder/book/ch003-keep-the-prefix-stable.md",
+        "path": "books/coder/ch003-keep-the-prefix-stable.md",
         "bytes": 34029,
         "sha256": "d0091e5cd5aef558ee983380e0b0316f6ab95c4b090167987f971f3f146df58f",
         "file": "ch003-keep-the-prefix-stable.md",
@@ -55,7 +55,7 @@
         "group": "I. The loop"
       },
       {
-        "path": "coder/book/ch004-tools-as-typed-capabilities.md",
+        "path": "books/coder/ch004-tools-as-typed-capabilities.md",
         "bytes": 32551,
         "sha256": "4d543ff5101cdfdd9ce69fc7ec07548448a400beb56e1baebaca75ce4c5dad55",
         "file": "ch004-tools-as-typed-capabilities.md",
@@ -63,7 +63,7 @@
         "group": "I. The loop"
       },
       {
-        "path": "coder/book/ch005-a-sandbox-and-approvals.md",
+        "path": "books/coder/ch005-a-sandbox-and-approvals.md",
         "bytes": 29023,
         "sha256": "5a8f89611cf8bc508a09e81cf93bf96b77457adb9f1f6f5ece1216150cea9511",
         "file": "ch005-a-sandbox-and-approvals.md",
@@ -71,7 +71,7 @@
         "group": "I. The loop"
       },
       {
-        "path": "coder/book/ch006-a-document-tries-to-become-the-system-prompt.md",
+        "path": "books/coder/ch006-a-document-tries-to-become-the-system-prompt.md",
         "bytes": 50763,
         "sha256": "f140bdd3dd4717e92b8843e2ccfac3f409a0308a7fdd7886fb95eba65b85c11d",
         "file": "ch006-a-document-tries-to-become-the-system-prompt.md",
@@ -79,7 +79,7 @@
         "group": "I. The loop"
       },
       {
-        "path": "coder/book/ch007-condense-the-history.md",
+        "path": "books/coder/ch007-condense-the-history.md",
         "bytes": 42310,
         "sha256": "20be62a74145839391ba429be63df74f6b1318290d4b80c151e0e5cbd46a679f",
         "file": "ch007-condense-the-history.md",
@@ -87,7 +87,7 @@
         "group": "I. The loop"
       },
       {
-        "path": "coder/book/ch008-programs-as-tool-calls.md",
+        "path": "books/coder/ch008-programs-as-tool-calls.md",
         "bytes": 38619,
         "sha256": "a77b64e651f257f475845d4ad242cc67383b16dc4dc7c2ed0c1c189e8c61c9fd",
         "file": "ch008-programs-as-tool-calls.md",
@@ -95,7 +95,7 @@
         "group": "I. The loop"
       },
       {
-        "path": "coder/book/ch009-microcoder.md",
+        "path": "books/coder/ch009-microcoder.md",
         "bytes": 7280,
         "sha256": "0d41f3adba53add6141acd3b47976e90aab2767e090d5c428293e9413adee63f",
         "file": "ch009-microcoder.md",
@@ -103,7 +103,7 @@
         "group": "II. Engines"
       },
       {
-        "path": "coder/book/ch010-drive-claude-code.md",
+        "path": "books/coder/ch010-drive-claude-code.md",
         "bytes": 6993,
         "sha256": "def0791e5b70234094616395ee3881acb4308790010f5ce410134619e8e59a14",
         "file": "ch010-drive-claude-code.md",
@@ -111,7 +111,7 @@
         "group": "II. Engines"
       },
       {
-        "path": "coder/book/ch011-drive-codex.md",
+        "path": "books/coder/ch011-drive-codex.md",
         "bytes": 4192,
         "sha256": "51c5166b0ada3ea5ec5a81b980cb0daefafefea32c05103d57e297bb200d2b52",
         "file": "ch011-drive-codex.md",
@@ -119,7 +119,7 @@
         "group": "II. Engines"
       },
       {
-        "path": "coder/book/ch012-a-psionic-served-model.md",
+        "path": "books/coder/ch012-a-psionic-served-model.md",
         "bytes": 4236,
         "sha256": "da657baee415b8b251a05cbbee3bbd2d01a403c37914fc296d4cc75273eb9848",
         "file": "ch012-a-psionic-served-model.md",
@@ -127,7 +127,7 @@
         "group": "II. Engines"
       },
       {
-        "path": "coder/book/ch013-choose-an-engine.md",
+        "path": "books/coder/ch013-choose-an-engine.md",
         "bytes": 6914,
         "sha256": "c937fdbad0530258d1f2e1852a3f737d9cc7a6e7772846e947da8598439b53cf",
         "file": "ch013-choose-an-engine.md",
@@ -135,7 +135,7 @@
         "group": "II. Engines"
       },
       {
-        "path": "coder/book/ch014-forks-subagents-and-jobs.md",
+        "path": "books/coder/ch014-forks-subagents-and-jobs.md",
         "bytes": 12247,
         "sha256": "7ec7c3c2a48b3e73fa823d65e4a7d91eb5fbfb6248dce55371c49ecb9b232edb",
         "file": "ch014-forks-subagents-and-jobs.md",
@@ -143,7 +143,7 @@
         "group": "III. Many tasks"
       },
       {
-        "path": "coder/book/ch015-plugins-with-owned-lifecycles.md",
+        "path": "books/coder/ch015-plugins-with-owned-lifecycles.md",
         "bytes": 12170,
         "sha256": "a4c6b4f59954fcc8cd375e45b5f67cb02a8809b75d43bee1dc69deed61a71835",
         "file": "ch015-plugins-with-owned-lifecycles.md",
@@ -151,7 +151,7 @@
         "group": "III. Many tasks"
       },
       {
-        "path": "coder/book/ch016-speak-the-protocols.md",
+        "path": "books/coder/ch016-speak-the-protocols.md",
         "bytes": 48512,
         "sha256": "8df88489f05537ea8bbaadde6d79f05d59343eb8bdda677c411102ed6bc709a0",
         "file": "ch016-speak-the-protocols.md",
@@ -159,7 +159,7 @@
         "group": "III. Many tasks"
       },
       {
-        "path": "coder/book/ch017-one-agent-many-tasks.md",
+        "path": "books/coder/ch017-one-agent-many-tasks.md",
         "bytes": 21701,
         "sha256": "ad28601532af1c0581459826b9b04551d995017102b5c654995f7277fb573506",
         "file": "ch017-one-agent-many-tasks.md",
@@ -167,7 +167,7 @@
         "group": "III. Many tasks"
       },
       {
-        "path": "coder/book/ch018-consent-before-sharing.md",
+        "path": "books/coder/ch018-consent-before-sharing.md",
         "bytes": 41294,
         "sha256": "89d3439401951737959db3046cc3673b122053894afb0824c1aa85fdab2e9ba5",
         "file": "ch018-consent-before-sharing.md",
@@ -175,7 +175,7 @@
         "group": "III. Many tasks"
       },
       {
-        "path": "coder/book/ch019-remember-a-fact-then-revise-it.md",
+        "path": "books/coder/ch019-remember-a-fact-then-revise-it.md",
         "bytes": 39164,
         "sha256": "87410f8e2069dc8f7516f687766f180fcba1338f6ddceab132c19bf1e15c5308",
         "file": "ch019-remember-a-fact-then-revise-it.md",
@@ -183,7 +183,7 @@
         "group": "III. Many tasks"
       },
       {
-        "path": "coder/book/ch020-an-agent-that-stays-online.md",
+        "path": "books/coder/ch020-an-agent-that-stays-online.md",
         "bytes": 30067,
         "sha256": "a156b022d328111064bcf0a15c78e2142591fc69d1ad9310e0341ebb9dd9f83f",
         "file": "ch020-an-agent-that-stays-online.md",
@@ -191,7 +191,7 @@
         "group": "IV. Staying online"
       },
       {
-        "path": "coder/book/ch021-measure-the-harness.md",
+        "path": "books/coder/ch021-measure-the-harness.md",
         "bytes": 36858,
         "sha256": "d56b4e7cf92280bf0e0f9f22662f867c56d25b591ea27f65b04545e33d012463",
         "file": "ch021-measure-the-harness.md",
@@ -199,7 +199,7 @@
         "group": "V. Measure"
       },
       {
-        "path": "coder/book/ch022-generate-candidates-then-check-them.md",
+        "path": "books/coder/ch022-generate-candidates-then-check-them.md",
         "bytes": 27687,
         "sha256": "bcbc74fc0946516ee1866b3ddcd5870b34538650a89b65da51ac2c78e867724f",
         "file": "ch022-generate-candidates-then-check-them.md",
@@ -207,7 +207,7 @@
         "group": "V. Measure"
       },
       {
-        "path": "coder/book/ch023-openagents-coder.md",
+        "path": "books/coder/ch023-openagents-coder.md",
         "bytes": 11630,
         "sha256": "8c7382c89a1fd2d88a6b445b6ea2b1d61732b38a314518aa879cd1ca609b8068",
         "file": "ch023-openagents-coder.md",
@@ -215,7 +215,7 @@
         "group": "VI. The command line"
       },
       {
-        "path": "coder/book/ch024-deepseek-harness.md",
+        "path": "books/coder/ch024-deepseek-harness.md",
         "bytes": 14765,
         "sha256": "3f3f80ff078840d52cf987a3e303f414871cadda28d70a0b0f5496acd0cb335b",
         "file": "ch024-deepseek-harness.md",
@@ -223,7 +223,7 @@
         "group": "VII. What other coding agents teach"
       },
       {
-        "path": "coder/book/ch025-claude-code.md",
+        "path": "books/coder/ch025-claude-code.md",
         "bytes": 14561,
         "sha256": "6e4cb89406f985b1d1a004fd0ac7c3d3ded45566f18a10e8292a383be01a8733",
         "file": "ch025-claude-code.md",
@@ -231,7 +231,7 @@
         "group": "VII. What other coding agents teach"
       },
       {
-        "path": "coder/book/ch026-codex.md",
+        "path": "books/coder/ch026-codex.md",
         "bytes": 16454,
         "sha256": "55480b46e918d201a1da29802112ca6b29756faab4623ac24c76daa99d15639a",
         "file": "ch026-codex.md",
@@ -239,7 +239,7 @@
         "group": "VII. What other coding agents teach"
       },
       {
-        "path": "coder/book/ch027-opencode.md",
+        "path": "books/coder/ch027-opencode.md",
         "bytes": 17814,
         "sha256": "c0f6f24f5a95e43dc830c524f6338d71b9a984c4cb702abbf8fde3fb35e78ad1",
         "file": "ch027-opencode.md",
@@ -247,7 +247,7 @@
         "group": "VII. What other coding agents teach"
       },
       {
-        "path": "coder/book/ch028-goose.md",
+        "path": "books/coder/ch028-goose.md",
         "bytes": 17586,
         "sha256": "544f81980bd04a95d1d9d7419820b8a7a05044e52f1df9e3978dcb69152c232b",
         "file": "ch028-goose.md",
@@ -255,7 +255,7 @@
         "group": "VII. What other coding agents teach"
       },
       {
-        "path": "coder/book/ch029-aider.md",
+        "path": "books/coder/ch029-aider.md",
         "bytes": 15308,
         "sha256": "710f0943ac705753f38daebcc8bcd9776f7e3b08725bda6e6b9401723ce37bd1",
         "file": "ch029-aider.md",
@@ -263,7 +263,7 @@
         "group": "VII. What other coding agents teach"
       },
       {
-        "path": "coder/book/ch030-mini-swe-agent.md",
+        "path": "books/coder/ch030-mini-swe-agent.md",
         "bytes": 18801,
         "sha256": "8753635a23866695e3764135fb7eb5b6f938e673f1866dcf694bb64657d246c1",
         "file": "ch030-mini-swe-agent.md",
@@ -271,7 +271,7 @@
         "group": "VII. What other coding agents teach"
       },
       {
-        "path": "coder/book/ch031-openhands-sdk.md",
+        "path": "books/coder/ch031-openhands-sdk.md",
         "bytes": 19771,
         "sha256": "0ba97e5590e43b3bc4d15141ae9d06ee1657bb2c73baddc7f8c6e8e6a759f6b4",
         "file": "ch031-openhands-sdk.md",
@@ -279,7 +279,7 @@
         "group": "VII. What other coding agents teach"
       },
       {
-        "path": "coder/book/ch032-hermes-agent.md",
+        "path": "books/coder/ch032-hermes-agent.md",
         "bytes": 16997,
         "sha256": "3e22f8ec692c7acfc0da602338bc61a0fab5498feef6b17b35f55eb3728fdf17",
         "file": "ch032-hermes-agent.md",
@@ -287,7 +287,7 @@
         "group": "VII. What other coding agents teach"
       },
       {
-        "path": "coder/book/ch033-toad.md",
+        "path": "books/coder/ch033-toad.md",
         "bytes": 13480,
         "sha256": "caf9dd3756b6b7acc7ec5c360e737a1592f6a3b98394ca96a7f07000805d6410",
         "file": "ch033-toad.md",
@@ -295,7 +295,7 @@
         "group": "VII. What other coding agents teach"
       },
       {
-        "path": "coder/book/ch034-background-agents.md",
+        "path": "books/coder/ch034-background-agents.md",
         "bytes": 16208,
         "sha256": "178c958e0f4088b28e977a0f36c0ce14f2b6f63edcc1a3b03b83cc93984382ad",
         "file": "ch034-background-agents.md",
@@ -303,7 +303,7 @@
         "group": "VII. What other coding agents teach"
       },
       {
-        "path": "coder/book/ch035-flue-and-agent-os.md",
+        "path": "books/coder/ch035-flue-and-agent-os.md",
         "bytes": 19327,
         "sha256": "2c0bbd55c4c25d377a7ffaaef790e35feef4fc7d8406e85cc8a27756a3911357",
         "file": "ch035-flue-and-agent-os.md",
@@ -311,7 +311,7 @@
         "group": "VII. What other coding agents teach"
       },
       {
-        "path": "coder/book/ch036-a-terminal-ui.md",
+        "path": "books/coder/ch036-a-terminal-ui.md",
         "bytes": 11501,
         "sha256": "ee74a424a8ad75a704abd3f66e58a2e012475fc483ade9e74fdec2926af2e9b6",
         "file": "ch036-a-terminal-ui.md",
@@ -319,7 +319,7 @@
         "group": "VIII. The terminal"
       },
       {
-        "path": "coder/book/ch037-a-terminal-inside-the-agent.md",
+        "path": "books/coder/ch037-a-terminal-inside-the-agent.md",
         "bytes": 7104,
         "sha256": "77fbef13419c026d84d4e838d011eec98b7b2d37231e1a3064196583f98b70e5",
         "file": "ch037-a-terminal-inside-the-agent.md",

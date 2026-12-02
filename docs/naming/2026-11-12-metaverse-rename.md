@@ -140,8 +140,8 @@ Counts leave out `docs/verification/`, which is recorded evidence.
 
 Where the prose names are: `aethyr/book/`, `apps/metaverse-web/` (pages,
 project pages, link previews), `docs/verse/`, `docs/unreal/`, `docs/books/`,
-`coax/web/` (API text, room text), `psionic/book/`, `coax/book/`,
-`openagents/book/`, `nostr/book/`, `everglade/book/`, `os/nix/`,
+`coax/web/` (API text, room text), `books/psionic/`, `books/coax/`,
+`openagents/book/`, `books/nostr/`, `books/everglade/`, `os/nix/`,
 `components/`, `README.md`, `AGENTS.md` and `INVARIANTS.md`.
 
 Not project naming, and left alone: "reverse", "traverse", "universe",

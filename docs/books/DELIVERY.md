@@ -2,7 +2,7 @@
 
 The [route catalog](routes.json) and [reader paths](paths.md) define nine
 bounded native profiles covering all eight Coax-implementation books (including the
-cross-book `executor-network-flywheel` capstone route; the ninth book, `claude-code/book`,
+cross-book `executor-network-flywheel` capstone route; the ninth book, `books/claude-code`,
 is an external-codebase survey checked by `scripts/check-books.sh --check`). Their entry commands run
 existing Coax examples and one local C/protobuf boundary. They require no GPU,
 dataset download, user key, network service or visible browser. They do not
@@ -42,7 +42,7 @@ their own evidence.
 
 ### Retained route qualification records
 
-- [2026-11-26 route qualification record](../verification/book-routes-2026-11-26/README.md) ([index.json](../verification/book-routes-2026-11-26/index.json)): 8 of 9 routes (all non-Coder routes, 53/53 fresh and retained step/mode runs) plus all 119 units of `coax/book/check-examples.sh` passed on `coax0 0.52.0` (`coder-harness-memory` verified separately by the parallel Coder book sync).
+- [2026-11-26 route qualification record](../verification/book-routes-2026-11-26/README.md) ([index.json](../verification/book-routes-2026-11-26/index.json)): 8 of 9 routes (all non-Coder routes, 53/53 fresh and retained step/mode runs) plus all 119 units of `books/coax/check-examples.sh` passed on `coax0 0.52.0` (`coder-harness-memory` verified separately by the parallel Coder book sync).
 - [2026-11-01 route qualification record](../verification/book-routes-2026-11-01/README.md): initial 4-route baseline on `coax0 0.47.0`.
 
 ## Check only what changed

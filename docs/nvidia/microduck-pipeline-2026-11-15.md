@@ -14,10 +14,10 @@ asset provenance and static visualization; the training and physical deployment
 gates below remain open.
 
 **Implementation update, 2026-11-15:** chapters
-[257](../../psionic/book/ch257-a-robot-description-becomes-an-experiment.md)
-and [258](../../psionic/book/ch258-a-servo-that-behaves-like-the-motor.md)
+[257](../../books/psionic/ch257-a-robot-description-becomes-an-experiment.md)
+and [258](../../books/psionic/ch258-a-servo-that-behaves-like-the-motor.md)
 now run the bounded CPU experiment-record and illustrative servo profiles.
-[Chapter 259](../../psionic/book/ch259-rollouts-from-independent-worlds.md)
+[Chapter 259](../../books/psionic/ch259-rollouts-from-independent-worlds.md)
 has shared F64 statistics/normalization; its collector is still unimplemented.
 These component results do not close D0's admitted-biped and frozen-task
 requirements, or establish a trained walking policy.
@@ -70,7 +70,7 @@ training run from a similar robot, network shape or demonstration video.
 
 This is a required capstone of the
 [open robotics platform](open-robotics-platform-2026-11-15.md), with a
-[Psionic book chapter](../../psionic/book/ch256-build-and-teach-a-small-robot.md).
+[Psionic book chapter](../../books/psionic/ch256-build-and-teach-a-small-robot.md).
 The tabletop arm remains an independent product route; its purchase or
 completion is not a prerequisite for the biped program.
 
@@ -140,8 +140,8 @@ hardware timing qualification.
 Package observation normalization with the actor; never normalize a second
 time because export already incorporated it. Retain the training transforms,
 weights, precision and expected input/output vectors. Current Psionic
-[ONNX import](../../psionic/book/ch220-read-a-bounded-onnx-graph.md) and
-[export](../../psionic/book/ch221-write-a-bounded-onnx-graph.md) cover bounded
+[ONNX import](../../books/psionic/ch220-read-a-bounded-onnx-graph.md) and
+[export](../../books/psionic/ch221-write-a-bounded-onnx-graph.md) cover bounded
 subsets. Extend the shared codec/executor for required nonlinearities and
 normalizer operations or refuse the graph. A compatible filename is insufficient.
 
@@ -265,11 +265,11 @@ for statistics, and chapters 260–265 remain design drafts. They provide
 worked calculations and component contracts. Chapter 265 owns the final
 complete-route acceptance.
 
-[Psionic chapter 171](../../psionic/book/ch171-learn-a-gait-in-many-worlds.md)
+[Psionic chapter 171](../../books/psionic/ch171-learn-a-gait-in-many-worlds.md)
 owns the reusable learner, actor/critic, collector and locomotion components.
 Its scalar-LQR evidence retains its original scope; quadruped acceptance also
-remains separate. New [chapter 256](../../psionic/book/ch256-build-and-teach-a-small-robot.md)
+remains separate. New [chapter 256](../../books/psionic/ch256-build-and-teach-a-small-robot.md)
 introduces the cumulative capstone and links its detailed chapters. The
-[book plan](../../psionic/book/PLAN.md#xxvi-build-and-teach-a-small-robot) and
+[book plan](../../books/psionic/PLAN.md#xxvi-build-and-teach-a-small-robot) and
 [delivery roadmap](../../psionic/docs/roadmap.md#microduck-capstone-selected-end-to-end-robotics-goal)
 map stages to existing chapters, engine work and Coax requirements.

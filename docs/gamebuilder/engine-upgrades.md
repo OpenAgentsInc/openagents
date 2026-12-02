@@ -175,7 +175,7 @@ no network. The list ships inside the command line.
 
 **Source.** At the commit in `openagents.lock`:
 
-- `metaverse-engine/book/chapters.json`: 103 chapters. Each has a title, a
+- `books/metaverse-engine/chapters.json`: 103 chapters. Each has a title, a
   status (14 implemented, 57 partly implemented, 32 design draft at the
   pinned commit), its source files, the chapters it depends on, and the
   files that use it (`adopted_by`).

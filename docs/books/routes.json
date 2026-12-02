@@ -23,11 +23,11 @@
         "network": false
       },
       "chapters": [
-        "coax/book/ch01-getting-started.md",
-        "coax/book/ch07-errors.md",
-        "coax/book/ch10-organizing-programs.md",
-        "coax/book/ch20-interop.md",
-        "coax/book/ch24-a-complete-boundary.md"
+        "books/coax/ch01-getting-started.md",
+        "books/coax/ch07-errors.md",
+        "books/coax/ch10-organizing-programs.md",
+        "books/coax/ch20-interop.md",
+        "books/coax/ch24-a-complete-boundary.md"
       ],
       "evidence": [
         "coax/book-maintenance.md",
@@ -37,8 +37,8 @@
         {
           "id": "hello",
           "kind": "coax-run",
-          "source": "coax/book/examples/ch01_hello_name.coax",
-          "stdout": "coax/book/examples/ch01_hello_name.out",
+          "source": "books/coax/examples/ch01_hello_name.coax",
+          "stdout": "books/coax/examples/ch01_hello_name.out",
           "exit_status": 0,
           "modes": [
             "debug",
@@ -49,8 +49,8 @@
         {
           "id": "error-results",
           "kind": "coax-run",
-          "source": "coax/book/examples/ch07_ports3.coax",
-          "stdout": "coax/book/examples/ch07_ports3.out",
+          "source": "books/coax/examples/ch07_ports3.coax",
+          "stdout": "books/coax/examples/ch07_ports3.out",
           "exit_status": 0,
           "modes": [
             "debug",
@@ -61,8 +61,8 @@
         {
           "id": "source-modules",
           "kind": "coax-run",
-          "source": "coax/book/examples/ch10_sources.coax",
-          "stdout": "coax/book/examples/ch10_sources.out",
+          "source": "books/coax/examples/ch10_sources.coax",
+          "stdout": "books/coax/examples/ch10_sources.out",
           "exit_status": 0,
           "modes": [
             "debug",
@@ -75,17 +75,17 @@
           "kind": "command",
           "argv": [
             "bash",
-            "coax/book/examples/ch24_workflow/run.sh"
+            "books/coax/examples/ch24_workflow/run.sh"
           ],
           "sources": [
-            "coax/book/examples/ch24_workflow/workflow.coax"
+            "books/coax/examples/ch24_workflow/workflow.coax"
           ],
           "inputs": [
-            "coax/book/examples/ch24_workflow/host.c",
-            "coax/book/examples/ch24_workflow/run.sh",
+            "books/coax/examples/ch24_workflow/host.c",
+            "books/coax/examples/ch24_workflow/run.sh",
             "proto/descriptors/ios-home.pb"
           ],
-          "stdout": "coax/book/examples/ch24_workflow/run.out",
+          "stdout": "books/coax/examples/ch24_workflow/run.out",
           "exit_status": 0,
           "modes": [
             "native"
@@ -120,15 +120,15 @@
         "network": false
       },
       "chapters": [
-        "coax/book/ch11-writing-checks.md",
-        "coax/book/ch16-determinism.md",
-        "metaverse-engine/book/ch001-a-frame-has-a-fixed-step.md",
-        "metaverse-engine/book/ch003-state-starts-from-its-defaults.md",
-        "metaverse-engine/book/ch004-input-becomes-typed-actions.md",
-        "metaverse-engine/book/ch005-replay-a-session-exactly.md"
+        "books/coax/ch11-writing-checks.md",
+        "books/coax/ch16-determinism.md",
+        "books/metaverse-engine/ch001-a-frame-has-a-fixed-step.md",
+        "books/metaverse-engine/ch003-state-starts-from-its-defaults.md",
+        "books/metaverse-engine/ch004-input-becomes-typed-actions.md",
+        "books/metaverse-engine/ch005-replay-a-session-exactly.md"
       ],
       "evidence": [
-        "metaverse-engine/book/examples.json",
+        "books/metaverse-engine/examples.json",
         "metaverse-engine/tests/book-chapter9-qualification.json",
         "metaverse/gridwalk.coax"
       ],
@@ -193,16 +193,16 @@
         "network": false
       },
       "chapters": [
-        "psionic/book/ch003-a-tensor-is-a-view-of-memory.md",
-        "psionic/book/ch038-a-tensor-program-becomes-an-execution-plan.md",
-        "psionic/book/ch106-differentiate-any-tensor-program.md",
-        "psionic/book/ch117-models-are-compositions-of-modules.md",
-        "psionic/book/ch118-one-trainer-for-every-model.md",
-        "psionic/book/ch122-a-checkpoint-holds-the-whole-experiment.md",
-        "psionic/book/ch124-adamw-and-explicit-precision.md"
+        "books/psionic/ch003-a-tensor-is-a-view-of-memory.md",
+        "books/psionic/ch038-a-tensor-program-becomes-an-execution-plan.md",
+        "books/psionic/ch106-differentiate-any-tensor-program.md",
+        "books/psionic/ch117-models-are-compositions-of-modules.md",
+        "books/psionic/ch118-one-trainer-for-every-model.md",
+        "books/psionic/ch122-a-checkpoint-holds-the-whole-experiment.md",
+        "books/psionic/ch124-adamw-and-explicit-precision.md"
       ],
       "evidence": [
-        "psionic/book/examples.json",
+        "books/psionic/examples.json",
         "psionic/fixtures/cnn-core/qualification.json",
         "psionic/fixtures/cnn/mlp-compatibility.json"
       ],
@@ -266,15 +266,15 @@
         "network": false
       },
       "chapters": [
-        "bitcoin/book/ch023-verify-a-schnorr-signature.md",
-        "bitcoin/book/ch024-sign-with-schnorr.md",
-        "nostr/book/ch017-json-you-can-sign.md",
-        "nostr/book/ch021-events-ids-and-signatures.md",
-        "nostr/book/ch024-relay-messages.md",
-        "nostr/book/ch029-a-relay-connection.md"
+        "books/bitcoin/ch023-verify-a-schnorr-signature.md",
+        "books/bitcoin/ch024-sign-with-schnorr.md",
+        "books/nostr/ch017-json-you-can-sign.md",
+        "books/nostr/ch021-events-ids-and-signatures.md",
+        "books/nostr/ch024-relay-messages.md",
+        "books/nostr/ch029-a-relay-connection.md"
       ],
       "evidence": [
-        "nostr/book/examples.json",
+        "books/nostr/examples.json",
         "docs/verification/coax-nostr-event-2026-10-28.md",
         "psionic/lib/pylon/run.coax"
       ],
@@ -327,16 +327,16 @@
         "network": false
       },
       "chapters": [
-        "coax/book/ch16-determinism.md",
-        "coax/book/ch17-gpu.md",
-        "coax/book/ch23-verification-boundaries.md",
-        "psionic/book/ch234-exact-replay-as-a-verification-class.md",
-        "psionic/book/ch238-pay-for-verified-work.md",
-        "bitcoin/book/ch123-paying-for-requests.md",
-        "nostr/book/ch082-pylons-environments-and-deploys.md",
-        "psionic/book/ch272-bounded-training-windows-and-diloco.md",
-        "psionic/book/ch273-byzantine-verification-for-public-training.md",
-        "psionic/book/ch274-the-quarantine-optimizer.md"
+        "books/coax/ch16-determinism.md",
+        "books/coax/ch17-gpu.md",
+        "books/coax/ch23-verification-boundaries.md",
+        "books/psionic/ch234-exact-replay-as-a-verification-class.md",
+        "books/psionic/ch238-pay-for-verified-work.md",
+        "books/bitcoin/ch123-paying-for-requests.md",
+        "books/nostr/ch082-pylons-environments-and-deploys.md",
+        "books/psionic/ch272-bounded-training-windows-and-diloco.md",
+        "books/psionic/ch273-byzantine-verification-for-public-training.md",
+        "books/psionic/ch274-the-quarantine-optimizer.md"
       ],
       "evidence": [
         "docs/books/capstones/executor-network-flywheel.md",
@@ -431,13 +431,13 @@
         "network": false
       },
       "chapters": [
-        "bitcoin/book/ch008-hmac-sha256.md",
-        "bitcoin/book/ch023-verify-a-schnorr-signature.md",
-        "bitcoin/book/ch029-addresses.md",
-        "bitcoin/book/ch123-paying-for-requests.md"
+        "books/bitcoin/ch008-hmac-sha256.md",
+        "books/bitcoin/ch023-verify-a-schnorr-signature.md",
+        "books/bitcoin/ch029-addresses.md",
+        "books/bitcoin/ch123-paying-for-requests.md"
       ],
       "evidence": [
-        "bitcoin/book/examples.json",
+        "books/bitcoin/examples.json",
         "pay/executor-settlement.coax"
       ],
       "steps": [
@@ -511,13 +511,13 @@
         "network": false
       },
       "chapters": [
-        "coder/book/ch001-the-simplest-loop.md",
-        "coder/book/ch002-model-visible-means-logged.md",
-        "coder/book/ch019-remember-a-fact-then-revise-it.md"
+        "books/coder/ch001-the-simplest-loop.md",
+        "books/coder/ch002-model-visible-means-logged.md",
+        "books/coder/ch019-remember-a-fact-then-revise-it.md"
       ],
       "evidence": [
-        "coder/book/examples.json",
-        "coder/book/chapters.json"
+        "books/coder/examples.json",
+        "books/coder/chapters.json"
       ],
       "steps": [
         {
@@ -577,13 +577,13 @@
         "network": false
       },
       "chapters": [
-        "everglade/book/ch004-ground-you-can-stand-on.md",
-        "everglade/book/ch014-ability-scores-proficiency-and-the-d20.md",
-        "everglade/book/ch033-lets-build-a-dragon.md"
+        "books/everglade/ch004-ground-you-can-stand-on.md",
+        "books/everglade/ch014-ability-scores-proficiency-and-the-d20.md",
+        "books/everglade/ch033-lets-build-a-dragon.md"
       ],
       "evidence": [
-        "everglade/book/examples.json",
-        "everglade/book/chapters.json"
+        "books/everglade/examples.json",
+        "books/everglade/chapters.json"
       ],
       "steps": [
         {

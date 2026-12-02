@@ -174,11 +174,15 @@ else
     # coax-release.sh checks. Never web/, tests/, node_modules or bin/.
     mkdir -p "$snapshot/coax" "$snapshot/scripts"
     find . -maxdepth 1 -type f -exec cp -p {} "$snapshot/coax/" \;
-    for dir in src bootstrap lib/compiler lib/proto book generated; do
+    for dir in src bootstrap lib/compiler lib/proto generated; do
       [[ -d "$dir" ]] || continue
       mkdir -p "$snapshot/coax/$(dirname "$dir")"
       cp -R "$dir" "$snapshot/coax/$dir"
     done
+    if [[ -d "$root/books/coax" ]]; then
+      mkdir -p "$snapshot/books"
+      cp -R "$root/books/coax" "$snapshot/books/coax"
+    fi
     # The SHA-256 kernel is the one compiler input outside these directories.
     mkdir -p "$snapshot/coax/lib/crypto"
     cp -p lib/crypto/sha256-kernel.coax "$snapshot/coax/lib/crypto/sha256-kernel.coax"

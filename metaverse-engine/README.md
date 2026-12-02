@@ -5,7 +5,7 @@ holds its core: a small set of primitives each realm uses instead of keeping
 its own copy (GitHub #12609). The realm editor and the world-creation
 tools are part of it. `metaverse/` keeps realm content.
 
-The [Metaverse Engine book](book/README.md) builds the engine from its smallest
+The [Metaverse Engine book](../books/metaverse-engine/README.md) builds the engine from its smallest
 primitives, one checked piece per chapter. Each module below has a chapter,
 named by its task slug in the chapter's status block; fill the chapter in when
 the module lands.
@@ -27,7 +27,7 @@ headless captures. Reference engines stay in its ignored lab cache.
 
 The [Omniverse comparison](../docs/metaverse/2026-11-15-omniverse-comparison.md)
 proposes reusable assemblies, asset-readiness reports, bounded OpenUSD exchange
-and completed scene views for sensors and presentation. The [book plan](book/PLAN.md#omniverse-informed-extensions)
+and completed scene views for sensors and presentation. The [book plan](../books/metaverse-engine/PLAN.md#omniverse-informed-extensions)
 assigns these to existing owners. These are planned integrations, not claims
 of current USD, RTX, reconstructed-world or sensor-training support.
 
@@ -165,7 +165,7 @@ issue that will. A module nobody adopts by the end of the AAA program
 `audio/` synthesizes sound from integers: a sample is Q16, a phase a 32-bit
 fraction of a cycle and time a count of samples, with no `libm` and no clock,
 so the same score and seed give byte-identical samples on every build and
-target ([book chapters 65–68](book/ch065-sound-from-numbers.md)).
+target ([book chapters 65–68](../books/metaverse-engine/ch065-sound-from-numbers.md)).
 
 | Module | What |
 | --- | --- |
@@ -195,7 +195,7 @@ The engine modules that were in `metaverse/` moved here in one scripted commit
 | `core/sticks.coax` | The touch controls: move stick, look finger, pinch, tap, the hotbar's slot |
 | `anim/figure.coax`, `anim/motion.coax`, `anim/skin.coax` | Soft figures, keyframed motions, skinned clips |
 | `core/math-d.coax` | Vectors and quaternions in f64 (`D2`, `D3`, `DQ`), which orbits, the space camera, water and the simulation package share |
-| `physics/sim/bodies.coax` | Rigid bodies that touch: boxes and balls on a ground plane that fall, stack, tip, roll and sleep, pushed by movers (characters), at a fixed step, in id order; walls (fixed boxes: a building's solids, which take none of the bodies' room and are in the digest); shared and local bodies, a snapshot of the shared set, a history with rewind. [Book chapter 18, "Bodies that touch"](book/ch018-rigid-bodies-and-time-steps.md) |
+| `physics/sim/bodies.coax` | Rigid bodies that touch: boxes and balls on a ground plane that fall, stack, tip, roll and sleep, pushed by movers (characters), at a fixed step, in id order; walls (fixed boxes: a building's solids, which take none of the bodies' room and are in the digest); shared and local bodies, a snapshot of the shared set, a history with rewind. [Book chapter 18, "Bodies that touch"](../books/metaverse-engine/ch018-rigid-bodies-and-time-steps.md) |
 | `physics/sim/rigid.coax`, `physics/sim/contact.coax`, `physics/gravity.coax`, `physics/thrust.coax`, `physics/vehicle.coax`, `physics/orbit.coax` | Rigid bodies, contacts, gravity fields, thrusters, wheeled vehicles, orbits |
 | `render/particles.coax`, `render/particle-motion.coax` | Particle emitters and their stateless motion |
 | `core/command.coax` | Selection, groups and order queues for commanding units |
@@ -221,7 +221,7 @@ type, independently checked against every original body byte. Both retain
 their original assertions and finite cases. Run
 `python3 metaverse-engine/tests/check_native_gameplay.py --realm REALM --mode MODE`
 separately for each realm (`everglade`, `deadgears`) and mode (`debug`,
-`release`, `sanitized`). The [chapter 8 commands](book/ch008-ground-and-collision.md#check-the-implementation)
+`release`, `sanitized`). The [chapter 8 commands](../books/metaverse-engine/ch008-ground-and-collision.md#check-the-implementation)
 show how sanitizer builds reuse admitted debug C. These are required companion
 checks when their source closures change; ordinary imported authority checks
 still run before emission.

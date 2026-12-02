@@ -1,7 +1,7 @@
 # Nostr From Scratch: handoff (2026-11-02)
 
 This note is for whoever picks up the Nostr work next. It covers the state of
-the book (`nostr/book/`), the library code its chapters added, what is still
+the book (`books/nostr/`), the library code its chapters added, what is still
 open, and how to check it.
 
 ## State
@@ -72,7 +72,7 @@ open, and how to check it.
    (`inference.topup_settle`) with no invoice expiry check.
    `coax/lib/x402/settle.coax` has the check but isn't wired in.
 2. **Plan rewrites.** Confirm the rewritten "Done means" lines for chapters
-   101 and 102 in `nostr/book/PLAN.md`. Both now describe offline paths.
+   101 and 102 in `books/nostr/PLAN.md`. Both now describe offline paths.
 3. **NIP-KEYS pin.** Review `nostr/nips/openagents/NIP-KEYS.md`, then re-pin
    the OpenAgents NIP folder digest in `coax/tests/nostr/profiles.py`. Its
    pin test fails until then.

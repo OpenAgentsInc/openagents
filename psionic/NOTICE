@@ -14,7 +14,7 @@ ggml (llama.cpp)
   are in psionic/fixtures/iq-grids.coax with the SHA-256 of each.
   Used in: psionic/lib/kquant.coax, psionic/tests/kquant-checks.coax,
   psionic/tests/kquant_oracle.py, psionic/fixtures/iq-grids.coax and
-  psionic/book/ch051-k-quants-and-lattice-quants.md.
+  books/psionic/ch051-k-quants-and-lattice-quants.md.
 
   MIT License
 

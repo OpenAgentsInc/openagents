@@ -77,4 +77,4 @@ apps/cli/build/openagents pylon status --json
 apps/cli/build/openagents pylon pool-feed
 ```
 
-For owner-armed Bitcoin mainnet settlement (`200 sats` worker + `50 sats` validator, `0` sat Spark fee, rolling 24h UTC caps, zero double-spend on restart), see [the W4.3 mainnet verification record](../verification/executor-w43-mainnet-settlement.md) and [Bitcoin Chapter 123](../../bitcoin/book/ch123-paying-for-requests.md).
+For owner-armed Bitcoin mainnet settlement (`200 sats` worker + `50 sats` validator, `0` sat Spark fee, rolling 24h UTC caps, zero double-spend on restart), see [the W4.3 mainnet verification record](../verification/executor-w43-mainnet-settlement.md) and [Bitcoin Chapter 123](../../books/bitcoin/ch123-paying-for-requests.md).

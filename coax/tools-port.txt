@@ -18,12 +18,14 @@
 # moved: tools/coax-nostr/ -> nostr/coax-nostr/
 # moved: tools/coax-unicode/ -> coax/tests/unicode-tools/
 # moved: apps/openagents-ios/ -> apps/ios/
+# moved: coax/book/ -> books/coax/
+# moved: aethyr/book/ -> books/metaverse-engine/
 # base: 0c2f9f4cdaff0e9f392a334a288537c452921185
 apps/ios/tools/app_store.py
-coax/book/check-examples.sh
-coax/book/check-structure.py
-coax/book/examples/ch20_interop/run.sh
-coax/book/examples/ch24_workflow/run.sh
+books/coax/check-examples.sh
+books/coax/check-structure.py
+books/coax/examples/ch20_interop/run.sh
+books/coax/examples/ch24_workflow/run.sh
 coax/check-proto-cap.sh
 coax/lib/agent/claude/smoke.sh
 coax/lib/agent/codex/fixtures/fixture.py
@@ -347,7 +349,7 @@ metaverse/voice-host/test.sh
 # 2026-11-02: found by tools-check's first enforced run (release.sh) with neither a
 # Firm reason: line nor a place on this list; written after the 2026-10-30 rule or
 # missed by the first sweep. Each is ported, or gets a Firm reason: header and leaves.
-metaverse-engine/book/tools/move-from-psionic.py
+books/metaverse-engine/tools/move-from-psionic.py
 metaverse-engine/tests/check_collide.py
 metaverse-engine/tests/check_ground.sh
 metaverse-engine/tests/check_ground_contact.sh
@@ -359,7 +361,7 @@ metaverse-engine/tests/qualify_book.py
 metaverse-engine/tests/test_follower_hosts_tooling.py
 metaverse-engine/tests/test_native_gameplay_runner.py
 metaverse-engine/tests/test_qualify_book.py
-coax/book/capability-claims.py
+books/coax/capability-claims.py
 coax/lib/text/fixtures/regex_suite.py
 coax/tests/bounded.sh
 coax/tests/nostr/ncryptsec_vector.sh

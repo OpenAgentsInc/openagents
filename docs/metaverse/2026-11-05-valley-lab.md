@@ -471,18 +471,18 @@ The receipt is [gpu-stream-13051](../verification/gpu-stream-13051/README.md).
 
 ## What the book gives us
 
-Read the [book construction plan](../../metaverse-engine/book/PLAN.md) and the
+Read the [book construction plan](../../books/metaverse-engine/PLAN.md) and the
 individual chapters' qualified profiles before implementation. A chapter's
 existence does not mean its proposed system is ready to use.
 
 | Foundation | Current basis and work needed for this world |
 | --- | --- |
 | Time, replay, entities, movement, queries, camera | Chapters 1–10 provide the starting primitives. Use their fixed-step session, typed spaces, stable IDs, collision queries and camera; add valley fixtures, not another controller. |
-| Renderer | [Chapter 11](../../metaverse-engine/book/ch011-the-wgsl-renderer.md) has shared frame/pass/resource admission and a qualified Grid teaching profile. Valley needs its own real renderer adoption and evidence. |
+| Renderer | [Chapter 11](../../books/metaverse-engine/ch011-the-wgsl-renderer.md) has shared frame/pass/resource admission and a qualified Grid teaching profile. Valley needs its own real renderer adoption and evidence. |
 | Surface, lighting, animation | Chapters 12–14 have shared pieces but incomplete realm adoption. Connect actual material records, lights and poses to the valley renderer. |
-| Budgets and assets | Chapter 16 and [chapter 53](../../metaverse-engine/book/ch053-bring-in-assets.md) provide content hashes, admission and the VPK1 reader/writer. Source import, reported units and other import steps remain unfinished. |
-| Large worlds | [Chapter 38](../../metaverse-engine/book/ch038-stream-a-large-world.md) is a design draft: cells, residency and asynchronous streaming must be built. Its existing distance LOD is not virtualized geometry. |
-| Terrain and placement | [Chapter 80](../../metaverse-engine/book/ch080-terrain-and-scatter-from-a-seed.md) has terrain and checked keyed scatter; realm rendering, composition and streaming integration remain. |
+| Budgets and assets | Chapter 16 and [chapter 53](../../books/metaverse-engine/ch053-bring-in-assets.md) provide content hashes, admission and the VPK1 reader/writer. Source import, reported units and other import steps remain unfinished. |
+| Large worlds | [Chapter 38](../../books/metaverse-engine/ch038-stream-a-large-world.md) is a design draft: cells, residency and asynchronous streaming must be built. Its existing distance LOD is not virtualized geometry. |
+| Terrain and placement | [Chapter 80](../../books/metaverse-engine/ch080-terrain-and-scatter-from-a-seed.md) has terrain and checked keyed scatter; realm rendering, composition and streaming integration remain. |
 | Sky, effects, destruction, cinematics | Chapters 65–68 and 71–73, 78 identify the relevant branches. Several are drafts or realm-specific code awaiting shared modules. Qualify only what Valley actually adopts. |
 
 There is no identified shared Nanite-style virtualized geometry system in

@@ -69,10 +69,10 @@ smallest piece of the engine that any world can use, has three parts:
    money, admission or policy is `#authority;`, and `coax/bin/coax mutate FILE`
    leaves no surviving mutant, except one marked equivalent with a reason.
 3. **A book chapter.** A chapter, or a section of one, in the engine's
-   book, [`metaverse-engine/book/`](metaverse-engine/book/README.md). Add or
+   book, [`books/metaverse-engine/`](books/metaverse-engine/README.md). Add or
    update its row in `chapters.json`, its line in `SUMMARY.md` and its row in
    the book's README. Credit yourself in the chapter with `contributed_by`
-   ([Contributed chapters](metaverse-engine/book/README.md#contributed-chapters)).
+   ([Contributed chapters](books/metaverse-engine/README.md#contributed-chapters)).
 
 A new engine module also needs a user: a product file that loads it in the
 same change, or a line in [`metaverse-engine/consumers.txt`](metaverse-engine/consumers.txt)

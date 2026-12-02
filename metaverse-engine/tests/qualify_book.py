@@ -11,7 +11,7 @@ import subprocess
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-MANIFEST = 'metaverse-engine/book/examples.json'
+MANIFEST = 'books/metaverse-engine/examples.json'
 DEADLINE = None
 
 

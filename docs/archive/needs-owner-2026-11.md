@@ -583,7 +583,7 @@ applied, one sync, a freshness checkpoint written last), `--check-store`
 digest), and `--checkpoint FILE` (the store's and policy journal's length
 and SHA-256, checked on start, rewritten after every commit). Parity table:
 `docs/verification/2026-11-03-coax-relay-parity.md`. Runbook:
-`nostr/book/ch103-replace-relay-openagents-com.md`. Nothing here touched
+`books/nostr/ch103-replace-relay-openagents-com.md`. Nothing here touched
 relay.openagents.com, its database, DNS or a secret. Yours, each yes or no
 unless it says otherwise:
 
@@ -1024,7 +1024,7 @@ Details: `docs/verification/2026-11-01-nostr-book-chapters-11-104.md`.
    file (the coder host: mode 600 in a mode 700 folder), never the Keychain
    unless `OPENAGENTS_KEYCHAIN=1`, and the Pylon refuses `--key-file`. That
    keeps all three consumer profiles incomplete on key storage
-   (`nostr/book/reports/`). Options:
+   (`books/nostr/reports/`). Options:
    - **A. NIP-49 `ncryptsec` file.** The same path holds an `ncryptsec1…`
      (scrypt + XChaCha20-Poly1305, `coax/lib/crypto/scrypt_nip49.coax`,
      chapter 47) instead of hex. A passphrase is read from the terminal, or
@@ -1110,7 +1110,7 @@ Details: `docs/verification/2026-11-01-nostr-book-chapters-11-104.md`.
 The importer (`nostr/relay/relay_import.coax`, `relay_import_run.coax`),
 the event-set equality check (`relay_equal.coax`) and the shadow comparer
 (`relay_shadow.coax`) are built and checked offline; nothing touched
-production. The runbook is in `nostr/book/ch103-replace-relay-openagents-com.md`
+production. The runbook is in `books/nostr/ch103-replace-relay-openagents-com.md`
 ("The runbook"). These steps need your sign-off, in order:
 
 1. **Export snapshot.** Approve restoring the newest `nostr-relay` backup unit
@@ -1315,7 +1315,7 @@ route on openagents.com; the steps are in `docs/blog/README.md`.
 ## Psionic chapter 24: the Pylon's key, relays and TLS (2026-10-29)
 
 Chapter 19 runs a Pylon that answers Elephant decisions over Nostr
-(psionic/book/PLAN.md, "Before chapter 24"). The code is being built now;
+(books/psionic/PLAN.md, "Before chapter 24"). The code is being built now;
 these four choices are yours:
 
 1. ~~**Where the Pylon key lives.**~~ Decided 2026-10-29: a 0600 file in

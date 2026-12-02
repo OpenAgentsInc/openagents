@@ -1,7 +1,7 @@
 // Nostr Lab's lessons for keys and logging in: seed words (NIP-06), encrypted key backup (49), remote signing (46), HTTP auth (98) and names (05).
 // Each card is worked out at run time by coax/lib/nostr/ (nostr-lab-card.coax says what a card is).
 //
-//   NIP-06 (nostr/book ch046; nip06.coax): NIP-06's first published test words to the key at
+//   NIP-06 (books/nostr ch046; nip06.coax): NIP-06's first published test words to the key at
 //   m/44'/1237'/0'/0/0, its public key and npub.
 //   NIP-49 (ch047; scrypt_nip49.coax, xchacha20_poly1305.coax, bech32-core.coax): a test key locked
 //   with a password as an ncryptsec string, read back and unlocked.

@@ -5,7 +5,7 @@
 - Forensic loop & compaction audit from Antigravity session `7c15601e-372e-4b7f-9f70-b2256098d9c4`: [`docs/audits/2026-12-01-inkling-2-mini-loop-audit.md`](../audits/2026-12-01-inkling-2-mini-loop-audit.md) (session `ses_dcfd6918cffeLUmlyjCY3nA2lD`, follow-up Issues `#14222`–`#14227`)
 - Transcript friction baseline: [`docs/audits/2026-11-22-transcript-friction-hillclimb.md`](../audits/2026-11-22-transcript-friction-hillclimb.md)
 - Compiler-aware & RLM agent runs: [`docs/research/2026-11-13-compiler-aware-runs.md`](2026-11-13-compiler-aware-runs.md), [`docs/research/2026-11-12-recursive-language-models.md`](2026-11-12-recursive-language-models.md)
-- Decision models & Switch loops: [`docs/research/2026-10-29-switch-decision-model-harness.md`](2026-10-29-switch-decision-model-harness.md), [`docs/research/2026-11-13-gemini-decision-1.md`](2026-11-13-gemini-decision-1.md), Psionic Ch 222–225 (`psionic/book/ch223*`–`ch225*`)
+- Decision models & Switch loops: [`docs/research/2026-10-29-switch-decision-model-harness.md`](2026-10-29-switch-decision-model-harness.md), [`docs/research/2026-11-13-gemini-decision-1.md`](2026-11-13-gemini-decision-1.md), Psionic Ch 222–225 (`books/psionic/ch223*`–`ch225*`)
 - Psionic Olmicro hybrid stack (Part XXIX, Ch 275–284): [`docs/research/2026-11-30-olmicro-assessment.md`](2026-11-30-olmicro-assessment.md), [`docs/verification/psionic-ch276-olmicro-cuda-2026-11-30.md`](../verification/psionic-ch276-olmicro-cuda-2026-11-30.md), [`docs/verification/psionic-ch277-284-olmicro-cuda-2026-11-30.md`](../verification/psionic-ch277-284-olmicro-cuda-2026-11-30.md)
 
 ---
@@ -106,8 +106,8 @@ OpenAgents now has **two complementary small-model primitives** that eliminate a
 - **Why it fits harness control:** A decision model emits **zero output tokens**—only calibrated probabilities over typed questions (`noul` yes/no, `choice` over `2..255` code-enumerated options, `score` over ordinal levels). Code enumerates the legal control actions; the model only picks among them, with explicit calibration thresholds and replayable traces.
 - **Measured receipts in this repo:**
   - `coder/tui/route-door-eval.coax`: `44/44` (`100%`) accuracy on engine routing (`gemini-decision-1` and `mammoth-1`), `~520` input tokens (`$0.00005`/route on paid Gemini Decision 1).
-  - `psionic/book/ch222`–`ch223`: tiny local encoder answers in `~12 ms` on CPU.
-  - `psionic/book/ch225`: learned cost-aware router achieves `0.7663` expected utility vs. `0.6675` static rule and `0.6979` always-large (`94.2%` agreement with oracle), with doubly-robust off-policy evaluation (`0.0075` mean error) directly from logged routing traces.
+  - `books/psionic/ch222`–`ch223`: tiny local encoder answers in `~12 ms` on CPU.
+  - `books/psionic/ch225`: learned cost-aware router achieves `0.7663` expected utility vs. `0.6675` static rule and `0.6979` always-large (`94.2%` agreement with oracle), with doubly-robust off-policy evaluation (`0.0075` mean error) directly from logged routing traces.
 
 ### 3.2 Olmicro 4:1 GDN + NoPE 64K Hybrids (Psionic Part XXIX, Ch 275–284)
 Olmicro fills the exact gap that pure decision encoders cannot cover (long `32K–64K` trajectories and structured text synthesis like compaction, grep briefings, FIM, and patch drafting) while remaining tiny enough to co-reside on a developer laptop:

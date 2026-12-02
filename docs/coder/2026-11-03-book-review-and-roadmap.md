@@ -29,7 +29,7 @@ not filed GitHub issues or completed implementation work.
 
 ### The record gives the architecture a clear purpose
 
-[Chapter 2](../../coder/book/ch002-model-visible-means-logged.md) makes
+[Chapter 2](../../books/coder/ch002-model-visible-means-logged.md) makes
 request reconstruction the organizing rule. Condensation becomes a recorded
 transformation rather than an invisible edit. Consent records why bytes
 could leave. Memory retains a source and a reason for revision. These
@@ -45,13 +45,13 @@ profiles; they should continue to be presented with that scope.
 
 The distinction between logical ticks and wall time, programmed weights and
 learned behavior, and simulated selection and real code repair is valuable.
-[Chapter 6](../../coder/book/ch006-a-document-tries-to-become-the-system-prompt.md)
+[Chapter 6](../../books/coder/ch006-a-document-tries-to-become-the-system-prompt.md)
 also separates unauthorized effects, answer corruption and sentinel leaks.
 That is a particularly good example of refusing to turn one successful
 containment experiment into a universal security claim.
 
 The watchdog's reported false positive in
-[chapter 20](../../coder/book/ch020-an-agent-that-stays-online.md) is equally
+[chapter 20](../../books/coder/ch020-an-agent-that-stays-online.md) is equally
 useful. Preserve examples where a mechanism makes things worse; they tell
 the reader what the next experiment must resolve.
 
@@ -63,7 +63,7 @@ tools is a reasonable starting choice. It also creates an obligation to
 describe which decisions belong to Coder and which remain inside the engine.
 
 The new read-only conversation handoff in
-[chapter 14](../../coder/book/ch014-forks-subagents-and-jobs.md) is progress
+[chapter 14](../../books/coder/ch014-forks-subagents-and-jobs.md) is progress
 toward that continuity. It already describes bounded discovery, branch
 recovery, pagination, compaction context and direct registration in new
 Coder Codex chats. Its inert-data boundary is an existing
@@ -111,7 +111,7 @@ native harness without pretending every adapter already provides it.
 
 ### F2 Make chapter 21 useful for actual coding decisions
 
-[Chapter 21](../../coder/book/ch021-measure-the-harness.md) builds sound
+[Chapter 21](../../books/coder/ch021-measure-the-harness.md) builds sound
 measurement machinery: pinned inputs, separate development and held-out
 tasks, receipts, noise floors and an unverifiable verdict. Its current
 scripted tasks test the calculator and budgets. They cannot establish
@@ -153,7 +153,7 @@ push-to-main workflow.
 
 ### F4 Evaluate routing by outcomes and availability
 
-[Chapter 13](../../coder/book/ch013-choose-an-engine.md) reports 22/22
+[Chapter 13](../../books/coder/ch013-choose-an-engine.md) reports 22/22
 agreement on its held-out labels. That supports the claim that the decision
 model reproduces the intended routing policy on that set. It does not show
 that the selected engine is best for each task. The labels encode the
@@ -197,7 +197,7 @@ historical authenticity against someone who can replace all evidence.
 
 ### F6 Make privacy claims match all outbound paths
 
-[Chapter 18](../../coder/book/ch018-consent-before-sharing.md) describes
+[Chapter 18](../../books/coder/ch018-consent-before-sharing.md) describes
 gates for remembered facts sent to engines and session content sent to
 System One. It also explicitly says ordinary conversation and tool output
 reach engines without that gate. Chapter 24's claim that no session content
@@ -240,7 +240,7 @@ too. Measure task completion and approval burden alongside blocked effects.
 
 ### F8 State memory lifecycle and source semantics
 
-[Chapter 19](../../coder/book/ch019-remember-a-fact-then-revise-it.md)
+[Chapter 19](../../books/coder/ch019-remember-a-fact-then-revise-it.md)
 provides useful conflict, revision and forget rules. Its live project scope
 is a hash of the physical folder path, so another worktree is another
 scope. That matters in a repository whose required workflow uses separate

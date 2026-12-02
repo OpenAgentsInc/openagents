@@ -209,7 +209,7 @@ main :: () {
   print("static constexpr char COAX_RELEASE_STATUS_MARKDOWN[] = R\"COAX_RELEASE(");emit_document(rows[..],false);print(")COAX_RELEASE\";\n@@coax-end\n");
   print("@@coax-file coax/release-status.json\n");emit_json(rows[..]);print("@@coax-end\n");
   print("@@coax-file coax/STATUS.md\n");emit_document(rows[..],false);print("@@coax-end\n");
-  print("@@coax-file coax/book/appendix-a-keywords.md\n");emit_document(rows[..],true);print("@@coax-end\n");
+  print("@@coax-file books/coax/appendix-a-keywords.md\n");emit_document(rows[..],true);print("@@coax-end\n");
   print("@@coax-file coax/generated/current.md\nCurrent compiler: **coax0 %**. Status inventory schema: **%**.\n@@coax-end\n",IMPLEMENTATION_VERSION,STATUS_SCHEMA_VERSION);
   print("@@coax-file coax/generated/version-example.md\n```bash\n$ coax/bin/coax version\ncoax0 %\n```\n@@coax-end\n",IMPLEMENTATION_VERSION);
 }

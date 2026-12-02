@@ -11845,7 +11845,7 @@ tool_main :: () -> int #export_c #effects(all) {
     print("OK KnowledgeSearch episode 289 (% bytes)\n", n1);
     n2 := fww_tool_knowledge(cwd, "KnowledgeSearch", "{\"query\":\"how does Coax #authority work?\",\"limit\":3}", kb_idx[..], res_b[..], is_err[..]);
     s2 := cast(string) res_b[0..<n2];
-    if is_err[0] || n2 <= 0 || !fww_contains_ci(s2, "coax/book/") {
+    if is_err[0] || n2 <= 0 || !fww_contains_ci(s2, "books/coax/") {
       print("FAIL: KnowledgeSearch #authority: %\n", s2);
       return 1;
     }

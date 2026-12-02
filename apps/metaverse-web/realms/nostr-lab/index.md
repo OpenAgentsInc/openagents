@@ -123,7 +123,7 @@ runs, by the Nostr library (`coax/lib/nostr/`) and the shared crypto. The
 keys are published test keys (BIP-340's test vectors and the ones the book's
 examples use); none is a real key, and the world never shows a secret key.
 
-Read more in [Nostr From Scratch](https://github.com/OpenAgentsInc/openagents/blob/main/nostr/book/README.md),
+Read more in [Nostr From Scratch](https://github.com/OpenAgentsInc/openagents/blob/main/books/nostr/README.md),
 the book these stations follow.
 
 Use WASD or the arrow keys to walk, Shift to walk slowly and Space to jump;

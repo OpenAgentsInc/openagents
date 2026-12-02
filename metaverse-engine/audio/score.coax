@@ -1,7 +1,7 @@
 // The Metaverse Engine's scores: a tempo grid in ticks, keys and chords, patterns stepped on the grid,
 // stereo buses with a reverb send, gain automation and the master (normalise, automate,
 // saturate, 16-bit). Built on synth.coax: integers only, no clock, so a score and its seed
-// render the same samples on every build and target (metaverse-engine/book/ch066 and ch067).
+// render the same samples on every build and target (books/metaverse-engine/ch066 and ch067).
 //   coax/bin/coax test metaverse-engine/audio/score.coax --library
 //   coax/bin/coax mutate metaverse-engine/audio/score.coax --root-only --shard I/N
 #load "synth.coax";

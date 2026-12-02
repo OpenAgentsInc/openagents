@@ -66,7 +66,7 @@ Worlds. M or MAP toggles the chapter panel. Reduced motion preserves walking.
 The chapter panel browses all 125 chapters, including other stations, with
 Previous/Next or PageUp/PageDown. Station selection starts at that station's
 first chapter. Source opens a real chapter file, or the exact criteria row
-in `bitcoin/book/PLAN.md` for a chapter whose file does not exist yet.
+in `books/bitcoin/PLAN.md` for a chapter whose file does not exist yet.
 The generated HTML contains the entire table inside its hidden `<main>`:
 it is the text fallback without WebGPU and remains available to assistive
 technology. It also includes every retained block, input outpoint, output,
@@ -76,7 +76,7 @@ Markdown twin contains the chapter and complete block-summary tables.
 ## Data and shared engine
 
 [`coax/web/bitcoin-lab-map.coax`](../../coax/web/bitcoin-lab-map.coax) reads
-`bitcoin/book/chapters.json` and writes the compiled chapter table and the
+`books/bitcoin/chapters.json` and writes the compiled chapter table and the
 marked Markdown/HTML fallback rows. Book status is copied exactly, separately
 from visual-exercise availability. The primary station map is in
 `map_station`; each chapter has one primary station, including cross-cutting

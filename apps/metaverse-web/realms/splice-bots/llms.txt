@@ -11,7 +11,7 @@ The site's index is [llms.txt](https://openagents.com/llms.txt). Look a Coax nam
 - wire: none. The page decides the simulation; there is no room to speak to
 - content: `metaverse/splice-bots/content/splice.content`, revision 4, sha256 `134ac5ed38b79fee358f497ec5609843856fab4ba4bd8205bc551ea1de344137`
 - diagnostics: `engine-diagnostics-v1`, 17 codes, sha256 `55aa5a9b50ff02e1256e64909abf901a29f9c98a1575ae6b669281410b69c31c` (`proto/verse/engine-diagnostics-v1.json`)
-- language: Coax; the compiler's version is in `coax/release-status.json` and what it claims to do in `coax/book/capability-claims.json`
+- language: Coax; the compiler's version is in `coax/release-status.json` and what it claims to do in `books/coax/capability-claims.json`
 - reference: the last line of this file is the sha256 of everything above it. Two builds with the same line have the same reference
 
 ## State and authority
@@ -207,4 +207,4 @@ table actors id name:text
 1|Raider 1
 ```
 
-reference sha256: ebad157ad45bcbaf248b3a565937d62cab6b024f0a459074e8fe0c9c5990ff0e
+reference sha256: 3e190bbb31d236ab54d0313dc73cd6c55be46812b4399e25a57fee99f35efdc3

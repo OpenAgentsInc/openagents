@@ -12,7 +12,7 @@ download, and deployment scripts were not executed.
 | OpenAgents before the reset | `853417f290e7cae1df18c081b89b0818432e60af` (`0b401561a0^`) | `docs/psionic/`, `docs/psionic-and-pylon.md`, `crates/psionic/README.md`, and selected backend history. |
 | Standalone Psionic | `a69c7abb0160efff9b1bbb3c6ace84ee7b0a04d9` | `README.md`, `AGENTS.md`, architecture, workspace map, framework-core acceptance, backends, tensor/core and CPU backend source. |
 | ML book | `88610bb1b233e297eced7d630ddc2647ce1e196b` | README, chapter index, authoring instructions, numerical chapter, chapter sources/Makefiles, temporary engine note, and test runner. |
-| Current Coax | OpenAgents `21bccc7fd84d5d382e8fe4a666e31eec654d1898` | `coax/README.md`, `coax/STATUS.md`, `coax/book/`, and `INVARIANTS.md`; inventory names coax0 0.16.0. |
+| Current Coax | OpenAgents `21bccc7fd84d5d382e8fe4a666e31eec654d1898` | `coax/README.md`, `coax/STATUS.md`, `books/coax/`, and `INVARIANTS.md`; inventory names coax0 0.16.0. |
 
 Sibling paths are research locations, not build dependencies. Pinned remote
 links below let a reader follow the evidence without those checkouts.
@@ -116,22 +116,22 @@ demo is useful teaching material but does not establish a full decoder.
 
 ## The Coax book
 
-The [book README](../../coax/book/README.md) distinguishes runnable features
-from planned syntax. [Its runner](../../coax/book/check-examples.sh) compares
+The [book README](../../books/coax/README.md) distinguishes runnable features
+from planned syntax. [Its runner](../../books/coax/check-examples.sh) compares
 output and exit status in debug/release, executes authored checks and native
 host examples, and checks structure. These are strong starting practices for
 the Psionic book. Numeric results will additionally need tolerance-aware
 comparisons, with exact transcripts reserved for deliberately stable output.
 
-[Chapter 10](../../coax/book/ch10-organizing-programs.md) explains source
+[Chapter 10](../../books/coax/ch10-organizing-programs.md) explains source
 composition and physical authority ownership.
-[Chapter 15](../../coax/book/ch15-asynchronous-work.md) separates cancellation
-from memory lifetime. [Chapter 23](../../coax/book/ch23-verification-boundaries.md)
+[Chapter 15](../../books/coax/ch15-asynchronous-work.md) separates cancellation
+from memory lifetime. [Chapter 23](../../books/coax/ch23-verification-boundaries.md)
 separates finite checks, mutation sensitivity, native behavior, and actual
 authorization. These distinctions matter directly for tensors, GPU buffers,
 and model admission.
 
-The [GPU chapter](../../coax/book/ch17-gpu.md) documents a scalar Metal
+The [GPU chapter](../../books/coax/ch17-gpu.md) documents a scalar Metal
 profile, not a tensor compute backend. The
 [current inventory](../../coax/STATUS.md) keeps generics, dynamic arrays,
 general ownership, and several target features outside the implemented

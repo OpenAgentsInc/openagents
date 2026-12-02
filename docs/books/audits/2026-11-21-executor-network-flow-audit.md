@@ -29,7 +29,7 @@ Right now, **the codebase is ahead of all eight books**:
 | Decentralized training (`TrainingWindow`, DiLoCo worker, 6-tier Byzantine verifier blocking 7/7 attacks, Quarantine Optimizer blocking 3/3 regressions) | **0** | **No chapter exists in any book** for W5 decentralized training or the Quarantine Optimizer |
 | Coding-agent flywheel (`openagents mcp --domains executor`, `openagents contribute submit` with BIP-39/PII redaction, W6.3 shadow-to-promote rollout) | **0** | Coder Ch 8/12/16/18/23 and OpenAgents Ch 52/54/55/69/70/78 do not reflect the live flywheel |
 
-Additionally, `python3 psionic/tests/book.py --book psionic` was failing on `origin/main` because three new Executor Network examples (`exec-vm-gpu.coax`, `hybrid-exec.coax`, `wasm-exec.coax`) were not registered in `psionic/book/examples.json`. *(Fixed in the same change as this audit.)*
+Additionally, `python3 psionic/tests/book.py --book psionic` was failing on `origin/main` because three new Executor Network examples (`exec-vm-gpu.coax`, `hybrid-exec.coax`, `wasm-exec.coax`) were not registered in `books/psionic/examples.json`. *(Fixed in the same change as this audit.)*
 
 ---
 
@@ -70,7 +70,7 @@ Layer 4 — Product & Compounding Network Capstone
 
 ## 3. Book-by-Book Detailed Audit
 
-### 3.1 `coax/book` — Layer 0: The Deterministic, Multi-GPU, `#authority` Foundation
+### 3.1 `books/coax` — Layer 0: The Deterministic, Multi-GPU, `#authority` Foundation
 
 **Role in the buildup:** Coax is the reason one source file can compile to bit-exact `i64`/`f64` kernels on both Apple Metal 4 and NVIDIA CUDA, enforce `#authority` zero-mutant policy rules, and share one registered `proto/` wire codec across every host.
 
@@ -85,7 +85,7 @@ Layer 4 — Product & Compounding Network Capstone
 
 ---
 
-### 3.2 `bitcoin/book` — Layer 1A: Custody, Lightning & Live Spark Two-Leg Settlement
+### 3.2 `books/bitcoin` — Layer 1A: Custody, Lightning & Live Spark Two-Leg Settlement
 
 **Role in the buildup:** Bitcoin From Scratch owns the cryptographic primitives (Parts I–V), Lightning protocol (Part XVII), and Bitcoin-in-OpenAgents custody & payment mechanics (Part XIX).
 
@@ -101,7 +101,7 @@ Layer 4 — Product & Compounding Network Capstone
 
 ---
 
-### 3.3 `nostr/book` — Layer 1B: `NIP-PYLON` Lanes, Replay Verdicts & Reconciled Pool Feeds
+### 3.3 `books/nostr` — Layer 1B: `NIP-PYLON` Lanes, Replay Verdicts & Reconciled Pool Feeds
 
 **Role in the buildup:** Nostr From Scratch owns the signed event model, relays, and `NIP-PYLON` wire events that coordinate untrusted workers, independent validators, and training windows without a central account system.
 
@@ -119,7 +119,7 @@ Layer 4 — Product & Compounding Network Capstone
 
 ---
 
-### 3.4 `psionic/book` — Layer 2: The Technical Heart of the Executor Network
+### 3.4 `books/psionic` — Layer 2: The Technical Heart of the Executor Network
 
 **Role in the buildup:** Psionic owns the compiled transformer substrate, GPU exact kernels, composable weight modules, hybrid LLM + exact core architecture, falsifiable distillation, evaluation gates, and decentralized training.
 
@@ -128,8 +128,8 @@ Layer 4 — Product & Compounding Network Capstone
 
 **What needs updating (highest leverage in the entire library):**
 1. **Fix `examples.json` & `chapters.json` metadata:**
-   - Register `exec-vm-gpu.coax`, `hybrid-exec.coax`, and `wasm-exec.coax` in `psionic/book/examples.json` *(done in this change so `book.py --book psionic` passes)*.
-   - Update `qualified_targets` in `psionic/book/chapters.json` where real GPU/mainnet evidence now exists (`ch229`, `ch231`, `ch232`, `ch234`–`ch238`, `ch269` currently all say `["cpu"]` despite live Metal 4, RTX 4080 CUDA, and Bitcoin mainnet verification records).
+   - Register `exec-vm-gpu.coax`, `hybrid-exec.coax`, and `wasm-exec.coax` in `books/psionic/examples.json` *(done in this change so `book.py --book psionic` passes)*.
+   - Update `qualified_targets` in `books/psionic/chapters.json` where real GPU/mainnet evidence now exists (`ch229`, `ch231`, `ch232`, `ch234`–`ch238`, `ch269` currently all say `["cpu"]` despite live Metal 4, RTX 4080 CUDA, and Bitcoin mainnet verification records).
 2. **Upgrade Part XXIII chapters (`ch229`–`ch237`) from bounded CPU prototypes to the real W1–W3 artifacts** (keep the small CPU hand-calculations as the opening teaching step, then land the real artifact as the chapter's culmination):
    - **`ch229` (Compile a gate graph into a block):** Add W1.3's optimal liveness/slot-reuse scheduler (26.4% weight reduction over greedy) and single-source Metal 4 / CUDA `exec-gpu-v1` exact kernels (`57.5k steps/s` Metal 4 `i64`, `91.9k steps/s` RTX 4080 CUDA `i64`, `63.8k steps/s` native `f64`).
    - **`ch231` (An interpreter in weights, or one program in weights):** Upgrade from the 5-op register toy (`iw-v1`) to `exec-vm-v1` (54/54 Ch 226 VM programs) and the full 93-layer, 784k-weight zero-fallback dense `binary64` WASM transformer (`wasm-exec-v1`, passing 9×9 Sudoku, 10×10 Hungarian, and Coder Ch 8 programs across 398,722 steps with 0 divergences; always printing native CPU speed beside compiled-weight speed).
@@ -143,11 +143,11 @@ Layer 4 — Product & Compounding Network Capstone
    - **`ch272` — Bounded training windows and Local-SGD / DiLoCo:** `TrainingWindow`, Dataset Shard Authority (building decontaminated shards from Ch 247's verified traces & redacted `ATIF-v1.8` coding trajectories), `openagents pylon train`, and compact LoRA/pseudo-gradient deltas over consumer internet.
    - **`ch273` — Six-tier Byzantine verification for public training:** `#authority` `psionic/lib/peer/train-verify.coax` (admission, deterministic step spot-check, redundant replication, statistical/Byzantine filtering, quarantine canary, survival bonus) with the 7-attack falsifier suite (`7/7` attacks blocked).
    - **`ch274` — The Quarantine Optimizer and atomic lineage rollback:** `#authority` `psionic/lib/peer/quarantine-opt.coax` (`canonical → quarantine → promoted`), requiring Ch 239–241 decision/probability gates + Ch 234 exactness preservation (`3/3` regressions blocked), signed `CheckpointLineageRecord`, and atomic rollback.
-4. **Rationalize book navigation (from 2026-11-20 audit):** Separate the **Core ML + Executor Spine** (Parts I–IV, X–XII, XX, XXII–XXIV, XXVIII) from the **Model Targets Appendix** (Parts VI–IX, XIII–XVIII, XXVII) in `psionic/book/README.md` so readers see the direct line from Chapter 1 to the Executor Network without wading through 100+ model-target chapters.
+4. **Rationalize book navigation (from 2026-11-20 audit):** Separate the **Core ML + Executor Spine** (Parts I–IV, X–XII, XX, XXII–XXIV, XXVIII) from the **Model Targets Appendix** (Parts VI–IX, XIII–XVIII, XXVII) in `books/psionic/README.md` so readers see the direct line from Chapter 1 to the Executor Network without wading through 100+ model-target chapters.
 
 ---
 
-### 3.5 `coder/book` — Layer 3: Real Coding Agents Consuming Modules & Feeding the Flywheel
+### 3.5 `books/coder` — Layer 3: Real Coding Agents Consuming Modules & Feeding the Flywheel
 
 **Role in the buildup:** Coder turns the Executor Network from an ML infrastructure story into immediate daily value for developers—and closes the data loop safely via opt-in, redacted `ATIF-v1.8` trajectories.
 
@@ -183,13 +183,13 @@ Layer 4 — Product & Compounding Network Capstone
 
 ---
 
-### 3.7 `metaverse-engine/book` & `everglade/book` — Parallel Consumers (Keep Cleanly Scoped)
+### 3.7 `books/metaverse-engine` & `books/everglade` — Parallel Consumers (Keep Cleanly Scoped)
 
 **Role in the buildup:** The two world books should **not** be bloated with WASM-in-weights, LoRA routing, or DiLoCo training. Their job is to prove that the exact same bounded/deterministic/checkable/payable/ownable spine also powers real-time 3D realms.
 
 **What needs updating (lightweight, high-clarity):**
 1. **Update `docs/books/capstones/a-guard-decision-is-paid-for.md`:** Note that Steps 7–8 (escrow ledger → real Bitcoin/Spark payment) are no longer blocked on an unbuilt settlement bridge—Ch 238 W4.3's live two-leg Breez Spark settlement (`pay/executor-settlement.coax`) solves the exact payment boundary this capstone needed.
-2. **Keep `everglade/book` and `metaverse-engine/book` focused on their own completion gates** (from the 2026-11-20 audit: register `everglade` in `book.py`, rename `aethyr` alias, add missing transcripts to `metaverse-engine` `ch002`/`ch004`/`ch006`).
+2. **Keep `books/everglade` and `books/metaverse-engine` focused on their own completion gates** (from the 2026-11-20 audit: register `everglade` in `book.py`, rename `aethyr` alias, add missing transcripts to `metaverse-engine` `ch002`/`ch004`/`ch006`).
 
 ---
 
@@ -197,8 +197,8 @@ Layer 4 — Product & Compounding Network Capstone
 
 | Phase | Status | Scope | Key Deliverables | Exit Gate |
 | --- | --- | --- | --- | --- |
-| **Phase 0** | **Done (`927815bb18`)** | Index, Capstone, Glossary, `book.py` green | 1. This audit<br>2. New master capstone (`executor-network-flywheel.md`)<br>3. Updated `docs/books/README.md`, `paths.md`, `glossary.md`<br>4. Registered `exec-vm-gpu.coax`, `hybrid-exec.coax`, `wasm-exec.coax` in `psionic/book/examples.json` | `book.py --book <ALL>` and `book_routes.py --check` passed |
-| **Phase 1** | **Done (`851ae8a388`)** | `psionic/book` Part XXIII & new Part XXVIII | Upgraded `ch229`, `ch231`, `ch232`, `ch234`–`ch237`; updated `chapters.json` `qualified_targets` (`metal`/`cuda`); added **Part XXVIII (`ch272`–`ch274`)** with 3 runnable examples & verified debug/release transcripts; split Core ML & Executor Spine vs. Model Targets Appendix in `psionic/book/README.md` | All Part XXIII & XXVIII chapters verified by `book.py --book psionic` |
-| **Phase 2** | **Done (`e00af5795f`)** | `nostr/book` Ch 78, 81, 82, 100 & `bitcoin/book` Ch 123 | Updated Nostr Ch 78, 81, 82, 100 for `cj-executor`/`cj-validate`/`cj-training`, kind `1985` verdicts, reconciled kind `30201` feeds & ATIF/lineage contracts; implemented Bitcoin Ch 123 (`paying-for-requests.coax` + `pay/executor-settlement.coax`) | `book.py --book nostr` and `book.py --book bitcoin` passed |
-| **Phase 3** | **Done (`424345b388`)** | `coder/book` Ch 8, 9, 12, 16, 18, 23 & `openagents/book` Ch 1, 52, 54–55, 69–70, 78 | Wired W2.2 weight modules, `hybrid-exec-v1`, `openagents mcp --domains executor`, and W6.2 redacted `ATIF-v1.8` `contribute` into Coder; fixed Ch 1 dead `chat_screen.coax` refs, rewrote OpenAgents Ch 70 (Pylons), and updated Ch 52/54–55/69/78 around live W6.3 rollouts | `book.py --book coder` and `book.py --book openagents` (with `provenance.json`) passed |
-| **Phase 4** | **Done (this change)** | `coax/book` Ch 16, 17, 23, guard capstone & `docs/books/routes.json` | Updated Coax Ch 16/17/23 with cross-GPU exactness (`exec-gpu-v1`) and `#authority` settlement/Byzantine proofs; updated `a-guard-decision-is-paid-for.md`; added and executed runnable route `executor-network-flywheel` in `docs/books/routes.json` | `coax/book/check-structure.py`, `book_routes.py --check`, and `book_routes.py --route executor-network-flywheel` all passed end-to-end |
+| **Phase 0** | **Done (`927815bb18`)** | Index, Capstone, Glossary, `book.py` green | 1. This audit<br>2. New master capstone (`executor-network-flywheel.md`)<br>3. Updated `docs/books/README.md`, `paths.md`, `glossary.md`<br>4. Registered `exec-vm-gpu.coax`, `hybrid-exec.coax`, `wasm-exec.coax` in `books/psionic/examples.json` | `book.py --book <ALL>` and `book_routes.py --check` passed |
+| **Phase 1** | **Done (`851ae8a388`)** | `books/psionic` Part XXIII & new Part XXVIII | Upgraded `ch229`, `ch231`, `ch232`, `ch234`–`ch237`; updated `chapters.json` `qualified_targets` (`metal`/`cuda`); added **Part XXVIII (`ch272`–`ch274`)** with 3 runnable examples & verified debug/release transcripts; split Core ML & Executor Spine vs. Model Targets Appendix in `books/psionic/README.md` | All Part XXIII & XXVIII chapters verified by `book.py --book psionic` |
+| **Phase 2** | **Done (`e00af5795f`)** | `books/nostr` Ch 78, 81, 82, 100 & `books/bitcoin` Ch 123 | Updated Nostr Ch 78, 81, 82, 100 for `cj-executor`/`cj-validate`/`cj-training`, kind `1985` verdicts, reconciled kind `30201` feeds & ATIF/lineage contracts; implemented Bitcoin Ch 123 (`paying-for-requests.coax` + `pay/executor-settlement.coax`) | `book.py --book nostr` and `book.py --book bitcoin` passed |
+| **Phase 3** | **Done (`424345b388`)** | `books/coder` Ch 8, 9, 12, 16, 18, 23 & `openagents/book` Ch 1, 52, 54–55, 69–70, 78 | Wired W2.2 weight modules, `hybrid-exec-v1`, `openagents mcp --domains executor`, and W6.2 redacted `ATIF-v1.8` `contribute` into Coder; fixed Ch 1 dead `chat_screen.coax` refs, rewrote OpenAgents Ch 70 (Pylons), and updated Ch 52/54–55/69/78 around live W6.3 rollouts | `book.py --book coder` and `book.py --book openagents` (with `provenance.json`) passed |
+| **Phase 4** | **Done (this change)** | `books/coax` Ch 16, 17, 23, guard capstone & `docs/books/routes.json` | Updated Coax Ch 16/17/23 with cross-GPU exactness (`exec-gpu-v1`) and `#authority` settlement/Byzantine proofs; updated `a-guard-decision-is-paid-for.md`; added and executed runnable route `executor-network-flywheel` in `docs/books/routes.json` | `books/coax/check-structure.py`, `book_routes.py --check`, and `book_routes.py --route executor-network-flywheel` all passed end-to-end |

@@ -43,7 +43,7 @@ ArRealm :: struct {
 AR_WIRE :: "everglade/shared/everglade-wire.coax";
 AR_REGISTRY :: "proto/registry.json";
 AR_DIAGNOSTICS :: "proto/verse/engine-diagnostics-v1.json";
-AR_CLAIMS :: "coax/book/capability-claims.json";
+AR_CLAIMS :: "books/coax/capability-claims.json";
 AR_STATUS :: "coax/release-status.json";
 AR_SITE :: "apps/metaverse-web/llms.txt";
 AR_COMMANDS :: "apps/cli/commands.coax";   // the realm command table: its world rows are listed

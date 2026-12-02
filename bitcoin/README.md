@@ -5,27 +5,27 @@ Lightning in [Coax](../coax/README.md), and its examples.
 
 | Path | What |
 | --- | --- |
-| [`book/`](book/README.md) | *Bitcoin From Scratch*: the cryptography, encodings, transactions, script, Taproot, a full node (consensus, chain state, network, mempool and RPC), wallets, multi-party signatures and Lightning, built in Coax |
+| [`book/`](../books/bitcoin/README.md) | *Bitcoin From Scratch*: the cryptography, encodings, transactions, script, Taproot, a full node (consensus, chain state, network, mempool and RPC), wallets, multi-party signatures and Lightning, built in Coax |
 | [`examples/`](examples/) | The book's example programs and their checks |
 | [`fixtures/`](fixtures/) | Each example's expected output |
 | [`explorer/`](explorer/README.md) | The Coax/WebGPU block, transaction and address interface over the node's read-only HTTP API |
 
-The book is the companion to [Nostr From Scratch](../nostr/book/README.md).
+The book is the companion to [Nostr From Scratch](../books/nostr/README.md).
 Nostr's cryptography is Bitcoin's, so the chapters that built it (Nostr
 chapters 1–13, 15 and 18) moved here on 2026-11-02, and the Nostr book starts
 after this book's Parts I–V.
 
 100 of the book's 125 chapters are implemented and 3 are partly implemented;
-the [status table](book/README.md#status) lists them.
+the [status table](../books/bitcoin/README.md#status) lists them.
 
-Chapters [57](book/ch057-validate-a-block-every-consensus-rule.md),
-[58](book/ch058-connect-and-disconnect-a-block.md) and
-[60](book/ch060-reorganizations-and-invalid-chains.md) validate complete blocks,
+Chapters [57](../books/bitcoin/ch057-validate-a-block-every-consensus-rule.md),
+[58](../books/bitcoin/ch058-connect-and-disconnect-a-block.md) and
+[60](../books/bitcoin/ch060-reorganizations-and-invalid-chains.md) validate complete blocks,
 commit coins with exact Core undo, and reorganize validated branches atomically.
 Invalid descendants are excluded; damaged bodies remain retryable. The
 [native explorer](explorer/README.md) retains its separate proof-of-work-only
 light profile and read-only API. Chapter
-[91](book/ch091-indexes-transactions-filters-and-coin-statistics.md) adds
+[91](../books/bitcoin/ch091-indexes-transactions-filters-and-coin-statistics.md) adds
 transaction positions and active/stale lookup. Full-node sync and money
 admission still require chapters 80, 93 and 118.
 
@@ -244,8 +244,8 @@ payments in chapter 97, MuSig2 in chapter 101
   UTXO set as Bitcoin Core. This replaces the earlier bounded
   block-validation profile. Core stays the reference, and our node decides
   no money on its own until it passes shadow mode and Core's functional
-  tests ([plan](book/PLAN.md#the-full-node)).
+  tests ([plan](../books/bitcoin/PLAN.md#the-full-node)).
 - **Lightning is built in Coax**, channels included. No outside Lightning
   implementation is a dependency.
 - **Bitcoin only:** Cashu, Fedimint and other chains stay out
-  ([Nostr chapter 74](../nostr/book/ch074-cashu-and-fedimint-are-excluded.md)).
+  ([Nostr chapter 74](../books/nostr/ch074-cashu-and-fedimint-are-excluded.md)).

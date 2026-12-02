@@ -2,7 +2,7 @@
 
 **Status:** Design draft
 **Date:** 2026-11-19
-**Scope:** `apps/coder-desktop`, `coax/lib/agent/engine/mcworker-wire.coax`, `coder/tui/mcworker.coax`, `coder/book/ch043-the-foreman.md`
+**Scope:** `apps/coder-desktop`, `coax/lib/agent/engine/mcworker-wire.coax`, `coder/tui/mcworker.coax`, `books/coder/ch043-the-foreman.md`
 
 ---
 

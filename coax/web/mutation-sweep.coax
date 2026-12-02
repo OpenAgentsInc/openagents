@@ -4,7 +4,7 @@
 //   1. the work: `tool.sh suites --list --authority-units`, which puts each #authority file
 //      under one suite, the one whose #load closure reaching it is smallest, and each one no suite
 //      reaches under the smallest file with checks that reaches it (often itself), everywhere but
-//      docs/, coax/tests/, coax/book/, coax/examples/ and psionic/ (suites.coax, su_sweep_scope)
+//      docs/, coax/tests/, books/coax/, coax/examples/ and psionic/ (suites.coax, su_sweep_scope)
 //   2. each suite's files split into one part per eight files, at most --parts; each part is one
 //      `coax mutate SUITE --unit A --unit B ... --killers K` (one baseline for all its files,
 //      #13581) on the build pool (coax/remote/remote.sh run: its hosts, slots and spend cap),

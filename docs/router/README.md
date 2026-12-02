@@ -76,7 +76,7 @@ decision, and every surface still shows pickers.
 
 | Where | What it decides | Notes |
 | --- | --- | --- |
-| `coax/lib/agent/engine/route.coax` | Engine (`claude`, `codex`, `micro`, `psionic`), difficulty (5 levels), effort (`low`, `medium`, `high`) | "The router every agent owner shares" ([Coder book chapter 13](../../coder/book/ch013-choose-an-engine.md)). Gemini Decision 1 first, then Elephant, then Mammoth. Writes a `coder.route.v2` record. |
+| `coax/lib/agent/engine/route.coax` | Engine (`claude`, `codex`, `micro`, `psionic`), difficulty (5 levels), effort (`low`, `medium`, `high`) | "The router every agent owner shares" ([Coder book chapter 13](../../books/coder/ch013-choose-an-engine.md)). Gemini Decision 1 first, then Elephant, then Mammoth. Writes a `coder.route.v2` record. |
 | `coax/lib/agent/engine/route-policy.coax` (`#authority`) | The Claude model from difficulty: trivial to Haiku, easy and moderate to Sonnet, hard and very hard to Opus. When a turn reroutes. Which decision URLs are allowed. | Codex, Microcoder and Psionic keep their configured model. |
 | `coax/lib/agent/engine/availability.coax` and its policy | Which engines routing may pick: installed, allowed, not in a provider cooldown | A typed local observation, no probe. |
 | `apps/openagents-desktop/router.coax` | Harness (`claude_code`, `codex`, `other`), difficulty, effort (5 levels), Claude model | The Lab's copy. Same labels, different names and a different effort scale. It shows the decision and runs nothing. |
@@ -602,7 +602,7 @@ per account once many people use it. This spec starts with one total.
 Read for this spec: `docs/transcripts/289.md`,
 `docs/audits/2026-11-10-episode-289-port-audit.md`,
 `docs/research/2026-11-13-gemini-decision-1.md`,
-`coax/lib/systemone/README.md`, `coder/book/ch013-choose-an-engine.md`,
+`coax/lib/systemone/README.md`, `books/coder/ch013-choose-an-engine.md`,
 `coax/lib/agent/engine/route.coax`, `route-policy.coax` and
 `availability.coax` (their headers and tables), `coder/tui/router.coax`
 (header), `apps/openagents-desktop/router.coax`,

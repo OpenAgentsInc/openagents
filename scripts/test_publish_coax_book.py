@@ -37,7 +37,7 @@ class PublicationTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.book = self.root / "coax/book"
+        self.book = self.root / "books/coax"
         self.book.mkdir(parents=True)
         (self.book / "SUMMARY.md").write_text("# Summary\n\n- [Welcome](README.md)\n")
         (self.book / "README.md").write_text("# Welcome\n\nExact source body.\n")
@@ -80,7 +80,7 @@ class PublicationTests(unittest.TestCase):
     def test_snapshot_binds_exact_commit_inventory_and_file_bytes(self):
         snap = self.snapshot()
         self.assertEqual(snap["commit"], self.commit)
-        self.assertEqual(snap["pages"][0]["path"], "coax/book/README.md")
+        self.assertEqual(snap["pages"][0]["path"], "books/coax/README.md")
         self.assertEqual(snap["pages"][0]["bytes"], len((self.book / "README.md").read_bytes()))
         (self.book / "README.md").write_text("# Welcome\n\nChanged body, same title.\n")
         with self.assertRaisesRegex(SystemExit, "commit|source"):
@@ -89,14 +89,14 @@ class PublicationTests(unittest.TestCase):
     def test_snapshot_refuses_untracked_or_escaping_source(self):
         (self.book / "other.md").write_text("untracked")
         (self.book / "SUMMARY.md").write_text("- [Welcome](other.md)\n")
-        self.repo_git("add", "coax/book/SUMMARY.md")
+        self.repo_git("add", "books/coax/SUMMARY.md")
         self.repo_git("-c", "user.name=Publication Test", "-c", "user.email=test@example.invalid",
                       "commit", "-qm", "untracked target fixture")
         self.commit = self.repo_git("rev-parse", "HEAD").strip()
         with self.assertRaisesRegex(SystemExit, "missing.*commit"):
             self.snapshot()
         (self.book / "SUMMARY.md").write_text("- [Escape](../../../outside.md)\n")
-        self.repo_git("add", "coax/book/SUMMARY.md")
+        self.repo_git("add", "books/coax/SUMMARY.md")
         self.repo_git("-c", "user.name=Publication Test", "-c", "user.email=test@example.invalid",
                       "commit", "-qm", "escaping target fixture")
         self.commit = self.repo_git("rev-parse", "HEAD").strip()
@@ -106,7 +106,7 @@ class PublicationTests(unittest.TestCase):
     def test_snapshot_refuses_symlink_source_even_inside_repository(self):
         (self.book / "alias.md").symlink_to("README.md")
         (self.book / "SUMMARY.md").write_text("- [Welcome](alias.md)\n")
-        self.repo_git("add", "coax/book")
+        self.repo_git("add", "books/coax")
         self.repo_git("-c", "user.name=Publication Test", "-c", "user.email=test@example.invalid",
                       "commit", "-qm", "symlink target fixture")
         self.commit = self.repo_git("rev-parse", "HEAD").strip()

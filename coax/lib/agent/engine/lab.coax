@@ -1,5 +1,5 @@
 // The Lab: a chat mode in which every message is first routed by our own
-// Elephant (elephant-1 on Psionic's /v1/systemone, psionic/book/
+// Elephant (elephant-1 on Psionic's /v1/systemone, books/psionic/
 // ch020-serve-systemone.md) and then runs on the engine it chose. The
 // questions are the old HUD router's (router.coax: which agent, how hard,
 // how much reasoning, which Claude model, whether it needs this Mac), with

@@ -66,7 +66,7 @@ modes, required tools, expected exit status, and comparison method. Every
 chapter says `planned`, `partial`, or `runnable` for its own contents;
 execution support is recorded separately by backend and profile.
 
-Adapt the useful parts of [the Coax book runner](../../coax/book/check-examples.sh):
+Adapt the useful parts of [the Coax book runner](../../books/coax/check-examples.sh):
 source-linked listings, authored checks, native hosts, debug/release behavior,
 and local link/structure checks. Use exact `.out` transcripts for stable
 teaching output and explicit expected statuses for deliberate failures.

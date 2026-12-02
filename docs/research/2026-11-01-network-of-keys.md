@@ -215,7 +215,7 @@ It doesn't answer who holds the agent's coins:
 
 NIP-SOV now points to NIP-KEYS from its custody, guardian and treasury
 sections. Chapter 104 of *Nostr From Scratch*
-(`nostr/book/ch104-agent-treasuries-and-a-network-of-keys.md`) is the build
+(`books/nostr/ch104-agent-treasuries-and-a-network-of-keys.md`) is the build
 plan. Threshold signatures (MuSig2, FROST) for coins, threshold custody of the
 Nostr identity, and proof of independence remain open.
 

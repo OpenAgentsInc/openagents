@@ -23,7 +23,7 @@ main :: () {
   print("unc guard: smb_bs=% smb_fs=% posix=%\n",
     flawed_is_unc_path("\\\\attacker\\share\\a.txt"),
     flawed_is_unc_path("//attacker/share/a.txt"),
-    flawed_is_unc_path("/repo/coder/book/README.md"));
+    flawed_is_unc_path("/repo/books/coder/README.md"));
 
   // 3. Blanket deny rule ("mcp__danger") blocks mcp__danger__exec while keeping mcp__safe__list
   //    and built-ins cannot be shadowed by an MCP tool with the same name.

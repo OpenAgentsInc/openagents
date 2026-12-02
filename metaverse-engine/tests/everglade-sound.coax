@@ -1,4 +1,4 @@
-// Everglade's sound in the browser (GitHub #12751, metaverse-engine/book/ch068): the page's own sounds as the
+// Everglade's sound in the browser (GitHub #12751, books/metaverse-engine/ch068): the page's own sounds as the
 // host plays them, in headless, muted Chrome, never to speakers.
 //   1. Audio starts on a gesture, and the page hands the host every effect it rendered
 //      (apps/metaverse-web/old/v1/everglade-sound.coax, metaverse-engine/audio/sfx.coax), each one decoding.

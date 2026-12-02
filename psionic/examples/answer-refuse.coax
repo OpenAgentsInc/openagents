@@ -5,7 +5,7 @@
 
 // book:begin refuse
 main :: () {
-  ids := [2] string.["psionic/book/ch054.md#54. Search > Ranking#0", "psionic/book/ch054.md#54. Search > Freshness#0"];
+  ids := [2] string.["books/psionic/ch054.md#54. Search > Ranking#0", "books/psionic/ch054.md#54. Search > Freshness#0"];
   heads := [2] string.["54. Search > Ranking", "54. Search > Freshness"];
   texts := [2] string.["Each passage is scored with BM25. The settings are k1 = 1.2 and b = 0.75.", "A stale index is refused with exit status 3."];
   good := AnCite.{id = ids[0], from = 34, to = 73, digest = an_digest(heads[0], texts[0])};

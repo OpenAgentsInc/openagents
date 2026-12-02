@@ -58,8 +58,8 @@
       "targets": ["cpu", "cuda"],
       "evidence": [
         {"path": "psionic/fixtures/gpu-train.out", "line": "  losses, parameters and moments equal chapter 118's run bit for bit: true"},
-        {"path": "psionic/book/ch129-train-a-whole-model-on-one-gpu.md", "line": "chapter 129 on CUDA: the decoder trains on the device within the frozen tolerance of chapter 118's CPU run, and resumes bit for bit"},
-        {"path": "psionic/book/ch129-train-a-whole-model-on-one-gpu.md", "line": "receipt, 64 rows a step (16114648 bytes on the device): device 54.88 ms/step (37320 tokens/s), CPU 17.14 ms/step (119462 tokens/s); parameters 0 past the tolerance"}
+        {"path": "books/psionic/ch129-train-a-whole-model-on-one-gpu.md", "line": "chapter 129 on CUDA: the decoder trains on the device within the frozen tolerance of chapter 118's CPU run, and resumes bit for bit"},
+        {"path": "books/psionic/ch129-train-a-whole-model-on-one-gpu.md", "line": "receipt, 64 rows a step (16114648 bytes on the device): device 54.88 ms/step (37320 tokens/s), CPU 17.14 ms/step (119462 tokens/s); parameters 0 past the tolerance"}
       ],
       "gaps": [
         "one recorded device, an RTX 4080; the device step is slower than the CPU step",

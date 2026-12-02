@@ -108,7 +108,7 @@ answer again against the same catalogue before anything plays.
   2. Next: Psionic's decision model through the SystemOne routes across
      the Pylon fleet (a51f7b19bd), one forward pass per question, no
      generated text: tens of milliseconds
-     ([Psionic book, chapter 222](../../psionic/book/ch222-a-decision-in-milliseconds.md)).
+     ([Psionic book, chapter 222](../../books/psionic/ch222-a-decision-in-milliseconds.md)).
   3. Offline: a small local decision model in the page, for the stock
      catalogue only, so directing works with no network.
 - **No keyword routing.** Nothing matches strings to pick a direction

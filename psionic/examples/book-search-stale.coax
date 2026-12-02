@@ -5,7 +5,7 @@
 
 // book:begin stale
 main :: () {
-  paths := [2] string.["psionic/book/ch001-learning-a-number.md", "psionic/book/ch054-search-the-book.md"];
+  paths := [2] string.["books/psionic/ch001-learning-a-number.md", "books/psionic/ch054-search-the-book.md"];
   built := [2] string.["# 1. Learning a number\n\nTrain one weight.\n", "# 54. Search the book\n\n> **Status: unimplemented — design draft.** Nothing here runs yet.\n"];
   now := [2] string.["# 1. Learning a number\n\nTrain one weight.\n", "# 54. Search the book\n\nRank passages with BM25 and an encoder.\n"];
   held: [2] string; current: [2] string; hx: [2][64] u8; cx: [2][64] u8; pool: [256] u8;

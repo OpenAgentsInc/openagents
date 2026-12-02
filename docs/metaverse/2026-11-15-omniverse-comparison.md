@@ -45,7 +45,7 @@ links are a dated research map, not pinned implementation inputs.
 
 ## What our current plans already cover
 
-The [engine registry](../../metaverse-engine/book/chapters.json), source and
+The [engine registry](../../books/metaverse-engine/chapters.json), source and
 recorded profiles take precedence over old prose:
 
 - `core/world.coax` supplies checked entities, component columns, declared
@@ -278,7 +278,7 @@ NVIDIA's descriptions establish advertised component roles and the cited
 release limitations, not performance or interoperability in our repository.
 The proposed slices and priority judgments are our engineering analysis.
 
-Local sources: [engine plan](../../metaverse-engine/book/PLAN.md),
+Local sources: [engine plan](../../books/metaverse-engine/PLAN.md),
 [engine overview](../../metaverse-engine/README.md),
 [editor](../../metaverse-engine/editor/README.md),
 [render owners](../../metaverse-engine/render/README.md),

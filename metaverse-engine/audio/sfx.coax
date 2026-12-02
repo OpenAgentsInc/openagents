@@ -4,7 +4,7 @@
 // (synth.coax). Nothing is recorded or downloaded: a page renders its effects when its
 // audio starts, so the sounds cost no download and are ours to license (CC0, see
 // metaverse-engine/audio/SOURCES.md). Integers only, so an effect renders the same bytes on every
-// build and target (metaverse-engine/book/ch068-sound-in-the-world.md).
+// build and target (books/metaverse-engine/ch068-sound-in-the-world.md).
 //   coax/bin/coax test metaverse-engine/audio/sfx.coax --library
 #load "synth.coax";
 #load "wav.coax";

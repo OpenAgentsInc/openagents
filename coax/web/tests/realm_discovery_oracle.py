@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory(prefix="realm-discovery-oracle-") as tmp:
         assert all(prefix.rstrip("/") not in text for prefix in expected_hidden)
 
 # Compare generated status/source rows independently with the canonical registry.
-chapters = json.loads((ROOT / "bitcoin/book/chapters.json").read_text())["chapters"]
+chapters = json.loads((ROOT / "books/bitcoin/chapters.json").read_text())["chapters"]
 from html.parser import HTMLParser
 class MapParser(HTMLParser):
     def __init__(self):
@@ -69,11 +69,11 @@ for row, link, chapter in zip(parser.rows, parser.links, chapters):
     # chapters 1, 4 and 5 are taught at the walk's stations (apps/metaverse-web/labs/bitcoin-lab-walk.coax)
     assert row[2] == chapter["status"] and row[3] == ("at the stations" if chapter["number"] in (1, 4, 5) else "not available")
     if chapter["file"]:
-        assert link.endswith("/bitcoin/book/" + chapter["file"])
-        assert (ROOT / "bitcoin/book" / chapter["file"]).is_file()
+        assert link.endswith("/books/bitcoin/" + chapter["file"])
+        assert (ROOT / "books/bitcoin" / chapter["file"]).is_file()
     else:
         line = int(link.split("PLAN.md#L")[1])
-        assert (ROOT / "bitcoin/book/PLAN.md").read_text().splitlines()[line-1].startswith(f'| {chapter["number"]}. ')
+        assert (ROOT / "books/bitcoin/PLAN.md").read_text().splitlines()[line-1].startswith(f'| {chapter["number"]}. ')
 for path in ["realms/index.html", "realms/index.md", "realms/list.coax", "index.html", "llms.txt"]:
     assert "bitcoin-lab" not in (APP / path).read_text() and "nostr-lab" not in (APP / path).read_text(), path
     assert "coax-lab" not in (APP / path).read_text(), path

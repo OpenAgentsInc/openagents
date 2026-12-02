@@ -30,11 +30,11 @@ receipt that attaches back to the thread.
 
 | # | Step | Owner | Live Code Today |
 | --- | --- | --- | --- |
-| 1 | The task is admitted with a working folder, isolated worktree, and hard budget. | [Coder 1, 4, 5](../../../coder/book/ch001-the-simplest-loop.md) | `apps/openagents-desktop/Worktree.swift`, `coder/tui/mcworker.coax` |
-| 2 | Every step is logged canonically in ATIF-v1.8 and hashed into a deterministic SHA-256 `steps_digest`. | [Coder 2](../../../coder/book/ch002-model-visible-means-logged.md); [Nostr 17, 21](../../../nostr/book/ch017-json-you-can-sign.md) | `coax/lib/nostr/atif/digest.coax`, `coax/lib/nostr/atif/log.coax` (`#13830`) |
-| 3 | Before closing, `/goal` forces an independent verification audit turn checking every acceptance criterion. | [Coder 21](../../../coder/book/README.md); [OpenAgents](../../../openagents/book/README.md) | `apps/openagents-desktop/page/goal.coax` (`649c31f297`) |
-| 4 | A Lightning invoice or `x402` payment quote is prepared via the shared Apple Breez Spark host. | [Bitcoin 113–114](../../../bitcoin/book/ch113-find-a-route-and-pay.md); [Lightning plan](../../lightning/README.md) | `apps/shared/host/apple/SparkWallet.swift` (`#13899`) |
-| 5 | `#authority` policy checks amount, fee cap, expiry, daily remaining limit, and explicit user approval. | [Bitcoin 121](../../../bitcoin/book/ch121-one-seed-for-nostr-and-bitcoin.md); `pay/` | `pay/wallet.coax`, `pay/wallet-backup.coax`, `pay/wallet-rpc.coax` (`#13901`) |
+| 1 | The task is admitted with a working folder, isolated worktree, and hard budget. | [Coder 1, 4, 5](../../../books/coder/ch001-the-simplest-loop.md) | `apps/openagents-desktop/Worktree.swift`, `coder/tui/mcworker.coax` |
+| 2 | Every step is logged canonically in ATIF-v1.8 and hashed into a deterministic SHA-256 `steps_digest`. | [Coder 2](../../../books/coder/ch002-model-visible-means-logged.md); [Nostr 17, 21](../../../books/nostr/ch017-json-you-can-sign.md) | `coax/lib/nostr/atif/digest.coax`, `coax/lib/nostr/atif/log.coax` (`#13830`) |
+| 3 | Before closing, `/goal` forces an independent verification audit turn checking every acceptance criterion. | [Coder 21](../../../books/coder/README.md); [OpenAgents](../../../openagents/book/README.md) | `apps/openagents-desktop/page/goal.coax` (`649c31f297`) |
+| 4 | A Lightning invoice or `x402` payment quote is prepared via the shared Apple Breez Spark host. | [Bitcoin 113–114](../../../books/bitcoin/ch113-find-a-route-and-pay.md); [Lightning plan](../../lightning/README.md) | `apps/shared/host/apple/SparkWallet.swift` (`#13899`) |
+| 5 | `#authority` policy checks amount, fee cap, expiry, daily remaining limit, and explicit user approval. | [Bitcoin 121](../../../books/bitcoin/ch121-one-seed-for-nostr-and-bitcoin.md); `pay/` | `pay/wallet.coax`, `pay/wallet-backup.coax`, `pay/wallet-rpc.coax` (`#13901`) |
 | 6 | Desktop pops a non-bypassable approval dialog (default Deny) and writes a structured receipt to `~/.openagents/wallet/receipts.jsonl`. | [OpenAgents](../../../openagents/book/PLAN.md) | `apps/openagents-desktop/Window+WalletRPC.swift`, `apps/cli/wallet.coax` |
 
 ## Broken / refusal cases (checked)

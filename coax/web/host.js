@@ -1036,7 +1036,7 @@ async function openDevice(made = () => {}) {
   return { adapter, device, context: renderContext, format: measuredFormat || format, timing };   // the adapter held: a collected one can drop its device
 }
 
-// ---- a lost GPU device (metaverse-engine/book ch084). The engine and every byte of its state are in
+// ---- a lost GPU device (books/metaverse-engine ch084). The engine and every byte of its state are in
 // memory, not on the GPU, so the host takes a new device, builds the pipelines again, uploads the
 // assets again, and puts the state back as the loss found it (the assets' deliveries during the
 // rebuild do not change it). Frames and input wait meanwhile; the first frame after draws the
@@ -3479,7 +3479,7 @@ const call = (name, ...args) => {
   try { return engine.exports[name](arena.state, ...args); } catch (e) { trapped(e); return 0; }
 };
 
-// ---- a realm that stops (metaverse-engine/book ch084). A trap in the engine leaves its state as far as the
+// ---- a realm that stops (books/metaverse-engine ch084). A trap in the engine leaves its state as far as the
 // trapping call got, so the host keeps a copy of the state at each frame's start (every frame, or
 // every HOLD_EVERY-th for a state over HOLD_BYTES) and, when the engine traps, saves the last one
 // as the realm's rescue save and shows the reload message. The next load of the same engine (its

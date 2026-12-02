@@ -12,10 +12,10 @@ keep those meanings distinct; old published wire names retain their identity.
 - [Engine source and owner inventory](../../metaverse-engine/README.md): the
   shared modules and downward dependency rules. `metaverse/` keeps world
   content; individual migrations and remaining private copies are tracked.
-- [Engine book and chapter registry](../../metaverse-engine/book/README.md):
+- [Engine book and chapter registry](../../books/metaverse-engine/README.md):
   implemented, partly implemented and draft profiles, with qualified targets
   and adoption recorded separately.
-- [Construction plan](../../metaverse-engine/book/PLAN.md): the playable-world,
+- [Construction plan](../../books/metaverse-engine/PLAN.md): the playable-world,
   editor/publication, physics, streaming and multiplayer routes. Advanced
   physical simulation is not a prerequisite for every world.
 - [World editor](../../metaverse-engine/editor/README.md) and its

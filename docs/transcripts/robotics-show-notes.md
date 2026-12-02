@@ -133,7 +133,7 @@ Say each as a plain fact, with its limit in the same breath:
 > Three out of six. I'm telling you the number because that's the point of
 > doing it this way. You get the number.
 
-On screen: [Psionic chapters 167 to 171](../../psionic/book/SUMMARY.md),
+On screen: [Psionic chapters 167 to 171](../../books/psionic/SUMMARY.md),
 one title each.
 
 ## 5. The plan: two robots
@@ -349,14 +349,14 @@ SO-101 from its own repository (4), the roadmap (5).
 - [After the open era](../nvidia/after-the-open-era-2026-11-15.md) (speculation)
 - [The Microduck assembly viewer](../../metaverse/microduck/README.md)
 - [The small-robot implementation roadmap](../../psionic/docs/robotics/microduck-implementation-roadmap.md)
-- Psionic chapters [167](../../psionic/book/ch167-command-a-robot.md),
-  [169](../../psionic/book/ch169-execute-a-groot-policy.md),
-  [170](../../psionic/book/ch170-close-the-simulated-control-loop.md),
-  [171](../../psionic/book/ch171-learn-a-gait-in-many-worlds.md),
-  [256](../../psionic/book/ch256-build-and-teach-a-small-robot.md),
-  [257](../../psionic/book/ch257-a-robot-description-becomes-an-experiment.md) and
-  [258](../../psionic/book/ch258-a-servo-that-behaves-like-the-motor.md), plus
-  [259](../../psionic/book/ch259-rollouts-from-independent-worlds.md)
+- Psionic chapters [167](../../books/psionic/ch167-command-a-robot.md),
+  [169](../../books/psionic/ch169-execute-a-groot-policy.md),
+  [170](../../books/psionic/ch170-close-the-simulated-control-loop.md),
+  [171](../../books/psionic/ch171-learn-a-gait-in-many-worlds.md),
+  [256](../../books/psionic/ch256-build-and-teach-a-small-robot.md),
+  [257](../../books/psionic/ch257-a-robot-description-becomes-an-experiment.md) and
+  [258](../../books/psionic/ch258-a-servo-that-behaves-like-the-motor.md), plus
+  [259](../../books/psionic/ch259-rollouts-from-independent-worlds.md)
   (statistics component only)
 - [NVIDIA's November 12 leadership announcement](https://nvidianews.nvidia.com/news/nvidia-announces-ceo-transition)
 - [Episode 296, *Coup*](296.md)

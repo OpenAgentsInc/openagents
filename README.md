@@ -107,8 +107,8 @@ the argument the books share, the order to read them in and a
 
 In progress and repository books:
 
-- [**Building Everglade**](everglade/book/README.md): an MMORPG on the D&D 5E SRD with action combat and rooms of up to 16 players, built from scratch on the Metaverse Engine in Coax.
-- [**Reverse Engineering Claude Code**](claude-code/book/README.md): a 25-chapter bottom-up reverse-engineering guide to the Claude Code 2.1.88–2.1.331 codebase.
+- [**Building Everglade**](books/everglade/README.md): an MMORPG on the D&D 5E SRD with action combat and rooms of up to 16 players, built from scratch on the Metaverse Engine in Coax.
+- [**Reverse Engineering Claude Code**](books/claude-code/README.md): a 25-chapter bottom-up reverse-engineering guide to the Claude Code 2.1.88–2.1.331 codebase.
 
 For a short core path in each book, and routes you can run from a terminal
 (write current Coax, replay the engine core, run an original model, train a
@@ -127,10 +127,10 @@ small model or sign and verify a Nostr event), see
     makes every procedure in a file need a check. `coax mutate` checks that
     the checks catch real changes.
   - The [specification](coax/spec.md) and a
-    [book](coax/book/README.md) describe the language and say which parts
+    [book](books/coax/README.md) describe the language and say which parts
     exist today.
   - The [selected library contracts](coax/LIBRARIES.md) and
-    [offline recipes](coax/book/ch26-library-recipes.md) show how to reuse
+    [offline recipes](books/coax/ch26-library-recipes.md) show how to reuse
     bounded Coax, the Metaverse and Psionic APIs.
 - **Metaverse** ([`metaverse/`](metaverse/)) holds the first engine and realm code. The home scene, its
   graph, its HUD and its resource admission are Coax (`home.coax`), and so is
@@ -143,7 +143,7 @@ small model or sign and verify a Nostr event), see
   [engine notes](docs/metaverse/engine.md)). It is web-first, so a realm is a
   link you can drop anywhere, and it is moving onto native GPUs too
   ([native GPU plan](docs/metaverse/native-gpu.md)). The engine is the **OpenAgents Metaverse Engine**
-  ([`metaverse-engine/`](metaverse-engine/)); its [book](metaverse-engine/book/README.md) builds it from
+  ([`metaverse-engine/`](metaverse-engine/)); its [book](books/metaverse-engine/README.md) builds it from
   its smallest primitives, one checked piece per chapter.
 - **The OpenAgents Protocol**
   ([spec](docs/protocol/openagents-protocol-spec.md), schemas in
@@ -155,12 +155,12 @@ small model or sign and verify a Nostr event), see
     codecs from them.
 - **Nostr** is the open transport. [`nostr/nips/`](nostr/nips/README.md) pins the
   official and external NIPs we follow, next to our own, and its
-  [book](nostr/book/README.md) builds the client, the relay and every NIP in Coax.
+  [book](books/nostr/README.md) builds the client, the relay and every NIP in Coax.
 - **Bitcoin** ([`bitcoin/`](bitcoin/README.md)): its
-  [book](bitcoin/book/README.md) builds Bitcoin and Lightning in Coax, from the
+  [book](books/bitcoin/README.md) builds Bitcoin and Lightning in Coax, from the
   cryptography Nostr also uses to transactions, Taproot, wallets and channels.
 - **Coder** ([`coder/`](coder/)) is our coding agent; its
-  [book](coder/book/README.md) builds the harness in Coax.
+  [book](books/coder/README.md) builds the harness in Coax.
 - **openagents.com** ([`apps/metaverse-web/`](apps/metaverse-web/README.md))
   runs on **Coax Native Web** (formerly Coaxial), the browser target of
   [Coax Native](coax/native.md) ([design](coax/web.md),
@@ -213,7 +213,7 @@ small model or sign and verify a Nostr event), see
 - **Pylons** sell spare compute on gaming computers for Bitcoin. A Pylon
   runs GPT-OSS for small tool use and the Elephant and Mammoth decision
   models on **Psionic**, our machine-learning framework
-  ([book](psionic/book/README.md), being ported from Rust into Coax). Everglade's
+  ([book](books/psionic/README.md), being ported from Rust into Coax). Everglade's
   guards are the first game NPCs to ask Pylons for decisions
   ([guard decisions](docs/metaverse/pylon-guard-decisions.md)).
 

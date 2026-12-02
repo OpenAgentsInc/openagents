@@ -92,9 +92,9 @@ contracts into compiler and engine source. Important evidence anchors:
 | [Memory chapter](../book/ch06-memory.md), [returned-borrow contract](../verification-return-borrows.md), [retained-store contract](../verification-retained-stores.md) | Useful synchronous borrow analysis exists, with incomplete relations and bounded refusal; it is not a general ownership system. |
 | [Tagged-value contract](../results.md), [generic checker](../lib/compiler/checker/generics.coax), [bounded container](../lib/bounded.coax) | Results and fixed-storage generic values ship; important containment and borrow-containing template restrictions remain. |
 | [Entity store](../../metaverse-engine/entity.coax), [clock](../../metaverse-engine/loop.coax), [replay](../../metaverse-engine/replay.coax) | Generations, stable session IDs, deferred structural changes, fixed steps and external-event recording already exist. |
-| [Interest implementation](../web/room/room-interest.coax), [replication chapter](../../metaverse-engine/book/ch091-one-record-for-every-replicated-entity.md) | Spatial interest and acknowledged-baseline replication are delivered facilities, not missing language features. |
+| [Interest implementation](../web/room/room-interest.coax), [replication chapter](../../books/metaverse-engine/ch091-one-record-for-every-replicated-entity.md) | Spatial interest and acknowledged-baseline replication are delivered facilities, not missing language features. |
 | [Current invariants](../../INVARIANTS.md), [travel](../web/room/room-travel.coax), [checkpoint contract](../../docs/protocol/character-checkpoint-v2.md) | Current ownership fencing, travel and durable character recovery are more advanced than some older chapter summaries. |
-| [Earlier MMO analysis](../../metaverse-engine/book/appendix-mmo-gap-analysis.md) | Useful game-level context, explicitly containing a historical snapshot and subsequent updates; not a current inventory by itself. |
+| [Earlier MMO analysis](../../books/metaverse-engine/appendix-mmo-gap-analysis.md) | Useful game-level context, explicitly containing a historical snapshot and subsequent updates; not a current inventory by itself. |
 
 The conclusions below are source-grounded design judgments. “Missing” means a
 general language/compiler facility is absent from the documented supported

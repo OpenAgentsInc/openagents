@@ -8,7 +8,7 @@
 > maintain the index.
 >
 > **Drift check (run first)**:
-> `git diff --stat 76084e17a9..HEAD -- psionic/tests/book.py coax/book/capability-claims.json coax/book/capability-claims.py coax/book/check-structure.py`
+> `git diff --stat 76084e17a9..HEAD -- psionic/tests/book.py books/coax/capability-claims.json books/coax/capability-claims.py books/coax/check-structure.py`
 > If any of these files changed since this plan was written, compare the
 > "Current state" excerpts against the live code before proceeding. On a
 > mismatch, treat it as a STOP condition.
@@ -41,15 +41,15 @@ checks' results, not instead of them.
 
 Files:
 
-- `coax/book/capability-claims.json`: the ledger. Each claim has an `id`, a
+- `books/coax/capability-claims.json`: the ledger. Each claim has an `id`, a
   `document`, a `scope` sentence, a `text_sha256` of the claim's prose, and
   an `evidence` list of `{path, sha256}`. A claim is stale when any evidence
   file's SHA-256 differs from the recorded one.
-- `coax/book/capability-claims.py`: the checker. `problems(root)` returns a
+- `books/coax/capability-claims.py`: the checker. `problems(root)` returns a
   list of error strings. It has no update mode.
 - `psionic/tests/book.py`: the book check for the Psionic, the OpenAgents Metaverse Engine, Nostr,
   Coder and Bitcoin books.
-- `coax/book/check-structure.py`: the Coax book's check. It also runs the
+- `books/coax/check-structure.py`: the Coax book's check. It also runs the
   claims check.
 
 The assertion that hides everything else, `psionic/tests/book.py:105-111`:
@@ -57,18 +57,18 @@ The assertion that hides everything else, `psionic/tests/book.py:105-111`:
 ```python
 def check(name="psionic"):
     book, programs, readme, least = BOOKS[name]
-    spec = importlib.util.spec_from_file_location("coax_book_claims", ROOT / "coax/book/capability-claims.py")
+    spec = importlib.util.spec_from_file_location("coax_book_claims", ROOT / "books/coax/capability-claims.py")
     claims = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(claims)
     errors = claims.problems(ROOT)
     assert not errors, "reviewed capability claims: " + "; ".join(errors)
 ```
 
-The current failures, from `python3 coax/book/check-structure.py`:
+The current failures, from `python3 books/coax/check-structure.py`:
 
 ```text
-psionic.execution.current: evidence changed; review psionic/book/SUMMARY.md
-psionic.gpu.current: evidence changed; review psionic/book/SUMMARY.md
+psionic.execution.current: evidence changed; review books/psionic/SUMMARY.md
+psionic.gpu.current: evidence changed; review books/psionic/SUMMARY.md
 psionic.language.current: evidence changed; review coax/lib/compiler/wgsl.coax
 coax.wgsl.current: evidence changed; review coax/lib/compiler/wgsl.coax
 coax.wgsl.current: evidence changed; review coax/src/shader.cpp
@@ -79,7 +79,7 @@ When each evidence file was last reviewed, and what changed since:
 
 | Evidence file | Claims | Last reviewed at | Commits since | Size of change |
 | --- | --- | --- | --- | --- |
-| `psionic/book/SUMMARY.md` | `psionic.execution.current`, `psionic.gpu.current` | `9c280f5f8b` | `11da31e23c` | 51 lines added |
+| `books/psionic/SUMMARY.md` | `psionic.execution.current`, `psionic.gpu.current` | `9c280f5f8b` | `11da31e23c` | 51 lines added |
 | `coax/lib/compiler/wgsl.coax` | `coax.wgsl.current`, `psionic.language.current` | `09101c58f9` | `6adbb76c82`, `cdf2eedd13` | 115 added, 12 removed |
 | `coax/src/shader.cpp` | `coax.wgsl.current` | `4fa20ba31b` | `6adbb76c82` | 15 added, 11 removed |
 | `apps/metaverse-web/gpu/everglade-v1/gpu.bindings` | `coax.wgsl.current` | `8b76a0b0f3` | `c50fcbbf15`, `4c7669373d` | 5 added, 3 removed |
@@ -88,12 +88,12 @@ What is already known about these changes:
 
 - `11da31e23c` added 25 bold part-name lines, such as
   `**II. Open weights early: Elephant and Mammoth**`, to
-  `psionic/book/SUMMARY.md`. It added, removed and re-labelled no chapter.
+  `books/psionic/SUMMARY.md`. It added, removed and re-labelled no chapter.
 - `cdf2eedd13` is titled "Kill wgsl.coax's surviving mutants so the Coax
   compiler publishes again". `6adbb76c82` is titled "Cull clusters on the GPU
   with a request array and two-phase Hi-Z (#13008)".
 
-The claim text for `coax.wgsl.current`, in `coax/book/ch17-gpu.md:35-48`:
+The claim text for `coax.wgsl.current`, in `books/coax/ch17-gpu.md:35-48`:
 
 ```text
 A separate bounded graphics path is implemented:
@@ -111,8 +111,8 @@ to each actual consumer.
 ```
 
 The other claim blocks are at `psionic/docs/roadmap.md:3`
-(`psionic.execution.current`), `psionic/book/PLAN.md:58`
-(`psionic.gpu.current`) and `psionic/book/PLAN.md:1002`
+(`psionic.execution.current`), `books/psionic/PLAN.md:58`
+(`psionic.gpu.current`) and `books/psionic/PLAN.md:1002`
 (`psionic.language.current`). Each block lies between
 `<!-- capability-claim: ID -->` and `<!-- /capability-claim -->`.
 
@@ -129,15 +129,15 @@ Conventions in this repository:
 - Write prose in plain, active, present-tense sentences.
 - Never edit files in the main checkout. Work in your own worktree.
 - Python in this repository is tooling only. `psionic/tests/book.py` and
-  `coax/book/capability-claims.py` are existing tools; edit them in place and
+  `books/coax/capability-claims.py` are existing tools; edit them in place and
   add no new Python file.
 
 ## Commands you will need
 
 | Purpose | Command | Expected on success |
 | --- | --- | --- |
-| Claims check alone | `python3 coax/book/capability-claims.py` | exit 0, no output |
-| Coax book check | `python3 coax/book/check-structure.py` | exit 0 |
+| Claims check alone | `python3 books/coax/capability-claims.py` | exit 0, no output |
+| Coax book check | `python3 books/coax/check-structure.py` | exit 0 |
 | Other books | `python3 psionic/tests/book.py --book NAME` for `psionic`, `aethyr`, `nostr`, `coder`, `bitcoin` | each prints a line ending `local links pass` |
 | All of them | `scripts/check-books.sh --check` | exit 0 |
 | SHA-256 of a file | `shasum -a 256 PATH` | 64 hex characters |
@@ -149,19 +149,19 @@ minute.
 
 **In scope** (the only files you may modify):
 
-- `coax/book/capability-claims.json`
+- `books/coax/capability-claims.json`
 - `psionic/tests/book.py`
 - `plans/README.md` (status row only)
 
 **Out of scope** (do not touch):
 
-- The claim prose in `coax/book/ch17-gpu.md`, `psionic/book/PLAN.md` and
+- The claim prose in `books/coax/ch17-gpu.md`, `books/psionic/PLAN.md` and
   `psionic/docs/roadmap.md`. If a claim's prose is wrong, that is a STOP
   condition, not an edit.
 - `coax/lib/compiler/wgsl.coax`, `coax/src/shader.cpp`,
-  `apps/metaverse-web/gpu/everglade-v1/gpu.bindings`, `psionic/book/SUMMARY.md`. You read them;
+  `apps/metaverse-web/gpu/everglade-v1/gpu.bindings`, `books/psionic/SUMMARY.md`. You read them;
   you do not change them.
-- `coax/book/capability-claims.py` and `coax/book/check-structure.py`.
+- `books/coax/capability-claims.py` and `books/coax/check-structure.py`.
 
 ## Git workflow
 
@@ -179,7 +179,7 @@ minute.
 For each row of the table above, read the change:
 
 ```shell
-git diff 9c280f5f8b..HEAD -- psionic/book/SUMMARY.md
+git diff 9c280f5f8b..HEAD -- books/psionic/SUMMARY.md
 git diff 09101c58f9..HEAD -- coax/lib/compiler/wgsl.coax
 git diff 4fa20ba31b..HEAD -- coax/src/shader.cpp
 git diff 8b76a0b0f3..HEAD -- apps/metaverse-web/gpu/everglade-v1/gpu.bindings
@@ -190,7 +190,7 @@ per claim: **does the change make any sentence of the claim's prose false?**
 
 Use these rules:
 
-- `psionic/book/SUMMARY.md`: the claims `psionic.execution.current` and
+- `books/psionic/SUMMARY.md`: the claims `psionic.execution.current` and
   `psionic.gpu.current` are about which model and device profiles are
   qualified. A change that only adds headings, reorders nothing and changes no
   chapter's status label makes neither claim false.
@@ -214,7 +214,7 @@ claim still holds, in the style of the example in "Current state".
 
 ### Step 2: Record the reviews in the ledger
 
-In `coax/book/capability-claims.json`, for each of the four claims:
+In `books/coax/capability-claims.json`, for each of the four claims:
 
 1. Append your sentence to the end of the claim's `scope` string, after a
    space. Start it with `Reviewed 2026-11-09:`.
@@ -223,7 +223,7 @@ In `coax/book/capability-claims.json`, for each of the four claims:
 
 Change nothing else in the file. Keep its indentation and key order.
 
-**Verify**: `python3 coax/book/capability-claims.py` exits 0 and prints
+**Verify**: `python3 books/coax/capability-claims.py` exits 0 and prints
 nothing.
 
 ### Step 3: Report the claims result with the other checks, not before them
@@ -258,15 +258,15 @@ link and listing check has run and reported.
 ### Step 4: Prove that a stale claim no longer hides other failures
 
 1. Temporarily change one hex digit of one `sha256` in
-   `coax/book/capability-claims.json`.
+   `books/coax/capability-claims.json`.
 2. Run `python3 psionic/tests/book.py --book aethyr`.
 3. Change the digit back by hand. Do not use
-   `git checkout coax/book/capability-claims.json`: it would discard step 2's
+   `git checkout books/coax/capability-claims.json`: it would discard step 2's
    edits.
 
 **Verify**: in sub-step 2 the output contains the line ending
 `local links pass` AND then fails with `reviewed capability claims:`. After
-sub-step 3, `python3 coax/book/capability-claims.py` exits 0 again.
+sub-step 3, `python3 books/coax/capability-claims.py` exits 0 again.
 
 ### Step 5: Run every book check
 
@@ -282,14 +282,14 @@ existing inventory test still passes:
 
 All must hold:
 
-- [ ] `python3 coax/book/capability-claims.py` exits 0
-- [ ] `python3 coax/book/check-structure.py` exits 0
+- [ ] `python3 books/coax/capability-claims.py` exits 0
+- [ ] `python3 books/coax/check-structure.py` exits 0
 - [ ] `python3 psionic/tests/book.py --book NAME` exits 0 for `psionic`,
       `aethyr`, `nostr`, `coder` and `bitcoin`
 - [ ] `grep -n 'assert not errors, "reviewed capability claims' psionic/tests/book.py`
       prints nothing
-- [ ] `grep -c 'Reviewed 2026-11-09:' coax/book/capability-claims.json` prints `4`
-- [ ] `git status --short` lists only `coax/book/capability-claims.json`,
+- [ ] `grep -c 'Reviewed 2026-11-09:' books/coax/capability-claims.json` prints `4`
+- [ ] `git status --short` lists only `books/coax/capability-claims.json`,
       `psionic/tests/book.py` and `plans/README.md`
 - [ ] `plans/README.md` status row updated
 
@@ -317,7 +317,7 @@ Stop and report back if:
   claim to a narrower thing than a whole compiler source file, for example to
   the test file that pins the claimed behavior. That is a design decision for
   the owner and is not in this plan.
-- `coax/book/check-structure.py` still stops the Coax book's check on a stale
+- `books/coax/check-structure.py` still stops the Coax book's check on a stale
   claim, because it reports all of its errors together already.
 - A reviewer should read the four `scope` sentences. They are the only part of
   this change that needs judgment.

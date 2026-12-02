@@ -24,7 +24,7 @@ attempt :: (name: string, man: [] u8, enc: [] u8, idx: [] u8) {
 
 // book:begin refuse
 main :: () {
-  paths := [2] string.["psionic/book/ch001-learning-a-number.md", "psionic/book/ch054-search-the-book.md"];
+  paths := [2] string.["books/psionic/ch001-learning-a-number.md", "books/psionic/ch054-search-the-book.md"];
   before := [2] string.["# 1. Learning a number\n\nThe loss is the mean squared error.\n", "# 54. Search the book\n\n> **Status: unimplemented — design draft.** Nothing here runs yet.\n"];
   now := [2] string.["# 1. Learning a number\n\nThe loss is the mean squared error.\n", "# 54. Search the book\n\nRank passages by BM25 and by squared error of embeddings.\n"];
   old: [1] BbSmall; cur: [1] BbSmall;

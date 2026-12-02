@@ -10,7 +10,7 @@
 
 **Related Specifications & Ground-Truth References:**  
 - [Psionic Inkling 2 Mini in OpenAgents Electron Desktop](2026-11-30-electron-psionic-inkling-2-mini-spec.md) *(implemented today across `f026c3e3e9`–`719c91c05f`)*  
-- [The Grid (Metaverse Engine Ch. 56)](../../metaverse-engine/book/ch056-the-grid.md) & [metaverse/grid.coax](../../metaverse/grid.coax)  
+- [The Grid (Metaverse Engine Ch. 56)](../../books/metaverse-engine/ch056-the-grid.md) & [metaverse/grid.coax](../../metaverse/grid.coax)  
 - [Metaverse Engine HUD Library & Reference Study](../metaverse/2026-11-01-hud-library.md), [HUD Styles](../metaverse/hud-styles.md), & [hud-frame.coax](../../metaverse-engine/ui/hud-frame.coax)  
 - [Pylon Bay & Connected Node Geometry](../../apps/metaverse-web/newland.coax) & [Analytical SDF Stroke Shader](../../apps/metaverse-web/projects.coax)  
 - [Display Post-Processing & Bloom](../../metaverse-engine/render/shade/post.coax)  

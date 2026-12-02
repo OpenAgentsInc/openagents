@@ -18,7 +18,7 @@ full sweep of every `#authority` file is a nightly report
 (`coax/remote/mutation-sweep.sh`) and blocks nothing. It covers each
 `#authority` file a suite reaches and each one outside the suites' folders,
 except `docs/` (verification records), `coax/tests/` (compiler fixtures),
-`coax/book/` and `coax/examples/` (book listings) and `psionic/`
+`books/coax/` and `coax/examples/` (book listings) and `psionic/`
 (`psionic/check.sh` mutates its units to zero survivors). It keeps one
 tracking issue: open while a night finds a survivor, an undecided mutant or
 a part that did not run, closed with the night's summary when one is clean

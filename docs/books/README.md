@@ -8,15 +8,15 @@ reference.
 
 | Book | What you build / study | Read it when you want to |
 | --- | --- | --- |
-| [The Coax Programming Language](../../coax/book/README.md) | Programs in Coax, the language every other book uses | write or review any code here |
-| [Building the OpenAgents Metaverse Engine](../../metaverse-engine/book/README.md) | A real-time engine: the frame loop, a world, a renderer, physics, realms and a multiplayer server | make a realm or work on the engine |
-| [Building Everglade](../../everglade/book/README.md) | An MMORPG on the D&D 5E SRD, on OpenAgents Metaverse Engine | see a whole game built on the stack |
-| [Psionic: ML From Scratch](../../psionic/book/README.md) | A machine-learning library that runs, serves and trains models | run a model, serve a decision or train one |
-| [Coder: Coding Agents From Scratch](../../coder/book/README.md) | A coding agent and its harness | build or drive an agent |
-| [Bitcoin From Scratch](../../bitcoin/book/README.md) | Bitcoin and Lightning, from SHA-256 to channels | understand or check how money moves |
-| [Nostr From Scratch](../../nostr/book/README.md) | A Nostr client, a relay and the NIPs OpenAgents uses | understand identity, events and markets |
+| [The Coax Programming Language](../../books/coax/README.md) | Programs in Coax, the language every other book uses | write or review any code here |
+| [Building the OpenAgents Metaverse Engine](../../books/metaverse-engine/README.md) | A real-time engine: the frame loop, a world, a renderer, physics, realms and a multiplayer server | make a realm or work on the engine |
+| [Building Everglade](../../books/everglade/README.md) | An MMORPG on the D&D 5E SRD, on OpenAgents Metaverse Engine | see a whole game built on the stack |
+| [Psionic: ML From Scratch](../../books/psionic/README.md) | A machine-learning library that runs, serves and trains models | run a model, serve a decision or train one |
+| [Coder: Coding Agents From Scratch](../../books/coder/README.md) | A coding agent and its harness | build or drive an agent |
+| [Bitcoin From Scratch](../../books/bitcoin/README.md) | Bitcoin and Lightning, from SHA-256 to channels | understand or check how money moves |
+| [Nostr From Scratch](../../books/nostr/README.md) | A Nostr client, a relay and the NIPs OpenAgents uses | understand identity, events and markets |
 | [The OpenAgents Book](../../openagents/book/README.md) | OpenAgents Desktop (`apps/openagents-desktop/`), iOS, and Coax Web/UI SSR apps on compiled Coax, `openagents/core/` (`oa-worker`/`Inky`), WorkOS hybrid auth, Breez Spark Bitcoin/Lightning wallet, and the Episode 289 capability economy | build the product apps or the agent |
-| [Reverse Engineering Claude Code](../../claude-code/book/README.md) | A 25-chapter bottom-up reverse-engineering guide to the Claude Code 2.1.88–2.1.331 codebase (`status: written`, external survey) | study a production TypeScript coding-agent harness in depth |
+| [Reverse Engineering Claude Code](../../books/claude-code/README.md) | A 25-chapter bottom-up reverse-engineering guide to the Claude Code 2.1.88–2.1.331 codebase (`status: written`, external survey) | study a production TypeScript coding-agent harness in depth |
 
 ## The argument
 
@@ -68,7 +68,7 @@ with them and never built on them.
 
 Start with the Coax book's Parts I–III. Every other Coax-implementation book
 (eight of the nine books) assumes them; the ninth book,
-[Reverse Engineering Claude Code](../../claude-code/book/README.md), is a
+[Reverse Engineering Claude Code](../../books/claude-code/README.md), is a
 standalone TypeScript codebase survey that pairs directly with Coder.
 
 ```text
@@ -109,7 +109,7 @@ facts about a chapter. The books use these words in one sense only:
 A chapter marked *partly implemented*, *design draft* or *planned* says
 what runs and what does not. Two additional registry statuses appear where
 needed: *written* (for external-system study chapters, such as Coder's
-third-party harness teardowns and the [Claude Code reverse-engineering book](../../claude-code/book/README.md),
+third-party harness teardowns and the [Claude Code reverse-engineering book](../../books/claude-code/README.md),
 which cite pinned external revisions rather than shipping Coax code) and *moved*
 (for chapters relocated to another book while keeping legacy numbers traceable).
 When a book and the code disagree, one of them has a bug.
@@ -138,7 +138,7 @@ Coder, and the shared cryptography moved from Nostr to Bitcoin.
 | SRD rules as code | Everglade Part V | Metaverse Engine |
 | Everglade, the game | Everglade | The Metaverse Engine 58 and 101, Psionic 28–32 |
 | Robots and spacecraft | Metaverse Engine Parts IV–V | Coax 34–39, Psionic XVIII |
-| The agent harness | Coder (with [Reverse Engineering Claude Code](../../claude-code/book/README.md) for the full Claude Code teardown) | Psionic XXI, OpenAgents 24–28 |
+| The agent harness | Coder (with [Reverse Engineering Claude Code](../../books/claude-code/README.md) for the full Claude Code teardown) | Psionic XXI, OpenAgents 24–28 |
 | Language features and compile limits | Coax | every book |
 
 ## Capstones

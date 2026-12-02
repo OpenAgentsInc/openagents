@@ -10,8 +10,8 @@ Money is Bitcoin only: on-chain, Lightning, Spark and Taproot Assets.
 | A person's wallet | Breez Spark in the iOS app, words in the Keychain (`com.openagents.app.spark`, `seed-v1`, this device only) | [docs/lightning/](../lightning/README.md) |
 | Spark's trust model | "Acceptable for a person's spending wallet with small balances ... Not acceptable for a treasury" (owner, 2026-09-28) | [breez-spark.md](../lightning/breez-spark.md) |
 | Our own wallet | Not built: no descriptor wallet, no miniscript yet | [build-everything audit](../research/bitcoin/2026-11-11-build-everything-audit.md) §2 |
-| One seed for Nostr and Bitcoin | Built and checked in Coax: NIP-06, BIP-84 and BIP-86 from one phrase, plus a public card | [book ch121](../../bitcoin/book/ch121-one-seed-for-nostr-and-bitcoin.md) |
-| Agent treasuries | 2-of-3 (agent, owner, recovery) with a timelocked recovery path, plus a capped hot wallet; scripts and PSBT flow run, network half waits for the node | [book ch122](../../bitcoin/book/ch122-agent-treasuries.md), [NIP-KEYS](../../nostr/nips/openagents/NIP-KEYS.md) |
+| One seed for Nostr and Bitcoin | Built and checked in Coax: NIP-06, BIP-84 and BIP-86 from one phrase, plus a public card | [book ch121](../../books/bitcoin/ch121-one-seed-for-nostr-and-bitcoin.md) |
+| Agent treasuries | 2-of-3 (agent, owner, recovery) with a timelocked recovery path, plus a capped hot wallet; scripts and PSBT flow run, network half waits for the node | [book ch122](../../books/bitcoin/ch122-agent-treasuries.md), [NIP-KEYS](../../nostr/nips/openagents/NIP-KEYS.md) |
 | Encrypted personal data | NIP-VAULT: key slots (device, Nostr key, passkey PRF, recovery code) over one master key; tier `user` built in Coax | [NIP-VAULT](../../nostr/nips/openagents/NIP-VAULT.md), `coax/lib/nostr/vault.coax` |
 | Custodial balances we hold | Inference credit in msat per key (`inference.credit`). Maker tips no longer pass through our Spark wallet: since #13210 they go from the player's wallet to the maker's own Lightning Address | `coax/web/api/migrations/0066_inference_credit.sql`, `0154_maker_direct_pay.sql` |
 | Operator treasury | The MDK treasury container and payout dispatcher (#4698, #4699, #4700, closed) were an operator wallet, not user custody | GitHub issues |
@@ -233,7 +233,7 @@ link challenge and wipes the key (`pay/wallet-vault.coax`); Swift never
 holds it. Turning it off removes that key from the account. Agents use
 one seed by default: `openagents nostr new` makes 12 words and derives the
 agent's NIP-06 key from them, and the same words derive its wallets
-([ch121](../../bitcoin/book/ch121-one-seed-for-nostr-and-bitcoin.md)'s
+([ch121](../../books/bitcoin/ch121-one-seed-for-nostr-and-bitcoin.md)'s
 card), so one backup holds an agent's identity and its coins.
 
 ## Step-up for spends

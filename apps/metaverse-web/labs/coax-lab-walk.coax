@@ -1,6 +1,6 @@
 // Coax Lab (openagents.com/worlds/coax-lab, unlisted): the Coax programming language as a walk on the
 // Grid, for Episode 296. You come in on a plaza; five avenues leave it, one a district, and the
-// stations up each follow the book (coax/book/):
+// stations up each follow the book (books/coax/):
 //   START HERE       1 a name and a value, 2 a procedure, 3 numbers that stop
 //   DATA             4 a struct byte by byte, 5 an array and a view, 6 cleanup you can see, 7 Life
 //   THE COMPILER     8 the lexer, 9 work done while compiling, 10 the compiler drew this

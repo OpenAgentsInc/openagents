@@ -39,7 +39,7 @@ or cards. These are authored style constants, not measured contrast ratios.
 
 The books set a larger destination than this demo:
 
-- [the Metaverse Engine 15: UI and the HUD](../../metaverse-engine/book/ch015-ui-and-the-hud.md)
+- [the Metaverse Engine 15: UI and the HUD](../../books/metaverse-engine/ch015-ui-and-the-hud.md)
   is partly implemented at the visual component foundation level. The new
   `HudBox`/`HudControl`, shared hit geometry, focus helper and typed display
   properties are that foundation. The full screen-space tree, safe areas,
@@ -47,18 +47,18 @@ The books set a larger destination than this demo:
   and complete keyboard/screen-reader acceptance journey remain a design
   draft. Eighteen drawing functions and a demo action array do not complete
   that larger contract.
-- [the Metaverse Engine 11: the renderer](../../metaverse-engine/book/ch011-the-wgsl-renderer.md)
+- [the Metaverse Engine 11: the renderer](../../books/metaverse-engine/ch011-the-wgsl-renderer.md)
   plans shared frame, pass and binding admission over the existing shader
   and native renderer paths, plus a qualified CPU reference. This library
   submits to the existing projects path. It does not implement the common
   admitted pass graph, a new GPU backend or full CPU/GPU raster parity.
-- [the Metaverse Engine 85: Everyone can play](../../metaverse-engine/book/ch085-everyone-can-play.md)
+- [the Metaverse Engine 85: Everyone can play](../../books/metaverse-engine/ch085-everyone-can-play.md)
   is a design draft for remapping, text scale, contrast, captions, stable
   text IDs, language support and reduced-motion behavior. The demo consumes
   the host's reduced-motion input and supplies keyboard controls and hidden
   explanatory text. Dynamic screen-reader state, general text scaling,
   remapping, caption infrastructure and translation still need that work.
-- [Coax 10: organizing a larger program](../../coax/book/ch10-organizing-programs.md)
+- [Coax 10: organizing a larger program](../../books/coax/ch10-organizing-programs.md)
   establishes `#load` composition, canonical declaration identity, optional
   logical modules, exports, and source-owned checks. The new drawing file
   loads the foundation, existing frame and font directly. The new files

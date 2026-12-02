@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("book_claims", ROOT / "coax/book/capability-claims.py")
+spec = importlib.util.spec_from_file_location("book_claims", ROOT / "books/coax/capability-claims.py")
 claims = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(claims)
 
@@ -18,15 +18,16 @@ class BookClaims(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix="coax-book-claims-")
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        (self.root / "coax/book").mkdir(parents=True)
+        (self.root / "books/coax").mkdir(parents=True)
+        (self.root / "coax").mkdir(parents=True, exist_ok=True)
         self.feature = {"id": "generics.instantiation", "status": "partial", "meaning": "bounded instances"}
         self.catalogue = {"schema_version": 1, "implementation_version": "0.36.0", "features": [self.feature]}
         self.text = "Generic procedure calls work; constraints remain planned."
-        self.doc = self.root / "coax/book/ch08.md"
+        self.doc = self.root / "books/coax/ch08.md"
         self.doc.write_text("<!-- capability-claim: generics.current -->\n" + self.text + "\n<!-- /capability-claim -->\n")
         (self.root / "evidence.txt").write_text("retained scoped evidence\n")
         self.ledger = {"schema_version": 1, "catalogue": "coax/release-status.json", "claims": [{
-            "id": "generics.current", "document": "coax/book/ch08.md",
+            "id": "generics.current", "document": "books/coax/ch08.md",
             "scope": "Reviewed current generic procedure subset, not general generics.",
             "text_sha256": claims.digest(self.text.encode()),
             "features": [{"id": self.feature["id"], "sha256": claims.feature_digest(self.feature)}],
@@ -36,7 +37,7 @@ class BookClaims(unittest.TestCase):
 
     def write(self):
         (self.root / "coax/release-status.json").write_text(json.dumps(self.catalogue))
-        (self.root / "coax/book/capability-claims.json").write_text(json.dumps(self.ledger))
+        (self.root / "books/coax/capability-claims.json").write_text(json.dumps(self.ledger))
 
     def errors(self):
         self.write()
@@ -88,7 +89,7 @@ class BookClaims(unittest.TestCase):
             self.assertTrue(self.errors())
 
     def test_malformed_ledger_refuses_without_writes(self):
-        p = self.root / "coax/book/capability-claims.json"
+        p = self.root / "books/coax/capability-claims.json"
         p.write_text("{")
         before = {x: x.read_bytes() for x in self.root.rglob("*") if x.is_file()}
         self.assertTrue(claims.problems(self.root))
@@ -109,7 +110,7 @@ class BookClaims(unittest.TestCase):
         with tempfile.TemporaryDirectory() as other:
             p = Path(other) / "outside.md"
             p.write_text("outside the book repository\n")
-            (self.root / "coax/book/outside.md").symlink_to(p)
+            (self.root / "books/coax/outside.md").symlink_to(p)
             self.assertTrue(self.errors())
 
 

@@ -348,7 +348,7 @@ matches a plain count of uses and every pack is all or nothing. Mutation:
 162 of 162 killed (`--root-only`; SHA-256 has its own gate). The file is
 `#authority`. Realm packs (`metaverse/tools/pack_realm.py`, `VPK1`) don't load
 through it yet: that is the asset path of
-[book chapter 53](../../metaverse-engine/book/ch053-bring-in-assets.md). A page that
+[book chapter 53](../../books/metaverse-engine/ch053-bring-in-assets.md). A page that
 links it beside another library that loads `sha256-kernel.coax` gets
 `S_hash` and `S_hex` twice (see 691c76ee7f).
 

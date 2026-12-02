@@ -19,7 +19,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
   assert(n>100&&n<max);assert(new Float32Array(memory.buffer,vertices,n*stride).every(Number.isFinite));
   // Discover links through the shipped pointer/cursor/action interface, not
   // copied layout coordinates. Navigation is observed without opening a URL.
-  const wanted=new Set(['https://github.com/OpenAgentsInc/openagents/blob/main/coax/book/README.md','/coax/changelog']),found=new Set();
+  const wanted=new Set(['https://github.com/OpenAgentsInc/openagents/blob/main/books/coax/README.md','/coax/changelog']),found=new Set();
   for(let py=72*d;py<Math.min(h,450*d)&&found.size<wanted.size;py+=8*d){
    for(let px=24*d;px<w-24*d&&found.size<wanted.size;px+=8*d){
     x.coaxial_pointer(state,px,py,1,0,0);

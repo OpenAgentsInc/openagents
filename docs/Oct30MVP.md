@@ -134,7 +134,7 @@ Kinds 30200 (beacons) and 10002 are stored.
 
 ### Docs
 
-- Chapter 24: `psionic/book/ch024-a-pylon-answers-decisions.md`.
+- Chapter 24: `books/psionic/ch024-a-pylon-answers-decisions.md`.
 - The wire formats: `nostr/nips/openagents/NIP-PYLON.md` and `NIP-DEC.md`. NIP-DEC
   states that decision events are ephemeral (20000–29999), so relays store
   none. Buyers resend missed jobs, and the Pylon resends its kept answer for
@@ -204,7 +204,7 @@ and E. Then F. G about an hour before the talk.
   owner decision (Psionic PLAN, Part IV).
 - **Privacy.** A Pylon that serves a request reads it. NIP-44 hides jobs only
   from the relay and other observers.
-- **Routing is opt-in.** [Chapter 25](../psionic/book/ch025-the-api-fans-out.md)
+- **Routing is opt-in.** [Chapter 25](../books/psionic/ch025-the-api-fans-out.md)
   adds a native loopback `psionic-fleet` adapter for JSON `/v1/systemone`
   requests, exact-identity Pylons, checked answers and same-identity local
   fallback. Its public-relay rehearsal is recorded below. The production
@@ -439,7 +439,7 @@ and E. Then F. G about an hour before the talk.
   The extra loopback adapter remains on port 8799 with its run metadata in
   `/tmp/oct30-mesh-public/run.json`. Existing 8798 and both retained Pylons
   were preserved. Builds remain Python-free; official protobuf is an optional
-  independent test oracle. See the [Chapter 26 book](../psionic/book/ch026-check-the-mesh.md),
+  independent test oracle. See the [Chapter 26 book](../books/psionic/ch026-check-the-mesh.md),
   [native record](verification/psionic-mesh-native-2026-10-30.md) and
   [pool policy record](verification/psionic-mesh-pool-policy-2026-10-30.md).
   Independent integration cases and retained public bundles are in the

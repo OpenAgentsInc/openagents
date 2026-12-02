@@ -527,8 +527,8 @@ device actions or sign-offs, if required, go in workspace `NEEDS_OWNER.md`.
 
 - [Renderer ownership, packages and qualification](../../../metaverse-engine/render/README.md)
 - [Shared rendering integration and remaining boundaries](../../verification/aethyr-shared-render-audio-2026-11-06.md)
-- [Light and shadow chapter](../../../metaverse-engine/book/ch013-light-and-shadow.md)
-- [Sky, weather and time chapter](../../../metaverse-engine/book/ch071-sky-weather-and-the-time-of-day.md)
+- [Light and shadow chapter](../../../books/metaverse-engine/ch013-light-and-shadow.md)
+- [Sky, weather and time chapter](../../../books/metaverse-engine/ch071-sky-weather-and-the-time-of-day.md)
 - [Character glade lighting and its private scope](../character-glade-lighting.md)
 - [Water capabilities and integration](../water.md)
 - [Repository invariants](../../../INVARIANTS.md)

@@ -20,8 +20,8 @@ module is deprecated (section 12).
 Related reading:
 
 - [docs/metaverse/everglade.md](everglade.md), the realm's design.
-- [Metaverse Engine book chapter 49, rooms and presence](../../metaverse-engine/book/ch049-rooms-and-presence.md)
-  and [chapter 50, shared state over the network](../../metaverse-engine/book/ch050-shared-state-over-the-network.md).
+- [Metaverse Engine book chapter 49, rooms and presence](../../books/metaverse-engine/ch049-rooms-and-presence.md)
+  and [chapter 50, shared state over the network](../../books/metaverse-engine/ch050-shared-state-over-the-network.md).
 - [The Metaverse protocol](openagents-verse-protocol.md), sections 6.3, 10.6
   (`presence.v1`), 10.8 (`realm.v1`) and 10.9 (`sim.v1`).
 - [The D&D campaign creator spec](../dnd/2026-11-03-dnd-campaign-creator-spec.md),
