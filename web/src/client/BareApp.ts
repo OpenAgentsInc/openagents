@@ -396,7 +396,7 @@ export const enableBareLiveConvexSync = (opts?: {
         conversationId: snapshot.conversationId,
         lastEventSeq: snapshot.lastEventSeq,
         updatedMs: snapshot.updatedMs,
-        messages: toBareMessages(snapshot.messages),
+        messages: toBareMessages(snapshot.messages, snapshot.conversationId),
         remoteStreaming: snapshot.remoteStreaming
       })
     }
@@ -3597,6 +3597,75 @@ const toBareMessages = (
       fadeActive: false
     }
   })
+
+const mergeBareMessageClientMetadata = (
+  existing: ReadonlyArray<BareMessage>,
+  incoming: ReadonlyArray<BareMessage>,
+  conversationId: string
+): ReadonlyArray<BareMessage> => {
+  const byId = new Map<string, BareMessage>()
+  const assistantByNormText = new Map<string, Array<BareMessage>>()
+  for (const msg of existing) {
+    byId.set(msg.id, msg)
+    if (msg.role === "assistant" && (msg.stats !== undefined || msg.model !== undefined)) {
+      const norm = msg.text.trim()
+      if (norm.length > 0) {
+        const bucket = assistantByNormText.get(norm)
+        if (bucket) bucket.push(msg)
+        else assistantByNormText.set(norm, [msg])
+      }
+    }
+  }
+  const usedExisting = new Set<BareMessage>()
+  return incoming.map((msg, idx) => {
+    if (msg.role !== "assistant") return msg
+    const idMatch = byId.get(msg.id)
+    const idxCandidate = existing[idx]
+    const norm = msg.text.trim()
+    let prev: BareMessage | undefined
+    if (idMatch && idMatch.role === "assistant" && !usedExisting.has(idMatch)) {
+      prev = idMatch
+    } else if (
+      idxCandidate &&
+      idxCandidate.role === "assistant" &&
+      !usedExisting.has(idxCandidate) &&
+      (idxCandidate.stats !== undefined || idxCandidate.model !== undefined) &&
+      (norm.length === 0 || idxCandidate.text.trim() === norm)
+    ) {
+      prev = idxCandidate
+    } else if (norm.length > 0) {
+      const bucket = assistantByNormText.get(norm)
+      prev = bucket?.find((candidate) => !usedExisting.has(candidate))
+    }
+    if (prev) usedExisting.add(prev)
+
+    const stats =
+      msg.stats ??
+      prev?.stats ??
+      (conversationId.length > 0 ? readCachedBareMsgStats(conversationId, msg.text) : undefined)
+    if (msg.stats === undefined && prev?.stats !== undefined && conversationId.length > 0) {
+      writeCachedBareMsgStats(conversationId, msg.text, prev.stats)
+    }
+    const model = msg.model ?? prev?.model ?? stats?.model
+    const durationMs = msg.durationMs ?? prev?.durationMs ?? null
+    const firstTokenAtMs = msg.firstTokenAtMs ?? prev?.firstTokenAtMs
+    if (
+      stats === msg.stats &&
+      model === msg.model &&
+      durationMs === msg.durationMs &&
+      firstTokenAtMs === msg.firstTokenAtMs
+    ) {
+      return msg
+    }
+    return {
+      ...msg,
+      durationMs,
+      ...(firstTokenAtMs !== undefined ? { firstTokenAtMs } : {}),
+      ...(model !== undefined ? { model } : {}),
+      ...(stats !== undefined ? { stats } : {})
+    }
+  })
+}
 
 export class HydrateBareConvex extends Command.Service<HydrateBareConvex>()(
   "openagents/HydrateBareConvex",
@@ -8975,6 +9044,9 @@ const bareMessagesEquivalent = (
       left.text !== right.text ||
       left.errorText !== right.errorText ||
       left.streaming !== right.streaming ||
+      (left.stats !== undefined) !== (right.stats !== undefined) ||
+      (left.stats?.tokPerSec ?? 0) !== (right.stats?.tokPerSec ?? 0) ||
+      (left.stats?.ttftMs ?? 0) !== (right.stats?.ttftMs ?? 0) ||
       (left.attachments?.length ?? 0) !== (right.attachments?.length ?? 0) ||
       left.activity.length !== right.activity.length
     ) {
@@ -10590,14 +10662,18 @@ export const BareApp = Html.component({
       }
       scrollThreadToBottom(true)
       queueMicrotask(() => scrollThreadToBottom(true))
+      const hydratedMessages =
+        result.conversationId === $.model.conversationId
+          ? mergeBareMessageClientMetadata($.model.messages, result.messages, result.conversationId)
+          : mergeBareMessageClientMetadata([], result.messages, result.conversationId)
       const hydratedModel: BareModel = {
         ...$.model,
         conversations: mergedConversations,
         conversationsLoading: false,
         conversationId: result.conversationId,
         lastSyncedSeq: hydratedSeq,
-        nextSeq: Math.max($.model.nextSeq, result.messages.length + 1),
-        messages: syncSubagentsOntoMessages(result.messages, $.model.subagents, Date.now())
+        nextSeq: Math.max($.model.nextSeq, hydratedMessages.length + 1),
+        messages: syncSubagentsOntoMessages(hydratedMessages, $.model.subagents, Date.now())
       }
       if (
         $.model.pendingWakeups &&
@@ -10683,7 +10759,12 @@ export const BareApp = Html.component({
             })()
           : $.model.conversations
 
-      if (bareMessagesEquivalent($.model.messages, snapshot.messages)) {
+      const mergedSnapshotMessages = mergeBareMessageClientMetadata(
+        $.model.messages,
+        snapshot.messages,
+        snapshot.conversationId
+      )
+      if (bareMessagesEquivalent($.model.messages, mergedSnapshotMessages)) {
         if (nextSyncedSeq === $.model.lastSyncedSeq && nextConversations === $.model.conversations) {
           return $.model
         }
@@ -10694,7 +10775,7 @@ export const BareApp = Html.component({
       }
 
       const grew =
-        snapshot.messages.length > $.model.messages.length ||
+        mergedSnapshotMessages.length > $.model.messages.length ||
         (remoteTail !== undefined &&
           (localTail === undefined ||
             remoteTail.text.length > localTail.text.length ||
@@ -10708,8 +10789,8 @@ export const BareApp = Html.component({
       return $.evolve({
         lastSyncedSeq: nextSyncedSeq,
         conversations: nextConversations,
-        nextSeq: Math.max($.model.nextSeq, snapshot.messages.length + 1),
-        messages: syncSubagentsOntoMessages(snapshot.messages, $.model.subagents, Date.now())
+        nextSeq: Math.max($.model.nextSeq, mergedSnapshotMessages.length + 1),
+        messages: syncSubagentsOntoMessages(mergedSnapshotMessages, $.model.subagents, Date.now())
       })
     },
 
@@ -10903,7 +10984,12 @@ export const BareApp = Html.component({
           return $.model
         }
         const nextSyncedSeq = Math.max($.model.lastSyncedSeq, result.lastEventSeq ?? 0)
-        if (bareMessagesEquivalent($.model.messages, result.messages)) {
+        const mergedLoadedMessages = mergeBareMessageClientMetadata(
+          $.model.messages,
+          result.messages,
+          result.conversationId
+        )
+        if (bareMessagesEquivalent($.model.messages, mergedLoadedMessages)) {
           return nextSyncedSeq !== $.model.lastSyncedSeq
             ? $.evolve({ lastSyncedSeq: nextSyncedSeq })
             : $.model
@@ -10912,8 +10998,8 @@ export const BareApp = Html.component({
         queueMicrotask(() => scrollThreadToBottom(false, true))
         return $.evolve({
           lastSyncedSeq: nextSyncedSeq,
-          nextSeq: Math.max($.model.nextSeq, result.messages.length + 1),
-          messages: syncSubagentsOntoMessages(result.messages, $.model.subagents, Date.now())
+          nextSeq: Math.max($.model.nextSeq, mergedLoadedMessages.length + 1),
+          messages: syncSubagentsOntoMessages(mergedLoadedMessages, $.model.subagents, Date.now())
         })
       }
       scrollThreadToBottom(true)
@@ -10921,12 +11007,17 @@ export const BareApp = Html.component({
         scrollThreadToBottom(true)
         focusBareInput(true)
       })
+      const loadedMessages = mergeBareMessageClientMetadata(
+        [],
+        result.messages,
+        result.conversationId
+      )
       const loadedModel: BareModel = {
         ...$.model,
         loadingConversationId: "",
         lastSyncedSeq: Math.max($.model.lastSyncedSeq, result.lastEventSeq ?? 0),
-        nextSeq: Math.max($.model.nextSeq, result.messages.length + 1),
-        messages: syncSubagentsOntoMessages(result.messages, $.model.subagents, Date.now())
+        nextSeq: Math.max($.model.nextSeq, loadedMessages.length + 1),
+        messages: syncSubagentsOntoMessages(loadedMessages, $.model.subagents, Date.now())
       }
       const pending =
         $.model.pendingWakeups &&

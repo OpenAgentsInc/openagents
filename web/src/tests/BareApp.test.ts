@@ -5648,7 +5648,12 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         }
 
         const submitted: Array<string> = []
-        const testLayer = makeBareTestLayer(submitted)
+        const testLayer = makeBareTestLayer(submitted, {
+          hydratedConversation: {
+            conversationId: "conv-ergo-live",
+            messages: []
+          }
+        })
 
         try {
           yield* Effect.gen(function* () {
@@ -5679,10 +5684,18 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* play.click(Locator.testId("bare-submit"))
             yield* TestHost.settle
 
-            dispatchBareWorkerEvent({ kind: "reply", text: "Ergo routes top-8 of 256 experts." }, 1000)
+            dispatchBareWorkerEvent(
+              {
+                kind: "reply",
+                conversationId: "conv-ergo-live",
+                text: "Ergo routes top-8 of 256 experts."
+              },
+              1000
+            )
             dispatchBareWorkerEvent(
               {
                 kind: "ended",
+                conversationId: "conv-ergo-live",
                 ending: "finished",
                 text: "",
                 stats: {
@@ -5697,6 +5710,50 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               },
               2600
             )
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.testId("bare-msg-footer")).toExist()
+            yield* play
+              .expect(Locator.testId("bare-msg-metrics"))
+              .toHaveText("Psionic · Ergo 1.1T · 125.9 tok/s · 410ms TTFT · DSpark")
+
+            // Regression: Convex live snapshot arrives ~200ms after SaveBareAssistantTurn with
+            // server-assigned Convex IDs and no wire stats. Metrics must stay visible immediately
+            // without switching away and back (even if localStorage is unavailable/cleared).
+            window.localStorage.clear()
+            dispatchBareLiveSnapshot({
+              accountId: "wos_user_test",
+              conversationId: "conv-ergo-live",
+              lastEventSeq: 4,
+              updatedMs: 3000,
+              remoteStreaming: false,
+              messages: [
+                {
+                  id: "convex-u-ergo-1",
+                  role: "user",
+                  text: "Explain Ergo MoE routing",
+                  rawText: "Explain Ergo MoE routing",
+                  activity: [],
+                  errorText: "",
+                  startedAtMs: 900,
+                  durationMs: null,
+                  streaming: false,
+                  fadeActive: false
+                },
+                {
+                  id: "convex-a-ergo-1",
+                  role: "assistant",
+                  text: "Ergo routes top-8 of 256 experts.",
+                  rawText: "Ergo routes top-8 of 256 experts.",
+                  activity: [],
+                  errorText: "",
+                  startedAtMs: 1000,
+                  durationMs: null,
+                  streaming: false,
+                  fadeActive: false
+                }
+              ]
+            })
             yield* TestHost.settle
 
             yield* play.expect(Locator.testId("bare-msg-footer")).toExist()
