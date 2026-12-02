@@ -20,7 +20,7 @@ The chapters moved here on 2026-11-01, renumbered: Psionic 200–207 are
 chapters 1–8, 208–210 are 14–16, 251 is 17, 213 and 214 are 18 and 19, 252 is
 20, and 211 and 212 are 21 and 22. On 2026-11-27, the chapters retired their
 borrowed `psionic/examples/` detours and moved to Coder's own independent
-`coder/examples/` suite (`books/coder/examples.json`) exercising the live
+`books/coder/examples/` suite (`books/coder/examples.json`) exercising the live
 product runtime (`openagents/core/`, `coder/tui/`, `coax/lib/agent/`,
 `coax/lib/nostr/atif/`, and `coax/lib/gbench/`).
 

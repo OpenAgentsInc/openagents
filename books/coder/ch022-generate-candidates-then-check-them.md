@@ -55,11 +55,11 @@ This chapter's profile is `openagents-candidate-promotion-v1 (capability-gate.co
 
 ## Worked example
 
-The runnable example [candidate-eval.coax](../../coder/examples/candidate-eval.coax)
+The runnable example [candidate-eval.coax](examples/candidate-eval.coax)
 drives both `coax/lib/agent/desktop/capability-gate.coax` and
 `coax/lib/gbench/policy.coax` directly.
 
-<!-- source: coder/examples/candidate-eval.coax example -->
+<!-- source: books/coder/examples/candidate-eval.coax example -->
 ```jai
 main :: () {
   // Part A: Local capability promotion gate (`capability-gate.coax`, used by oa-worker)
@@ -128,7 +128,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run coder/examples/candidate-eval.coax
+coax/bin/coax run books/coder/examples/candidate-eval.coax
 ```
 
 ```text
@@ -144,7 +144,7 @@ hillclimb scaffold mismatch: REJECTED (rejected_scaffold_mismatch)
 hillclimb golden regression: REJECTED (rejected_golden_regressed)
 ```
 
-The checked fixture is [candidate-eval.out](../../coder/examples/candidate-eval.out).
+The checked fixture is [candidate-eval.out](examples/candidate-eval.out).
 
 ## Live self-test
 
@@ -165,7 +165,7 @@ coax/web/tool.sh coax/lib/agent/desktop/capability-eval.coax selftest
 - [x] `capability-gate.coax`, `capability-author.coax`, `capability-eval.coax`,
   and `gbench/policy.coax` enforce `#authority` two-arm promotion with held-out
   coverage and verified ATIF-v1.8 digests.
-- [x] `coder/examples/candidate-eval.coax` matches
-  `coder/examples/candidate-eval.out` in debug and release.
+- [x] `books/coder/examples/candidate-eval.coax` matches
+  `books/coder/examples/candidate-eval.out` in debug and release.
 - [ ] Bounded multi-candidate code-patch repair loops are wired into `oa-worker`
   and measured on held-out repository tasks.

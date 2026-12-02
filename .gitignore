@@ -5,9 +5,6 @@ target/
 /target-mc/
 /target-voyager/
 /target-coder-one/
-/.coder/*
-# the folders a chat's worktree clones in from the main checkout (apps/openagents-desktop/Worktree.swift, #13758)
-!/.coder/worktree.json
 
 # Local build products; measurement records and fixtures stay tracked.
 # Scratch of remote builds (coax/remote/remote.sh never sends it, #13181).
@@ -92,9 +89,6 @@ build/pipeline/
 # Coax Native generated package and immutable runtime configuration.
 /apps/ios/Starter/
 /apps/ios/Native.plist
-
-# Generated resident environment service C and native binaries.
-/coder/build/
 
 # Coder Desktop evaluation run logs and headless host driver build output.
 /evals/openagents-desktop/results/

@@ -1,16 +1,12 @@
 # 23. `openagents coder`
 
-> **Status: partly implemented.** `openagents coder` runs `run` (with
-> `--detach`), `ls`, `status`, `log`, `stop`, `fork`, `route`, `attach`,
-> `replay`, `bench`, `watch` and `policy`, with `--json` and the spec's exit
-> codes, and with no verb opens the terminal UI. `trigger` and `router` run
-> chapter 17's Router. `watch` and `policy` work locally through that Router
-> instead of a server. Each conversation is a session file in
-> `~/.openagents/coder/sessions`. `coder mcp` serves the verbs as MCP tools
-> on stdio, and Claude Code drives Coder through it. `--on ssh:DEST` runs
-> any verb on another machine, and `coder daemon` attaches a machine that
-> starts queued jobs within its grant. Still to come: a live `--on cloud`,
-> which waits on a pool host that can bootstrap current main.
+> **Status: unimplemented — design draft.** The earlier Coax CLI/TUI implementation
+> (`coder/tui/` and `apps/cli/coder.coax`) has been retired in favor of the
+> Effect coding agent (`apps/desktop/`, `apps/web/`, `packages/agent/`). This
+> chapter preserves the `openagents coder` command-line verb design (`run`,
+> `ls`, `status`, `log`, `stop`, `fork`, `route`, `attach`, `replay`, `bench`,
+> `watch`, `policy`, `trigger`, `router`, `mcp`, `daemon`, `--on ssh:DEST`) as
+> architectural reference.
 
 The [offline repository journey](../../docs/coder/repository-pilot.md) now
 checks the CLI through visible failure, edit, fork, input verification,
@@ -52,7 +48,7 @@ Every chapter in this book ends in a verb. This chapter puts them into the
 ## What runs
 
 The `coder` domain is
-[apps/cli/coder.coax](../../apps/cli/coder.coax). It
+`apps/cli/coder.coax`. It
 finds the checkout (`OPENAGENTS_SOURCE`, or the one the binary was built
 in) and replaces itself with `coder/tui/coder.sh`, which rebuilds
 `coder/tui/coder.coax` when it is stale. So the terminal UI gets the
@@ -138,7 +134,7 @@ Router of chapters 17 and 20 on this machine:
 
 ### The verbs as MCP tools
 
-`coder mcp` ([mcp.coax](../../coder/tui/mcp.coax)) is an MCP server on
+`coder mcp` (`mcp.coax`) is an MCP server on
 standard input and output, one JSON-RPC message a line. It answers
 `initialize`, `ping`, `tools/list` and `tools/call`, and each tool runs the
 matching verb as a child process, so the tools and the verbs can't drift
@@ -169,7 +165,7 @@ answered with the number of sessions on the machine.
 ### Running on another machine
 
 `--on ssh:DEST` or `--on cloud` sends any verb to another machine.
-[coder/tui/remote.coax](../../coder/tui/remote.coax) runs it there over
+`coder/tui/remote.coax` runs it there over
 `ssh`, as `cd "$HOME"/openagents && coder/tui/coder.sh VERB ...`, and relays
 each line of output as it arrives. `--remote-repo DIR` names a different
 checkout on that machine. `DEST` is an ssh host or alias, made only of
@@ -196,7 +192,7 @@ and sent when DEST answers.
 
 ### The session log
 
-[coder/tui/session.coax](../../coder/tui/session.coax) writes one JSON
+`coder/tui/session.coax` writes one JSON
 object a line, appended as things happen:
 
 | Line | Fields |

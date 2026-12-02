@@ -45,7 +45,7 @@ so Coder does not maintain a separate list of models.
 
 Each piece is a few functions in
 [coax/lib/tui/tui.coax](../../coax/lib/tui/tui.coax), and the program wires
-them together in [coder/tui/coder.coax](../../coder/tui/coder.coax).
+them together in `coder/tui/coder.coax`.
 
 **Output.** Everything the program writes goes into a `TuiOut` buffer
 first: text with `tui_put`, escape sequences with `tui_csi`, and styles with

@@ -57,11 +57,11 @@ This chapter's profile is `cs-consent-v1 + consent-gate.coax + openagents/core/m
 
 ## Worked example
 
-The runnable example [consent-gate.coax](../../coder/examples/consent-gate.coax) drives
+The runnable example [consent-gate.coax](examples/consent-gate.coax) drives
 the shared `CsLedger` consent engine backing `consent-gate.coax` and
 `coder/tui/gate.coax` alongside `openagents/core/members.coax`.
 
-<!-- source: coder/examples/consent-gate.coax example -->
+<!-- source: books/coder/examples/consent-gate.coax example -->
 ```jai
 main :: () {
   // 1. Initialize consent ledger & session content graph (System One destination = tool 1, call)
@@ -126,7 +126,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run coder/examples/consent-gate.coax
+coax/bin/coax run books/coder/examples/consent-gate.coax
 ```
 
 ```text
@@ -139,7 +139,7 @@ tamper verify: why=digest at_event=2
 member bypass-immune: WalletPay=true nostr_publish=true nostr_status=false
 ```
 
-The checked fixture is [consent-gate.out](../../coder/examples/consent-gate.out).
+The checked fixture is [consent-gate.out](examples/consent-gate.out).
 
 ## Live CLI & protocol fixture
 
@@ -162,6 +162,6 @@ coax/web/tool.sh coax/lib/agent/engine/ledger-profile.coax proto/coder/consent-m
 - [x] `consent-gate.coax`, `coder/tui/gate.coax`, and `ledger-profile.coax`
   enforce hash-chained grants, minimization, redaction, revocation accounting,
   and replay checks on disk.
-- [x] `coder/examples/consent-gate.coax` matches `coder/examples/consent-gate.out`
+- [x] `books/coder/examples/consent-gate.coax` matches `books/coder/examples/consent-gate.out`
   in debug and release.
 - [ ] Desktop Settings/Privacy UI manages live consent grants and revocations.

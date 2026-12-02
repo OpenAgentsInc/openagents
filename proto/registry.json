@@ -3941,26 +3941,12 @@
       "check": "coax/web/tool.sh coax/lib/agent/cli/cli-json-goldens.coax proto/coder/cli-json-v1.json",
       "step": "C8",
       "files": [
-        "coder/tui/coder.coax",
-        "coder/tui/daemon.coax",
-        "coder/tui/credential.coax",
-        "coder/tui/plugins.coax",
-        "openagents/daemon/host.coax",
-        "coder/tui/route.coax",
-        "coder/tui/router.coax",
-        "coder/tui/gate.coax",
-        "coder/tui/memory.coax",
-        "coder/tui/mcp.coax",
-        "coder/tui/mcp_http.coax",
-        "coder/tui/remote.coax"
+        "openagents/daemon/host.coax"
       ],
       "tests": [
         "proto/coder/cli-json-v1.json",
         "coax/lib/agent/cli/cli-json-goldens.coax",
-        "coder/tui/tests/smoke.py",
-        "openagents/daemon/tests/host_smoke.coax",
-        "coder/tests/repository-v2.coax",
-        "coder/tui/tests/observability-checks.coax"
+        "openagents/daemon/tests/host_smoke.coax"
       ],
       "note": "What the Coder CLI prints for --json: usage, ls, status, import, run|fork --detach, stop, replay, bench, plugins, credential, queue, daemon, jobs, host list, decide, policy, router, consent, remember, revise, forget and recall (#13250, C8). json-output.coax writes each; it also writes the Router's log lines (router/log.jsonl, the same lines router --json prints), the sources file's entries, the daemon's job file and heartbeat, and reads the session rows for coder mcp, the local sessions route, a remote status line and the chat page. The fixture holds outputs the built CLI printed in a throwaway home; decide has only its error outputs there (no recorded System One answer exists). run, log and attach print openagents.session.v1 lines; route prints coder.route.v2; agents prints openagents.coder.agents.v1."
     },
@@ -3995,13 +3981,10 @@
       "files": [
         "openagents/workers/legacy/mcworker.coax",
         "coax/lib/agent/engine/mcworker-client.coax",
-        "coder/tui/microcoder.coax",
-        "coax/lib/agent/engine/run.coax",
-        "coder/tui/memory.coax"
+        "coax/lib/agent/engine/run.coax"
       ],
       "tests": [
-        "coax/lib/agent/engine/mcworker-profile.coax",
-        "coder/tests/journal-worker.coax"
+        "coax/lib/agent/engine/mcworker-profile.coax"
       ],
       "note": "What Microcoder's worker (openagents/workers/legacy/mcworker.coax) and its owners say over the worker's stdin and stdout, one JSON object a line: task, answer, stop, forget, embed one way; journal, ready, reply, attempt, command, view, ask, ended, embedding the other. mcworker-wire.coax writes and reads every line for both ends. The attempt line is coder.observability.v2's record with a null engine, written by stream.coax's cst_attempt. The profile holds 137 lines that the Coder CLI and the worker wrote before the codec, with the model's and Vertex's answers replayed from recordings in the repository or scripted; the check reads each and writes it back to the same bytes."
     },
@@ -4451,77 +4434,6 @@
       "note": "System One Front v2alpha1 RoutePlan (#14056): capability_packs, compute_tier, explicit_delegate, continue_active, missing_capability_hint, effort, and door telemetry."
     },
     {
-      "id": "coder.seal.v1",
-      "kind": "proto",
-      "owner": "coder",
-      "schema": "proto/openagents/coder/qualification/v1/evidence.proto#Seal",
-      "codec": "coder/tests/evidence.coax",
-      "check": "coax/web/tool.sh coder/tests/evidence-goldens.coax proto/coder/qualification-v1.json",
-      "step": "C4",
-      "files": [
-        "proto/coder/qualification-v1.json"
-      ],
-      "tests": [
-        "proto/coder/qualification-v1.json",
-        "coder/tests/evidence-goldens.coax",
-        "coder/tests/qualify.coax",
-        "coax/web/wire-check.coax"
-      ],
-      "note": "Qualification file seal (docs/protocol/coder-qualification-v1.md). Encoded and read by coder/tests/evidence.coax; pinned byte for byte in proto/coder/qualification-v1.json."
-    },
-    {
-      "id": "coder.checkpoints.v1",
-      "kind": "proto",
-      "owner": "coder",
-      "schema": "proto/openagents/coder/qualification/v1/evidence.proto#Checkpoints",
-      "codec": "coder/tests/evidence.coax",
-      "check": "coax/web/tool.sh coder/tests/evidence-goldens.coax proto/coder/qualification-v1.json",
-      "step": "C4",
-      "files": [
-        "proto/coder/qualification-v1.json"
-      ],
-      "tests": [
-        "proto/coder/qualification-v1.json",
-        "coder/tests/evidence-goldens.coax",
-        "coder/tests/qualify.coax"
-      ],
-      "note": "Qualification checkpoint seal pairs (docs/protocol/coder-qualification-v1.md). Encoded and read by coder/tests/evidence.coax."
-    },
-    {
-      "id": "coder.execution.v1",
-      "kind": "proto",
-      "owner": "coder",
-      "schema": "proto/openagents/coder/qualification/v1/evidence.proto#Execution",
-      "codec": "coder/tests/evidence.coax",
-      "check": "coax/web/tool.sh coder/tests/evidence-goldens.coax proto/coder/qualification-v1.json",
-      "step": "C4",
-      "files": [
-        "proto/coder/qualification-v1.json"
-      ],
-      "tests": [
-        "proto/coder/qualification-v1.json",
-        "coder/tests/evidence-goldens.coax"
-      ],
-      "note": "Qualification execution receipt (docs/protocol/coder-qualification-v1.md). Single encoder in coder/tests/evidence.coax with budget_ms as an argument."
-    },
-    {
-      "id": "coder.qualification.v1",
-      "kind": "proto",
-      "owner": "coder",
-      "schema": "proto/openagents/coder/qualification/v1/evidence.proto#Qualification",
-      "codec": "coder/tests/evidence.coax",
-      "check": "coax/web/tool.sh coder/tests/evidence-goldens.coax proto/coder/qualification-v1.json",
-      "step": "C4",
-      "files": [
-        "proto/coder/qualification-v1.json"
-      ],
-      "tests": [
-        "proto/coder/qualification-v1.json",
-        "coder/tests/evidence-goldens.coax"
-      ],
-      "note": "Qualification receipt (docs/protocol/coder-qualification-v1.md). Encoded and read by coder/tests/evidence.coax; committed receipts under docs/verification/ re-encoded byte for byte."
-    },
-    {
       "id": "openagents.ai-call.v1",
       "kind": "proto",
       "owner": "coder",
@@ -4660,8 +4572,7 @@
       "step": "C7",
       "files": [
         "proto/coder/dictation-v1.json",
-        "apps/cli/dictate.coax",
-        "coder/tui/dictate.coax"
+        "apps/cli/dictate.coax"
       ],
       "tests": [
         "proto/coder/dictation-v1.json",
@@ -4695,13 +4606,11 @@
       "check": "coax/web/tool.sh coax/lib/agent/observe/session-reader-goldens.coax proto/coder/session-reader-v1.json",
       "step": "C10",
       "tests": [
-        "coder/tui/tests/session-reader-oracle.py",
         "coax/lib/agent/observe/session-reader-goldens.coax"
       ],
       "note": "What coder session-read, the coder_session_read tool and coder mcp answer about another tool's conversations (profile coder-session-reader). claude-history.coax holds every opening of the envelope and writes a page; coder/tui/session-reader.coax adds a list's rows. The fixture is replies the Coder CLI printed, with the transcripts it read: the check holds each reply's keys to its message and requires the writer's exact bytes from the transcript. Its readers are models and MCP clients. docs/protocol/coder-session-reader-v1.md.",
       "files": [
         "proto/coder/session-reader-v1.json",
-        "coder/tui/session-reader.coax",
         "coax/lib/agent/observe/claude-files.coax"
       ]
     },
@@ -4768,86 +4677,6 @@
       "note": "router.json. Kept local: route.coax reads it (agr_route) and holds the one default a local setup writes (agr_router_local, which the Metaverse Engine's chat calls). The spec's coder.router.v1 is a different thing; the plan fixes the name clash."
     },
     {
-      "id": "openagents.cache.github.v1",
-      "kind": "local",
-      "owner": "coder",
-      "schema": "",
-      "codec": "coder/golemancy/next-context.coax",
-      "check": "",
-      "step": "S1",
-      "note": "Golemancy's cache of GitHub answers. Kept local."
-    },
-    {
-      "id": "coder-session-sibling-files",
-      "kind": "local",
-      "owner": "coder",
-      "schema": "",
-      "codec": "coder/tui/coder.coax",
-      "check": "",
-      "step": "S1",
-      "note": "ID.pid, ID.stop, ID.turnstop, ID.answer, ID.inbox/*.msg, ID.acp, ID.remote beside a session log. Same machine. Also used by coder/tui/router.coax, host.coax, acp.coax and remote.coax."
-    },
-    {
-      "id": "coder-router-files",
-      "kind": "local",
-      "owner": "coder",
-      "schema": "",
-      "codec": "coder/tui/router.coax",
-      "check": "",
-      "step": "S1",
-      "note": "router/log.jsonl, router/sources.json, router/threads, outbox/. Coder only."
-    },
-    {
-      "id": "coder-daemon-files",
-      "kind": "local",
-      "owner": "coder",
-      "schema": "",
-      "codec": "coder/tui/daemon.coax",
-      "check": "",
-      "step": "S1",
-      "note": "daemon.json and jobs/. Coder only."
-    },
-    {
-      "id": "coder-credentials",
-      "kind": "local",
-      "owner": "coder",
-      "schema": "",
-      "codec": "coder/tui/credential.coax",
-      "check": "",
-      "step": "S1",
-      "note": "NAME.env credential files. Coder only."
-    },
-    {
-      "id": "coder-plugin-manifests",
-      "kind": "local",
-      "owner": "coder",
-      "schema": "",
-      "codec": "coder/tui/plugins.coax",
-      "check": "",
-      "step": "S1",
-      "note": "Plain manifests, or a signed NIP-78 event (external)."
-    },
-    {
-      "id": "golems-cache",
-      "kind": "local",
-      "owner": "coder",
-      "schema": "",
-      "codec": "coder/golemancy/golems.coax",
-      "check": "",
-      "step": "S1",
-      "note": "The golem5 cache, snapshot lines T G M Q, issues.tsv, hosts.txt. One app writes and reads it; the name carries its version."
-    },
-    {
-      "id": "issue-claim-file",
-      "kind": "local",
-      "owner": "coder",
-      "schema": "",
-      "codec": "coder/golemancy/next-context.coax",
-      "check": "",
-      "step": "S1",
-      "note": "The everglade-owner claim file (a pid)."
-    },
-    {
       "id": "claude-code-stream-json",
       "kind": "external",
       "owner": "coder",
@@ -4885,30 +4714,6 @@
       "check": "",
       "step": "C13",
       "note": "Cursor's agent stream-json frames. Anticorruption layer: coax/lib/agent/cursor/ is the only folder that parses this format, and its output is our own record types (CuEvent, CuRun)."
-    },
-    {
-      "id": "agent-client-protocol",
-      "kind": "external",
-      "owner": "coder",
-      "schema": "",
-      "codec": "coder/tui/acp.coax",
-      "check": "",
-      "step": "C13",
-      "note": "ACP, as a client and as coder acp. Anticorruption layer: coder/tui/acp.coax is the only file that parses this format, and its output is our own record types (CdAcp, CdAcpSession, CdAcpClient)."
-    },
-    {
-      "id": "model-context-protocol",
-      "kind": "external",
-      "owner": "coder",
-      "schema": "",
-      "codec": "coder/tui/mcp.coax",
-      "check": "coax/bin/coax test coder/tui/tests/mcp-external-checks.coax",
-      "step": "C13",
-      "tests": [
-        "proto/external/model-context-protocol.json",
-        "coder/tui/tests/mcp-external-checks.coax"
-      ],
-      "note": "MCP JSON-RPC on stdio for coder mcp. Anticorruption layer: coder/tui/mcp.coax is the only file that parses this format, and its output is our own record types and tool calls."
     },
     {
       "id": "provider-usage-apis",
@@ -6421,9 +6226,7 @@
       "step": "new",
       "files": [
         "openagents/daemon/host-providers.coax",
-        "coax/lib/agent/accounts/claude.coax",
-        "coder/tui/usage.coax",
-        "coder/tui/tests/smoke.py"
+        "coax/lib/agent/accounts/claude.coax"
       ]
     },
     {

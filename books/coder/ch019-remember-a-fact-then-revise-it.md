@@ -57,11 +57,11 @@ This chapter's profile is `openagents-memory-v1 (openagents/core/memory.coax + m
 
 ## Worked example
 
-The runnable example [memory-lifecycle.coax](../../coder/examples/memory-lifecycle.coax)
+The runnable example [memory-lifecycle.coax](examples/memory-lifecycle.coax)
 exercises both `openagents/core/memory.coax` and the hash-chained event log
 backing `coax/lib/agent/engine/memory-log.coax` and `coder/tui/memory.coax`.
 
-<!-- source: coder/examples/memory-lifecycle.coax example -->
+<!-- source: books/coder/examples/memory-lifecycle.coax example -->
 ```jai
 main :: () {
   // Part A: OpenAgents Core memory governance (`openagents/core/memory.coax`)
@@ -126,7 +126,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run coder/examples/memory-lifecycle.coax
+coax/bin/coax run books/coder/examples/memory-lifecycle.coax
 ```
 
 ```text
@@ -137,13 +137,13 @@ citation drift: before_update=stale stale_revise=source fresh_revise=ok after_up
 forget & replay: forget=ok look_editor=forgotten holds_vim=false holds_helix=false verify=ok replay=ok same=true
 ```
 
-The checked fixture is [memory-lifecycle.out](../../coder/examples/memory-lifecycle.out).
+The checked fixture is [memory-lifecycle.out](examples/memory-lifecycle.out).
 
 ## Live CLI & protocol fixture
 
 `coder remember`, `coder revise`, `coder forget`, and `coder recall` operate on
 `~/.openagents/coder/memory/events.jsonl` through
-[`coder/tui/memory.coax`](../../coder/tui/memory.coax) and
+`coder/tui/memory.coax` and
 [`coax/lib/agent/engine/memory-log.coax`](../../coax/lib/agent/engine/memory-log.coax),
 gating outbound recalled facts through [Chapter 18](ch018-consent-before-sharing.md)'s
 consent ledger before injecting them into any worker (`oa-worker`, Claude Code,
@@ -160,6 +160,6 @@ Codex, Cursor, or Antigravity).
   and secret-scanning gates pass `#authority` checks and run in `oa-worker.coax`.
 - [x] `memory-log.coax` and `coder/tui/memory.coax` pass `ledger-profile.coax`
   against `proto/coder/consent-memory-ledgers-v1.json`.
-- [x] `coder/examples/memory-lifecycle.coax` matches
-  `coder/examples/memory-lifecycle.out` in debug and release.
+- [x] `books/coder/examples/memory-lifecycle.coax` matches
+  `books/coder/examples/memory-lifecycle.out` in debug and release.
 - [ ] Desktop UI exposes live memory inspection, revision, and forgetting.

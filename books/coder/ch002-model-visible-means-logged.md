@@ -42,13 +42,13 @@ This chapter's profile is `openagents-transcript-ajr1-v1, bounded CPU; coder-own
 
 ## Worked example
 
-The runnable example [transcript-log.coax](../../coder/examples/transcript-log.coax)
+The runnable example [transcript-log.coax](examples/transcript-log.coax)
 exercises both `openagents/core/transcript_dag.coax` and
 `coax/lib/agent/journal.coax`: main-chain vs. sidechain appends, snipping,
 compact boundaries, sync-failure poisoning, single-bit tamper rejection, and
 out-of-order replay refusal.
 
-<!-- source: coder/examples/transcript-log.coax example -->
+<!-- source: books/coder/examples/transcript-log.coax example -->
 ```jai
 main :: () {
   // Part A: Append-only transcript DAG with sidechain isolation, snipping, and compact boundary
@@ -99,7 +99,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run coder/examples/transcript-log.coax
+coax/bin/coax run books/coder/examples/transcript-log.coax
 ```
 
 ```text
@@ -111,7 +111,7 @@ ajr1 tamper check: read_ok=false
 ajr1 frame 1: ok=true seq=2 replay_out_of_order_ok=false head=5326063954cbb326
 ```
 
-The checked fixture is [transcript-log.out](../../coder/examples/transcript-log.out),
+The checked fixture is [transcript-log.out](examples/transcript-log.out),
 matching byte-for-byte in debug and release.
 
 ## Checks and production adoption
@@ -122,7 +122,7 @@ matching byte-for-byte in debug and release.
 - Adopted in [`openagents/runtime/oa-worker.coax`](../../openagents/runtime/oa-worker.coax) and
   [`openagents/daemon/host.coax`](../../openagents/daemon/host.coax), with native Linux host
   verification in [`coax/lib/agent/native-profile.coax`](../../coax/lib/agent/native-profile.coax)
-  and [`coder/tests/journal-worker.coax`](../../coder/tests/journal-worker.coax).
+  and `coder/tests/journal-worker.coax`.
 
 ## Done means
 
@@ -130,5 +130,5 @@ matching byte-for-byte in debug and release.
   under `#authority`.
 - [x] AJR1 durable frames refuse sync-failure reuse, byte tampering, and
   out-of-order replay.
-- [x] `coder/examples/transcript-log.coax` matches
-  `coder/examples/transcript-log.out` in debug and release.
+- [x] `books/coder/examples/transcript-log.coax` matches
+  `books/coder/examples/transcript-log.out` in debug and release.

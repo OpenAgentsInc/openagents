@@ -48,12 +48,12 @@ This chapter's profile is `openagents-prompt-cache-v1, bounded CPU`:
 
 ## Worked example
 
-The runnable example [prompt-cache.coax](../../coder/examples/prompt-cache.coax) runs
+The runnable example [prompt-cache.coax](examples/prompt-cache.coax) runs
 context freezing, `oa_build_prompt_profile`, wire prefix splitting, two-turn
 cache-break forensics, and cloud TTL expiry detection directly against the real
 product modules.
 
-<!-- source: coder/examples/prompt-cache.coax example -->
+<!-- source: books/coder/examples/prompt-cache.coax example -->
 ```jai
 main :: () {
   st: [1] FlawedSessionState;
@@ -114,19 +114,19 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run coder/examples/prompt-cache.coax
+coax/bin/coax run books/coder/examples/prompt-cache.coax
 ```
 
 ```text
 context freeze: git_cached=true user_cached=true midnight_rollover_detected=true
-prompt profile bytes=463
+prompt profile bytes=420
 wire split: strategy=global needs_tool_marker=false blocks=3
 forensics turn 1: diff_mask=0 break=none
 forensics turn 2: diff_mask=2 break=client
 cloud ttl: 199s=warm 300s_8k=expired 300s_24k=expired_compact
 ```
 
-The checked fixture is [prompt-cache.out](../../coder/examples/prompt-cache.out).
+The checked fixture is [prompt-cache.out](examples/prompt-cache.out).
 
 ## What remains
 
@@ -138,7 +138,7 @@ The checked fixture is [prompt-cache.out](../../coder/examples/prompt-cache.out)
 
 - [x] Context freezing, wire prefix splitting, cache-break forensics, and cloud
   TTL expiry pass `#authority` checks and are adopted by `openagents/runtime/oa-worker.coax`.
-- [x] `coder/examples/prompt-cache.coax` matches `coder/examples/prompt-cache.out`
+- [x] `books/coder/examples/prompt-cache.coax` matches `books/coder/examples/prompt-cache.out`
   in debug and release.
 - [ ] Server-side prefix-cache hit rate and prefill savings are benchmarked
   end-to-end across a multi-turn coding suite.

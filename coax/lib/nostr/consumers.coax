@@ -60,7 +60,7 @@ CP_BUILD :: [CP_CONSUMERS] string.[
   "coax/web/agent/Dockerfile",
   "coax/web/unlock/package.json",
   "apps/ios/build.sh",
-  "coder/tui/coder.sh"];
+  "openagents/daemon/host.coax"];
 CP_COMPILER :: [CP_CONSUMERS] string.[
   "coax c (C11) then gcc -O2, OpenSSL 3 TLS (tls-env.sh)",
   "coax c (C11) then cc, OpenSSL 3 TLS (tls-env.sh)",

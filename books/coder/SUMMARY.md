@@ -44,7 +44,7 @@
 
 ## VI. The command line
 
-- [23. `openagents coder`](ch023-openagents-coder.md) — partly implemented
+- [23. `openagents coder`](ch023-openagents-coder.md) — design draft
 
 ## VII. What other coding agents teach
 

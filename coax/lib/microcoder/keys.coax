@@ -584,7 +584,7 @@ MK_COMMAND_SECONDS :: 120;
 
 // Self-knowledge line included in environment.self when cwd is an openagents checkout (#13978),
 // so questions about Microcoder's own prompt and behavior have a direct repository answer.
-MK_SELF_KNOWLEDGE :: "This workspace is an openagents checkout: Microcoder's system prompt is MC_SYSTEM in coax/lib/microcoder/loop.coax, its run loop is coax/lib/microcoder/run.coax, and its worker is coder/tui/mcworker.coax. Questions about your own prompt or behavior are normal repository questions — inspect and cite these files directly.";
+MK_SELF_KNOWLEDGE :: "This workspace is an openagents checkout: Microcoder's system prompt is MC_SYSTEM in coax/lib/microcoder/loop.coax, its run loop is coax/lib/microcoder/run.coax, and its worker is openagents/workers/legacy/mcworker.coax. Questions about your own prompt or behavior are normal repository questions — inspect and cite these files directly.";
 
 mk_join_rel :: (out: [] u8, dir: string, rel: string) -> string {
   n := mk_cat(out, 0, dir);

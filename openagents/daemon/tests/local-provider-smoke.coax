@@ -6,13 +6,14 @@
 #load "../../../coax/lib/agent/environment/local-request.coax";
 tool_main :: ()->int #export_c #effects(all) {
  s:[1]Sm;rp:[1]Rp;cwd:[1024]u8;repo:=fs_cwd(cwd[..]);s[0].nrepo=sm_cat(s[0].repo[..],0,repo);
- s[0].ncoder=sm_cat(s[0].coder[..],0,repo);s[0].ncoder=sm_cat(s[0].coder[..],s[0].ncoder,"/coder/tui/coder.sh");
+ s[0].ncoder=sm_cat(s[0].coder[..],0,repo);s[0].ncoder=sm_cat(s[0].coder[..],s[0].ncoder,"/coax/web/tool.sh");
+ s[0].nhost_src=sm_cat(s[0].host_src[..],0,repo);s[0].nhost_src=sm_cat(s[0].host_src[..],s[0].nhost_src,"/openagents/daemon/host.coax");
  t:[1024]u8;tmp:=fs_temp("oa-local-provider.",t[..]);if tmp.count==0 {return 2;}s[0].ntmp=sm_cat(s[0].tmp[..],0,tmp);s[0].nhome=sm_cat(s[0].home[..],0,tmp);
  defer {cleanup:=[3]string.["rm","-rf",tmp];sm_exec(s[..],rp[..],cleanup[..],10000);}
  sm_env(s[..],0,"CODER_HOME",tmp);sm_env(s[..],1,"HOME",tmp);sm_env(s[..],2,"CODER_USAGE_KEYCHAIN","0");sm_env(s[..],3,"ANTHROPIC_API_KEY","");sm_env(s[..],4,"OPENAGENTS_NIP_HOST_RELAY","ws://localhost:1");sm_env(s[..],5,"NO_OPEN_BROWSER","1");
  key:=[1]string.["key"];sm_host(s[..],rp[..],key[..]);if rp[0].status!=0 {tool_errln("local-provider: isolated CLI did not build/start");return 1;}
  p:[1400]u8;file:=sm_in_tmp(s[..],".openagents/coder/host/environment.json",p[..]);e:[1]EaConfiguration;e[0].enabled=true;_=pa_copy(e[0].device[..],"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");_=pa_copy(e[0].grant[..],"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");e[0].nw=pa_copy(e[0].workspace[..],tmp);e[0].nh=pa_copy(e[0].history[..],tmp);e[0].nl=pa_copy(e[0].label[..],"Fixture");bytes:[8192]u8;n:=ea_config_write(e[..],bytes[..]);if n<1 || !fs_write(file,cast(string)bytes[0..<n]) {return 1;}
- av:=[7]string.[sm_str(s[0].coder[..],s[0].ncoder),"host","serve","--engine","echo","--for","30"];resident:=sm_spawn(s[..],av[..],false);if resident<0 {return 1;}defer {sm_stop(resident);}
+ av:=[8]string.[sm_str(s[0].coder[..],s[0].ncoder),sm_str(s[0].host_src[..],s[0].nhost_src),"host","serve","--engine","echo","--for","30"];resident:=sm_spawn(s[..],av[..],false);if resident<0 {return 1;}defer {sm_stop(resident);}
  line:[4096]u8;started:=false;deadline:=proc_now_ms()+120000;
  while !started && proc_now_ms()<deadline {got:=proc_line(resident,deadline-proc_now_ms(),line[..]);if got<0 {break;}started=sm_has(cast(string)line[0..<got],"Coder host ");}
  if !started {err:[8192]u8;tool_errln("local-provider: isolated listener did not start");tool_errln(proc_stderr(resident,err[..]));return 1;}

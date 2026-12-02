@@ -146,7 +146,7 @@ Each source has a policy in `~/.openagents/coder/router/sources.json`:
   "spam":{"mode":"ignore","authors":["*"]}}}
 ```
 
-`coder router` ([router.coax](../../coder/tui/router.coax), `rt_fast`)
+`coder router` (`router.coax`, `rt_fast`)
 decides in code, on the source, the author and the Thread only:
 
 | Event | Fate |
@@ -174,7 +174,7 @@ failing in the parser tests, can someone fix it?" started a Worker, and
 ### Batching
 
 The candidates that arrive between two passes enter one request together
-(`rt_batch` in [router.coax](../../coder/tui/router.coax)). The state is
+(`rt_batch` in `router.coax`). The state is
 `{"events":[{"n":0,"event":{...},"policy":...},...]}`, each event's text cut
 to 1,500 bytes, with one yes-or-no question per event, `e0`, `e1` and so on.
 A batch holds at most eight events, and the rest wait for the next pass,

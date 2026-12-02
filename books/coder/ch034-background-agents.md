@@ -223,5 +223,5 @@ heartbeats is a different thing, and Coder keeps that.
 - [packages/sandbox-runtime/src/sandbox_runtime/repository_boot.py](https://github.com/ColeMurray/background-agents/blob/80426f42e72abf3f76f71d00045b0e8b77224224/packages/sandbox-runtime/src/sandbox_runtime/repository_boot.py)
 - [packages/sandbox-runtime/src/sandbox_runtime/harness/](https://github.com/ColeMurray/background-agents/tree/80426f42e72abf3f76f71d00045b0e8b77224224/packages/sandbox-runtime/src/sandbox_runtime/harness)
 - [packages/sandbox-runtime/src/sandbox_runtime/tools/spawn-child.js](https://github.com/ColeMurray/background-agents/blob/80426f42e72abf3f76f71d00045b0e8b77224224/packages/sandbox-runtime/src/sandbox_runtime/tools/spawn-child.js)
-- Coder's side: [coder/tui/coder.coax](../../coder/tui/coder.coax), [coax/lib/agent/codex/](../../coax/lib/agent/codex/), [coax/lib/agent/claude/](../../coax/lib/agent/claude/).
+- Coder's side: `coder/tui/coder.coax`, [coax/lib/agent/codex/](../../coax/lib/agent/codex/), [coax/lib/agent/claude/](../../coax/lib/agent/claude/).
 - [Chapter plan](PLAN.md), Part VII; [DeepSeek Harness notes](../../psionic/docs/harness.md) for the Super-agent modules referred to above.

@@ -50,7 +50,7 @@ db_prompt_path :: (out: [] u8, turn: int) -> string {
 db_command :: (out: [] u8, turn: int, model: string) -> string {
   if turn <= 0 || !db_plain(model) { return ""; }
   pb: [256] u8; p := db_prompt_path(pb[..], turn);
-  n := json_raw(out, 0, "coder/tui/coder.sh run --json --engine claude");
+  n := json_raw(out, 0, "coax/web/tool.sh openagents/runtime/oa-worker.coax --json --engine claude");
   if model.count > 0 { n = json_raw(out, n, " --model "); n = json_raw(out, n, model); }
   n = json_raw(out, n, " \"$(cat "); n = json_raw(out, n, p); n = json_raw(out, n, ")\"; s=$?; rm -f "); n = json_raw(out, n, p); n = json_raw(out, n, "; exit $s");
   return ifx n < 0 then "" else cast(string) out[0..<n];

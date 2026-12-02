@@ -48,13 +48,13 @@ This chapter's profile is `openagents-query-loop-v1, bounded CPU; coder-owned-v1
 
 ## Worked example
 
-The runnable example [query-loop.coax](../../coder/examples/query-loop.coax) drives
+The runnable example [query-loop.coax](examples/query-loop.coax) drives
 `openagents/core/query_loop.coax` directly through four steps—tool rollovers,
 withheld `PROMPT_TOO_LONG` reactive compaction without incrementing
 `turn_count`, clean completion with `CacheSafeParams` capture, and a separate
 `max_turns = 2` cap refusal.
 
-<!-- source: coder/examples/query-loop.coax example -->
+<!-- source: books/coder/examples/query-loop.coax example -->
 ```jai
 main :: () {
   cfg := FlawedQueryConfig.{
@@ -107,7 +107,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run coder/examples/query-loop.coax
+coax/bin/coax run books/coder/examples/query-loop.coax
 ```
 
 ```text
@@ -118,7 +118,7 @@ step 4 (reply): terminal=true reason=completed save_cache_safe=true notify_done=
 max_turns cap (2): terminal=true reason=max_turns turn=3
 ```
 
-The checked fixture is [query-loop.out](../../coder/examples/query-loop.out), matching
+The checked fixture is [query-loop.out](examples/query-loop.out), matching
 byte-for-byte across debug and release builds.
 
 ## Checks and production adoption
@@ -131,13 +131,13 @@ byte-for-byte across debug and release builds.
   runtime adoption in [`openagents/runtime/oa-worker.coax`](../../openagents/runtime/oa-worker.coax).
 - Native journaled worker verification in
   [`coax/lib/agent/native-profile.coax`](../../coax/lib/agent/native-profile.coax)
-  and [`coder/tests/journal-worker.coax`](../../coder/tests/journal-worker.coax).
+  and `coder/tests/journal-worker.coax`.
 
 ## Done means
 
 - [x] Every turn transition and terminal exit is explicitly typed and checked
   under `#authority` in `openagents/core/query_loop.coax`.
-- [x] `coder/examples/query-loop.coax` matches `coder/examples/query-loop.out`
+- [x] `books/coder/examples/query-loop.coax` matches `books/coder/examples/query-loop.out`
   in both debug and release.
 - [x] `openagents/runtime/oa-worker.coax` runs the shared `openagents/core/` loop as
   OpenAgents Desktop's primary agent worker.

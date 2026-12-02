@@ -1158,7 +1158,7 @@ tr_micro_send :: (r: [] TrRun, msg: string) {
   if w[0].h < 0 {
     image: [4096] u8; worker := cl_getenv("CODER_MICRO_WORKER", image[..]);
     rb: [4096] u8; repo := cl_getenv("CODER_REPO", rb[..]);
-    if worker.count == 0 && repo.count == 0 { tr_finish(r, TR_FAILED, "CODER_REPO is not set: start Coder with coder/tui/coder.sh."); return; }
+    if worker.count == 0 && repo.count == 0 { tr_finish(r, TR_FAILED, "CODER_REPO is not set: set CODER_REPO or CODER_MICRO_WORKER."); return; }
     tb: [4200] u8; tn := tr_cat(tb[..], tr_cat(tb[..], 0, repo), TR_MC_TOOL);
     wb: [4200] u8; wn := tr_cat(wb[..], tr_cat(wb[..], 0, repo), TR_MC_WORKER);
     why := mcw_start(w, ifx worker.count > 0 then worker else cast(string) tb[0..<tn], ifx worker.count > 0 then "" else cast(string) wb[0..<wn], tr_cwd(r));

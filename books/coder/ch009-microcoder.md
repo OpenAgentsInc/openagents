@@ -154,7 +154,7 @@ Both keep their place in `DIR/.next`. The commands a step asks for still run
 for real, so a recording should ask for ones that give the same output on
 any machine.
 
-[coder/tui/fixtures/micro-replay](../../coder/tui/fixtures/micro-replay)
+`coder/tui/fixtures/micro-replay`
 holds two responses recorded from Vertex Gemini Flash for "Run `echo
 replay-check` and then tell me what it printed". Replayed with no
 credentials, the session log matched the live one line for line, and two

@@ -38,8 +38,8 @@ three verifiable pillars:
      allowlist (`gsm8k` admitted; `gpqa` canary and `aime` CC-BY-NC denied)
      before trajectories can be distilled into Psionic training data.
 3. **Live evaluation suites in this repository:**
-   - **Repository pilot:** [`coder/tests/repository.coax`](../../coder/tests/repository.coax)
-     and [`coder/tests/repository-summary.coax`](../../coder/tests/repository-summary.coax)
+   - **Repository pilot:** `coder/tests/repository.coax`
+     and `coder/tests/repository-summary.coax`
      ([journey guide](../../docs/coder/repository-pilot.md)).
    - **gBench & Terminal-Bench 4.1:** [`coax/lib/gbench/suites.coax`](../../coax/lib/gbench/suites.coax)
      and [`coax/lib/tbench/suites.coax`](../../coax/lib/tbench/suites.coax).
@@ -60,10 +60,10 @@ This chapter's profile is `openagents-atif-gbench-v1, coder-repository-pilot-v1,
 
 ## Worked example
 
-The runnable example [measure-atif.coax](../../coder/examples/measure-atif.coax) drives
+The runnable example [measure-atif.coax](examples/measure-atif.coax) drives
 `coax/lib/nostr/atif/log.coax` and `coax/lib/gbench/policy.coax` directly.
 
-<!-- source: coder/examples/measure-atif.coax example -->
+<!-- source: books/coder/examples/measure-atif.coax example -->
 ```jai
 main :: () {
   // 1. Emit a valid ATIF-v1.8 session -> 2 steps -> end trajectory log
@@ -150,7 +150,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run coder/examples/measure-atif.coax
+coax/bin/coax run books/coder/examples/measure-atif.coax
 ```
 
 ```text
@@ -160,7 +160,7 @@ gbench score: pass=PASS infra=INFRA_ERROR rate_bps=8000 wilson_95=[6269,9049] sc
 distill gate: gsm8k=admitted_permissive gpqa=denied_canary_benchmark aime=denied_non_commercial_license
 ```
 
-The checked fixture is [measure-atif.out](../../coder/examples/measure-atif.out).
+The checked fixture is [measure-atif.out](examples/measure-atif.out).
 
 ## What remains
 
@@ -172,7 +172,7 @@ The checked fixture is [measure-atif.out](../../coder/examples/measure-atif.out)
 - [x] ATIF-v1.8 logging/verification and gBench `#authority` scoring, Wilson CI,
   scaffold lock, and distillation license allowlists run in production tooling
   and `oa-worker`.
-- [x] `coder/examples/measure-atif.coax` matches `coder/examples/measure-atif.out`
+- [x] `books/coder/examples/measure-atif.coax` matches `books/coder/examples/measure-atif.out`
   in debug and release.
 - [ ] Periodic ablation reports compare harness additions on held-out coding
   tasks.

@@ -49,7 +49,7 @@ conversation turns and separately paginated inert compaction context
 
 ## In Coder
 
-[codex.coax](../../coder/tui/codex.coax) starts the server on the first
+`codex.coax` starts the server on the first
 message and keeps one thread; later messages are turns on it. By default
 the thread runs with approval policy `never` and sandbox
 `danger-full-access`, the same trust as the claude engine. With `--ask`,
@@ -57,7 +57,7 @@ the policy is `untrusted` in a `workspace-write` sandbox and each approval
 goes to the y/a/n prompt. Esc sends `turn/interrupt`; if Codex doesn't end
 the turn within 5 seconds, Coder ends the process.
 
-`df_unified` in [diff.coax](../../coder/tui/diff.coax) draws Codex's
+`df_unified` in `diff.coax` draws Codex's
 unified diffs with the same line numbers, colors and syntax highlighting as
 Claude Code's edits, and writes each one to the log as a `diff` line with
 its path and counts of added and removed lines.

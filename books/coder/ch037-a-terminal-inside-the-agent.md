@@ -61,7 +61,7 @@ alternate screen brings the main screen back, as it was.
 
 ## In Coder
 
-`cd_screen` in [coder.coax](../../coder/tui/coder.coax) runs a tool's
+`cd_screen` in `coder.coax` runs a tool's
 output through a 200-column emulator when it holds any control byte. Plain
 text passes through untouched. Every engine's results go through it: `$ `
 commands, Claude Code's and Codex's tool results, and Microcoder's
@@ -117,7 +117,7 @@ Each line goes into the session log as a `keys` line:
 
 With `--coder-tools` (chapter 10), Claude Code gets four tools for one
 terminal of its own, in
-[term.coax](../../coder/tui/term.coax):
+`term.coax`:
 
 | Tool | Does |
 | --- | --- |

@@ -523,8 +523,8 @@
         {
           "id": "query-loop",
           "kind": "coax-run",
-          "source": "coder/examples/query-loop.coax",
-          "stdout": "coder/examples/query-loop.out",
+          "source": "books/coder/examples/query-loop.coax",
+          "stdout": "books/coder/examples/query-loop.out",
           "exit_status": 0,
           "modes": [
             "debug",
@@ -535,8 +535,8 @@
         {
           "id": "transcript-log",
           "kind": "coax-run",
-          "source": "coder/examples/transcript-log.coax",
-          "stdout": "coder/examples/transcript-log.out",
+          "source": "books/coder/examples/transcript-log.coax",
+          "stdout": "books/coder/examples/transcript-log.out",
           "exit_status": 0,
           "modes": [
             "debug",
@@ -547,8 +547,8 @@
         {
           "id": "memory-lifecycle",
           "kind": "coax-run",
-          "source": "coder/examples/memory-lifecycle.coax",
-          "stdout": "coder/examples/memory-lifecycle.out",
+          "source": "books/coder/examples/memory-lifecycle.coax",
+          "stdout": "books/coder/examples/memory-lifecycle.out",
           "exit_status": 0,
           "modes": [
             "debug",

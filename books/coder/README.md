@@ -65,13 +65,12 @@ checks from measurements of real coding outcomes.
 
 ## Status
 
-Written 2026-11-01; updated 2026-11-27. Of the 43 chapters, 11 are
-implemented, 20 are partly implemented, 12 are written surveys, and 0 are
-design drafts. Coder now maintains its own runnable example suite in
-`coder/examples/` (`books/coder/examples.json`) exercising the live product
-runtime (`openagents/core/`, `coder/tui/`, `coax/lib/agent/`,
-`coax/lib/nostr/atif/`, and `coax/lib/gbench/`), paired with the native Linux
-`coder-owned-v1` journaled worker profile. The [registry](chapters.json) names
+Written 2026-11-01; updated 2026-12-02. Coder maintains its runnable example
+suite in `books/coder/examples/` (`books/coder/examples.json`) exercising the
+Coax runtime libraries (`openagents/core/`, `coax/lib/agent/`,
+`coax/lib/nostr/atif/`, and `coax/lib/gbench/`); the retired Coax TUI
+(`coder/tui/`) has been replaced by the Effect coding agent (`apps/desktop/`,
+`apps/web/`, `packages/agent/`). The [registry](chapters.json) names
 each chapter’s sources, qualified targets, and production adopters.
 
 | Status | Meaning |
@@ -108,7 +107,7 @@ each chapter’s sources, qualified targets, and production adopters.
 | [20. An agent that stays online](ch020-an-agent-that-stays-online.md) | Partly implemented: a resumable loop, a watchdog with provider rechecks, machine daemons, credential handles, a read ceiling for unnamed authors (checked live against chapter 6's attacks), channel rules and mail replies as Gmail drafts |
 | [21. Measure the harness](ch021-measure-the-harness.md) | Partly implemented: openagents-atif-gbench-v1, coder-repository-pilot-v1, gBench, Terminal-Bench 4.1, ATIF-v1.8 session-history friction scorecard, and Gym A/B subagent bench |
 | [22. Generate candidates, then check them](ch022-generate-candidates-then-check-them.md) | Partly implemented: openagents-candidate-promotion-v1 (capability-gate.coax + gbench/policy.coax), bounded CPU |
-| [23. `openagents coder`](ch023-openagents-coder.md) | Partly implemented: every verb, `--on ssh:DEST`, `coder daemon`, offline bench journey; `--on cloud` not live |
+| [23. `openagents coder`](ch023-openagents-coder.md) | Unimplemented: design draft (earlier Coax `coder/tui/` and `apps/cli/coder.coax` retired in favor of Effect coding agent) |
 | [24. DeepSeek Harness](ch024-deepseek-harness.md) | Written: deepseek-ai/deepseek-harness@ce7073d |
 | [25. Claude Code](ch025-claude-code.md) | Written: AtlantisPleb/cc@abcc009 |
 | [26. Codex](ch026-codex.md) | Written: openai/codex@a098129 |

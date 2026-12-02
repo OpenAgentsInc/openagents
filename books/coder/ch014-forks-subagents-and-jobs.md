@@ -33,7 +33,7 @@ policy, foreign history is outside the session's room and asks the person,
 or is refused by the ceiling. Its implementation is
 [`coax/lib/agent/observe/claude-history.coax`](../../coax/lib/agent/observe/claude-history.coax)
 with the file/CLI adapter in
-[`coder/tui/session-reader.coax`](../../coder/tui/session-reader.coax).
+`coder/tui/session-reader.coax`.
 It reads local JSONL without calling Claude, starting an engine session,
 writing a Coder log, or executing historical tool calls.
 
@@ -154,7 +154,7 @@ Chapter 17 runs many Workers, each of which may use this chapter's subagents.
 ### Forks
 
 `coder fork ID "TASK"` starts a new session from a parent's log
-([session.coax](../../coder/tui/session.coax), `cs_turns_text`). It reads
+(`session.coax`, `cs_turns_text`). It reads
 the parent's `user` and `reply` lines up to a turn boundary: all of them,
 or the first `TURN` with `--at`. Each message and reply is cut to 4,000
 bytes. The new session's first message carries them ahead of the task:
@@ -321,7 +321,7 @@ The child's session header records `report_to`, `allow`, `ceiling` and
 `coder run "TASK" --goal CHECK` records an objective as a shell command that
 decides when it is met. After each finished turn, Coder runs CHECK through
 `/bin/sh` in the session's folder (`cd_goal_check` in
-[coder.coax](../../coder/tui/coder.coax)), for at most 15 minutes. Exit 0 is
+`coder.coax`), for at most 15 minutes. Exit 0 is
 met, and the session ends. Otherwise the next turn's message is the check's
 failure:
 

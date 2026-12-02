@@ -27,7 +27,7 @@ the official SDK and where it is, or isn't, in Coax.
 
 ## In Coder
 
-[coder.coax](../../coder/tui/coder.coax) starts the CLI on the first
+`coder.coax` starts the CLI on the first
 message and sends later messages to the same session, so the conversation
 carries over. It asks for partial messages, so `content_block_delta` text
 streams into the reply as it arrives. It removes `ANTHROPIC_API_KEY` from

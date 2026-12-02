@@ -18,14 +18,13 @@
         "psionic:136"
       ],
       "source": [
-        "coder/examples/query-loop.coax",
-        "coder/examples/query-loop.out",
+        "books/coder/examples/query-loop.coax",
+        "books/coder/examples/query-loop.out",
         "openagents/core/query_loop.coax",
         "openagents/core/core.coax",
         "coax/lib/agent/journal-flow.coax",
         "coax/lib/agent/journal-file.coax",
-        "coax/lib/agent/native-profile.coax",
-        "coder/tests/journal-worker.coax"
+        "coax/lib/agent/native-profile.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -45,14 +44,13 @@
         "psionic:239"
       ],
       "source": [
-        "coder/examples/transcript-log.coax",
-        "coder/examples/transcript-log.out",
+        "books/coder/examples/transcript-log.coax",
+        "books/coder/examples/transcript-log.out",
         "openagents/core/transcript_dag.coax",
         "coax/lib/agent/journal.coax",
         "coax/lib/agent/journal-flow.coax",
         "coax/lib/agent/journal-file.coax",
-        "coax/lib/agent/native-profile.coax",
-        "coder/tests/journal-worker.coax"
+        "coax/lib/agent/native-profile.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -74,8 +72,8 @@
         2
       ],
       "source": [
-        "coder/examples/prompt-cache.coax",
-        "coder/examples/prompt-cache.out",
+        "books/coder/examples/prompt-cache.coax",
+        "books/coder/examples/prompt-cache.out",
         "openagents/core/prompt_cache.coax",
         "openagents/core/prompt_context.coax",
         "coax/lib/agent/engine/cache-policy.coax"
@@ -99,15 +97,14 @@
         1
       ],
       "source": [
-        "coder/examples/tool-capabilities.coax",
-        "coder/examples/tool-capabilities.out",
+        "books/coder/examples/tool-capabilities.coax",
+        "books/coder/examples/tool-capabilities.out",
         "openagents/core/tool.coax",
         "openagents/core/tool_exec.coax",
         "openagents/core/members.coax",
         "coax/lib/agent/journal-flow.coax",
         "coax/lib/agent/journal-file.coax",
-        "coax/lib/agent/native-profile.coax",
-        "coder/tests/journal-worker.coax"
+        "coax/lib/agent/native-profile.coax"
       ],
       "qualified_targets": [
         "cpu"
@@ -127,24 +124,21 @@
         4
       ],
       "source": [
-        "coder/examples/sandbox-approvals.coax",
-        "coder/examples/sandbox-approvals.out",
+        "books/coder/examples/sandbox-approvals.coax",
+        "books/coder/examples/sandbox-approvals.out",
         "openagents/core/permissions.coax",
         "openagents/core/shell_sandbox.coax",
         "openagents/core/members.coax",
-        "coder/tui/approvals.coax",
         "coax/lib/agent/engine/ceiling.coax",
         "coax/lib/agent/journal-flow.coax",
         "coax/lib/agent/journal-file.coax",
-        "coax/lib/agent/native-profile.coax",
-        "coder/tests/journal-worker.coax"
+        "coax/lib/agent/native-profile.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "openagents/runtime/oa-worker.coax",
-        "coder/tui/coder.coax"
+        "openagents/runtime/oa-worker.coax"
       ]
     },
     {
@@ -164,8 +158,8 @@
         18
       ],
       "source": [
-        "coder/examples/prompt-boundaries.coax",
-        "coder/examples/prompt-boundaries.out",
+        "books/coder/examples/prompt-boundaries.coax",
+        "books/coder/examples/prompt-boundaries.out",
         "openagents/core/hooks.coax",
         "openagents/core/config.coax",
         "openagents/core/permissions.coax",
@@ -191,8 +185,8 @@
         3
       ],
       "source": [
-        "coder/examples/compaction-pipeline.coax",
-        "coder/examples/compaction-pipeline.out",
+        "books/coder/examples/compaction-pipeline.coax",
+        "books/coder/examples/compaction-pipeline.out",
         "openagents/core/compaction.coax",
         "coax/lib/agent/engine/cache-policy.coax"
       ],
@@ -218,8 +212,8 @@
         "psionic:237"
       ],
       "source": [
-        "coder/examples/tool-orchestration.coax",
-        "coder/examples/tool-orchestration.out",
+        "books/coder/examples/tool-orchestration.coax",
+        "books/coder/examples/tool-orchestration.out",
         "openagents/core/tool_exec.coax",
         "openagents/core/tool_spill.coax",
         "openagents/core/members.coax"
@@ -257,8 +251,7 @@
         "openagents/core/query_loop.coax",
         "openagents/runtime/oa-worker.coax",
         "openagents/workers/legacy/mcworker.coax",
-        "coax/lib/microcoder/keys.coax",
-        "coder/tui/microcoder.coax"
+        "coax/lib/microcoder/keys.coax"
       ],
       "qualified_targets": [
         "macos-arm64"
@@ -279,8 +272,6 @@
         16
       ],
       "source": [
-        "coder/tui/mcp.coax",
-        "coder/tui/approvals.coax",
         "coax/lib/agent/claude/claude.coax",
         "coax/lib/agent/claude/control.coax",
         "coax/lib/agent/claude/fields.coax",
@@ -292,16 +283,12 @@
         "coax/lib/agent/claude/smoke.coax",
         "coax/lib/agent/claude/smoke.sh",
         "coax/lib/agent/claude/tests.coax",
-        "coax/lib/agent/claude/transport.coax",
-        "coder/tui/coder.coax",
-        "coder/tui/session.coax"
+        "coax/lib/agent/claude/transport.coax"
       ],
       "qualified_targets": [
         "macos-arm64"
       ],
-      "adopted_by": [
-        "coder/tui/coder.coax"
-      ]
+      "adopted_by": []
     },
     {
       "number": 11,
@@ -315,23 +302,18 @@
         10
       ],
       "source": [
-        "coder/tui/approvals.coax",
         "coax/lib/agent/codex/client.coax",
         "coax/lib/agent/codex/codex.coax",
         "coax/lib/agent/codex/fixture.coax",
         "coax/lib/agent/codex/smoke.coax",
         "coax/lib/agent/codex/smoke.sh",
         "coax/lib/agent/codex/tests.coax",
-        "coax/lib/agent/codex/transport.coax",
-        "coder/tui/codex.coax",
-        "coder/tui/diff.coax"
+        "coax/lib/agent/codex/transport.coax"
       ],
       "qualified_targets": [
         "macos-arm64"
       ],
-      "adopted_by": [
-        "coder/tui/coder.coax"
-      ]
+      "adopted_by": []
     },
     {
       "number": 12,
@@ -351,7 +333,6 @@
         "psionic/lib/executor-desktop.coax",
         "coax/lib/microcoder/keys.coax",
         "openagents/workers/legacy/mcworker.coax",
-        "coder/tui/tests/local_model.py",
         "coax/lib/gateway/psionic.coax"
       ],
       "qualified_targets": [
@@ -380,10 +361,6 @@
         "coax/lib/agent/router/policy.coax",
         "coax/lib/agent/router/wire.coax",
         "coax/lib/agent/engine/route.coax",
-        "coder/tui/route.coax",
-        "coder/tui/tests/route-labels.tsv",
-        "coder/tui/tests/route_eval.py",
-        "coder/tui/tests/route-door-eval.coax",
         "coax/lib/systemone/transport.coax",
         "coax/lib/systemone/gemini.coax"
       ],
@@ -391,8 +368,7 @@
         "macos-arm64"
       ],
       "adopted_by": [
-        "openagents/runtime/oa-worker.coax",
-        "coder/tui/coder.coax"
+        "openagents/runtime/oa-worker.coax"
       ]
     },
     {
@@ -411,10 +387,7 @@
         "openagents/core/subagent.coax",
         "openagents/core/agents.coax",
         "openagents/core/tasks.coax",
-        "openagents/runtime/oa-subagent.coax",
-        "coder/tui/session.coax",
-        "coder/tui/coder.coax",
-        "coder/tui/tests/smoke.py"
+        "openagents/runtime/oa-subagent.coax"
       ],
       "qualified_targets": [
         "macos-arm64"
@@ -436,17 +409,12 @@
         5
       ],
       "source": [
-        "coder/tui/plugins.coax",
-        "coder/tui/coder.coax",
-        "coder/tui/tests/smoke.py",
         "coax/lib/nostr/event.coax"
       ],
       "qualified_targets": [
         "macos-arm64"
       ],
-      "adopted_by": [
-        "coder/tui/coder.coax"
-      ]
+      "adopted_by": []
     },
     {
       "number": 16,
@@ -461,21 +429,17 @@
         5
       ],
       "source": [
-        "coder/examples/protocols.coax",
-        "coder/examples/protocols.out",
+        "books/coder/examples/protocols.coax",
+        "books/coder/examples/protocols.out",
         "openagents/core/mcp.coax",
         "openagents/core/sdk_protocol.coax",
-        "coder/tui/acp.coax",
-        "coder/tui/mcp.coax",
-        "coder/tui/mcp_http.coax",
         "coax/lib/agent/engine/mcworker-wire.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
       "adopted_by": [
-        "openagents/runtime/oa-worker.coax",
-        "coder/tui/coder.coax"
+        "openagents/runtime/oa-worker.coax"
       ]
     },
     {
@@ -495,17 +459,11 @@
         16,
         21
       ],
-      "source": [
-        "coder/tui/router.coax",
-        "coder/tui/coder.coax",
-        "coder/tui/tests/smoke.py"
-      ],
+      "source": [],
       "qualified_targets": [
         "macos-arm64"
       ],
-      "adopted_by": [
-        "coder/tui/coder.coax"
-      ]
+      "adopted_by": []
     },
     {
       "number": 18,
@@ -520,11 +478,10 @@
         19
       ],
       "source": [
-        "coder/examples/consent-gate.coax",
-        "coder/examples/consent-gate.out",
+        "books/coder/examples/consent-gate.coax",
+        "books/coder/examples/consent-gate.out",
         "coax/lib/agent/engine/consent-gate.coax",
         "coax/lib/agent/engine/ledger-profile.coax",
-        "coder/tui/gate.coax",
         "openagents/core/members.coax",
         "coax/lib/agent/engine/consent.coax",
         "proto/coder/consent-memory-ledgers-v1.json"
@@ -533,8 +490,6 @@
         "cpu"
       ],
       "adopted_by": [
-        "coder/tui/gate.coax",
-        "coder/tui/coder.coax",
         "openagents/runtime/oa-worker.coax"
       ]
     },
@@ -550,12 +505,11 @@
         2
       ],
       "source": [
-        "coder/examples/memory-lifecycle.coax",
-        "coder/examples/memory-lifecycle.out",
+        "books/coder/examples/memory-lifecycle.coax",
+        "books/coder/examples/memory-lifecycle.out",
         "openagents/core/memory.coax",
         "coax/lib/agent/engine/memory-log.coax",
         "coax/lib/agent/engine/ledger-profile.coax",
-        "coder/tui/memory.coax",
         "coax/lib/agent/engine/memory.coax",
         "proto/coder/consent-memory-ledgers-v1.json"
       ],
@@ -563,9 +517,7 @@
         "cpu"
       ],
       "adopted_by": [
-        "openagents/runtime/oa-worker.coax",
-        "coder/tui/memory.coax",
-        "coder/tui/coder.coax"
+        "openagents/runtime/oa-worker.coax"
       ]
     },
     {
@@ -584,8 +536,6 @@
         17
       ],
       "source": [
-        "coder/tui/router.coax",
-        "coder/tui/tests/smoke.py",
         "openagents/daemon/host.coax",
         "openagents/daemon/tests/host_smoke.coax",
         "coax/lib/nostr/host/browser.coax"
@@ -594,8 +544,7 @@
         "macos-arm64"
       ],
       "adopted_by": [
-        "openagents/daemon/host.coax",
-        "coder/tui/coder.coax"
+        "openagents/daemon/host.coax"
       ]
     },
     {
@@ -613,14 +562,12 @@
         "psionic:241"
       ],
       "source": [
-        "coder/examples/measure-atif.coax",
-        "coder/examples/measure-atif.out",
+        "books/coder/examples/measure-atif.coax",
+        "books/coder/examples/measure-atif.out",
         "coax/lib/nostr/atif/log.coax",
         "coax/lib/gbench/policy.coax",
         "coax/lib/gbench/suites.coax",
         "coax/lib/tbench/suites.coax",
-        "coder/tests/repository.coax",
-        "coder/tests/repository-summary.coax",
         "evals/session-history/README.md"
       ],
       "qualified_targets": [
@@ -646,8 +593,8 @@
         "psionic:242"
       ],
       "source": [
-        "coder/examples/candidate-eval.coax",
-        "coder/examples/candidate-eval.out",
+        "books/coder/examples/candidate-eval.coax",
+        "books/coder/examples/candidate-eval.out",
         "coax/lib/agent/desktop/capability-gate.coax",
         "coax/lib/agent/desktop/capability-author.coax",
         "coax/lib/gbench/policy.coax",
@@ -665,8 +612,8 @@
       "number": 23,
       "title": "`openagents coder`",
       "file": "ch023-openagents-coder.md",
-      "status": "partly implemented",
-      "profile": "every verb, `--on ssh:DEST`, `coder daemon`, offline bench journey; `--on cloud` not live",
+      "status": "design draft",
+      "profile": "",
       "depends_on": [
         1,
         2,
@@ -677,20 +624,9 @@
         20,
         21
       ],
-      "source": [
-        "apps/cli/coder.coax",
-        "coder/tui/coder.coax",
-        "coder/tui/session.coax",
-        "coder/tui/tests/smoke.py",
-        "coder/tests/repository.coax"
-      ],
-      "qualified_targets": [
-        "macos-arm64"
-      ],
-      "adopted_by": [
-        "apps/cli/coder.coax",
-        "coder/tui/coder.coax"
-      ]
+      "source": [],
+      "qualified_targets": [],
+      "adopted_by": []
     },
     {
       "number": 24,
@@ -928,21 +864,12 @@
       "depends_on": [],
       "source": [
         "coax/lib/tui/tui.coax",
-        "coder/tui/coder.coax",
-        "coder/tui/coder.sh",
-        "coder/tui/codex.coax",
-        "coder/tui/microcoder.coax",
-        "openagents/workers/legacy/mcworker.coax",
-        "coder/tui/diff.coax",
-        "coder/tui/session.coax",
-        "coder/tui/tests/smoke.py"
+        "openagents/workers/legacy/mcworker.coax"
       ],
       "qualified_targets": [
         "macos-arm64"
       ],
-      "adopted_by": [
-        "coder/tui/coder.coax"
-      ]
+      "adopted_by": []
     },
     {
       "number": 37,
@@ -952,17 +879,12 @@
       "profile": "vt-text-v1, bounded CPU",
       "depends_on": [],
       "source": [
-        "coder/tui/term.coax",
-        "coax/lib/tui/vt.coax",
-        "coder/tui/coder.coax",
-        "coder/tui/tests/smoke.py"
+        "coax/lib/tui/vt.coax"
       ],
       "qualified_targets": [
         "cpu"
       ],
-      "adopted_by": [
-        "coder/tui/coder.coax"
-      ]
+      "adopted_by": []
     },
     {
       "number": 38,
@@ -981,17 +903,12 @@
         "coax/lib/agent/cursor/transport.coax",
         "coax/lib/agent/cursor/tests.coax",
         "coax/lib/agent/cursor/smoke.coax",
-        "coax/lib/agent/cursor/smoke.sh",
-        "coder/tui/cursor.coax",
-        "coder/tui/coder.coax",
-        "coder/tui/diff.coax"
+        "coax/lib/agent/cursor/smoke.sh"
       ],
       "qualified_targets": [
         "macos-arm64"
       ],
-      "adopted_by": [
-        "coder/tui/coder.coax"
-      ]
+      "adopted_by": []
     },
     {
       "number": 39,
@@ -1009,9 +926,7 @@
         "coax/lib/agent/engine/antigravity.coax",
         "coax/lib/agent/engine/cursor.coax",
         "coax/lib/agent/cursor/client.coax",
-        "coax/lib/agent/cursor/transport.coax",
-        "coder/tui/cursor.coax",
-        "coder/tui/coder.coax"
+        "coax/lib/agent/cursor/transport.coax"
       ],
       "qualified_targets": [
         "cpu"

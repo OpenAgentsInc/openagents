@@ -13,6 +13,7 @@ SM_ENVS :: 13;
 Sm :: struct {
   repo: [1024] u8; nrepo: int;
   coder: [1100] u8; ncoder: int;
+  host_src: [1100] u8; nhost_src: int;
   tmp: [1024] u8; ntmp: int;
   home: [1100] u8; nhome: int;
   url: [64] u8; nurl: int;
@@ -137,17 +138,17 @@ rp_is :: (rp: [] Rp, path: string, want: string) -> bool { b: [256] u8; return r
   #assert !rp_refused(rp[..], "forbidden") && sm_has("abc", "bc") && !sm_has("ab", "abc");
 }
 
-// `coder host call OP --host KEY --browser-key FILE EXTRA...`
+// `openagents/daemon/host.coax host call OP --host KEY --browser-key FILE EXTRA...`
 sm_call :: (s: [] Sm, rp: [] Rp, op: string, key_file: string, extra: [] string) {
   argv: [32] string; n := 0;
   base := [9] string.["host", "call", op, "--host", sm_key(s), "--browser-key", key_file, "--wait", "60"];
-  argv[0] = sm_str(s[0].coder[..], s[0].ncoder); n = 1;
+  argv[0] = sm_str(s[0].coder[..], s[0].ncoder); argv[1] = sm_str(s[0].host_src[..], s[0].nhost_src); n = 2;
   for a: base { argv[n] = a; n += 1; }
   for a: extra { argv[n] = a; n += 1; }
   sm_exec(s, rp, argv[0..<n], 90000);
 }
 sm_host :: (s: [] Sm, rp: [] Rp, args: [] string) {
-  argv: [24] string; argv[0] = sm_str(s[0].coder[..], s[0].ncoder); argv[1] = "host"; n := 2;
+  argv: [24] string; argv[0] = sm_str(s[0].coder[..], s[0].ncoder); argv[1] = sm_str(s[0].host_src[..], s[0].nhost_src); argv[2] = "host"; n := 3;
   for a: args { argv[n] = a; n += 1; }
   sm_exec(s, rp, argv[0..<n], 600000);
 }
@@ -180,9 +181,9 @@ sm_mode :: (s: [] Sm, path: string, out: [] u8) -> string {
   n := sm_cat(out, 0, sm_text(rp_b[..]));
   return cast(string) out[0..<n];
 }
-// Serves `coder host` with ARGS until it says it listens; its handle, or -1.
+// Serves `openagents/daemon/host.coax host` with ARGS until it says it listens; its handle, or -1.
 sm_serve :: (s: [] Sm, args: [] string) -> int {
-  argv: [8] string; argv[0] = sm_str(s[0].coder[..], s[0].ncoder); argv[1] = "host"; n := 2;
+  argv: [10] string; argv[0] = sm_str(s[0].coder[..], s[0].ncoder); argv[1] = sm_str(s[0].host_src[..], s[0].nhost_src); argv[2] = "host"; n := 3;
   for a: args { argv[n] = a; n += 1; }
   h := sm_spawn(s, argv[0..<n], false);
   line: [4096] u8;

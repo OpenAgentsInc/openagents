@@ -96,7 +96,7 @@ DeepSeek Harness team's Super-agent article
 
 ### The loop
 
-`coder router` ([router.coax](../../coder/tui/router.coax),
+`coder router` (`router.coax`,
 `cd_cmd_router`) makes a pass over the inbox every two seconds, then runs
 the watchdog. `--once` makes one pass and exits, for scripts and tests.
 `--json` writes each fate as a JSON line.
@@ -321,7 +321,7 @@ Session: `20261102-102740-660`
 
 ### Machine daemons
 
-`coder daemon` ([daemon.coax](../../coder/tui/daemon.coax)) attaches the
+`coder daemon` (`daemon.coax`) attaches the
 machine it runs on. It holds no session state. Every two seconds it:
 
 1. Writes a heartbeat, `~/.openagents/coder/daemon/daemon.json`, with its
@@ -351,7 +351,7 @@ name and finished.
 ### Credential handles
 
 A credential is a named secret kept on the machine that uses it
-([credential.coax](../../coder/tui/credential.coax)):
+(`credential.coax`):
 
 ```sh
 coder credential add gh GH_TOKEN < token.txt   # one line from stdin

@@ -16,9 +16,9 @@ JSON (`mcworker-wire.coax` and headless SDK control frames) to worker processes.
 
 OpenAgents implements protocol invariants in two `#authority` modules compiled
 into [`openagents/runtime/oa-worker.coax`](../../openagents/runtime/oa-worker.coax), alongside
-live CLI/TUI protocol transports in [`coder/tui/acp.coax`](../../coder/tui/acp.coax),
-[`coder/tui/mcp.coax`](../../coder/tui/mcp.coax), and
-[`coder/tui/mcp_http.coax`](../../coder/tui/mcp_http.coax):
+live CLI/TUI protocol transports in `coder/tui/acp.coax`,
+`coder/tui/mcp.coax`, and
+`coder/tui/mcp_http.coax`:
 
 - **MCP policy, transport resilience & ToolSearch (`openagents/core/mcp.coax`):**
   - 7-scope policy (`flawed_mcp_scope_allowed`) enforces strict enterprise
@@ -45,10 +45,10 @@ live CLI/TUI protocol transports in [`coder/tui/acp.coax`](../../coder/tui/acp.c
     and `flawed_sdk_control_dispatch` enforces reply-before-work for
     `mcp_set_servers` to prevent host/CLI deadlocks.
 - **Live CLI & Desktop wire transports:**
-  - [`coder/tui/acp.coax`](../../coder/tui/acp.coax) exposes Coder as an ACP
+  - `coder/tui/acp.coax` exposes Coder as an ACP
     agent (`initialize`, `session/new`, `session/prompt`, `session/cancel`).
-  - [`coder/tui/mcp.coax`](../../coder/tui/mcp.coax) and
-    [`coder/tui/mcp_http.coax`](../../coder/tui/mcp_http.coax) serve and call
+  - `coder/tui/mcp.coax` and
+    `coder/tui/mcp_http.coax` serve and call
     MCP tools and resources over stdio and HTTP.
   - [`coax/lib/agent/engine/mcworker-wire.coax`](../../coax/lib/agent/engine/mcworker-wire.coax)
     carries typed NDJSON frames between OpenAgents Desktop and `oa-worker`,
@@ -69,10 +69,10 @@ This chapter's profile is `openagents-protocols-v1 (MCP, SDK NDJSON, ACP), bound
 
 ## Worked example
 
-The runnable example [protocols.coax](../../coder/examples/protocols.coax) exercises
+The runnable example [protocols.coax](examples/protocols.coax) exercises
 `openagents/core/mcp.coax` and `openagents/core/sdk_protocol.coax` directly.
 
-<!-- source: coder/examples/protocols.coax example -->
+<!-- source: books/coder/examples/protocols.coax example -->
 ```jai
 main :: () {
   // 1. MCP scope policy, pre-trust headersHelper guard, and 404 + -32001 session expiry
@@ -120,7 +120,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run coder/examples/protocols.coax
+coax/bin/coax run books/coder/examples/protocols.coax
 ```
 
 ```text
@@ -130,7 +130,7 @@ ndjson & stdout: escaped="a\u2028b" json_pass=true stray_divert=true
 control io: dup_dropped=true mcp_reply_before_work=true init_inline=true
 ```
 
-The checked fixture is [protocols.out](../../coder/examples/protocols.out).
+The checked fixture is [protocols.out](examples/protocols.out).
 
 ## What remains
 
@@ -142,7 +142,7 @@ The checked fixture is [protocols.out](../../coder/examples/protocols.out).
 - [x] MCP scope/auth/normalization/ToolSearch and NDJSON/StructuredIO control
   invariants pass `#authority` checks and are adopted by `openagents/runtime/oa-worker.coax`
   and `coder/tui/coder.coax`.
-- [x] `coder/examples/protocols.coax` matches `coder/examples/protocols.out` in
+- [x] `books/coder/examples/protocols.coax` matches `books/coder/examples/protocols.out` in
   debug and release.
 - [ ] Remote MCP OAuth interactive flows and full ACP editor conformance pass
   live end-to-end.

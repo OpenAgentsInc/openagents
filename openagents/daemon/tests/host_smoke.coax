@@ -35,8 +35,9 @@ tool_main :: () -> int #export_c #effects(all) {
   rb: [1024] u8; repo := proc_getenv("CODER_REPO", rb[..]);
   cb: [1024] u8; if repo.count == 0 { repo = fs_cwd(cb[..]); }
   s[0].nrepo = sm_cat(s[0].repo[..], 0, repo);
-  n := sm_cat(s[0].coder[..], 0, repo); s[0].ncoder = sm_cat(s[0].coder[..], n, "/coder/tui/coder.sh");
-  if !fs_exists(sm_str(s[0].coder[..], s[0].ncoder)) { tool_errln("host_smoke: run it from the repository root (coder/tui/coder.sh not found)"); return 2; }
+  n := sm_cat(s[0].coder[..], 0, repo); s[0].ncoder = sm_cat(s[0].coder[..], n, "/coax/web/tool.sh");
+  nh := sm_cat(s[0].host_src[..], 0, repo); s[0].nhost_src = sm_cat(s[0].host_src[..], nh, "/openagents/daemon/host.coax");
+  if !fs_exists(sm_str(s[0].coder[..], s[0].ncoder)) || !fs_exists(sm_str(s[0].host_src[..], s[0].nhost_src)) { tool_errln("host_smoke: run it from the repository root (coax/web/tool.sh or openagents/daemon/host.coax not found)"); return 2; }
   tb: [1024] u8; tmp := fs_temp("coder-host-smoke.", tb[..]);
   if tmp.count == 0 { tool_errln("host_smoke: no temporary folder"); return 1; }
   // the host's service socket lives under this folder, and a Unix socket path is at most 104 bytes on macOS

@@ -43,40 +43,20 @@ if [[ "$(cd "${1:-.}" 2>/dev/null && pwd -P)" == "$(cd "$here/../../metaverse/we
   done
 fi
 [[ $want_api == 1 ]] || COAXIAL_MODE=dev exec "$here/build/serve" "$@"
-port_file="$(mktemp)"; coder_log="$(mktemp)"
-trap 'kill ${serve_pid:-} ${api_pid:-} ${coder_pid:-} ${room_pid:-} 2>/dev/null || true; rm -f "$port_file" "$coder_log"' EXIT
+port_file="$(mktemp)"
+trap 'kill ${serve_pid:-} ${api_pid:-} ${room_pid:-} 2>/dev/null || true; rm -f "$port_file"' EXIT
 echo "serve: starting the local API for /chat and the editor's agent (a minute or two the first time)"
 # The editor's Gemini turn opens attachments from the dev server's own store (serve.c files_local, #13468).
 state=""; [[ -n "$fresh" ]] || state="${OA_SERVE_STATE:-$HOME/.openagents/dev}"
-# Who you are: your openagents login's profile, which the API logs you in as and Coder's realm tools sign with.
+# Who you are: your openagents login's profile, which the API logs you in as.
 me="$("$here/dev-identity.sh" || true)"; me_profile="${me% *}"
 OA_SERVE_STATE="$state" OA_SERVE_PROFILE="${me_profile:-${OA_SERVE_PROFILE:-}}" \
   OA_WORLD_FILES_DIR="$(cd "$1" && pwd -P)/build/.worlds" OA_SERVE_PORT_FILE="$port_file" "$here/api/test.sh" --serve "http://$listen" & api_pid=$!
-# Coder's local routes for the agents on this machine, from this checkout, on a port of its own. A harness
-# never opens a browser sign-in from here: an agent with no login shows as not ready (Settings, This machine).
-if [[ -z "${OA_SERVE_NO_CODER:-}" ]]; then
-  echo "serve: starting Coder's local side for the agents on this machine"
-  # Its realm tools are this checkout's CLI (coder.coax cd_claude_realm_tools): built here when a source is newer.
-  cli_bin="$here/../../apps/cli/build/openagents"
-  if [[ ! -x "$cli_bin" || -n "$(find "$here/../../apps/cli" "$here/../../coax/lib" -name '*.coax' -newer "$cli_bin" -print -quit 2>/dev/null)" ]]; then
-    echo "serve: building the openagents CLI for Claude's realm tools"
-    (cd "$here/../.." && apps/cli/build.sh --cli > /dev/null) || echo "serve: the CLI didn't build; Claude has no realm tools this run" >&2
-  fi
-  # its realm tools (openagents mcp) edit this server's worlds, the ones the open editor shows (#13466), signed by
-  # the same login the page is (OPENAGENTS_PROFILE), so `realm list` and the side list the same worlds
-  (cd "$here/../.." && BROWSER=/usr/bin/true CODER_REALM_ORIGIN="http://$listen" OPENAGENTS_PROFILE="${me_profile:-${OPENAGENTS_PROFILE:-}}" exec "$here/../../coder/tui/coder.sh" mcp --http 0) > "$coder_log" 2>&1 & coder_pid=$!
-fi
 while [[ ! -s "$port_file" ]]; do
   kill -0 "$api_pid" 2>/dev/null || { echo "serve: the local API didn't start (above); OA_SERVE_NO_API=1 serves the pages without it" >&2; exit 1; }
   sleep 0.5
 done
 local_args=()
-while [[ -n "${coder_pid:-}" ]]; do
-  coder_port="$(sed -n 's|^coder mcp: http://127.0.0.1:\([0-9][0-9]*\)/mcp$|\1|p' "$coder_log" | head -n 1)"
-  if [[ -n "$coder_port" ]]; then local_args=(--local "$coder_port"); echo "serve: Coder answers on 127.0.0.1:$coder_port"; break; fi
-  kill -0 "$coder_pid" 2>/dev/null || { echo "serve: Coder didn't start (its output: $(tail -n 3 "$coder_log" | tr '\n' ' ')); the page offers our models only" >&2; coder_pid=""; break; }
-  sleep 0.5
-done
 # The room: built when a source is newer than the last build, on a free port, the API's stand-in for its own paths.
 room_args=()
 if [[ -z "${OA_SERVE_NO_ROOM:-}" ]]; then

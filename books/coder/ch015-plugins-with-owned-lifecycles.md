@@ -31,7 +31,7 @@ plugins run in bounded Wasm and are distributed as signed Nostr events.
 ## What runs
 
 A plugin is `NAME.json` in `~/.openagents/coder/plugins`
-([plugins.coax](../../coder/tui/plugins.coax)):
+(`plugins.coax`):
 
 ```json
 {"name":"tests","commands":[{"name":"test","run":"cargo test -q"}],
@@ -47,7 +47,7 @@ passed on: `/test some_case` runs `cargo test -q some_case`.
 
 A hook runs a shell command on an event: `session_start`, after a session's
 log opens, or `turn_end`, after each turn's end line
-(`cd_hooks` in [coder.coax](../../coder/tui/coder.coax)). It runs in the
+(`cd_hooks` in `coder.coax`). It runs in the
 session's folder with the event's context in its environment:
 
 | Variable | Value |
@@ -193,7 +193,7 @@ export:
  "commands":[{"name":"hello","export":"hello"},{"name":"spin","export":"spin"}]}
 ```
 
-The module is written in Coax ([hello.coax](../../coder/plugins/hello/hello.coax))
+The module is written in Coax (`hello.coax`)
 and built with `coder/tui/wasm_plugin.sh hello.coax hello.wasm hello spin`.
 The host offers two functions, `coder_print(s: [] u8)` and
 `coder_now_ms()`; a plugin declares them `#foreign`, and they become its

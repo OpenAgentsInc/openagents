@@ -53,10 +53,10 @@ This chapter's profile is `openagents-trust-boundaries-v1, bounded CPU`:
 
 ## Worked example
 
-The runnable example [prompt-boundaries.coax](../../coder/examples/prompt-boundaries.coax)
+The runnable example [prompt-boundaries.coax](examples/prompt-boundaries.coax)
 exercises all five authority walls directly against `openagents/core/`.
 
-<!-- source: coder/examples/prompt-boundaries.coax example -->
+<!-- source: books/coder/examples/prompt-boundaries.coax example -->
 ```jai
 main :: () {
   // 1. Pre-trust workspace RCE block: project hooks cannot run before trust acceptance
@@ -103,7 +103,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run coder/examples/prompt-boundaries.coax
+coax/bin/coax run books/coder/examples/prompt-boundaries.coax
 ```
 
 ```text
@@ -114,7 +114,7 @@ http hook guard: ipv6_meta_blocked=true loopback_blocked=false crlf_clean=false 
 shell precheck: ifs_attack_safe=false git_status_safe=true
 ```
 
-The checked fixture is [prompt-boundaries.out](../../coder/examples/prompt-boundaries.out).
+The checked fixture is [prompt-boundaries.out](examples/prompt-boundaries.out).
 
 ## What remains
 
@@ -126,7 +126,7 @@ The checked fixture is [prompt-boundaries.out](../../coder/examples/prompt-bound
 - [x] Pre-trust hook blocking, enterprise policy precedence, untrusted
   `projectSettings` opt-in refusal, SSRF/CRLF guards, and shell prechecks pass
   `#authority` checks and are adopted by `openagents/runtime/oa-worker.coax`.
-- [x] `coder/examples/prompt-boundaries.coax` matches
-  `coder/examples/prompt-boundaries.out` in debug and release.
+- [x] `books/coder/examples/prompt-boundaries.coax` matches
+  `books/coder/examples/prompt-boundaries.out` in debug and release.
 - [ ] Live multi-engine prompt-injection red-team scorecard runs routinely on
   every supported model provider.

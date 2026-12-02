@@ -12,9 +12,8 @@
 // pylon.coax (start, stop, status, logs, around scripts/join-pylon.sh), and
 // project.coax (the project queue: list, show, plan, claim, note, done,
 // publish; with project-rules.coax, project-write.coax, project-publish.coax
-// and project-review.coax), transcribe.coax (speech to text), dictate-launch.coax
-// (your microphone to text: it runs build/openagents-dictate, dictate-host.coax), and coder.coax (Coder, the coding
-// agent: it runs coder/tui/coder.sh).
+// and project-review.coax), transcribe.coax (speech to text), and dictate-launch.coax
+// (your microphone to text: it runs build/openagents-dictate, dictate-host.coax).
 #import "Basic";
 // Signing needs the secp256k1 generator tables, built at compile time: far
 // more than the default 100000 compile-time steps (GitHub #12660).
@@ -46,7 +45,6 @@
 #load "dictate-launch.coax";
 #load "labs.coax";
 #load "help.coax";
-#load "coder.coax";
 #load "mcp.coax";
 #load "skill.coax";
 #load "vault.coax";
@@ -71,6 +69,7 @@ cxcli_mkdir_private :: (path: [] u8) -> int #foreign #effects(all);
 cxcli_write_private :: (path: [] u8, data: [] u8) -> int #foreign #effects(all);
 cxcli_alive :: (pid: int) -> int #foreign #effects(all);
 cxcli_exe_path :: (out: [] u8) -> int #foreign #effects(all);
+cxproc_exec :: (h: int) -> int #foreign #effects(all);
 cxcli_keychain_set :: (account: [] u8, secret: [] u8) -> int #foreign #effects(all);
 cxcli_keychain_get :: (account: [] u8, out: [] u8) -> int #foreign #effects(all);
 cxcli_keychain_remove :: (account: [] u8) -> int #foreign #effects(all);
@@ -100,7 +99,6 @@ usage :: () {
   transcribe_usage();
   dictate_usage();
   labs_usage();
-  coder_usage();
   desktop_usage();
   browser_usage();
   contribute_usage();
@@ -176,7 +174,6 @@ cli_dispatch :: (a: [] Args, r: [] Rep, profile: string, domain: string, verb: s
   if domain == "admin" { return admin_main(a, r, profile, verb); }
   if domain == "transcribe" { return transcribe_main(a, r, verb); }
   if domain == "dictate" { return dictate_launch(a, r); }
-  if domain == "coder" { return coder_main(a, r); }
   if domain == "desktop" { return desktop_main(a, r); }
   if domain == "browser" { return browser_main(a, r, profile, verb); }
   if domain == "contribute" { return contribute_main(a, r); }

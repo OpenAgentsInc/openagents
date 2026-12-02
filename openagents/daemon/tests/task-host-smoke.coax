@@ -78,7 +78,8 @@ sm_task_count :: (raw:string,needle:string)->int #effects(all) {
 
 tool_main :: ()->int #export_c #effects(all) {
  state:[1]Sm;s:=state[..];rp:[1]Rp;cwd:[1024]u8;s[0].nrepo=js_copy(s[0].repo[..],fs_cwd(cwd[..]));
- s[0].ncoder=sm_cat(s[0].coder[..],sm_cat(s[0].coder[..],0,sm_repo(s)),"/coder/tui/coder.sh");
+ s[0].ncoder=sm_cat(s[0].coder[..],sm_cat(s[0].coder[..],0,sm_repo(s)),"/coax/web/tool.sh");
+ s[0].nhost_src=sm_cat(s[0].host_src[..],sm_cat(s[0].host_src[..],0,sm_repo(s)),"/openagents/daemon/host.coax");
  tmp:[1024]u8;s[0].ntmp=js_copy(s[0].tmp[..],fs_temp("coder-task-host-",tmp[..]));home_path:[1200]u8;home:=sm_in_tmp(s,"home",home_path[..]);s[0].nhome=js_copy(s[0].home[..],home);
  bin_path:[1200]u8;bin:=sm_in_tmp(s,"bin",bin_path[..]);workspace_path:[1200]u8;workspace:=sm_in_tmp(s,"workspace",workspace_path[..]);
  if !fs_mkdir_private(home) || !fs_mkdir_private(bin) || !fs_mkdir_private(workspace) {return 2;}

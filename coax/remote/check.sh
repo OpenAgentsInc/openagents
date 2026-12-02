@@ -207,17 +207,14 @@ faces() {
 # project runner, the Coax library and platform it compiles with, the limits page it compares.
 api_inputs='^(coax/web/api/|coax/web/agent/|coax/lib/|coax/platform/|coax/src/|coax/bootstrap/|metaverse/web/docs/limits/)'
 api() { step api coax/web/api/test.sh --part "$1" || status=1; }
-# Coder (#13239): neither its checks nor its smoke is a suite (tool.sh suites reads only
-# metaverse/web, verse, aethyr, coax/web and coax/lib), so no check ran them after landing until
-# this job: the smoke failed on main for six days (the worker's journal line, 410e68f65b) unseen.
+# OpenAgents daemon checks (#13239; legacy coder/tui/ retired in favor of Effect Desktop/Web + openagents/).
 coder() {
-  step coder-checks coax/bin/coax test coder/tui/coder.coax || status=1
-  step coder-smoke python3 coder/tui/tests/smoke.py || status=1
+  step daemon-checks coax/bin/coax test openagents/daemon/host.coax --library || status=1
 }
-coder_touched() {   # whether the change since $arg reaches Coder (yes when the graph can't tell)
-  grep -Eq '^(coder|openagents/(runtime|daemon|workers))/' "$out/changed" && return 0
+coder_touched() {   # whether the change since $arg reaches openagents/ runtime/daemon/workers
+  grep -Eq '^openagents/(core|runtime|daemon|workers)/' "$out/changed" && return 0
   affected_files || return 0
-  grep -qxF coder/tui/coder.coax "$out/affected"
+  grep -qxF openagents/daemon/host.coax "$out/affected"
 }
 # The room server builds room.coax and the controller's unit (room/build.sh, #13267).
 room_units='coax/web/room/room.coax metaverse/everglade/shared/everglade-step.coax'

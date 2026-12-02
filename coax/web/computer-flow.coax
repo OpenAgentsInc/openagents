@@ -63,6 +63,7 @@ Flow :: struct {
   page: [512] u8; page_n: int;     // Settings, Agents and models, opened from the world
   realm: [512] u8; realm_n: int;   // --local: the world's own page
   coder: [2048] u8; coder_n: int;
+  host_src: [2048] u8; host_src_n: int;
   out: [262144] u8; out_n: int; err: [4096] u8;
   label: [256] u8; label_n: int; ask: [128] u8; ask_n: int;
   build: [1024] u8; build_n: int;  // BUILD_DIR: chat-web.wasm and machine-web.wasm
@@ -425,10 +426,11 @@ fl_shot :: (c: [] Cdp, f: [] Flow, dir: string, name: string) {
 
 // ---- the computer ---------------------------------------------------------------
 
-// coder host ARGS... from the repository's root: its exit status, stdout in f.out.
+// openagents/daemon/host.coax host ARGS... from the repository's root: its exit status, stdout in f.out.
 fl_coder :: (f: [] Flow, a1: string, a2: string, a3: string) -> int {
-  argv: [5] string; n := 0;
+  argv: [6] string; n := 0;
   argv[n] = cast(string) f[0].coder[0..<f[0].coder_n]; n += 1;
+  argv[n] = cast(string) f[0].host_src[0..<f[0].host_src_n]; n += 1;
   argv[n] = "host"; n += 1;
   if a1.count > 0 { argv[n] = a1; n += 1; }
   if a2.count > 0 { argv[n] = a2; n += 1; }
@@ -500,8 +502,9 @@ tool_main :: () -> int #export_c #effects(all) {
   for i: 0..<wu[0].n { f[0].realm[i] = wu[0].b[i]; } f[0].realm_n = wu[0].n;
   cwd: [1024] u8;
   root := fs_cwd(cwd[..]);
-  cp := fs_join(root, "coder/tui/coder.sh", f[0].coder[..]); f[0].coder_n = cp.count;
-  if root.count == 0 || !fs_exists(cp) { tool_errln("computer-flow: run it from the repository's root"); return 2; }
+  cp := fs_join(root, "coax/web/tool.sh", f[0].coder[..]); f[0].coder_n = cp.count;
+  hp := fs_join(root, "openagents/daemon/host.coax", f[0].host_src[..]); f[0].host_src_n = hp.count;
+  if root.count == 0 || !fs_exists(cp) || !fs_exists(hp) { tool_errln("computer-flow: run it from the repository's root"); return 2; }
 
   // the key `coder host` prints, to paste
   npub: [128] u8; npub_n := 0;

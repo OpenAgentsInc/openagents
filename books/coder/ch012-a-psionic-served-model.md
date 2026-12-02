@@ -69,7 +69,7 @@ conversation.
 
 ## The check
 
-[local_model.py](../../coder/tui/tests/local_model.py) is a stand-in server for
+`local_model.py` is a stand-in server for
 tests. It lists one model and answers with Microcoder's action as text:
 first a command, `echo local-step`, then, once the state holds that
 command, the reply `local-ok`. The offline smoke starts it, runs `coder run

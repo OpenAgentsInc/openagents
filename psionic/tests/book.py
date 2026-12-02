@@ -45,7 +45,7 @@ BOOKS = {
     "psionic": ("books/psionic", "psionic/examples", "psionic/README.md", 3),
     "aethyr": ("books/metaverse-engine", "metaverse/engine/examples", "metaverse/engine/README.md", 0),
     "nostr": ("books/nostr", "nostr/examples", "nostr/README.md", 0),
-    "coder": ("books/coder", "coder/examples", None, 1),
+    "coder": ("books/coder", "books/coder/examples", None, 1),
     "bitcoin": ("books/bitcoin", "bitcoin/examples", "bitcoin/README.md", 0),
     "everglade": ("books/everglade", "metaverse/everglade/examples", "metaverse/everglade/README.md", 0),
     "claude-code": ("books/claude-code", None, None, 0),

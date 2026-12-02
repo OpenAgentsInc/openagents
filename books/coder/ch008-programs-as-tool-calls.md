@@ -46,12 +46,12 @@ This chapter's profile is `openagents-tool-orchestration-v1, bounded CPU`:
 
 ## Worked example
 
-The runnable example [tool-orchestration.coax](../../coder/examples/tool-orchestration.coax)
+The runnable example [tool-orchestration.coax](examples/tool-orchestration.coax)
 exercises hook arbitration, `StreamingToolExecutor` sibling cancellation, Stage
 A/B spill budgeting, and `GameBuilder` member dispatch directly against
 `openagents/core/`.
 
-<!-- source: coder/examples/tool-orchestration.coax example -->
+<!-- source: books/coder/examples/tool-orchestration.coax example -->
 ```jai
 main :: () {
   // 1. inc-4788 invariant: PreToolUse hook ALLOW never overrides an explicit settings DENY rule
@@ -94,7 +94,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run coder/examples/tool-orchestration.coax
+coax/bin/coax run books/coder/examples/tool-orchestration.coax
 ```
 
 ```text
@@ -104,7 +104,7 @@ spill budget: read_keep=true bash_spill=true stage_b_replaced=1 id10=kept id11=r
 member dispatch: inspect_allow=true build_ask=true unknown_deny=true
 ```
 
-The checked fixture is [tool-orchestration.out](../../coder/examples/tool-orchestration.out).
+The checked fixture is [tool-orchestration.out](examples/tool-orchestration.out).
 
 ## What remains
 
@@ -117,7 +117,7 @@ The checked fixture is [tool-orchestration.out](../../coder/examples/tool-orches
 - [x] Hook-vs-rule arbitration, `StreamingToolExecutor` 3-level aborts, Stage
   A/B output spilling, and closed member-pack dispatch pass `#authority` checks
   and run in `openagents/runtime/oa-worker.coax`.
-- [x] `coder/examples/tool-orchestration.coax` matches
-  `coder/examples/tool-orchestration.out` in debug and release.
+- [x] `books/coder/examples/tool-orchestration.coax` matches
+  `books/coder/examples/tool-orchestration.out` in debug and release.
 - [ ] Bounded model-written programs as single tool calls are wired into
   `oa-worker` and benchmarked against round-trip tool loops.

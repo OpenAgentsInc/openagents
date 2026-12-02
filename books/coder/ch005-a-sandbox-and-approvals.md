@@ -6,7 +6,7 @@ be quietly weakened by user convenience modes or ambiguous shell syntax.
 
 In OpenAgents, approval and confinement logic lives across three `#authority`
 modules compiled into [`openagents/runtime/oa-worker.coax`](../../openagents/runtime/oa-worker.coax)
-(alongside CLI approval policy in [`coder/tui/approvals.coax`](../../coder/tui/approvals.coax)
+(alongside CLI approval policy in `coder/tui/approvals.coax`
 and [`coax/lib/agent/engine/ceiling.coax`](../../coax/lib/agent/engine/ceiling.coax)):
 
 - **Bypass-immune permission engine (`openagents/core/permissions.coax`):**
@@ -43,10 +43,10 @@ This chapter's profile is `openagents-sandbox-approvals-v1, bounded CPU; coder-o
 
 ## Worked example
 
-The runnable example [sandbox-approvals.coax](../../coder/examples/sandbox-approvals.coax)
+The runnable example [sandbox-approvals.coax](examples/sandbox-approvals.coax)
 drives `permissions.coax`, `shell_sandbox.coax`, and `members.coax` directly.
 
-<!-- source: coder/examples/sandbox-approvals.coax example -->
+<!-- source: books/coder/examples/sandbox-approvals.coax example -->
 ```jai
 main :: () {
   // 1. Protected path safety feeds bypass-immune 1g safetyCheck — even in BYPASS mode
@@ -100,7 +100,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run coder/examples/sandbox-approvals.coax
+coax/bin/coax run books/coder/examples/sandbox-approvals.coax
 ```
 
 ```text
@@ -111,7 +111,7 @@ shell sandbox: aborted_too_complex=true strip_after_wrapper=false sandbox=true b
 member gates: WalletPay(bypass=ask plan=deny) vault(get_bypass=ask status_default=allow)
 ```
 
-The checked fixture is [sandbox-approvals.out](../../coder/examples/sandbox-approvals.out).
+The checked fixture is [sandbox-approvals.out](examples/sandbox-approvals.out).
 
 ## Checks and production adoption
 
@@ -120,7 +120,7 @@ The checked fixture is [sandbox-approvals.out](../../coder/examples/sandbox-appr
   [`openagents/core/shell_sandbox.coax`](../../openagents/core/shell_sandbox.coax),
   and [`openagents/core/members.coax`](../../openagents/core/members.coax).
 - Adopted live in [`openagents/runtime/oa-worker.coax`](../../openagents/runtime/oa-worker.coax),
-  [`coder/tui/coder.coax`](../../coder/tui/coder.coax), and
+  `coder/tui/coder.coax`, and
   `apps/openagents-desktop/page.coax`,
   with native Linux confinement in
   [`coax/lib/agent/native-profile.coax`](../../coax/lib/agent/native-profile.coax).
@@ -130,7 +130,7 @@ The checked fixture is [sandbox-approvals.out](../../coder/examples/sandbox-appr
 - [x] Bypass-immune path safety, ResolveOnce, denial circuit breaker, shell AST
   classification, bare-git defense, and `WalletPay`/vault gates pass `#authority`
   and mutation checks.
-- [x] `coder/examples/sandbox-approvals.coax` matches
-  `coder/examples/sandbox-approvals.out` in debug and release.
+- [x] `books/coder/examples/sandbox-approvals.coax` matches
+  `books/coder/examples/sandbox-approvals.out` in debug and release.
 - [x] Native Linux worker confinement and desktop approval cards enforce the
   same boundaries in production.

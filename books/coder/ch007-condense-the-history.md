@@ -51,11 +51,11 @@ This chapter's profile is `openagents-compaction-v1, bounded CPU`:
 
 ## Worked example
 
-The runnable example [compaction-pipeline.coax](../../coder/examples/compaction-pipeline.coax)
+The runnable example [compaction-pipeline.coax](examples/compaction-pipeline.coax)
 exercises all five compaction invariants directly against `openagents/core/compaction.coax`
 and `coax/lib/agent/engine/cache-policy.coax`.
 
-<!-- source: coder/examples/compaction-pipeline.coax example -->
+<!-- source: books/coder/examples/compaction-pipeline.coax example -->
 ```jai
 main :: () {
   // 1. Effective context window reserves capped output headroom (200k - 20k = 180k)
@@ -96,7 +96,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run coder/examples/compaction-pipeline.coax
+coax/bin/coax run books/coder/examples/compaction-pipeline.coax
 ```
 
 ```text
@@ -107,7 +107,7 @@ cleanup isolation: main_clears_user_ctx=true subagent_clears_user_ctx=false
 task budget: after_compact1=60000 after_compact2=45000 idle_compact_recommended=true
 ```
 
-The checked fixture is [compaction-pipeline.out](../../coder/examples/compaction-pipeline.out).
+The checked fixture is [compaction-pipeline.out](examples/compaction-pipeline.out).
 
 ## What remains
 
@@ -119,7 +119,7 @@ The checked fixture is [compaction-pipeline.out](../../coder/examples/compaction
 - [x] Five-layer compaction thresholds, 3-failure breaker, PTL head-truncation,
   subagent cleanup isolation, and budget subtraction pass `#authority` checks
   and run inside `openagents/runtime/oa-worker.coax`.
-- [x] `coder/examples/compaction-pipeline.coax` matches
-  `coder/examples/compaction-pipeline.out` in debug and release.
+- [x] `books/coder/examples/compaction-pipeline.coax` matches
+  `books/coder/examples/compaction-pipeline.out` in debug and release.
 - [ ] Post-compaction task-success and prefill-cost ablations are measured on
   held-out multi-hour repository sessions.

@@ -39,12 +39,12 @@ This chapter's profile is `openagents-tool-capabilities-v1, bounded CPU; coder-o
 
 ## Worked example
 
-The runnable example [tool-capabilities.coax](../../coder/examples/tool-capabilities.coax)
+The runnable example [tool-capabilities.coax](examples/tool-capabilities.coax)
 exercises fail-closed defaults, UNC rejection, blanket MCP deny rules,
 anti-shadowing pool assembly, concurrency partitioning, and member-pack CLI
 validation directly against `openagents/core/`.
 
-<!-- source: coder/examples/tool-capabilities.coax example -->
+<!-- source: books/coder/examples/tool-capabilities.coax example -->
 ```jai
 main :: () {
   // 1. Fail-closed defaults: new tools default to mutating, non-concurrent, non-read-only
@@ -109,7 +109,7 @@ main :: () {
 Run it in debug or release:
 
 ```shell
-coax/bin/coax run coder/examples/tool-capabilities.coax
+coax/bin/coax run books/coder/examples/tool-capabilities.coax
 ```
 
 ```text
@@ -120,7 +120,7 @@ batches=3: b0(conc=true,len=2) b1(conc=false,len=1) b2(conc=true,len=1)
 member packs mask=7 cli(nostr)=true cli(rm)=false arg_newline_safe=false
 ```
 
-The checked fixture is [tool-capabilities.out](../../coder/examples/tool-capabilities.out).
+The checked fixture is [tool-capabilities.out](examples/tool-capabilities.out).
 
 ## Checks and production adoption
 
@@ -136,7 +136,7 @@ The checked fixture is [tool-capabilities.out](../../coder/examples/tool-capabil
 
 - [x] Tool defaults fail closed, UNC paths are blocked, MCP tools cannot shadow
   built-ins, and concurrency batching isolates serial calls under `#authority`.
-- [x] `coder/examples/tool-capabilities.coax` matches
-  `coder/examples/tool-capabilities.out` in debug and release.
+- [x] `books/coder/examples/tool-capabilities.coax` matches
+  `books/coder/examples/tool-capabilities.out` in debug and release.
 - [x] `openagents/runtime/oa-worker.coax` mounts built-in and member packs through the
   shared `#authority` policy.
