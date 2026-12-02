@@ -67,6 +67,10 @@ export interface PsionicTurnTelemetry {
   readonly modelId?: string | undefined
   readonly sessionId?: string | undefined
   readonly avgAccept?: number | undefined
+  readonly requestRawBytes?: number | undefined
+  readonly requestWireBytes?: number | undefined
+  readonly requestEncoding?: "identity" | "zstd" | "gzip" | undefined
+  readonly compressMs?: number | undefined
 }
 
 export interface PsionicServerMetrics {
@@ -214,6 +218,10 @@ export const computePsionicTurnTelemetry = (input: {
   readonly serverMetrics?: PsionicServerMetrics | null | undefined
   readonly modelId?: string | undefined
   readonly sessionId?: string | undefined
+  readonly requestRawBytes?: number | undefined
+  readonly requestWireBytes?: number | undefined
+  readonly requestEncoding?: "identity" | "zstd" | "gzip" | undefined
+  readonly compressMs?: number | undefined
 }): PsionicTurnTelemetry => {
   const sm = input.serverMetrics ?? null
   const rawElapsed = Math.max(0, input.endPerfMs - input.startPerfMs)
@@ -271,7 +279,11 @@ export const computePsionicTurnTelemetry = (input: {
     atMs: input.atMs ?? Date.now(),
     ...(input.modelId ? { modelId: input.modelId } : {}),
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
-    ...(sm?.avgAccept !== undefined ? { avgAccept: sm.avgAccept } : {})
+    ...(sm?.avgAccept !== undefined ? { avgAccept: sm.avgAccept } : {}),
+    ...(input.requestRawBytes !== undefined ? { requestRawBytes: input.requestRawBytes } : {}),
+    ...(input.requestWireBytes !== undefined ? { requestWireBytes: input.requestWireBytes } : {}),
+    ...(input.requestEncoding !== undefined ? { requestEncoding: input.requestEncoding } : {}),
+    ...(input.compressMs !== undefined ? { compressMs: input.compressMs } : {})
   }
 }
 
@@ -360,6 +372,10 @@ export const wrapPsionicResponseForTelemetry = (
     readonly emitFallbackWithoutUsage?: boolean | undefined
     readonly modelId?: string | undefined
     readonly sessionId?: string | undefined
+    readonly requestRawBytes?: number | undefined
+    readonly requestWireBytes?: number | undefined
+    readonly requestEncoding?: "identity" | "zstd" | "gzip" | undefined
+    readonly compressMs?: number | undefined
   }
 ): Response => {
   if (!response.ok || !response.body) return response
@@ -548,7 +564,11 @@ export const wrapPsionicResponseForTelemetry = (
         dsparkActive: opts.isDsparkActive(),
         serverMetrics: lastServerMetrics,
         modelId: opts.modelId,
-        sessionId: opts.sessionId
+        sessionId: opts.sessionId,
+        requestRawBytes: opts.requestRawBytes,
+        requestWireBytes: opts.requestWireBytes,
+        requestEncoding: opts.requestEncoding,
+        compressMs: opts.compressMs
       })
       try {
         opts.onTelemetry(telemetry)

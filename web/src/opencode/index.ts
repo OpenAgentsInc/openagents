@@ -2,9 +2,15 @@ export {
   buildOpenAgentsSystemNotice,
   createNeonProviderPlugin,
   DEFAULT_NEON_MODEL_ID,
+  encodeOutboundInferencePayload,
+  MAX_INFERENCE_COMPRESS_RATIO,
+  MIN_INFERENCE_COMPRESS_BYTES,
   OPENAGENTS_NEON_MODELS,
   OPENAGENTS_PROVIDER_ID,
   resolveInferenceEndpointUrl,
+  SYNC_INFERENCE_COMPRESS_MAX_BYTES,
+  type EncodedInferencePayload,
+  type InferenceRequestEncoding,
   type NeonProviderModelSpec,
   type NeonProviderPluginOptions
 } from "./neonProviderPlugin.ts"
@@ -273,6 +279,7 @@ export {
   type SpeculativeStepOutcome
 } from "./speculativeCompaction.ts"
 export {
+  DEFAULT_INFERENCE_PREWARM_COOLDOWN_MS,
   makeOpenAgentsOpenCodeLayer,
   OpenAgentsEngine,
   parseModelRef,
@@ -296,6 +303,7 @@ export {
   type EngineSubagentTelemetrySummary,
   type EngineTurnStats,
   type EngineUsageSnapshot,
+  type InferencePrewarmResult,
   type OpenAgentsEngineEvent,
   type OpenAgentsEngineOptions
 } from "./OpenAgentsEngine.ts"

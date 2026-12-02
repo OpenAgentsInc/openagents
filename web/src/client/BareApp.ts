@@ -4098,12 +4098,23 @@ const makeBareConvexAccountLiveSubscription = (accountId: string) =>
             }
           }
           const onOnline = () => requestBareLiveRefresh(true)
+          let lastInputPrewarmMs = 0
+          const onFocusIn = (evt: FocusEvent) => {
+            const target = evt.target
+            if (!(target instanceof HTMLElement)) return
+            if (target.getAttribute("data-testid") !== "bare-input") return
+            const now = Date.now()
+            if (now - lastInputPrewarmMs < 60_000) return
+            lastInputPrewarmMs = now
+            postNativeMessage({ method: "prewarmInference" })
+          }
           if (typeof window !== "undefined") {
             window.addEventListener("focus", onFocus)
             window.addEventListener("online", onOnline)
           }
           if (typeof document !== "undefined") {
             document.addEventListener("visibilitychange", onVisibility)
+            document.addEventListener("focusin", onFocusIn)
           }
           return () => {
             if (typeof window !== "undefined") {
@@ -4112,6 +4123,7 @@ const makeBareConvexAccountLiveSubscription = (accountId: string) =>
             }
             if (typeof document !== "undefined") {
               document.removeEventListener("visibilitychange", onVisibility)
+              document.removeEventListener("focusin", onFocusIn)
             }
             if (liveConvexConnection !== null) {
               liveConvexConnection.stop()

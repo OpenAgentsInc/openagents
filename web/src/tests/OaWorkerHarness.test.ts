@@ -2532,6 +2532,7 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
       startRatio: 0.78,
       persistRatio: 0.91,
       summarizeAsync: async ({ compactableMessages, pinnedUserGoal, pinnedUserConstraints }) => {
+        // arch-allow-timer: simulate async background LLM summarization latency across foreground steps
         await new Promise((r) => setTimeout(r, 110))
         return buildCompactBenchSummary({
           messages: compactableMessages,

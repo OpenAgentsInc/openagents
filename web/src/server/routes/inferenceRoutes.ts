@@ -17,6 +17,12 @@ import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/h
 import { resolveRequestOrigin } from "../../mcp/OAuthServer.ts"
 import { computeInferenceCostMicros, STARTER_CREDIT_DOLLARS } from "../../shared/credits.ts"
 import {
+  decodeInferenceRequestBodyStream,
+  MAX_INFERENCE_DECODED_BYTES,
+  type DecodeInferenceBodyResult,
+  type SupportedInferenceContentEncoding
+} from "../../shared/inference-compression.ts"
+import {
   isUpstreamMalformedMediaError,
   sanitizeMultimodalMessages
 } from "../../shared/vertex-media.ts"
@@ -495,9 +501,17 @@ const performUpstreamFetch = async (
   }
 }
 
+export {
+  decodeInferenceRequestBodyStream,
+  MAX_INFERENCE_DECODED_BYTES,
+  type DecodeInferenceBodyResult,
+  type SupportedInferenceContentEncoding
+}
+
 export interface InferenceRoutesOptions {
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly fetchImpl?: typeof fetch | undefined
+  readonly maxDecodedBytes?: number | undefined
 }
 
 interface ParsedInferenceUsage {
@@ -552,8 +566,22 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
       const creditLedger = creditLedgerOpt._tag === "Some" ? creditLedgerOpt.value : null
       const env = options?.env ?? process.env
       const fetchImpl = options?.fetchImpl ?? globalThis.fetch
+      const maxDecodedBytes = options?.maxDecodedBytes ?? MAX_INFERENCE_DECODED_BYTES
 
       return [
+        declareRoute(INFERENCE_ROUTE_AUTH_SPECS.prewarmOptions, () =>
+          Effect.succeed(
+            HttpServerResponse.empty({
+              status: 204,
+              headers: {
+                allow: "POST, OPTIONS",
+                "accept-encoding": "zstd, gzip",
+                "cache-control": "no-store, private",
+                "x-content-type-options": "nosniff"
+              }
+            })
+          )
+        ),
         declareRoute(INFERENCE_ROUTE_AUTH_SPECS.chatCompletions, (req) =>
           Effect.gen(function*() {
             const expectedUrl = buildExpectedRequestUrl(req)
@@ -600,9 +628,22 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               }
             }
 
-            const rawText = yield* req.text.pipe(
-              Effect.mapError(() => new Error("Unable to read request body."))
-            )
+            const decodedBody = yield* Effect.tryPromise({
+              try: () =>
+                decodeInferenceRequestBodyStream(
+                  Stream.toReadableStream(req.stream),
+                  req.headers,
+                  maxDecodedBytes
+                ),
+              catch: () => new Error("Unable to read request body.")
+            })
+            if (!decodedBody.ok) {
+              return yield* jsonResponse(
+                { error: decodedBody.error, code: decodedBody.code },
+                decodedBody.status
+              )
+            }
+            const rawText = decodedBody.text
             let parsedJson: unknown
             try {
               parsedJson = JSON.parse(rawText)

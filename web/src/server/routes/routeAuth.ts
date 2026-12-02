@@ -310,6 +310,13 @@ export const INFERENCE_ROUTE_AUTH_SPECS = {
     authScope: "authenticated",
     summary:
       "Stream or run OpenAgents Cloud OpenAI-compatible Chat Completions via Vertex AI for signed-in accounts"
+  },
+  prewarmOptions: {
+    method: "OPTIONS",
+    path: "/api/v1/inference",
+    authScope: "public",
+    summary:
+      "Prewarm TLS/HTTP2 connection to the inference gateway and advertise supported request encodings"
   }
 } as const satisfies Record<string, DeclaredRouteSpec>
 

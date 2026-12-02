@@ -29,7 +29,8 @@ import {
 import {
   createNeonProviderPlugin,
   DEFAULT_NEON_MODEL_ID,
-  OPENAGENTS_PROVIDER_ID
+  OPENAGENTS_PROVIDER_ID,
+  resolveInferenceEndpointUrl
 } from "./neonProviderPlugin.ts"
 import {
   createPsionicProviderPlugin,
@@ -104,6 +105,25 @@ export interface EngineTurnStats {
   readonly tokPerSec: number
   readonly dsparkActive?: boolean | undefined
   readonly avgAccept?: number | undefined
+  readonly requestRawBytes?: number | undefined
+  readonly requestWireBytes?: number | undefined
+  readonly compressMs?: number | undefined
+}
+
+export const DEFAULT_INFERENCE_PREWARM_COOLDOWN_MS = 60_000
+
+export interface InferencePrewarmResult {
+  readonly warmed: boolean
+  readonly skippedReason?:
+    | "closed"
+    | "local_model"
+    | "unauthenticated"
+    | "cooldown"
+    | "in_flight"
+    | "offline"
+    | undefined
+  readonly status?: number | undefined
+  readonly elapsedMs: number
 }
 
 export interface EngineActiveToolTelemetry {
@@ -401,6 +421,16 @@ export interface OpenAgentsEngineOptions {
   readonly searchDbPath?: string | undefined
   /** Optional base directory for sanitized `.jsonl` project transcript mirrors (default: `~/.openagents/projects`, #14256). */
   readonly projectsDir?: string | undefined
+  /** Compress outbound `/api/v1/inference` JSON requests `>= minCompressBytes` with Zstd level 3 (default: true, #14257). */
+  readonly enableRequestCompression?: boolean | undefined
+  /** Minimum UTF-8 payload byte threshold before compressing `/api/v1/inference` requests (default: `32 KiB`, #14257). */
+  readonly minCompressBytes?: number | undefined
+  /** Optional fetch implementation override for `prewarmInferenceConnection()` (#14257). */
+  readonly prewarmFetchImpl?: typeof fetch | undefined
+  /** Cooldown window between `prewarmInferenceConnection()` probes per endpoint (default: `60_000 ms`, #14257). */
+  readonly prewarmCooldownMs?: number | undefined
+  /** Automatically trigger `prewarmInferenceConnection()` when `setConversation()` switches active sessions (#14257). */
+  readonly autoPrewarmOnSessionSwitch?: boolean | undefined
 }
 
 interface TrackedToolCall {
@@ -1300,6 +1330,12 @@ export const makeOpenAgentsOpenCodeLayer = (
     requireAuth: options.requireAuth,
     ...(options.getPinnedContext !== undefined ? { getPinnedContext: options.getPinnedContext } : {}),
     ...(options.onNeonTelemetry !== undefined ? { onTelemetry: options.onNeonTelemetry } : {}),
+    ...(options.enableRequestCompression !== undefined
+      ? { enableRequestCompression: options.enableRequestCompression }
+      : {}),
+    ...(options.minCompressBytes !== undefined
+      ? { minCompressBytes: options.minCompressBytes }
+      : {}),
     includeDefaultSystemNotice: !resolvedHarness.enabled
   })
 
@@ -1439,6 +1475,8 @@ export class OpenAgentsEngine {
   private harnessObsMaskTriggered = false
   private harnessCtxFraction = 0
   private localTelemetry: PsionicTurnTelemetry | null = null
+  private readonly lastPrewarmAtByEndpoint = new Map<string, number>()
+  private readonly inFlightPrewarmByEndpoint = new Map<string, Promise<InferencePrewarmResult>>()
   private readonly turnPerfBySession = new Map<
     string,
     {
@@ -1455,6 +1493,9 @@ export class OpenAgentsEngine {
       cachedTokens: number
       dsparkActive: boolean
       avgAccept?: number | undefined
+      sumRequestRawBytes: number
+      sumRequestWireBytes: number
+      sumCompressMs: number
       model: string
       usageOutputTokens: number
       usageReasoningTokens: number
@@ -1497,6 +1538,7 @@ export class OpenAgentsEngine {
     const clean = model.trim()
     if (clean.length > 0) {
       this.selectedModel = clean
+      this.lastRequestedModel = clean
       this.usage = { ...this.usage, model: clean }
     }
   }
@@ -1693,6 +1735,96 @@ export class OpenAgentsEngine {
     if (clean.length === 0) {
       this.emit({ kind: "subagents_sync", parentSessionId: "", subagents: [] })
     }
+    if (this.options.autoPrewarmOnSessionSwitch === true) {
+      void this.prewarmInferenceConnection().catch(() => undefined)
+    }
+  }
+
+  /**
+   * Proactively establishes TLS/HTTP2 & keep-alive pooling to `/api/v1/inference` ahead of `req#1`
+   * without sending billable inference tokens or throwing when offline/signed out (#14257).
+   */
+  async prewarmInferenceConnection(opts?: {
+    readonly force?: boolean | undefined
+    readonly timeoutMs?: number | undefined
+  }): Promise<InferencePrewarmResult> {
+    if (this.closed) {
+      return { warmed: false, skippedReason: "closed", elapsedMs: 0 }
+    }
+    const active = this.resolveActiveProviderAndContext(this.activeSessionId ?? undefined)
+    if (active.providerID === PSIONIC_PROVIDER_ID) {
+      return { warmed: false, skippedReason: "local_model", elapsedMs: 0 }
+    }
+    let authHeader = this.authHeader?.trim() ?? ""
+    if (authHeader.length === 0 && this.options.refreshAuthHeader) {
+      const refreshed = await Promise.resolve(this.options.refreshAuthHeader({ force: false })).catch(
+        () => null
+      )
+      if (typeof refreshed === "string" && refreshed.trim().length > 0) {
+        authHeader = refreshed.trim()
+        this.setAuthHeader(authHeader)
+      }
+    }
+    if (this.requireAuth && authHeader.length === 0) {
+      return { warmed: false, skippedReason: "unauthenticated", elapsedMs: 0 }
+    }
+
+    const endpointUrl = resolveInferenceEndpointUrl(this.apiOrigin, this.options.inferenceUrl)
+    const inFlight = this.inFlightPrewarmByEndpoint.get(endpointUrl)
+    if (inFlight) {
+      return inFlight
+    }
+
+    const cooldownMs = Math.max(
+      0,
+      Math.floor(this.options.prewarmCooldownMs ?? DEFAULT_INFERENCE_PREWARM_COOLDOWN_MS)
+    )
+    const now = Date.now()
+    const lastAt = this.lastPrewarmAtByEndpoint.get(endpointUrl)
+    if (!opts?.force && lastAt !== undefined && now - lastAt < cooldownMs) {
+      return { warmed: false, skippedReason: "cooldown", elapsedMs: 0 }
+    }
+
+    const fetchFn = this.options.prewarmFetchImpl ?? globalThis.fetch
+    const timeoutMs = Math.max(250, Math.min(15_000, Math.floor(opts?.timeoutMs ?? 5_000)))
+    const t0 = performance.now()
+
+    const run = (async (): Promise<InferencePrewarmResult> => {
+      try {
+        const headers: Record<string, string> = {
+          "x-openagents-client": "opencode-v2-effect",
+          "x-openagents-prewarm": "1"
+        }
+        if (authHeader.length > 0) {
+          headers["authorization"] = authHeader
+        }
+        const resp = await fetchFn(endpointUrl, {
+          method: "OPTIONS",
+          headers,
+          signal: AbortSignal.timeout(timeoutMs)
+        })
+        await resp.body?.cancel().catch(() => undefined)
+        const elapsedMs = Math.max(0, Math.round((performance.now() - t0) * 100) / 100)
+        this.lastPrewarmAtByEndpoint.set(endpointUrl, Date.now())
+        return {
+          warmed: true,
+          status: resp.status,
+          elapsedMs
+        }
+      } catch {
+        const elapsedMs = Math.max(0, Math.round((performance.now() - t0) * 100) / 100)
+        return {
+          warmed: false,
+          skippedReason: "offline",
+          elapsedMs
+        }
+      } finally {
+        this.inFlightPrewarmByEndpoint.delete(endpointUrl)
+      }
+    })()
+
+    this.inFlightPrewarmByEndpoint.set(endpointUrl, run)
+    return run
   }
 
   private emit(event: OpenAgentsEngineEvent): void {
@@ -2071,6 +2203,9 @@ export class OpenAgentsEngine {
       promptTokens: 0,
       cachedTokens: 0,
       dsparkActive: false,
+      sumRequestRawBytes: 0,
+      sumRequestWireBytes: 0,
+      sumCompressMs: 0,
       model: activeModel,
       usageOutputTokens: 0,
       usageReasoningTokens: 0,
@@ -2110,6 +2245,13 @@ export class OpenAgentsEngine {
     if (telemetry.cachedTokens > 0) acc.cachedTokens = telemetry.cachedTokens
     if (telemetry.dsparkActive) acc.dsparkActive = true
     if (telemetry.avgAccept !== undefined) acc.avgAccept = telemetry.avgAccept
+    if (telemetry.requestRawBytes !== undefined && telemetry.requestRawBytes > 0) {
+      acc.sumRequestRawBytes += Math.round(telemetry.requestRawBytes)
+      acc.sumRequestWireBytes += Math.round(
+        telemetry.requestWireBytes ?? telemetry.requestRawBytes
+      )
+      acc.sumCompressMs += Math.max(0, telemetry.compressMs ?? 0)
+    }
     if (telemetry.modelId && telemetry.modelId.trim().length > 0) {
       acc.model = telemetry.modelId.trim()
     }
@@ -2169,7 +2311,14 @@ export class OpenAgentsEngine {
         ...(promptTokens > 0 ? { promptTokens } : {}),
         ...(cachedTokens > 0 ? { cachedTokens } : {}),
         ...(acc.dsparkActive ? { dsparkActive: true } : {}),
-        ...(acc.avgAccept !== undefined ? { avgAccept: acc.avgAccept } : {})
+        ...(acc.avgAccept !== undefined ? { avgAccept: acc.avgAccept } : {}),
+        ...(acc.sumRequestRawBytes > 0
+          ? {
+              requestRawBytes: acc.sumRequestRawBytes,
+              requestWireBytes: acc.sumRequestWireBytes,
+              compressMs: Math.round(acc.sumCompressMs * 100) / 100
+            }
+          : {})
       }
     }
 

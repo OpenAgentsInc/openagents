@@ -2328,6 +2328,14 @@ function pushSubmitAckToWeb(id: string, accepted: boolean): void {
 
 function focusWebInput(): void {
   sendToFocusedRenderer(OA_IPC.FOCUS)
+  if (
+    runtime &&
+    runtime.authVerified &&
+    !runtime.localOnlyMode &&
+    process.env["OA_SMOKE_EXIT"] !== "1"
+  ) {
+    void runtime.engine.prewarmInferenceConnection().catch(() => undefined)
+  }
 }
 
 function pushAuthLocalOnlyToWeb(): void {
@@ -3356,10 +3364,19 @@ function handleDesktopMessage(raw: unknown): void {
           : undefined
         rt.engine.setConversation(conversationId)
         rt.inferenceViewer.hub.setConversationId(conversationId || null)
+        if (rt.authVerified && !rt.localOnlyMode && process.env["OA_SMOKE_EXIT"] !== "1") {
+          void rt.engine.prewarmInferenceConnection().catch(() => undefined)
+        }
         if (conversationId.trim().length > 0 || (knownChildIds && knownChildIds.length > 0)) {
           void rt.engine.hydrateSubagentsForConversation(conversationId, knownChildIds).catch(() => undefined)
         }
         void rt.engine.hydrateJobsForConversation(conversationId || undefined).catch(() => undefined)
+      }
+      return
+
+    case "prewarmInference":
+      if (rt.authVerified && !rt.localOnlyMode && process.env["OA_SMOKE_EXIT"] !== "1") {
+        void rt.engine.prewarmInferenceConnection().catch(() => undefined)
       }
       return
 

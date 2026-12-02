@@ -447,12 +447,38 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
       })
       expect(events[1]?.choices[0]?.delta).toEqual({
         reasoning_content: "Continuing thought.",
-        extra_content: { google: { thought_signature: "sig_123" } },
+        extra_content: {
+          google: {
+            thought_signature: "sig_123",
+            thoughtSignatureModelId: "google/gemini-4-neon"
+          }
+        },
+        reasoning_details: [
+          {
+            type: "reasoning.encrypted",
+            data: "sig_123",
+            format: "vertex-thought-signature-v1",
+            thoughtSignatureModelId: "google/gemini-4-neon"
+          }
+        ],
         role: "assistant"
       })
       expect(events[2]?.choices[0]?.delta).toEqual({
         content: "Final answer.",
-        extra_content: { google: { thought_signature: "sig_456" } },
+        extra_content: {
+          google: {
+            thought_signature: "sig_456",
+            thoughtSignatureModelId: "google/gemini-4-neon"
+          }
+        },
+        reasoning_details: [
+          {
+            type: "reasoning.encrypted",
+            data: "sig_456",
+            format: "vertex-thought-signature-v1",
+            thoughtSignatureModelId: "google/gemini-4-neon"
+          }
+        ],
         role: "assistant"
       })
     } finally {

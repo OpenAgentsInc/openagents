@@ -6,6 +6,8 @@
  * Gemini 4 Neon), enforce server-verified WorkOS Bearer auth (refusing inference when
  * signed out), inject Neon coding instructions, and prevent retry loops on 401/402/403.
  */
+import { promisify } from "node:util"
+import zlib from "node:zlib"
 import { Model, Plugin, Provider } from "@opencode/plugin/effect"
 import { Effect } from "effect"
 import {
@@ -28,6 +30,126 @@ import {
 
 export const OPENAGENTS_PROVIDER_ID = "openagents"
 export const DEFAULT_NEON_MODEL_ID = "google/gemini-4-neon"
+export const MIN_INFERENCE_COMPRESS_BYTES = 32 * 1024
+export const SYNC_INFERENCE_COMPRESS_MAX_BYTES = 4 * 1024 * 1024
+/**
+ * Base64-encoded compressed media (JPEG/PNG/PDF) has ~6 bits/byte entropy in UTF-8 and only
+ * shrinks to ~0.753x under Zstd Huffman coding while costing client+gateway CPU. Require at least
+ * 28% wire reduction (`<= 0.72` ratio) so base64-heavy attachments bypass compression automatically.
+ */
+export const MAX_INFERENCE_COMPRESS_RATIO = 0.72
+
+export type InferenceRequestEncoding = "identity" | "zstd" | "gzip"
+
+export interface EncodedInferencePayload {
+  readonly body: string | Uint8Array
+  readonly encoding: InferenceRequestEncoding
+  readonly rawBytes: number
+  readonly wireBytes: number
+  readonly compressMs: number
+}
+
+const zstdCompressAsync =
+  typeof zlib.zstdCompress === "function" ? promisify(zlib.zstdCompress) : null
+const gzipCompressAsync = promisify(zlib.gzip)
+
+export const encodeOutboundInferencePayload = async (
+  bodyText: string,
+  opts?: {
+    readonly minBytes?: number | undefined
+    readonly syncMaxBytes?: number | undefined
+    readonly maxCompressRatio?: number | undefined
+    readonly forceGzipFallback?: boolean | undefined
+  }
+): Promise<EncodedInferencePayload> => {
+  const minBytes = Math.max(0, Math.floor(opts?.minBytes ?? MIN_INFERENCE_COMPRESS_BYTES))
+  const syncMaxBytes = Math.max(
+    minBytes,
+    Math.floor(opts?.syncMaxBytes ?? SYNC_INFERENCE_COMPRESS_MAX_BYTES)
+  )
+  const maxRatio = opts?.maxCompressRatio ?? MAX_INFERENCE_COMPRESS_RATIO
+  const rawBytes = Buffer.byteLength(bodyText, "utf8")
+  if (rawBytes < minBytes) {
+    return {
+      body: bodyText,
+      encoding: "identity",
+      rawBytes,
+      wireBytes: rawBytes,
+      compressMs: 0
+    }
+  }
+
+  const rawBuf = Buffer.from(bodyText, "utf8")
+  const t0 = performance.now()
+  let compressed: Buffer
+  let chosenEncoding: InferenceRequestEncoding
+  const useZstd =
+    !opts?.forceGzipFallback &&
+    typeof zlib.zstdCompressSync === "function" &&
+    zstdCompressAsync !== null
+
+  if (useZstd) {
+    const zstdOpts: zlib.ZstdOptions = {
+      params: {
+        [zlib.constants.ZSTD_c_compressionLevel]: 3,
+        [zlib.constants.ZSTD_c_checksumFlag]: 1
+      }
+    }
+    compressed =
+      rawBytes <= syncMaxBytes
+        ? zlib.zstdCompressSync(rawBuf, zstdOpts)
+        : await zstdCompressAsync(rawBuf, zstdOpts)
+    chosenEncoding = "zstd"
+  } else {
+    const gzipOpts: zlib.ZlibOptions = { level: 1 }
+    compressed =
+      rawBytes <= syncMaxBytes
+        ? zlib.gzipSync(rawBuf, gzipOpts)
+        : await gzipCompressAsync(rawBuf, gzipOpts)
+    chosenEncoding = "gzip"
+  }
+
+  const compressMs = Math.max(0, Math.round((performance.now() - t0) * 100) / 100)
+  if (compressed.byteLength >= rawBytes || compressed.byteLength > rawBytes * maxRatio) {
+    return {
+      body: bodyText,
+      encoding: "identity",
+      rawBytes,
+      wireBytes: rawBytes,
+      compressMs
+    }
+  }
+
+  return {
+    body: new Uint8Array(compressed.buffer, compressed.byteOffset, compressed.byteLength),
+    encoding: chosenEncoding,
+    rawBytes,
+    wireBytes: compressed.byteLength,
+    compressMs
+  }
+}
+
+const isLoopbackInferenceUrl = (rawUrl: string): boolean => {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase()
+    return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]"
+  } catch {
+    return false
+  }
+}
+
+const isUnsupportedRequestCompressionError = (status: number, errText: string): boolean => {
+  if (status === 415) return true
+  if (status !== 400) return false
+  const lower = errText.toLowerCase()
+  return (
+    lower.includes("invalid_json") ||
+    lower.includes("not json") ||
+    lower.includes("unsupported_encoding") ||
+    lower.includes("invalid_encoding") ||
+    lower.includes("content-encoding")
+  )
+}
 
 export interface NeonProviderModelSpec {
   readonly id: string
@@ -99,6 +221,10 @@ export interface NeonProviderPluginOptions {
   readonly includeDefaultSystemNotice?: boolean | undefined
   /** Optional per-request HTTP TTFT/decode telemetry listener for message footers & diagnostics. */
   readonly onTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
+  /** Compress outbound `/api/v1/inference` JSON payloads `>= minCompressBytes` with Zstd level 3 (default: true). */
+  readonly enableRequestCompression?: boolean | undefined
+  /** Minimum UTF-8 payload byte threshold before applying Zstd compression (default: 32 KiB). */
+  readonly minCompressBytes?: number | undefined
 }
 
 export const resolveInferenceEndpointUrl = (
@@ -196,6 +322,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
         }
 
         const outgoingJsonBodies = new WeakMap<Request, string>()
+        const unsupportedCompressionTargets = new Set<string>()
         const requestTimingMeta = new WeakMap<
           Request,
           {
@@ -203,6 +330,10 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
             readonly modelId?: string | undefined
             readonly thinkingLevel?: string | undefined
             readonly sessionId?: string | undefined
+            requestRawBytes?: number | undefined
+            requestWireBytes?: number | undefined
+            requestEncoding?: InferenceRequestEncoding | undefined
+            compressMs?: number | undefined
           }
         >()
 
@@ -323,10 +454,53 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                 }
               }
 
+              let requestBodyInit: BodyInit | undefined = bodyText
+              let requestRawBytes: number | undefined
+              let requestWireBytes: number | undefined
+              let requestEncoding: InferenceRequestEncoding | undefined
+              let compressMs: number | undefined
+
+              if (bodyText !== undefined) {
+                const compressionEnabled =
+                  options.enableRequestCompression ?? !isLoopbackInferenceUrl(targetUrl)
+                const allowCompress =
+                  compressionEnabled &&
+                  !isDirectVertexInferenceUrl(targetUrl) &&
+                  !unsupportedCompressionTargets.has(targetUrl)
+                if (allowCompress) {
+                  const encoded = yield* Effect.promise(() =>
+                    encodeOutboundInferencePayload(bodyText!, {
+                      minBytes: options.minCompressBytes
+                    })
+                  )
+                  requestRawBytes = encoded.rawBytes
+                  requestWireBytes = encoded.wireBytes
+                  requestEncoding = encoded.encoding
+                  compressMs = encoded.compressMs
+                  if (encoded.encoding !== "identity") {
+                    headers.set("content-type", "application/json")
+                    headers.set("content-encoding", encoded.encoding)
+                    headers.set("x-decoded-content-length", String(encoded.rawBytes))
+                    headers.delete("content-length")
+                    requestBodyInit = encoded.body as BodyInit
+                  } else {
+                    headers.delete("content-encoding")
+                    headers.delete("x-decoded-content-length")
+                    requestBodyInit = bodyText
+                  }
+                } else {
+                  const rawLen = Buffer.byteLength(bodyText, "utf8")
+                  requestRawBytes = rawLen
+                  requestWireBytes = rawLen
+                  requestEncoding = "identity"
+                  compressMs = 0
+                }
+              }
+
               const nextRequest = new Request(targetUrl, {
                 method: event.request.method,
                 headers,
-                ...(bodyText !== undefined ? { body: bodyText } : {})
+                ...(requestBodyInit !== undefined ? { body: requestBodyInit } : {})
               })
               if (bodyText !== undefined) {
                 outgoingJsonBodies.set(nextRequest, bodyText)
@@ -335,7 +509,11 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                 startPerfMs: performance.now(),
                 ...(requestedModelId ? { modelId: requestedModelId } : {}),
                 ...(resolvedThinkingLevel ? { thinkingLevel: resolvedThinkingLevel } : {}),
-                ...(event.sessionID ? { sessionId: event.sessionID } : {})
+                ...(event.sessionID ? { sessionId: event.sessionID } : {}),
+                ...(requestRawBytes !== undefined ? { requestRawBytes } : {}),
+                ...(requestWireBytes !== undefined ? { requestWireBytes } : {}),
+                ...(requestEncoding !== undefined ? { requestEncoding } : {}),
+                ...(compressMs !== undefined ? { compressMs } : {})
               })
               event.request = nextRequest
             }),
@@ -346,6 +524,8 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
           "http.response",
           (event) =>
             Effect.gen(function* () {
+              const timingMeta = requestTimingMeta.get(event.request)
+
               // Reactive self-healing on HTTP 401 (e.g. GCE metadata / Vertex ADC access token
               // expiring mid-turn during a long reasoning/tool step): force-refresh the auth
               // header and replay the request once transparently.
@@ -360,7 +540,27 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                   const retryHeaders = new Headers(event.request.headers)
                   retryHeaders.set("authorization", freshHeader)
                   retryHeaders.delete("content-length")
+                  retryHeaders.delete("content-encoding")
+                  retryHeaders.delete("x-decoded-content-length")
                   const origBodyText = outgoingJsonBodies.get(event.request)
+                  let retryBodyInit: BodyInit | undefined = origBodyText
+                  if (
+                    origBodyText !== undefined &&
+                    (options.enableRequestCompression ?? !isLoopbackInferenceUrl(event.request.url)) &&
+                    !isDirectVertexInferenceUrl(event.request.url) &&
+                    !unsupportedCompressionTargets.has(event.request.url)
+                  ) {
+                    const reencoded = yield* Effect.promise(() =>
+                      encodeOutboundInferencePayload(origBodyText, {
+                        minBytes: options.minCompressBytes
+                      })
+                    )
+                    if (reencoded.encoding !== "identity") {
+                      retryHeaders.set("content-encoding", reencoded.encoding)
+                      retryHeaders.set("x-decoded-content-length", String(reencoded.rawBytes))
+                      retryBodyInit = reencoded.body as BodyInit
+                    }
+                  }
                   yield* Effect.promise(() =>
                     Promise.resolve(event.response.body?.cancel().catch(() => undefined))
                   )
@@ -368,10 +568,46 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                     fetch(event.request.url, {
                       method: event.request.method,
                       headers: retryHeaders,
-                      ...(origBodyText !== undefined ? { body: origBodyText } : {})
+                      ...(retryBodyInit !== undefined ? { body: retryBodyInit } : {})
                     })
                   )
                   event.response = retried
+                }
+              }
+
+              // Transparent backward-compatible fallback when talking to an older gateway that
+              // has not yet enabled Content-Encoding: zstd/gzip on POST /api/v1/inference.
+              if (
+                (event.response.status === 415 || event.response.status === 400) &&
+                timingMeta?.requestEncoding &&
+                timingMeta.requestEncoding !== "identity"
+              ) {
+                const origBodyText = outgoingJsonBodies.get(event.request)
+                if (origBodyText !== undefined) {
+                  const errText = yield* Effect.promise(() =>
+                    event.response.clone().text().catch(() => "")
+                  )
+                  if (isUnsupportedRequestCompressionError(event.response.status, errText)) {
+                    unsupportedCompressionTargets.add(event.request.url)
+                    const retryHeaders = new Headers(event.request.headers)
+                    retryHeaders.delete("content-length")
+                    retryHeaders.delete("content-encoding")
+                    retryHeaders.delete("x-decoded-content-length")
+                    retryHeaders.set("content-type", "application/json")
+                    yield* Effect.promise(() =>
+                      Promise.resolve(event.response.body?.cancel().catch(() => undefined))
+                    )
+                    const retried = yield* Effect.promise(() =>
+                      fetch(event.request.url, {
+                        method: event.request.method,
+                        headers: retryHeaders,
+                        body: origBodyText
+                      })
+                    )
+                    timingMeta.requestEncoding = "identity"
+                    timingMeta.requestWireBytes = Buffer.byteLength(origBodyText, "utf8")
+                    event.response = retried
+                  }
                 }
               }
 
@@ -405,14 +641,17 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                         if (stripped.mutated) {
                           const retryHeaders = new Headers(event.request.headers)
                           retryHeaders.delete("content-length")
+                          retryHeaders.delete("content-encoding")
+                          retryHeaders.delete("x-decoded-content-length")
+                          const strippedJson = JSON.stringify({
+                            ...bodyObj,
+                            messages: stripped.messages
+                          })
                           const retried = yield* Effect.promise(() =>
                             fetch(event.request.url, {
                               method: event.request.method,
                               headers: retryHeaders,
-                              body: JSON.stringify({
-                                ...bodyObj,
-                                messages: stripped.messages
-                              })
+                              body: strippedJson
                             })
                           )
                           event.response = retried
@@ -426,7 +665,6 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
               }
 
               if (!event.response.ok) return
-              const timingMeta = requestTimingMeta.get(event.request)
               const wrapForTelemetry = (resp: Response): Response => {
                 if (!options.onTelemetry || !resp.ok || !resp.body) return resp
                 return wrapPsionicResponseForTelemetry(resp, {
@@ -436,7 +674,19 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                   emitInitialPrefill: false,
                   emitFallbackWithoutUsage: true,
                   ...(timingMeta?.modelId ? { modelId: timingMeta.modelId } : {}),
-                  ...(timingMeta?.sessionId ? { sessionId: timingMeta.sessionId } : {})
+                  ...(timingMeta?.sessionId ? { sessionId: timingMeta.sessionId } : {}),
+                  ...(timingMeta?.requestRawBytes !== undefined
+                    ? { requestRawBytes: timingMeta.requestRawBytes }
+                    : {}),
+                  ...(timingMeta?.requestWireBytes !== undefined
+                    ? { requestWireBytes: timingMeta.requestWireBytes }
+                    : {}),
+                  ...(timingMeta?.requestEncoding !== undefined
+                    ? { requestEncoding: timingMeta.requestEncoding }
+                    : {}),
+                  ...(timingMeta?.compressMs !== undefined
+                    ? { compressMs: timingMeta.compressMs }
+                    : {})
                 })
               }
 
