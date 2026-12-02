@@ -1,0 +1,43 @@
+// Firm reason: 6 (Shared Electron main DesktopRuntime state contract for modular IPC routers and smoke checks).
+import type { OpenAgentsEngine } from "@openagentsinc/agent"
+import type {
+  ErgoEndpointStatus,
+  FireworksEndpointStatus,
+  SubqEndpointStatus
+} from "../shared/ipc.ts"
+import type { BareAuthManager } from "./auth.ts"
+import type { GitReviewSnapshot } from "./ide/git.ts"
+import type { DesktopTerminalManager } from "./ide/terminal.ts"
+import type { getDesktopLogger } from "./logging.ts"
+import type { PsionicLocalModelManager } from "./psionic/index.ts"
+import type { LocalModelController } from "./psionic/localModelController.ts"
+import type { DesktopPrefs, getSharedDesktopStore } from "./storage.ts"
+import type { DesktopWindowRegistry } from "./windows/registry.ts"
+import type { WorkingDirectorySwitcher } from "./workspace/workingDirSwitcher.ts"
+
+export interface DesktopRuntime {
+  readonly logger: ReturnType<typeof getDesktopLogger>
+  readonly store: ReturnType<typeof getSharedDesktopStore>
+  readonly windows: DesktopWindowRegistry
+  readonly authManager: BareAuthManager
+  readonly terminalManager: DesktopTerminalManager
+  readonly psionic: PsionicLocalModelManager
+  readonly localModels: LocalModelController
+  readonly engine: OpenAgentsEngine
+  prefs: DesktopPrefs
+  ergoStatus: ErgoEndpointStatus
+  subqStatus: SubqEndpointStatus
+  fireworksStatus: FireworksEndpointStatus
+  authVerified: boolean
+  localOnlyMode: boolean
+  authCheckInFlight: boolean
+  activeCwd: string
+  recentCwds: ReadonlyArray<string>
+  readonly trustedCwds: Set<string>
+  readonly cwdSwitcher: WorkingDirectorySwitcher
+  lastGitSnapshot: GitReviewSnapshot | null
+  gitRefreshInFlight: Promise<GitReviewSnapshot> | null
+  lastGitRefreshAt: number
+  readonly replyPreviewByConv: Map<string, string>
+  readonly pendingApprovalIds: Set<string>
+}

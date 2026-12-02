@@ -802,7 +802,6 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "packages/agent/src/OpenAgentsEngine.ts": 4210,
   "apps/web/src/tests/OaWorkerHarness.test.ts": 5002,
   "packages/effect-3d/src/gpu.ts": 4586,
-  "apps/desktop/src/main/desktop.ts": 4481,
   "packages/agent/src/oaWorkerHarnessPlugin.ts": 4161,
   "apps/web/confect/snapshots.impl.ts": 4118,
   "apps/web/src/server/DesktopHostHub.ts": 3845,

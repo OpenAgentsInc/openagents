@@ -1,0 +1,431 @@
+// Firm reason: 6 (Electron main web-to-desktop postMessage/IPC dispatcher for submit, RPC, auth, workspace, and local model commands).
+import { BrowserWindow, shell } from "electron"
+import { OPENAGENTS_NEON_MODELS } from "@openagentsinc/agent"
+import type { BareAuthSession } from "../auth.ts"
+import type { DesktopRuntime } from "../desktopRuntime.ts"
+import {
+  LOCAL_MODEL_OPTION_ID,
+  buildDesktopModelsList,
+  isErgoModelSelection,
+  isFireworksModelSelection,
+  isLocalModelSelection,
+  isSubqModelSelection,
+  isTextOnlyModelSelection,
+  sanitizeImageAttachments,
+  shouldBypassCloudAuthForSubmit
+} from "../providers/byokDesktopHelpers.ts"
+import {
+  applyDownloadedUpdateNow,
+  checkForUpdatesNow,
+  getDisplayAppVersion,
+  getUpdateSnapshot
+} from "../updater.ts"
+
+export interface DesktopMessageContext {
+  readonly ensureRuntime: () => DesktopRuntime
+  readonly primaryWindow: () => BrowserWindow | null
+  readonly pushEventToWeb: (event: Record<string, unknown>) => void
+  readonly pushIdeEventToWeb: (event: Record<string, unknown>) => void
+  readonly pushRpcReplyToWeb: (id: string, result: Record<string, unknown>) => void
+  readonly pushSubmitAckToWeb: (id: string, accepted: boolean) => void
+  readonly pushAuthLocalOnlyToWeb: () => void
+  readonly pushAuthStateToWeb: (session: BareAuthSession | null) => void
+  readonly pushCwdStateToWeb: () => void
+  readonly verifyAuthStateAsync: () => Promise<void>
+  readonly pickWorkingDirectory: () => Promise<void>
+  readonly performLogout: () => Promise<void>
+}
+
+export function handleDesktopMessageWithContext(ctx: DesktopMessageContext, raw: unknown): void {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return
+  const rt = ctx.ensureRuntime()
+  const body = raw as Record<string, unknown>
+  const method = typeof body["method"] === "string" ? body["method"] : ""
+  const id = typeof body["id"] === "string" ? body["id"] : ""
+
+  switch (method) {
+    case "drag":
+      return
+
+    case "getAuth":
+      if (rt.authVerified && rt.authManager.currentSession) {
+        ctx.pushAuthStateToWeb(rt.authManager.currentSession)
+        void rt.engine.hydrateJobsForConversation().catch(() => undefined)
+      } else if (rt.localOnlyMode) {
+        ctx.pushAuthLocalOnlyToWeb()
+        void rt.engine.hydrateJobsForConversation().catch(() => undefined)
+      } else {
+        void ctx.verifyAuthStateAsync()
+      }
+      return
+
+    case "enterLocalOnly": {
+      rt.localOnlyMode = true
+      const prevPrefs = rt.prefs
+      const needsModel = !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)
+      if (needsModel || !rt.prefs.localOnlyMode) {
+        rt.prefs = rt.store.savePrefs({
+          localOnlyMode: true,
+          ...(needsModel ? { selectedModel: LOCAL_MODEL_OPTION_ID } : {})
+        })
+        if (needsModel) {
+          rt.engine.setModel(rt.prefs.selectedModel)
+          rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
+        }
+        ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+      }
+      void rt.engine.start().catch((err: unknown) => {
+        rt.logger.warn(
+          "engine",
+          `Local-only warm start failed: ${err instanceof Error ? err.message : String(err)}`
+        )
+      })
+      void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
+      ctx.pushAuthLocalOnlyToWeb()
+      if (id) ctx.pushRpcReplyToWeb(id, { ok: true, selectedModel: rt.prefs.selectedModel })
+      return
+    }
+
+    case "exitLocalOnly": {
+      rt.localOnlyMode = false
+      if (rt.prefs.localOnlyMode) {
+        rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
+        ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+      }
+      if (!rt.authVerified) {
+        ctx.pushAuthStateToWeb(null)
+      }
+      if (id) ctx.pushRpcReplyToWeb(id, { ok: true })
+      return
+    }
+
+    case "authMagicStart": {
+      const email = typeof body["email"] === "string" ? body["email"] : ""
+      void rt.authManager.startMagicAuth(email).then((res) => ctx.pushRpcReplyToWeb(id, res))
+      return
+    }
+
+    case "authMagicVerify": {
+      const email = typeof body["email"] === "string" ? body["email"] : ""
+      const code = typeof body["code"] === "string" ? body["code"] : ""
+      void rt.authManager.verifyMagicAuth(email, code).then(({ ack, session }) => {
+        if (session) {
+          rt.authVerified = true
+          rt.localOnlyMode = false
+          if (rt.prefs.localOnlyMode) {
+            rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
+            ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+          }
+          rt.engine.setAccessToken(session.accessToken)
+          ctx.pushAuthStateToWeb(session)
+          void rt.engine.start().catch(() => undefined)
+        }
+        ctx.pushRpcReplyToWeb(id, ack)
+      })
+      return
+    }
+
+    case "authOAuth": {
+      const provider = typeof body["provider"] === "string" ? body["provider"] : "GoogleOAuth"
+      const emailHint = typeof body["emailHint"] === "string" ? body["emailHint"] : undefined
+      void rt.authManager.startOAuth(provider, emailHint).then(({ ack, session }) => {
+        if (session) {
+          rt.authVerified = true
+          rt.localOnlyMode = false
+          if (rt.prefs.localOnlyMode) {
+            rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
+            ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+          }
+          rt.engine.setAccessToken(session.accessToken)
+          ctx.pushAuthStateToWeb(session)
+          void rt.engine.start().catch(() => undefined)
+        }
+        ctx.primaryWindow()?.focus()
+        ctx.pushRpcReplyToWeb(id, ack)
+      })
+      return
+    }
+
+    case "authSyncToken": {
+      const forceRefresh = body["forceRefresh"] === true
+      if (!rt.authVerified) {
+        ctx.pushRpcReplyToWeb(id, { ok: false, message: "Not signed in." })
+        return
+      }
+      void rt.authManager.getSyncToken(forceRefresh).then((res) => ctx.pushRpcReplyToWeb(id, res))
+      return
+    }
+
+    case "authLogout":
+      void ctx.performLogout().then(() => {
+        if (id) ctx.pushRpcReplyToWeb(id, { ok: true })
+      })
+      return
+
+    case "creditsStatus":
+      if (!rt.authVerified) {
+        ctx.pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
+        return
+      }
+      void rt.authManager.getCreditsStatus().then((res) => ctx.pushRpcReplyToWeb(id, res))
+      return
+
+    case "creditsClaim":
+      if (!rt.authVerified) {
+        ctx.pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
+        return
+      }
+      void rt.authManager.claimStarterCredits().then((res) => ctx.pushRpcReplyToWeb(id, res))
+      return
+
+    case "connectGitHub":
+      if (!rt.authVerified) {
+        ctx.pushRpcReplyToWeb(id, { ok: false, message: "Not signed in." })
+        return
+      }
+      void rt.authManager.startGitHubConnect().then((res) => ctx.pushRpcReplyToWeb(id, res))
+      return
+
+    case "cloudApi": {
+      if (!rt.authVerified) {
+        ctx.pushRpcReplyToWeb(id, { ok: false, status: 401, error: "Not signed in." })
+        return
+      }
+      const reqMethod = typeof body["httpMethod"] === "string" ? body["httpMethod"] : "GET"
+      const reqPath = typeof body["path"] === "string" ? body["path"] : ""
+      const rawPayload = body["payload"]
+      const reqBody =
+        typeof rawPayload === "object" && rawPayload !== null && !Array.isArray(rawPayload)
+          ? (rawPayload as Record<string, unknown>)
+          : undefined
+      void rt.authManager
+        .cloudApiRequest(reqMethod, reqPath, reqBody)
+        .then((res) => ctx.pushRpcReplyToWeb(id, res))
+      return
+    }
+
+    case "getUpdateState":
+      ctx.pushEventToWeb(getUpdateSnapshot() as unknown as Record<string, unknown>)
+      return
+
+    case "checkForUpdate":
+      checkForUpdatesNow()
+      return
+
+    case "applyUpdate":
+      if (!rt.engine.isTurnActive()) {
+        applyDownloadedUpdateNow()
+      }
+      return
+
+    case "getCwd":
+      ctx.pushCwdStateToWeb()
+      return
+
+    case "pickCwd":
+      if (rt.authVerified || rt.localOnlyMode || shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+        void ctx.pickWorkingDirectory()
+      }
+      return
+
+    case "setCwd":
+      if (
+        (rt.authVerified || rt.localOnlyMode || shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) &&
+        typeof body["path"] === "string"
+      ) {
+        void rt.cwdSwitcher.requestSwitch(body["path"])
+      }
+      return
+
+    case "setConversation":
+      if (rt.authVerified || rt.localOnlyMode || shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+        const conversationId = typeof body["conversationId"] === "string" ? body["conversationId"] : ""
+        const knownChildIds = Array.isArray(body["knownChildIds"])
+          ? body["knownChildIds"].filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+          : undefined
+        rt.engine.setConversation(conversationId)
+        if (rt.authVerified && !rt.localOnlyMode && process.env["OA_SMOKE_EXIT"] !== "1") {
+          void rt.engine.prewarmInferenceConnection().catch(() => undefined)
+        }
+        if (conversationId.trim().length > 0 || (knownChildIds && knownChildIds.length > 0)) {
+          void rt.engine.hydrateSubagentsForConversation(conversationId, knownChildIds).catch(() => undefined)
+        }
+        void rt.engine.hydrateJobsForConversation(conversationId || undefined).catch(() => undefined)
+      }
+      return
+
+    case "prewarmInference":
+      if (rt.authVerified && !rt.localOnlyMode && process.env["OA_SMOKE_EXIT"] !== "1") {
+        void rt.engine.prewarmInferenceConnection().catch(() => undefined)
+      }
+      return
+
+    case "setModel": {
+      const nextModel = typeof body["model"] === "string" ? body["model"].trim() : ""
+      if (nextModel.length > 0) {
+        const prevPrefs = rt.prefs
+        rt.prefs = rt.store.savePrefs({ selectedModel: nextModel })
+        rt.engine.setModel(rt.prefs.selectedModel)
+        rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
+        ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
+      }
+      if (id) ctx.pushRpcReplyToWeb(id, { ok: true, selectedModel: rt.prefs.selectedModel })
+      return
+    }
+
+    case "getSubagents": {
+      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+        ctx.pushRpcReplyToWeb(id, { ok: false, subagents: [] })
+        return
+      }
+      const conversationId = typeof body["conversationId"] === "string" ? body["conversationId"] : undefined
+      const knownChildIds = Array.isArray(body["knownChildIds"])
+        ? body["knownChildIds"].filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+        : undefined
+      void rt.engine
+        .hydrateSubagentsForConversation(conversationId, knownChildIds)
+        .then((subagents) => ctx.pushRpcReplyToWeb(id, { ok: true, subagents }))
+        .catch(() => ctx.pushRpcReplyToWeb(id, { ok: false, subagents: [] }))
+      return
+    }
+
+    case "getSubagentDetail": {
+      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+        ctx.pushRpcReplyToWeb(id, { ok: false, subagent: null })
+        return
+      }
+      const subagentId = typeof body["subagentId"] === "string" ? body["subagentId"] : ""
+      void rt.engine
+        .getSubagentDetail(subagentId)
+        .then((subagent) => ctx.pushRpcReplyToWeb(id, { ok: subagent !== null, subagent }))
+        .catch(() => ctx.pushRpcReplyToWeb(id, { ok: false, subagent: null }))
+      return
+    }
+
+    case "stopSubagent": {
+      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+        ctx.pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
+        return
+      }
+      const subagentId = typeof body["subagentId"] === "string" ? body["subagentId"] : ""
+      void rt.engine
+        .stopSubagent(subagentId)
+        .then((res) => ctx.pushRpcReplyToWeb(id, res))
+        .catch((err: unknown) =>
+          ctx.pushRpcReplyToWeb(id, { ok: false, error: err instanceof Error ? err.message : String(err) })
+        )
+      return
+    }
+
+    case "sendSubagentMessage": {
+      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+        ctx.pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
+        return
+      }
+      const subagentId = typeof body["subagentId"] === "string" ? body["subagentId"] : ""
+      const text = typeof body["text"] === "string" ? body["text"] : ""
+      void rt.engine
+        .sendSubagentMessage(subagentId, text)
+        .then((res) => ctx.pushRpcReplyToWeb(id, res))
+        .catch((err: unknown) =>
+          ctx.pushRpcReplyToWeb(id, { ok: false, error: err instanceof Error ? err.message : String(err) })
+        )
+      return
+    }
+
+    case "getJobs": {
+      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+        ctx.pushRpcReplyToWeb(id, { ok: false, jobs: [] })
+        return
+      }
+      const conversationId = typeof body["conversationId"] === "string" ? body["conversationId"] : undefined
+      void rt.engine
+        .hydrateJobsForConversation(conversationId)
+        .then((jobs) => ctx.pushRpcReplyToWeb(id, { ok: true, jobs }))
+        .catch(() => ctx.pushRpcReplyToWeb(id, { ok: false, jobs: [] }))
+      return
+    }
+
+    case "getJobDetail": {
+      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+        ctx.pushRpcReplyToWeb(id, { ok: false, job: null })
+        return
+      }
+      const jobId = typeof body["jobId"] === "string" ? body["jobId"] : ""
+      void rt.engine
+        .getJobDetail(jobId)
+        .then((job) => ctx.pushRpcReplyToWeb(id, { ok: job !== null, job }))
+        .catch(() => ctx.pushRpcReplyToWeb(id, { ok: false, job: null }))
+      return
+    }
+
+    case "stopJob": {
+      if (!rt.authVerified && !rt.localOnlyMode && !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+        ctx.pushRpcReplyToWeb(id, { ok: false, error: "Not signed in." })
+        return
+      }
+      const jobId = typeof body["jobId"] === "string" ? body["jobId"] : ""
+      void rt.engine
+        .stopJob(jobId)
+        .then((res) => ctx.pushRpcReplyToWeb(id, res))
+        .catch((err: unknown) =>
+          ctx.pushRpcReplyToWeb(id, { ok: false, error: err instanceof Error ? err.message : String(err) })
+        )
+      return
+    }
+
+    case "interrupt":
+      if (rt.authVerified || rt.localOnlyMode || shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)) {
+        const conversationId =
+          typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
+        void rt.engine.interrupt(conversationId || undefined)
+      }
+      return
+
+    case "submit": {
+      const bypassCloudAuth = shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)
+      if (!bypassCloudAuth && (!rt.authVerified || !rt.authManager.isAuthenticated)) {
+        if (rt.localOnlyMode) {
+          ctx.pushEventToWeb({
+            kind: "error",
+            message:
+              "Sign in to run OpenAgents Cloud models, or switch to Inkling 2 Mini (Local · $0), Fireworks AI, or SubQ Savant."
+          })
+        } else {
+          ctx.pushAuthStateToWeb(null)
+        }
+        ctx.pushSubmitAckToWeb(id, false)
+        return
+      }
+      const conversationId =
+        typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
+      const rawText = typeof body["text"] === "string" ? body["text"] : ""
+      const attachments = isTextOnlyModelSelection(rt.prefs.selectedModel)
+        ? []
+        : sanitizeImageAttachments(body["attachments"])
+      const trimmed = rawText.trim()
+      const candidateText =
+        trimmed.length === 0 && attachments.length > 0
+          ? attachments.length === 1
+            ? "Analyze the attached image."
+            : "Analyze the attached images."
+          : trimmed
+      if (candidateText.length === 0) {
+        ctx.pushSubmitAckToWeb(id, false)
+        return
+      }
+      rt.replyPreviewByConv.delete(conversationId || "__default__")
+      ctx.pushSubmitAckToWeb(id, true)
+      void rt.engine.sendPrompt(candidateText, {
+        ...(conversationId.length > 0 ? { conversationId } : {}),
+        attachments,
+        model: rt.prefs.selectedModel
+      })
+      return
+    }
+
+    default:
+      return
+  }
+}
+
