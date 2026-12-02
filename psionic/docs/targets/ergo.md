@@ -141,9 +141,10 @@ Because Amazon released `Amazon-FMR/Ergo-bf16` (2.22 TB) alongside MXFP4
   layer (~35 GB in BF16), the quantization step itself can run **shard-by-shard
   streaming** with <100 GB scratch disk once an `imatrix` exists.
 - **Recommendation:** Prioritize native MXFP4 (Milestones A–C) and GGUF loading
-  for community dynamic quants (Unsloth/bartowski) via `kquant.coax`; treat an
-  in-house OpenAgents coding-calibrated shard-streaming quantizer as an optional
-  follow-up.
+  for community dynamic quants (Unsloth/bartowski) via `kquant.coax`; see
+  [ergo-small.md](ergo-small.md) for the full `#14245` mixed-precision
+  (`Ergo-1.1T-Maya-S`), tiered-cache, expert-pruning (`Ergo-E64` / `Ergo-32L`),
+  and Cloud TPU calibration/distillation/RLVR specification.
 
 ## Milestones
 
