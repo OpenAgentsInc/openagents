@@ -10,7 +10,9 @@ import {
   budgetSkillAndRuleCatalog,
   buildHillclimbedCodingSystemPrompt,
   computePromptTokenBreakdown,
+  evaluateQuestionToolCall,
   FileOperationLockManager,
+  isReadOnlyMcpToolName,
   OpenAgentsEngine,
   projectMcpCatalogToDisk,
   resolveOpenCodeGlobalToolOutputDirs,
@@ -750,5 +752,69 @@ describe("Wave 2 OpenCode v2 + Gemini 4 Neon runtime adaptations", () => {
 
     const globalDirs = resolveOpenCodeGlobalToolOutputDirs("/Users/tester")
     expect(globalDirs.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it("validates degenerate, placeholder, tool-hunting, and subagent question calls while allowing concrete multiple-choice questions (#14264)", () => {
+    // 1. Empty / missing questions
+    const emptyRes = evaluateQuestionToolCall({ questions: [] })
+    expect(emptyRes.allowed).toBe(false)
+    expect(emptyRes.errorMessage).toContain("get_dynamic_tools")
+
+    // 2. Placeholder / Continue+Skip dummy options
+    const dummyRes = evaluateQuestionToolCall({
+      questions: [
+        {
+          header: "Next step",
+          question: "Should I continue?",
+          options: [
+            { label: "Continue", description: "Continue" },
+            { label: "Skip", description: "Skip" }
+          ]
+        }
+      ]
+    })
+    expect(dummyRes.allowed).toBe(false)
+
+    // 3. Tool-hunting meta-question about offloaded tools
+    const toolHuntRes = evaluateQuestionToolCall({
+      questions: [
+        {
+          header: "Tools",
+          question: "How can I invoke the todowrite or subagent tool in this workspace?",
+          options: [
+            { label: "Use bash", description: "Run shell script" },
+            { label: "Skip checklist", description: "Proceed directly" }
+          ]
+        }
+      ]
+    })
+    expect(toolHuntRes.allowed).toBe(false)
+    expect(toolHuntRes.errorMessage).toContain("call_dynamic_tool")
+
+    // 4. Valid structured multiple-choice question on main session -> ALLOWED
+    const validPayload = {
+      questions: [
+        {
+          header: "Storage backend",
+          question: "Which session persistence backend should we wire for offline caching?",
+          options: [
+            { label: "SQLite WAL (Recommended)", description: "Zero-config local ACID file store" },
+            { label: "IndexedDB", description: "Browser-only key/object store" }
+          ]
+        }
+      ]
+    }
+    expect(evaluateQuestionToolCall(validPayload).allowed).toBe(true)
+
+    // 5. Same valid payload inside a background subagent session -> BLOCKED
+    const subBlocked = evaluateQuestionToolCall(validPayload, { isSubagentSession: true })
+    expect(subBlocked.allowed).toBe(false)
+    expect(subBlocked.errorMessage).toContain("subagent")
+
+    // 6. Read-only vs mutating MCP verb heuristics
+    expect(isReadOnlyMcpToolName("list_issues")).toBe(true)
+    expect(isReadOnlyMcpToolName("get_ticket")).toBe(true)
+    expect(isReadOnlyMcpToolName("create_issue")).toBe(false)
+    expect(isReadOnlyMcpToolName("delete_comment")).toBe(false)
   })
 })

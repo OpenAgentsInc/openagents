@@ -56,6 +56,9 @@ export interface DynamicToolEntry {
   /** Canonical OpenCode tool ID passed to `toolCtx.tool.call(targetId, args)`. */
   readonly targetId: string
   readonly source: "opencode" | "external"
+  readonly readOnly?: boolean | undefined
+  readonly requiresApproval?: boolean | undefined
+  readonly explicitlyDenied?: boolean | undefined
 }
 
 export interface DynamicExternalToolSpec {
@@ -63,6 +66,10 @@ export interface DynamicExternalToolSpec {
   readonly description: string
   readonly inputSchema?: Readonly<Record<string, unknown>> | undefined
   readonly permission?: string | undefined
+  /** Mark tool explicitly read-only (`true`) or mutating (`false`) for Two-Step Smart Mode MCP gating (#14264). */
+  readonly readOnly?: boolean | undefined
+  /** Require Two-Step Smart Mode confirmation + OpenCode interactive permission approval (#14264). */
+  readonly requiresApproval?: boolean | undefined
   readonly execute: (
     args: Record<string, unknown>,
     ctx: { readonly sessionID: string; readonly cwd: string }
@@ -76,6 +83,10 @@ export interface DynamicNamespaceRegistration {
   readonly namespace: string
   readonly description?: string | undefined
   readonly instructions?: string | undefined
+  /** Enforce Two-Step Smart Mode approval on non-readOnly tools in this namespace (#14264). */
+  readonly requireApprovalByDefault?: boolean | undefined
+  /** Explicit deny list of tool names in this namespace (`inc-4788`: always fails closed immediately). */
+  readonly deniedTools?: ReadonlyArray<string> | undefined
   readonly tools: ReadonlyArray<DynamicExternalToolSpec>
 }
 
@@ -92,6 +103,8 @@ export type ResolvedDynamicCall =
       readonly arguments: Record<string, unknown>
       readonly namespaceRepaired: boolean
       readonly flattenedRepaired: boolean
+      readonly requestApproval: boolean
+      readonly approvalReason: string
     }
   | {
       readonly ok: false
@@ -188,7 +201,11 @@ const WRAPPER_META_KEYS = new Set([
   "arguments",
   "args",
   "input",
-  "parameters"
+  "parameters",
+  "requestApproval",
+  "request_approval",
+  "approvalReason",
+  "approval_reason"
 ])
 
 /**
@@ -277,12 +294,17 @@ export class DynamicToolRegistry {
     if (registration.description?.trim()) {
       this.customNamespaceNotes.set(ns, registration.description.trim())
     }
+    const deniedSet = new Set((registration.deniedTools ?? []).map((t) => t.trim()).filter(Boolean))
     for (const spec of registration.tools) {
       const toolName = spec.name.trim()
       if (!toolName) continue
       const sanitizedNs = ns.replaceAll(".", "_")
       const sanitizedTool = toolName.replace(/[^a-zA-Z0-9_-]/g, "_")
       const targetId = `${sanitizedNs}_${sanitizedTool}`
+      const requiresApproval =
+        spec.requiresApproval === true ||
+        spec.readOnly === false ||
+        (registration.requireApprovalByDefault === true && spec.readOnly !== true)
       this.externalEntries.set(`${ns}:${toolName}`, {
         namespace: ns,
         toolName,
@@ -294,7 +316,10 @@ export class DynamicToolRegistry {
             additionalProperties: true
           },
         targetId,
-        source: "external"
+        source: "external",
+        ...(spec.readOnly !== undefined ? { readOnly: spec.readOnly } : {}),
+        ...(requiresApproval ? { requiresApproval: true } : {}),
+        ...(deniedSet.has(toolName) ? { explicitlyDenied: true } : {})
       })
     }
     if (this.reloadHook) {
@@ -641,12 +666,22 @@ export class DynamicToolRegistry {
       }
     }
 
+    const requestApproval = rec["requestApproval"] === true || rec["request_approval"] === true
+    const approvalReason =
+      typeof rec["approvalReason"] === "string"
+        ? rec["approvalReason"].trim()
+        : typeof rec["approval_reason"] === "string"
+          ? rec["approval_reason"].trim()
+          : ""
+
     return {
       ok: true,
       entry,
       arguments: resolvedArgs,
       namespaceRepaired,
-      flattenedRepaired
+      flattenedRepaired,
+      requestApproval,
+      approvalReason
     }
   }
 

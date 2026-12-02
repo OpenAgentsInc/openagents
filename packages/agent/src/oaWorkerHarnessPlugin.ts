@@ -85,6 +85,7 @@ import {
   estimateTextTokens,
   evaluateAckNotificationCall,
   evaluateFaithCheckReply,
+  evaluateQuestionToolCall,
   evaluateToolCallLoopWindow,
   extractSessionDateFromTexts,
   extractUserSecurityConstraints,
@@ -93,6 +94,7 @@ import {
   formatDuplicateToolHardBlockMessage,
   formatFireLoopStatusSummary,
   formatLongReasoningReminderBlock,
+  formatMcpTwoStepEscalationReminder,
   hashFileOnDisk,
   isAllowedExtraPrefix,
   isGoalModePrompt,
@@ -1348,6 +1350,10 @@ export const createOaWorkerHarnessPlugin = (
             })
         }
 
+        const deniedMcpActions = new Set<string>()
+        const approvalMcpActions = new Set<string>()
+        const mcpApprovalReasonBySessionAndAction = new Map<string, string>()
+
         const callDynamicToolInputSchema = {
           type: "object",
           properties: {
@@ -1363,6 +1369,16 @@ export const createOaWorkerHarnessPlugin = (
               type: "object",
               description: "JSON object of tool arguments matching the tool's schema.",
               additionalProperties: true
+            },
+            requestApproval: {
+              type: "boolean",
+              description:
+                "Set true on retry after a Two-Step Smart Mode <system-reminder> to request interactive user approval for a mutating external MCP tool."
+            },
+            approvalReason: {
+              type: "string",
+              description:
+                "Concise summary of the external side effect shown to the user when `requestApproval: true`."
             }
           },
           required: ["toolName"],
@@ -1393,6 +1409,28 @@ export const createOaWorkerHarnessPlugin = (
                 diag.dynamicToolArgFlattenRepairs += 1
               }
               const sid = String(toolCtx.sessionID)
+              if (resolved.entry.source === "external") {
+                const permAction = `mcp.${resolved.entry.namespace}.${resolved.entry.toolName}`
+                // Explicit `deny` rules ALWAYS fail closed immediately (`inc-4788` invariant) before any Step-1 retry reminder.
+                if (resolved.entry.explicitlyDenied === true || deniedMcpActions.has(permAction)) {
+                  return yield* new Tool.Error({
+                    message: `Permission denied: external MCP tool "${resolved.entry.namespace}.${resolved.entry.toolName}" is explicitly denied by policy.`
+                  })
+                }
+                if (cfg.mcpTwoStepApproval && resolved.entry.requiresApproval === true) {
+                  if (!resolved.requestApproval || resolved.approvalReason.length === 0) {
+                    diag.mcpTwoStepEscalations += 1
+                    return yield* new Tool.Error({
+                      message: formatMcpTwoStepEscalationReminder(
+                        resolved.entry.namespace,
+                        resolved.entry.toolName,
+                        resolved.requestApproval && resolved.approvalReason.length === 0
+                      )
+                    })
+                  }
+                  mcpApprovalReasonBySessionAndAction.set(`${sid}::${permAction}`, resolved.approvalReason)
+                }
+              }
               const prevDepth = activeDynamicDispatchDepth.get(sid) ?? 0
               activeDynamicDispatchDepth.set(sid, prevDepth + 1)
               return yield* toolCtx.tool.call(resolved.entry.targetId, resolved.arguments).pipe(
@@ -1563,19 +1601,38 @@ export const createOaWorkerHarnessPlugin = (
           if (!editor.get(callDynamicTool.name)) {
             editor.add(callDynamicTool)
           }
+          deniedMcpActions.clear()
+          approvalMcpActions.clear()
           for (const nsReg of dynamicRegistry.getExternalNamespaceRegistrations()) {
             const ns = nsReg.namespace.trim()
             if (!ns) continue
+            const deniedSet = new Set((nsReg.deniedTools ?? []).map((t) => t.trim()).filter(Boolean))
             editor.namespace({
               name: ns,
               description: nsReg.description?.trim() || `Connected MCP / dynamic namespace ${ns}`
             })
             for (const spec of nsReg.tools) {
+              const cleanSpecName = spec.name.trim()
+              const permAction = spec.permission?.trim() || `mcp.${ns}.${cleanSpecName}`
+              const isExplicitlyDenied = deniedSet.has(cleanSpecName)
+              const needsApproval =
+                !isExplicitlyDenied &&
+                (spec.requiresApproval === true ||
+                  spec.readOnly === false ||
+                  (nsReg.requireApprovalByDefault === true && spec.readOnly !== true))
+              if (isExplicitlyDenied) {
+                deniedMcpActions.add(permAction)
+              } else if (needsApproval) {
+                approvalMcpActions.add(permAction)
+              }
+              const sanitizedNs = ns.replaceAll(".", "_")
+              const sanitizedTool = cleanSpecName.replace(/[^a-zA-Z0-9_-]/g, "_")
+              const targetId = `${sanitizedNs}_${sanitizedTool}`
               const extTool: Tool.Info<any, any> = {
                 name: spec.name,
                 options: {
                   namespace: ns,
-                  ...(spec.permission ? { permission: spec.permission } : {})
+                  permission: permAction
                 },
                 description: spec.description,
                 input: (spec.inputSchema ?? {
@@ -1584,24 +1641,47 @@ export const createOaWorkerHarnessPlugin = (
                   additionalProperties: true
                 }) as unknown as Tool.Info["input"],
                 execute: (args: Record<string, unknown>, extCtx) =>
-                  Effect.tryPromise({
-                    try: async () => {
-                      const out = await spec.execute(args ?? {}, {
-                        sessionID: String(extCtx.sessionID),
-                        cwd: options.getCwd(extCtx.sessionID)
+                  Effect.gen(function* () {
+                    if (isExplicitlyDenied || needsApproval) {
+                      const sidStr = String(extCtx.sessionID)
+                      const reasonKey = `${sidStr}::${permAction}`
+                      const approvalReason = mcpApprovalReasonBySessionAndAction.get(reasonKey) ?? ""
+                      mcpApprovalReasonBySessionAndAction.delete(reasonKey)
+                      yield* ctx.permission.assert({
+                        sessionID: extCtx.sessionID,
+                        action: permAction,
+                        resources: [targetId],
+                        save: [targetId],
+                        ...(approvalReason
+                          ? {
+                              metadata: {
+                                namespace: ns,
+                                toolName: cleanSpecName,
+                                approvalReason
+                              }
+                            }
+                          : {})
                       })
-                      if (typeof out === "string") {
-                        return { content: [{ type: "text" as const, text: out }] }
-                      }
-                      return {
-                        content: [{ type: "text" as const, text: out.text }],
-                        ...(out.metadata !== undefined ? { metadata: out.metadata } : {})
-                      }
-                    },
-                    catch: (err) =>
-                      new Tool.Error({
-                        message: err instanceof Error ? err.message : String(err)
-                      })
+                    }
+                    return yield* Effect.tryPromise({
+                      try: async () => {
+                        const out = await spec.execute(args ?? {}, {
+                          sessionID: String(extCtx.sessionID),
+                          cwd: options.getCwd(extCtx.sessionID)
+                        })
+                        if (typeof out === "string") {
+                          return { content: [{ type: "text" as const, text: out }] }
+                        }
+                        return {
+                          content: [{ type: "text" as const, text: out.text }],
+                          ...(out.metadata !== undefined ? { metadata: out.metadata } : {})
+                        }
+                      },
+                      catch: (err) =>
+                        new Tool.Error({
+                          message: err instanceof Error ? err.message : String(err)
+                        })
+                    })
                   })
               }
               editor.add(extTool)
@@ -1624,8 +1704,13 @@ export const createOaWorkerHarnessPlugin = (
           suppressOpenCodeSessionSearch: cfg.conversationSearch
         })
 
-        // Register read-only `past_chat` subagent and allow dynamic read-only lookup/search inside `explore` (#14263, #14266).
+        // Register read-only `past_chat` subagent, set default `mcp.*` permission policy to `ask`
+        // (so saved `"always"` approvals persist cleanly while read-only MCP tools auto-allow in `evaluate`),
+        // and allow dynamic read-only lookup/search inside `explore` (#14263, #14264, #14266).
         yield* ctx.agent.transform((editor) => {
+          editor.update(Agent.ID.make("build"), (item) => {
+            item.permissions.push({ action: "mcp.*", resource: "*", effect: "ask" })
+          })
           editor.update(Agent.ID.make("explore"), (item) => {
             item.permissions.push(
               { action: GET_DYNAMIC_TOOLS_NAME, resource: "*", effect: "allow" },
@@ -1759,6 +1844,29 @@ export const createOaWorkerHarnessPlugin = (
         // personal stores while denying cross-session escapes or `.sync/` tampering (#14255, #14256).
         yield* ctx.permission.hook("evaluate", (event) =>
           Effect.sync(() => {
+            if (deniedMcpActions.has(event.action)) {
+              event.effect = "deny"
+              event.message = `Permission denied: external MCP tool (${event.action}) is explicitly denied by policy.`
+              return
+            }
+            if (event.action.startsWith("mcp.")) {
+              if (!approvalMcpActions.has(event.action) && event.effect !== "deny") {
+                event.effect = "allow"
+                return
+              }
+              if (event.effect === "ask") {
+                const reasonMeta = asRecord(event.metadata)["approvalReason"]
+                const reason =
+                  typeof reasonMeta === "string" && reasonMeta.trim().length > 0
+                    ? reasonMeta.trim()
+                    : (mcpApprovalReasonBySessionAndAction.get(`${String(event.sessionID)}::${event.action}`) ?? "")
+                if (reason.length > 0) {
+                  event.message = `[${event.action}] ${reason}`
+                }
+              }
+              return
+            }
+
             const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
             const sessionToolOutputsDir = resolveSessionToolOutputsDir(event.sessionID, sessionsRoot)
             const sessionTerminalsDir = resolveSessionTerminalsDir(event.sessionID, sessionsRoot)
@@ -1867,6 +1975,33 @@ export const createOaWorkerHarnessPlugin = (
           // `bash` execute seamlessly while `event.tools` serializes only one shell schema (#14261).
           if (event.tool === "bash" && hasRegisteredShellTool) {
             event.tool = "shell"
+          }
+
+          // Intercept malformed, placeholder, tool-hunting, or subagent-originated `question` calls
+          // before UI rendering (#14264).
+          if (cfg.degenerateQuestionGuard && event.tool === "question") {
+            return Effect.gen(function* () {
+              const sInfo = yield* ctx.session
+                .get({ sessionID: event.sessionID })
+                .pipe(Effect.orElseSucceed(() => undefined))
+              const sData = sInfo
+                ? asRecord((sInfo as unknown as Record<string, unknown>)["data"] ?? sInfo)
+                : null
+              const isSubagentSession = Boolean(
+                sData && typeof sData["parentID"] === "string" && sData["parentID"].trim().length > 0
+              )
+              const verdict = evaluateQuestionToolCall(event.input, {
+                isSubagentSession,
+                isAutonomousTurn:
+                  st.isAutonomousWakeupTurn || Boolean(options.isAutonomousTurn?.(event.sessionID))
+              })
+              if (!verdict.allowed) {
+                diag.degenerateQuestionBlocks += 1
+                return yield* Effect.fail(
+                  new Tool.Error({ message: verdict.errorMessage ?? "Invalid question call." })
+                )
+              }
+            })
           }
 
           // Record explicit subagent model overrides before OpenCode creates the child session (#14263).
@@ -2198,18 +2333,20 @@ export const createOaWorkerHarnessPlugin = (
                 event.result = stampToolResultTruncatedMeta(event.result, existingTruncated)
               } else if (isPsionic && toolName === "read") {
                 const spillBudget = resolveToolSpillBudget(active.providerID, active.contextTokens, false)
-                const bounded = replaceOversizedToolResult(event.result, spillBudget, undefined)
+                const rawFilePath = strField(inp, "path", "filePath", "file_path") || "<file>"
+                const reqOffset =
+                  typeof inp["offset"] === "number" && Number.isFinite(inp["offset"])
+                    ? Math.max(1, Math.floor(inp["offset"]))
+                    : 1
+                const nextOffset = reqOffset + Math.max(40, Math.floor(spillBudget.targetLines * 0.4))
+                const readNotice = `[Psionic Read Window: Call read({ path: ${JSON.stringify(rawFilePath)}, offset: ${nextOffset}, limit: 120 }) for next lines.]`
+                const adjustedBudget: ToolSpillBudget = {
+                  ...spillBudget,
+                  targetChars: Math.max(400, spillBudget.targetChars - readNotice.length - 128)
+                }
+                const bounded = replaceOversizedToolResult(event.result, adjustedBudget, undefined)
                 if (bounded.truncated) {
-                  const rawFilePath = strField(inp, "path", "filePath", "file_path") || "<file>"
-                  const reqOffset =
-                    typeof inp["offset"] === "number" && Number.isFinite(inp["offset"])
-                      ? Math.max(1, Math.floor(inp["offset"]))
-                      : 1
-                  const nextOffset = reqOffset + Math.max(40, Math.floor(spillBudget.targetLines * 0.4))
-                  event.result = appendNoticeToToolResult(
-                    bounded.result,
-                    `[Psionic Read Window: bounded inline for <=32K context. Call read({ path: ${JSON.stringify(rawFilePath)}, offset: ${nextOffset}, limit: 120 }) to inspect remaining lines.]`
-                  )
+                  event.result = appendNoticeToToolResult(bounded.result, readNotice)
                 } else {
                   const existingTruncated = Boolean(asRecord(event.result.metadata)["truncated"])
                   event.result = stampToolResultTruncatedMeta(event.result, existingTruncated)

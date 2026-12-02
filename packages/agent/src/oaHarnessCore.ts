@@ -91,6 +91,10 @@ export interface OaWorkerHarnessConfig {
   readonly tieredModelRouting: boolean
   /** Optional explicit fast-tier model slug override within the active provider (env OA_FAST_MODEL_ID; defaults to google/gemini-3.8-flash on openagents). */
   readonly fastModelId?: string | undefined
+  /** Intercept malformed, placeholder, tool-hunting, or subagent-originated `question` calls before UI rendering (#14264, default: true). */
+  readonly degenerateQuestionGuard: boolean
+  /** Enforce Two-Step Smart Mode `<system-reminder>` escalation on non-allowlisted mutating external MCP calls before modal prompts (#14264, default: true). */
+  readonly mcpTwoStepApproval: boolean
 }
 
 export type PromptPrefixInvalidationCause =
@@ -143,6 +147,8 @@ export interface OaHarnessDiagnostics {
   tieredModelRoutes: number
   tieredTitleRoutes: number
   tieredSubagentFastRoutes: number
+  degenerateQuestionBlocks: number
+  mcpTwoStepEscalations: number
   promptTokenBreakdown: PromptTokenBreakdownSnapshot | null
 }
 
@@ -188,6 +194,8 @@ export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
   tieredModelRoutes: 0,
   tieredTitleRoutes: 0,
   tieredSubagentFastRoutes: 0,
+  degenerateQuestionBlocks: 0,
+  mcpTwoStepEscalations: 0,
   promptTokenBreakdown: null
 })
 
@@ -258,7 +266,10 @@ export const resolveOaWorkerHarnessConfig = (
       ? { fastModelId: override.fastModelId }
       : (env["OA_FAST_MODEL_ID"] ?? "").trim().length > 0
         ? { fastModelId: (env["OA_FAST_MODEL_ID"] ?? "").trim() }
-        : {})
+        : {}),
+    degenerateQuestionGuard:
+      override?.degenerateQuestionGuard ?? envBool(env, "OA_DEGENERATE_QUESTION_GUARD", true),
+    mcpTwoStepApproval: override?.mcpTwoStepApproval ?? envBool(env, "OA_MCP_TWO_STEP_APPROVAL", true)
   }
 }
 
@@ -377,6 +388,154 @@ export const resolveSessionTieredModelRoute = (
   }
   return { nextModelId: null, reason: null }
 }
+
+export interface EvaluateQuestionCallOptions {
+  readonly isSubagentSession?: boolean | undefined
+  readonly isAutonomousTurn?: boolean | undefined
+}
+
+export interface EvaluateQuestionCallResult {
+  readonly allowed: boolean
+  readonly reason?: string | undefined
+  readonly errorMessage?: string | undefined
+}
+
+const DEGENERATE_QUESTION_TEXT_RE =
+  /^(?:placeholder|test|testing|todo|tbd|question|\?+|n\/a|none|continue\??|proceed\??|should i continue\??|what next\??)$/i
+
+const TOOL_HUNTING_QUESTION_RE =
+  /\b(?:todowrite|todo_write|switch_mode|switchmode|call_dynamic_tool|get_dynamic_tools|subagent\s+tool|mcp\s+tool|where\s+is\s+the\s+[a-z0-9_.-]+\s+tool|how\s+(?:do|can|should)\s+i\s+(?:call|invoke|use|access)\s+.*\b(?:tool|mcp|subagent|todowrite|todo|skill)\b)/i
+
+const PLACEHOLDER_OPTION_LABEL_RE =
+  /^(?:placeholder|dummy|todo|tbd|test\s*\d*|option\s*\d+|choice\s*\d+|n\/a)$/i
+
+const TRIVIAL_CONTINUATION_LABELS = new Set([
+  "continue",
+  "skip",
+  "cancel",
+  "proceed",
+  "stop",
+  "ok",
+  "abort",
+  "yes",
+  "no"
+])
+
+const formatBlockedQuestionMessage = (reason: string): string =>
+  `This question was not shown to the user because ${reason}. Note: secondary tools (\`todowrite\`, \`subagent\`, \`skill\`, \`memory_*\`, \`search_conversations\`, and MCP namespaces) are offloaded from static schemas — call \`get_dynamic_tools({ namespace: "openagents" })\` to inspect schemas and \`call_dynamic_tool\` to invoke them.`
+
+export const evaluateQuestionToolCall = (
+  rawInput: unknown,
+  opts?: EvaluateQuestionCallOptions
+): EvaluateQuestionCallResult => {
+  if (opts?.isSubagentSession === true) {
+    const reason = "interactive `question` calls are disallowed inside background subagent sessions"
+    return { allowed: false, reason, errorMessage: formatBlockedQuestionMessage(reason) }
+  }
+  if (opts?.isAutonomousTurn === true) {
+    const reason = "interactive `question` calls cannot interrupt an autonomous background wakeup turn"
+    return { allowed: false, reason, errorMessage: formatBlockedQuestionMessage(reason) }
+  }
+  if (typeof rawInput !== "object" || rawInput === null || Array.isArray(rawInput)) {
+    const reason = "the `question` payload must be an object containing a non-empty `questions` array"
+    return { allowed: false, reason, errorMessage: formatBlockedQuestionMessage(reason) }
+  }
+  const rec = rawInput as Record<string, unknown>
+  const questions = rec["questions"]
+  if (!Array.isArray(questions) || questions.length === 0) {
+    const reason = "`questions` is empty or missing"
+    return { allowed: false, reason, errorMessage: formatBlockedQuestionMessage(reason) }
+  }
+
+  for (const rawItem of questions) {
+    if (typeof rawItem !== "object" || rawItem === null || Array.isArray(rawItem)) {
+      const reason = "each entry in `questions` must be a structured question object"
+      return { allowed: false, reason, errorMessage: formatBlockedQuestionMessage(reason) }
+    }
+    const item = rawItem as Record<string, unknown>
+    const qText = typeof item["question"] === "string" ? item["question"].trim() : ""
+    if (qText.length < 6 || DEGENERATE_QUESTION_TEXT_RE.test(qText)) {
+      const reason = "the question text is empty, too short, or a generic placeholder"
+      return { allowed: false, reason, errorMessage: formatBlockedQuestionMessage(reason) }
+    }
+    if (TOOL_HUNTING_QUESTION_RE.test(qText)) {
+      const reason = "the question asks about internal or offloaded harness tools rather than user product intent"
+      return { allowed: false, reason, errorMessage: formatBlockedQuestionMessage(reason) }
+    }
+
+    const rawOptions = Array.isArray(item["options"]) ? item["options"] : []
+    const labels: Array<string> = []
+    const combinedOptionText: Array<string> = []
+    for (const opt of rawOptions) {
+      if (typeof opt === "string") {
+        const clean = opt.trim()
+        if (clean.length > 0) {
+          labels.push(clean)
+          combinedOptionText.push(clean)
+        }
+      } else if (typeof opt === "object" && opt !== null && !Array.isArray(opt)) {
+        const oRec = opt as Record<string, unknown>
+        const label = typeof oRec["label"] === "string" ? oRec["label"].trim() : ""
+        const desc = typeof oRec["description"] === "string" ? oRec["description"].trim() : ""
+        if (label.length > 0) {
+          labels.push(label)
+          combinedOptionText.push(`${label} ${desc}`.trim())
+        }
+      }
+    }
+
+    const distinctLower = new Set(labels.map((l) => l.toLowerCase()))
+    if (distinctLower.size < 2) {
+      const reason = "each question must provide at least 2 distinct non-empty options"
+      return { allowed: false, reason, errorMessage: formatBlockedQuestionMessage(reason) }
+    }
+    if (labels.some((l) => PLACEHOLDER_OPTION_LABEL_RE.test(l))) {
+      const reason = "one or more option labels are generic placeholders"
+      return { allowed: false, reason, errorMessage: formatBlockedQuestionMessage(reason) }
+    }
+    if (combinedOptionText.some((txt) => TOOL_HUNTING_QUESTION_RE.test(txt))) {
+      const reason = "question options reference internal tool invocation mechanics rather than user choices"
+      return { allowed: false, reason, errorMessage: formatBlockedQuestionMessage(reason) }
+    }
+    if (
+      labels.length === 2 &&
+      labels.every((l) => TRIVIAL_CONTINUATION_LABELS.has(l.toLowerCase()))
+    ) {
+      const reason = "options use a trivial Continue/Skip/Yes/No pair instead of concrete product choices"
+      return { allowed: false, reason, errorMessage: formatBlockedQuestionMessage(reason) }
+    }
+  }
+
+  return { allowed: true }
+}
+
+const READ_ONLY_MCP_VERB_RE =
+  /^(?:get|list|read|search|query|find|fetch|inspect|view|describe|check|count|ping|health|status|whoami)(?:_|$|[A-Z])/
+
+const MUTATING_MCP_TOKEN_RE =
+  /(?:^|_)(?:create|update|delete|remove|write|edit|patch|post|send|publish|deploy|drop|exec|execute|run|mutate|merge|close|assign|archive|trigger|revoke|grant)(?:_|$)/i
+
+export const isReadOnlyMcpToolName = (toolName: string): boolean => {
+  const clean = toolName.trim()
+  if (!clean) return false
+  if (MUTATING_MCP_TOKEN_RE.test(clean)) return false
+  return READ_ONLY_MCP_VERB_RE.test(clean)
+}
+
+export const formatMcpTwoStepEscalationReminder = (
+  namespace: string,
+  toolName: string,
+  missingReason = false
+): string =>
+  [
+    "<system-reminder>",
+    missingReason
+      ? `External MCP tool "${namespace}.${toolName}" requires a non-empty \`approvalReason\` alongside \`requestApproval: true\`.`
+      : `External MCP tool "${namespace}.${toolName}" is not allowlisted as read-only and requires explicit confirmation before prompting the user.`,
+    "1. First check whether a read-only MCP query tool or local workspace inspection can answer or verify the step without external side effects.",
+    `2. If "${namespace}.${toolName}" is genuinely required, immediately retry \`call_dynamic_tool\` with \`requestApproval: true\` and \`approvalReason\` summarizing the exact side effect for the user.`,
+    "</system-reminder>"
+  ].join("\n")
 
 export const resolveHarnessModelIdentity = (
   providerID: string,
@@ -3249,7 +3408,7 @@ export const buildCompactBenchSummary = (opts: {
     const mt = buildMemTraceReport(opts.trackedFiles, opts.trackedCmds, opts.editEpoch)
     driftCount = mt.driftCount
     if (mt.report) {
-      const mtBudget = isSmallWindow ? Math.min(720, Math.floor(maxSum * 0.2)) : 2400
+      const mtBudget = isSmallWindow ? Math.max(480, Math.min(720, Math.floor(maxSum * 0.3))) : 2400
       lines.push(mt.report.length > mtBudget ? shrinkHeadTail(mt.report, mtBudget, "memtrace") : mt.report)
     }
   }

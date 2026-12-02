@@ -15,7 +15,7 @@ import os from "node:os"
 import path from "node:path"
 import type { Plugin } from "@opencode/plugin/effect"
 import { AbsolutePath, Location, OpenCode } from "@opencode/sdk/effect"
-import { Model, Permission, PermissionSaved, Provider, Session, SessionMessage, Shell } from "@opencode/schema"
+import { Form, Model, Permission, PermissionSaved, Provider, Session, SessionMessage, Shell } from "@opencode/schema"
 import { Context, Deferred, Duration, Effect, Exit, Layer, Scope, Stream } from "effect"
 import {
   CALL_DYNAMIC_TOOL_NAME,
@@ -323,6 +323,14 @@ export type OpenAgentsEngineEvent =
       readonly id: string
       readonly sessionId: string
       readonly reply: "once" | "always" | "reject"
+      readonly conversationId?: string | undefined
+    }
+  | {
+      readonly kind: "question_asked"
+      readonly id: string
+      readonly sessionId: string
+      readonly title: string
+      readonly fields: ReadonlyArray<Record<string, unknown>>
       readonly conversationId?: string | undefined
     }
   | ({ readonly kind: "usage"; readonly conversationId?: string | undefined } & EngineUsageSnapshot)
@@ -3056,6 +3064,35 @@ export class OpenAgentsEngine {
       return
     }
 
+    if (event.type === "form.created") {
+      const formRec =
+        typeof data["form"] === "object" && data["form"] !== null
+          ? (data["form"] as Record<string, unknown>)
+          : null
+      if (formRec) {
+        const formId = typeof formRec["id"] === "string" ? formRec["id"].trim() : ""
+        const formSid = typeof formRec["sessionID"] === "string" ? formRec["sessionID"].trim() : ""
+        const title = typeof formRec["title"] === "string" ? formRec["title"] : "Questions"
+        const fields = Array.isArray(formRec["fields"])
+          ? formRec["fields"].filter(
+              (f): f is Record<string, unknown> => typeof f === "object" && f !== null
+            )
+          : []
+        if (formId.length > 0 && (this.managedSessions.has(formSid) || formSid === this.activeSessionId)) {
+          const convIdForForm = this.resolveConversationForSession(formSid)
+          this.emit({
+            kind: "question_asked",
+            id: formId,
+            sessionId: formSid,
+            title,
+            fields,
+            ...(convIdForForm ? { conversationId: convIdForForm } : {})
+          })
+        }
+      }
+      return
+    }
+
     const sessionID = typeof data["sessionID"] === "string" ? data["sessionID"] : ""
 
     // 2. Register child sessions as soon as OpenCode creates them.
@@ -3981,6 +4018,30 @@ export class OpenAgentsEngine {
           requestID: Permission.ID.make(requestId.trim()),
           decision,
           ...(message ? { message } : {})
+        })
+      )
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  async replyQuestion(
+    formId: string,
+    answer: Record<string, string | ReadonlyArray<string>>,
+    sessionId?: string
+  ): Promise<boolean> {
+    if (!this.opencode) return false
+    const targetSession = sessionId?.trim()
+      ? Session.ID.make(sessionId.trim())
+      : this.activeSessionId
+    if (!targetSession || !formId.trim()) return false
+    try {
+      await Effect.runPromise(
+        this.opencode.sessions.form.reply({
+          sessionID: targetSession,
+          formID: Form.ID.make(formId.trim()),
+          answer: answer as Form.Answer
         })
       )
       return true

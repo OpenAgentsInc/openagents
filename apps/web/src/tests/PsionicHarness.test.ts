@@ -210,19 +210,27 @@ describe("Phase 1c Psionic 32K local harness core algorithms (#14197)", () => {
     // Dynamic spill budgets
     expect(resolveToolSpillBudget(PSIONIC_PROVIDER_ID, 32_768)).toEqual({
       thresholdChars: 8_000,
-      targetChars: 6_000
+      thresholdLines: 350,
+      targetChars: 6_000,
+      targetLines: 240
     })
     expect(resolveToolSpillBudget(PSIONIC_PROVIDER_ID, 16_384)).toEqual({
       thresholdChars: 4_000,
-      targetChars: 3_000
+      thresholdLines: 200,
+      targetChars: 3_000,
+      targetLines: 130
     })
     expect(resolveToolSpillBudget(PSIONIC_PROVIDER_ID, 8_192)).toEqual({
       thresholdChars: 2_500,
-      targetChars: 1_800
+      thresholdLines: 120,
+      targetChars: 1_800,
+      targetLines: 80
     })
     expect(resolveToolSpillBudget("openagents", 200_000)).toEqual({
       thresholdChars: 40_000,
-      targetChars: 36_000
+      thresholdLines: 1_800,
+      targetChars: 36_000,
+      targetLines: 1_500
     })
 
     // KV-cache-preserving 80% pressure gate (#14224)

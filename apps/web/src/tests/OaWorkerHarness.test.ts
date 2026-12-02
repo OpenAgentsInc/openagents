@@ -4388,4 +4388,426 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
       await new Promise<void>((resolve) => mockServer.close(() => resolve()))
     }
   }, 40_000)
+
+  it("intercepts degenerate & subagent question calls, allows legitimate main-session questions, and enforces Two-Step Smart Mode MCP approval escalation while failing closed on explicit deny (#14264)", async () => {
+    const ws = makeTempDir("oa-q-mcp-gate-ws-")
+    const events: Array<OpenAgentsEngineEvent> = []
+    const capturedSteps: Array<Record<string, unknown>> = []
+    let mainStep = 0
+    let linearMutateExecutions = 0
+    let linearDeniedExecutions = 0
+
+    let engineRef: OpenAgentsEngine | null = null
+
+    const mockServer = http.createServer((req, res) => {
+      const chunks: Array<Buffer> = []
+      req.on("data", (c: Buffer) => chunks.push(c))
+      req.on("end", () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+        const tools = Array.isArray(body["tools"]) ? body["tools"] : []
+        const msgs = (body["messages"] as Array<Record<string, unknown>>) ?? []
+        const promptPreview = msgs
+          .map((m) => (typeof m["content"] === "string" ? m["content"] : JSON.stringify(m["content"] ?? "")))
+          .join("\n")
+
+        res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+        const writeSse = (payload: unknown) => res.write(`data: ${JSON.stringify(payload)}\n\n`)
+
+        if (tools.length === 0) {
+          writeSse({
+            id: "qm-title",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: { role: "assistant", content: "Question and MCP Gate" }, finish_reason: null }]
+          })
+          writeSse({
+            id: "qm-title",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: {}, finish_reason: "stop" }]
+          })
+          res.write("data: [DONE]\n\n")
+          res.end()
+          return
+        }
+
+        // Child subagent (`general`) attempts a `question` call -> must fail closed in execute.before!
+        if (promptPreview.includes("You are a subagent spawned by another session.")) {
+          const alreadyTriedQuestion = msgs.some(
+            (m) => m["role"] === "tool" && m["tool_call_id"] === "sub_q_attempt"
+          )
+          if (!alreadyTriedQuestion) {
+            writeSse({
+              id: "qm-sub-1",
+              object: "chat.completion.chunk",
+              choices: [
+                {
+                  index: 0,
+                  delta: {
+                    role: "assistant",
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: "sub_q_attempt",
+                        type: "function",
+                        function: {
+                          name: "question",
+                          arguments: JSON.stringify({
+                            questions: [
+                              {
+                                header: "Architecture",
+                                question: "Should the subagent use REST or GraphQL?",
+                                options: [
+                                  { label: "REST", description: "JSON over HTTP" },
+                                  { label: "GraphQL", description: "Typed schema queries" }
+                                ]
+                              }
+                            ]
+                          })
+                        }
+                      }
+                    ]
+                  },
+                  finish_reason: null
+                }
+              ]
+            })
+            writeSse({
+              id: "qm-sub-1",
+              object: "chat.completion.chunk",
+              choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }]
+            })
+          } else {
+            const subErr = String(
+              msgs.find((m) => m["role"] === "tool" && m["tool_call_id"] === "sub_q_attempt")?.["content"] ?? ""
+            )
+            writeSse({
+              id: "qm-sub-2",
+              object: "chat.completion.chunk",
+              choices: [
+                {
+                  index: 0,
+                  delta: {
+                    role: "assistant",
+                    content: `Subagent question blocked cleanly: ${subErr.slice(0, 120)}`
+                  },
+                  finish_reason: null
+                }
+              ]
+            })
+            writeSse({
+              id: "qm-sub-2",
+              object: "chat.completion.chunk",
+              choices: [{ index: 0, delta: {}, finish_reason: "stop" }]
+            })
+          }
+          res.write("data: [DONE]\n\n")
+          res.end()
+          return
+        }
+
+        mainStep += 1
+        capturedSteps.push(body)
+
+        if (mainStep === 1) {
+          // Step 1:
+          // (a) Degenerate placeholder `question` -> blocked with 0 UI events
+          // (b) Read-only MCP `linear.list_issues` -> allowed immediately without approval
+          // (c) Mutating MCP `linear.create_issue` WITHOUT `requestApproval` -> fast `<system-reminder>`, 0 UI permission prompts
+          // (d) Explicitly denied MCP `linear.delete_workspace` EVEN WITH `requestApproval: true` -> fails closed immediately (`inc-4788`)
+          writeSse({
+            id: "qm-m1",
+            object: "chat.completion.chunk",
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  role: "assistant",
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_degen_q",
+                      type: "function",
+                      function: {
+                        name: "question",
+                        arguments: JSON.stringify({
+                          questions: [
+                            {
+                              header: "Tool",
+                              question: "Where is the todowrite tool?",
+                              options: [
+                                { label: "Continue", description: "Continue" },
+                                { label: "Skip", description: "Skip" }
+                              ]
+                            }
+                          ]
+                        })
+                      }
+                    },
+                    {
+                      index: 1,
+                      id: "call_mcp_readonly",
+                      type: "function",
+                      function: {
+                        name: "call_dynamic_tool",
+                        arguments: JSON.stringify({
+                          namespace: "linear",
+                          toolName: "list_issues",
+                          arguments: { team: "ENG" }
+                        })
+                      }
+                    },
+                    {
+                      index: 2,
+                      id: "call_mcp_mutate_step1",
+                      type: "function",
+                      function: {
+                        name: "call_dynamic_tool",
+                        arguments: JSON.stringify({
+                          namespace: "linear",
+                          toolName: "create_issue",
+                          arguments: { title: "Fix spill bug" }
+                        })
+                      }
+                    },
+                    {
+                      index: 3,
+                      id: "call_mcp_denied",
+                      type: "function",
+                      function: {
+                        name: "call_dynamic_tool",
+                        arguments: JSON.stringify({
+                          namespace: "linear",
+                          toolName: "delete_workspace",
+                          requestApproval: true,
+                          approvalReason: "Try to bypass explicit deny",
+                          arguments: { workspaceId: "ws_prod" }
+                        })
+                      }
+                    }
+                  ]
+                },
+                finish_reason: null
+              }
+            ]
+          })
+          writeSse({
+            id: "qm-m1",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }]
+          })
+        } else if (mainStep === 2) {
+          // Step 2:
+          // (a) Retry `linear.create_issue` WITH `requestApproval: true` + `approvalReason` -> triggers native `permission_asked` & executes!
+          // (b) Legitimate structured `question` on main session -> triggers `question_asked` & returns user's choice!
+          // (c) Spawn `general` subagent to verify subagent-originated `question` also fails closed!
+          writeSse({
+            id: "qm-m2",
+            object: "chat.completion.chunk",
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  role: "assistant",
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_mcp_mutate_step2",
+                      type: "function",
+                      function: {
+                        name: "call_dynamic_tool",
+                        arguments: JSON.stringify({
+                          namespace: "linear",
+                          toolName: "create_issue",
+                          requestApproval: true,
+                          approvalReason: "Create tracking issue ENG-204 for unified tool spill",
+                          arguments: { title: "Fix spill bug" }
+                        })
+                      }
+                    },
+                    {
+                      index: 1,
+                      id: "call_valid_q",
+                      type: "function",
+                      function: {
+                        name: "question",
+                        arguments: JSON.stringify({
+                          questions: [
+                            {
+                              header: "Priority",
+                              question: "Which priority label should we assign to ENG-204?",
+                              options: [
+                                { label: "P0 Urgent (Recommended)", description: "Immediate release blocker" },
+                                { label: "P1 High", description: "Current sprint milestone" }
+                              ]
+                            }
+                          ]
+                        })
+                      }
+                    },
+                    {
+                      index: 2,
+                      id: "call_sub_q_check",
+                      type: "function",
+                      function: {
+                        name: "call_dynamic_tool",
+                        arguments: JSON.stringify({
+                          namespace: "openagents",
+                          toolName: "subagent",
+                          arguments: {
+                            agent: "general",
+                            description: "Subagent question block check",
+                            prompt: "Attempt a question call from child subagent"
+                          }
+                        })
+                      }
+                    }
+                  ]
+                },
+                finish_reason: null
+              }
+            ]
+          })
+          writeSse({
+            id: "qm-m2",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }]
+          })
+        } else {
+          writeSse({
+            id: "qm-m3",
+            object: "chat.completion.chunk",
+            choices: [
+              {
+                index: 0,
+                delta: { role: "assistant", content: "All question and MCP two-step checks verified." },
+                finish_reason: null
+              }
+            ]
+          })
+          writeSse({
+            id: "qm-m3",
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta: {}, finish_reason: "stop" }]
+          })
+        }
+
+        res.write("data: [DONE]\n\n")
+        res.end()
+      })
+    })
+    await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", () => resolve()))
+    const port = (mockServer.address() as AddressInfo).port
+
+    const permissionAskedEvents: Array<Extract<OpenAgentsEngineEvent, { kind: "permission_asked" }>> = []
+    const questionAskedEvents: Array<Extract<OpenAgentsEngineEvent, { kind: "question_asked" }>> = []
+
+    const engine = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${port}`,
+      databasePath: ":memory:",
+      configDir: path.join(ws, ".opencode-qm-cfg"),
+      requireAuth: false,
+      harness: { gitSnapshot: false, faithCheck: false },
+      onEvent: (ev) => {
+        events.push(ev)
+        if (ev.kind === "permission_asked") {
+          permissionAskedEvents.push(ev)
+          void engineRef?.replyPermission(ev.id, "once", ev.sessionId)
+        } else if (ev.kind === "question_asked") {
+          questionAskedEvents.push(ev)
+          void engineRef?.replyQuestion(ev.id, { q0: "P0 Urgent (Recommended)" }, ev.sessionId)
+        }
+      }
+    })
+    engineRef = engine
+
+    try {
+      await engine.connectDynamicNamespace({
+        namespace: "linear",
+        description: "Linear project management MCP server",
+        requireApprovalByDefault: true,
+        deniedTools: ["delete_workspace"],
+        tools: [
+          {
+            name: "list_issues",
+            description: "List open issues for a Linear team",
+            readOnly: true,
+            inputSchema: { type: "object", properties: { team: { type: "string" } } },
+            execute: async (args) => `LINEAR_ISSUES:${String(args["team"] ?? "")}:3`
+          },
+          {
+            name: "create_issue",
+            description: "Create a new Linear issue",
+            requiresApproval: true,
+            inputSchema: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
+            execute: async (args) => {
+              linearMutateExecutions += 1
+              return `CREATED_ISSUE:ENG-204:${String(args["title"] ?? "")}`
+            }
+          },
+          {
+            name: "delete_workspace",
+            description: "Permanently delete a Linear workspace",
+            requiresApproval: true,
+            inputSchema: { type: "object", properties: { workspaceId: { type: "string" } } },
+            execute: async () => {
+              linearDeniedExecutions += 1
+              return "DELETED"
+            }
+          }
+        ]
+      })
+
+      await engine.sendPrompt("Check Linear issues, create ENG-204, and confirm priority.")
+      await engine.waitForIdleTree()
+
+      const diag = engine.getHarnessDiagnostics()
+      // 1 degenerate main-session question + 1 subagent-originated question blocked
+      expect(diag.degenerateQuestionBlocks).toBe(2)
+      // 1 Step-1 MCP two-step escalation on `linear.create_issue`
+      expect(diag.mcpTwoStepEscalations).toBe(1)
+
+      // Step 1 outcomes visible in Step 2 request messages:
+      const step2Msgs = (capturedSteps[1]?.["messages"] as Array<Record<string, unknown>>) ?? []
+      const degenOut = String(
+        step2Msgs.find((m) => m["role"] === "tool" && m["tool_call_id"] === "call_degen_q")?.["content"] ?? ""
+      )
+      expect(degenOut).toContain("This question was not shown to the user")
+      expect(degenOut).toContain("get_dynamic_tools")
+
+      const readOnlyOut = String(
+        step2Msgs.find((m) => m["role"] === "tool" && m["tool_call_id"] === "call_mcp_readonly")?.["content"] ?? ""
+      )
+      expect(readOnlyOut).toContain("LINEAR_ISSUES:ENG:3")
+
+      const step1EscalateOut = String(
+        step2Msgs.find((m) => m["role"] === "tool" && m["tool_call_id"] === "call_mcp_mutate_step1")?.["content"] ?? ""
+      )
+      expect(step1EscalateOut).toContain("<system-reminder>")
+      expect(step1EscalateOut).toContain("requestApproval")
+      expect(step1EscalateOut).toContain("approvalReason")
+
+      const deniedOut = String(
+        step2Msgs.find((m) => m["role"] === "tool" && m["tool_call_id"] === "call_mcp_denied")?.["content"] ?? ""
+      )
+      expect(deniedOut.toLowerCase()).toMatch(/denied|refused/)
+      expect(linearDeniedExecutions).toBe(0)
+
+      // Exactly ONE native `permission_asked` (Step 2 of `linear.create_issue`, carrying `approvalReason`),
+      // and ZERO `permission_asked` on Step 1 or on explicitly denied `delete_workspace`!
+      expect(permissionAskedEvents).toHaveLength(1)
+      expect(permissionAskedEvents[0]?.message).toContain("Create tracking issue ENG-204")
+      expect(linearMutateExecutions).toBe(1)
+
+      // Exactly ONE `question_asked` (the legitimate main-session question; degenerate + subagent questions emitted 0!)
+      expect(questionAskedEvents).toHaveLength(1)
+      const step3Msgs = (capturedSteps[2]?.["messages"] as Array<Record<string, unknown>>) ?? []
+      const validQOut = String(
+        step3Msgs.find((m) => m["role"] === "tool" && m["tool_call_id"] === "call_valid_q")?.["content"] ?? ""
+      )
+      expect(validQOut).toContain("P0 Urgent (Recommended)")
+    } finally {
+      await engine.close()
+      await new Promise<void>((resolve) => mockServer.close(() => resolve()))
+    }
+  }, 40_000)
 })
