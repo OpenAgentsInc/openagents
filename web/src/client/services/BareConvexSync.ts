@@ -111,6 +111,32 @@ export interface BareConversationSnapshot {
   readonly remoteStreaming: boolean
 }
 
+export interface BareLiveCreditStatus {
+  readonly balanceUsdMicros: number
+  readonly starterClaimed: boolean
+  readonly starterClaimsUsed: number
+  readonly starterClaimsCap: number
+  readonly starterClaimsRemaining: number
+  readonly starterCapReached: boolean
+  readonly nearestExpiryMs: number | null
+  readonly expired: boolean
+  readonly githubLogin: string | null
+}
+
+interface ConvexCreditStatusWire {
+  readonly accountId?: string
+  readonly balanceUsdMicros?: number
+  readonly starterClaimed?: boolean
+  readonly starterClaimsUsed?: number
+  readonly starterClaimsCap?: number
+  readonly starterCapReached?: boolean
+  readonly nearestExpiryMs?: number | null
+  readonly starterGrant?: {
+    readonly expired?: boolean
+    readonly githubLogin?: string | null
+  } | null
+}
+
 const LIST_CONVERSATIONS_QUERY = makeFunctionReference<
   "query",
   { readonly archived?: boolean; readonly limit?: number },
@@ -122,6 +148,55 @@ const SESSION_SNAPSHOT_QUERY = makeFunctionReference<
   { readonly conversationId: string },
   ConvexSessionSnapshotWire
 >("snapshots:getSessionSnapshot")
+
+const CREDIT_STATUS_QUERY = makeFunctionReference<
+  "query",
+  Record<string, never>,
+  ConvexCreditStatusWire
+>("accounts:getCreditStatus")
+
+export const normalizeConvexCreditStatus = (raw: unknown): BareLiveCreditStatus | null => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+  const rec = raw as Record<string, unknown>
+  if (typeof rec["balanceUsdMicros"] !== "number" || !Number.isFinite(rec["balanceUsdMicros"])) {
+    return null
+  }
+  const starterGrant =
+    typeof rec["starterGrant"] === "object" &&
+    rec["starterGrant"] !== null &&
+    !Array.isArray(rec["starterGrant"])
+      ? (rec["starterGrant"] as Record<string, unknown>)
+      : null
+  const starterClaimsCap =
+    typeof rec["starterClaimsCap"] === "number" &&
+    Number.isFinite(rec["starterClaimsCap"]) &&
+    rec["starterClaimsCap"] > 0
+      ? Math.trunc(rec["starterClaimsCap"])
+      : 50
+  const starterClaimsUsed =
+    typeof rec["starterClaimsUsed"] === "number" && Number.isFinite(rec["starterClaimsUsed"])
+      ? Math.max(0, Math.trunc(rec["starterClaimsUsed"]))
+      : 0
+  const starterClaimsRemaining = Math.max(0, starterClaimsCap - starterClaimsUsed)
+  const starterCapReached =
+    rec["starterCapReached"] === true || starterClaimsUsed >= starterClaimsCap
+  const githubLoginRaw =
+    typeof starterGrant?.["githubLogin"] === "string" ? starterGrant["githubLogin"].trim() : ""
+  return {
+    balanceUsdMicros: Math.max(0, Math.trunc(rec["balanceUsdMicros"])),
+    starterClaimed: rec["starterClaimed"] === true,
+    starterClaimsUsed,
+    starterClaimsCap,
+    starterClaimsRemaining,
+    starterCapReached,
+    nearestExpiryMs:
+      typeof rec["nearestExpiryMs"] === "number" && Number.isFinite(rec["nearestExpiryMs"])
+        ? rec["nearestExpiryMs"]
+        : null,
+    expired: starterGrant?.["expired"] === true,
+    githubLogin: githubLoginRaw.length > 0 ? githubLoginRaw : null
+  }
+}
 
 export const normalizeConvexConversations = (
   raw: ReadonlyArray<ConvexConversationSummary>
@@ -1322,6 +1397,15 @@ export class BareConvexSyncClient {
     }
   }
 
+  async getCreditStatus(): Promise<BareLiveCreditStatus | null> {
+    const raw = await this.callConvex<ConvexCreditStatusWire>(
+      "query",
+      "accounts:getCreditStatus",
+      {}
+    )
+    return normalizeConvexCreditStatus(raw)
+  }
+
   async loadLatestConversation(): Promise<{
     readonly conversations: ReadonlyArray<BareConversationSummary>
     readonly conversationId: string
@@ -1359,11 +1443,15 @@ export class BareConvexLiveConnection {
     accountId: string,
     snapshot: BareConversationSnapshot
   ) => void
+  private readonly onCreditsStatus:
+    | ((accountId: string, credits: BareLiveCreditStatus) => void)
+    | undefined
   private accountId = ""
   private watchedConversationId = ""
   private client: ConvexClient | null = null
   private unsubConversations: (() => void) | null = null
   private unsubSnapshot: (() => void) | null = null
+  private unsubCredits: (() => void) | null = null
   private unsubWriteSettled: (() => void) | null = null
   private pollTimer: ReturnType<typeof setInterval> | null = null
   private startGen = 0
@@ -1382,10 +1470,14 @@ export class BareConvexLiveConnection {
       accountId: string,
       snapshot: BareConversationSnapshot
     ) => void
+    readonly onCreditsStatus?:
+      | ((accountId: string, credits: BareLiveCreditStatus) => void)
+      | undefined
   }) {
     this.syncClient = opts.syncClient
     this.onConversations = opts.onConversations
     this.onSnapshot = opts.onSnapshot
+    this.onCreditsStatus = opts.onCreditsStatus
   }
 
   start(accountId: string): void {
@@ -1449,10 +1541,16 @@ export class BareConvexLiveConnection {
     if (this.client === null && typeof WebSocket !== "undefined") {
       void this.connectWebSocket(accountId, ++this.startGen)
     }
-    const conversations = await this.syncClient.listConversations(50)
+    const [conversations, credits] = await Promise.all([
+      this.syncClient.listConversations(50),
+      this.onCreditsStatus ? this.syncClient.getCreditStatus() : Promise.resolve(null)
+    ])
     if (this.accountId !== accountId) return
     if (conversations !== null) {
       this.onConversations(accountId, conversations)
+    }
+    if (credits !== null && this.onCreditsStatus) {
+      this.onCreditsStatus(accountId, credits)
     }
     const convId = this.watchedConversationId
     if (convId.length > 0) {
@@ -1488,6 +1586,14 @@ export class BareConvexLiveConnection {
         // ignore
       }
       this.unsubConversations = null
+    }
+    if (this.unsubCredits !== null) {
+      try {
+        this.unsubCredits()
+      } catch {
+        // ignore
+      }
+      this.unsubCredits = null
     }
     if (this.unsubWriteSettled !== null) {
       this.unsubWriteSettled()
@@ -1580,6 +1686,23 @@ export class BareConvexLiveConnection {
         // Query errors (e.g. transient token refresh) are recovered by ConvexClient + focus refresh.
       }
     )
+
+    if (this.onCreditsStatus) {
+      this.unsubCredits = client.onUpdate(
+        CREDIT_STATUS_QUERY,
+        {},
+        (rawStatus) => {
+          if (this.accountId !== accountId) return
+          const normalized = normalizeConvexCreditStatus(rawStatus)
+          if (!normalized) return
+          this.wsConnected = true
+          this.onCreditsStatus?.(accountId, normalized)
+        },
+        () => {
+          // Query errors (e.g. transient token refresh) are recovered by ConvexClient + focus refresh.
+        }
+      )
+    }
 
     if (this.watchedConversationId.length > 0) {
       this.subscribeToSnapshot(client, accountId, this.watchedConversationId)

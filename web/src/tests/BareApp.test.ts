@@ -14,6 +14,7 @@ import {
   BareMsg,
   CheckBareUpdate,
   dispatchBareLiveConversations,
+  dispatchBareLiveCredits,
   dispatchBareLiveSnapshot,
   dispatchBareNewChat,
   dispatchBareOpenModelPicker,
@@ -5058,4 +5059,132 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         }
       })
   )
+
+  it.effect("syncs live Convex credit status updates directly into the sidebar balance", () => {
+    const testLayer = makeBareTestLayer([])
+    return Effect.gen(function* () {
+      resetBareNativeBridgeForTests()
+      const play = yield* HtmlPlay.make(BareApp, {})
+      yield* TestHost.settle
+
+      dispatchBareWorkerEvent({
+        kind: "auth",
+        state: "signed_in",
+        accountId: "acct_live_credits",
+        email: "chris@openagents.com",
+        label: "Christopher David"
+      })
+      yield* TestHost.settle
+
+      // Initial live push shows $17.91
+      dispatchBareLiveCredits("acct_live_credits", {
+        balanceUsdMicros: 17_910_000,
+        starterClaimed: true,
+        starterClaimsUsed: 18,
+        starterClaimsCap: 50,
+        starterClaimsRemaining: 32,
+        starterCapReached: false,
+        nearestExpiryMs: Date.now() + 86_400_000,
+        expired: false,
+        githubLogin: "AtlantisPleb"
+      })
+      yield* TestHost.settle
+      yield* play.expect(Locator.testId("bare-sidebar-credits-amount")).toHaveText("$17.91")
+
+      // Out-of-band Convex grant (+$500) pushes $517.91 immediately
+      dispatchBareLiveCredits("acct_live_credits", {
+        balanceUsdMicros: 517_910_000,
+        starterClaimed: true,
+        starterClaimsUsed: 18,
+        starterClaimsCap: 50,
+        starterClaimsRemaining: 32,
+        starterCapReached: false,
+        nearestExpiryMs: Date.now() + 86_400_000,
+        expired: false,
+        githubLogin: "AtlantisPleb"
+      })
+      yield* TestHost.settle
+      yield* play.expect(Locator.testId("bare-sidebar-credits-amount")).toHaveText("$517.91")
+
+      // Updates for a different account are ignored
+      dispatchBareLiveCredits("acct_other", {
+        balanceUsdMicros: 1_000_000,
+        starterClaimed: true,
+        starterClaimsUsed: 18,
+        starterClaimsCap: 50,
+        starterClaimsRemaining: 32,
+        starterCapReached: false,
+        nearestExpiryMs: null,
+        expired: false,
+        githubLogin: null
+      })
+      yield* TestHost.settle
+      yield* play.expect(Locator.testId("bare-sidebar-credits-amount")).toHaveText("$517.91")
+    }).pipe(Effect.provide(testLayer))
+  })
+
+  it("BareConvexLiveConnection.refreshNow fetches accounts:getCreditStatus and delivers onCreditsStatus", async () => {
+    const { BareConvexLiveConnection, BareConvexSyncClient } = await import(
+      "../client/services/BareConvexSync.ts"
+    )
+    const calledPaths: Array<string> = []
+    const syncClient = new BareConvexSyncClient({
+      getSyncToken: async () => ({
+        token: "tok_test",
+        expiresAtMs: Date.now() + 300_000,
+        accountId: "acct_live_credits",
+        convexUrl: "https://convex.example.test"
+      }),
+      fetchImpl: (async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { path?: string }
+        calledPaths.push(String(body.path ?? ""))
+        if (body.path === "accounts:getCreditStatus") {
+          return new Response(
+            JSON.stringify({
+              status: "success",
+              value: {
+                accountId: "acct_live_credits",
+                balanceUsdMicros: 517_914_746,
+                starterClaimed: true,
+                starterClaimsUsed: 18,
+                starterClaimsCap: 50,
+                starterCapReached: false,
+                nearestExpiryMs: 1_827_771_846_223,
+                starterGrant: { expired: false, githubLogin: "AtlantisPleb" }
+              }
+            }),
+            { status: 200 }
+          )
+        }
+        return new Response(JSON.stringify({ status: "success", value: [] }), { status: 200 })
+      }) as typeof fetch,
+      retryDelaysMs: []
+    })
+
+    const received: Array<{ accountId: string; balanceUsdMicros: number; githubLogin: string | null }> = []
+    const conn = new BareConvexLiveConnection({
+      syncClient,
+      onConversations: () => {},
+      onSnapshot: () => {},
+      onCreditsStatus: (accountId, credits) => {
+        received.push({
+          accountId,
+          balanceUsdMicros: credits.balanceUsdMicros,
+          githubLogin: credits.githubLogin
+        })
+      }
+    })
+    conn.start("acct_live_credits")
+    await conn.refreshNow()
+    conn.stop()
+
+    assert.ok(calledPaths.includes("accounts:getCreditStatus"))
+    assert.deepStrictEqual(received, [
+      {
+        accountId: "acct_live_credits",
+        balanceUsdMicros: 517_914_746,
+        githubLogin: "AtlantisPleb"
+      }
+    ])
+  })
 })

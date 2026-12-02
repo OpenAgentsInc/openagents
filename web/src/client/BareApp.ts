@@ -121,6 +121,7 @@ import {
   BareConvexLiveConnection,
   BareConvexSyncClient,
   type BareConvexSyncToken,
+  type BareLiveCreditStatus,
   DEFAULT_CONVEX_URL,
   deriveBareTitle,
   detectBareSourceDevice,
@@ -195,6 +196,9 @@ const liveConversationsListeners = new Set<
   (accountId: string, conversations: ReadonlyArray<BareConversationItem>) => void
 >()
 const liveSnapshotListeners = new Set<(snapshot: BareConversationSyncPayload) => void>()
+const liveCreditsListeners = new Set<
+  (accountId: string, credits: BareLiveCreditStatus) => void
+>()
 const scanByMessageId = new Map<string, AssistantTextScan>()
 
 const RIGHT_PANE_MIN_WIDTH_PX = 340
@@ -340,6 +344,15 @@ export const dispatchBareLiveSnapshot = (snapshot: BareConversationSyncPayload):
   }
 }
 
+export const dispatchBareLiveCredits = (
+  accountId: string,
+  credits: BareLiveCreditStatus
+): void => {
+  for (const listener of liveCreditsListeners) {
+    listener(accountId, credits)
+  }
+}
+
 export const requestBareLiveRefresh = (force = false): void => {
   if (liveConvexConnection === null) return
   const now = Date.now()
@@ -372,6 +385,9 @@ export const enableBareLiveConvexSync = (opts?: {
         messages: toBareMessages(snapshot.messages, snapshot.conversationId),
         remoteStreaming: snapshot.remoteStreaming
       })
+    },
+    onCreditsStatus: (accountId, credits) => {
+      dispatchBareLiveCredits(accountId, credits)
     }
   })
 }
@@ -1544,6 +1560,18 @@ export const BareCreditsSnapshot = Schema.Struct({
 })
 export type BareCreditsSnapshot = typeof BareCreditsSnapshot.Type
 
+const BareLiveCreditsPayload = Schema.Struct({
+  balanceUsdMicros: Schema.Number,
+  starterClaimed: Schema.Boolean,
+  starterClaimsUsed: Schema.Number,
+  starterClaimsCap: Schema.Number,
+  starterClaimsRemaining: Schema.Number,
+  starterCapReached: Schema.Boolean,
+  nearestExpiryMs: Schema.NullOr(Schema.Number),
+  expired: Schema.Boolean,
+  githubLogin: Schema.NullOr(Schema.String)
+})
+
 const EMPTY_BARE_CREDITS: BareCreditsSnapshot = {
   loaded: false,
   balanceUsdMicros: 0,
@@ -2472,6 +2500,10 @@ export const BareMsg = UiSchema.TaggedEnum({
   CreditsStatusLoaded: {
     credits: Schema.NullOr(BareCreditsSnapshot),
     autoClaim: Schema.Boolean
+  },
+  CreditsLiveSynced: {
+    accountId: Schema.String,
+    credits: BareLiveCreditsPayload
   },
   CreditsClickedConnectGitHub: {},
   CreditsGitHubConnectSettled: {
@@ -3908,12 +3940,16 @@ const bareWorkerEventsSubscription = Subscription.make(
         const onLiveSnapshot = (snapshot: BareConversationSyncPayload) => {
           Queue.offerUnsafe(queue, BareMsg.ConversationSynced({ snapshot }))
         }
+        const onLiveCredits = (accountId: string, credits: BareLiveCreditStatus) => {
+          Queue.offerUnsafe(queue, BareMsg.CreditsLiveSynced({ accountId, credits }))
+        }
         eventListeners.add(listener)
         sidebarToggleListeners.add(onToggleSidebar)
         newChatListeners.add(onNewChat)
         modelPickerListeners.add(onOpenModelPicker)
         liveConversationsListeners.add(onLiveConversations)
         liveSnapshotListeners.add(onLiveSnapshot)
+        liveCreditsListeners.add(onLiveCredits)
         if (typeof window !== "undefined") {
           window.addEventListener("keydown", onWindowKeyDown)
         }
@@ -3957,7 +3993,8 @@ const bareWorkerEventsSubscription = Subscription.make(
           onOpenModelPicker,
           onWindowKeyDown,
           onLiveConversations,
-          onLiveSnapshot
+          onLiveSnapshot,
+          onLiveCredits
         }
       }),
       ({
@@ -3967,7 +4004,8 @@ const bareWorkerEventsSubscription = Subscription.make(
         onOpenModelPicker,
         onWindowKeyDown,
         onLiveConversations,
-        onLiveSnapshot
+        onLiveSnapshot,
+        onLiveCredits
       }) =>
         Effect.sync(() => {
           eventListeners.delete(listener)
@@ -3976,6 +4014,7 @@ const bareWorkerEventsSubscription = Subscription.make(
           modelPickerListeners.delete(onOpenModelPicker)
           liveConversationsListeners.delete(onLiveConversations)
           liveSnapshotListeners.delete(onLiveSnapshot)
+          liveCreditsListeners.delete(onLiveCredits)
           if (typeof window !== "undefined") {
             window.removeEventListener("keydown", onWindowKeyDown)
           }
@@ -11007,6 +11046,34 @@ export const BareApp = Html.component({
         credits,
         creditsClaimBusy: false,
         ...(credits.starterClaimed && credits.balanceUsdMicros > 0
+          ? { creditsClaimModalOpen: false }
+          : {})
+      })
+    },
+
+    CreditsLiveSynced: ($, { accountId, credits }) => {
+      if ($.model.authState !== "signed_in") return $.model
+      if ($.model.authAccountId && $.model.authAccountId !== accountId) return $.model
+      const prev = $.model.credits
+      const nextCredits: BareCreditsSnapshot = {
+        ...prev,
+        loaded: true,
+        balanceUsdMicros: credits.balanceUsdMicros,
+        starterClaimed: credits.starterClaimed,
+        eligibleToClaim:
+          prev.eligibleToClaim && !credits.starterClaimed && !credits.starterCapReached,
+        starterClaimsUsed: credits.starterClaimsUsed,
+        starterClaimsCap: credits.starterClaimsCap,
+        starterClaimsRemaining: credits.starterClaimsRemaining,
+        starterCapReached: credits.starterCapReached,
+        githubConnected: prev.githubConnected || credits.githubLogin !== null,
+        githubLogin: prev.githubLogin ?? credits.githubLogin,
+        nearestExpiryMs: credits.nearestExpiryMs,
+        expired: credits.expired
+      }
+      return $.evolve({
+        credits: nextCredits,
+        ...(nextCredits.starterClaimed && nextCredits.balanceUsdMicros > 0
           ? { creditsClaimModalOpen: false }
           : {})
       })
