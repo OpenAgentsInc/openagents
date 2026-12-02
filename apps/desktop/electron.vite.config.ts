@@ -63,7 +63,7 @@ const injectProductionCspMeta: Plugin = {
 }
 
 const desktopRoot = import.meta.dirname
-const webRoot = path.resolve(desktopRoot, "../../web")
+const workspaceRoot = path.resolve(desktopRoot, "../..")
 
 export default defineConfig(({ command }) => {
   const channel = resolveChannel()
@@ -136,7 +136,7 @@ export default defineConfig(({ command }) => {
       },
       server: {
         fs: {
-          allow: [desktopRoot, webRoot]
+          allow: [desktopRoot, workspaceRoot]
         }
       },
       plugins: [tailwindcss(), initialChunk, injectProductionCspMeta],

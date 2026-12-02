@@ -1,22 +1,22 @@
 // Firm reason: 6 (Electron renderer bootstrap gluing preload IPC bridge to OpenAgents @effect/ui BareApp).
-import "../../../../web/src/styles.bare.css"
+import "@openagents/web/styles.bare.css"
 import "./electron.css"
 import {
   dispatchBareNewChat,
   dispatchBareOpenModelPicker,
   dispatchBareToggleSidebar,
   ensureNativeDispatchers
-} from "../../../../web/src/client/BareApp.ts"
+} from "@openagents/web/client/BareApp.ts"
 import {
   applyColorTheme,
   isUiColorThemeId,
   readStoredColorTheme
-} from "../../../../web/src/ui/Theme.ts"
+} from "@openagents/ui/Theme.ts"
 import {
   dispatchDesktopIdeShortcut,
   type IdeShortcutAction
-} from "../../../../web/src/client/components/DesktopIdeWorkbench.ts"
-import { formatAppVersionLabel } from "../../../../web/src/shared/app-update.ts"
+} from "@openagents/web/client/components/DesktopIdeWorkbench.ts"
+import { formatAppVersionLabel } from "@openagents/shared/app-update.ts"
 import type {
   DesktopAckPayload,
   DesktopInitialState,
@@ -134,4 +134,4 @@ if (electronApi) {
 }
 
 // Mount the canonical @effect/ui Institute Noir BareApp after the Electron bridge is installed.
-void import("../../../../web/src/client/entry.bare.ts")
+void import("@openagents/web/client/entry.bare.ts")

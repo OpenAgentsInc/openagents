@@ -1,0 +1,199 @@
+// tool.sh: tls
+// Example App #2: Native Coax OpenAgents Control Plane CLI.
+//
+// Practical agent/operator CLI consuming the OpenAgents Control Plane MCP 2026-07-28 API:
+//   - status        : server/discover, tools/list, resources/list, prompts/list, + SEP-2640 skill read
+//   - conversations : calls `list_conversations` tool + reads `openagents://conversations` resource
+//   - hosts         : calls `list_desktop_hosts` tool + reads `openagents://hosts` resource
+//   - skill         : reads `skill://openagents/control-plane/SKILL.md` (demonstrating SEP-2549 cache)
+//   - start         : creates a conversation (`create_conversation`) & sends `--prompt` (`send_message`)
+//   - exec          : executes `--command` on `--host` (`desktop_exec`)
+//   - delegate      : fetches the `delegate_task` prompt (`prompts/get`) for `--goal`
+//
+// Usage:
+//   coax/web/tool.sh examples/mcp/control-plane-cli.coax <command> [--url URL] [--token TOK] [...]
+#load "probe_policy.coax";
+#load "../../../../coax/lib/mcp/http_client.coax";
+#load "../../../../coax/lib/mcp/cache_store.coax";
+#load "../../../../coax/lib/sys/tool.coax";
+#load "../../../../coax/lib/sys/args.coax";
+
+CP_DEFAULT_URL :: "https://openagents.com/mcp";
+CP_SKILL_URI :: "skill://openagents/control-plane/SKILL.md";
+
+cp_print_call_result :: (cli: [] McpHttpClient, tool_name: string) -> bool {
+  d: [1] Jv;
+  nodes: [4096] JvNode;
+  if !jv_parse(d[..], mcp_hc_resp_body(cli), nodes[..]) { return false; }
+  res := jv_get(d[0], 0, "result");
+  is_err := jv_kind(d[0], jv_get(d[0], res, "isError")) == JV_TRUE;
+  tbuf: [4096] u8;
+  tn := oa_mcp_extract_first_text(d[0], res, tbuf[..]);
+  txt := ifx tn >= 0 then cast(string) tbuf[0..<tn] else mcp_hc_resp_body(cli);
+  print("CALL tool=% isError=% text=%\n", tool_name, is_err, txt);
+  return !is_err;
+}
+
+tool_main :: () -> int #export_c #effects(all) {
+  a: [1] Args;
+  if !args_load(a[..]) { return 2; }
+  cmd := args_at(a[..], 0);
+  if cmd.count == 0 || cmd == "--help" || cmd == "-h" {
+    print("usage: control-plane-cli <status|conversations|hosts|skill|start|exec|delegate> [--url URL] [--token TOK] [--legacy-2025]\n");
+    return 0;
+  }
+
+  url := args_value(a[..], "--url", CP_DEFAULT_URL);
+  tok_buf: [1024] u8;
+  token := args_value(a[..], "--token", "");
+  if token.count == 0 {
+    token = proc_getenv("OPENAGENTS_API_TOKEN", tok_buf[..]);
+  }
+
+  cli: [1] McpHttpClient;
+  caps := McpClientCaps.{ elicitation = true, elicitation_form = true, elicitation_url = true };
+  if !mcp_hc_init(cli[..], url, McpImplInfo.{ name = "openagents-control-plane-cli", version = "0.1.0" }, caps) {
+    tool_errln("control-plane-cli: invalid --url");
+    return 2;
+  }
+  if args_has(a[..], "--legacy-2025") { cli[0].prefer_legacy_2025 = true; }
+  if token.count > 0 { mcp_hc_set_bearer(cli[..], token); }
+
+  rc := mcp_hc_connect(cli[..]);
+  if rc != MCP_HC_OK {
+    print("FAIL connect rc=% http_status=% (set --token or OPENAGENTS_API_TOKEN)\n", rc, cli[0].last_http_status);
+    return 1;
+  }
+  print("CONNECTED mode=% server=%/%\n",
+    ifx cli[0].core[0].modern then "2026-07-28" else "2025-11-25",
+    mcp_hc_server_name(cli[..]),
+    mcp_hc_server_version(cli[..]));
+
+  d: [1] Jv;
+  nodes: [4096] JvNode;
+  cache: [1] McpCacheStore;
+  mcp_cache_init(cache[..]);
+
+  if cmd == "status" {
+    if mcp_hc_tools_list(cli[..], "") != MCP_HC_OK { tool_errln("FAIL tools/list"); return 1; }
+    if jv_parse(d[..], mcp_hc_resp_body(cli[..]), nodes[..]) {
+      res := jv_get(d[0], 0, "result");
+      print("STATUS tools=%\n", jv_len(d[0], jv_get(d[0], res, "tools")));
+    }
+    if mcp_hc_resources_list(cli[..], "") == MCP_HC_OK && jv_parse(d[..], mcp_hc_resp_body(cli[..]), nodes[..]) {
+      res := jv_get(d[0], 0, "result");
+      print("STATUS resources=%\n", jv_len(d[0], jv_get(d[0], res, "resources")));
+    }
+    if mcp_hc_prompts_list(cli[..], "") == MCP_HC_OK && jv_parse(d[..], mcp_hc_resp_body(cli[..]), nodes[..]) {
+      res := jv_get(d[0], 0, "result");
+      print("STATUS prompts=%\n", jv_len(d[0], jv_get(d[0], res, "prompts")));
+    }
+    if mcp_hc_resources_read(cli[..], CP_SKILL_URI) == MCP_HC_OK && jv_parse(d[..], mcp_hc_resp_body(cli[..]), nodes[..]) {
+      rbuf: [4096] u8;
+      rn := oa_mcp_extract_resource_text(d[0], jv_get(d[0], 0, "result"), rbuf[..]);
+      print("STATUS skill_uri=% bytes=%\n", CP_SKILL_URI, rn);
+    }
+  } else if cmd == "conversations" {
+    if mcp_hc_tools_call(cli[..], "list_conversations", "{\"limit\":10}", "") != MCP_HC_OK {
+      tool_errln("FAIL list_conversations");
+      return 1;
+    }
+    if !cp_print_call_result(cli[..], "list_conversations") { return 1; }
+    if mcp_hc_resources_read(cli[..], "openagents://conversations") == MCP_HC_OK && jv_parse(d[..], mcp_hc_resp_body(cli[..]), nodes[..]) {
+      rbuf: [4096] u8;
+      rn := oa_mcp_extract_resource_text(d[0], jv_get(d[0], 0, "result"), rbuf[..]);
+      print("RESOURCE uri=openagents://conversations bytes=%\n", rn);
+    }
+  } else if cmd == "hosts" {
+    if mcp_hc_tools_call(cli[..], "list_desktop_hosts", "{}", "") != MCP_HC_OK {
+      tool_errln("FAIL list_desktop_hosts");
+      return 1;
+    }
+    if !cp_print_call_result(cli[..], "list_desktop_hosts") { return 1; }
+    if mcp_hc_resources_read(cli[..], "openagents://hosts") == MCP_HC_OK && jv_parse(d[..], mcp_hc_resp_body(cli[..]), nodes[..]) {
+      rbuf: [4096] u8;
+      rn := oa_mcp_extract_resource_text(d[0], jv_get(d[0], 0, "result"), rbuf[..]);
+      print("RESOURCE uri=openagents://hosts bytes=%\n", rn);
+    }
+  } else if cmd == "skill" {
+    if mcp_hc_resources_read(cli[..], CP_SKILL_URI) != MCP_HC_OK {
+      tool_errln("FAIL reading control-plane skill");
+      return 1;
+    }
+    if !jv_parse(d[..], mcp_hc_resp_body(cli[..]), nodes[..]) { return 1; }
+    res := jv_get(d[0], 0, "result");
+    rbuf: [8192] u8;
+    rn := oa_mcp_extract_resource_text(d[0], res, rbuf[..]);
+    if rn < 0 { tool_errln("FAIL skill resource missing text"); return 1; }
+    txt := cast(string) rbuf[0..<rn];
+    ch: [1] McpCacheHint;
+    if mcp_parse_cache_hint(d[0], res, ch[..]) && ch[0].has_ttl && ch[0].ttl_ms > 0 {
+      _ = mcp_cache_put(cache[..], CP_SKILL_URI, "cli", txt, ch[0], 1000);
+      hit: [2048] u8;
+      hn := mcp_cache_get(cache[..], CP_SKILL_URI, "cli", 1001, hit[..]);
+      print("SKILL_CACHE ttl_ms=% hit_bytes=%\n", ch[0].ttl_ms, hn);
+    }
+    print("SKILL uri=% bytes=%\n%\n", CP_SKILL_URI, rn, txt);
+  } else if cmd == "start" {
+    title := args_value(a[..], "--title", "MCP Example Session");
+    prompt := args_value(a[..], "--prompt", "Summarize repository status");
+    abuf: [2048] u8;
+    an := oa_mcp_json_str_arg("title", title, abuf[..]);
+    if an < 0 || mcp_hc_tools_call(cli[..], "create_conversation", cast(string) abuf[0..<an], "") != MCP_HC_OK {
+      tool_errln("FAIL create_conversation");
+      return 1;
+    }
+    if !cp_print_call_result(cli[..], "create_conversation") { return 1; }
+    // Extract conversationId from structuredContent if present, else fallback
+    cid_buf: [128] u8;
+    cid := "conv-demo";
+    if jv_parse(d[..], mcp_hc_resp_body(cli[..]), nodes[..]) {
+      res := jv_get(d[0], 0, "result");
+      sc := jv_get(d[0], res, "structuredContent");
+      cn := jv_get(d[0], sc, "conversationId");
+      if jv_kind(d[0], cn) == JV_STRING {
+        cl := jv_str(d[0], cn, cid_buf[..]);
+        if cl > 0 { cid = cast(string) cid_buf[0..<cl]; }
+      }
+    }
+    sn := oa_mcp_json_str2_arg("conversationId", cid, "message", prompt, abuf[..]);
+    if sn < 0 || mcp_hc_tools_call(cli[..], "send_message", cast(string) abuf[0..<sn], "") != MCP_HC_OK {
+      tool_errln("FAIL send_message");
+      return 1;
+    }
+    if !cp_print_call_result(cli[..], "send_message") { return 1; }
+  } else if cmd == "exec" {
+    host_id := args_value(a[..], "--host", "");
+    shell_cmd := args_value(a[..], "--command", "");
+    if host_id.count == 0 || shell_cmd.count == 0 {
+      tool_errln("usage: control-plane-cli exec --host ID --command CMD");
+      return 2;
+    }
+    abuf: [2048] u8;
+    an := oa_mcp_json_str2_arg("hostId", host_id, "command", shell_cmd, abuf[..]);
+    if an < 0 || mcp_hc_tools_call(cli[..], "desktop_exec", cast(string) abuf[0..<an], "") != MCP_HC_OK {
+      tool_errln("FAIL desktop_exec");
+      return 1;
+    }
+    if !cp_print_call_result(cli[..], "desktop_exec") { return 1; }
+  } else if cmd == "delegate" {
+    goal := args_value(a[..], "--goal", "Verify MCP 2026-07-28 endpoints");
+    abuf: [2048] u8;
+    an := oa_mcp_json_str_arg("goal", goal, abuf[..]);
+    if an < 0 || mcp_hc_prompts_get(cli[..], "delegate_task", cast(string) abuf[0..<an]) != MCP_HC_OK {
+      tool_errln("FAIL prompts/get delegate_task");
+      return 1;
+    }
+    if jv_parse(d[..], mcp_hc_resp_body(cli[..]), nodes[..]) {
+      res := jv_get(d[0], 0, "result");
+      msgs := jv_get(d[0], res, "messages");
+      print("PROMPT name=delegate_task messages=%\n", jv_len(d[0], msgs));
+    }
+  } else {
+    print("unknown command: %\n", cmd);
+    return 2;
+  }
+
+  mcp_hc_close(cli[..]);
+  return 0;
+}

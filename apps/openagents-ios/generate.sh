@@ -15,13 +15,13 @@ mkdir -p "$gen/WebUI"
 if [[ -n "${OA_WEB_UI_DIR:-}" && -f "${OA_WEB_UI_DIR}/index.html" ]]; then
   cp -R "${OA_WEB_UI_DIR}/." "$gen/WebUI/"
 else
-  if [[ "${OA_WEB_UI_SKIP_BUILD:-0}" != "1" || ! -f "$repo/web/dist/mobile/index.html" ]]; then
-    if [[ ! -d "$repo/web/node_modules" ]]; then
-      pnpm --dir "$repo/web" install --offline || pnpm --dir "$repo/web" install
+  if [[ "${OA_WEB_UI_SKIP_BUILD:-0}" != "1" || ! -f "$repo/apps/web/dist/mobile/index.html" ]]; then
+    if [[ ! -d "$repo/node_modules" ]]; then
+      pnpm --dir "$repo" install --offline || pnpm --dir "$repo" install
     fi
-    pnpm --dir "$repo/web" build:mobile
+    pnpm --dir "$repo/apps/web" build:mobile
   fi
-  cp -R "$repo/web/dist/mobile/." "$gen/WebUI/"
+  cp -R "$repo/apps/web/dist/mobile/." "$gen/WebUI/"
 fi
 if [[ ! -f "$gen/WebUI/index.html" || ! -f "$gen/WebUI/manifest.json" ]]; then
   echo "generate.sh: staged WebUI bundle is missing index.html or manifest.json" >&2

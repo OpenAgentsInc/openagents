@@ -1,0 +1,151 @@
+# Generic open-source Linux x86_64 Sandbox base image running compiled pure-Coax
+# `oa-worker` + `gitguard` behind the authenticated OpenAgents Sandbox Bridge
+# (`src/sandbox/bridge-server.ts`).
+#
+# Self-hostable with zero proprietary cloud dependencies, zero GCP metadata shims,
+# and zero private repository bundles. Hosted deployments layer private repo warm
+# caches and cloud-specific ADC shims on top of this base image.
+FROM debian:trixie-slim AS build
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc \
+    libc6-dev \
+    libssl-dev \
+  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY build/c/ /src/c/
+COPY build/platform/ /src/platform/
+
+RUN gcc -D_DEFAULT_SOURCE -std=c11 -O2 -ffp-contract=off -fno-fast-math -fno-builtin-pow \
+      -I/src/c -I/src/platform \
+      -o /out-oa-worker \
+      /src/c/oa-worker.c \
+      /src/c/entropy.c \
+      /src/platform/tool-native.c \
+      /src/platform/process-native.c \
+      /src/platform/store-file-native.c \
+      /src/platform/read-file-native.c \
+      /src/platform/socket-native.c \
+      /src/platform/tls-native.c \
+      /src/platform/entropy-native.c \
+      /src/platform/entropy-foreign.c \
+      /src/platform/agent-signer-none.c \
+      -lssl -lcrypto -lpthread -lm \
+ && gcc -D_DEFAULT_SOURCE -std=c11 -O2 -ffp-contract=off -fno-fast-math -fno-builtin-pow \
+      -I/src/c -I/src/platform \
+      -o /out-gitguard \
+      /src/c/gitguard.c \
+      /src/c/entropy.c \
+      /src/platform/tool-native.c \
+      /src/platform/process-native.c \
+      /src/platform/store-file-native.c \
+      /src/platform/read-file-native.c \
+      /src/platform/socket-native.c \
+      /src/platform/tls-native.c \
+      /src/platform/entropy-native.c \
+      /src/platform/entropy-foreign.c \
+      /src/platform/agent-signer-none.c \
+      -lpthread -lm
+
+FROM node:24-trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    ca-certificates \
+    chromium \
+    clang \
+    curl \
+    file \
+    fonts-liberation \
+    gh \
+    git \
+    jq \
+    libssl-dev \
+    lld \
+    pkg-config \
+    procps \
+    python3 \
+    ripgrep \
+    xz-utils \
+    zlib1g-dev \
+  && rm -rf /var/lib/apt/lists/* \
+  && npm install -g pnpm@12.14.0
+
+COPY --from=build /out-oa-worker /usr/local/bin/oa-worker
+COPY --from=build /out-gitguard /usr/local/bin/gitguard
+
+COPY src/sandbox/git-credential-oa.cjs /usr/local/bin/git-credential-oa
+COPY src/sandbox/oa-desktop.cjs /usr/local/bin/oa-desktop
+COPY src/sandbox/oa-chats.cjs /usr/local/bin/oa-chats
+COPY src/sandbox/oa-mcp.cjs /usr/local/bin/oa-mcp
+COPY src/sandbox/oa-workspace.cjs /usr/local/bin/oa-workspace
+RUN chmod 0755 /usr/local/bin/git-credential-oa /usr/local/bin/oa-desktop /usr/local/bin/oa-chats /usr/local/bin/oa-mcp /usr/local/bin/oa-workspace /usr/local/bin/oa-worker /usr/local/bin/gitguard
+
+# Optional space-separated public HTTPS git URLs to pre-bake into /workspace-cache
+ARG OA_PREBAKE_REPOS=""
+RUN mkdir -p /workspace-cache /home/node/.cache/coax-release /home/node/.local/share/pnpm/store \
+ && for repo_url in $OA_PREBAKE_REPOS; do \
+      name="$(basename "$repo_url" .git)"; \
+      git clone --depth=1 --single-branch "$repo_url" "/workspace-cache/$name"; \
+    done \
+ && chown -R node:node /workspace-cache /home/node/.cache /home/node/.local
+
+WORKDIR /opt/openagents-bridge
+COPY package.json ./package.root.json
+RUN CONVEX_VER="$(node -e 'const p = require("./package.root.json"); process.stdout.write((p.dependencies && p.dependencies.convex) || "^1.51.0")')" \
+ && node -e 'const fs = require("node:fs"); fs.writeFileSync("package.json", JSON.stringify({ name: "openagents-sandbox-bridge", private: true, type: "module", dependencies: { convex: process.argv[1] } }, null, 2) + "\n")' "$CONVEX_VER" \
+ && rm -f package.root.json \
+ && npm install --omit=dev --no-audit --no-fund --ignore-scripts \
+ && npm cache clean --force
+
+COPY src/sandbox/convex-client.ts ./src/sandbox/convex-client.ts
+COPY src/sandbox/session-isolation.ts ./src/sandbox/session-isolation.ts
+COPY src/sandbox/workspace.ts ./src/sandbox/workspace.ts
+COPY src/sandbox/pty-manager.ts ./src/sandbox/pty-manager.ts
+COPY src/sandbox/preview-manager.ts ./src/sandbox/preview-manager.ts
+COPY src/sandbox/handoff.ts ./src/sandbox/handoff.ts
+COPY src/sandbox/providers.ts ./src/sandbox/providers.ts
+COPY src/sandbox/provider-drivers.ts ./src/sandbox/provider-drivers.ts
+COPY src/sandbox/bridge-server.ts ./src/sandbox/bridge-server.ts
+COPY packages/shared/ ./packages/shared/
+RUN mkdir -p ./node_modules/@openagents \
+ && ln -s /opt/openagents-bridge/packages/shared ./node_modules/@openagents/shared
+
+# Pre-create 128 dedicated unprivileged sandbox tenant accounts (`oasbx000`..`oasbx127`,
+# UID/GID 20000..20127) and lock down shared parent roots (`0711` traverse-only) so
+# PID 1 (`bridge-server.ts`) runs as root to drop each session's worker/shell/git/PTY
+# subprocess to its own isolated UID, hiding `/proc/1/environ` and sibling workspaces.
+RUN for i in $(seq 0 127); do \
+      uid=$((20000 + i)); \
+      name=$(printf "oasbx%03d" "$i"); \
+      groupadd -g "$uid" "$name"; \
+      useradd -M -u "$uid" -g "$uid" -d /nonexistent -s /bin/bash "$name"; \
+    done \
+ && mkdir -p /workspace /var/oa-homes /var/oa-tmp /var/oa-meta \
+ && chown root:root /workspace /var/oa-homes /var/oa-tmp /var/oa-meta \
+ && chmod 0711 /workspace /var/oa-homes /var/oa-tmp \
+ && chmod 0700 /var/oa-meta \
+ && chown -R root:root /opt/openagents-bridge \
+ && chmod 0600 /opt/openagents-bridge/src/sandbox/bridge-server.ts
+USER root
+
+ENV NODE_ENV=production \
+    NODE_PATH=/opt/openagents-bridge/node_modules \
+    PORT=8080 \
+    OA_SANDBOX_BRIDGE_HOST=0.0.0.0 \
+    OA_SANDBOX_WORKSPACE=/workspace \
+    OA_SANDBOX_HOMES_ROOT=/var/oa-homes \
+    OA_SANDBOX_TMP_ROOT=/var/oa-tmp \
+    OA_SANDBOX_META_ROOT=/var/oa-meta \
+    OA_SANDBOX_UID_BASE=20000 \
+    OA_SANDBOX_UID_COUNT=128 \
+    OA_SANDBOX_REPO_CACHE=/workspace-cache \
+    OA_WORKER_BIN=/usr/local/bin/oa-worker \
+    OA_AGENT_PERMISSION_MODE=bypass \
+    OA_PREVIEW_CHROME_BIN=/usr/bin/chromium \
+    OA_PREVIEW_NO_SANDBOX=1 \
+    OA_PREVIEW_UID=1000 \
+    OA_PREVIEW_GID=1000 \
+    SSH_CONNECTION=1
+
+EXPOSE 8080
+CMD ["node", "--experimental-strip-types", "src/sandbox/bridge-server.ts"]

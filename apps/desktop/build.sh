@@ -25,8 +25,8 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-if [[ ! -d "$repo/web/node_modules" ]]; then
-  pnpm --dir "$repo/web" install --offline || pnpm --dir "$repo/web" install
+if [[ ! -d "$repo/node_modules" ]]; then
+  pnpm --dir "$repo" install --offline || pnpm --dir "$repo" install
 fi
 if [[ ! -d "$here/node_modules" ]]; then
   pnpm --dir "$here" install --offline || pnpm --dir "$here" install

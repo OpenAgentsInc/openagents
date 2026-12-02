@@ -25,6 +25,10 @@
     "preview": "electron-vite preview"
   },
   "dependencies": {
+    "@openagents/agent": "workspace:*",
+    "@openagents/shared": "workspace:*",
+    "@openagents/ui": "workspace:*",
+    "@openagents/web": "workspace:*",
     "@opencode/client": "2.4.3",
     "@opencode/plugin": "2.4.3",
     "@opencode/schema": "2.4.3",

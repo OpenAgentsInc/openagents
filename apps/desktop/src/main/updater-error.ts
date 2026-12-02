@@ -4,7 +4,7 @@ import path from "node:path"
 import {
   evaluateAppUpdate,
   formatAppVersionLabel
-} from "../../../../web/src/shared/app-update.ts"
+} from "@openagents/shared/app-update.ts"
 
 export interface SanitizedUpdaterError {
   readonly missingFeed: boolean

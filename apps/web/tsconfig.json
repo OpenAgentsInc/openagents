@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "include": [
+    "src/**/*.ts",
+    "vite.config.ts"
+  ],
+  "compilerOptions": {
+    "types": [
+      "vite/client",
+      "node",
+      "effect/ui/html/HtmlServerViteDocument"
+    ]
+  }
+}

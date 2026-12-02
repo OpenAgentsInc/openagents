@@ -1,0 +1,28 @@
+{
+  "name": "@openagents/agent",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*.ts": "./src/*.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@effect/platform-node": "^4.2.0",
+    "@openagents/shared": "workspace:*",
+    "@opencode/client": "2.4.3",
+    "@opencode/plugin": "2.4.3",
+    "@opencode/schema": "2.4.3",
+    "@opencode/sdk": "2.4.3",
+    "effect": "^4.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

@@ -7590,13 +7590,13 @@
         "apps/desktop/src/main/updater.ts",
         "apps/desktop/src/main/desktop.ts",
         "apps/openagents-ios/Sources/MobileBridgeHost.swift",
-        "web/src/server/routes/updateRoutes.ts",
-        "web/src/shared/app-update.ts",
-        "web/src/client/services/WebUpdateWatcher.ts"
+        "apps/web/src/server/routes/updateRoutes.ts",
+        "packages/shared/src/app-update.ts",
+        "apps/web/src/client/services/WebUpdateWatcher.ts"
       ],
       "tests": [
         "coax/lib/agent/desktop/app-update.coax",
-        "web/src/tests/UpdateRoute.test.ts"
+        "apps/web/src/tests/UpdateRoute.test.ts"
       ],
       "note": "Unified cross-platform auto-updater manifest response served by GET /api/updates/manifest (#14189): dev tracks origin/main commits, production tracks SemVer + build bumps."
     },
@@ -7629,11 +7629,11 @@
       "step": "new",
       "files": [
         "apps/desktop/publish-dev-release.sh",
-        "web/src/server/routes/updateRoutes.ts"
+        "apps/web/src/server/routes/updateRoutes.ts"
       ],
       "tests": [
         "coax/lib/agent/desktop/app-update.coax",
-        "web/src/tests/UpdateRoute.test.ts"
+        "apps/web/src/tests/UpdateRoute.test.ts"
       ],
       "note": "Dev-channel rolling prerelease asset index (dev-manifest.json on GitHub dev-latest release) carrying SHA-256 checksums for prebuilt dev artifacts (#14189)."
     }

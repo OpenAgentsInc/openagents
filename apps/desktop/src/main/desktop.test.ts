@@ -2278,7 +2278,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       expect(noDragSection).toContain(selector)
     }
 
-    const componentsCssPath = path.resolve(__dirname, "../../../../web/src/styles/components.css")
+    const componentsCssPath = path.resolve(__dirname, "../../../../packages/ui/styles/components.css")
     const componentsCss = fs.readFileSync(componentsCssPath, "utf8")
     expect(componentsCss).toContain(".oa-positioner")
     expect(componentsCss).toContain("-webkit-app-region: no-drag")

@@ -1,0 +1,113 @@
+// Pure #authority helpers shared by OpenAgents MCP example apps:
+// CIMD URL derivation, JSON-RPC content/resource extraction, and JSON argument encoding.
+#load "../../../../coax/lib/mcp/auth_wire.coax";
+#authority;
+
+#test "probe_policy derives CIMD URLs, extracts MCP text content, and encodes escaped JSON args" {
+  out: [512] u8;
+
+  // CIMD URL derivation from MCP server URL
+  n := oa_mcp_cimd_url("https://openagents.com/mcp", out[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "https://openagents.com/.well-known/oauth-client.json";
+  n = oa_mcp_cimd_url("http://127.0.0.1:18499/mcp", out[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "http://127.0.0.1:18499/.well-known/oauth-client.json";
+  #assert oa_mcp_cimd_url("bad-url", out[..]) == -1;
+  #assert oa_mcp_cimd_url("https://openagents.com/mcp", out[0..<24]) == -1;
+  #assert oa_mcp_cimd_url("https://openagents.com/mcp", out[0..<51]) == -1;
+  #assert oa_mcp_cimd_url("https://openagents.com/mcp", out[0..<52]) == 52;
+
+  // Extract first text content from CallToolResult
+  nodes: [64] JvNode; d: [1] Jv;
+  #assert jv_parse(d[..], "{\"content\":[{\"type\":\"text\",\"text\":\"hello\\nworld\"}]}", nodes[..]);
+  n = oa_mcp_extract_first_text(d[0], 0, out[..]);
+  #assert n == 11 && cast(string) out[0..<n] == "hello\nworld";
+  #assert oa_mcp_extract_first_text(d[0], 0, out[0..<4]) == -1;
+
+  #assert jv_parse(d[..], "{\"content\":[]}", nodes[..]);
+  #assert oa_mcp_extract_first_text(d[0], 0, out[..]) == -1;
+  #assert jv_parse(d[..], "{\"content\":{\"a\":{\"text\":\"x\"}}}", nodes[..]);
+  #assert oa_mcp_extract_first_text(d[0], 0, out[..]) == -1;
+  #assert jv_parse(d[..], "{\"content\":[{\"type\":\"image\"}]}", nodes[..]);
+  #assert oa_mcp_extract_first_text(d[0], 0, out[..]) == -1;
+  #assert jv_parse(d[..], "{}", nodes[..]);
+  #assert oa_mcp_extract_first_text(d[0], 0, out[..]) == -1;
+  #assert oa_mcp_extract_first_text(d[0], -1, out[..]) == -1;
+
+  // Extract first resource text from ReadResourceResult
+  #assert jv_parse(d[..], "{\"contents\":[{\"uri\":\"skill://a\",\"text\":\"# Skill\\nOK\"}]}", nodes[..]);
+  n = oa_mcp_extract_resource_text(d[0], 0, out[..]);
+  #assert n == 10 && cast(string) out[0..<n] == "# Skill\nOK";
+  #assert oa_mcp_extract_resource_text(d[0], 0, out[0..<4]) == -1;
+  #assert jv_parse(d[..], "{\"contents\":[]}", nodes[..]);
+  #assert oa_mcp_extract_resource_text(d[0], 0, out[..]) == -1;
+  #assert jv_parse(d[..], "{\"contents\":{\"a\":{\"text\":\"x\"}}}", nodes[..]);
+  #assert oa_mcp_extract_resource_text(d[0], 0, out[..]) == -1;
+  #assert jv_parse(d[..], "{\"contents\":[{\"uri\":\"skill://a\",\"blob\":\"AA==\"}]}", nodes[..]);
+  #assert oa_mcp_extract_resource_text(d[0], 0, out[..]) == -1;
+  #assert jv_parse(d[..], "{}", nodes[..]);
+  #assert oa_mcp_extract_resource_text(d[0], 0, out[..]) == -1;
+  #assert oa_mcp_extract_resource_text(d[0], -1, out[..]) == -1;
+
+  // JSON argument object writers (properly escaped)
+  n = oa_mcp_json_str_arg("goal", "ship \"mcp\"", out[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "{\"goal\":\"ship \\\"mcp\\\"\"}";
+  #assert oa_mcp_json_str_arg("", "x", out[..]) == -1;
+  #assert oa_mcp_json_str_arg("a", "b", out[0..<5]) == -1;
+
+  n = oa_mcp_json_str2_arg("hostId", "mac-1", "command", "uname -a", out[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "{\"hostId\":\"mac-1\",\"command\":\"uname -a\"}";
+  #assert oa_mcp_json_str2_arg("", "v1", "k2", "v2", out[..]) == -1;
+  #assert oa_mcp_json_str2_arg("k1", "v1", "", "v2", out[..]) == -1;
+  #assert oa_mcp_json_str2_arg("a", "b", "c", "d", out[0..<8]) == -1;
+}
+
+oa_mcp_cimd_url :: (mcp_url: string, out: [] u8) -> int #effects(all) {
+  on := mcp_auth_origin_url(mcp_url, out);
+  if on == -1 { return -1; }
+  pos := [1] int.[on];
+  if !mcp_auth_buf_put(out, pos[..], "/.well-known/oauth-client.json") { return -1; }
+  return pos[0];
+}
+
+oa_mcp_extract_first_text :: (d: Jv, result_node: int, out: [] u8) -> int #effects(all) {
+  if jv_kind(d, result_node) != JV_OBJECT { return -1; }
+  arr := jv_get(d, result_node, "content");
+  if jv_kind(d, arr) != JV_ARRAY { return -1; }
+  c0 := jv_at(d, arr, 0);
+  tn := jv_get(d, c0, "text");
+  if jv_kind(d, tn) != JV_STRING { return -1; }
+  return jv_str(d, tn, out);
+}
+
+oa_mcp_extract_resource_text :: (d: Jv, result_node: int, out: [] u8) -> int #effects(all) {
+  if jv_kind(d, result_node) != JV_OBJECT { return -1; }
+  arr := jv_get(d, result_node, "contents");
+  if jv_kind(d, arr) != JV_ARRAY { return -1; }
+  c0 := jv_at(d, arr, 0);
+  tn := jv_get(d, c0, "text");
+  if jv_kind(d, tn) != JV_STRING { return -1; }
+  return jv_str(d, tn, out);
+}
+
+oa_mcp_json_str_arg :: (key: string, val: string, out: [] u8) -> int #effects(all) {
+  if key.count == 0 { return -1; }
+  o: [1] Jo;
+  jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], key); jo_str(o[..], val);
+  jo_end(o[..]);
+  if o[0].bad { return -1; }
+  return o[0].n;
+}
+
+oa_mcp_json_str2_arg :: (k1: string, v1: string, k2: string, v2: string, out: [] u8) -> int #effects(all) {
+  if k1.count == 0 || k2.count == 0 { return -1; }
+  o: [1] Jo;
+  jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], k1); jo_str(o[..], v1);
+  jo_key(o[..], k2); jo_str(o[..], v2);
+  jo_end(o[..]);
+  if o[0].bad { return -1; }
+  return o[0].n;
+}

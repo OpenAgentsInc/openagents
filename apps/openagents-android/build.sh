@@ -46,16 +46,16 @@ if [[ -z "${JAVA_HOME:-}" ]]; then
 fi
 
 # 1. Build and stage shared @effect/ui mobile SPA bundle (zero .wasm).
-if [[ "$SKIP_WEB_BUILD" != "1" || ! -f "$REPO_ROOT/web/dist/mobile/index.html" ]]; then
-  if [[ ! -d "$REPO_ROOT/web/node_modules" ]]; then
-    pnpm --dir "$REPO_ROOT/web" install --offline || pnpm --dir "$REPO_ROOT/web" install
+if [[ "$SKIP_WEB_BUILD" != "1" || ! -f "$REPO_ROOT/apps/web/dist/mobile/index.html" ]]; then
+  if [[ ! -d "$REPO_ROOT/node_modules" ]]; then
+    pnpm --dir "$REPO_ROOT" install --offline || pnpm --dir "$REPO_ROOT" install
   fi
-  pnpm --dir "$REPO_ROOT/web" build:mobile
+  pnpm --dir "$REPO_ROOT/apps/web" build:mobile
 fi
 
 rm -rf "$ASSETS_DIR"
 mkdir -p "$ASSETS_DIR"
-cp -R "$REPO_ROOT/web/dist/mobile/." "$ASSETS_DIR/"
+cp -R "$REPO_ROOT/apps/web/dist/mobile/." "$ASSETS_DIR/"
 if [[ ! -f "$ASSETS_DIR/index.html" || ! -f "$ASSETS_DIR/manifest.json" ]]; then
   echo "ERROR: staged WebUI bundle missing index.html or manifest.json" >&2
   exit 1

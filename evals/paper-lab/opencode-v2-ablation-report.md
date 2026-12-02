@@ -2,7 +2,7 @@
 
 ## 1. Objective & Falsification Criteria
 
-Every runtime harness mechanism added to `OpenAgentsEngine` (`@opencode/sdk/effect` + `@opencode/plugin/effect` + `google/gemini-4-neon`) must justify its complexity and token footprint under **controlled leave-one-out (`exp` vs `no_<mechanism>`) paired live ablations** using `web/scripts/bench-opencode-neon.mjs`:
+Every runtime harness mechanism added to `OpenAgentsEngine` (`@opencode/sdk/effect` + `@opencode/plugin/effect` + `google/gemini-4-neon`) must justify its complexity and token footprint under **controlled leave-one-out (`exp` vs `no_<mechanism>`) paired live ablations** using `apps/web/scripts/bench-opencode-neon.mjs`:
 
 1. **Task Accuracy (`Pass@1`):** Must achieve `Rescued - Damaged >= 0` (`> 0` on its target failure axis, `Damaged == 0` on non-target axes).
 2. **Economic Cost (`effectiveCostTokens`):**
@@ -16,31 +16,31 @@ Every runtime harness mechanism added to `OpenAgentsEngine` (`@opencode/sdk/effe
 
 ```sh
 # 1. Mid-session memory / pinnedContext / timezone prefix-cache stability (#14250)
-node --experimental-strip-types web/scripts/bench-opencode-neon.mjs \
+node --experimental-strip-types apps/web/scripts/bench-opencode-neon.mjs \
   --axes prefix_cache --arms no_prefix_freeze,exp --concurrency 2
 
 # 2. Tier-1 / Tier-2 dynamic tool partitioning across 36 connected MCP tools (#14252)
-node --experimental-strip-types web/scripts/bench-opencode-neon.mjs \
+node --experimental-strip-types apps/web/scripts/bench-opencode-neon.mjs \
   --axes dynamic_tools --arms no_dynamic_tools,exp --concurrency 2
 
 # 3. Disk-backed tool-output spilling & Zstd >= 32 KiB uplink compression (#14255, #14257)
-node --experimental-strip-types web/scripts/bench-opencode-neon.mjs \
+node --experimental-strip-types apps/web/scripts/bench-opencode-neon.mjs \
   --axes middle_spill --arms no_disk_spill,no_zstd,exp --concurrency 2
 
 # 4. Session-start structural workspace map vs on-demand dynamic tool (#14258)
-node --experimental-strip-types web/scripts/bench-opencode-neon.mjs \
+node --experimental-strip-types apps/web/scripts/bench-opencode-neon.mjs \
   --axes workspace_map --arms no_workspace_index,with_workspace_index_prompt --concurrency 2
 
 # 5. Autonomous background wakeup hygiene via ack_notification (#14251)
-node --experimental-strip-types web/scripts/bench-opencode-neon.mjs \
+node --experimental-strip-types apps/web/scripts/bench-opencode-neon.mjs \
   --axes wakeup_hygiene --arms no_ack_notification,exp --concurrency 2
 
 # 6. Cross-session SQLite FTS5 search_conversations + persistent personal store (#14256)
-node --experimental-strip-types web/scripts/bench-opencode-neon.mjs \
+node --experimental-strip-types apps/web/scripts/bench-opencode-neon.mjs \
   --axes cross_session_recall --arms no_conv_search,exp --concurrency 2
 
 # 7. Wave 2 Tool-Call Budget & Execution Efficiency + Delayed Long-Reasoning Reminder
-node --experimental-strip-types web/scripts/bench-opencode-neon.mjs \
+node --experimental-strip-types apps/web/scripts/bench-opencode-neon.mjs \
   --axes dep_sync,anti_spiral,prefix_cache --arms no_tool_efficiency,exp --concurrency 2
 ```
 

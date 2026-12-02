@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "noEmit": true
+  },
+  "include": [
+    "./index.ts",
+    "./transports.ts",
+    "./vite.config.ts",
+    "./vitest.config.ts",
+    "./acp-tck.test.ts",
+    "./src/**/*.ts"
+  ]
+}

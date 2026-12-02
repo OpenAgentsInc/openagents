@@ -1,0 +1,21 @@
+{
+  "name": "openagents-monorepo",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@12.14.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "dev:web": "pnpm --dir apps/web dev",
+    "dev:desktop": "pnpm --dir apps/desktop dev",
+    "build:web": "pnpm --dir apps/web build",
+    "build:mobile": "pnpm --dir apps/web build:mobile",
+    "build:desktop": "pnpm --dir apps/desktop build",
+    "check:packages": "pnpm --dir packages/shared check && pnpm --dir packages/ui check && pnpm --dir packages/agent check && pnpm --dir packages/effect-acp check && pnpm --dir packages/effect-3d check",
+    "check": "pnpm check:packages && pnpm --dir apps/web check && pnpm --dir apps/desktop typecheck",
+    "test:packages": "pnpm --dir packages/effect-acp test && pnpm --dir packages/effect-3d test",
+    "verify": "pnpm check:packages && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck"
+  }
+}

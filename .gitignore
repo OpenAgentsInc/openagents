@@ -286,3 +286,11 @@ gamebuilder/web/whispering-spring/
 gamebuilder/web/ice-cream-man/
 gamebuilder/web/scrappers-arena/
 gamebuilder/web/credits/
+
+# Unified root pnpm workspace (#14277)
+/node_modules/
+/packages/*/node_modules/
+/packages/*/dist/
+/apps/web/node_modules/
+/apps/web/dist/
+/apps/web/.convex/

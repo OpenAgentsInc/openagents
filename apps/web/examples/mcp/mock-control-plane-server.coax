@@ -1,0 +1,305 @@
+// tool.sh: server
+// Local OpenAgents Control Plane MCP 2026-07-28 Streamable HTTP Mock Server.
+//
+// Exposes the same strict stateless 2026-07-28 contract and Control Plane tools/resources/prompts
+// as https://openagents.com/mcp for zero-token local development and automated example testing:
+//   - GET /.well-known/oauth-protected-resource/mcp (RFC 9728 PRM)
+//   - GET /mcp & DELETE /mcp -> HTTP 405 (Allow: POST) via McpHttpServer.stateless_only
+//   - Origin DNS-rebinding guard -> HTTP 403
+//   - Bearer auth (when --token is supplied) -> 401 WWW-Authenticate / 403 insufficient_scope / 200
+//   - Tools: list_conversations, create_conversation, send_message, list_desktop_hosts, desktop_exec
+//   - Resources: openagents://conversations, openagents://hosts, skill://openagents/control-plane/SKILL.md
+//   - Prompts: delegate_task, debug_desktop_host
+//
+// Usage:
+//   coax/web/tool.sh examples/mcp/mock-control-plane-server.coax [--port 18490] [--token demo-tok]
+#load "../../../../coax/lib/mcp/auth_server.coax";
+#load "../../../../coax/lib/sys/tool.coax";
+#load "../../../../coax/lib/sys/args.coax";
+
+mock_parse_port :: (s: string) -> int {
+  v := 0;
+  for c: s {
+    if c < '0' || c > '9' { return -1; }
+    v = v * 10 + cast(int)(c - '0');
+  }
+  return v;
+}
+
+mock_register_surface :: (srv: [] McpServerCore) {
+  _ = mcp_server_add_tool(srv, McpToolDef.{
+    name = "list_conversations",
+    title = "List Conversations",
+    description = "List recent OpenAgents conversations",
+    input_schema_json = "{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\"}}}",
+    output_schema_json = "{\"type\":\"object\",\"properties\":{\"conversations\":{\"type\":\"array\"}}}",
+    annotations = McpToolAnnotations.{ present = true, has_read_only = true, read_only_hint = true }
+  });
+  _ = mcp_server_add_tool(srv, McpToolDef.{
+    name = "create_conversation",
+    title = "Create Conversation",
+    description = "Create a new OpenAgents conversation",
+    input_schema_json = "{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\"}}}",
+    output_schema_json = "{\"type\":\"object\",\"properties\":{\"conversationId\":{\"type\":\"string\"}}}"
+  });
+  _ = mcp_server_add_tool(srv, McpToolDef.{
+    name = "send_message",
+    title = "Send Message",
+    description = "Send a user turn to a conversation",
+    input_schema_json = "{\"type\":\"object\",\"properties\":{\"conversationId\":{\"type\":\"string\"},\"message\":{\"type\":\"string\"}},\"required\":[\"conversationId\",\"message\"]}"
+  });
+  _ = mcp_server_add_tool(srv, McpToolDef.{
+    name = "list_desktop_hosts",
+    title = "List Desktop Hosts",
+    description = "List connected OpenAgents desktop hosts",
+    input_schema_json = "{\"type\":\"object\",\"properties\":{}}",
+    annotations = McpToolAnnotations.{ present = true, has_read_only = true, read_only_hint = true }
+  });
+  _ = mcp_server_add_tool(srv, McpToolDef.{
+    name = "desktop_exec",
+    title = "Desktop Exec",
+    description = "Execute a command on a connected desktop host",
+    input_schema_json = "{\"type\":\"object\",\"properties\":{\"hostId\":{\"type\":\"string\"},\"command\":{\"type\":\"string\"}},\"required\":[\"hostId\",\"command\"]}"
+  });
+
+  _ = mcp_server_add_resource(srv, McpResourceDef.{
+    uri = "openagents://conversations",
+    name = "conversations",
+    title = "Conversations",
+    description = "JSON summary of recent conversations",
+    mime_type = "application/json"
+  });
+  _ = mcp_server_add_resource(srv, McpResourceDef.{
+    uri = "openagents://hosts",
+    name = "desktop_hosts",
+    title = "Desktop Hosts",
+    description = "JSON summary of connected desktop hosts",
+    mime_type = "application/json"
+  });
+  _ = mcp_server_add_resource(srv, McpResourceDef.{
+    uri = "skill://openagents/control-plane/SKILL.md",
+    name = "control-plane-skill",
+    title = "OpenAgents Control Plane Skill",
+    description = "SEP-2640 skill describing OpenAgents MCP workflows",
+    mime_type = "text/markdown"
+  });
+
+  p1 := McpPromptDef.{
+    name = "delegate_task",
+    title = "Delegate Task",
+    description = "Plan and delegate an engineering task through OpenAgents",
+    arg_count = 1
+  };
+  p1.args[0] = McpPromptArg.{ name = "goal", description = "Target engineering goal", required = true };
+  _ = mcp_server_add_prompt(srv, p1);
+
+  p2 := McpPromptDef.{
+    name = "debug_desktop_host",
+    title = "Debug Desktop Host",
+    description = "Diagnose a connected OpenAgents desktop host",
+    arg_count = 1
+  };
+  p2.args[0] = McpPromptArg.{ name = "hostId", description = "Desktop host identifier", required = true };
+  _ = mcp_server_add_prompt(srv, p2);
+}
+
+mock_write_tool_reply :: (srv: McpServerCore, d: Jv, msg: JrpcMessage, dp: McpDispatch, out: [] u8) -> int {
+  o: [1] Jo;
+  jo_start(o[..], out);
+  jrpc_write_result_head(o[..], d, msg);
+
+  tname := srv.tools[dp.tool_idx].name;
+  txt := "";
+  structured := "";
+  if tname == "list_conversations" {
+    txt = "[{\"id\":\"conv-1\",\"title\":\"MCP 2026-07-28 Spec\"}]";
+    structured = "{\"conversations\":[{\"id\":\"conv-1\",\"title\":\"MCP 2026-07-28 Spec\"}]}";
+  } else if tname == "create_conversation" {
+    txt = "Created conversation conv-new-1";
+    structured = "{\"conversationId\":\"conv-new-1\",\"status\":\"created\"}";
+  } else if tname == "send_message" {
+    txt = "Queued turn turn-1 on conversation";
+    structured = "{\"turnId\":\"turn-1\",\"status\":\"queued\"}";
+  } else if tname == "list_desktop_hosts" {
+    txt = "[{\"hostId\":\"mac-studio-1\",\"online\":true}]";
+    structured = "{\"hosts\":[{\"hostId\":\"mac-studio-1\",\"online\":true}]}";
+  } else if tname == "desktop_exec" {
+    txt = "exit=0 stdout=Darwin arm64";
+    structured = "{\"exitCode\":0,\"stdout\":\"Darwin arm64\"}";
+  } else {
+    txt = "ok";
+  }
+
+  items := [1] McpContent.[McpContent.{ kind = MCP_CONTENT_TEXT, text = txt }];
+  mcp_write_call_tool_result(o[..], dp.modern, items[..], false, structured);
+  jo_end(o[..]);
+  if o[0].bad { return -1; }
+  return o[0].n;
+}
+
+mock_write_resource_reply :: (d: Jv, msg: JrpcMessage, dp: McpDispatch, out: [] u8) -> int {
+  o: [1] Jo;
+  jo_start(o[..], out);
+  jrpc_write_result_head(o[..], d, msg);
+
+  mime := "application/json";
+  body := "[]";
+  if dp.uri == "openagents://conversations" {
+    body = "[{\"id\":\"conv-1\",\"title\":\"MCP 2026-07-28 Spec\"}]";
+  } else if dp.uri == "openagents://hosts" {
+    body = "[{\"hostId\":\"mac-studio-1\",\"online\":true}]";
+  } else if dp.uri == "skill://openagents/control-plane/SKILL.md" {
+    mime = "text/markdown";
+    body = "---\nname: control-plane\ndescription: OpenAgents Control Plane MCP workflows\n---\n# OpenAgents Control Plane\nUse list_conversations, create_conversation, send_message, list_desktop_hosts, and desktop_exec.\n";
+  }
+
+  rcs := [1] McpResourceContents.[McpResourceContents.{
+    kind = MCP_RES_TEXT,
+    uri = dp.uri,
+    mime_type = mime,
+    text = body
+  }];
+  mcp_write_read_resource_result(o[..], dp.modern, rcs[..], McpCacheHint.{ has_ttl = true, ttl_ms = 30000, scope = MCP_CACHE_PRIVATE });
+  jo_end(o[..]);
+  if o[0].bad { return -1; }
+  return o[0].n;
+}
+
+mock_write_prompt_reply :: (srv: McpServerCore, d: Jv, msg: JrpcMessage, dp: McpDispatch, out: [] u8) -> int {
+  o: [1] Jo;
+  jo_start(o[..], out);
+  jrpc_write_result_head(o[..], d, msg);
+
+  pname := srv.prompts[dp.prompt_idx].name;
+  text := ifx pname == "delegate_task"
+    then "Inspect conversations, create a focused task, and verify output end-to-end."
+    else "List desktop hosts and run diagnostic checks.";
+  msgs := [1] McpPromptMessage.[McpPromptMessage.{
+    is_assistant = false,
+    content = McpContent.{ kind = MCP_CONTENT_TEXT, text = text }
+  }];
+  mcp_write_get_prompt_result(o[..], dp.modern, "OpenAgents prompt template", msgs[..]);
+  jo_end(o[..]);
+  if o[0].bad { return -1; }
+  return o[0].n;
+}
+
+tool_main :: () -> int #export_c #effects(all) {
+  a: [1] Args;
+  if !args_load(a[..]) { return 2; }
+  port := 18490;
+  pstr := args_value(a[..], "--port", "");
+  if pstr.count > 0 {
+    pv := mock_parse_port(pstr);
+    if pv >= 0 { port = pv; }
+  }
+
+  srv: [1] McpHttpServer;
+  caps := McpServerCaps.{
+    tools = true,
+    resources = true,
+    prompts = true,
+    completions = true,
+    logging = true
+  };
+  mcp_http_server_init(
+    srv[..],
+    McpImplInfo.{ name = "openagents-mcp-mock", version = "0.1.0" },
+    caps,
+    "Local OpenAgents Control Plane MCP 2026-07-28 mock server"
+  );
+  srv[0].stateless_only = true;
+  srv[0].core[0].page_size = 64;
+  mock_register_surface(srv[0].core[..]);
+
+  if mcp_http_server_listen(srv[..], port) != 0 {
+    tool_errln("mock-control-plane-server: failed to listen");
+    return 1;
+  }
+
+  auth_srv: [1] McpAuthServer;
+  tok := args_value(a[..], "--token", "oa-demo-token");
+  res_buf: [128] u8;
+  prm_buf: [192] u8;
+  as_buf: [128] u8;
+
+  rn := mcp_http_append(res_buf[..], 0, "http://127.0.0.1:");
+  rn = mcp_http_append_int(res_buf[..], rn, srv[0].port);
+  rn = mcp_http_append(res_buf[..], rn, "/mcp");
+  res_url := cast(string) res_buf[0..<rn];
+
+  pn := mcp_http_append(prm_buf[..], 0, "http://127.0.0.1:");
+  pn = mcp_http_append_int(prm_buf[..], pn, srv[0].port);
+  pn = mcp_http_append(prm_buf[..], pn, "/.well-known/oauth-protected-resource/mcp");
+  prm_url := cast(string) prm_buf[0..<pn];
+
+  an := mcp_http_append(as_buf[..], 0, "http://127.0.0.1:");
+  an = mcp_http_append_int(as_buf[..], an, srv[0].port);
+  as_url := cast(string) as_buf[0..<an];
+
+  srv[0].prm_path = "/.well-known/oauth-protected-resource/mcp";
+  mcp_auth_server_init(auth_srv[..], res_url, prm_url, as_url, "mcp:read mcp:write mcp:desktop", "mcp:read");
+  if tok.count > 0 {
+    _ = mcp_auth_server_add_token(auth_srv[..], tok, "mcp:read mcp:write mcp:desktop", res_url, "demo-user");
+    _ = mcp_auth_server_add_token(auth_srv[..], "low-scope-token", "other:scope", res_url, "low-user");
+  }
+  if args_has(a[..], "--no-auth") {
+    auth_srv[0].enabled = false;
+  }
+
+  ready_buf: [96] u8;
+  rdy := mcp_http_append(ready_buf[..], 0, "READY ");
+  rdy = mcp_http_append(ready_buf[..], rdy, res_url);
+  tool_errln(cast(string) ready_buf[0..<rdy]);
+
+  nodes: [4096] JvNode;
+  d: [1] Jv;
+  resp_buf: [65536] u8;
+
+  while true {
+    ev := mcp_http_server_step(srv[..], 50);
+    if ev.kind == MCP_HTTP_EV_CUSTOM_GET {
+      _ = mcp_auth_server_handle_prm(auth_srv[..], srv[..], ev.h);
+      mcp_http_conn_close(srv[..], ev.conn_idx);
+    } else if ev.kind == MCP_HTTP_EV_POST {
+      if auth_srv[0].enabled {
+        dec := mcp_auth_server_authorize(auth_srv[..], srv[..], ev.h, ev.req, "");
+        if !dec.allowed {
+          mcp_http_conn_close(srv[..], ev.conn_idx);
+          continue;
+        }
+      }
+      if !jv_parse(d[..], ev.req.body, nodes[..]) {
+        _ = mcp_http_send_response(srv[..], ev.h, 400, "Bad Request", "application/json", "", "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}");
+        mcp_http_conn_close(srv[..], ev.conn_idx);
+        continue;
+      }
+      req_cls := jrpc_classify(d[0]);
+      dp := mcp_server_dispatch(srv[0].core[..], d[0], resp_buf[..]);
+      if dp.action == MCP_DISP_NO_RESPONSE {
+        _ = mcp_http_send_response(srv[..], ev.h, 202, "Accepted", "", "", "");
+      } else if dp.action == MCP_DISP_DONE {
+        _ = mcp_http_send_response(srv[..], ev.h, 200, "OK", "application/json", "MCP-Protocol-Version: 2026-07-28\r\n", cast(string) resp_buf[0..<dp.written]);
+      } else if dp.action == MCP_DISP_CALL_TOOL {
+        n := mock_write_tool_reply(srv[0].core[0], d[0], req_cls, dp, resp_buf[..]);
+        if n > 0 {
+          _ = mcp_http_send_response(srv[..], ev.h, 200, "OK", "application/json", "MCP-Protocol-Version: 2026-07-28\r\n", cast(string) resp_buf[0..<n]);
+        }
+      } else if dp.action == MCP_DISP_READ_RESOURCE {
+        n := mock_write_resource_reply(d[0], req_cls, dp, resp_buf[..]);
+        if n > 0 {
+          _ = mcp_http_send_response(srv[..], ev.h, 200, "OK", "application/json", "MCP-Protocol-Version: 2026-07-28\r\n", cast(string) resp_buf[0..<n]);
+        }
+      } else if dp.action == MCP_DISP_GET_PROMPT {
+        n := mock_write_prompt_reply(srv[0].core[0], d[0], req_cls, dp, resp_buf[..]);
+        if n > 0 {
+          _ = mcp_http_send_response(srv[..], ev.h, 200, "OK", "application/json", "MCP-Protocol-Version: 2026-07-28\r\n", cast(string) resp_buf[0..<n]);
+        }
+      } else {
+        _ = mcp_http_send_response(srv[..], ev.h, 400, "Bad Request", "application/json", "", "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}");
+      }
+      mcp_http_conn_close(srv[..], ev.conn_idx);
+    }
+  }
+  return 0;
+}

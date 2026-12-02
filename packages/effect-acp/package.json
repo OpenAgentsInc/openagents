@@ -1,0 +1,66 @@
+{
+  "name": "@openagentsinc/effect-acp",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Pure Effect v4 Agent Client Protocol (ACP) v1 & v2 SDK with zero Zod dependency, typed Effect Schemas, and Stdio/HTTP/WebSocket transports.",
+  "homepage": "https://github.com/OpenAgentsInc/openagents/tree/main/packages/effect-acp",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/OpenAgentsInc/openagents.git",
+    "directory": "packages/effect-acp"
+  },
+  "bugs": {
+    "url": "https://github.com/OpenAgentsInc/openagents/issues"
+  },
+  "keywords": [
+    "acp",
+    "agent-client-protocol",
+    "effect",
+    "effect-ts",
+    "agents",
+    "json-rpc",
+    "openagents"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "development": "./index.ts",
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./transports": {
+      "development": "./transports.ts",
+      "types": "./dist/types/transports.d.ts",
+      "import": "./dist/transports.js"
+    },
+    "./src/*.ts": "./src/*.ts",
+    "./src/*": "./src/*.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit -p tsconfig.json",
+    "build": "vite build --config vite.config.ts && tsc -p tsconfig.build.json",
+    "test": "pnpm build && vitest run --config vitest.config.ts",
+    "pack:check": "pnpm build && npm pack --dry-run"
+  },
+  "peerDependencies": {
+    "effect": "^4.2.0"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "effect": "^4.2.0",
+    "typescript": "^5.9.0",
+    "vite": "^8.3.0",
+    "vitest": "^4.1.0"
+  }
+}

@@ -1,0 +1,323 @@
+// tool.sh: tls
+// Example App #1: Native Coax OpenAgents MCP 2026-07-28 & OAuth 2.1 Discovery Inspector.
+//
+// Consumes OpenAgents hosted MCP endpoints (default https://openagents.com/mcp) or any
+// MCP 2026-07-28 / 2025-11-25 Streamable HTTP server:
+//   - Unauthenticated live probe: RFC 9728 PRM discovery, CIMD validation, strict stateless
+//     HTTP 405 checks (GET/DELETE), HTTP 401 WWW-Authenticate parsing, Origin 403 guard.
+//   - Authenticated control-plane inspection (with --token / $OPENAGENTS_API_TOKEN or --no-auth):
+//     dual-era server/discover -> initialize handshake, SEP-2352 issuer-keyed credential store,
+//     SEP-2549 client result cache, tools/resources/prompts listing, and optional --call/--read/--prompt.
+//
+// Usage:
+//   coax/web/tool.sh examples/mcp/openagents-probe.coax [--url URL] [--token TOK] [--no-auth]
+//     [--require-cimd] [--call TOOL --args JSON] [--read URI] [--prompt NAME --prompt-args JSON]
+#load "probe_policy.coax";
+#load "../../../../coax/lib/mcp/auth_client.coax";
+#load "../../../../coax/lib/mcp/auth_store.coax";
+#load "../../../../coax/lib/mcp/cache_store.coax";
+#load "../../../../coax/lib/sys/tool.coax";
+#load "../../../../coax/lib/sys/args.coax";
+
+DEFAULT_MCP_URL :: "https://openagents.com/mcp";
+
+probe_print_list :: (d: Jv, array_key: string, label: string) -> int {
+  res := jv_get(d, 0, "result");
+  if res == -1 { return 0; }
+  arr := jv_get(d, res, array_key);
+  if jv_kind(d, arr) != JV_ARRAY { return 0; }
+  n := jv_len(d, arr);
+  print("% count=%\n", label, n);
+  for i: 0..<n {
+    item := jv_at(d, arr, i);
+    nn := jv_get(d, item, "name");
+    un := jv_get(d, item, "uri");
+    name := ifx jv_kind(d, nn) == JV_STRING then jv_raw(d, nn) else "";
+    uri := ifx jv_kind(d, un) == JV_STRING then jv_raw(d, un) else "";
+    if uri.count > 0 {
+      print("  - % (%)\n", name, uri);
+    } else {
+      print("  - %\n", name);
+    }
+  }
+  return n;
+}
+
+tool_main :: () -> int #export_c #effects(all) {
+  a: [1] Args;
+  if !args_load(a[..]) {
+    tool_errln("openagents-probe: failed to load arguments");
+    return 2;
+  }
+  if args_has(a[..], "--help") || args_has(a[..], "-h") {
+    print("usage: openagents-probe [--url URL] [--token TOK] [--no-auth] [--require-cimd] [--call TOOL --args JSON] [--read URI] [--prompt NAME --prompt-args JSON]\n");
+    return 0;
+  }
+
+  url := args_value(a[..], "--url", DEFAULT_MCP_URL);
+  tok_env_buf: [1024] u8;
+  token := args_value(a[..], "--token", "");
+  if token.count == 0 {
+    token = proc_getenv("OPENAGENTS_API_TOKEN", tok_env_buf[..]);
+  }
+  no_auth := args_has(a[..], "--no-auth");
+  require_cimd := args_has(a[..], "--require-cimd");
+  call_tool := args_value(a[..], "--call", "");
+  call_args := args_value(a[..], "--args", "{}");
+  read_uri := args_value(a[..], "--read", "");
+  prompt_name := args_value(a[..], "--prompt", "");
+  prompt_args := args_value(a[..], "--prompt-args", "{}");
+
+  print("TARGET url=%\n", url);
+
+  // 1. Unauthenticated HTTP & OAuth 2.1 Discovery Probe
+  ac: [1] McpAuthClient;
+  mcp_auth_client_init(ac[..], McpAuthClientConfig.{
+    client_name = "openagents-coax-probe",
+    timeout_ms = 15000
+  });
+
+  // 1a. RFC 9728 Protected Resource Metadata discovery
+  prm_url_buf: [MCP_HTTP_URL_MAX] u8;
+  prm_as_buf: [MCP_AUTH_STR_CAP] u8;
+  prm_as_len := 0;
+  prm_ok := false;
+  step := 0;
+  while true {
+    un := mcp_prm_discovery_url(url, "", step, prm_url_buf[..]);
+    if un < 0 { break; }
+    step += 1;
+    prm_url := cast(string) prm_url_buf[0..<un];
+    rc := mcp_ac_http_req(ac[..], "GET", prm_url, "Accept: application/json\r\n", "");
+    if rc == MCP_AUTH_OK && ac[0].last_status == 200 {
+      prm: [1] McpPrmMeta;
+      if mcp_auth_parse_prm(url, mcp_ac_resp_body(ac[..]), prm[..]) {
+        res_s := cast(string) prm[0].resource_buf[0..<prm[0].resource_len];
+        as_s := cast(string) prm[0].auth_server_buf[0..<prm[0].auth_server_len];
+        sc_s := cast(string) prm[0].scopes_buf[0..<prm[0].scopes_len];
+        prm_as_len = mcp_ac_copy(prm_as_buf[..], as_s);
+        print("PRM ok=true url=% resource=% as=% scopes=%\n", prm_url, res_s, as_s, sc_s);
+        prm_ok = true;
+        break;
+      } else {
+        tool_errln("FAIL PRM failed RFC 8707 resource validation");
+        return 1;
+      }
+    }
+  }
+  if !prm_ok {
+    tool_errln("FAIL RFC 9728 PRM endpoint not found");
+    return 1;
+  }
+
+  // 1b. Client ID Metadata Document (CIMD) check at /.well-known/oauth-client.json
+  cimd_url_buf: [MCP_HTTP_URL_MAX] u8;
+  cn := oa_mcp_cimd_url(url, cimd_url_buf[..]);
+  if cn > 0 {
+    cimd_url := cast(string) cimd_url_buf[0..<cn];
+    rc_c := mcp_ac_http_req(ac[..], "GET", cimd_url, "Accept: application/json\r\n", "");
+    if rc_c == MCP_AUTH_OK && ac[0].last_status == 200 {
+      cd: [1] Jv;
+      cnodes: [128] JvNode;
+      if !jv_parse(cd[..], mcp_ac_resp_body(ac[..]), cnodes[..]) || jv_kind(cd[0], 0) != JV_OBJECT {
+        tool_errln("FAIL CIMD returned malformed JSON");
+        return 1;
+      }
+      cid_n := jv_get(cd[0], 0, "client_id");
+      if jv_kind(cd[0], cid_n) != JV_STRING || !mcp_auth_cimd_url_ok(jv_raw(cd[0], cid_n)) {
+        tool_errln("FAIL CIMD client_id is not a valid HTTPS CIMD URL");
+        return 1;
+      }
+      print("CIMD ok=true client_id=%\n", jv_raw(cd[0], cid_n));
+    } else if require_cimd {
+      print("FAIL CIMD required but got status=%\n", ac[0].last_status);
+      return 1;
+    } else {
+      print("CIMD skipped=true status=%\n", ac[0].last_status);
+    }
+  }
+
+  // 1c. Strict 2026-07-28 stateless transport method checks (GET & DELETE -> 405)
+  rc_get := mcp_ac_http_req(ac[..], "GET", url, "Accept: text/event-stream\r\n", "");
+  if rc_get != MCP_AUTH_OK || ac[0].last_status != 405 {
+    print("FAIL GET /mcp expected 405, got status=% rc=%\n", ac[0].last_status, rc_get);
+    return 1;
+  }
+  rc_del := mcp_ac_http_req(ac[..], "DELETE", url, "", "");
+  if rc_del != MCP_AUTH_OK || ac[0].last_status != 405 {
+    print("FAIL DELETE /mcp expected 405, got status=% rc=%\n", ac[0].last_status, rc_del);
+    return 1;
+  }
+  print("STATELESS_HTTP ok=true get_status=405 delete_status=405\n");
+
+  // 1d. DNS-rebinding Origin guard check (evil Origin -> 403)
+  rc_orig := mcp_ac_http_req(
+    ac[..],
+    "POST",
+    url,
+    "Content-Type: application/json\r\nAccept: application/json\r\nOrigin: https://evil.example\r\n",
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+  );
+  if rc_orig != MCP_AUTH_OK || ac[0].last_status != 403 {
+    print("FAIL Origin guard expected 403, got status=% rc=%\n", ac[0].last_status, rc_orig);
+    return 1;
+  }
+  print("ORIGIN_GUARD ok=true evil_origin_status=403\n");
+
+  // 1e. Unauthenticated POST /mcp challenge check (unless --no-auth)
+  if !no_auth {
+    ucli: [1] McpHttpClient;
+    ucaps := McpClientCaps.{ elicitation = true, elicitation_form = true };
+    if !mcp_hc_init(ucli[..], url, McpImplInfo.{ name = "openagents-coax-probe", version = "0.1.0" }, ucaps) {
+      tool_errln("FAIL invalid MCP URL");
+      return 2;
+    }
+    _ = mcp_hc_connect(ucli[..]);
+    if ucli[0].last_http_status != 401 {
+      print("FAIL unauthenticated POST /mcp expected 401, got status=%\n", ucli[0].last_http_status);
+      return 1;
+    }
+    wa := mcp_hc_www_auth(ucli[..]);
+    pw := mcp_www_auth_parse(wa);
+    if !pw.ok || !pw.has_bearer {
+      tool_errln("FAIL HTTP 401 missing valid WWW-Authenticate Bearer challenge");
+      return 1;
+    }
+    rm := wa[pw.resource_metadata_from..<pw.resource_metadata_to];
+    sc := wa[pw.scope_from..<pw.scope_to];
+    print("AUTH_CHALLENGE ok=true status=401 resource_metadata=% scope=%\n", rm, sc);
+  }
+
+  // If no token (and not --no-auth), unauthenticated discovery probe is complete!
+  if token.count == 0 && !no_auth {
+    print("PROBE_COMPLETE mode=unauthenticated (pass --token or OPENAGENTS_API_TOKEN to run authenticated MCP RPCs)\n");
+    return 0;
+  }
+
+  // 2. Authenticated MCP 2026-07-28 Control Plane Session
+  store: [1] McpAuthStore;
+  mcp_auth_store_init(store[..]);
+  if token.count > 0 && prm_as_len > 0 {
+    issuer := cast(string) prm_as_buf[0..<prm_as_len];
+    _ = mcp_auth_store_put(store[..], McpAuthCredInput.{
+      as_issuer = issuer,
+      resource_uri = url,
+      access_token = token
+    });
+    slot := mcp_auth_store_find(store[..], issuer, url);
+    if slot < 0 || !mcp_auth_store_is_fresh(store[0].entries[slot], 0, 0) {
+      tool_errln("FAIL SEP-2352 issuer-keyed auth store check failed");
+      return 1;
+    }
+    print("AUTH_STORE ok=true issuer=% slot=%\n", issuer, slot);
+  }
+
+  cli: [1] McpHttpClient;
+  caps := McpClientCaps.{ elicitation = true, elicitation_form = true, elicitation_url = true };
+  if !mcp_hc_init(cli[..], url, McpImplInfo.{ name = "openagents-coax-probe", version = "0.1.0" }, caps) {
+    tool_errln("FAIL invalid MCP URL");
+    return 2;
+  }
+  if token.count > 0 { mcp_hc_set_bearer(cli[..], token); }
+
+  rc := mcp_hc_connect(cli[..]);
+  if rc != MCP_HC_OK {
+    print("FAIL connect rc=% http_status=%\n", rc, cli[0].last_http_status);
+    return 1;
+  }
+  print("CONNECTED mode=% version=% server=%/%\n",
+    ifx cli[0].core[0].modern then "2026-07-28" else "2025-11-25",
+    mcp_hc_proto(cli[..]),
+    mcp_hc_server_name(cli[..]),
+    mcp_hc_server_version(cli[..]));
+
+  // SEP-2549 client cache store demonstration
+  cache: [1] McpCacheStore;
+  mcp_cache_init(cache[..]);
+  d: [1] Jv;
+  nodes: [4096] JvNode;
+
+  if cli[0].core[0].server_caps.tools {
+    rc_t := mcp_hc_tools_list(cli[..], "");
+    if rc_t != MCP_HC_OK {
+      print("FAIL tools/list rc=%\n", rc_t);
+      return 1;
+    }
+    if jv_parse(d[..], mcp_hc_resp_body(cli[..]), nodes[..]) {
+      _ = probe_print_list(d[0], "tools", "TOOLS");
+      res := jv_get(d[0], 0, "result");
+      ch: [1] McpCacheHint;
+      if mcp_parse_cache_hint(d[0], res, ch[..]) && ch[0].has_ttl && ch[0].ttl_ms > 0 {
+        _ = mcp_cache_put(cache[..], "tools/list", "probe-user", mcp_hc_resp_body(cli[..]), ch[0], 1000);
+      }
+    }
+  }
+
+  if cli[0].core[0].server_caps.resources {
+    rc_r := mcp_hc_resources_list(cli[..], "");
+    if rc_r == MCP_HC_OK && jv_parse(d[..], mcp_hc_resp_body(cli[..]), nodes[..]) {
+      _ = probe_print_list(d[0], "resources", "RESOURCES");
+    }
+  }
+
+  if cli[0].core[0].server_caps.prompts {
+    rc_p := mcp_hc_prompts_list(cli[..], "");
+    if rc_p == MCP_HC_OK && jv_parse(d[..], mcp_hc_resp_body(cli[..]), nodes[..]) {
+      _ = probe_print_list(d[0], "prompts", "PROMPTS");
+    }
+  }
+
+  if call_tool.count > 0 {
+    rc_c := mcp_hc_tools_call(cli[..], call_tool, call_args, "");
+    if rc_c != MCP_HC_OK {
+      print("FAIL tools/call name=% rc=%\n", call_tool, rc_c);
+      return 1;
+    }
+    if jv_parse(d[..], mcp_hc_resp_body(cli[..]), nodes[..]) {
+      tbuf: [4096] u8;
+      res := jv_get(d[0], 0, "result");
+      tn := oa_mcp_extract_first_text(d[0], res, tbuf[..]);
+      txt := ifx tn >= 0 then cast(string) tbuf[0..<tn] else mcp_hc_resp_body(cli[..]);
+      print("TOOL_CALL name=% ok=true text=%\n", call_tool, txt);
+    }
+  }
+
+  if read_uri.count > 0 {
+    rc_rr := mcp_hc_resources_read(cli[..], read_uri);
+    if rc_rr != MCP_HC_OK {
+      print("FAIL resources/read uri=% rc=%\n", read_uri, rc_rr);
+      return 1;
+    }
+    if jv_parse(d[..], mcp_hc_resp_body(cli[..]), nodes[..]) {
+      rbuf: [8192] u8;
+      res := jv_get(d[0], 0, "result");
+      rn := oa_mcp_extract_resource_text(d[0], res, rbuf[..]);
+      txt := ifx rn >= 0 then cast(string) rbuf[0..<rn] else mcp_hc_resp_body(cli[..]);
+      print("RESOURCE_READ uri=% ok=true bytes=%\n", read_uri, txt.count);
+      ch: [1] McpCacheHint;
+      if mcp_parse_cache_hint(d[0], res, ch[..]) && ch[0].has_ttl && ch[0].ttl_ms > 0 {
+        cached := mcp_cache_put(cache[..], read_uri, "probe-user", txt, ch[0], 1000);
+        hit_buf: [2048] u8;
+        hit_n := mcp_cache_get(cache[..], read_uri, "probe-user", 1001, hit_buf[..]);
+        print("CACHE_HINT ttl_ms=% stored=% hit_bytes=%\n", ch[0].ttl_ms, cached, hit_n);
+      }
+    }
+  }
+
+  if prompt_name.count > 0 {
+    rc_pg := mcp_hc_prompts_get(cli[..], prompt_name, prompt_args);
+    if rc_pg != MCP_HC_OK {
+      print("FAIL prompts/get name=% rc=%\n", prompt_name, rc_pg);
+      return 1;
+    }
+    if jv_parse(d[..], mcp_hc_resp_body(cli[..]), nodes[..]) {
+      res := jv_get(d[0], 0, "result");
+      msgs := jv_get(d[0], res, "messages");
+      print("PROMPT_GET name=% ok=true messages=%\n", prompt_name, jv_len(d[0], msgs));
+    }
+  }
+
+  mcp_hc_close(cli[..]);
+  print("PROBE_COMPLETE mode=authenticated\n");
+  return 0;
+}

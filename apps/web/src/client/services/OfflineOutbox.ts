@@ -1,0 +1,1066 @@
+import { Context, Effect, Layer, Schema } from "effect"
+import { EnvironmentRepo } from "@openagents/shared/environments.ts"
+import {
+  type ProjectThreadSummary,
+  ThreadTriageState
+} from "@openagents/shared/teams-projects.ts"
+import {
+  ContextChipRecord,
+  FileAttachmentRef,
+  ImageAttachment
+} from "@openagents/shared/wire.ts"
+import {
+  LocalCache,
+  type LocalCacheApi,
+  type PersistedDraftRecord,
+  type PersistedOutboxRecord
+} from "./LocalCache.ts"
+import { isMobileHost, subscribeMobileEvents } from "./MobileBridge.ts"
+
+export const OutboxEntryStatus = Schema.Literals(["pending", "syncing", "failed"])
+export type OutboxEntryStatus = typeof OutboxEntryStatus.Type
+
+export const OutboxSendMessagePayload = Schema.Struct({
+  sessionId: Schema.String,
+  task: Schema.String,
+  attachments: Schema.optional(Schema.Array(ImageAttachment)),
+  fileAttachments: Schema.optional(Schema.Array(FileAttachmentRef)),
+  contextChips: Schema.optional(Schema.Array(ContextChipRecord)),
+  model: Schema.String,
+  effort: Schema.String,
+  gated: Schema.Boolean,
+  mode: Schema.optional(Schema.String),
+  environmentId: Schema.optional(Schema.String),
+  teamId: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.String),
+  repos: Schema.optional(Schema.Array(EnvironmentRepo)),
+  setupCommand: Schema.optional(Schema.String)
+})
+export type OutboxSendMessagePayload = typeof OutboxSendMessagePayload.Type
+
+export const OutboxSteerMessagePayload = Schema.Struct({
+  sessionId: Schema.String,
+  steer: Schema.String,
+  turn: Schema.Number
+})
+export type OutboxSteerMessagePayload = typeof OutboxSteerMessagePayload.Type
+
+export const OutboxApprovalReplyPayload = Schema.Struct({
+  sessionId: Schema.String,
+  ticket: Schema.Number,
+  answer: Schema.Boolean,
+  why: Schema.optional(Schema.String),
+  option: Schema.optional(Schema.String)
+})
+export type OutboxApprovalReplyPayload = typeof OutboxApprovalReplyPayload.Type
+
+export const OutboxTriageAction = Schema.Literals([
+  "settle",
+  "snooze",
+  "unsnooze",
+  "update_state",
+  "quick_answer"
+])
+export type OutboxTriageAction = typeof OutboxTriageAction.Type
+
+export const OutboxTriageMutationPayload = Schema.Struct({
+  projectId: Schema.String,
+  threadId: Schema.String,
+  action: OutboxTriageAction,
+  triageState: Schema.optional(ThreadTriageState),
+  triageSummary: Schema.optional(Schema.String),
+  unread: Schema.optional(Schema.Boolean),
+  snoozedUntilMs: Schema.optional(Schema.NullOr(Schema.Number)),
+  settledAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
+  answer: Schema.optional(Schema.String),
+  seenUpdatedAtMs: Schema.optional(Schema.Number)
+})
+export type OutboxTriageMutationPayload = typeof OutboxTriageMutationPayload.Type
+
+export type OutboxEntry =
+  | (Omit<PersistedOutboxRecord, "kind" | "payload"> & {
+      readonly kind: "send_message"
+      readonly payload: OutboxSendMessagePayload
+    })
+  | (Omit<PersistedOutboxRecord, "kind" | "payload"> & {
+      readonly kind: "steer_message"
+      readonly payload: OutboxSteerMessagePayload
+    })
+  | (Omit<PersistedOutboxRecord, "kind" | "payload"> & {
+      readonly kind: "approval_reply"
+      readonly payload: OutboxApprovalReplyPayload
+    })
+  | (Omit<PersistedOutboxRecord, "kind" | "payload"> & {
+      readonly kind: "triage_mutation"
+      readonly payload: OutboxTriageMutationPayload
+    })
+
+export const OutboxEntrySummary = Schema.Struct({
+  id: Schema.String,
+  idempotencyKey: Schema.String,
+  scopeKey: Schema.String,
+  kind: Schema.Literals([
+    "send_message",
+    "steer_message",
+    "approval_reply",
+    "triage_mutation"
+  ]),
+  sessionId: Schema.NullOr(Schema.String),
+  projectId: Schema.NullOr(Schema.String),
+  threadId: Schema.NullOr(Schema.String),
+  label: Schema.String,
+  status: OutboxEntryStatus,
+  attempts: Schema.Number,
+  lastError: Schema.NullOr(Schema.String),
+  createdAtMs: Schema.Number
+})
+export type OutboxEntrySummary = typeof OutboxEntrySummary.Type
+
+export interface OutboxSnapshot {
+  readonly accountId: string
+  readonly online: boolean
+  readonly syncing: boolean
+  readonly entries: ReadonlyArray<OutboxEntry>
+  readonly summaries: ReadonlyArray<OutboxEntrySummary>
+  readonly pendingCount: number
+  readonly failedCount: number
+}
+
+export interface OutboxFlushResult {
+  readonly flushed: number
+  readonly remaining: number
+  readonly failed: number
+  readonly skippedOffline: boolean
+}
+
+export interface OfflineOutboxOptions {
+  readonly cache: LocalCacheApi
+  readonly defaultAccountId?: string | undefined
+  readonly fetchImpl?: typeof globalThis.fetch | undefined
+  readonly isOnline?: (() => boolean) | undefined
+  readonly now?: (() => number) | undefined
+  readonly randomId?: (() => string) | undefined
+}
+
+const DEFAULT_OUTBOX_ACCOUNT_ID = "local"
+const RETRY_BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000] as const
+
+const defaultUuid = (): string => {
+  if (
+    typeof globalThis.crypto !== "undefined" &&
+    typeof globalThis.crypto.randomUUID === "function"
+  ) {
+    return globalThis.crypto.randomUUID()
+  }
+  return `ob_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+}
+
+const defaultIsOnline = (): boolean => {
+  if (typeof navigator !== "undefined" && typeof navigator.onLine === "boolean") {
+    return navigator.onLine
+  }
+  return true
+}
+
+export const isLikelyOfflineTransportError = (err: unknown): boolean => {
+  if (!defaultIsOnline()) return true
+  if (err instanceof TypeError) return true
+  const msg = err instanceof Error ? err.message : String(err)
+  return /failed to fetch|networkerror|network request failed|load failed|offline|mobilebridge unavailable|mobilebridge timeout|econnrefused|enotfound|enetunreach|err_internet_disconnected/i.test(
+    msg
+  )
+}
+
+export const isTransientOutboxHttpStatus = (status: number): boolean =>
+  status === 408 || status === 429 || status === 502 || status === 503 || status === 504
+
+const summarizeEntry = (entry: OutboxEntry): OutboxEntrySummary => {
+  switch (entry.kind) {
+    case "send_message": {
+      const attCount = entry.payload.attachments?.length ?? 0
+      const base = entry.payload.task.trim()
+      const label =
+        base.length > 0
+          ? base.slice(0, 80)
+          : attCount > 0
+            ? `${attCount} draft attachment${attCount === 1 ? "" : "s"}`
+            : "Queued message"
+      return {
+        id: entry.id,
+        idempotencyKey: entry.idempotencyKey,
+        scopeKey: entry.scopeKey,
+        kind: entry.kind,
+        sessionId: entry.payload.sessionId,
+        projectId: entry.payload.projectId ?? null,
+        threadId: entry.payload.projectId ? entry.payload.sessionId : null,
+        label,
+        status: entry.status,
+        attempts: entry.attempts,
+        lastError: entry.lastError,
+        createdAtMs: entry.createdAtMs
+      }
+    }
+    case "steer_message":
+      return {
+        id: entry.id,
+        idempotencyKey: entry.idempotencyKey,
+        scopeKey: entry.scopeKey,
+        kind: entry.kind,
+        sessionId: entry.payload.sessionId,
+        projectId: null,
+        threadId: null,
+        label: `Steer: ${entry.payload.steer.trim().slice(0, 72)}`,
+        status: entry.status,
+        attempts: entry.attempts,
+        lastError: entry.lastError,
+        createdAtMs: entry.createdAtMs
+      }
+    case "approval_reply":
+      return {
+        id: entry.id,
+        idempotencyKey: entry.idempotencyKey,
+        scopeKey: entry.scopeKey,
+        kind: entry.kind,
+        sessionId: entry.payload.sessionId,
+        projectId: null,
+        threadId: null,
+        label: entry.payload.option
+          ? `Approval #${entry.payload.ticket}: ${entry.payload.option}`
+          : entry.payload.answer
+            ? `Approve #${entry.payload.ticket}`
+            : `Deny #${entry.payload.ticket}`,
+        status: entry.status,
+        attempts: entry.attempts,
+        lastError: entry.lastError,
+        createdAtMs: entry.createdAtMs
+      }
+    case "triage_mutation": {
+      const label =
+        entry.payload.action === "settle"
+          ? "Settle thread"
+          : entry.payload.action === "snooze"
+            ? "Snooze thread"
+            : entry.payload.action === "unsnooze"
+              ? "Unsnooze thread"
+              : entry.payload.action === "quick_answer"
+                ? `Reply: ${(entry.payload.answer ?? "").slice(0, 64)}`
+                : `Update thread (${entry.payload.triageState ?? "triage"})`
+      return {
+        id: entry.id,
+        idempotencyKey: entry.idempotencyKey,
+        scopeKey: entry.scopeKey,
+        kind: entry.kind,
+        sessionId: entry.payload.threadId,
+        projectId: entry.payload.projectId,
+        threadId: entry.payload.threadId,
+        label,
+        status: entry.status,
+        attempts: entry.attempts,
+        lastError: entry.lastError,
+        createdAtMs: entry.createdAtMs
+      }
+    }
+  }
+}
+
+const isPersistedEntryValid = (rec: PersistedOutboxRecord): rec is OutboxEntry =>
+  typeof rec.id === "string" &&
+  rec.id.length > 0 &&
+  typeof rec.idempotencyKey === "string" &&
+  rec.idempotencyKey.length > 0 &&
+  (rec.kind === "send_message" ||
+    rec.kind === "steer_message" ||
+    rec.kind === "approval_reply" ||
+    rec.kind === "triage_mutation") &&
+  rec.payload !== null &&
+  typeof rec.payload === "object"
+
+/**
+ * Applies queued offline triage mutations (settle, snooze, unsnooze, state updates)
+ * optimistically on top of server thread summaries so mobile/web UI reflects the user's
+ * offline triage decisions immediately until reconnect flush completes.
+ */
+export const applyOutboxTriageOverlay = (
+  threads: ReadonlyArray<ProjectThreadSummary>,
+  entries: ReadonlyArray<OutboxEntry>
+): ReadonlyArray<ProjectThreadSummary> => {
+  const triageByThread = new Map<string, OutboxTriageMutationPayload>()
+  for (const entry of entries) {
+    if (entry.kind === "triage_mutation" && entry.status !== "failed") {
+      triageByThread.set(
+        `${entry.payload.projectId}:${entry.payload.threadId}`,
+        entry.payload
+      )
+    }
+  }
+  if (triageByThread.size === 0) return threads
+
+  return threads.map((thread) => {
+    const queued = triageByThread.get(`${thread.projectId}:${thread.conversationId}`)
+    if (!queued) return thread
+    if (queued.action === "settle") {
+      return {
+        ...thread,
+        triageState: "resolved",
+        unread: false,
+        settledAtMs: queued.settledAtMs ?? Date.now()
+      }
+    }
+    if (queued.action === "snooze") {
+      return {
+        ...thread,
+        ...(queued.triageState !== undefined ? { triageState: queued.triageState } : {}),
+        snoozedUntilMs: queued.snoozedUntilMs ?? null
+      }
+    }
+    if (queued.action === "unsnooze") {
+      return {
+        ...thread,
+        snoozedUntilMs: null
+      }
+    }
+    if (queued.action === "quick_answer") {
+      return {
+        ...thread,
+        triageState: "working",
+        blockedQuestion: null,
+        unread: false
+      }
+    }
+    return {
+      ...thread,
+      ...(queued.triageState !== undefined ? { triageState: queued.triageState } : {}),
+      ...(queued.triageSummary !== undefined ? { triageSummary: queued.triageSummary } : {}),
+      ...(queued.unread !== undefined ? { unread: queued.unread } : {}),
+      ...(queued.snoozedUntilMs !== undefined ? { snoozedUntilMs: queued.snoozedUntilMs } : {}),
+      ...(queued.settledAtMs !== undefined ? { settledAtMs: queued.settledAtMs } : {})
+    }
+  })
+}
+
+export interface OfflineOutboxApi {
+  readonly getAccountId: () => string
+  readonly setAccountId: (accountId: string) => Promise<OutboxSnapshot>
+  readonly getSnapshot: () => OutboxSnapshot
+  readonly subscribe: (listener: (snapshot: OutboxSnapshot) => void) => () => void
+  readonly load: (accountId?: string) => Promise<OutboxSnapshot>
+  readonly setOnline: (online: boolean) => Promise<void>
+  readonly enqueueMessage: (
+    payload: OutboxSendMessagePayload,
+    opts?: { readonly idempotencyKey?: string | undefined }
+  ) => Promise<OutboxEntry>
+  readonly enqueueSteer: (
+    payload: OutboxSteerMessagePayload,
+    opts?: { readonly idempotencyKey?: string | undefined }
+  ) => Promise<OutboxEntry>
+  readonly enqueueApprovalReply: (
+    payload: OutboxApprovalReplyPayload,
+    opts?: { readonly idempotencyKey?: string | undefined }
+  ) => Promise<OutboxEntry>
+  readonly enqueueTriageMutation: (
+    payload: OutboxTriageMutationPayload,
+    opts?: { readonly idempotencyKey?: string | undefined }
+  ) => Promise<OutboxEntry | null>
+  readonly retryEntry: (id: string) => Promise<OutboxFlushResult>
+  readonly discardEntry: (id: string) => Promise<boolean>
+  readonly flush: (opts?: { readonly forceRetry?: boolean | undefined }) => Promise<OutboxFlushResult>
+  readonly saveDraft: (
+    sessionId: string,
+    draft: { readonly text: string; readonly attachments?: ReadonlyArray<ImageAttachment> | undefined }
+  ) => Promise<void>
+  readonly loadDraft: (sessionId: string) => Promise<PersistedDraftRecord | null>
+  readonly clearDraft: (sessionId: string) => Promise<void>
+  readonly clearAccountOutbox: (accountId?: string) => Promise<void>
+  readonly installLifecycleListeners: () => () => void
+}
+
+export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutboxApi => {
+  const fetchFn = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init))
+  const readOnline = options.isOnline ?? defaultIsOnline
+  const nowFn = options.now ?? (() => Date.now())
+  const uuidFn = options.randomId ?? defaultUuid
+
+  let activeAccountId = options.defaultAccountId?.trim() || DEFAULT_OUTBOX_ACCOUNT_ID
+  let online = readOnline()
+  let syncing = false
+  let nextSeq = 0
+  let entries: Array<OutboxEntry> = []
+  let loadedAccount: string | null = null
+  let mutationChain: Promise<void> = Promise.resolve()
+  let activeFlushPromise: Promise<OutboxFlushResult> | null = null
+  const listeners = new Set<(snapshot: OutboxSnapshot) => void>()
+
+  const serialize = <A>(task: () => Promise<A>): Promise<A> => {
+    const result = mutationChain.then(task, task)
+    mutationChain = result.then(
+      () => undefined,
+      () => undefined
+    )
+    return result
+  }
+
+  const buildSnapshot = (): OutboxSnapshot => {
+    const ordered = [...entries].sort((a, b) =>
+      a.sequence !== b.sequence ? a.sequence - b.sequence : a.createdAtMs - b.createdAtMs
+    )
+    let pendingCount = 0
+    let failedCount = 0
+    for (const item of ordered) {
+      if (item.status === "failed") failedCount += 1
+      else pendingCount += 1
+    }
+    return {
+      accountId: activeAccountId,
+      online,
+      syncing,
+      entries: ordered,
+      summaries: ordered.map(summarizeEntry),
+      pendingCount,
+      failedCount
+    }
+  }
+
+  const emit = (): void => {
+    const snap = buildSnapshot()
+    for (const listener of listeners) {
+      try {
+        listener(snap)
+      } catch {
+        // isolate UI subscriber failures
+      }
+    }
+  }
+
+  const loadUnlocked = async (accountId: string): Promise<void> => {
+    const persisted = await Effect.runPromise(options.cache.listOutboxItems(accountId))
+    const valid = persisted.filter(isPersistedEntryValid).map((item) =>
+      // Any entry previously stuck in "syncing" prior to an app crash/reload reverts to "pending"
+      item.status === "syncing" ? ({ ...item, status: "pending" } as OutboxEntry) : item
+    )
+    let maxSeq = nextSeq
+    for (const item of valid) {
+      if (item.sequence > maxSeq) maxSeq = item.sequence
+    }
+    nextSeq = maxSeq
+    entries = valid
+    loadedAccount = accountId
+  }
+
+  const ensureLoadedUnlocked = async (): Promise<void> => {
+    if (loadedAccount !== activeAccountId) {
+      await loadUnlocked(activeAccountId)
+    }
+  }
+
+  const persistEntryUnlocked = async (entry: OutboxEntry): Promise<void> => {
+    await Effect.runPromise(
+      options.cache.putOutboxItem(activeAccountId, entry as unknown as PersistedOutboxRecord)
+    )
+  }
+
+  const deleteEntryUnlocked = async (entryId: string): Promise<void> => {
+    await Effect.runPromise(options.cache.deleteOutboxItem(activeAccountId, entryId))
+  }
+
+  const deliverEntry = async (
+    entry: OutboxEntry
+  ): Promise<
+    | { readonly outcome: "ok" }
+    | { readonly outcome: "transient"; readonly message: string }
+    | { readonly outcome: "permanent"; readonly message: string }
+  > => {
+    let url = ""
+    let method: "POST" | "PATCH" = "POST"
+    let body: Record<string, unknown> = {}
+
+    if (entry.kind === "send_message") {
+      const p = entry.payload
+      url = `/api/sessions/${encodeURIComponent(p.sessionId)}/turn`
+      method = "POST"
+      body = {
+        task: p.task,
+        ...(p.attachments && p.attachments.length > 0 ? { attachments: p.attachments } : {}),
+        ...(p.fileAttachments && p.fileAttachments.length > 0
+          ? { fileAttachments: p.fileAttachments }
+          : {}),
+        ...(p.contextChips && p.contextChips.length > 0
+          ? { contextChips: p.contextChips }
+          : {}),
+        model: p.model,
+        effort: p.effort,
+        gated: p.gated,
+        ...(p.mode ? { mode: p.mode } : {}),
+        ...(p.environmentId ? { environmentId: p.environmentId } : {}),
+        ...(p.teamId ? { teamId: p.teamId } : {}),
+        ...(p.projectId ? { projectId: p.projectId } : {}),
+        ...(p.repos ? { repos: p.repos } : {}),
+        ...(p.setupCommand ? { setupCommand: p.setupCommand } : {})
+      }
+    } else if (entry.kind === "steer_message") {
+      const p = entry.payload
+      url = `/api/sessions/${encodeURIComponent(p.sessionId)}/steer`
+      method = "POST"
+      body = { steer: p.steer, turn: p.turn }
+    } else if (entry.kind === "approval_reply") {
+      const p = entry.payload
+      url = `/api/sessions/${encodeURIComponent(p.sessionId)}/approve`
+      method = "POST"
+      body = {
+        ticket: p.ticket,
+        answer: p.answer,
+        ...(p.why !== undefined ? { why: p.why } : {}),
+        ...(p.option !== undefined ? { option: p.option } : {})
+      }
+    } else {
+      const p = entry.payload
+      if (p.action === "quick_answer") {
+        url = `/api/projects/${encodeURIComponent(p.projectId)}/threads/${encodeURIComponent(p.threadId)}/answer`
+        method = "POST"
+        body = { answer: p.answer ?? "" }
+      } else {
+        url = `/api/projects/${encodeURIComponent(p.projectId)}/threads/${encodeURIComponent(p.threadId)}`
+        method = "PATCH"
+        body =
+          p.action === "settle"
+            ? {
+                triageState: "resolved",
+                unread: false,
+                settledAtMs: p.settledAtMs ?? entry.createdAtMs
+              }
+            : p.action === "snooze"
+              ? {
+                  ...(p.triageState !== undefined ? { triageState: p.triageState } : {}),
+                  snoozedUntilMs: p.snoozedUntilMs ?? null
+                }
+              : p.action === "unsnooze"
+                ? { snoozedUntilMs: null }
+                : {
+                    ...(p.triageState !== undefined ? { triageState: p.triageState } : {}),
+                    ...(p.triageSummary !== undefined ? { triageSummary: p.triageSummary } : {}),
+                    ...(p.unread !== undefined ? { unread: p.unread } : {}),
+                    ...(p.snoozedUntilMs !== undefined ? { snoozedUntilMs: p.snoozedUntilMs } : {}),
+                    ...(p.settledAtMs !== undefined ? { settledAtMs: p.settledAtMs } : {})
+                  }
+      }
+    }
+
+    try {
+      const res = await fetchFn(url, {
+        method,
+        headers: {
+          "content-type": "application/json",
+          "idempotency-key": entry.idempotencyKey
+        },
+        body: JSON.stringify(body)
+      })
+      if (res.ok || res.status === 409) {
+        return { outcome: "ok" }
+      }
+      const errText = await res.text().catch(() => "")
+      const msg = errText.trim().slice(0, 200) || `HTTP ${res.status}`
+      if (isTransientOutboxHttpStatus(res.status)) {
+        return { outcome: "transient", message: msg }
+      }
+      return { outcome: "permanent", message: msg }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return { outcome: "transient", message: msg }
+    }
+  }
+
+  const flushInternal = async (forceRetry: boolean): Promise<OutboxFlushResult> => {
+    if (!online || !readOnline()) {
+      online = false
+      emit()
+      return {
+        flushed: 0,
+        remaining: entries.length,
+        failed: entries.filter((e) => e.status === "failed").length,
+        skippedOffline: true
+      }
+    }
+
+    await serialize(async () => {
+      await ensureLoadedUnlocked()
+      syncing = true
+      emit()
+    })
+
+    let flushed = 0
+    const blockedScopes = new Set<string>()
+
+    try {
+      while (true) {
+        const nowMs = nowFn()
+        const nextCandidate = await serialize(async (): Promise<OutboxEntry | null> => {
+          await ensureLoadedUnlocked()
+          const ordered = [...entries].sort((a, b) =>
+            a.sequence !== b.sequence ? a.sequence - b.sequence : a.createdAtMs - b.createdAtMs
+          )
+          for (const item of ordered) {
+            if (blockedScopes.has(item.scopeKey)) continue
+            if (item.status === "failed" && !forceRetry) continue
+            if (
+              !forceRetry &&
+              item.nextRetryAtMs !== null &&
+              item.nextRetryAtMs > nowMs
+            ) {
+              blockedScopes.add(item.scopeKey)
+              continue
+            }
+            // Mark syncing durably so UI shows active progress
+            const syncingItem: OutboxEntry = {
+              ...item,
+              status: "syncing",
+              updatedAtMs: nowMs
+            } as OutboxEntry
+            entries = entries.map((e) => (e.id === item.id ? syncingItem : e))
+            await persistEntryUnlocked(syncingItem)
+            emit()
+            return syncingItem
+          }
+          return null
+        })
+
+        if (nextCandidate === null) break
+
+        const delivery = await deliverEntry(nextCandidate)
+        const settledAt = nowFn()
+
+        if (delivery.outcome === "ok") {
+          flushed += 1
+          await serialize(async () => {
+            entries = entries.filter((e) => e.id !== nextCandidate.id)
+            await deleteEntryUnlocked(nextCandidate.id)
+            emit()
+          })
+        } else if (delivery.outcome === "transient") {
+          blockedScopes.add(nextCandidate.scopeKey)
+          const attempts = nextCandidate.attempts + 1
+          const backoff =
+            RETRY_BACKOFF_MS[Math.min(attempts - 1, RETRY_BACKOFF_MS.length - 1)]!
+          await serialize(async () => {
+            const current = entries.find((e) => e.id === nextCandidate.id)
+            if (!current) return
+            const updated: OutboxEntry = {
+              ...current,
+              status: "pending",
+              attempts,
+              lastError: delivery.message,
+              updatedAtMs: settledAt,
+              nextRetryAtMs: settledAt + backoff
+            } as OutboxEntry
+            entries = entries.map((e) => (e.id === current.id ? updated : e))
+            await persistEntryUnlocked(updated)
+            emit()
+          })
+        } else {
+          await serialize(async () => {
+            const current = entries.find((e) => e.id === nextCandidate.id)
+            if (!current) return
+            const updated: OutboxEntry = {
+              ...current,
+              status: "failed",
+              attempts: current.attempts + 1,
+              lastError: delivery.message,
+              updatedAtMs: settledAt,
+              nextRetryAtMs: null
+            } as OutboxEntry
+            entries = entries.map((e) => (e.id === current.id ? updated : e))
+            await persistEntryUnlocked(updated)
+            emit()
+          })
+        }
+      }
+    } finally {
+      await serialize(async () => {
+        syncing = false
+        emit()
+      })
+    }
+
+    return {
+      flushed,
+      remaining: entries.length,
+      failed: entries.filter((e) => e.status === "failed").length,
+      skippedOffline: false
+    }
+  }
+
+  const flush = (opts?: { readonly forceRetry?: boolean | undefined }): Promise<OutboxFlushResult> => {
+    if (activeFlushPromise !== null) {
+      return activeFlushPromise
+    }
+    activeFlushPromise = flushInternal(Boolean(opts?.forceRetry)).finally(() => {
+      activeFlushPromise = null
+    })
+    return activeFlushPromise
+  }
+
+  const enqueueGeneric = <K extends OutboxEntry["kind"]>(
+    kind: K,
+    scopeKey: string,
+    payload: Extract<OutboxEntry, { readonly kind: K }>["payload"],
+    idempotencyKey?: string | undefined
+  ): Promise<OutboxEntry> =>
+    serialize(async () => {
+      await ensureLoadedUnlocked()
+      const cleanIdem = idempotencyKey?.trim() || `idem_${uuidFn()}`
+      const existingDup = entries.find((e) => e.idempotencyKey === cleanIdem)
+      if (existingDup) return existingDup
+
+      const nowMs = nowFn()
+      nextSeq += 1
+      const entry = {
+        id: `ob_${uuidFn()}`,
+        idempotencyKey: cleanIdem,
+        accountId: activeAccountId,
+        scopeKey,
+        kind,
+        sequence: nextSeq,
+        status: "pending",
+        attempts: 0,
+        lastError: null,
+        createdAtMs: nowMs,
+        updatedAtMs: nowMs,
+        nextRetryAtMs: null,
+        payload
+      } as OutboxEntry
+
+      entries = [...entries, entry]
+      await persistEntryUnlocked(entry)
+      emit()
+      return entry
+    })
+
+  return {
+    getAccountId: () => activeAccountId,
+    setAccountId: (accountId) =>
+      serialize(async () => {
+        const clean = accountId.trim() || DEFAULT_OUTBOX_ACCOUNT_ID
+        activeAccountId = clean
+        await loadUnlocked(clean)
+        emit()
+        return buildSnapshot()
+      }),
+    getSnapshot: () => buildSnapshot(),
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    load: (accountId) =>
+      serialize(async () => {
+        if (accountId !== undefined && accountId.trim().length > 0) {
+          activeAccountId = accountId.trim()
+        }
+        await loadUnlocked(activeAccountId)
+        emit()
+        return buildSnapshot()
+      }),
+    setOnline: async (nextOnline) => {
+      const changed = online !== nextOnline
+      online = nextOnline
+      if (changed) emit()
+      if (nextOnline) {
+        await flush({ forceRetry: false })
+      }
+    },
+    enqueueMessage: (payload, opts) =>
+      enqueueGeneric(
+        "send_message",
+        `session:${payload.sessionId}`,
+        payload,
+        opts?.idempotencyKey
+      ),
+    enqueueSteer: (payload, opts) =>
+      enqueueGeneric(
+        "steer_message",
+        `session:${payload.sessionId}`,
+        payload,
+        opts?.idempotencyKey
+      ),
+    enqueueApprovalReply: (payload, opts) =>
+      serialize(async () => {
+        await ensureLoadedUnlocked()
+        // Dedupe per (sessionId, ticket) so tapping Allow twice offline queues only one reply
+        const idemKey =
+          opts?.idempotencyKey?.trim() ||
+          `approve:${payload.sessionId}:${payload.ticket}:${payload.answer ? "allow" : "deny"}`
+        const existing = entries.find(
+          (e) =>
+            e.kind === "approval_reply" &&
+            e.payload.sessionId === payload.sessionId &&
+            e.payload.ticket === payload.ticket
+        )
+        if (existing) {
+          return existing
+        }
+        const nowMs = nowFn()
+        nextSeq += 1
+        const entry: OutboxEntry = {
+          id: `ob_${uuidFn()}`,
+          idempotencyKey: idemKey,
+          accountId: activeAccountId,
+          scopeKey: `session:${payload.sessionId}`,
+          kind: "approval_reply",
+          sequence: nextSeq,
+          status: "pending",
+          attempts: 0,
+          lastError: null,
+          createdAtMs: nowMs,
+          updatedAtMs: nowMs,
+          nextRetryAtMs: null,
+          payload
+        }
+        entries = [...entries, entry]
+        await persistEntryUnlocked(entry)
+        emit()
+        return entry
+      }),
+    enqueueTriageMutation: (payload, opts) =>
+      serialize(async () => {
+        await ensureLoadedUnlocked()
+        const scopeKey = `project:${payload.projectId}:thread:${payload.threadId}`
+        const existingSameThread = entries.filter(
+          (e): e is Extract<OutboxEntry, { readonly kind: "triage_mutation" }> =>
+            e.kind === "triage_mutation" &&
+            e.scopeKey === scopeKey &&
+            e.payload.action !== "quick_answer"
+        )
+
+        // Coalescing rules for durable per-thread triage mutations:
+        // 1. A snooze cannot replace a queued settle (online settle also supersedes snooze).
+        if (
+          payload.action === "snooze" &&
+          existingSameThread.some((e) => e.payload.action === "settle")
+        ) {
+          return existingSameThread.find((e) => e.payload.action === "settle") ?? null
+        }
+
+        // 2. Unsnoozing a queued snooze while offline cancels it locally with zero server round-trip.
+        if (
+          payload.action === "unsnooze" &&
+          existingSameThread.some((e) => e.payload.action === "snooze") &&
+          !online
+        ) {
+          const toRemove = existingSameThread.filter((e) => e.payload.action === "snooze")
+          for (const rem of toRemove) {
+            entries = entries.filter((e) => e.id !== rem.id)
+            await deleteEntryUnlocked(rem.id)
+          }
+          emit()
+          return null
+        }
+
+        // 3. Coalesce non-quick-answer triage updates per thread so at most one pending mutation exists.
+        if (payload.action !== "quick_answer" && existingSameThread.length > 0) {
+          for (const rem of existingSameThread) {
+            entries = entries.filter((e) => e.id !== rem.id)
+            await deleteEntryUnlocked(rem.id)
+          }
+        }
+
+        const nowMs = nowFn()
+        nextSeq += 1
+        const cleanIdem = opts?.idempotencyKey?.trim() || `triage_${uuidFn()}`
+        const entry: OutboxEntry = {
+          id: `ob_${uuidFn()}`,
+          idempotencyKey: cleanIdem,
+          accountId: activeAccountId,
+          scopeKey,
+          kind: "triage_mutation",
+          sequence: nextSeq,
+          status: "pending",
+          attempts: 0,
+          lastError: null,
+          createdAtMs: nowMs,
+          updatedAtMs: nowMs,
+          nextRetryAtMs: null,
+          payload
+        }
+        entries = [...entries, entry]
+        await persistEntryUnlocked(entry)
+        emit()
+        return entry
+      }),
+    retryEntry: async (id) => {
+      await serialize(async () => {
+        await ensureLoadedUnlocked()
+        const target = entries.find((e) => e.id === id)
+        if (!target) return
+        const reset: OutboxEntry = {
+          ...target,
+          status: "pending",
+          nextRetryAtMs: null,
+          lastError: null,
+          updatedAtMs: nowFn()
+        } as OutboxEntry
+        entries = entries.map((e) => (e.id === id ? reset : e))
+        await persistEntryUnlocked(reset)
+        emit()
+      })
+      return await flush({ forceRetry: true })
+    },
+    discardEntry: (id) =>
+      serialize(async () => {
+        await ensureLoadedUnlocked()
+        const exists = entries.some((e) => e.id === id)
+        if (!exists) return false
+        entries = entries.filter((e) => e.id !== id)
+        await deleteEntryUnlocked(id)
+        emit()
+        return true
+      }),
+    flush,
+    saveDraft: (sessionId, draft) =>
+      serialize(async () => {
+        const cleanSession = sessionId.trim()
+        if (cleanSession.length === 0) return
+        const text = draft.text
+        const attachments = draft.attachments ? [...draft.attachments] : []
+        if (text.trim().length === 0 && attachments.length === 0) {
+          await Effect.runPromise(options.cache.deleteDraft(activeAccountId, cleanSession))
+          return
+        }
+        await Effect.runPromise(
+          options.cache.setDraft(activeAccountId, cleanSession, {
+            sessionId: cleanSession,
+            text,
+            attachments,
+            updatedAtMs: nowFn()
+          })
+        )
+      }),
+    loadDraft: (sessionId) =>
+      serialize(async () => {
+        const cleanSession = sessionId.trim()
+        if (cleanSession.length === 0) return null
+        return await Effect.runPromise(options.cache.getDraft(activeAccountId, cleanSession))
+      }),
+    clearDraft: (sessionId) =>
+      serialize(async () => {
+        const cleanSession = sessionId.trim()
+        if (cleanSession.length === 0) return
+        await Effect.runPromise(options.cache.deleteDraft(activeAccountId, cleanSession))
+      }),
+    clearAccountOutbox: (accountId) =>
+      serialize(async () => {
+        const target = accountId?.trim() || activeAccountId
+        await Effect.runPromise(options.cache.clearOutbox(target))
+        if (target === activeAccountId) {
+          entries = []
+          emit()
+        }
+      }),
+    installLifecycleListeners: () => {
+      const cleanups: Array<() => void> = []
+
+      if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        const onOnline = () => {
+          online = true
+          emit()
+          void flush({ forceRetry: false })
+        }
+        const onOffline = () => {
+          online = false
+          emit()
+        }
+        window.addEventListener("online", onOnline)
+        window.addEventListener("offline", onOffline)
+        cleanups.push(() => {
+          window.removeEventListener("online", onOnline)
+          window.removeEventListener("offline", onOffline)
+        })
+      }
+
+      if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+        const onVis = () => {
+          if (document.visibilityState === "visible" && readOnline()) {
+            online = true
+            void flush({ forceRetry: false })
+          }
+        }
+        document.addEventListener("visibilitychange", onVis)
+        cleanups.push(() => document.removeEventListener("visibilitychange", onVis))
+      }
+
+      if (isMobileHost()) {
+        const unsub = subscribeMobileEvents((ev) => {
+          if (ev.topic === "mobile.networkStatus" && ev.payload && typeof ev.payload === "object") {
+            const rec = ev.payload as Record<string, unknown>
+            if (typeof rec["online"] === "boolean") {
+              online = rec["online"]
+              emit()
+              if (rec["online"]) {
+                void flush({ forceRetry: false })
+              }
+            }
+          } else if (ev.topic === "mobile.appForeground") {
+            if (readOnline()) {
+              online = true
+              void flush({ forceRetry: false })
+            }
+          }
+        })
+        cleanups.push(unsub)
+      }
+
+      void loadUnlocked(activeAccountId).then(() => {
+        emit()
+        if (online && entries.some((e) => e.status === "pending")) {
+          void flush({ forceRetry: false })
+        }
+      })
+
+      return () => {
+        for (const fn of cleanups) {
+          try {
+            fn()
+          } catch {
+            // noop
+          }
+        }
+      }
+    }
+  }
+}
+
+let defaultBrowserOutbox: OfflineOutboxApi | null = null
+
+export const getDefaultOfflineOutbox = (): OfflineOutboxApi => {
+  if (defaultBrowserOutbox === null) {
+    const cache =
+      typeof globalThis.indexedDB !== "undefined"
+        ? LocalCache.makeIndexedDb()
+        : LocalCache.makeMemory()
+    defaultBrowserOutbox = createOfflineOutbox({ cache })
+  }
+  return defaultBrowserOutbox
+}
+
+export const setDefaultOfflineOutboxForTest = (
+  instance: OfflineOutboxApi | null
+): void => {
+  defaultBrowserOutbox = instance
+}
+
+export class OfflineOutbox extends Context.Service<
+  OfflineOutbox,
+  OfflineOutboxApi
+>()("openagents/OfflineOutbox") {
+  static readonly make = createOfflineOutbox
+  static readonly layerBrowser: Layer.Layer<OfflineOutbox, never, LocalCache> = Layer.effect(
+    OfflineOutbox,
+    Effect.gen(function*() {
+      const cache = yield* LocalCache
+      const outbox = createOfflineOutbox({ cache })
+      defaultBrowserOutbox = outbox
+      return OfflineOutbox.of(outbox)
+    })
+  )
+  static readonly layerMemory: Layer.Layer<OfflineOutbox> = Layer.sync(OfflineOutbox, () =>
+    OfflineOutbox.of(createOfflineOutbox({ cache: LocalCache.makeMemory() }))
+  )
+}
