@@ -1,4 +1,4 @@
-// Firm reason: 6 (Electron main desktop controller wiring WorkOS Auth, OpenCode v2 Effect SDK, Psionic local inference, SQLite store, multi-window, dock progress, and full IDE panels).
+// Firm reason: 6 (Electron main desktop controller wiring WorkOS Auth, OpenCode v2 Effect SDK, Psionic local inference, SQLite store, multi-window, and full IDE panels).
 import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell } from "electron"
 import { Option } from "effect"
 import fs from "node:fs"
@@ -113,11 +113,7 @@ import {
   initAutoUpdater,
   isDesktopDevBuild
 } from "./updater.ts"
-import {
-  requestWindowAttention,
-  setDesktopBadgeCount,
-  setDesktopStreamingProgress
-} from "./windows/attention.ts"
+import { requestWindowAttention, setDesktopBadgeCount } from "./windows/attention.ts"
 import { currentDesktopOs } from "./windows/defaults.ts"
 import {
   createAdditionalWindow,
@@ -2144,7 +2140,6 @@ function ensureRuntime(): DesktopRuntime {
       if (event.kind === "turn_started") {
         curRt.replyPreviewByConv.delete(event.conversationId || "__default__")
         curRt.terminalManager.syncAllMirrors(event.sessionId)
-        setDesktopStreamingProgress(windows.all(), true)
         pushEventToWeb(event as unknown as Record<string, unknown>)
         return
       }
@@ -2202,7 +2197,6 @@ function ensureRuntime(): DesktopRuntime {
         const finishedPreview = curRt.replyPreviewByConv.get(previewKey) ?? ""
         curRt.replyPreviewByConv.delete(previewKey)
         if (!engine.isTurnActive()) {
-          setDesktopStreamingProgress(windows.all(), false)
           curRt.pendingApprovalIds.clear()
           setDesktopBadgeCount(0)
         }
@@ -2564,7 +2558,6 @@ async function performLogout(): Promise<void> {
   rt.engine.setAccessToken(null)
   await rt.engine.interruptAll()
   rt.replyPreviewByConv.clear()
-  setDesktopStreamingProgress(rt.windows.all(), false)
   pushAuthStateToWeb(null)
   await rt.authManager.logout()
   pushAuthStateToWeb(null)
@@ -3499,11 +3492,7 @@ function handleDesktopMessage(raw: unknown): void {
       if (rt.authVerified || rt.localOnlyMode || isLocalModelSelection(rt.prefs.selectedModel)) {
         const conversationId =
           typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
-        void rt.engine.interrupt(conversationId || undefined).finally(() => {
-          if (!rt.engine.isTurnActive()) {
-            setDesktopStreamingProgress(rt.windows.all(), false)
-          }
-        })
+        void rt.engine.interrupt(conversationId || undefined)
       }
       return
 
@@ -3538,7 +3527,6 @@ function handleDesktopMessage(raw: unknown): void {
         return
       }
       rt.replyPreviewByConv.delete(conversationId || "__default__")
-      setDesktopStreamingProgress(rt.windows.all(), true)
       pushSubmitAckToWeb(id, true)
       void rt.engine.sendPrompt(candidateText, {
         ...(conversationId.length > 0 ? { conversationId } : {}),
@@ -3724,7 +3712,6 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     event.preventDefault()
     if (quitCleanupInFlight) return
     quitCleanupInFlight = true
-    setDesktopStreamingProgress(rt.windows.all(), false)
     setDesktopBadgeCount(0)
     rt.inferenceViewer.dispose()
     rt.terminalManager.kill()

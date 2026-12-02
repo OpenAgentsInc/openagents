@@ -1,4 +1,4 @@
-// Firm reason: 6 (Electron dock badge, taskbar progress, and unfocused window attention helpers).
+// Firm reason: 6 (Electron dock badge and unfocused window attention helpers).
 import { app, type BrowserWindow } from "electron"
 
 export function setDesktopBadgeCount(count: number): void {
@@ -11,21 +11,6 @@ export function setDesktopBadgeCount(count: number): void {
     }
   } catch {
     // ignore unsupported platform badge calls
-  }
-}
-
-export function setDesktopStreamingProgress(
-  windows: ReadonlyArray<BrowserWindow>,
-  active: boolean
-): void {
-  for (const win of windows) {
-    if (win.isDestroyed()) continue
-    try {
-      // mode: "indeterminate" renders a clean OS progress shimmer while streaming; -1 clears it.
-      win.setProgressBar(active ? 2 : -1, active ? { mode: "indeterminate" } : undefined)
-    } catch {
-      // ignore unsupported window manager progress bars
-    }
   }
 }
 
