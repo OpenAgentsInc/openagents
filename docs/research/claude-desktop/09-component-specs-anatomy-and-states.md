@@ -57,6 +57,7 @@ Extracted directly from `[data-cds=...]` and `[data-cds-part=...]` selectors in 
       - `[data-cds=ChatComposerActions]` (left `+`, Thinking, Tools; right `ModelSelector`, `ModelSelectorEffort`, Send/Stop button)
     - `[data-cds=ChatComposerChin]` (workspace/repo/branch chips docked under the card)
   - **Approval / Jump-to-Latest CSS Coordination:** When `[data-approval-card-root]`, `[data-ask-user-input-banner]`, or `[data-question-stop]` is open inside `[data-composer-block-stack]` and `[data-dock-outgrows-view]` triggers, `[data-testid=jump-to-latest]:not(:focus)` automatically hides via `:has()` so overlays never collide.
+  - *For the complete 71-extension ProseMirror/Tiptap architecture, paste/anti-forgery pipeline, chip schemas, IME fixes, and 81 verbatim CSS rules powering this editor, see [`10-prosemirror-tiptap-composer-deep-dive.md`](10-prosemirror-tiptap-composer-deep-dive.md).*
 - **OpenDesktop Clean-Room Reference (`Composer.tsx`, `316 LOC`):**
   - Props: `mode`, `onModeChange`, `models`, `modelId`, `onModelChange`, `thinkingEnabled`, `onThinkingChange`, `style`, `onStyleChange`, `workingDirectory`, `gitStatus`, `onPickDirectory`, `onSend`, `onStop`, `streaming`.
   - Features: `Enter` sends (`Shift+Enter` newline), clipboard image paste + drag-and-drop data-URL preview thumbnails (`.attachment-thumb`), live Git branch + dirty count badge (`.git-badge`), morphing `.send-btn` / `.send-btn.stop`.
