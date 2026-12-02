@@ -5672,4 +5672,272 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         }
       })
   )
+
+  it.effect(
+    "streams voice-dispatched coding chats in backgroundThreads, opens the exact coding chat via open_view, and notifies Sarah on completion",
+    () =>
+      Effect.gen(function* () {
+        resetBareNativeBridgeForTests()
+        const win = window as unknown as Record<string, unknown>
+        const prevElectron = win["electron"]
+        const prevPost = win["__oaDesktopPostMessage"]
+        const prevWebSocket = globalThis.WebSocket
+
+        const submitted: Array<string> = []
+        const setConversations: Array<string> = []
+        const spy: BareTestSpy = {
+          savedUserMessages: [],
+          submittedPayloads: [],
+          savedAssistantTurns: [],
+          magicStarts: [],
+          magicVerifies: [],
+          oauthStarts: [],
+          hydrateCalls: []
+        }
+        const testLayer = makeBareTestLayer(submitted, {
+          spy,
+          onSetConversation: (convId) => {
+            setConversations.push(convId)
+          }
+        })
+
+        const sentWsPayloads: Array<Record<string, unknown>> = []
+        let lastSocket: {
+          emitMessage: (payload: unknown) => void
+        } | null = null
+
+        class FakeVoiceWebSocket {
+          readyState = 0
+          private readonly listeners = new Map<string, Array<(ev: unknown) => void>>()
+          constructor(_url: string) {
+            lastSocket = {
+              emitMessage: (payload: unknown) => {
+                const raw = typeof payload === "string" ? payload : JSON.stringify(payload)
+                for (const fn of this.listeners.get("message") ?? []) {
+                  fn({ data: raw })
+                }
+              }
+            }
+            queueMicrotask(() => {
+              this.readyState = 1
+              for (const fn of this.listeners.get("open") ?? []) fn({})
+            })
+          }
+          addEventListener(type: string, fn: (ev: unknown) => void) {
+            const list = this.listeners.get(type) ?? []
+            list.push(fn)
+            this.listeners.set(type, list)
+          }
+          send(raw: string) {
+            try {
+              const parsed = JSON.parse(raw) as Record<string, unknown>
+              sentWsPayloads.push(parsed)
+              if ("setup" in parsed) {
+                queueMicrotask(() => {
+                  lastSocket?.emitMessage({ setupComplete: {} })
+                })
+              }
+            } catch {
+              // ignore
+            }
+          }
+          close() {
+            this.readyState = 3
+            for (const fn of this.listeners.get("close") ?? []) fn({ code: 1000, reason: "" })
+          }
+        }
+
+        try {
+          ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeVoiceWebSocket
+          win["electron"] = {
+            platform: "darwin",
+            invokeIde: async (method: string) => {
+              if (method === "voiceGetConfig") {
+                return {
+                  configured: true,
+                  source: "opencode_auth",
+                  model: "gemini-4-live",
+                  voiceName: "Sulafat",
+                  micPermission: "granted"
+                }
+              }
+              if (method === "voiceMintSessionToken") {
+                return {
+                  ok: true,
+                  authToken: "auth_tokens/test-sulafat-coding-chat",
+                  expiresAt: "2026-12-02T20:00:00Z",
+                  model: "gemini-4-live",
+                  voiceName: "Sulafat",
+                  source: "opencode_auth",
+                  micPermission: "granted"
+                }
+              }
+              return { ok: true }
+            }
+          }
+          win["__oaDesktopPostMessage"] = (payload: unknown) => {
+            const rec = payload as Record<string, unknown>
+            if (rec["method"] === "getAuth") {
+              dispatchBareWorkerEvent({
+                kind: "auth",
+                state: "signed_in",
+                accountId: "wos_voice_user",
+                email: "chris@openagents.com",
+                label: "Christopher David"
+              })
+            }
+          }
+
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(BareApp, {})
+            signInTestAccount()
+            yield* TestHost.settle
+
+            // Open Voice screen and connect to Sarah (Sulafat).
+            yield* play.click(Locator.testId("bare-header-voice-btn"))
+            yield* TestHost.settle
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("bare-voice-screen")).toExist()
+
+            // Phase 1: User speaks -> Sarah invokes start_coding_chat -> Gemini emits first turnComplete (no speech yet).
+            lastSocket?.emitMessage({
+              serverContent: { inputTranscription: { text: "Add a file upload feature to Studio Business." } }
+            })
+            lastSocket?.emitMessage({
+              toolCall: {
+                functionCalls: [
+                  {
+                    id: "tc_code_1",
+                    name: "start_coding_chat",
+                    args: { prompt: "Add a file upload feature to Studio Business" }
+                  }
+                ]
+              }
+            })
+            lastSocket?.emitMessage({ serverContent: { turnComplete: true } })
+            yield* TestHost.settle
+            yield* TestHost.settle
+
+            // Verify real SubmitBarePrompt + SaveBareUserMessage fired through BareApp's state machine!
+            const submitEntry = spy.submittedPayloads?.[0]
+            assert.ok(submitEntry !== undefined)
+            const spawnedConvId = String(submitEntry.conversationId ?? "")
+            assert.ok(spawnedConvId.length > 0)
+            assert.strictEqual(submitEntry.text, "Add a file upload feature to Studio Business")
+            assert.ok(
+              spy.savedUserMessages.some(
+                (u) =>
+                  u.conversationId === spawnedConvId &&
+                  u.text === "Add a file upload feature to Studio Business" &&
+                  u.isFirstMessage === true
+              )
+            )
+
+            // Verify toolResponse returned the exact conversationId to Sarah.
+            const codeToolRes = sentWsPayloads.find(
+              (p) =>
+                "toolResponse" in p &&
+                JSON.stringify(p["toolResponse"]).includes("tc_code_1")
+            )
+            assert.ok(codeToolRes !== undefined)
+            assert.ok(JSON.stringify(codeToolRes).includes(spawnedConvId))
+
+            // Simulate coding agent streaming live into backgroundThreads[spawnedConvId]!
+            dispatchBareWorkerEvent({
+              kind: "reply",
+              conversationId: spawnedConvId,
+              text: "Implemented file upload component for Studio Business."
+            })
+            yield* TestHost.settle
+
+            // While still on Voice screen, Sarah calls read_conversation by partial title and sees live streaming text!
+            lastSocket?.emitMessage({
+              toolCall: {
+                functionCalls: [
+                  {
+                    id: "tc_read_1",
+                    name: "read_conversation",
+                    args: { conversation: "Add a file upload feature" }
+                  }
+                ]
+              }
+            })
+            yield* TestHost.settle
+            yield* TestHost.settle
+            const readToolRes = sentWsPayloads.find(
+              (p) =>
+                "toolResponse" in p &&
+                JSON.stringify(p["toolResponse"]).includes("tc_read_1")
+            )
+            assert.ok(readToolRes !== undefined)
+            assert.ok(
+              JSON.stringify(readToolRes).includes(
+                "Implemented file upload component for Studio Business."
+              )
+            )
+            assert.ok(JSON.stringify(readToolRes).includes('"status":"streaming"'))
+
+            // Coding agent finishes -> BareApp persists SaveBareAssistantTurn AND notifies Sarah via context update!
+            dispatchBareWorkerEvent({
+              kind: "ended",
+              conversationId: spawnedConvId,
+              ending: "finished",
+              text: ""
+            })
+            yield* TestHost.settle
+            assert.ok(
+              spy.savedAssistantTurns.some(
+                (t) =>
+                  t.conversationId === spawnedConvId &&
+                  t.text.includes("Implemented file upload component for Studio Business.")
+              )
+            )
+            const ctxUpdate = sentWsPayloads.find(
+              (p) =>
+                "clientContent" in p &&
+                JSON.stringify(p["clientContent"]).includes(spawnedConvId) &&
+                JSON.stringify(p["clientContent"]).includes("Implemented file upload component")
+            )
+            assert.ok(ctxUpdate !== undefined)
+
+            // User says "Open it on screen" -> even if Sarah calls open_view({ view: "chat" }) without target,
+            // it MUST open the exact spawned coding chat (showing its prompt + reply) and keep the mini-pill live!
+            lastSocket?.emitMessage({
+              toolCall: {
+                functionCalls: [
+                  {
+                    id: "tc_open_1",
+                    name: "open_view",
+                    args: { view: "chat" }
+                  }
+                ]
+              }
+            })
+            yield* TestHost.settle
+            yield* TestHost.settle
+
+            // Now on chat view showing the exact spawned coding chat + floating voice mini-pill!
+            yield* play.expect(Locator.testId("bare-voice-mini-pill")).toExist()
+            yield* play.expect(Locator.text("Add a file upload feature to Studio Business")).toExist()
+            yield* play.expect(
+              Locator.text("Implemented file upload component for Studio Business.")
+            ).toExist()
+
+            // Verify SetBareConversation was sent for the spawned coding chat!
+            assert.ok(setConversations.includes(spawnedConvId))
+
+            // Clean up voice session.
+            yield* play.click(Locator.testId("bare-voice-mini-end"))
+            yield* TestHost.settle
+          }).pipe(Effect.provide(testLayer))
+        } finally {
+          ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = prevWebSocket
+          if (prevElectron === undefined) delete win["electron"]
+          else win["electron"] = prevElectron
+          if (prevPost === undefined) delete win["__oaDesktopPostMessage"]
+          else win["__oaDesktopPostMessage"] = prevPost
+          resetBareNativeBridgeForTests()
+        }
+      })
+  )
 })

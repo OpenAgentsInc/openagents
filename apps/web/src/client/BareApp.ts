@@ -3094,6 +3094,12 @@ export const BareMsg = UiSchema.TaggedEnum({
     projectId: Schema.NullOr(Schema.String),
     conversationId: Schema.NullOr(Schema.String)
   },
+  VoiceStartedCodingChat: {
+    conversationId: Schema.String,
+    turnId: Schema.String,
+    prompt: Schema.String,
+    openOnScreen: Schema.Boolean
+  },
   TpToggledProjectsGroup: {},
   TpPickedTeamContext: { value: Schema.String },
   TpRefreshedAll: {},
@@ -5081,6 +5087,75 @@ const makeBareJobPollSubscription = (jobId: string) =>
 
 let latestBareVoiceModel: BareModel | null = null
 let activeBareVoiceMsgDispatch: ((msg: BareMsg) => void) | null = null
+const voiceDispatchedConvIds = new Set<string>()
+
+const hasNativeMessageBridge = (): boolean => {
+  if (typeof window === "undefined") return false
+  const win = window as unknown as NativeDesktopWindow
+  return (
+    typeof win.__oaDesktopPostMessage === "function" ||
+    Boolean(win.webkit?.messageHandlers?.oaDesktop) ||
+    Boolean(win.chrome?.webview)
+  )
+}
+
+const notifyVoiceDispatchedOutcome = (
+  conversationId: string,
+  outcome: {
+    readonly ending: string
+    readonly replyText: string
+    readonly errorText: string
+  }
+): void => {
+  const id = conversationId.trim()
+  if (!id || !voiceDispatchedConvIds.has(id)) return
+  const isErr =
+    outcome.ending === "error" ||
+    outcome.ending === "failed" ||
+    outcome.ending === "usage_limit" ||
+    outcome.ending === "auth_required" ||
+    outcome.errorText.trim().length > 0
+  const title = latestBareVoiceModel?.conversations.find((c) => c.id === id)?.title || id
+  const note = isErr
+    ? `[Live Coding Chat Update] "${title}" [conversationId=${id}] hit an error (${outcome.ending}): ${outcome.errorText.trim().slice(0, 300) || "unknown error"}.`
+    : `[Live Coding Chat Update] "${title}" [conversationId=${id}] finished (${outcome.ending}). Reply summary: ${outcome.replyText.trim().slice(0, 320) || "(completed with tool actions)"}.`
+  bareVoiceRuntime.sendContextUpdate(note)
+}
+
+const formatBareMessageForVoicePreview = (m: {
+  readonly role: string
+  readonly text: string
+  readonly errorText: string
+  readonly streaming?: boolean | undefined
+  readonly activity: ReadonlyArray<{
+    readonly kind: string
+    readonly command?: string | undefined
+    readonly description?: string | undefined
+    readonly path?: string | undefined
+  }>
+}): { readonly role: string; readonly text: string } => {
+  const main = m.text.trim()
+  if (main.length > 0) {
+    return { role: m.role, text: main }
+  }
+  if (m.errorText.trim().length > 0) {
+    return { role: m.role, text: `[Error: ${m.errorText.trim()}]` }
+  }
+  if (m.activity.length > 0) {
+    const summary = m.activity
+      .slice(-4)
+      .map((a) => a.description || a.command || a.path || a.kind)
+      .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+      .join(", ")
+    return {
+      role: m.role,
+      text: m.streaming
+        ? `[Working in progress: ${summary || `${m.activity.length} steps`}]`
+        : `[Completed steps: ${summary || `${m.activity.length} steps`}]`
+    }
+  }
+  return { role: m.role, text: m.streaming ? "[Starting...]" : "" }
+}
 
 const buildLiveVoiceContextFromModel = (model: BareModel | null): VoiceAccountContextInput => {
   if (!model) {
@@ -5101,7 +5176,35 @@ const buildLiveVoiceContextFromModel = (model: BareModel | null): VoiceAccountCo
       hasCloudAuth: false
     }
   }
+  const activeBgChats = Object.values(model.backgroundThreads)
+    .filter((bg) => bg.streaming || bg.submitting)
+    .map((bg) => {
+      const meta = model.conversations.find((c) => c.id === bg.conversationId)
+      return {
+        id: bg.conversationId,
+        title: meta?.title || bg.conversationId,
+        status: bg.streaming ? "streaming" : "submitting",
+        kind: "chat" as const,
+        detail: bg.cwd || undefined
+      }
+    })
+  const activeFgChat =
+    (model.streaming || model.submitting) && model.conversationId.trim().length > 0
+      ? [
+          {
+            id: model.conversationId,
+            title:
+              model.conversations.find((c) => c.id === model.conversationId)?.title ||
+              model.conversationId,
+            status: model.streaming ? "streaming" : "submitting",
+            kind: "chat" as const,
+            detail: model.cwd || undefined
+          }
+        ]
+      : []
   const runningWork = [
+    ...activeFgChat,
+    ...activeBgChats,
     ...model.subagents
       .filter((s) => s.status === "running")
       .map((s) => ({
@@ -5149,19 +5252,42 @@ const ensureBareVoiceHostHooks = (): void => {
     callCloudApi: (method, path, body) =>
       callBareCloudApi(invokeNativeRpc, method, path, body),
     loadConversationPreview: async (conversationId) => {
-      try {
-        const snap = await defaultConvexSync.loadConversationSnapshot(conversationId)
-        if (!snap) {
-          return { ok: false, messages: [], error: "Conversation not found in Convex." }
-        }
-        const meta = latestBareVoiceModel?.conversations.find((c) => c.id === conversationId)
+      const cleanId = conversationId.trim()
+      const model = latestBareVoiceModel
+      const meta = model?.conversations.find((c) => c.id === cleanId)
+      if (model && model.conversationId === cleanId && model.messages.length > 0) {
+        const last = model.messages[model.messages.length - 1]
         return {
           ok: true,
           title: meta?.title || undefined,
-          messages: snap.messages.map((m) => ({
-            role: m.role,
-            text: m.text
-          }))
+          status: model.streaming ? "streaming" : model.submitting ? "submitting" : "idle",
+          ...(last?.errorText?.trim() ? { errorText: last.errorText.trim() } : {}),
+          messages: model.messages.map(formatBareMessageForVoicePreview)
+        }
+      }
+      const bg = model?.backgroundThreads[cleanId]
+      if (bg && bg.messages.length > 0) {
+        const last = bg.messages[bg.messages.length - 1]
+        return {
+          ok: true,
+          title: meta?.title || undefined,
+          status: bg.streaming ? "streaming" : bg.submitting ? "submitting" : "idle",
+          ...(last?.errorText?.trim() ? { errorText: last.errorText.trim() } : {}),
+          messages: bg.messages.map(formatBareMessageForVoicePreview)
+        }
+      }
+      try {
+        const snap = await defaultConvexSync.loadConversationSnapshot(cleanId)
+        if (!snap) {
+          return { ok: false, messages: [], error: "Conversation not found in Convex." }
+        }
+        const lastSnap = snap.messages[snap.messages.length - 1]
+        return {
+          ok: true,
+          title: meta?.title || undefined,
+          status: "idle",
+          ...(lastSnap?.errorText?.trim() ? { errorText: lastSnap.errorText.trim() } : {}),
+          messages: snap.messages.map(formatBareMessageForVoicePreview)
         }
       } catch (err) {
         return {
@@ -5183,40 +5309,44 @@ const ensureBareVoiceHostHooks = (): void => {
         return null
       }
     },
-    dispatchCodingChat: async ({ conversationId, prompt }) => {
-      const targetConvId = conversationId?.trim() || generateBareUuid()
-      const cwd = latestBareVoiceModel?.cwd ?? ""
-      const selectedModel = latestBareVoiceModel?.selectedModel || "google/gemini-4-neon"
-      const isSignedIn = latestBareVoiceModel?.authState === "signed_in"
-      const isNew = !conversationId?.trim()
-      if (isSignedIn) {
-        void defaultConvexSync
-          .saveUserMessage({
-            conversationId: targetConvId,
-            turnId: generateBareUuid(),
-            text: prompt,
-            cwd,
-            isFirstMessage: isNew,
-            model: selectedModel
-          })
-          .catch(() => {})
-      }
-      ensureNativeDispatchers()
-      const reqId = `bare_voice_${++nextRequestSeq}`
-      const sent = postNativeMessage({
-        id: reqId,
-        method: "submit",
-        conversationId: targetConvId,
-        text: prompt
-      })
-      if (!sent) {
+    dispatchCodingChat: async ({ conversationId, openOnScreen, prompt }) => {
+      const model = latestBareVoiceModel
+      if (!model || !isBareInteractiveAuth(model.authState)) {
         return {
           ok: false,
-          conversationId: targetConvId,
+          conversationId: conversationId?.trim() || "",
+          error: "Sign in to OpenAgents (or select a local model) to start a coding chat."
+        }
+      }
+      if (model.authState === "local_only" && !isAnyPsionicModel(model.selectedModel)) {
+        return {
+          ok: false,
+          conversationId: conversationId?.trim() || "",
+          error: "Sign in to run cloud models, or switch to a local model."
+        }
+      }
+      if (!hasNativeMessageBridge() || !activeBareVoiceMsgDispatch) {
+        return {
+          ok: false,
+          conversationId: conversationId?.trim() || "",
           error: "OpenAgents Desktop coding engine bridge is unavailable."
         }
       }
-      return { ok: true, conversationId: targetConvId }
+      const targetConvId = conversationId?.trim() || generateBareUuid()
+      const turnId = generateBareUuid()
+      const existingTitle = model.conversations.find((c) => c.id === targetConvId)?.title
+      const title =
+        existingTitle && existingTitle.trim().length > 0 ? existingTitle : deriveBareTitle(prompt)
+      voiceDispatchedConvIds.add(targetConvId)
+      activeBareVoiceMsgDispatch(
+        BareMsg.VoiceStartedCodingChat({
+          conversationId: targetConvId,
+          turnId,
+          prompt,
+          openOnScreen: Boolean(openOnScreen)
+        })
+      )
+      return { ok: true, conversationId: targetConvId, title }
     },
     navigate: ({ conversationId, projectId, view }) => {
       activeBareVoiceMsgDispatch?.(
@@ -5234,29 +5364,37 @@ const ensureBareVoiceHostHooks = (): void => {
     saveVoiceTurn: async ({ conversationId, isFirstMessage, turn }) => {
       const model = latestBareVoiceModel
       if (!model || model.authState !== "signed_in") return false
+      const userPrompt = turn.userText.trim()
+      const assistantReply = turn.assistantText.trim()
+      const activity = voiceActionsToActivityItems(turn.actions)
+      if (!userPrompt && !assistantReply && activity.length === 0) return false
       const turnId = generateBareUuid()
       const cwd = model.cwd || ""
       const voiceModelId = `google/${model.voice.model || "gemini-4-live"}`
-      const userPrompt = turn.userText.trim() || "(Voice turn)"
-      const okUser = await defaultConvexSync.saveUserMessage({
-        conversationId,
-        turnId,
-        text: userPrompt,
-        cwd,
-        isFirstMessage,
-        model: voiceModelId
-      })
-      const activity = voiceActionsToActivityItems(turn.actions)
-      const okAssistant = await defaultConvexSync.saveAssistantTurn({
-        conversationId,
-        turnId,
-        text: turn.assistantText.trim() || (activity.length > 0 ? "Completed requested actions." : ""),
-        activity,
-        errorText: "",
-        ending: "finished",
-        cwd,
-        model: voiceModelId
-      })
+      let okUser = false
+      if (userPrompt.length > 0) {
+        okUser = await defaultConvexSync.saveUserMessage({
+          conversationId,
+          turnId,
+          text: userPrompt,
+          cwd,
+          isFirstMessage,
+          model: voiceModelId
+        })
+      }
+      let okAssistant = false
+      if (assistantReply.length > 0 || activity.length > 0) {
+        okAssistant = await defaultConvexSync.saveAssistantTurn({
+          conversationId,
+          turnId,
+          text: assistantReply,
+          activity,
+          errorText: "",
+          ending: "finished",
+          cwd,
+          model: voiceModelId
+        })
+      }
       return okUser || okAssistant
     }
   })
@@ -6784,6 +6922,11 @@ const applyBackgroundWorkerEvent = (
           })
         )
       }
+      notifyVoiceDispatchedOutcome(bg.conversationId, {
+        ending: event.ending,
+        replyText,
+        errorText
+      })
       activeTurnId = ""
       break
     }
@@ -7790,6 +7933,11 @@ const applyWorkerEvent = (
           })
         )
       }
+      notifyVoiceDispatchedOutcome(workingModel.conversationId, {
+        ending: event.ending,
+        replyText,
+        errorText
+      })
       shouldScroll = true
       smoothScroll = flushed
       break
@@ -13815,14 +13963,131 @@ export const BareApp = Html.component({
       const cleanConvId = conversationId?.trim() ?? ""
       const cleanProjId = projectId?.trim() ?? ""
       if (cleanConvId.length > 0 && (view === "conversation" || !view || view === "chat")) {
+        if (!isBareInteractiveAuth($.model.authState)) return $.model
+        const isSignedIn = $.model.authState === "signed_in"
+        const closeAfter = isNarrowViewport()
+        if (cleanConvId === $.model.conversationId && $.model.loadingConversationId.length === 0) {
+          if (!isSignedIn || $.model.submitting || $.model.streaming) {
+            queueMicrotask(() => focusBareInput(true))
+            return $.evolve({
+              settingsOpen: false,
+              activeView: "chat" as const,
+              ...(closeAfter ? { sidebarOpen: false } : {})
+            })
+          }
+          const nextGen = $.model.conversationLoadGen + 1
+          requestBareLiveRefresh(true)
+          queueMicrotask(() => focusBareInput(true))
+          return $.evolve({
+            settingsOpen: false,
+            activeView: "chat" as const,
+            conversationLoadGen: nextGen,
+            ...(closeAfter ? { sidebarOpen: false } : {})
+          }).run(
+            LoadBareConversation.make({
+              accountId: $.model.authAccountId,
+              conversationId: cleanConvId,
+              gen: nextGen
+            })
+          )
+        }
         const nextGen = $.model.conversationLoadGen + 1
-        return $.evolve({
+        const stashed = stashForegroundIfBusy($.model)
+        const cached = stashed[cleanConvId]
+        if (cached !== undefined) {
+          const nextBackgroundThreads = omitBackgroundThread(stashed, cleanConvId)
+          const isCachedBusy = cached.submitting || cached.streaming
+          scrollThreadToBottom(true)
+          queueMicrotask(() => {
+            scrollThreadToBottom(true)
+            focusBareInput(true)
+          })
+          const next = $.evolve({
+            settingsOpen: false,
+            activeView: "chat" as const,
+            conversationId: cleanConvId,
+            activeTurnId: cached.activeTurnId,
+            submitting: cached.submitting,
+            streaming: cached.streaming,
+            lastSyncedSeq: cached.lastSyncedSeq,
+            loadingConversationId: "",
+            conversationLoadGen: nextGen,
+            attachments: [],
+            processingImages: false,
+            attachmentError: null,
+            attachmentGen: $.model.attachmentGen + 1,
+            draggingImages: false,
+            lastDeliveryAt: -1,
+            idleTimerArmed: false,
+            idleFlushDueAt: 0,
+            flushGen: $.model.flushGen + 1,
+            messages: cached.messages,
+            backgroundThreads: nextBackgroundThreads,
+            subagents: [],
+            activeSubagentId: null,
+            rightPaneMode:
+              $.model.rightPaneMode === "subagent" ? ("closed" as const) : $.model.rightPaneMode,
+            subagentsStripExpanded: null,
+            subagentDraft: "",
+            subagentSubmitting: false,
+            subagentStoppingId: null,
+            pendingWakeups: null,
+            ...(closeAfter ? { sidebarOpen: false } : {})
+          })
+          const cachedKnownChildIds = extractKnownSubagentIdsFromMessages(cached.messages)
+          const setConvCmd = SetBareConversation.make({
+            conversationId: cleanConvId,
+            ...(cachedKnownChildIds.length > 0 ? { knownChildIds: [...cachedKnownChildIds] } : {})
+          })
+          return !isSignedIn || isCachedBusy
+            ? next.run(setConvCmd)
+            : next.run(
+                setConvCmd,
+                LoadBareConversation.make({
+                  accountId: $.model.authAccountId,
+                  conversationId: cleanConvId,
+                  gen: nextGen
+                })
+              )
+        }
+        const switched = $.evolve({
           settingsOpen: false,
           activeView: "chat" as const,
           conversationId: cleanConvId,
-          loadingConversationId: cleanConvId,
-          conversationLoadGen: nextGen
-        }).run(
+          activeTurnId: "",
+          submitting: false,
+          streaming: false,
+          lastSyncedSeq: 0,
+          loadingConversationId: isSignedIn ? cleanConvId : "",
+          conversationLoadGen: nextGen,
+          attachments: [],
+          processingImages: false,
+          attachmentError: null,
+          attachmentGen: $.model.attachmentGen + 1,
+          draggingImages: false,
+          lastDeliveryAt: -1,
+          idleTimerArmed: false,
+          idleFlushDueAt: 0,
+          flushGen: $.model.flushGen + 1,
+          messages: [],
+          backgroundThreads: stashed,
+          subagents: [],
+          activeSubagentId: null,
+          rightPaneMode:
+            $.model.rightPaneMode === "subagent" ? ("closed" as const) : $.model.rightPaneMode,
+          subagentsStripExpanded: null,
+          subagentDraft: "",
+          subagentSubmitting: false,
+          subagentStoppingId: null,
+          pendingWakeups: null,
+          ...(closeAfter ? { sidebarOpen: false } : {})
+        })
+        if (!isSignedIn) {
+          queueMicrotask(() => focusBareInput(true))
+          return switched.run(SetBareConversation.make({ conversationId: cleanConvId }))
+        }
+        return switched.run(
+          SetBareConversation.make({ conversationId: cleanConvId }),
           LoadBareConversation.make({
             accountId: $.model.authAccountId,
             conversationId: cleanConvId,
@@ -13886,6 +14151,133 @@ export const BareApp = Html.component({
         settingsOpen: false,
         activeView: "chat" as const
       })
+    },
+
+    VoiceStartedCodingChat: ($, { conversationId, openOnScreen, prompt, turnId }) => {
+      const convId = conversationId.trim()
+      const trimmed = prompt.trim()
+      if (!convId || !trimmed || !isBareInteractiveAuth($.model.authState)) {
+        return $.model
+      }
+      if ($.model.authState === "local_only" && !isAnyPsionicModel($.model.selectedModel)) {
+        return $.model
+      }
+      const isForeground = convId === $.model.conversationId
+      const existingBg = $.model.backgroundThreads[convId]
+      const existingConv = $.model.conversations.find((c) => c.id === convId)
+      const baseMessages = isForeground ? $.model.messages : (existingBg?.messages ?? [])
+      const isFirstMessage = baseMessages.length === 0 && !existingConv
+      const now = Date.now()
+      const nextConversations = upsertConversationChronological($.model.conversations, {
+        id: convId,
+        title:
+          existingConv && existingConv.title.trim().length > 0
+            ? existingConv.title
+            : deriveBareTitle(trimmed),
+        workspace: $.model.cwd || existingConv?.workspace || "",
+        sourceDevice: existingConv?.sourceDevice || detectBareSourceDevice(),
+        updatedMs: now
+      })
+      const userSeq = $.model.nextSeq + 1
+      const assistantSeq = userSeq + 1
+      const nextMessages: ReadonlyArray<BareMessage> = [
+        ...baseMessages,
+        {
+          id: `msg-${userSeq}`,
+          role: "user",
+          text: trimmed,
+          rawText: trimmed,
+          activity: [],
+          errorText: "",
+          startedAtMs: 0,
+          durationMs: null,
+          streaming: false,
+          fadeActive: false
+        },
+        {
+          id: `msg-${assistantSeq}`,
+          role: "assistant",
+          text: "",
+          rawText: "",
+          activity: [],
+          errorText: "",
+          startedAtMs: 0,
+          durationMs: null,
+          model: $.model.selectedModel,
+          streaming: true,
+          fadeActive: openOnScreen || isForeground
+        }
+      ]
+      const submitCmd = SubmitBarePrompt.make({
+        conversationId: convId,
+        text: trimmed
+      })
+      const saveUserCmd =
+        $.model.authState === "signed_in"
+          ? SaveBareUserMessage.make({
+              conversationId: convId,
+              turnId,
+              text: trimmed,
+              cwd: $.model.cwd,
+              isFirstMessage,
+              model: $.model.selectedModel
+            })
+          : null
+
+      if (openOnScreen || isForeground) {
+        const stashed = isForeground ? $.model.backgroundThreads : stashForegroundIfBusy($.model)
+        const nextBg = omitBackgroundThread(stashed, convId)
+        const nextGen = $.model.conversationLoadGen + 1
+        scrollThreadToBottom(true)
+        queueMicrotask(() => {
+          scrollThreadToBottom(true)
+          if (openOnScreen) focusBareInput(true)
+        })
+        const nextTransition = $.evolve({
+          ...(openOnScreen ? { settingsOpen: false, activeView: "chat" as const } : {}),
+          conversationId: convId,
+          conversations: nextConversations,
+          activeTurnId: turnId,
+          submitting: true,
+          streaming: true,
+          loadingConversationId: "",
+          conversationLoadGen: nextGen,
+          nextSeq: assistantSeq,
+          lastDeliveryAt: -1,
+          idleTimerArmed: false,
+          idleFlushDueAt: 0,
+          flushGen: $.model.flushGen + 1,
+          messages: nextMessages,
+          backgroundThreads: nextBg
+        })
+        const setConvCmd = SetBareConversation.make({ conversationId: convId })
+        if (saveUserCmd) {
+          return nextTransition.run(setConvCmd, submitCmd, saveUserCmd)
+        }
+        return nextTransition.run(setConvCmd, submitCmd)
+      }
+
+      const nextBgEntry: BareThreadSnapshot = {
+        conversationId: convId,
+        activeTurnId: turnId,
+        submitting: true,
+        streaming: true,
+        cwd: existingBg?.cwd ?? $.model.cwd,
+        lastSyncedSeq: existingBg?.lastSyncedSeq ?? 0,
+        messages: nextMessages
+      }
+      const nextTransition = $.evolve({
+        conversations: nextConversations,
+        nextSeq: assistantSeq,
+        backgroundThreads: {
+          ...$.model.backgroundThreads,
+          [convId]: nextBgEntry
+        }
+      })
+      if (saveUserCmd) {
+        return nextTransition.run(submitCmd, saveUserCmd)
+      }
+      return nextTransition.run(submitCmd)
     },
 
     TpToggledProjectsGroup: ($) =>

@@ -4165,16 +4165,93 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
             const connected = await waitFor('[data-testid="bare-voice-screen"][data-voice-status="connected"]', 15000);
             let replyText = null;
             let ttfaText = null;
+            let codingFlow = null;
             if (connected) {
-              const chip = await waitFor('[data-testid="bare-voice-demo-chip-0"]', 3000);
-              if (chip) {
-                chip.click();
-                const assistantTurn = await waitFor('[data-testid="bare-voice-transcript"] [data-role="assistant"][data-final="true"]', 15000);
-                replyText = assistantTurn?.textContent?.trim() || null;
-                ttfaText = document.querySelector('[data-testid="bare-voice-ttfa-badge"]')?.textContent?.trim() || null;
+              if (${JSON.stringify(process.env["OA_SMOKE_VOICE_CODING"] === "1")}) {
+                const prevSelectedModel =
+                  typeof ideState?.prefs?.selectedModel === "string"
+                    ? ideState.prefs.selectedModel
+                    : null;
+                if (
+                  window.electron?.invokeIde &&
+                  prevSelectedModel !== "google/gemini-4-neon"
+                ) {
+                  await window.electron.invokeIde("ideSetPrefs", {
+                    selectedModel: "google/gemini-4-neon"
+                  });
+                }
+                const input = await waitFor('[data-testid="bare-voice-prompt-input"]', 3000);
+                const sendBtn = await waitFor('[data-testid="bare-voice-prompt-send"]', 3000);
+                if (input && sendBtn) {
+                  const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+                  proto?.set?.call(
+                    input,
+                    "Call start_coding_chat right now with openOnScreen=false and the exact prompt: Reply with the single word VOICE_E2E_OK and do not run any tools. Then call open_view to open that coding chat on screen."
+                  );
+                  input.dispatchEvent(new Event("input", { bubbles: true }));
+                  await new Promise((r) => setTimeout(r, 120));
+                  sendBtn.click();
+                  const miniPill = await waitFor('[data-testid="bare-voice-mini-pill"]', 25000);
+                  let userMsgText = null;
+                  let assistantMsgText = null;
+                  let lastRawAssistantText = null;
+                  let bareErrorText = null;
+                  let msgCount = 0;
+                  if (miniPill) {
+                    const replyDeadline = Date.now() + 25000;
+                    while (Date.now() < replyDeadline) {
+                      const userEl = document.querySelector('[data-testid="bare-user-msg"]');
+                      const asstEls = Array.from(
+                        document.querySelectorAll('.oa-bare-msg[data-role="assistant"]')
+                      );
+                      msgCount = document.querySelectorAll('.oa-bare-msg').length;
+                      userMsgText = userEl?.textContent?.trim() || null;
+                      const lastAsst = asstEls[asstEls.length - 1];
+                      const asstText = lastAsst?.textContent?.trim() || "";
+                      lastRawAssistantText = asstText || null;
+                      bareErrorText =
+                        document.querySelector('[data-testid="bare-error"]')?.textContent?.trim() ||
+                        null;
+                      if (asstText.includes("VOICE_E2E_OK")) {
+                        assistantMsgText = asstText;
+                        break;
+                      }
+                      if (bareErrorText) break;
+                      await new Promise((r) => setTimeout(r, 200));
+                    }
+                  }
+                  codingFlow = {
+                    prevSelectedModel,
+                    miniPillVisible: Boolean(miniPill),
+                    msgCount,
+                    userMsgText,
+                    assistantMsgText,
+                    lastRawAssistantText,
+                    bareErrorText
+                  };
+                  const miniEnd = document.querySelector('[data-testid="bare-voice-mini-end"]');
+                  if (miniEnd) miniEnd.click();
+                  if (
+                    window.electron?.invokeIde &&
+                    prevSelectedModel &&
+                    prevSelectedModel !== "google/gemini-4-neon"
+                  ) {
+                    await window.electron.invokeIde("ideSetPrefs", {
+                      selectedModel: prevSelectedModel
+                    });
+                  }
+                }
+              } else {
+                const chip = await waitFor('[data-testid="bare-voice-demo-chip-0"]', 3000);
+                if (chip) {
+                  chip.click();
+                  const assistantTurn = await waitFor('[data-testid="bare-voice-transcript"] [data-role="assistant"][data-final="true"]', 15000);
+                  replyText = assistantTurn?.textContent?.trim() || null;
+                  ttfaText = document.querySelector('[data-testid="bare-voice-ttfa-badge"]')?.textContent?.trim() || null;
+                }
+                const endBtn = document.querySelector('[data-testid="bare-voice-disconnect-btn"]');
+                if (endBtn) endBtn.click();
               }
-              const endBtn = document.querySelector('[data-testid="bare-voice-disconnect-btn"]');
-              if (endBtn) endBtn.click();
             }
             const errText = document.querySelector('[data-testid="bare-voice-screen"] .oa-alert')?.textContent?.trim() || null;
             voiceE2E = {
@@ -4182,6 +4259,7 @@ async function runPackagedSmokeCheck(win: BrowserWindow): Promise<void> {
               connected: Boolean(connected),
               replyText,
               ttfaText,
+              codingFlow,
               errText
             };
           } else {

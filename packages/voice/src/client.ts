@@ -104,6 +104,7 @@ export class GeminiLiveVoiceSession {
   private turnUserText = ""
   private turnAssistantText = ""
   private turnActionIds = new Set<string>()
+  private awaitingPostToolResponse = false
   private readonly runningToolAborts = new Map<string, AbortController>()
   private lastLevelEmitMs = 0
   private closedByClient = false
@@ -231,6 +232,7 @@ export class GeminiLiveVoiceSession {
     this.turnUserText = ""
     this.turnAssistantText = ""
     this.turnActionIds = new Set<string>()
+    this.awaitingPostToolResponse = false
     if (this.onTurnCompleted && (userText.length > 0 || assistantText.length > 0)) {
       this.onTurnCompleted({
         userText,
@@ -249,6 +251,7 @@ export class GeminiLiveVoiceSession {
     this.turnUserText = ""
     this.turnAssistantText = ""
     this.turnActionIds = new Set<string>()
+    this.awaitingPostToolResponse = false
 
     this.update({
       status: "connecting",
@@ -530,6 +533,17 @@ export class GeminiLiveVoiceSession {
           break
         }
         case "input_transcription": {
+          // If a previous turn paused after a tool call waiting for the model's spoken
+          // follow-up and the user starts speaking a brand-new turn instead, flush the
+          // completed tool turn cleanly before capturing the new utterance.
+          if (
+            this.awaitingPostToolResponse &&
+            this.activeUserEntryId === null &&
+            this.runningToolAborts.size === 0
+          ) {
+            this.awaitingPostToolResponse = false
+            this.flushCompletedTurn()
+          }
           // Always advance speech-end marker while user is speaking so TTFA reflects
           // end-of-speech -> first audio byte, never the beginning of a long utterance.
           this.lastUserSpeechMs = this.nowMs()
@@ -559,6 +573,7 @@ export class GeminiLiveVoiceSession {
           break
         }
         case "interrupted": {
+          this.awaitingPostToolResponse = false
           this.audioOutput?.flush()
           this.finalizeTranscript("assistant")
           this.flushCompletedTurn()
@@ -579,10 +594,23 @@ export class GeminiLiveVoiceSession {
         case "turn_complete": {
           this.finalizeTranscript("user")
           this.finalizeTranscript("assistant")
-          this.flushCompletedTurn()
+          // Gemini 4 Live with NON_BLOCKING tools often emits a first turnComplete right
+          // after issuing toolCall (before the model speaks its post-tool reply), then a
+          // second turnComplete after toolResponse when the model speaks. Keep the turn
+          // open across that boundary so user speech + tool actions + spoken reply save
+          // as ONE clean conversation turn instead of splitting into placeholder turns.
+          const waitingForPostToolReply =
+            this.turnAssistantText.trim().length === 0 &&
+            (this.runningToolAborts.size > 0 || this.turnActionIds.size > 0)
+          if (waitingForPostToolReply) {
+            this.awaitingPostToolResponse = true
+          } else {
+            this.awaitingPostToolResponse = false
+            this.flushCompletedTurn()
+          }
           this.lastUserSpeechMs = null
           if (this.snapshot.status === "connected") {
-            this.update({ activity: "listening" })
+            this.update({ activity: this.runningToolAborts.size > 0 ? "thinking" : "listening" })
           }
           break
         }
@@ -658,6 +686,10 @@ export class GeminiLiveVoiceSession {
   sendText(text: string): boolean {
     const trimmed = text.trim()
     if (!trimmed || !this.ws || this.ws.readyState !== WS_OPEN) return false
+    if (this.awaitingPostToolResponse) {
+      this.awaitingPostToolResponse = false
+      this.flushCompletedTurn()
+    }
     this.audioOutput?.flush()
     this.finalizeTranscript("assistant")
     this.activeUserEntryId = null
@@ -681,6 +713,7 @@ export class GeminiLiveVoiceSession {
   }
 
   interrupt(): void {
+    this.awaitingPostToolResponse = false
     this.audioOutput?.flush()
     this.finalizeTranscript("assistant")
     this.flushCompletedTurn()
@@ -690,6 +723,10 @@ export class GeminiLiveVoiceSession {
   }
 
   async disconnect(): Promise<void> {
+    if (this.awaitingPostToolResponse) {
+      this.awaitingPostToolResponse = false
+      this.flushCompletedTurn()
+    }
     this.closedByClient = true
     this.abortRunningTools()
     await this.stopMic()

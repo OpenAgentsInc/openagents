@@ -353,6 +353,87 @@ describe("@openagentsinc/voice session, parallel NON_BLOCKING tools & TTFA", () 
     expect(session.getSnapshot().status).toBe("idle")
   })
 
+  it("coalesces two-phase NON_BLOCKING toolCall + turnComplete -> toolResponse -> spoken reply into ONE clean turn", async () => {
+    const completedTurns: Array<CompletedVoiceTurn> = []
+    let socket: MockWebSocket | null = null
+    const gate: { release: (() => void) | null } = { release: null }
+
+    const session = new GeminiLiveVoiceSession({
+      config: {
+        ...SARAH_VOICE_CONFIG,
+        tools: [{ name: "start_coding_chat", description: "Start coding chat" }]
+      },
+      enableMic: false,
+      createWebSocket: () => {
+        socket = new MockWebSocket()
+        queueMicrotask(() => {
+          socket?.open()
+          socket?.receive({ setupComplete: {} })
+        })
+        return socket
+      },
+      audioOutput: {
+        enqueuePcm16Base64: () => {},
+        flush: () => {},
+        close: async () => {}
+      },
+      onToolCall: async () => {
+        await new Promise<void>((r) => {
+          gate.release = r
+        })
+        return {
+          title: "Coding task: Add upload",
+          summary: "Running in workspace",
+          status: "done",
+          targetView: "conversation",
+          targetConversationId: "conv_upload_1",
+          result: { ok: true, conversationId: "conv_upload_1" }
+        }
+      },
+      onTurnCompleted: (turn) => {
+        completedTurns.push(turn)
+      }
+    })
+
+    await session.connect({ authToken: "auth_tokens/live-coalesce" })
+
+    // Phase 1: User speaks -> Gemini emits toolCall + first turnComplete with NO assistant text yet.
+    socket!.receive({ serverContent: { inputTranscription: { text: "Yeah, do it." } } })
+    socket!.receive({
+      toolCall: {
+        functionCalls: [
+          { id: "fc_upload", name: "start_coding_chat", args: { prompt: "Add file upload" } }
+        ]
+      }
+    })
+    socket!.receive({ serverContent: { turnComplete: true } })
+
+    // Must NOT flush a split placeholder turn yet while tool is running / awaiting post-tool speech!
+    expect(completedTurns.length).toBe(0)
+    expect(session.getSnapshot().activity).toBe("thinking")
+
+    // Phase 2: Tool finishes -> sends toolResponse -> Gemini speaks reply + second turnComplete.
+    gate.release?.()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(socket!.sent.some((m) => "toolResponse" in m)).toBe(true)
+
+    socket!.receive({
+      serverContent: {
+        outputTranscription: { text: "I've started a new coding task to add file upload." },
+        turnComplete: true
+      }
+    })
+
+    // Emitted EXACTLY ONCE with user speech + tool action + Sarah's spoken reply together!
+    expect(completedTurns.length).toBe(1)
+    expect(completedTurns[0]?.userText).toBe("Yeah, do it.")
+    expect(completedTurns[0]?.assistantText).toBe("I've started a new coding task to add file upload.")
+    expect(completedTurns[0]?.actions.map((a) => a.id)).toEqual(["fc_upload"])
+    expect(completedTurns[0]?.actions[0]?.targetConversationId).toBe("conv_upload_1")
+
+    await session.disconnect()
+  })
+
   it("mints an ephemeral token via POST /v1beta/auth_tokens", async () => {
     let capturedUrl = ""
     let capturedHeader = ""

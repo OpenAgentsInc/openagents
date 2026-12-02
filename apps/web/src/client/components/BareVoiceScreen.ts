@@ -28,6 +28,7 @@ import {
   executeVoiceToolCall,
   readStoredVoicePrefs,
   type VoiceAccountContextInput,
+  type VoiceAccountConversationSummary,
   type VoiceToolHostDeps
 } from "../services/BareVoiceTools.ts"
 
@@ -188,9 +189,33 @@ class BareVoiceRuntime {
   private inMemoryWebKey: string | null = null
   private voiceConversationId: string | null = null
   private savedTurnCount = 0
+  private savedFirstUserTurn = false
+  private lastDispatchedConversationId: string | null = null
+  private recentDispatchedConversations: Array<VoiceAccountConversationSummary> = []
 
   setHostHooks(hooks: BareVoiceHostHooks | null): void {
     this.hostHooks = hooks
+  }
+
+  private recordDispatchedConversation(entry: VoiceAccountConversationSummary): void {
+    const id = entry.id.trim()
+    if (!id) return
+    this.lastDispatchedConversationId = id
+    this.recentDispatchedConversations = [
+      { id, title: entry.title.trim() || id, cwd: entry.cwd },
+      ...this.recentDispatchedConversations.filter((c) => c.id !== id)
+    ].slice(0, 20)
+  }
+
+  private buildRuntimeHooks(base: BareVoiceHostHooks): BareVoiceHostHooks {
+    return {
+      ...base,
+      getContext: () => ({
+        ...base.getContext(),
+        lastDispatchedConversationId: this.lastDispatchedConversationId,
+        recentDispatchedConversations: [...this.recentDispatchedConversations]
+      })
+    }
   }
 
   subscribe(listener: (snapshot: BareVoiceSnapshotPatch) => void): () => void {
@@ -303,6 +328,9 @@ class BareVoiceRuntime {
     if (!options.preserveConversation) {
       this.voiceConversationId = null
       this.savedTurnCount = 0
+      this.savedFirstUserTurn = false
+      this.lastDispatchedConversationId = null
+      this.recentDispatchedConversations = []
     }
 
     const bridge = getElectronVoiceBridge()
@@ -382,15 +410,47 @@ class BareVoiceRuntime {
       },
       ...(hooks
         ? {
-            onToolCall: async (call) => executeVoiceToolCall(call, hooks),
+            onToolCall: async (call) => {
+              const currentHooks = this.hostHooks ?? hooks
+              const runtimeHooks = this.buildRuntimeHooks(currentHooks)
+              const result = await executeVoiceToolCall(call, runtimeHooks)
+              if (
+                result.status !== "error" &&
+                result.targetConversationId &&
+                (call.name === "start_coding_chat" ||
+                  call.name === "spawn_project_thread" ||
+                  call.name === "message_project_coordinator")
+              ) {
+                const resTitle =
+                  typeof result.result["title"] === "string" && result.result["title"].trim().length > 0
+                    ? result.result["title"].trim()
+                    : result.title ?? result.targetConversationId
+                const resCwd =
+                  typeof result.result["cwd"] === "string"
+                    ? result.result["cwd"]
+                    : currentHooks.getContext().cwd
+                this.recordDispatchedConversation({
+                  id: result.targetConversationId,
+                  title: resTitle,
+                  cwd: resCwd
+                })
+              }
+              return result
+            },
             onTurnCompleted: (turn) => {
               const currentHooks = this.hostHooks
               if (!currentHooks) return
+              const hasUser = turn.userText.trim().length > 0
+              const hasAssistant = turn.assistantText.trim().length > 0
+              if (!hasUser && !hasAssistant && turn.actions.length === 0) return
               if (!this.voiceConversationId) {
                 this.voiceConversationId = currentHooks.generateConversationId()
               }
               const convId = this.voiceConversationId
-              const isFirst = this.savedTurnCount === 0
+              const isFirst = hasUser && !this.savedFirstUserTurn
+              if (isFirst) {
+                this.savedFirstUserTurn = true
+              }
               this.savedTurnCount += 1
               if (this.session === session) {
                 this.emit(session.getSnapshot())

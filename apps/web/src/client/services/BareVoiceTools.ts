@@ -66,7 +66,7 @@ export interface VoiceAccountRunningItem {
   readonly id: string
   readonly title: string
   readonly status: string
-  readonly kind: "subagent" | "job"
+  readonly kind: "subagent" | "job" | "chat"
   readonly detail?: string | undefined
 }
 
@@ -80,6 +80,8 @@ export interface VoiceAccountContextInput {
   readonly cwd: string
   readonly recentCwds: ReadonlyArray<string>
   readonly conversations: ReadonlyArray<VoiceAccountConversationSummary>
+  readonly recentDispatchedConversations?: ReadonlyArray<VoiceAccountConversationSummary> | undefined
+  readonly lastDispatchedConversationId?: string | null | undefined
   readonly runningWork: ReadonlyArray<VoiceAccountRunningItem>
   readonly creditsLabel: string
   readonly voiceName: string
@@ -122,7 +124,7 @@ export const VOICE_AGENT_TOOLS: ReadonlyArray<VoiceFunctionDeclaration> = [
   {
     name: "spawn_project_thread",
     description:
-      "Spawn a new autonomous agent thread inside a project to execute a task immediately in parallel.",
+      "Spawn a new autonomous agent thread inside a project to execute a task immediately in parallel. Returns a conversationId you can later open with open_view or inspect with read_conversation.",
     behavior: "NON_BLOCKING",
     parameters: {
       type: "OBJECT",
@@ -138,6 +140,11 @@ export const VOICE_AGENT_TOOLS: ReadonlyArray<VoiceFunctionDeclaration> = [
         prompt: {
           type: "STRING",
           description: "Clear, actionable task instructions for the project thread agent."
+        },
+        openOnScreen: {
+          type: "BOOLEAN",
+          description:
+            "Set true to immediately switch Desktop to the spawned thread on screen (default false)."
         }
       },
       required: ["project", "prompt"]
@@ -230,7 +237,7 @@ export const VOICE_AGENT_TOOLS: ReadonlyArray<VoiceFunctionDeclaration> = [
   {
     name: "start_coding_chat",
     description:
-      "Start a new coding agent task in the local OpenAgents Desktop workspace (or send a follow-up prompt into an existing conversation) so the coding agent executes it in parallel.",
+      "Start a new coding agent task in the local OpenAgents Desktop workspace (or send a follow-up prompt into an existing conversation) so the coding agent executes it in parallel. Returns { conversationId, title } which you can pass to open_view(view='conversation', target=conversationId) or read_conversation.",
     behavior: "NON_BLOCKING",
     parameters: {
       type: "OBJECT",
@@ -242,6 +249,11 @@ export const VOICE_AGENT_TOOLS: ReadonlyArray<VoiceFunctionDeclaration> = [
         conversationId: {
           type: "STRING",
           description: "Optional existing conversation ID to continue; omit to create a new chat."
+        },
+        openOnScreen: {
+          type: "BOOLEAN",
+          description:
+            "Set true to immediately switch Desktop to this coding chat so the user can watch it stream live (default false)."
         }
       },
       required: ["prompt"]
@@ -285,7 +297,7 @@ export const VOICE_AGENT_TOOLS: ReadonlyArray<VoiceFunctionDeclaration> = [
   {
     name: "open_view",
     description:
-      "Navigate the OpenAgents Desktop UI to a project, conversation, projects list, teams, settings, or chat while keeping the live voice call connected.",
+      "Navigate the OpenAgents Desktop UI to a specific project, coding chat/conversation, projects list, teams, settings, or voice view while keeping the live voice call connected. To open a coding chat or project thread you started, pass view='conversation' and target='<conversationId>'.",
     behavior: "NON_BLOCKING",
     parameters: {
       type: "OBJECT",
@@ -297,7 +309,8 @@ export const VOICE_AGENT_TOOLS: ReadonlyArray<VoiceFunctionDeclaration> = [
         },
         target: {
           type: "STRING",
-          description: "Project name/ID (when view='project') or conversation ID/title (when view='conversation')."
+          description:
+            "Project name/ID (when view='project') or exact conversationId/title (when view='conversation' or 'chat')."
         }
       },
       required: ["view"]
@@ -389,6 +402,33 @@ export function findProjectByNameOrId(
   return partial ?? null
 }
 
+export function looksLikeConversationId(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (trimmed.length < 6) return false
+  if (/\s/.test(trimmed)) return false
+  return /^[a-zA-Z0-9._:-]+$/.test(trimmed)
+}
+
+export function mergeVoiceConversations(
+  ctx: VoiceAccountContextInput
+): ReadonlyArray<VoiceAccountConversationSummary> {
+  const seen = new Set<string>()
+  const out: Array<VoiceAccountConversationSummary> = []
+  for (const c of ctx.recentDispatchedConversations ?? []) {
+    const id = c.id.trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push(c)
+  }
+  for (const c of ctx.conversations) {
+    const id = c.id.trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push(c)
+  }
+  return out
+}
+
 export function findConversationByIdOrTitle(
   conversations: ReadonlyArray<VoiceAccountConversationSummary>,
   query: string
@@ -401,7 +441,10 @@ export function findConversationByIdOrTitle(
   if (exactTitle) return exactTitle
   return (
     conversations.find(
-      (c) => c.title.toLowerCase().includes(q) || c.id.toLowerCase().includes(q)
+      (c) =>
+        c.title.toLowerCase().includes(q) ||
+        (c.title.trim().length >= 6 && q.includes(c.title.trim().toLowerCase())) ||
+        c.id.toLowerCase().includes(q)
     ) ?? null
   )
 }
@@ -418,6 +461,8 @@ export interface VoiceToolHostDeps {
   ) => Promise<{
     readonly ok: boolean
     readonly title?: string | undefined
+    readonly status?: "streaming" | "submitting" | "idle" | undefined
+    readonly errorText?: string | undefined
     readonly messages: ReadonlyArray<{ readonly role: string; readonly text: string }>
     readonly error?: string | undefined
   }>
@@ -428,7 +473,13 @@ export interface VoiceToolHostDeps {
   readonly dispatchCodingChat: (options: {
     readonly prompt: string
     readonly conversationId?: string | undefined
-  }) => Promise<{ readonly ok: boolean; readonly conversationId: string; readonly error?: string | undefined }>
+    readonly openOnScreen?: boolean | undefined
+  }) => Promise<{
+    readonly ok: boolean
+    readonly conversationId: string
+    readonly title?: string | undefined
+    readonly error?: string | undefined
+  }>
   readonly navigate: (target: {
     readonly view: "chat" | "projects" | "project" | "conversation" | "teams" | "settings" | "voice"
     readonly projectId?: string | undefined
@@ -619,10 +670,14 @@ export async function executeVoiceToolCall(
       const convId =
         asTrimmedString(threadObj?.["conversationId"]) ||
         asTrimmedString(res.data["conversationId"])
+      const openOnScreen = args["openOnScreen"] === true
       deps.refreshProjects()
+      if (openOnScreen && convId) {
+        deps.navigate({ view: "conversation", conversationId: convId })
+      }
       return {
         title: `${project.name} · ${title}`,
-        summary: "Thread spawned and running",
+        summary: openOnScreen && convId ? "Thread spawned and opened on screen" : "Thread spawned and running",
         status: "done",
         targetView: convId ? "conversation" : "project",
         targetProjectId: project.id,
@@ -632,7 +687,8 @@ export async function executeVoiceToolCall(
           projectId: project.id,
           projectName: project.name,
           title,
-          conversationId: convId || null
+          conversationId: convId || null,
+          openedOnScreen: Boolean(openOnScreen && convId)
         }
       }
     }
@@ -747,11 +803,12 @@ export async function executeVoiceToolCall(
         typeof args["limit"] === "number" && Number.isFinite(args["limit"])
           ? Math.max(1, Math.min(30, Math.round(args["limit"])))
           : 12
+      const allConversations = mergeVoiceConversations(ctx)
       const matches = query
-        ? ctx.conversations.filter(
+        ? allConversations.filter(
             (c) => c.title.toLowerCase().includes(query) || c.cwd.toLowerCase().includes(query)
           )
-        : ctx.conversations
+        : allConversations
       const sliced = matches.slice(0, limit)
       return {
         title: query ? `Searched chats: "${query}"` : "Listed recent chats",
@@ -760,6 +817,7 @@ export async function executeVoiceToolCall(
         result: {
           ok: true,
           total: matches.length,
+          lastDispatchedConversationId: ctx.lastDispatchedConversationId ?? null,
           conversations: sliced
         }
       }
@@ -767,35 +825,55 @@ export async function executeVoiceToolCall(
 
     case "read_conversation": {
       const query = asTrimmedString(args["conversation"])
-      const found = findConversationByIdOrTitle(ctx.conversations, query)
-      const targetId = found?.id ?? query
+      const allConversations = mergeVoiceConversations(ctx)
+      const found = findConversationByIdOrTitle(allConversations, query)
+      const fallbackId =
+        !found && !looksLikeConversationId(query) && ctx.lastDispatchedConversationId
+          ? ctx.lastDispatchedConversationId
+          : ""
+      const targetId = found?.id ?? (looksLikeConversationId(query) ? query : fallbackId)
       if (!targetId) {
         return {
           title: "Read conversation failed",
-          summary: "Specify a conversation title or ID",
+          summary: query ? `No conversation matched "${query}"` : "Specify a conversation title or ID",
           status: "error",
-          result: { ok: false, error: "Specify a conversation title or ID." }
+          result: {
+            ok: false,
+            error: query
+              ? `No conversation matched "${query}".`
+              : "Specify a conversation title or ID.",
+            availableConversations: allConversations.slice(0, 8)
+          }
         }
       }
+      const matchedMeta = found ?? allConversations.find((c) => c.id === targetId) ?? null
       const loaded = await deps.loadConversationPreview(targetId)
       if (!loaded.ok) {
         return {
-          title: `Read chat: ${found?.title ?? targetId}`,
+          title: `Read chat: ${matchedMeta?.title ?? targetId}`,
           summary: loaded.error ?? "Could not load conversation",
           status: "error",
-          result: { ok: false, error: loaded.error ?? "Could not load conversation." }
+          result: { ok: false, conversationId: targetId, error: loaded.error ?? "Could not load conversation." }
         }
       }
+      const statusSuffix =
+        loaded.status === "streaming" || loaded.status === "submitting"
+          ? ` (${loaded.status})`
+          : loaded.errorText
+            ? ` (error)`
+            : ""
       return {
-        title: `Read "${loaded.title ?? found?.title ?? targetId}"`,
-        summary: `${loaded.messages.length} recent message${loaded.messages.length === 1 ? "" : "s"} loaded`,
+        title: `Read "${loaded.title ?? matchedMeta?.title ?? targetId}"`,
+        summary: `${loaded.messages.length} message${loaded.messages.length === 1 ? "" : "s"}${statusSuffix}`,
         status: "done",
         targetView: "conversation",
         targetConversationId: targetId,
         result: {
           ok: true,
           conversationId: targetId,
-          title: loaded.title ?? found?.title ?? targetId,
+          title: loaded.title ?? matchedMeta?.title ?? targetId,
+          status: loaded.status ?? "idle",
+          ...(loaded.errorText ? { errorText: loaded.errorText } : {}),
           messages: loaded.messages.slice(-10).map((m) => ({
             role: m.role,
             text: m.text.slice(0, 600)
@@ -806,7 +884,12 @@ export async function executeVoiceToolCall(
 
     case "start_coding_chat": {
       const prompt = asTrimmedString(args["prompt"])
-      const conversationId = asTrimmedString(args["conversationId"]) || undefined
+      const rawConvArg = asTrimmedString(args["conversationId"])
+      const allConversations = mergeVoiceConversations(ctx)
+      const matchedConv = rawConvArg ? findConversationByIdOrTitle(allConversations, rawConvArg) : null
+      const conversationId =
+        matchedConv?.id ?? (rawConvArg && looksLikeConversationId(rawConvArg) ? rawConvArg : undefined)
+      const openOnScreen = args["openOnScreen"] === true
       if (!prompt) {
         return {
           title: "Coding task failed",
@@ -815,7 +898,7 @@ export async function executeVoiceToolCall(
           result: { ok: false, error: "Prompt is required." }
         }
       }
-      const dispatched = await deps.dispatchCodingChat({ prompt, conversationId })
+      const dispatched = await deps.dispatchCodingChat({ prompt, conversationId, openOnScreen })
       if (!dispatched.ok) {
         return {
           title: "Coding task failed",
@@ -824,17 +907,22 @@ export async function executeVoiceToolCall(
           result: { ok: false, error: dispatched.error ?? "Could not start coding task." }
         }
       }
+      const chatTitle = dispatched.title || prompt.slice(0, 64)
       return {
-        title: `Coding task: ${prompt.slice(0, 48)}`,
-        summary: `Running in ${ctx.cwd || "workspace"}`,
+        title: `Coding task: ${chatTitle.slice(0, 48)}`,
+        summary: openOnScreen
+          ? `Running & opened in ${ctx.cwd || "workspace"}`
+          : `Running in ${ctx.cwd || "workspace"}`,
         status: "done",
         targetView: "conversation",
         targetConversationId: dispatched.conversationId,
         result: {
           ok: true,
           conversationId: dispatched.conversationId,
+          title: chatTitle,
           cwd: ctx.cwd,
-          status: "running"
+          status: "running",
+          openedOnScreen: openOnScreen
         }
       }
     }
@@ -960,25 +1048,50 @@ export async function executeVoiceToolCall(
           result: { ok: true, opened: "project", projectId: project.id, projectName: project.name }
         }
       }
-      if (view === "conversation") {
-        const conv = findConversationByIdOrTitle(ctx.conversations, target)
-        const id = conv?.id ?? target
-        if (!id) {
+      if (view === "conversation" || view === "chat") {
+        const allConversations = mergeVoiceConversations(ctx)
+        const conv = target ? findConversationByIdOrTitle(allConversations, target) : null
+        const resolvedId =
+          conv?.id ??
+          (target && looksLikeConversationId(target) ? target : "") ??
+          ""
+        const effectiveId =
+          resolvedId ||
+          (ctx.lastDispatchedConversationId && ctx.lastDispatchedConversationId.trim().length > 0
+            ? ctx.lastDispatchedConversationId.trim()
+            : "")
+
+        if (effectiveId) {
+          const matchedMeta = conv ?? allConversations.find((c) => c.id === effectiveId) ?? null
+          deps.navigate({ view: "conversation", conversationId: effectiveId })
           return {
-            title: "Open conversation failed",
-            summary: "No matching conversation found",
-            status: "error",
-            result: { ok: false, error: "No matching conversation found." }
+            title: `Opened "${matchedMeta?.title ?? effectiveId}"`,
+            summary: "Switched Desktop view (voice still live)",
+            status: "done",
+            targetView: "conversation",
+            targetConversationId: effectiveId,
+            result: {
+              ok: true,
+              opened: "conversation",
+              conversationId: effectiveId,
+              title: matchedMeta?.title ?? effectiveId
+            }
           }
         }
-        deps.navigate({ view: "conversation", conversationId: id })
-        return {
-          title: `Opened "${conv?.title ?? id}"`,
-          summary: "Switched Desktop view (voice still live)",
-          status: "done",
-          targetView: "conversation",
-          targetConversationId: id,
-          result: { ok: true, opened: "conversation", conversationId: id }
+
+        if (view === "conversation") {
+          return {
+            title: "Open conversation failed",
+            summary: target ? `No conversation matched "${target}"` : "No matching conversation found",
+            status: "error",
+            result: {
+              ok: false,
+              error: target
+                ? `No conversation matched "${target}".`
+                : "No matching conversation found.",
+              availableConversations: allConversations.slice(0, 8)
+            }
+          }
         }
       }
       deps.navigate({ view })
