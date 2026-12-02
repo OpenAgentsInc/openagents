@@ -87,6 +87,10 @@ export interface OaWorkerHarnessConfig {
   readonly longReasoningDelayCalls: number
   /** Serialize concurrent file mutations per canonical path via FIFO FileOperationLockManager (default: true). */
   readonly fileOperationLocks: boolean
+  /** Route auxiliary title requests and read-only explore / past_chat subagents to fast tier via experimental.model.resolve (#14263, default: true). */
+  readonly tieredModelRouting: boolean
+  /** Optional explicit fast-tier model slug override within the active provider (env OA_FAST_MODEL_ID; defaults to google/gemini-3.8-flash on openagents). */
+  readonly fastModelId?: string | undefined
 }
 
 export type PromptPrefixInvalidationCause =
@@ -136,6 +140,9 @@ export interface OaHarnessDiagnostics {
   compactionGrowthGuardSkips: number
   steerPreemptions: number
   fileLockContentionWaits: number
+  tieredModelRoutes: number
+  tieredTitleRoutes: number
+  tieredSubagentFastRoutes: number
   promptTokenBreakdown: PromptTokenBreakdownSnapshot | null
 }
 
@@ -178,6 +185,9 @@ export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
   compactionGrowthGuardSkips: 0,
   steerPreemptions: 0,
   fileLockContentionWaits: 0,
+  tieredModelRoutes: 0,
+  tieredTitleRoutes: 0,
+  tieredSubagentFastRoutes: 0,
   promptTokenBreakdown: null
 })
 
@@ -242,7 +252,13 @@ export const resolveOaWorkerHarnessConfig = (
       override?.longReasoningThresholdTokens ?? envInt(env, "OA_LONG_REASONING_THRESHOLD_TOKENS", 8_000),
     longReasoningDelayCalls:
       override?.longReasoningDelayCalls ?? envInt(env, "OA_LONG_REASONING_DELAY_CALLS", 1),
-    fileOperationLocks: override?.fileOperationLocks ?? envBool(env, "OA_FILE_OPERATION_LOCKS", true)
+    fileOperationLocks: override?.fileOperationLocks ?? envBool(env, "OA_FILE_OPERATION_LOCKS", true),
+    tieredModelRouting: override?.tieredModelRouting ?? envBool(env, "OA_TIERED_MODEL_ROUTING", true),
+    ...(override?.fastModelId !== undefined
+      ? { fastModelId: override.fastModelId }
+      : (env["OA_FAST_MODEL_ID"] ?? "").trim().length > 0
+        ? { fastModelId: (env["OA_FAST_MODEL_ID"] ?? "").trim() }
+        : {})
   }
 }
 
@@ -252,6 +268,7 @@ export const resolveOaWorkerHarnessConfig = (
 
 export const DEFAULT_NEON_CONTEXT_TOKENS = 200_000
 export const DEFAULT_PSIONIC_CONTEXT_TOKENS = 32_768
+export const DEFAULT_OPENAGENTS_FAST_MODEL_ID = "google/gemini-3.8-flash"
 export const NEON_MODEL_IDENTITY = "Gemini 4 Neon"
 export const PSIONIC_MODEL_IDENTITY = "Inkling 2 Mini (Local · Psionic)"
 export const COMPACT_LOCAL_SYSTEM_PROMPT_MAX_BYTES = 2200
@@ -281,6 +298,84 @@ export interface ToolSpillBudget {
 export const isPatchEditingModel = (modelId: string): boolean => {
   const lower = modelId.trim().toLowerCase()
   return lower.includes("gpt-") && !lower.includes("oss") && !lower.includes("gpt-4")
+}
+
+export type TieredModelRouteReason = "title" | "subagent_fast" | null
+
+export interface TieredModelRouteInput {
+  readonly enabled: boolean
+  readonly providerID: string
+  readonly currentModelId: string
+  readonly agent: string
+  readonly kind: "primary" | "compaction" | "title" | "generate"
+  readonly hasExplicitSubagentModelOverride?: boolean | undefined
+  readonly fastModelOverride?: string | undefined
+}
+
+export interface TieredModelRouteDecision {
+  readonly nextModelId: string | null
+  readonly reason: TieredModelRouteReason
+}
+
+export const isFastTierModelId = (modelId: string): boolean => {
+  const lower = modelId.trim().toLowerCase()
+  return (
+    lower.includes("flash") ||
+    lower.includes("haiku") ||
+    lower.includes("hydrogen") ||
+    lower.includes("-mini") ||
+    lower.includes("-nano") ||
+    lower.includes("-lite")
+  )
+}
+
+export const computeModelCostWeight = (modelId: string): number =>
+  isFastTierModelId(modelId) ? 0.25 : 1.0
+
+export const resolveTieredFastModelId = (
+  providerID: string,
+  currentModelId: string,
+  fastModelOverride?: string | undefined
+): string | null => {
+  const explicit = (fastModelOverride ?? "").trim()
+  if (explicit.length > 0) {
+    return explicit === currentModelId ? null : explicit
+  }
+  if (providerID === "psionic") {
+    return null
+  }
+  if (providerID === "openagents") {
+    return currentModelId === DEFAULT_OPENAGENTS_FAST_MODEL_ID ? null : DEFAULT_OPENAGENTS_FAST_MODEL_ID
+  }
+  return null
+}
+
+export const resolveSessionTieredModelRoute = (
+  input: TieredModelRouteInput
+): TieredModelRouteDecision => {
+  if (!input.enabled) {
+    return { nextModelId: null, reason: null }
+  }
+  const fastModel = resolveTieredFastModelId(
+    input.providerID.trim(),
+    input.currentModelId.trim(),
+    input.fastModelOverride
+  )
+  if (!fastModel) {
+    return { nextModelId: null, reason: null }
+  }
+  const agent = input.agent.trim().toLowerCase()
+  if (input.kind === "title" || agent === "title") {
+    return { nextModelId: fastModel, reason: "title" }
+  }
+  if (
+    input.kind === "primary" &&
+    (agent === "explore" || agent === "past_chat") &&
+    !input.hasExplicitSubagentModelOverride
+  ) {
+    return { nextModelId: fastModel, reason: "subagent_fast" }
+  }
+  return { nextModelId: null, reason: null }
 }
 
 export const resolveHarnessModelIdentity = (

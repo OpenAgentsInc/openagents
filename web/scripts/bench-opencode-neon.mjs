@@ -23,7 +23,7 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { Schema } from "effect"
-import { OpenAgentsEngine } from "../src/opencode/index.ts"
+import { computeModelCostWeight, OpenAgentsEngine } from "../src/opencode/index.ts"
 import { decodeInferenceRequestBodyStream } from "../src/shared/inference-compression.ts"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -117,6 +117,11 @@ export const ABLATION_ARM_CONFIGS = {
   no_stream_loop_guard: {
     description: "EXP minus in-stream periodic repetition abort guard",
     harness: { enabled: true, streamLoopGuard: false },
+    engine: { enableRequestCompression: true, preserveThoughtSignatures: true }
+  },
+  no_tiered_routing: {
+    description: "EXP minus experimental.model.resolve tiered title & read-only subagent routing (#14263 off)",
+    harness: { enabled: true, tieredModelRouting: false },
     engine: { enableRequestCompression: true, preserveThoughtSignatures: true }
   }
 }
@@ -672,6 +677,8 @@ async function runSingleCase(task, armName, endpoint, defaultModel, timeoutSec, 
   let sumRawBytes = 0
   let sumWireBytes = 0
   let sumCompressMs = 0
+  let sumTelemetryWeightedCostTokens = 0
+  let telemetrySampleCount = 0
   let acknowledgedTurns = 0
   const allReplies = []
   const stepOutcomes = []
@@ -690,7 +697,19 @@ async function runSingleCase(task, armName, endpoint, defaultModel, timeoutSec, 
     requireAuth: true,
     initialAuthHeader: endpoint.authHeader,
     ...(endpoint.refreshAuthHeader ? { refreshAuthHeader: endpoint.refreshAuthHeader } : {}),
+    ...(task.auto_title === true ? { autoTitle: true } : {}),
     ...armSpec.engine,
+    onNeonTelemetry: (tel) => {
+      const promptTok = Math.max(0, tel.promptTokens ?? 0)
+      const cachedTok = Math.max(0, tel.cachedTokens ?? 0)
+      const uncachedTok = Math.max(0, promptTok - cachedTok)
+      const outTok = Math.max(0, (tel.outputTokens ?? 0) + (tel.reasoningTokens ?? 0))
+      const weight = computeModelCostWeight(tel.modelId ?? defaultModel)
+      if (promptTok > 0 || outTok > 0) {
+        sumTelemetryWeightedCostTokens += weight * (uncachedTok + 0.1 * cachedTok + 4 * outTok)
+        telemetrySampleCount += 1
+      }
+    },
     harness: {
       ...armSpec.harness,
       memoryLogPath: memPath
@@ -762,7 +781,11 @@ async function runSingleCase(task, armName, endpoint, defaultModel, timeoutSec, 
           conversationId: convId,
           model: step.model ?? defaultModel
         })
-        await engine.waitForIdle(convId)
+        if (step.wait_subagents) {
+          await engine.waitForIdleTree(convId)
+        } else {
+          await engine.waitForIdle(convId)
+        }
         const trimmed = currentReply.trim()
         allReplies.push(trimmed)
         stepOutcomes.push({ kind: "send", ending: latestEnding, reply: trimmed })
@@ -849,7 +872,10 @@ async function runSingleCase(task, armName, endpoint, defaultModel, timeoutSec, 
   const uncachedIn = diag.usage.inputTokens ?? 0
   const cacheRead = diag.usage.cacheReadTokens ?? 0
   const outTok = (diag.usage.outputTokens ?? 0) + (diag.usage.reasoningTokens ?? 0)
-  const effectiveCostTokens = Math.round(uncachedIn + 0.1 * cacheRead + 4 * outTok)
+  const effectiveCostTokens =
+    telemetrySampleCount > 0 && sumTelemetryWeightedCostTokens > 0
+      ? Math.round(sumTelemetryWeightedCostTokens)
+      : Math.round(uncachedIn + 0.1 * cacheRead + 4 * outTok)
 
   return {
     id: task.id,

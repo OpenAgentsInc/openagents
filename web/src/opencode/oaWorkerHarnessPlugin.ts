@@ -21,7 +21,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Plugin, Tool } from "@opencode/plugin/effect"
+import { Agent, Model, Plugin, Tool } from "@opencode/plugin/effect"
 import { Effect, Schema } from "effect"
 import {
   PersistentAgentFileStore,
@@ -107,6 +107,7 @@ import {
   psionicObsMaskMinBytes,
   resolveHarnessModelIdentity,
   resolveOaWorkerHarnessConfig,
+  resolveSessionTieredModelRoute,
   resolveToolSpillBudget,
   sanitizeUserGoalText,
   shouldDeferCompactionForCooldown,
@@ -1622,6 +1623,54 @@ export const createOaWorkerHarnessPlugin = (
         dynamicRegistry.syncOpenCodeTools(initialRegisteredTools, {
           suppressOpenCodeSessionSearch: cfg.conversationSearch
         })
+
+        // Register read-only `past_chat` subagent and allow dynamic read-only lookup/search inside `explore` (#14263, #14266).
+        yield* ctx.agent.transform((editor) => {
+          editor.update(Agent.ID.make("explore"), (item) => {
+            item.permissions.push(
+              { action: GET_DYNAMIC_TOOLS_NAME, resource: "*", effect: "allow" },
+              { action: CALL_DYNAMIC_TOOL_NAME, resource: "*", effect: "allow" },
+              { action: WORKSPACE_MAP_TOOL_NAME, resource: "*", effect: "allow" },
+              { action: SEARCH_CONVERSATIONS_TOOL_NAME, resource: "*", effect: "allow" },
+              { action: "question", resource: "*", effect: "deny" }
+            )
+          })
+          editor.update(Agent.ID.make("past_chat"), (item) => {
+            item.name = Agent.Name.make("Past Chat Explorer")
+            item.description =
+              "Fast read-only specialist for searching past local OpenCode and cloud OpenAgents sessions via search_conversations and inspecting transcript slices via read/grep."
+            item.mode = "subagent"
+            item.system = [
+              "You are a past-conversation recall specialist. Your role is EXCLUSIVELY read-only search and transcript synthesis.",
+              "- Use `call_dynamic_tool` (`openagents.search_conversations`) with focused 1-3 keyword queries (boolean AND semantics).",
+              "- Use `read` (with `offset`/`limit`) or `grep` on returned `.jsonl` transcript paths to extract exact decisions, root causes, and file paths.",
+              "- NEVER create, edit, write, patch, or delete files, and NEVER spawn nested subagents or ask interactive questions."
+            ].join("\n")
+            item.permissions.push(
+              { action: "*", resource: "*", effect: "deny" },
+              { action: "read", resource: "*", effect: "allow" },
+              { action: "grep", resource: "*", effect: "allow" },
+              { action: "glob", resource: "*", effect: "allow" },
+              { action: GET_DYNAMIC_TOOLS_NAME, resource: "*", effect: "allow" },
+              { action: CALL_DYNAMIC_TOOL_NAME, resource: "*", effect: "allow" },
+              { action: SEARCH_CONVERSATIONS_TOOL_NAME, resource: "*", effect: "allow" },
+              { action: "external_directory", resource: "*", effect: "allow" },
+              { action: "subagent", resource: "*", effect: "deny" },
+              { action: "question", resource: "*", effect: "deny" }
+            )
+          })
+        })
+
+        // Track explicit subagent `model` overrides (`model: "..."` or `inheritParentModel: true`) so
+        // `experimental.model.resolve` only routes default un-overridden `explore` / `past_chat` calls (#14263).
+        const explicitModelSubagentSessions = new Set<string>()
+        const explicitSpawnCallIds = new Set<string>()
+        const pendingExplicitSubagentSpawns: Array<{
+          readonly parentSessionID: string
+          readonly agent: string
+          readonly title: string
+          readonly createdAtMs: number
+        }> = []
         dynamicRegistry.setReloadHook(async () => {
           await Effect.runPromise(
             Effect.gen(function* () {
@@ -1818,6 +1867,37 @@ export const createOaWorkerHarnessPlugin = (
           // `bash` execute seamlessly while `event.tools` serializes only one shell schema (#14261).
           if (event.tool === "bash" && hasRegisteredShellTool) {
             event.tool = "shell"
+          }
+
+          // Record explicit subagent model overrides before OpenCode creates the child session (#14263).
+          if (event.tool === "subagent") {
+            const subInp = asRecord(event.input)
+            const explicitModel = typeof subInp["model"] === "string" ? subInp["model"].trim() : ""
+            const inheritParent = subInp["inheritParentModel"] === true
+            if ("inheritParentModel" in subInp) {
+              const { inheritParentModel: _omit, ...restSubInp } = subInp
+              event.input = restSubInp
+            }
+            if (explicitModel.length > 0 || inheritParent) {
+              explicitSpawnCallIds.add(String(event.id))
+              const existingChild = typeof subInp["sessionID"] === "string" ? subInp["sessionID"].trim() : ""
+              if (existingChild.length > 0) {
+                explicitModelSubagentSessions.add(existingChild)
+              } else {
+                const nowMs = Date.now()
+                for (let i = pendingExplicitSubagentSpawns.length - 1; i >= 0; i--) {
+                  if (nowMs - pendingExplicitSubagentSpawns[i]!.createdAtMs > 60_000) {
+                    pendingExplicitSubagentSpawns.splice(i, 1)
+                  }
+                }
+                pendingExplicitSubagentSpawns.push({
+                  parentSessionID: sid,
+                  agent: String(subInp["agent"] ?? "").trim().toLowerCase(),
+                  title: String(subInp["description"] ?? "").trim(),
+                  createdAtMs: nowMs
+                })
+              }
+            }
           }
 
           // Transparent self-healing shim: if a cloud model invokes an offloaded Tier 2 tool directly
@@ -2088,6 +2168,12 @@ export const createOaWorkerHarnessPlugin = (
             const inp = asRecord(event.input)
             const isCompleted = event.status === "completed"
             const meta = isCompleted ? asRecord(event.result.metadata) : {}
+            if (explicitSpawnCallIds.delete(String(event.id)) && isCompleted) {
+              const spawnedChildId = typeof meta["sessionID"] === "string" ? meta["sessionID"].trim() : ""
+              if (spawnedChildId.length > 0) {
+                explicitModelSubagentSessions.add(spawnedChildId)
+              }
+            }
             const exitCode =
               typeof meta["exit"] === "number"
                 ? meta["exit"]
@@ -2494,6 +2580,68 @@ export const createOaWorkerHarnessPlugin = (
           allowedProviders !== null && allowedProviders.size === 1
             ? { providerID: [...allowedProviders][0]! }
             : undefined
+
+        // 4b. Tiered model resolution: route auxiliary `title` requests and default read-only
+        // `explore` / `past_chat` subagents to the provider's fast tier before context assembly (#14263).
+        yield* ctx.session.hook(
+          "experimental.model.resolve",
+          (event) =>
+            Effect.gen(function* () {
+              const providerId = String(event.model.providerID)
+              if (!isProviderAllowed(providerId)) return
+              const sid = String(event.sessionID)
+              const agentLower = String(event.agent).trim().toLowerCase()
+              let hasExplicitOverride = explicitModelSubagentSessions.has(sid)
+              if (
+                !hasExplicitOverride &&
+                pendingExplicitSubagentSpawns.length > 0 &&
+                (agentLower === "explore" || agentLower === "past_chat")
+              ) {
+                const sInfo = yield* ctx.session
+                  .get({ sessionID: event.sessionID })
+                  .pipe(Effect.orElseSucceed(() => undefined))
+                const sData = sInfo ? asRecord((sInfo as unknown as Record<string, unknown>)["data"] ?? sInfo) : null
+                if (sData) {
+                  const parentId = typeof sData["parentID"] === "string" ? sData["parentID"] : ""
+                  const sTitle = typeof sData["title"] === "string" ? sData["title"].trim() : ""
+                  const matchIdx = pendingExplicitSubagentSpawns.findIndex(
+                    (p) =>
+                      p.parentSessionID === parentId &&
+                      p.agent === agentLower &&
+                      (p.title.length === 0 || p.title === sTitle)
+                  )
+                  if (matchIdx >= 0) {
+                    pendingExplicitSubagentSpawns.splice(matchIdx, 1)
+                    explicitModelSubagentSessions.add(sid)
+                    hasExplicitOverride = true
+                  }
+                }
+              }
+
+              const decision = resolveSessionTieredModelRoute({
+                enabled: cfg.tieredModelRouting,
+                providerID: providerId,
+                currentModelId: String(event.model.id),
+                agent: agentLower,
+                kind: event.kind,
+                hasExplicitSubagentModelOverride: hasExplicitOverride,
+                fastModelOverride: cfg.fastModelId
+              })
+              if (decision.nextModelId !== null) {
+                event.model = Model.Ref.make({
+                  providerID: event.model.providerID,
+                  id: Model.ID.make(decision.nextModelId)
+                })
+                diag.tieredModelRoutes += 1
+                if (decision.reason === "title") {
+                  diag.tieredTitleRoutes += 1
+                } else if (decision.reason === "subagent_fast") {
+                  diag.tieredSubagentFastRoutes += 1
+                }
+              }
+            }),
+          providerHookFilter
+        )
 
         // 5. Context hook: byte-stable hillclimbed/local system prompt + PINNED + Verified Memory + ObsMask
         yield* ctx.session.hook(

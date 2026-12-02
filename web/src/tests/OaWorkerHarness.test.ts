@@ -47,12 +47,14 @@ import {
   isPatchEditingModel,
   isPotentiallyMutatingShellCommand,
   estimateTextTokens,
+  DEFAULT_OPENAGENTS_FAST_MODEL_ID,
   obsMaskBreakEven,
   OpenAgentsEngine,
   type OpenAgentsEngineEvent,
   planPostCompactRestore,
   resolveOpenCodeGlobalToolOutputDirs,
   resolveSessionTerminalsDir,
+  resolveSessionTieredModelRoute,
   resolveSessionToolOutputsDir,
   resolveToolSpillBudget,
   restoreBudgetForWindow,
@@ -4031,4 +4033,359 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
       await new Promise<void>((resolve) => mockServer.close(() => resolve()))
     }
   }, 30_000)
+
+  it("routes title and read-only explore / past_chat subagents to fast tier via experimental.model.resolve with 0 parent prefix invalidations and respects explicit model overrides (#14263)", async () => {
+    expect(
+      resolveSessionTieredModelRoute({
+        enabled: true,
+        providerID: "openagents",
+        currentModelId: "google/gemini-4-neon",
+        agent: "build",
+        kind: "title"
+      })
+    ).toEqual({
+      nextModelId: DEFAULT_OPENAGENTS_FAST_MODEL_ID,
+      reason: "title"
+    })
+    expect(
+      resolveSessionTieredModelRoute({
+        enabled: true,
+        providerID: "openagents",
+        currentModelId: "google/gemini-4-neon",
+        agent: "explore",
+        kind: "primary"
+      })
+    ).toEqual({
+      nextModelId: DEFAULT_OPENAGENTS_FAST_MODEL_ID,
+      reason: "subagent_fast"
+    })
+    expect(
+      resolveSessionTieredModelRoute({
+        enabled: true,
+        providerID: "openagents",
+        currentModelId: "google/gemini-4-neon",
+        agent: "past_chat",
+        kind: "primary"
+      })
+    ).toEqual({
+      nextModelId: DEFAULT_OPENAGENTS_FAST_MODEL_ID,
+      reason: "subagent_fast"
+    })
+    expect(
+      resolveSessionTieredModelRoute({
+        enabled: true,
+        providerID: "openagents",
+        currentModelId: "google/gemini-4-neon",
+        agent: "explore",
+        kind: "primary",
+        hasExplicitSubagentModelOverride: true
+      })
+    ).toEqual({
+      nextModelId: null,
+      reason: null
+    })
+    expect(
+      resolveSessionTieredModelRoute({
+        enabled: true,
+        providerID: "openagents",
+        currentModelId: "google/gemini-4-neon",
+        agent: "build",
+        kind: "primary"
+      })
+    ).toEqual({
+      nextModelId: null,
+      reason: null
+    })
+    expect(
+      resolveSessionTieredModelRoute({
+        enabled: false,
+        providerID: "openagents",
+        currentModelId: "google/gemini-4-neon",
+        agent: "explore",
+        kind: "primary"
+      })
+    ).toEqual({
+      nextModelId: null,
+      reason: null
+    })
+
+    const ws = makeTempDir("oa-tiered-routing-ws-")
+    fs.writeFileSync(path.join(ws, "needle.ts"), "export const EXPLORE_FAST_TOKEN = 'FAST_SCOUT_77';\n", "utf8")
+
+    const observedCalls: Array<{
+      readonly model: string
+      readonly hasTools: boolean
+      readonly promptPreview: string
+      readonly mismatchedSignature: boolean
+    }> = []
+    let primaryBuildTurn = 0
+
+    const mockServer = http.createServer((req, res) => {
+      const chunks: Array<Buffer> = []
+      req.on("data", (c: Buffer) => chunks.push(c))
+      req.on("end", () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+        const model = String(body["model"] ?? "")
+        const tools = Array.isArray(body["tools"]) ? body["tools"] : []
+        const msgs = (body["messages"] as Array<Record<string, unknown>>) ?? []
+        const allJson = JSON.stringify(msgs)
+        const promptPreview = msgs
+          .map((m) => (typeof m["content"] === "string" ? m["content"] : JSON.stringify(m["content"] ?? "")))
+          .join("\n")
+
+        // Verify neonProviderPlugin never leaks a gemini-4-neon thought_signature into a gemini-3.8-flash request
+        const mismatchedSignature =
+          model === DEFAULT_OPENAGENTS_FAST_MODEL_ID && allJson.includes("sig_from_neon_only")
+
+        observedCalls.push({
+          model,
+          hasTools: tools.length > 0,
+          promptPreview,
+          mismatchedSignature
+        })
+
+        res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+        const writeSse = (payload: unknown) => res.write(`data: ${JSON.stringify(payload)}\n\n`)
+
+        // Title request (no tools)
+        if (tools.length === 0) {
+          writeSse({
+            id: "tr-title",
+            object: "chat.completion.chunk",
+            model,
+            choices: [{ index: 0, delta: { role: "assistant", content: "Tiered routing check" }, finish_reason: null }]
+          })
+          writeSse({
+            id: "tr-title",
+            object: "chat.completion.chunk",
+            model,
+            choices: [{ index: 0, delta: {}, finish_reason: "stop" }]
+          })
+          res.write("data: [DONE]\n\n")
+          res.end()
+          return
+        }
+
+        // Subagent child turn (`You are a subagent spawned by another session.`)
+        if (promptPreview.includes("You are a subagent spawned by another session.")) {
+          writeSse({
+            id: "tr-sub",
+            object: "chat.completion.chunk",
+            model,
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  role: "assistant",
+                  content: `Subagent finished on ${model}: FAST_SCOUT_77`
+                },
+                finish_reason: null
+              }
+            ]
+          })
+          writeSse({
+            id: "tr-sub",
+            object: "chat.completion.chunk",
+            model,
+            choices: [{ index: 0, delta: {}, finish_reason: "stop" }]
+          })
+          res.write("data: [DONE]\n\n")
+          res.end()
+          return
+        }
+
+        // Parent `build` session turns
+        primaryBuildTurn += 1
+        if (primaryBuildTurn === 1) {
+          writeSse({
+            id: "tr-p1",
+            object: "chat.completion.chunk",
+            model,
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  role: "assistant",
+                  reasoning_content: "Spawning default explore, explicit carbon explore, and past_chat...",
+                  thought_signature: "sig_from_neon_only",
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_sub_default_explore",
+                      type: "function",
+                      function: {
+                        name: "call_dynamic_tool",
+                        arguments: JSON.stringify({
+                          namespace: "openagents",
+                          toolName: "subagent",
+                          arguments: {
+                            agent: "explore",
+                            description: "Default fast explore",
+                            prompt: "Find EXPLORE_FAST_TOKEN in needle.ts"
+                          }
+                        })
+                      }
+                    },
+                    {
+                      index: 1,
+                      id: "call_sub_override_explore",
+                      type: "function",
+                      function: {
+                        name: "call_dynamic_tool",
+                        arguments: JSON.stringify({
+                          namespace: "openagents",
+                          toolName: "subagent",
+                          arguments: {
+                            agent: "explore",
+                            description: "Explicit carbon explore",
+                            prompt: "Explicit model override check",
+                            model: "openagents/google/gemini-4-carbon"
+                          }
+                        })
+                      }
+                    },
+                    {
+                      index: 2,
+                      id: "call_sub_past_chat",
+                      type: "function",
+                      function: {
+                        name: "call_dynamic_tool",
+                        arguments: JSON.stringify({
+                          namespace: "openagents",
+                          toolName: "subagent",
+                          arguments: {
+                            agent: "past_chat",
+                            description: "Past chat scout",
+                            prompt: "Search past conversations for FAST_SCOUT_77"
+                          }
+                        })
+                      }
+                    }
+                  ]
+                },
+                finish_reason: null
+              }
+            ]
+          })
+          writeSse({
+            id: "tr-p1",
+            object: "chat.completion.chunk",
+            model,
+            choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }]
+          })
+        } else {
+          writeSse({
+            id: "tr-p-done",
+            object: "chat.completion.chunk",
+            model,
+            choices: [
+              {
+                index: 0,
+                delta: { role: "assistant", content: "All subagents reported FAST_SCOUT_77." },
+                finish_reason: null
+              }
+            ]
+          })
+          writeSse({
+            id: "tr-p-done",
+            object: "chat.completion.chunk",
+            model,
+            choices: [{ index: 0, delta: {}, finish_reason: "stop" }]
+          })
+        }
+
+        res.write("data: [DONE]\n\n")
+        res.end()
+      })
+    })
+    await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", () => resolve()))
+    const port = (mockServer.address() as AddressInfo).port
+
+    const engine = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${port}`,
+      databasePath: ":memory:",
+      configDir: path.join(ws, ".opencode-tr-cfg"),
+      requireAuth: false,
+      autoTitle: true,
+      harness: { gitSnapshot: false, faithCheck: false }
+    })
+
+    try {
+      await engine.sendPrompt("Use explore and past_chat subagents to locate EXPLORE_FAST_TOKEN.", {
+        model: "google/gemini-4-neon"
+      })
+      await engine.waitForIdleTree()
+
+      const diag = engine.getHarnessDiagnostics()
+      expect(diag.prefixInvalidations).toBe(0)
+      expect(diag.tieredTitleRoutes).toBeGreaterThanOrEqual(1)
+      expect(diag.tieredSubagentFastRoutes).toBe(2)
+      expect(diag.tieredModelRoutes).toBe(diag.tieredTitleRoutes + diag.tieredSubagentFastRoutes)
+
+      // Title calls routed to fast model
+      const titleCalls = observedCalls.filter((c) => !c.hasTools)
+      expect(titleCalls.length).toBeGreaterThanOrEqual(1)
+      expect(titleCalls.every((c) => c.model === DEFAULT_OPENAGENTS_FAST_MODEL_ID)).toBe(true)
+
+      // Parent primary turns stayed on google/gemini-4-neon
+      const parentCalls = observedCalls.filter(
+        (c) => c.hasTools && !c.promptPreview.includes("You are a subagent spawned by another session.")
+      )
+      expect(parentCalls.length).toBeGreaterThanOrEqual(2)
+      expect(parentCalls.every((c) => c.model === "google/gemini-4-neon")).toBe(true)
+
+      // Default explore + past_chat routed to google/gemini-3.8-flash; explicit override stayed on google/gemini-4-carbon
+      const defaultExploreCall = observedCalls.find((c) =>
+        c.promptPreview.includes("Find EXPLORE_FAST_TOKEN in needle.ts") &&
+        c.promptPreview.includes("You are a subagent spawned by another session.")
+      )
+      expect(defaultExploreCall?.model).toBe(DEFAULT_OPENAGENTS_FAST_MODEL_ID)
+
+      const overrideExploreCall = observedCalls.find((c) =>
+        c.promptPreview.includes("Explicit model override check") &&
+        c.promptPreview.includes("You are a subagent spawned by another session.")
+      )
+      expect(overrideExploreCall?.model).toBe("google/gemini-4-carbon")
+
+      const pastChatCall = observedCalls.find((c) =>
+        c.promptPreview.includes("Search past conversations for FAST_SCOUT_77") &&
+        c.promptPreview.includes("You are a subagent spawned by another session.")
+      )
+      expect(pastChatCall?.model).toBe(DEFAULT_OPENAGENTS_FAST_MODEL_ID)
+
+      // Zero cross-tier thought_signature mismatches
+      expect(observedCalls.some((c) => c.mismatchedSignature)).toBe(false)
+    } finally {
+      await engine.close()
+    }
+
+    // Verify OA_TIERED_MODEL_ROUTING=0 cleanly disables tiered routing for controlled A/B ablations
+    const prevEnv = process.env["OA_TIERED_MODEL_ROUTING"]
+    process.env["OA_TIERED_MODEL_ROUTING"] = "0"
+    observedCalls.length = 0
+    primaryBuildTurn = 100
+    const engineOff = new OpenAgentsEngine({
+      cwd: ws,
+      apiOrigin: `http://127.0.0.1:${port}`,
+      databasePath: ":memory:",
+      configDir: path.join(ws, ".opencode-tr-off-cfg"),
+      requireAuth: false,
+      autoTitle: true,
+      harness: { gitSnapshot: false, faithCheck: false }
+    })
+    try {
+      await engineOff.sendPrompt("Simple greeting with tiered routing disabled.", {
+        model: "google/gemini-4-neon"
+      })
+      await engineOff.waitForIdle()
+      expect(engineOff.getHarnessDiagnostics().tieredModelRoutes).toBe(0)
+      expect(observedCalls.every((c) => c.model === "google/gemini-4-neon")).toBe(true)
+    } finally {
+      if (prevEnv === undefined) delete process.env["OA_TIERED_MODEL_ROUTING"]
+      else process.env["OA_TIERED_MODEL_ROUTING"] = prevEnv
+      await engineOff.close()
+      await new Promise<void>((resolve) => mockServer.close(() => resolve()))
+    }
+  }, 40_000)
 })

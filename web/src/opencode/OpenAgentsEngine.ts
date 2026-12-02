@@ -406,6 +406,10 @@ export interface OpenAgentsEngineOptions {
   readonly autoPrewarmOnSessionSwitch?: boolean | undefined
   /** Preserve model-lineage tagged Gemini `thought_signature`s across turns (default: true, #14253). */
   readonly preserveThoughtSignatures?: boolean | undefined
+  /** Optional per-HTTP-request telemetry callback for Cloud Neon inference calls (#14263). */
+  readonly onNeonTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
+  /** Create untitled OpenCode sessions so OpenCode's native `SessionTitle.generate` runs on prompt #1 (#14263). */
+  readonly autoTitle?: boolean | undefined
 }
 
 interface TrackedToolCall {
@@ -1883,6 +1887,7 @@ export class OpenAgentsEngine {
         ...(psionicOptions !== undefined ? { psionic: psionicOptions } : {}),
         onNeonTelemetry: (telemetry) => {
           self.recordHttpTurnTelemetry(telemetry)
+          self.options.onNeonTelemetry?.(telemetry)
         },
         onStreamLoopAborted: () => {
           self.harnessDiagnostics.streamLoopsAborted += 1
@@ -3727,9 +3732,12 @@ export class OpenAgentsEngine {
       const modelRef = parseModelRef(requestedModel)
 
       if (!sessionId) {
+        const autoTitle = self.options.autoTitle === true
         const created = yield* oc.sessions.create({
           location: Location.Ref.make({ directory: AbsolutePath.make(self.cwd) }),
-          title: convId ? `OpenAgents ${convId.slice(0, 12)}` : "OpenAgents",
+          ...(!autoTitle
+            ? { title: convId ? `OpenAgents ${convId.slice(0, 12)}` : "OpenAgents" }
+            : {}),
           ...(convId ? { metadata: { openagentsConversationId: convId } } : {}),
           model: modelRef
         })
@@ -4376,6 +4384,42 @@ export class OpenAgentsEngine {
 
   async waitForIdle(conversationId?: string): Promise<void> {
     await Effect.runPromise(this.waitForIdleEffect(conversationId))
+  }
+
+  /**
+   * Event-driven settle barrier across a parent session AND all spawned child subagent sessions
+   * (plus subsequent `<background-result kind="subagent">` parent wakeup turns), using reactive
+   * `oc.sessions.wait` with zero polling loops (#14263, #14266).
+   */
+  async waitForIdleTree(conversationId?: string): Promise<void> {
+    const oc = await this.start()
+    for (let round = 0; round < 16; round += 1) {
+      await this.waitForIdle(conversationId)
+      const parentSid =
+        (conversationId?.trim() ? this.convToSession.get(conversationId.trim()) : undefined) ??
+        this.activeSessionId
+      if (!parentSid) break
+      const runningChildren: Array<Session.ID> = []
+      for (const sub of this.subagents.values()) {
+        if (sub.parentSessionId === parentSid && sub.status === "running") {
+          runningChildren.push(Session.ID.make(sub.id))
+        }
+      }
+      if (runningChildren.length === 0 && !this.activeSessions.has(parentSid)) {
+        // Yield one microtask turn so any just-completed child's synthetic `<background-result>`
+        // wakeup can enqueue on `parentSid` before we inspect `activeSessions` a final time.
+        await Effect.runPromise(oc.sessions.wait({ sessionID: parentSid }))
+        if (!this.activeSessions.has(parentSid)) {
+          const newlyRunning = [...this.subagents.values()].some(
+            (sub) => sub.parentSessionId === parentSid && sub.status === "running"
+          )
+          if (!newlyRunning) break
+        }
+      }
+      for (const childId of runningChildren) {
+        await Effect.runPromise(oc.sessions.wait({ sessionID: childId }).pipe(Effect.ignore))
+      }
+    }
   }
 
   async getSessionContext(sessionId?: Session.ID): Promise<ReadonlyArray<unknown>> {

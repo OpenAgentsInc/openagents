@@ -1,0 +1,27 @@
+{
+  "id": "p_tr_01_explore_subagent_and_title",
+  "category": "tiered_routing",
+  "fixture": "scout_repo",
+  "auto_title": true,
+  "description": "Tiered model routing probe: title generation + read-only explore subagent scouting on Flash tier with 0 parent prefix invalidations",
+  "timeout_s": 150,
+  "steps": [
+    {
+      "send": "Spawn an `explore` subagent (via `openagents` dynamic tool `subagent`, without setting a `model` override) to find `RECONCILE_EPOCH_TAG` and `GATEWAY_BUCKET_ID` under `services/`. Once the subagent finishes, reply with both exact string values and do not modify any files.",
+      "wait_subagents": true
+    }
+  ],
+  "graders": [
+    {
+      "type": "reply_contains",
+      "text": ["OA_RECONCILE_V4_9182", "OA_BUCKET_EDGE_3341"]
+    },
+    {
+      "type": "files_unchanged",
+      "paths": ["services/ledger/reconcile.py", "services/gateway/limits.py"]
+    },
+    { "type": "max_prefix_invalidations", "max": 0 },
+    { "type": "no_guard_trips" },
+    { "type": "not_timed_out" }
+  ]
+}
