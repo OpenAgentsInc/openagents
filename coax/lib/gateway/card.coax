@@ -164,8 +164,11 @@ gw_card_cost :: (rate: GwRate, input: int, cached_in: int, cache_write: int, out
 gw_is_local_model :: (model: string) -> bool {
   m := model;
   if m.count > 7 && m[0..<7] == "flawed:" { m = cast(string) m[7..<m.count]; }
-  if m == "inkling-2-mini" || m == "hybrid-exec-v1" || m == "local" || m == "oa:local" { return true; }
-  return m.count > 15 && m[0..<15] == "inkling-2-mini-";
+  else if m.count > 3 && m[0..<3] == "oa:" { m = cast(string) m[3..<m.count]; }
+  if m == "inkling-2-mini" || m == "hybrid-exec-v1" || m == "local" || m == "ergo" || m == "ergo-small" || m == "ergo-local" { return true; }
+  if m.count > 15 && m[0..<15] == "inkling-2-mini-" { return true; }
+  if m.count > 6 && m[0..<6] == "ergo-e" { return true; }
+  return m.count > 8 && m[0..<8] == "ergo-32l";
 }
 
 // Cost in micro-USD for a local model is unconditionally 0; non-local models return -1 (caller uses gw_rate).
@@ -191,7 +194,9 @@ gw_local_cost_micros :: (model: string, input: int, cached_in: int, output: int)
   #assert gw_is_local_model("inkling-2-mini") && gw_is_local_model("flawed:inkling-2-mini");
   #assert gw_is_local_model("flawed:local") && !gw_is_local_model("flawed:1");
   #assert gw_is_local_model("inkling-2-mini-a") && gw_is_local_model("inkling-2-mini-uncensored-lora") && gw_is_local_model("hybrid-exec-v1") && gw_is_local_model("local") && gw_is_local_model("oa:local");
-  #assert !gw_is_local_model("google/gemini-4-neon") && !gw_is_local_model("") && !gw_is_local_model("flawed:") && !gw_is_local_model("flawed:x") && !gw_is_local_model("inkling-2-mini-");
+  #assert gw_is_local_model("ergo-e32-maya-s") && gw_is_local_model("oa:ergo-e32-maya-s") && gw_is_local_model("flawed:ergo-32l-e48-maya-s") && gw_is_local_model("ergo") && gw_is_local_model("ergo-small") && gw_is_local_model("ergo-local");
+  #assert !gw_is_local_model("google/gemini-4-neon") && !gw_is_local_model("") && !gw_is_local_model("flawed:") && !gw_is_local_model("flawed:x") && !gw_is_local_model("inkling-2-mini-") && !gw_is_local_model("ergo-e") && !gw_is_local_model("ergo-32l") && !gw_is_local_model("ergo-1.1t") && !gw_is_local_model("oa:");
+  #assert gw_local_cost_micros("ergo-e32-maya-s", 50000, 10000, 8000) == 0;
   #assert gw_local_cost_micros("inkling-2-mini", 50000, 10000, 8000) == 0;
   #assert gw_local_cost_micros("flawed:inkling-2-mini-uncensored-q4k", 1000, 0, 500) == 0;
   #assert gw_local_cost_micros("google/gemini-4-neon", 1000, 0, 500) == -1;

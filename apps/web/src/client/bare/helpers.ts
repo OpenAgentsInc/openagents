@@ -54,8 +54,24 @@ export const isFireworksModel = (modelId: string): boolean => {
   )
 }
 
+export const isPsionicErgoLocalModel = (modelId: string): boolean => {
+  const lower = modelId.trim().toLowerCase()
+  const stripped = lower.startsWith("psionic/") ? lower.slice(8) : lower
+  return (
+    stripped === "ergo-e32-maya-s" ||
+    stripped === "ergo-32l-e48-maya-s" ||
+    stripped === "ergo-e48-maya-s" ||
+    stripped === "ergo-small" ||
+    stripped === "ergo-local" ||
+    stripped.startsWith("ergo-e32") ||
+    stripped.startsWith("ergo-32l") ||
+    stripped.startsWith("ergo-e48")
+  )
+}
+
 export const isPsionicErgoModel = (modelId: string): boolean => {
   const lower = modelId.trim().toLowerCase()
+  if (isPsionicErgoLocalModel(lower)) return false
   return (
     lower === "ergo-1.1t" ||
     lower === "psionic/ergo-1.1t" ||
@@ -67,7 +83,7 @@ export const isPsionicErgoModel = (modelId: string): boolean => {
 
 export const isLocalPsionicModel = (modelId: string): boolean => {
   const lower = modelId.trim().toLowerCase()
-  if (isPsionicErgoModel(lower)) return false
+  if (isPsionicErgoModel(lower) || isPsionicErgoLocalModel(lower)) return false
   return (
     lower === "local" ||
     lower === "oa:local" ||
@@ -79,7 +95,7 @@ export const isLocalPsionicModel = (modelId: string): boolean => {
 }
 
 export const isAnyPsionicModel = (modelId: string): boolean =>
-  isLocalPsionicModel(modelId) || isPsionicErgoModel(modelId)
+  isLocalPsionicModel(modelId) || isPsionicErgoModel(modelId) || isPsionicErgoLocalModel(modelId)
 
 export const isCloudAuthBypassModel = (modelId: string): boolean =>
   isAnyPsionicModel(modelId) || isSubqModel(modelId) || isFireworksModel(modelId)
@@ -94,6 +110,7 @@ export const formatBareModelDisplayName = (rawModel: string | undefined): string
     const slashFw = clean.lastIndexOf("/")
     return slashFw >= 0 ? clean.slice(slashFw + 1) : clean
   }
+  if (isPsionicErgoLocalModel(clean)) return "Ergo E32 Maya-S"
   if (isPsionicErgoModel(clean)) return "Ergo 1.1T"
   if (isLocalPsionicModel(clean)) return "Inkling 2 Mini"
   const lower = clean.toLowerCase()
@@ -169,11 +186,13 @@ export const formatBareMessageMetricsText = (msg: BareMessage): string | undefin
       ? "SubQ"
       : rawModel && isFireworksModel(rawModel)
         ? "Fireworks"
-        : rawModel && isPsionicErgoModel(rawModel)
-          ? "Psionic"
-          : rawModel && isLocalPsionicModel(rawModel)
-            ? "Psionic Local"
-            : undefined
+        : rawModel && isPsionicErgoLocalModel(rawModel)
+          ? "Psionic Local"
+          : rawModel && isPsionicErgoModel(rawModel)
+            ? "Psionic"
+            : rawModel && isLocalPsionicModel(rawModel)
+              ? "Psionic Local"
+              : undefined
 
   if (!stats) return undefined
 
@@ -654,6 +673,41 @@ export const buildBareModelPickerOptions = (model: BareModel): Array<ModelPicker
           "ultra-fast",
           "byok",
           "fast"
+        ]
+      }
+    }
+    if (isPsionicErgoLocalModel(m.id)) {
+      const ready = Boolean(m.ready)
+      return {
+        id: m.id,
+        name: m.name,
+        providerId: "psionic",
+        providerName: "Local · Psionic",
+        contextLimit: m.contextLimit ?? 32_768,
+        outputLimit: m.outputLimit ?? 8_192,
+        local: true,
+        ready,
+        supported: true,
+        costBadge: "$0",
+        statusBadge: ready ? "Metal 4 · DSpark" : "Not Installed",
+        statusTone: ready ? "success" : "neutral",
+        detailNote: ready
+          ? "155B-A36B Sub-MoE · Zero-copy QPack + DSpark · Offline"
+          : "Place Ergo-E32-Maya-S in ~/.openagents/models/ergo-e32-maya-s",
+        supportsImages: false,
+        supportsTools: true,
+        supportsReasoning: true,
+        searchTokens: [
+          "ergo",
+          "e32",
+          "maya",
+          "small",
+          "local",
+          "offline",
+          "metal",
+          "psionic",
+          "dspark",
+          "qpack"
         ]
       }
     }

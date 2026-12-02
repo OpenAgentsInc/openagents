@@ -4,6 +4,8 @@ import os from "node:os"
 import path from "node:path"
 import {
   DEFAULT_ERGO_CONTEXT_TOKENS,
+  DEFAULT_ERGO_LOCAL_CONTEXT_TOKENS,
+  DEFAULT_ERGO_LOCAL_OUTPUT_TOKENS,
   DEFAULT_ERGO_OUTPUT_TOKENS,
   DEFAULT_FIREWORKS_CONTEXT_TOKENS,
   DEFAULT_FIREWORKS_OUTPUT_TOKENS,
@@ -15,12 +17,14 @@ import {
   FIREWORKS_DEFAULT_BASE_URL,
   FIREWORKS_PROVIDER_ID,
   OPENAGENTS_NEON_MODELS,
+  PSIONIC_ERGO_LOCAL_MODEL_ID,
   PSIONIC_ERGO_MODEL_ID,
   PSIONIC_PROVIDER_ID,
   SUBQ_CONTEXT_TOKENS,
   SUBQ_OUTPUT_TOKENS,
   SUBQ_PROVIDER_ID,
   isFireworksModelId,
+  isPsionicErgoLocalModelId,
   isPsionicErgoModelId,
   isSubqModelId,
   parseModelRef,
@@ -38,10 +42,13 @@ import type {
   LocalModelSnapshot,
   SubqEndpointStatus
 } from "../../shared/ipc.ts"
+import { resolveErgoLocalPaths } from "../psionic/ergo-local.ts"
 import type { DesktopPrefs, getSharedDesktopStore } from "../storage.ts"
+import { resolveDevRepoRoot } from "../workspace/workingDirSwitcher.ts"
 
 export const LOCAL_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${DEFAULT_PSIONIC_MODEL_ID}`
 export const ERGO_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_MODEL_ID}`
+export const ERGO_LOCAL_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_LOCAL_MODEL_ID}`
 export const SUBQ_MODEL_OPTION_ID = `${SUBQ_PROVIDER_ID}/${DEFAULT_SUBQ_MODEL_ID}`
 export const FIREWORKS_MODEL_OPTION_ID = `${FIREWORKS_PROVIDER_ID}/${FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID}`
 export const ERGO_API_KEY_SECRET_NAME = "psionic.ergo.apiKey"
@@ -86,9 +93,18 @@ export function isErgoModelSelection(modelId: string): boolean {
   return ref.providerID === PSIONIC_PROVIDER_ID && isPsionicErgoModelId(String(ref.id))
 }
 
+export function isErgoLocalModelSelection(modelId: string): boolean {
+  const ref = parseModelRef(modelId)
+  return ref.providerID === PSIONIC_PROVIDER_ID && isPsionicErgoLocalModelId(String(ref.id))
+}
+
 export function isLocalModelSelection(modelId: string): boolean {
   const ref = parseModelRef(modelId)
-  return ref.providerID === PSIONIC_PROVIDER_ID && !isPsionicErgoModelId(String(ref.id))
+  return (
+    ref.providerID === PSIONIC_PROVIDER_ID &&
+    !isPsionicErgoModelId(String(ref.id)) &&
+    !isPsionicErgoLocalModelId(String(ref.id))
+  )
 }
 
 export function isFireworksModelSelection(modelId: string): boolean {
@@ -97,13 +113,18 @@ export function isFireworksModelSelection(modelId: string): boolean {
 }
 
 export function isTextOnlyModelSelection(modelId: string): boolean {
-  return isLocalModelSelection(modelId) || isErgoModelSelection(modelId)
+  return (
+    isLocalModelSelection(modelId) ||
+    isErgoModelSelection(modelId) ||
+    isErgoLocalModelSelection(modelId)
+  )
 }
 
 export function shouldBypassCloudAuthForSubmit(selectedModel: string): boolean {
   return (
     isLocalModelSelection(selectedModel) ||
     isErgoModelSelection(selectedModel) ||
+    isErgoLocalModelSelection(selectedModel) ||
     isSubqModelSelection(selectedModel) ||
     isFireworksModelSelection(selectedModel)
   )
@@ -298,6 +319,7 @@ export function shouldEnterOfflineLocalOnlyMode(input: {
     input.hasInstalledLocalWeights ||
     isLocalModelSelection(input.selectedModel) ||
     isErgoModelSelection(input.selectedModel) ||
+    isErgoLocalModelSelection(input.selectedModel) ||
     isSubqModelSelection(input.selectedModel) ||
     isFireworksModelSelection(input.selectedModel)
   )
@@ -546,7 +568,8 @@ export function buildDesktopModelsList(
   localSnapshot: LocalModelSnapshot | null,
   ergoStatus?: ErgoEndpointStatus | null,
   subqStatus?: SubqEndpointStatus | null,
-  fireworksStatus?: FireworksEndpointStatus | null
+  fireworksStatus?: FireworksEndpointStatus | null,
+  ergoLocalReady?: boolean
 ): ReadonlyArray<DesktopModelOption> {
   const cloud: Array<DesktopModelOption> = OPENAGENTS_NEON_MODELS.filter(
     (m) => !HIDDEN_DESKTOP_PICKER_MODEL_IDS.has(m.id)
@@ -591,6 +614,24 @@ export function buildDesktopModelsList(
     local: true,
     ready
   })
+  const resolvedErgoLocalReady =
+    ergoLocalReady !== undefined
+      ? ergoLocalReady
+      : resolveErgoLocalPaths({
+          resourcesPath: typeof process.resourcesPath === "string" ? process.resourcesPath : undefined,
+          isPackaged: Boolean(typeof process.resourcesPath === "string" && !process.defaultApp),
+          repoRoot: resolveDevRepoRoot()
+        }).installed
+  if ((process.platform === "darwin" && process.arch === "arm64") || ergoLocalReady !== undefined) {
+    cloud.push({
+      id: ERGO_LOCAL_MODEL_OPTION_ID,
+      name: "Ergo E32 Maya-S (Local · $0)",
+      contextLimit: DEFAULT_ERGO_LOCAL_CONTEXT_TOKENS,
+      outputLimit: DEFAULT_ERGO_LOCAL_OUTPUT_TOKENS,
+      local: true,
+      ready: resolvedErgoLocalReady
+    })
+  }
   const ergoCtx =
     ergoStatus?.maxCtx && ergoStatus.maxCtx >= 4096
       ? ergoStatus.maxCtx

@@ -38,8 +38,6 @@ import {
   resolveInferenceEndpointUrl
 } from "./neonProviderPlugin.ts"
 import {
-  DEFAULT_ERGO_CONTEXT_TOKENS,
-  isPsionicErgoModelId,
   PSIONIC_PROVIDER_ID,
   type PsionicProviderPluginOptions,
   type PsionicTurnTelemetry
@@ -58,7 +56,6 @@ import {
 import {
   createEmptyHarnessDiagnostics,
   DEFAULT_NEON_CONTEXT_TOKENS,
-  DEFAULT_PSIONIC_CONTEXT_TOKENS,
   type OaHarnessDiagnostics
 } from "./oaHarnessCore.ts"
 import {
@@ -119,7 +116,9 @@ import {
 import {
   makeOpenAgentsOpenCodeLayer,
   normalizeBase64ForAttachment,
-  parseModelRef
+  parseModelRef,
+  resolveProviderDisplayLabel,
+  resolvePsionicActiveContextTokens
 } from "./engine/openCodeLayer.ts"
 import {
   canonicalDir,
@@ -530,25 +529,13 @@ export class OpenAgentsEngine {
       }
     }
     if (ref.providerID === PSIONIC_PROVIDER_ID) {
-      if (isPsionicErgoModelId(String(ref.id))) {
-        const rawErgo = this.options.psionic?.getErgoContextLimit?.()
-        const contextTokens =
-          typeof rawErgo === "number" && Number.isFinite(rawErgo) && rawErgo >= 4096
-            ? Math.floor(rawErgo)
-            : DEFAULT_ERGO_CONTEXT_TOKENS
-        return {
-          providerID: PSIONIC_PROVIDER_ID,
-          contextTokens
-        }
-      }
-      const rawLimit = this.options.psionic?.getContextLimit()
-      const contextTokens =
-        typeof rawLimit === "number" && Number.isFinite(rawLimit) && rawLimit > 0
-          ? Math.max(1024, Math.floor(rawLimit))
-          : (this.options.harness?.contextWindowTokens ?? DEFAULT_PSIONIC_CONTEXT_TOKENS)
       return {
         providerID: PSIONIC_PROVIDER_ID,
-        contextTokens
+        contextTokens: resolvePsionicActiveContextTokens(
+          String(ref.id),
+          this.options.psionic,
+          this.options.harness?.contextWindowTokens
+        )
       }
     }
     if (ref.providerID === SUBQ_PROVIDER_ID) {
@@ -2425,16 +2412,7 @@ export class OpenAgentsEngine {
           (sessionID ? this.sessionModel.get(sessionID) : undefined) ??
             (this.lastRequestedModel || this.selectedModel)
         )
-        const providerLabel =
-          activeRef.providerID === SUBQ_PROVIDER_ID
-            ? "SubQ Savant"
-            : activeRef.providerID === FIREWORKS_PROVIDER_ID
-              ? "Fireworks AI"
-              : activeRef.providerID === PSIONIC_PROVIDER_ID
-                ? isPsionicErgoModelId(String(activeRef.id))
-                  ? "Psionic Ergo 1.1T"
-                  : "Psionic Local"
-                : `${activeRef.providerID}/${activeRef.id}`
+        const providerLabel = resolveProviderDisplayLabel(activeRef)
         const message =
           typeof errObj?.["message"] === "string" && errObj["message"].trim().length > 0
             ? errObj["message"].trim()

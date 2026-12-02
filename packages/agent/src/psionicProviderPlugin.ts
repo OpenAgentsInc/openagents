@@ -23,9 +23,30 @@ import {
 export const PSIONIC_PROVIDER_ID = "psionic"
 export const DEFAULT_PSIONIC_MODEL_ID = "inkling-2-mini"
 export const PSIONIC_ERGO_MODEL_ID = "ergo-1.1t"
+export const PSIONIC_ERGO_LOCAL_MODEL_ID = "ergo-e32-maya-s"
 export const DEFAULT_ERGO_CONTEXT_TOKENS = 131_072
 export const DEFAULT_ERGO_OUTPUT_TOKENS = 16_384
 export const DEFAULT_ERGO_BASE_URL = "http://127.0.0.1:8091/v1"
+export const DEFAULT_ERGO_LOCAL_CONTEXT_TOKENS = 32_768
+export const DEFAULT_ERGO_LOCAL_OUTPUT_TOKENS = 8_192
+export const DEFAULT_ERGO_LOCAL_BASE_URL = "http://127.0.0.1:8092/v1"
+
+export const isPsionicErgoLocalModelId = (rawModelId: string | undefined | null): boolean => {
+  const clean = (rawModelId ?? "").trim().toLowerCase()
+  const stripped = clean.startsWith(`${PSIONIC_PROVIDER_ID}/`)
+    ? clean.slice(PSIONIC_PROVIDER_ID.length + 1)
+    : clean
+  return (
+    stripped === PSIONIC_ERGO_LOCAL_MODEL_ID ||
+    stripped === "ergo-32l-e48-maya-s" ||
+    stripped === "ergo-e48-maya-s" ||
+    stripped === "ergo-small" ||
+    stripped === "ergo-local" ||
+    stripped.startsWith("ergo-e32") ||
+    stripped.startsWith("ergo-32l") ||
+    stripped.startsWith("ergo-e48")
+  )
+}
 
 export const isPsionicErgoModelId = (rawModelId: string | undefined | null): boolean => {
   const clean = (rawModelId ?? "").trim().toLowerCase()
@@ -97,6 +118,10 @@ export interface PsionicProviderPluginOptions {
   /** Optional Bearer API key for authenticated remote Psionic Ergo 1.1T endpoints. */
   readonly getErgoApiKey?: (() => string | null | undefined) | undefined
   readonly getErgoContextLimit?: (() => number) | undefined
+  /** Optional supervisor resolvers for local macOS Metal 4 `psionic-ergo-metal --serve` (`#14245`). */
+  readonly ensureErgoLocalServerBaseUrl?: (() => Promise<string>) | undefined
+  readonly restartErgoLocalServer?: (() => Promise<string>) | undefined
+  readonly getErgoLocalContextLimit?: (() => number) | undefined
   readonly onTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
   /** Optional predicate signaling that the harness detected a repeat/loop on this session (`#14226`). Returns boolean or severity level `0 | 1 | 2`. */
   readonly shouldBumpSampling?: ((sessionID?: string) => boolean | 0 | 1 | 2) | undefined
@@ -551,10 +576,11 @@ export const resolvePsionicErgoHealthUrl = (rawBaseUrl: string): string => {
 }
 
 export const normalizePsionicErgoRequestBody = (
-  bodyObj: Record<string, unknown>
+  bodyObj: Record<string, unknown>,
+  targetModelId: string = PSIONIC_ERGO_MODEL_ID
 ): Record<string, unknown> => {
   const next: Record<string, unknown> = { ...bodyObj }
-  next["model"] = PSIONIC_ERGO_MODEL_ID
+  next["model"] = targetModelId
   if (next["stream"] === true) {
     const existingOpts =
       typeof next["stream_options"] === "object" &&
@@ -745,12 +771,14 @@ export const createPsionicProviderPlugin = (
         const providerID = Provider.ID.make(PSIONIC_PROVIDER_ID)
         const modelID = Model.ID.make(DEFAULT_PSIONIC_MODEL_ID)
         const ergoModelID = Model.ID.make(PSIONIC_ERGO_MODEL_ID)
+        const ergoLocalModelID = Model.ID.make(PSIONIC_ERGO_LOCAL_MODEL_ID)
         const requestStartPerf = new WeakMap<Request, number>()
         const requestMeta = new WeakMap<
           Request,
-          { readonly isErgo: boolean; readonly modelId: string; readonly sessionId?: string | undefined }
+          { readonly isErgo: boolean; readonly isErgoLocal: boolean; readonly modelId: string; readonly sessionId?: string | undefined }
         >()
         const lastRequestWasErgoBySession = new Map<string, boolean>()
+        const lastRequestWasErgoLocalBySession = new Map<string, boolean>()
 
         yield* ctx.provider.transform((editor) => {
           const contextLimit = Math.max(1024, Math.floor(options.getContextLimit()))
@@ -822,6 +850,47 @@ export const createPsionicProviderPlugin = (
             ]
           }
 
+          const rawErgoLocalCtx = options.getErgoLocalContextLimit?.()
+          const ergoLocalContextLimit =
+            typeof rawErgoLocalCtx === "number" &&
+            Number.isFinite(rawErgoLocalCtx) &&
+            rawErgoLocalCtx >= 4096
+              ? Math.floor(rawErgoLocalCtx)
+              : DEFAULT_ERGO_LOCAL_CONTEXT_TOKENS
+          const ergoLocalBase = Model.Info.default(providerID, ergoLocalModelID)
+          const ergoLocalModel: Model.Info = {
+            ...ergoLocalBase,
+            name: "Ergo E32 Maya-S (Local · $0)",
+            enabled: true,
+            capabilities: {
+              ...ergoLocalBase.capabilities,
+              tools: true,
+              temperature: true,
+              input: ["text"],
+              output: ["text"]
+            },
+            compatibility: {
+              reasoningField: "reasoning_content"
+            },
+            limit: {
+              context: ergoLocalContextLimit,
+              output: Math.min(
+                DEFAULT_ERGO_LOCAL_OUTPUT_TOKENS,
+                Math.floor(ergoLocalContextLimit / 4)
+              )
+            },
+            cost: [
+              {
+                input: Money.USDPerMillionTokens.zero,
+                output: Money.USDPerMillionTokens.zero,
+                cache: {
+                  read: Money.USDPerMillionTokens.zero,
+                  write: Money.USDPerMillionTokens.zero
+                }
+              }
+            ]
+          }
+
           editor.add({
             info: {
               ...Provider.Info.empty(providerID),
@@ -833,7 +902,7 @@ export const createPsionicProviderPlugin = (
                 apiKey: "psionic-local"
               }
             },
-            models: [model, ergoModel]
+            models: [model, ergoModel, ergoLocalModel]
           })
         })
 
@@ -860,9 +929,11 @@ export const createPsionicProviderPlugin = (
 
               const requestedModelRaw =
                 typeof parsedBody?.["model"] === "string" ? parsedBody["model"] : ""
-              const isErgo = isPsionicErgoModelId(requestedModelRaw)
+              const isErgoLocal = isPsionicErgoLocalModelId(requestedModelRaw)
+              const isErgo = !isErgoLocal && isPsionicErgoModelId(requestedModelRaw)
               if (event.sessionID) {
                 lastRequestWasErgoBySession.set(event.sessionID, isErgo)
+                lastRequestWasErgoLocalBySession.set(event.sessionID, isErgoLocal)
               }
 
               let targetUrl: string
@@ -871,7 +942,17 @@ export const createPsionicProviderPlugin = (
               headers.delete("content-length")
               headers.set("x-openagents-client", "opencode-v2-effect")
 
-              if (isErgo) {
+              if (isErgoLocal) {
+                const rawErgoLocalBase = options.ensureErgoLocalServerBaseUrl
+                  ? yield* Effect.promise(() => options.ensureErgoLocalServerBaseUrl!())
+                  : (process.env["OA_PSIONIC_ERGO_LOCAL_URL"] ?? DEFAULT_ERGO_LOCAL_BASE_URL)
+                targetUrl = resolvePsionicErgoChatCompletionsUrl(rawErgoLocalBase)
+                if (parsedBody !== null) {
+                  bodyText = JSON.stringify(
+                    normalizePsionicErgoRequestBody(parsedBody, PSIONIC_ERGO_LOCAL_MODEL_ID)
+                  )
+                }
+              } else if (isErgo) {
                 const rawErgoBase = options.resolveErgoServerBaseUrl
                   ? yield* Effect.promise(() =>
                       Promise.resolve(options.resolveErgoServerBaseUrl!())
@@ -916,9 +997,12 @@ export const createPsionicProviderPlugin = (
               requestStartPerf.set(nextRequest, performance.now())
               requestMeta.set(nextRequest, {
                 isErgo,
-                modelId: isErgo
-                  ? `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_MODEL_ID}`
-                  : `${PSIONIC_PROVIDER_ID}/${DEFAULT_PSIONIC_MODEL_ID}`,
+                isErgoLocal,
+                modelId: isErgoLocal
+                  ? `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_LOCAL_MODEL_ID}`
+                  : isErgo
+                    ? `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_MODEL_ID}`
+                    : `${PSIONIC_PROVIDER_ID}/${DEFAULT_PSIONIC_MODEL_ID}`,
                 ...(event.sessionID ? { sessionId: event.sessionID } : {})
               })
               event.request = nextRequest
@@ -933,7 +1017,7 @@ export const createPsionicProviderPlugin = (
               if (!options.onTelemetry) return
               const startPerfMs = requestStartPerf.get(event.request) ?? performance.now()
               const meta = requestMeta.get(event.request)
-              const isErgo = meta?.isErgo === true
+              const isErgo = meta?.isErgo === true || meta?.isErgoLocal === true
               event.response = wrapPsionicResponseForTelemetry(event.response, {
                 startPerfMs,
                 isDsparkActive: () => (isErgo ? true : options.isDsparkActive?.() === true),
@@ -953,6 +1037,33 @@ export const createPsionicProviderPlugin = (
               const status = event.error.status
               // Never retry HTTP 400 client/schema errors.
               if (status === 400) {
+                event.decision = { retry: false }
+                return
+              }
+              const sessionWasErgoLocal = event.sessionID
+                ? lastRequestWasErgoLocalBySession.get(event.sessionID) === true
+                : false
+              if (sessionWasErgoLocal) {
+                if (event.attempt > 2) {
+                  event.decision = { retry: false }
+                  return
+                }
+                if (status === undefined || status === 502 || status === 503) {
+                  if (options.restartErgoLocalServer) {
+                    const restarted = yield* Effect.promise(() =>
+                      options
+                        .restartErgoLocalServer!()
+                        .then(() => true)
+                        .catch(() => false)
+                    )
+                    if (!restarted) {
+                      event.decision = { retry: false }
+                      return
+                    }
+                  }
+                  event.decision = { retry: true, delay: 300 }
+                  return
+                }
                 event.decision = { retry: false }
                 return
               }

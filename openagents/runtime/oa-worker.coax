@@ -813,7 +813,30 @@ fww_local_reachable :: (local_base: string) -> bool {
   return st == 0;
 }
 
-fww_local_installed :: (home: string) -> bool {
+fww_strip_local_prefix :: (raw: string) -> string {
+  s := flawed_wire_strip_model(raw);
+  if flawed_aw_starts(s, "psionic:") { s = cast(string) s[8..<s.count]; }
+  else if flawed_aw_starts(s, "local:") { s = cast(string) s[6..<s.count]; }
+  return s;
+}
+
+fww_is_ergo_model :: (raw: string) -> bool {
+  s := fww_strip_local_prefix(raw);
+  return s == "ergo" || s == "ergo-small" || s == "ergo-local"
+      || flawed_aw_starts(s, "ergo-e32")
+      || flawed_aw_starts(s, "ergo-e48")
+      || flawed_aw_starts(s, "ergo-32l")
+      || flawed_aw_starts(s, "ergo-");
+}
+
+fww_ergo_model_dir_name :: (raw: string) -> string {
+  s := fww_strip_local_prefix(raw);
+  if flawed_aw_starts(s, "ergo-32l") { return "ergo-32l-e48-maya-s"; }
+  if flawed_aw_starts(s, "ergo-e48") { return "ergo-e48-maya-s"; }
+  return "ergo-e32-maya-s";
+}
+
+fww_inkling_installed :: (home: string) -> bool {
   if home.count == 0 { return false; }
   pb: [1024] u8;
   return fs_exists(fs_join(home, ".openagents/models/inkling-2-mini", pb[..]))
@@ -826,7 +849,111 @@ fww_local_installed :: (home: string) -> bool {
       || fs_exists(fs_join(home, ".openagents/models/inkling-2-mini-custom", pb[..]));
 }
 
+fww_ergo_dir_ready :: (home: string, dir: string) -> bool {
+  if home.count == 0 || dir.count == 0 { return false; }
+  mb: [1024] u8; sb: [1024] u8; qb: [1024] u8;
+  mn := fww_cat(mb[..], 0, ".openagents/models/");
+  mn = fww_cat(mb[..], mn, dir);
+  mdir := fs_join(home, cast(string) mb[0..<mn], sb[..]);
+  if mdir.count == 0 { return false; }
+  p0: [1024] u8;
+  return fs_exists(fs_join(mdir, "shard-00.qpack", p0[..]))
+      && fs_exists(fs_join(mdir, "qz_card.json", qb[..]));
+}
+
+fww_ergo_installed :: (home: string, raw: string) -> bool {
+  if home.count == 0 { return false; }
+  if fww_is_ergo_model(raw) {
+    return fww_ergo_dir_ready(home, fww_ergo_model_dir_name(raw));
+  }
+  return fww_ergo_dir_ready(home, "ergo-e32-maya-s")
+      || fww_ergo_dir_ready(home, "ergo-32l-e48-maya-s")
+      || fww_ergo_dir_ready(home, "ergo-e48-maya-s");
+}
+
+fww_local_installed :: (home: string) -> bool {
+  return fww_inkling_installed(home) || fww_ergo_installed(home, "");
+}
+
+fww_ergo_port_from_base :: (url: string, out: [] u8) -> string {
+  b := flawed_aw_trim_slash(url);
+  pfx := "http://127.0.0.1:";
+  if flawed_aw_starts(b, pfx) && b.count > pfx.count {
+    rest := cast(string) b[pfx.count..<b.count];
+    ok := rest.count > 0 && rest.count <= 5;
+    for c: rest { if c < '0' || c > '9' { ok = false; } }
+    if ok {
+      n := fww_keep(out, rest);
+      return cast(string) out[0..<n];
+    }
+  }
+  return "8092";
+}
+
+fww_try_ergo_runtime_dir :: (dir: string, out_bin: [] u8, out_met: [] u8, nb: [] int, nm: [] int) -> bool {
+  if dir.count == 0 { return false; }
+  bb: [1024] u8; mb: [1024] u8;
+  bp := fs_join(dir, "psionic-ergo-metal", bb[..]);
+  mp := fs_join(dir, "ergo-kernels.metal", mb[..]);
+  if bp.count > 0 && mp.count > 0 && fs_exists(bp) && fs_exists(mp) {
+    nb[0] = fww_keep(out_bin, bp);
+    nm[0] = fww_keep(out_met, mp);
+    return nb[0] > 0 && nm[0] > 0;
+  }
+  return false;
+}
+
+fww_find_ergo_runtime :: (home: string, cwd: string, out_bin: [] u8, out_met: [] u8, nb: [] int, nm: [] int) -> bool {
+  if fww_try_ergo_runtime_dir("/Applications/OpenAgents.app/Contents/Resources", out_bin, out_met, nb, nm) { return true; }
+  hb: [1024] u8;
+  if home.count > 0 && fww_try_ergo_runtime_dir(fs_join(home, ".openagents/bin", hb[..]), out_bin, out_met, nb, nm) { return true; }
+  if cwd.count > 0 {
+    cb1: [1024] u8; cb2: [1024] u8;
+    if fww_try_ergo_runtime_dir(fs_join(cwd, "psionic/build-ergo", cb1[..]), out_bin, out_met, nb, nm) { return true; }
+    if fww_try_ergo_runtime_dir(fs_join(cwd, "coax/web/build/tools/ergo-metal", cb2[..]), out_bin, out_met, nb, nm) { return true; }
+  }
+  return false;
+}
+
+fww_ergo_ensure_server :: (home: string, cwd: string, req_model: string, lbase_env: string, probe_only: bool) -> bool {
+  url := ifx lbase_env.count > 0 then lbase_env else "http://127.0.0.1:8092";
+  if fww_local_reachable(url) { return true; }
+  if probe_only { return fww_ergo_installed(home, req_model); }
+  if !fww_ergo_installed(home, req_model) { return false; }
+  bin_b: [1024] u8; met_b: [1024] u8;
+  nb := [1] int.[0]; nm := [1] int.[0];
+  if !fww_find_ergo_runtime(home, cwd, bin_b[..], met_b[..], nb[..], nm[..]) { return false; }
+  rel_b: [256] u8; md_b: [1024] u8; pt_b: [16] u8;
+  rn := fww_cat(rel_b[..], 0, ".openagents/models/");
+  rn = fww_cat(rel_b[..], rn, fww_ergo_model_dir_name(req_model));
+  mdir := fs_join(home, cast(string) rel_b[0..<rn], md_b[..]);
+  if mdir.count == 0 { return false; }
+  port_s := fww_ergo_port_from_base(url, pt_b[..]);
+  h := proc_new();
+  if h < 0 { return false; }
+  ok := proc_arg(h, cast(string) bin_b[0..<nb[0]])
+     && proc_arg(h, "--model-dir") && proc_arg(h, mdir)
+     && proc_arg(h, "--kernels") && proc_arg(h, cast(string) met_b[0..<nm[0]])
+     && proc_arg(h, "--serve")
+     && proc_arg(h, "--host") && proc_arg(h, "127.0.0.1")
+     && proc_arg(h, "--port") && proc_arg(h, port_s)
+     && proc_arg(h, "--spec-k") && proc_arg(h, "7")
+     && proc_quiet(h) && proc_detach(h);
+  if !ok || proc_start(h) != 0 { _ = proc_release(h); return false; }
+  _ = proc_release(h);
+  t0 := proc_now_ms();
+  while proc_now_ms() - t0 < 25000 {
+    if fww_local_reachable(url) { return true; }
+    proc_sleep(250);
+  }
+  return fww_local_reachable(url);
+}
+
 fww_local_variant_short :: (pm: string) -> string {
+  if pm == "ergo-e32-maya-s" { return "Ergo E32 Maya-S"; }
+  if pm == "ergo-e48-maya-s" { return "Ergo E48 Maya-S"; }
+  if pm == "ergo-32l-e48-maya-s" { return "Ergo 32L-E48 Maya-S"; }
+  if pm == "ergo" || pm == "ergo-small" || pm == "ergo-local" { return "Ergo Small"; }
   if pm == "inkling-2-mini-uncensored-lora" { return "Uncensored LoRA"; }
   if pm == "inkling-2-mini-uncensored-maple" { return "Uncensored (Maple)"; }
   if pm == "inkling-2-mini-uncensored-q4k" { return "Uncensored AD-Q4_K"; }
@@ -839,16 +966,23 @@ fww_local_variant_short :: (pm: string) -> string {
   return pm;
 }
 
-fww_cat_local_label :: (out: [] u8, at: int) -> int {
+fww_cat_local_label_for :: (req_model: string, out: [] u8, at: int) -> int {
   n := fww_cat(out, at, "Local Psionic");
   pb: [128] u8;
   pm := fww_trim(cl_getenv("PSIONIC_MODEL", pb[..]));
+  if pm.count == 0 && fww_is_ergo_model(req_model) {
+    pm = fww_ergo_model_dir_name(req_model);
+  }
   if pm.count > 0 {
     n = fww_cat(out, n, " (");
     n = fww_cat(out, n, fww_local_variant_short(pm));
     n = fww_cat(out, n, ")");
   }
   return n;
+}
+
+fww_cat_local_label :: (out: [] u8, at: int) -> int {
+  return fww_cat_local_label_for("", out, at);
 }
 
 fww_vertex_label :: (auth: [] FwAuth, out: [] u8) -> int {
@@ -1185,7 +1319,7 @@ fww_resolve_auth :: (cfg: [] FwConfig, home: string, req_model: string, auth: []
 
   // Probe summary for --auth in Settings -> Agent
   if probe_only && pref == FLAWED_BE_AUTO {
-    has_local := fww_local_installed(home) || fww_local_reachable(lbase);
+    has_local := fww_local_installed(home) || fww_local_reachable(lbase) || (lbase.count == 0 && fww_local_reachable("http://127.0.0.1:8092"));
     has_ours := fww_try_ours_auth(home, auth);
     has_vx := fww_vertex_has_creds(auth);
     src_b: [32] u8; nsrc := [1] int.[0];
@@ -1232,15 +1366,26 @@ fww_resolve_auth :: (cfg: [] FwConfig, home: string, req_model: string, auth: []
 
   wants_local := pref == FLAWED_BE_LOCAL || (pref == FLAWED_BE_AUTO && flawed_wire_is_local_model(req_model));
   if wants_local {
-    if replaying || probe_only && fww_local_installed(home) || fww_local_reachable(lbase) {
+    pm_b: [128] u8; cwd_b: [FS_PATH_MAX] u8;
+    pm_env := fww_trim(cl_getenv("PSIONIC_MODEL", pm_b[..]));
+    want_ergo := fww_is_ergo_model(req_model) || fww_is_ergo_model(pm_env) || (!fww_inkling_installed(home) && fww_ergo_installed(home, req_model));
+    local_ok := false;
+    if replaying {
+      local_ok = true;
+    } else if want_ergo {
+      local_ok = fww_ergo_ensure_server(home, fs_cwd(cwd_b[..]), ifx fww_is_ergo_model(req_model) then req_model else pm_env, lbase, probe_only);
+    } else {
+      local_ok = (probe_only && fww_local_installed(home)) || fww_local_reachable(lbase);
+    }
+    if local_ok {
       auth[0].ok = true;
       auth[0].backend = FLAWED_BE_LOCAL;
       auth[0].nsource = fww_keep(auth[0].source[..], "local");
-      auth[0].nlabel = fww_cat_local_label(auth[0].label[..], 0);
+      auth[0].nlabel = fww_cat_local_label_for(req_model, auth[0].label[..], 0);
       return;
     }
     auth[0].nsource = fww_keep(auth[0].source[..], "local_offline");
-    auth[0].nlabel = fww_keep(auth[0].label[..], "Local Psionic server not running (start Inkling 2 Mini or switch to OpenAgents Cloud)");
+    auth[0].nlabel = fww_keep(auth[0].label[..], "Local Psionic server not running (install Ergo/Inkling local model or switch to OpenAgents Cloud)");
     return;
   }
 
@@ -3734,8 +3879,8 @@ fww_build_openai_body_for_agent_mcp :: (
       } else {
         jo_key(o[..], "content"); jo_raw(o[..], "null");
       }
-      // Only replay reasoning_content on the immediately preceding assistant turn to prevent KV/prefill bloat on 32K local context.
-      if is_local && has_think && i + 1 >= h[0].nmsgs {
+      // Preserve reasoning_content across all turns on Ergo so <ctrl1>...<ctrl2> KV prefix cache stays 100% intact across tool loops and Turn 2+.
+      if is_local && has_think && (fww_is_ergo_model(model) || i + 1 >= h[0].nmsgs || (i + 2 == h[0].nmsgs && h[0].msgs[i + 1].role == FWW_MROLE_TOOL_RESULTS)) {
         jo_key(o[..], "reasoning_content");
         for b: 0..<msg.nblocks {
           if msg.blocks[b].kind == FWW_MB_THINK {
@@ -9348,11 +9493,18 @@ fww_start_request :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
   } else if is_local {
     lb: [128] u8;
     pm := fww_trim(cl_getenv("PSIONIC_MODEL", lb[..]));
-    if pm.count > 0 {
+    stripped := fww_strip_local_prefix(raw_m);
+    rhome := cast(string) r[0].home[0..<r[0].nhome];
+    if fww_is_ergo_model(stripped) {
+      wire_model = ifx stripped == "ergo" || stripped == "ergo-small" || stripped == "ergo-local" then "ergo-e32-maya-s" else stripped;
+    } else if pm.count > 0 {
       wire_model = pm;
+    } else if flawed_aw_starts(stripped, "inkling-2-mini") {
+      wire_model = stripped;
+    } else if fww_ergo_installed(rhome, "") && !fww_inkling_installed(rhome) {
+      wire_model = "ergo-e32-maya-s";
     } else {
-      stripped := flawed_wire_strip_model(raw_m);
-      wire_model = ifx flawed_aw_starts(stripped, "inkling-2-mini") then stripped else "inkling-2-mini";
+      wire_model = "inkling-2-mini";
     }
   } else {
     n := flawed_wire_gemini_model(raw_m, mdl_b[..]);
@@ -9446,6 +9598,10 @@ fww_start_request :: (r: [] FwRun, cfg: [] FwConfig, auth: [] FwAuth, h: [] FwHi
   ub: [512] u8;
   lbase_b: [512] u8;
   lbase := fww_trim(cl_getenv("PSIONIC_BASE_URL", lbase_b[..]));
+  if is_local && fww_is_ergo_model(wire_model) {
+    _ = fww_ergo_ensure_server(cast(string) r[0].home[0..<r[0].nhome], cwd_now, wire_model, lbase, false);
+    if lbase.count == 0 { lbase = "http://127.0.0.1:8092"; }
+  }
   vx_proj := cast(string) auth[0].vx_project[0..<auth[0].nvx_project];
   vx_loc := cast(string) auth[0].vx_location[0..<auth[0].nvx_location];
   ep_base := cast(string) cfg[0].base_url[0..<cfg[0].nbase_url];
@@ -15600,3 +15756,59 @@ fww_find_bytes :: (hay: string, needle: string) -> int {
   #assert fww_account_auth_body_ok("{\"logged_in\":true,\"account\":\"wos_user_01ABC\",\"email\":\"a@b.com\"}");
 }
 
+#test "oa_worker_ergo_local_wiring" {
+  #assert fww_is_ergo_model("ergo-e32-maya-s");
+  #assert fww_is_ergo_model("psionic:ergo-e32-maya-s");
+  #assert fww_is_ergo_model("local:ergo-32l-e48-maya-s");
+  #assert fww_is_ergo_model("ergo-small");
+  #assert !fww_is_ergo_model("inkling-2-mini");
+  #assert !fww_is_ergo_model("google/gemini-4-neon");
+
+  #assert fww_ergo_model_dir_name("ergo-e32-maya-s") == "ergo-e32-maya-s";
+  #assert fww_ergo_model_dir_name("ergo-32l-e48-maya-s") == "ergo-32l-e48-maya-s";
+  #assert fww_ergo_model_dir_name("ergo-e48-maya-s") == "ergo-e48-maya-s";
+  #assert fww_ergo_model_dir_name("ergo") == "ergo-e32-maya-s";
+  #assert fww_local_variant_short("ergo-e32-maya-s") == "Ergo E32 Maya-S";
+  #assert fww_local_variant_short("ergo-32l-e48-maya-s") == "Ergo 32L-E48 Maya-S";
+
+  pt: [16] u8;
+  #assert fww_ergo_port_from_base("", pt[..]) == "8092";
+  #assert fww_ergo_port_from_base("http://127.0.0.1:8092", pt[..]) == "8092";
+  #assert fww_ergo_port_from_base("http://127.0.0.1:18092/", pt[..]) == "18092";
+
+  // Verify Ergo multi-turn + tool-result history keeps reasoning_content intact for 100% KV prefix reuse
+  cfg: [1] FwConfig;
+  h: [1] FwHist;
+  fww_hist_push_user(h[..], "read file");
+  a0 := [1] int.[0];
+  h[0].msgs[1] = FwMsg.{role = FWW_MROLE_ASSISTANT, nblocks = 2};
+  tb := FwBlock.{kind = FWW_MB_THINK};
+  tb.text_n = fww_slab_put(h[..], "plan step 1", a0[..]); tb.text_at = a0[0];
+  ub := FwBlock.{kind = FWW_MB_TOOL_USE};
+  ub.id_n = fww_slab_put(h[..], "call_1", a0[..]); ub.id_at = a0[0];
+  ub.name_n = fww_slab_put(h[..], "Read", a0[..]); ub.name_at = a0[0];
+  ub.text_n = fww_slab_put(h[..], "{\"file_path\":\"a.c\"}", a0[..]); ub.text_at = a0[0];
+  h[0].msgs[1].blocks[0] = tb;
+  h[0].msgs[1].blocks[1] = ub;
+  h[0].msgs[2] = FwMsg.{role = FWW_MROLE_TOOL_RESULTS, nblocks = 1};
+  rb := FwBlock.{kind = FWW_MB_TOOL_RES};
+  rb.id_n = fww_slab_put(h[..], "call_1", a0[..]); rb.id_at = a0[0];
+  rb.name_n = fww_slab_put(h[..], "Read", a0[..]); rb.name_at = a0[0];
+  rb.text_n = fww_slab_put(h[..], "int main(){}", a0[..]); rb.text_at = a0[0];
+  h[0].msgs[2].blocks[0] = rb;
+  h[0].msgs[3] = FwMsg.{role = FWW_MROLE_ASSISTANT, nblocks = 2};
+  tb2 := FwBlock.{kind = FWW_MB_THINK};
+  tb2.text_n = fww_slab_put(h[..], "plan step 2", a0[..]); tb2.text_at = a0[0];
+  xb2 := FwBlock.{kind = FWW_MB_TEXT};
+  xb2.text_n = fww_slab_put(h[..], "done", a0[..]); xb2.text_at = a0[0];
+  h[0].msgs[3].blocks[0] = tb2;
+  h[0].msgs[3].blocks[1] = xb2;
+  h[0].nmsgs = 4;
+  fww_hist_push_user(h[..], "follow up");
+  body: [16384] u8;
+  bn := fww_build_openai_body(cfg[..], h[..], "ergo-e32-maya-s", "high", "sys", true, 32768, true, false, body[..]);
+  bs := cast(string) body[0..<bn];
+  #assert bn > 0;
+  #assert fww_contains_ci(bs, "\"reasoning_content\":\"plan step 1\"");
+  #assert fww_contains_ci(bs, "\"reasoning_content\":\"plan step 2\"");
+}

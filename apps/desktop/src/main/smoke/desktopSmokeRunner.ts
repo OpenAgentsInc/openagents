@@ -14,6 +14,7 @@ import {
   type PsionicHardwareReport
 } from "../psionic/index.ts"
 import {
+  ERGO_LOCAL_MODEL_OPTION_ID,
   FIREWORKS_MODEL_OPTION_ID,
   LOCAL_MODEL_OPTION_ID,
   SUBQ_MODEL_OPTION_ID,
@@ -309,6 +310,88 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
             fireworksE2E = { pickerFound: false, rowFound: false, rowText: null, triggerTextAfter: null, replyText: null, footerText: null };
           }
         }
+        let ergoLocalE2E = null;
+        if (${JSON.stringify(process.env["OA_SMOKE_ERGO_LOCAL"] === "1")}) {
+          const waitForSelector = async (selector, timeoutMs) => {
+            const until = Date.now() + timeoutMs;
+            while (Date.now() < until) {
+              const el = document.querySelector(selector);
+              if (el) return el;
+              await new Promise((r) => setTimeout(r, 100));
+            }
+            return null;
+          };
+          let trigger = await waitForSelector('[data-testid="bare-model-trigger"]', 5000);
+          if (!trigger) {
+            const localBtn = document.querySelector('[data-testid="bare-login-local-only-btn"]');
+            if (localBtn) localBtn.click();
+            trigger = await waitForSelector('[data-testid="bare-model-trigger"]', 5000);
+          }
+          if (trigger) {
+            trigger.click();
+            const ergoRow = await waitForSelector('[data-testid="model-picker-row-psionic/ergo-e32-maya-s"]', 5000);
+            if (ergoRow) {
+              const rowText = ergoRow.textContent?.trim() || "";
+              ergoRow.click();
+              await new Promise((r) => setTimeout(r, 250));
+              const triggerTextAfter = document.querySelector('[data-testid="bare-model-trigger"]')?.textContent?.trim() || "";
+              const sendAndWait = async (promptStr, prevCount, timeoutMs) => {
+                const textarea = await waitForSelector('[data-testid="bare-input"]', 3000);
+                if (!textarea) return { reply: null, metrics: null, err: "missing bare-input" };
+                const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+                if (setter) setter.call(textarea, promptStr);
+                else textarea.value = promptStr;
+                textarea.dispatchEvent(new Event("input", { bubbles: true }));
+                await new Promise((r) => setTimeout(r, 150));
+                const submitBtn = document.querySelector('[data-testid="bare-submit"]');
+                if (submitBtn && !submitBtn.disabled) submitBtn.click();
+                else textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+                const until = Date.now() + timeoutMs;
+                while (Date.now() < until) {
+                  const replies = Array.from(document.querySelectorAll('[data-testid="bare-reply"]'));
+                  const metrics = Array.from(document.querySelectorAll('[data-testid="bare-msg-metrics"]'));
+                  const errs = Array.from(document.querySelectorAll('[data-testid="bare-error"]'));
+                  const lastErr = errs[errs.length - 1]?.textContent?.trim() || "";
+                  if (lastErr.length > 0) return { reply: null, metrics: null, err: lastErr };
+                  if (replies.length > prevCount && metrics.length > prevCount) {
+                    const rtxt = replies[replies.length - 1]?.textContent?.trim() || "";
+                    const mtxt = metrics[metrics.length - 1]?.textContent?.trim() || "";
+                    if (rtxt.length > 0 && mtxt.length > 0) {
+                      return { reply: rtxt.slice(0, 300), metrics: mtxt, err: null, count: replies.length };
+                    }
+                  }
+                  await new Promise((r) => setTimeout(r, 200));
+                }
+                return { reply: null, metrics: null, err: "timeout" };
+              };
+              const turn1 = await sendAndWait(
+                "Use the read tool to inspect psionic/lib/ergo/quant-recipe.coax lines 1-30 and tell me the value of ER_PHASE2_BOUND_KL in one sentence.",
+                0,
+                150000
+              );
+              let turn2 = null;
+              if (turn1.reply && !turn1.err) {
+                turn2 = await sendAndWait(
+                  "Now reply in one short sentence with the value of ER_PHASE2_BOUND_AGREEMENT from those same lines without calling any tool.",
+                  turn1.count || 1,
+                  90000
+                );
+              }
+              ergoLocalE2E = {
+                pickerFound: true,
+                rowFound: true,
+                rowText: rowText.slice(0, 140),
+                triggerTextAfter,
+                turn1,
+                turn2
+              };
+            } else {
+              ergoLocalE2E = { pickerFound: true, rowFound: false };
+            }
+          } else {
+            ergoLocalE2E = { pickerFound: false, rowFound: false };
+          }
+        }
         let voiceE2E = null;
         if (${JSON.stringify(process.env["OA_SMOKE_VOICE"] === "1")}) {
           const waitFor = async (selector, timeoutMs) => {
@@ -459,6 +542,8 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           fireworksReachable: Boolean(fwRes?.fireworksStatus?.reachable === true),
           fireworksModelInModels: models.some((m) => m && m.id === ${JSON.stringify(FIREWORKS_MODEL_OPTION_ID)}),
           fireworksE2E,
+          ergoLocalInModels: models.some((m) => m && m.id === ${JSON.stringify(ERGO_LOCAL_MODEL_OPTION_ID)}),
+          ergoLocalE2E,
           modelCount: models.length,
           localModelPresent: Boolean(localModel && localModel.hardware && Array.isArray(localModel.variants)),
           localModelInModels: models.some((m) => m && m.id === ${JSON.stringify(LOCAL_MODEL_OPTION_ID)}),
@@ -489,6 +574,8 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       readonly fireworksReachable: boolean
       readonly fireworksModelInModels: boolean
       readonly fireworksE2E: Record<string, unknown> | null
+      readonly ergoLocalInModels: boolean
+      readonly ergoLocalE2E: Record<string, unknown> | null
       readonly modelCount: number
       readonly localModelPresent: boolean
       readonly localModelInModels: boolean
@@ -565,6 +652,8 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         fireworksReachable: domCheck.fireworksReachable,
         fireworksModelInModels: domCheck.fireworksModelInModels,
         fireworksE2E: domCheck.fireworksE2E,
+        ergoLocalInModels: domCheck.ergoLocalInModels,
+        ergoLocalE2E: domCheck.ergoLocalE2E,
         modelCount: domCheck.modelCount,
         localModelPresent: domCheck.localModelPresent,
         localModelInModels: domCheck.localModelInModels,
@@ -592,6 +681,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
     )
     rt.terminalManager.kill()
     await rt.localModels.dispose().catch(() => undefined)
+    await rt.ergoLocal.dispose().catch(() => undefined)
     await rt.engine.close()
     rt.store.close()
     app.exit(ok ? 0 : 1)
@@ -599,6 +689,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
     console.error("OA_SMOKE_ERROR", err instanceof Error ? err.stack ?? err.message : String(err))
     rt.terminalManager.kill()
     await rt.localModels.dispose().catch(() => undefined)
+    await rt.ergoLocal.dispose().catch(() => undefined)
     await rt.engine.close().catch(() => undefined)
     rt.store.close()
     app.exit(1)

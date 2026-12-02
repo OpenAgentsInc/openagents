@@ -1,0 +1,607 @@
+// Amazon Ergo #authority weight-space surgery:
+//   1. SHA-256 base-digest-bound coding-saliency expert subset selection (E = 256 -> M)
+//      with Ch 282 >90% single-expert router collapse refusal and ascending qpack ID order.
+//   2. 16 -> K_sb [3x SWA-512 + 1x Global NoPE] 4-layer super-block Block-Influence
+//      selector (anchoring prelude SB 0 and readout SB 15) + Ergo-dspark tap rebinding.
+//   3. Exact Rung-3 byte/bandwidth planner (e.g. Ergo-32L-E48-Maya-S ~44.88 GiB for 64 GB
+//      Macs & 2x decode speedup on 128 GB M5 Max) and Ch 199 hidden+tap stage cut contract.
+// Spec: psionic/docs/targets/ergo-small.md (§5.1, §5.2, §7), issue #14245.
+#load "quant-recipe.coax";
+#authority;
+
+ER_SURGERY_SUPERBLOCKS :: 16;             // 64 layers = 16 x [3x SWA-512 + 1x Global NoPE]
+ER_SURGERY_SB_LAYERS :: 4;
+ER_MAC64_WIRED_CEIL_BYTES :: 57982058496; // 54.00 GiB default Metal wired working-set ceiling on 64 GB Macs
+ER_CUT_BF16_ROW_BYTES :: 16384;           // ER_HIDDEN (8192) * 2 B BF16 per position
+ER_BASE_TAPS :: [5]int.[1, 16, 31, 46, 61];
+
+ErSurgeryStatus :: enum u8 {
+    ok;
+    shape;
+    capacity;
+    digest_mismatch;
+    collapse;
+}
+
+ErCutPartKind :: enum u8 {
+    hidden;
+    tap;
+}
+
+ErExpertPrune :: struct {
+    status:ErSurgeryStatus;
+    kept_count:int;
+    retained_mass:f64;
+    total_mass:f64;
+    retention_ratio:f64;
+}
+
+ErSuperBlockSurgery :: struct {
+    status:ErSurgeryStatus;
+    kept_superblocks:int;
+    n_layers:int;
+    swa_layers:int;
+    global_layers:int;
+    taps:[5]int;
+    mean_kept_bi:f64;
+}
+
+ErSurgeryPlan :: struct {
+    status:ErSurgeryStatus;
+    quant:ErQuantPlan;
+    taps:[5]int;
+    b1_speedup_vs_64l:f64;
+    fits_wired_ceiling:bool;
+}
+
+ErCutPart :: struct {
+    kind:ErCutPartKind;
+    layer:int;
+    bytes_per_pos:int;
+}
+
+ErCutContract :: struct {
+    status:ErSurgeryStatus;
+    part_count:int;
+    bytes_per_pos:int;
+    total_bytes:int;
+}
+
+// Checks precede the implementation.
+
+#test "SHA-256-bound expert saliency pruner selects top-M in ascending order and refuses collapse/tamper" {
+    sha := "5700ec7df58ec686f71aff5705e640c03aa530f900112233445566778899aabb";
+    bad_sha := "0700ec7df58ec686f71aff5705e640c03aa530f900112233445566778899aabb";
+
+    sal:[16]f64;
+    cnt:[16]int;
+    for e:0..<16 {
+        sal[e] = f64(e + 1);
+        cnt[e] = 100;
+    }
+    // Boost experts 13, 2, 7, 15, 0, 9, 4, 11 above baseline, with 3-way tie [4, 11, 14] at 50.0
+    sal[13] = 90.0;
+    sal[2]  = 80.0;
+    sal[7]  = 70.0;
+    sal[15] = 65.0;
+    sal[0]  = 60.0;
+    sal[9]  = 55.0;
+    sal[4]  = 50.0;
+    sal[11] = 50.0;
+    sal[14] = 50.0;
+
+    kept:[8]int;
+    r := er_surgery_prune_experts(sha, sha, 16, 8, sal[..], cnt[..], kept[..]);
+    #assert r.status == ErSurgeryStatus.ok && r.kept_count == 8;
+    want := [8]int.[0, 2, 4, 7, 9, 11, 13, 15];
+    for i:0..<8 { #assert kept[i] == want[i]; }
+
+    want_ret := 90.0 + 80.0 + 70.0 + 65.0 + 60.0 + 55.0 + 50.0 + 50.0;
+    tot:f64 = 0.0;
+    for e:0..<16 { tot += sal[e]; }
+    #assert abs(r.retained_mass - want_ret) < 1e-12;
+    #assert abs(r.total_mass - tot) < 1e-12;
+    #assert abs(r.retention_ratio - (want_ret / tot)) < 1e-12;
+
+    // Exact boundaries: n_experts == 8, keep_m == 8, and n_experts == 256, keep_m == 48
+    kept8:[8]int;
+    r8 := er_surgery_prune_experts(sha, sha, 8, 8, sal[0..<8], cnt[0..<8], kept8[..]);
+    #assert r8.status == ErSurgeryStatus.ok && r8.kept_count == 8 && abs(r8.retention_ratio - 1.0) < 1e-12;
+    for i:0..<8 { #assert kept8[i] == i; }
+
+    sal256:[256]f64;
+    cnt256:[256]int;
+    kept48:[48]int;
+    for e:0..<256 { sal256[e] = f64(256 - e); cnt256[e] = 10; }
+    r256 := er_surgery_prune_experts(sha, sha, 256, 48, sal256[..], cnt256[..], kept48[..]);
+    #assert r256.status == ErSurgeryStatus.ok && r256.kept_count == 48;
+    for i:0..<48 { #assert kept48[i] == i; }
+
+    // Zero saliency on non-selected experts is valid when total_mass > 0
+    sal_z := sal;
+    sal_z[1] = 0.0;
+    #assert er_surgery_prune_experts(sha, sha, 16, 8, sal_z[..], cnt[..], kept[..]).status == ErSurgeryStatus.ok;
+
+    // SHA-256 mismatch refused BEFORE writing kept_ids_out
+    dirty := [8]int.[99, 99, 99, 99, 99, 99, 99, 99];
+    #assert er_surgery_prune_experts(bad_sha, sha, 16, 8, sal[..], cnt[..], dirty[..]).status == ErSurgeryStatus.digest_mismatch;
+    #assert dirty[0] == 99;
+    #assert er_surgery_prune_experts("short", sha, 16, 8, sal[..], cnt[..], dirty[..]).status == ErSurgeryStatus.digest_mismatch;
+
+    // Router collapse (>90% tokens on one expert) refused via Ch 282 olmicro_check_moe_collapse
+    col_cnt := cnt;
+    for e:0..<16 { col_cnt[e] = 1; }
+    col_cnt[3] = 150;
+    #assert er_surgery_prune_experts(sha, sha, 16, 8, sal[..], col_cnt[..], dirty[..]).status == ErSurgeryStatus.collapse;
+
+    // Shape & capacity boundaries
+    #assert er_surgery_prune_experts(sha, sha, 7, 7, sal[..], cnt[..], kept[..]).status == ErSurgeryStatus.shape;
+    #assert er_surgery_prune_experts(sha, sha, 257, 8, sal256[..], cnt256[..], kept[..]).status == ErSurgeryStatus.shape;
+    #assert er_surgery_prune_experts(sha, sha, 16, 7, sal[..], cnt[..], kept[..]).status == ErSurgeryStatus.shape;
+    #assert er_surgery_prune_experts(sha, sha, 16, 17, sal[..], cnt[..], kept[..]).status == ErSurgeryStatus.shape;
+    #assert er_surgery_prune_experts(sha, sha, 16, 8, sal[0..<15], cnt[..], kept[..]).status == ErSurgeryStatus.capacity;
+    #assert er_surgery_prune_experts(sha, sha, 16, 8, sal[..], cnt[0..<15], kept[..]).status == ErSurgeryStatus.capacity;
+    #assert er_surgery_prune_experts(sha, sha, 16, 8, sal[..], cnt[..], kept[0..<7]).status == ErSurgeryStatus.capacity;
+
+    neg_sal := sal; neg_sal[5] = -0.0001;
+    #assert er_surgery_prune_experts(sha, sha, 16, 8, neg_sal[..], cnt[..], kept[..]).status == ErSurgeryStatus.shape;
+    nan_v := 0.0; nan_v = nan_v / nan_v;
+    nan_sal := sal; nan_sal[5] = nan_v;
+    #assert er_surgery_prune_experts(sha, sha, 16, 8, nan_sal[..], cnt[..], kept[..]).status == ErSurgeryStatus.shape;
+    zero_sal:[16]f64;
+    #assert er_surgery_prune_experts(sha, sha, 16, 8, zero_sal[..], cnt[..], kept[..]).status == ErSurgeryStatus.shape;
+    zero_cnt:[16]int;
+    #assert er_surgery_prune_experts(sha, sha, 16, 8, sal[..], zero_cnt[..], kept[..]).status == ErSurgeryStatus.shape;
+}
+
+#test "16 -> 8 super-block Block-Influence selection preserves 3:1 SWA/Global periodicity and rebinds DSpark taps" {
+    sha := "5700ec7df58ec686f71aff5705e640c03aa530f900112233445566778899aabb";
+    bad_sha := "ffffffff7df58ec686f71aff5705e640c03aa530f900112233445566778899aa";
+
+    // Endpoints 0 and 15 must ALWAYS be kept even when their raw BI is 0.0!
+    // SB 2 has BI=0.0, gate_norm=1.0 -> multiplicative score = 0.0 (kills '*' -> '+', which would score 2.0!)
+    // SB 10 and SB 12 tie identically at BI=0.32, gate_norm=0.5 (score=0.48) -> lowest index SB 10 wins (kills '>' -> '>=')!
+    // SB 11 has BI=0.30, gate_norm=0.8 (score=0.54) > SB 10 (0.48), verifying gate_norm modulation!
+    bi := [16]f64.[
+        0.0,  // SB 0: mandatory prelude (Layer 0 dense + global Layer 3)
+        0.42, // SB 1 -> keep (0.63)
+        0.0,  // SB 2 -> drop (0.0 * 2.0 = 0.0)
+        0.38, // SB 3 -> keep (0.57)
+        0.09, // SB 4 -> drop
+        0.15, // SB 5 -> drop
+        0.45, // SB 6 -> keep (0.675)
+        0.12, // SB 7 -> drop
+        0.35, // SB 8 -> keep (0.525)
+        0.14, // SB 9 -> drop
+        0.32, // SB 10 -> keep (0.48, ties SB 12, lowest index wins!)
+        0.30, // SB 11 -> keep (0.30 * 1.8 = 0.54)
+        0.32, // SB 12 -> drop (0.48, loses exact tie to SB 10!)
+        0.11, // SB 13 -> drop
+        0.10, // SB 14 -> drop
+        0.0   // SB 15: mandatory readout (final global Layer 63)
+    ];
+    gn := [16]f64.[0.5, 0.5, 1.0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.8, 0.5, 0.5, 0.5, 0.5];
+
+    sb_out:[8]int;
+    ly_out:[32]int;
+    s := er_surgery_select_superblocks(sha, sha, 8, bi[..], gn[..], sb_out[..], ly_out[..]);
+    #assert s.status == ErSurgeryStatus.ok;
+    #assert s.kept_superblocks == 8 && s.n_layers == 32 && s.swa_layers == 24 && s.global_layers == 8;
+
+    want_sb := [8]int.[0, 1, 3, 6, 8, 10, 11, 15];
+    want_bi_sum:f64 = 0.0;
+    for i:0..<8 {
+        #assert sb_out[i] == want_sb[i];
+        want_bi_sum += bi[want_sb[i]];
+        for off:0..<4 {
+            src_l := want_sb[i] * 4 + off;
+            #assert ly_out[i * 4 + off] == src_l;
+            if off == 3 {
+                #assert er_attn_kind(src_l) == ErAttnKind.global;
+                #assert er_attn_kind(i * 4 + off) == ErAttnKind.global;
+            } else {
+                #assert er_attn_kind(src_l) == ErAttnKind.local;
+                #assert er_attn_kind(i * 4 + off) == ErAttnKind.local;
+            }
+        }
+    }
+    #assert ly_out[0] == 0 && ly_out[3] == 3 && ly_out[31] == 63;
+    #assert abs(s.mean_kept_bi - (want_bi_sum / 8.0)) < 1e-12;
+
+    // Exact spec §5.2 DSpark 32L tap re-indexing: [1, 16, 31, 46, 61] -> [1, 8, 15, 23, 30]!
+    want_taps32 := [5]int.[1, 8, 15, 23, 30];
+    for t:0..<5 { #assert s.taps[t] == want_taps32[t]; }
+
+    // Minimal keep_sb == 2 (prelude SB 0 + readout SB 15 only) and full keep_sb == 16 (identity 64L)
+    sb2:[2]int; ly8:[8]int;
+    s2 := er_surgery_select_superblocks(sha, sha, 2, bi[..], gn[..], sb2[..], ly8[..]);
+    #assert s2.status == ErSurgeryStatus.ok && sb2[0] == 0 && sb2[1] == 15 && s2.n_layers == 8;
+    #assert s2.taps[0] == 1 && s2.taps[1] == 2 && s2.taps[2] == 3 && s2.taps[3] == 5 && s2.taps[4] == 7;
+
+    sb16:[16]int; ly64:[64]int;
+    bi_max := bi; bi_max[0] = 2.0; gn_max := gn; gn_max[0] = 0.0; gn_max[15] = 1.0;
+    s16 := er_surgery_select_superblocks(sha, sha, 16, bi_max[..], gn_max[..], sb16[..], ly64[..]);
+    #assert s16.status == ErSurgeryStatus.ok && s16.n_layers == 64;
+    for i:0..<16 { #assert sb16[i] == i; }
+    for l:0..<64 { #assert ly64[l] == l; }
+    for t:0..<5 { #assert s16.taps[t] == ER_BASE_TAPS[t]; }
+
+    // Error & boundary refusals (including index 0 and independent NaNs on bi vs gn!)
+    #assert er_surgery_select_superblocks(bad_sha, sha, 8, bi[..], gn[..], sb_out[..], ly_out[..]).status == ErSurgeryStatus.digest_mismatch;
+    #assert er_surgery_select_superblocks(sha, sha, 1, bi[..], gn[..], sb_out[..], ly_out[..]).status == ErSurgeryStatus.shape;
+    #assert er_surgery_select_superblocks(sha, sha, 17, bi[..], gn[..], sb16[..], ly64[..]).status == ErSurgeryStatus.shape;
+    #assert er_surgery_select_superblocks(sha, sha, 8, bi[0..<15], gn[..], sb_out[..], ly_out[..]).status == ErSurgeryStatus.capacity;
+    #assert er_surgery_select_superblocks(sha, sha, 8, bi[..], gn[0..<15], sb_out[..], ly_out[..]).status == ErSurgeryStatus.capacity;
+    #assert er_surgery_select_superblocks(sha, sha, 8, bi[..], gn[..], sb_out[0..<7], ly_out[..]).status == ErSurgeryStatus.capacity;
+    #assert er_surgery_select_superblocks(sha, sha, 8, bi[..], gn[..], sb_out[..], ly_out[0..<31]).status == ErSurgeryStatus.capacity;
+
+    bi_neg0 := bi; bi_neg0[0] = -0.001;
+    #assert er_surgery_select_superblocks(sha, sha, 8, bi_neg0[..], gn[..], sb_out[..], ly_out[..]).status == ErSurgeryStatus.shape;
+    bi_hi := bi; bi_hi[0] = 2.001;
+    #assert er_surgery_select_superblocks(sha, sha, 8, bi_hi[..], gn[..], sb_out[..], ly_out[..]).status == ErSurgeryStatus.shape;
+    gn_neg0 := gn; gn_neg0[0] = -0.001;
+    #assert er_surgery_select_superblocks(sha, sha, 8, bi[..], gn_neg0[..], sb_out[..], ly_out[..]).status == ErSurgeryStatus.shape;
+    gn_hi := gn; gn_hi[0] = 1.001;
+    #assert er_surgery_select_superblocks(sha, sha, 8, bi[..], gn_hi[..], sb_out[..], ly_out[..]).status == ErSurgeryStatus.shape;
+
+    nan_v := 0.0; nan_v = nan_v / nan_v;
+    bi_nan := bi; bi_nan[4] = nan_v;
+    #assert er_surgery_select_superblocks(sha, sha, 8, bi_nan[..], gn[..], sb_out[..], ly_out[..]).status == ErSurgeryStatus.shape;
+    gn_nan := gn; gn_nan[4] = nan_v;
+    #assert er_surgery_select_superblocks(sha, sha, 8, bi[..], gn_nan[..], sb_out[..], ly_out[..]).status == ErSurgeryStatus.shape;
+
+    t_short:[4]int;
+    #assert er_surgery_rebind_taps(8, t_short[..]) == ErSurgeryStatus.capacity;
+    t5:[5]int;
+    #assert er_surgery_rebind_taps(1, t5[..]) == ErSurgeryStatus.shape;
+    #assert er_surgery_rebind_taps(17, t5[..]) == ErSurgeryStatus.shape;
+}
+
+#test "Rung-3 Ergo-32L-E48-Maya-S (~44.88 GiB) fits 64 GB Mac and doubles B=1 bandwidth ceiling" {
+    p48 := er_surgery_plan(ErQuantRecipe.maya_s, 8, 48, ER_MAC64_WIRED_CEIL_BYTES);
+    #assert p48.status == ErSurgeryStatus.ok;
+    #assert p48.quant.n_layers == 32 && p48.quant.num_experts == 48;
+    #assert p48.quant.total_bytes == 48188397376;
+    #assert p48.fits_wired_ceiling;
+    #assert p48.b1_speedup_vs_64l > 1.84 && p48.b1_speedup_vs_64l < 1.90;
+    #assert p48.taps[0] == 1 && p48.taps[4] == 30;
+
+    // Exact wired_ceil_bytes boundary: == qpack_total_bytes fits; - 1 does not fit!
+    p_eq := er_surgery_plan(ErQuantRecipe.maya_s, 8, 48, p48.quant.qpack_total_bytes);
+    #assert p_eq.status == ErSurgeryStatus.ok && p_eq.fits_wired_ceiling;
+    p_m1 := er_surgery_plan(ErQuantRecipe.maya_s, 8, 48, p48.quant.qpack_total_bytes - 1);
+    #assert p_m1.status == ErSurgeryStatus.ok && !p_m1.fits_wired_ceiling;
+
+    // Ergo-32L-E64-Maya-S (55.28 GiB) exceeds 54.00 GiB default 64 GB Mac wired ceiling without sysctl override
+    p64 := er_surgery_plan(ErQuantRecipe.maya_s, 8, 64, ER_MAC64_WIRED_CEIL_BYTES);
+    #assert p64.status == ErSurgeryStatus.ok && p64.quant.total_bytes == 59352588032 && !p64.fits_wired_ceiling;
+
+    // Minimal keep_sb == 2 and full keep_sb == 16 boundaries
+    p_min := er_surgery_plan(ErQuantRecipe.maya_s, 2, 8, ER_MAC64_WIRED_CEIL_BYTES);
+    #assert p_min.status == ErSurgeryStatus.ok && p_min.quant.n_layers == 8;
+    p_full := er_surgery_plan(ErQuantRecipe.maya_s, 16, 32, ER_MAC64_WIRED_CEIL_BYTES);
+    #assert p_full.status == ErSurgeryStatus.ok && abs(p_full.b1_speedup_vs_64l - 1.0) < 1e-12;
+
+    // Invalid inputs
+    #assert er_surgery_plan(ErQuantRecipe.maya_s, 1, 48, ER_MAC64_WIRED_CEIL_BYTES).status == ErSurgeryStatus.shape;
+    #assert er_surgery_plan(ErQuantRecipe.maya_s, 17, 48, ER_MAC64_WIRED_CEIL_BYTES).status == ErSurgeryStatus.shape;
+    #assert er_surgery_plan(ErQuantRecipe.maya_s, 8, 7, ER_MAC64_WIRED_CEIL_BYTES).status == ErSurgeryStatus.shape;
+    #assert er_surgery_plan(ErQuantRecipe.maya_s, 8, 257, ER_MAC64_WIRED_CEIL_BYTES).status == ErSurgeryStatus.shape;
+    #assert er_surgery_plan(ErQuantRecipe.maya_s, 8, 48, 0).status == ErSurgeryStatus.shape;
+    #assert er_surgery_plan(ErQuantRecipe.maya_s, 8, 48, 1).status == ErSurgeryStatus.ok;
+
+    // C-callable raw wrapper across recipe_id boundaries 0..7 and out-of-range -1, 8
+    #assert er_surgery_plan_bytes_raw(cast(int)ErQuantRecipe.maya_s, 8, 48) == 48188397376;
+    #assert er_surgery_plan_bytes_raw(cast(int)ErQuantRecipe.maya_s, 2, 8) == p_min.quant.total_bytes;
+    #assert er_surgery_plan_bytes_raw(0, 16, 256) == ER_TOTAL_BYTES;
+    #assert er_surgery_plan_bytes_raw(7, 16, 256) == 310938565632;
+    #assert er_surgery_plan_bytes_raw(-1, 8, 48) == 0;
+    #assert er_surgery_plan_bytes_raw(8, 8, 48) == 0;
+    #assert er_surgery_plan_bytes_raw(cast(int)ErQuantRecipe.maya_s, 1, 48) == 0;
+    #assert er_surgery_plan_bytes_raw(cast(int)ErQuantRecipe.maya_s, 17, 48) == 0;
+    #assert er_surgery_plan_bytes_raw(cast(int)ErQuantRecipe.maya_s, 8, 7) == 0;
+}
+
+#test "Ch 199 stage/tap cut contract carries only hidden + pre-cut DSpark taps (<= 96 KiB/pos)" {
+    parts:[6]ErCutPart;
+
+    // 2-Mac split of 64L at cut = 32 with DSpark verify (B = 8 positions):
+    // hidden @ 32 + taps [1, 16, 31] (< 32) = 4 parts = 65,536 B/pos = 524,288 B @ B=8!
+    c32 := er_surgery_cut_contract(16, 32, true, 8, parts[..]);
+    #assert c32.status == ErSurgeryStatus.ok && c32.part_count == 4;
+    #assert parts[0].kind == ErCutPartKind.hidden && parts[0].layer == 32 && parts[0].bytes_per_pos == 16384;
+    #assert parts[1].kind == ErCutPartKind.tap && parts[1].layer == 1  && parts[1].bytes_per_pos == 16384;
+    #assert parts[2].kind == ErCutPartKind.tap && parts[2].layer == 16 && parts[2].bytes_per_pos == 16384;
+    #assert parts[3].kind == ErCutPartKind.tap && parts[3].layer == 31 && parts[3].bytes_per_pos == 16384;
+    #assert c32.bytes_per_pos == 4 * 16384 && c32.total_bytes == 8 * 4 * 16384;
+
+    // Exact cut == tap[1] (16) with tight 2-element slice verifies taps[t] < cut_layer (not <=)!
+    c_eq16 := er_surgery_cut_contract(16, 16, true, 1, parts[0..<2]);
+    #assert c_eq16.status == ErSurgeryStatus.ok && c_eq16.part_count == 2;
+    #assert parts[0].layer == 16 && parts[1].layer == 1;
+
+    // Minimal keep_sb == 2 and cut == 1: only hidden crosses!
+    c_sb2 := er_surgery_cut_contract(2, 1, true, 1, parts[..]);
+    #assert c_sb2.status == ErSurgeryStatus.ok && c_sb2.part_count == 1 && c_sb2.bytes_per_pos == 16384 && c_sb2.total_bytes == 16384;
+
+    // Cut at layer 63 (after all 5 taps [1,16,31,46,61]): hidden + 5 taps = 6 parts = 98,304 B/pos!
+    c63 := er_surgery_cut_contract(16, 63, true, 2, parts[..]);
+    #assert c63.status == ErSurgeryStatus.ok && c63.part_count == 6 && c63.bytes_per_pos == 98304 && c63.total_bytes == 196608;
+
+    // Without DSpark taps (spec_k == 0): only hidden crosses even at cut = 63!
+    c_nods := er_surgery_cut_contract(16, 63, false, 4, parts[..]);
+    #assert c_nods.status == ErSurgeryStatus.ok && c_nods.part_count == 1 && c_nods.total_bytes == 4 * 16384;
+
+    // Boundary & capacity refusals
+    #assert er_surgery_cut_contract(1, 4, true, 1, parts[..]).status == ErSurgeryStatus.shape;
+    #assert er_surgery_cut_contract(17, 4, true, 1, parts[..]).status == ErSurgeryStatus.shape;
+    #assert er_surgery_cut_contract(8, 0, true, 1, parts[..]).status == ErSurgeryStatus.shape;
+    #assert er_surgery_cut_contract(8, 32, true, 1, parts[..]).status == ErSurgeryStatus.shape;
+    #assert er_surgery_cut_contract(8, 31, true, 1, parts[..]).status == ErSurgeryStatus.ok;
+    #assert er_surgery_cut_contract(8, 16, true, 0, parts[..]).status == ErSurgeryStatus.shape;
+    #assert er_surgery_cut_contract(16, 63, true, 1, parts[0..<5]).status == ErSurgeryStatus.capacity;
+    #assert er_surgery_cut_contract(16, 63, false, 1, parts[0..<1]).status == ErSurgeryStatus.ok;
+    #assert er_surgery_cut_contract(16, 63, false, 1, parts[0..<0]).status == ErSurgeryStatus.capacity;
+}
+
+#forall "strictly increasing rebound DSpark taps across all super-block counts 2..16" sb:2..<17 {
+    taps:[5]int;
+    #assert er_surgery_rebind_taps(sb, taps[..]) == ErSurgeryStatus.ok;
+    n_layers := sb * ER_SURGERY_SB_LAYERS;
+    #assert taps[0] >= 1 && taps[4] < n_layers;
+    for t:0..<4 { #assert taps[t] < taps[t + 1]; }
+}
+
+// ---- Implementation.
+
+er_surgery_prune_experts :: (
+    got_base_sha256:string,
+    want_base_sha256:string,
+    n_experts:int,
+    keep_m:int,
+    saliency:[]f64,
+    token_counts:[]int,
+    kept_ids_out:[]int
+) -> ErExpertPrune #export_c #effects(all) {
+    res:ErExpertPrune;
+    if n_experts < ER_TOP_K || n_experts > ER_EXPERTS || keep_m < ER_TOP_K || keep_m > n_experts {
+        res.status = ErSurgeryStatus.shape;
+        return res;
+    }
+    if saliency.count < n_experts || token_counts.count < n_experts || kept_ids_out.count < keep_m {
+        res.status = ErSurgeryStatus.capacity;
+        return res;
+    }
+    if olmicro_check_dataset_fingerprint(got_base_sha256, want_base_sha256) != OlmicroOptimStatus.ok {
+        res.status = ErSurgeryStatus.digest_mismatch;
+        return res;
+    }
+    if !olmicro_f64_prefix_finite(saliency, n_experts) {
+        res.status = ErSurgeryStatus.shape;
+        return res;
+    }
+    tot:f64 = 0.0;
+    for e:0..<n_experts {
+        if saliency[e] < 0.0 {
+            res.status = ErSurgeryStatus.shape;
+            return res;
+        }
+        tot += saliency[e];
+    }
+    if !(tot > 0.0) {
+        res.status = ErSurgeryStatus.shape;
+        return res;
+    }
+    col := olmicro_check_moe_collapse(n_experts, token_counts);
+    if col == OlmicroExtendStatus.moe_router_collapse {
+        res.status = ErSurgeryStatus.collapse;
+        return res;
+    }
+    if col != OlmicroExtendStatus.ok {
+        res.status = ErSurgeryStatus.shape;
+        return res;
+    }
+
+    picked:[256]bool;
+    ret:f64 = 0.0;
+    for _:0..<keep_m {
+        best_e := 0; // mutant: equivalent // saliency[e] >= 0.0 > -1.0 always overwrites best_e on first unpicked expert
+        best_s:f64 = -1.0;
+        for e:0..<n_experts {
+            if !picked[e] && saliency[e] > best_s {
+                best_e = e;
+                best_s = saliency[e];
+            }
+        }
+        picked[best_e] = true;
+        ret += best_s;
+    }
+
+    out_i := 0;
+    for e:0..<n_experts {
+        if picked[e] {
+            kept_ids_out[out_i] = e;
+            out_i += 1;
+        }
+    }
+
+    res.kept_count = keep_m;
+    res.retained_mass = ret;
+    res.total_mass = tot;
+    res.retention_ratio = ret / tot;
+    return res;
+}
+
+er_surgery_rebind_taps :: (keep_sb:int, taps_out:[]int) -> ErSurgeryStatus #export_c #effects(all) {
+    if keep_sb < 2 || keep_sb > ER_SURGERY_SUPERBLOCKS {
+        return ErSurgeryStatus.shape;
+    }
+    if taps_out.count < ER_DSPARK_NTAPS {
+        return ErSurgeryStatus.capacity;
+    }
+    n_layers := keep_sb * ER_SURGERY_SB_LAYERS;
+    for t:0..<ER_DSPARK_NTAPS {
+        raw := (ER_BASE_TAPS[t] * n_layers) / ER_LAYERS;
+        taps_out[t] = ifx raw < 1 then 1 else raw; // mutant: equivalent // when raw == 1 both branches evaluate to 1
+    }
+    return ErSurgeryStatus.ok;
+}
+
+er_surgery_select_superblocks :: (
+    got_base_sha256:string,
+    want_base_sha256:string,
+    keep_sb:int,
+    block_influence:[]f64,
+    gate_norm:[]f64,
+    kept_sb_out:[]int,
+    kept_layers_out:[]int
+) -> ErSuperBlockSurgery #export_c #effects(all) {
+    res:ErSuperBlockSurgery;
+    if keep_sb < 2 || keep_sb > ER_SURGERY_SUPERBLOCKS {
+        res.status = ErSurgeryStatus.shape;
+        return res;
+    }
+    n_layers := keep_sb * ER_SURGERY_SB_LAYERS;
+    if block_influence.count < ER_SURGERY_SUPERBLOCKS || gate_norm.count < ER_SURGERY_SUPERBLOCKS ||
+       kept_sb_out.count < keep_sb || kept_layers_out.count < n_layers {
+        res.status = ErSurgeryStatus.capacity;
+        return res;
+    }
+    if olmicro_check_dataset_fingerprint(got_base_sha256, want_base_sha256) != OlmicroOptimStatus.ok {
+        res.status = ErSurgeryStatus.digest_mismatch;
+        return res;
+    }
+    if !olmicro_f64_prefix_finite(block_influence, ER_SURGERY_SUPERBLOCKS) ||
+       !olmicro_f64_prefix_finite(gate_norm, ER_SURGERY_SUPERBLOCKS) {
+        res.status = ErSurgeryStatus.shape;
+        return res;
+    }
+    for s:0..<ER_SURGERY_SUPERBLOCKS {
+        if block_influence[s] < 0.0 || block_influence[s] > 2.0 || gate_norm[s] < 0.0 || gate_norm[s] > 1.0 {
+            res.status = ErSurgeryStatus.shape;
+            return res;
+        }
+    }
+
+    keep:[16]bool;
+    keep[0] = true;
+    keep[ER_SURGERY_SUPERBLOCKS - 1] = true;
+    need_mid := keep_sb - 2;
+    for _:0..<need_mid {
+        best_s := 1; // mutant: equivalent // sc >= 0.0 > -1.0 always overwrites best_s on first unpicked middle super-block
+        best_v:f64 = -1.0;
+        for s:1..<(ER_SURGERY_SUPERBLOCKS - 1) { // mutant: equivalent // keep[15] is already true so s == 15 is skipped
+            sc := block_influence[s] * (1.0 + gate_norm[s]);
+            if !keep[s] && sc > best_v {
+                best_s = s;
+                best_v = sc;
+            }
+        }
+        keep[best_s] = true;
+    }
+
+    idx := 0;
+    bi_sum:f64 = 0.0;
+    for s:0..<ER_SURGERY_SUPERBLOCKS {
+        if keep[s] {
+            kept_sb_out[idx] = s;
+            bi_sum += block_influence[s];
+            for off:0..<ER_SURGERY_SB_LAYERS {
+                kept_layers_out[idx * ER_SURGERY_SB_LAYERS + off] = s * ER_SURGERY_SB_LAYERS + off;
+            }
+            idx += 1;
+        }
+    }
+
+    _ = er_surgery_rebind_taps(keep_sb, res.taps[..]);
+    res.kept_superblocks = keep_sb;
+    res.n_layers = n_layers;
+    res.swa_layers = keep_sb * 3;
+    res.global_layers = keep_sb;
+    res.mean_kept_bi = bi_sum / f64(keep_sb);
+    return res;
+}
+
+er_surgery_plan :: (
+    recipe:ErQuantRecipe,
+    keep_sb:int,
+    keep_experts:int,
+    wired_ceil_bytes:int
+) -> ErSurgeryPlan #export_c #effects(all) {
+    res:ErSurgeryPlan;
+    if keep_sb < 2 || wired_ceil_bytes < 1 {
+        res.status = ErSurgeryStatus.shape;
+        return res;
+    }
+    sub := er_quant_plan(recipe, keep_sb * ER_SURGERY_SB_LAYERS, keep_experts);
+    if sub.status != ErQuantStatus.ok {
+        res.status = ErSurgeryStatus.shape;
+        return res;
+    }
+    full := er_quant_plan(recipe, ER_LAYERS, keep_experts);
+    _ = er_surgery_rebind_taps(keep_sb, res.taps[..]);
+    res.quant = sub;
+    res.b1_speedup_vs_64l = f64(full.active_read_b1) / f64(sub.active_read_b1);
+    res.fits_wired_ceiling = sub.qpack_total_bytes <= wired_ceil_bytes;
+    return res;
+}
+
+er_surgery_plan_bytes_raw :: (recipe_id:int, keep_sb:int, keep_experts:int) -> int #export_c #effects(all) {
+    if recipe_id < 0 || recipe_id > cast(int)ErQuantRecipe.iq2_xxs_floor || keep_sb < 2 {
+        return 0;
+    }
+    sub := er_quant_plan(cast(ErQuantRecipe)recipe_id, keep_sb * ER_SURGERY_SB_LAYERS, keep_experts);
+    if sub.status != ErQuantStatus.ok {
+        return 0;
+    }
+    return sub.total_bytes;
+}
+
+er_surgery_cut_contract :: (
+    keep_sb:int,
+    cut_layer:int,
+    include_dspark_taps:bool,
+    positions:int,
+    parts_out:[]ErCutPart
+) -> ErCutContract #export_c #effects(all) {
+    res:ErCutContract;
+    if keep_sb < 2 || keep_sb > ER_SURGERY_SUPERBLOCKS || positions < 1 {
+        res.status = ErSurgeryStatus.shape;
+        return res;
+    }
+    n_layers := keep_sb * ER_SURGERY_SB_LAYERS;
+    if cut_layer < 1 || cut_layer >= n_layers {
+        res.status = ErSurgeryStatus.shape;
+        return res;
+    }
+    taps:[5]int;
+    _ = er_surgery_rebind_taps(keep_sb, taps[..]);
+
+    need := 1;
+    if include_dspark_taps {
+        for t:0..<ER_DSPARK_NTAPS {
+            if taps[t] < cut_layer { need += 1; }
+        }
+    }
+    if parts_out.count < need {
+        res.status = ErSurgeryStatus.capacity;
+        return res;
+    }
+
+    parts_out[0] = ErCutPart.{kind = ErCutPartKind.hidden, layer = cut_layer, bytes_per_pos = ER_CUT_BF16_ROW_BYTES};
+    n := 1;
+    if include_dspark_taps {
+        for t:0..<ER_DSPARK_NTAPS {
+            if taps[t] < cut_layer {
+                parts_out[n] = ErCutPart.{kind = ErCutPartKind.tap, layer = taps[t], bytes_per_pos = ER_CUT_BF16_ROW_BYTES};
+                n += 1;
+            }
+        }
+    }
+
+    bpp := n * ER_CUT_BF16_ROW_BYTES;
+    res.part_count = n;
+    res.bytes_per_pos = bpp;
+    res.total_bytes = positions * bpp;
+    return res;
+}

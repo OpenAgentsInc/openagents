@@ -2778,7 +2778,100 @@ typedef struct {
     int unique_sum, cnt_hist[10];
 } ProfileStats;
 
-enum CmdKind { CMD_EXIT = 0, CMD_GENERATE = 1 };
+enum CmdKind { CMD_EXIT = 0, CMD_GENERATE = 1, CMD_DUMP_TARGETS = 2 };
+
+struct SparseLogit128 {
+    int32_t  id[128];
+    uint16_t lp_bf16[128];
+};
+typedef char SparseLogit128SizeCheck[(sizeof(SparseLogit128) == 768) ? 1 : -1];
+
+static inline uint16_t host_f32_to_bf16_rn(float f) {
+    uint32_t u = 0;
+    memcpy(&u, &f, 4);
+    u += 0x7fffU + ((u >> 16) & 1U);
+    return (uint16_t)(u >> 16);
+}
+
+/* Exact per-rank log-sum-exp (max, sum_exp) + local top-128 extraction over VOCAB_LOCAL = 16,384 */
+__global__ void __launch_bounds__(256) k_logit_lse_top128(
+    const float * __restrict__ logits, int vocab_local, int vocab_base,
+    float * __restrict__ out_lse2, float * __restrict__ out_topv, int * __restrict__ out_topi
+) {
+    __shared__ float sm_v[256];
+    __shared__ int   sm_i[256];
+    int b = blockIdx.x;
+    int tid = threadIdx.x;
+    const float *row = logits + (size_t)b * (size_t)vocab_local;
+
+    float reg[64];
+    float m_loc = -1.0e38f;
+    #pragma unroll
+    for (int j = 0; j < 64; j++) {
+        int c = tid + j * 256;
+        float v = (c < vocab_local) ? row[c] : -1.0e38f;
+        reg[j] = v;
+        if (v > m_loc) m_loc = v;
+    }
+    sm_v[tid] = m_loc;
+    __syncthreads();
+    for (int s = 128; s > 0; s >>= 1) {
+        if (tid < s && sm_v[tid + s] > sm_v[tid]) sm_v[tid] = sm_v[tid + s];
+        __syncthreads();
+    }
+    float m_max = sm_v[0];
+    __syncthreads();
+
+    double e_loc = 0.0;
+    #pragma unroll
+    for (int j = 0; j < 64; j++) {
+        int c = tid + j * 256;
+        if (c < vocab_local) e_loc += exp((double)reg[j] - (double)m_max);
+    }
+    sm_v[tid] = (float)e_loc;
+    __syncthreads();
+    for (int s = 128; s > 0; s >>= 1) {
+        if (tid < s) sm_v[tid] += sm_v[tid + s];
+        __syncthreads();
+    }
+    if (tid == 0) {
+        out_lse2[b * 2 + 0] = m_max;
+        out_lse2[b * 2 + 1] = sm_v[0];
+    }
+    __syncthreads();
+
+    for (int k = 0; k < 128; k++) {
+        float bv = -1.0e38f;
+        int bj = 0;
+        #pragma unroll
+        for (int j = 0; j < 64; j++) {
+            if (reg[j] > bv) { bv = reg[j]; bj = j; }
+        }
+        sm_v[tid] = bv;
+        sm_i[tid] = tid + bj * 256;
+        __syncthreads();
+        for (int s = 128; s > 0; s >>= 1) {
+            if (tid < s) {
+                float rv = sm_v[tid + s];
+                int   ri = sm_i[tid + s];
+                if (rv > sm_v[tid] || (rv == sm_v[tid] && ri < sm_i[tid])) {
+                    sm_v[tid] = rv;
+                    sm_i[tid] = ri;
+                }
+            }
+            __syncthreads();
+        }
+        int win_c = sm_i[0];
+        if (tid == 0) {
+            out_topv[b * 128 + k] = sm_v[0];
+            out_topi[b * 128 + k] = vocab_base + win_c;
+        }
+        if ((win_c & 255) == tid) {
+            reg[win_c >> 8] = -1.0e38f;
+        }
+        __syncthreads();
+    }
+}
 
 struct GenReq {
     const int *prompt;
@@ -2819,6 +2912,15 @@ struct SharedCtx {
     volatile int cmd;
     volatile int step_abort;
     GenReq req;
+    /* Teacher target dump fields (CMD_DUMP_TARGETS) */
+    std::string dump_seqs_path;
+    std::string dump_sparse_path;
+    std::string dump_taps_path;
+    int dump_status;
+    long long dump_tokens_written;
+    float dump_h_lse[NRANKS][B_PREFILL_MAX * 2];
+    float dump_h_topv[NRANKS][B_PREFILL_MAX * 128];
+    int   dump_h_topi[NRANKS][B_PREFILL_MAX * 128];
     /* Persistent prefix KV cache state (owned by rank 0 between requests) */
     std::vector<int> kv_tokens;
     int dspark_kv_len;
@@ -2857,6 +2959,9 @@ struct ScratchBufs {
     uint16_t *d_ctx_full_bf16, *d_dnorm_bf16, *d_dattn_out_bf16, *d_dmid_bf16;
     float *d_logits, *d_step_logits, *d_arg_val;
     int *d_arg_idx;
+    float *d_dump_lse, *d_dump_topv;
+    int *d_dump_topi;
+    uint16_t *d_tap_dump;
     float *d_attn_pm, *d_attn_pl, *d_attn_po;
 };
 
@@ -2866,7 +2971,8 @@ static void record_target_forward(
     cudaEvent_t ev_fork, cudaEvent_t ev_join, cudaEvent_t ev_tap_done,
     PeerTable peers, const LayerWeights *lw, const DSparkWeights *ds, const float2 *d_rope_cs,
     const float *d_final_norm, const uint16_t *d_lm_head,
-    int B, const ScratchBufs &sb, bool do_lm_head, bool lm_last_only
+    int B, const ScratchBufs &sb, bool do_lm_head, bool lm_last_only,
+    uint16_t *d_tap_dump_opt = NULL, bool skip_argmax = false
 ) {
     bool is_prefill = (B > B_MAX);
     int pairs_stride = is_prefill ? B_PREFILL_MAX : B_MAX;
@@ -3043,6 +3149,13 @@ static void record_target_forward(
         }
 
         if (tap >= 0) {
+            if (d_tap_dump_opt != NULL && rank == 0) {
+                CUDA_CHECK(cudaMemcpyAsync(
+                    d_tap_dump_opt + (size_t)tap * (size_t)B * ER_HIDDEN,
+                    sb.d_x_bf16,
+                    (size_t)B * ER_HIDDEN * sizeof(uint16_t),
+                    cudaMemcpyDeviceToDevice, stream));
+            }
 #if ER_OVERLAP_AUX
             CUDA_CHECK(cudaEventRecord(ev_fork, stream));
             CUDA_CHECK(cudaStreamWaitEvent(stream_aux, ev_fork, 0));
@@ -3085,10 +3198,18 @@ static void record_target_forward(
     if (do_lm_head) {
         int lm_B = lm_last_only ? 1 : B;
         const uint16_t *lm_in = lm_last_only ? (sb.d_normed_bf16 + (size_t)(B - 1) * ER_HIDDEN) : sb.d_normed_bf16;
-        k_bf16_tc<false, 4, false, false, false><<<VOCAB_LOCAL / 16, 128, 0, stream>>>(
-            d_lm_head, lm_in, sb.d_logits, NULL, NULL, VOCAB_LOCAL, ER_HIDDEN, lm_B, ER_HIDDEN, VOCAB_LOCAL, NULL, NULL);
-        k_argmax_local_batch<<<lm_B, 256, 0, stream>>>(sb.d_logits, sb.d_arg_val, sb.d_arg_idx, rank * VOCAB_LOCAL);
-        k_fused_p2p_argmax16_batch<<<1, 32, 0, stream>>>(rank, sb.d_seq, peers, lm_B, sb.d_out_toks);
+        if (lm_B > B_MAX) {
+            k_bf16_tc_prefill<false, 8, false, false, false><<<dim3(VOCAB_LOCAL / 16, (lm_B + 31) / 32), 256, 0, stream>>>(
+                d_lm_head, lm_in, sb.d_logits, NULL, NULL,
+                VOCAB_LOCAL, ER_HIDDEN, lm_B, ER_HIDDEN, VOCAB_LOCAL, NULL, NULL);
+        } else {
+            k_bf16_tc<false, 4, false, false, false><<<VOCAB_LOCAL / 16, 128, 0, stream>>>(
+                d_lm_head, lm_in, sb.d_logits, NULL, NULL, VOCAB_LOCAL, ER_HIDDEN, lm_B, ER_HIDDEN, VOCAB_LOCAL, NULL, NULL);
+        }
+        if (!skip_argmax) {
+            k_argmax_local_batch<<<lm_B, 256, 0, stream>>>(sb.d_logits, sb.d_arg_val, sb.d_arg_idx, rank * VOCAB_LOCAL);
+            k_fused_p2p_argmax16_batch<<<1, 32, 0, stream>>>(rank, sb.d_seq, peers, lm_B, sb.d_out_toks);
+        }
     }
 }
 
@@ -3669,6 +3790,148 @@ static void execute_generation(
     }
 }
 
+/* ---- Execute batch teacher Sparse-KL (768 B/tok) + [1,16,31,46,61] BF16 tap dump ---- */
+static void execute_dump_targets(
+    int rank, SharedCtx *ctx, cudaStream_t stream, cudaStream_t stream_aux,
+    cudaEvent_t ev_fork, cudaEvent_t ev_join, cudaEvent_t ev_tap_done,
+    PeerTable peers, const LayerWeights *lw, const DSparkWeights *ds, const float2 *d_rope_cs,
+    const float *d_final_norm, const uint16_t *d_lm_head,
+    const ScratchBufs &sb, int *h_ver_buf, int *h_pos_buf
+) {
+    FILE *fi = fopen(ctx->dump_seqs_path.c_str(), "rb");
+    FILE *f_sp = (rank == 0) ? fopen(ctx->dump_sparse_path.c_str(), "wb") : NULL;
+    FILE *f_tp = (rank == 0) ? fopen(ctx->dump_taps_path.c_str(), "wb") : NULL;
+    uint16_t *h_taps_chunk = NULL;
+    if (rank == 0) {
+        h_taps_chunk = (uint16_t *)malloc((size_t)DS_NTAPS * B_PREFILL_MAX * ER_HIDDEN * sizeof(uint16_t));
+        ctx->dump_status = (!fi || !f_sp || !f_tp || !h_taps_chunk) ? -1 : 0;
+        ctx->dump_tokens_written = 0;
+    }
+    pthread_barrier_wait(&ctx->step_barrier);
+    if (ctx->dump_status != 0) {
+        if (fi) fclose(fi);
+        if (f_sp) fclose(f_sp);
+        if (f_tp) fclose(f_tp);
+        free(h_taps_chunk);
+        return;
+    }
+
+    int32_t n_seqs = 0;
+    if (fread(&n_seqs, sizeof(int32_t), 1, fi) != 1) n_seqs = 0;
+
+    std::vector<int32_t> seq_toks;
+    std::vector<SparseLogit128> sp_chunk(B_PREFILL_MAX);
+    std::vector<uint16_t> tp_interleaved((size_t)B_PREFILL_MAX * DS_NTAPS * ER_HIDDEN);
+    struct CandPair { float v; int32_t id; };
+    std::vector<CandPair> cands(NRANKS * 128);
+
+    double t_d0 = now_sec();
+    for (int32_t s = 0; s < n_seqs; s++) {
+        int32_t hdr[4] = {0, 0, 0, 0}; /* seq_len, family_id, held_flag, loss_start */
+        if (fread(hdr, sizeof(int32_t), 4, fi) != 4) break;
+        int seq_len = (int)hdr[0];
+        if (seq_len <= 0 || seq_len > ctx->max_seq) break;
+        seq_toks.resize((size_t)seq_len);
+        if (fread(seq_toks.data(), sizeof(int32_t), (size_t)seq_len, fi) != (size_t)seq_len) break;
+
+        for (int p0 = 0; p0 < seq_len; p0 += B_PREFILL_MAX) {
+            int chunk = (seq_len - p0 < B_PREFILL_MAX) ? (seq_len - p0) : B_PREFILL_MAX;
+            for (int j = 0; j < chunk; j++) h_ver_buf[j] = (int)seq_toks[p0 + j];
+            *h_pos_buf = p0;
+            CUDA_CHECK(cudaMemcpyAsync(sb.d_verify_toks, h_ver_buf, (size_t)chunk * sizeof(int), cudaMemcpyHostToDevice, stream));
+            CUDA_CHECK(cudaMemcpyAsync(sb.d_pos0, h_pos_buf, sizeof(int), cudaMemcpyHostToDevice, stream));
+
+            record_target_forward(
+                rank, stream, stream_aux, ev_fork, ev_join, ev_tap_done,
+                peers, lw, ds, d_rope_cs, d_final_norm, d_lm_head,
+                chunk, sb, true, false, sb.d_tap_dump, true
+            );
+            k_logit_lse_top128<<<chunk, 256, 0, stream>>>(
+                sb.d_logits, VOCAB_LOCAL, rank * VOCAB_LOCAL,
+                sb.d_dump_lse, sb.d_dump_topv, sb.d_dump_topi
+            );
+            CUDA_CHECK(cudaMemcpyAsync(ctx->dump_h_lse[rank], sb.d_dump_lse, (size_t)chunk * 2 * sizeof(float), cudaMemcpyDeviceToHost, stream));
+            CUDA_CHECK(cudaMemcpyAsync(ctx->dump_h_topv[rank], sb.d_dump_topv, (size_t)chunk * 128 * sizeof(float), cudaMemcpyDeviceToHost, stream));
+            CUDA_CHECK(cudaMemcpyAsync(ctx->dump_h_topi[rank], sb.d_dump_topi, (size_t)chunk * 128 * sizeof(int), cudaMemcpyDeviceToHost, stream));
+            if (rank == 0) {
+                CUDA_CHECK(cudaMemcpyAsync(
+                    h_taps_chunk, sb.d_tap_dump,
+                    (size_t)DS_NTAPS * (size_t)chunk * ER_HIDDEN * sizeof(uint16_t),
+                    cudaMemcpyDeviceToHost, stream));
+            }
+            CUDA_CHECK(cudaStreamSynchronize(stream));
+            pthread_barrier_wait(&ctx->step_barrier);
+
+            if (rank == 0) {
+                for (int b = 0; b < chunk; b++) {
+                    double m_glob = -1.0e38;
+                    for (int r = 0; r < NRANKS; r++) {
+                        double mr = (double)ctx->dump_h_lse[r][b * 2 + 0];
+                        if (mr > m_glob) m_glob = mr;
+                    }
+                    double sum_e = 0.0;
+                    for (int r = 0; r < NRANKS; r++) {
+                        double mr = (double)ctx->dump_h_lse[r][b * 2 + 0];
+                        double sr = (double)ctx->dump_h_lse[r][b * 2 + 1];
+                        sum_e += sr * exp(mr - m_glob);
+                        const float *tv = &ctx->dump_h_topv[r][b * 128];
+                        const int   *ti = &ctx->dump_h_topi[r][b * 128];
+                        for (int k = 0; k < 128; k++) {
+                            cands[r * 128 + k] = { tv[k], (int32_t)ti[k] };
+                        }
+                    }
+                    double lse = m_glob + log(sum_e > 1e-300 ? sum_e : 1e-300);
+                    std::partial_sort(
+                        cands.begin(), cands.begin() + 128, cands.end(),
+                        [](const CandPair &a, const CandPair &b2) {
+                            if (a.v != b2.v) return a.v > b2.v;
+                            return a.id < b2.id;
+                        }
+                    );
+                    SparseLogit128 &rec = sp_chunk[b];
+                    for (int k = 0; k < 128; k++) {
+                        rec.id[k] = cands[k].id;
+                        float lp = (float)((double)cands[k].v - lse);
+                        rec.lp_bf16[k] = host_f32_to_bf16_rn(lp);
+                    }
+                    /* Transpose [tap, chunk, H] -> [b, tap, H] so taps_bf16 is 1-to-1 per token! */
+                    for (int t = 0; t < DS_NTAPS; t++) {
+                        memcpy(
+                            &tp_interleaved[((size_t)b * DS_NTAPS + (size_t)t) * ER_HIDDEN],
+                            h_taps_chunk + ((size_t)t * (size_t)chunk + (size_t)b) * ER_HIDDEN,
+                            ER_HIDDEN * sizeof(uint16_t)
+                        );
+                    }
+                }
+                if (fwrite(sp_chunk.data(), sizeof(SparseLogit128), (size_t)chunk, f_sp) != (size_t)chunk ||
+                    fwrite(tp_interleaved.data(), sizeof(uint16_t), (size_t)chunk * DS_NTAPS * ER_HIDDEN, f_tp) != (size_t)chunk * DS_NTAPS * ER_HIDDEN) {
+                    ctx->dump_status = -2;
+                }
+                ctx->dump_tokens_written += chunk;
+            }
+            pthread_barrier_wait(&ctx->step_barrier);
+            if (ctx->dump_status != 0) break;
+        }
+        if (ctx->dump_status != 0) break;
+        if (rank == 0 && ((s + 1) % 20 == 0 || s + 1 == n_seqs)) {
+            double dt = now_sec() - t_d0;
+            fprintf(stderr, "[dump-targets] seq %d/%d | tokens=%lld (%.0f tok/s)\n",
+                    (int)(s + 1), (int)n_seqs, ctx->dump_tokens_written,
+                    dt > 0.0 ? ((double)ctx->dump_tokens_written / dt) : 0.0);
+        }
+    }
+
+    fclose(fi);
+    if (rank == 0) {
+        fclose(f_sp);
+        fclose(f_tp);
+        free(h_taps_chunk);
+        ctx->kv_tokens.clear();
+        ctx->dspark_kv_len = 0;
+        ctx->kv_high_water = 0;
+    }
+}
+
 /* ---- Built-in Persistent OpenAI HTTP SSE Server Loop (Rank 0) ------------ */
 static void run_http_server(
     SharedCtx *ctx, cudaStream_t stream, cudaStream_t stream_aux,
@@ -3840,6 +4103,46 @@ static void run_http_server(
             );
             close(cfd);
             continue;
+        }
+
+        if (hreq.method == "POST" && hreq.path == "/v1/dump_targets") {
+            EjParser jp{hreq.body.data(), hreq.body.size(), 0};
+            EjVal root;
+            if (!jp.parse_value(root) || root.type != EJ_OBJ) {
+                http_send_json(cfd, 400, "Bad Request", "{\"error\":{\"message\":\"Invalid JSON\"}}");
+                close(cfd);
+                continue;
+            }
+            const EjVal *sp = root.get("seqs_path");
+            const EjVal *op = root.get("sparse_path");
+            const EjVal *tp = root.get("taps_path");
+            if (!sp || sp->type != EJ_STR || !op || op->type != EJ_STR || !tp || tp->type != EJ_STR) {
+                http_send_json(cfd, 400, "Bad Request", "{\"error\":{\"message\":\"Missing seqs_path/sparse_path/taps_path\"}}");
+                close(cfd);
+                continue;
+            }
+            ctx->dump_seqs_path = sp->sval;
+            ctx->dump_sparse_path = op->sval;
+            ctx->dump_taps_path = tp->sval;
+            ctx->cmd = CMD_DUMP_TARGETS;
+            pthread_barrier_wait(&ctx->cmd_barrier);
+            execute_dump_targets(
+                0, ctx, stream, stream_aux, ev_fork, ev_join, ev_tap_done,
+                peers, lw, ds, d_rope_cs, d_final_norm, d_lm_head, sb, h_ver_buf, h_pos_buf
+            );
+            pthread_barrier_wait(&ctx->host_barrier);
+            char jb[256];
+            snprintf(jb, sizeof(jb), "{\"ok\":%s,\"status\":%d,\"tokens\":%lld}",
+                     ctx->dump_status == 0 ? "true" : "false", ctx->dump_status, ctx->dump_tokens_written);
+            http_send_json(cfd, ctx->dump_status == 0 ? 200 : 500, ctx->dump_status == 0 ? "OK" : "Error", jb);
+            close(cfd);
+            continue;
+        }
+
+        if (hreq.method == "POST" && hreq.path == "/v1/shutdown") {
+            http_send_json(cfd, 200, "OK", "{\"ok\":true,\"shutting_down\":true}");
+            close(cfd);
+            break;
         }
 
         http_send_json(cfd, 404, "Not Found", "{\"error\":{\"message\":\"Not found\"}}");
@@ -4116,10 +4419,14 @@ static void *worker_thread(void *arg_p) {
     sb.d_dgate         = (float *)slab_alloc(&slab, (size_t)DS_BLOCK * DS_LOCAL_INTER * sizeof(float));
     sb.d_dup           = (float *)slab_alloc(&slab, (size_t)DS_BLOCK * DS_LOCAL_INTER * sizeof(float));
     sb.d_dmid_bf16     = (uint16_t *)slab_alloc(&slab, (size_t)DS_BLOCK * DS_LOCAL_INTER * sizeof(uint16_t));
-    sb.d_logits        = (float *)slab_alloc(&slab, (size_t)B_MAX * VOCAB_LOCAL * sizeof(float));
+    sb.d_logits        = (float *)slab_alloc(&slab, (size_t)B_PREFILL_MAX * VOCAB_LOCAL * sizeof(float));
     sb.d_step_logits   = (float *)slab_alloc(&slab, (size_t)VOCAB_LOCAL * sizeof(float));
     sb.d_arg_val       = (float *)slab_alloc(&slab, (size_t)B_MAX * sizeof(float));
     sb.d_arg_idx       = (int *)slab_alloc(&slab, (size_t)B_MAX * sizeof(int));
+    sb.d_dump_lse      = (float *)slab_alloc(&slab, (size_t)B_PREFILL_MAX * 2 * sizeof(float));
+    sb.d_dump_topv     = (float *)slab_alloc(&slab, (size_t)B_PREFILL_MAX * 128 * sizeof(float));
+    sb.d_dump_topi     = (int *)slab_alloc(&slab, (size_t)B_PREFILL_MAX * 128 * sizeof(int));
+    sb.d_tap_dump      = (rank == 0) ? (uint16_t *)slab_alloc(&slab, (size_t)DS_NTAPS * B_PREFILL_MAX * ER_HIDDEN * sizeof(uint16_t)) : NULL;
     /* Split-KV Flash-Decoding partials: max(B_MAX*32, B_PREFILL_MAX*8) = 1024 per head! */
     size_t max_part_slots = (size_t)B_PREFILL_MAX * Q_LOCAL_HEADS * GQA_SPLITS_PREFILL;
     size_t dec_part_slots = (size_t)B_MAX * Q_LOCAL_HEADS * GQA_SPLITS_GLOBAL;
@@ -4200,6 +4507,12 @@ static void *worker_thread(void *arg_p) {
                         rank, ctx, stream, stream_aux, ev_fork, ev_join, ev_tap_done,
                         peers, lw, &ds, d_rope_cs, d_final_norm, d_lm_head,
                         sb, verify_exec, dspark_exec, h_tok_buf, h_ver_buf, h_draft_buf, h_pos_buf, h_ds_params
+                    );
+                    pthread_barrier_wait(&ctx->host_barrier);
+                } else if (ctx->cmd == CMD_DUMP_TARGETS) {
+                    execute_dump_targets(
+                        rank, ctx, stream, stream_aux, ev_fork, ev_join, ev_tap_done,
+                        peers, lw, &ds, d_rope_cs, d_final_norm, d_lm_head, sb, h_ver_buf, h_pos_buf
                     );
                     pthread_barrier_wait(&ctx->host_barrier);
                 }

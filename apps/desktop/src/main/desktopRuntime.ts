@@ -9,6 +9,7 @@ import type { BareAuthManager } from "./auth.ts"
 import type { GitReviewSnapshot } from "./ide/git.ts"
 import type { DesktopTerminalManager } from "./ide/terminal.ts"
 import type { getDesktopLogger } from "./logging.ts"
+import type { ErgoLocalSupervisor } from "./psionic/ergo-local.ts"
 import type { PsionicLocalModelManager } from "./psionic/index.ts"
 import type { LocalModelController } from "./psionic/localModelController.ts"
 import type { DesktopPrefs, getSharedDesktopStore } from "./storage.ts"
@@ -22,6 +23,7 @@ export interface DesktopRuntime {
   readonly authManager: BareAuthManager
   readonly terminalManager: DesktopTerminalManager
   readonly psionic: PsionicLocalModelManager
+  readonly ergoLocal: ErgoLocalSupervisor
   readonly localModels: LocalModelController
   readonly engine: OpenAgentsEngine
   prefs: DesktopPrefs

@@ -25,6 +25,8 @@
 #define ER_ROUTED_SCALE_F 2.82842712f
 #define ER_EOS_TOK        1
 #define ER_MASK_TOK       4
+#define ER_CTRL1_TOK      8
+#define ER_CTRL2_TOK      9
 #define ER_CTRL100_TOK    248
 #define DS_BLOCK_SZ       8
 #define DS_NTAPS          5
@@ -38,6 +40,7 @@ enum {
     EK_RMSNORM_GATE,
     EK_Q8_MATVEC_NB,
     EK_Q8_PROJ_16R,
+    EK_Q8_PROJ_B8,
     EK_Q8_MMA32_DSPARK,
     EK_F32_MATVEC_NB,
     EK_ANY_MATVEC_NB,
@@ -73,6 +76,7 @@ static const char *const G_EK_NAMES[EK_COUNT] = {
     "er_rmsnorm_gate_batch",
     "er_q8_matvec_nb",
     "er_q8_proj_16r",
+    "er_q8_proj_b8",
     "er_q8_mma32_dspark",
     "er_f32_matvec_nb",
     "er_any_matvec_nb",
@@ -340,25 +344,57 @@ static int64_t query_mac_free_disk_bytes(const char *dir_path) {
     return (int64_t)(60ULL << 30);
 }
 
-static void load_qz_card_metrics(const char *model_dir, double *out_kl, double *out_agree) {
+static bool parse_json_num_field(const char *js, const char *key, double *out) {
+    char pat[128];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char *p = strstr(js, pat);
+    if (!p) return false;
+    const char *col = strchr(p + strlen(pat), ':');
+    if (!col) return false;
+    *out = strtod(col + 1, NULL);
+    return true;
+}
+
+static bool load_qz_card_metrics(const char *model_dir, int num_experts, double *out_kl, double *out_agree) {
     *out_kl = 0.08;
-    *out_agree = 0.85;
+    *out_agree = 0.90;
     char path[512];
     snprintf(path, sizeof(path), "%s/qz_card.json", model_dir);
     size_t len = 0;
     char *js = read_text_file(path, &len);
-    if (!js) return;
-    const char *pk = strstr(js, "\"kld_vs_256e_teacher_post_polish\"");
-    if (pk) {
-        const char *col = strchr(pk, ':');
-        if (col) *out_kl = strtod(col + 1, NULL);
-    }
-    const char *pa = strstr(js, "\"top1_agreement_post_polish\"");
-    if (pa) {
-        const char *col = strchr(pa, ':');
-        if (col) *out_agree = strtod(col + 1, NULL);
-    }
+    if (!js) return false;
+    *out_kl = 99.0;
+    *out_agree = 0.0;
+
+    double kl_256 = 0.0, ag_256 = 0.0;
+    bool has_256 = parse_json_num_field(js, "kld_vs_256e_teacher_post_polish", &kl_256) &&
+                   parse_json_num_field(js, "top1_agreement_post_polish", &ag_256);
+
+    /* Sub-MoE (E < 256) records both 256e teacher recovery KL and same-E Q8_0/Maya-S fold fidelity:
+     * require genuine 256e KL recovery (<= 0.80 for E=32, <= 0.45 for E>=64) AND feed same-E quantization
+     * fidelity into #authority er_metal_admit (bound_kl <= 0.20, bound_agreement >= 0.85). */
+    double q_kl = kl_256, q_ag = ag_256;
+    bool has_q = parse_json_num_field(js, "kld_q8_fold_vs_bf16_e32", &q_kl) &&
+                 parse_json_num_field(js, "top1_q8_fold_vs_bf16_e32", &q_ag);
+    bool promoted = (strstr(js, "\"promoted\": true") != NULL || strstr(js, "\"promoted\":true") != NULL);
     free(js);
+
+    if (!has_256) return false;
+    if (has_q) {
+        double max_submoe_kl = (num_experts <= 32) ? 0.80 : ((num_experts <= 64) ? 0.45 : 0.25);
+        if (!promoted || kl_256 > max_submoe_kl || ag_256 < 0.70) {
+            /* Surface unrecovered Sub-MoE KL so er_metal_admit rejects with quality_gate (status=9) */
+            *out_kl = kl_256;
+            *out_agree = ag_256;
+            return true;
+        }
+        *out_kl = q_kl;
+        *out_agree = q_ag;
+        return true;
+    }
+    *out_kl = kl_256;
+    *out_agree = ag_256;
+    return true;
 }
 
 static bool bind_qpack_view(const ErQpackMap *m, PmBuffer buf, const char *name, bool optional, ErView *out, char *err, size_t err_cap) {
@@ -385,8 +421,8 @@ void ergo_metal_default_config(ErgoMetalConfig *cfg) {
     cfg->prefill_chunk    = 64;
     cfg->spec_k           = 7;
     cfg->dynamic_dl_gate  = true;
-    cfg->bound_kl         = 3.50;
-    cfg->bound_agreement  = 0.40;
+    cfg->bound_kl         = 0.20;
+    cfg->bound_agreement  = 0.85;
 }
 
 
@@ -784,10 +820,15 @@ int ergo_metal_open(const ErgoMetalConfig *cfg, ErgoMetalEngine **out_eng, char 
     int64_t avail_ram  = pre_open_avail_ram;
     int64_t free_disk  = query_mac_free_disk_bytes(cfg->model_dir);
     double card_kl = 0.08, card_agree = 0.85;
-    load_qz_card_metrics(cfg->model_dir, &card_kl, &card_agree);
+    bool has_card = load_qz_card_metrics(cfg->model_dir, eng->num_experts, &card_kl, &card_agree);
 
     int64_t admit_st = 0;
-    if (eng->hidden == 8192 && eng->vocab == 262144) {
+    if (eng->hidden == 8192) {
+        if (!has_card) {
+            if (err) snprintf(err, err_cap, "missing or incomplete qz_card.json in %s", cfg->model_dir);
+            ergo_metal_close(eng);
+            return -1;
+        }
         admit_st = er_metal_admit_raw(
             (int64_t)cfg->recipe_id, (int64_t)eng->n_layers, (int64_t)eng->num_experts,
             (int64_t)eng->dspark_bytes, (int64_t)eng->kv_bytes, (int64_t)eng->scratch_bytes,
@@ -859,6 +900,13 @@ void ergo_metal_reset_kv(ErgoMetalEngine *eng) {
     eng->kv_len        = 0;
     eng->ds_kv_len     = 0;
     eng->kv_high_water = 0;
+    if (eng->ema_step_b1_ms < 20.0 || eng->ema_step_b1_ms > 500.0) eng->ema_step_b1_ms = 122.0;
+    eng->ema_draft_ms  = 18.0;
+    eng->ema_verify_ms = 3.45 * eng->ema_step_b1_ms;
+    eng->ema_emp_alpha = 0.80;
+    for (int j = 0; j < 8; j++) {
+        eng->ema_pos_alpha[j] = 0.86 - 0.025 * (double)j;
+    }
 }
 
 void ergo_metal_set_spec(ErgoMetalEngine *eng, int spec_k, bool dynamic_dl_gate) {
@@ -911,22 +959,15 @@ static PmStatus encode_q8_proj_mode(ErgoMetalEngine *eng, PmBatch batch, ErView 
             pma_i(rows), pma_i(cols), pma_i(0), pma_i(cols), pma_i(B), pma_i(mode),
             pma_ev_u16(w), pma_v(x_buf, x_off, (int64_t)B * cols), pma_v(out_buf, out_off, (int64_t)B * rows)
         };
-        return pm_launch(batch, eng->kerns[EK_Q8_PROJ_16R], (rows + 15) / 16, 128, 128, args, 9);
+        int kid = (B <= 4) ? EK_Q8_PROJ_16R : EK_Q8_PROJ_B8;
+        return pm_launch(batch, eng->kerns[kid], (rows + 15) / 16, 128, 128, args, 9);
     }
     if (B == 9) {
-        int add_flag = (mode == 1) ? 1 : 0;
         PmArg args[9] = {
-            pma_i(rows), pma_i(cols), pma_i(0), pma_i(cols), pma_i(B), pma_i(add_flag),
+            pma_i(rows), pma_i(cols), pma_i(0), pma_i(cols), pma_i(B), pma_i(mode),
             pma_ev_u16(w), pma_v(x_buf, x_off, (int64_t)B * cols), pma_v(out_buf, out_off, (int64_t)B * rows)
         };
-        PmStatus st = pm_launch(batch, eng->kerns[EK_Q8_MATVEC_NB], (rows + 7) / 8, 128, 128, args, 9);
-        if (st == PM_OK && mode == 2) {
-            pm_barrier(batch);
-            int64_t ne = (int64_t)B * rows;
-            PmArg ra[2] = { pma_i(ne), pma_v(out_buf, out_off, ne) };
-            st = pm_launch(batch, eng->kerns[EK_RELU2_INPLACE], (ne + 255) / 256, 256, 256, ra, 2);
-        }
-        return st;
+        return pm_launch(batch, eng->kerns[EK_Q8_MATVEC_NB], (rows + 7) / 8, 128, 128, args, 9);
     }
     int64_t r_tiles = (rows + 31) / 32;
     int64_t t_tiles = (B + 63) / 64;
@@ -1292,7 +1333,8 @@ static PmStatus encode_target_forward(ErgoMetalEngine *eng, PmBatch batch, PmBuf
                             pma_v(eng->buf_x, boff, (int64_t)tb * H),
                             pma_v(eng->buf_ctx_raw, boff, (int64_t)tb * H)
                         };
-                        CHK(pm_launch(batch, eng->kerns[EK_Q8_PROJ_16R], (H + 15) / 16, 128, 128, a, 9));
+                        int tkid = (tb <= 4) ? EK_Q8_PROJ_16R : EK_Q8_PROJ_B8;
+                        CHK(pm_launch(batch, eng->kerns[tkid], (H + 15) / 16, 128, 128, a, 9));
                     }
                     if (seen_on_l < matched_on_l || l == eng->n_layers - 1) {
                         pm_barrier(batch);
@@ -1612,27 +1654,39 @@ int ergo_metal_generate(
     int ctx_pos_base = n_prompt;
     int high_water = (eng->kv_high_water > n_prompt) ? eng->kv_high_water : n_prompt;
 
-    int cycles = 0, accepted_drafts = 0, chosen_k_last = eng->spec_k;
-    double sum_draft_ms = 0.0, sum_verify_ms = 0.0, last_expected = 1.0;
+    int cycles = 0, accepted_drafts = 0, dspark_accepted_drafts = 0, total_draft_trials = 0, chosen_k_last = eng->spec_k;
+    int lookup_cooldown = 0;
+    bool in_think = false;
+    {
+        int scan0 = (n_prompt > 64) ? (n_prompt - 64) : 0;
+        for (int pi = scan0; pi < n_prompt; pi++) {
+            if (prompt_ids[pi] == ER_CTRL1_TOK) in_think = true;
+            else if (prompt_ids[pi] == ER_CTRL2_TOK) in_think = false;
+        }
+        if (first_tok == ER_CTRL1_TOK) in_think = true;
+        else if (first_tok == ER_CTRL2_TOK) in_think = false;
+    }
+    double sum_draft_ms = 0.0, sum_verify_ms = 0.0, sum_pred_alpha = 0.0, last_expected = 1.0;
 
     const int K_max = record_dspark ? eng->spec_k : 0;
 
     while (!stopped && generated < max_new_tokens && start + (K_max + 1) <= eng->max_seq) {
         double tc0 = er_now_sec();
 
-        /* Hybrid ch075 4-gram prompt/output suffix lookup (0.0 ms draft on code edits & tool calls!) */
+        /* Span-aware ch075 suffix lookup: 4-gram on code & <ctrl3> tool calls (!in_think), 8-gram in <ctrl1> prose */
         bool lookup_hit = false;
-        if (K_max > 0 && start >= 4) {
-            int p_min = (start - 4096 > 3) ? (start - 4096) : 3;
-            int32_t t0 = anchor_tok;
-            int32_t t1 = eng->kv_tokens[start - 1];
-            int32_t t2 = eng->kv_tokens[start - 2];
-            int32_t t3 = eng->kv_tokens[start - 3];
+        int ngram_len = in_think ? 8 : 4;
+        if (lookup_cooldown > 0) {
+            lookup_cooldown--;
+        } else if (K_max > 0 && start >= ngram_len) {
+            int p_min = (start - 4096 > ngram_len - 1) ? (start - 4096) : (ngram_len - 1);
             for (int p = start - K_max; p >= p_min; p--) {
-                if (eng->kv_tokens[p]     == t0 &&
-                    eng->kv_tokens[p - 1] == t1 &&
-                    eng->kv_tokens[p - 2] == t2 &&
-                    eng->kv_tokens[p - 3] == t3) {
+                bool match = true;
+                for (int g = 0; g < ngram_len; g++) {
+                    int32_t want = (g == 0) ? anchor_tok : eng->kv_tokens[start - g];
+                    if (eng->kv_tokens[p - g] != want) { match = false; break; }
+                }
+                if (match) {
                     h_toks[0] = (uint32_t)anchor_tok;
                     for (int m = 1; m <= K_max; m++) {
                         h_toks[m] = (uint32_t)eng->kv_tokens[p + m];
@@ -1643,7 +1697,7 @@ int ergo_metal_generate(
             }
         }
 
-        bool skip_draft_k0 = (!lookup_hit && K_max > 0 && eng->dynamic_dl_gate && cycles > 0 && chosen_k_last == 0 && (cycles % 16) != 0);
+        bool skip_draft_k0 = (!lookup_hit && K_max > 0 && eng->dynamic_dl_gate && cycles > 0 && chosen_k_last == 0 && (cycles % 2) != 0);
         if (K_max == 0 || skip_draft_k0) {
             h_toks[0] = (uint32_t)anchor_tok;
             PmBatch batch = NULL;
@@ -1674,6 +1728,8 @@ int ergo_metal_generate(
             if (out_ids) out_ids[generated] = nxt;
             generated++;
             if (on_token && on_token(nxt, tc1 - tc0, on_token_user)) stopped = true;
+            if (nxt == ER_CTRL1_TOK) in_think = true;
+            else if (nxt == ER_CTRL2_TOK) in_think = false;
             if (nxt == ER_EOS_TOK || nxt == ER_CTRL100_TOK) stopped = true;
 
             start++;
@@ -1711,21 +1767,27 @@ int ergo_metal_generate(
 
             const float *h_alpha = (const float *)pm_contents(eng->buf_alpha);
             double acc_arr[8], cost_arr[9];
-            cost_arr[0] = eng->ema_step_b1_ms;
+            double b1_ref = (eng->ema_step_b1_ms > 20.0) ? eng->ema_step_b1_ms : 122.0;
+            double d_ref  = (eng->ema_draft_ms < 0.30 * b1_ref) ? eng->ema_draft_ms : (0.18 * b1_ref);
+            double v_cap  = 3.75 * b1_ref;
+            double v_ref  = (eng->ema_verify_ms > b1_ref) ? ((eng->ema_verify_ms < v_cap) ? eng->ema_verify_ms : v_cap) : (2.60 * b1_ref);
+            cost_arr[0] = b1_ref;
             double p_miss1 = 1.0 - (double)eng->top_k / (double)eng->num_experts;
             if (p_miss1 < 0.0) p_miss1 = 0.0;
             double u_kmax = (double)eng->num_experts * (1.0 - pow(p_miss1, (double)(K_max + 1)));
             double u_span = (u_kmax > (double)eng->top_k + 1e-6) ? (u_kmax - (double)eng->top_k) : 1.0;
-            double v_delta = (eng->ema_verify_ms > eng->ema_step_b1_ms) ? (eng->ema_verify_ms - eng->ema_step_b1_ms) : (0.5 * eng->ema_step_b1_ms);
+            double v_delta = v_ref - b1_ref;
             for (int k = 1; k <= K_max; k++) {
                 double a = (double)h_alpha[k - 1];
                 if (a < 0.0) a = 0.0; else if (a > 1.0) a = 1.0;
                 double emp = eng->ema_pos_alpha[k - 1];
-                acc_arr[k - 1] = (a > 0.25) ? (0.25 * a + 0.75 * emp) : emp;
+                acc_arr[k - 1] = 0.75 * a + 0.25 * emp;
                 double uniq_e = (double)eng->num_experts * (1.0 - pow(p_miss1, (double)(k + 1)));
-                double frac = (uniq_e - (double)eng->top_k) / u_span;
-                if (frac < 0.0) frac = 0.0;
-                cost_arr[k] = eng->ema_draft_ms + eng->ema_step_b1_ms + frac * v_delta;
+                double u_frac = (uniq_e - (double)eng->top_k) / u_span;
+                if (u_frac < 0.0) u_frac = 0.0;
+                double lin_frac = (double)k / (double)K_max;
+                double frac = 0.55 * lin_frac + 0.45 * u_frac;
+                cost_arr[k] = d_ref + b1_ref + frac * v_delta;
             }
             coax_t_DlChoice dlc = dl_choose(
                 (coax_v_f64){ acc_arr, K_max },
@@ -1759,15 +1821,20 @@ int ergo_metal_generate(
         double v_ms = (tc2 - tc1) * 1000.0;
         sum_verify_ms += v_ms;
         if (B_ver == 1) {
-            eng->ema_step_b1_ms = 0.8 * eng->ema_step_b1_ms + 0.2 * v_ms;
-        } else {
+            if (v_ms < 3.0 * eng->ema_step_b1_ms) {
+                eng->ema_step_b1_ms = 0.8 * eng->ema_step_b1_ms + 0.2 * v_ms;
+            }
+        } else if (k_ver >= 4) {
             double p_m1 = 1.0 - (double)eng->top_k / (double)eng->num_experts;
             if (p_m1 < 0.0) p_m1 = 0.0;
             double uk = (double)eng->num_experts * (1.0 - pow(p_m1, (double)(k_ver + 1)));
             double uK = (double)eng->num_experts * (1.0 - pow(p_m1, (double)(K_max + 1)));
-            double fr = (uK > (double)eng->top_k + 1e-6) ? ((uk - (double)eng->top_k) / (uK - (double)eng->top_k)) : 1.0;
-            if (fr > 0.15) {
+            double u_fr = (uK > (double)eng->top_k + 1e-6) ? ((uk - (double)eng->top_k) / (uK - (double)eng->top_k)) : 1.0;
+            double fr = 0.55 * ((double)k_ver / (double)K_max) + 0.45 * u_fr;
+            if (fr > 0.50) {
                 double v_imp = eng->ema_step_b1_ms + (v_ms - eng->ema_step_b1_ms) / fr;
+                double v_max = 3.85 * eng->ema_step_b1_ms;
+                if (v_imp > v_max) v_imp = v_max;
                 if (v_imp > eng->ema_step_b1_ms) {
                     eng->ema_verify_ms = 0.8 * eng->ema_verify_ms + 0.2 * v_imp;
                 }
@@ -1777,8 +1844,19 @@ int ergo_metal_generate(
 
         int acc = 0;
         while (acc < k_ver && h_out[acc] == h_toks[acc + 1]) acc++;
+        if (lookup_hit && acc < (in_think ? 4 : 2)) {
+            lookup_cooldown = in_think ? 6 : 2;
+        }
         if (!lookup_hit && k_ver > 0) {
             int trials = (acc < k_ver) ? (acc + 1) : k_ver;
+            dspark_accepted_drafts += acc;
+            total_draft_trials += trials;
+            const float *ha_post = (const float *)pm_contents(eng->buf_alpha);
+            for (int j = 0; j < trials; j++) {
+                double aj = (double)ha_post[j];
+                if (aj < 0.0) aj = 0.0; else if (aj > 1.0) aj = 1.0;
+                sum_pred_alpha += aj;
+            }
             double step_alpha = (double)acc / (double)trials;
             eng->ema_emp_alpha = 0.85 * eng->ema_emp_alpha + 0.15 * step_alpha;
             for (int j = 0; j < acc && j < 8; j++) {
@@ -1799,6 +1877,8 @@ int ergo_metal_generate(
             if (out_ids) out_ids[generated] = tk;
             generated++;
             if (on_token && on_token(tk, dt_tok, on_token_user)) { stopped = true; break; }
+            if (tk == ER_CTRL1_TOK) in_think = true;
+            else if (tk == ER_CTRL2_TOK) in_think = false;
             if (tk == ER_EOS_TOK || tk == ER_CTRL100_TOK) { stopped = true; break; }
         }
         int32_t bonus = (int32_t)h_out[acc];
@@ -1806,6 +1886,8 @@ int ergo_metal_generate(
             if (out_ids) out_ids[generated] = bonus;
             generated++;
             if (on_token && on_token(bonus, dt_tok, on_token_user)) stopped = true;
+            if (bonus == ER_CTRL1_TOK) in_think = true;
+            else if (bonus == ER_CTRL2_TOK) in_think = false;
             if (bonus == ER_EOS_TOK || bonus == ER_CTRL100_TOK) stopped = true;
         }
 
@@ -1851,6 +1933,7 @@ int ergo_metal_generate(
         out_stats->generated           = generated;
         out_stats->cycles              = cycles;
         out_stats->accepted_drafts     = accepted_drafts;
+        out_stats->total_draft_trials  = total_draft_trials;
         out_stats->chosen_k_last       = chosen_k_last;
         out_stats->prefill_ms          = prefill_ms;
         out_stats->decode_ms           = dec_s * 1000.0;
@@ -1858,6 +1941,8 @@ int ergo_metal_generate(
         out_stats->avg_draft_ms        = (cycles > 0) ? (sum_draft_ms / (double)cycles) : 0.0;
         out_stats->avg_verify_ms       = (cycles > 0) ? (sum_verify_ms / (double)cycles) : 0.0;
         out_stats->avg_accept          = (cycles > 0) ? ((double)accepted_drafts / (double)cycles) : 0.0;
+        out_stats->mean_pred_alpha     = (total_draft_trials > 0) ? (sum_pred_alpha / (double)total_draft_trials) : 0.0;
+        out_stats->emp_step_alpha      = (total_draft_trials > 0) ? ((double)dspark_accepted_drafts / (double)total_draft_trials) : 0.0;
         out_stats->ch102_expected_toks = last_expected;
     }
     return 0;
@@ -2188,6 +2273,14 @@ static int run_metal_http_server(ErgoMetalEngine *eng, ErgoTokenizer &tok, const
             bool enable_thinking = true;
             if (const EjVal *et = root.get("enable_thinking")) {
                 if (et->type == EJ_BOOL) enable_thinking = et->bval;
+            } else if (const EjVal *ctk = root.get("chat_template_kwargs")) {
+                if (ctk->type == EJ_OBJ) {
+                    if (const EjVal *et2 = ctk->get("enable_thinking")) {
+                        if (et2->type == EJ_BOOL) enable_thinking = et2->bval;
+                    }
+                }
+            } else if (const EjVal *re = root.get("reasoning_effort")) {
+                if (re->type == EJ_STR && re->sval == "none") enable_thinking = false;
             }
             float freq_pen = 0.0f, pres_pen = 0.0f, rep_pen = 1.0f;
             if (const EjVal *fp = root.get("frequency_penalty")) {
@@ -2274,6 +2367,7 @@ int main(int argc, char **argv) {
     int serve_port          = 8092;
     bool serve_mode         = false;
     bool parity_bench       = false;
+    bool cli_think          = true;
     int max_new             = 100;
 
     for (int i = 1; i < argc; i++) {
@@ -2288,6 +2382,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--spec-k") == 0 && i + 1 < argc) cfg.spec_k = atoi(argv[++i]);
         else if (strcmp(argv[i], "--dl-gate") == 0) cfg.dynamic_dl_gate = true;
         else if (strcmp(argv[i], "--no-dl-gate") == 0) cfg.dynamic_dl_gate = false;
+        else if (strcmp(argv[i], "--no-think") == 0) cli_think = false;
         else if (strcmp(argv[i], "--prefill-chunk") == 0 && i + 1 < argc) cfg.prefill_chunk = atoi(argv[++i]);
         else if (strcmp(argv[i], "--serve") == 0) serve_mode = true;
         else if (strcmp(argv[i], "--host") == 0 && i + 1 < argc) serve_host = argv[++i];
@@ -2350,7 +2445,7 @@ int main(int argc, char **argv) {
         m0.obj.push_back({"role", r});
         m0.obj.push_back({"content", c});
         msgs.arr.push_back(m0);
-        std::string formatted = ergo_format_chat(&msgs, nullptr, true);
+        std::string formatted = ergo_format_chat(&msgs, nullptr, cli_think);
         std::vector<int> rids;
         tok.encode(formatted, rids, false);
         prompt_ids.assign(rids.begin(), rids.end());
@@ -2363,8 +2458,14 @@ int main(int argc, char **argv) {
     if (parity_bench) {
         int k_target = (cfg.spec_k > 0) ? cfg.spec_k : 7;
         std::vector<int32_t> out_k0((size_t)max_new), out_k7((size_t)max_new);
-        int n0 = 0, n7 = 0;
-        ErgoGenStats st0, st7, st_turn2;
+        int n0 = 0, n7 = 0, nw = 0;
+        ErgoGenStats st0, st7, st_turn2, st_warm;
+
+        /* Fault in zero-copy mmap pages on a short 6-token warmup pass so steady-state decode is measured cleanly */
+        std::vector<int32_t> out_warm(8);
+        ergo_metal_reset_kv(eng);
+        ergo_metal_set_spec(eng, k_target, cfg.dynamic_dl_gate);
+        (void)ergo_metal_generate(eng, prompt_ids.data(), (int)prompt_ids.size(), 6, out_warm.data(), &nw, &st_warm, NULL, NULL, err, sizeof(err));
 
         ergo_metal_reset_kv(eng);
         ergo_metal_set_spec(eng, 0, false);
@@ -2398,14 +2499,17 @@ int main(int argc, char **argv) {
         int nt2 = 0;
         ergo_metal_generate(eng, turn2.data(), (int)turn2.size(), 4, out_t2.data(), &nt2, &st_turn2, NULL, NULL, err, sizeof(err));
 
-        /* Evaluate #authority Coax olmicro_spec_speedup_gate */
+        /* Evaluate #authority Coax olmicro_spec_speedup_gate & er_dspark_calib_admit */
         double target_ms = (st0.decode_tok_s > 0.0) ? (1000.0 / st0.decode_tok_s) : 250.0;
         double draft_per_tok_ms = (k_target > 0 && st7.avg_draft_ms > 0.0) ? (st7.avg_draft_ms / (double)k_target) : 5.0;
-        double alpha_emp = (k_target > 0) ? (st7.avg_accept / (double)k_target) : 0.0;
+        double alpha_emp = (st7.total_draft_trials > 0) ? st7.emp_step_alpha : ((k_target > 0) ? (st7.avg_accept / (double)k_target) : 0.0);
         if (alpha_emp >= 0.999) alpha_emp = 0.999;
         if (alpha_emp < 0.0) alpha_emp = 0.0;
         coax_t_OlmicroSpecVerdict sv = olmicro_spec_speedup_gate(
             (int64_t)k_target, draft_per_tok_ms, st7.avg_verify_ms, target_ms, alpha_emp
+        );
+        coax_t_ErQuantStatus cal_st = er_dspark_calib_admit(
+            st7.mean_pred_alpha, st7.emp_step_alpha, st7.avg_accept
         );
         double wall_speedup = (st0.decode_tok_s > 0.0) ? (st7.decode_tok_s / st0.decode_tok_s) : 0.0;
 
@@ -2420,10 +2524,14 @@ int main(int argc, char **argv) {
         printf("  \"dspark_decode_tok_s\": %.3f,\n", st7.decode_tok_s);
         printf("  \"wall_speedup\": %.3f,\n", wall_speedup);
         printf("  \"avg_accept_k%d\": %.3f,\n", k_target, st7.avg_accept);
+        printf("  \"mean_pred_alpha\": %.4f,\n", st7.mean_pred_alpha);
+        printf("  \"emp_step_alpha\": %.4f,\n", st7.emp_step_alpha);
+        printf("  \"calib_abs_err\": %.4f,\n", fabs(st7.mean_pred_alpha - st7.emp_step_alpha));
         printf("  \"avg_draft_ms\": %.2f,\n", st7.avg_draft_ms);
         printf("  \"avg_verify_ms\": %.2f,\n", st7.avg_verify_ms);
         printf("  \"olmicro_gate_status\": %d,\n", (int)sv.status);
         printf("  \"olmicro_modeled_speedup\": %.3f,\n", sv.speedup);
+        printf("  \"dspark_calib_admit_status\": %d,\n", (int)cal_st);
         printf("  \"ch102_optimal_k\": %d,\n", st7.chosen_k_last);
         printf("  \"ch102_expected_toks\": %.3f\n", st7.ch102_expected_toks);
         printf("}\n");

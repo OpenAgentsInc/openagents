@@ -5,6 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import {
   DEFAULT_ERGO_CONTEXT_TOKENS,
+  DEFAULT_ERGO_LOCAL_CONTEXT_TOKENS,
   DEFAULT_SUBQ_BASE_URL,
   FIREWORKS_DEFAULT_BASE_URL,
   OPENAGENTS_NEON_MODELS,
@@ -32,6 +33,7 @@ import {
 } from "./native.ts"
 import {
   ERGO_API_KEY_SECRET_NAME,
+  ERGO_LOCAL_MODEL_OPTION_ID,
   ERGO_MODEL_OPTION_ID,
   FIREWORKS_API_KEY_SECRET_NAME,
   FIREWORKS_MODEL_OPTION_ID,
@@ -39,6 +41,7 @@ import {
   SUBQ_API_KEY_SECRET_NAME,
   SUBQ_MODEL_OPTION_ID,
   buildDesktopModelsList,
+  isErgoLocalModelSelection,
   isErgoModelSelection,
   isFireworksModelSelection,
   isLocalModelSelection,
@@ -55,6 +58,7 @@ import {
   shouldBypassCloudAuthForSubmit,
   shouldEnterOfflineLocalOnlyMode
 } from "./providers/byokDesktopHelpers.ts"
+import { ErgoLocalSupervisor } from "./psionic/ergo-local.ts"
 import { PsionicLocalModelManager } from "./psionic/index.ts"
 import {
   createLocalModelController,
@@ -106,6 +110,7 @@ import {
 } from "./workspace/workingDirSwitcher.ts"
 
 export {
+  ERGO_LOCAL_MODEL_OPTION_ID,
   ERGO_MODEL_OPTION_ID,
   FIREWORKS_API_KEY_SECRET_NAME,
   FIREWORKS_MODEL_OPTION_ID,
@@ -118,6 +123,7 @@ export {
   createTrustedIpcHandlers,
   createWorkingDirectorySwitcher,
   evaluatePackagedPsionicSmoke,
+  isErgoLocalModelSelection,
   isErgoModelSelection,
   isFireworksModelSelection,
   isLocalModelSelection,
@@ -251,6 +257,14 @@ function ensureRuntime(): DesktopRuntime {
     logWarn: (msg) => logger.warn("psionic", msg)
   })
 
+  const ergoLocal = new ErgoLocalSupervisor({
+    resourcesPath: process.resourcesPath,
+    isPackaged: app.isPackaged,
+    repoRoot,
+    logInfo: (msg) => logger.info("psionic", msg),
+    logWarn: (msg) => logger.warn("psionic", msg)
+  })
+
   const terminalManager = new DesktopTerminalManager(
     persistedCwd.cwd,
     {
@@ -313,6 +327,9 @@ function ensureRuntime(): DesktopRuntime {
         process.env["OA_PSIONIC_ERGO_API_KEY"] ??
         null,
       getErgoContextLimit: () => rt?.ergoStatus.maxCtx ?? DEFAULT_ERGO_CONTEXT_TOKENS,
+      ensureErgoLocalServerBaseUrl: () => ergoLocal.ensureServerBaseUrl(),
+      restartErgoLocalServer: () => ergoLocal.restartServerBaseUrl(),
+      getErgoLocalContextLimit: () => DEFAULT_ERGO_LOCAL_CONTEXT_TOKENS,
       onTelemetry: (telemetry) => {
         localModels.recordTelemetry(telemetry)
         pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
@@ -455,6 +472,7 @@ function ensureRuntime(): DesktopRuntime {
     authManager,
     terminalManager,
     psionic,
+    ergoLocal,
     localModels,
     engine,
     prefs: initialPrefs,
@@ -1023,7 +1041,11 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     quitCleanupInFlight = true
     setDesktopBadgeCount(0)
     rt.terminalManager.kill()
-    void Promise.allSettled([rt.localModels.dispose(), rt.engine.close()]).finally(() => {
+    void Promise.allSettled([
+      rt.localModels.dispose(),
+      rt.ergoLocal.dispose(),
+      rt.engine.close()
+    ]).finally(() => {
       rt.store.close()
       quitCleanupDone = true
       app.quit()

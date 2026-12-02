@@ -34,6 +34,7 @@ typedef struct {
     int      generated;
     int      cycles;
     int      accepted_drafts;
+    int      total_draft_trials;
     int      chosen_k_last;
     double   prefill_ms;
     double   decode_ms;
@@ -41,6 +42,8 @@ typedef struct {
     double   avg_draft_ms;
     double   avg_verify_ms;
     double   avg_accept;
+    double   mean_pred_alpha;
+    double   emp_step_alpha;
     double   ch102_expected_toks;
 } ErgoGenStats;
 

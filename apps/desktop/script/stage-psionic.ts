@@ -677,6 +677,23 @@ function stageFromArtifactDir(opts: {
     fs.copyFileSync(srcKernel, destKernel)
     validateKernelFile(destKernel)
     stagedFiles.push(plan.primaryKernel)
+
+    // Optionally stage darwin-arm64 Ergo Sub-MoE Metal 4 runtime (`psionic-ergo-metal` + `ergo-kernels.metal`, #14245) when built/present.
+    const srcErgoBin = path.join(sourceDir, "psionic-ergo-metal")
+    const srcErgoKernel = path.join(sourceDir, "ergo-kernels.metal")
+    if (fs.existsSync(srcErgoBin) && fs.existsSync(srcErgoKernel)) {
+      const destErgoBin = path.join(stagingDir, "psionic-ergo-metal")
+      const destErgoKernel = path.join(stagingDir, "ergo-kernels.metal")
+      fs.copyFileSync(srcErgoBin, destErgoBin)
+      fs.chmodSync(destErgoBin, 0o755)
+      validateStagedBinaryFile(destErgoBin, plan.binaryFormat, {
+        hostPlatform,
+        execFileSyncFn
+      })
+      fs.copyFileSync(srcErgoKernel, destErgoKernel)
+      validateKernelFile(destErgoKernel)
+      stagedFiles.push("psionic-ergo-metal", "ergo-kernels.metal")
+    }
   } else if (plan.backend === "cuda") {
     const ptxbPath = path.join(sourceDir, plan.primaryKernel)
     const cuPath = plan.fallbackKernel ? path.join(sourceDir, plan.fallbackKernel) : ""
@@ -804,6 +821,14 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
       env: { ...env, COAX: coaxBin },
       stdio: "inherit"
     })
+    const ergoBuildScript = path.join(repoRoot, "psionic", "platform", "ergo-metal-build.sh")
+    if (fs.existsSync(ergoBuildScript)) {
+      runExec("bash", [ergoBuildScript, workBuildDir], {
+        cwd: repoRoot,
+        env: { ...env, COAX: coaxBin },
+        stdio: "inherit"
+      })
+    }
     const { stagedFiles, warning } = stageFromArtifactDir({
       sourceDir: workBuildDir,
       stagingDir,

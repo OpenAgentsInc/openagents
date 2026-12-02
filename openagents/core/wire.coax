@@ -121,7 +121,15 @@ flawed_wire_strip_model :: (raw: string) -> string #effects(all) {
 
 flawed_wire_is_local_model :: (raw: string) -> bool #effects(all) {
   m := flawed_wire_strip_model(raw);
-  return flawed_aw_starts(m, "inkling") || m == "local" || m == "hybrid-exec-v1";
+  return flawed_aw_starts(m, "inkling")
+      || flawed_aw_starts(m, "ergo-e32")
+      || flawed_aw_starts(m, "ergo-e48")
+      || flawed_aw_starts(m, "ergo-32l")
+      || m == "ergo"
+      || m == "ergo-small"
+      || m == "ergo-local"
+      || m == "local"
+      || m == "hybrid-exec-v1";
 }
 
 flawed_wire_is_gemini :: (backend: int) -> bool #effects(all) {
@@ -837,8 +845,10 @@ flawed_wire_write_tools :: (o: [] Jo, gemini_fmt: bool, allowed_csv: string, dis
   #assert flawed_wire_strip_model("flawed:gemini-4-carbon[1m]") == "gemini-4-carbon";
   #assert flawed_wire_strip_model("inkling-2-mini") == "inkling-2-mini";
   #assert flawed_wire_is_local_model("flawed:inkling-2-mini") && flawed_wire_is_local_model("inkling-2-mini-uncensored-lora");
+  #assert flawed_wire_is_local_model("ergo-e32-maya-s") && flawed_wire_is_local_model("oa:ergo-e48-maya-s") && flawed_wire_is_local_model("flawed:ergo-32l-e48-maya-s");
+  #assert flawed_wire_is_local_model("ergo") && flawed_wire_is_local_model("ergo-small") && flawed_wire_is_local_model("ergo-local");
   #assert flawed_wire_is_local_model("local") && flawed_wire_is_local_model("hybrid-exec-v1");
-  #assert !flawed_wire_is_local_model("flawed:gemini-4-neon") && !flawed_wire_is_local_model("");
+  #assert !flawed_wire_is_local_model("flawed:gemini-4-neon") && !flawed_wire_is_local_model("ergo-1.1t") && !flawed_wire_is_local_model("ergo-e128") && !flawed_wire_is_local_model("");
 
   #assert flawed_wire_is_gemini(FLAWED_BE_VERTEX) && flawed_wire_is_gemini(FLAWED_BE_GEMINI);
   #assert !flawed_wire_is_gemini(FLAWED_BE_LOCAL) && !flawed_wire_is_gemini(FLAWED_BE_OPENROUTER) && !flawed_wire_is_gemini(FLAWED_BE_OURS);
