@@ -6,6 +6,8 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import {
+  ACK_NOTIFICATION_ACCEPTED_TEXT,
+  ACK_NOTIFICATION_REFUSAL_TEXT,
   buildCompactBenchSummary,
   buildContextDeltaReminder,
   buildMemTraceReport,
@@ -25,6 +27,7 @@ import {
   diffPromptPrefixFingerprints,
   discoverMultiRepoWorkspaceSection,
   DUPLICATE_TOOL_HARD_BLOCK_MESSAGE,
+  evaluateAckNotificationCall,
   evaluateFaithCheckReply,
   evaluateToolCallLoopWindow,
   extractActiveUserGoal,
@@ -2344,4 +2347,29 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
       serverPsionic.close()
     }
   }, 30_000)
+
+  it("evaluates ack_notification acceptance on clean autonomous wakeups and refuses human turns or failed background jobs (#14251)", () => {
+    expect(evaluateAckNotificationCall({ isAutonomousTurn: false })).toEqual({
+      acknowledged: false,
+      text: ACK_NOTIFICATION_REFUSAL_TEXT
+    })
+    expect(
+      evaluateAckNotificationCall({
+        isAutonomousTurn: true,
+        latestWakeupText: '<background-result kind="shell" id="sh_1" state="completed">OK</background-result>'
+      })
+    ).toEqual({
+      acknowledged: true,
+      text: ACK_NOTIFICATION_ACCEPTED_TEXT
+    })
+    expect(
+      evaluateAckNotificationCall({
+        isAutonomousTurn: true,
+        latestWakeupText: '<background-result kind="shell" id="sh_2" state="failed" exit="1">ERR</background-result>'
+      })
+    ).toEqual({
+      acknowledged: false,
+      text: ACK_NOTIFICATION_REFUSAL_TEXT
+    })
+  })
 })

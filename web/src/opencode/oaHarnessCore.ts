@@ -92,6 +92,8 @@ export interface OaHarnessDiagnostics {
   prefixInvalidations: number
   contextDeltasEmitted: number
   lastPrefixInvalidationCauses: ReadonlyArray<PromptPrefixInvalidationCause>
+  ackNotificationsAccepted: number
+  ackNotificationsRefused: number
 }
 
 export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
@@ -112,7 +114,9 @@ export const createEmptyHarnessDiagnostics = (): OaHarnessDiagnostics => ({
   tccBlocks: 0,
   prefixInvalidations: 0,
   contextDeltasEmitted: 0,
-  lastPrefixInvalidationCauses: []
+  lastPrefixInvalidationCauses: [],
+  ackNotificationsAccepted: 0,
+  ackNotificationsRefused: 0
 })
 
 const envBool = (
@@ -650,6 +654,7 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
             "- Persistent verified memory: use `memory_remember` (with short key and `user`/`project`/`session` scope), `memory_revise` (with reason `correction`|`update`|`resolve`), `memory_forget`, and `memory_search` for durable facts across sessions; never store API keys, tokens, or private keys."
           ]
         : []),
+      "- Background wakeups: when woken autonomously by a `<background-result>` notification that completed cleanly and requires no user-facing report or follow-up tool calls, call `ack_notification` alone to conclude quietly; never call `ack_notification` on user-initiated turns or unhandled background failures.",
       "- Never display third-party or retired product branding; refer to the workspace as OpenAgents.",
       "- Report outcomes faithfully based on observed tool output, using concise, well-structured Markdown."
     ].join("\n")
@@ -3132,3 +3137,51 @@ export const buildContextDeltaReminder = (
     "</system-reminder>"
   ].join("\n")
 }
+
+// ============================================================================
+// 10. Autonomous Background Wakeup Acknowledgment (`#14251`)
+// ============================================================================
+
+export const ACK_NOTIFICATION_TOOL_NAME = "ack_notification"
+export const ACK_NOTIFICATION_ACCEPTED_TEXT = "Acknowledged."
+export const ACK_NOTIFICATION_REFUSAL_TEXT =
+  "Not acknowledged: this turn was initiated by a user message or requires action; respond normally."
+
+export interface AckNotificationEvaluation {
+  readonly acknowledged: boolean
+  readonly text: string
+}
+
+/**
+ * Evaluates whether `ack_notification` may quietly finalize the current turn.
+ * Accepts ONLY on genuine autonomous `<background-result>` / async wakeup turns
+ * without unhandled failure markers; deterministically refuses on human-initiated
+ * turns or failed background notifications requiring attention.
+ */
+export const evaluateAckNotificationCall = (input: {
+  readonly isAutonomousTurn: boolean
+  readonly latestWakeupText?: string | undefined
+}): AckNotificationEvaluation => {
+  if (!input.isAutonomousTurn) {
+    return {
+      acknowledged: false,
+      text: ACK_NOTIFICATION_REFUSAL_TEXT
+    }
+  }
+  const wakeupText = (input.latestWakeupText ?? "").trim()
+  if (wakeupText.length > 0) {
+    const hasFailedTag = /\b(?:state|status)\s*=\s*["'](?:failed|error)["']/i.test(wakeupText)
+    const hasNonZeroExit = /\bexit(?:_code|Code)?\s*[:=]\s*["']?[1-9]\d*["']?/i.test(wakeupText)
+    if (hasFailedTag || hasNonZeroExit) {
+      return {
+        acknowledged: false,
+        text: ACK_NOTIFICATION_REFUSAL_TEXT
+      }
+    }
+  }
+  return {
+    acknowledged: true,
+    text: ACK_NOTIFICATION_ACCEPTED_TEXT
+  }
+}
+

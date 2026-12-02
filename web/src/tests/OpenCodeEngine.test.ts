@@ -5,10 +5,13 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import {
+  ACK_NOTIFICATION_REFUSAL_TEXT,
+  computePromptPrefixFingerprint,
   DEFAULT_NEON_MODEL_ID,
   OpenAgentsEngine,
   OPENAGENTS_PROVIDER_ID,
   parseModelRef,
+  parseSessionContextToAutonomousWakeups,
   resolveInferenceEndpointUrl,
   type ConvexTurnProjection,
   type OpenAgentsEngineEvent
@@ -731,6 +734,230 @@ describe("OpenAgents OpenCode v2 Effect Engine", () => {
       expect(afterStop).not.toBeNull()
       expect(afterStop!.status).toBe("stopped")
       expect(afterStop!.output).toContain("STAGE_2_READY")
+    } finally {
+      await engine.close()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  }, 30_000)
+
+  it("exposes static ack_notification on Gemini turns, refuses human-turn calls, and quietly acknowledges autonomous background wakeups with zero prefix invalidation (#14251)", async () => {
+    const workspace = makeTempDir("oa-oc-ack-ws-")
+    const cfgDir = makeTempDir("oa-oc-ack-cfg-")
+    const dbPath = path.join(makeTempDir("oa-oc-ack-db-"), "opencode.db")
+
+    const capturedBodies: Array<Record<string, unknown>> = []
+    let humanStep = 0
+    let autoStep = 0
+    let wakeupCompletedResolve!: () => void
+    const wakeupCompleted = new Promise<void>((resolve) => {
+      wakeupCompletedResolve = resolve
+    })
+
+    const server = http.createServer(async (req, res) => {
+      const chunks: Array<Buffer> = []
+      for await (const chunk of req) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      }
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+      const tools = Array.isArray(body["tools"]) ? (body["tools"] as Array<Record<string, unknown>>) : []
+
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" })
+      const frame = (delta: Record<string, unknown>, finish: string | null = null) =>
+        `data: ${JSON.stringify({
+          id: `cmpl-ack-${capturedBodies.length + 1}`,
+          object: "chat.completion.chunk",
+          created: 1,
+          model: DEFAULT_NEON_MODEL_ID,
+          choices: [{ index: 0, delta, finish_reason: finish }]
+        })}\n\n`
+
+      // Title generation request has tools=[]
+      if (tools.length === 0) {
+        res.write(frame({ role: "assistant", content: "Ack Notification Test" }))
+        res.write(frame({}, "stop"))
+        res.write("data: [DONE]\n\n")
+        res.end()
+        return
+      }
+
+      const rawMsgs = Array.isArray(body["messages"])
+        ? (body["messages"] as Array<Record<string, unknown>>)
+        : []
+      const hasBackgroundResult = rawMsgs.some(
+        (m) => m["role"] === "user" && JSON.stringify(m["content"] ?? "").includes("<background-result kind=")
+      )
+
+      capturedBodies.push(body)
+
+      if (hasBackgroundResult) {
+        autoStep += 1
+        if (autoStep === 1) {
+          res.write(
+            frame({
+              role: "assistant",
+              reasoning_content: "Background task completed cleanly; nothing needs user attention.",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "call_auto_ack_1",
+                  type: "function",
+                  function: { name: "ack_notification", arguments: "{}" }
+                }
+              ]
+            })
+          )
+          res.write(frame({}, "tool_calls"))
+        } else {
+          // Stop quietly with empty assistant content after receiving "Acknowledged."
+          res.write(frame({ role: "assistant", content: "" }))
+          res.write(frame({}, "stop"))
+        }
+      } else {
+        humanStep += 1
+        if (humanStep === 1) {
+          // Erroneously invoke ack_notification on a user-initiated turn -> must refuse!
+          res.write(
+            frame({
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "call_human_ack_1",
+                  type: "function",
+                  function: { name: "ack_notification", arguments: "{}" }
+                }
+              ]
+            })
+          )
+          res.write(frame({}, "tool_calls"))
+        } else if (humanStep === 2) {
+          // Launch a fast real background shell job that exits 0 shortly after this turn ends
+          res.write(
+            frame({
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "call_bg_shell_1",
+                  type: "function",
+                  function: {
+                    name: "shell",
+                    arguments: JSON.stringify({
+                      command: "node -e 'setTimeout(() => console.log(\"BG_QUIET_OK\"), 120)'",
+                      background: true
+                    })
+                  }
+                }
+              ]
+            })
+          )
+          res.write(frame({}, "tool_calls"))
+        } else {
+          res.write(frame({ role: "assistant", content: "Launched background task." }))
+          res.write(frame({}, "stop"))
+        }
+      }
+
+      res.write("data: [DONE]\n\n")
+      res.end()
+    })
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const port = (server.address() as AddressInfo).port
+    const events: Array<OpenAgentsEngineEvent> = []
+
+    const engine = new OpenAgentsEngine({
+      cwd: workspace,
+      apiOrigin: `http://127.0.0.1:${port}`,
+      configDir: cfgDir,
+      databasePath: dbPath,
+      requireAuth: true,
+      initialAuthHeader: "Bearer oa_at_ack_test",
+      harness: { gitSnapshot: false },
+      onEvent: (ev) => {
+        events.push(ev)
+        if (ev.kind === "ended" && ev.ending === "acknowledged") {
+          wakeupCompletedResolve()
+        }
+      }
+    })
+
+    try {
+      engine.setConversation("conv-ack-e2e")
+      await engine.sendPrompt("Start the background check and let me know when launched.", {
+        conversationId: "conv-ack-e2e"
+      })
+      await engine.waitForIdle("conv-ack-e2e")
+
+      // Human turn refusal must have been delivered on step 2, keeping the turn active until answered.
+      expect(JSON.stringify(capturedBodies[1])).toContain(ACK_NOTIFICATION_REFUSAL_TEXT)
+
+      // Wait (bounded) for the real background shell job to finish and trigger the autonomous wakeup.
+      await Promise.race([
+        wakeupCompleted,
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("Timed out waiting for autonomous ack wakeup")), 8_000)
+        )
+      ])
+
+      const diag = engine.getHarnessDiagnostics()
+      expect(diag.ackNotificationsRefused).toBe(1)
+      expect(diag.ackNotificationsAccepted).toBe(1)
+      expect(diag.faithCheckRetries).toBe(0)
+      expect(diag.prefixInvalidations).toBe(0)
+
+      // Verify `ack_notification` was statically present in sorted `tools` across ALL human & autonomous turns!
+      expect(capturedBodies.length).toBeGreaterThanOrEqual(5)
+      const fp0 = computePromptPrefixFingerprint({
+        compactionEpoch: 0,
+        providerId: OPENAGENTS_PROVIDER_ID,
+        modelId: DEFAULT_NEON_MODEL_ID,
+        system: [],
+        tools: capturedBodies[0]!["tools"] as ReadonlyArray<unknown>,
+        messages: []
+      })
+      expect(Object.keys(fp0.toolDigests)).toContain("ack_notification")
+      for (const b of capturedBodies.slice(1)) {
+        const fpI = computePromptPrefixFingerprint({
+          compactionEpoch: 0,
+          providerId: OPENAGENTS_PROVIDER_ID,
+          modelId: DEFAULT_NEON_MODEL_ID,
+          system: [],
+          tools: b["tools"] as ReadonlyArray<unknown>,
+          messages: []
+        })
+        expect(fpI.toolsDigest).toBe(fp0.toolsDigest)
+      }
+
+      const endedAck = events.find(
+        (e): e is Extract<OpenAgentsEngineEvent, { kind: "ended" }> =>
+          e.kind === "ended" && e.ending === "acknowledged"
+      )
+      expect(endedAck).toBeDefined()
+      expect(endedAck?.text).toBe("")
+
+      // Verify parsed autonomous wakeup context records acknowledgedQuietly: true
+      const parsedWakeups = parseSessionContextToAutonomousWakeups([
+        { type: "synthetic", text: '<background-result kind="shell" state="completed">BG_QUIET_OK</background-result>', time: { created: 100 } },
+        {
+          type: "assistant",
+          id: "asst_ack_1",
+          time: { created: 110, completed: 150 },
+          parts: [
+            { type: "reasoning", text: "Nothing to report." },
+            {
+              type: "tool",
+              id: "call_auto_ack_1",
+              name: "ack_notification",
+              state: { status: "completed", input: {}, content: [{ type: "text", text: "Acknowledged." }] }
+            }
+          ]
+        },
+        { type: "idle", outcome: "succeeded", time: { created: 160 } }
+      ])
+      expect(parsedWakeups).toHaveLength(1)
+      expect(parsedWakeups[0]?.ending).toBe("acknowledged")
+      expect(parsedWakeups[0]?.acknowledgedQuietly).toBe(true)
     } finally {
       await engine.close()
       await new Promise<void>((resolve) => server.close(() => resolve()))

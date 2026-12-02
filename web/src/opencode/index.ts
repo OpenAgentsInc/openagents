@@ -40,6 +40,9 @@ export {
   type ConvexTurnProjection
 } from "./convexSyncPlugin.ts"
 export {
+  ACK_NOTIFICATION_ACCEPTED_TEXT,
+  ACK_NOTIFICATION_REFUSAL_TEXT,
+  ACK_NOTIFICATION_TOOL_NAME,
   buildCompactBenchSummary,
   buildCompactLocalCodingSystemPrompt,
   buildContextDeltaReminder,
@@ -76,6 +79,7 @@ export {
   discoverMultiRepoWorkspaceSection,
   DUPLICATE_TOOL_HARD_BLOCK_MESSAGE,
   estimateTextTokens,
+  evaluateAckNotificationCall,
   evaluateFaithCheckReply,
   evaluateToolCallLoopWindow,
   extractActiveUserGoal,

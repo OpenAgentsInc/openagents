@@ -22,6 +22,7 @@ import path from "node:path"
 import { Plugin, Tool } from "@opencode/plugin/effect"
 import { Effect, Schema } from "effect"
 import {
+  ACK_NOTIFICATION_TOOL_NAME,
   buildCompactBenchSummary,
   buildCompactLocalCodingSystemPrompt,
   buildContextDeltaReminder,
@@ -50,6 +51,7 @@ import {
   diffPromptPrefixFingerprints,
   discoverMultiRepoWorkspaceSection,
   estimateTextTokens,
+  evaluateAckNotificationCall,
   evaluateFaithCheckReply,
   evaluateToolCallLoopWindow,
   extractSessionDateFromTexts,
@@ -144,6 +146,10 @@ export interface OaWorkerHarnessPluginOptions {
   readonly onSamplingRepeatBumpChange?: ((sessionID: string, active: boolean, level?: 0 | 1 | 2) => void) | undefined
   /** Optional registration callback receiving a per-session turn-halt resetter invoked by the engine when a turn terminates. */
   readonly registerTurnHaltReset?: ((resetFn: (sessionID: string) => void) => void) | undefined
+  /** Optional predicate reporting whether the active turn for `sessionID` is an autonomous background wakeup (#14251). */
+  readonly isAutonomousTurn?: ((sessionID: string) => boolean) | undefined
+  /** Optional callback invoked when `ack_notification` quietly acknowledges an autonomous wakeup turn (#14251). */
+  readonly onTurnAcknowledged?: ((sessionID: string) => void) | undefined
 }
 
 interface SessionHarnessState {
@@ -210,6 +216,10 @@ interface SessionHarnessState {
     readonly deltaBlock: string
   }>
   lastPrefixFingerprint: PromptPrefixFingerprint | null
+  // Autonomous wakeup acknowledgment state (#14251)
+  isAutonomousWakeupTurn: boolean
+  latestWakeupText: string
+  turnAcknowledgedQuietly: boolean
 }
 
 const createSessionState = (cwd: string): SessionHarnessState => ({
@@ -261,7 +271,10 @@ const createSessionState = (cwd: string): SessionHarnessState => ({
   frozenPrefixBaseline: null,
   lastEmittedContextState: null,
   stickyContextDeltas: [],
-  lastPrefixFingerprint: null
+  lastPrefixFingerprint: null,
+  isAutonomousWakeupTurn: false,
+  latestWakeupText: "",
+  turnAcknowledgedQuietly: false
 })
 
 const asRecord = (val: unknown): Record<string, unknown> =>
@@ -1010,17 +1023,47 @@ export const createOaWorkerHarnessPlugin = (
           return
         }
 
-        // 1. Register Verified Memory tools (#14172)
-        if (cfg.memoryTools) {
-          const memoryTools = buildVerifiedMemoryTools(ledger, options.getCwd)
-          yield* ctx.tool.transform((editor) => {
-            for (const tool of memoryTools) {
-              if (!editor.get(tool.name)) {
-                editor.add(tool)
+        // 1. Register Verified Memory tools (#14172) + static `ack_notification` (#14251)
+        const ackNotificationTool: Tool.Info<any, any> = {
+          name: ACK_NOTIFICATION_TOOL_NAME,
+          options: { codemode: false },
+          description:
+            "Acknowledge an autonomous background wakeup (<background-result> or async job notification) when no user-facing reply and no further tool calls are needed. Call ONLY on autonomous wakeup turns when nothing needs to be reported; never call on user-initiated turns or unhandled background failures.",
+          input: Schema.Struct({}),
+          execute: (_input: Record<string, never>, toolCtx) =>
+            Effect.sync(() => {
+              const st = getSessionState(toolCtx.sessionID)
+              const isAuto =
+                (options.isAutonomousTurn?.(toolCtx.sessionID) ?? false) || st.isAutonomousWakeupTurn
+              const verdict = evaluateAckNotificationCall({
+                isAutonomousTurn: isAuto,
+                latestWakeupText: st.latestWakeupText
+              })
+              if (verdict.acknowledged) {
+                st.turnAcknowledgedQuietly = true
+                diag.ackNotificationsAccepted += 1
+                options.onTurnAcknowledged?.(toolCtx.sessionID)
+              } else {
+                st.turnAcknowledgedQuietly = false
+                diag.ackNotificationsRefused += 1
               }
-            }
-          })
+              return {
+                content: [{ type: "text" as const, text: verdict.text }]
+              }
+            })
         }
+
+        const memoryTools = cfg.memoryTools ? buildVerifiedMemoryTools(ledger, options.getCwd) : []
+        yield* ctx.tool.transform((editor) => {
+          for (const tool of memoryTools) {
+            if (!editor.get(tool.name)) {
+              editor.add(tool)
+            }
+          }
+          if (!editor.get(ackNotificationTool.name)) {
+            editor.add(ackNotificationTool)
+          }
+        })
 
         const clearHaltedTurnState = (st: SessionHarnessState): void => {
           st.fireLoopHaltedReason = null
@@ -1491,6 +1534,9 @@ export const createOaWorkerHarnessPlugin = (
           Effect.sync(() => {
             const st = getSessionState(event.sessionID)
             ensureInitialDirtyPaths(st)
+            st.isAutonomousWakeupTurn = false
+            st.latestWakeupText = ""
+            st.turnAcknowledgedQuietly = false
             st.faithRetries = 0
             st.pmBacktracks = 0
             st.receipts = createEmptyFaithCheckReceipts()
@@ -1561,6 +1607,46 @@ export const createOaWorkerHarnessPlugin = (
                   clearHaltedTurnState(st)
                 }
               }
+
+              // Track whether the current turn was opened by an autonomous `<background-result>` wakeup (#14251).
+              {
+                let latestNonToolText = ""
+                for (let i = event.messages.length - 1; i >= 0; i--) {
+                  const m = event.messages[i] as unknown as Record<string, unknown>
+                  if (m["role"] === "user") {
+                    const c = m["content"]
+                    if (typeof c === "string") {
+                      latestNonToolText = c
+                    } else if (Array.isArray(c)) {
+                      latestNonToolText = c
+                        .map((part) => {
+                          const p = asRecord(part)
+                          return typeof p["text"] === "string" ? p["text"] : ""
+                        })
+                        .join("\n")
+                    }
+                    break
+                  }
+                }
+                if (options.isAutonomousTurn?.(event.sessionID)) {
+                  st.isAutonomousWakeupTurn = true
+                  if (latestNonToolText.includes("<background-result")) {
+                    st.latestWakeupText = latestNonToolText
+                  }
+                } else if (latestNonToolText.includes("<background-result")) {
+                  st.isAutonomousWakeupTurn = true
+                  st.latestWakeupText = latestNonToolText
+                } else {
+                  st.isAutonomousWakeupTurn = false
+                  st.latestWakeupText = ""
+                }
+              }
+
+              const modelRefId = String(
+                (event.model as unknown as Record<string, unknown>)["id"] ??
+                  (event.model as unknown as Record<string, unknown>)["modelID"] ??
+                  ""
+              )
 
               const isPsionic = active.providerID === PSIONIC_PROVIDER_ID
               const includeWorkspaceDumps = !isPsionic || active.contextTokens > 16_384
@@ -1661,7 +1747,14 @@ export const createOaWorkerHarnessPlugin = (
                 // concurrent GPU sessions, keeping all direct coding tools intact in sorted order.
                 const filteredTools: typeof event.tools = {}
                 for (const name of Object.keys(event.tools).sort()) {
-                  if (name === "execute" || name === "subagent" || name === "skill") continue
+                  if (
+                    name === ACK_NOTIFICATION_TOOL_NAME ||
+                    name === "execute" ||
+                    name === "subagent" ||
+                    name === "skill"
+                  ) {
+                    continue
+                  }
                   if (active.contextTokens <= 16_384 && name.startsWith("memory_")) continue
                   if (
                     active.contextTokens <= 8_192 &&
@@ -1674,10 +1767,14 @@ export const createOaWorkerHarnessPlugin = (
                 event.tools = filteredTools
               } else {
                 event.system.push({ type: "text", text: st.frozenPrefixBaseline.customSysPrompt })
+                const includeAckTool =
+                  active.providerID === OPENAGENTS_PROVIDER_ID ||
+                  modelRefId.toLowerCase().includes("gemini")
                 // Canonicalize tool declaration ordering across steps/turns so cloud prefix caches
                 // (Vertex AI implicit caching, Anthropic prompt cache, OpenAI prefix cache) hit.
                 const sortedTools: typeof event.tools = {}
                 for (const name of Object.keys(event.tools).sort()) {
+                  if (name === ACK_NOTIFICATION_TOOL_NAME && !includeAckTool) continue
                   sortedTools[name] = event.tools[name]!
                 }
                 event.tools = sortedTools
@@ -1742,11 +1839,6 @@ export const createOaWorkerHarnessPlugin = (
                 }
               }
 
-              const modelRefId = String(
-                (event.model as unknown as Record<string, unknown>)["id"] ??
-                  (event.model as unknown as Record<string, unknown>)["modelID"] ??
-                  ""
-              )
               const currentFp = computePromptPrefixFingerprint({
                 compactionEpoch: st.compactionEpoch,
                 providerId: active.providerID,
@@ -1940,6 +2032,10 @@ export const createOaWorkerHarnessPlugin = (
             const st = getSessionState(event.sessionID)
             if (st.fireLoopHaltedReason !== null) {
               clearHaltedTurnState(st)
+            }
+            if (st.turnAcknowledgedQuietly) {
+              st.turnAcknowledgedQuietly = false
+              return
             }
             if (!cfg.faithCheck) return
             if (event.background.length > 0) return

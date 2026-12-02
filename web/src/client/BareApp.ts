@@ -788,6 +788,7 @@ const BareAutonomousWakeup = Schema.Struct({
   activity: Schema.Array(ActivityItem),
   errorText: Schema.String,
   ending: Schema.String,
+  acknowledgedQuietly: Schema.optional(Schema.Boolean),
   createdMs: Schema.Number,
   durationMs: Schema.NullOr(Schema.Number)
 })
@@ -807,12 +808,15 @@ const parseBareAutonomousWakeup = (raw: unknown): BareAutonomousWakeup | null =>
   const durRaw = r["durationMs"]
   const durationMs =
     typeof durRaw === "number" && Number.isFinite(durRaw) && durRaw >= 0 ? durRaw : null
+  const ending = asString(r["ending"], "finished")
+  const acknowledgedQuietly = r["acknowledgedQuietly"] === true || ending === "acknowledged"
   return {
     id,
     text: asString(r["text"]),
     activity,
     errorText: asString(r["errorText"]),
-    ending: asString(r["ending"], "finished"),
+    ending,
+    ...(acknowledgedQuietly ? { acknowledgedQuietly: true } : {}),
     createdMs: asNumber(r["createdMs"], 0),
     durationMs
   }
@@ -5792,6 +5796,31 @@ const applyBackgroundWorkerEvent = (
       } else if (interrupted && endedNote.length > 0 && replyText.trim().length === 0) {
         errorText = endedNote
       }
+      const isQuietAckBg =
+        event.ending === "acknowledged" &&
+        replyText.trim().length === 0 &&
+        errorText.trim().length === 0 &&
+        !activity.some((item) => item.kind !== "thought")
+      if (isQuietAckBg) {
+        activeTurnId = ""
+        return {
+          model: {
+            ...model,
+            nextSeq,
+            backgroundThreads: {
+              ...model.backgroundThreads,
+              [targetConvId]: {
+                ...bg,
+                activeTurnId: "",
+                submitting: false,
+                streaming: false,
+                messages: bg.messages.slice(0, lastIdx)
+              }
+            }
+          },
+          commands
+        }
+      }
       if (model.authState === "signed_in" && bg.conversationId.length > 0 && bg.activeTurnId.length > 0) {
         commands.push(
           SaveBareAssistantTurn.make({
@@ -5877,6 +5906,14 @@ const reconcileAutonomousWakeups = (
   let latestMs = 0
 
   for (const w of wakeups) {
+    if (
+      (w.acknowledgedQuietly === true || w.ending === "acknowledged") &&
+      w.text.trim().length === 0 &&
+      w.errorText.trim().length === 0 &&
+      !w.activity.some((item) => item.kind !== "thought")
+    ) {
+      continue
+    }
     const turnId = `oc-wakeup-${w.id}`
     const convexMsgId = `convex-a-${turnId}`
     const localMsgId = `msg-wakeup-${w.id}`
@@ -6321,9 +6358,21 @@ const applyWorkerEvent = (
       model.conversationId.length > 0 &&
       targetConvId !== model.conversationId
     ) {
+      const nonQuietWakeups = event.wakeups.filter(
+        (w) =>
+          !(
+            (w.acknowledgedQuietly === true || w.ending === "acknowledged") &&
+            w.text.trim().length === 0 &&
+            w.errorText.trim().length === 0 &&
+            !w.activity.some((item) => item.kind !== "thought")
+          )
+      )
+      if (nonQuietWakeups.length === 0) {
+        return { model, commands: [] }
+      }
       const commands: Array<BareStreamCommand> =
         model.authState === "signed_in"
-          ? event.wakeups.map((w) =>
+          ? nonQuietWakeups.map((w) =>
               SaveBareAssistantTurn.make({
                 conversationId: targetConvId,
                 turnId: `oc-wakeup-${w.id}`,
@@ -6336,7 +6385,7 @@ const applyWorkerEvent = (
               })
             )
           : []
-      const latestMs = event.wakeups.reduce((acc, w) => Math.max(acc, w.createdMs), 0)
+      const latestMs = nonQuietWakeups.reduce((acc, w) => Math.max(acc, w.createdMs), 0)
       const existing = model.conversations.find((c) => c.id === targetConvId)
       const nextConversations =
         existing !== undefined
@@ -6758,6 +6807,28 @@ const applyWorkerEvent = (
         errorText = endedNote
       } else if (interrupted && endedNote.length > 0 && replyText.trim().length === 0) {
         errorText = endedNote
+      }
+      const isQuietAck =
+        event.ending === "acknowledged" &&
+        replyText.trim().length === 0 &&
+        errorText.trim().length === 0 &&
+        !activity.some((item) => item.kind !== "thought")
+      if (isQuietAck) {
+        return {
+          model: {
+            ...workingModel,
+            nextSeq,
+            lastDeliveryAt,
+            flushGen,
+            idleTimerArmed,
+            idleFlushDueAt,
+            streaming: false,
+            activeTurnId: "",
+            submitting: false,
+            messages: workingModel.messages.slice(0, lastIdx)
+          },
+          commands
+        }
       }
       if (replyText.length > 0) {
         fadeActive = true

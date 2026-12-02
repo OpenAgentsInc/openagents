@@ -5770,4 +5770,51 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
         }
       })
   )
+
+  it.effect("drops tentative empty assistant bubbles when an autonomous wakeup ends with ending='acknowledged' (#14251)", () =>
+    Effect.gen(function* () {
+      const submitted: Array<string> = []
+      const spy: BareTestSpy = {
+        savedUserMessages: [],
+        savedAssistantTurns: [],
+        magicStarts: [],
+        magicVerifies: [],
+        oauthStarts: [],
+        hydrateCalls: []
+      }
+      const testLayer = makeBareTestLayer(submitted, { spy })
+
+      yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(BareApp, {})
+        signInTestAccount()
+        yield* TestHost.settle
+
+        // 1. Complete a normal user turn
+        yield* play.type(Locator.testId("bare-input"), "Start background task")
+        yield* play.click(Locator.testId("bare-submit"))
+        dispatchBareWorkerEvent({ kind: "reply", text: "Started task in background." }, 1000)
+        dispatchBareWorkerEvent({ kind: "ended", ending: "finished", text: "" }, 1200)
+        yield* TestHost.settle
+
+        assert.strictEqual(spy.savedAssistantTurns.length, 1)
+        const assistantBubblesBefore = document.querySelectorAll('[data-testid="bare-assistant-msg"]').length
+
+        // 2. Autonomous wakeup opens, thinks briefly, and acknowledges quietly (`ending: "acknowledged"`)
+        dispatchBareWorkerEvent({ kind: "turn_started", sessionId: "ses_quiet_1", autonomous: true }, 2000)
+        dispatchBareWorkerEvent({ kind: "thought", text: "Background task finished cleanly; nothing to report." }, 2050)
+        yield* TestHost.settle
+        dispatchBareWorkerEvent({ kind: "ended", ending: "acknowledged", text: "" }, 2150)
+        yield* TestHost.settle
+
+        // Zero spurious empty assistant bubbles in DOM and zero extra Convex assistant saves!
+        assert.strictEqual(spy.savedAssistantTurns.length, 1)
+        assert.strictEqual(
+          document.querySelectorAll('[data-testid="bare-assistant-msg"]').length,
+          assistantBubblesBefore
+        )
+        yield* play.expect(Locator.text("Background task finished cleanly; nothing to report.")).toBeAbsent()
+        yield* play.expect(Locator.text("Started task in background.")).toExist()
+      }).pipe(Effect.provide(testLayer))
+    })
+  )
 })

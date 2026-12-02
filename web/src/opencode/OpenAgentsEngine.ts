@@ -207,7 +207,8 @@ export interface EngineAutonomousWakeupTurn {
   readonly text: string
   readonly activity: ReadonlyArray<EngineSubagentActivityItem>
   readonly errorText: string
-  readonly ending: "finished" | "interrupted" | "error"
+  readonly ending: "finished" | "acknowledged" | "interrupted" | "error"
+  readonly acknowledgedQuietly?: boolean | undefined
   readonly createdMs: number
   readonly durationMs: number | null
 }
@@ -806,12 +807,14 @@ export const parseSessionContextToAutonomousWakeups = (
     activity: Array<EngineSubagentActivityItem>
     reply: string
     errorText: string
+    acknowledgedQuietly: boolean
   } | null = null
 
   const promoteReplyIfNeeded = () => {
     if (!current) return
     const trimmed = current.reply.trim()
     if (trimmed.length > 0) {
+      current.acknowledgedQuietly = false
       seq += 1
       current.activity.push({
         id: `wakeup-said-${seq}`,
@@ -829,7 +832,12 @@ export const parseSessionContextToAutonomousWakeups = (
   ) => {
     if (!current) return
     const text = current.reply.trim()
-    if (text.length > 0 || current.activity.length > 0 || current.errorText.length > 0) {
+    const isQuietAck =
+      current.acknowledgedQuietly &&
+      text.length === 0 &&
+      current.errorText.length === 0 &&
+      ending === "finished"
+    if (isQuietAck || text.length > 0 || current.activity.length > 0 || current.errorText.length > 0) {
       const effectiveEnd = endedAtMs ?? current.completedMs
       const durationMs =
         effectiveEnd !== null && effectiveEnd >= current.createdMs
@@ -840,7 +848,12 @@ export const parseSessionContextToAutonomousWakeups = (
         text,
         activity: current.activity,
         errorText: current.errorText,
-        ending: current.errorText.length > 0 && ending === "finished" ? "error" : ending,
+        ending: isQuietAck
+          ? "acknowledged"
+          : current.errorText.length > 0 && ending === "finished"
+            ? "error"
+            : ending,
+        ...(isQuietAck ? { acknowledgedQuietly: true } : {}),
         createdMs: current.createdMs,
         durationMs
       })
@@ -916,7 +929,8 @@ export const parseSessionContextToAutonomousWakeups = (
         completedMs,
         activity: [],
         reply: "",
-        errorText: ""
+        errorText: "",
+        acknowledgedQuietly: false
       }
     } else if (completedMs !== null) {
       current.completedMs = completedMs
@@ -988,6 +1002,10 @@ export const parseSessionContextToAutonomousWakeups = (
         const durationMs =
           pStart !== null && pEnd !== null && pEnd >= pStart ? pEnd - pStart : undefined
 
+        if (name === "ack_notification" && !isFailed && output.trim() === "Acknowledged.") {
+          current.acknowledgedQuietly = true
+          continue
+        }
         if (name === "read") {
           current.activity.push({
             id,
@@ -1220,6 +1238,8 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly onFireLoopHalt?: ((event: FireLoopHaltEvent) => void) | undefined
     readonly onSamplingRepeatBumpChange?: ((sessionID: string, active: boolean, level?: 0 | 1 | 2) => void) | undefined
     readonly registerTurnHaltReset?: ((resetFn: (sessionID: string) => void) => void) | undefined
+    readonly isAutonomousTurn?: ((sessionID: string) => boolean) | undefined
+    readonly onTurnAcknowledged?: ((sessionID: string) => void) | undefined
     readonly onNeonTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
   }
 ) => {
@@ -1267,7 +1287,9 @@ export const makeOpenAgentsOpenCodeLayer = (
       : {}),
     ...(options.registerTurnHaltReset !== undefined
       ? { registerTurnHaltReset: options.registerTurnHaltReset }
-      : {})
+      : {}),
+    ...(options.isAutonomousTurn !== undefined ? { isAutonomousTurn: options.isAutonomousTurn } : {}),
+    ...(options.onTurnAcknowledged !== undefined ? { onTurnAcknowledged: options.onTurnAcknowledged } : {})
   })
 
   const convexPlugin = createConvexSyncPlugin({
@@ -1334,6 +1356,8 @@ export class OpenAgentsEngine {
 
   private readonly managedSessions = new Set<string>()
   private readonly activeSessions = new Set<string>()
+  private readonly autonomousSessions = new Set<string>()
+  private readonly acknowledgedSessions = new Set<string>()
   private readonly activeTurnDoneBySession = new Map<
     string,
     { readonly promise: Promise<void>; readonly resolve: () => void }
@@ -1712,6 +1736,12 @@ export class OpenAgentsEngine {
         registerTurnHaltReset: (resetFn) => {
           self.harnessTurnHaltResetter = resetFn
         },
+        isAutonomousTurn: (sessionID) => !!sessionID && self.autonomousSessions.has(sessionID),
+        onTurnAcknowledged: (sessionID) => {
+          if (sessionID) {
+            self.acknowledgedSessions.add(sessionID)
+          }
+        },
         ...(self.options.onHarnessMetrics !== undefined || self.options.onPipelineTelemetry !== undefined
           ? {
               onHarnessMetrics: (metrics: OaHarnessMetricsEvent) => {
@@ -1930,9 +1960,15 @@ export class OpenAgentsEngine {
     }
   }
 
-  private beginActiveTurn(sessionId: string): void {
+  private beginActiveTurn(sessionId: string, autonomous = false): void {
     this.managedSessions.add(sessionId)
     this.activeSessions.add(sessionId)
+    if (autonomous) {
+      this.autonomousSessions.add(sessionId)
+    } else {
+      this.autonomousSessions.delete(sessionId)
+    }
+    this.acknowledgedSessions.delete(sessionId)
     this.settledTurnTools.length = 0
     const activeModel =
       this.sessionModel.get(sessionId) ?? (this.lastRequestedModel || this.selectedModel)
@@ -2084,6 +2120,8 @@ export class OpenAgentsEngine {
   private markTurnInactive(sessionId: string): void {
     if (sessionId.length > 0) {
       this.activeSessions.delete(sessionId)
+      this.autonomousSessions.delete(sessionId)
+      this.acknowledgedSessions.delete(sessionId)
       this.trackedToolsBySession.delete(sessionId)
       this.fireLoopHaltedSessions.delete(sessionId)
       this.fireLoopHaltReasonBySession.delete(sessionId)
@@ -2852,7 +2890,7 @@ export class OpenAgentsEngine {
     const ensureActiveTurnStarted = () => {
       const targetSid = sessionID || (this.activeSessionId ?? "")
       if (targetSid.length > 0 && !this.activeSessions.has(targetSid)) {
-        this.beginActiveTurn(targetSid)
+        this.beginActiveTurn(targetSid, true)
         this.emit({
           kind: "turn_started",
           sessionId: targetSid,
@@ -2882,6 +2920,9 @@ export class OpenAgentsEngine {
         const delta = typeof data["delta"] === "string" ? data["delta"] : ""
         if (delta.length > 0) {
           ensureActiveTurnStarted()
+          if (delta.trim().length > 0) {
+            this.acknowledgedSessions.delete(sessionID)
+          }
           this.recordTurnDeltaTiming(sessionID)
           this.emit({ kind: "reply", text: delta, ...convField })
         }
@@ -2961,7 +3002,10 @@ export class OpenAgentsEngine {
           break
         }
         if (id.length > 0) trackedTools.set(id, tracked)
-        if (tracked.name !== "read") {
+        if (
+          tracked.name !== "read" &&
+          !(tracked.name === "ack_notification" && this.autonomousSessions.has(sessionID))
+        ) {
           this.emit({ kind: "ask", command: tracked.command, ticket: tracked.ticket, ...convField })
         }
         this.emitPipelineTelemetry(sessionID)
@@ -3023,6 +3067,11 @@ export class OpenAgentsEngine {
         })
         if (this.recentTools.length > 24) this.recentTools.length = 24
         this.recordSettledToolTelemetry(id, name, "done", tracked?.startedAtMs ?? now)
+        if (name === "ack_notification" && output.trim() === "Acknowledged.") {
+          this.acknowledgedSessions.add(sessionID)
+          this.emitPipelineTelemetry(sessionID)
+          break
+        }
         if (name === "read") {
           this.emit({ kind: "view", path: tracked?.filePath || "file", found: true, ...convField })
         } else if (name === "subagent") {
@@ -3306,12 +3355,13 @@ export class OpenAgentsEngine {
 
       case "session.execution.succeeded": {
         this.emitFireLoopSummaryReplyOnce(sessionID, convField)
+        const wasQuietAck = this.acknowledgedSessions.has(sessionID)
         const stats = this.finalizeTurnStats(sessionID)
         this.markTurnInactive(sessionID)
         this.emitPipelineTelemetry(sessionID)
         this.emit({
           kind: "ended",
-          ending: "finished",
+          ending: wasQuietAck ? "acknowledged" : "finished",
           text: "",
           ...(stats !== undefined ? { stats } : {}),
           ...convField
@@ -3574,6 +3624,8 @@ export class OpenAgentsEngine {
     const self = this
     return Effect.gen(function* () {
       if (!self.opencode || !self.activeSessionId) return
+      self.autonomousSessions.delete(self.activeSessionId)
+      self.acknowledgedSessions.delete(self.activeSessionId)
       yield* self.opencode.sessions.prompt({
         sessionID: self.activeSessionId,
         text,
