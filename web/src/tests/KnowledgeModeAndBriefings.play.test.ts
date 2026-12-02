@@ -1309,7 +1309,7 @@ describe("ADE-4 @effect/ui HtmlPlay: Knowledge/Reader Mode & Briefings Sidebar S
         yield* play.expect(Locator.testId("thread-details-branch")).toBeAbsent()
         yield* play.expect(Locator.testId("thread-details-sources-btn")).toExist()
 
-        const composerSubbarText = textOf(play.root.get(Locator.testId("t3-composer-subbar")))
+        const composerSubbarText = textOf(play.root.get(Locator.testId("oa-composer-subbar")))
         expect(composerSubbarText).not.toContain("2 repos")
         expect(composerSubbarText).not.toContain("main")
 

@@ -18,7 +18,7 @@ import {
   GitActionsBar,
   middleTruncateFilePath,
   parseUnifiedDiffLines,
-  T3Composer,
+  OAComposer,
   tokenizeCodeLine
 } from "../ui/index.ts"
 import type { SessionSnapshot } from "../shared/wire.ts"
@@ -222,7 +222,7 @@ describe("Issue #32 Workbench UI Play Tests (DiffPanel, ContextChips, FileEditor
     })
   )
 
-  it.effect("inline diff line-selection comments emit removable ContextChips into T3Composer and include them in submitted prompts", () =>
+  it.effect("inline diff line-selection comments emit removable ContextChips into OAComposer and include them in submitted prompts", () =>
     Effect.gen(function*() {
       const submittedPrompts: Array<string> = []
 
@@ -250,7 +250,7 @@ describe("Issue #32 Workbench UI Play Tests (DiffPanel, ContextChips, FileEditor
                 return undefined
               }
             }),
-            T3Composer(h, {
+            OAComposer(h, {
               key: "comp",
               props: {},
               onEmit: (ev) =>
@@ -273,13 +273,13 @@ describe("Issue #32 Workbench UI Play Tests (DiffPanel, ContextChips, FileEditor
         yield* play.click(Locator.testId("diff-comment-submit"))
         yield* TestClock.adjust("20 millis")
 
-        // Saved annotation appears in diff AND ContextChip appears in T3Composer!
+        // Saved annotation appears in diff AND ContextChip appears in OAComposer!
         yield* play.expect(Locator.testId("diff-comment-annotation")).toExist()
         yield* play.expect(Locator.testId("composer-context-chip")).toExist()
 
         // Type additional instructions and submit composer
-        yield* play.type(Locator.testId("t3-composer-textarea"), "Please fix this.")
-        yield* play.click(Locator.testId("t3-send-btn"))
+        yield* play.type(Locator.testId("oa-composer-textarea"), "Please fix this.")
+        yield* play.click(Locator.testId("oa-send-btn"))
         yield* TestClock.adjust("20 millis")
 
         assert.strictEqual(submittedPrompts.length, 1)

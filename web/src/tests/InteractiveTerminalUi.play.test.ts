@@ -45,7 +45,7 @@ import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabiliti
 import type { PtyStreamEvent, PtyTerminalInfo } from "../shared/pty-protocol.ts"
 import { AppRoute } from "../shared/routes.ts"
 import type { SessionSnapshot } from "../shared/wire.ts"
-import { dispatchComposerContextChip, T3Composer } from "../ui/ai/T3Composer.ts"
+import { dispatchComposerContextChip, OAComposer } from "../ui/ai/OAComposer.ts"
 import { TerminalWorkspace } from "../ui/TerminalWorkspace.ts"
 
 const installMockCanvas2D = (): (() => void) => {
@@ -340,7 +340,7 @@ describe("WP-3.2 Interactive Terminal UI (Play + ContextChips + Lazy Code Split)
       }
     }).pipe(Effect.provide(TestHost.layer())))
 
-  it.effect("renders removable monochrome terminal ContextChips in T3Composer and prepends <terminal-context> on submit", () =>
+  it.effect("renders removable monochrome terminal ContextChips in OAComposer and prepends <terminal-context> on submit", () =>
     Effect.gen(function*() {
       const submittedPrompts: Array<string> = []
       const ComposerHarnessMessage = UiSchema.TaggedEnum({
@@ -360,7 +360,7 @@ describe("WP-3.2 Interactive Terminal UI (Play + ContextChips + Lazy Code Split)
         },
         view: (h, model) =>
           h.div.children(
-            T3Composer(h, {
+            OAComposer(h, {
               key: "composer",
               props: {
                 textareaTestId: "chip-composer-input",

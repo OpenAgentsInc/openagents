@@ -86,15 +86,15 @@ describe("ChatFlow Play & SSR", () => {
         const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
         yield* TestClock.adjust("50 millis")
 
-        // 1. Initial empty state: quiet header (no "ready", no pid, no top-bar stats) + T3 controls
+        // 1. Initial empty state: quiet header (no "ready", no pid, no top-bar stats) + OA Composer controls
         yield* play.expect(Locator.text("OpenAgents Spike")).toExist()
         yield* play.expect(Locator.testId("worker-status")).toBeAbsent()
         yield* play.expect(Locator.testId("inference-stats")).toBeAbsent()
         yield* play.expect(Locator.testId("sidebar-storage-badge")).toBeAbsent()
         yield* play.expect(Locator.text("ready")).toBeAbsent()
         yield* play.expect(Locator.testId("environment-picker-btn")).toExist()
-        yield* play.expect(Locator.testId("t3-permissions-trigger")).toExist()
-        yield* play.expect(Locator.testId("t3-model-picker-trigger")).toExist()
+        yield* play.expect(Locator.testId("oa-permissions-trigger")).toExist()
+        yield* play.expect(Locator.testId("oa-model-picker-trigger")).toExist()
         yield* play
           .expect(Locator.text("What should we build?"))
           .toExist()

@@ -366,7 +366,7 @@ Decompiling `shared-31`, `shared-36`, `shared-21`, `shared-19`, `shared-34`, and
 
 ## 7. What This Means for OpenAgents (`web/` + `effect/ui`)
 
-Our live `web/` stack (`origin/main`) is **Effect `4.2.0` + `effect/ui` (zero React, zero Tiptap, zero ProseMirror)**, and `web/src/shared/composer.ts` + `web/src/ui/ai/T3Composer.ts` **already** house pure Effect-Schema domain logic for `32 KiB` large-paste auto-attach, `@file`/`#PR`/`@thread`/`@session`/`@model` + `/` trigger detection (`detectComposerTrigger`, `replaceTriggerRange`), `ContextChipRecord`, Follow-up Queue vs. Steer, 100-entry Prompt Stash, and `ArrowUp`/`ArrowDown` history over an auto-resizing `<textarea>` (`AttachAutoResizeTextarea`).
+Our live `web/` stack (`origin/main`) is **Effect `4.2.0` + `effect/ui` (zero React, zero Tiptap, zero ProseMirror)**, and `web/src/shared/composer.ts` + `web/src/ui/ai/OAComposer.ts` **already** house pure Effect-Schema domain logic for `32 KiB` large-paste auto-attach, `@file`/`#PR`/`@thread`/`@session`/`@model` + `/` trigger detection (`detectComposerTrigger`, `replaceTriggerRange`), `ContextChipRecord`, Follow-up Queue vs. Steer, 100-entry Prompt Stash, and `ArrowUp`/`ArrowDown` history over an auto-resizing `<textarea>` (`AttachAutoResizeTextarea`).
 
 ### 7.1 Decision Matrix for `web/src/ui/ai/` (`effect/ui`)
 
@@ -374,7 +374,7 @@ Our live `web/` stack (`origin/main`) is **Effect `4.2.0` + `effect/ui` (zero Re
 | --- | --- | --- | --- | --- | --- |
 | **A. Pull in Tiptap v3 (`@tiptap/core` / `@tiptap/react`)** | **Poor** — Tiptap's OOP extension wrapper & React assumptions fight `effect/ui`'s MVU / `Mount` architecture | Heavy (`~600+ KB` ecosystem); brings the hydration cliff Anthropic is fleeing | Full parity | High; forces maintaining Tiptap glue while Anthropic itself is migrating off it | **Skip Tiptap completely** |
 | **B. Direct Headless ProseMirror (`prosemirror-{model,state,view,keymap,history,commands}`) inside an `effect/ui` `Mount` (zero Tiptap, zero React)** | **Excellent** — ProseMirror's immutable `(EditorState, Transaction) => EditorState` loop is literally **Elm/MVU** (same mental model as `effect/ui`), mounted cleanly via `Mount` + `Subscription` | Lean (`~90–120 KB` gzipped, zero React, zero Tiptap); instant boot in our tiny `effect/ui` bundle | **100% parity:** inline atomic chips (`@file`, `/skill`, `@tool` + two-stage Backspace), non-destructive `typedEmphasis`, live `!` bash / Shiki / ghost-text decorations, 500-step undo | Low–moderate (~700 LOC of focused PM plugins); zero ReactNodeView Safari bugs because chips render as direct DOM / `effect/ui` nodes | **Recommended for Desktop/Web full-parity composer** |
-| **C. Upgraded `<textarea>` (current `T3Composer.ts`) OR Custom Marlin-style `[data-text-editor]`** | **Native** — 100% `effect/ui` | Tiny (`~10–30 KB`), frame-1 interactive | `<textarea>` handles 85% of UX via external chip tray but **cannot** place atomic chips inline mid-sentence; a custom `contenteditable` Marlin engine *can*, **but** forces re-solving years of CJK/RTL/selection/undo browser bugs | Very low for `<textarea>`; **Very High** for writing a custom `contenteditable` engine from scratch | **Keep `<textarea>` for bare/mobile; do NOT hand-roll a custom `contenteditable` engine unless PM proves a bottleneck** |
+| **C. Upgraded `<textarea>` (current `OAComposer.ts`) OR Custom Marlin-style `[data-text-editor]`** | **Native** — 100% `effect/ui` | Tiny (`~10–30 KB`), frame-1 interactive | `<textarea>` handles 85% of UX via external chip tray but **cannot** place atomic chips inline mid-sentence; a custom `contenteditable` Marlin engine *can*, **but** forces re-solving years of CJK/RTL/selection/undo browser bugs | Very low for `<textarea>`; **Very High** for writing a custom `contenteditable` engine from scratch | **Keep `<textarea>` for bare/mobile; do NOT hand-roll a custom `contenteditable` engine unless PM proves a bottleneck** |
 
 ### 7.2 Recommended Phased Architecture for OpenAgents (`effect/ui`)
 
@@ -384,8 +384,8 @@ Our live `web/` stack (`origin/main`) is **Effect `4.2.0` + `effect/ui` (zero Re
    - Imperative command handle: `insertChip(chip)`, `replaceRange(from, to, nodeOrText)`, `getSerializedPrompt()`, `getDraftSnapshot()`, `setPlaceholder(text)`, `setEditable(bool)`, `focus()`.
    - This lets **Desktop/Web** run **Direct Headless ProseMirror** while **Mobile/Bare** (`vite.mobile.config.ts`, `vite.bare.config.ts`) can stay on the ultra-light `<textarea>` adapter with zero duplicated business logic.
 
-2. **Phase 1 (Immediate, zero new dependencies — upgrade current `T3Composer.ts`):**
-   Port Claude Desktop's engine-agnostic wins straight into `web/src/ui/ai/T3Composer.ts` and `web/src/styles/t3-composer.css`:
+2. **Phase 1 (Immediate, zero new dependencies — upgrade current `OAComposer.ts`):**
+   Port Claude Desktop's engine-agnostic wins straight into `web/src/ui/ai/OAComposer.ts` and `web/src/styles/oa-composer.css`:
    - `data-doc-empty` attribute synchronization + CSS `:has()` placeholder/overlay gating
    - `[data-text-notch]` CSS `shape-outside` wrapping for compact/Quick-Entry composers
    - `hiddenCharactersPaste` (strip invisible/bidi/line-sep spoof chars + toast notice)

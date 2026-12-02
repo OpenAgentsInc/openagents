@@ -38,9 +38,9 @@ import {
   AssistantSelectionToolbar,
   QueuedRunsBar,
   QueuedRunsBarMessage,
-  T3Composer,
-  T3ComposerEvents,
-  type T3ComposerProps
+  OAComposer,
+  OAComposerEvents,
+  type OAComposerProps
 } from "../ui/index.ts"
 
 const makeSnapshot = (overrides: Partial<SessionSnapshot> = {}): SessionSnapshot => ({
@@ -129,8 +129,8 @@ const SAMPLE_THREADS: ReadonlyArray<ComposerMentionThread> = [
 ]
 
 const makeHarness = (
-  composerProps: T3ComposerProps,
-  captured: Array<T3ComposerEvents>
+  composerProps: OAComposerProps,
+  captured: Array<OAComposerEvents>
 ) => {
   const HarnessMsg = UiSchema.TaggedEnum({
     Event: { ev: Schema.Any }
@@ -145,7 +145,7 @@ const makeHarness = (
     init: () => ({ eventCount: 0 }),
     update: {
       Event: ($, { ev }) => {
-        captured.push(ev as T3ComposerEvents)
+        captured.push(ev as OAComposerEvents)
         return $.evolve({ eventCount: $.model.eventCount + 1 })
       }
     },
@@ -161,38 +161,38 @@ const makeHarness = (
             "data-testid": "assistant-citation-prose"
           })
           .children("Document extraction must run in an isolated child process with a 192MB heap limit."),
-        T3Composer(h, {
+        OAComposer(h, {
           key: "harness-composer",
           props: composerProps,
           onEmit: {
-            Submitted: (p) => HarnessMsg.Event({ ev: T3ComposerEvents.Submitted(p) }),
+            Submitted: (p) => HarnessMsg.Event({ ev: OAComposerEvents.Submitted(p) }),
             SubmittedMultiModel: (p) =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.SubmittedMultiModel(p) }),
+              HarnessMsg.Event({ ev: OAComposerEvents.SubmittedMultiModel(p) }),
             RequestedTargetHandoff: (p) =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.RequestedTargetHandoff(p) }),
+              HarnessMsg.Event({ ev: OAComposerEvents.RequestedTargetHandoff(p) }),
             ChangedDraft: () => undefined,
-            Stopped: () => HarnessMsg.Event({ ev: T3ComposerEvents.Stopped() }),
-            ChangedModel: (p) => HarnessMsg.Event({ ev: T3ComposerEvents.ChangedModel(p) }),
-            ChangedEffort: (p) => HarnessMsg.Event({ ev: T3ComposerEvents.ChangedEffort(p) }),
+            Stopped: () => HarnessMsg.Event({ ev: OAComposerEvents.Stopped() }),
+            ChangedModel: (p) => HarnessMsg.Event({ ev: OAComposerEvents.ChangedModel(p) }),
+            ChangedEffort: (p) => HarnessMsg.Event({ ev: OAComposerEvents.ChangedEffort(p) }),
             ChangedRuntimeMode: (p) =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.ChangedRuntimeMode(p) }),
+              HarnessMsg.Event({ ev: OAComposerEvents.ChangedRuntimeMode(p) }),
             ChangedDispatchMode: (p) =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.ChangedDispatchMode(p) }),
+              HarnessMsg.Event({ ev: OAComposerEvents.ChangedDispatchMode(p) }),
             RequestedSendQueuedNow: (p) =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.RequestedSendQueuedNow(p) }),
+              HarnessMsg.Event({ ev: OAComposerEvents.RequestedSendQueuedNow(p) }),
             RequestedRemoveQueued: (p) =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.RequestedRemoveQueued(p) }),
-            SavedQueuedEdit: (p) => HarnessMsg.Event({ ev: T3ComposerEvents.SavedQueuedEdit(p) }),
+              HarnessMsg.Event({ ev: OAComposerEvents.RequestedRemoveQueued(p) }),
+            SavedQueuedEdit: (p) => HarnessMsg.Event({ ev: OAComposerEvents.SavedQueuedEdit(p) }),
             ExecutedSlashCommand: (p) =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.ExecutedSlashCommand(p) }),
+              HarnessMsg.Event({ ev: OAComposerEvents.ExecutedSlashCommand(p) }),
             UpdatedStashEntries: (p) =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.UpdatedStashEntries(p) }),
+              HarnessMsg.Event({ ev: OAComposerEvents.UpdatedStashEntries(p) }),
             RequestedOpenEnvironments: () =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.RequestedOpenEnvironments() }),
+              HarnessMsg.Event({ ev: OAComposerEvents.RequestedOpenEnvironments() }),
             RequestedIngestUrl: () => undefined,
-            ToggledDictation: () => HarnessMsg.Event({ ev: T3ComposerEvents.ToggledDictation() }),
-            ToggledLiveVoice: () => HarnessMsg.Event({ ev: T3ComposerEvents.ToggledLiveVoice() }),
-            StoppedVoice: () => HarnessMsg.Event({ ev: T3ComposerEvents.StoppedVoice() })
+            ToggledDictation: () => HarnessMsg.Event({ ev: OAComposerEvents.ToggledDictation() }),
+            ToggledLiveVoice: () => HarnessMsg.Event({ ev: OAComposerEvents.ToggledLiveVoice() }),
+            StoppedVoice: () => HarnessMsg.Event({ ev: OAComposerEvents.StoppedVoice() })
           }
         })
       )
@@ -219,7 +219,7 @@ describe("Composer Power-User Upgrade (Play + Story)", () => {
   it.effect("Queue vs. Steer default toggle, mod+Enter opposite action, Alt+Up edit without clobbering draft, Send Now & Remove", () =>
     Effect.gen(function*() {
       resetLocalPromptStashForTest()
-      const captured: Array<T3ComposerEvents> = []
+      const captured: Array<OAComposerEvents> = []
       const queued = [
         makeQueuedItem("q-1", "First queued follow-up"),
         makeQueuedItem("q-2", "Latest queued follow-up")
@@ -271,8 +271,8 @@ describe("Composer Power-User Upgrade (Play + Story)", () => {
 
         // 3. Configure default to Steer inside Permissions popover
         captured.length = 0
-        yield* play.click(Locator.testId("t3-permissions-trigger"))
-        yield* play.click(Locator.testId("t3-dispatch-mode-steer"))
+        yield* play.click(Locator.testId("oa-permissions-trigger"))
+        yield* play.click(Locator.testId("oa-dispatch-mode-steer"))
         yield* TestClock.adjust("20 millis")
         assert.isTrue(
           captured.some((e) => e._tag === "ChangedDispatchMode" && e.mode === "steer")
@@ -352,7 +352,7 @@ describe("Composer Power-User Upgrade (Play + Story)", () => {
   it.effect("@file, #PR, @thread/@session, @model mentions and / slash command popovers preserve chips across submission", () =>
     Effect.gen(function*() {
       resetLocalPromptStashForTest()
-      const captured: Array<T3ComposerEvents> = []
+      const captured: Array<OAComposerEvents> = []
       const Harness = makeHarness(
         {
           mentionFiles: [...SAMPLE_FILES],
@@ -442,7 +442,7 @@ describe("Composer Power-User Upgrade (Play + Story)", () => {
   it.effect("Prompt Stash (mod+S) preserves chips + attachments, restores in empty composer, and caps at 100 entries", () =>
     Effect.gen(function*() {
       resetLocalPromptStashForTest()
-      const captured: Array<T3ComposerEvents> = []
+      const captured: Array<OAComposerEvents> = []
       const Harness = makeHarness(
         {
           mentionFiles: [...SAMPLE_FILES],
@@ -491,7 +491,7 @@ describe("Composer Power-User Upgrade (Play + Story)", () => {
   it.effect("Empty-composer ArrowUp/ArrowDown recalls prompt history and steps back to empty draft", () =>
     Effect.gen(function*() {
       resetLocalPromptStashForTest()
-      const captured: Array<T3ComposerEvents> = []
+      const captured: Array<OAComposerEvents> = []
       const Harness = makeHarness(
         {
           promptHistory: [
@@ -545,7 +545,7 @@ describe("Composer Power-User Upgrade (Play + Story)", () => {
     Effect.scoped(
       Effect.gen(function*() {
         resetLocalPromptStashForTest()
-        const captured: Array<T3ComposerEvents> = []
+        const captured: Array<OAComposerEvents> = []
         const Harness = makeHarness({ textareaTestId: "composer-input" }, captured)
         const container = document.createElement("div")
         document.body.appendChild(container)
@@ -612,7 +612,7 @@ describe("Composer Power-User Upgrade (Play + Story)", () => {
     Effect.scoped(
       Effect.gen(function*() {
         resetLocalPromptStashForTest()
-        const captured: Array<T3ComposerEvents> = []
+        const captured: Array<OAComposerEvents> = []
         const Harness = makeHarness({ textareaTestId: "composer-input" }, captured)
         const container = document.createElement("div")
         document.body.appendChild(container)

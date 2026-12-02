@@ -52,11 +52,11 @@ import {
   PullRequestReviewPane,
   SegmentedControl,
   Switch,
-  T3Composer,
-  T3EffortLevel,
-  T3RuntimeMode,
-  T3SelectedModelTarget,
-  T3VoiceState,
+  OAComposer,
+  OAEffortLevel,
+  OARuntimeMode,
+  OASelectedModelTarget,
+  OAVoiceState,
   Tabs,
   Textarea,
   WorkflowRunsPanel
@@ -172,13 +172,13 @@ const PendingCoordinatorSteerSchema = Schema.Struct({
   minCount: Schema.Number
 })
 
-const toRuntimeMode = (mode: string | undefined, gated: boolean): T3RuntimeMode => {
+const toRuntimeMode = (mode: string | undefined, gated: boolean): OARuntimeMode => {
   if (mode === "plan") return "plan"
   if (mode === "ask" || gated) return "approval-required"
   return "full-access"
 }
 
-const fromRuntimeMode = (mode: T3RuntimeMode): "auto" | "ask" | "plan" => {
+const fromRuntimeMode = (mode: OARuntimeMode): "auto" | "ask" | "plan" => {
   if (mode === "plan") return "plan"
   if (mode === "approval-required") return "ask"
   return "auto"
@@ -195,7 +195,7 @@ export const ProjectWorkspacePageProps = Schema.Struct({
   defaultEffort: Schema.String,
   gated: Schema.optional(Schema.Boolean),
   executionMode: Schema.optional(Schema.String),
-  voiceState: Schema.optional(T3VoiceState),
+  voiceState: Schema.optional(OAVoiceState),
   voiceDuplexActive: Schema.optional(Schema.Boolean),
   voiceLevel: Schema.optional(Schema.Number),
   voicePartial: Schema.optional(Schema.String),
@@ -229,8 +229,8 @@ export const ProjectWorkspacePageModel = Schema.Struct({
   coordinatorModel: Schema.NullOr(Schema.String),
   coordinatorProviderAccountId: Schema.NullOr(Schema.String),
   coordinatorHarness: Schema.NullOr(ProviderHarnessSchema),
-  coordinatorEffort: Schema.NullOr(T3EffortLevel),
-  coordinatorRuntimeMode: Schema.NullOr(T3RuntimeMode),
+  coordinatorEffort: Schema.NullOr(OAEffortLevel),
+  coordinatorRuntimeMode: Schema.NullOr(OARuntimeMode),
   pendingCoordinatorPrompt: Schema.NullOr(PendingCoordinatorPromptSchema),
   pendingCoordinatorSteers: Schema.Array(PendingCoordinatorSteerSchema),
   sendingCoordinator: Schema.Boolean,
@@ -298,8 +298,8 @@ export const ProjectWorkspacePageMessage = UiSchema.TaggedEnum({
     model: Schema.String,
     providerAccountId: Schema.optional(Schema.String),
     harness: Schema.optional(ProviderHarnessSchema),
-    effort: T3EffortLevel,
-    runtimeMode: T3RuntimeMode,
+    effort: OAEffortLevel,
+    runtimeMode: OARuntimeMode,
     messageCount: Schema.Number,
     coordinatorConversationId: Schema.String,
     activeTurn: Schema.Number,
@@ -307,8 +307,8 @@ export const ProjectWorkspacePageMessage = UiSchema.TaggedEnum({
   },
   SubmittedCoordinatorMultiModel: {
     prompt: Schema.String,
-    effort: T3EffortLevel,
-    targets: Schema.Array(T3SelectedModelTarget),
+    effort: OAEffortLevel,
+    targets: Schema.Array(OASelectedModelTarget),
     desktopHosts: Schema.Array(PlanDesktopHostOption),
     providerAccounts: Schema.Array(ProviderAccountPublic)
   },
@@ -319,8 +319,8 @@ export const ProjectWorkspacePageMessage = UiSchema.TaggedEnum({
     providerAccountId: Schema.optional(Schema.String),
     harness: Schema.optional(ProviderHarnessSchema)
   },
-  PickedCoordinatorEffort: { effort: T3EffortLevel },
-  PickedCoordinatorRuntimeMode: { mode: T3RuntimeMode },
+  PickedCoordinatorEffort: { effort: OAEffortLevel },
+  PickedCoordinatorRuntimeMode: { mode: OARuntimeMode },
   EditedCoordinatorPrompt: { text: Schema.String },
   DismissedError: {},
   DismissedWorkerError: { error: Schema.String },
@@ -2527,7 +2527,7 @@ export const ProjectWorkspacePage = Html.component({
                     ProjectWorkspacePageMessage.ClickedSpeakMessage({ messageId, text })
                 }),
 
-              // Standard floating Chat Composer Dock (T3Composer + Todos + ApprovalCard + PlanCard)
+              // Standard floating Chat Composer Dock (OAComposer + Todos + ApprovalCard + PlanCard)
               h.div
                 .attrs({
                   "data-slot": "composer-dock",
@@ -2649,8 +2649,8 @@ export const ProjectWorkspacePage = Html.component({
                           })
                         )
                         : null,
-                      T3Composer(h, {
-                        key: `project-t3-composer-${project.id}`,
+                      OAComposer(h, {
+                        key: `project-oa-composer-${project.id}`,
                         props: {
                           providerAccounts: [...resolvedProviderAccounts],
                           providerAccountId: effectiveCoordProviderAccountId,

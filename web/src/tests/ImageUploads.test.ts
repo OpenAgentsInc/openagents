@@ -79,23 +79,23 @@ describe("Image uploads end-to-end", () => {
         yield* TestClock.adjust("50 millis")
 
         // Attach button and file input exist
-        yield* play.expect(Locator.testId("t3-attach-image-btn")).toExist()
+        yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
         const fileInput = HtmlLocator.label("Attach image")
 
         // 1. Choose an image -> preview thumbnail renders and Send becomes enabled even without text
         yield* play.change(fileInput, { files: [makePngFile("mockup.png")] })
         yield* TestClock.adjust("50 millis")
-        yield* play.expect(Locator.testId("t3-attachment-preview")).toExist()
+        yield* play.expect(Locator.testId("oa-attachment-preview")).toExist()
 
         // 2. Remove the image -> preview disappears
         yield* play.click(HtmlLocator.role("button", { name: "Remove mockup.png" }))
         yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("t3-attachment-preview")).toBeAbsent()
+        yield* play.expect(Locator.testId("oa-attachment-preview")).toBeAbsent()
 
         // 3. Attach an image again and submit with no caption text (captionless image send)
         yield* play.change(fileInput, { files: [makePngFile("bug.png")] })
         yield* TestClock.adjust("50 millis")
-        yield* play.expect(Locator.testId("t3-attachment-preview")).toExist()
+        yield* play.expect(Locator.testId("oa-attachment-preview")).toExist()
         yield* play.click(HtmlLocator.role("button", { name: "Send" }))
         yield* TestClock.adjust("50 millis")
 
@@ -111,7 +111,7 @@ describe("Image uploads end-to-end", () => {
         yield* play.expect(Locator.testId("message-attachment-thumb")).toExist()
 
         // Composer attachment preview strip cleared after submit
-        yield* play.expect(Locator.testId("t3-attachment-preview")).toBeAbsent()
+        yield* play.expect(Locator.testId("oa-attachment-preview")).toBeAbsent()
 
         // 4. Streamed snapshot with attachment opens lightbox on click and closes on button click
         yield* PubSub.publish(

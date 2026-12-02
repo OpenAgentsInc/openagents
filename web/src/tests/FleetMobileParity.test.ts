@@ -87,7 +87,7 @@ describe("Web & Mobile v1 Fleet Surface (no Local Models inference in v1)", () =
           yield* play.expect(Locator.testId("rail-local-models-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("sidebar-local-agents-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("rail-local-agents-btn")).toBeAbsent()
-          yield* play.expect(Locator.testId("t3-model-picker-trigger")).toExist()
+          yield* play.expect(Locator.testId("oa-model-picker-trigger")).toExist()
         }).pipe(Effect.provide(layer))
 
       })

@@ -212,14 +212,14 @@ export const UiShowcase = Html.component({
           ),
           h.div.class("flex items-center gap-2").children(
             ButtonLink(h, {
-              href: "/ui/t3",
+              href: "/ui/composer",
               color: "secondary",
               variant: "outline",
               size: "sm",
               pill: true,
               children: [
                 Icon(h, { name: "sparkles", size: 14 }),
-                h.span("T3 Composer")
+                h.span("OA Composer")
               ]
             }),
             ThemeToggle(h, {

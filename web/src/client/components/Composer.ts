@@ -24,16 +24,16 @@ import {
 } from "../../shared/wire.ts"
 import { getDefaultOfflineOutbox } from "../services/OfflineOutbox.ts"
 import { sessionControlService } from "../services/SessionControlService.ts"
-import { dispatchComposerDraft } from "../../ui/ai/T3Composer.ts"
+import { dispatchComposerDraft } from "../../ui/ai/OAComposer.ts"
 import {
-  T3Composer,
-  T3ComposerRuntimeOptionSchema,
-  T3EffortLevel,
-  T3HandoffHostOption,
-  T3ModelOptionSchema,
-  T3RuntimeMode,
-  T3SelectedModelTarget,
-  T3VoiceState
+  OAComposer,
+  OAComposerRuntimeOptionSchema,
+  OAEffortLevel,
+  OAHandoffHostOption,
+  OAModelOptionSchema,
+  OARuntimeMode,
+  OASelectedModelTarget,
+  OAVoiceState
 } from "../../ui/index.ts"
 import { ErrorBanner } from "./ErrorBanner.ts"
 import {
@@ -116,13 +116,13 @@ const SendSessionMentionCommand = Command.make(
     })
 )
 
-const toRuntimeMode = (mode: string | undefined, gated: boolean): T3RuntimeMode => {
+const toRuntimeMode = (mode: string | undefined, gated: boolean): OARuntimeMode => {
   if (mode === "plan") return "plan"
   if (mode === "ask" || gated) return "approval-required"
   return "full-access"
 }
 
-const fromRuntimeMode = (mode: T3RuntimeMode): "auto" | "ask" | "plan" => {
+const fromRuntimeMode = (mode: OARuntimeMode): "auto" | "ask" | "plan" => {
   if (mode === "plan") return "plan"
   if (mode === "approval-required") return "ask"
   return "auto"
@@ -144,7 +144,7 @@ export const ComposerProps = Schema.Struct({
   model: Schema.String,
   providerAccountId: Schema.optional(Schema.NullOr(Schema.String)),
   providerAccounts: Schema.optional(Schema.Array(ProviderAccountPublic)),
-  runtimes: Schema.optional(Schema.Array(T3ComposerRuntimeOptionSchema)),
+  runtimes: Schema.optional(Schema.Array(OAComposerRuntimeOptionSchema)),
   selectedRuntimeId: Schema.optional(Schema.NullOr(Schema.String)),
   harness: Schema.optional(ProviderHarnessSchema),
   effort: Schema.String,
@@ -165,10 +165,10 @@ export const ComposerProps = Schema.Struct({
   environmentRepos: Schema.optional(Schema.Array(EnvironmentRepo)),
   environmentSetupCommand: Schema.optional(Schema.String),
   workspaceMode: Schema.optional(WorkspaceModeKind),
-  customModels: Schema.optional(Schema.Array(T3ModelOptionSchema)),
+  customModels: Schema.optional(Schema.Array(OAModelOptionSchema)),
   showContextStrip: Schema.optional(Schema.Boolean),
   contextBranchLabel: Schema.optional(Schema.String),
-  voiceState: Schema.optional(T3VoiceState),
+  voiceState: Schema.optional(OAVoiceState),
   voiceDuplexActive: Schema.optional(Schema.Boolean),
   voiceLevel: Schema.optional(Schema.Number),
   voicePartial: Schema.optional(Schema.String),
@@ -176,7 +176,7 @@ export const ComposerProps = Schema.Struct({
   allowTargetHandoff: Schema.optional(Schema.Boolean),
   executionTarget: Schema.optional(Schema.Literals(["cloud", "desktop"])),
   desktopHostId: Schema.optional(Schema.NullOr(Schema.String)),
-  desktopHosts: Schema.optional(Schema.Array(T3HandoffHostOption))
+  desktopHosts: Schema.optional(Schema.Array(OAHandoffHostOption))
 })
 export type ComposerProps = typeof ComposerProps.Type
 
@@ -199,17 +199,17 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     runtimeId: Schema.optional(Schema.String),
     runtimeKind: Schema.optional(AgentRuntimeKind),
     runtimeLabel: Schema.optional(Schema.String),
-    effort: T3EffortLevel,
-    runtimeMode: T3RuntimeMode
+    effort: OAEffortLevel,
+    runtimeMode: OARuntimeMode
   },
   SubmittedMultiModel: {
     prompt: Schema.String,
     attachments: Schema.Array(ImageAttachment),
     fileAttachments: Schema.optional(Schema.Array(FileAttachmentRef)),
     chips: Schema.optional(Schema.Array(ContextChipRecord)),
-    effort: T3EffortLevel,
-    runtimeMode: T3RuntimeMode,
-    targets: Schema.Array(T3SelectedModelTarget)
+    effort: OAEffortLevel,
+    runtimeMode: OARuntimeMode,
+    targets: Schema.Array(OASelectedModelTarget)
   },
   SettledMultiModel: { result: MultiModelLaunchAck },
   RequestedTargetHandoff: {
@@ -236,8 +236,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     runtimeKind: Schema.optional(AgentRuntimeKind),
     runtimeLabel: Schema.optional(Schema.String)
   },
-  PickedEffort: { effort: T3EffortLevel },
-  PickedRuntimeMode: { mode: T3RuntimeMode },
+  PickedEffort: { effort: OAEffortLevel },
+  PickedRuntimeMode: { mode: OARuntimeMode },
   PickedDispatchMode: { mode: ComposerDispatchMode },
   RequestedSendQueuedNow: { id: Schema.String },
   RequestedRemoveQueued: { id: Schema.String },
@@ -307,7 +307,7 @@ export const ComposerEmit = UiSchema.TaggedEnum({
 export type ComposerEmit = typeof ComposerEmit.Type
 
 /**
- * Live workspace chat composer powered by `T3Composer` (follow-up queue vs. steer,
+ * Live workspace chat composer powered by `OAComposer` (follow-up queue vs. steer,
  * fuzzy mentions & slash commands, inline context chips, prompt stash & history recall,
  * smart large-paste conversion, multi-format attachments, and voice controls).
  */
@@ -755,8 +755,8 @@ export const Composer = Html.component({
             )
           : null,
 
-        T3Composer(h, {
-          key: "chat-t3-composer",
+        OAComposer(h, {
+          key: "chat-oa-composer",
           props: {
             sessionId: props.sessionId,
             ...(customModels !== undefined ? { models: customModels } : {}),

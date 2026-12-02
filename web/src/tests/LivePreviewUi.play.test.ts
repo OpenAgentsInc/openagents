@@ -25,7 +25,7 @@ import {
   HtmlRenderFrame,
   PreviewMiniPlayer,
   PreviewPane,
-  T3Composer
+  OAComposer
 } from "../ui/index.ts"
 
 const SAMPLE_PNG_BASE64 =
@@ -129,7 +129,7 @@ const SAMPLE_SERVERS: ReadonlyArray<DiscoveredPreviewServer> = [
 ]
 
 describe("WP-4.1 Monochrome PreviewPane, Element Picker -> Composer ContextChip & Inline HtmlRenderFrame UI (#35)", () => {
-  it.effect("switches viewports, rotates dimensions, toggles Take/Release control, shows Agent Cursor, and attaches Element Picker + Region/Stroke ContextChips into T3Composer", () =>
+  it.effect("switches viewports, rotates dimensions, toggles Take/Release control, shows Agent Cursor, and attaches Element Picker + Region/Stroke ContextChips into OAComposer", () =>
     Effect.gen(function*() {
       const submittedPayloads: Array<{
         readonly prompt: string
@@ -166,7 +166,7 @@ describe("WP-4.1 Monochrome PreviewPane, Element Picker -> Composer ContextChip 
                 initialSession: makePreviewSession()
               }
             }),
-            T3Composer(h, {
+            OAComposer(h, {
               key: "test-composer",
               props: {
                 running: false
@@ -279,10 +279,10 @@ describe("WP-4.1 Monochrome PreviewPane, Element Picker -> Composer ContextChip 
       yield* play.click(Locator.testId("preview-attach-chip-btn"))
       yield* TestClock.adjust("20 millis")
 
-      // ContextChip appears in T3Composer!
+      // ContextChip appears in OAComposer!
       yield* play.expect(Locator.testId("composer-context-chip")).toExist()
-      yield* play.type(Locator.testId("t3-composer-textarea"), "Apply this monochrome style")
-      yield* play.click(Locator.testId("t3-send-btn"))
+      yield* play.type(Locator.testId("oa-composer-textarea"), "Apply this monochrome style")
+      yield* play.click(Locator.testId("oa-send-btn"))
       yield* TestClock.adjust("20 millis")
 
       assert.strictEqual(submittedPayloads.length, 1)

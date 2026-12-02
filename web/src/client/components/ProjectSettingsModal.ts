@@ -37,7 +37,7 @@ import {
   MarkdownView,
   Select,
   Switch,
-  T3_DEFAULT_MODELS,
+  OA_DEFAULT_MODELS,
   Tabs,
   Textarea
 } from "../../ui/index.ts"
@@ -246,7 +246,7 @@ const buildModelItemsForAccount = (
       ? acct.availableModels.map((m) => ({ value: m.id, label: m.label }))
       : acct
         ? DEFAULT_PROVIDER_MODELS[acct.provider].map((m) => ({ value: m.id, label: m.label }))
-        : T3_DEFAULT_MODELS.map((m) => ({ value: m.id, label: m.label }))
+        : OA_DEFAULT_MODELS.map((m) => ({ value: m.id, label: m.label }))
   return [{ value: "__default__", label: "Account default" }, ...rawModels]
 }
 

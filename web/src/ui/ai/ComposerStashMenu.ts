@@ -28,14 +28,14 @@ export const renderComposerStashMenu = <Msg>(
   opts: ComposerStashMenuOptions<Msg>
 ) =>
   h.div
-    .class("t3-composer-popover t3-stash-drawer")
+    .class("oa-composer-popover oa-stash-drawer")
     .attrs({
       role: "dialog",
       "aria-label": "Stashed prompts",
       "data-testid": "composer-stash-menu"
     })
     .children(
-      h.div.class("t3-stash-header").children(
+      h.div.class("oa-stash-header").children(
         h.div.class("flex items-center gap-1.5").children(
           Icon(h, { name: "bookmark", size: 13, className: "opacity-75" }),
           h.span.class("text-xs font-medium text-primary").children("Stashed prompts"),
@@ -46,7 +46,7 @@ export const renderComposerStashMenu = <Msg>(
         h.div.class("flex items-center gap-2").children(
           h.span.class("text-[11px] text-tertiary").children("⌘S to stash / restore"),
           h.button
-            .class("t3-stash-icon-btn")
+            .class("oa-stash-icon-btn")
             .attrs({
               type: "button",
               "aria-label": "Close stashed prompts",
@@ -58,10 +58,10 @@ export const renderComposerStashMenu = <Msg>(
       ),
       opts.entries.length === 0
         ? h.div
-            .class("t3-stash-empty")
+            .class("oa-stash-empty")
             .attrs({ "data-testid": "composer-stash-empty" })
             .children("Press ⌘S (or Ctrl+S) to stash the current draft and restore it later.")
-        : h.div.class("t3-stash-list").children(
+        : h.div.class("oa-stash-list").children(
             ...opts.entries.map((entry) => {
               const snippet = stashEntrySnippet(entry, 110)
               const chipCount = entry.chips.length
@@ -73,12 +73,12 @@ export const renderComposerStashMenu = <Msg>(
               if (imgCount > 0) metaParts.push(`${imgCount} image${imgCount === 1 ? "" : "s"}`)
 
               return h.div
-                .class("t3-stash-row")
+                .class("oa-stash-row")
                 .key(entry.id)
                 .attrs({ "data-testid": "composer-stash-item", "data-stash-id": entry.id })
                 .children(
                   h.button
-                    .class("t3-stash-row-restore")
+                    .class("oa-stash-row-restore")
                     .attrs({
                       type: "button",
                       "aria-label": `Restore stashed prompt: ${snippet}`,
@@ -86,11 +86,11 @@ export const renderComposerStashMenu = <Msg>(
                     })
                     .on("click", () => opts.onRestore(entry.id))
                     .children(
-                      h.span.class("t3-stash-row-text").children(snippet),
-                      h.span.class("t3-stash-row-meta").children(metaParts.join(" · "))
+                      h.span.class("oa-stash-row-text").children(snippet),
+                      h.span.class("oa-stash-row-meta").children(metaParts.join(" · "))
                     ),
                   h.button
-                    .class("t3-stash-icon-btn")
+                    .class("oa-stash-icon-btn")
                     .attrs({
                       type: "button",
                       "aria-label": "Delete stashed prompt",

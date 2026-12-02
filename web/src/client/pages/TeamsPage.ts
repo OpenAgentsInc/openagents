@@ -31,7 +31,7 @@ import {
   ItemTitle,
   LoadingIndicator,
   Select,
-  T3_DEFAULT_MODELS,
+  OA_DEFAULT_MODELS,
   Tabs
 } from "../../ui/index.ts"
 import {
@@ -149,7 +149,7 @@ const OWNER_ROLE_ITEMS = [
 
 const MODEL_ITEMS = [
   { value: "__default__", label: "Use member default" },
-  ...T3_DEFAULT_MODELS.map((m) => ({ value: m.id, label: m.label }))
+  ...OA_DEFAULT_MODELS.map((m) => ({ value: m.id, label: m.label }))
 ] as const
 
 const roleBadgeColor = (role: TeamRole): "info" | "discovery" | "secondary" =>

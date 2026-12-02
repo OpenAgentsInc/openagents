@@ -30,7 +30,7 @@ import {
   ItemTitle,
   Select,
   Switch,
-  T3_DEFAULT_MODELS,
+  OA_DEFAULT_MODELS,
   Textarea
 } from "../../ui/index.ts"
 import {
@@ -484,7 +484,7 @@ export const ProjectsPage = Html.component({
     ]
     const modelItems = [
       { value: "__default__", label: "Use workspace default" },
-      ...T3_DEFAULT_MODELS.map((m) => ({ value: m.id, label: m.label }))
+      ...OA_DEFAULT_MODELS.map((m) => ({ value: m.id, label: m.label }))
     ]
     const scopeLabel = props.activeTeamId
       ? `Team Projects · ${props.activeTeamName || props.activeTeamId}`

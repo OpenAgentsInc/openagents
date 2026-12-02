@@ -33,7 +33,7 @@ import {
   CoordinatorPlanCard,
   type PlanDesktopHostOption
 } from "../ui/CoordinatorPlanCard.ts"
-import { T3Composer } from "../ui/ai/T3Composer.ts"
+import { OAComposer } from "../ui/ai/OAComposer.ts"
 
 const sampleProviderAccounts = (): Array<ProviderAccountPublic> => [
   makeManagedProviderAccount("acct_ui_29", 1_750_000_000_000),
@@ -102,7 +102,7 @@ const pickUiSelect = (
 
 describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Turn Info (#29)", () => {
   it.effect(
-    "T3Composer grouped model & effort picker supports search, 1..9 keyboard jump, effort selection, and emits providerAccountId + harness on submit",
+    "OAComposer grouped model & effort picker supports search, 1..9 keyboard jump, effort selection, and emits providerAccountId + harness on submit",
     () =>
       Effect.gen(function*() {
         const accounts = sampleProviderAccounts()
@@ -130,7 +130,7 @@ describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Tu
         })
 
         const Host = Html.component({
-          name: "T3ComposerHost",
+          name: "OAComposerHost",
           props: Schema.Struct({}),
           model: Schema.Struct({
             model: Schema.String,
@@ -157,7 +157,7 @@ describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Tu
             }
           },
           view: (h, model) =>
-            T3Composer(h, {
+            OAComposer(h, {
               key: "composer-under-test",
               props: {
                 providerAccounts: accounts,
@@ -199,48 +199,48 @@ describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Tu
           yield* TestClock.adjust("20 millis")
 
           // 1. Open monochrome grouped Model & Effort picker
-          yield* play.click(Locator.testId("t3-model-picker-trigger"))
+          yield* play.click(Locator.testId("oa-model-picker-trigger"))
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("t3-model-picker-popover")).toExist()
-          yield* play.expect(Locator.testId("t3-effort-picker-pane")).toExist()
-          yield* play.expect(Locator.testId("t3-model-group-pa_openai_plus")).toExist()
-          yield* play.expect(Locator.testId("t3-model-group-pa_claude_mac_cli")).toExist()
+          yield* play.expect(Locator.testId("oa-model-picker-popover")).toExist()
+          yield* play.expect(Locator.testId("oa-effort-picker-pane")).toExist()
+          yield* play.expect(Locator.testId("oa-model-group-pa_openai_plus")).toExist()
+          yield* play.expect(Locator.testId("oa-model-group-pa_claude_mac_cli")).toExist()
 
           // 2. Search narrows options to Claude CLI ("Local" badge visible)
-          const searchInput = Locator.testId("t3-model-picker-search")
+          const searchInput = Locator.testId("oa-model-picker-search")
           yield* play.type(searchInput, "claude cli")
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("t3-model-group-pa_claude_mac_cli")).toExist()
-          yield* play.expect(Locator.testId("t3-model-group-pa_openai_plus")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-model-group-pa_claude_mac_cli")).toExist()
+          yield* play.expect(Locator.testId("oa-model-group-pa_openai_plus")).toBeAbsent()
 
           // 3. Pick filtered Claude CLI option (#1 in filtered list)
-          yield* play.click(Locator.testId("t3-model-option-1"))
+          yield* play.click(Locator.testId("oa-model-option-1"))
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("t3-model-picker-popover")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-model-picker-popover")).toBeAbsent()
 
           // 4. Re-open, select Max effort, and press keyboard jump "3" (empty search) to verify 1..9 jump works
-          yield* play.click(Locator.testId("t3-model-picker-trigger"))
+          yield* play.click(Locator.testId("oa-model-picker-trigger"))
           yield* TestClock.adjust("20 millis")
-          yield* play.click(Locator.testId("t3-effort-option-max"))
+          yield* play.click(Locator.testId("oa-effort-option-max"))
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("t3-model-picker-effort-badge")).toHaveText("Max")
-          yield* play.keydown(Locator.testId("t3-model-picker-search"), "3")
+          yield* play.expect(Locator.testId("oa-model-picker-effort-badge")).toHaveText("Max")
+          yield* play.keydown(Locator.testId("oa-model-picker-search"), "3")
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("t3-model-picker-popover")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-model-picker-popover")).toBeAbsent()
 
           // 5. Re-open and pick Claude CLI via search + Enter so submission carries anthropic account + claude-code harness
-          yield* play.click(Locator.testId("t3-model-picker-trigger"))
+          yield* play.click(Locator.testId("oa-model-picker-trigger"))
           yield* TestClock.adjust("20 millis")
-          yield* play.type(Locator.testId("t3-model-picker-search"), "claude cli")
+          yield* play.type(Locator.testId("oa-model-picker-search"), "claude cli")
           yield* TestClock.adjust("20 millis")
-          yield* play.keydown(Locator.testId("t3-model-picker-search"), "Enter")
+          yield* play.keydown(Locator.testId("oa-model-picker-search"), "Enter")
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("t3-model-picker-popover")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-model-picker-popover")).toBeAbsent()
 
           // 5. Submit prompt and assert providerAccountId + harness + effort
-          yield* play.type(Locator.testId("t3-composer-textarea"), "Write the architecture spec")
+          yield* play.type(Locator.testId("oa-composer-textarea"), "Write the architecture spec")
           yield* TestClock.adjust("20 millis")
-          yield* play.click(Locator.testId("t3-send-btn"))
+          yield* play.click(Locator.testId("oa-send-btn"))
           yield* TestClock.adjust("20 millis")
 
           expect(submissions).toHaveLength(1)
@@ -591,7 +591,7 @@ describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Tu
           // Zero telemetry chrome in the top header
           yield* play.expect(Locator.testId("worker-status")).toBeAbsent()
           yield* play.expect(Locator.testId("inference-stats")).toBeAbsent()
-          yield* play.expect(Locator.testId("t3-model-picker-trigger")).toExist()
+          yield* play.expect(Locator.testId("oa-model-picker-trigger")).toExist()
 
           // Click under-message (i) info button -> shows quiet provider + model + tok/s + TTFT
           yield* play.click(HtmlLocator.role("button", { name: "Model info" }))

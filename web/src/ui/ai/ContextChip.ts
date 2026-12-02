@@ -150,7 +150,7 @@ export const renderContextChip = <Msg>(
 
   const thumbDataUrl = chip.meta?.["thumbDataUrl"]
   return h.span
-    .class(compact ? "t3-context-chip t3-context-chip--compact" : "t3-context-chip")
+    .class(compact ? "oa-context-chip oa-context-chip--compact" : "oa-context-chip")
     .attrs({
       "data-chip-kind": isWebReader ? "web-source" : chip.kind,
       "data-chip-id": chip.id,
@@ -171,14 +171,14 @@ export const renderContextChip = <Msg>(
       }),
       thumbDataUrl && thumbDataUrl.startsWith("data:image/")
         ? h.img
-            .class("t3-composer-context-chip-thumb")
+            .class("oa-composer-context-chip-thumb")
             .attrs({ src: thumbDataUrl, alt: chip.label })
         : null,
-      h.span.class("t3-context-chip-label").children(displayLabel),
-      diffNote !== null ? h.span.class("t3-context-chip-meta").children(diffNote) : null,
+      h.span.class("oa-context-chip-label").children(displayLabel),
+      diffNote !== null ? h.span.class("oa-context-chip-meta").children(diffNote) : null,
       removable && onRemove
         ? h.button
-            .class("t3-context-chip-remove")
+            .class("oa-context-chip-remove")
             .attrs({
               type: "button",
               "aria-label": `Remove ${chip.label}`,
@@ -212,7 +212,7 @@ export const renderFileAttachmentChip = <Msg>(
         : formatByteSize(file.sizeBytes)
 
   return h.span
-    .class(compact ? "t3-context-chip t3-context-chip--compact" : "t3-context-chip")
+    .class(compact ? "oa-context-chip oa-context-chip--compact" : "oa-context-chip")
     .attrs({
       "data-chip-kind": "attachment",
       "data-file-category": file.category,
@@ -228,11 +228,11 @@ export const renderFileAttachmentChip = <Msg>(
             size: 12,
             className: "shrink-0 opacity-75"
           }),
-      h.span.class("t3-context-chip-label").children(displayName),
-      h.span.class("t3-context-chip-meta").children(metaText),
+      h.span.class("oa-context-chip-label").children(displayName),
+      h.span.class("oa-context-chip-meta").children(metaText),
       removable && onRemove
         ? h.button
-            .class("t3-context-chip-remove")
+            .class("oa-context-chip-remove")
             .attrs({
               type: "button",
               "aria-label": `Remove ${file.name}`,
@@ -256,7 +256,7 @@ export const UserMessageContextChips = <Msg>(
   const files = opts.fileAttachments ?? []
   if (chips.length === 0 && files.length === 0) return null
   return h.div
-    .class("t3-message-context-chips")
+    .class("oa-message-context-chips")
     .attrs({ "data-testid": "message-context-chips" })
     .children(
       ...chips.map((chip) => renderContextChip(h, { chip, compact: true })),

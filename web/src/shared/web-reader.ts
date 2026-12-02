@@ -3,7 +3,7 @@
  * Exa parameter clamping & exact integer billing math (`docs/exa/SPEC.md`), and
  * 5-perspective structured reading metadata for Issue #49 (ADE-1).
  *
- * Strictly browser-safe (zero Node.js built-ins) so `T3Composer`, `UrlReaderService`,
+ * Strictly browser-safe (zero Node.js built-ins) so `OAComposer`, `UrlReaderService`,
  * `webReaderRoutes`, and `WebControlPlane` share the exact same invariants.
  */
 import { Schema } from "effect"

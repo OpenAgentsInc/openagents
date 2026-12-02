@@ -61,7 +61,7 @@ import {
   validatePublicWebUrl,
   type WebDocumentResult
 } from "../shared/web-reader.ts"
-import { T3Composer, T3ComposerEvents, type T3ComposerProps } from "../ui/index.ts"
+import { OAComposer, OAComposerEvents, type OAComposerProps } from "../ui/index.ts"
 
 const startLocalHttpServer = async (
   handler: (req: http.IncomingMessage, res: http.ServerResponse) => void | Promise<void>
@@ -1064,8 +1064,8 @@ describe("MCP WebControlPlane: OutputSchemaValidator & ProgressiveGateway (#49)"
 // =============================================================================
 
 const makeComposerHarness = (
-  composerProps: T3ComposerProps,
-  captured: Array<T3ComposerEvents>
+  composerProps: OAComposerProps,
+  captured: Array<OAComposerEvents>
 ) => {
   const HarnessMsg = UiSchema.TaggedEnum({
     Event: { ev: Schema.Any }
@@ -1080,53 +1080,53 @@ const makeComposerHarness = (
     init: () => ({ count: 0 }),
     update: {
       Event: ($, { ev }) => {
-        captured.push(ev as T3ComposerEvents)
+        captured.push(ev as OAComposerEvents)
         return $.evolve({ count: $.model.count + 1 })
       }
     },
     view: (h) =>
       h.div.children(
-        T3Composer(h, {
-          key: "predictive-t3-composer",
+        OAComposer(h, {
+          key: "predictive-oa-composer",
           props: composerProps,
           onEmit: {
-            Submitted: (ev) => HarnessMsg.Event({ ev: T3ComposerEvents.Submitted(ev) }),
+            Submitted: (ev) => HarnessMsg.Event({ ev: OAComposerEvents.Submitted(ev) }),
             SubmittedMultiModel: (ev) =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.SubmittedMultiModel(ev) }),
+              HarnessMsg.Event({ ev: OAComposerEvents.SubmittedMultiModel(ev) }),
             RequestedTargetHandoff: (ev) =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.RequestedTargetHandoff(ev) }),
-            ChangedDraft: (ev) => HarnessMsg.Event({ ev: T3ComposerEvents.ChangedDraft(ev) }),
-            Stopped: () => HarnessMsg.Event({ ev: T3ComposerEvents.Stopped() }),
-            ChangedModel: (ev) => HarnessMsg.Event({ ev: T3ComposerEvents.ChangedModel(ev) }),
-            ChangedEffort: (ev) => HarnessMsg.Event({ ev: T3ComposerEvents.ChangedEffort(ev) }),
+              HarnessMsg.Event({ ev: OAComposerEvents.RequestedTargetHandoff(ev) }),
+            ChangedDraft: (ev) => HarnessMsg.Event({ ev: OAComposerEvents.ChangedDraft(ev) }),
+            Stopped: () => HarnessMsg.Event({ ev: OAComposerEvents.Stopped() }),
+            ChangedModel: (ev) => HarnessMsg.Event({ ev: OAComposerEvents.ChangedModel(ev) }),
+            ChangedEffort: (ev) => HarnessMsg.Event({ ev: OAComposerEvents.ChangedEffort(ev) }),
             ChangedRuntimeMode: (ev) =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.ChangedRuntimeMode(ev) }),
+              HarnessMsg.Event({ ev: OAComposerEvents.ChangedRuntimeMode(ev) }),
             ChangedDispatchMode: (ev) =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.ChangedDispatchMode(ev) }),
+              HarnessMsg.Event({ ev: OAComposerEvents.ChangedDispatchMode(ev) }),
             RequestedSendQueuedNow: (ev) =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.RequestedSendQueuedNow(ev) }),
+              HarnessMsg.Event({ ev: OAComposerEvents.RequestedSendQueuedNow(ev) }),
             RequestedRemoveQueued: (ev) =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.RequestedRemoveQueued(ev) }),
+              HarnessMsg.Event({ ev: OAComposerEvents.RequestedRemoveQueued(ev) }),
             SavedQueuedEdit: (ev) =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.SavedQueuedEdit(ev) }),
+              HarnessMsg.Event({ ev: OAComposerEvents.SavedQueuedEdit(ev) }),
             ExecutedSlashCommand: (ev) =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.ExecutedSlashCommand(ev) }),
+              HarnessMsg.Event({ ev: OAComposerEvents.ExecutedSlashCommand(ev) }),
             UpdatedStashEntries: (ev) =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.UpdatedStashEntries(ev) }),
+              HarnessMsg.Event({ ev: OAComposerEvents.UpdatedStashEntries(ev) }),
             RequestedOpenEnvironments: () =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.RequestedOpenEnvironments() }),
+              HarnessMsg.Event({ ev: OAComposerEvents.RequestedOpenEnvironments() }),
             RequestedIngestUrl: (ev) =>
-              HarnessMsg.Event({ ev: T3ComposerEvents.RequestedIngestUrl(ev) }),
-            ToggledDictation: () => HarnessMsg.Event({ ev: T3ComposerEvents.ToggledDictation() }),
-            ToggledLiveVoice: () => HarnessMsg.Event({ ev: T3ComposerEvents.ToggledLiveVoice() }),
-            StoppedVoice: () => HarnessMsg.Event({ ev: T3ComposerEvents.StoppedVoice() })
+              HarnessMsg.Event({ ev: OAComposerEvents.RequestedIngestUrl(ev) }),
+            ToggledDictation: () => HarnessMsg.Event({ ev: OAComposerEvents.ToggledDictation() }),
+            ToggledLiveVoice: () => HarnessMsg.Event({ ev: OAComposerEvents.ToggledLiveVoice() }),
+            StoppedVoice: () => HarnessMsg.Event({ ev: OAComposerEvents.StoppedVoice() })
           }
         })
       )
   })
 }
 
-describe("T3Composer Predictive Ghost-Text & Omnibar URL Paste Chip (HtmlPlay) (#49)", () => {
+describe("OAComposer Predictive Ghost-Text & Omnibar URL Paste Chip (HtmlPlay) (#49)", () => {
   it("supports pure URL detection and strict SSRF filtering in detectPasteableWebUrl", () => {
     const arxiv = detectPasteableWebUrl("Read this paper: https://arxiv.org/abs/2605.00421.")
     expect(arxiv).not.toBeNull()
@@ -1145,7 +1145,7 @@ describe("T3Composer Predictive Ghost-Text & Omnibar URL Paste Chip (HtmlPlay) (
     "shows ghost text in empty composer, cycles on Alt+], accepts on Tab, dismisses on Esc, and hides on typing",
     () =>
       Effect.gen(function*() {
-        const captured: Array<T3ComposerEvents> = []
+        const captured: Array<OAComposerEvents> = []
         const Harness = makeComposerHarness(
           {
             sessionId: "ghost-test-1",
@@ -1161,13 +1161,13 @@ describe("T3Composer Predictive Ghost-Text & Omnibar URL Paste Chip (HtmlPlay) (
         yield* TestClock.adjust("20 millis")
 
         // Initial ghost text shows first suggestion cleanly with zero URL chip chrome
-        const ghost = Locator.testId("t3-prompt-suggestion-ghost")
+        const ghost = Locator.testId("oa-prompt-suggestion-ghost")
         yield* play.expect(ghost).toExist()
         yield* play.expect(ghost).toHaveText("Run the test suite and fix what breaks")
-        yield* play.expect(Locator.testId("t3-url-ingest-chip")).toBeAbsent()
+        yield* play.expect(Locator.testId("oa-url-ingest-chip")).toBeAbsent()
 
         // Alt+] cycles to second suggestion
-        const textarea = Locator.testId("t3-composer-textarea")
+        const textarea = Locator.testId("oa-composer-textarea")
         yield* play.keydown(textarea, "]", { alt: true })
         yield* TestClock.adjust("20 millis")
         yield* play.expect(ghost).toHaveText("Add tests for parser.rs")
@@ -1200,7 +1200,7 @@ describe("T3Composer Predictive Ghost-Text & Omnibar URL Paste Chip (HtmlPlay) (
     "detects pasted https:// URL, renders quiet attach chip, ingests via /api/web/fetch, and attaches context chip",
     () =>
       Effect.gen(function*() {
-        const captured: Array<T3ComposerEvents> = []
+        const captured: Array<OAComposerEvents> = []
         const fetchedUrls: Array<string> = []
         const originalFetch = globalThis.fetch
         const mockedDoc: WebDocumentResult = {
@@ -1248,12 +1248,12 @@ describe("T3Composer Predictive Ghost-Text & Omnibar URL Paste Chip (HtmlPlay) (
           yield* TestClock.adjust("20 millis")
 
           // No URL -> no URL chip & no ghost text (default empty suggestions)
-          const urlChip = Locator.testId("t3-url-ingest-chip")
+          const urlChip = Locator.testId("oa-url-ingest-chip")
           yield* play.expect(urlChip).toBeAbsent()
-          yield* play.expect(Locator.testId("t3-prompt-suggestion-ghost")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-prompt-suggestion-ghost")).toBeAbsent()
 
           // Paste/type an arXiv URL -> quiet monochrome inline chip appears
-          const textarea = Locator.testId("t3-composer-textarea")
+          const textarea = Locator.testId("oa-composer-textarea")
           yield* play.type(textarea, "Summarize https://arxiv.org/abs/2605.00421 please")
           yield* TestClock.adjust("20 millis")
           yield* play.expect(urlChip).toExist()

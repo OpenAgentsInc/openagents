@@ -180,7 +180,7 @@ describe("Client Chat Auth Guard & Multi-Repo Truthfulness", () => {
         yield* play.expect(Locator.testId("palette-item-open-ui")).toBeAbsent()
       }).pipe(Effect.provide(chatLayer))
 
-      for (const path of ["/ui", "/ui/sidebar", "/ui/t3"] as const) {
+      for (const path of ["/ui", "/ui/sidebar", "/ui/composer"] as const) {
         const blockedLayer = Layer.mergeAll(
           Router.memory({ routes: AppRoute, url: path }),
           TestHost.layer(),

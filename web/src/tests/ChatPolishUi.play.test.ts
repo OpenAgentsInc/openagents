@@ -50,7 +50,7 @@ import type { SessionSnapshot } from "../shared/wire.ts"
 import {
   formatTurnInfoText,
   Switch,
-  T3Composer,
+  OAComposer,
   ThreadDetailsCard,
   TimelineMinimap
 } from "../ui/index.ts"
@@ -421,9 +421,9 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
     }).pipe(Effect.provide(TestHost.layer()))
   )
 
-  it.effect("declutters T3Composer inside row and moves Environment, Handoff & Permissions to quiet sub-bar + model popover footer", () =>
+  it.effect("declutters OAComposer inside row and moves Environment, Handoff & Permissions to quiet sub-bar + model popover footer", () =>
     Effect.gen(function*() {
-      const play = yield* HtmlPlay.make(T3Composer, {
+      const play = yield* HtmlPlay.make(OAComposer, {
         sessionId: "sess_composer_declutter",
         model: "google/gemini-4-neon",
         effort: "medium",
@@ -437,25 +437,25 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
       yield* TestClock.adjust("20 millis")
 
       // Sub-bar exists below the composer card and hosts Environment, Target Handoff & Permissions
-      yield* play.expect(Locator.testId("t3-composer-subbar")).toExist()
+      yield* play.expect(Locator.testId("oa-composer-subbar")).toExist()
       yield* play.expect(Locator.testId("environment-picker-btn")).toExist()
-      yield* play.expect(Locator.testId("t3-handoff-target-trigger")).toExist()
-      yield* play.expect(Locator.testId("t3-permissions-trigger")).toExist()
-      yield* play.expect(Locator.testId("t3-model-picker-trigger")).toExist()
-      yield* play.expect(Locator.testId("t3-attach-image-btn")).toExist()
+      yield* play.expect(Locator.testId("oa-handoff-target-trigger")).toExist()
+      yield* play.expect(Locator.testId("oa-permissions-trigger")).toExist()
+      yield* play.expect(Locator.testId("oa-model-picker-trigger")).toExist()
+      yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
 
-      const subbarNode = play.root.get(Locator.testId("t3-composer-subbar"))
+      const subbarNode = play.root.get(Locator.testId("oa-composer-subbar"))
       expect(hasDescendantTestId(subbarNode, "environment-picker-btn")).toBe(true)
-      expect(hasDescendantTestId(subbarNode, "t3-handoff-target-trigger")).toBe(true)
-      expect(hasDescendantTestId(subbarNode, "t3-permissions-trigger")).toBe(true)
+      expect(hasDescendantTestId(subbarNode, "oa-handoff-target-trigger")).toBe(true)
+      expect(hasDescendantTestId(subbarNode, "oa-permissions-trigger")).toBe(true)
 
       // Model/Effort popover includes tucked Permissions quick selector in footer
-      yield* play.click(Locator.testId("t3-model-picker-trigger"))
+      yield* play.click(Locator.testId("oa-model-picker-trigger"))
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("t3-model-popover-permissions")).toExist()
-      yield* play.click(Locator.testId("t3-model-popover-perm-plan"))
+      yield* play.expect(Locator.testId("oa-model-popover-permissions")).toExist()
+      yield* play.click(Locator.testId("oa-model-popover-perm-plan"))
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("t3-permissions-trigger")).toHaveText("Plan mode")
+      yield* play.expect(Locator.testId("oa-permissions-trigger")).toHaveText("Plan mode")
     }).pipe(Effect.provide(TestHost.layer()))
   )
 

@@ -8,39 +8,39 @@ import {
   Card,
   Icon,
   Switch,
-  T3Composer,
-  T3ControlSize,
-  T3EffortLevel,
-  T3RuntimeMode,
+  OAComposer,
+  OAControlSize,
+  OAEffortLevel,
+  OARuntimeMode,
   ThemeToggle,
   UiThemeMode
 } from "../../ui/index.ts"
 
-export const UiT3PageProps = Schema.Struct({
+export const UiComposerPageProps = Schema.Struct({
   theme: UiThemeMode
 })
-export type UiT3PageProps = typeof UiT3PageProps.Type
+export type UiComposerPageProps = typeof UiComposerPageProps.Type
 
-export const UiT3PageEvents = UiSchema.TaggedEnum({
+export const UiComposerPageEvents = UiSchema.TaggedEnum({
   RequestedToggleTheme: {}
 })
-export type UiT3PageEvents = typeof UiT3PageEvents.Type
+export type UiComposerPageEvents = typeof UiComposerPageEvents.Type
 
 const SubmittedEntry = Schema.Struct({
   prompt: Schema.String,
   model: Schema.String,
-  effort: T3EffortLevel,
-  runtimeMode: T3RuntimeMode
+  effort: OAEffortLevel,
+  runtimeMode: OARuntimeMode
 })
 
-const UiT3PageModel = Schema.Struct({
-  controlSize: T3ControlSize,
+const UiComposerPageModel = Schema.Struct({
+  controlSize: OAControlSize,
   showContextStrip: Schema.Boolean,
   running: Schema.Boolean,
   submissions: Schema.Array(SubmittedEntry)
 })
 
-const UiT3PageMessage = UiSchema.TaggedEnum({
+const UiComposerPageMessage = UiSchema.TaggedEnum({
   ClickedToggleTheme: {},
   ToggledControlSize: {},
   ToggledContextStrip: { checked: Schema.Boolean },
@@ -48,19 +48,19 @@ const UiT3PageMessage = UiSchema.TaggedEnum({
   ComposerSubmitted: {
     prompt: Schema.String,
     model: Schema.String,
-    effort: T3EffortLevel,
-    runtimeMode: T3RuntimeMode
+    effort: OAEffortLevel,
+    runtimeMode: OARuntimeMode
   },
   ComposerStopped: {},
   ClearedLog: {}
 })
 
-export const UiT3Page = Html.component({
-  name: "UiT3Page",
-  props: UiT3PageProps,
-  model: UiT3PageModel,
-  message: UiT3PageMessage,
-  events: UiT3PageEvents,
+export const UiComposerPage = Html.component({
+  name: "UiComposerPage",
+  props: UiComposerPageProps,
+  model: UiComposerPageModel,
+  message: UiComposerPageMessage,
+  events: UiComposerPageEvents,
   restore: false
 }).make({
   init: () => ({
@@ -70,7 +70,7 @@ export const UiT3Page = Html.component({
     submissions: []
   }),
   update: {
-    ClickedToggleTheme: ($) => $.emit(UiT3PageEvents.RequestedToggleTheme()),
+    ClickedToggleTheme: ($) => $.emit(UiComposerPageEvents.RequestedToggleTheme()),
     ToggledControlSize: ($) =>
       $.evolve({ controlSize: $.model.controlSize === "sm" ? "xs" : "sm" }),
     ToggledContextStrip: ($, { checked }) => $.evolve({ showContextStrip: checked }),
@@ -86,7 +86,7 @@ export const UiT3Page = Html.component({
   view: (h, model) => {
     const theme = h.props.theme
     return h.main
-      .attrs({ "data-testid": "ui-t3-page" })
+      .attrs({ "data-testid": "ui-composer-page" })
       .class("mx-auto w-full max-w-5xl flex-1 space-y-6 px-4 py-8")
       .children(
         // Header
@@ -96,17 +96,17 @@ export const UiT3Page = Html.component({
               Badge(h, { color: "info", variant: "soft", pill: true, children: "Composer Surface" }),
               Badge(h, { color: "success", variant: "outline", pill: true, children: "Effect UI" })
             ),
-            h.h1.class("heading-xl text-primary").children("T3 Composer Input Bar"),
+            h.h1.class("heading-xl text-primary").children("OA Composer Input Bar"),
             h.p.class("mt-1 text-sm text-secondary").children(
-              "OpenAgents ComposerSurface, ProviderModelPicker, and Permissions controls in pure @effect/ui."
+              "OpenAgents ComposerSurface, ProviderModelPicker, and Permissions controls in pure effect/ui."
             )
           ),
           h.div.class("flex items-center gap-2").children(
             ThemeToggle(h, {
               theme,
               showLabel: true,
-              testId: "ui-t3-theme-toggle",
-              onToggle: UiT3PageMessage.ClickedToggleTheme()
+              testId: "ui-composer-theme-toggle",
+              onToggle: UiComposerPageMessage.ClickedToggleTheme()
             }),
             ButtonLink(h, {
               href: "/ui",
@@ -135,20 +135,20 @@ export const UiT3Page = Html.component({
               Switch(h, {
                 checked: model.showContextStrip,
                 label: "Context strip",
-                testId: "t3-toggle-context-strip",
-                onCheckedChange: (checked) => UiT3PageMessage.ToggledContextStrip({ checked })
+                testId: "oa-toggle-context-strip",
+                onCheckedChange: (checked) => UiComposerPageMessage.ToggledContextStrip({ checked })
               }),
               Switch(h, {
                 checked: model.running,
                 label: "Running state",
-                testId: "t3-toggle-running",
-                onCheckedChange: (checked) => UiT3PageMessage.ToggledRunning({ checked })
+                testId: "oa-toggle-running",
+                onCheckedChange: (checked) => UiComposerPageMessage.ToggledRunning({ checked })
               }),
               Button(h, {
                 size: "xs",
                 variant: "outline",
                 color: "secondary",
-                onClick: UiT3PageMessage.ToggledControlSize(),
+                onClick: UiComposerPageMessage.ToggledControlSize(),
                 children: `Controls: ${model.controlSize}`
               })
             )
@@ -156,8 +156,8 @@ export const UiT3Page = Html.component({
 
           // Stage surface showing frosted glass over subtle background
           h.div.class("relative rounded-xl border border-subtle bg-surface px-4 py-12 sm:px-8").children(
-            T3Composer(h, {
-              key: "t3-composer-demo",
+            OAComposer(h, {
+              key: "oa-composer-demo",
               props: {
                 placeholder: "Ask anything...",
                 controlSize: model.controlSize,
@@ -165,15 +165,15 @@ export const UiT3Page = Html.component({
                 running: model.running,
                 environmentLabel: "openagents.com",
                 branchLabel: "main",
-                testId: "t3-composer-demo"
+                testId: "oa-composer-demo"
               },
               onEmit: {
                 Submitted: ({ prompt, model, effort, runtimeMode }) =>
-                  UiT3PageMessage.ComposerSubmitted({ prompt, model, effort, runtimeMode }),
+                  UiComposerPageMessage.ComposerSubmitted({ prompt, model, effort, runtimeMode }),
                 SubmittedMultiModel: () => undefined,
                 RequestedTargetHandoff: () => undefined,
                 ChangedDraft: () => undefined,
-                Stopped: () => UiT3PageMessage.ComposerStopped(),
+                Stopped: () => UiComposerPageMessage.ComposerStopped(),
                 ChangedModel: () => undefined,
                 ChangedEffort: () => undefined,
                 ChangedRuntimeMode: () => undefined,
@@ -202,7 +202,7 @@ export const UiT3Page = Html.component({
                 size: "2xs",
                 variant: "ghost",
                 color: "secondary",
-                onClick: UiT3PageMessage.ClearedLog(),
+                onClick: UiComposerPageMessage.ClearedLog(),
                 children: "Clear"
               })
             ),

@@ -70,9 +70,9 @@ import { AppRoute } from "../shared/routes.ts"
 import type { SessionSnapshot } from "../shared/wire.ts"
 import {
   agentRuntimeToComposerOption,
-  T3Composer,
-  T3SelectedModelTarget
-} from "../ui/ai/T3Composer.ts"
+  OAComposer,
+  OASelectedModelTarget
+} from "../ui/ai/OAComposer.ts"
 
 const TEST_ACCOUNT_ID = "acct_acp6_test"
 
@@ -805,7 +805,7 @@ describe("ACP-6: Runtime-First Multi-Agent Orchestration, Cross-Runtime 16k Hand
   )
 
   it.effect(
-    "renders Connected Runtimes in T3Composer monochrome grouped picker with zero extra collapsed chrome and launches heterogeneous Shift-click fan-out",
+    "renders Connected Runtimes in OAComposer monochrome grouped picker with zero extra collapsed chrome and launches heterogeneous Shift-click fan-out",
     () =>
       Effect.gen(function*() {
         const runtimes = makeSampleRuntimes()
@@ -829,13 +829,13 @@ describe("ACP-6: Runtime-First Multi-Agent Orchestration, Cross-Runtime 16k Hand
 
         const multiSubmissions: Array<{
           readonly prompt: string
-          readonly targets: ReadonlyArray<T3SelectedModelTarget>
+          readonly targets: ReadonlyArray<OASelectedModelTarget>
         }> = []
 
         const HostMsg = UiSchema.TaggedEnum({
           SubmittedMulti: {
             prompt: Schema.String,
-            targets: Schema.Array(T3SelectedModelTarget)
+            targets: Schema.Array(OASelectedModelTarget)
           }
         })
 
@@ -853,7 +853,7 @@ describe("ACP-6: Runtime-First Multi-Agent Orchestration, Cross-Runtime 16k Hand
             }
           },
           view: (h) =>
-            T3Composer(h, {
+            OAComposer(h, {
               key: "multi-runtime-composer",
               props: {
                 providerAccounts: accounts,
@@ -874,15 +874,15 @@ describe("ACP-6: Runtime-First Multi-Agent Orchestration, Cross-Runtime 16k Hand
           yield* TestClock.adjust("20 millis")
 
           // Collapsed composer bar has ZERO extra runtime badges/chrome
-          yield* play.expect(Locator.testId("t3-model-picker-trigger")).toExist()
-          yield* play.expect(Locator.testId("t3-model-picker-popover")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-model-picker-trigger")).toExist()
+          yield* play.expect(Locator.testId("oa-model-picker-popover")).toBeAbsent()
 
           // Open grouped monochrome picker
-          yield* play.click(Locator.testId("t3-model-picker-trigger"))
+          yield* play.click(Locator.testId("oa-model-picker-trigger"))
           yield* TestClock.adjust("20 millis")
 
           // Verify Connected Runtimes group renders alongside OpenAgents Managed & Claude Max
-          const runtimesGroup = Locator.testId("t3-model-group-connected-runtimes")
+          const runtimesGroup = Locator.testId("oa-model-group-connected-runtimes")
           yield* play.expect(runtimesGroup).toExist()
           yield* play.expect(Locator.inside(runtimesGroup, Locator.text("Connected Runtimes"))).toExist()
           yield* play.expect(Locator.inside(runtimesGroup, Locator.text("Devin Cloud"))).toExist()
@@ -911,17 +911,17 @@ describe("ACP-6: Runtime-First Multi-Agent Orchestration, Cross-Runtime 16k Hand
           })
           yield* TestClock.adjust("20 millis")
 
-          yield* play.expect(Locator.testId("t3-multi-model-strip")).toExist()
+          yield* play.expect(Locator.testId("oa-multi-model-strip")).toExist()
 
           // Close picker, type prompt, and submit across the heterogeneous targets
-          yield* play.click(Locator.testId("t3-model-picker-trigger"))
+          yield* play.click(Locator.testId("oa-model-picker-trigger"))
           yield* TestClock.adjust("20 millis")
           yield* play.type(
-            Locator.testId("t3-composer-textarea"),
+            Locator.testId("oa-composer-textarea"),
             "Compare streaming protocol architectures."
           )
           yield* TestClock.adjust("20 millis")
-          yield* play.click(Locator.testId("t3-send-btn"))
+          yield* play.click(Locator.testId("oa-send-btn"))
           yield* TestClock.adjust("20 millis")
 
           expect(multiSubmissions).toHaveLength(1)

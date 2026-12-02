@@ -1014,7 +1014,7 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("60 millis")
 
-          // 1. Split-pane workspace renders Coordinator (standard T3Composer) + Overview + project header
+          // 1. Split-pane workspace renders Coordinator (standard OAComposer) + Overview + project header
           yield* play.expect(Locator.testId("project-workspace-page")).toExist()
           yield* play.expect(Locator.testId("project-coordinator-pane")).toExist()
           yield* play.expect(Locator.testId("project-overview-pane")).toExist()
@@ -1500,7 +1500,7 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
   })
 
   it.effect(
-    "renders Project Coordinator user bubble and live Starting… status at 0ms before POST settles using standard T3Composer",
+    "renders Project Coordinator user bubble and live Starting… status at 0ms before POST settles using standard OAComposer",
     () =>
       Effect.gen(function*() {
         const bundle = sampleWorkspaceBundle()

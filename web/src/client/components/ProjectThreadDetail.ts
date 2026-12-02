@@ -27,7 +27,7 @@ import {
   Textarea
 } from "../../ui/index.ts"
 import { PlanDesktopHostOption } from "../../ui/CoordinatorPlanCard.ts"
-import { buildComposerModelOptions } from "../../ui/ai/T3Composer.ts"
+import { buildComposerModelOptions } from "../../ui/ai/OAComposer.ts"
 import {
   CallMcpAppToolCommand,
   CommandAck,

@@ -17,7 +17,7 @@ import { Badge } from "./Badge.ts"
 import { Button } from "./Button.ts"
 import { Checkbox } from "./Checkbox.ts"
 import { Select } from "./Select.ts"
-import { buildComposerModelOptions, type T3ModelOption } from "./ai/T3Composer.ts"
+import { buildComposerModelOptions, type OAModelOption } from "./ai/OAComposer.ts"
 
 export const PlanDesktopHostOption = Schema.Struct({
   id: Schema.String,
@@ -118,7 +118,7 @@ const resolveTaskEffectiveConfig = (
   task: ProposedPlanTask,
   model: CoordinatorPlanCardModel,
   props: CoordinatorPlanCardProps,
-  catalog: ReadonlyArray<T3ModelOption>
+  catalog: ReadonlyArray<OAModelOption>
 ): ProposedPlanTask => {
   const accounts = props.providerAccounts ?? []
   const hosts = props.desktopHosts ?? []
@@ -225,7 +225,7 @@ const buildCompareFanoutTasks = (
   compareModelValues: ReadonlyArray<string>,
   model: CoordinatorPlanCardModel,
   props: CoordinatorPlanCardProps,
-  catalog: ReadonlyArray<T3ModelOption>
+  catalog: ReadonlyArray<OAModelOption>
 ): ReadonlyArray<ProposedPlanTask> => {
   const out: Array<ProposedPlanTask> = []
   const usedBranches = new Set<string>()

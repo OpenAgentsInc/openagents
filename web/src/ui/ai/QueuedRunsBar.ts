@@ -78,14 +78,14 @@ export const QueuedRunsBar = Html.component({
     const hiddenCount = items.length - visibleItems.length
 
     return h.div
-      .class("t3-queued-bar")
+      .class("oa-queued-bar")
       .attrs({
         role: "region",
         "aria-label": "Queued follow-up messages",
         "data-testid": "queued-runs-bar"
       })
       .children(
-        h.div.class("t3-queued-list").children(
+        h.div.class("oa-queued-list").children(
           ...visibleItems.map((item, idx) => {
             const isEditing = editingId === item.id
             const summary = summarizeQueuedItem(item)
@@ -94,7 +94,7 @@ export const QueuedRunsBar = Html.component({
               (item.fileAttachments?.length ?? 0) +
               (item.contextChips?.length ?? 0)
             return h.div
-              .class("t3-queued-row")
+              .class("oa-queued-row")
               .key(item.id)
               .attrs({
                 "data-testid": "queued-run-item",
@@ -102,24 +102,24 @@ export const QueuedRunsBar = Html.component({
                 "data-editing": isEditing ? "true" : undefined
               })
               .children(
-                h.div.class("t3-queued-bubble").children(
-                  h.div.class("t3-queued-bubble-main").children(
-                    h.span.class("t3-queued-index").children(`#${idx + 1}`),
-                    h.span.class("t3-queued-text").children(summary),
+                h.div.class("oa-queued-bubble").children(
+                  h.div.class("oa-queued-bubble-main").children(
+                    h.span.class("oa-queued-index").children(`#${idx + 1}`),
+                    h.span.class("oa-queued-text").children(summary),
                     extraCount > 0
                       ? h.span
-                          .class("t3-queued-meta")
+                          .class("oa-queued-meta")
                           .children(`+${extraCount} attached`)
                       : null
                   ),
                   isEditing
-                    ? h.div.class("t3-queued-actions").children(
+                    ? h.div.class("oa-queued-actions").children(
                         h.span
-                          .class("t3-queued-editing-label")
+                          .class("oa-queued-editing-label")
                           .attrs({ "data-testid": "queued-editing-status" })
                           .children("Editing in the composer"),
                         h.button
-                          .class("t3-queued-action-btn")
+                          .class("oa-queued-action-btn")
                           .attrs({
                             type: "button",
                             "aria-label": "Cancel editing queued message",
@@ -128,9 +128,9 @@ export const QueuedRunsBar = Html.component({
                           .on("click", () => QueuedRunsBarMessage.ClickedCancelEdit())
                           .children("Cancel")
                       )
-                    : h.div.class("t3-queued-actions").children(
+                    : h.div.class("oa-queued-actions").children(
                         h.button
-                          .class("t3-queued-action-btn t3-queued-action-btn--primary")
+                          .class("oa-queued-action-btn oa-queued-action-btn--primary")
                           .attrs({
                             type: "button",
                             "aria-label": running
@@ -145,7 +145,7 @@ export const QueuedRunsBar = Html.component({
                             h.span("Send now")
                           ),
                         h.button
-                          .class("t3-queued-action-btn")
+                          .class("oa-queued-action-btn")
                           .attrs({
                             type: "button",
                             "aria-label": `Edit queued message ${idx + 1}`,
@@ -158,7 +158,7 @@ export const QueuedRunsBar = Html.component({
                             h.span("Edit")
                           ),
                         h.button
-                          .class("t3-queued-action-btn")
+                          .class("oa-queued-action-btn")
                           .attrs({
                             type: "button",
                             "aria-label": `Remove queued message ${idx + 1}`,
@@ -173,9 +173,9 @@ export const QueuedRunsBar = Html.component({
           })
         ),
         canCollapse
-          ? h.div.class("t3-queued-collapse-row").children(
+          ? h.div.class("oa-queued-collapse-row").children(
               h.button
-                .class("t3-queued-collapse-btn")
+                .class("oa-queued-collapse-btn")
                 .attrs({
                   type: "button",
                   "data-testid": "queued-toggle-expand-btn"

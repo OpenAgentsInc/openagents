@@ -122,7 +122,7 @@ import {
   ThreadActivityAnnouncer,
   ThreadDetailsCard,
   ThreadFindBar,
-  T3VoiceState,
+  OAVoiceState,
   UiThemeMode,
   UndoToast,
   agentRuntimeToComposerOption
@@ -190,7 +190,7 @@ import {
 } from "../shared/workspace-flags.ts"
 import { UiShowcase } from "./pages/UiShowcase.ts"
 import { UiSidebarShowcase } from "./pages/UiSidebarShowcase.ts"
-import { UiT3Page } from "./pages/UiT3Page.ts"
+import { UiComposerPage } from "./pages/UiComposerPage.ts"
 import {
   DesktopCommandAck,
   DesktopHostStateQuery,
@@ -305,7 +305,7 @@ export const AppModel = Schema.Struct({
   dismissedWorkerError: Schema.NullOr(Schema.String),
   dismissedStreamError: Schema.NullOr(Schema.String),
   composerHasError: Schema.Boolean,
-  voiceState: T3VoiceState,
+  voiceState: OAVoiceState,
   voiceDuplexActive: Schema.Boolean,
   voiceLevel: Schema.Number,
   voicePartial: Schema.String,
@@ -544,7 +544,7 @@ export const AppMessage = UiSchema.TaggedEnum({
     customDictionary: Schema.optional(Schema.Array(Schema.String))
   },
   ReceivedVoiceSnapshot: {
-    state: T3VoiceState,
+    state: OAVoiceState,
     duplexActive: Schema.Boolean,
     level: Schema.Number,
     partial: Schema.String,
@@ -918,7 +918,7 @@ const routeForSettingsSection = (section: SettingsSection): AppRoute =>
 const isUiShowcaseRoute = (route: AppRoute): boolean =>
   route._tag === "Ui" ||
   route._tag === "UiSidebar" ||
-  route._tag === "UiT3"
+  route._tag === "UiComposer"
 
 const sessionIdFromRoute = (route: AppRoute, fallback: string): string =>
   (route._tag === "Conversation" || route._tag === "LegacyConversation") && route.params.id.length > 0
@@ -4851,7 +4851,7 @@ export const App = Html.component({
 
     const isUiRoute = model.route._tag === "Ui" && !uiRouteBlocked
     const isUiSidebarRoute = model.route._tag === "UiSidebar" && !uiRouteBlocked
-    const isUiT3Route = model.route._tag === "UiT3" && !uiRouteBlocked
+    const isUiComposerRoute = model.route._tag === "UiComposer" && !uiRouteBlocked
     const isNotFound =
       model.route._tag === "NotFound" || (isUiShowcaseRoute(model.route) && uiRouteBlocked)
 
@@ -5336,7 +5336,7 @@ export const App = Html.component({
     if (!inChat) {
       return ThemeProvider(h, {
         theme: model.theme,
-        className: isUiRoute || isUiT3Route ? "flex min-h-screen flex-col" : "flex h-screen flex-col"
+        className: isUiRoute || isUiComposerRoute ? "flex min-h-screen flex-col" : "flex h-screen flex-col"
       }).children(
         h.header
           .class(
@@ -5344,7 +5344,7 @@ export const App = Html.component({
           )
           .children(
             h.div.class("flex items-center gap-2 min-w-0").children(
-              Icon(h, { name: isUiRoute || isUiT3Route ? "palette" : "terminal", size: 16 }),
+              Icon(h, { name: isUiRoute || isUiComposerRoute ? "palette" : "terminal", size: 16 }),
               h.h1.class("truncate text-sm font-medium text-primary").children("OpenAgents"),
               isUiRoute
                 ? Badge(h, {
@@ -5357,7 +5357,7 @@ export const App = Html.component({
                 : null
             ),
             h.div.class("flex items-center gap-1.5").children(
-              isUiRoute || isUiT3Route
+              isUiRoute || isUiComposerRoute
                 ? ButtonLink(h, {
                   href: AppRoute.print(AppRoute.UiSidebar()),
                   color: "secondary",
@@ -5391,9 +5391,9 @@ export const App = Html.component({
               RequestedToggleTheme: () => AppMessage.ToggledTheme()
             }
           })
-          : isUiT3Route
-            ? UiT3Page(h, {
-              key: "ui-t3-page",
+          : isUiComposerRoute
+            ? UiComposerPage(h, {
+              key: "ui-composer-page",
               props: { theme: model.theme },
               onEmit: {
                 RequestedToggleTheme: () => AppMessage.ToggledTheme()

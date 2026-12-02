@@ -36,9 +36,9 @@ import {
   type PlanDesktopHostOption
 } from "../ui/CoordinatorPlanCard.ts"
 import {
-  T3Composer,
-  type T3SelectedModelTarget
-} from "../ui/ai/T3Composer.ts"
+  OAComposer,
+  type OASelectedModelTarget
+} from "../ui/ai/OAComposer.ts"
 
 const sampleProviderAccounts = (): Array<ProviderAccountPublic> => [
   makeManagedProviderAccount("acct_ui_30", 1_750_000_000_000),
@@ -92,13 +92,13 @@ const sampleDesktopHosts = (): Array<PlanDesktopHostOption> => [
 
 describe("Multi-Model Launch & Portable Context Handoff Monochrome UI (#30)", () => {
   it.effect(
-    "supports Shift-click multi-model selection in T3Composer, renders removable monochrome chips, and emits SubmittedMultiModel with N selected targets",
+    "supports Shift-click multi-model selection in OAComposer, renders removable monochrome chips, and emits SubmittedMultiModel with N selected targets",
     () =>
       Effect.gen(function*() {
         const accounts = sampleProviderAccounts()
         const multiSubmissions: Array<{
           readonly prompt: string
-          readonly targets: ReadonlyArray<T3SelectedModelTarget>
+          readonly targets: ReadonlyArray<OASelectedModelTarget>
         }> = []
 
         const HostMsg = UiSchema.TaggedEnum({
@@ -128,7 +128,7 @@ describe("Multi-Model Launch & Portable Context Handoff Monochrome UI (#30)", ()
             }
           },
           view: (h) =>
-            T3Composer(h, {
+            OAComposer(h, {
               key: "multi-composer",
               props: {
                 providerAccounts: accounts,
@@ -161,14 +161,14 @@ describe("Multi-Model Launch & Portable Context Handoff Monochrome UI (#30)", ()
           yield* TestClock.adjust("20 millis")
 
           // 1. Open model picker & verify monochrome Shift-click hint
-          yield* play.click(Locator.testId("t3-model-picker-trigger"))
+          yield* play.click(Locator.testId("oa-model-picker-trigger"))
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("t3-model-picker-multi-footer")).toHaveText(
+          yield* play.expect(Locator.testId("oa-model-picker-multi-footer")).toHaveText(
             "Shift-click to compare models"
           )
 
           // 2. Shift-click a second model to enter multi-model mode (keeps popover open!)
-          yield* play.fire(Locator.testId("t3-model-option-2"), "click", {
+          yield* play.fire(Locator.testId("oa-model-option-2"), "click", {
             shift: true,
             meta: false,
             ctrl: false,
@@ -178,25 +178,25 @@ describe("Multi-Model Launch & Portable Context Handoff Monochrome UI (#30)", ()
             clientY: 0
           })
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("t3-model-picker-popover")).toExist()
-          yield* play.expect(Locator.testId("t3-multi-model-strip")).toExist()
-          yield* play.expect(Locator.testId("t3-multi-model-chip-1")).toExist()
-          yield* play.expect(Locator.testId("t3-multi-model-chip-2")).toExist()
+          yield* play.expect(Locator.testId("oa-model-picker-popover")).toExist()
+          yield* play.expect(Locator.testId("oa-multi-model-strip")).toExist()
+          yield* play.expect(Locator.testId("oa-multi-model-chip-1")).toExist()
+          yield* play.expect(Locator.testId("oa-multi-model-chip-2")).toExist()
 
           // Add a 3rd model via the monochrome compare toggle button
-          yield* play.click(Locator.testId("t3-model-compare-toggle-5"))
+          yield* play.click(Locator.testId("oa-model-compare-toggle-5"))
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("t3-multi-model-chip-3")).toExist()
+          yield* play.expect(Locator.testId("oa-multi-model-chip-3")).toExist()
 
           // Close picker, type a prompt, and submit to launch 3 parallel threads!
-          yield* play.click(Locator.testId("t3-model-picker-trigger"))
+          yield* play.click(Locator.testId("oa-model-picker-trigger"))
           yield* TestClock.adjust("20 millis")
           yield* play.type(
-            Locator.testId("t3-composer-textarea"),
+            Locator.testId("oa-composer-textarea"),
             "Implement streaming cache invalidation"
           )
           yield* TestClock.adjust("20 millis")
-          yield* play.click(Locator.testId("t3-send-btn"))
+          yield* play.click(Locator.testId("oa-send-btn"))
           yield* TestClock.adjust("20 millis")
 
           expect(multiSubmissions).toHaveLength(1)
@@ -207,7 +207,7 @@ describe("Multi-Model Launch & Portable Context Handoff Monochrome UI (#30)", ()
           )
           expect(uniqueModels.size).toBe(3)
           // Selection strip clears cleanly after launch
-          yield* play.expect(Locator.testId("t3-multi-model-strip")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-multi-model-strip")).toBeAbsent()
         }).pipe(Effect.provide(TestHost.layer()))
       })
   )
@@ -438,11 +438,11 @@ describe("Multi-Model Launch & Portable Context Handoff Monochrome UI (#30)", ()
           yield* TestClock.adjust("50 millis")
 
           // 1. Mid-thread provider/model switch dispatches SwitchProviderCommand
-          yield* play.click(Locator.testId("t3-model-picker-trigger"))
+          yield* play.click(Locator.testId("oa-model-picker-trigger"))
           yield* TestClock.adjust("20 millis")
-          yield* play.type(Locator.testId("t3-model-picker-search"), "gpt-6.1")
+          yield* play.type(Locator.testId("oa-model-picker-search"), "gpt-6.1")
           yield* TestClock.adjust("20 millis")
-          yield* play.click(Locator.testId("t3-model-option-1"))
+          yield* play.click(Locator.testId("oa-model-option-1"))
           yield* TestClock.adjust("20 millis")
 
           expect(switchCalls.length).toBeGreaterThanOrEqual(1)
@@ -450,10 +450,10 @@ describe("Multi-Model Launch & Portable Context Handoff Monochrome UI (#30)", ()
           expect(switchCalls[0]!.model).toContain("gpt-6.1")
 
           // 2. Cloud -> Local Desktop handoff trigger dispatches HandoffTargetCommand
-          yield* play.click(Locator.testId("t3-handoff-target-trigger"))
+          yield* play.click(Locator.testId("oa-handoff-target-trigger"))
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("t3-handoff-target-popover")).toExist()
-          yield* play.click(Locator.testId("t3-handoff-option-desktop-host_mac_studio"))
+          yield* play.expect(Locator.testId("oa-handoff-target-popover")).toExist()
+          yield* play.click(Locator.testId("oa-handoff-option-desktop-host_mac_studio"))
           yield* TestClock.adjust("20 millis")
 
           expect(handoffCalls).toHaveLength(1)

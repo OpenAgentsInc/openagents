@@ -80,7 +80,7 @@ import {
 } from "../shared/keybindings.ts"
 import { AppRoute } from "../shared/routes.ts"
 import type { SessionSnapshot } from "../shared/wire.ts"
-import { agentRuntimeToComposerOption } from "../ui/ai/T3Composer.ts"
+import { agentRuntimeToComposerOption } from "../ui/ai/OAComposer.ts"
 
 const makeAccountCtx = (
   accountId: string,
@@ -634,7 +634,7 @@ describe("ADE-8 Browser-Grade Tab Ergonomics (HtmlPlay)", () => {
 
 describe("ADE-8 Day-0 Model-of-the-Week Attach & ACP Registry Diff", () => {
   it.effect(
-    "attaches OpenRouter, xAI, Fireworks, Together, Ollama, and custom HTTPS endpoints with SSRF rejection, zero secret leakage, SecretRequestCard, and T3Composer picker visibility",
+    "attaches OpenRouter, xAI, Fireworks, Together, Ollama, and custom HTTPS endpoints with SSRF rejection, zero secret leakage, SecretRequestCard, and OAComposer picker visibility",
     () =>
       Effect.gen(function*() {
         const secretRegistry = makeSecretProviderRegistry()
@@ -715,7 +715,7 @@ describe("ADE-8 Day-0 Model-of-the-Week Attach & ACP Registry Diff", () => {
         expect(customRes.secretRequest).toBeNull()
         expect(JSON.stringify(customRes)).not.toContain(secretFixture)
 
-        // Immediately visible in listRuntimes and selectable in T3Composer runtime picker!
+        // Immediately visible in listRuntimes and selectable in OAComposer runtime picker!
         const listed = yield* store.listRuntimes(accountId)
         expect(listed.length).toBe(6)
         expect(JSON.stringify(listed)).not.toContain(secretFixture)

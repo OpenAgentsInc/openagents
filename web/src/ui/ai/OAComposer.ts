@@ -81,7 +81,7 @@ import {
 import { attachmentPreviewUrl, processImageFiles } from "./ImageAttachments.ts"
 import { QueuedRunsBar } from "./QueuedRunsBar.ts"
 
-export const T3VoiceState = Schema.Literals([
+export const OAVoiceState = Schema.Literals([
   "off",
   "dictating",
   "listening",
@@ -89,18 +89,18 @@ export const T3VoiceState = Schema.Literals([
   "speaking",
   "error"
 ])
-export type T3VoiceState = typeof T3VoiceState.Type
+export type OAVoiceState = typeof OAVoiceState.Type
 
-export const T3ControlSize = Schema.Literals(["sm", "xs"])
-export type T3ControlSize = typeof T3ControlSize.Type
+export const OAControlSize = Schema.Literals(["sm", "xs"])
+export type OAControlSize = typeof OAControlSize.Type
 
-export const T3RuntimeMode = Schema.Literals(["approval-required", "plan", "full-access"])
-export type T3RuntimeMode = typeof T3RuntimeMode.Type
+export const OARuntimeMode = Schema.Literals(["approval-required", "plan", "full-access"])
+export type OARuntimeMode = typeof OARuntimeMode.Type
 
-export const T3EffortLevel = Schema.Literals(["low", "medium", "high", "max"])
-export type T3EffortLevel = typeof T3EffortLevel.Type
+export const OAEffortLevel = Schema.Literals(["low", "medium", "high", "max"])
+export type OAEffortLevel = typeof OAEffortLevel.Type
 
-export const T3ComposerRuntimeOptionSchema = Schema.Struct({
+export const OAComposerRuntimeOptionSchema = Schema.Struct({
   runtimeId: Schema.String,
   displayName: Schema.String,
   kind: AgentRuntimeKind,
@@ -113,11 +113,11 @@ export const T3ComposerRuntimeOptionSchema = Schema.Struct({
   registryAgentId: Schema.optional(Schema.String),
   supportsEffort: Schema.optional(Schema.Boolean)
 })
-export type T3ComposerRuntimeOption = typeof T3ComposerRuntimeOptionSchema.Type
+export type OAComposerRuntimeOption = typeof OAComposerRuntimeOptionSchema.Type
 
 export const agentRuntimeToComposerOption = (
   rt: AgentRuntimeRecord
-): T3ComposerRuntimeOption => {
+): OAComposerRuntimeOption => {
   const tc = rt.transportConfig
   const transportModel =
     tc.kind === "remote_api" ||
@@ -140,7 +140,7 @@ export const agentRuntimeToComposerOption = (
   }
 }
 
-export const T3ModelOptionSchema = Schema.Struct({
+export const OAModelOptionSchema = Schema.Struct({
   id: Schema.String,
   label: Schema.String,
   provider: Schema.String,
@@ -161,9 +161,9 @@ export const T3ModelOptionSchema = Schema.Struct({
   hostScope: Schema.optional(AgentRuntimeHostScope),
   desktopHostId: Schema.optional(Schema.String)
 })
-export type T3ModelOption = typeof T3ModelOptionSchema.Type
+export type OAModelOption = typeof OAModelOptionSchema.Type
 
-export const T3SelectedModelTarget = Schema.Struct({
+export const OASelectedModelTarget = Schema.Struct({
   model: Schema.String,
   label: Schema.String,
   providerAccountId: Schema.optional(Schema.String),
@@ -175,15 +175,15 @@ export const T3SelectedModelTarget = Schema.Struct({
   runtimeLabel: Schema.optional(Schema.String),
   desktopHostId: Schema.optional(Schema.String)
 })
-export type T3SelectedModelTarget = typeof T3SelectedModelTarget.Type
+export type OASelectedModelTarget = typeof OASelectedModelTarget.Type
 
-export const T3HandoffHostOption = Schema.Struct({
+export const OAHandoffHostOption = Schema.Struct({
   id: Schema.String,
   label: Schema.String,
   platform: Schema.optional(Schema.String),
   online: Schema.Boolean
 })
-export type T3HandoffHostOption = typeof T3HandoffHostOption.Type
+export type OAHandoffHostOption = typeof OAHandoffHostOption.Type
 
 const MAX_MULTI_MODEL_SELECTION = 6
 
@@ -196,7 +196,7 @@ const modelTargetKey = (
     ? `rt::${runtimeId}::${modelId}`
     : `${providerAccountId ?? ""}::${modelId}`
 
-const optionToModelTarget = (opt: T3ModelOption): T3SelectedModelTarget => ({
+const optionToModelTarget = (opt: OAModelOption): OASelectedModelTarget => ({
   model: opt.id,
   label: opt.label,
   ...(opt.providerAccountId !== undefined ? { providerAccountId: opt.providerAccountId } : {}),
@@ -239,7 +239,7 @@ export const providerKindIcon = (provider: ProviderKind): IconName => {
   }
 }
 
-export const T3_DEFAULT_MODELS: ReadonlyArray<T3ModelOption> =
+export const OA_DEFAULT_MODELS: ReadonlyArray<OAModelOption> =
   DEFAULT_PROVIDER_MODELS.openagents.map((m, idx) => ({
     id: m.id,
     label: m.label,
@@ -256,11 +256,11 @@ export const T3_DEFAULT_MODELS: ReadonlyArray<T3ModelOption> =
   }))
 
 const buildConnectedRuntimeOptions = (
-  runtimes: ReadonlyArray<T3ComposerRuntimeOption> | undefined,
+  runtimes: ReadonlyArray<OAComposerRuntimeOption> | undefined,
   seenAccountIds: ReadonlySet<string>
-): ReadonlyArray<T3ModelOption> => {
+): ReadonlyArray<OAModelOption> => {
   if (!runtimes || runtimes.length === 0) return []
-  const out: Array<T3ModelOption> = []
+  const out: Array<OAModelOption> = []
   const seenRuntimeIds = new Set<string>()
   const sorted = [...runtimes].sort((a, b) => {
     const aConn = a.status === "connected" ? 0 : 1
@@ -325,16 +325,16 @@ const buildConnectedRuntimeOptions = (
 
 export const buildComposerModelOptions = (
   accounts: ReadonlyArray<ProviderAccountPublic> | undefined,
-  runtimes?: ReadonlyArray<T3ComposerRuntimeOption> | undefined
-): ReadonlyArray<T3ModelOption> => {
+  runtimes?: ReadonlyArray<OAComposerRuntimeOption> | undefined
+): ReadonlyArray<OAModelOption> => {
   const seenAccountIds = new Set<string>()
-  const baseModels: Array<T3ModelOption> = []
+  const baseModels: Array<OAModelOption> = []
 
   if (!accounts || accounts.length === 0) {
-    baseModels.push(...T3_DEFAULT_MODELS)
+    baseModels.push(...OA_DEFAULT_MODELS)
     seenAccountIds.add(MANAGED_PROVIDER_ACCOUNT_ID)
   } else {
-    const out: Array<T3ModelOption> = []
+    const out: Array<OAModelOption> = []
     let hasManaged = false
 
     // Sort OpenAgents Managed first, then connected BYO accounts, then accounts needing attention
@@ -402,9 +402,9 @@ export const buildComposerModelOptions = (
     }
 
     if (!hasManaged) {
-      baseModels.push(...T3_DEFAULT_MODELS, ...out)
+      baseModels.push(...OA_DEFAULT_MODELS, ...out)
     } else {
-      baseModels.push(...(out.length > 0 ? out : T3_DEFAULT_MODELS))
+      baseModels.push(...(out.length > 0 ? out : OA_DEFAULT_MODELS))
     }
   }
 
@@ -413,7 +413,7 @@ export const buildComposerModelOptions = (
 }
 
 interface RuntimeModeMeta {
-  readonly mode: T3RuntimeMode
+  readonly mode: OARuntimeMode
   readonly label: string
   readonly description: string
   readonly icon: IconName
@@ -440,7 +440,7 @@ const RUNTIME_MODES: ReadonlyArray<RuntimeModeMeta> = [
   }
 ]
 
-const normalizeEffort = (raw: string | undefined): T3EffortLevel => {
+const normalizeEffort = (raw: string | undefined): OAEffortLevel => {
   if (raw === "low" || raw === "medium" || raw === "high" || raw === "max") {
     return raw
   }
@@ -465,16 +465,16 @@ const SavedDraftSchema = Schema.Struct({
   fileAttachments: Schema.Array(FileAttachmentRef)
 })
 
-export const T3ComposerProps = Schema.Struct({
+export const OAComposerProps = Schema.Struct({
   sessionId: Schema.optional(Schema.String),
-  models: Schema.optional(Schema.Array(T3ModelOptionSchema)),
+  models: Schema.optional(Schema.Array(OAModelOptionSchema)),
   providerAccounts: Schema.optional(Schema.Array(ProviderAccountPublic)),
   providerAccountId: Schema.optional(Schema.NullOr(Schema.String)),
-  runtimes: Schema.optional(Schema.Array(T3ComposerRuntimeOptionSchema)),
+  runtimes: Schema.optional(Schema.Array(OAComposerRuntimeOptionSchema)),
   selectedRuntimeId: Schema.optional(Schema.NullOr(Schema.String)),
   model: Schema.optional(Schema.String),
   effort: Schema.optional(Schema.String),
-  runtimeMode: Schema.optional(T3RuntimeMode),
+  runtimeMode: Schema.optional(OARuntimeMode),
   dispatchMode: Schema.optional(ComposerDispatchMode),
   queuedTurns: Schema.optional(Schema.Array(QueuedTurnItem)),
   mentionFiles: Schema.optional(Schema.Array(ComposerMentionFile)),
@@ -484,7 +484,7 @@ export const T3ComposerProps = Schema.Struct({
   promptSuggestions: Schema.optional(Schema.Array(Schema.String)),
   initialStashEntries: Schema.optional(Schema.Array(PromptStashEntry)),
   placeholder: Schema.optional(Schema.String),
-  controlSize: Schema.optional(T3ControlSize),
+  controlSize: Schema.optional(OAControlSize),
   showContextStrip: Schema.optional(Schema.Boolean),
   running: Schema.optional(Schema.Boolean),
   submitting: Schema.optional(Schema.Boolean),
@@ -498,7 +498,7 @@ export const T3ComposerProps = Schema.Struct({
   envTestId: Schema.optional(Schema.String),
   environmentLabel: Schema.optional(Schema.String),
   branchLabel: Schema.optional(Schema.String),
-  voiceState: Schema.optional(T3VoiceState),
+  voiceState: Schema.optional(OAVoiceState),
   voiceDuplexActive: Schema.optional(Schema.Boolean),
   voiceLevel: Schema.optional(Schema.Number),
   voicePartial: Schema.optional(Schema.String),
@@ -507,13 +507,13 @@ export const T3ComposerProps = Schema.Struct({
   allowTargetHandoff: Schema.optional(Schema.Boolean),
   executionTarget: Schema.optional(Schema.Literals(["cloud", "desktop"])),
   desktopHostId: Schema.optional(Schema.NullOr(Schema.String)),
-  desktopHosts: Schema.optional(Schema.Array(T3HandoffHostOption)),
+  desktopHosts: Schema.optional(Schema.Array(OAHandoffHostOption)),
   draftKey: Schema.optional(Schema.String),
   testId: Schema.optional(Schema.String)
 })
-export type T3ComposerProps = typeof T3ComposerProps.Type
+export type OAComposerProps = typeof OAComposerProps.Type
 
-export const T3ComposerEvents = UiSchema.TaggedEnum({
+export const OAComposerEvents = UiSchema.TaggedEnum({
   Submitted: {
     prompt: Schema.String,
     attachments: Schema.Array(ImageAttachment),
@@ -526,17 +526,17 @@ export const T3ComposerEvents = UiSchema.TaggedEnum({
     runtimeId: Schema.optional(Schema.String),
     runtimeKind: Schema.optional(AgentRuntimeKind),
     runtimeLabel: Schema.optional(Schema.String),
-    effort: T3EffortLevel,
-    runtimeMode: T3RuntimeMode
+    effort: OAEffortLevel,
+    runtimeMode: OARuntimeMode
   },
   SubmittedMultiModel: {
     prompt: Schema.String,
     attachments: Schema.Array(ImageAttachment),
     fileAttachments: Schema.optional(Schema.Array(FileAttachmentRef)),
     chips: Schema.optional(Schema.Array(ContextChipRecord)),
-    effort: T3EffortLevel,
-    runtimeMode: T3RuntimeMode,
-    targets: Schema.Array(T3SelectedModelTarget)
+    effort: OAEffortLevel,
+    runtimeMode: OARuntimeMode,
+    targets: Schema.Array(OASelectedModelTarget)
   },
   RequestedTargetHandoff: {
     target: Schema.Literals(["cloud", "desktop"]),
@@ -555,8 +555,8 @@ export const T3ComposerEvents = UiSchema.TaggedEnum({
     runtimeKind: Schema.optional(AgentRuntimeKind),
     runtimeLabel: Schema.optional(Schema.String)
   },
-  ChangedEffort: { effort: T3EffortLevel },
-  ChangedRuntimeMode: { mode: T3RuntimeMode },
+  ChangedEffort: { effort: OAEffortLevel },
+  ChangedRuntimeMode: { mode: OARuntimeMode },
   ChangedDispatchMode: { mode: ComposerDispatchMode },
   RequestedSendQueuedNow: { id: Schema.String },
   RequestedRemoveQueued: { id: Schema.String },
@@ -581,9 +581,9 @@ export const T3ComposerEvents = UiSchema.TaggedEnum({
   ToggledLiveVoice: {},
   StoppedVoice: {}
 })
-export type T3ComposerEvents = typeof T3ComposerEvents.Type
+export type OAComposerEvents = typeof OAComposerEvents.Type
 
-export const T3ContextChipSchema = Schema.Struct({
+export const OAContextChipSchema = Schema.Struct({
   id: Schema.String,
   terminalId: Schema.String,
   terminalLabel: Schema.String,
@@ -591,13 +591,13 @@ export const T3ContextChipSchema = Schema.Struct({
   lineEnd: Schema.Number,
   text: Schema.String
 })
-export type T3ContextChip = typeof T3ContextChipSchema.Type
+export type OAContextChip = typeof OAContextChipSchema.Type
 
-const T3ComposerModel = Schema.Struct({
+const OAComposerModel = Schema.Struct({
   prompt: Schema.String,
   chips: Schema.Array(ContextChipRecord),
   attachments: Schema.Array(ImageAttachment),
-  contextChips: Schema.Array(T3ContextChipSchema),
+  contextChips: Schema.Array(OAContextChipSchema),
   fileAttachments: Schema.Array(FileAttachmentRef),
   processingImages: Schema.Boolean,
   processingDocuments: Schema.Boolean,
@@ -610,9 +610,9 @@ const T3ComposerModel = Schema.Struct({
   selectedRuntimeId: Schema.NullOr(Schema.String),
   selectedRuntimeKind: Schema.NullOr(AgentRuntimeKind),
   selectedRuntimeLabel: Schema.NullOr(Schema.String),
-  selectedModels: Schema.Array(T3SelectedModelTarget),
-  effort: T3EffortLevel,
-  runtimeMode: T3RuntimeMode,
+  selectedModels: Schema.Array(OASelectedModelTarget),
+  effort: OAEffortLevel,
+  runtimeMode: OARuntimeMode,
   dispatchModeOverride: Schema.NullOr(ComposerDispatchMode),
   modelPickerOpen: Schema.Boolean,
   permissionsOpen: Schema.Boolean,
@@ -621,7 +621,7 @@ const T3ComposerModel = Schema.Struct({
   stashEntries: Schema.Array(PromptStashEntry),
   modelSearch: Schema.String,
   highlightedModelIndex: Schema.Number,
-  previewMode: Schema.NullOr(T3RuntimeMode),
+  previewMode: Schema.NullOr(OARuntimeMode),
   mentionDismissedForPrompt: Schema.NullOr(Schema.String),
   mentionIndex: Schema.Number,
   historyPosition: Schema.NullOr(HistoryPositionSchema),
@@ -634,10 +634,10 @@ const T3ComposerModel = Schema.Struct({
   dismissedUrlChip: Schema.NullOr(Schema.String)
 })
 
-const T3ComposerMessage = UiSchema.TaggedEnum({
+const OAComposerMessage = UiSchema.TaggedEnum({
   UpdatedPrompt: { value: Schema.String },
   AppliedExternalPrefill: { text: Schema.String, append: Schema.Boolean },
-  AddedContextChip: { chip: T3ContextChipSchema },
+  AddedContextChip: { chip: OAContextChipSchema },
   AddedDiffReviewChip: { chip: DiffReviewCommentChip },
   RemovedContextChip: { id: Schema.String },
   ReceivedPreviewChip: { chip: PreviewContextChipSchema },
@@ -680,7 +680,7 @@ const T3ComposerMessage = UiSchema.TaggedEnum({
     runtimeLabel: Schema.optional(Schema.String)
   },
   ToggledMultiModel: {
-    target: T3SelectedModelTarget
+    target: OASelectedModelTarget
   },
   RemovedMultiModel: {
     key: Schema.String
@@ -690,10 +690,10 @@ const T3ComposerMessage = UiSchema.TaggedEnum({
     target: Schema.Literals(["cloud", "desktop"]),
     desktopHostId: Schema.optional(Schema.String)
   },
-  SelectedEffort: { effort: T3EffortLevel },
-  SelectedRuntimeMode: { mode: T3RuntimeMode },
+  SelectedEffort: { effort: OAEffortLevel },
+  SelectedRuntimeMode: { mode: OARuntimeMode },
   SelectedDispatchMode: { mode: ComposerDispatchMode },
-  HoveredRuntimeMode: { mode: Schema.NullOr(T3RuntimeMode) },
+  HoveredRuntimeMode: { mode: Schema.NullOr(OARuntimeMode) },
   MovedMentionHighlight: { delta: Schema.Number, count: Schema.Number },
   PickedMentionIndex: { index: Schema.Number },
   DismissedMentionPopover: {},
@@ -730,7 +730,7 @@ const nextLocalId = (prefix: string): string => {
 }
 
 const ProcessComposerImages = Command.make(
-  "t3-composer/ProcessImages",
+  "oa-composer/ProcessImages",
   {
     args: {
       files: Schema.Array(Schema.instanceOf(File)),
@@ -741,7 +741,7 @@ const ProcessComposerImages = Command.make(
   ({ files, existingCount }) =>
     Effect.promise(async () => {
       const result = await processImageFiles(files, existingCount)
-      return T3ComposerMessage.CompletedProcessImages({
+      return OAComposerMessage.CompletedProcessImages({
         attachments: [...result.attachments],
         error: result.error
       })
@@ -829,7 +829,7 @@ const uploadOrReadSingleDocument = async (
 }
 
 const ProcessComposerDocuments = Command.make(
-  "t3-composer/ProcessDocuments",
+  "oa-composer/ProcessDocuments",
   {
     args: {
       files: Schema.Array(Schema.instanceOf(File)),
@@ -842,7 +842,7 @@ const ProcessComposerDocuments = Command.make(
     Effect.promise(async () => {
       const remaining = Math.max(0, MAX_COMPOSER_FILE_ATTACHMENTS - existingCount)
       if (remaining === 0) {
-        return T3ComposerMessage.CompletedProcessDocuments({
+        return OAComposerMessage.CompletedProcessDocuments({
           fileAttachments: [],
           error: `You can attach up to ${MAX_COMPOSER_FILE_ATTACHMENTS} files per message.`
         })
@@ -862,7 +862,7 @@ const ProcessComposerDocuments = Command.make(
           }
         }
       }
-      return T3ComposerMessage.CompletedProcessDocuments({
+      return OAComposerMessage.CompletedProcessDocuments({
         fileAttachments: out,
         error: firstError
       })
@@ -870,7 +870,7 @@ const ProcessComposerDocuments = Command.make(
 )
 
 const IngestComposerUrl = Command.make(
-  "t3-composer/IngestUrl",
+  "oa-composer/IngestUrl",
   {
     args: {
       url: Schema.String
@@ -880,7 +880,7 @@ const IngestComposerUrl = Command.make(
   ({ url }) =>
     Effect.promise(async () => {
       if (typeof globalThis.fetch !== "function") {
-        return T3ComposerMessage.CompletedIngestUrl({
+        return OAComposerMessage.CompletedIngestUrl({
           url,
           chip: null,
           error: "Network fetch is unavailable."
@@ -901,7 +901,7 @@ const IngestComposerUrl = Command.make(
             typeof payload.error === "string" && payload.error.length > 0
               ? payload.error
               : `Failed to read URL (HTTP ${res.status}).`
-          return T3ComposerMessage.CompletedIngestUrl({
+          return OAComposerMessage.CompletedIngestUrl({
             url,
             chip: null,
             error: errMsg
@@ -910,19 +910,19 @@ const IngestComposerUrl = Command.make(
         const firstRaw = Array.isArray(payload.documents) ? payload.documents[0] : undefined
         const decoded = Schema.decodeUnknownOption(WebDocumentResultSchema)(firstRaw)
         if (decoded._tag === "None") {
-          return T3ComposerMessage.CompletedIngestUrl({
+          return OAComposerMessage.CompletedIngestUrl({
             url,
             chip: null,
             error: "No readable article or document content returned."
           })
         }
-        return T3ComposerMessage.CompletedIngestUrl({
+        return OAComposerMessage.CompletedIngestUrl({
           url,
           chip: webDocumentToContextChip(decoded.value, nextLocalId("web")),
           error: null
         })
       } catch (err) {
-        return T3ComposerMessage.CompletedIngestUrl({
+        return OAComposerMessage.CompletedIngestUrl({
           url,
           chip: null,
           error: err instanceof Error ? err.message : "Failed to read URL."
@@ -1003,22 +1003,22 @@ export const dispatchComposerDraft = (
 }
 
 const composerExternalPrefillSubscription = Subscription.make(
-  "t3-composer/ExternalPrefill",
-  Stream.callback<typeof T3ComposerMessage.Type>((queue) =>
+  "oa-composer/ExternalPrefill",
+  Stream.callback<typeof OAComposerMessage.Type>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
         const listener = (text: string, append: boolean) => {
-          Queue.offerUnsafe(queue, T3ComposerMessage.AppliedExternalPrefill({ text, append }))
+          Queue.offerUnsafe(queue, OAComposerMessage.AppliedExternalPrefill({ text, append }))
         }
         const chipListener = (chip: ComposerContextChipInput) => {
           if ("terminalId" in chip) {
-            Queue.offerUnsafe(queue, T3ComposerMessage.AddedContextChip({ chip }))
+            Queue.offerUnsafe(queue, OAComposerMessage.AddedContextChip({ chip }))
           } else {
-            Queue.offerUnsafe(queue, T3ComposerMessage.AddedDiffReviewChip({ chip }))
+            Queue.offerUnsafe(queue, OAComposerMessage.AddedDiffReviewChip({ chip }))
           }
         }
         const previewChipListener = (chip: PreviewContextChipSchema) => {
-          Queue.offerUnsafe(queue, T3ComposerMessage.ReceivedPreviewChip({ chip }))
+          Queue.offerUnsafe(queue, OAComposerMessage.ReceivedPreviewChip({ chip }))
         }
         const draftListener = (
           draftKey: string,
@@ -1027,7 +1027,7 @@ const composerExternalPrefillSubscription = Subscription.make(
         ) => {
           Queue.offerUnsafe(
             queue,
-            T3ComposerMessage.AppliedExternalDraft({
+            OAComposerMessage.AppliedExternalDraft({
               draftKey,
               prompt,
               attachments: [...attachments]
@@ -1056,9 +1056,9 @@ const composerExternalPrefillSubscription = Subscription.make(
 )
 
 const composerCitationSubscription = subscribeComposerCitations(
-  "t3-composer/Citations",
+  "oa-composer/Citations",
   (citation: ComposerCitationPayload) =>
-    T3ComposerMessage.ReceivedCitation({
+    OAComposerMessage.ReceivedCitation({
       messageId: citation.messageId,
       text: citation.text
     })
@@ -1089,7 +1089,7 @@ const extractSupportedFilesFromDataTransfer = (dt: DataTransfer | null): Readonl
 }
 
 const AttachComposerPasteDrop = Mount.makeStream(
-  "t3-composer/PasteDrop",
+  "oa-composer/PasteDrop",
   {},
   (node: HTMLElement) =>
     Stream.callback<PasteDropEvent>((queue) =>
@@ -1201,7 +1201,7 @@ const parseLeadingSlashCommand = (
 }
 
 const EFFORT_LEVELS: ReadonlyArray<{
-  readonly value: T3EffortLevel
+  readonly value: OAEffortLevel
   readonly label: string
   readonly bars: number
   readonly isDefault?: boolean
@@ -1214,21 +1214,21 @@ const EFFORT_LEVELS: ReadonlyArray<{
 
 const renderEffortGlyph = <Msg>(h: Html.H<Msg>, bars: number) =>
   h.span
-    .class("t3-effort-glyph")
+    .class("oa-effort-glyph")
     .attrs({ "aria-hidden": "true" })
     .children(
       ...[1, 2, 3, 4].map((idx) =>
         h.span
-          .class("t3-effort-glyph-bar")
+          .class("oa-effort-glyph-bar")
           .attrs({ "data-filled": idx <= bars ? "true" : "false" })
           .style({ height: `${4 + idx * 2}px` })
       )
     )
 
-const isModelOptionDisabled = (opt: T3ModelOption): boolean =>
+const isModelOptionDisabled = (opt: OAModelOption): boolean =>
   opt.status === "needs_reauth" || opt.status === "disconnected" || opt.status === "error"
 
-const resolveModelsCatalog = (props: T3ComposerProps): ReadonlyArray<T3ModelOption> => {
+const resolveModelsCatalog = (props: OAComposerProps): ReadonlyArray<OAModelOption> => {
   if (props.models && props.models.length > 0) {
     if (props.runtimes && props.runtimes.length > 0) {
       const seenAccounts = new Set<string>(
@@ -1244,15 +1244,15 @@ const resolveModelsCatalog = (props: T3ComposerProps): ReadonlyArray<T3ModelOpti
   ) {
     return buildComposerModelOptions(props.providerAccounts, props.runtimes)
   }
-  return T3_DEFAULT_MODELS
+  return OA_DEFAULT_MODELS
 }
 
 const findActiveModelOption = (
-  catalog: ReadonlyArray<T3ModelOption>,
+  catalog: ReadonlyArray<OAModelOption>,
   modelId: string,
   providerAccountId: string | null | undefined,
   runtimeId?: string | null | undefined
-): T3ModelOption => {
+): OAModelOption => {
   if (runtimeId && runtimeId.length > 0) {
     const byRuntime = catalog.find((m) => m.runtimeId === runtimeId)
     if (byRuntime) return byRuntime
@@ -1272,13 +1272,13 @@ const findActiveModelOption = (
       (!providerAccountId || m.providerAccountId === providerAccountId)
   )
   if (byShort) return byShort
-  return catalog[0] ?? T3_DEFAULT_MODELS[0]!
+  return catalog[0] ?? OA_DEFAULT_MODELS[0]!
 }
 
 const filterModelCatalog = (
-  catalog: ReadonlyArray<T3ModelOption>,
+  catalog: ReadonlyArray<OAModelOption>,
   rawQuery: string
-): ReadonlyArray<T3ModelOption> => {
+): ReadonlyArray<OAModelOption> => {
   const q = rawQuery.trim().toLowerCase()
   if (q.length === 0) return catalog
   return catalog.filter(
@@ -1297,18 +1297,18 @@ interface ModelPickerGroup {
   readonly label: string
   readonly icon: IconName
   readonly badge?: string | undefined
-  readonly items: ReadonlyArray<{ readonly option: T3ModelOption; readonly flatIndex: number }>
+  readonly items: ReadonlyArray<{ readonly option: OAModelOption; readonly flatIndex: number }>
 }
 
 const groupFilteredModels = (
-  items: ReadonlyArray<T3ModelOption>
+  items: ReadonlyArray<OAModelOption>
 ): ReadonlyArray<ModelPickerGroup> => {
   const groups: Array<{
     readonly key: string
     readonly label: string
     readonly icon: IconName
     readonly badge?: string | undefined
-    readonly items: Array<{ readonly option: T3ModelOption; readonly flatIndex: number }>
+    readonly items: Array<{ readonly option: OAModelOption; readonly flatIndex: number }>
   }> = []
   const byKey = new Map<string, (typeof groups)[number]>()
 
@@ -1345,21 +1345,21 @@ const groupFilteredModels = (
 const renderModelEffortPopover = <Msg>(
   h: Html.H<Msg>,
   opts: {
-    readonly visibleModels: ReadonlyArray<T3ModelOption>
-    readonly activeOption: T3ModelOption
-    readonly activeEffort: T3EffortLevel
-    readonly activeRuntimeMode: T3RuntimeMode
+    readonly visibleModels: ReadonlyArray<OAModelOption>
+    readonly activeOption: OAModelOption
+    readonly activeEffort: OAEffortLevel
+    readonly activeRuntimeMode: OARuntimeMode
     readonly allowMultiModel: boolean
-    readonly selectedModels: ReadonlyArray<T3SelectedModelTarget>
+    readonly selectedModels: ReadonlyArray<OASelectedModelTarget>
     readonly search: string
     readonly highlightedIndex: number
     readonly onSearch: (value: string) => Msg
     readonly onMoveHighlight: (delta: number, count: number) => Msg
-    readonly onSelectModel: (opt: T3ModelOption) => Msg
-    readonly onToggleMultiModel: (opt: T3ModelOption) => Msg
+    readonly onSelectModel: (opt: OAModelOption) => Msg
+    readonly onToggleMultiModel: (opt: OAModelOption) => Msg
     readonly onClearMultiModels: () => Msg
-    readonly onSelectEffort: (effort: T3EffortLevel) => Msg
-    readonly onSelectRuntimeMode: (mode: T3RuntimeMode) => Msg
+    readonly onSelectEffort: (effort: OAEffortLevel) => Msg
+    readonly onSelectRuntimeMode: (mode: OARuntimeMode) => Msg
     readonly onClose: () => Msg
   }
 ) => {
@@ -1407,24 +1407,24 @@ const renderModelEffortPopover = <Msg>(
   }
 
   return h.div
-    .class("t3-composer-popover t3-model-picker-popover")
+    .class("oa-composer-popover oa-model-picker-popover")
     .attrs({
       role: "dialog",
       "aria-label": "Select model and reasoning effort",
-      "data-testid": "t3-model-picker-popover"
+      "data-testid": "oa-model-picker-popover"
     })
     .children(
       // Left pane: search + grouped accounts & models with 1..9 quick jump & Shift-click multi-select
-      h.div.class("t3-model-picker-list-pane").children(
-        h.div.class("t3-model-picker-search-wrap").children(
+      h.div.class("oa-model-picker-list-pane").children(
+        h.div.class("oa-model-picker-search-wrap").children(
           Icon(h, { name: "search", size: 13, className: "shrink-0 text-tertiary" }),
           h.input
-            .class("t3-composer-popover-search")
+            .class("oa-composer-popover-search")
             .attrs({
               type: "text",
               placeholder: "Search models or accounts…",
               "aria-label": "Search models",
-              "data-testid": "t3-model-picker-search",
+              "data-testid": "oa-model-picker-search",
               autofocus: ""
             })
             .value(opts.search)
@@ -1432,7 +1432,7 @@ const renderModelEffortPopover = <Msg>(
             .on("keydown", handlePickerKeydown, { preventDefault: true })
         ),
         h.div
-          .class("t3-model-picker-scroll")
+          .class("oa-model-picker-scroll")
           .attrs({
             role: "listbox",
             "aria-label": "Available models",
@@ -1442,22 +1442,22 @@ const renderModelEffortPopover = <Msg>(
             groups.length === 0
               ? h.div
                   .class("px-3 py-4 text-center text-xs text-tertiary")
-                  .attrs({ "data-testid": "t3-model-picker-empty" })
+                  .attrs({ "data-testid": "oa-model-picker-empty" })
                   .children("No matching models")
               : h.div.class("flex flex-col gap-2 p-1.5").children(
                   ...groups.map((group) =>
                     h.div
                       .key(group.key)
                       .class("flex flex-col gap-0.5")
-                      .attrs({ "data-testid": `t3-model-group-${group.key}` })
+                      .attrs({ "data-testid": `oa-model-group-${group.key}` })
                       .children(
-                        h.div.class("t3-model-picker-group-header").children(
+                        h.div.class("oa-model-picker-group-header").children(
                           h.span.class("inline-flex min-w-0 items-center gap-1.5 truncate").children(
                             Icon(h, { name: group.icon, size: 12, className: "shrink-0 opacity-75" }),
                             h.span.class("truncate").children(group.label)
                           ),
                           group.badge
-                            ? h.span.class("t3-model-picker-scope-tag").children(group.badge)
+                            ? h.span.class("oa-model-picker-scope-tag").children(group.badge)
                             : null
                         ),
                         ...group.items.map(({ option, flatIndex }) => {
@@ -1481,10 +1481,10 @@ const renderModelEffortPopover = <Msg>(
                           const jumpKey = flatIndex < 9 ? String(flatIndex + 1) : null
                           return h.div
                             .key(`${option.runtimeId ?? option.providerAccountId ?? option.provider}:${option.id}`)
-                            .class("t3-composer-model-row-wrap")
+                            .class("oa-composer-model-row-wrap")
                             .children(
                               h.button
-                                .class("t3-composer-model-row")
+                                .class("oa-composer-model-row")
                                 .attrs({
                                   type: "button",
                                   role: "option",
@@ -1496,7 +1496,7 @@ const renderModelEffortPopover = <Msg>(
                                   "data-model-id": option.id,
                                   "data-provider-account-id": option.providerAccountId,
                                   "data-runtime-id": option.runtimeId,
-                                  "data-testid": `t3-model-option-${flatIndex + 1}`
+                                  "data-testid": `oa-model-option-${flatIndex + 1}`
                                 })
                                 .prop("disabled", disabled)
                                 .on("click", (ev) =>
@@ -1515,11 +1515,11 @@ const renderModelEffortPopover = <Msg>(
                                   ),
                                   h.span.class("inline-flex shrink-0 items-center gap-1.5").children(
                                     option.badge && option.badge !== group.badge
-                                      ? h.span.class("t3-model-picker-scope-tag").children(option.badge)
+                                      ? h.span.class("oa-model-picker-scope-tag").children(option.badge)
                                       : null,
                                     jumpKey !== null && !disabled
                                       ? h.kbd
-                                          .class("t3-model-picker-kbd")
+                                          .class("oa-model-picker-kbd")
                                           .attrs({ "aria-hidden": "true" })
                                           .children(jumpKey)
                                       : null
@@ -1527,7 +1527,7 @@ const renderModelEffortPopover = <Msg>(
                                 ),
                               opts.allowMultiModel && !disabled
                                 ? h.button
-                                    .class("t3-composer-model-compare-btn")
+                                    .class("oa-composer-model-compare-btn")
                                     .attrs({
                                       type: "button",
                                       "aria-label": isMultiActive && isSelected
@@ -1536,7 +1536,7 @@ const renderModelEffortPopover = <Msg>(
                                       "aria-pressed": isMultiActive && isSelected ? "true" : "false",
                                       "data-selected": isMultiActive && isSelected ? "true" : "false",
                                       title: "Shift-click or press + to compare models in parallel",
-                                      "data-testid": `t3-model-compare-toggle-${flatIndex + 1}`
+                                      "data-testid": `oa-model-compare-toggle-${flatIndex + 1}`
                                     })
                                     .on("click", () => opts.onToggleMultiModel(option))
                                     .children(
@@ -1554,8 +1554,8 @@ const renderModelEffortPopover = <Msg>(
           ),
         opts.allowMultiModel
           ? h.div
-              .class("t3-model-picker-multi-footer")
-              .attrs({ "data-testid": "t3-model-picker-multi-footer" })
+              .class("oa-model-picker-multi-footer")
+              .attrs({ "data-testid": "oa-model-picker-multi-footer" })
               .children(
                 h.span.class("truncate text-[11px] text-tertiary").children(
                   isMultiActive
@@ -1564,10 +1564,10 @@ const renderModelEffortPopover = <Msg>(
                 ),
                 isMultiActive
                   ? h.button
-                      .class("t3-model-picker-clear-btn")
+                      .class("oa-model-picker-clear-btn")
                       .attrs({
                         type: "button",
-                        "data-testid": "t3-model-picker-clear-multi"
+                        "data-testid": "oa-model-picker-clear-multi"
                       })
                       .on("click", () => opts.onClearMultiModels())
                       .children("Clear")
@@ -1578,10 +1578,10 @@ const renderModelEffortPopover = <Msg>(
 
       // Right docked pane: Effort selector for active model
       h.div
-        .class("t3-model-picker-effort-pane")
-        .attrs({ "data-testid": "t3-effort-picker-pane" })
+        .class("oa-model-picker-effort-pane")
+        .attrs({ "data-testid": "oa-effort-picker-pane" })
         .children(
-          h.div.class("t3-model-picker-effort-header").children(
+          h.div.class("oa-model-picker-effort-header").children(
             h.span.class("text-[11px] font-semibold uppercase tracking-wide text-secondary").children("Effort"),
             h.span.class("truncate text-[11px] text-tertiary").children(opts.activeOption.label)
           ),
@@ -1594,13 +1594,13 @@ const renderModelEffortPopover = <Msg>(
                     const checked = opts.activeEffort === lvl.value
                     return h.button
                       .key(lvl.value)
-                      .class("t3-effort-option-row")
+                      .class("oa-effort-option-row")
                       .attrs({
                         type: "button",
                         role: "menuitemradio",
                         "aria-checked": checked ? "true" : "false",
                         "data-checked": checked ? "true" : "false",
-                        "data-testid": `t3-effort-option-${lvl.value}`
+                        "data-testid": `oa-effort-option-${lvl.value}`
                       })
                       .on("click", () => opts.onSelectEffort(lvl.value))
                       .children(
@@ -1623,14 +1623,14 @@ const renderModelEffortPopover = <Msg>(
 
           // Quiet monochrome Permissions quick-switcher tucked at the bottom of the Effort pane
           h.div
-            .class("t3-model-picker-permissions-footer")
-            .attrs({ "data-testid": "t3-model-popover-permissions" })
+            .class("oa-model-picker-permissions-footer")
+            .attrs({ "data-testid": "oa-model-popover-permissions" })
             .children(
               h.span.class("text-[10px] font-semibold uppercase tracking-wide text-tertiary").children(
                 "Permissions"
               ),
               h.div
-                .class("t3-permissions-track")
+                .class("oa-permissions-track")
                 .attrs({ role: "radiogroup", "aria-label": "Permissions quick selector" })
                 .children(
                   ...RUNTIME_MODES.map((opt) =>
@@ -1643,9 +1643,9 @@ const renderModelEffortPopover = <Msg>(
                         "aria-label": opt.label,
                         title: `${opt.label}: ${opt.description}`,
                         "data-checked": opt.mode === opts.activeRuntimeMode ? "true" : "false",
-                        "data-testid": `t3-model-popover-perm-${opt.mode}`
+                        "data-testid": `oa-model-popover-perm-${opt.mode}`
                       })
-                      .class("t3-permissions-segment")
+                      .class("oa-permissions-segment")
                       .on("click", () => opts.onSelectRuntimeMode(opt.mode))
                       .children(Icon(h, { name: opt.icon, size: 12 }))
                   )
@@ -1660,11 +1660,11 @@ const renderModelEffortPopover = <Msg>(
 
 const renderPermissionsSection = <Msg>(
   h: Html.H<Msg>,
-  activeMode: T3RuntimeMode,
-  previewMode: T3RuntimeMode | null,
+  activeMode: OARuntimeMode,
+  previewMode: OARuntimeMode | null,
   dispatchMode: ComposerDispatchMode,
-  onSelect: (mode: T3RuntimeMode) => Msg,
-  onHover: (mode: T3RuntimeMode | null) => Msg,
+  onSelect: (mode: OARuntimeMode) => Msg,
+  onHover: (mode: OARuntimeMode | null) => Msg,
   onSelectDispatchMode: (mode: ComposerDispatchMode) => Msg
 ) => {
   const shownMode = previewMode ?? activeMode
@@ -1673,7 +1673,7 @@ const renderPermissionsSection = <Msg>(
     h.div.class("grid gap-1.5").children(
       h.div.class("text-xs font-medium text-secondary").children("Permissions"),
       h.div
-        .class("t3-permissions-track")
+        .class("oa-permissions-track")
         .attrs({ role: "radiogroup", "aria-label": "Permissions" })
         .children(
           ...RUNTIME_MODES.map((opt) =>
@@ -1685,7 +1685,7 @@ const renderPermissionsSection = <Msg>(
                 "aria-label": opt.label,
                 "data-checked": opt.mode === activeMode ? "true" : "false"
               })
-              .class("t3-permissions-segment")
+              .class("oa-permissions-segment")
               .on("click", () => onSelect(opt.mode))
               .on("pointerenter", () => onHover(opt.mode))
               .on("pointerleave", () => onHover(null))
@@ -1703,11 +1703,11 @@ const renderPermissionsSection = <Msg>(
         h.span.class("min-h-8 text-xs leading-4 text-secondary").children(shown.description)
       )
     ),
-    h.div.class("t3-permissions-divider").attrs({ "aria-hidden": "true" }),
+    h.div.class("oa-permissions-divider").attrs({ "aria-hidden": "true" }),
     h.div.class("grid gap-1.5").children(
       h.div.class("text-xs font-medium text-secondary").children("While running (Enter)"),
       h.div
-        .class("t3-permissions-track")
+        .class("oa-permissions-track")
         .attrs({ role: "radiogroup", "aria-label": "While running default action" })
         .children(
           h.button
@@ -1717,9 +1717,9 @@ const renderPermissionsSection = <Msg>(
               "aria-checked": dispatchMode === "queue" ? "true" : "false",
               "aria-label": "Queue while running",
               "data-checked": dispatchMode === "queue" ? "true" : "false",
-              "data-testid": "t3-dispatch-mode-queue"
+              "data-testid": "oa-dispatch-mode-queue"
             })
-            .class("t3-permissions-segment text-xs font-medium")
+            .class("oa-permissions-segment text-xs font-medium")
             .on("click", () => onSelectDispatchMode("queue"))
             .children("Queue"),
           h.button
@@ -1729,9 +1729,9 @@ const renderPermissionsSection = <Msg>(
               "aria-checked": dispatchMode === "steer" ? "true" : "false",
               "aria-label": "Steer while running",
               "data-checked": dispatchMode === "steer" ? "true" : "false",
-              "data-testid": "t3-dispatch-mode-steer"
+              "data-testid": "oa-dispatch-mode-steer"
             })
-            .class("t3-permissions-segment text-xs font-medium")
+            .class("oa-permissions-segment text-xs font-medium")
             .on("click", () => onSelectDispatchMode("steer"))
             .children("Steer")
         ),
@@ -1761,12 +1761,12 @@ const popoverItemIcon = (item: ComposerPopoverItem): IconName => {
   }
 }
 
-export const T3Composer = Html.component({
-  name: "T3Composer",
-  props: T3ComposerProps,
-  model: T3ComposerModel,
-  message: T3ComposerMessage,
-  events: T3ComposerEvents,
+export const OAComposer = Html.component({
+  name: "OAComposer",
+  props: OAComposerProps,
+  model: OAComposerModel,
+  message: OAComposerMessage,
+  events: OAComposerEvents,
   restore: false
 }).make({
   init: ($) => {
@@ -1834,7 +1834,7 @@ export const T3Composer = Html.component({
         pasteNotice: null,
         inlinePasteBypassActive: false
       }).emit(
-        T3ComposerEvents.ChangedDraft({
+        OAComposerEvents.ChangedDraft({
           prompt: value,
           attachments: [...$.model.attachments]
         })
@@ -1850,7 +1850,7 @@ export const T3Composer = Html.component({
         historyPosition: null,
         mentionDismissedForPrompt: null
       }).emit(
-        T3ComposerEvents.ChangedDraft({
+        OAComposerEvents.ChangedDraft({
           prompt: next,
           attachments: [...$.model.attachments]
         })
@@ -1935,7 +1935,7 @@ export const T3Composer = Html.component({
         attachments: nextAttachments,
         attachmentError: null
       }).emit(
-        T3ComposerEvents.ChangedDraft({
+        OAComposerEvents.ChangedDraft({
           prompt: $.model.prompt,
           attachments: [...nextAttachments]
         })
@@ -2005,7 +2005,7 @@ export const T3Composer = Html.component({
         attachmentError: error ?? $.model.attachmentError,
         attachments: nextAttachments
       }).emit(
-        T3ComposerEvents.ChangedDraft({
+        OAComposerEvents.ChangedDraft({
           prompt: $.model.prompt,
           attachments: nextAttachments
         })
@@ -2028,7 +2028,7 @@ export const T3Composer = Html.component({
         attachments: nextAttachments,
         attachmentError: null
       }).emit(
-        T3ComposerEvents.ChangedDraft({
+        OAComposerEvents.ChangedDraft({
           prompt: $.model.prompt,
           attachments: nextAttachments
         })
@@ -2053,7 +2053,7 @@ export const T3Composer = Html.component({
         chips: nextChips,
         attachments: nextAttachments
       }).emit(
-        T3ComposerEvents.ChangedDraft({
+        OAComposerEvents.ChangedDraft({
           prompt: $.model.prompt,
           attachments: nextAttachments
         })
@@ -2168,7 +2168,7 @@ export const T3Composer = Html.component({
         modelSearch: "",
         highlightedModelIndex: 0
       }).emit(
-        T3ComposerEvents.ChangedModel({
+        OAComposerEvents.ChangedModel({
           model: id,
           ...(providerAccountId !== undefined ? { providerAccountId } : {}),
           ...(harness !== undefined ? { harness } : {}),
@@ -2195,7 +2195,7 @@ export const T3Composer = Html.component({
       const activeTarget = optionToModelTarget(activeOption)
       const clickedKey = modelTargetKey(target.model, target.providerAccountId, target.runtimeId)
 
-      const current: ReadonlyArray<T3SelectedModelTarget> =
+      const current: ReadonlyArray<OASelectedModelTarget> =
         $.model.selectedModels.length > 0 ? $.model.selectedModels : [activeTarget]
       const exists = current.some(
         (m) => modelTargetKey(m.model, m.providerAccountId, m.runtimeId) === clickedKey
@@ -2259,27 +2259,27 @@ export const T3Composer = Html.component({
         permissionsOpen: false,
         stashOpen: false
       }).emit(
-        T3ComposerEvents.RequestedTargetHandoff({
+        OAComposerEvents.RequestedTargetHandoff({
           target,
           ...(desktopHostId !== undefined ? { desktopHostId } : {})
         })
       ),
     SelectedEffort: ($, { effort }) =>
-      $.evolve({ effort }).emit(T3ComposerEvents.ChangedEffort({ effort })),
+      $.evolve({ effort }).emit(OAComposerEvents.ChangedEffort({ effort })),
 
     SelectedRuntimeMode: ($, { mode }) =>
       $.evolve({
         runtimeMode: mode,
         permissionsOpen: false,
         previewMode: null
-      }).emit(T3ComposerEvents.ChangedRuntimeMode({ mode })),
+      }).emit(OAComposerEvents.ChangedRuntimeMode({ mode })),
 
     SelectedDispatchMode: ($, { mode }) => {
       writeLocalDispatchMode(mode)
       return $.evolve({
         dispatchModeOverride: mode,
         permissionsOpen: false
-      }).emit(T3ComposerEvents.ChangedDispatchMode({ mode }))
+      }).emit(OAComposerEvents.ChangedDispatchMode({ mode }))
     },
 
     HoveredRuntimeMode: ($, { mode }) => $.evolve({ previewMode: mode }),
@@ -2297,7 +2297,7 @@ export const T3Composer = Html.component({
       const trigger = detectComposerTrigger($.model.prompt)
       if (!trigger) return $.model
       const models =
-        $.props.models && $.props.models.length > 0 ? $.props.models : T3_DEFAULT_MODELS
+        $.props.models && $.props.models.length > 0 ? $.props.models : OA_DEFAULT_MODELS
       const items = buildMentionPopoverItems({
         trigger,
         files: $.props.mentionFiles ?? [],
@@ -2324,8 +2324,8 @@ export const T3Composer = Html.component({
             mentionIndex: 0,
             mentionDismissedForPrompt: null
           }).emit(
-            T3ComposerEvents.ChangedRuntimeMode({ mode: "plan" }),
-            T3ComposerEvents.ExecutedSlashCommand({ command: "plan", args: cleanedPrompt.trim() })
+            OAComposerEvents.ChangedRuntimeMode({ mode: "plan" }),
+            OAComposerEvents.ExecutedSlashCommand({ command: "plan", args: cleanedPrompt.trim() })
           )
         }
         if (picked.command === "clear") {
@@ -2337,7 +2337,7 @@ export const T3Composer = Html.component({
             mentionIndex: 0,
             mentionDismissedForPrompt: null,
             pasteNotice: null
-          }).emit(T3ComposerEvents.ExecutedSlashCommand({ command: "clear", args: "" }))
+          }).emit(OAComposerEvents.ExecutedSlashCommand({ command: "clear", args: "" }))
         }
         if (picked.command === "model") {
           return $.evolve({
@@ -2347,14 +2347,14 @@ export const T3Composer = Html.component({
             stashOpen: false,
             mentionIndex: 0,
             mentionDismissedForPrompt: null
-          }).emit(T3ComposerEvents.ExecutedSlashCommand({ command: "model", args: cleanedPrompt.trim() }))
+          }).emit(OAComposerEvents.ExecutedSlashCommand({ command: "model", args: cleanedPrompt.trim() }))
         }
         return $.evolve({
           prompt: "",
           mentionIndex: 0,
           mentionDismissedForPrompt: null
         }).emit(
-          T3ComposerEvents.ExecutedSlashCommand({
+          OAComposerEvents.ExecutedSlashCommand({
             command: picked.command,
             args: cleanedPrompt.trim()
           })
@@ -2457,7 +2457,7 @@ export const T3Composer = Html.component({
           stashOpen: false,
           pasteNotice: null,
           historyPosition: null
-        }).emit(T3ComposerEvents.UpdatedStashEntries({ entries: nextEntries }))
+        }).emit(OAComposerEvents.UpdatedStashEntries({ entries: nextEntries }))
       }
 
       if ($.model.stashEntries.length === 0) return $.model
@@ -2472,7 +2472,7 @@ export const T3Composer = Html.component({
         stashEntries: rest,
         stashOpen: false,
         historyPosition: null
-      }).emit(T3ComposerEvents.UpdatedStashEntries({ entries: rest }))
+      }).emit(OAComposerEvents.UpdatedStashEntries({ entries: rest }))
     },
 
     RestoredStashEntry: ($, { id }) => {
@@ -2488,7 +2488,7 @@ export const T3Composer = Html.component({
         stashEntries: rest,
         stashOpen: false,
         historyPosition: null
-      }).emit(T3ComposerEvents.UpdatedStashEntries({ entries: rest }))
+      }).emit(OAComposerEvents.UpdatedStashEntries({ entries: rest }))
     },
 
     DeletedStashEntry: ($, { id }) => {
@@ -2497,7 +2497,7 @@ export const T3Composer = Html.component({
       return $.evolve({
         stashEntries: rest,
         stashOpen: rest.length > 0 ? $.model.stashOpen : false
-      }).emit(T3ComposerEvents.UpdatedStashEntries({ entries: rest }))
+      }).emit(OAComposerEvents.UpdatedStashEntries({ entries: rest }))
     },
 
     StartedEditingQueued: ($, { id }) => {
@@ -2556,7 +2556,7 @@ export const T3Composer = Html.component({
               fileAttachments: restore ? [...restore.fileAttachments] : []
             })
           : $
-      ).emit(T3ComposerEvents.RequestedSendQueuedNow({ id }))
+      ).emit(OAComposerEvents.RequestedSendQueuedNow({ id }))
     },
 
     ClickedRemoveQueued: ($, { id }) => {
@@ -2573,7 +2573,7 @@ export const T3Composer = Html.component({
               fileAttachments: restore ? [...restore.fileAttachments] : []
             })
           : $
-      ).emit(T3ComposerEvents.RequestedRemoveQueued({ id }))
+      ).emit(OAComposerEvents.RequestedRemoveQueued({ id }))
     },
 
     RequestedSubmit: ($, { overrideAction }) => {
@@ -2616,7 +2616,7 @@ export const T3Composer = Html.component({
           attachmentError: null,
           pasteNotice: null
         }).emit(
-          T3ComposerEvents.SavedQueuedEdit({
+          OAComposerEvents.SavedQueuedEdit({
             id: editId,
             prompt: trimmed,
             attachments,
@@ -2639,7 +2639,7 @@ export const T3Composer = Html.component({
             fileAttachments: [],
             attachmentError: null,
             pasteNotice: null
-          }).emit(T3ComposerEvents.ExecutedSlashCommand(slash))
+          }).emit(OAComposerEvents.ExecutedSlashCommand(slash))
         }
         if (slash.command === "plan") {
           if (slash.args.length === 0) {
@@ -2647,8 +2647,8 @@ export const T3Composer = Html.component({
               prompt: "",
               runtimeMode: "plan"
             }).emit(
-              T3ComposerEvents.ChangedRuntimeMode({ mode: "plan" }),
-              T3ComposerEvents.ExecutedSlashCommand(slash)
+              OAComposerEvents.ChangedRuntimeMode({ mode: "plan" }),
+              OAComposerEvents.ExecutedSlashCommand(slash)
             )
           }
           const resolvedModel = $.props.model ?? $.model.selectedModelId
@@ -2665,9 +2665,9 @@ export const T3Composer = Html.component({
             attachmentError: null,
             pasteNotice: null
           }).emit(
-            T3ComposerEvents.ChangedRuntimeMode({ mode: "plan" }),
-            T3ComposerEvents.ExecutedSlashCommand(slash),
-            T3ComposerEvents.Submitted({
+            OAComposerEvents.ChangedRuntimeMode({ mode: "plan" }),
+            OAComposerEvents.ExecutedSlashCommand(slash),
+            OAComposerEvents.Submitted({
               prompt: planPrompt,
               attachments,
               ...(fileAttachments.length > 0 ? { fileAttachments } : {}),
@@ -2703,7 +2703,7 @@ export const T3Composer = Html.component({
                 modelSearch: "",
                 highlightedModelIndex: 0
               }).emit(
-                T3ComposerEvents.ChangedModel({
+                OAComposerEvents.ChangedModel({
                   model: matched.id,
                   ...(matched.providerAccountId !== undefined
                     ? { providerAccountId: matched.providerAccountId }
@@ -2715,7 +2715,7 @@ export const T3Composer = Html.component({
                     ? { runtimeLabel: matched.runtimeLabel }
                     : {})
                 }),
-                T3ComposerEvents.ExecutedSlashCommand({ command: "model", args: matched.id })
+                OAComposerEvents.ExecutedSlashCommand({ command: "model", args: matched.id })
               )
             }
           }
@@ -2726,13 +2726,13 @@ export const T3Composer = Html.component({
             stashOpen: false,
             modelSearch: "",
             highlightedModelIndex: 0
-          }).emit(T3ComposerEvents.ExecutedSlashCommand(slash))
+          }).emit(OAComposerEvents.ExecutedSlashCommand(slash))
         }
         return $.evolve({
           prompt: "",
           attachmentError: null,
           pasteNotice: null
-        }).emit(T3ComposerEvents.ExecutedSlashCommand(slash))
+        }).emit(OAComposerEvents.ExecutedSlashCommand(slash))
       }
 
       const running = Boolean($.props.running)
@@ -2790,7 +2790,7 @@ export const T3Composer = Html.component({
           stashOpen: false,
           historyPosition: null
         }).emit(
-          T3ComposerEvents.SubmittedMultiModel({
+          OAComposerEvents.SubmittedMultiModel({
             prompt: combinedPrompt,
             attachments,
             ...(fileAttachments.length > 0 ? { fileAttachments } : {}),
@@ -2816,7 +2816,7 @@ export const T3Composer = Html.component({
         stashOpen: false,
         historyPosition: null
       }).emit(
-        T3ComposerEvents.Submitted({
+        OAComposerEvents.Submitted({
           prompt: combinedPrompt,
           attachments: isSteer ? [] : attachments,
           ...(fileAttachments.length > 0 ? { fileAttachments } : {}),
@@ -2838,11 +2838,11 @@ export const T3Composer = Html.component({
 
     RequestedStop: ($) =>
       $.evolve({ modelPickerOpen: false, permissionsOpen: false, stashOpen: false }).emit(
-        T3ComposerEvents.Stopped()
+        OAComposerEvents.Stopped()
       ),
     ClickedEnvironments: ($) =>
       $.evolve({ modelPickerOpen: false, permissionsOpen: false, stashOpen: false }).emit(
-        T3ComposerEvents.RequestedOpenEnvironments()
+        OAComposerEvents.RequestedOpenEnvironments()
       ),
     AcceptedPromptSuggestion: ($, { text }) =>
       $.evolve({
@@ -2852,7 +2852,7 @@ export const T3Composer = Html.component({
         mentionDismissedForPrompt: null,
         historyPosition: null
       }).emit(
-        T3ComposerEvents.ChangedDraft({
+        OAComposerEvents.ChangedDraft({
           prompt: text,
           attachments: [...$.model.attachments]
         })
@@ -2874,7 +2874,7 @@ export const T3Composer = Html.component({
         ingestingUrl: url,
         attachmentError: null
       })
-        .emit(T3ComposerEvents.RequestedIngestUrl({ url }))
+        .emit(OAComposerEvents.RequestedIngestUrl({ url }))
         .run(IngestComposerUrl.make({ url }))
     },
     CompletedIngestUrl: ($, { url, chip, error }) => {
@@ -2895,15 +2895,15 @@ export const T3Composer = Html.component({
     },
     ClickedDictation: ($) =>
       $.evolve({ modelPickerOpen: false, permissionsOpen: false, stashOpen: false }).emit(
-        T3ComposerEvents.ToggledDictation()
+        OAComposerEvents.ToggledDictation()
       ),
     ClickedLiveVoice: ($) =>
       $.evolve({ modelPickerOpen: false, permissionsOpen: false, stashOpen: false }).emit(
-        T3ComposerEvents.ToggledLiveVoice()
+        OAComposerEvents.ToggledLiveVoice()
       ),
     ClickedStopVoice: ($) =>
       $.evolve({ modelPickerOpen: false, permissionsOpen: false, stashOpen: false }).emit(
-        T3ComposerEvents.StoppedVoice()
+        OAComposerEvents.StoppedVoice()
       )
   },
   view: (h, model) => {
@@ -3042,10 +3042,10 @@ export const T3Composer = Html.component({
               : "Message OpenAgents")
 
     return h.div
-      .class("t3-composer-shell")
+      .class("oa-composer-shell")
       .attrs({
         "data-slot": "composer-shell",
-        "data-testid": props.testId ?? "t3-composer"
+        "data-testid": props.testId ?? "oa-composer"
       })
       .children(
         // Queued follow-up turns bar (rendered only when queue is non-empty)
@@ -3058,17 +3058,17 @@ export const T3Composer = Html.component({
                 running
               },
               onEmit: {
-                RequestedSendNow: ({ id }) => T3ComposerMessage.ClickedSendQueuedNow({ id }),
-                RequestedEdit: ({ id }) => T3ComposerMessage.StartedEditingQueued({ id }),
-                RequestedCancelEdit: () => T3ComposerMessage.CancelledEditingQueued(),
-                RequestedRemove: ({ id }) => T3ComposerMessage.ClickedRemoveQueued({ id })
+                RequestedSendNow: ({ id }) => OAComposerMessage.ClickedSendQueuedNow({ id }),
+                RequestedEdit: ({ id }) => OAComposerMessage.StartedEditingQueued({ id }),
+                RequestedCancelEdit: () => OAComposerMessage.CancelledEditingQueued(),
+                RequestedRemove: ({ id }) => OAComposerMessage.ClickedRemoveQueued({ id })
               }
             })
           : null,
 
         // ComposerSurface.Host
         h.div
-          .class("t3-composer-host")
+          .class("oa-composer-host")
           .attrs({
             "data-slot": "composer-host",
             "data-dragging": model.draggingImages ? "true" : undefined
@@ -3077,13 +3077,13 @@ export const T3Composer = Html.component({
             AttachComposerPasteDrop().pipe(
               Mount.map((ev) =>
                 ev._tag === "Files"
-                  ? T3ComposerMessage.ChoseFiles({ files: [...ev.files] })
+                  ? OAComposerMessage.ChoseFiles({ files: [...ev.files] })
                   : ev._tag === "LargePaste"
-                    ? T3ComposerMessage.HandledLargePaste({
+                    ? OAComposerMessage.HandledLargePaste({
                         text: ev.text,
                         bypassInline: ev.bypassInline
                       })
-                    : T3ComposerMessage.ChangedDraggingImages({ dragging: ev.dragging })
+                    : OAComposerMessage.ChangedDraggingImages({ dragging: ev.dragging })
               )
             )
           )
@@ -3091,7 +3091,7 @@ export const T3Composer = Html.component({
             // Fuzzy Mention (@file, #PR, @thread, @model) & Slash Command (/) Popover
             showMentionPopover && activeTrigger !== null
               ? h.div
-                  .class("t3-mention-popover")
+                  .class("oa-mention-popover")
                   .attrs({
                     role: "listbox",
                     "aria-label":
@@ -3104,7 +3104,7 @@ export const T3Composer = Html.component({
                     "data-trigger-kind": activeTrigger.kind
                   })
                   .children(
-                    h.div.class("t3-mention-popover-header").children(
+                    h.div.class("oa-mention-popover-header").children(
                       h.span(
                         activeTrigger.kind === "slash-command"
                           ? "Commands"
@@ -3116,7 +3116,7 @@ export const T3Composer = Html.component({
                     ),
                     ...popoverItems.map((item, idx) =>
                       h.button
-                        .class("t3-mention-row")
+                        .class("oa-mention-row")
                         .key(item.id)
                         .attrs({
                           type: "button",
@@ -3126,17 +3126,17 @@ export const T3Composer = Html.component({
                           "data-mention-kind": item.kind,
                           "data-testid": "composer-mention-option"
                         })
-                        .on("click", () => T3ComposerMessage.PickedMentionIndex({ index: idx }))
+                        .on("click", () => OAComposerMessage.PickedMentionIndex({ index: idx }))
                         .children(
-                          h.span.class("t3-mention-row-main").children(
+                          h.span.class("oa-mention-row-main").children(
                             Icon(h, {
                               name: popoverItemIcon(item),
                               size: 13,
                               className: "shrink-0 opacity-75"
                             }),
-                            h.span.class("t3-mention-row-label").children(item.label)
+                            h.span.class("oa-mention-row-label").children(item.label)
                           ),
-                          h.span.class("t3-mention-row-detail").children(item.detail)
+                          h.span.class("oa-mention-row-detail").children(item.detail)
                         )
                     )
                   )
@@ -3144,34 +3144,34 @@ export const T3Composer = Html.component({
 
             // ComposerSurface.Main
             h.div
-              .class("t3-composer-main")
+              .class("oa-composer-main")
               .attrs({ "data-chat-composer-main-surface": "true" })
               .children(
-                h.div.class("t3-composer-surface").children(
+                h.div.class("oa-composer-surface").children(
                   // Editing queued item banner
                   isEditingQueued
                     ? h.div
                         .key("composer-editing-banner")
-                        .class("t3-composer-editing-banner")
+                        .class("oa-composer-editing-banner")
                         .attrs({ "data-testid": "composer-editing-queued-banner" })
                         .children(
                           h.span("Editing queued follow-up · Enter to save · ⌘Enter to send now · Esc to cancel"),
                           h.div.class("flex items-center gap-1.5").children(
                             h.button
-                              .class("t3-queued-action-btn")
+                              .class("oa-queued-action-btn")
                               .attrs({
                                 type: "button",
                                 "data-testid": "composer-cancel-queued-edit-btn"
                               })
-                              .on("click", () => T3ComposerMessage.CancelledEditingQueued())
+                              .on("click", () => OAComposerMessage.CancelledEditingQueued())
                               .children("Cancel"),
                             h.button
-                              .class("t3-queued-action-btn t3-queued-action-btn--primary")
+                              .class("oa-queued-action-btn oa-queued-action-btn--primary")
                               .attrs({
                                 type: "button",
                                 "data-testid": "composer-save-queued-edit-btn"
                               })
-                              .on("click", () => T3ComposerMessage.RequestedSubmit({}))
+                              .on("click", () => OAComposerMessage.RequestedSubmit({}))
                               .children("Save")
                           )
                         )
@@ -3181,7 +3181,7 @@ export const T3Composer = Html.component({
                   showVoiceBar
                     ? h.div
                         .key("composer-voice-bar")
-                        .class("t3-composer-voice-bar")
+                        .class("oa-composer-voice-bar")
                         .attrs({
                           role: "status",
                           "aria-live": "polite",
@@ -3192,12 +3192,12 @@ export const T3Composer = Html.component({
                           h.div.class("flex min-w-0 flex-1 items-center gap-2").children(
                             voiceState !== "error"
                               ? h.span
-                                  .class("t3-composer-voice-meter")
+                                  .class("oa-composer-voice-meter")
                                   .attrs({ "aria-hidden": "true" })
                                   .children(
                                     ...voiceBarHeights.map((height) =>
                                       h.span
-                                        .class("t3-composer-voice-meter-bar")
+                                        .class("oa-composer-voice-meter-bar")
                                         .style({ height })
                                     )
                                   )
@@ -3216,13 +3216,13 @@ export const T3Composer = Html.component({
                               : null
                           ),
                           h.button
-                            .class("t3-composer-voice-stop")
+                            .class("oa-composer-voice-stop")
                             .attrs({
                               type: "button",
                               "aria-label": isSpeaking ? "Interrupt voice" : "Stop voice",
                               "data-testid": "composer-voice-stop-btn"
                             })
-                            .on("click", () => T3ComposerMessage.ClickedStopVoice())
+                            .on("click", () => OAComposerMessage.ClickedStopVoice())
                             .children(
                               Icon(h, { name: isSpeaking ? "volume-x" : "x", size: 11 }),
                               h.span(isSpeaking ? "Interrupt" : "Stop")
@@ -3234,26 +3234,26 @@ export const T3Composer = Html.component({
                   hasChips || hasFileAttachments || model.processingDocuments
                     ? h.div
                         .key("composer-context-chip-strip")
-                        .class("t3-context-chip-strip")
-                        .attrs({ "data-testid": "t3-composer-context-chips" })
+                        .class("oa-context-chip-strip")
+                        .attrs({ "data-testid": "oa-composer-context-chips" })
                         .children(
                           ...model.chips.map((chip) =>
                             renderContextChip(h, {
                               chip,
                               removable: true,
-                              onRemove: (id) => T3ComposerMessage.RemovedChip({ id })
+                              onRemove: (id) => OAComposerMessage.RemovedChip({ id })
                             })
                           ),
                           ...model.fileAttachments.map((file) =>
                             renderFileAttachmentChip(h, {
                               file,
                               removable: true,
-                              onRemove: (id) => T3ComposerMessage.RemovedFileAttachment({ id })
+                              onRemove: (id) => OAComposerMessage.RemovedFileAttachment({ id })
                             })
                           ),
                           model.processingDocuments
                             ? h.span
-                                .class("t3-context-chip")
+                                .class("oa-context-chip")
                                 .attrs({ role: "status" })
                                 .children(
                                   Icon(h, {
@@ -3261,7 +3261,7 @@ export const T3Composer = Html.component({
                                     size: 12,
                                     className: "animate-spin opacity-75"
                                   }),
-                                  h.span.class("t3-context-chip-label").children("Extracting file…")
+                                  h.span.class("oa-context-chip-label").children("Extracting file…")
                                 )
                             : null
                         )
@@ -3271,14 +3271,14 @@ export const T3Composer = Html.component({
                   model.pasteNotice !== null
                     ? h.div
                         .key("composer-paste-notice")
-                        .class("t3-composer-paste-notice")
+                        .class("oa-composer-paste-notice")
                         .attrs({ role: "status", "data-testid": "composer-paste-notice" })
                         .children(
                           h.span(model.pasteNotice),
                           h.button
-                            .class("t3-composer-attach-error-dismiss")
+                            .class("oa-composer-attach-error-dismiss")
                             .attrs({ type: "button", "aria-label": "Dismiss paste notice" })
-                            .on("click", () => T3ComposerMessage.DismissedPasteNotice())
+                            .on("click", () => OAComposerMessage.DismissedPasteNotice())
                             .children(Icon(h, { name: "x", size: 12 }))
                         )
                     : null,
@@ -3287,13 +3287,13 @@ export const T3Composer = Html.component({
                   hasContextChips
                     ? h.div
                         .key("composer-terminal-context-chips")
-                        .class("t3-composer-context-chips")
+                        .class("oa-composer-context-chips")
                         .attrs({ "data-testid": "composer-context-chips" })
                         .children(
                           ...model.contextChips.map((chip) =>
                             h.span
                               .key(chip.id)
-                              .class("t3-composer-context-chip")
+                              .class("oa-composer-context-chip")
                               .attrs({
                                 title: chip.text.slice(0, 240),
                                 "data-testid": `composer-context-chip-${chip.id}`
@@ -3304,14 +3304,14 @@ export const T3Composer = Html.component({
                                   .class("truncate max-w-52 font-mono text-2xs")
                                   .children(formatTerminalContextChipLabel(chip)),
                                 h.button
-                                  .class("t3-composer-context-chip-remove")
+                                  .class("oa-composer-context-chip-remove")
                                   .attrs({
                                     type: "button",
                                     "aria-label": `Remove ${formatTerminalContextChipLabel(chip)}`,
                                     "data-testid": `composer-context-chip-remove-${chip.id}`
                                   })
                                   .on("click", () =>
-                                    T3ComposerMessage.RemovedContextChip({ id: chip.id })
+                                    OAComposerMessage.RemovedContextChip({ id: chip.id })
                                   )
                                   .children(Icon(h, { name: "x", size: 10 }))
                               )
@@ -3323,37 +3323,37 @@ export const T3Composer = Html.component({
                   hasAttachments || model.processingImages || model.attachmentError !== null
                     ? h.div
                         .key("composer-attachments")
-                        .class("t3-composer-attachments")
-                        .attrs({ "data-testid": "t3-composer-attachments" })
+                        .class("oa-composer-attachments")
+                        .attrs({ "data-testid": "oa-composer-attachments" })
                         .children(
                           ...model.attachments.map((att) =>
                             h.div
-                              .class("t3-composer-thumb")
-                              .attrs({ "data-testid": "t3-attachment-preview" })
+                              .class("oa-composer-thumb")
+                              .attrs({ "data-testid": "oa-attachment-preview" })
                               .children(
                                 h.img
                                   .attrs({
                                     src: attachmentPreviewUrl(att),
                                     alt: att.name
                                   })
-                                  .class("t3-composer-thumb-img"),
+                                  .class("oa-composer-thumb-img"),
                                 h.button
-                                  .class("t3-composer-thumb-remove")
+                                  .class("oa-composer-thumb-remove")
                                   .attrs({
                                     type: "button",
                                     "aria-label": `Remove ${att.name}`,
                                     title: `Remove ${att.name}`,
-                                    "data-testid": "t3-remove-attachment-btn"
+                                    "data-testid": "oa-remove-attachment-btn"
                                   })
                                   .on("click", () =>
-                                    T3ComposerMessage.RemovedAttachment({ id: att.id })
+                                    OAComposerMessage.RemovedAttachment({ id: att.id })
                                   )
                                   .children(Icon(h, { name: "x", size: 11 }))
                               )
                           ),
                           model.processingImages
                             ? h.div
-                                .class("t3-composer-thumb-loading")
+                                .class("oa-composer-thumb-loading")
                                 .attrs({ role: "status" })
                                 .children(
                                   Icon(h, {
@@ -3365,18 +3365,18 @@ export const T3Composer = Html.component({
                             : null,
                           model.attachmentError !== null
                             ? h.div
-                                .class("t3-composer-attach-error")
-                                .attrs({ role: "alert", "data-testid": "t3-attachment-error" })
+                                .class("oa-composer-attach-error")
+                                .attrs({ role: "alert", "data-testid": "oa-attachment-error" })
                                 .children(
                                   h.span(model.attachmentError),
                                   h.button
-                                    .class("t3-composer-attach-error-dismiss")
+                                    .class("oa-composer-attach-error-dismiss")
                                     .attrs({
                                       type: "button",
                                       "aria-label": "Dismiss image error"
                                     })
                                     .on("click", () =>
-                                      T3ComposerMessage.DismissedAttachmentError()
+                                      OAComposerMessage.DismissedAttachmentError()
                                     )
                                     .children(Icon(h, { name: "x", size: 12 }))
                                 )
@@ -3388,14 +3388,14 @@ export const T3Composer = Html.component({
                   isMultiModelMode
                     ? h.div
                         .key("composer-multi-model-strip")
-                        .class("t3-multi-model-strip")
+                        .class("oa-multi-model-strip")
                         .attrs({
                           role: "region",
                           "aria-label": "Parallel model comparison targets",
-                          "data-testid": "t3-multi-model-strip"
+                          "data-testid": "oa-multi-model-strip"
                         })
                         .children(
-                          h.span.class("t3-multi-model-label").children(`Compare (${multiModels.length})`),
+                          h.span.class("oa-multi-model-label").children(`Compare (${multiModels.length})`),
                           ...multiModels.map((target, idx) => {
                             const key = modelTargetKey(
                               target.model,
@@ -3404,50 +3404,50 @@ export const T3Composer = Html.component({
                             )
                             return h.span
                               .key(key)
-                              .class("t3-multi-model-chip")
-                              .attrs({ "data-testid": `t3-multi-model-chip-${idx + 1}` })
+                              .class("oa-multi-model-chip")
+                              .attrs({ "data-testid": `oa-multi-model-chip-${idx + 1}` })
                               .children(
                                 h.span.class("truncate max-w-36").children(target.label),
                                 target.executionScope === "local_only"
                                   ? h.span.class("text-[10px] text-tertiary").children("Local")
                                   : null,
                                 h.button
-                                  .class("t3-multi-model-chip-remove")
+                                  .class("oa-multi-model-chip-remove")
                                   .attrs({
                                     type: "button",
                                     "aria-label": `Remove ${target.label}`,
-                                    "data-testid": `t3-multi-model-remove-${idx + 1}`
+                                    "data-testid": `oa-multi-model-remove-${idx + 1}`
                                   })
-                                  .on("click", () => T3ComposerMessage.RemovedMultiModel({ key }))
+                                  .on("click", () => OAComposerMessage.RemovedMultiModel({ key }))
                                   .children(Icon(h, { name: "x", size: 10 }))
                               )
                           }),
                           h.button
-                            .class("t3-multi-model-clear")
+                            .class("oa-multi-model-clear")
                             .attrs({
                               type: "button",
-                              "data-testid": "t3-multi-model-clear-btn"
+                              "data-testid": "oa-multi-model-clear-btn"
                             })
-                            .on("click", () => T3ComposerMessage.ClearedMultiModels())
+                            .on("click", () => OAComposerMessage.ClearedMultiModels())
                             .children("Clear")
                         )
                     : null,
 
                   // Quiet monochrome URL attach chip (only when draft contains an unattached public https:// URL)
                   showUrlIngestChip && detectedPasteableUrl !== null
-                    ? h.div.key("composer-url-ingest-strip").class("t3-url-ingest-strip").children(
+                    ? h.div.key("composer-url-ingest-strip").class("oa-url-ingest-strip").children(
                         h.button
-                          .class("t3-context-chip t3-url-ingest-chip")
+                          .class("oa-context-chip oa-url-ingest-chip")
                           .attrs({
                             type: "button",
-                            "data-testid": "t3-url-ingest-chip",
+                            "data-testid": "oa-url-ingest-chip",
                             "data-url": detectedPasteableUrl.url,
                             "data-loading": isIngestingDetectedUrl ? "true" : undefined,
                             title: `Fetch clean text and attach ${detectedPasteableUrl.url}`
                           })
                           .prop("disabled", isIngestingDetectedUrl)
                           .on("click", () =>
-                            T3ComposerMessage.ClickedIngestUrl({ url: detectedPasteableUrl.url })
+                            OAComposerMessage.ClickedIngestUrl({ url: detectedPasteableUrl.url })
                           )
                           .children(
                             Icon(h, {
@@ -3457,7 +3457,7 @@ export const T3Composer = Html.component({
                                 ? "shrink-0 animate-spin opacity-75"
                                 : "shrink-0 opacity-75"
                             }),
-                            h.span.class("t3-context-chip-label").children(
+                            h.span.class("oa-context-chip-label").children(
                               isIngestingDetectedUrl
                                 ? `Reading ${detectedPasteableUrl.displayPath}…`
                                 : detectedPasteableUrl.label
@@ -3467,14 +3467,14 @@ export const T3Composer = Html.component({
                     : null,
 
                   // Prompt editor (with quiet monochrome ghost-text prediction overlay when empty)
-                  h.div.key("composer-editor-wrap").class("t3-composer-editor-wrap").children(
+                  h.div.key("composer-editor-wrap").class("oa-composer-editor-wrap").children(
                     activeSuggestion !== null
                       ? h.div
                           .key("composer-ghost-overlay")
-                          .class("t3-composer-ghost-overlay text-tertiary")
+                          .class("oa-composer-ghost-overlay text-tertiary")
                           .attrs({
                             "aria-hidden": "true",
-                            "data-testid": "t3-prompt-suggestion-ghost",
+                            "data-testid": "oa-prompt-suggestion-ghost",
                             "data-suggestion-index": String(activeSuggestionIndex),
                             "data-suggestion-count": String(rawSuggestions.length)
                           })
@@ -3482,12 +3482,12 @@ export const T3Composer = Html.component({
                       : null,
                     h.textarea
                       .key("composer-textarea")
-                      .class("t3-composer-textarea")
+                      .class("oa-composer-textarea")
                       .attrs({
                         rows: String(computedRows),
                         placeholder,
                         "aria-label": props.ariaLabel ?? "Prompt input",
-                        "data-testid": props.textareaTestId ?? "t3-composer-textarea",
+                        "data-testid": props.textareaTestId ?? "oa-composer-textarea",
                         "data-autosize-sig": autosizeValueSignature(model.prompt),
                         "data-autosize-min-rows": "1",
                         "data-autosize-max-rows": "8",
@@ -3495,7 +3495,7 @@ export const T3Composer = Html.component({
                       })
                       .value(model.prompt)
                       .onMount(AttachAutoResizeTextarea())
-                      .on("input", ({ value }) => T3ComposerMessage.UpdatedPrompt({ value }))
+                      .on("input", ({ value }) => OAComposerMessage.UpdatedPrompt({ value }))
                       .on(
                         "keydown",
                         (ev) => {
@@ -3505,7 +3505,7 @@ export const T3Composer = Html.component({
                           // Ghost-text prompt suggestion shortcuts: Tab accepts, Alt+] cycles, Esc dismisses
                           if (activeSuggestion !== null && !showMentionPopover) {
                             if (!mod && !ev.alt && !ev.shift && ev.key === "Tab") {
-                              return T3ComposerMessage.AcceptedPromptSuggestion({
+                              return OAComposerMessage.AcceptedPromptSuggestion({
                                 text: activeSuggestion
                               })
                             }
@@ -3515,7 +3515,7 @@ export const T3Composer = Html.component({
                               rawSuggestions.length > 1 &&
                               (ev.key === "]" || ev.key === "\u2018")
                             ) {
-                              return T3ComposerMessage.CycledPromptSuggestion({
+                              return OAComposerMessage.CycledPromptSuggestion({
                                 count: rawSuggestions.length
                               })
                             }
@@ -3523,43 +3523,43 @@ export const T3Composer = Html.component({
 
                           // mod+Shift+V arms inline paste bypass for large text
                           if (mod && ev.shift && ev.key.toLowerCase() === "v") {
-                            return T3ComposerMessage.ArmedInlinePasteBypass()
+                            return OAComposerMessage.ArmedInlinePasteBypass()
                           }
 
                           // mod+S: Prompt Stash (stash current draft or restore latest in empty composer)
                           if (mod && !ev.alt && !ev.shift && ev.key.toLowerCase() === "s") {
-                            return T3ComposerMessage.TriggeredStashShortcut()
+                            return OAComposerMessage.TriggeredStashShortcut()
                           }
 
                           // Alt+ArrowUp: edit most-recently-queued item without clobbering current draft
                           if (ev.alt && !mod && ev.key === "ArrowUp" && queuedTurns.length > 0) {
                             const latestQueued = queuedTurns[queuedTurns.length - 1]
                             if (latestQueued) {
-                              return T3ComposerMessage.StartedEditingQueued({ id: latestQueued.id })
+                              return OAComposerMessage.StartedEditingQueued({ id: latestQueued.id })
                             }
                           }
 
                           // Mention / slash popover keyboard navigation
                           if (showMentionPopover) {
                             if (ev.key === "ArrowDown") {
-                              return T3ComposerMessage.MovedMentionHighlight({
+                              return OAComposerMessage.MovedMentionHighlight({
                                 delta: 1,
                                 count: popoverItems.length
                               })
                             }
                             if (ev.key === "ArrowUp") {
-                              return T3ComposerMessage.MovedMentionHighlight({
+                              return OAComposerMessage.MovedMentionHighlight({
                                 delta: -1,
                                 count: popoverItems.length
                               })
                             }
                             if ((ev.key === "Enter" && !ev.shift) || ev.key === "Tab") {
-                              return T3ComposerMessage.PickedMentionIndex({
+                              return OAComposerMessage.PickedMentionIndex({
                                 index: clampedMentionIdx
                               })
                             }
                             if (ev.key === "Escape") {
-                              return T3ComposerMessage.DismissedMentionPopover()
+                              return OAComposerMessage.DismissedMentionPopover()
                             }
                           }
 
@@ -3577,33 +3577,33 @@ export const T3Composer = Html.component({
                               (model.prompt.trim().length === 0 || model.historyPosition !== null) &&
                               (props.promptHistory?.length ?? 0) > 0
                             ) {
-                              return T3ComposerMessage.SteppedHistory({ direction: "backward" })
+                              return OAComposerMessage.SteppedHistory({ direction: "backward" })
                             }
                             if (ev.key === "ArrowDown" && model.historyPosition !== null) {
-                              return T3ComposerMessage.SteppedHistory({ direction: "forward" })
+                              return OAComposerMessage.SteppedHistory({ direction: "forward" })
                             }
                           }
 
                           // Submit: Enter performs default action; mod+Enter performs opposite action while running
                           if (ev.key === "Enter" && !ev.shift) {
                             if (isEditingQueued) {
-                              return T3ComposerMessage.RequestedSubmit({
+                              return OAComposerMessage.RequestedSubmit({
                                 ...(mod ? { overrideAction: "steer" as const } : {})
                               })
                             }
                             if (running) {
                               const opposite: ComposerDispatchMode =
                                 dispatchMode === "queue" ? "steer" : "queue"
-                              return T3ComposerMessage.RequestedSubmit({
+                              return OAComposerMessage.RequestedSubmit({
                                 overrideAction: mod ? opposite : dispatchMode
                               })
                             }
-                            return T3ComposerMessage.RequestedSubmit({})
+                            return OAComposerMessage.RequestedSubmit({})
                           }
 
                           if (ev.key === "Escape") {
                             if (isEditingQueued) {
-                              return T3ComposerMessage.CancelledEditingQueued()
+                              return OAComposerMessage.CancelledEditingQueued()
                             }
                             if (
                               model.modelPickerOpen ||
@@ -3611,15 +3611,15 @@ export const T3Composer = Html.component({
                               model.handoffMenuOpen ||
                               model.stashOpen
                             ) {
-                              return T3ComposerMessage.ClosedPopovers()
+                              return OAComposerMessage.ClosedPopovers()
                             }
                             if (activeSuggestion !== null) {
-                              return T3ComposerMessage.DismissedPromptSuggestion({
+                              return OAComposerMessage.DismissedPromptSuggestion({
                                 key: suggestionsKey
                               })
                             }
                             if (running) {
-                              return T3ComposerMessage.RequestedStop()
+                              return OAComposerMessage.RequestedStop()
                             }
                           }
                           return undefined
@@ -3629,37 +3629,37 @@ export const T3Composer = Html.component({
                   ),
 
                   // Inside composer footer: ultra-clean [Attach] + [Model & Effort] on left, [Mic] [Live Voice] [Send] on right
-                  h.div.key("composer-footer").class("t3-composer-footer").children(
-                    h.div.class("t3-composer-footer-left").children(
+                  h.div.key("composer-footer").class("oa-composer-footer").children(
+                    h.div.class("oa-composer-footer-left").children(
                       h.label
-                        .class("t3-composer-attach-btn")
+                        .class("oa-composer-attach-btn")
                         .attrs({
                           "data-disabled": submitting || atAttachmentLimit ? "true" : undefined,
                           title: atAttachmentLimit
                             ? "Attachment limit reached"
                             : "Attach images, documents, or code files",
-                          "data-testid": "t3-attach-image-btn"
+                          "data-testid": "oa-attach-image-btn"
                         })
                         .children(
-                          h.span.class("t3-composer-file-input").children("Attach image"),
+                          h.span.class("oa-composer-file-input").children("Attach image"),
                           Icon(h, { name: "paperclip", size: 15 }),
                           h.input
-                            .class("t3-composer-file-input")
+                            .class("oa-composer-file-input")
                             .attrs({
                               type: "file",
                               accept: COMPOSER_FILE_ACCEPT_ATTR,
                               multiple: "",
                               "aria-label": "Attach image",
-                              "data-testid": "t3-attach-image-input"
+                              "data-testid": "oa-attach-image-input"
                             })
                             .prop("disabled", submitting || atAttachmentLimit)
                             .value("")
-                            .on("change", ({ files }) => T3ComposerMessage.ChoseFiles({ files }))
+                            .on("change", ({ files }) => OAComposerMessage.ChoseFiles({ files }))
                         ),
 
                       // Unified Model & Effort trigger (spacious — never crowds or truncates)
                       h.button
-                        .class("t3-composer-control")
+                        .class("oa-composer-control")
                         .attrs({
                           type: "button",
                           "data-size": size,
@@ -3669,9 +3669,9 @@ export const T3Composer = Html.component({
                           "aria-expanded": model.modelPickerOpen ? "true" : "false",
                           "aria-label": `Model: ${activeModelOption.label}, effort: ${activeEffortMeta.label}`,
                           title: `${activeModelOption.provider} · ${activeModelOption.label}${activeModelOption.supportsEffort !== false ? ` · ${activeEffortMeta.label} effort` : ""}${activeModelOption.executionScope === "local_only" ? " · Local" : ""}`,
-                          "data-testid": "t3-model-picker-trigger"
+                          "data-testid": "oa-model-picker-trigger"
                         })
-                        .on("click", () => T3ComposerMessage.ToggledModelPicker())
+                        .on("click", () => OAComposerMessage.ToggledModelPicker())
                         .children(
                           Icon(h, {
                             name: activeModelOption.providerIcon,
@@ -3680,18 +3680,18 @@ export const T3Composer = Html.component({
                           }),
                           h.span
                             .class("truncate max-w-52 text-primary/90")
-                            .attrs({ "data-testid": "t3-model-picker-label" })
+                            .attrs({ "data-testid": "oa-model-picker-label" })
                             .children(modelTriggerLabel),
                           ENABLE_WEB_EXTENDED_WORKSPACE_UI &&
                           !isMultiModelMode &&
                           activeModelOption.supportsEffort !== false
                             ? h.span
                                 .class("inline-flex shrink-0 items-center gap-1 text-tertiary")
-                                .attrs({ "data-testid": "t3-model-picker-effort-badge" })
+                                .attrs({ "data-testid": "oa-model-picker-effort-badge" })
                                 .children(
                                   renderEffortGlyph(h, activeEffortMeta.bars),
                                   h.span
-                                    .class("t3-effort-trigger-text text-[11px]")
+                                    .class("oa-effort-trigger-text text-[11px]")
                                     .children(activeEffortMeta.label)
                                 )
                             : null,
@@ -3710,11 +3710,11 @@ export const T3Composer = Html.component({
                           selectedModels: model.selectedModels,
                           search: model.modelSearch,
                           highlightedIndex: model.highlightedModelIndex,
-                          onSearch: (value) => T3ComposerMessage.UpdatedModelSearch({ value }),
+                          onSearch: (value) => OAComposerMessage.UpdatedModelSearch({ value }),
                           onMoveHighlight: (delta, count) =>
-                            T3ComposerMessage.MovedModelHighlight({ delta, count }),
+                            OAComposerMessage.MovedModelHighlight({ delta, count }),
                           onSelectModel: (opt) =>
-                            T3ComposerMessage.SelectedModel({
+                            OAComposerMessage.SelectedModel({
                               id: opt.id,
                               ...(opt.providerAccountId !== undefined
                                 ? { providerAccountId: opt.providerAccountId }
@@ -3729,14 +3729,14 @@ export const T3Composer = Html.component({
                                 : {})
                             }),
                           onToggleMultiModel: (opt) =>
-                            T3ComposerMessage.ToggledMultiModel({
+                            OAComposerMessage.ToggledMultiModel({
                               target: optionToModelTarget(opt)
                             }),
-                          onClearMultiModels: () => T3ComposerMessage.ClearedMultiModels(),
-                          onSelectEffort: (effort) => T3ComposerMessage.SelectedEffort({ effort }),
+                          onClearMultiModels: () => OAComposerMessage.ClearedMultiModels(),
+                          onSelectEffort: (effort) => OAComposerMessage.SelectedEffort({ effort }),
                           onSelectRuntimeMode: (mode) =>
-                            T3ComposerMessage.SelectedRuntimeMode({ mode }),
-                          onClose: () => T3ComposerMessage.ClosedPopovers()
+                            OAComposerMessage.SelectedRuntimeMode({ mode }),
+                          onClose: () => OAComposerMessage.ClosedPopovers()
                         })
                       : null,
 
@@ -3744,17 +3744,17 @@ export const T3Composer = Html.component({
                     model.stashOpen
                       ? renderComposerStashMenu(h, {
                           entries: model.stashEntries,
-                          onRestore: (id) => T3ComposerMessage.RestoredStashEntry({ id }),
-                          onDelete: (id) => T3ComposerMessage.DeletedStashEntry({ id }),
-                          onClose: () => T3ComposerMessage.ClosedPopovers()
+                          onRestore: (id) => OAComposerMessage.RestoredStashEntry({ id }),
+                          onDelete: (id) => OAComposerMessage.DeletedStashEntry({ id }),
+                          onClose: () => OAComposerMessage.ClosedPopovers()
                         })
                       : null,
 
                     // Right: Stash badge (only when stashed entries exist) + Mic + Live Voice + Queue/Steer + Stop/Send
-                    h.div.class("t3-composer-footer-right").children(
+                    h.div.class("oa-composer-footer-right").children(
                       model.stashEntries.length > 0
                         ? h.button
-                            .class("t3-composer-control")
+                            .class("oa-composer-control")
                             .attrs({
                               type: "button",
                               "data-size": "xs",
@@ -3763,7 +3763,7 @@ export const T3Composer = Html.component({
                               title: `Stashed prompts (${model.stashEntries.length}) · ⌘S`,
                               "data-testid": "composer-stash-trigger"
                             })
-                            .on("click", () => T3ComposerMessage.ToggledStashMenu())
+                            .on("click", () => OAComposerMessage.ToggledStashMenu())
                             .children(
                               Icon(h, { name: "bookmark", size: 13 }),
                               h.span(String(model.stashEntries.length))
@@ -3771,7 +3771,7 @@ export const T3Composer = Html.component({
                         : null,
                       ENABLE_WEB_EXTENDED_WORKSPACE_UI
                         ? h.button
-                            .class("t3-composer-voice-btn")
+                            .class("oa-composer-voice-btn")
                             .attrs({
                               type: "button",
                               "data-active": isDictating ? "true" : undefined,
@@ -3781,12 +3781,12 @@ export const T3Composer = Html.component({
                               title: isDictating ? "Stop dictation (⌥Space)" : "Voice dictation (⌥Space)",
                               "data-testid": "composer-mic-btn"
                             })
-                            .on("click", () => T3ComposerMessage.ClickedDictation())
+                            .on("click", () => OAComposerMessage.ClickedDictation())
                             .children(Icon(h, { name: isDictating ? "mic-off" : "mic", size: 15 }))
                         : null,
                       ENABLE_WEB_EXTENDED_WORKSPACE_UI
                         ? h.button
-                            .class("t3-composer-voice-btn")
+                            .class("oa-composer-voice-btn")
                             .attrs({
                               type: "button",
                               "data-active": voiceDuplexActive ? "true" : undefined,
@@ -3804,7 +3804,7 @@ export const T3Composer = Html.component({
                                 : "Live Voice duplex (⌥⇧Space)",
                               "data-testid": "composer-live-voice-btn"
                             })
-                            .on("click", () => T3ComposerMessage.ClickedLiveVoice())
+                            .on("click", () => OAComposerMessage.ClickedLiveVoice())
                             .children(Icon(h, { name: "radio", size: 15 }))
                         : null,
                       // While running with a draft (and not editing a queued item): show both Queue and Steer
@@ -3813,8 +3813,8 @@ export const T3Composer = Html.component({
                             h.button
                               .class(
                                 dispatchMode === "queue"
-                                  ? "t3-composer-steer-btn"
-                                  : "t3-composer-queue-btn"
+                                  ? "oa-composer-steer-btn"
+                                  : "oa-composer-queue-btn"
                               )
                               .attrs({
                                 type: "button",
@@ -3828,7 +3828,7 @@ export const T3Composer = Html.component({
                               })
                               .prop("disabled", submitting || isProcessing)
                               .on("click", () =>
-                                T3ComposerMessage.RequestedSubmit({ overrideAction: "queue" })
+                                OAComposerMessage.RequestedSubmit({ overrideAction: "queue" })
                               )
                               .children(
                                 Icon(h, { name: "corner-down-left", size: 12 }),
@@ -3837,8 +3837,8 @@ export const T3Composer = Html.component({
                             h.button
                               .class(
                                 dispatchMode === "steer"
-                                  ? "t3-composer-steer-btn"
-                                  : "t3-composer-queue-btn"
+                                  ? "oa-composer-steer-btn"
+                                  : "oa-composer-queue-btn"
                               )
                               .attrs({
                                 type: "button",
@@ -3852,7 +3852,7 @@ export const T3Composer = Html.component({
                               })
                               .prop("disabled", submitting || isProcessing)
                               .on("click", () =>
-                                T3ComposerMessage.RequestedSubmit({ overrideAction: "steer" })
+                                OAComposerMessage.RequestedSubmit({ overrideAction: "steer" })
                               )
                               .children(
                                 Icon(h, { name: "arrow-up", size: 12 }),
@@ -3862,22 +3862,22 @@ export const T3Composer = Html.component({
                         : null,
                       running
                         ? h.button
-                            .class("t3-composer-send-btn")
+                            .class("oa-composer-send-btn")
                             .attrs({
                               type: "button",
                               "data-running": "true",
                               "aria-label": props.stopAriaLabel ?? "Stop run",
                               title: "Stop turn (Esc)",
-                              "data-testid": props.stopTestId ?? "t3-stop-btn"
+                              "data-testid": props.stopTestId ?? "oa-stop-btn"
                             })
-                            .on("click", () => T3ComposerMessage.RequestedStop())
+                            .on("click", () => OAComposerMessage.RequestedStop())
                             .children(
                               h.span
-                                .class("t3-composer-stop-square")
+                                .class("oa-composer-stop-square")
                                 .attrs({ "aria-hidden": "true" })
                             )
                         : h.button
-                            .class("t3-composer-send-btn")
+                            .class("oa-composer-send-btn")
                             .attrs({
                               type: "button",
                               "data-active": canSend ? "true" : "false",
@@ -3885,10 +3885,10 @@ export const T3Composer = Html.component({
                               title: isEditingQueued
                                 ? "Save queued edit (Enter)"
                                 : `Send (${defaultRunningActionLabel} while running)`,
-                              "data-testid": props.sendTestId ?? "t3-send-btn"
+                              "data-testid": props.sendTestId ?? "oa-send-btn"
                             })
                             .prop("disabled", !canSend)
-                            .on("click", () => T3ComposerMessage.RequestedSubmit({}))
+                            .on("click", () => OAComposerMessage.RequestedSubmit({}))
                             .children(Icon(h, { name: "arrow-up", size: 15 }))
                     )
                   )
@@ -3899,36 +3899,36 @@ export const T3Composer = Html.component({
         // Quiet monochrome sub-bar outside and directly below the composer card:
         // Environment / Repo / Branch + Cloud↔Local Target on left, Permissions on right.
         h.div
-          .class("t3-composer-subbar")
+          .class("oa-composer-subbar")
               .attrs({
                 "data-slot": "composer-subbar",
-                "data-testid": "t3-composer-subbar"
+                "data-testid": "oa-composer-subbar"
               })
               .children(
                 // Cloud ↔ Local Target Handoff Popover anchored above the sub-bar
                 props.allowTargetHandoff && model.handoffMenuOpen
                   ? h.div
-                      .class("t3-composer-popover t3-handoff-popover")
+                      .class("oa-composer-popover oa-handoff-popover")
                       .attrs({
                         role: "menu",
                         "aria-label": "Hand off execution target",
-                        "data-testid": "t3-handoff-target-popover"
+                        "data-testid": "oa-handoff-target-popover"
                       })
                       .children(
                         h.div.class("px-2.5 pb-1.5 pt-2 text-[11px] font-medium text-secondary").children(
                           "Move thread & git branch"
                         ),
                         h.button
-                          .class("t3-composer-model-row")
+                          .class("oa-composer-model-row")
                           .attrs({
                             type: "button",
                             role: "menuitemradio",
                             "aria-checked": props.executionTarget !== "desktop" ? "true" : "false",
                             "data-selected": props.executionTarget !== "desktop" ? "true" : "false",
-                            "data-testid": "t3-handoff-option-cloud"
+                            "data-testid": "oa-handoff-option-cloud"
                           })
                           .on("click", () =>
-                            T3ComposerMessage.PickedHandoffTarget({ target: "cloud" })
+                            OAComposerMessage.PickedHandoffTarget({ target: "cloud" })
                           )
                           .children(
                             h.span.class("inline-flex min-w-0 flex-1 items-center gap-2").children(
@@ -3946,16 +3946,16 @@ export const T3Composer = Html.component({
                                 props.desktopHostId === host.id
                               return h.button
                                 .key(host.id)
-                                .class("t3-composer-model-row")
+                                .class("oa-composer-model-row")
                                 .attrs({
                                   type: "button",
                                   role: "menuitemradio",
                                   "aria-checked": isCurrent ? "true" : "false",
                                   "data-selected": isCurrent ? "true" : "false",
-                                  "data-testid": `t3-handoff-option-desktop-${host.id}`
+                                  "data-testid": `oa-handoff-option-desktop-${host.id}`
                                 })
                                 .on("click", () =>
-                                  T3ComposerMessage.PickedHandoffTarget({
+                                  OAComposerMessage.PickedHandoffTarget({
                                     target: "desktop",
                                     desktopHostId: host.id
                                   })
@@ -3971,7 +3971,7 @@ export const T3Composer = Html.component({
                           : [
                               h.div
                                 .class("px-2.5 py-2 text-[11px] text-tertiary")
-                                .attrs({ "data-testid": "t3-handoff-no-desktop" })
+                                .attrs({ "data-testid": "oa-handoff-no-desktop" })
                                 .children("No desktop workstation online")
                             ])
                       )
@@ -3980,11 +3980,11 @@ export const T3Composer = Html.component({
                 // Permissions + Dispatch Mode Popover anchored right above the sub-bar
                 model.permissionsOpen
                   ? h.div
-                      .class("t3-composer-popover t3-permissions-popover-right")
+                      .class("oa-composer-popover oa-permissions-popover-right")
                       .attrs({
                         role: "menu",
                         "aria-label": "Permissions menu",
-                        "data-testid": "t3-permissions-popover"
+                        "data-testid": "oa-permissions-popover"
                       })
                       .children(
                         renderPermissionsSection(
@@ -3992,22 +3992,22 @@ export const T3Composer = Html.component({
                           resolvedMode,
                           model.previewMode,
                           dispatchMode,
-                          (mode) => T3ComposerMessage.SelectedRuntimeMode({ mode }),
-                          (mode) => T3ComposerMessage.HoveredRuntimeMode({ mode }),
-                          (mode) => T3ComposerMessage.SelectedDispatchMode({ mode })
+                          (mode) => OAComposerMessage.SelectedRuntimeMode({ mode }),
+                          (mode) => OAComposerMessage.HoveredRuntimeMode({ mode }),
+                          (mode) => OAComposerMessage.SelectedDispatchMode({ mode })
                         )
                       )
                   : null,
 
-                h.div.class("t3-composer-subbar-left").children(
+                h.div.class("oa-composer-subbar-left").children(
                   h.button
-                    .class("t3-composer-subbar-btn")
+                    .class("oa-composer-subbar-btn")
                     .attrs({
                       type: "button",
                       title: "Configure sandbox environment & repositories",
-                      "data-testid": props.envTestId ?? "t3-context-env-btn"
+                      "data-testid": props.envTestId ?? "oa-context-env-btn"
                     })
-                    .on("click", () => T3ComposerMessage.ClickedEnvironments())
+                    .on("click", () => OAComposerMessage.ClickedEnvironments())
                     .children(
                       Icon(h, {
                         name: "cloud",
@@ -4020,7 +4020,7 @@ export const T3Composer = Html.component({
                       props.branchLabel
                         ? h.span
                             .class(
-                              "t3-composer-branch inline-flex shrink-0 items-center gap-1 truncate font-mono text-[11px] text-tertiary"
+                              "oa-composer-branch inline-flex shrink-0 items-center gap-1 truncate font-mono text-[11px] text-tertiary"
                             )
                             .children(
                               Icon(h, { name: "git-branch", size: 11 }),
@@ -4030,21 +4030,21 @@ export const T3Composer = Html.component({
                     ),
 
                   props.allowTargetHandoff
-                    ? h.span.class("t3-composer-subbar-dot").attrs({ "aria-hidden": "true" }).children("·")
+                    ? h.span.class("oa-composer-subbar-dot").attrs({ "aria-hidden": "true" }).children("·")
                     : null,
 
                   props.allowTargetHandoff
                     ? h.button
-                        .class("t3-composer-subbar-btn")
+                        .class("oa-composer-subbar-btn")
                         .attrs({
                           type: "button",
                           "data-popup-open": model.handoffMenuOpen ? "true" : "false",
                           "aria-haspopup": "menu",
                           "aria-expanded": model.handoffMenuOpen ? "true" : "false",
                           title: "Hand off thread between Cloud Sandbox and Desktop workstation",
-                          "data-testid": "t3-handoff-target-trigger"
+                          "data-testid": "oa-handoff-target-trigger"
                         })
-                        .on("click", () => T3ComposerMessage.ToggledHandoffMenu())
+                        .on("click", () => OAComposerMessage.ToggledHandoffMenu())
                         .children(
                           Icon(h, {
                             name: props.executionTarget === "desktop" ? "laptop" : "cloud",
@@ -4057,18 +4057,18 @@ export const T3Composer = Html.component({
                     : null
                 ),
 
-                h.div.class("t3-composer-subbar-right").children(
+                h.div.class("oa-composer-subbar-right").children(
                   h.button
-                    .class("t3-composer-subbar-btn")
+                    .class("oa-composer-subbar-btn")
                     .attrs({
                       type: "button",
                       "data-popup-open": model.permissionsOpen ? "true" : "false",
                       "aria-haspopup": "menu",
                       "aria-expanded": model.permissionsOpen ? "true" : "false",
                       title: "Permissions & running dispatch mode",
-                      "data-testid": "t3-permissions-trigger"
+                      "data-testid": "oa-permissions-trigger"
                     })
-                    .on("click", () => T3ComposerMessage.ToggledPermissions())
+                    .on("click", () => OAComposerMessage.ToggledPermissions())
                     .children(
                       Icon(h, {
                         name: activeMode.icon,
