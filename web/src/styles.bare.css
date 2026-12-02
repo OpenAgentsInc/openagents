@@ -39,6 +39,7 @@ input::selection {
 .oa-bare-workspace {
   position: relative;
   display: flex;
+  flex-direction: column;
   width: 100%;
   height: 100%;
   min-width: 0;
@@ -48,10 +49,28 @@ input::selection {
   color: var(--color-text);
 }
 
-.oa-bare-workspace > [data-slot="sidebar"] {
+.oa-bare-body {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.oa-bare-body > [data-slot="sidebar"] {
   --oa-sidebar-bg: var(--color-surface-secondary);
   background-color: var(--oa-sidebar-bg);
   border-right: 1px solid var(--color-border-subtle);
+}
+
+:root[data-desktop-os="macos"] .oa-bare-workspace [data-slot="sidebar-header"],
+:root[data-desktop-os="macos"][data-desktop-fullscreen="true"]
+  .oa-bare-workspace
+  [data-slot="sidebar-header"] {
+  padding-top: 0.25rem;
 }
 
 .oa-bare-main {
@@ -77,7 +96,7 @@ input::selection {
   background-color: var(--color-surface);
   border-bottom: 1px solid var(--color-border-subtle);
   box-sizing: border-box;
-  z-index: 15;
+  z-index: 20;
   -webkit-user-select: none;
   user-select: none;
 }
@@ -89,9 +108,8 @@ input::selection {
   min-width: 0;
 }
 
-html[data-desktop-os="macos"]:not([data-desktop-fullscreen="true"])
-  .oa-bare-header[data-sidebar-open="false"] {
-  padding-left: 78px;
+html[data-desktop-os="macos"]:not([data-desktop-fullscreen="true"]) .oa-bare-header {
+  padding-left: 80px;
 }
 
 html[data-desktop-host="electron"][data-desktop-os="windows"] .oa-bare-header {
@@ -105,8 +123,28 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-bare-header {
   padding-right: max(10px, env(safe-area-inset-right));
 }
 
-.oa-bare-sidebar-reopen {
+.oa-bare-sidebar-toggle {
   flex: 0 0 auto;
+}
+
+@media (max-width: 768px) {
+  .oa-bare-workspace [data-slot="sidebar"] {
+    top: var(--oa-bare-header-height);
+    padding-top: 0;
+  }
+
+  .oa-bare-workspace [data-slot="sidebar-backdrop"] {
+    top: var(--oa-bare-header-height);
+  }
+
+  html:is([data-desktop-os="ios"], [data-desktop-os="android"])
+    .oa-bare-workspace
+    [data-slot="sidebar"],
+  html:is([data-desktop-os="ios"], [data-desktop-os="android"])
+    .oa-bare-workspace
+    [data-slot="sidebar-backdrop"] {
+    top: calc(var(--oa-bare-header-height) + env(safe-area-inset-top));
+  }
 }
 
 .oa-bare-conv-loading {

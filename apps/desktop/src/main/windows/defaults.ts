@@ -4,7 +4,7 @@ import type { DesktopOsName } from "../../shared/ipc.ts"
 
 /** OpenAgents Institute Noir primary dark surface (`web/bare.html` theme-color). */
 export const INSTITUTE_NOIR_BG = "#09090a"
-export const TITLEBAR_HEIGHT = 40
+export const TITLEBAR_HEIGHT = 44
 
 export function currentDesktopOs(): DesktopOsName {
   if (process.platform === "darwin") return "macos"
@@ -28,7 +28,7 @@ export function platformWindowFrame(): BrowserWindowConstructorOptions {
   if (process.platform === "darwin") {
     return {
       titleBarStyle: "hidden",
-      trafficLightPosition: { x: 14, y: 14 }
+      trafficLightPosition: { x: 16, y: 16 }
     }
   }
   if (process.platform === "win32") {

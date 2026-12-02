@@ -6,6 +6,12 @@ html[data-desktop-host="electron"] .oa-ide-dock-header {
   app-region: drag;
 }
 
+/* Only the full-width top chrome bar is a drag region in BareApp; the sidebar header sits below it. */
+html[data-desktop-host="electron"] .oa-bare-workspace [data-slot="sidebar-header"] {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
 /* Interactive controls, top-layer popovers, dropdown options, and modal outside-click blockers
  * must never inherit drag from an ancestor header — otherwise Electron on macOS turns the
  * entire dropdown/blocker into a native NSWindow drag region and swallows all clicks. */

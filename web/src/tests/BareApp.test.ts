@@ -1113,13 +1113,16 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             assert.deepStrictEqual(switchedConversations, ["conv-1", ""])
             yield* play.expect(Locator.text("Rehydrated earlier architecture reply")).toBeAbsent()
 
-            // Toggle sidebar closed and open cleanly.
+            // Toggle sidebar closed and open cleanly using the fixed top-bar toggle button.
+            yield* play.expect(Locator.testId("bare-header")).toExist()
+            yield* play.expect(Locator.testId("bare-sidebar-toggle")).toExist()
             yield* play.click(Locator.testId("bare-sidebar-toggle"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("bare-sidebar")).toBeAbsent()
-            yield* play.expect(Locator.testId("bare-sidebar-open-btn")).toExist()
+            yield* play.expect(Locator.testId("bare-header")).toExist()
+            yield* play.expect(Locator.testId("bare-sidebar-toggle")).toExist()
 
-            yield* play.click(Locator.testId("bare-sidebar-open-btn"))
+            yield* play.click(Locator.testId("bare-sidebar-toggle"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("bare-sidebar")).toExist()
           }).pipe(Effect.provide(testLayer))
@@ -1919,12 +1922,14 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
             yield* play.expect(Locator.testId("bare-composer-credits")).toBeAbsent()
             yield* play.expect(Locator.text("3d left")).toBeAbsent()
 
-            // Collapsing sidebar renders the dedicated top header bar holding the reopen button.
+            // Sidebar toggle lives in the fixed top header bar in both open and collapsed states.
+            yield* play.expect(Locator.testId("bare-header")).toExist()
+            yield* play.expect(Locator.testId("bare-sidebar-toggle")).toExist()
             yield* play.click(Locator.testId("bare-sidebar-toggle"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("bare-header")).toExist()
-            yield* play.expect(Locator.testId("bare-sidebar-open-btn")).toExist()
-            yield* play.click(Locator.testId("bare-sidebar-open-btn"))
+            yield* play.expect(Locator.testId("bare-sidebar-toggle")).toExist()
+            yield* play.click(Locator.testId("bare-sidebar-toggle"))
             yield* TestHost.settle
 
             // Bottom-left account row opens the flyout popover, shows formatted version, and Sign out posts authLogout.
@@ -3368,8 +3373,8 @@ describe("BareApp (WorkOS login gate, Convex persistence, Neon chat & tool calls
               signInTestAccount()
               yield* TestHost.settle
               // Ensure sidebar is open on mobile narrow mode before clicking account menu
-              if (play.root.all(Locator.testId("bare-sidebar-open-btn")).length > 0) {
-                yield* play.click(Locator.testId("bare-sidebar-open-btn"))
+              if (play.root.all(Locator.testId("bare-sidebar")).length === 0) {
+                yield* play.click(Locator.testId("bare-sidebar-toggle"))
                 yield* TestHost.settle
               }
               yield* play.click(Locator.testId("bare-account-menu-trigger"))

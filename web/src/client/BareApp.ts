@@ -13551,89 +13551,249 @@ export const BareApp = Html.component({
     const attachDisabled =
       activeModelIsLocal || isBusy || isLoadingConv || model.processingImages || atAttachmentLimit
 
+    const runningSubagents = model.subagents.filter((s) => s.status === "running").length
+    const hasSubagents = model.subagents.length > 0
+    const runningJobs = model.jobs.filter((j) => j.status === "running").length
+    const hasJobs = model.jobs.length > 0
+    const showInferenceHudControl =
+      isElectronInferenceHudHost() && model.inferenceViewerPrefs.mode !== "off"
+    const inferenceHeaderReadout = showInferenceHudControl
+      ? formatInferenceHeaderReadout(model)
+      : null
+    const isMacOs =
+      typeof document !== "undefined" &&
+      document.documentElement?.getAttribute("data-desktop-os") === "macos"
+    const inferenceShortcutHint = isMacOs ? "⌘⇧I" : "Ctrl+Shift+I"
+
     return h.div
       .class("oa-bare-workspace")
       .attrs({ "data-sidebar-open": model.sidebarOpen ? "true" : "false" })
       .children(
-        model.sidebarOpen
-          ? SidebarBackdrop(h, {
-              testId: "bare-sidebar-backdrop",
-              onClose: BareMsg.ClosedSidebar()
-            })
-          : null,
-        model.sidebarOpen
-          ? h.aside
-              .key("bare-sidebar")
-              .class("overflow-x-hidden")
-              .attrs({
-                "data-slot": "sidebar",
-                "aria-label": "Chats",
-                "data-testid": "bare-sidebar"
-              })
-              .children(
-                h.div.attrs({ "data-slot": "sidebar-header" }).children(
-                  h.div.attrs({ "data-slot": "sidebar-title-bar" }).children(
-                    isLocalOnly
-                      ? h.div
-                          .class("min-w-0 flex-1 pr-1 flex items-center gap-1.5 text-xs font-medium text-primary")
-                          .attrs({ "data-testid": "bare-sidebar-local-mode-badge" })
-                          .children(
-                            Icon(h, { name: "laptop", size: 13 }),
-                            h.span.class("truncate").children("Local Mode")
+        h.header
+          .class("oa-bare-header")
+          .attrs({
+            "data-slot": "bare-header",
+            "data-testid": "bare-header",
+            "data-sidebar-open": model.sidebarOpen ? "true" : "false"
+          })
+          .children(
+            h.div.class("oa-bare-header-left").children(
+              SidebarIconButton(h, {
+                icon: "panel-left",
+                label: model.sidebarOpen ? "Hide sidebar" : "Show sidebar",
+                title: model.sidebarOpen ? "Hide sidebar (⌘B)" : "Show sidebar (⌘B)",
+                className: "oa-bare-sidebar-toggle",
+                testId: "bare-sidebar-toggle",
+                onClick: BareMsg.ToggledSidebar()
+              }),
+              model.activeView === "project"
+                ? Button(h, {
+                    size: "xs",
+                    variant: "ghost",
+                    color: "secondary",
+                    attrs: { "data-testid": "bare-project-back" },
+                    onClick: BareMsg.TpOpenedProjects(),
+                    children: [
+                      Icon(h, { name: "arrow-left", size: 13 }),
+                      h.span("Projects")
+                    ]
+                  })
+                : model.activeView !== "chat"
+                  ? Button(h, {
+                      size: "xs",
+                      variant: "ghost",
+                      color: "secondary",
+                      attrs: { "data-testid": "bare-settings-back" },
+                      onClick:
+                        model.activeView === "settings"
+                          ? BareMsg.ClosedSettings()
+                          : BareMsg.TpBackToChat(),
+                      children: [
+                        Icon(h, { name: "arrow-left", size: 13 }),
+                        h.span("Back to chat")
+                      ]
+                    })
+                  : null
+            ),
+            model.activeView === "chat" && (hasJobs || hasSubagents || showInferenceHudControl)
+              ? h.div.class("oa-bare-header-right").children(
+                  hasJobs
+                    ? Button(h, {
+                        key: "bare-header-jobs-btn",
+                        color: "secondary",
+                        variant: "outline",
+                        size: "xs",
+                        pill: true,
+                        selected:
+                          model.rightPaneMode === "jobs" && model.activeJobId !== null,
+                        className: "oa-subagents-header-pill oa-jobs-header-pill",
+                        attrs: {
+                          "data-active":
+                            model.rightPaneMode === "jobs" && model.activeJobId !== null
+                              ? "true"
+                              : undefined,
+                          "data-running": runningJobs > 0 ? "true" : undefined,
+                          "data-testid": "bare-header-jobs-btn",
+                          title: "Toggle background jobs output pane"
+                        },
+                        onClick: BareMsg.ToggledJobPane(),
+                        children: [
+                          runningJobs > 0
+                            ? Icon(h, { name: "loader", size: 12, className: "oa-ai-spin" })
+                            : Icon(h, { name: "terminal", size: 12 }),
+                          h.span(
+                            runningJobs > 0
+                              ? `${runningJobs} ${runningJobs === 1 ? "job" : "jobs"} running`
+                              : `${model.jobs.length} ${model.jobs.length === 1 ? "job" : "jobs"}`
                           )
-                      : (() => {
-                          const activeTeams = model.tp.teams.filter((t) => t.status !== "archived")
-                          const teamSwitcherItems = [
-                            { value: BARE_PERSONAL_TEAM_VALUE, label: "Personal" },
-                            ...activeTeams.map((t) => ({ value: t.id, label: t.name }))
-                          ]
-                          return h.div.class("min-w-0 flex-1 pr-1").children(
-                            Select(h, {
-                              key: "bare-team-switcher",
-                              props: {
-                                value: model.tp.activeTeamId ?? BARE_PERSONAL_TEAM_VALUE,
-                                items: teamSwitcherItems,
-                                variant: "ghost",
-                                size: "xs",
-                                block: true,
-                                ariaLabel: "Workspace context",
-                                testId: "bare-team-switcher"
-                              },
-                              onEmit: {
-                                Picked: ({ value }) => BareMsg.TpPickedTeamContext({ value })
-                              }
+                        ]
+                      })
+                    : null,
+                  hasSubagents
+                    ? Button(h, {
+                        key: "bare-header-subagents-btn",
+                        color: "secondary",
+                        variant: "outline",
+                        size: "xs",
+                        pill: true,
+                        selected:
+                          model.rightPaneMode === "subagent" &&
+                          model.activeSubagentId !== null,
+                        className: "oa-subagents-header-pill",
+                        attrs: {
+                          "data-active":
+                            model.rightPaneMode === "subagent" &&
+                            model.activeSubagentId !== null
+                              ? "true"
+                              : undefined,
+                          "data-running": runningSubagents > 0 ? "true" : undefined,
+                          "data-testid": "bare-header-subagents-btn",
+                          title: "Toggle subagents transcript pane"
+                        },
+                        onClick: BareMsg.ToggledSubagentPane(),
+                        children: [
+                          runningSubagents > 0
+                            ? Icon(h, { name: "loader", size: 12, className: "oa-ai-spin" })
+                            : Icon(h, { name: "bot", size: 12 }),
+                          h.span(
+                            runningSubagents > 0
+                              ? `${runningSubagents} ${runningSubagents === 1 ? "subagent" : "subagents"} running`
+                              : `${model.subagents.length} ${model.subagents.length === 1 ? "subagent" : "subagents"}`
+                          )
+                        ]
+                      })
+                    : null,
+                  showInferenceHudControl
+                    ? Button(h, {
+                        key: "bare-header-inference-btn",
+                        color: "secondary",
+                        variant: "outline",
+                        size: "xs",
+                        pill: true,
+                        selected:
+                          model.rightPaneMode === "inference" || model.inferenceHudPoppedOut,
+                        className: "oa-inference-header-pill",
+                        attrs: {
+                          "data-active":
+                            model.rightPaneMode === "inference" ? "true" : undefined,
+                          "data-popped-out": model.inferenceHudPoppedOut ? "true" : undefined,
+                          "data-streaming":
+                            inferenceHeaderReadout !== null ? "true" : undefined,
+                          "data-phase": model.inferenceLivePhase,
+                          "data-testid": "bare-header-inference-btn",
+                          title: model.inferenceHudPoppedOut
+                            ? "3D Inference HUD is popped out — click to re-dock"
+                            : `Toggle 3D Inference HUD (${inferenceShortcutHint})`
+                        },
+                        onClick: BareMsg.ToggledInferenceHud(),
+                        children: [
+                          Icon(h, { name: "box", size: 12 }),
+                          h.span(model.inferenceHudPoppedOut ? "HUD Popped Out" : "Inference"),
+                          inferenceHeaderReadout !== null
+                            ? h.span
+                                .class("oa-inference-header-readout")
+                                .attrs({ "data-testid": "bare-header-inference-readout" })
+                                .children(inferenceHeaderReadout)
+                            : null
+                        ]
+                      })
+                    : null
+                )
+              : null
+          ),
+        h.div.class("oa-bare-body").children(
+          model.sidebarOpen
+            ? SidebarBackdrop(h, {
+                testId: "bare-sidebar-backdrop",
+                onClose: BareMsg.ClosedSidebar()
+              })
+            : null,
+          model.sidebarOpen
+            ? h.aside
+                .key("bare-sidebar")
+                .class("overflow-x-hidden")
+                .attrs({
+                  "data-slot": "sidebar",
+                  "aria-label": "Chats",
+                  "data-testid": "bare-sidebar"
+                })
+                .children(
+                  h.div.attrs({ "data-slot": "sidebar-header" }).children(
+                    h.div.attrs({ "data-slot": "sidebar-title-bar" }).children(
+                      isLocalOnly
+                        ? h.div
+                            .class("min-w-0 flex-1 pr-1 flex items-center gap-1.5 text-xs font-medium text-primary")
+                            .attrs({ "data-testid": "bare-sidebar-local-mode-badge" })
+                            .children(
+                              Icon(h, { name: "laptop", size: 13 }),
+                              h.span.class("truncate").children("Local Mode")
+                            )
+                        : (() => {
+                            const activeTeams = model.tp.teams.filter((t) => t.status !== "archived")
+                            const teamSwitcherItems = [
+                              { value: BARE_PERSONAL_TEAM_VALUE, label: "Personal" },
+                              ...activeTeams.map((t) => ({ value: t.id, label: t.name }))
+                            ]
+                            return h.div.class("min-w-0 flex-1 pr-1").children(
+                              Select(h, {
+                                key: "bare-team-switcher",
+                                props: {
+                                  value: model.tp.activeTeamId ?? BARE_PERSONAL_TEAM_VALUE,
+                                  items: teamSwitcherItems,
+                                  variant: "ghost",
+                                  size: "xs",
+                                  block: true,
+                                  ariaLabel: "Workspace context",
+                                  testId: "bare-team-switcher"
+                                },
+                                onEmit: {
+                                  Picked: ({ value }) => BareMsg.TpPickedTeamContext({ value })
+                                }
+                              })
+                            )
+                          })(),
+                      !isLocalOnly
+                        ? h.div.class("flex items-center gap-0.5 shrink-0").children(
+                            model.tp.pendingInvitations.length > 0
+                              ? Badge(h, {
+                                  color: "info",
+                                  variant: "soft",
+                                  size: "sm",
+                                  pill: true,
+                                  children: String(model.tp.pendingInvitations.length)
+                                })
+                              : null,
+                            SidebarIconButton(h, {
+                              icon: "users",
+                              label: "Teams & Members",
+                              title: "Teams & Invitations",
+                              active: model.activeView === "teams",
+                              testId: "bare-sidebar-teams-btn",
+                              onClick: BareMsg.TpOpenedTeams()
                             })
                           )
-                        })(),
-                    h.div.class("flex items-center gap-0.5 shrink-0").children(
-                      !isLocalOnly && model.tp.pendingInvitations.length > 0
-                        ? Badge(h, {
-                            color: "info",
-                            variant: "soft",
-                            size: "sm",
-                            pill: true,
-                            children: String(model.tp.pendingInvitations.length)
-                          })
-                        : null,
-                      !isLocalOnly
-                        ? SidebarIconButton(h, {
-                            icon: "users",
-                            label: "Teams & Members",
-                            title: "Teams & Invitations",
-                            active: model.activeView === "teams",
-                            testId: "bare-sidebar-teams-btn",
-                            onClick: BareMsg.TpOpenedTeams()
-                          })
-                        : null,
-                      SidebarIconButton(h, {
-                        icon: "panel-left",
-                        label: "Hide sidebar",
-                        title: "Toggle sidebar (⌘B)",
-                        testId: "bare-sidebar-toggle",
-                        onClick: BareMsg.ToggledSidebar()
-                      })
-                    )
-                  ),
+                        : null
+                    ),
                   h.ul
                     .attrs({ "data-slot": "sidebar-menu", "data-density": "primary" })
                     .children(
@@ -13997,183 +14157,6 @@ export const BareApp = Html.component({
               )
           : null,
         h.div.class("oa-bare-main").children(
-          (() => {
-            const runningSubagents = model.subagents.filter((s) => s.status === "running").length
-            const hasSubagents = model.subagents.length > 0
-            const runningJobs = model.jobs.filter((j) => j.status === "running").length
-            const hasJobs = model.jobs.length > 0
-            const showInferenceHudControl =
-              isElectronInferenceHudHost() && model.inferenceViewerPrefs.mode !== "off"
-            const inferenceHeaderReadout = showInferenceHudControl
-              ? formatInferenceHeaderReadout(model)
-              : null
-            const isMacOs =
-              typeof document !== "undefined" &&
-              document.documentElement?.getAttribute("data-desktop-os") === "macos"
-            const inferenceShortcutHint = isMacOs ? "⌘⇧I" : "Ctrl+Shift+I"
-            const showHeader =
-              model.activeView !== "chat" ||
-              ideBridgeAvailable ||
-              !model.sidebarOpen ||
-              hasJobs ||
-              hasSubagents ||
-              showInferenceHudControl
-            if (!showHeader) return null
-            return h.header
-              .class("oa-bare-header")
-              .attrs({
-                "data-slot": "bare-header",
-                "data-testid": "bare-header",
-                "data-sidebar-open": model.sidebarOpen ? "true" : "false"
-              })
-              .children(
-                h.div.class("oa-bare-header-left").children(
-                  !model.sidebarOpen
-                    ? SidebarIconButton(h, {
-                        icon: "panel-left",
-                        label: "Show sidebar",
-                        title: "Show sidebar (⌘B)",
-                        className: "oa-bare-sidebar-reopen",
-                        testId: "bare-sidebar-open-btn",
-                        onClick: BareMsg.ToggledSidebar()
-                      })
-                    : null,
-                  model.activeView === "project"
-                    ? Button(h, {
-                        size: "xs",
-                        variant: "ghost",
-                        color: "secondary",
-                        attrs: { "data-testid": "bare-project-back" },
-                        onClick: BareMsg.TpOpenedProjects(),
-                        children: [
-                          Icon(h, { name: "arrow-left", size: 13 }),
-                          h.span("Projects")
-                        ]
-                      })
-                    : model.activeView !== "chat"
-                      ? Button(h, {
-                          size: "xs",
-                          variant: "ghost",
-                          color: "secondary",
-                          attrs: { "data-testid": "bare-settings-back" },
-                          onClick:
-                            model.activeView === "settings"
-                              ? BareMsg.ClosedSettings()
-                              : BareMsg.TpBackToChat(),
-                          children: [
-                            Icon(h, { name: "arrow-left", size: 13 }),
-                            h.span("Back to chat")
-                          ]
-                        })
-                      : null
-                ),
-                model.activeView === "chat" && (hasJobs || hasSubagents || showInferenceHudControl)
-                  ? h.div.class("oa-bare-header-right").children(
-                      hasJobs
-                        ? Button(h, {
-                            key: "bare-header-jobs-btn",
-                            color: "secondary",
-                            variant: "outline",
-                            size: "xs",
-                            pill: true,
-                            selected:
-                              model.rightPaneMode === "jobs" && model.activeJobId !== null,
-                            className: "oa-subagents-header-pill oa-jobs-header-pill",
-                            attrs: {
-                              "data-active":
-                                model.rightPaneMode === "jobs" && model.activeJobId !== null
-                                  ? "true"
-                                  : undefined,
-                              "data-running": runningJobs > 0 ? "true" : undefined,
-                              "data-testid": "bare-header-jobs-btn",
-                              title: "Toggle background jobs output pane"
-                            },
-                            onClick: BareMsg.ToggledJobPane(),
-                            children: [
-                              runningJobs > 0
-                                ? Icon(h, { name: "loader", size: 12, className: "oa-ai-spin" })
-                                : Icon(h, { name: "terminal", size: 12 }),
-                              h.span(
-                                runningJobs > 0
-                                  ? `${runningJobs} ${runningJobs === 1 ? "job" : "jobs"} running`
-                                  : `${model.jobs.length} ${model.jobs.length === 1 ? "job" : "jobs"}`
-                              )
-                            ]
-                          })
-                        : null,
-                      hasSubagents
-                        ? Button(h, {
-                            key: "bare-header-subagents-btn",
-                            color: "secondary",
-                            variant: "outline",
-                            size: "xs",
-                            pill: true,
-                            selected:
-                              model.rightPaneMode === "subagent" &&
-                              model.activeSubagentId !== null,
-                            className: "oa-subagents-header-pill",
-                            attrs: {
-                              "data-active":
-                                model.rightPaneMode === "subagent" &&
-                                model.activeSubagentId !== null
-                                  ? "true"
-                                  : undefined,
-                              "data-running": runningSubagents > 0 ? "true" : undefined,
-                              "data-testid": "bare-header-subagents-btn",
-                              title: "Toggle subagents transcript pane"
-                            },
-                            onClick: BareMsg.ToggledSubagentPane(),
-                            children: [
-                              runningSubagents > 0
-                                ? Icon(h, { name: "loader", size: 12, className: "oa-ai-spin" })
-                                : Icon(h, { name: "bot", size: 12 }),
-                              h.span(
-                                runningSubagents > 0
-                                  ? `${runningSubagents} ${runningSubagents === 1 ? "subagent" : "subagents"} running`
-                                  : `${model.subagents.length} ${model.subagents.length === 1 ? "subagent" : "subagents"}`
-                              )
-                            ]
-                          })
-                        : null,
-                      showInferenceHudControl
-                        ? Button(h, {
-                            key: "bare-header-inference-btn",
-                            color: "secondary",
-                            variant: "outline",
-                            size: "xs",
-                            pill: true,
-                            selected:
-                              model.rightPaneMode === "inference" || model.inferenceHudPoppedOut,
-                            className: "oa-inference-header-pill",
-                            attrs: {
-                              "data-active":
-                                model.rightPaneMode === "inference" ? "true" : undefined,
-                              "data-popped-out": model.inferenceHudPoppedOut ? "true" : undefined,
-                              "data-streaming":
-                                inferenceHeaderReadout !== null ? "true" : undefined,
-                              "data-phase": model.inferenceLivePhase,
-                              "data-testid": "bare-header-inference-btn",
-                              title: model.inferenceHudPoppedOut
-                                ? "3D Inference HUD is popped out — click to re-dock"
-                                : `Toggle 3D Inference HUD (${inferenceShortcutHint})`
-                            },
-                            onClick: BareMsg.ToggledInferenceHud(),
-                            children: [
-                              Icon(h, { name: "box", size: 12 }),
-                              h.span(model.inferenceHudPoppedOut ? "HUD Popped Out" : "Inference"),
-                              inferenceHeaderReadout !== null
-                                ? h.span
-                                    .class("oa-inference-header-readout")
-                                    .attrs({ "data-testid": "bare-header-inference-readout" })
-                                    .children(inferenceHeaderReadout)
-                                : null
-                            ]
-                          })
-                        : null
-                    )
-                  : null
-              )
-          })(),
           model.activeView === "settings"
             ? renderBareSettingsPane(h, model, {
                 accountLabel,
@@ -14986,6 +14969,7 @@ export const BareApp = Html.component({
               }
             })
           : null
+        )
       )
   }
 })

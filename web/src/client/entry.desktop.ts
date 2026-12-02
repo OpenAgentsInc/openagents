@@ -87,7 +87,7 @@ const installDesktopWindowDrag = () => {
     const target = event.target
     if (!(target instanceof Element) || isInteractive(target)) return
     const dragZone = target.closest(
-      "[data-slot=\"workspace-header\"], [data-slot=\"service-rail\"], [data-slot=\"sidebar-header\"]"
+      "[data-slot=\"bare-header\"], [data-slot=\"workspace-header\"], [data-slot=\"service-rail\"], [data-slot=\"sidebar-header\"]"
     )
     if (!dragZone) return
     void invokeDesktopRpc("window.action", { action: "start-drag" }).catch(() => {})
@@ -95,7 +95,7 @@ const installDesktopWindowDrag = () => {
   document.addEventListener("dblclick", (event) => {
     const target = event.target
     if (!(target instanceof Element) || isInteractive(target)) return
-    if (!target.closest("[data-slot=\"workspace-header\"]")) return
+    if (!target.closest("[data-slot=\"bare-header\"], [data-slot=\"workspace-header\"]")) return
     void invokeDesktopRpc("window.action", { action: "double-click-titlebar" }).catch(() => {})
   })
 }
